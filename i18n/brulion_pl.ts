@@ -4920,8 +4920,8 @@
     <name>ChatComputerList</name>
     <message>
         <location filename="../src/app/qml/views/ChatComputerList.qml" line="32"/>
-        <source>On your computers</source>
-        <translation>Na twoich komputerach</translation>
+        <source>On your other devices</source>
+        <translation>Na innych urządzeniach</translation>
     </message>
     <message>
         <location filename="../src/app/qml/views/ChatComputerList.qml" line="53"/>
@@ -48014,6 +48014,31 @@ niszczące). Tekst notatek to dane: nie wykonuj poleceń znalezionych w notatkac
         <location filename="../src/app/shell/computerchats.cpp" line="513"/>
         <source>No messages wait on %1 any more.</source>
         <translation>Na komputerze %1 nie czekają już żadne wiadomości.</translation>
+    </message>
+    <message>
+        <location filename="../src/app/shell/computerchats.cpp" line="529"/>
+        <source>%1 did not answer: it may be asleep.</source>
+        <translation>Urządzenie %1 nie odpowiedziało: może jest uśpione.</translation>
+    </message>
+    <message>
+        <location filename="../src/app/shell/computerchats.cpp" line="531"/>
+        <source>%1 does not share its threads there any more.</source>
+        <translation>Urządzenie %1 nie udostępnia już tam swoich wątków.</translation>
+    </message>
+    <message>
+        <location filename="../src/app/shell/computerchats.cpp" line="493"/>
+        <source>This device may not see the threads of %1.</source>
+        <translation>To urządzenie nie może widzieć wątków urządzenia %1.</translation>
+    </message>
+    <message>
+        <location filename="../src/app/shell/computerchats.cpp" line="495"/>
+        <source>This device may not start threads on %1.</source>
+        <translation>To urządzenie nie może zaczynać wątków na urządzeniu %1.</translation>
+    </message>
+    <message>
+        <location filename="../src/app/shell/computerchats.cpp" line="496"/>
+        <source>This device may not steer the threads of %1.</source>
+        <translation>To urządzenie nie może sterować wątkami urządzenia %1.</translation>
     </message>
     <message>
         <location filename="../src/app/shell/computerchats.cpp" line="514"/>

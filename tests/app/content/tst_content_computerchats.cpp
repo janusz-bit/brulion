@@ -271,6 +271,35 @@ private Q_SLOTS:
         QVERIFY(!answer.request.url.hasFragment());
     }
 
+    void aDevicesRefusalInWords_data()
+    {
+        QTest::addColumn<int>("status");
+        QTest::addColumn<QString>("code");
+        QTest::addColumn<QString>("detail");
+        QTest::addColumn<QString>("words");
+        QTest::newRow("asleep") << 504 << u"device_asleep"_s << QString()
+                                << u"Pixel Jadwigi did not answer: it may be asleep."_s;
+        QTest::newRow("gone from the host")
+                << 404 << u"no_device"_s << QString() << u"Pixel Jadwigi does not share its threads there any more."_s;
+        QTest::newRow("may not see") << 403 << u"scope"_s << u"see"_s
+                                     << u"This device may not see the threads of Pixel Jadwigi."_s;
+        QTest::newRow("may not steer") << 403 << u"scope"_s << u"steer"_s
+                                       << u"This device may not steer the threads of Pixel Jadwigi."_s;
+        QTest::newRow("may not start") << 403 << u"scope"_s << u"start"_s
+                                       << u"This device may not start threads on Pixel Jadwigi."_s;
+    }
+    void aDevicesRefusalInWords()
+    {
+        // What a device's host says of a request for it, in the words the conversation shows.
+        QFETCH(int, status);
+        QFETCH(QString, code);
+        QFETCH(QString, detail);
+        QFETCH(QString, words);
+        const acp::RemoteError e{status == 504 ? acp::RemoteError::Kind::Server : acp::RemoteError::Kind::Refused,
+                                 status, code, detail};
+        QCOMPARE(ComputerChats::errorText(u"Pixel Jadwigi"_s, e), words);
+    }
+
     void theDeviceInUseNotifies_data()
     {
         QTest::addColumn<bool>("phoneInUse");

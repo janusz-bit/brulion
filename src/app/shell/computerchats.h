@@ -128,8 +128,11 @@ public:
                const QString &worktree, const QString &branch, const QList<acp::RemotePicture> &pictures,
                std::function<void(const QString &path, const QString &error)> done);
 
-    /// `error` in the user's words for the computer `host`.
+    /// `error` in the user's words for the computer `host` (or a device it relays: asleep, gone,
+    /// beyond this device's scope).
     static QString errorText(const QString &host, const acp::RemoteError &error);
+    /// A request beyond this device's `scope` ("see", "steer", "start") on `host`, in words.
+    static QString scopeText(const QString &host, const QString &scope);
 
 Q_SIGNALS:
     /// The list of conversations changed (one came, went, changed its state).
