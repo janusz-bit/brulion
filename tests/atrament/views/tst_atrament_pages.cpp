@@ -14,6 +14,7 @@
 #include <QTest>
 
 #include <cmath>
+#include <functional>
 #include <memory>
 
 using namespace brulion;
@@ -65,7 +66,7 @@ struct Harness {
     at::Entity<PagesView> view;
     QStringList actions;
 
-    explicit Harness(bool wide = true, const QVariantList &folders = {})
+    explicit Harness(bool wide = true, const QVariantList &folders = {}, const std::function<void(PagesLook &)> &styled = {})
         : tw(platform->newWindow({wide ? 1000.0f : 400.0f, 700}, 1))
     {
         model.appendRow(page(u"Projekty/Łazienka.md"_s, u"Łazienka"_s, u"Projekty"_s, u"today 09:12"_s, 3,
@@ -74,7 +75,7 @@ struct Harness {
         model.appendRow(page(u"journals/2026-10-13.md"_s, u"2026-10-13"_s, u"journals"_s, u"13 Oct"_s, 1, {}, {0},
                              u"2026-10-13"_s));
         view = app.newEntity<PagesView>(&model);
-        view.update(app, [this, wide, folders](PagesView &v, at::Context<PagesView> &cx) {
+        view.update(app, [this, wide, folders, styled](PagesView &v, at::Context<PagesView> &cx) {
             v.formatDate = [](const QString &date) { return u"wtorek, 13 października "_s + date.left(4); };
             v.onAction = [this](const QString &action, const QVariantMap &args) {
                 QStringList parts{action};
@@ -87,6 +88,8 @@ struct Harness {
             look.folders = folders;
             look.journalsFolder = u"journals"_s;
             look.match = at::rgb(0xd03050); // (not the tags' colour)
+            if (styled)
+                styled(look);
             v.setLook(look, cx);
         });
         app.openWindow(tw, view);
@@ -109,6 +112,14 @@ struct Harness {
         tw.simulateKeystrokes(k);
         tw.settle();
     }
+    int quads(at::Color colour)
+    {
+        int n = 0;
+        for (const at::Primitive &p : tw.lastScene()->primitives())
+            if (const auto *q = std::get_if<at::Quad>(&p); q && q->background.color == colour)
+                ++n;
+        return n;
+    }
     // The glyphs drawn in `colour` (the title's matches).
     int glyphs(at::Color colour)
     {
@@ -119,6 +130,14 @@ struct Harness {
         return n;
     }
 };
+
+// The new look's fields (Theme.newLook; DESIGN.md "Rows"), a meta size of its own.
+void newLookFields(PagesLook &look, bool on)
+{
+    look.newLook = on;
+    look.metaSize = 11;
+    look.metaFamily = u"Brulion Inter";
+}
 
 QVariantList folders()
 {
@@ -142,6 +161,10 @@ private Q_SLOTS:
     void systemFoldersNamedInTheNewLook();
     void systemFolderNamesFromTheLook();
     void rowsFollowTheModel();
+    void newLookWideRows();
+    void newLookNarrowRows();
+    void newLookFolders();
+    void oldLookUnchanged();
     void lookFromItsMap();
 };
 
@@ -410,6 +433,85 @@ void TestAtramentPages::rowsFollowTheModel()
 }
 
 // The look from AtramentView.viewLook: colours, sizes, wide, the folders.
+// The glyphs drawn inside `box` in `colour`; the tallest one's height in `tallest`.
+static int glyphsIn(Harness &h, const at::Rect &box, at::Color colour, float *tallest = nullptr)
+{
+    int n = 0;
+    for (const at::Primitive &p : h.tw.lastScene()->primitives())
+        if (const auto *g = std::get_if<at::MonochromeSprite>(&p); g && g->color == colour && box.contains(g->bounds.center())) {
+            ++n;
+            if (tallest)
+                *tallest = std::max(*tallest, g->bounds.height());
+        }
+    return n;
+}
+
+// The new look, wide (DESIGN.md "Rows"): no line under each row (dividers only between groups); the
+// last change and the backlinks in meta (its size, ink faint).
+void TestAtramentPages::newLookWideRows()
+{
+    Harness h(true, {}, [](PagesLook &l) { newLookFields(l, true); });
+    const PagesLook &look = h.pages().look();
+    QCOMPARE(h.quads(look.divider), 0);
+    QVERIFY2(h.dump().contains(u"today 09:12"_s), qPrintable(h.dump()));
+    // ("today 09:12" in ink faint, smaller than the old look's text; "3" too.)
+    Harness old;
+    QCOMPARE(old.quads(old.pages().look().divider), 3);
+    float meta = 0;
+    float text = 0;
+    QVERIFY(glyphsIn(h, h.part(0, PagesView::Part::Modified), look.faint, &meta) >= 9);
+    QVERIFY(glyphsIn(old, old.part(0, PagesView::Part::Modified), old.pages().look().muted, &text) >= 9);
+    QVERIFY2(meta < text, qPrintable(u"meta %1, text %2"_s.arg(meta).arg(text)));
+    QCOMPARE(glyphsIn(h, h.part(0, PagesView::Part::Backlinks), look.faint), 1);
+}
+
+// The new look, narrow: the last change at the title's line's end in meta; the details line the
+// folder, the links and the tags.
+void TestAtramentPages::newLookNarrowRows()
+{
+    Harness h(false, {}, [](PagesLook &l) { newLookFields(l, true); });
+    const QString dump = h.dump();
+    QVERIFY2(dump.contains(u"Projekty · 3 link(s) · #remont #dom"_s), qPrintable(dump));
+    QVERIFY2(!dump.contains(u"Projekty · today 09:12"_s), qPrintable(dump));
+    QVERIFY2(dump.contains(u"journals · 1 link(s)"_s), qPrintable(dump));
+    // No icon before the title, as the old narrow row.
+    QCOMPARE(h.part(0, PagesView::Part::Title).left(), h.part(0, PagesView::Part::Row).left() + 12);
+    const at::Rect title = h.part(0, PagesView::Part::Title);
+    const at::Rect modified = h.part(0, PagesView::Part::Modified);
+    QVERIFY(!modified.isEmpty());
+    QVERIFY(std::abs(modified.center().y - title.center().y) < 1.0f);
+    QVERIFY(modified.left() >= title.right() - 0.5f);
+    QVERIFY(modified.right() <= h.part(0, PagesView::Part::Row).right() - 12 + 0.5f);
+    QVERIFY(glyphsIn(h, modified, h.pages().look().faint) >= 9);
+}
+
+// The new look's folders: the icon and the count in ink faint, the count in meta with no pill; a
+// thin line between the folders and the pages (two groups).
+void TestAtramentPages::newLookFolders()
+{
+    Harness h(true, folders(), [](PagesLook &l) { newLookFields(l, true); });
+    const PagesLook &look = h.pages().look();
+    QVERIFY(h.node(at::Role::ListItem, u"Projekty, 12 page(s)"));
+    QCOMPARE(h.quads(look.hover), 0); // (no pill)
+    QCOMPARE(h.quads(look.divider), 1);
+    const at::AccessibilityNode *journals = h.node(at::Role::ListItem, u"journals, 30 page(s)");
+    QVERIFY(journals);
+    QCOMPARE(glyphsIn(h, journals->bounds, look.faint), 2); // ("30")
+    Harness old(true, folders());
+    QCOMPARE(old.quads(old.pages().look().hover), 2);
+}
+
+// With the new look off its fields change nothing: the same frame as a look without them.
+void TestAtramentPages::oldLookUnchanged()
+{
+    for (const bool wide : {true, false}) {
+        Harness before(wide, folders());
+        Harness after(wide, folders(), [](PagesLook &l) { newLookFields(l, false); });
+        QVERIFY(before.tw.lastScene()->primitives() == after.tw.lastScene()->primitives());
+        QCOMPARE(after.dump(), before.dump());
+    }
+}
+
 void TestAtramentPages::lookFromItsMap()
 {
     const PagesLook look = PagesLook::fromMap({{u"text"_s, QColor(u"#102030"_s)},
@@ -421,6 +523,9 @@ void TestAtramentPages::lookFromItsMap()
                                                {u"wide"_s, false},
                                                {u"folders"_s, folders()},
                                                {u"journalsFolder"_s, u"Dziennik"_s},
+                                               {u"newLook"_s, true},
+                                               {u"metaSize"_s, 11},
+                                               {u"metaFamily"_s, u"Brulion Mono"_s},
                                                {u"uiFamily"_s, u"Brulion Inter"_s}});
     QCOMPARE(look.text, at::rgb(0x102030));
     QCOMPARE(look.tag, at::rgb(0x405060));
@@ -432,7 +537,11 @@ void TestAtramentPages::lookFromItsMap()
     QCOMPARE(look.folders.size(), 2);
     QCOMPARE(look.journalsFolder, u"Dziennik"_s);
     QCOMPARE(look.uiFamily, std::u16string(u"Brulion Inter"));
+    QVERIFY(look.newLook);
+    QCOMPARE(look.metaSize, 11.0f);
+    QCOMPARE(look.metaFamily, std::u16string(u"Brulion Mono"));
     QVERIFY(PagesLook::fromMap({}).wide);
+    QVERIFY(!PagesLook::fromMap({}).newLook);
 }
 
 QTEST_MAIN(TestAtramentPages)

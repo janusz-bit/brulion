@@ -73,9 +73,17 @@ struct PagesLook {
     // ({"journals": "Dziennik", "templates": "Szablony"}; empty: shown as they are).
     QVariantMap folderNames;
     std::u16string uiFamily;
+    // The new look (Theme.newLook; DESIGN.md "Rows (menu-sheet style)", docs/REDESIGN.md "Screens →
+    // All pages"): the last change and the counts in meta (ink faint, its size and font), a page's
+    // last change at its title's line's end when narrow, no line under each row but one between the
+    // folders and the pages, a folder's count without its pill; off, the fields below are not read.
+    bool newLook = false;
+    float metaSize = 11;       // Theme.textXs
+    std::u16string metaFamily; // Theme.fontMono
 
     // From AtramentView.viewLook: its fields by name (the colours, the sizes, wide, folders,
-    // journalsFolder, folderNames, uiFamily; `systemFolders`: folderNames are systemFolderNames()).
+    // journalsFolder, folderNames, uiFamily; `systemFolders`: folderNames are systemFolderNames();
+    // the new look's newLook, metaSize, metaFamily).
     static PagesLook fromMap(const QVariantMap &look);
 };
 
@@ -116,8 +124,9 @@ public:
     RowData rowData(int row) const;
     // "#a #b" of a page's tags.
     static QString tagsText(const QStringList &tags);
-    // A narrow row's details: the folder, the change, "N links", the tags, the empty ones left out.
-    static QString detailsText(const RowData &d, const QVariantMap &folderNames = {});
+    // A narrow row's details: the folder, the change (unless `withChange` is off: the new look's at
+    // the title's line), "N links", the tags, the empty ones left out.
+    static QString detailsText(const RowData &d, const QVariantMap &folderNames = {}, bool withChange = true);
 
 private:
     atrament::AnyElement renderRow(std::size_t row);
@@ -125,11 +134,15 @@ private:
     atrament::AnyElement narrowLines(int row, const RowData &d, atrament::Color match);
     atrament::AnyElement titleLine(int row, const RowData &d, atrament::Color match, float size, bool icon);
     atrament::AnyElement column(int row, Part part, float width, const QString &text, atrament::Color colour,
-                                bool alignRight = false);
+                                bool alignRight = false, bool inMeta = false);
+    atrament::Div meta(atrament::Div &&e) const;
+    atrament::AnyElement newLookTitleLine(int row, const RowData &d, atrament::Color match);
+    atrament::AnyElement folderCount(int pages) const;
     atrament::AnyElement folders();
     atrament::AnyElement folderRow(const QVariantMap &folder);
     atrament::AnyElement tracker(int row, Part part) { return m_parts.tracker(row, part, part == Part::Row); }
     atrament::Div rowActions(atrament::Div &&line, int r) const;
+    bool underlined(bool current) const;
     bool keyDown(const atrament::KeyDownEvent &e, atrament::Context<PagesView> &cx);
     bool openCurrent(const atrament::Modifiers &m) const;
     void act(const QString &action, const QVariantMap &args) const;

@@ -38,7 +38,10 @@ constexpr SizeField<PagesLook> kSizes[] = {{"textSize", &PagesLook::textSize},
                                            {"rowHeightTwoLine", &PagesLook::rowHeightTwoLine},
                                            {"sideMargin", &PagesLook::sideMargin},
                                            {"bottomMargin", &PagesLook::bottomMargin},
-                                           {"radius", &PagesLook::radius}};
+                                           {"radius", &PagesLook::radius},
+                                           {"metaSize", &PagesLook::metaSize}};
+constexpr FlagField<PagesLook> kFlags[] = {{"wide", &PagesLook::wide}, {"newLook", &PagesLook::newLook}};
+constexpr TextField<PagesLook> kTexts[] = {{"metaFamily", &PagesLook::metaFamily}};
 
 // The wide layout's fixed columns (AllPagesView's `columns`): the folder 18 % of the row, the change
 // 150 px, the backlinks 64, the tags 22 %; the title has the rest.
@@ -49,6 +52,12 @@ struct Columns {
         return {std::round(rowWidth * 0.18f), 150, 64, std::round(rowWidth * 0.22f)};
     }
 };
+
+// A page's backlinks as its column shows them ("–" for none).
+QString backlinksText(const PagesView::RowData &d)
+{
+    return d.backlinks > 0 ? QString::number(d.backlinks) : u"–"_s;
+}
 
 } // namespace
 
@@ -73,8 +82,7 @@ QVariantMap systemFolderNames(const QString &journalsFolder)
 
 PagesLook PagesLook::fromMap(const QVariantMap &map)
 {
-    PagesLook look = lookFrom(map, kColors, kSizes);
-    look.wide = map.value(u"wide"_s, true).toBool();
+    PagesLook look = lookFrom(map, kColors, kSizes, kFlags, kTexts);
     look.folders = map.value(u"folders"_s).toList();
     look.journalsFolder = map.value(u"journalsFolder"_s).toString();
     look.folderNames = map.value(u"systemFolders"_s).toBool() ? systemFolderNames(look.journalsFolder)
@@ -126,10 +134,10 @@ QString PagesView::tagsText(const QStringList &tags)
     return tags.isEmpty() ? QString() : u"#"_s + tags.join(u" #"_s);
 }
 
-QString PagesView::detailsText(const RowData &d, const QVariantMap &folderNames)
+QString PagesView::detailsText(const RowData &d, const QVariantMap &folderNames, bool withChange)
 {
-    QStringList parts{shownFolder(d.folder, folderNames), d.modified, d.backlinks > 0 ? viewWords("%n link(s)", d.backlinks) : QString(),
-                      tagsText(d.tags)};
+    QStringList parts{shownFolder(d.folder, folderNames), withChange ? d.modified : QString(),
+                      d.backlinks > 0 ? viewWords("%n link(s)", d.backlinks) : QString(), tagsText(d.tags)};
     parts.removeAll(QString());
     return parts.join(u" · "_s);
 }
@@ -204,12 +212,18 @@ at::AnyElement PagesView::renderRow(std::size_t row)
             .cursorPointer();
     return rowActions(std::move(line), r)
             .child(m_look.wide ? wideColumns(r, d, match) : narrowLines(r, d, match))
-            // (Wide: a thin line along the row's bottom, inside it, as the delegate's.)
-            .when(m_look.wide && !current,
+            .when(underlined(current),
                   [this](at::Div &&e) {
                       return std::move(e).child(at::div().absolute().left(0).right(0).bottom(0).h(1).bg(m_look.divider));
                   })
             .child(tracker(r, Part::Row));
+}
+
+// Whether a row has a thin line along its bottom: wide, inside it, as the delegate's (not the
+// current row's); the new look's none (DESIGN.md "Rows": dividers only between groups).
+bool PagesView::underlined(bool current) const
+{
+    return m_look.wide && !current && !m_look.newLook;
 }
 
 // What a page's row does: a click opens it (Ctrl: a new tab), a middle click in a new tab, a right
@@ -244,13 +258,25 @@ at::AnyElement PagesView::wideColumns(int row, const RowData &d, at::Color match
             .wFull()
             .child(at::div().flex1().minW(0).px(8).child(titleLine(row, d, match, m_look.textSize, true)))
             .child(column(row, Part::Folder, c.folder, shownFolder(d.folder, m_look.folderNames), m_look.muted))
-            .child(column(row, Part::Modified, c.modified, d.modified, m_look.muted))
-            .child(column(row, Part::Backlinks, c.backlinks, d.backlinks > 0 ? QString::number(d.backlinks) : u"–"_s,
-                          d.backlinks > 0 ? m_look.text : m_look.faint, true))
+            // (The new look: the change and the backlinks in meta.)
+            .child(column(row, Part::Modified, c.modified, d.modified, m_look.muted, false, m_look.newLook))
+            .child(column(row, Part::Backlinks, c.backlinks, backlinksText(d), d.backlinks > 0 ? m_look.text : m_look.faint,
+                          true, m_look.newLook))
             .child(column(row, Part::Tags, c.tags, tagsText(d.tags), m_look.tag));
 }
 
-// Narrow: the title over one line of details.
+// The new look's meta: its size, its font (the numbers' and times' voice, DESIGN.md "Typography"),
+// ink faint.
+at::Div PagesView::meta(at::Div &&e) const
+{
+    return std::move(e)
+            .textSize(m_look.metaSize)
+            .textColor(m_look.faint)
+            .when(!m_look.metaFamily.empty(), [this](at::Div &&d) { return std::move(d).fontFamily(m_look.metaFamily); });
+}
+
+// Narrow: the title over one line of details (the new look: the last change at the title's line's
+// end).
 at::AnyElement PagesView::narrowLines(int row, const RowData &d, at::Color match)
 {
     return at::div()
@@ -258,14 +284,27 @@ at::AnyElement PagesView::narrowLines(int row, const RowData &d, at::Color match
             .gap(2)
             .wFull()
             .minW(0)
-            .child(titleLine(row, d, match, m_look.largeSize, false))
+            .child(m_look.newLook ? newLookTitleLine(row, d, match) : titleLine(row, d, match, m_look.largeSize, false))
             .child(at::div()
                            .textSize(m_look.smallSize)
                            .textColor(m_look.muted)
                            .flexCol()
                            .lineClamp(1)
                            .whitespaceNowrap()
-                           .child(at::text(u16View(detailsText(d, m_look.folderNames)))));
+                           .child(at::text(u16View(detailsText(d, m_look.folderNames, !m_look.newLook)))));
+}
+
+// The new look's narrow title line: the title, then the last change in meta (never cut: the title
+// is).
+at::AnyElement PagesView::newLookTitleLine(int row, const RowData &d, at::Color match)
+{
+    at::Div line = at::div().flexRow().itemsCenter().gap(8).wFull().minW(0).child(
+            at::div().flex1().minW(0).child(titleLine(row, d, match, m_look.largeSize, false)));
+    if (d.modified.isEmpty())
+        return std::move(line);
+    return std::move(line).child(meta(at::div().relative().flexShrink0().whitespaceNowrap())
+                                         .child(at::text(u16View(d.modified)))
+                                         .child(tracker(row, Part::Modified)));
 }
 
 // The page's icon (a daily note's calendar; wide only, as the delegate's fallback) and title with
@@ -290,10 +329,11 @@ at::AnyElement PagesView::titleLine(int row, const RowData &d, at::Color match, 
             .child(tracker(row, Part::Title));
 }
 
-// A fixed column: its text on one line, cut at its width with "…".
-at::AnyElement PagesView::column(int row, Part part, float width, const QString &text, at::Color colour, bool alignRight)
+// A fixed column: its text on one line, cut at its width with "…" (`inMeta`: in meta).
+at::AnyElement PagesView::column(int row, Part part, float width, const QString &text, at::Color colour, bool alignRight,
+                                 bool inMeta)
 {
-    return at::div()
+    at::Div cell = at::div()
             .relative()
             .w(width)
             .flexShrink0()
@@ -303,9 +343,8 @@ at::AnyElement PagesView::column(int row, Part part, float width, const QString 
             .textColor(colour)
             .flexCol() // (the text as wide as the column: cut there with "…")
             .lineClamp(1)
-            .whitespaceNowrap()
-            .child(at::text(u16View(text)))
-            .child(tracker(row, part));
+            .whitespaceNowrap();
+    return (inMeta ? meta(std::move(cell)) : std::move(cell)).child(at::text(u16View(text))).child(tracker(row, part));
 }
 
 // The folder's subfolders (the list's header): "Folders", then each.
@@ -321,6 +360,9 @@ at::AnyElement PagesView::folders()
                                                              .child(at::text(u16View(viewWords("Folders")))));
     for (const QVariant &f : m_look.folders)
         std::move(header).child(folderRow(f.toMap()));
+    // (The new look: a thin line between the folders and the pages, two groups.)
+    if (m_look.newLook)
+        std::move(header).child(at::div().mt(8).mx(m_look.sideMargin).h(1).bg(m_look.divider));
     return std::move(header);
 }
 
@@ -359,17 +401,26 @@ at::AnyElement PagesView::folderRow(const QVariantMap &folder)
                          })
             .onLongPress([menu](at::Point p, at::Window &, at::App &) { menu(p); })
             .child(editor::atr::iconElement(path == m_look.journalsFolder ? u"calendar-days"_s : u"folder"_s, 18,
-                                            m_look.muted))
+                                            m_look.newLook ? m_look.faint : m_look.muted))
             .child(at::div().flex1().minW(0).flexCol().lineClamp(1).whitespaceNowrap().child(at::text(u16View(name))))
-            // (BListItem's count: a small pill.)
-            .child(at::div()
-                           .px(7)
-                           .py(1)
-                           .roundedFull()
-                           .bg(m_look.hover)
-                           .textSize(m_look.smallSize)
-                           .textColor(m_look.muted)
-                           .child(at::text(u16View(QString::number(pages)))));
+            .child(folderCount(pages));
+}
+
+// A folder's count: BListItem's small pill; the new look's in meta (DESIGN.md "Rows": a trailing
+// count).
+at::AnyElement PagesView::folderCount(int pages) const
+{
+    const QString count = QString::number(pages);
+    if (m_look.newLook)
+        return meta(at::div().px(7)).child(at::text(u16View(count)));
+    return at::div()
+            .px(7)
+            .py(1)
+            .roundedFull()
+            .bg(m_look.hover)
+            .textSize(m_look.smallSize)
+            .textColor(m_look.muted)
+            .child(at::text(u16View(count)));
 }
 
 // ↓ / ↑ move the current page (↑ on the first: back to the filter), Enter opens it (Ctrl: in the

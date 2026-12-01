@@ -48,7 +48,12 @@ AtramentView {
         // "templates", as Logseq names them) in the interface's language, as the sidebar shows them
         // (views/atrament/pagesview.h systemFolderNames()).
         systemFolders: Theme.newLook,
-        uiFamily: Theme.fontUi
+        uiFamily: Theme.fontUi,
+        // (The new look, Theme.newLook — DESIGN.md "Rows (menu-sheet style)", docs/REDESIGN.md
+        // "Screens → All pages": its fields from `newLook` on; off, the view reads none of them.)
+        newLook: Theme.newLook,
+        metaSize: Theme.textXs,
+        metaFamily: Theme.fontMono
     })
     Accessible.role: Accessible.List
     Accessible.name: qsTr("Pages")
