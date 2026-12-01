@@ -1860,7 +1860,15 @@ bench's 88 hand-written tasks and 12 fewer of its 245 generated ones (four attem
 noise) and read no fewer tokens in all — more requests, four times the failed calls. Brulion
 Assistant 1.7B keeps its twelve tools and results of 12 000 characters: given 4 000 it answered from
 a long page's first part instead of reading on with `from` (docs/PERFORMANCE.md "The tool sets and
-the results' length").
+the results' length"). A page longer than their 12 000 characters (its `read_page` has no `from`)
+comes to the two of them as its excerpt instead of its beginning: the beginning (a quarter of it),
+the end (some 15 %) and the lines with the words of the user's question — a word of few of the
+page's lines first, one on many of them (a log's own title, a question's "kiedy", "what") left out
+—, each with the heading just above it and the 600 bytes after it, in the page's order, "[…]"
+where some is left out, then "[The page has N characters: shown are its beginning, its end and the
+parts with the question's words.]": Brulion Assistant 1.7B, which never reads on, did 7.4 of the
+eight tasks on pages of some 30 KB instead of 2.3 (docs/PERFORMANCE.md "A long page for a model
+that does not read on").
 
 ### Chat partners
 

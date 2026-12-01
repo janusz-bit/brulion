@@ -1865,6 +1865,31 @@ What that says:
   a twentieth of the tokens written (73 against 1 454 a hand-written task — it does not think) and half
   the requests (2.4 against 5.1).
 
+**A long page for a model that does not read on** (2026-12-01). Brulion Assistant 1.7B never calls
+`read_page` with `from` (it was trained without it), so of a page longer than its results' 12 000
+characters it saw the first 12 000 and nothing else. Eight tasks of `finetune/longer-tasks` on two
+build logs of 29–32 KB (`finetune/longer-pages.py`, Polish and English: the log's last entry, what
+came right after the heat pump, the day the electricity was connected — each past 12 000 bytes —
+and a line a search finds), eight attempts each, the bench's server as above (16 384 tokens, 8
+conversations at once, `--as-app`): the assistant before (`--assistant`, main's script) and with
+its excerpt of a long page (asystent.luau `excerpt()`: the beginning, the end, the lines with the
+question's words and what follows them — docs/EXTENSIONS.md "What each model is given"):
+
+| Brulion Assistant 1.7B | 8 tasks (6 past 12 000) | the 6 past 12 000 | Requests a task | Tokens written in all |
+|---|---|---|---|---|
+| the page's first 12 000 characters | 2.25 | 0.25 | 7.8 | 144 069 |
+| **its excerpt** | **7.4** | **5.5** | **3.5** | **55 598** |
+
++5.1 tasks [+2.5, +7.25] (the mean of the attempts, summed over the tasks; 5 000 resamplings of the
+tasks): the six past 12 000 better, the two searches the same within one attempt in eight (where
+no page is read: 7 of 8 against 8 of 8, the noise of 8 conversations at once). Before, it went round the page — `read_page` again, searches, task
+queries, twice the requests — and answered from what it had ("the exact day isn't recorded"). The
+88 hand-written and 245 generated tasks have no page longer than 3 KB, the eight long ones none
+past 12 000: their requests are the same as before, byte for byte (the excerpt is only for a
+result over the limit). A provider on the network, whose `read_page` has no `from` either, gets
+the same excerpt (not measured here); a model on the device given 4 000 characters still reads on
+with `from`.
+
 **Models of one's own with the assistant** (2026-11-28; the same bench and server,
 `--model-id own --as-app`: each file read as Settings → Add a model file… reads it — its chat format
 and facts from its header — and given what the app gives a model of one's own: the twelve tools,

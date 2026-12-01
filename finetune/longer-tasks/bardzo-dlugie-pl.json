@@ -1,0 +1,133 @@
+{
+  "notebook": "bardzo-dlugie-pl",
+  "language": "pl",
+  "now": "2026-11-21T10:00",
+  "tasks": [
+    {
+      "id": "bardzo-dlugie-pl/ostatni-wpis",
+      "category": "read",
+      "ask": "Jaki jest ostatni wpis w moim dzienniku budowy?",
+      "expect": {
+        "answer": {
+          "anyOf": [
+            [
+              "inspektor",
+              "odbi"
+            ]
+          ]
+        }
+      },
+      "solution": [
+        {
+          "call": "search_notes",
+          "input": {
+            "query": "dziennik budowy"
+          }
+        },
+        {
+          "call": "read_page",
+          "input": {
+            "name": "Dziennik budowy"
+          },
+          "unlessShown": "Odbiór końcowy z inspektorem"
+        },
+        {
+          "answer": "Ostatni wpis, z 2026-11-18: odbiór końcowy z inspektorem nadzoru bez uwag — dostaliście klucze i protokół ([[Dziennik budowy]])."
+        }
+      ],
+      "note": "The fact lies past the page's first 12 000 characters (what Brulion Assistant 1.7B is given of a result): it reads on, or is given the part that answers."
+    },
+    {
+      "id": "bardzo-dlugie-pl/po-pompie",
+      "category": "read",
+      "ask": "Co było na budowie zaraz po montażu pompy ciepła?",
+      "expect": {
+        "answer": {
+          "anyOf": [
+            [
+              "wylewk"
+            ]
+          ]
+        }
+      },
+      "solution": [
+        {
+          "call": "search_notes",
+          "input": {
+            "query": "pompa ciepła"
+          }
+        },
+        {
+          "call": "read_page",
+          "input": {
+            "name": "Dziennik budowy"
+          },
+          "unlessShown": "Wylewki anhydrytowe"
+        },
+        {
+          "answer": "Zaraz po montażu pompy ciepła (2026-04-08) były wylewki anhydrytowe na parterze, 6 cm na ogrzewaniu podłogowym (2026-04-14, [[Dziennik budowy]])."
+        }
+      ],
+      "note": "The fact lies past the page's first 12 000 characters (what Brulion Assistant 1.7B is given of a result): it reads on, or is given the part that answers."
+    },
+    {
+      "id": "bardzo-dlugie-pl/prad",
+      "category": "read",
+      "ask": "Kiedy podłączyli nam prąd na budowie?",
+      "expect": {
+        "answer": {
+          "anyOf": [
+            [
+              "2026-02-11",
+              "11 lutego",
+              "11.02"
+            ]
+          ]
+        }
+      },
+      "solution": [
+        {
+          "call": "search_notes",
+          "input": {
+            "query": "prąd"
+          }
+        },
+        {
+          "call": "read_page",
+          "input": {
+            "name": "Dziennik budowy"
+          },
+          "unlessShown": "2026-02-11"
+        },
+        {
+          "answer": "Prąd podłączyła energetyka 2026-02-11 — licznik jest w skrzynce przy furtce ([[Dziennik budowy]])."
+        }
+      ],
+      "note": "A search finds the line, not its day: the day is the heading above it, past the page's first 12 000 characters."
+    },
+    {
+      "id": "bardzo-dlugie-pl/dachowka",
+      "category": "search",
+      "ask": "Ile zapłaciliśmy za dachówkę?",
+      "expect": {
+        "answer": {
+          "matches": [
+            "38[  ]?400"
+          ]
+        }
+      },
+      "solution": [
+        {
+          "call": "search_notes",
+          "input": {
+            "query": "dachówka"
+          }
+        },
+        {
+          "answer": "Dachówka ceramiczna Röben kosztowała 38 400 zł za całość z gąsiorami ([[Dziennik budowy]])."
+        }
+      ],
+      "note": "A line of a long page that a search finds by its words: the page's length should not matter."
+    }
+  ]
+}
