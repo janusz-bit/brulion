@@ -181,10 +181,14 @@ private Q_SLOTS:
         noRevision.remove(u"revision"_s);
         QVERIFY(!DevicePublication::fromJson(noRevision));
         QJsonObject odd = p.toJson();
-        odd.insert(u"allow"_s, QJsonObject{{u"dev_ok"_s, QJsonArray{u"see"_s}}, {u"bad id!"_s, QJsonArray{u"see"_s}}});
+        odd.insert(u"allow"_s, QJsonObject{{u"dev_ok"_s, QJsonArray{u"see"_s}},
+                                           {u"bad id!"_s, QJsonArray{u"see"_s}},
+                                           {u"*"_s, QJsonArray{u"see"_s, u"steer"_s}}});
         const std::optional<DevicePublication> read = DevicePublication::fromJson(odd);
         QVERIFY(read);
-        QCOMPARE(read->allow.keys(), QStringList{u"dev_ok"_s});
+        QStringList keys = read->allow.keys();
+        keys.sort();
+        QCOMPARE(keys, (QStringList{u"*"_s, u"dev_ok"_s})); // (every device's rule kept, an odd id dropped)
     }
 
     void inboxRequests_data()

@@ -214,7 +214,7 @@ std::optional<DevicePublication> DevicePublication::fromJson(const QJsonObject &
     p.lastActive = dateFrom(o.value("lastActive"_L1));
     const QJsonObject allow = o.value("allow"_L1).toObject();
     for (auto it = allow.begin(); it != allow.end() && p.allow.size() < MaxDevices; ++it)
-        if (validId(it.key()))
+        if (validId(it.key()) || it.key() == u"*")
             p.allow.insert(it.key(), scopesOf(it.value()));
     return p;
 }
