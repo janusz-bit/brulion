@@ -7,6 +7,17 @@ brulion: document
 
 Tu znajdziesz zmiany w każdej wersji Brulionu, od najnowszej. Pełne opisy wydań z plikami do pobrania są na GitHubie: https://github.com/janusz-bit/brulion/releases
 
+## 0.36.2 — 1 grudnia 2026
+
+**Poprawki**
+- Wersje 0.36.0 i 0.36.1 dostały tagi, ale nie zostały opublikowane: testy wydania używały stałych listopadowych dat, a kolejność startu aplikacji zależała od buildu. Zapisane miejsce w dzienniku czeka teraz na swój dzień, a kolejność startu zgadza się z buildem (także z paczką Nix).
+- Zadania i Wszystkie strony na telefonie mają w nowym wyglądzie jeden pasek, a chipy znikają na jego końcu; najbliższe przypomnienie i czas do niego pojawiają się w pasku stanu na bursztynowo, z przyciskiem do notatki.
+- Szukanie w nowym wyglądzie pogrubia trafienie kolorem atramentu, nie koralu; dzień kalendarza używa zdania „Plan dnia”; czcionki dodane po pierwszej klatce docierają do list Atramentu i sondy strony w przeglądarce.
+- Aplikacja na Windows startuje przez własną platformę Win32 Atramentu z własną pętlą zdarzeń; na Androidzie biblioteka idzie za kolejnością startu buildu, a naciśnięcie przycisku nie przerywa kliknięcia, gdy przesuwa się fokus.
+
+**Uwaga**
+- To pierwsza opublikowana wersja 0.36. Tagi 0.36.0 i 0.36.1 zatrzymał ten sam test z listopadowymi datami.
+
 ## 0.36.1 — 1 grudnia 2026
 
 **Nowe**

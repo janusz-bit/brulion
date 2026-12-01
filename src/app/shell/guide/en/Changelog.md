@@ -7,6 +7,17 @@ brulion: document
 
 Here you'll find what changed in every version of Brulion, newest first. Full release notes with downloads are on GitHub: https://github.com/janusz-bit/brulion/releases
 
+## 0.36.2 — December 1, 2026
+
+**Fixes**
+- 0.36.0 and 0.36.1 were tagged but not published: the release tests used fixed November dates and the app's start order differed between builds. A saved journal place now waits for its day, and the start order matches the build (Nix included).
+- Tasks and All pages on a phone keep one row of chrome in the new look, with chips that fade at its end; the next reminder and how soon it is appear in the status bar in amber, with a button to its note.
+- Search in the new look bolds a match in ink, not coral; Calendar's day uses the sentence-case "Plan dnia"; fonts added after the first frame reach Atrament's lists and the browser's page probe.
+- The Windows app starts through Atrament's Win32 platform with its own event loop; on Android the library follows the build's start order and a button press no longer cancels a click while the focus moves.
+
+**Note**
+- This is the first published version of 0.36. The tags of 0.36.0 and 0.36.1 were stopped by the same test with November's dates.
+
 ## 0.36.1 — December 1, 2026
 
 **New**
