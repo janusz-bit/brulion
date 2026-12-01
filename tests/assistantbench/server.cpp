@@ -569,9 +569,17 @@ ai::LocalRunner::Result ServerRunner::generate(const ai::local::Prompt &prompt, 
     const int room = m_contextTokens - r.promptTokens;
     const int most = params.maxTokens > 0 ? std::min(params.maxTokens, room) : room;
     // (The server answers when the whole answer is written: as long as the app gives a model.)
-    const std::optional<QJsonObject> answer =
-            post(u"/completion"_s, completionBody(promptTokens, most, prompt, params, *m_vocabulary),
-                 params.timeoutMs > 0 ? params.timeoutMs : ai::TimeoutMs, &r.error);
+    QJsonObject body = completionBody(promptTokens, most, prompt, params, *m_vocabulary);
+    const int timeoutMs = params.timeoutMs > 0 ? params.timeoutMs : ai::TimeoutMs;
+    std::optional<QJsonObject> answer = post(u"/completion"_s, body, timeoutMs, &r.error);
+    if (!answer && body.contains(u"grammar"_s) && r.error.contains(u"empty grammar stack"_s)) {
+        // A grammar with nowhere left to go: the app's runner writes on without it
+        // (ai/llamarunner.cpp), llama-server fails the request — asked again without it.
+        for (const QString &key : {u"grammar"_s, u"grammar_lazy"_s, u"grammar_triggers"_s})
+            body.remove(key);
+        r.error.clear();
+        answer = post(u"/completion"_s, body, timeoutMs, &r.error);
+    }
     if (!answer || !readAnswer(*answer, prompt.stops, &r))
         return r;
     m_lastPrompt = asked;
