@@ -76,7 +76,8 @@ if(BRULION_BASH AND TARGET brulion-atrament)
     add_test(NAME tst_scripts_startup_order_atrament
              COMMAND ${BRULION_BASH} ${CMAKE_CURRENT_SOURCE_DIR}/tst_startup_order_atrament.sh
                      ${PROJECT_SOURCE_DIR}/scripts/startup-order.py $<TARGET_FILE:brulion-atrament>
-                     ${PROJECT_SOURCE_DIR}/cmake/startup-order-atrament.txt)
+                     ${PROJECT_SOURCE_DIR}/cmake/startup-order-atrament.txt
+                     "${CMAKE_BUILD_TYPE} ${CMAKE_SYSTEM_PROCESSOR}")
     set_tests_properties(tst_scripts_startup_order_atrament PROPERTIES SKIP_RETURN_CODE 77)
 endif()
 

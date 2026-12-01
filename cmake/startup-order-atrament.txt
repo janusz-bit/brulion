@@ -2,6 +2,7 @@
 # libbrulionatrament.so): what its start runs (lld's --symbol-ordering-file; cmake/BrulionSize.cmake).
 # Written by scripts/startup-order.py --atrament — do not edit; a name the program no longer has is
 # skipped.
+# build: Debug x86_64
 main
 _ZN12_GLOBAL__N_115connectPlatformEv
 _ZNSt8functionIFbNSt6chrono8durationIlSt5ratioILl1ELl1000EEEEEEC2IZ4mainE3$_0vEEOT_

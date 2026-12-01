@@ -36,6 +36,7 @@ release; valgrind comes from `nix shell nixpkgs#valgrind` when it is not install
 import argparse
 import json
 import os
+import platform
 import re
 import shutil
 import signal
@@ -199,6 +200,23 @@ ATRAMENT_HEADER = """\
 """
 
 
+def build_of(binary):
+    """The build a binary comes from, as "<CMAKE_BUILD_TYPE> <CMAKE_SYSTEM_PROCESSOR>" (its
+    CMakeCache.txt, in a folder above it): an order names the functions of one kind of build —
+    another's inlines and clones differ."""
+    folder = os.path.dirname(os.path.abspath(binary))
+    while folder != os.path.dirname(folder):
+        cache = os.path.join(folder, "CMakeCache.txt")
+        if os.path.exists(cache):
+            values = dict(re.findall(r"^(CMAKE_BUILD_TYPE|CMAKE_SYSTEM_PROCESSOR|CMAKE_HOST_SYSTEM_PROCESSOR):[A-Z]+=(.*)$",
+                                     open(cache, errors="replace").read(), re.M))
+            # (Not in the cache unless cross-compiling: the processor of the machine that built it.)
+            arch = values.get("CMAKE_SYSTEM_PROCESSOR") or values.get("CMAKE_HOST_SYSTEM_PROCESSOR") or platform.machine()
+            return ("%s %s" % (values.get("CMAKE_BUILD_TYPE", ""), arch)).strip()
+        folder = os.path.dirname(folder)
+    return ""
+
+
 def headless_sway(work):
     """A headless sway (wlroots: pixman, no input devices) in a runtime folder of its own: (process,
     environment for its clients)."""
@@ -322,6 +340,8 @@ def main():
                          % (len(first), atrament))
             with open(args.out, "w") as f:
                 f.write(ATRAMENT_HEADER)
+                # (What tst_scripts_startup_order_atrament compares a build with: only one like it.)
+                f.write("# build: %s\n" % build_of(atrament))
                 f.write("\n".join(first) + "\n")
             print("%s: the start %d functions (%.1f MB)" % (os.path.relpath(args.out, ROOT), len(first),
                                                            sum(functions[n][1] for n in first) / 1e6))
