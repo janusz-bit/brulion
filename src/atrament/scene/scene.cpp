@@ -1,10 +1,13 @@
 #include "scene/scene.h"
 
+#include "base/hash.h"
+
 #include <algorithm>
 #include <atomic>
 #include <cmath>
 #include <functional>
 #include <unordered_map>
+#include <utility>
 
 namespace brulion::atrament {
 
@@ -53,14 +56,25 @@ Rect visibleBounds(const Primitive &p)
     return primitiveBounds(p).intersected(mask.bounds);
 }
 
-// Equal primitives hash alike (their kind and bounds; equality settles the rest).
+// Equal primitives hash alike (their kind and bounds; equality settles the rest). hashFloat, not
+// std::hash<float>: libstdc++'s is a call to _Hash_bytes, a tenth of a keystroke's frame.
 std::size_t primitiveHash(const Primitive &p)
 {
     const Rect b = primitiveBounds(p);
-    std::size_t h = p.index();
+    std::uint64_t h = hashCombine(kHashSeed, p.index());
     for (const float v : {b.left(), b.top(), b.width(), b.height()})
-        h = h * 1000003u ^ std::hash<float>{}(v);
-    return h;
+        h = hashFloat(v, h);
+    return std::size_t(h);
+}
+
+// How many primitives two scenes share in order at their start, and then at their end (never
+// overlapping the start).
+std::pair<std::size_t, std::size_t> sharedEnds(const std::vector<Primitive> &a, const std::vector<Primitive> &b)
+{
+    const auto shorter = std::ptrdiff_t(std::min(a.size(), b.size()));
+    const auto head = std::mismatch(a.begin(), a.begin() + shorter, b.begin()).first - a.begin();
+    const auto tail = std::mismatch(a.rbegin(), a.rbegin() + (shorter - head), b.rbegin()).first - a.rbegin();
+    return {std::size_t(head), std::size_t(tail)};
 }
 
 } // namespace
@@ -76,13 +90,21 @@ Rect Scene::bounds() const
 Rect sceneDamage(const Scene &before, const Scene &after)
 {
     const std::vector<Primitive> &earlier = before.primitives();
+    const std::vector<Primitive> &later = after.primitives();
+    // Two frames mostly share a start and an end in the same order (a keystroke changes a row in
+    // the middle): those pair up as they are; only what lies between is matched by value. Pairing
+    // equal primitives in any order leaves the same unmatched ones, so the damage is the same.
+    const auto [head, tail] = sharedEnds(earlier, later);
+    const std::size_t earlierEnd = earlier.size() - tail;
+    const std::size_t laterEnd = later.size() - tail;
     std::unordered_multimap<std::size_t, std::size_t> byHash;
-    byHash.reserve(earlier.size());
-    for (std::size_t i = 0; i < earlier.size(); ++i)
+    byHash.reserve(earlierEnd - head);
+    for (std::size_t i = head; i < earlierEnd; ++i)
         byHash.emplace(primitiveHash(earlier[i]), i);
     std::vector<bool> matched(earlier.size(), false);
     Rect damage;
-    for (const Primitive &p : after.primitives()) {
+    for (std::size_t k = head; k < laterEnd; ++k) {
+        const Primitive &p = later[k];
         const auto [first, last] = byHash.equal_range(primitiveHash(p));
         const auto same =
                 std::find_if(first, last, [&](const auto &e) { return !matched[e.second] && earlier[e.second] == p; });
@@ -91,7 +113,7 @@ Rect sceneDamage(const Scene &before, const Scene &after)
         else
             damage = damage.united(visibleBounds(p));
     }
-    for (std::size_t i = 0; i < earlier.size(); ++i)
+    for (std::size_t i = head; i < earlierEnd; ++i)
         if (!matched[i])
             damage = damage.united(visibleBounds(earlier[i]));
     return damage;

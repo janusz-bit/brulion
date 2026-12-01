@@ -48,6 +48,7 @@ private Q_SLOTS:
     void damageWhateverTheOrder();
     void damageOfNewAndGonePrimitivesCutByTheirMasks();
     void damageOfEveryKind();
+    void damageOfAChangeAmidManyKeptInOrder();
 };
 
 void TestAtramentScene::atlasInsertsOnce()
@@ -297,6 +298,42 @@ void TestAtramentScene::damageOfNewAndGonePrimitivesCutByTheirMasks()
     QCOMPARE(sceneDamage(sceneOf({kept}), sceneOf({kept, added})), added.bounds);
     QCOMPARE(sceneDamage(sceneOf({kept, gone}), sceneOf({kept})), (Rect{{100, 100}, {20, 20}}));
     QCOMPARE(sceneDamage(sceneOf({gone, kept}), sceneOf({kept})), (Rect{{100, 100}, {20, 20}})); // (the first gone)
+}
+
+// A frame like the one before but for a row in the middle (a keystroke): many primitives kept in
+// order before and after it; only the changed, added and gone ones count, and the ones between
+// that only swapped places do not.
+void TestAtramentScene::damageOfAChangeAmidManyKeptInOrder()
+{
+    std::vector<Quad> rows;
+    for (int i = 0; i < 200; ++i)
+        rows.push_back(quad({{0, float(i) * 4}, {100, 3}}, rgb(0x101010 * (i % 8)))); // (inside the mask)
+    const auto sceneFrom = [](const std::vector<Quad> &quads) {
+        Scene s;
+        for (const Quad &q : quads)
+            s.insert(q);
+        return s;
+    };
+    const Scene before = sceneFrom(rows);
+    std::vector<Quad> typed = rows;
+    typed[100].background = Background::solid(rgb(0xff0000));          // changed
+    typed.insert(typed.begin() + 101, quad({{0, 401}, {50, 3}}, rgb(0)));   // added
+    std::swap(typed[98], typed[99]);                                    // the same, swapped
+    typed.erase(typed.begin() + 150);                                   // gone (row 149)
+    QCOMPARE(sceneDamage(before, sceneFrom(typed)), (Rect{{0, 400}, {100, 199}}));
+    QCOMPARE(sceneDamage(sceneFrom(typed), before), (Rect{{0, 400}, {100, 199}}));
+    // Fewer at the end, more at the start: the scenes' ends never overlap.
+    std::vector<Quad> shorter(rows.begin(), rows.begin() + 10);
+    QCOMPARE(sceneDamage(before, sceneFrom(shorter)), (Rect{{0, 40}, {100, 759}}));
+    std::vector<Quad> doubled = {rows[0]};
+    doubled.insert(doubled.end(), rows.begin(), rows.end());
+    QCOMPARE(sceneDamage(before, sceneFrom(doubled)), rows[0].bounds);
+    // −0 and +0 are equal (operator==), so they hash alike: amid other primitives, out of order.
+    const Quad positive = quad({{0, 0}, {10, 10}}, rgb(0xff0000));
+    Quad negative = positive;
+    negative.bounds.origin = {-0.0f, -0.0f};
+    const Quad other = quad({{20, 0}, {10, 10}}, rgb(0x00ff00));
+    QVERIFY(sceneDamage(sceneOf({other, positive, other}), sceneOf({other, other, negative})).isEmpty());
 }
 
 // Every kind compared by all its values: one value changed is a change.
