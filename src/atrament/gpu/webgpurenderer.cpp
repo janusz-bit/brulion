@@ -11,6 +11,10 @@
 #define ATRAMENT_WGPU_NATIVE 1
 #endif
 
+#if defined(__EMSCRIPTEN__)
+#include <emscripten.h>
+#endif
+
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -238,6 +242,10 @@ void WebGpuDevice::createAsync(Created done)
         }
     };
     auto *job = new Job{std::unique_ptr<WebGpuDevice>(new WebGpuDevice), std::move(done)};
+    // A browser with no WebGPU at all (Firefox and Safari before theirs): emdawnwebgpu's
+    // requestAdapter would throw on the missing navigator.gpu and never answer.
+    if (!EM_ASM_INT({ return typeof navigator != 'undefined' && !!navigator.gpu; }))
+        return job->finish("no WebGPU in this browser (no navigator.gpu)");
     Handles &h = *job->device->m_handles;
     h.instance = wgpuCreateInstance(nullptr);
     if (!h.instance)
