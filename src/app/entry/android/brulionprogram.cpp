@@ -10,6 +10,8 @@
 #include "qtloop/qtdispatcher.h"
 
 #include <QCoreApplication>
+#include <QLocale>
+#include <QTranslator>
 
 #include <android/log.h>
 
@@ -30,6 +32,25 @@ void ensureQt()
     new QCoreApplication(argc, argv);
 }
 
+// The app's words in the view's language (Locale.getDefault: the system's or the app's own, Android
+// 13's per-app language), from its translations (":/i18n/brulion_<lang>.qm"); loaded again when a
+// view starts in another.
+void useLanguage(const std::string &tag)
+{
+    static QTranslator *translator = nullptr;
+    static std::string loaded;
+    if (translator && loaded == tag)
+        return;
+    if (translator)
+        QCoreApplication::removeTranslator(translator);
+    else
+        translator = new QTranslator; // (the process's)
+    loaded = tag;
+    if (translator->load(QLocale(QString::fromStdString(tag)),
+                         QStringLiteral("brulion"), QStringLiteral("_"), QStringLiteral(":/i18n")))
+        QCoreApplication::installTranslator(translator);
+}
+
 // The notebook (for now the app's own folder: the system's picker comes with the shell), the
 // device's state and settings under the app's private files; the fonts from the APK's assets.
 app::AppStart startOf(const AndroidStart &s)
@@ -39,6 +60,7 @@ app::AppStart startOf(const AndroidStart &s)
     start.dataDir = s.filesDir + "/data";
     start.configDir = s.filesDir + "/config";
     start.locale = s.locale;
+    start.touch = true; // (a phone: its words tap)
     start.savedState = s.savedState;
     start.loadFonts = [assets = s.assets](FontCollection &fonts) {
         addFontsFromAssets(fonts, assets, "fonts/ui");
@@ -57,10 +79,17 @@ public:
             return;
         }
         m_opened = app::openApp(m_entry, window);
-        __android_log_print(ANDROID_LOG_INFO, "Brulion", "started: %s", m_entry.start.notebook.c_str());
+        __android_log_print(ANDROID_LOG_INFO, "Brulion", "started: %s (saved state: %s)",
+                            m_entry.start.notebook.c_str(),
+                            start.savedState.empty() ? "none" : start.savedState.c_str());
     }
     Window *window() const override { return m_opened.window; }
-    std::string saveState() const override { return m_opened.saveState ? m_opened.saveState() : std::string(); }
+    std::string saveState() const override
+    {
+        std::string state = m_opened.saveState ? m_opened.saveState() : std::string();
+        __android_log_print(ANDROID_LOG_INFO, "Brulion", "state saved: %s", state.c_str());
+        return state;
+    }
 
 private:
     app::AppEntry m_entry;
@@ -73,6 +102,7 @@ std::unique_ptr<AndroidProgram> openAndroidProgram(std::shared_ptr<Platform> pla
                                                    const AndroidStart &start)
 {
     ensureQt();
+    useLanguage(start.locale);
     return std::make_unique<BrulionProgram>(std::move(platform), window, start);
 }
 
