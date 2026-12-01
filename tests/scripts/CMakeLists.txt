@@ -70,6 +70,14 @@ if(BRULION_BASH AND TARGET brulion AND CMAKE_SYSTEM_NAME STREQUAL "Linux")
                      ${PROJECT_SOURCE_DIR}/scripts/startup-order.py $<TARGET_FILE:brulion>)
     set_tests_properties(tst_scripts_startup_order PROPERTIES SKIP_RETURN_CODE 77)
 endif()
+# R8's keep rules of the APK without Qt Quick, from the classes its native libraries name
+# (scripts/atrament-android-keep.py).
+if(BRULION_BASH)
+    add_test(NAME tst_scripts_atrament_android_keep
+             COMMAND ${BRULION_BASH} ${CMAKE_CURRENT_SOURCE_DIR}/tst_atrament_android_keep.sh
+                     ${PROJECT_SOURCE_DIR}/scripts/atrament-android-keep.py)
+    set_tests_properties(tst_scripts_atrament_android_keep PROPERTIES SKIP_RETURN_CODE 77)
+endif()
 # The same for the app's entry without Qt Quick (cmake/startup-order-atrament.txt: brulion-atrament,
 # Android's libbrulionatrament.so).
 if(BRULION_BASH AND TARGET brulion-atrament)
