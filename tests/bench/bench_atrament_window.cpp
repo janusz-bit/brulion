@@ -213,7 +213,7 @@ public:
                 endPass();
             break;
         case Phase::Typing:
-            m_latency.push_back(ms((times ? times->presentEnd : now) - m_injected));
+            record(now, times);
             if (m_typed < Typed.size())
                 typeOne();
             else
@@ -336,6 +336,13 @@ private:
     {
         m_phase = Phase::Typing;
         m_latency.clear();
+        m_work.clear();
+        m_scene.clear();
+        m_present.clear();
+        m_sceneInsns.clear();
+        m_presentInsns.clear();
+        m_dispatch.clear();
+        m_insnsAtStart = m_insns.now();
         m_typed = 0;
         typeOne();
     }
@@ -349,6 +356,7 @@ private:
         down.keystroke = k;
         m_injected = Clock::now();
         m_window().dispatchInput(down);
+        m_dispatch.push_back(ms(Clock::now() - m_injected)); // (the field, the controller, the model)
         m_window().refresh();
     }
     void finish()
@@ -356,7 +364,10 @@ private:
         m_phase = Phase::Done;
         const QString text = m_controller.blocks()->editTextAt(EditedRow);
         m_out << R"({"event":"typing","row":)" << EditedRow << R"(,"keys":)" << Typed.size()
-              << R"(,"input_to_present_ms":)" << stats(m_latency) << R"(,"typed_ok":)"
+              << R"(,"input_to_present_ms":)" << stats(m_latency) << R"(,"dispatch_ms":)" << stats(m_dispatch)
+              << R"(,"work_ms":)" << stats(m_work) << R"(,"scene_ms":)" << stats(m_scene) << R"(,"present_ms":)"
+              << stats(m_present) << R"(,"scene_minsns":)" << stats(m_sceneInsns) << R"(,"ui_thread_minsns_per_key":)"
+              << (m_insns.now() - m_insnsAtStart) / 1e6 / double(Typed.size()) << R"(,"typed_ok":)"
               << (text.endsWith(u"łódź jeża"_s) ? "true" : "false") << "}\n";
         m_out << R"({"event":"done","framework":"atrament","platform":")" << m_platform() << R"(","frames":)" << m_frames
               << "}\n";
@@ -379,7 +390,7 @@ private:
     Clock::time_point m_openedAt, m_injected;
     std::string m_pass;
     std::function<void()> m_afterSettle;
-    std::vector<double> m_latency, m_work, m_scene, m_present, m_sceneInsns, m_presentInsns;
+    std::vector<double> m_latency, m_work, m_scene, m_present, m_sceneInsns, m_presentInsns, m_dispatch;
     double m_cpuAtStart = 0;
     ThreadInstructions m_insns;
     double m_insnsAtStart = 0;

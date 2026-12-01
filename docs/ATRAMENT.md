@@ -4869,7 +4869,10 @@ rounds interleaved, `taskset -c 0-11`; medians of the runs' medians, min–max):
 0.95 (0.85–1.17) → 0.78 (0.67–1.68) ms a scroll step (the target 0.7), the scene 0.60 → 0.47 ms,
 the present 0.36 → 0.30 ms; a keystroke in block 500 1.09 (1.00–2.08) → 1.11 (0.88–2.29) ms — no
 change beyond the runs' spread, still over its 0.6 ms target: its frame's other parts (the edited
-row, laid out every time, the rows' render and paint, the dispatch) are what is left.
+row, laid out every time, the rows' render and paint, the dispatch) are what is left. Its parts
+(`bench_atrament_window`'s typing now reports them; 3 runs at load ~21, medians): the key's
+dispatch 0.18 ms, the scene 0.50 ms (2.6 M instructions), the present 0.35 ms — 3.8 M instructions
+of the UI thread a key. The present alone is over half the target; the scene the larger part.
 
 ### M5: QRhi out — what goes with the Qt host (inventory, GPU stream, 2026-11-30)
 
