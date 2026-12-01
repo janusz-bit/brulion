@@ -26966,6 +26966,86 @@ Auch print() deiner Erweiterungen erscheint hier.</translation>
         <source>The + button at the end of the bar at the bottom of narrow windows and phones. Quick capture stays in the command palette and under Ctrl+Shift+N.</source>
         <translation>Die Schaltfläche + am Ende der Leiste unten in schmalen Fenstern und auf Telefonen. Die Schnellnotiz bleibt in der Befehlspalette und unter Ctrl+Shift+N.</translation>
     </message>
+    <message>
+        <location filename="../src/app/qml/views/SettingsView.qml" line="4579"/>
+        <source>Devices</source>
+        <translation>Geräte</translation>
+    </message>
+    <message>
+        <location filename="../src/app/qml/views/SettingsView.qml" line="761"/>
+        <source>What your other devices may do with the threads of this one, through the computers it is paired with: see them, steer them (answer, approve, stop, write), start new ones on its agents.</source>
+        <translation>Was deine anderen Geräte mit den Threads dieses Geräts über die Computer tun dürfen, mit denen es gekoppelt ist: sie sehen, sie lenken (antworten, zustimmen, stoppen, schreiben), neue auf seinen Agenten starten.</translation>
+    </message>
+    <message>
+        <location filename="../src/app/qml/views/SettingsView.qml" line="762"/>
+        <source>The devices paired with this computer and what each may do with its threads and with those of the phones it passes on: see them, steer them (answer, approve, stop, write), start new ones on its agents.</source>
+        <translation>Die mit diesem Computer gekoppelten Geräte und was jedes mit seinen Threads und denen der Telefone, die er weitergibt, tun darf: sie sehen, sie lenken (antworten, zustimmen, stoppen, schreiben), neue auf seinen Agenten starten.</translation>
+    </message>
+    <message>
+        <location filename="../src/app/qml/views/SettingsView.qml" line="756"/>
+        <source>Sees threads</source>
+        <translation>Sieht Threads</translation>
+    </message>
+    <message>
+        <location filename="../src/app/qml/views/SettingsView.qml" line="757"/>
+        <source>Steers them</source>
+        <translation>Lenkt sie</translation>
+    </message>
+    <message>
+        <location filename="../src/app/qml/views/SettingsView.qml" line="758"/>
+        <source>Starts threads</source>
+        <translation>Startet Threads</translation>
+    </message>
+    <message>
+        <location filename="../src/app/qml/views/SettingsView.qml" line="766"/>
+        <source>Phone</source>
+        <translation>Telefon</translation>
+    </message>
+    <message>
+        <location filename="../src/app/qml/views/SettingsView.qml" line="766"/>
+        <source>Browser</source>
+        <translation>Browser</translation>
+    </message>
+    <message>
+        <location filename="../src/app/qml/views/SettingsView.qml" line="766"/>
+        <source>Computer</source>
+        <translation>Computer</translation>
+    </message>
+    <message>
+        <location filename="../src/app/qml/views/SettingsView.qml" line="768"/>
+        <source>%1 · Online</source>
+        <translation>%1 · Online</translation>
+    </message>
+    <message>
+        <location filename="../src/app/qml/views/SettingsView.qml" line="769"/>
+        <source>%1 · Asleep</source>
+        <translation>%1 · Schläft</translation>
+    </message>
+    <message>
+        <location filename="../src/app/qml/views/SettingsView.qml" line="770"/>
+        <source>%1 · Offline</source>
+        <translation>%1 · Offline</translation>
+    </message>
+    <message>
+        <location filename="../src/app/qml/views/SettingsView.qml" line="771"/>
+        <source>%1 · Brulion is not open there</source>
+        <translation>%1 · Brulion ist dort nicht geöffnet</translation>
+    </message>
+    <message>
+        <location filename="../src/app/qml/views/SettingsView.qml" line="791"/>
+        <source>Unpair</source>
+        <translation>Entkoppeln</translation>
+    </message>
+    <message>
+        <location filename="../src/app/qml/views/SettingsView.qml" line="1787"/>
+        <source>Unpair this device?</source>
+        <translation>Dieses Gerät entkoppeln?</translation>
+    </message>
+    <message>
+        <location filename="../src/app/qml/views/SettingsView.qml" line="1789"/>
+        <source>Its token stops working on this computer at once: it no longer sees or steers your threads here, and its agents stop. It pairs again with a code.</source>
+        <translation>Sein Token funktioniert auf diesem Computer sofort nicht mehr: Es sieht und lenkt deine Threads hier nicht mehr, und seine Agenten halten an. Es koppelt sich mit einem Code neu.</translation>
+    </message>
 </context>
 <context>
     <name>ShellAboutDialog</name>

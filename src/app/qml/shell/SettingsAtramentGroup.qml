@@ -41,6 +41,7 @@ AtramentView {
         onPrimary: Theme.buttonPrimaryFg,
         field: Theme.bgElevated,
         danger: Theme.dangerText,
+        dangerBg: Theme.dangerBg,
         successBg: Theme.successBg,
         successFg: Theme.successText,
         warningBg: Theme.warningBg,

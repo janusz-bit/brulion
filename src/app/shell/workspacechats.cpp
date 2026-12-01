@@ -3509,6 +3509,11 @@ QVariantList WorkspaceChats::deviceAccess() const
     return out;
 }
 
+bool WorkspaceChats::devicePublishes() const
+{
+    return WorkspaceAgents::publishes();
+}
+
 void WorkspaceChats::setDeviceScope(const QString &key, const QString &scope, bool on)
 {
     const std::optional<acp::Scopes> one = acp::scopesFrom({scope});
@@ -3518,6 +3523,13 @@ void WorkspaceChats::setDeviceScope(const QString &key, const QString &scope, bo
         m_agents->setDeviceScope(key, acp::Scope(int(*one)), on);
     else
         m_share->setDeviceScope(key, scope, on);
+}
+
+void WorkspaceChats::setDeviceScopeOf(const QString &scopeAndKey, bool on)
+{
+    const qsizetype space = scopeAndKey.indexOf(u' ');
+    if (space > 0)
+        setDeviceScope(scopeAndKey.mid(space + 1), scopeAndKey.left(space), on);
 }
 
 void WorkspaceChats::unpairDevice(const QString &key)

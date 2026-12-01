@@ -144,7 +144,9 @@ Item {
         // (A switch's or a plain choice's key is AppSettings' property: set as given.)
         const text = "" + AppController.routeText(settingInfo.map, "value")
         const on = AppController.routeFlag(settingInfo.map, "on")
-        if (action === "toggle" && key !== "sidebarItems")
+        if (action === "toggle" && key === "deviceScopes")
+            Workspace.chats.setDeviceScopeOf(text, on)
+        else if (action === "toggle" && key !== "sidebarItems")
             root.toggleSetting(key, on)
         else if (action === "toggle")
             root.showSidebarItem(text, on)
@@ -749,6 +751,91 @@ Item {
         else if (key === "aiBaseUrl")
             AppSettings.aiBaseUrl = text
     }
+    // Settings → AI → Devices (Workspace.chats.deviceAccess): a row per device, its three scopes as
+    // check boxes, Unpair after them where it is paired with this computer.
+    readonly property list<var> deviceScopeOptions: [{ value: "see", text: qsTr("Sees threads") },
+                                                     { value: "steer", text: qsTr("Steers them") },
+                                                     { value: "start", text: qsTr("Starts threads") }]
+    function devicesNote(): string {
+        return Workspace.chats.devicePublishes
+               ? qsTr("What your other devices may do with the threads of this one, through the computers it is paired with: see them, steer them (answer, approve, stop, write), start new ones on its agents.")
+               : qsTr("The devices paired with this computer and what each may do with its threads and with those of the phones it passes on: see them, steer them (answer, approve, stop, write), start new ones on its agents.")
+    }
+    /// A device's kind and connection in words: "Phone · Asleep".
+    function deviceDescription(kind: string, connection: string): string {
+        const what = kind === "phone" ? qsTr("Phone") : kind === "browser" ? qsTr("Browser") : qsTr("Computer")
+        switch (connection) {
+        case "online": return qsTr("%1 · Online").arg(what)
+        case "asleep": return qsTr("%1 · Asleep").arg(what)
+        case "offline": return qsTr("%1 · Offline").arg(what)
+        case "appClosed": return qsTr("%1 · Brulion is not open there").arg(what)
+        }
+        return what
+    }
+    function deviceAccessText(i: int, field: string): string {
+        return "" + AppController.routeText(Workspace.chats.deviceAccess[i], field)
+    }
+    function deviceAccessFlag(i: int, field: string): bool {
+        return AppController.routeFlag(Workspace.chats.deviceAccess[i], field)
+    }
+    /// The check boxes of the device of `key` drawn by Atrament: each one's value "<scope> <key>" (the
+    /// group's toggle names the device by it: WorkspaceChats::setDeviceScopeOf()).
+    function deviceScopeChecks(key: string): list<var> {
+        const see = { value: "see " + key, text: qsTr("Sees threads") }
+        const steer = { value: "steer " + key, text: qsTr("Steers them") }
+        const start = { value: "start " + key, text: qsTr("Starts threads") }
+        return [see, steer, start]
+    }
+    /// The Unpair button after the device of `key` drawn by Atrament.
+    function deviceUnpairButton(key: string): list<var> {
+        const unpair = { key: "deviceUnpair:" + key, text: qsTr("Unpair"), variant: "danger" }
+        return [unpair]
+    }
+    /// The scopes device `i` has (of `key`), from `from` on (of see, steer, start), as their values.
+    function deviceChecked(i: int, key: string, from: int): list<var> {
+        if (from >= root.deviceScopeOptions.length)
+            return root.noSettingRows
+        const scope = from === 0 ? "see" : from === 1 ? "steer" : "start"
+        const has = root.deviceAccessFlag(i, scope)
+        const rest = root.deviceChecked(i, key, from + 1)
+        return has ? Js.insertedAt(rest, 0, scope + " " + key) : rest
+    }
+    /// The Devices group's rows from device `i` on.
+    function devicesRows(i: int): list<var> {
+        if (i >= Workspace.chats.deviceAccess.length)
+            return root.noSettingRows
+        const key = root.deviceAccessText(i, "key"), name = root.deviceAccessText(i, "name")
+        const description = root.deviceDescription(root.deviceAccessText(i, "kind"), root.deviceAccessText(i, "connection"))
+        const unpairs = root.deviceAccessFlag(i, "unpairs")
+        const checked = root.deviceChecked(i, key, 0)
+        const options = root.deviceScopeChecks(key)
+        const extras = unpairs ? root.deviceUnpairButton(key) : root.noSettingRows
+        const rest = root.devicesRows(i + 1)
+        return Js.insertedAt(rest, 0, { key: "deviceScopes", kind: "checks", title: name, description: description,
+                                        options: options, checked: checked, extras: extras })
+    }
+    /// The name of the device of `key` in deviceAccess ("" none).
+    function deviceNameOf(key: string): string {
+        for (let i = 0; i < Workspace.chats.deviceAccess.length; ++i) {
+            if (root.deviceAccessText(i, "key") === key)
+                return root.deviceAccessText(i, "name")
+        }
+        return ""
+    }
+    /// Unpair asked first (the device's key and name).
+    function askUnpairDevice(key: string, name: string): void {
+        unpairDeviceConfirm.deviceKey = key
+        unpairDeviceConfirm.subject = name
+        unpairDeviceConfirm.open()
+    }
+    /// … of the device of an Unpair drawn by Atrament ("deviceUnpair:<key>").
+    function askUnpairRow(button: string): void {
+        unpairDeviceConfirm.deviceKey = Js.substringFrom(button, 13)
+        unpairDeviceConfirm.subject = root.deviceNameOf(unpairDeviceConfirm.deviceKey)
+        unpairDeviceConfirm.open()
+    }
+
+
     // The Extensions group drawn by Atrament (settingsAtrament): what extensionsSection's first group
     // shows; a pair of fields of one QML row (the separators) two rows here.
     readonly property list<var> newCardsOptions: [{ value: 5, text: "5" }, { value: 10, text: "10" }, { value: 20, text: "20" },
@@ -1059,6 +1146,8 @@ Item {
             root.reminderSoundRequested(key, "", group, x, y)
         else if (key === "aiDefaultPartner")
             defaultPartnerMenu.popup(group, x, y)
+        else if (Js.startsWith(key, "deviceUnpair:"))
+            root.askUnpairRow(key)
         else if (!root.clickExtensionSetting(key, root.clickedRow) && !root.clickAiSetting(key))
             root.clickSetting(key)
     }
@@ -1689,6 +1778,18 @@ Item {
                 AppSettings.editorFontFamily = family
             }
         }
+    }
+    // Unpairing a device (Settings → AI → Devices): asked first.
+    BConfirmDialog {
+        id: unpairDeviceConfirm
+        objectName: "unpairDeviceConfirm"
+        property string deviceKey
+        title: qsTr("Unpair this device?")
+        subjectIcon: "smartphone"
+        message: qsTr("Its token stops working on this computer at once: it no longer sees or steers your threads here, and its agents stop. It pairs again with a code.")
+        confirmText: qsTr("Unpair")
+        destructive: true
+        onAccepted: Workspace.chats.unpairDevice(unpairDeviceConfirm.deviceKey)
     }
     // The personal dictionary of spell checking (a device setting: AppSettings.spellingWords).
     // The layout as text: applied on Apply, what did not read listed under it (the rest applied).
@@ -4460,6 +4561,64 @@ Item {
                         description: agentDialog.remote
                                      ? qsTr("Its tools on that computer may also change this app live while it answers (Luau, extensions for this run, the theme, settings, the window's items); the top bar shows what it changed, and you can undo all of it.")
                                      : qsTr("With Brulion's tools it may also change this running app live (Luau, extensions for this run, the theme, settings, the window's items); the top bar shows what it changed, and you can undo all of it.")
+                    }
+                }
+            }
+
+            // The user's other devices and what each may do on this one's threads (docs/CODE.md "The
+            // user's devices and their threads", 5.; Workspace.chats.deviceAccess): on a computer
+            // that shares its agents the devices paired with it (Unpair each), on a phone or in the
+            // browser the devices of its computers. Drawn by Atrament (settingsAtrament): its rows
+            // from devicesRows(). Agenci's "Manage devices" opens it.
+            SettingsAtramentSlot {
+                objectName: "devicesSettingsAtrament"
+                visible: root.settingsAtrament && Workspace.chats.deviceAccess.length > 0
+                active: root.settingsAtrament
+                Layout.fillWidth: true
+                settingsView: root
+                heading: qsTr("Devices")
+                note: root.devicesNote()
+                rows: root.devicesRows(0)
+            }
+            SettingsGroup {
+                id: devicesGroup
+                objectName: "devicesSettings"
+                visible: !root.settingsAtrament && Workspace.chats.deviceAccess.length > 0
+                heading: qsTr("Devices")
+                note: root.devicesNote()
+
+                Repeater {
+                    model: Workspace.chats.deviceAccess
+                    delegate: ShellSettingRow {
+                        id: deviceRow
+                        required property var modelData
+                        required property int index
+                        readonly property string deviceKey: AppController.routeText(deviceRow.modelData, "key")
+                        readonly property string deviceKind: AppController.routeText(deviceRow.modelData, "kind")
+                        readonly property string connection: AppController.routeText(deviceRow.modelData, "connection")
+                        objectName: "deviceAccess_" + deviceRow.index
+                        title: AppController.routeText(deviceRow.modelData, "name")
+                        description: root.deviceDescription(deviceRow.deviceKind, deviceRow.connection)
+                        Repeater {
+                            model: root.deviceScopeOptions
+                            delegate: BCheckBox {
+                                id: scopeBox
+                                required property string value
+                                required text
+                                objectName: "deviceScope_" + scopeBox.value
+                                checked: AppController.routeFlag(deviceRow.modelData, scopeBox.value)
+                                onToggled: Workspace.chats.setDeviceScope(deviceRow.deviceKey, scopeBox.value, scopeBox.checked)
+                            }
+                        }
+                        BButton {
+                            objectName: "deviceUnpair"
+                            size: "small"
+                            variant: "ghost"
+                            textColor: Theme.dangerText
+                            visible: AppController.routeFlag(deviceRow.modelData, "unpairs")
+                            text: qsTr("Unpair")
+                            onClicked: root.askUnpairDevice(deviceRow.deviceKey, deviceRow.title)
+                        }
                     }
                 }
             }

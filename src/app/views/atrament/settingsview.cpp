@@ -31,6 +31,7 @@ constexpr ColorField<SettingsLook> kColors[] = {{"text", &SettingsLook::text},
                                                 {"buttonBorder", &SettingsLook::buttonBorder},
                                                 {"field", &SettingsLook::field},
                                                 {"danger", &SettingsLook::danger},
+                                                {"dangerBg", &SettingsLook::dangerBg},
                                                 {"successBg", &SettingsLook::successBg},
                                                 {"successFg", &SettingsLook::successFg},
                                                 {"warningBg", &SettingsLook::warningBg},
@@ -255,6 +256,7 @@ ButtonTone buttonTone(const SettingsLook &look, ButtonVariant variant)
     switch (variant) {
     case ButtonVariant::Primary: return {look.primary, false, look.primaryHover, look.primaryPressed, look.onPrimary};
     case ButtonVariant::Ghost: return {std::nullopt, false, look.hover, look.pressed, look.text};
+    case ButtonVariant::Danger: return {look.dangerBg, false, look.hover, look.pressed, look.danger};
     case ButtonVariant::Secondary: break;
     }
     return {look.card, true, look.hover, look.pressed, look.text};
@@ -276,6 +278,8 @@ ButtonVariant buttonVariantNamed(const QString &word)
 {
     if (word == u"ghost")
         return ButtonVariant::Ghost;
+    if (word == u"danger")
+        return ButtonVariant::Danger;
     return word == u"primary" ? ButtonVariant::Primary : ButtonVariant::Secondary;
 }
 
@@ -631,15 +635,19 @@ at::Length SettingsView::textBasis(const SettingControl &control) const
     return std::holds_alternative<SettingSwatches>(control) ? at::Length::px(0) : at::Length::px(kMinTextWidth);
 }
 
-// A row whose content stands below its words (the Layout group's lists and grids).
+// A row whose content stands below its words (the Layout group's lists and grids), its extras
+// under it (a device's Unpair under its check boxes).
 at::AnyElement SettingsView::below(int row, at::AnyElement content)
 {
+    const SettingRow &r = m_look.rows[std::size_t(row)];
     return at::div()
             .relative()
             .flexCol()
             .gap(20) // (the QML group's rows: the words, then what they hold, apart as rows are)
             .child(words(row))
             .child(at::div().relative().child(std::move(content)).child(m_parts.tracker(row, Part::Control, false)))
+            .when(!r.extras.empty(),
+                  [this, &r](at::Div &&d) { return std::move(d).child(withExtras(at::div().flexRow(), r)); })
             .child(m_parts.tracker(row, Part::Row, true));
 }
 

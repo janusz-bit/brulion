@@ -58,9 +58,9 @@ struct SettingSwatches {
     int selected = -1;
 };
 // BButton's variants: framed on the card (the default, also for a word none has), without a frame,
-// on the accent.
-enum class ButtonVariant { Secondary, Ghost, Primary };
-ButtonVariant buttonVariantNamed(const QString &word); // "secondary", "ghost", "primary"
+// on the accent, a destructive action (its words in the error's colour on its tint: Unpair).
+enum class ButtonVariant { Secondary, Ghost, Primary, Danger };
+ButtonVariant buttonVariantNamed(const QString &word); // "secondary", "ghost", "primary", "danger"
 struct SettingButton {
     QString text;
     QString icon; // a page icon's name ("": none)
@@ -159,6 +159,7 @@ struct SettingsLook {
     atrament::Color buttonBorder = atrament::rgb(0x8c959f); // Theme.borderStrong
     atrament::Color field = atrament::rgb(0xffffff);        // a text field's: Theme.bgElevated
     atrament::Color danger = atrament::rgb(0xcf222e);       // an error's: Theme.danger
+    atrament::Color dangerBg = atrament::rgba(0xcf222e1f);  // a destructive button's tint: Theme.dangerBg
     atrament::Color successBg = atrament::rgba(0x1a7f3726); // BBadge's tones: Theme.successBg / successText
     atrament::Color successFg = atrament::rgb(0x1a7f37);
     atrament::Color warningBg = atrament::rgba(0x9a670026); // Theme.warningBg / warningText

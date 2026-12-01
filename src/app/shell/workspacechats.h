@@ -240,6 +240,8 @@ class WorkspaceChats : public QObject {
     /// deviceaccess.h): a computer's paired devices, a phone's devices of its hosts — each {key,
     /// name, kind, connection, see, steer, start, unpairs}.
     Q_PROPERTY(QVariantList deviceAccess READ deviceAccess NOTIFY deviceAccessChanged FINAL)
+    /// This device shares its threads through its hosts (a phone, the browser: WorkspaceAgents::publishes()).
+    Q_PROPERTY(bool devicePublishes READ devicePublishes CONSTANT FINAL)
     /// The subscription limits of the agents that are Claude Code or Codex (agentlimits.h).
     Q_PROPERTY(brulion::shell::AgentLimits *limits READ limits CONSTANT FINAL)
     /// What the agents that are Claude Code or Codex used, from their own session logs (agentusage.h).
@@ -621,8 +623,11 @@ public:
     /// AppSettings) and agentHostPaired(ok, what it says) follow.
     Q_INVOKABLE void pairAgentHost(const QString &address, const QString &code);
     QVariantList deviceAccess() const;
+    bool devicePublishes() const;
     /// Device `key` of deviceAccess() may (`on`) or may not see, steer or start (`scope`) here.
     Q_INVOKABLE void setDeviceScope(const QString &key, const QString &scope, bool on);
+    /// … named "<scope> <key>" (a check box of the settings drawn by Atrament).
+    Q_INVOKABLE void setDeviceScopeOf(const QString &scopeAndKey, bool on);
     /// Device `key` (one that `unpairs`) unpaired from this computer.
     Q_INVOKABLE void unpairDevice(const QString &key);
     /// Settings → AI agents → an agent another computer offers in the notebook (AgentShare::offers):
