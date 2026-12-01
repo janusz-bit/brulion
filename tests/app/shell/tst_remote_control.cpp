@@ -203,9 +203,11 @@ class TestRemoteControl : public QObject {
         // The rail's face and button now: a click outside its clipped face reaches nothing.
         const Run rail = app({u"find"_s, u"--object-name"_s, u"railSurface"_s});
         const Run button = app({u"find"_s, u"--type"_s, u"RailButton"_s, u"--limit"_s, u"20"_s});
-        QFAIL(qPrintable(u"no route %1 after the click\nclick: %2\nwait: %3\nstate: %4\nrail: %5\nbuttons: %6"_s.arg(
-                view, QString::fromUtf8(clicked.out), w.describe(), state.describe(), rail.describe(),
-                button.describe())));
+        // The app's own lines from the click on (its warnings: a navigation refused, a QML error).
+        const QString appLog = QString::fromUtf8(readFile(m_log)).right(4000);
+        QFAIL(qPrintable(u"no route %1 after the click\nclick: %2\nwait: %3\nstate: %4\nrail: %5\nbuttons: %6\napp log "
+                         u"(its end): %7"_s.arg(view, QString::fromUtf8(clicked.out), w.describe(), state.describe(),
+                                                rail.describe(), button.describe(), appLog)));
     }
     /// Repeat `app <args>` until `done` holds (true) or the time is up.
     bool until(const QStringList &args, const std::function<bool(const Run &)> &done, int timeoutMs,

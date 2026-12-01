@@ -192,7 +192,11 @@ FocusScope {
     onRouteChanged: applyRoute()
     Component.onCompleted: {
         applyRoute()
-        root.graphFocus()
+        // Shown: the keyboard to the graph. Built ahead, hidden (ShellRouteView's preload), it
+        // leaves the keyboard alone — taking it even for a moment cancelled a press elsewhere (a
+        // button's focusOutEvent ungrabs); the shell gives it the keyboard when it is shown.
+        if (root.visible)
+            root.graphFocus()
     }
     focus: true
 
