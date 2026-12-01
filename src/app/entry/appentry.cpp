@@ -137,7 +137,11 @@ void hookJournal(JournalView &journal, shell::Workspace *workspace, const QStrin
 // "offset"} — the day at the view's top (empty: the stream's start) and how far into it.
 std::string stateText(const JournalView::ViewState &place)
 {
-    const QJsonObject o{{u"view"_s, u"journal"_s}, {u"date"_s, place.date}, {u"offset"_s, double(place.offset)}};
+    QJsonObject o{{u"view"_s, u"journal"_s}, {u"date"_s, place.date}, {u"offset"_s, double(place.offset)}};
+    if (place.block >= 0) {
+        o.insert(u"block"_s, place.block);
+        o.insert(u"into"_s, double(place.intoBlock));
+    }
     return QJsonDocument(o).toJson(QJsonDocument::Compact).toStdString();
 }
 
@@ -147,7 +151,10 @@ std::optional<JournalView::ViewState> placeOf(const std::string &saved)
     const QJsonObject o = QJsonDocument::fromJson(QByteArray::fromStdString(saved)).object();
     if (o.value(u"view"_s).toString() != u"journal"_s || o.value(u"date"_s).toString().isEmpty())
         return std::nullopt;
-    return JournalView::ViewState{o.value(u"date"_s).toString(), float(o.value(u"offset"_s).toDouble())};
+    // (A state from before blocks were kept: the offset alone.)
+    return JournalView::ViewState{o.value(u"date"_s).toString(), float(o.value(u"offset"_s).toDouble()),
+                                  o.contains(u"block"_s) ? o.value(u"block"_s).toInt() : -1,
+                                  float(o.value(u"into"_s).toDouble())};
 }
 
 } // namespace

@@ -679,14 +679,13 @@ void JournalView::keepAnchorOnBlock(at::Window &window)
     // The view's top inside a day's blocks: kept on the block there in the next frame, so the day's
     // blocks above it laid out anew (estimated, then measured) move nothing on screen.
     const std::shared_ptr<at::ListHandle::State> st = m_handle.shared();
+    const std::optional<std::pair<quint64, at::RowPart>> block = recordTopBlock(window);
+    // A restore waiting for its day anchors on its own block instead; at the list's end the list
+    // keeps the end.
+    if (anchorPendingBlock(window) || !block || st->atEnd)
+        return;
     const std::size_t day = st->anchorRow;
-    if (st->atTop || st->atEnd || day >= m_slots.size() || !m_slots[day].day)
-        return;
     const at::EntityId pageId = m_slots[day].day->page.id();
-    const PageView *v = m_app->tryGet<PageView>(pageId);
-    const std::optional<std::pair<quint64, at::RowPart>> block = v->embeddedRowAt(st->anchorInto, window);
-    if (!block)
-        return;
     at::App *app = m_app;
     const quint64 uid = block->first;
     m_handle.anchorOnPart(
@@ -1031,6 +1030,7 @@ int JournalView::rowOfDate(const QString &date) const
 
 bool JournalView::scrollToDate(const QString &date, at::Context<JournalView> &cx)
 {
+    m_pendingPlace.reset(); // (another day asked for)
     const int row = rowOfDate(date);
     if (row < 0)
         return false;
@@ -1043,7 +1043,14 @@ JournalView::ViewState JournalView::viewState() const
     const std::shared_ptr<at::ListHandle::State> st = m_handle.shared();
     if (st->atTop || st->anchorRow >= m_slots.size())
         return {};
-    return {m_slots[st->anchorRow].info.date, std::round(st->anchorInto)};
+    ViewState state{m_slots[st->anchorRow].info.date, std::round(st->anchorInto)};
+    // (The block found at this very place: a frame since that laid nothing out keeps it, a view
+    // moved since does not.)
+    if (m_topBlock.date == state.date && m_topBlock.offset == state.offset) {
+        state.block = m_topBlock.block;
+        state.intoBlock = m_topBlock.intoBlock;
+    }
+    return state;
 }
 
 void JournalView::restoreViewState(const ViewState &state, at::Context<JournalView> &cx)
@@ -1054,11 +1061,116 @@ void JournalView::restoreViewState(const ViewState &state, at::Context<JournalVi
         return;
     }
     const int row = rowOfDate(state.date);
+    m_pendingPlace.reset();
     if (row < 0)
         return;
     makeDay(row, cx);
-    m_handle.scrollToAnchor(std::size_t(row), m_slots[std::size_t(row)].info.date == state.date ? state.offset : 0);
+    const bool exact = m_slots[std::size_t(row)].info.date == state.date;
+    m_handle.scrollToAnchor(std::size_t(row), exact ? state.offset : 0);
+    if (exact && state.block >= 0) {
+        m_pendingPlace = state; // (its block once the day is there: anchorPendingBlock)
+        m_pendingFrames = 0;
+    }
     cx.notify();
+}
+
+void JournalView::holdPendingPlace()
+{
+    if (!m_pendingPlace)
+        return;
+    // The user scrolled since the last frame (a wheel, a finger, a key): theirs wins.
+    if (std::abs(m_handle.scrolledSinceFrame()) > 0.5f) {
+        m_pendingPlace.reset();
+        return;
+    }
+    // Left for the day below (its estimates short for a moment): the day's place again, its block
+    // after the frame.
+    // (Within the day as it is measured now: the row laid out, so its block can be found in it;
+    // a jump drops a part's anchor, so none while the view is on the day.)
+    const int row = exactRowOfDate(m_pendingPlace->date);
+    if (row >= 0 && m_handle.anchorRow() != std::size_t(row))
+        m_handle.scrollToAnchor(std::size_t(row),
+                                std::min(m_pendingPlace->offset, std::max(0.0f, m_heights.heightOf(std::size_t(row)) - 1)));
+}
+
+std::optional<std::pair<quint64, at::RowPart>> JournalView::recordTopBlock(at::Window &window)
+{
+    // The block at the view's top, for viewState: its index in the day (it outlives the process) —
+    // at the list's end too (a short notebook scrolled down), not at its very top.
+    // (A frame that does not lay the day out — the window hidden on its way to the background,
+    // where Android saves the state — keeps the block found before: viewState uses it only for the
+    // same day.)
+    const std::shared_ptr<at::ListHandle::State> st = m_handle.shared();
+    const std::size_t day = st->anchorRow;
+    if (st->atTop) {
+        m_topBlock = {};
+        return std::nullopt;
+    }
+    if (day >= m_slots.size() || !m_slots[day].day)
+        return std::nullopt;
+    const PageView *v = m_app->tryGet<PageView>(m_slots[day].day->page.id());
+    // The block at the view's top, else the nearest above it (the top in the air between two
+    // blocks, or below a short day's last one): the place is then px past that block's top.
+    std::optional<std::pair<quint64, at::RowPart>> block;
+    for (float y = st->anchorInto; v && !block && y >= std::max(0.0f, st->anchorInto - 400); y -= 4)
+        block = v->embeddedRowAt(y, window);
+    const PageController *c = controller(int(day));
+    if (block && c && c->blocks())
+        m_topBlock = {m_slots[day].info.date, std::round(st->anchorInto), c->blocks()->rowOfUid(block->first),
+                      std::round(st->anchorInto - block->second.top)};
+    return block;
+}
+
+bool JournalView::dayReadable(int row) const
+{
+    // Its note read: a day listed with a note waits for it to be readable; one without is empty.
+    const PageController *c = controller(row);
+    const Slot &slot = m_slots[std::size_t(row)];
+    return c && c->loaded() && !c->loading() && (c->exists() || !slot.info.exists) && slot.day;
+}
+
+bool JournalView::anchorPendingBlock(at::Window &window)
+{
+    if (!m_pendingPlace)
+        return false;
+    const int row = exactRowOfDate(m_pendingPlace->date);
+    if (row < 0)
+        return true; // (not listed yet: the offset's place meanwhile)
+    if (!dayReadable(row))
+        return true;
+    const Slot &slot = m_slots[std::size_t(row)];
+    const BlockListModel *blocks = controller(row)->blocks();
+    if (!blocks || m_pendingPlace->block >= blocks->rowCount()) {
+        m_pendingPlace.reset(); // (no such block now: the offset's place it is)
+        return false;
+    }
+    // (Landing takes a frame or two; a place the list cannot show — past its end — is given up,
+    // never a frame after frame.)
+    if (++m_pendingFrames > 8) {
+        m_pendingPlace.reset();
+        return false;
+    }
+    const quint64 uid = blocks->uidAt(m_pendingPlace->block);
+    const at::EntityId pageId = slot.day->page.id();
+    const PageView *page = m_app->tryGet<PageView>(pageId);
+    // (Reached: the same block at the top, the same px into it — the block alone is not the place.)
+    if (page && m_topBlock.date == m_pendingPlace->date && m_topBlock.block == m_pendingPlace->block
+        && std::abs(m_topBlock.intoBlock - m_pendingPlace->intoBlock) < 1) {
+        m_pendingPlace.reset(); // (there: the frame's own block anchoring keeps it)
+        return false;
+    }
+    at::App *app = m_app;
+    m_handle.anchorOnPart(
+            std::size_t(row),
+            [app, pageId, uid](at::Window &w) -> std::optional<at::RowPart> {
+                const PageView *p = app->tryGet<PageView>(pageId);
+                return p ? p->embeddedPartOfBlock(uid, w) : std::nullopt;
+            },
+            m_pendingPlace->intoBlock);
+    // (The next frame lays the block out there and says so: a frame only while the day is readable
+    // and the block not reached — no frames for a day still waiting.)
+    window.refresh();
+    return true;
 }
 
 void JournalView::takeReveals()
@@ -1208,6 +1320,7 @@ at::AnyElement JournalView::render(at::Window &window, at::Context<JournalView> 
     m_selfId = cx.entityId();
     m_frame = window.frameCount();
     fitColumn(window.viewportSize().width, cx);
+    holdPendingPlace();
     m_edgeFrames.clear();
     // The days this frame shows (and a screen around) exist before the list lays them out; what
     // their pages asked to show is the list's to scroll to in this frame.

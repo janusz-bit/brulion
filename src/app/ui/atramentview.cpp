@@ -1903,7 +1903,13 @@ QVariantMap AtramentView::viewState() const
         const auto st = m_journal->entity.read(runtime().app).viewState();
         if (st.date.isEmpty())
             return {};
-        return {{u"date"_s, st.date}, {u"offset"_s, int(std::lround(st.offset))}};
+        // (The block at the top: its index in the day and px into it — the place outlives estimates.)
+        QVariantMap out{{u"date"_s, st.date}, {u"offset"_s, int(std::lround(st.offset))}};
+        if (st.block >= 0) {
+            out.insert(u"block"_s, st.block);
+            out.insert(u"into"_s, int(std::lround(st.intoBlock)));
+        }
+        return out;
     }
 #endif
     return {};
@@ -1917,6 +1923,8 @@ void AtramentView::restoreViewState(const QVariantMap &state)
     brulion::editor::atr::JournalView::ViewState st;
     st.date = state.value(u"date"_s).toString();
     st.offset = float(state.value(u"offset"_s).toDouble());
+    st.block = state.contains(u"block"_s) ? state.value(u"block"_s).toInt() : -1; // (older states: none)
+    st.intoBlock = float(state.value(u"into"_s).toDouble());
     m_journal->entity.update(runtime().app, [&](brulion::editor::atr::JournalView &j,
                                                 at::Context<brulion::editor::atr::JournalView> &cx) {
         j.restoreViewState(st, cx);

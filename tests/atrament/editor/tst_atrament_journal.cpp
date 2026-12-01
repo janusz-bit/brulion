@@ -244,6 +244,13 @@ struct Harness {
 class TestAtramentJournal : public QObject {
     Q_OBJECT
 private Q_SLOTS:
+    void restoredPlaceWaitsForItsDay();
+    void oldPlaceRestoresByOffset();
+    void blockKeptAtTheListsEnd();
+    void blockBelowAShortDaysLast();
+    void restoredIntoTheBlockNotItsTop();
+    void jumpEndsTheWait();
+    void blockGoneFallsBackToOffset();
     void promptForTheDevice_data();
     void promptForTheDevice();
     void textColumnOfAWidth_data();
@@ -1012,6 +1019,179 @@ void TestAtramentJournal::undoAndRedoInADay()
     QVERIFY(h.tw.simulateKeystrokes(u"ctrl-y"));
     h.tw.settle();
     QVERIFY(first->sourceText().contains(u"źdźbło"_s));
+}
+
+// The place kept by block: the day, the block at the view's top (its index in the day: it outlives
+// the process) and how far into it. Restored into a day whose note is readable only later (an index
+// still reading the notebook), the view waits for the day and lands on that block — not the day
+// below, whatever the estimates of the blocks above it (the Android emulator's report); the user's
+// scroll meanwhile ends the wait.
+void TestAtramentJournal::restoredPlaceWaitsForItsDay()
+{
+    // Where the place is: day 1 scrolled into, its blocks wrapped on a phone's width.
+    JournalView::ViewState place;
+    {
+        Harness h(4, 3, {360, 640});
+        h.host.setFile(dayPath(1), longNote(60));
+        Q_EMIT h.host.fileChanged(dayPath(1));
+        h.tw.settle();
+        h.scrollToDay(1);
+        for (int i = 0; i < 12; ++i)
+            h.tw.simulateScroll({180, 320}, {0, 60});
+        h.tw.settle();
+        place = h.view().viewState();
+        QCOMPARE(place.date, dayDate(1));
+        QVERIFY2(place.block > 5, qPrintable(QString::number(place.block)));
+    }
+    Harness h(4, 3, {360, 640});
+    // Yesterday's note: listed, not readable yet (the host has no file for it).
+    h.host.removeFile(dayPath(1));
+    h.tw.settle();
+    h.journal.update(h.app, [&](JournalView &j, at::Context<JournalView> &cx) { j.restoreViewState(place, cx); });
+    h.tw.settle();
+    h.host.setFile(dayPath(1), longNote(60));
+    Q_EMIT h.host.fileChanged(dayPath(1));
+    for (int i = 0; i < 4; ++i)
+        h.tw.advance(100ms);
+    h.tw.settle();
+    const JournalView::ViewState back = h.view().viewState();
+    QCOMPARE(back.date, place.date);
+    QCOMPARE(back.block, place.block);
+    QVERIFY2(std::abs(back.intoBlock - place.intoBlock) < 1, qPrintable(QString::number(back.intoBlock)));
+    // A restore again, the note gone again; the user scrolls before it comes: nothing pulled back.
+    h.host.removeFile(dayPath(1));
+    h.tw.settle();
+    h.journal.update(h.app, [&](JournalView &j, at::Context<JournalView> &cx) { j.restoreViewState(place, cx); });
+    h.tw.settle();
+    h.tw.simulateScroll({180, 320}, {0, -200});
+    h.tw.settle();
+    const JournalView::ViewState mine = h.view().viewState();
+    h.host.setFile(dayPath(1), longNote(60));
+    Q_EMIT h.host.fileChanged(dayPath(1));
+    for (int i = 0; i < 4; ++i)
+        h.tw.advance(100ms);
+    h.tw.settle();
+    QVERIFY(h.view().viewState().block != place.block || h.view().viewState().date != place.date);
+    QCOMPARE(h.view().viewState().date, mine.date);
+}
+
+// A place saved before blocks were kept (the day and px into it only): restored by the offset, as
+// before.
+void TestAtramentJournal::oldPlaceRestoresByOffset()
+{
+    Harness h(30);
+    JournalView::ViewState old;
+    old.date = dayDate(9);
+    old.offset = 25;
+    h.journal.update(h.app, [&](JournalView &j, at::Context<JournalView> &cx) { j.restoreViewState(old, cx); });
+    h.tw.settle();
+    const std::optional<at::Rect> b = h.dayBounds(9);
+    QVERIFY(b.has_value());
+    QVERIFY2(std::abs(b->top() + 25) < 1, qPrintable(QString::number(b->top())));
+}
+
+// A short notebook scrolled to its end (the list keeps the end): the block at the top is known
+// too — the Android emulator saved a place without it there.
+void TestAtramentJournal::blockKeptAtTheListsEnd()
+{
+    Harness h(2, 3, {360, 640});
+    h.host.setFile(dayPath(1), longNote(30));
+    Q_EMIT h.host.fileChanged(dayPath(1));
+    h.tw.settle();
+    for (int i = 0; i < 60; ++i)
+        h.tw.simulateScroll({180, 320}, {0, 200});
+    h.tw.settle();
+    QVERIFY(h.journal.read(h.app).viewState().block >= -1); // (scrolled down as far as it goes)
+    const JournalView::ViewState state = h.view().viewState();
+    QVERIFY(!state.date.isEmpty());
+    QVERIFY2(state.block >= 0, qPrintable(state.date));
+}
+
+// The view's top below a short day's last block (the air before the next day) — a phone's
+// three-block day scrolled into: the place is kept by that last block, px past its top.
+void TestAtramentJournal::blockBelowAShortDaysLast()
+{
+    Harness h(6, 3, {360, 640});
+    h.scrollToDay(1);
+    h.tw.settle();
+    const std::optional<at::Rect> day = h.dayBounds(1);
+    QVERIFY(day.has_value());
+    const float into = day->height() - 3;
+    h.journal.update(h.app, [&](JournalView &j, at::Context<JournalView> &cx) {
+        j.restoreViewState({dayDate(1), into}, cx);
+    });
+    h.tw.settle();
+    h.tw.draw();
+    const JournalView::ViewState state = h.view().viewState();
+    QCOMPARE(state.date, dayDate(1));
+    QCOMPARE(state.block, 2);
+    QVERIFY2(state.intoBlock > 0, qPrintable(QString::number(state.intoBlock)));
+}
+
+// The block's px are the place, not the day's: a saved offset that no longer matches the block (the
+// day's heading wrapped otherwise, a margin changed) lands px into the block all the same — on the
+// emulator the view landed ~5 dp low, the block reached counted as the place.
+void TestAtramentJournal::restoredIntoTheBlockNotItsTop()
+{
+    Harness h(6, 3, {360, 640});
+    h.host.setFile(dayPath(1), longNote(20));
+    Q_EMIT h.host.fileChanged(dayPath(1));
+    h.tw.settle();
+    // Where block 1 starts in the day (an offset-only restore, read back).
+    float blockTop = -1;
+    for (float y = 0; y < 400 && blockTop < 0; y += 6) {
+        h.journal.update(h.app, [&](JournalView &j, at::Context<JournalView> &cx) { j.restoreViewState({dayDate(1), y}, cx); });
+        h.tw.settle();
+        h.tw.draw();
+        const JournalView::ViewState s = h.view().viewState();
+        if (s.block == 1)
+            blockTop = s.offset - s.intoBlock;
+    }
+    QVERIFY(blockTop > 0);
+    // Saved: 14 px into block 1, its offset (stale) 2 px into the block — in the same block.
+    const JournalView::ViewState place{dayDate(1), blockTop + 2, 1, 14};
+    h.journal.update(h.app, [&](JournalView &j, at::Context<JournalView> &cx) { j.restoreViewState(place, cx); });
+    for (int i = 0; i < 4; ++i)
+        h.tw.advance(50ms);
+    h.tw.settle();
+    const JournalView::ViewState back = h.view().viewState();
+    QCOMPARE(back.date, place.date);
+    QCOMPARE(back.block, place.block);
+    QVERIFY2(std::abs(back.intoBlock - place.intoBlock) < 1, qPrintable(QString::number(back.intoBlock)));
+}
+
+// Waiting for its day, a restore gives way to a jump to another day (goToDate): the day's text
+// coming later pulls nothing back.
+void TestAtramentJournal::jumpEndsTheWait()
+{
+    Harness h(6, 3, {360, 640});
+    h.host.removeFile(dayPath(1));
+    h.tw.settle();
+    JournalView::ViewState place{dayDate(1), 300, 20, 4};
+    h.journal.update(h.app, [&](JournalView &j, at::Context<JournalView> &cx) {
+        j.restoreViewState(place, cx);
+        QVERIFY(j.scrollToDate(dayDate(4), cx));
+    });
+    h.tw.settle();
+    h.host.setFile(dayPath(1), longNote(60));
+    Q_EMIT h.host.fileChanged(dayPath(1));
+    for (int i = 0; i < 4; ++i)
+        h.tw.advance(100ms);
+    h.tw.settle();
+    QCOMPARE(h.view().viewState().date, dayDate(4));
+}
+
+// A saved block the day no longer has (the note shortened meanwhile): the day and px into it, as
+// a state without a block.
+void TestAtramentJournal::blockGoneFallsBackToOffset()
+{
+    Harness h(30);
+    JournalView::ViewState gone{dayDate(9), 25, 999, 3};
+    h.journal.update(h.app, [&](JournalView &j, at::Context<JournalView> &cx) { j.restoreViewState(gone, cx); });
+    h.tw.settle();
+    const std::optional<at::Rect> b = h.dayBounds(9);
+    QVERIFY(b.has_value());
+    QVERIFY2(std::abs(b->top() + 25) < 1, qPrintable(QString::number(b->top())));
 }
 
 // A day without blocks prompts as the device is used: the look holds both words, the view takes the

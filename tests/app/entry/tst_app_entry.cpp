@@ -129,7 +129,12 @@ private Q_SLOTS:
         AppEntry entry = makeApp(platform, std::move(again));
         at::TestWindow &window = platform->newWindow({600, 500}, 1);
         const OpenedApp opened = openApp(entry, window);
-        QTRY_COMPARE_WITH_TIMEOUT((window.settle(), opened.saveState()), saved, 10000);
+        // (The same day and px into it; the block at the top is told too once a frame found it.)
+        const auto place = [](const std::string &state) {
+            const QJsonObject o = QJsonDocument::fromJson(QByteArray::fromStdString(state)).object();
+            return std::pair{o.value(u"date"_s).toString(), o.value(u"offset"_s).toInt()};
+        };
+        QTRY_COMPARE_WITH_TIMEOUT((window.settle(), place(opened.saveState())), place(saved), 10000);
     }
 
     // Today's place (the stream's first day, row 0) is restored too; a day listed only after the
@@ -243,7 +248,12 @@ private Q_SLOTS:
         window.resize({360, 640});
         QTRY_VERIFY_WITH_TIMEOUT(!topText(window, opened.window).isEmpty(), 10000);
         QTest::qWait(300); // (the note read, its rows measured)
-        QCOMPARE(opened.saveState(), saved);
+        const auto place = [](const std::string &state) {
+            const QJsonObject o = QJsonDocument::fromJson(QByteArray::fromStdString(state)).object();
+            return std::pair{o.value(u"date"_s).toString(), o.value(u"offset"_s).toInt()};
+        };
+        QCOMPARE(place(opened.saveState()), place(saved));
+        QVERIFY2(saved.find("\"block\"") != std::string::npos, saved.c_str()); // (kept by block too)
         QCOMPARE(topText(window, opened.window), shown);
     }
 

@@ -173,10 +173,16 @@ public:
     int exactRowOfDate(const QString &date) const;
     bool scrollToDate(const QString &date, atrament::Context<JournalView> &cx);
     // The day at the view's top and how far into it the view starts (px; the date empty: the top
-    // of the stream, its header too).
+    // of the stream, its header too) — and the block there: its index in the day (it outlives the
+    // process, where a uid does not; −1: none known, the offset alone places it) and px into it.
+    // Restored into a day not readable yet, the view waits for it and lands on that block, however
+    // the blocks above it are estimated then; the user's scroll, another restore or a jump to a day
+    // ends the wait.
     struct ViewState {
         QString date;
         float offset = 0;
+        int block = -1;
+        float intoBlock = 0;
     };
     ViewState viewState() const;
     void restoreViewState(const ViewState &state, atrament::Context<JournalView> &cx);
@@ -331,6 +337,13 @@ private:
     // Measured heights by date: kept across the model's resets.
     std::unordered_map<std::u16string, float> m_known;
     atrament::ListHandle m_handle;
+    std::optional<ViewState> m_pendingPlace; // a restore waiting for its day (restoreViewState)
+    int m_pendingFrames = 0;                 // frames spent landing on its block (a bound)
+    ViewState m_topBlock;                    // the last frame's block at the view's top (keepAnchorOnBlock)
+    void holdPendingPlace();
+    bool anchorPendingBlock(atrament::Window &window);
+    std::optional<std::pair<quint64, atrament::RowPart>> recordTopBlock(atrament::Window &window);
+    bool dayReadable(int row) const;
     PageMetrics m_metrics;
     PagePalette m_palette;
     PageView::MarginLook m_marginLook;
