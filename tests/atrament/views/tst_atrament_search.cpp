@@ -693,6 +693,17 @@ void TestAtramentSearch::newLookCaptionsClampAndMetaFont()
     // (The row: its title, two lines of excerpt, "Close in meaning", its padding.)
     QVERIFY2(row.bottom() - title.bottom() <= 2 + 2 * look.lineHeight + 2 + look.lineHeight + 8 + 1,
              qPrintable(QString::number(row.bottom() - title.bottom())));
+    // An attachment's excerpt (never rendered) too: its title, two lines, its page, its padding.
+    h.model.item(2)->setData(longText, SearchResultModel::ExcerptRole);
+    h.tw.settle();
+    const at::Rect pdf = h.part(2, SearchResultsView::Part::Row);
+    const at::Rect pdfTitle = h.part(2, SearchResultsView::Part::Title);
+    QVERIFY2(pdf.bottom() - pdfTitle.bottom() <= 2 + 2 * look.lineHeight + 2 + look.lineHeight + 8 + 1,
+             qPrintable(QString::number(pdf.bottom() - pdfTitle.bottom())));
+    // A match at the rendered text's very start is marked too.
+    h.model.item(1)->setData(u"remont kuchni"_s, SearchResultModel::ExcerptRole);
+    h.setRendered(1, rendered(u"remont kuchni"_s, {u"remont"_s}));
+    QCOMPARE(h.glyphs(look.match, 1), 6);
     // The folder's glyphs in the meta font: wider than the UI font's; at 600 px not cut to 120.
     const QString folder = u"iiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiii"_s;
     const auto folderWidth = [&folder](const QString &family) {

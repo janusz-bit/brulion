@@ -1043,16 +1043,17 @@ private Q_SLOTS:
         QVERIFY(value(model, home, "excerptHtmlMatches").toList().isEmpty());
         QSignalSpy palette(&model, &SearchResultModel::paletteChanged);
         QSignalSpy locale(&model, &SearchResultModel::localeChanged);
+        // (Rendered by themselves: a new palette or language runs the search again.)
         model.setPalette({ { u"tagFg"_s, u"#6a4bd6"_s }, { u"dueFg"_s, u"#123456"_s } });
         model.setPalette({ { u"tagFg"_s, u"#6a4bd6"_s }, { u"dueFg"_s, u"#123456"_s } });
-        model.setLocale(u"en"_s);
-        model.setLocale(u"en"_s);
         QCOMPARE(palette.count(), 1);
+        QCOMPARE(model.palette().value(u"tagFg"_s).toString(), u"#6a4bd6"_s);
+        QTRY_VERIFY(!value(model, home, "excerptHtml").toString().isEmpty());
+        model.setLocale(u"en"_s);
+        model.setLocale(u"en"_s);
         QCOMPARE(locale.count(), 1);
         QCOMPARE(model.locale(), u"en"_s);
-        QCOMPARE(model.palette().value(u"tagFg"_s).toString(), u"#6a4bd6"_s);
-        // (Rendered again by themselves: a new palette or language runs the search again.)
-        QTRY_VERIFY(!value(model, home, "excerptHtml").toString().isEmpty());
+        QTRY_VERIFY(value(model, home, "excerptHtml").toString().contains(u"Oct"_s));
         const QString html = value(model, home, "excerptHtml").toString();
         QVERIFY2(html.contains(u"#6a4bd6"_s) && html.contains(u"#123456"_s), qPrintable(html));
         const brulion::markdown::RenderedText rt = brulion::markdown::renderedTextFromHtml(html);
