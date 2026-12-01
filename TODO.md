@@ -123,9 +123,7 @@ nothing. An item that gets done in the repository simply disappears from the lis
     the one rule in `serving()` (asystent.luau);
   * Brulion Assistant 1.7B never reads a page on (`read_page` with `from`): a page longer than its
     results' 12 000 characters is cut for it, past the bench's long pages (6.6–7.2 KB:
-    docs/PERFORMANCE.md "The tool sets and the results' length"); and on the bench's llama-server
-    a grammar with nowhere left to go fails the attempt where the app's runner writes on without
-    it (a look at a picture is the tool's error there as in the app);
+    docs/PERFORMANCE.md "The tool sets and the results' length");
   * stores: F-Droid's and Google Play's rules for an app that downloads model weights under a
     licence that is not free software (a store build without it: `BRULION_LOCAL_AI=OFF`).
 

@@ -233,6 +233,8 @@ public:
 
     QList<int> answer;
     QList<QJsonObject> completions;
+    /// A request with a grammar fails as llama-server's does when its grammar has nowhere left to go.
+    bool grammarDeadEnd = false;
 
 private:
     void serve(QTcpSocket *socket)
@@ -251,9 +253,20 @@ private:
             const QByteArray path = buffer.left(buffer.indexOf('\r')).split(' ').value(1);
             const QJsonObject body = QJsonDocument::fromJson(buffer.mid(headersEnd + 4, length)).object();
             buffer.remove(0, headersEnd + 4 + length);
-            const QJsonObject reply = path == "/tokenize" ? tokenized(body) : completed(body);
+            const bool deadEnd = path != "/tokenize" && grammarDeadEnd && body.contains(u"grammar"_s);
+            if (deadEnd)
+                completions.append(body);
+            const QJsonObject reply =
+                    deadEnd ? QJsonObject{{u"error"_s,
+                                           QJsonObject{{u"code"_s, 500},
+                                                       {u"message"_s, u"got exception: Unexpected empty grammar stack "
+                                                                      u"after accepting piece: \"\" (271)"_s},
+                                                       {u"type"_s, u"server_error"_s}}}}
+                    : path == "/tokenize" ? tokenized(body)
+                                          : completed(body);
             const QByteArray json = QJsonDocument(reply).toJson(QJsonDocument::Compact);
-            socket->write("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: "
+            socket->write((deadEnd ? "HTTP/1.1 500 Internal Server Error" : "HTTP/1.1 200 OK")
+                          + "\r\nContent-Type: application/json\r\nContent-Length: "_ba
                           + QByteArray::number(json.size()) + "\r\n\r\n" + json);
         }
     }
@@ -1074,6 +1087,40 @@ private Q_SLOTS:
         prompt.grammar = {};
         QVERIFY(lettersRunner.generate(prompt, {}).error.isEmpty());
         QVERIFY(!letters.completions.constLast().contains(u"grammar"_s));
+    }
+
+    void aGrammarWithNowhereLeftToGoIsLeftOff()
+    {
+        // The app's runner writes on without a grammar that has nowhere left to go (ai/llamarunner.cpp);
+        // llama-server fails the request there — asked again without it, the attempt goes on.
+        FakeLlamaServer fake;
+        fake.grammarDeadEnd = true;
+        const auto vocabulary =
+                vocabularyWith({u"<|im_start|>"_s, u"<|im_end|>"_s, u"<tool_call>"_s, u"</tool_call>"_s});
+        fake.answer = lettersOf(u"Gotowe"_s) << vocabulary->controls.value(u"<|im_end|>"_s);
+        ServerRunner runner(fake.url(), vocabulary, 4096);
+        const ai::Tool search{u"search_notes"_s, u"Searches."_s,
+                              QJsonObject{{u"type"_s, u"object"_s},
+                                          {u"properties"_s, QJsonObject{{u"query"_s, QJsonObject{{u"type"_s, u"string"_s}}}}}}};
+        ai::local::Prompt prompt;
+        prompt.pieces = {ai::local::Piece{u"<|im_start|>"_s, true, {}}, ai::local::Piece{u"user\nSzukaj żółwia"_s, false, {}}};
+        prompt.grammar = ai::local::toolGrammar(u"chatml"_s, {search});
+        const ai::LocalRunner::Result r = runner.generate(prompt, {});
+        QVERIFY2(r.error.isEmpty(), qPrintable(r.error));
+        QCOMPARE(r.status, ai::LocalRunner::Ok);
+        QCOMPARE(fake.completions.size(), 2);
+        QVERIFY(fake.completions.at(0).contains(u"grammar"_s));
+        QVERIFY(!fake.completions.at(1).contains(u"grammar"_s));
+        QVERIFY(!fake.completions.at(1).contains(u"grammar_triggers"_s));
+        QCOMPARE(fake.completions.at(1).value(u"seed"_s), fake.completions.at(0).value(u"seed"_s));
+        // Another failure of the server is the attempt's, as before.
+        FakeLlamaServer other;
+        other.grammarDeadEnd = true;
+        prompt.grammar = {};
+        other.answer = fake.answer;
+        ServerRunner plain(other.url(), vocabulary, 4096);
+        QVERIFY(plain.generate(prompt, {}).error.isEmpty()); // (no grammar: nothing to leave off)
+        QCOMPARE(other.completions.size(), 1);
     }
 
     void aLooseTagIsItsLettersWhereTheVocabularyHasNoToken()
