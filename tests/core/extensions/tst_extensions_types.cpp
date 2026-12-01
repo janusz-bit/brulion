@@ -180,7 +180,7 @@ private Q_SLOTS:
         // annotations than working code gives: here they are read as a page without it is.)
         for (const BuiltinExtension &b : builtinExtensions())
             QTest::newRow(qPrintable(u"built-in "_s + b.extension.id))
-                    << QString(b.extension.source).replace(u"--!strict"_s, u"--!nonstrict"_s);
+                    << sourceText(b.extension).replace(u"--!strict"_s, u"--!nonstrict"_s);
         const QString samples = u"tests/core/extensions/samples/extensions"_s;
         QDirIterator it(QStringLiteral(BRULION_SOURCE_DIR) + u'/' + samples, {u"*.md"_s}, QDir::Files);
         while (it.hasNext()) {
