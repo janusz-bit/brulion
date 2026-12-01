@@ -283,7 +283,9 @@ Item {
         color: Theme.bg
 
         Rectangle {
-            // A hairline under the bar.
+            // A hairline under the bar; none in the new look at night (DESIGN.md "The No Hairline
+            // Rule").
+            visible: !(Theme.newLook && Theme.dark)
             anchors.bottom: parent.bottom
             width: parent.width
             height: 1
@@ -586,7 +588,8 @@ Item {
             showUnlinked: false
 
             Rectangle {
-                // A rule between the picture and its references.
+                // A rule between the picture and its references (none in the new look at night).
+                visible: !(Theme.newLook && Theme.dark)
                 y: -Theme.space4
                 width: parent.width
                 height: 1

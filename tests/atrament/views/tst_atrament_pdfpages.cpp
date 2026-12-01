@@ -55,7 +55,7 @@ struct Harness {
     at::TestWindow &tw;
     at::Entity<PdfPagesView> view;
 
-    Harness()
+    explicit Harness(bool framed = true)
         : tw(platform->newWindow({800, 600}, 1))
     {
         model->setViewportWidth(800);
@@ -69,6 +69,7 @@ struct Harness {
         PdfPagesLook look;
         look.background = at::rgb(0x202020);
         look.border = at::rgb(0x00c000);
+        look.frame = framed;
         view.update(app, [&look](PdfPagesView &v, at::Context<PdfPagesView> &cx) { v.setLook(look, cx); });
         app.openWindow(tw, view);
         tw.settle();
@@ -129,6 +130,7 @@ private Q_SLOTS:
     void scrolledAndPreviewed();
     void detailWhenZoomedIn();
     void hitsAndSelection();
+    void newLookPagesUnframed();
     void lookFromItsMap();
 };
 
@@ -251,8 +253,26 @@ void TestAtramentPdfPages::hitsAndSelection()
     QVERIFY2(p.b > p.r + 40, qPrintable(u"%1 %2 %3"_s.arg(p.r).arg(p.g).arg(p.b))); // (blue over paper or ink)
 }
 
+// The new look at night (`frame` off: DESIGN.md "The No Hairline Rule"): the page's paper to its
+// edge on the background, no frame.
+void TestAtramentPdfPages::newLookPagesUnframed()
+{
+    Harness h(false);
+    QTRY_COMPARE(h.model->status(), PdfViewModel::Status::Ready);
+    h.scrollTo({0, 0});
+    QTRY_VERIFY(h.page(1).width() > 0);
+    const at::Rect r = h.page(1);
+    QVERIFY(near(h.tw.pixel(int(r.left()) - 1, int(r.top()) + 40), at::rgb(0x202020)));
+    QVERIFY(near(h.tw.pixel(int(r.left()), int(r.top()) + 40), at::rgb(0xffffff)));
+    QVERIFY(near(h.tw.pixel(int(r.left()) + 40, int(r.top())), at::rgb(0xffffff)));
+    QVERIFY(near(h.tw.pixel(int(r.right()) - 1, int(r.top()) + 40), at::rgb(0xffffff)));
+    QTRY_VERIFY(h.inked(1));
+}
+
 void TestAtramentPdfPages::lookFromItsMap()
 {
+    QVERIFY(PdfPagesLook::fromMap({}).frame);
+    QVERIFY(!PdfPagesLook::fromMap({{u"frame"_s, false}}).frame);
     const PdfPagesLook look = PdfPagesLook::fromMap({{u"background"_s, QColor(u"#101010"_s)},
                                                      {u"border"_s, QColor(u"#303030"_s)},
                                                      {u"hit"_s, QColor(u"#ff0000"_s)}});

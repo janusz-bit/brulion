@@ -1,6 +1,6 @@
 // PdfPagesView — the PDF viewer's pages drawn by Atrament (docs/ATRAMENT.md "Views of the notebook",
 // PDF): ContentPdfView.qml's pages as its Repeater draws them — white paper framed in the theme's
-// subtle border on the sunken background, the base picture over it, the detail picture once the
+// subtle border (unframed in the new look at night: PdfPagesLook::frame) on the sunken background, the base picture over it, the detail picture once the
 // view settled zoomed in, the search's hits (the current one stronger) and the selected text — for
 // the pages near the view (PdfViewModel's PdfVisiblePages), their pictures from PdfPagePictures
 // (the provider "pdfview"'s, by the same URLs). AtramentView's kind "pdfpages" over the
@@ -60,6 +60,9 @@ struct PdfPagesLook {
     atrament::Color border = atrament::rgba(0x1f232814);  // Theme.borderSubtle
     atrament::Color hit = atrament::rgb(0x3b5bdb);        // Theme.accent
     atrament::Color selection = atrament::rgba(0x4285f459); // one blue on paper in both themes
+    // The page's 1-px frame in `border` (off: the paper to its edge — the new look at night,
+    // DESIGN.md "The No Hairline Rule": the white page parts from Layer 2 by its shade).
+    bool frame = true;
 
     static PdfPagesLook fromMap(const QVariantMap &look);
 };

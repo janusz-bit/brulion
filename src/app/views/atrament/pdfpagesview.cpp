@@ -64,9 +64,10 @@ QRectF boxOf(const QVariant &entry)
 
 PdfPagesLook PdfPagesLook::fromMap(const QVariantMap &map)
 {
-    PdfPagesLook look; // (colours only)
+    PdfPagesLook look; // (colours and the frame)
     for (const auto &[key, field] : kColors)
         look.*field = colorAt(map, QString::fromLatin1(key), look.*field);
+    look.frame = map.value(u"frame"_s, true).toBool();
     return look;
 }
 
@@ -164,9 +165,11 @@ void PdfPagesView::paintPage(int row, at::Rect bounds, at::Window &window, QSet<
     const at::Rect paper = rectOf(shown, bounds);
     m_pages.insert(r.page, paper);
     // The frame over the background, the paper inside it (as the Rectangle: its translucent border
-    // is not blended over the white).
-    window.paintQuad(paper, std::nullopt, at::Edges::all(1), m_look.border, {});
-    const at::Rect inside = rectOf(shown.adjusted(1, 1, -1, -1), bounds);
+    // is not blended over the white); unframed, the paper to its edge.
+    const double inset = m_look.frame ? 1 : 0;
+    if (m_look.frame)
+        window.paintQuad(paper, std::nullopt, at::Edges::all(1), m_look.border, {});
+    const at::Rect inside = rectOf(shown.adjusted(inset, inset, -inset, -inset), bounds);
     window.paintQuad(inside, at::Background::solid(m_look.paper), {}, {}, {});
     const QString base = QString::number(r.page) + u"/base"_s;
     slots.insert(base);

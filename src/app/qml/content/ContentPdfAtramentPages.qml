@@ -14,12 +14,16 @@ AtramentView {
 
     view: "pdfpages"
     enabled: false // (the Flickable over it scrolls, zooms and selects)
+    // (The new look, Theme.newLook — DESIGN.md "Nocny 2": the page unframed at night (No Hairline:
+    // the white page parts from Layer 2 by its shade; on paper its hairline stays), the selection
+    // in the theme's own.)
     viewLook: ({
         background: Theme.bgSunken,
         paper: "#ffffff",
         border: Theme.borderSubtle,
+        frame: !(Theme.newLook && Theme.dark),
         hit: Theme.accent,
-        selection: "#594285f4"
+        selection: Theme.newLook ? Theme.selection : "#594285f4"
     })
     Accessible.ignored: true
 

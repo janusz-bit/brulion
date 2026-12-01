@@ -173,8 +173,11 @@ Item {
 
     Component.onDestruction: if (root.drawJob !== 0) DrawingBackdrops.cancel(root.drawJob)
 
-    /// A hairline across its parent (under the bar, above the references).
+    /// A hairline across its parent (under the bar, above the references); none in the new look at
+    /// night (DESIGN.md "The No Hairline Rule": the bar on Ground parts from the pages' Layer 2 by
+    /// its shade).
     component Rule: Rectangle {
+        visible: !(Theme.newLook && Theme.dark)
         width: parent.width
         height: 1
         color: Theme.borderSubtle
