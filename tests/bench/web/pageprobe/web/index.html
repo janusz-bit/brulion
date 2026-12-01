@@ -25,7 +25,8 @@
   // this site's files; a page opened from disk or without a secure origin has none.
   if ('serviceWorker' in navigator && window.isSecureContext)
     navigator.serviceWorker.register('sw.js?cache=brulion-page-probe&files=./,index.html,qtloader.js,'
-      + 'brulion-page-probe.js,brulion-page-probe.wasm,brulion-page-probe.data').catch(() => {});
+      + 'brulion-page-probe.js,brulion-page-probe.wasm,brulion-page-probe.data,@BRULION_LATER_FONT_FILES@')
+      .catch(() => {});
 </script>
 </body>
 </html>

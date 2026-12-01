@@ -76,8 +76,10 @@ if [[ -n $page ]]; then
     site=$build/page-site
     rm -rf "$site" && mkdir -p "$site"
     cp "$out"/index.html "$out"/sw.js "$out"/qtloader.js "$out"/brulion-page-probe.{js,data} "$site"/
+    cp -r "$out"/fonts "$site"/ # fetched after the first frame
     cp "$build/brulion-page-probe-stripped.wasm" "$site/brulion-page-probe.wasm"
-    for f in "$site"/*; do
+    for f in "$site"/* "$site"/fonts/*/*; do
+        [[ -f $f ]] || continue
         echo "$(basename "$f"): $(stat -c%s "$f") B raw, $(gzip -9c "$f" | wc -c) B gzip, $(brotli -c -q 11 "$f" | wc -c) B brotli"
     done
 fi

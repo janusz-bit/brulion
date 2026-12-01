@@ -33,7 +33,7 @@
 // cache); then, at --cpu-throttle, the frames
 // of a scroll of the long list (wheel steps) and of typing: each frame's time (elements, layout,
 // scene, CPU raster, putImageData) as median / p95, and the module's linear memory after them.
-import { readdirSync, readFileSync, writeFileSync, mkdirSync, rmSync } from 'node:fs';
+import { readdirSync, readFileSync, statSync, writeFileSync, mkdirSync, rmSync } from 'node:fs';
 import { crc32, deflateSync, inflateSync } from 'node:zlib';
 import { join, resolve } from 'node:path';
 import { tmpdir } from 'node:os';
@@ -191,6 +191,10 @@ async function checkPage(args, url) {
     const foreign = line('foreign rows: ').split(' ').slice(3);
     expect(line('foreign rows: ') !== '' && foreign.every((view) => view === 'frontmatter'),
       'every row Atrament draws in the app drawn by it (only the properties foreign)', line('foreign rows: '));
+    // The fonts the first frame does without, fetched as the page runs and added at once.
+    await waitFor(b.cdp, 'window.brulionLaterFonts !== undefined', args.timeout, 'the later fonts');
+    expect(/^later fonts: 10 faces$/.test(line('later fonts: ')) && !line('a later font did not come'),
+      'the later fonts came after the first frame and were added', line('later fonts: '));
     if (args.shots) {
       mkdirSync(args.shots, { recursive: true });
       const r = await b.cdp.send('Page.captureScreenshot', { format: 'png' });
@@ -659,7 +663,8 @@ const round = (x, d = 1) => (x === null ? null : Math.round(x * 10 ** d) / 10 **
 
 function sizes(dist) {
   const rows = [];
-  for (const f of readdirSync(dist).sort()) {
+  for (const f of readdirSync(dist, { recursive: true }).sort()) {
+    if (statSync(join(dist, f)).isDirectory()) continue;
     const raw = readFileSync(join(dist, f));
     rows.push({ file: f, raw: raw.length, gzip: compress(raw, 'gzip').length, br: compress(raw, 'br').length });
   }
@@ -677,8 +682,10 @@ async function firstVisit(args, url, n) {
     return await evaluate(b.cdp, `(() => {
       const nav = performance.getEntriesByType('navigation')[0];
       const res = performance.getEntriesByType('resource');
-      return { first_frame_ms: window.atramentWeb.firstFrameAt,
-        transferred_bytes: (nav ? nav.transferSize : 0) + res.reduce((t, r) => t + r.transferSize, 0),
+      const first = window.atramentWeb.firstFrameAt;
+      return { first_frame_ms: first,
+        transferred_bytes: (nav ? nav.transferSize : 0)
+          + res.filter((r) => r.responseEnd <= first).reduce((t, r) => t + r.transferSize, 0),
         first_frame_build_ms: window.atramentWeb.frameTimes[0] ?? null };
     })()`);
   } finally {

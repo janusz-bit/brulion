@@ -18,7 +18,7 @@ export const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascri
   '.svg': 'image/svg+xml', '.png': 'image/png', '.ico': 'image/x-icon', '.css': 'text/css', '.data': 'application/octet-stream' };
 
 // Files compressed as a CDN would (Content-Encoding); `.data` (Emscripten's preloaded files) too.
-const COMPRESSIBLE = /\.(wasm|js|html|json|webmanifest|svg|css|data)$/;
+const COMPRESSIBLE = /\.(wasm|js|html|json|webmanifest|svg|css|data|ttf|otf)$/;
 
 export function compress(raw, encoding) {
   if (encoding === 'gzip') return gzipSync(raw, { level: 9 });

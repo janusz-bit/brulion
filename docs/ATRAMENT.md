@@ -4360,10 +4360,11 @@ malformed bytes), `tst_atrament_text_glyphs::layoutAfterFontsAdded` and
 the emoji face's glyph in the next).
 
 **Not yet**: the pen, a second window, a drop onto an element that takes one (none does yet; the
-drag's web side is above), the web side of the fonts after the first frame (the page's `.data`
-split into the first frame's faces and the rest, fetched once it is drawn, into
-`App::addFonts`; the gallery shows every face at once, the app's rarer faces could wait), and on
-real devices: Gboard's autocorrect and gesture typing on the
+drag's web side is above), the fonts after the first frame in the gallery (it shows every face at
+once) and in the app's site (the page probe has them since 2026-12-01: its `.data` only Inter
+Regular and Bold, Emoji and Math, the other ten faces fetched from its `fonts/` as the page runs
+into `App::addFonts`, cached by its service worker — 5.59 instead of 5.94 MB before the first
+frame, docs/PERFORMANCE.md), and on real devices: Gboard's autocorrect and gesture typing on the
 mirror in Chrome on Android, Firefox's and Safari's input methods.
 
 ### M5 in the browser: measuring the first visit of the app without Qt Quick (plan, 2026-11-30)

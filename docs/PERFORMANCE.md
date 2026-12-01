@@ -4309,6 +4309,16 @@ the machine's load between runs: the sizes are the measure.)
 files from the service worker. The page's drawn rows cost nothing measurable against the 3.31 s
 before them; the spread of the run before was the machine's.
 
+**The fonts after the first frame** (2026-12-01, `App::addFonts`): the probe's `.data` holds only
+the first frame's faces — Inter Regular and Bold, Brulion Emoji, Brulion Math (0.20 MB brotli
+instead of the whole `assets/fonts`' 0.55) — and the other ten (Inter's Medium, SemiBold and
+italics, Literata, JetBrains Mono: 0.50 MB brotli) are the site's `fonts/`, fetched as the page runs
+and added at once; the page draws once more with them (`--check-page`: "later fonts: 10 faces").
+The same bench (now counting what arrived by the first frame; seven loads, the machine's load
+12–21): **5.59 MB before the first frame** (5.94 MB before), the first frame after **3.21 s**
+median (max 3.70 s); the repeat visit 168 ms, 0 bytes, 14 files from the service worker (the fonts
+too). The whole site, everything a first visit ends up downloading: 6.09 MB brotli.
+
 ### Today's browser app by Qt module: what M5 takes out (2026-11-30)
 
 Step 3 of docs/ATRAMENT.md "M5 in the browser": today's `brulion.wasm` (`scripts/wasm-build.sh`,

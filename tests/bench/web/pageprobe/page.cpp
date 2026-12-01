@@ -7,7 +7,9 @@
 // --page. Qt's image plugins (Svg, JPEG…) are not linked: pictures are the browser's decoders'
 // (Platform::decodeImageAsync), an SVG Atrament's (svgpicture.h), as M5 will have them.
 //
-// The fonts are the source tree's assets/fonts, preloaded at /fonts.
+// The first frame's fonts are preloaded at /fonts (CMakeLists.txt: Inter Regular and Bold, Brulion
+// Emoji, Brulion Math); the others are fetched from the site's fonts/ as the page runs and added
+// together with App::addFonts once all have come (the page draws again with them, once).
 #include "blocklistmodel.h"
 #include "editorhost.h"
 #include "fakeeditorhost.h"
@@ -16,14 +18,19 @@
 #include "picturecache.h"
 #include "reach.h"
 #include "text/fonts.h"
+#include "text/textsystem.h"
 #include "web/webplatform.h"
 
 #include <QGuiApplication>
+
+#include <emscripten.h>
 
 #include <cstdio>
 #include <filesystem>
 #include <memory>
 #include <string>
+#include <string_view>
+#include <vector>
 
 using namespace brulion::editor;
 using namespace brulion::editor::atr;
@@ -50,7 +57,47 @@ struct Page {
     at::App app{platform, fonts()};
     at::Entity<PageView> view;
     std::unique_ptr<at::PlatformWindow> window;
+    // The later fonts as they come, and how many are still on their way.
+    std::vector<at::FontSource> laterFonts;
+    int fontsAwaited = 0;
 };
+
+Page *page = nullptr;
+
+void laterFontDone()
+{
+    if (--page->fontsAwaited > 0)
+        return;
+    const std::size_t before = page->app.textSystem().fonts().faceCount();
+    page->app.addFonts(std::move(page->laterFonts));
+    const int added = int(page->app.textSystem().fonts().faceCount() - before);
+    std::printf("later fonts: %d faces\n", added);
+    EM_ASM({ window.brulionLaterFonts = $0; }, added);
+}
+
+// The fonts the first frame does without (BRULION_LATER_FONTS: their paths under the site's fonts/).
+void fetchLaterFonts()
+{
+    std::vector<std::string> names;
+    for (std::string_view rest = BRULION_LATER_FONTS; !rest.empty();) {
+        const std::size_t comma = rest.find(',');
+        names.emplace_back(rest.substr(0, comma));
+        rest = comma == std::string_view::npos ? std::string_view() : rest.substr(comma + 1);
+    }
+    page->fontsAwaited = int(names.size());
+    for (const std::string &name : names)
+        emscripten_async_wget_data(("fonts/" + name).c_str(), nullptr,
+                                   [](void *, void *data, int size) {
+                                       const auto *bytes = static_cast<const std::uint8_t *>(data);
+                                       page->laterFonts.emplace_back(
+                                               std::make_shared<const std::vector<std::uint8_t>>(bytes, bytes + size));
+                                       laterFontDone();
+                                   },
+                                   [](void *) {
+                                       std::printf("a later font did not come\n");
+                                       laterFontDone();
+                                   });
+}
 
 } // namespace
 
@@ -60,7 +107,7 @@ int main(int argc, char **argv)
     (void)qt;
     if (reachTheCore() != 0)
         return 1;
-    static Page *page = new Page;
+    page = new Page;
     // The pictures by the browser's decoders (and SVG by Atrament): no Qt image plugin is linked.
     PictureCache::shared()->setPlatform(page->platform);
     page->host.populateSample();
@@ -95,5 +142,6 @@ int main(int argc, char **argv)
             foreign += ' ' + model.index(row, 0).data(BlockListModel::ViewRole).toString().toStdString();
         }
     std::printf("foreign rows: %d%s\n", count, foreign.c_str());
+    fetchLaterFonts();
     return 0;
 }
