@@ -3821,9 +3821,18 @@ QtCore by name first, so that JNI_OnLoad runs) into `src/app/entry/android/apk`.
 (x86_64, API 36) it opens its notebook and draws the day (`Displayed … +784ms`); it maps
 libQt6Core, libQt6Network and libQt6Gui, no QtQuick, QtQml or Controls — the expected failure is
 QtGui's, as on Linux (`tst_atrament_m4gate`), until the app's C++ leaves it (the clipboard, QColor,
-QImage, QGuiApplication in the shell's objects); `ATRAMENT_M4_GATE=enforce` makes it a failure. The
-APK is 63 MB (x86_64, libraries uncompressed; libbrulionatrament.so 44 MB stripped): M5's 20 MB is
-ahead. The Android job prints each APK's size
+QImage, QGuiApplication in the shell's objects); `ATRAMENT_M4_GATE=enforce` makes it a failure. M5 on
+Android, measured on the emulator (x86_64, 2026-12-01): **the APK 26 MB** — the libraries compressed
+in it (unpacked when installed), libbrulionatrament.so 35 MB uncompressed once its static
+libraries' symbols are hidden (`--exclude-libs,ALL`: 44 MB with them exported, nothing collected),
+then QtGui 8.3, QtCore 6.6, QtNetwork 1.9 MB, Qt's Java classes 2.7 MB of dex; the code is the
+shell's whole Workspace (chats, agents, sync, extensions with Luau, CalDAV, code projects), reached
+through it, and 6 MB of Qt resources (translations, guides) — about 19 MB without QtGui. **Memory
+after the start 86–88 MB PSS** (`dumpsys meminfo`, the emulator test reports it): the code's pages
+31 MB, the native heap 27.5 MB (the CPU renderer's frame at 1080 × 2400 alone is 10 MB), the Java
+side 11 MB and the framework's boot image 10 MB (any app's). M5's 60 MB asks for less code mapped
+(the Workspace split), the GPU renderer's frame instead of the CPU one, and the native heap
+measured part by part. The Android job prints each APK's size
 against M5's 20 MB. The GPU renderer's OpenGL ES fallback on the emulator (2026-11-30,
 `debug.atrament.webgpu.backend=gl`, wgpu-native built with GLES): the APK builds (x86_64, 9.1 MB),
 the gallery starts and aborts at its first present — `wgpuQueueSubmit` fails

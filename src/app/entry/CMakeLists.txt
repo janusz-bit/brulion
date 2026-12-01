@@ -53,8 +53,9 @@ endif()
 if(ANDROID AND TARGET brulion_atrament_android_ndk AND TARGET brulion_atrament_qtloop)
     add_library(brulionatrament SHARED android/brulionprogram.cpp)
     target_link_libraries(brulionatrament PRIVATE brulion_app_entry brulion_atrament_android_ndk brulion_atrament_qtloop)
-    # (Only the shared libraries its code uses — M4's gate — and only JNI's entry points out.)
-    target_link_options(brulionatrament PRIVATE LINKER:--as-needed -Wl,--gc-sections)
+    # (Only the shared libraries its code uses — M4's gate — and only JNI's entry points out: the
+    # static libraries' symbols hidden, so what nothing reaches is collected.)
+    target_link_options(brulionatrament PRIVATE LINKER:--as-needed -Wl,--gc-sections -Wl,--exclude-libs,ALL)
     brulion_set_warnings(brulionatrament)
 endif()
 

@@ -2,7 +2,7 @@
 <!-- Brulion without Qt Quick: Atrament's own Android platform, the app's QtCore C++
      (docs/ATRAMENT.md "The app's entry", M4's gate). -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
-    <application android:label="Brulion (Atrament)" android:hasCode="true" android:extractNativeLibs="false"
+    <application android:label="Brulion (Atrament)" android:hasCode="true" android:extractNativeLibs="true"
         android:theme="@android:style/Theme.DeviceDefault.NoActionBar">
         <activity android:name=".BrulionActivity" android:exported="true"
             android:configChanges="orientation|screenSize|screenLayout|keyboardHidden|keyboard|navigation|density|uiMode|smallestScreenSize|fontScale"

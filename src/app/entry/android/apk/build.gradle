@@ -52,8 +52,10 @@ android {
             jniLibs.srcDirs = [new File(out, 'jniLibs')]
         }
     }
+    // The libraries compressed in the APK (M5's 20 MB is the download's): Android unpacks them when it
+    // installs the app. (Uncompressed, mapped straight from the APK, it was 54 MB.)
     packaging {
-        jniLibs.useLegacyPackaging = false
+        jniLibs.useLegacyPackaging = true
     }
 }
 
