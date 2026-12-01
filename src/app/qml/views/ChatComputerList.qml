@@ -29,7 +29,7 @@ ColumnLayout {
         Layout.rightMargin: Theme.space3
         Layout.topMargin: Theme.space1
         Layout.bottomMargin: Theme.space1
-        text: qsTr("On your computers")
+        text: qsTr("On your other devices")
         variant: "caption"
         color: Theme.fgFaint
         font.weight: Font.DemiBold

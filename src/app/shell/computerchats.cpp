@@ -487,6 +487,15 @@ std::optional<ComputerChats::Computer> ComputerChats::computerOf(const QString &
     return std::nullopt;
 }
 
+QString ComputerChats::scopeText(const QString &host, const QString &scope)
+{
+    if (scope == u"see")
+        return tr("This device may not see the threads of %1.").arg(host);
+    if (scope == u"start")
+        return tr("This device may not start threads on %1.").arg(host);
+    return tr("This device may not steer the threads of %1.").arg(host);
+}
+
 QString ComputerChats::errorText(const QString &host, const acp::RemoteError &error)
 {
     using Kind = acp::RemoteError::Kind;
@@ -516,6 +525,12 @@ QString ComputerChats::errorText(const QString &host, const acp::RemoteError &er
         return tr("%1 does not know this conversation (its notebook may not be this one).").arg(host);
     if (error.code == u"not_held")
         return tr("No messages wait on %1 any more.").arg(host);
+    if (error.code == u"device_asleep")
+        return tr("%1 did not answer: it may be asleep.").arg(host);
+    if (error.code == u"no_device")
+        return tr("%1 does not share its threads there any more.").arg(host);
+    if (error.code == u"scope")
+        return scopeText(host, error.detail);
     return tr("%1 refused it: %2").arg(host, error.detail.isEmpty() ? error.code : error.detail);
 }
 

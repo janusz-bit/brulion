@@ -545,9 +545,10 @@ other devices" → "The app's own conversations").
   `ChatMessageModel`, `threadPlace()`); the answer's first line is a notification (as one of this
   device's would be), the conversation is unread when not shown, a failure there is the turn's
   failure here ("On nixos: …").
-* **"On your computers"** (`ChatComputerList`, `chatComputers`, `Workspace.chats.computerChats()`):
+* **"On your other devices"** (`ChatComputerList`, `chatComputers`, `Workspace.chats.computerChats()`):
   what the desktop app is doing — each conversation running, waiting, asking or lately ended there,
-  with the computer's name and what it does or asks — above the chat's list of conversations and in
+  also on a phone or in the browser a paired computer relays ("The user's devices and their
+  threads") — with the device's name and what it does or asks — above the chat's list of conversations and in
   Code mode's sidebar; a row opens it (also one this device has no page of yet: the computer's is
   shown).
 * **One agent, both screens**: a thread of a project of a computer whose app shares its
@@ -614,7 +615,8 @@ first, and nothing needs a phone to accept a connection.
    own long poll `GET devices/inbox?wait=25` (the request, an id), done by the device's
    `WorkspaceChats` as if it were its own user's, acknowledged by `POST devices/done {id, ok,
    error}`; the asking device's request waits for that (25 s, then 504 `device_asleep`, which the
-   app says: "Your phone did not answer — it may be asleep").
+   app says: "Pixel did not answer: it may be asleep."; a message sent then runs from the asking
+   device instead, as when a computer's app refuses one — built, `ComputerChats::errorText`).
 5. **Access per device and scope.** A paired device's record on a host (`PairedDevice` in
    `acp-remote.json`) gets `scopes`: **see** (its devices and threads), **steer** (answer, approve,
    stop, send, options, resume), **start** (new threads on its agents). A device paired before has

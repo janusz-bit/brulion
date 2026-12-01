@@ -1632,7 +1632,7 @@ docs/CODE-TERMINAL.md "Drawn by Atrament"); shown where agents run).
   opened on its folder there: `CodeProjects.listBranches` asks `RemoteProjects.listBranches`, GET
   projects/<id>/branches).
 * **What the desktop app there is doing** (docs/CODE.md "The computer's own turns on the phone";
-  `ChatComputerList`, `qml/views/ChatComputerList.qml`, `chatComputers`): "On your computers" above the
+  `ChatComputerList`, `qml/views/ChatComputerList.qml`, `chatComputers`): "On your other devices" above the
   projects (and above ChatView's list of conversations) while a computer's app runs, waits on or asks
   something in a conversation, or ended one in the last 10 minutes — a row a conversation
   (`chatComputer_<name>`: a `laptop` icon with a spinner while it runs, `circle-help` while it asks,
