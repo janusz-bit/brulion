@@ -138,6 +138,10 @@ where they stand.
   packs, and the size and memory of M5 are measured there, not only on a desktop's emulator
   (docs/ATRAMENT.md's M5 Android row).
 
+* **Clock job blocking** — ci.yml's `clock` job (the suite on a clock moved +3 and +40 days) is
+  non-blocking since 2026-12-01; after a week of main's runs with no false alarm, drop its
+  `continue-on-error` so a test that holds today's date fails the series, not a release.
+
 ### The new look
 
 * **"Nowy wygląd" on every screen** — the design system in DESIGN.md, the screens, flows and the

@@ -19,6 +19,11 @@
 #              nor does a slow runner cancel it (a time budget and step timeouts well inside the
 #              job's). Not run for a release (release.yml: skip-perf-smoke), which never waits
 #              for it.
+#  * clock   — non-blocking (for now): the whole ctest suite again under a clock moved +3 days and
+#              +40 days (libfaketime; monotonic time untouched, so timers keep their pace) — tests
+#              that read today's date and hold a fixed one (the time bombs that kept v0.36.0 and
+#              v0.36.1 from publishing) fail here, in main's run, not first in a release. Not run
+#              for a release (release.yml: skip-perf-smoke), which never waits for it.
 # Android (android.yml) and the browser build (wasm.yml) have their own workflows.
 name: CI
 
@@ -303,6 +308,122 @@ jobs:
             cat "$RUNNER_TEMP/format.diff"
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
+
+  clock:
+    name: Tests on a moved clock (+3 d, +40 d; non-blocking)
+    # The same `if` as perf: not for a release, which never waits for it.
+    if: >-
+      inputs.skip-perf-smoke != true && (github.event_name != 'push' || github.ref_type == 'tag' ||
+      contains(join(github.event.commits.*.message, ' '), '[ci]'))
+    runs-on: ubuntu-24.04
+    # Beside the sanitizers' job, never longer than it (100 min): no sanitizers, -O1 (a third of
+    # the sanitizers' build and test time), two ctest runs. Its steps' limits (55 + 25 min and the
+    # setup) stay under the job's: a job at its timeout is "cancelled", and so is the whole run.
+    timeout-minutes: 95
+    # NON-BLOCKING until a week of main's runs without a false alarm (from 2026-12-01): then drop
+    # continue-on-error so a time bomb fails the series (TODO.md, Now → Atrament: "clock job").
+    continue-on-error: true
+    env:
+      CCACHE_DIR: ${{ github.workspace }}/.ccache
+      CCACHE_BASEDIR: ${{ github.workspace }}
+      CCACHE_MAXSIZE: 1200M
+      CCACHE_COMPILERCHECK: content
+      CC: clang-18
+      CXX: clang++-18
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Free disk space
+        run: sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
+
+      - uses: jurplel/install-qt-action@v4
+        with:
+          version: ${{ env.QT_VERSION }}
+          host: linux
+          target: desktop
+          arch: linux_gcc_64
+          modules: qtpdf qtmultimedia qtshadertools
+          aqtversion: ==3.3.0
+          cache: true
+
+      - name: Install ccache and libfaketime
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq ccache faketime
+
+      - name: Restore the compiler cache
+        uses: actions/cache/restore@v6
+        with:
+          path: .ccache
+          key: ccache-clock-clang18-O1-${{ env.QT_VERSION }}-${{ github.sha }}
+          restore-keys: ccache-clock-clang18-O1-${{ env.QT_VERSION }}-
+
+      - name: Configure
+        run: >-
+          cmake -S . -B build -G Ninja
+          -DCMAKE_PREFIX_PATH="$QT_ROOT_DIR"
+          -DCMAKE_BUILD_TYPE=Debug
+          -DCMAKE_C_COMPILER_LAUNCHER=ccache
+          -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
+          "-DCMAKE_CXX_FLAGS_DEBUG=-g0 -O1"
+
+      - name: Build
+        id: build
+        timeout-minutes: 55
+        run: cmake --build build --parallel
+
+      - name: Save the compiler cache
+        if: ${{ !cancelled() && steps.build.outcome != 'skipped' }}
+        uses: actions/cache/save@v6
+        with:
+          path: .ccache
+          key: ccache-clock-clang18-O1-${{ env.QT_VERSION }}-${{ github.sha }}
+
+      # Each run: the whole suite with the wall clock moved (FAKETIME, LD_PRELOAD for every process
+      # the tests start), the monotonic clock untouched (timeouts, timers and waits keep their
+      # pace). +40 days crosses a month's end from any day. FAKE_UTIME: a time written to a file
+      # goes through the same shift as the one stat() reads back — without it every test that
+      # sets a file's time and compares it with now fails (tst_vault*, tst_sync_engine,
+      # tst_agentusage, tst_webpicture, tst_gitcli_repo, tst_codegit, tst_shell_workspace_pictures:
+      # measured 2026-12-01), so the step first checks the runner's libfaketime keeps the two in step.
+      # Known exceptions (-E), each with why:
+      #   (none — the compositor tests, tst_atrament_wayland*, _m4gate, _atspi, skip on the runner:
+      #   no sway, weston or pyatspi; locally their compositor runs on the moved clock too)
+      # A failure is a warning with the test's name and the run summarised on the run's page.
+      - name: ctest on a moved clock
+        timeout-minutes: 25
+        run: |
+          lib=$(find /usr/lib -name libfaketime.so.1 | head -1)
+          export FAKE_UTIME=1 FAKETIME_DONT_FAKE_MONOTONIC=1 LD_PRELOAD="$lib"
+          drift=$(FAKETIME=+40d bash -c 'f=$(mktemp); touch -d "@$(date +%s)" "$f"; echo $(( $(stat -c %Y "$f") - $(date +%s) ))')
+          unset LD_PRELOAD
+          if [ "${drift#-}" -gt 5 ]; then
+            echo "::error title=libfaketime::a file's time and the moved clock disagree by ${drift} s (no FAKE_UTIME?)"
+            exit 1
+          fi
+          status=0
+          echo '### Tests on a moved clock' >> "$GITHUB_STEP_SUMMARY"
+          for shift in +3d +40d; do
+            QT_QPA_PLATFORM=offscreen FAKETIME="$shift" LD_PRELOAD="$lib" \
+              ctest --test-dir build --parallel "$(nproc)" --timeout 300 \
+              > "$RUNNER_TEMP/clock$shift.log" 2>&1 || status=1
+            {
+              echo
+              echo "**Clock $shift**: $(grep -E 'tests passed' "$RUNNER_TEMP/clock$shift.log" || echo 'no summary')"
+              echo
+              echo '```'
+              sed -n '/The following tests FAILED/,$p' "$RUNNER_TEMP/clock$shift.log" | grep -E '^[[:space:]]+[0-9]+ - ' || echo '(none failed)'
+              echo '```'
+            } >> "$GITHUB_STEP_SUMMARY"
+            sed -n '/The following tests FAILED/,$p' "$RUNNER_TEMP/clock$shift.log" | grep -E '^[[:space:]]+[0-9]+ - ' \
+              | while read -r line; do echo "::warning title=fails on a clock moved $shift (a time bomb?)::$line"; done
+          done
+          exit "$status"
+
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: clock-ctest-logs
+          path: ${{ runner.temp }}/clock*.log
+          retention-days: 14
 
   perf:
     name: Performance smoke (scaling + memory, non-blocking)
