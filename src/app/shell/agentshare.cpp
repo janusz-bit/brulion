@@ -527,15 +527,61 @@ void AgentShare::unpairAll()
     });
 }
 
+void AgentShare::unpair(const QString &id)
+{
+    QPointer<AgentShare> self(this);
+    runCli({u"acp"_s, u"revoke"_s, id}, [self, id](bool ok, const QJsonObject &json) {
+        if (!self)
+            return;
+        if (!ok) {
+            Q_EMIT self->message(tr("The device was not unpaired: %1")
+                                         .arg(json.value(u"error"_s).toObject().value(u"message"_s).toString()),
+                                 u"error"_s);
+            return;
+        }
+        qCInfo(logging::lcApp, "AI agents for the phone: %s unpaired", qUtf8Printable(id));
+        self->countDevices();
+    });
+}
+
+void AgentShare::setDeviceScope(const QString &id, const QString &scope, bool on)
+{
+    const auto it = std::ranges::find_if(m_paired, [&id](const QVariant &d) { return d.toMap().value(u"id"_s) == id; });
+    const std::optional<acp::Scopes> one = acp::scopesFrom({scope});
+    if (it == m_paired.end() || !one)
+        return;
+    acp::Scopes scopes = acp::scopesFrom(it->toMap().value(u"scopes"_s).toStringList()).value_or(acp::Scopes());
+    scopes.setFlag(acp::Scope(int(*one)), on);
+    QPointer<AgentShare> self(this);
+    runCli({u"acp"_s, u"grant"_s, id, acp::scopeNames(scopes).join(u',')}, [self](bool ok, const QJsonObject &json) {
+        if (!self)
+            return;
+        if (!ok)
+            Q_EMIT self->message(tr("What the device may do was not changed: %1")
+                                         .arg(json.value(u"error"_s).toObject().value(u"message"_s).toString()),
+                                 u"error"_s);
+        self->countDevices();
+    });
+}
+
 void AgentShare::countDevices()
 {
     QPointer<AgentShare> self(this);
     runCli({u"acp"_s, u"clients"_s}, [self](bool ok, const QJsonObject &json) {
         if (!self)
             return;
-        const int n = ok ? int(json.value(u"result"_s).toObject().value(u"devices"_s).toArray().size()) : -1;
-        if (n != self->m_devices) {
+        QVariantList paired;
+        for (const QJsonValue &v : json.value(u"result"_s).toObject().value(u"devices"_s).toArray()) {
+            const QJsonObject d = v.toObject();
+            paired.append(QVariantMap{{u"id"_s, d.value(u"id"_s).toString()},
+                                      {u"name"_s, d.value(u"name"_s).toString()},
+                                      {u"lastUsed"_s, d.value(u"lastUsed"_s).toString()},
+                                      {u"scopes"_s, d.value(u"scopes"_s).toVariant().toStringList()}});
+        }
+        const int n = ok ? int(paired.size()) : -1;
+        if (n != self->m_devices || paired != self->m_paired) {
             self->m_devices = n;
+            self->m_paired = paired;
             Q_EMIT self->devicesChanged();
         }
     });

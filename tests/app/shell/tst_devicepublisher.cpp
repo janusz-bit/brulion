@@ -192,6 +192,30 @@ private Q_SLOTS:
         QVERIFY(acp::DevicePublication::fromJson(last->body())->details.isEmpty());
     }
 
+    void eachHostItsOwnAllow()
+    {
+        // What the phone allows a device of one host goes to that host alone, by the device's id
+        // there; "*" to every host.
+        const QString stary = u"http://stary.tail1ea20e.ts.net:8790"_s;
+        FakeHost host;
+        DevicePublisher p;
+        p.setTransport([&host] { return &host; });
+        p.setClock([] { return Now; });
+        p.setLive([](const QString &path) { return live(1, u"running"_s, path); });
+        p.setAllow({{Nixos + u"#dev_2"_s, acp::Scopes(acp::Scope::See)}});
+        p.setHosts({{Nixos, u"t1"_s}, {stary, u"t2"_s}});
+        QHash<QString, QHash<QString, acp::Scopes>> byHost;
+        while (!host.pending.isEmpty()) {
+            const FakeHost::Pending r = host.take();
+            if (r.endpoint() == u"devices/publish")
+                byHost.insert(r.request.url.host(), acp::DevicePublication::fromJson(r.body())->allow);
+        }
+        QCOMPARE(byHost.size(), 2);
+        QCOMPARE(byHost.value(QUrl(Nixos).host()),
+                 (QHash<QString, acp::Scopes>{{u"*"_s, acp::AllScopes}, {u"dev_2"_s, acp::Scopes(acp::Scope::See)}}));
+        QCOMPARE(byHost.value(QUrl(stary).host()), (QHash<QString, acp::Scopes>{{u"*"_s, acp::AllScopes}}));
+    }
+
     void anOlderHostLeftAlone()
     {
         FakeHost host;

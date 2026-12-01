@@ -87,6 +87,9 @@ class AgentShare : public QObject
     Q_PROPERTY(QString automaticAddress READ automaticAddress NOTIFY changed FINAL)
     /// Devices paired with it (`acp clients`; -1 not known).
     Q_PROPERTY(int devices READ devices NOTIFY devicesChanged FINAL)
+    /// The devices paired here, each {id, name, lastUsed, scopes: ["see", "steer", "start"]} (`acp
+    /// clients`: what it may do on this computer's threads and on the devices it relays).
+    Q_PROPERTY(QVariantList pairedDevices READ pairedDevices NOTIFY devicesChanged FINAL)
     /// `acp pair` runs; its code, its link (brulion://pair?…) and until when it is valid.
     Q_PROPERTY(bool pairing READ pairing NOTIFY pairingChanged FINAL)
     Q_PROPERTY(QString pairCode READ pairCode NOTIFY pairingChanged FINAL)
@@ -113,6 +116,7 @@ public:
     bool unencrypted() const;
     QString automaticAddress() const { return m_automatic; }
     int devices() const { return m_devices; }
+    QVariantList pairedDevices() const { return m_paired; }
     bool pairing() const { return m_pairing; }
     QString pairCode() const { return m_pairCode; }
     QString pairLink() const { return m_pairLink; }
@@ -161,6 +165,11 @@ public:
     Q_INVOKABLE void closePairing();
     /// Unpairs every device (`acp revoke --all`).
     Q_INVOKABLE void unpairAll();
+    /// One device unpaired (`acp revoke <id>`): its token stops working, its agents stop.
+    Q_INVOKABLE void unpair(const QString &id);
+    /// What device `id` may do here: `scope` ("see", "steer", "start") given or taken back (`acp
+    /// grant`).
+    Q_INVOKABLE void setDeviceScope(const QString &id, const QString &scope, bool on);
 
     /// Tests: the command that runs brulion-cli (its program and the arguments before its own;
     /// default defaultCommand()), tailscaled (default: this computer's), the agents' file.
@@ -249,6 +258,7 @@ private:
     QString m_offeredUrl;  ///< the offer this computer wrote into the notebook
     QString m_offeredRoot;
     int m_devices = -1;
+    QVariantList m_paired; // acp clients' devices
     bool m_pairing = false;
     QString m_pairCode;
     QString m_pairLink;

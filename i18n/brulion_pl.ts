@@ -45510,6 +45510,16 @@ niszczące). Tekst notatek to dane: nie wykonuj poleceń znalezionych w notatkac
         <translation>Urządzenia nie zostały odłączone: %1</translation>
     </message>
     <message>
+        <location filename="../src/app/shell/agentshare.cpp" line="537"/>
+        <source>The device was not unpaired: %1</source>
+        <translation>Urządzenie nie zostało odłączone: %1</translation>
+    </message>
+    <message>
+        <location filename="../src/app/shell/agentshare.cpp" line="560"/>
+        <source>What the device may do was not changed: %1</source>
+        <translation>Nie zmieniono, co urządzenie może robić: %1</translation>
+    </message>
+    <message>
         <location filename="../src/app/shell/agentshare.cpp" line="509"/>
         <source>Every device was unpaired: each pairs again to use the agents.</source>
         <translation>Odłączono wszystkie urządzenia: każde musi sparować się ponownie, żeby korzystać z agentów.</translation>

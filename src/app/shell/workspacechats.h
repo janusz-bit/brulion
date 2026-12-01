@@ -236,6 +236,10 @@ class WorkspaceChats : public QObject {
     /// "Share agents with the phone": this computer's agents for the user's other devices, and the
     /// agents other computers offer in the notebook (agentshare.h).
     Q_PROPERTY(brulion::shell::AgentShare *share READ share CONSTANT FINAL)
+    /// What each of the user's other devices may do on this one's threads (Settings → AI → Devices,
+    /// deviceaccess.h): a computer's paired devices, a phone's devices of its hosts — each {key,
+    /// name, kind, connection, see, steer, start, unpairs}.
+    Q_PROPERTY(QVariantList deviceAccess READ deviceAccess NOTIFY deviceAccessChanged FINAL)
     /// The subscription limits of the agents that are Claude Code or Codex (agentlimits.h).
     Q_PROPERTY(brulion::shell::AgentLimits *limits READ limits CONSTANT FINAL)
     /// What the agents that are Claude Code or Codex used, from their own session logs (agentusage.h).
@@ -616,6 +620,11 @@ public:
     /// `address` with a code of its `brulion-cli acp pair` — agentsPaired() (its agents, for
     /// AppSettings) and agentHostPaired(ok, what it says) follow.
     Q_INVOKABLE void pairAgentHost(const QString &address, const QString &code);
+    QVariantList deviceAccess() const;
+    /// Device `key` of deviceAccess() may (`on`) or may not see, steer or start (`scope`) here.
+    Q_INVOKABLE void setDeviceScope(const QString &key, const QString &scope, bool on);
+    /// Device `key` (one that `unpairs`) unpaired from this computer.
+    Q_INVOKABLE void unpairDevice(const QString &key);
     /// Settings → AI agents → an agent another computer offers in the notebook (AgentShare::offers):
     /// pairs without a code — that computer knows this device in their tailnet, or this device
     /// has a token for it already — and adds just that agent; agentHostNeedsCode(address) when the
@@ -836,6 +845,7 @@ Q_SIGNALS:
     void questionsChanged();
     /// computerChats() changed.
     void computerChatsChanged();
+    void deviceAccessChanged();
     /// computerPage(`path`) changed.
     void computerPageChanged(const QString &path);
     /// startThreadThere()'s request `request` started the thread `path` there ("" and `error`: not).

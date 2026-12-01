@@ -257,6 +257,11 @@ public:
     /// user's other hosts are for the devices that publish through it (docs/CODE.md "The user's
     /// devices and their threads", every device a client of its own computer's host too).
     void setOwnHost(const QString &url, const QString &token);
+    /// What this device (one that publishes) allows each device of its hosts ("<url>#<id>": its
+    /// scopes; one not named: all), kept in the notebook's device state (deviceaccess.h).
+    QHash<QString, acp::Scopes> deviceAllow() const;
+    /// … `scope` of device `key` given or taken back: kept, published again.
+    void setDeviceScope(const QString &key, acp::Scope scope, bool on);
     /// Code mode's projects of the computers whose agents are paired here (Workspace.projects.remote).
     RemoteProjects *remoteProjects() const { return m_remoteProjects; }
     /// The conversations the app on those computers runs, followed and steered from here
@@ -423,6 +428,8 @@ public:
     void reset();
 
 Q_SIGNALS:
+    /// deviceAllow() changed.
+    void deviceAllowChanged();
     void answered(const QString &path, const QString &text);
     void failed(const QString &path, const QString &error);
     void status(const QString &path, const QString &text);
