@@ -713,6 +713,48 @@ private Q_SLOTS:
         QCOMPARE(again.bottomNavTabs().at(1), u"graph"_s);
     }
 
+    /// The new look's nav pill (docs/ATRAMENT.md "The shell in the new look", steps 2 and 3): four
+    /// destinations — Dziennik, Zadania, Szukaj, Agenci (`code`) — while the five tabs are the
+    /// default (never chosen, or put back); a person's own choice keeps its first four. It follows the
+    /// five (their signal).
+    void navPillTabs_data()
+    {
+        QTest::addColumn<QStringList>("stored");
+        QTest::addColumn<QStringList>("expected");
+        const QStringList newLook{u"journals"_s, u"tasks"_s, u"search"_s, u"code"_s};
+        QTest::newRow("never chosen") << QStringList() << newLook;
+        QTest::newRow("the default stored")
+                << QStringList{u"journals"_s, u"allPages"_s, u"search"_s, u"tasks"_s, u"calendar"_s} << newLook;
+        QTest::newRow("the old four slots' default")
+                << QStringList{u"journals"_s, u"calendar"_s, u"search"_s, u"tasks"_s} << newLook;
+        QTest::newRow("chosen") << QStringList{u"graph"_s, u"allPages"_s, u"search"_s, u"tasks"_s, u"journals"_s}
+                                << QStringList{u"graph"_s, u"allPages"_s, u"search"_s, u"tasks"_s};
+        QTest::newRow("the default reordered")
+                << QStringList{u"tasks"_s, u"journals"_s, u"allPages"_s, u"search"_s, u"calendar"_s}
+                << QStringList{u"tasks"_s, u"journals"_s, u"allPages"_s, u"search"_s};
+    }
+
+    void navPillTabs()
+    {
+        QFETCH(QStringList, stored);
+        QFETCH(QStringList, expected);
+        const QString file = nextFile();
+        if (!stored.isEmpty()) {
+            QSettings raw(file, QSettings::IniFormat);
+            raw.setValue(u"ui/bottomNav/tabs"_s, stored);
+        }
+        AppSettings s(file, m_tmp.path());
+        QCOMPARE(s.navPillTabs(), expected);
+        QSignalSpy changed(&s, &AppSettings::bottomNavTabsChanged);
+        s.setBottomNavTab(0, u"habits"_s);
+        QCOMPARE(changed.size(), 1);
+        QCOMPARE(s.navPillTabs(), s.bottomNavTabs().mid(0, 4));
+        QCOMPARE(s.navPillTabs().first(), u"habits"_s);
+        // (Agenci is the pill's, never one of the five.)
+        s.setBottomNavTab(1, u"code"_s);
+        QVERIFY(!s.bottomNavTabs().contains(u"code"_s));
+    }
+
     /// The editor's text width as stored by any version: unset is today's default (680, about 85
     /// characters), the presets before 0.6.0 read as their successors (Normal 760 → 680, Narrow
     /// 640 → 600) so the setting shows the choice made; full width (0), today's presets and

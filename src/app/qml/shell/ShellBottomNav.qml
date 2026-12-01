@@ -25,8 +25,17 @@ Rectangle {
     property real bottomInset: 0
 
     readonly property string view: AppController.currentView
-    /// The items shown, in the bar's order (AppSettings.bottomNavTabs: known views only).
-    readonly property list<string> shownIds: AppSettings.bottomNavTabs
+    /// The items shown, in the bar's order (AppSettings.bottomNavTabs: known views only; the new
+    /// look's nav pill: AppSettings.navPillTabs, four with Agenci, `code`).
+    readonly property list<string> shownIds: Theme.newLook ? AppSettings.navPillTabs : AppSettings.bottomNavTabs
+    /// The new look's capture button at the pill's end (DESIGN.md "capture-button"; the top bar's +
+    /// before it, AppSettings.captureButtonShown): quick capture, in Code mode a new conversation —
+    /// asked of the shell (captureRequested).
+    readonly property bool captureShown: Theme.newLook && AppSettings.captureButtonShown
+    readonly property int captureSize: 56
+    readonly property int captureGap: 8
+    readonly property string captureLabel: AppSettings.appMode === "code" ? qsTr("New conversation") : qsTr("Quick capture")
+    signal captureRequested()
     readonly property list<var> noRows: []
     /// The extensions' buttons as text: made again only when they change.
     readonly property string itemsKey: Workspace.extensions !== null
@@ -56,6 +65,7 @@ Rectangle {
         case "allPages": return qsTr("Pages")
         case "tags": return qsTr("Tags")
         case "graph": return qsTr("Graph")
+        case "code": return qsTr("Agents") // (the new look's Agenci: Code mode, docs/REDESIGN.md)
         }
         return ""
     }
@@ -72,6 +82,7 @@ Rectangle {
         case "allPages": return "files"
         case "tags": return "tags"
         case "graph": return "waypoints"
+        case "code": return "sparkles"
         }
         return ""
     }
@@ -94,9 +105,11 @@ Rectangle {
     Accessible.role: Accessible.PageTabList
     Accessible.name: qsTr("Navigation")
 
-    /// A view's item is current: its view is shown (the Journal's: a day too, Tags': a tag).
+    /// A view's item is current: its view is shown (the Journal's: a day too, Tags': a tag; Agenci's:
+    /// Code mode, as the rail's).
     function isCurrent(id: string): bool {
         return id === nav.view || (id === "journals" && nav.view === "journal") || (id === "tags" && nav.view === "tag")
+                || (id === "code" && AppSettings.appMode === "code")
     }
     /// The bar drawn by Atrament (docs/ATRAMENT.md step 12, the shell's first slice; Settings →
     /// Editor, AppSettings.viewsAtrament, or `--atrament-views`): ShellBottomNavAtrament in the
@@ -115,7 +128,7 @@ Rectangle {
     }
     function extensionItemsFrom(j: int): list<var> {
         if (j >= nav.extensionsShown)
-            return nav.noRows
+            return nav.captureItems()
         const id = UiModels.stringField(nav.extensionItems[j], "id")
         const label = UiModels.stringField(nav.extensionItems[j], "label")
         const glyph = UiModels.stringField(nav.extensionItems[j], "icon")
@@ -125,7 +138,13 @@ Rectangle {
         const rest = nav.extensionItemsFrom(j + 1)
         return Js.insertedAt(rest, 0, { id: id, title: label, icon: glyph, current: current, extension: extension })
     }
-    /// What the bar drawn by Atrament asks: a view opened, an extension's button run.
+    /// The capture button as BottomNavView reads it (drawn after the capsule), when shown.
+    function captureItems(): list<var> {
+        const label = "" + nav.captureLabel
+        return nav.captureShown ? Js.insertedAt(nav.noRows, 0, { id: "capture", title: label, icon: "plus", capture: true })
+                                : nav.noRows
+    }
+    /// What the bar drawn by Atrament asks: a view opened, an extension's button run, the capture.
     function atramentAction(action: string, args: var): void {
         actionInfo.map = args
         const id = "" + AppController.routeText(actionInfo.map, "id")
@@ -135,6 +154,8 @@ Rectangle {
             nav.openView(id, current)
         else if (action === "activate")
             AppScripting.activate("bottomNav", extension, id, AppController.routeText(AppController.currentRoute, "path"), -1)
+        else if (action === "capture")
+            nav.captureRequested()
     }
     MapHolder { id: actionInfo }
     Loader {
@@ -173,8 +194,21 @@ Rectangle {
             value: nav.bottomMargin
             when: atramentBar.item !== null
         }
+        Binding {
+            target: atramentBar.item
+            property: "navCaptureSize"
+            value: nav.captureSize
+            when: atramentBar.item !== null
+        }
+        Binding {
+            target: atramentBar.item
+            property: "navCaptureGap"
+            value: nav.captureGap
+            when: atramentBar.item !== null
+        }
     }
     readonly property list<var> atramentItems: nav.usesAtrament ? nav.viewItems(0) : nav.noRows
+    // (Agenci's route is Code mode's: the route switches the mode, AppController.)
     function openView(id: string, current: bool): void {
         if (id === "journals" && current)
             AppController.openToday()
@@ -313,7 +347,7 @@ Rectangle {
         visible: !nav.usesAtrament
         x: nav.sideMargin
         y: nav.topMargin
-        width: nav.width - 2 * nav.sideMargin
+        width: nav.width - 2 * nav.sideMargin - (nav.captureShown ? nav.captureSize + nav.captureGap : 0)
         height: nav.capsuleHeight
         radius: height / 2
         antialiasing: true
@@ -330,7 +364,7 @@ Rectangle {
 
             Repeater {
                 // (Known views only: AppSettings normalizes them.)
-                model: AppSettings.bottomNavTabs
+                model: nav.shownIds
                 delegate: NavTab {
                     id: viewTab
                     required property string modelData
@@ -362,6 +396,48 @@ Rectangle {
                                                      AppController.routeText(AppController.currentRoute, "path"), -1)
                 }
             }
+        }
+    }
+
+    // The capture button (the new look, DESIGN.md "capture-button"): a coral circle with "+" after
+    // the capsule, centred on it.
+    BShadow {
+        target: captureCircle
+        level: 2
+        visible: captureCircle.visible
+    }
+    Rectangle {
+        id: captureCircle
+        visible: nav.captureShown && !nav.usesAtrament
+        x: capsule.x + capsule.width + nav.captureGap
+        y: capsule.y + (capsule.height - height) / 2
+        width: nav.captureSize
+        height: nav.captureSize
+        radius: height / 2
+        antialiasing: true
+        color: Theme.accentSolid
+        opacity: captureButton.pressed ? 0.88 : 1
+
+        T.AbstractButton {
+            id: captureButton
+            objectName: "bottomNavCapture"
+            anchors.fill: parent
+            Accessible.role: Accessible.Button
+            Accessible.name: nav.captureLabel
+            onClicked: nav.captureRequested()
+            contentItem: Item {
+                BIcon {
+                    anchors.centerIn: parent
+                    name: "plus"
+                    size: Theme.iconSize
+                    color: Theme.fgOnAccent
+                }
+            }
+        }
+        BFocusRing {
+            target: captureButton
+            visible: captureButton.visualFocus
+            targetRadius: captureCircle.radius
         }
     }
 }

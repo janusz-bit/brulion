@@ -398,10 +398,10 @@ Rectangle {
         }
         // Quick capture (a note into today's journal): always on wide windows; on phones unless
         // switched off (Settings → Appearance → Layout; capture stays in the palette and under
-        // Ctrl+Shift+N).
+        // Ctrl+Shift+N) — the new look's phone has it at the pill's end instead (ShellBottomNav).
         BIconButton {
             objectName: "shellCaptureButton"
-            visible: !Theme.narrow || AppSettings.captureButtonShown
+            visible: !Theme.narrow || (AppSettings.captureButtonShown && !Theme.newLook)
             iconName: "plus"
             label: qsTr("Quick capture")
             shortcut: ShortcutMap.sequences["capture"] || ""

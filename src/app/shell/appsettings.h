@@ -79,6 +79,10 @@ class AppSettings : public QObject {
     /// The phone's bottom navigation: exactly five views of bottomNavViews(), nothing else (the
     /// drawer opens from the top bar's ☰, quick capture is the top bar's +).
     Q_PROPERTY(QStringList bottomNavTabs READ bottomNavTabs WRITE setBottomNavTabs NOTIFY bottomNavTabsChanged FINAL)
+    /// The new look's nav pill (docs/ATRAMENT.md "The shell in the new look"): Dziennik, Zadania,
+    /// Szukaj, Agenci (`code`, Code mode) while the five are the default; a person's own choice:
+    /// their first four.
+    Q_PROPERTY(QStringList navPillTabs READ navPillTabs NOTIFY bottomNavTabsChanged FINAL)
     /// The icon bar's order with "|" between its groups (key `ui/rail/order`; the layout language's
     /// `#rail`, docs/NOTEBOOK-SETTINGS.md); empty: the app's own order and groups.
     Q_PROPERTY(QStringList railOrder READ railOrder WRITE setRailOrder NOTIFY railOrderChanged FINAL)
@@ -471,6 +475,7 @@ public:
     /// Move one page section up (`delta` -1) or down (+1) in the sidebar.
     Q_INVOKABLE void moveSidebarSection(const QString &id, int delta);
     QStringList bottomNavTabs() const;
+    QStringList navPillTabs() const;
     void setBottomNavTabs(const QStringList &views);
     /// Put `view` into slot `index` (0 … 4) of the bottom navigation; a view already in another
     /// slot swaps places with the one it replaces.

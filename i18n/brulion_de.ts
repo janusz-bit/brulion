@@ -26886,6 +26886,16 @@ Auch print() deiner Erweiterungen erscheint hier.</translation>
         <source>Where “Clone a repository…” puts a repository unless you choose another folder: a folder of its name in it. Empty: %1.</source>
         <translation>Wohin „Repository klonen…“ ein Repository legt, wenn du keinen anderen Ordner wählst: darin ein Ordner mit seinem Namen. Leer: %1.</translation>
     </message>
+    <message>
+        <location filename="../src/app/qml/views/SettingsView.qml" line="1430"/>
+        <source>The views at the bottom of narrow windows and phones: the first four chosen here; never chosen, Journal, Tasks, Search and Agents.</source>
+        <translation>Die Ansichten unten in schmalen Fenstern und auf Telefonen: die ersten vier hier gewählten; ohne Wahl Journal, Aufgaben, Suche und Agenten.</translation>
+    </message>
+    <message>
+        <location filename="../src/app/qml/views/SettingsView.qml" line="1434"/>
+        <source>The + button at the end of the bar at the bottom of narrow windows and phones. Quick capture stays in the command palette and under Ctrl+Shift+N.</source>
+        <translation>Die Schaltfläche + am Ende der Leiste unten in schmalen Fenstern und auf Telefonen. Die Schnellnotiz bleibt in der Befehlspalette und unter Ctrl+Shift+N.</translation>
+    </message>
 </context>
 <context>
     <name>ShellAboutDialog</name>
@@ -27826,6 +27836,21 @@ Auch print() deiner Erweiterungen erscheint hier.</translation>
         <location filename="../src/app/qml/shell/ShellBottomNav.qml" line="53"/>
         <source>Habits</source>
         <translation>Gewohnheiten</translation>
+    </message>
+    <message>
+        <location filename="../src/app/qml/shell/ShellBottomNav.qml" line="68"/>
+        <source>Agents</source>
+        <translation>Agenten</translation>
+    </message>
+    <message>
+        <location filename="../src/app/qml/shell/ShellBottomNav.qml" line="37"/>
+        <source>New conversation</source>
+        <translation>Neue Unterhaltung</translation>
+    </message>
+    <message>
+        <location filename="../src/app/qml/shell/ShellBottomNav.qml" line="37"/>
+        <source>Quick capture</source>
+        <translation>Schnellnotiz</translation>
     </message>
 </context>
 <context>

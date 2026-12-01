@@ -20,6 +20,9 @@ AtramentView {
     property real navCapsuleHeight: 56
     property real navSideMargin: 14
     property real navBottomMargin: 6
+    /// The capture button's size and its gap after the capsule (the new look).
+    property real navCaptureSize: 56
+    property real navCaptureGap: 8
 
     view: "bottomnav"
     viewLook: ({
@@ -40,6 +43,11 @@ AtramentView {
         // DESIGN.md's layers; bgElevated2 is white on paper.)
         current: Theme.border,
         currentText: Theme.fg,
+        // Its capture button (DESIGN.md "capture-button": coral, its "+" in the ink on coral).
+        capture: Theme.accentSolid,
+        onCapture: Theme.fgOnAccent,
+        captureSize: bar.navCaptureSize,
+        captureGap: bar.navCaptureGap,
         hairline: Theme.newLook ? 0 : 1,
         capsuleHeight: bar.navCapsuleHeight,
         sideMargin: bar.navSideMargin,

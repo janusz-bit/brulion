@@ -27101,6 +27101,16 @@ Trafia tu też print() Twoich rozszerzeń.</translation>
         <source>German</source>
         <translation>Niemiecki</translation>
     </message>
+    <message>
+        <location filename="../src/app/qml/views/SettingsView.qml" line="1430"/>
+        <source>The views at the bottom of narrow windows and phones: the first four chosen here; never chosen, Journal, Tasks, Search and Agents.</source>
+        <translation>Widoki na dole wąskich okien i telefonów: pierwsze cztery wybrane tutaj; bez wyboru Dziennik, Zadania, Szukaj i Agenci.</translation>
+    </message>
+    <message>
+        <location filename="../src/app/qml/views/SettingsView.qml" line="1434"/>
+        <source>The + button at the end of the bar at the bottom of narrow windows and phones. Quick capture stays in the command palette and under Ctrl+Shift+N.</source>
+        <translation>Przycisk + na końcu paska na dole wąskich okien i telefonów. Szybka notatka zostaje w palecie poleceń i pod Ctrl+Shift+N.</translation>
+    </message>
 </context>
 <context>
     <name>ShellAboutDialog</name>
@@ -28047,6 +28057,21 @@ Trafia tu też print() Twoich rozszerzeń.</translation>
         <location filename="../src/app/qml/shell/ShellBottomNav.qml" line="53"/>
         <source>Habits</source>
         <translation>Nawyki</translation>
+    </message>
+    <message>
+        <location filename="../src/app/qml/shell/ShellBottomNav.qml" line="68"/>
+        <source>Agents</source>
+        <translation>Agenci</translation>
+    </message>
+    <message>
+        <location filename="../src/app/qml/shell/ShellBottomNav.qml" line="37"/>
+        <source>New conversation</source>
+        <translation>Nowa rozmowa</translation>
+    </message>
+    <message>
+        <location filename="../src/app/qml/shell/ShellBottomNav.qml" line="37"/>
+        <source>Quick capture</source>
+        <translation>Szybka notatka</translation>
     </message>
 </context>
 <context>

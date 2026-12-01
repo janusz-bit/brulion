@@ -10,6 +10,7 @@
 //
 //   "open"     {id, current}     a view's tab tapped (current: the Journal's opens today)
 //   "activate" {extension, id}   an extension's button tapped
+//   "capture"  {}                the capture button tapped (the new look: an item with `capture`)
 //
 // For screen readers a tab list named by the look's `label`, a tab each named by its title, the
 // current one selected.
@@ -34,6 +35,7 @@ struct BottomNavItem {
     bool current = false;
     int badge = 0;     // a count at the icon's corner (the flashcards to study); 0: none
     QString extension; // an extension's button: its extension's name ("": a view's tab)
+    bool capture = false; // the capture button (the new look): drawn after the capsule, not a tab
     static BottomNavItem fromMap(const QVariantMap &item);
 };
 
@@ -56,6 +58,11 @@ struct BottomNavLook {
     float nameSize = 11;
     atrament::Color current = atrament::rgb(0xd8dde4);     // Theme.bgElevated2 (Layer 4)
     atrament::Color currentText = atrament::rgb(0x1f2328); // Theme.fg (ink)
+    // Its capture button (DESIGN.md "capture-button"): a `captureSize` circle in `capture` with
+    // its icon in `onCapture`, `captureGap` after the capsule.
+    atrament::Color capture = atrament::rgb(0xb8461c);   // Theme.accentSolid (coral)
+    atrament::Color onCapture = atrament::rgb(0xffffff); // Theme.fgOnAccent
+    float captureSize = 56, captureGap = 8;
     float capsuleHeight = 56, sideMargin = 14, topMargin = 2, bottomMargin = 6;
     float innerPadding = 5, itemGap = 2, minItemWidth = 48; // a touch target (Material's 48)
     float pillPaddingX = 14, iconGap = 8;
@@ -99,6 +106,7 @@ private:
     atrament::Div pillItem(int index, const BottomNavItem &item);
     atrament::Div namedItem(int index, const BottomNavItem &item);
     atrament::Div iconWithBadge(int index, const BottomNavItem &item, atrament::Color colour);
+    atrament::AnyElement captureButton(int index, const BottomNavItem &item);
     atrament::AnyElement badge(int index, int count);
     void act(const QString &action, const QVariantMap &args) const;
 

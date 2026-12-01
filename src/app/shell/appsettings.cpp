@@ -772,6 +772,14 @@ QStringList AppSettings::bottomNavTabs() const
     return normalizedTabs(stored);
 }
 
+QStringList AppSettings::navPillTabs() const
+{
+    const QStringList tabs = bottomNavTabs();
+    if (tabs == defaultBottomNavTabs())
+        return {u"journals"_s, u"tasks"_s, u"search"_s, u"code"_s};
+    return tabs.mid(0, 4);
+}
+
 void AppSettings::setBottomNavTabs(const QStringList &views)
 {
     if (store(kBottomNavTabs, normalizedTabs(views), bottomNavTabs()))

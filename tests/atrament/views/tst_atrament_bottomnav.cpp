@@ -147,6 +147,8 @@ private Q_SLOTS:
     void partsByName();
     void namedPillAsNavPill();
     void namedLookFromItsMap();
+    void captureAtThePillsEnd();
+    void captureLookFromItsMap();
 };
 
 // The capsule held off the screen's sides and the window's bottom by its margins, as tall as its
@@ -409,6 +411,67 @@ void TestAtramentBottomNav::namedLookFromItsMap()
     QVERIFY(look.current == at::rgb(0x26262b));
     QVERIFY(look.currentText == at::rgb(0xffffff));
     QVERIFY(!BottomNavLook::fromMap({}).named);
+}
+
+// The new look's capture button (DESIGN.md "capture-button"): an item with `capture` set is drawn
+// apart from the tabs — a circle of the look's `captureSize` in `capture`, `captureGap` after the
+// capsule (narrower by them), at the bar's end and centred on the capsule — a button for screen
+// readers, not a tab; a tap asks `capture` with nothing more.
+void TestAtramentBottomNav::captureAtThePillsEnd()
+{
+    QVariantList items = fiveViews(u"tasks"_s).mid(0, 4);
+    items.append(item(u"capture"_s, u"Szybka notatka"_s, u"plus"_s, false, {{u"capture"_s, true}}));
+    QVariantMap look = testLook(items);
+    look.insert(u"named"_s, true);
+    look.insert(u"capsuleHeight"_s, 60);
+    look.insert(u"sideMargin"_s, 12);
+    look.insert(u"captureSize"_s, 56);
+    look.insert(u"captureGap"_s, 8);
+    look.insert(u"capture"_s, QColor(u"#884400"_s));
+    look.insert(u"onCapture"_s, QColor(u"#00ff88"_s));
+    Harness h(look);
+    const at::Rect capsule = h.capsule();
+    const at::Rect capture = h.part(4);
+    QCOMPARE(capture.width(), 56.0f);
+    QCOMPARE(capture.height(), 56.0f);
+    QCOMPARE(capture.left(), capsule.right() + 8);
+    QCOMPARE(capture.right(), 412.0f - 12);
+    QCOMPARE(capture.center().y, capsule.center().y);
+    QCOMPARE(capsule.left(), 12.0f);
+    QVERIFY(h.part(3).right() <= capsule.right()); // (the four tabs in the capsule)
+    // A circle of its colour (its corner the ground), its icon in its own.
+    QVERIFY(near(h.pixel({capture.left() + 8, capture.center().y}), at::rgb(0x884400)));
+    QVERIFY(near(h.pixel({capture.left() + 2, capture.top() + 2}), at::rgb(0x000000)));
+    int iconPaths = 0; // ("+": its stroke's path, in the circle)
+    for (const at::Primitive &p : h.tw.lastScene()->primitives())
+        if (const auto *path = std::get_if<at::PathPrimitive>(&p); path && path->color == at::rgb(0x00ff88)
+                                                                   && path->bounds.left() > capture.left()
+                                                                   && path->bounds.right() < capture.right())
+            ++iconPaths;
+    QVERIFY(iconPaths >= 1);
+    QVERIFY(h.node(at::Role::Button, u"Szybka notatka"));
+    QVERIFY(!h.node(at::Role::Tab, u"Szybka notatka"));
+    h.tw.simulateTap(capture.center());
+    QCOMPARE(h.actions.last(), u"capture"_s);
+    h.tw.simulateTap(h.part(0).center());
+    QCOMPARE(h.actions.last(), u"open current=false id=journals"_s);
+}
+
+void TestAtramentBottomNav::captureLookFromItsMap()
+{
+    const BottomNavLook look = BottomNavLook::fromMap(
+            {{u"captureSize"_s, 52},
+             {u"captureGap"_s, 6},
+             {u"capture"_s, QColor(u"#ff7a66"_s)},
+             {u"onCapture"_s, QColor(u"#1a0703"_s)},
+             {u"items"_s, QVariantList{item(u"capture"_s, u"+"_s, u"plus"_s, false, {{u"capture"_s, true}})}}});
+    QCOMPARE(look.captureSize, 52.0f);
+    QCOMPARE(look.captureGap, 6.0f);
+    QVERIFY(look.capture == at::rgb(0xff7a66));
+    QVERIFY(look.onCapture == at::rgb(0x1a0703));
+    QCOMPARE(look.items.size(), std::size_t(1));
+    QVERIFY(look.items.front().capture);
+    QVERIFY(!BottomNavItem::fromMap({}).capture);
 }
 
 QTEST_GUILESS_MAIN(TestAtramentBottomNav)

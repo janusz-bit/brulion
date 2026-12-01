@@ -3017,7 +3017,12 @@ the theme's tokens and nothing visual is written into a view as a number:
       the new look's `border`: its bgElevated2 is white on paper) and `currentText`;
       ShellBottomNav's capsule 60 px on Layer 2, 12 px from the sides and above the inset, NavTab's
       icon over its name. Step 3 on the desktop: ShellRail's Agenci (`railAgents`) after the views,
-      the views kept in Code mode, no mode switch.
+      the views kept in Code mode, no mode switch. Steps 2 and 3 on the phone: AppSettings'
+      `navPillTabs`; ShellBottomNav's Agenci (`bottomNav_code`, current in Code mode; its route
+      switches the mode) and capture button (`bottomNavCapture`; BottomNavItem's `capture`, the look's
+      `capture`, `onCapture`, `captureSize`, `captureGap`, asking `capture {}`); the top bar's + off
+      the phone in the new look; in Code mode the pill over the list, not while a thread (or a new one) is
+      open — its composer takes the bottom (AppShell's `codeThreadOpen`).
 ### After the three views
 
 The order after Tasks, Search and Calendar, each behind `viewsAtrament` until it passes its own

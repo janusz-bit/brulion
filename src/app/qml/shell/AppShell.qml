@@ -110,9 +110,14 @@ FocusScope {
         && !(KeyboardInsets.animating && KeyboardInsets.slidesOver && keyboardOverlap < bottomNavHeight)
     /// Phones: the bottom navigation shows unless the keyboard is up or the view has a bar of
     /// its own at the bottom instead (the drawing's tools). An editing toolbar that stays after
-    /// the keyboard went (a menu above it took the keys) docks right above it.
+    /// the keyboard went (a menu above it took the keys) docks right above it. Not in Code mode —
+    /// but in the new look, whose pill has Agenci, unless a thread (or a new one) is open: its
+    /// composer takes the bottom, one bar (docs/ATRAMENT.md "The shell in the new look").
     readonly property bool bottomNavShown: Theme.narrow && !keyboardUp && !shell.routeView.viewReplacesBottomNav && !focusMode
-                                           && AppSettings.appMode !== "code"
+                                           && (AppSettings.appMode !== "code" || (Theme.newLook && !shell.codeThreadOpen))
+    readonly property bool codeThreadOpen: currentView === "code"
+                                           && (AppController.routeText(AppController.currentRoute, "path") !== ""
+                                               || AppController.routeFlag(AppController.currentRoute, "new"))
     /// The content ends above the system's navigation bar itself: a phone without the bottom
     /// navigation, which pads itself over the bar — Code mode, focus mode — and no bar of the
     /// view's own there (the drawing's tools pad themselves); not while typing (the keyboard's room
@@ -670,6 +675,15 @@ FocusScope {
                 Behavior on opacity { NumberAnimation { duration: Theme.durationFast; easing.type: Theme.easing } }
                 Layout.fillWidth: true
                 bottomInset: shell.navigationBar
+                // The new look's capture button (its end): as the top bar's +, in Code mode a new
+                // conversation (the palette's "New thread"; no project yet: the projects to add one).
+                onCaptureRequested: {
+                    shell.routeView.endEditing()
+                    if (AppSettings.appMode !== "code")
+                        shell.openCapture()
+                    else if (!CommandModel.run("code.newThread"))
+                        AppController.navigate({ view: "code" })
+                }
             }
         }
 

@@ -26,7 +26,9 @@ constexpr ColorField<BottomNavLook> kColors[] = {{"background", &BottomNavLook::
                                                  {"badge", &BottomNavLook::badge},
                                                  {"onBadge", &BottomNavLook::onBadge},
                                                  {"current", &BottomNavLook::current},
-                                                 {"currentText", &BottomNavLook::currentText}};
+                                                 {"currentText", &BottomNavLook::currentText},
+                                                 {"capture", &BottomNavLook::capture},
+                                                 {"onCapture", &BottomNavLook::onCapture}};
 constexpr SizeField<BottomNavLook> kSizes[] = {{"capsuleHeight", &BottomNavLook::capsuleHeight},
                                                {"sideMargin", &BottomNavLook::sideMargin},
                                                {"topMargin", &BottomNavLook::topMargin},
@@ -42,8 +44,19 @@ constexpr SizeField<BottomNavLook> kSizes[] = {{"capsuleHeight", &BottomNavLook:
                                                {"badgeTouchHeight", &BottomNavLook::badgeTouchHeight},
                                                {"badgePaddingX", &BottomNavLook::badgePaddingX},
                                                {"badgeOffset", &BottomNavLook::badgeOffset},
-                                               {"nameSize", &BottomNavLook::nameSize}};
+                                               {"nameSize", &BottomNavLook::nameSize},
+                                               {"captureSize", &BottomNavLook::captureSize},
+                                               {"captureGap", &BottomNavLook::captureGap}};
+// The capture button pressed (ShellBottomNav's).
+constexpr float kCapturePressedOpacity = 0.88f;
 constexpr FlagField<BottomNavLook> kFlags[] = {{"named", &BottomNavLook::named}};
+// An item's fields by name (its badge's count apart).
+constexpr QStringField<BottomNavItem> kItemWords[] = {{"id", &BottomNavItem::id},
+                                                      {"title", &BottomNavItem::title},
+                                                      {"icon", &BottomNavItem::icon},
+                                                      {"extension", &BottomNavItem::extension}};
+constexpr FlagField<BottomNavItem> kItemFlags[] = {{"current", &BottomNavItem::current},
+                                                   {"capture", &BottomNavItem::capture}};
 // The parts' names, in Part's order.
 constexpr QStringView kPartNames[] = {u"capsule", u"item", u"badge", u"name"};
 
@@ -51,13 +64,9 @@ constexpr QStringView kPartNames[] = {u"capsule", u"item", u"badge", u"name"};
 
 BottomNavItem BottomNavItem::fromMap(const QVariantMap &item)
 {
-    BottomNavItem i;
-    i.id = item.value(u"id"_s).toString();
-    i.title = item.value(u"title"_s).toString();
-    i.icon = item.value(u"icon"_s).toString();
-    i.current = item.value(u"current"_s).toBool();
+    BottomNavItem i = withFieldsFrom(withWordsFrom(BottomNavItem{}, item, kItemWords), item, kItemFlags,
+                                     [](const QVariant &v) { return v.toBool(); });
     i.badge = item.value(u"badge"_s).toInt();
-    i.extension = item.value(u"extension"_s).toString();
     return i;
 }
 
@@ -102,8 +111,25 @@ at::AnyElement BottomNavView::render(at::Window &, at::Context<BottomNavView> &)
                               .ariaLabel(u16View(m_look.label));
     // (Its edge as ShellBottomNav's Rectangle border: over it, taking no room from the items.)
     std::move(capsule).child(frameOver(m_look.capsuleHeight / 2, m_look.hairline, m_look.borderSubtle));
-    for (std::size_t i = 0; i < m_look.items.size(); ++i)
-        std::move(capsule).child(itemElement(int(i), m_look.items[i]));
+    // (The capsule's part its border box: the tracker beside it, not in it. The capture button after
+    // it, the capsule taking the rest.)
+    at::Div bar = at::div().flexRow().itemsCenter().gap(m_look.captureGap);
+    std::vector<at::AnyElement> captures;
+    for (std::size_t i = 0; i < m_look.items.size(); ++i) {
+        if (m_look.items[i].capture)
+            captures.push_back(captureButton(int(i), m_look.items[i]));
+        else
+            std::move(capsule).child(itemElement(int(i), m_look.items[i]));
+    }
+    std::move(bar).child(at::div()
+                                 .relative()
+                                 .flex1()
+                                 .minW0()
+                                 .flexCol()
+                                 .child(std::move(capsule))
+                                 .child(m_parts.tracker(-1, Part::Capsule)));
+    for (at::AnyElement &capture : captures)
+        std::move(bar).child(std::move(capture));
     // (The capsule at the top: under it the margin and the system's bar, the height the host is
     // given — preferredHeight.)
     return inUiFont(at::div()
@@ -112,12 +138,7 @@ at::AnyElement BottomNavView::render(at::Window &, at::Context<BottomNavView> &)
                             .bg(m_look.background)
                             .pt(m_look.topMargin)
                             .px(m_look.sideMargin)
-                            // (The capsule's part its border box: the tracker beside it, not in it.)
-                            .child(at::div()
-                                           .relative()
-                                           .flexCol()
-                                           .child(std::move(capsule))
-                                           .child(m_parts.tracker(-1, Part::Capsule))),
+                            .child(std::move(bar)),
                     m_look.tokens);
 }
 
@@ -150,6 +171,33 @@ at::AnyElement BottomNavView::itemElement(int index, const BottomNavItem &item)
             .selected(current)
             .cursorPointer()
             .onClick([self, action, args](const at::ClickEvent &, at::Window &, at::App &) { self->act(action, args); })
+            .child(m_parts.tracker(index, Part::Item));
+}
+
+// The capture button (DESIGN.md "capture-button"): a circle of `capture` with its icon in
+// `onCapture`, a button (not a tab) named by its title; pressed a little faded. A tap asks
+// "capture".
+at::AnyElement BottomNavView::captureButton(int index, const BottomNavItem &item)
+{
+    const BottomNavView *self = this;
+    return at::div()
+            .id(at::ElementId::number(std::uint64_t(index)))
+            .relative()
+            .flexShrink0()
+            .w(m_look.captureSize)
+            .h(m_look.captureSize)
+            .roundedFull()
+            .bg(m_look.capture)
+            .shadowMd() // (as the capsule's: ShellBottomNav's BShadow, level 2)
+            .flexRow()
+            .itemsCenter()
+            .justifyCenter()
+            .role(at::Role::Button)
+            .ariaLabel(u16View(item.title))
+            .cursorPointer()
+            .active([](at::Style &s) { s.opacity = kCapturePressedOpacity; })
+            .onClick([self](const at::ClickEvent &, at::Window &, at::App &) { self->act(u"capture"_s, {}); })
+            .child(editor::atr::iconElement(item.icon, m_look.tokens.iconSize, m_look.onCapture))
             .child(m_parts.tracker(index, Part::Item));
 }
 

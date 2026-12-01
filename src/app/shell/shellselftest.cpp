@@ -11818,6 +11818,73 @@ void checkAppearance(QQmlApplicationEngine *engine, QQuickWindow *window, AppCon
             std::fprintf(stderr, "selftest: bottom bar labels %d, cut: %s\n", labels, qPrintable(cut));
         check(whole, "at a larger text size the current view's name in the bottom bar stays whole");
         settings->setFontScale(scale);
+
+        // The new look's nav pill (docs/ATRAMENT.md "The shell in the new look", steps 2 and 3):
+        // the person's own tabs keep their first four (Graph picked above); the capture button at
+        // the pill's end, not on the top bar, opens quick capture. Never chosen: Dziennik, Zadania,
+        // Szukaj, Agenci; Agenci opens Code mode and is current there, where the capture button
+        // starts a new conversation; a view of the notebook leaves Code mode.
+        {
+            const QStringList tabs = settings->bottomNavTabs();
+            settings->setNewLook(true);
+            app->navigate({{u"view"_s, u"journals"_s}});
+            QQuickItem *pillCapture = nullptr;
+            check(waitFor([&] {
+                      pillCapture = shownItem(u"bottomNavCapture"_s);
+                      return pillCapture && app->currentView() == u"journals" && !capture->isVisible();
+                  }),
+                  "the new look: the capture button at the pill's end, none on the top bar");
+            check(shownItem(u"bottomNav_graph"_s) && !findShownNamed(window->contentItem(), u"bottomNav_calendar"_s)
+                          && !findShownNamed(window->contentItem(), u"bottomNav_code"_s),
+                  "a person's own tabs: their first four");
+            QObject *quickCapture = nullptr;
+            check(pillCapture && activate(pillCapture) && waitFor([&] {
+                      quickCapture = window->findChild<QObject *>(u"shellCapture"_s);
+                      return quickCapture && quickCapture->property("opened").toBool();
+                  }),
+                  "the capture button opens quick capture");
+            if (quickCapture && quickCapture->property("visible").toBool()) {
+                QMetaObject::invokeMethod(quickCapture, "close");
+                waitFor([&] { return !quickCapture->property("visible").toBool(); });
+            }
+            settings->setBottomNavTabs(AppSettings::defaultBottomNavTabs());
+            QQuickItem *agents = nullptr;
+            check(waitFor([&] {
+                      agents = shownItem(u"bottomNav_code"_s);
+                      return agents && shownItem(u"bottomNav_tasks"_s)
+                             && !findShownNamed(window->contentItem(), u"bottomNav_allPages"_s);
+                  }),
+                  "never chosen: Dziennik, Zadania, Szukaj, Agenci");
+            check(agents && activate(agents) && waitFor([&] {
+                      agents = shownItem(u"bottomNav_code"_s);
+                      return settings->appMode() == u"code"_s && agents && agents->property("current").toBool();
+                  }),
+                  "Agenci opens Code mode and is current there");
+            const QString newConversation = QCoreApplication::translate("ShellBottomNav", "New conversation");
+            pillCapture = shownItem(u"bottomNavCapture"_s);
+            check(bar && bar->property("captureLabel").toString() == newConversation && pillCapture
+                          && activate(pillCapture) && waitFor([&] {
+                                 return app->currentView() == u"code"_s && settings->appMode() == u"code"_s;
+                             })
+                          && !(quickCapture && quickCapture->property("visible").toBool()),
+                  "in Code mode the capture button is a new conversation");
+            // One bar: a thread's composer (a new one's too) takes the bottom, the pill hides.
+            const QVariantMap codeRoute = app->currentRoute();
+            const bool threadOpen =
+                    codeRoute.value(u"new"_s).toBool() || !codeRoute.value(u"path"_s).toString().isEmpty();
+            check(waitFor([&] { return (bar && shown(bar)) == !threadOpen; }),
+                  "the pill hides while a thread's composer is open, not over Code mode's list");
+            app->navigate({{u"view"_s, u"code"_s}});
+            QQuickItem *journal = shownItem(u"bottomNav_journals"_s);
+            check(journal && activate(journal) && waitFor([&] { return settings->appMode() == u"notes"_s; }),
+                  "a view of the notebook in the pill leaves Code mode");
+            settings->setNewLook(false);
+            settings->setBottomNavTabs(tabs);
+            check(waitFor([&] {
+                      return capture->isVisible() && !findShownNamed(window->contentItem(), u"bottomNavCapture"_s);
+                  }),
+                  "the old look: the + on the top bar again, none in the bar");
+        }
         app->navigate({{u"view"_s, u"settings"_s}, {u"section"_s, u"appearance"_s}});
     }
 

@@ -97,8 +97,10 @@ components — no Material/Fusion look, so all targets look identical.
   command palette and their shortcuts; ticked, Favorites shows once a page is starred and
   Recent once another page was opened); the phone's **bottom navigation**: five buttons, each
   from a menu of Journal, Calendar, Search, Tasks, Habits, All pages, Tags, Graph (a view
-  already in another slot swaps places with it); the top bar's **+** on phones (the quick note
-  button) on or off. A family chosen on another device or since uninstalled falls back to the
+  already in another slot swaps places with it; the new look's pill shows the first four, never
+  chosen Journal, Tasks, Search and Agents — AppSettings' `navPillTabs`); the top bar's **+** on
+  phones (the quick note button; the new look: the coral button at the pill's end, a new
+  conversation in Code mode) on or off. A family chosen on another device or since uninstalled falls back to the
   default font. The browser has no font rows (Qt there sees only its bundled DejaVu fonts).
 * **Themes** (Settings → Appearance → **Themes**, `qml/shell/ShellThemePages.qml`; C++
   `ThemePages`, `src/app/shell/themepages.h`; core `extensions/themepage.h`): the notebook's
