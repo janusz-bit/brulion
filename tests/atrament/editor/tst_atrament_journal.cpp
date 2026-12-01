@@ -246,6 +246,7 @@ class TestAtramentJournal : public QObject {
 private Q_SLOTS:
     void restoredPlaceWaitsForItsDay();
     void oldPlaceRestoresByOffset();
+    void oldPlaceWaitsForItsDay();
     void blockKeptAtTheListsEnd();
     void blockBelowAShortDaysLast();
     void restoredIntoTheBlockNotItsTop();
@@ -1088,6 +1089,27 @@ void TestAtramentJournal::oldPlaceRestoresByOffset()
     const std::optional<at::Rect> b = h.dayBounds(9);
     QVERIFY(b.has_value());
     QVERIFY2(std::abs(b->top() + 25) < 1, qPrintable(QString::number(b->top())));
+}
+
+// A place without a block (saved before blocks were kept, or with the view's top in a day's
+// heading) restored into a day not readable yet — the Workspace still listing the notebook (the
+// release's sanitizer job: tst_app_entry landed a day below) —: once the day's note is read, the
+// day and px into it, not the day below.
+void TestAtramentJournal::oldPlaceWaitsForItsDay()
+{
+    Harness h(6, 3, {600, 700});
+    h.host.removeFile(dayPath(1));
+    h.tw.settle();
+    const JournalView::ViewState old{dayDate(1), 215};
+    h.journal.update(h.app, [&](JournalView &j, at::Context<JournalView> &cx) { j.restoreViewState(old, cx); });
+    h.tw.settle();
+    h.host.setFile(dayPath(1), longNote(30));
+    Q_EMIT h.host.fileChanged(dayPath(1));
+    for (int i = 0; i < 4; ++i)
+        h.tw.advance(100ms);
+    h.tw.settle();
+    QCOMPARE(h.view().viewState().date, old.date);
+    QCOMPARE(h.view().viewState().offset, old.offset);
 }
 
 // A short notebook scrolled to its end (the list keeps the end): the block at the top is known

@@ -342,6 +342,9 @@ private:
     ViewState m_topBlock;                    // the last frame's block at the view's top (keepAnchorOnBlock)
     void holdPendingPlace();
     bool anchorPendingBlock(atrament::Window &window);
+    void landOnOffset(int row, atrament::Window &window);
+    bool landOnBlock(int row, atrament::Window &window);
+    bool reachedPendingBlock() const;
     std::optional<std::pair<quint64, atrament::RowPart>> recordTopBlock(atrament::Window &window);
     bool dayReadable(int row) const;
     PageMetrics m_metrics;

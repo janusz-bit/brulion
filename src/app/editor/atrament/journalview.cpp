@@ -1067,8 +1067,8 @@ void JournalView::restoreViewState(const ViewState &state, at::Context<JournalVi
     makeDay(row, cx);
     const bool exact = m_slots[std::size_t(row)].info.date == state.date;
     m_handle.scrollToAnchor(std::size_t(row), exact ? state.offset : 0);
-    if (exact && state.block >= 0) {
-        m_pendingPlace = state; // (its block once the day is there: anchorPendingBlock)
+    if (exact && (state.block >= 0 || state.offset > 0)) {
+        m_pendingPlace = state; // (its block, or its px, once the day is there: anchorPendingBlock)
         m_pendingFrames = 0;
     }
     cx.notify();
@@ -1134,31 +1134,44 @@ bool JournalView::anchorPendingBlock(at::Window &window)
     if (!m_pendingPlace)
         return false;
     const int row = exactRowOfDate(m_pendingPlace->date);
-    if (row < 0)
-        return true; // (not listed yet: the offset's place meanwhile)
-    if (!dayReadable(row))
+    // (Not listed yet, or its note not readable yet: the offset's place meanwhile.)
+    if (row < 0 || !dayReadable(row))
         return true;
-    const Slot &slot = m_slots[std::size_t(row)];
-    const BlockListModel *blocks = controller(row)->blocks();
-    if (!blocks || m_pendingPlace->block >= blocks->rowCount()) {
-        m_pendingPlace.reset(); // (no such block now: the offset's place it is)
-        return false;
+    if (m_pendingPlace->block < 0) {
+        landOnOffset(row, window);
+        return true;
     }
-    // (Landing takes a frame or two; a place the list cannot show — past its end — is given up,
-    // never a frame after frame.)
-    if (++m_pendingFrames > 8) {
+    return landOnBlock(row, window);
+}
+
+void JournalView::landOnOffset(int row, at::Window &window)
+{
+    // No block kept: the day's px, given again now that the day is read (and measured from the next
+    // frame).
+    m_handle.scrollToAnchor(std::size_t(row), m_pendingPlace->offset);
+    m_pendingPlace.reset();
+    window.refresh();
+}
+
+bool JournalView::reachedPendingBlock() const
+{
+    // The same block at the top, the same px into it — the block alone is not the place.
+    return m_topBlock.date == m_pendingPlace->date && m_topBlock.block == m_pendingPlace->block
+            && std::abs(m_topBlock.intoBlock - m_pendingPlace->intoBlock) < 1;
+}
+
+bool JournalView::landOnBlock(int row, at::Window &window)
+{
+    const BlockListModel *blocks = controller(row)->blocks();
+    // No such block now (the offset's place it is), or landing past its frames (a place the list
+    // cannot show — past its end — is given up, never a frame after frame), or there.
+    if (!blocks || m_pendingPlace->block >= blocks->rowCount() || ++m_pendingFrames > 8
+        || reachedPendingBlock()) {
         m_pendingPlace.reset();
         return false;
     }
     const quint64 uid = blocks->uidAt(m_pendingPlace->block);
-    const at::EntityId pageId = slot.day->page.id();
-    const PageView *page = m_app->tryGet<PageView>(pageId);
-    // (Reached: the same block at the top, the same px into it — the block alone is not the place.)
-    if (page && m_topBlock.date == m_pendingPlace->date && m_topBlock.block == m_pendingPlace->block
-        && std::abs(m_topBlock.intoBlock - m_pendingPlace->intoBlock) < 1) {
-        m_pendingPlace.reset(); // (there: the frame's own block anchoring keeps it)
-        return false;
-    }
+    const at::EntityId pageId = m_slots[std::size_t(row)].day->page.id();
     at::App *app = m_app;
     m_handle.anchorOnPart(
             std::size_t(row),
