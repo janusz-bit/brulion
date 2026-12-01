@@ -79,7 +79,8 @@ private Q_SLOTS:
         nixos.chats.insert(u"dev_7"_s, {chat(u"Żółw"_s, u"asking"_s)});
         const QHash<QString, DeviceDirectory::Heard> heard{{Nixos, nixos}};
         const QList<ComputerChats::Chat> hostChats{{chat(u"Popraw testy"_s, u"running"_s), Nixos, u"nixos"_s}};
-        const QList<DeviceDirectory::Offer> offers{{u"http://nowy:8790"_s, u"nowy"_s}};
+        const QList<DeviceDirectory::Offer> offers{{u"http://nowy:8790"_s, u"nowy"_s},
+                                                   {Nixos + u"/"_s, u"nixos"_s}}; // (paired already)
         const QList<DeviceSnapshot> list = DeviceDirectory::snapshots(self(), hosts, heard, hostChats, offers, Now);
         // (In no order: DeviceThreads orders them.)
         QCOMPARE(ids(list), (QStringList{u"this online"_s, Nixos + u"#host online"_s, Stary + u"#host offline"_s,

@@ -1,5 +1,6 @@
 #include "workspacechats.h"
 
+#include "acp/hostoffer.h"
 #include "agentshare.h"
 #include "chatlineage.h"
 #include "chatschedules.h"
@@ -147,8 +148,22 @@ WorkspaceChats::WorkspaceChats(Workspace *workspace, WorkspaceExtensions *extens
     // A conversation's sub-conversations (an agent's tasks for other partners) are told which one
     // they come from: WorkspaceAgents gives their agents no tools that change the app, and none of
     // the chat's from MaxDepth levels down.
-    // This device's row of the user's devices: its own conversations, again as they change.
+    // This device's row of the user's devices: its own conversations, again as they change; the
+    // computers the notebook offers that are not paired here, once each.
     m_agents->devices()->setLocalChats([this] { return ownChats(); });
+    const auto offersToDevices = [this] {
+        QList<DeviceDirectory::Offer> offers;
+        for (const QVariant &v : m_share->offers()) {
+            const QVariantMap o = v.toMap();
+            const QString url = o.value(u"url"_s).toString();
+            if (!std::ranges::any_of(offers,
+                                     [&url](const DeviceDirectory::Offer &x) { return acp::sameHost(x.url, url); }))
+                offers.append({url, o.value(u"host"_s).toString()});
+        }
+        m_agents->devices()->setOffers(offers);
+    };
+    connect(m_share, &AgentShare::offersChanged, this, offersToDevices);
+    offersToDevices();
     connect(this, &WorkspaceChats::stateChanged, m_agents->devices(), &DeviceDirectory::refresh);
     m_agents->setLineage([workspace](const QString &path) { return ChatLineage::depth(workspace, path); },
                          [workspace](const QString &path) { return !ChatLineage::writtenParent(workspace, path).isEmpty(); });
@@ -2026,6 +2041,11 @@ void WorkspaceChats::notifyUser(const QString &path, const QString &text, bool q
         return;
     m_workspace->notifications()->record(NotificationCenter::Kind::Chat, partnerLabel(partnerOf(path)), nameOf(path),
                                          text, path);
+    // Another device's turn (mirrored here) while the user uses another device: that one says it.
+    const bool mirrored = std::ranges::any_of(
+            m_turns, [&path](const ChatTurn *t) { return t->m_path == path && !t->m_remoteHost.isEmpty(); });
+    if (!active && mirrored && m_agents->devices()->anotherInUse(m_lastUsed))
+        return;
     Q_EMIT notificationWanted(path, nameOf(path), text, question);
 }
 
@@ -3356,6 +3376,8 @@ void WorkspaceChats::updateFollowing()
         running = running || (t->m_running && !t->m_remoteHost.isEmpty());
     m_agents->computerChats()->setActive(appActive() || running);
     m_agents->devices()->setActive(appActive());
+    if (appActive())
+        m_lastUsed = m_workspace ? m_workspace->now().toUTC() : QDateTime::currentDateTimeUtc();
     m_agents->publisher()->setActive(appActive(), m_workspace ? m_workspace->now() : QDateTime::currentDateTime());
 }
 

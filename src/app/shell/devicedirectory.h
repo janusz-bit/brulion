@@ -91,6 +91,9 @@ public:
     /// The devices the hosts relay, as ComputerChats follows them (each an address of its own:
     /// acp::deviceAddress(), the host's token, its name) — WorkspaceAgents adds them to the hosts'.
     QList<ComputerChats::Computer> relayed() const;
+    /// Another device of the user's was used after `mine` and lately (its lastActive within
+    /// acp::OnlineMs of now): the one in use notifies, not this one (docs/CODE.md 6.).
+    bool anotherInUse(const QDateTime &mine) const;
     /// The running, queued and asking threads of every device (over threads()).
     ActiveThreads *activeThreads() const { return m_activeThreads; }
 

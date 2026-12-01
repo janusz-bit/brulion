@@ -271,6 +271,49 @@ private Q_SLOTS:
         QVERIFY(!answer.request.url.hasFragment());
     }
 
+    void theDeviceInUseNotifies_data()
+    {
+        QTest::addColumn<bool>("phoneInUse");
+        QTest::newRow("the phone used just now: it says it") << true;
+        QTest::newRow("the phone not used lately: this one says it") << false;
+    }
+    void theDeviceInUseNotifies()
+    {
+        // A question of the phone's turn while this app is in the background: notified here only
+        // when no other device of the user's was used after it and lately (docs/CODE.md 6.).
+        QFETCH(bool, phoneInUse);
+        auto ws = open();
+        WorkspaceChats *c = ws->chats();
+        QTRY_VERIFY(m_computer.waiting(u"devices"_s));
+        acp::RemoteDevices devices;
+        acp::RemoteDevice self;
+        self.id = u"host"_s;
+        acp::RemoteDevice phone;
+        phone.id = u"dev_7"_s;
+        phone.name = u"Pixel Jadwigi"_s;
+        phone.kind = acp::DeviceKind::Phone;
+        const QDateTime now = ws->now().toUTC();
+        phone.lastActive = phoneInUse ? now.addSecs(1) : now.addSecs(-3600);
+        devices.devices = {self, phone};
+        m_computer.take(u"devices"_s)->done(FakeComputer::json(200, devices.toJson()));
+        const auto isPhonePoll = [](const FakeComputer::Pending &w) {
+            return w.endpoint() == u"chats" && w.query(u"device"_s) == u"dev_7";
+        };
+        QTRY_VERIFY(std::ranges::any_of(m_computer.pending, isPhonePoll));
+        const auto at = std::ranges::find_if(m_computer.pending, isPhonePoll);
+        const FakeComputer::Pending poll = *at;
+        m_computer.pending.erase(at);
+        m_active = false; // (the user went elsewhere)
+        QSignalSpy notified(c, &WorkspaceChats::notificationWanted);
+        acp::RemoteChat asking = row(u"asking"_s);
+        asking.question = u"Uruchomić ctest?"_s;
+        poll.done(FakeComputer::json(200, chats(5, {asking})));
+        QTRY_VERIFY(c->isRunning(Path));
+        QTRY_VERIFY(c->asking(Path));
+        QTest::qWait(50);
+        QCOMPARE(notified.count(), phoneInUse ? 0 : 1);
+    }
+
     void followedAndSteered()
     {
         auto ws = open();
