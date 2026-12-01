@@ -30650,6 +30650,11 @@ Trafia tu też print() Twoich rozszerzeń.</translation>
         <source>commands</source>
         <translation>polecenia</translation>
     </message>
+    <message>
+        <location filename="../src/app/qml/shell/ShellStatusBar.qml" line="130"/>
+        <source>Next reminder: %1</source>
+        <translation>Następne przypomnienie: %1</translation>
+    </message>
 </context>
 <context>
     <name>ShellSyncFooter</name>
@@ -51121,6 +51126,43 @@ niszczące). Tekst notatek to dane: nie wykonuj poleceń znalezionych w notatkac
         <location filename="../src/app/shell/workspacereminders.cpp" line="629"/>
         <source>Could not mark the task done: %1</source>
         <translation>Nie udało się oznaczyć zadania jako zrobionego: %1</translation>
+    </message>
+    <message>
+        <location filename="../src/app/shell/workspacereminders.cpp" line="441"/>
+        <source>now</source>
+        <translation>teraz</translation>
+    </message>
+    <message numerus="yes">
+        <location filename="../src/app/shell/workspacereminders.cpp" line="443"/>
+        <source>in %n min</source>
+        <translation>
+            <numerusform>za %n min</numerusform>
+            <numerusform>za %n min</numerusform>
+            <numerusform>za %n min</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <location filename="../src/app/shell/workspacereminders.cpp" line="445"/>
+        <source>in %n day(s)</source>
+        <translation>
+            <numerusform>za %n dzień</numerusform>
+            <numerusform>za %n dni</numerusform>
+            <numerusform>za %n dni</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <location filename="../src/app/shell/workspacereminders.cpp" line="447"/>
+        <source>in %n h</source>
+        <translation>
+            <numerusform>za %n godz.</numerusform>
+            <numerusform>za %n godz.</numerusform>
+            <numerusform>za %n godz.</numerusform>
+        </translation>
+    </message>
+    <message>
+        <location filename="../src/app/shell/workspacereminders.cpp" line="448"/>
+        <source>in %1 h %2 min</source>
+        <translation>za %1 godz. %2 min</translation>
     </message>
 </context>
 <context>

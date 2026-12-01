@@ -117,6 +117,52 @@ private Q_SLOTS:
     void initTestCase() { QVERIFY(m_tmp.isValid()); }
     void init() { m_now = QDateTime(QDate(2026, 10, 14), QTime(10, 30)); }
 
+    // ---- The next reminder's countdown (the new look's status bar) --------------------------------
+
+    /// How soon, in the status bar's words: minutes under an hour, hours and minutes under a day,
+    /// then whole days; "now" within the minute; nothing for a time gone.
+    void countdownText_data()
+    {
+        QTest::addColumn<qint64>("minutes");
+        QTest::addColumn<QString>("expected");
+        QTest::newRow("now") << qint64(0) << u"now"_s;
+        QTest::newRow("a minute") << qint64(1) << u"in 1 min"_s;
+        QTest::newRow("under an hour") << qint64(59) << u"in 59 min"_s;
+        QTest::newRow("an hour") << qint64(60) << u"in 1 h"_s;
+        QTest::newRow("hours and minutes") << qint64(125) << u"in 2 h 5 min"_s;
+        QTest::newRow("under a day") << qint64(24 * 60 - 1) << u"in 23 h 59 min"_s;
+        QTest::newRow("a day") << qint64(24 * 60) << u"in 1 day(s)"_s;
+        QTest::newRow("days, rounded down") << qint64(3 * 24 * 60 + 700) << u"in 3 day(s)"_s;
+        QTest::newRow("gone") << qint64(-1) << QString();
+    }
+    void countdownText()
+    {
+        QFETCH(qint64, minutes);
+        QFETCH(QString, expected);
+        QCOMPARE(brulion::shell::WorkspaceReminders::countdownText(minutes), expected);
+    }
+
+    /// From the reminders' clock to a reminder's `at` (local wall-clock time, as `next` gives it),
+    /// whole minutes (a part of one counts as one: 10:30:20 to 10:31 is "in 1 min").
+    void countdownTo()
+    {
+        QDateTime clock(QDate(2026, 10, 14), QTime(10, 30, 20));
+        brulion::shell::WorkspaceReminders reminders([&clock] { return clock; });
+        QCOMPARE(reminders.countdownTo(u"2026-10-14 10:31"_s), u"in 1 min"_s);
+        QCOMPARE(reminders.countdownTo(u"2026-10-14 12:35"_s), u"in 2 h 5 min"_s);
+        QCOMPARE(reminders.countdownTo(u"2026-10-16 09:00"_s), u"in 1 day(s)"_s);
+        QCOMPARE(reminders.countdownTo(u"2026-10-14 10:30"_s), u"now"_s);
+        QCOMPARE(reminders.countdownTo(u"2026-10-14 10:29"_s), QString());
+        QCOMPARE(reminders.countdownTo(u"jutro"_s), QString());
+        clock = clock.addSecs(60 * 60);
+        QCOMPARE(reminders.countdownTo(u"2026-10-14 12:35"_s), u"in 1 h 5 min"_s);
+        // On the minute: a whole minute to go is one, a whole minute gone is gone.
+        clock = QDateTime(QDate(2026, 10, 14), QTime(10, 30));
+        QCOMPARE(reminders.countdownTo(u"2026-10-14 10:31"_s), u"in 1 min"_s);
+        QCOMPARE(reminders.countdownTo(u"2026-10-14 10:29"_s), QString());
+        QCOMPARE(reminders.countdownTo(u"2026-10-14 10:30"_s), u"now"_s);
+    }
+
     // ---- Indexing -------------------------------------------------------------------------------
 
     void indexingProgressAndReady()

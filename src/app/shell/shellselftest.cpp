@@ -24,6 +24,7 @@
 #include "workspaceagents.h"
 #include "workspacechats.h"
 #include "workspaceextensions.h"
+#include "workspacereminders.h"
 #include "workspacesync.h"
 
 #include "ai/local.h"
@@ -11638,6 +11639,23 @@ void checkAppearance(QQmlApplicationEngine *engine, QQuickWindow *window, AppCon
             check(calendar && activate(calendar)
                           && waitFor([&] { return settings->appMode() == u"notes"_s && app->currentView() == u"calendar"_s; }),
                   "a view of the notebook leaves Code mode for it");
+            // The status bar (docs/REDESIGN.md "Status bar"): the next reminder — when, how soon — in
+            // amber, a button to its note (the sample's, tomorrow at 18:00).
+            {
+                const QVariantMap next = app->workspace()->reminders()->next();
+                const QString path = next.value(u"path"_s).toString();
+                QQuickItem *alarm = nullptr;
+                check(!path.isEmpty() && waitFor([&] {
+                    alarm = shownItem(u"statusBarAlarm"_s);
+                    return alarm != nullptr;
+                }),
+                      "the new look's status bar shows the next reminder");
+                check(alarm && activate(alarm) && waitFor([&] {
+                          return app->currentView() == u"page"_s
+                                 && app->currentRoute().value(u"path"_s).toString() == path;
+                      }),
+                      "a click on it opens its note");
+            }
             settings->setNewLook(false);
             app->navigate({{u"view"_s, view}});
             check(waitFor([&] { return shownItem(u"modeSwitch"_s) != nullptr && app->currentView() == view; }),

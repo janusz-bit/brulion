@@ -3022,7 +3022,10 @@ the theme's tokens and nothing visual is written into a view as a number:
       switches the mode) and capture button (`bottomNavCapture`; BottomNavItem's `capture`, the look's
       `capture`, `onCapture`, `captureSize`, `captureGap`, asking `capture {}`); the top bar's + off
       the phone in the new look; in Code mode the pill over the list, not while a thread (or a new one) is
-      open — its composer takes the bottom (AppShell's `codeThreadOpen`).
+      open — its composer takes the bottom (AppShell's `codeThreadOpen`). Step 5, the status bar
+      (desktop): 26 px; the next reminder and its countdown in amber after the sync state
+      (`statusBarAlarm`, the Atrament bar's item `alarm`), a button to its note. Not yet: the
+      running agent in violet (it needs the AI stream's DeviceThreads on main).
 ### After the three views
 
 The order after Tasks, Search and Calendar, each behind `viewsAtrament` until it passes its own

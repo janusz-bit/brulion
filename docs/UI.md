@@ -205,7 +205,10 @@ components — no Material/Fusion look, so all targets look identical.
   tells the views). Left: the sync status (`statusBarSync`) — a dot (green `success`: synced,
   amber: syncing or offline, red: failed, grey: only on this device) and its words ("synced", or
   the text of `ShellSyncFooter`: "Syncthing folder", "Only on this device", an error); a click opens
-  the sync center. Right, only what there is: the focused pane's view's `statusPosition` (PageView:
+  the sync center. In the new look the bar is 26 px and the next reminder follows (`statusBarAlarm`:
+  `WorkspaceReminders.next`'s time in words (`DatesHelper.formatHuman`) and how soon, `countdownTo` — "in 2 h 5 min", whole days past
+  a day —, a bell or an alarm clock, in amber; a click opens its note at its line, an event the
+  calendar). Right, only what there is: the focused pane's view's `statusPosition` (PageView:
   "Block 3 of 12" while a block is edited) and `statusText` (the word count, "Statistics and focus
   mode"), both in the mono font, then the command palette's key as key caps and "commands"
   (`statusBarPalette`; a click opens the palette). The views report these through `ViewTraits`

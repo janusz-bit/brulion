@@ -48,7 +48,7 @@ Rectangle {
         }
     }
 
-    implicitHeight: Theme.dense ? 22 : 24
+    implicitHeight: Theme.newLook ? 26 : Theme.dense ? 22 : 24 // (DESIGN.md's status-bar: 26 px)
     color: Theme.bgRail // bgSunken but in the new look (Layer 0)
     Accessible.role: Accessible.StatusBar
     Accessible.name: qsTr("Status bar")
@@ -65,6 +65,42 @@ Rectangle {
                                       : Theme.fgFaint
     readonly property string syncText: sync.syncState === "idle" && AppController.routeText(AppController.syncStatus, "text") === ""
                                        ? qsTr("synced") : sync.statusText
+
+    // ---- The next reminder (the new look, docs/REDESIGN.md "Status bar") -------------------------
+    /// Its time (`next`'s `at`; "" none, or the old look) and words: when, and how soon — in amber,
+    /// a button to its place.
+    readonly property string alarmAt: Theme.newLook && Workspace.reminders !== null
+                                      ? AppController.routeText(Workspace.reminders.next, "at") : ""
+    readonly property bool alarmShown: bar.alarmAt !== ""
+    readonly property string alarmIcon: Workspace.reminders !== null && AppController.routeFlag(Workspace.reminders.next, "alarm")
+                                        ? "alarm-clock" : "bell"
+    /// Half a minute's tick while it shows: the countdown follows the clock.
+    property int clockTick: 0
+    Timer {
+        interval: 30000
+        repeat: true
+        running: bar.alarmShown && bar.visible
+        onTriggered: bar.clockTick += 1
+    }
+    readonly property string alarmText: bar.alarmWords(bar.alarmAt, bar.clockTick)
+    function alarmWords(at: string, tick: int): string {
+        if (at === "" || tick < 0)
+            return ""
+        // (In the interface's language: `next`'s own `when` is the reminders' language.)
+        const when = "" + DatesHelper.formatHuman(at)
+        const soon = "" + Workspace.reminders.countdownTo(at)
+        return soon !== "" ? when + " · " + soon : when
+    }
+    /// Its place: the note at its line (Workspace.reminders' own opening), an event's day in the
+    /// calendar.
+    function openAlarm(): void {
+        const path = "" + AppController.routeText(Workspace.reminders.next, "path")
+        const line = AppController.routeInt(Workspace.reminders.next, "line", -1)
+        if (path !== "")
+            AppController.openNotification(path, line)
+        else
+            AppController.navigate({ view: "calendar" })
+    }
 
     Rectangle {
         width: parent.width
@@ -90,6 +126,12 @@ Rectangle {
         items = Js.insertedAt(items, 0, { id: "words", text: words, mono: true, color: muted, end: true, share: 1 / 3 })
         items = Js.insertedAt(items, 0, { id: "position", text: position, mono: true, color: muted, end: true, share: 1 })
         items = Js.insertedAt(items, 0, { id: "vim", text: vim, mono: true, bold: true, color: accent, share: 1 / 3 })
+        if (bar.alarmShown) {
+            const alarm = "" + bar.alarmText, alarmIcon = "" + bar.alarmIcon, amber = Theme.warningText
+            const alarmName = qsTr("Next reminder: %1").arg(alarm)
+            items = Js.insertedAt(items, 0, { id: "alarm", text: alarm, icon: alarmIcon, name: alarmName, color: amber,
+                                              active: true, share: 0.5 })
+        }
         return Js.insertedAt(items, 0, { id: "sync", text: syncText, name: syncName, dot: dot, color: syncWords, active: true, share: 0.5 })
     }
     /// The extensions' items from the `j`-th on, then the palette's key.
@@ -131,6 +173,8 @@ Rectangle {
             AppController.navigate({ view: "sync" })
         else if (id === "palette")
             bar.paletteRequested()
+        else if (id === "alarm")
+            bar.openAlarm()
     }
     MapHolder { id: actionInfo }
     Loader {
@@ -209,6 +253,49 @@ Rectangle {
             font.bold: true
             color: Theme.accentText
             elide: Text.ElideRight
+        }
+
+        // ---- The next reminder (the new look) -------------------------------------------------
+        Item {
+            objectName: "statusBarAlarm"
+            visible: bar.alarmShown
+            Layout.fillHeight: true
+            Layout.preferredWidth: alarmRow.implicitWidth + 2 * Theme.space1
+            Layout.maximumWidth: bar.width / 2
+            Accessible.role: Accessible.Button
+            Accessible.name: qsTr("Next reminder: %1").arg(bar.alarmText)
+            Accessible.onPressAction: bar.openAlarm()
+
+            Rectangle {
+                anchors.fill: parent
+                anchors.topMargin: 2
+                anchors.bottomMargin: 1
+                visible: alarmHover.hovered
+                radius: Theme.radiusXs
+                color: Theme.bgHover
+            }
+            Row {
+                id: alarmRow
+                anchors.verticalCenter: parent.verticalCenter
+                x: Theme.space1
+                spacing: Theme.space1
+                BIcon {
+                    anchors.verticalCenter: parent.verticalCenter
+                    name: bar.alarmIcon
+                    size: Theme.iconSizeSm
+                    color: Theme.warningText
+                }
+                BText {
+                    anchors.verticalCenter: parent.verticalCenter
+                    text: bar.alarmText
+                    font.pixelSize: Theme.textXs
+                    color: Theme.warningText
+                    elide: Text.ElideRight
+                    width: Math.min(implicitWidth, bar.width / 2 - 28)
+                }
+            }
+            HoverHandler { id: alarmHover; cursorShape: Qt.PointingHandCursor }
+            TapHandler { onTapped: bar.openAlarm() }
         }
 
         Item { Layout.fillWidth: true }

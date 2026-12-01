@@ -132,6 +132,12 @@ public:
     int missedCount() const;
     QVariantList upcoming() const;
     QVariantMap next() const;
+    /// How soon `at` ("yyyy-MM-dd HH:mm", local wall-clock time: `next`'s) comes from now, in the
+    /// status bar's words (countdownText): a part of a minute counts as one; "" when it is gone or
+    /// unreadable.
+    Q_INVOKABLE QString countdownTo(const QString &at) const;
+    /// "now", "in 25 min", "in 2 h 5 min", then whole days ("in 3 days"); "" below 0.
+    static QString countdownText(qint64 minutes);
     QString backend() const;
     bool firesWhenClosed() const;
     /// The notifier can show notifications right now.

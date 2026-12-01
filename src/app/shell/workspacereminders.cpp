@@ -419,6 +419,35 @@ QVariantMap WorkspaceReminders::next() const
     return list.isEmpty() ? QVariantMap() : list.first().toMap();
 }
 
+QString WorkspaceReminders::countdownTo(const QString &at) const
+{
+    const QDateTime when = QDateTime::fromString(at, u"yyyy-MM-dd HH:mm"_s);
+    if (!when.isValid())
+        return {};
+    const qint64 seconds = now().secsTo(when);
+    if (seconds <= -60)
+        return {};
+    // (Up: 40 s to go is "in 1 min", 20 s gone still "now".)
+    return countdownText(std::max<qint64>(0, (seconds + 59) / 60));
+}
+
+QString WorkspaceReminders::countdownText(qint64 minutes)
+{
+    constexpr qint64 hour = 60;
+    constexpr qint64 day = 24 * hour;
+    if (minutes < 0)
+        return {};
+    if (minutes == 0)
+        return tr("now");
+    if (minutes < hour)
+        return tr("in %n min", "", int(minutes));
+    if (minutes >= day)
+        return tr("in %n day(s)", "", int(minutes / day));
+    if (minutes % hour == 0)
+        return tr("in %n h", "", int(minutes / hour));
+    return tr("in %1 h %2 min").arg(minutes / hour).arg(minutes % hour);
+}
+
 QString WorkspaceReminders::backend() const
 {
     if (m_backend)
