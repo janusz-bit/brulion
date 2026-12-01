@@ -798,7 +798,7 @@ int main(int argc, char *argv[])
             // A phone or the browser (it cannot serve): its own conversations shared with the user's
             // other devices through its hosts, what they ask of it done by the chat control as the
             // user (devicepublisher.h; docs/CODE.md "The user's devices and their threads").
-            if (!brulion::shell::WorkspaceAgents::available()) {
+            if (brulion::shell::WorkspaceAgents::publishes()) {
                 brulion::shell::DevicePublisher *publisher = agents->publisher();
                 const QString shareToken = control->localShareGrant(u"Brulion on your other devices"_s);
                 publisher->setLive([control] { return control ? control->chatControl()->liveNow() : QJsonObject(); });

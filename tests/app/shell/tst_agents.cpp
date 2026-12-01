@@ -311,6 +311,29 @@ private Q_SLOTS:
             QSKIP("AI agents run only in the desktop app");
     }
 
+    /// What this device is, and whether it shares its own conversations through its hosts (a phone,
+    /// the browser: they cannot serve) — a computer's app playing one of them in an end-to-end test.
+    void theDeviceKind_data()
+    {
+        QTest::addColumn<QByteArray>("played");
+        QTest::addColumn<acp::DeviceKind>("kind");
+        QTest::addColumn<bool>("publishes");
+        QTest::newRow("a computer") << QByteArray() << acp::DeviceKind::Computer << false;
+        QTest::newRow("playing a phone") << QByteArray("phone") << acp::DeviceKind::Phone << true;
+        QTest::newRow("playing the browser") << QByteArray("browser") << acp::DeviceKind::Browser << true;
+        QTest::newRow("no kind anyone knows") << QByteArray("toster") << acp::DeviceKind::Computer << false;
+    }
+    void theDeviceKind()
+    {
+        QFETCH(QByteArray, played);
+        QFETCH(acp::DeviceKind, kind);
+        QFETCH(bool, publishes);
+        qputenv("BRULION_TEST_DEVICE_KIND", played);
+        const auto restore = qScopeGuard([] { qunsetenv("BRULION_TEST_DEVICE_KIND"); });
+        QCOMPARE(WorkspaceAgents::deviceKind(), kind);
+        QCOMPARE(WorkspaceAgents::publishes(), publishes);
+    }
+
     /// An option's row for the chat's chips: a select of just "Off" and "On" (Claude Code's "Fast
     /// mode") is a switch — its values and state —, other selects and bools are not.
     void optionRows_data()

@@ -167,8 +167,13 @@ public:
     /// writes names it (`computer:`). BRULION_DEVICE_NAME, when set, instead of the host's (two apps
     /// of one machine told apart, as in a test).
     static QString deviceName();
-    /// What this device is: a computer, a phone (Android), the browser (the web build).
+    /// What this device is: a computer, a phone (Android), the browser (the web build) — a computer's
+    /// app playing a phone or the browser when BRULION_TEST_DEVICE_KIND names one (the end-to-end
+    /// test of docs/CODE.md "The user's devices and their threads" with offscreen apps).
     static acp::DeviceKind deviceKind();
+    /// This device shares its own conversations through the hosts it is paired with (DevicePublisher):
+    /// it is not a computer, which serves its own (`acp serve`).
+    static bool publishes();
     /// Why a stream to `host` ended, as it follows "The AI agent “…” stopped: ".
     static QString remoteEndText(const QString &host, acp::RemoteStream::End why, const QString &detail);
     /// The error of a pairing or of the computer's info in words.
