@@ -1,0 +1,134 @@
+{
+  "notebook": "very-long-en",
+  "language": "en",
+  "now": "2026-11-21T10:00",
+  "tasks": [
+    {
+      "id": "very-long-en/last-entry",
+      "category": "read",
+      "ask": "What is the last entry in my build log?",
+      "expect": {
+        "answer": {
+          "anyOf": [
+            [
+              "inspector",
+              "inspection"
+            ]
+          ]
+        }
+      },
+      "solution": [
+        {
+          "call": "search_notes",
+          "input": {
+            "query": "build log"
+          }
+        },
+        {
+          "call": "read_page",
+          "input": {
+            "name": "Build log"
+          },
+          "unlessShown": "Final inspection with the building inspector"
+        },
+        {
+          "answer": "The last entry, 2026-11-18: the final inspection with the building inspector, no remarks — keys and the certificate handed over ([[Build log]])."
+        }
+      ],
+      "note": "The fact lies past the page's first 12 000 characters (what Brulion Assistant 1.7B is given of a result): it reads on, or is given the part that answers."
+    },
+    {
+      "id": "very-long-en/after-heat-pump",
+      "category": "read",
+      "ask": "What happened on the build right after the heat pump was installed?",
+      "expect": {
+        "answer": {
+          "anyOf": [
+            [
+              "screed"
+            ]
+          ]
+        }
+      },
+      "solution": [
+        {
+          "call": "search_notes",
+          "input": {
+            "query": "heat pump"
+          }
+        },
+        {
+          "call": "read_page",
+          "input": {
+            "name": "Build log"
+          },
+          "unlessShown": "Screed poured"
+        },
+        {
+          "answer": "Right after the heat pump (2026-04-08) the screed was poured on the ground floor, 60 mm over the underfloor heating (2026-04-14, [[Build log]])."
+        }
+      ],
+      "note": "The fact lies past the page's first 12 000 characters (what Brulion Assistant 1.7B is given of a result): it reads on, or is given the part that answers."
+    },
+    {
+      "id": "very-long-en/electricity",
+      "category": "read",
+      "ask": "When did they connect the electricity to the house?",
+      "expect": {
+        "answer": {
+          "anyOf": [
+            [
+              "2026-02-11",
+              "11 February",
+              "February 11",
+              "11th"
+            ]
+          ]
+        }
+      },
+      "solution": [
+        {
+          "call": "search_notes",
+          "input": {
+            "query": "electricity"
+          }
+        },
+        {
+          "call": "read_page",
+          "input": {
+            "name": "Build log"
+          },
+          "unlessShown": "2026-02-11"
+        },
+        {
+          "answer": "The grid operator connected the electricity on 2026-02-11 — the meter is in the box by the gate ([[Build log]])."
+        }
+      ],
+      "note": "A search finds the line, not its day: the day is the heading above it, past the page's first 12 000 characters."
+    },
+    {
+      "id": "very-long-en/roof-tiles",
+      "category": "search",
+      "ask": "How much did we pay for the roof tiles?",
+      "expect": {
+        "answer": {
+          "matches": [
+            "9,?600"
+          ]
+        }
+      },
+      "solution": [
+        {
+          "call": "search_notes",
+          "input": {
+            "query": "roof tiles"
+          }
+        },
+        {
+          "answer": "The clay roof tiles cost £9,600 for the lot with the ridge tiles ([[Build log]])."
+        }
+      ],
+      "note": "A line of a long page that a search finds by its words: the page's length should not matter."
+    }
+  ]
+}

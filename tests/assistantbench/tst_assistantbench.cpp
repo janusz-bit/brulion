@@ -63,10 +63,11 @@ QList<Task> tasksOf(const QString &folder)
     return read.value_or(QList<Task>());
 }
 
-/// Every hand-written task: finetune/tasks and the long pages' (finetune/long-tasks).
+/// Every hand-written task: finetune/tasks and the long pages' (finetune/long-tasks,
+/// finetune/longer-tasks).
 const QList<Task> &allTasks()
 {
-    static const QList<Task> tasks = tasksOf(u"tasks"_s) + tasksOf(u"long-tasks"_s);
+    static const QList<Task> tasks = tasksOf(u"tasks"_s) + tasksOf(u"long-tasks"_s) + tasksOf(u"longer-tasks"_s);
     return tasks;
 }
 
@@ -370,6 +371,28 @@ private Q_SLOTS:
             const QByteArray text = page.readAll();
             const qsizetype at = text.indexOf(fact);
             QVERIFY2(at > 4000 && at + fact.size() < 12000, qPrintable(u"%1: %2 at %3"_s.arg(path).arg(QString::fromUtf8(fact)).arg(at)));
+        }
+    }
+
+    void longerPagesAreLongerThanAnyResult()
+    {
+        // The tasks of finetune/longer-tasks measure a page longer than any model's result (12 000
+        // characters at most: asystent.luau): three of each notebook's four ask for a fact past it
+        // (finetune/longer-pages.py writes them), the fourth for a line a search finds.
+        const QList<Task> tasks = tasksOf(u"longer-tasks"_s);
+        QCOMPARE(tasks.size(), 8);
+        const QList<std::pair<QString, QByteArray>> facts{
+                {u"bardzo-dlugie-pl/Dziennik budowy.md"_s, "Energetyka podłączyła prąd"},
+                {u"bardzo-dlugie-pl/Dziennik budowy.md"_s, "Wylewki anhydrytowe na parterze"},
+                {u"bardzo-dlugie-pl/Dziennik budowy.md"_s, "Odbiór końcowy z inspektorem"},
+                {u"very-long-en/Build log.md"_s, "connected the electricity"},
+                {u"very-long-en/Build log.md"_s, "Screed poured on the ground floor"},
+                {u"very-long-en/Build log.md"_s, "Final inspection with the building inspector"}};
+        for (const auto &[path, fact] : facts) {
+            QFile page(notebooks() + u'/' + path);
+            QVERIFY2(page.open(QIODevice::ReadOnly), qPrintable(path));
+            const qsizetype at = page.readAll().indexOf(fact);
+            QVERIFY2(at > 12000, qPrintable(u"%1: %2 at %3"_s.arg(path).arg(QString::fromUtf8(fact)).arg(at)));
         }
     }
 

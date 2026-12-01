@@ -121,9 +121,6 @@ nothing. An item that gets done in the repository simply disappears from the lis
     (docs/PERFORMANCE.md "The tool sets and the results' length") — the opposite of the phone's
     observation they came from; try 12 000 on the Pixel (its speed, a long page) before making it
     the one rule in `serving()` (asystent.luau);
-  * Brulion Assistant 1.7B never reads a page on (`read_page` with `from`): a page longer than its
-    results' 12 000 characters is cut for it, past the bench's long pages (6.6–7.2 KB:
-    docs/PERFORMANCE.md "The tool sets and the results' length");
   * stores: F-Droid's and Google Play's rules for an app that downloads model weights under a
     licence that is not free software (a store build without it: `BRULION_LOCAL_AI=OFF`).
 

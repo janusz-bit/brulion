@@ -471,6 +471,72 @@ private Q_SLOTS:
         }
     }
 
+    void aLongPageForAModelThatDoesNotReadOn()
+    {
+        // A page longer than a result for a model whose read_page has no `from` (a provider on the
+        // network, Brulion Assistant 1.7B): its beginning, its end and the lines with the question's
+        // words — the rarest first —, each with what follows it, in the page's order, "[…]" between,
+        // and how long the page is; within the result's 12 000 characters.
+        QString page = u"# Dziennik budowy\n\nBudowa domu pod Łodzią, od marca 2025.\n\n"_s;
+        for (int i = 0; page.toUtf8().size() < 15000; ++i)
+            page += u"## 2025-%1-%2\n\n- Ekipa murowała ściany, kierownik budowy wpisał postęp nr %3.\n\n"_s
+                            .arg(3 + i / 28, 2, 10, u'0')
+                            .arg(1 + i % 28, 2, 10, u'0')
+                            .arg(i);
+        page += u"## 2026-04-08\n\n- Montaż pompy ciepła Panasonic w kotłowni.\n\n"_s
+                u"## 2026-04-14\n\n- Wylewki anhydrytowe na parterze, nie wchodzić przez tydzień.\n\n"_s;
+        for (int i = 0; page.toUtf8().size() < 30000; ++i)
+            page += u"## 2026-%1-%2\n\n- Tynkarze zrobili kolejne pokoje, kierownik budowy wpisał postęp nr %3.\n\n"_s
+                            .arg(5 + i / 28, 2, 10, u'0')
+                            .arg(1 + i % 28, 2, 10, u'0')
+                            .arg(i);
+        page += u"## 2026-11-18\n\n- Odbiór końcowy z inspektorem nadzoru: bez uwag.\n"_s;
+        QHash<QString, QString> notes = sampleNotes();
+        notes.insert(u"Dziennik budowy.md"_s, page);
+        const QVariantMap trained{{u"provider"_s, u"local"_s},
+                                  {u"model"_s, u"brulion-assistant-1.7b"_s},
+                                  {u"onDevice"_s, true},
+                                  {u"small"_s, true},
+                                  {u"trained"_s, true}};
+        for (const bool onDevice : {false, true}) {
+            QVERIFY(open(notes));
+            if (onDevice)
+                m_host->onAiModel = [trained] { return trained; };
+            Result r = ask(u"Co było na budowie zaraz po montażu pompy ciepła?"_s);
+            r = m_engine->resume(r.call, calling({call(u"c1"_s, u"read_page"_s, {{u"name"_s, u"Dziennik budowy"_s}})}));
+            QCOMPARE(r.status, Status::Suspended);
+            const QString got = firstResult(r);
+            QVERIFY2(got.toUtf8().size() <= 12000 + 200, qPrintable(QString::number(got.toUtf8().size())));
+            QVERIFY(got.startsWith(u"# Dziennik budowy\n\nBudowa domu pod Łodzią"_s)); // (its beginning)
+            QVERIFY(got.contains(u"## 2026-04-08\n\n- Montaż pompy ciepła Panasonic w kotłowni.\n"_s));
+            QVERIFY(got.contains(u"- Wylewki anhydrytowe na parterze"_s)); // (what came next)
+            QVERIFY(got.contains(u"- Odbiór końcowy z inspektorem nadzoru: bez uwag.\n"_s)); // (its end)
+            QVERIFY(got.contains(u"\n[…]\n"_s));
+            QVERIFY2(got.endsWith(u"[The page has %1 characters: shown are its beginning, its end and the parts "
+                                  u"with the question's words.]"_s.arg(page.size())),
+                     qPrintable(got.right(200)));
+            // Every line shown is the page's, whole.
+            for (const QString &line : got.split(u'\n'))
+                QVERIFY2(line.isEmpty() || line == u"[…]" || line.startsWith(u"[The page has"_s) || page.contains(line),
+                         qPrintable(line));
+        }
+        // A question with no words to look for: its beginning and its end take the room.
+        QVERIFY(open(notes));
+        Result r = ask(u"Co tam jest?"_s);
+        r = m_engine->resume(r.call, calling({call(u"c1"_s, u"read_page"_s, {{u"name"_s, u"Dziennik budowy"_s}})}));
+        const QString ends = firstResult(r);
+        QVERIFY(ends.contains(u"- Odbiór końcowy z inspektorem nadzoru: bez uwag.\n"_s));
+        QVERIFY(!ends.contains(u"Montaż pompy ciepła"_s));
+        QVERIFY2(ends.toUtf8().size() > 11000 && ends.toUtf8().size() <= 12000 + 200,
+                 qPrintable(QString::number(ends.toUtf8().size())));
+        // One line longer than a result: its beginning, cut as before.
+        notes.insert(u"Jedna linia.md"_s, QString(20000, u'ż'));
+        QVERIFY(open(notes));
+        r = ask(u"Co jest na stronie Jedna linia?"_s);
+        r = m_engine->resume(r.call, calling({call(u"c1"_s, u"read_page"_s, {{u"name"_s, u"Jedna linia"_s}})}));
+        QVERIFY2(firstResult(r).endsWith(u"\n…"_s), qPrintable(firstResult(r).right(100)));
+    }
+
     void theDayGoesWithItsWeekday_data()
     {
         QTest::addColumn<QString>("language");

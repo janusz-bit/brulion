@@ -256,6 +256,164 @@ local function cutPaged(s: string, n: number, tool: string, input: any): string
     return kept .. string.format("\n[… %d more characters not shown: ask for less — other words, a narrower query.]", left)
 end
 
+-- A page longer than a result for a model that never reads on (read_page has no `from` for it:
+-- Brulion Assistant 1.7B, trained without it, and a provider on the network; docs/PERFORMANCE.md
+-- "A long page for a model that does not read on"): instead of the page's first `n` bytes, its
+-- beginning, its end and the lines that hold the question's words, each with what follows it — in
+-- the page's order, "[…]" where some is left out, and how long the page is.
+local EXCERPT_HEAD = 0.25 -- of `n`: the page's beginning (its title, what it is about)
+local EXCERPT_TAIL = 0.15 -- … its end (the last entry of a log)
+local EXCERPT_AFTER = 600 -- bytes after a line with the question's words (what came next)
+local EXCERPT_BEFORE = 3 -- lines before it: its heading ("## 2026-04-08") when that near
+local EXCERPT_COMMON = 10 -- a question's word on more lines than this (or a twentieth of them) tells none apart
+
+-- Words of a question that say nothing of what is asked for (folded).
+local ASKING_WORDS: { [string]: boolean } = {}
+for word in ("jaki jaka jakie jakim jest byl byla bylo byly kiedy gdzie ktory ktora ktore czy moim moja moje "
+    .. "moj nasz nasza nasze nam nas mnie zaraz potem przed tego temu what when where which with that "
+    .. "this have were they their there from after before right about does did tell show"):gmatch("%a+") do
+    ASKING_WORDS[word] = true
+end
+
+-- The question's words, as stems: folded, four letters or more, their first five (a word in any
+-- form: "pompy", "pompie" — "pompy" and "pompi"… the first five letters are close enough for a
+-- page's lines; a question word is no stem of its own when it only asks).
+local function stemsOf(asked: string): { string }
+    local out, seen = {}, {}
+    for word in asked:gmatch("%w+") do
+        if #word >= 4 and not ASKING_WORDS[word] then
+            local stem = word:sub(1, 5)
+            if not seen[stem] then
+                seen[stem] = true
+                table.insert(out, stem)
+            end
+        end
+    end
+    return out
+end
+
+-- A page's lines, each with its line break (the last one's as the page has it).
+local function pageLines(s: string): { string }
+    local lines = {}
+    for line in (s .. "\n"):gmatch("([^\n]*)\n") do
+        table.insert(lines, line .. "\n")
+    end
+    if s:sub(-1) ~= "\n" then
+        lines[#lines] = lines[#lines]:sub(1, -2)
+    end
+    return lines
+end
+
+-- The lines not kept yet that hold the question's words, the best first: each word counts the
+-- more the fewer lines have it, one on many of them not at all ("budowy" in a build log tells
+-- none apart); the earlier of two lines alike.
+local function questionHits(lines: { string }, stems: { string }, keep: { boolean }): { { at: number, score: number } }
+    local has = {} -- line → { stem → true }
+    local count = {} -- stem → how many lines have it
+    for k, line in lines do
+        local folded = b.fold(line)
+        for _, stem in stems do
+            if folded:find("%f[%w]" .. stem) then
+                has[k] = has[k] or {}
+                has[k][stem] = true
+                count[stem] = (count[stem] or 0) + 1
+            end
+        end
+    end
+    local common = math.max(EXCERPT_COMMON, #lines // 20)
+    local hits = {}
+    for k, found in has do
+        local score = 0
+        for stem in found do
+            if count[stem] <= common then
+                score += 1 / count[stem]
+            end
+        end
+        if score > 0 and not keep[k] then
+            table.insert(hits, { at = k, score = score })
+        end
+    end
+    table.sort(hits, function(a, c)
+        return a.score > c.score or (a.score == c.score and a.at < c.at)
+    end)
+    return hits
+end
+
+-- The lines kept, in the page's order, "[…]" where some are left out.
+local function keptLines(lines: { string }, keep: { boolean }): string
+    local out = {}
+    local skipped = false
+    for k, line in lines do
+        if keep[k] then
+            if skipped then
+                table.insert(out, "[…]\n")
+            end
+            table.insert(out, line)
+        end
+        skipped = not keep[k]
+    end
+    if skipped then
+        table.insert(out, "[…]\n")
+    end
+    return table.concat(out)
+end
+
+local function excerpt(s: string, n: number, asked: string): string
+    local lines = pageLines(s)
+    local keep = table.create(#lines, false)
+    local used = 0
+    local function take(i: number): boolean
+        if not keep[i] then
+            if used + #lines[i] > n then
+                return false
+            end
+            keep[i] = true
+            used += #lines[i]
+        end
+        return true
+    end
+    -- Its beginning and its end (all of the room for them when the question has no words to look for).
+    local stems = stemsOf(asked)
+    local head = math.floor(n * (if #stems > 0 then EXCERPT_HEAD else 0.7))
+    local tail = math.floor(n * (if #stems > 0 then EXCERPT_TAIL else 0.3))
+    local first = 1
+    while first <= #lines and used + #lines[first] <= head do
+        take(first)
+        first += 1
+    end
+    local fromEnd, last = 0, #lines
+    while last > first and fromEnd + #lines[last] <= tail do
+        fromEnd += #lines[last]
+        take(last)
+        last -= 1
+    end
+    -- The lines with the question's words, each with the heading just above it and what follows it.
+    for _, hit in questionHits(lines, stems, keep) do
+        if not take(hit.at) then
+            break
+        end
+        for k = hit.at - 1, math.max(1, hit.at - EXCERPT_BEFORE), -1 do
+            if lines[k]:match("^#") then
+                for m = k, hit.at - 1 do
+                    take(m)
+                end
+                break
+            end
+        end
+        local after, k = 0, hit.at + 1
+        while k <= #lines and after + #lines[k] <= EXCERPT_AFTER and take(k) do
+            after += #lines[k]
+            k += 1
+        end
+    end
+    if used == 0 then
+        return whole(s, n) .. "\n…" -- (one line longer than all of it)
+    end
+    return keptLines(lines, keep) .. string.format(
+        "\n[The page has %d characters: shown are its beginning, its end and the parts with the question's words.]",
+        utf8.len(s) or #s)
+end
+
 -- A change as its confirmation shows it: all of it when it is short; else its beginning, under a
 -- line that says so and how much there is — a yes is given to what was read, and what the dialog
 -- has no room for must not look as if it were not there.
@@ -2679,7 +2837,9 @@ b.command("chat", function(ctx)
                 end
             end
             local limit = if str(call.name) == "extension_reference" then served.reference else served.result
-            local content = if served.paged then cutPaged(result, limit, str(call.name), call.input) else cut(result, limit)
+            local content = if served.paged then cutPaged(result, limit, str(call.name), call.input)
+                elseif str(call.name) == "read_page" and not failed and #result > limit then excerpt(result, limit, session.asked)
+                else cut(result, limit)
             table.insert(results, { id = call.id, content = content, isError = failed })
         end
         -- After a change, a small model may call it again and again, each result saying it is made

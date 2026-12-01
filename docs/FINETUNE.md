@@ -40,7 +40,11 @@ given"). Eight more hand-written tasks, in `finetune/long-tasks` (measuring only
 finetune/long-tasks`), are on two notebooks of long pages, `dlugie-pl` and `long-en` (a renovation
 log and a recipe book of 6.6–7.2 KB each): each asks for a fact past the page's first 4 000 bytes
 — the log's last entry, what came after the windows, a recipe's baking time — or, two of them, for
-a line a search finds by its words (`tst_assistantbench` keeps the facts where they are).
+a line a search finds by its words (`tst_assistantbench` keeps the facts where they are). Eight more
+in `finetune/longer-tasks` (measuring only, `--tasks finetune/longer-tasks`) are on two build logs of
+29–32 KB, `bardzo-dlugie-pl` and `very-long-en`, that `finetune/longer-pages.py` writes: six ask for
+a fact past the page's first 12 000 bytes — more than a result holds for any model —, two for a
+line a search finds.
 
 ## How a task runs
 
