@@ -21,6 +21,15 @@ namespace at = brulion::atrament;
 
 namespace {
 
+// How far above the view's top the block of a place may be (the air below a short day's last block,
+// between two blocks): less than a screen, so a place is never kept by a block far out of view.
+constexpr float kBlockReach = 400;
+// The frames a restore may take to land on its block (one or two do): a place the list cannot show
+// (past its end) is given up instead of asking for frame after frame.
+constexpr int kLandingFrames = 8;
+// The same place: px into the same block, within a pixel (positions are rounded to whole px).
+constexpr float kSamePlace = 1;
+
 // An unmade day with a note: its heading and a few blocks; one without: its heading and prompt.
 constexpr float kDayEstimate = 160;
 constexpr float kEmptyDayEstimate = 110;
@@ -1105,9 +1114,8 @@ std::optional<std::pair<quint64, at::RowPart>> JournalView::recordTopBlock(at::W
     const PageView *v = m_app->tryGet<PageView>(m_slots[day].day->page.id());
     // The block at the view's top, else the nearest above it (the top in the air between two
     // blocks, or below a short day's last one): the place is then px past that block's top.
-    std::optional<std::pair<quint64, at::RowPart>> block;
-    for (float y = st->anchorInto; v && !block && y >= std::max(0.0f, st->anchorInto - 400); y -= 4)
-        block = v->embeddedRowAt(y, window);
+    const std::optional<std::pair<quint64, at::RowPart>> block =
+            v ? v->embeddedRowAtOrAbove(st->anchorInto, kBlockReach, window) : std::nullopt;
     const PageController *c = controller(int(day));
     if (block && c && c->blocks())
         m_topBlock = {m_slots[day].info.date, std::round(st->anchorInto), c->blocks()->rowOfUid(block->first),
@@ -1151,7 +1159,7 @@ bool JournalView::reachedPendingBlock() const
 {
     // The same block at the top, the same px into it — the block alone is not the place.
     return m_topBlock.date == m_pendingPlace->date && m_topBlock.block == m_pendingPlace->block
-            && std::abs(m_topBlock.intoBlock - m_pendingPlace->intoBlock) < 1;
+            && std::abs(m_topBlock.intoBlock - m_pendingPlace->intoBlock) < kSamePlace;
 }
 
 bool JournalView::landOnBlock(int row, at::Window &window)
@@ -1159,7 +1167,7 @@ bool JournalView::landOnBlock(int row, at::Window &window)
     const BlockListModel *blocks = controller(row)->blocks();
     // No such block now (the offset's place it is), or landing past its frames (a place the list
     // cannot show — past its end — is given up, never a frame after frame), or there.
-    if (!blocks || m_pendingPlace->block >= blocks->rowCount() || ++m_pendingFrames > 8
+    if (!blocks || m_pendingPlace->block >= blocks->rowCount() || ++m_pendingFrames > kLandingFrames
         || reachedPendingBlock()) {
         m_pendingPlace.reset();
         return false;

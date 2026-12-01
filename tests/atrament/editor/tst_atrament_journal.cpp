@@ -250,6 +250,9 @@ private Q_SLOTS:
     void blockKeptAtTheListsEnd();
     void blockBelowAShortDaysLast();
     void restoredIntoTheBlockNotItsTop();
+    void placeAtABlocksTop();
+    void landedRestoreAsksNoMoreFrames_data();
+    void landedRestoreAsksNoMoreFrames();
     void jumpEndsTheWait();
     void blockGoneFallsBackToOffset();
     void promptForTheDevice_data();
@@ -1180,6 +1183,78 @@ void TestAtramentJournal::restoredIntoTheBlockNotItsTop()
     QCOMPARE(back.date, place.date);
     QCOMPARE(back.block, place.block);
     QVERIFY2(std::abs(back.intoBlock - place.intoBlock) < 1, qPrintable(QString::number(back.intoBlock)));
+}
+
+namespace {
+
+// Where block `block` of day 1 (a 20-block note) starts in its day: offset-only restores, read back.
+float blockTopInDay1(Harness &h, int block)
+{
+    for (float y = 0; y < 600; y += 6) {
+        h.journal.update(h.app, [&](JournalView &j, at::Context<JournalView> &cx) { j.restoreViewState({dayDate(1), y}, cx); });
+        h.tw.settle();
+        h.tw.draw();
+        const JournalView::ViewState s = h.view().viewState();
+        if (s.block == block)
+            return s.offset - s.intoBlock;
+    }
+    return -1;
+}
+
+} // namespace
+
+// The view's top exactly on a block's top: the place is that block, 0 px into it — not the block
+// above it, px past its top.
+void TestAtramentJournal::placeAtABlocksTop()
+{
+    Harness h(6, 3, {360, 640});
+    h.host.setFile(dayPath(1), longNote(20));
+    Q_EMIT h.host.fileChanged(dayPath(1));
+    h.tw.settle();
+    const float top = blockTopInDay1(h, 2);
+    QVERIFY(top > 0);
+    h.journal.update(h.app, [&](JournalView &j, at::Context<JournalView> &cx) { j.restoreViewState({dayDate(1), top}, cx); });
+    h.tw.settle();
+    h.tw.draw();
+    const JournalView::ViewState s = h.view().viewState();
+    QCOMPARE(s.block, 2);
+    QCOMPARE(s.intoBlock, 0.0f);
+}
+
+// A restore lands in a frame or two and then asks for none: a place reached, or a block no longer
+// in its day (the last one deleted: one past the end; or far past it), never a frame after frame up
+// to the landing's bound.
+void TestAtramentJournal::landedRestoreAsksNoMoreFrames_data()
+{
+    QTest::addColumn<int>("block");
+    QTest::addColumn<bool>("there");
+    QTest::newRow("a block of the day") << 1 << true;
+    QTest::newRow("one past its last") << 20 << false;
+    QTest::newRow("far past its last") << 999 << false;
+}
+
+void TestAtramentJournal::landedRestoreAsksNoMoreFrames()
+{
+    QFETCH(int, block);
+    QFETCH(bool, there);
+    Harness h(6, 3, {360, 640});
+    h.host.setFile(dayPath(1), longNote(20));
+    Q_EMIT h.host.fileChanged(dayPath(1));
+    h.tw.settle();
+    const float top = blockTopInDay1(h, 1);
+    QVERIFY(top > 0);
+    h.journal.update(h.app, [&](JournalView &j, at::Context<JournalView> &cx) { j.restoreViewState({dayDate(4), 0}, cx); });
+    h.tw.settle();
+    const JournalView::ViewState place{dayDate(1), top + 14, block, 14};
+    h.journal.update(h.app, [&](JournalView &j, at::Context<JournalView> &cx) { j.restoreViewState(place, cx); });
+    const int frames = h.tw.settle();
+    QVERIFY2(frames <= 4, qPrintable(QString::number(frames)));
+    h.tw.draw();
+    const JournalView::ViewState back = h.view().viewState();
+    QCOMPARE(back.date, place.date);
+    QVERIFY2(std::abs(back.offset - place.offset) < 1, qPrintable(QString::number(back.offset)));
+    if (there)
+        QCOMPARE(back.block, block);
 }
 
 // Waiting for its day, a restore gives way to a jump to another day (goToDate): the day's text

@@ -11,6 +11,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 #include <utility>
 
 namespace brulion::editor::atr {
@@ -159,11 +160,19 @@ bool PageView::busy() const
     return editedCell().row >= 0 || dragKind() != DragKind::None;
 }
 
-std::optional<std::pair<quint64, at::RowPart>> PageView::embeddedRowAt(float y, at::Window &window) const
+std::optional<std::pair<quint64, at::RowPart>> PageView::embeddedRowAtOrAbove(float y, float reach,
+                                                                              at::Window &window) const
 {
-    for (auto it = m_rowNodes.rbegin(); it != m_rowNodes.rend(); ++it) {
+    // The last layout's rows, bottom up (a layout records its rows top down; a second one in the
+    // frame — measured, shown — comes after the first): the first row whose bottom is not below `y`
+    // is the one above it, unless one before it holds `y`.
+    int below = std::numeric_limits<int>::max();
+    for (auto it = m_rowNodes.rbegin(); it != m_rowNodes.rend() && it->first < below && m_model; ++it) {
+        below = it->first;
         const at::Rect r = window.layoutEngine().absolute(it->second);
-        if (y >= r.top() && y < r.bottom() && m_model)
+        if (r.bottom() < y - reach)
+            return std::nullopt;
+        if (r.top() <= y)
             return std::pair{m_model->uidAt(it->first), at::RowPart{r.top(), r.height()}};
     }
     return std::nullopt;

@@ -7,6 +7,10 @@
 //     day in steps of 120 px — per step the dispatch and the frame built (render, layout, prepaint,
 //     paint: the scene), median, p95 and the slowest —, and how many of its rows a frame lays out
 //     (the most of any frame), against the 1 000 a day laid out whole has.
+//   * shortDaysGap — the wheel in steps of 8 px down and back up through the short days below the
+//     long one, 20 times: the view's top often in the air below a short day's last block, where
+//     the frame looks for the block above it to keep the place (JournalView::recordTopBlock) —
+//     per step median, p95 and the slowest.
 //
 // Release builds only (scripts/bench.sh); the numbers go to stdout as `[bench] …` lines.
 #include "blocklistmodel.h"
@@ -158,6 +162,7 @@ class BenchAtramentJournal : public QObject {
     Q_OBJECT
 private Q_SLOTS:
     void longDay();
+    void shortDaysGap();
 };
 
 void BenchAtramentJournal::longDay()
@@ -201,6 +206,30 @@ void BenchAtramentJournal::longDay()
     std::printf("[bench] journal, a %d-block day: %zu wheel steps, a step %.2f ms median, %.2f ms p95, %.2f ms max; "
                 "at most %d of its rows laid out in a frame\n",
                 Blocks, ms.size(), p.median, p.p95, p.max, mostRows);
+    QVERIFY(!ms.empty());
+}
+
+void BenchAtramentJournal::shortDaysGap()
+{
+    Harness h;
+    h.journal.update(h.app, [](JournalView &j, at::Context<JournalView> &cx) {
+        j.scrollToDay(2, at::ListPosition::Start, cx);
+    });
+    h.tw.settle();
+    std::vector<double> ms;
+    for (int pass = 0; pass < 20; ++pass) {
+        const float dy = pass % 2 == 0 ? 8 : -8;
+        for (int step = 0; step < 200; ++step) {
+            QElapsedTimer s;
+            s.start();
+            h.tw.simulateScroll({640, 400}, {0, dy});
+            ms.push_back(double(s.nsecsElapsed()) / 1e6);
+        }
+    }
+    const Percentiles p = percentiles(ms);
+    std::printf("[bench] journal, through the short days' gaps: %zu wheel steps of 8 px, a step %.3f ms median, "
+                "%.3f ms p95, %.3f ms max\n",
+                ms.size(), p.median, p.p95, p.max);
     QVERIFY(!ms.empty());
 }
 
