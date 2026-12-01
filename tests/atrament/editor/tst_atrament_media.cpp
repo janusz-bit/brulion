@@ -95,6 +95,7 @@ struct Harness {
     {
         setup(host);
         host.setFile(PagePath, content);
+        host.setNow(u"2026-11-27 10:00"_s); // the calendar views run in the host at its clock
         controller.setNow(u"2026-11-27 10:00"_s);
         controller.setSaveDelay(1000000); // saved by the tests only
         controller.setHost(&host);

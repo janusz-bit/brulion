@@ -82,6 +82,7 @@ struct Harness {
         host.setFile(u"Ogród.md"_s, project(u"Ogród"_s, 50, u"zakupy"_s, true));
         host.setFile(u"Łazienka.md"_s, project(u"Łazienka"_s, 70, u"płytki"_s, false));
         host.setFile(PagePath, content);
+        host.setNow(u"2026-11-28 10:00"_s); // the calendar views run in the host at its clock
         controller.setNow(u"2026-11-28 10:00"_s);
         controller.setSaveDelay(1000000); // saved by the tests only
         controller.setHost(&host);
