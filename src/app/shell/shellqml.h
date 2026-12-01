@@ -16,6 +16,8 @@
 //                                       / .chats
 //   ChatTurn         uncreatable — Workspace.chats.turn(path): one conversation's turn
 //   AgentShare       uncreatable — Workspace.chats.share ("Share agents with the phone")
+//   DeviceThreads    uncreatable — Workspace.deviceThreads (the user's devices and their threads)
+//   ActiveThreads    uncreatable — Workspace.activeThreads (… those running, queued or asking)
 //   AgentLimits      uncreatable — Workspace.chats.limits (Claude Code's and Codex's subscription limits)
 //   AgentUsage       uncreatable — Workspace.chats.usage (what they used, from their session logs)
 //   NotificationCenter uncreatable — Workspace.notifications (what the app told the user)
@@ -65,6 +67,7 @@
 #include "shortcutmap.h"
 #include "themepages.h"
 #include "viewkeeper.h"
+#include "devicethreads.h"
 #include "viewtraits.h"
 #include "webclippersetup.h"
 #include "workspace.h"
@@ -309,6 +312,20 @@ struct WorkspaceCameraForeign {
     QML_FOREIGN(brulion::shell::WorkspaceCamera)
     QML_NAMED_ELEMENT(WorkspaceCamera)
     QML_UNCREATABLE("Use Workspace.camera")
+};
+
+struct DeviceThreadsForeign {
+    Q_GADGET
+    QML_FOREIGN(brulion::shell::DeviceThreads)
+    QML_NAMED_ELEMENT(DeviceThreads)
+    QML_UNCREATABLE("Use Workspace.deviceThreads")
+};
+
+struct ActiveThreadsForeign {
+    Q_GADGET
+    QML_FOREIGN(brulion::shell::ActiveThreads)
+    QML_NAMED_ELEMENT(ActiveThreads)
+    QML_UNCREATABLE("Use Workspace.activeThreads")
 };
 
 struct AgentShareForeign {

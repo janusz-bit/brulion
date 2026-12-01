@@ -92,7 +92,7 @@ DeviceDirectory::~DeviceDirectory()
 
 void DeviceDirectory::setHosts(const QList<Host> &hosts)
 {
-    if (hosts == m_hosts)
+    if (hosts == m_hosts || m_sample)
         return;
     m_hosts = hosts;
     QHash<QString, Heard> kept;
@@ -108,7 +108,7 @@ void DeviceDirectory::setHosts(const QList<Host> &hosts)
 
 void DeviceDirectory::setOffers(const QList<Offer> &offers)
 {
-    if (offers == m_offers)
+    if (offers == m_offers || m_sample)
         return;
     m_offers = offers;
     refresh();
@@ -143,7 +143,7 @@ void DeviceDirectory::setHeard(const QString &url, const Heard &heard)
 void DeviceDirectory::askDevices(const Host &host)
 {
     sync::HttpTransport *t = transport();
-    if (!t || m_oldUntil.value(host.url) > m_now())
+    if (!t || m_sample || m_oldUntil.value(host.url) > m_now())
         return;
     const std::weak_ptr<bool> alive = m_alive;
     acp::fetchRemoteDevices(t, QUrl(host.url), host.token,
@@ -175,6 +175,47 @@ void DeviceDirectory::askDevices(const Host &host)
                                 }
                                 refresh();
                             });
+}
+
+void DeviceDirectory::showSample(const QDateTime &now)
+{
+    const QString nixos = u"http://nixos.example:8790"_s;
+    m_sample = false;
+    setHosts({{nixos, QString(), u"nixos"_s}});
+    m_sample = true;
+    const auto chat = [](const QString &name, const QString &state, const QString &project) {
+        acp::RemoteChat c;
+        c.path = u"AI/"_s + name + u".md"_s;
+        c.name = name;
+        c.state = state;
+        c.project = project;
+        return c;
+    };
+    acp::RemoteDevice host;
+    host.id = u"host"_s;
+    host.app = true;
+    acp::RemoteDevice phone;
+    phone.id = u"dev_phone"_s;
+    phone.name = u"Pixel"_s;
+    phone.kind = acp::DeviceKind::Phone;
+    phone.lastSeen = now.addSecs(-30);
+    phone.lastActive = now.addSecs(-30);
+    acp::RemoteDevice browser;
+    browser.id = u"dev_browser"_s;
+    browser.name = u"Chrome"_s;
+    browser.kind = acp::DeviceKind::Browser;
+    browser.lastSeen = now.addDays(-3);
+    Heard heard;
+    heard.reached = heard.devices = heard.appRuns = true;
+    heard.heardAt = now;
+    heard.list.devices = {host, phone, browser};
+    heard.chats.insert(phone.id, {chat(u"Przypomnienie o fakturze"_s, u"asking"_s, QString())});
+    m_heard.insert(nixos, heard);
+    m_hostChats = [nixos, chat] {
+        return QList<ComputerChats::Chat>{{chat(u"Popraw testy"_s, u"running"_s, u"sklep"_s), nixos, u"nixos"_s}};
+    };
+    m_offers = {{u"http://stary.example:8790"_s, u"stary"_s}};
+    refresh();
 }
 
 bool DeviceDirectory::anotherInUse(const QDateTime &mine) const

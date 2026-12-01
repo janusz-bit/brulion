@@ -7,7 +7,8 @@ import Brulion
 //   BBadge { count: 12 }                    BBadge { text: qsTr("New"); variant: "accent" }
 //   BBadge { dot: true; variant: "warning" }
 //
-// variant: "neutral" (default) | "accent" | "danger" | "warning" | "success" | "info".
+// variant: "neutral" (default) | "accent" | "danger" | "warning" | "success" | "info" | "agent" (an AI
+//          agent's violet: Agenci's "Czeka na Ciebie").
 // `solid` (default for accent/danger) fills with the strong colour. Counts above `max`
 // show as "99+". A count of 0 hides the badge unless `showZero`.
 Rectangle {
@@ -29,6 +30,7 @@ Rectangle {
         case "warning": return Theme.warningBg
         case "success": return Theme.successBg
         case "info": return Theme.infoBg
+        case "agent": return Theme.agentBg
         default: return Theme.chipNeutralBg
         }
     }
@@ -39,6 +41,7 @@ Rectangle {
         case "warning": return Theme.warning
         case "success": return Theme.success
         case "info": return Theme.info
+        case "agent": return Theme.agent
         default: return Theme.fgMuted
         }
     }
@@ -49,6 +52,7 @@ Rectangle {
         case "warning": return Theme.warningText
         case "success": return Theme.successText
         case "info": return Theme.infoText
+        case "agent": return Theme.agent
         default: return Theme.fgMuted
         }
     }

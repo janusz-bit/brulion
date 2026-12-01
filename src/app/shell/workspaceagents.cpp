@@ -237,6 +237,9 @@ WorkspaceAgents::WorkspaceAgents(Workspace *workspace, QObject *parent)
     m_devices->setThisDevice(deviceName(), deviceKind());
     m_devices->setHostChats([this] { return m_computerChats->chats(); });
     connect(m_computerChats, &ComputerChats::changed, m_devices, &DeviceDirectory::refresh);
+    // (Screenshots of Agenci's devices: a sample, no host asked — tst_newlook_goldens.)
+    if (qEnvironmentVariableIsSet("BRULION_TEST_SAMPLE_DEVICES"))
+        m_devices->showSample(m_workspace ? m_workspace->now().toUTC() : QDateTime::currentDateTimeUtc());
     // The devices the hosts relay are followed (and steered) as those hosts' apps are.
     connect(m_devices, &DeviceDirectory::relayedChanged, this,
             [this] { m_computerChats->setComputers(m_hostComputers + m_devices->relayed()); });

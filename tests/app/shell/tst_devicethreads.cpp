@@ -124,7 +124,9 @@ private Q_SLOTS:
         QCOMPARE(at(3, DeviceThreads::BranchRole).toString(), u"popraw-testy"_s);
         QCOMPARE(at(3, DeviceThreads::StateRole).toString(), u"queued"_s);
         QCOMPARE(at(3, DeviceThreads::ChangedFilesRole).toInt(), 0);
-        QVERIFY(!at(0, DeviceThreads::PathRole).isValid()); // (a device's row has no thread)
+        // A device's row has no thread: its thread's roles empty (a delegate's required properties).
+        QCOMPARE(at(0, DeviceThreads::PathRole), QVariant(QString()));
+        QCOMPARE(at(0, DeviceThreads::WaitingForYouRole), QVariant(false));
         QVERIFY(m.roleNames().values().contains("waitingForYou"));
     }
 
@@ -135,7 +137,22 @@ private Q_SLOTS:
         m.setDevices(sample());
         QCOMPARE(m.runningCount(), 2); // (running here, queued on nixos)
         QCOMPARE(m.waitingCount(), 1); // (the phone asks)
+        QCOMPARE(m.otherDevices(), 4); // (Agenci's "Urządzenia": all but this one)
         QCOMPARE(counts.count(), 1);
+        // Each device's own counts, on its row and on its threads' (Agenci's device rows).
+        for (int r = 0; r < m.rowCount(); ++r) {
+            const QModelIndex i = m.index(r);
+            const QString name = m.data(i, DeviceThreads::DeviceNameRole).toString();
+            const int running = m.data(i, DeviceThreads::RunningRole).toInt();
+            const int waiting = m.data(i, DeviceThreads::WaitingRole).toInt();
+            if (name == u"Pixel Jadwigi")
+                QVERIFY(running == 0 && waiting == 1);
+            else if (name == u"nixos" || name == u"Laptop")
+                QVERIFY(running == 1 && waiting == 0);
+            else
+                QVERIFY(running == 0 && waiting == 0);
+        }
+        QCOMPARE(m.roleNames().value(DeviceThreads::RunningRole), "running"_ba);
         m.setDevices(sample()); // (the same: no news)
         QCOMPARE(counts.count(), 1);
         m.setDevices({});

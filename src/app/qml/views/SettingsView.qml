@@ -4570,6 +4570,50 @@ Item {
             // that shares its agents the devices paired with it (Unpair each), on a phone or in the
             // browser the devices of its computers. Drawn by Atrament (settingsAtrament): its rows
             // from devicesRows(). Agenci's "Manage devices" opens it.
+            // Where the Devices group begins: a route's `group: "devices"` (Agenci's "Manage devices")
+            // scrolls the page there.
+            Item {
+                id: devicesAnchor
+                Layout.fillWidth: true
+                implicitHeight: 0
+                /// Kept at the group's top while the section's groups lay out (its place moves as they
+                /// grow), until the user scrolls or five seconds pass.
+                property bool following: false
+                function takeRoute(): void {
+                    devicesAnchor.following = AppController.routeText(root.route, "group") === "devices"
+                    if (devicesAnchor.following) {
+                        devicesFollow.restart()
+                        devicesAnchor.scrollHere()
+                    }
+                }
+                function scrollHere(): void {
+                    if (devicesAnchor.following)
+                        flick.contentY = Math.max(0, Math.min(devicesAnchor.mapToItem(content, 0, 0).y + flick.margin,
+                                                              flick.contentHeight - flick.height))
+                }
+                Component.onCompleted: devicesAnchor.takeRoute()
+                onYChanged: devicesAnchor.scrollHere()
+                Timer {
+                    id: devicesFollow
+                    interval: 5000
+                    onTriggered: devicesAnchor.following = false
+                }
+                Connections {
+                    target: root
+                    function onRouteChanged(): void {
+                        devicesAnchor.takeRoute()
+                    }
+                }
+                Connections {
+                    target: flick
+                    function onContentHeightChanged(): void {
+                        devicesAnchor.scrollHere()
+                    }
+                    function onMovementStarted(): void {
+                        devicesAnchor.following = false
+                    }
+                }
+            }
             SettingsAtramentSlot {
                 objectName: "devicesSettingsAtrament"
                 visible: root.settingsAtrament && Workspace.chats.deviceAccess.length > 0
@@ -4589,35 +4633,46 @@ Item {
 
                 Repeater {
                     model: Workspace.chats.deviceAccess
-                    delegate: ShellSettingRow {
+                    delegate: ColumnLayout {
                         id: deviceRow
                         required property var modelData
                         required property int index
                         readonly property string deviceKey: AppController.routeText(deviceRow.modelData, "key")
                         readonly property string deviceKind: AppController.routeText(deviceRow.modelData, "kind")
                         readonly property string connection: AppController.routeText(deviceRow.modelData, "connection")
+                        readonly property string deviceName: AppController.routeText(deviceRow.modelData, "name")
                         objectName: "deviceAccess_" + deviceRow.index
-                        title: AppController.routeText(deviceRow.modelData, "name")
-                        description: root.deviceDescription(deviceRow.deviceKind, deviceRow.connection)
-                        Repeater {
-                            model: root.deviceScopeOptions
-                            delegate: BCheckBox {
-                                id: scopeBox
-                                required property string value
-                                required text
-                                objectName: "deviceScope_" + scopeBox.value
-                                checked: AppController.routeFlag(deviceRow.modelData, scopeBox.value)
-                                onToggled: Workspace.chats.setDeviceScope(deviceRow.deviceKey, scopeBox.value, scopeBox.checked)
+                        Layout.fillWidth: true
+                        spacing: Theme.space2
+                        ShellSettingRow {
+                            Layout.fillWidth: true
+                            title: deviceRow.deviceName
+                            description: root.deviceDescription(deviceRow.deviceKind, deviceRow.connection)
+                            BButton {
+                                objectName: "deviceUnpair"
+                                size: "small"
+                                variant: "ghost"
+                                textColor: Theme.dangerText
+                                visible: AppController.routeFlag(deviceRow.modelData, "unpairs")
+                                text: qsTr("Unpair")
+                                onClicked: root.askUnpairDevice(deviceRow.deviceKey, deviceRow.deviceName)
                             }
                         }
-                        BButton {
-                            objectName: "deviceUnpair"
-                            size: "small"
-                            variant: "ghost"
-                            textColor: Theme.dangerText
-                            visible: AppController.routeFlag(deviceRow.modelData, "unpairs")
-                            text: qsTr("Unpair")
-                            onClicked: root.askUnpairDevice(deviceRow.deviceKey, deviceRow.title)
+                        // Its three scopes, wrapping on a narrow window (as the sidebar's entries).
+                        Flow {
+                            Layout.fillWidth: true
+                            spacing: Theme.space2
+                            Repeater {
+                                model: root.deviceScopeOptions
+                                delegate: BCheckBox {
+                                    id: scopeBox
+                                    required property string value
+                                    required text
+                                    objectName: "deviceScope_" + scopeBox.value
+                                    checked: AppController.routeFlag(deviceRow.modelData, scopeBox.value)
+                                    onToggled: Workspace.chats.setDeviceScope(deviceRow.deviceKey, scopeBox.value, scopeBox.checked)
+                                }
+                            }
                         }
                     }
                 }
