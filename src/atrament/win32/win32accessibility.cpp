@@ -55,6 +55,18 @@ long controlTypeOf(Role role)
     return UIA_CustomControlTypeId;
 }
 
+namespace {
+
+/// Is `text` a number alone ("30", "-2.5": a slider's words that say nothing more)?
+bool isNumber(std::u16string_view text)
+{
+    return !text.empty() && std::all_of(text.begin(), text.end(), [](char16_t c) {
+        return (c >= u'0' && c <= u'9') || c == u'.' || c == u'-' || c == u'+' || c == u',';
+    });
+}
+
+} // namespace
+
 UiaPatterns patternsOf(const AccessibilityNode &node)
 {
     UiaPatterns p;
@@ -62,7 +74,9 @@ UiaPatterns patternsOf(const AccessibilityNode &node)
     p.toggle = node.states.checkable;
     p.invoke = clicks && !p.toggle;
     p.rangeValue = node.hasRange;
-    p.value = !p.rangeValue && (node.role == Role::TextInput || !node.value.empty());
+    // (A slider whose words are not its number — "100 %" — gives them through Value too.)
+    p.value = (!p.rangeValue && (node.role == Role::TextInput || !node.value.empty()))
+              || (p.rangeValue && !node.valueText.empty() && !isNumber(node.valueText));
     p.text = node.role == Role::TextInput || node.role == Role::Text;
     p.expandCollapse = node.states.expandable;
     p.selectionItem = node.states.selectable;
@@ -204,6 +218,80 @@ int moveByUnits(const TextUnits &units, int offset, TextUnitKind kind, int count
     const long to = std::clamp(from + count, 0L, long(b.size()) - 1);
     moved = int(to - from);
     return b[std::size_t(to)];
+}
+
+long liveSettingOf(Live live)
+{
+    switch (live) {
+    case Live::Polite: return Polite;
+    case Live::Assertive: return Assertive;
+    case Live::Off: break;
+    }
+    return Off;
+}
+
+std::u16string_view valueOf(const AccessibilityNode &node)
+{
+    return node.hasRange && !node.valueText.empty() ? node.valueText : node.value;
+}
+
+namespace {
+
+UiaEventCall propertyCall(int id, UiaAttributeValue value)
+{
+    return {UiaEventCall::Kind::Property, id, std::move(value)};
+}
+
+UiaEventCall eventCall(int id)
+{
+    return {UiaEventCall::Kind::Event, id, {}};
+}
+
+void stateCalls(const AccessibilityStates &changed, const AccessibilityNode &n, std::vector<UiaEventCall> &calls)
+{
+    if (changed.expanded)
+        calls.push_back(
+                propertyCall(UIA_ExpandCollapseExpandCollapseStatePropertyId, long(expandCollapseStateOf(n.states))));
+    if (changed.selected && n.states.selected)
+        calls.push_back(eventCall(UIA_SelectionItem_ElementSelectedEventId));
+    if (changed.checked || changed.mixed)
+        calls.push_back(propertyCall(UIA_ToggleToggleStatePropertyId, long(toggleStateOf(n.states))));
+    if (changed.disabled)
+        calls.push_back(propertyCall(UIA_IsEnabledPropertyId, !n.states.disabled));
+}
+
+} // namespace
+
+std::vector<UiaEventCall> uiaEventsFor(const AccessibilityEvent &event, const AccessibilityNode &n)
+{
+    using Type = AccessibilityEvent::Type;
+    std::vector<UiaEventCall> calls;
+    switch (event.type) {
+    case Type::Focus: calls.push_back(eventCall(UIA_AutomationFocusChangedEventId)); break;
+    case Type::NameChanged: calls.push_back(propertyCall(UIA_NamePropertyId, std::u16string(n.name))); break;
+    case Type::DescriptionChanged:
+        calls.push_back(propertyCall(UIA_HelpTextPropertyId, std::u16string(n.description)));
+        break;
+    case Type::RoleChanged: calls.push_back(propertyCall(UIA_ControlTypePropertyId, controlTypeOf(n.role))); break;
+    case Type::ValueChanged:
+        calls.push_back(propertyCall(UIA_ValueValuePropertyId, std::u16string(valueOf(n))));
+        if (n.role == Role::TextInput)
+            calls.push_back(eventCall(UIA_Text_TextChangedEventId));
+        break;
+    // (The reader's caret follows the field's.)
+    case Type::SelectionChanged: calls.push_back(eventCall(UIA_Text_TextSelectionChangedEventId)); break;
+    case Type::StateChanged: stateCalls(event.changed, n, calls); break;
+    case Type::ScrollChanged:
+        calls.push_back(propertyCall(UIA_ScrollHorizontalScrollPercentPropertyId, scrollAxisOf(n, true).percent));
+        calls.push_back(propertyCall(UIA_ScrollVerticalScrollPercentPropertyId, scrollAxisOf(n, false).percent));
+        break;
+    // A live region said something else: Narrator reads it again, as its LiveSetting asks.
+    case Type::LiveChanged: calls.push_back(eventCall(UIA_LiveRegionChangedEventId)); break;
+    // Another pane (a view that replaces the content): said once, as the newest.
+    case Type::PaneChanged: calls.push_back({UiaEventCall::Kind::Notification, 0, std::u16string(n.paneTitle)}); break;
+    default: break;
+    }
+    return calls;
 }
 
 std::vector<TextAttributes> attributeRuns(const AccessibilityNode &node, const FontCollection &fonts)
@@ -631,7 +719,7 @@ public:
         const AccessibilityNode *n = node();
         if (!n)
             return kGone;
-        *out = bstr(n->value);
+        *out = bstr(valueOf(*n));
         return S_OK;
     }
     HRESULT STDMETHODCALLTYPE get_IsReadOnly(BOOL *out) override
@@ -640,6 +728,7 @@ public:
         if (!n)
             return kGone;
         // (A read-only field still names SetValue, and refuses it: not editable.)
+        // (Value's and RangeValue's alike: one method of both.)
         *out = !(n->actions & actionBit(AccessibilityAction::SetValue)) || n->states.disabled
                || (n->role == Role::TextInput && !n->states.editable);
         return S_OK;
@@ -789,6 +878,10 @@ HRESULT Node::GetPropertyValue(PROPERTYID property, VARIANT *out)
     case UIA_IsEnabledPropertyId: flag(!n->states.disabled); break;
     case UIA_IsOffscreenPropertyId: flag(n->states.offscreen); break;
     case UIA_IsPasswordPropertyId: flag(n->states.password); break;
+    case UIA_LiveSettingPropertyId:
+        out->vt = VT_I4;
+        out->lVal = liveSettingOf(n->live);
+        break;
     case UIA_IsControlElementPropertyId:
     case UIA_IsContentElementPropertyId: flag(true); break;
     case kHeadingLevelProperty:
@@ -1274,72 +1367,6 @@ private:
         const AccessibilityNode *n = t ? (e.node ? t->find(e.node) : nullptr) : nullptr;
         using Type = AccessibilityEvent::Type;
         switch (e.type) {
-        case Type::Focus:
-            if (n)
-                withProvider(n, [](IRawElementProviderSimple *p) {
-                    UiaRaiseAutomationEvent(p, UIA_AutomationFocusChangedEventId);
-                });
-            break;
-        case Type::NameChanged:
-            if (n)
-                property(n, UIA_NamePropertyId, n->name);
-            break;
-        case Type::ValueChanged:
-            if (n)
-                property(n, UIA_ValueValuePropertyId, n->value);
-            if (n && n->role == Role::TextInput)
-                withProvider(n, [](IRawElementProviderSimple *p) {
-                    UiaRaiseAutomationEvent(p, UIA_Text_TextChangedEventId);
-                });
-            break;
-        case Type::SelectionChanged:
-            // (The reader's caret follows the field's.)
-            if (n)
-                withProvider(n, [](IRawElementProviderSimple *p) {
-                    UiaRaiseAutomationEvent(p, UIA_Text_TextSelectionChangedEventId);
-                });
-            break;
-        case Type::StateChanged:
-            if (n && e.changed.expanded)
-                withProvider(n, [n](IRawElementProviderSimple *p) {
-                    VARIANT before, after;
-                    VariantInit(&before);
-                    VariantInit(&after);
-                    after.vt = VT_I4;
-                    after.lVal = expandCollapseStateOf(n->states);
-                    UiaRaiseAutomationPropertyChangedEvent(p, UIA_ExpandCollapseExpandCollapseStatePropertyId, before,
-                                                           after);
-                });
-            if (n && e.changed.selected && n->states.selected)
-                withProvider(n, [](IRawElementProviderSimple *p) {
-                    UiaRaiseAutomationEvent(p, UIA_SelectionItem_ElementSelectedEventId);
-                });
-            if (n && (e.changed.checked || e.changed.mixed))
-                withProvider(n, [n](IRawElementProviderSimple *p) {
-                    VARIANT before, after;
-                    VariantInit(&before);
-                    VariantInit(&after);
-                    after.vt = VT_I4;
-                    after.lVal = toggleStateOf(n->states);
-                    UiaRaiseAutomationPropertyChangedEvent(p, UIA_ToggleToggleStatePropertyId, before, after);
-                });
-            break;
-        case Type::ScrollChanged:
-            if (n)
-                withProvider(n, [n](IRawElementProviderSimple *p) {
-                    for (const bool horizontal : {true, false}) {
-                        VARIANT before, after;
-                        VariantInit(&before);
-                        VariantInit(&after);
-                        after.vt = VT_R8;
-                        after.dblVal = scrollAxisOf(*n, horizontal).percent;
-                        UiaRaiseAutomationPropertyChangedEvent(p,
-                                                               horizontal ? UIA_ScrollHorizontalScrollPercentPropertyId
-                                                                          : UIA_ScrollVerticalScrollPercentPropertyId,
-                                                               before, after);
-                    }
-                });
-            break;
         case Type::Added:
         case Type::Removed:
         case Type::ChildrenChanged:
@@ -1355,8 +1382,39 @@ private:
                 });
             break;
         }
-        default: break;
+        default:
+            if (n)
+                for (const UiaEventCall &call : uiaEventsFor(e, *n))
+                    make(n, call);
+            break;
         }
+    }
+
+    void make(const AccessibilityNode *n, const UiaEventCall &call)
+    {
+        withProvider(n, [&call](IRawElementProviderSimple *p) {
+            switch (call.kind) {
+            case UiaEventCall::Kind::Event: UiaRaiseAutomationEvent(p, call.id); break;
+            case UiaEventCall::Kind::Property: {
+                VARIANT before, after;
+                VariantInit(&before);
+                VariantInit(&after);
+                toVariant(call.value, &after);
+                UiaRaiseAutomationPropertyChangedEvent(p, call.id, before, after);
+                VariantClear(&after);
+                break;
+            }
+            case UiaEventCall::Kind::Notification: {
+                BSTR text = bstr(std::get<std::u16string>(call.value));
+                BSTR activity = SysAllocString(L"brulion-pane");
+                UiaRaiseNotificationEvent(p, NotificationKind_Other, NotificationProcessing_ImportantMostRecent, text,
+                                          activity);
+                SysFreeString(activity);
+                SysFreeString(text);
+                break;
+            }
+            }
+        });
     }
 
     template<typename F>
@@ -1367,19 +1425,6 @@ private:
             return;
         f(static_cast<IRawElementProviderSimple *>(node));
         static_cast<IRawElementProviderSimple *>(node)->Release();
-    }
-
-    void property(const AccessibilityNode *n, PROPERTYID id, std::u16string_view value)
-    {
-        withProvider(n, [id, value](IRawElementProviderSimple *p) {
-            VARIANT before, after;
-            VariantInit(&before);
-            VariantInit(&after);
-            after.vt = VT_BSTR;
-            after.bstrVal = bstr(value);
-            UiaRaiseAutomationPropertyChangedEvent(p, id, before, after);
-            VariantClear(&after);
-        });
     }
 
     std::shared_ptr<Exposed> m_exposed;

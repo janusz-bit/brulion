@@ -445,6 +445,74 @@ TEST(patterns)
     CHECK(patternsOf(pane).scroll && !patternsOf(button).scroll);
 }
 
+TEST(liveRegionsAndValueWords)
+{
+    // A live region's politeness as UIA's LiveSetting; a slider whose value has words ("100 %")
+    // also gives them through the Value pattern (its number stays RangeValue's), one whose words
+    // are its number ("30") only RangeValue.
+    CHECK_EQ(liveSettingOf(Live::Off), long(Off));
+    CHECK_EQ(liveSettingOf(Live::Polite), long(Polite));
+    CHECK_EQ(liveSettingOf(Live::Assertive), long(Assertive));
+    AccessibilityNode slider;
+    slider.role = Role::Slider;
+    slider.hasRange = true;
+    slider.value = u"1";
+    slider.actions = actionBit(AccessibilityAction::SetValue);
+    CHECK(!patternsOf(slider).value);
+    CHECK(valueOf(slider) == u"1");
+    slider.valueText = u"30";
+    CHECK(!patternsOf(slider).value);
+    slider.valueText = u"100 %";
+    CHECK(patternsOf(slider).value && patternsOf(slider).rangeValue);
+    CHECK(valueOf(slider) == u"100 %");
+    AccessibilityNode field;
+    field.role = Role::TextInput;
+    field.value = u"Zażółć";
+    CHECK(valueOf(field) == u"Zażółć");
+}
+
+TEST(eventsAsUiaCalls)
+{
+    // What each of the tree's events tells UI Automation (uiaEventsFor: the calls before they are
+    // made — no client needed to read them).
+    using Type = AccessibilityEvent::Type;
+    using Kind = UiaEventCall::Kind;
+    AccessibilityNode region;
+    region.role = Role::Group;
+    region.name = u"Zapisano";
+    region.description = u"Stan zapisu";
+    region.live = Live::Polite;
+    region.paneTitle = u"Ustawienia";
+    const auto calls = [&](Type type, AccessibilityStates changed = {}) {
+        AccessibilityEvent e{};
+        e.type = type;
+        e.changed = changed;
+        return uiaEventsFor(e, region);
+    };
+    const auto one = [](const std::vector<UiaEventCall> &c, Kind kind, int id) {
+        return std::count_if(c.begin(), c.end(), [&](const UiaEventCall &x) { return x.kind == kind && x.id == id; })
+               == 1;
+    };
+    CHECK(one(calls(Type::LiveChanged), Kind::Event, UIA_LiveRegionChangedEventId));
+    const auto pane = calls(Type::PaneChanged);
+    CHECK(pane.size() == 1 && pane[0].kind == Kind::Notification
+          && pane[0].value == UiaAttributeValue(std::u16string(u"Ustawienia")));
+    CHECK(one(calls(Type::NameChanged), Kind::Property, UIA_NamePropertyId));
+    CHECK(one(calls(Type::DescriptionChanged), Kind::Property, UIA_HelpTextPropertyId));
+    CHECK(one(calls(Type::RoleChanged), Kind::Property, UIA_ControlTypePropertyId));
+    CHECK(one(calls(Type::Focus), Kind::Event, UIA_AutomationFocusChangedEventId));
+    AccessibilityStates disabled;
+    disabled.disabled = true;
+    region.states.disabled = true;
+    const auto off = calls(Type::StateChanged, disabled);
+    CHECK(off.size() == 1 && off[0].id == UIA_IsEnabledPropertyId && off[0].value == UiaAttributeValue(false));
+    CHECK(calls(Type::BoundsChanged).empty());
+    // A text input's value: the property and the text's change.
+    region.role = Role::TextInput;
+    const auto typed = calls(Type::ValueChanged);
+    CHECK(one(typed, Kind::Property, UIA_ValueValuePropertyId) && one(typed, Kind::Event, UIA_Text_TextChangedEventId));
+}
+
 TEST(expandSelectScrollValues)
 {
     AccessibilityStates s;

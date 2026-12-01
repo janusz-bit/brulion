@@ -136,6 +136,24 @@ RangeAttribute attributeOver(std::span<const TextAttributes> runs, Range range, 
 std::optional<Range> findAttribute(std::span<const TextAttributes> runs, Range range, int attribute,
                                    const UiaAttributeValue &value, bool backward);
 
+// UIA's LiveSetting (Off, Polite, Assertive: 0, 1, 2) of a live region's politeness.
+long liveSettingOf(Live live);
+
+// What the Value pattern gives: a slider's value in words when it has them (valueText: "100 %"),
+// else the node's value. (A slider has Value only when its words are more than a number.)
+std::u16string_view valueOf(const AccessibilityNode &node);
+
+// One call to UI Automation an event of the tree makes: an automation event, a property's new
+// value, or a notification (its text: a pane's title).
+struct UiaEventCall {
+    enum class Kind : std::uint8_t { Event, Property, Notification };
+    Kind kind = Kind::Event;
+    int id = 0;              // the event's or the property's UIA id (a notification: 0)
+    UiaAttributeValue value; // a property's new value; a notification's text
+};
+// The calls an event of `node` makes (the tree's structure changes are the provider's own).
+std::vector<UiaEventCall> uiaEventsFor(const AccessibilityEvent &event, const AccessibilityNode &node);
+
 // A node's bounds (window logical px) on the screen (device px), the client area's top left at
 // `clientOrigin`.
 Rect screenBounds(Rect bounds, float scale, Point clientOrigin);
