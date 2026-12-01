@@ -27,10 +27,11 @@ components — no Material/Fusion look, so all targets look identical.
   `--outline-style`; `Theme.outlineLines`, only in the new look) — "Lines" draws the outline as a
   tram map. `tst_ui_themepalette` checks every value on every layer;
   `tst_shell_newlook_goldens` compares the journal, a page (also in "Lines") and Settings →
-  Appearance in both modes on the desktop and the phone, and Settings and Tasks drawn by Atrament
-  (`--atrament-views`; Tasks also in the old look), with their goldens (`tests/data/goldens/newlook`,
-  shrunk to an eighth; `BRULION_UPDATE_GOLDENS=1` writes them). Tasks follows it (below, "The task
-  list drawn by Atrament").
+  Appearance in both modes on the desktop and the phone, and Settings, Tasks and the Calendar
+  (its month on the desktop, its agenda on the phone) drawn by Atrament (`--atrament-views`; Tasks
+  also in the old look), with their goldens (`tests/data/goldens/newlook`, shrunk to an eighth;
+  `BRULION_UPDATE_GOLDENS=1` writes them). Tasks follows it (below, "The task list drawn by
+  Atrament").
 * **Graphite, the default look** (since the redesign after 0.27.0, modelled on chat apps the
   person likes — Discord, FluffyChat, Instagram — rather than an IDE): **layers of grey instead of
   black and hairlines** — the rail darkest (`bgSunken` darkened), side panes `#16171b`, the page
@@ -7441,6 +7442,32 @@ heads with their all-day pills, the hours scrolled to the first entry, the timed
 lanes, now's line; a right-click on an entry opens its date's menu. The day panel beside them
 (`qml/planning/CalendarDayAtramentPanel.qml` over `src/app/views/atrament/daypanelview.h`) is drawn
 by Atrament too: its actions, today's overdue tasks and the day's plan as the agenda's rows.
+
+In the new look (`Theme.newLook`, docs/REDESIGN.md "Screens → Calendar"; each view's `viewLook`
+gives `newLook` and its tokens) the Calendar drawn by Atrament is Nocny 2's, after the remake's
+calendar mockup. The **month**: the weekday names as the locale writes them, the ISO week numbers
+in meta ("Wk" over them; the current week's in ink), each cell lined over and on its left only, its
+number on a disc in the mono font (today coral, the selected day ink, another month's faint), a
+short mark under it for a daily note, and its entries as chips whose words wrap at the cell's width
+— never cut ("Wybrać k…" no more): as many as fit whole (`MonthView::chipsFitting`, each measured),
+the rest counted in a "+N" capsule at the cell's top right, their titles in the day's panel; a
+timed reminder's chip shows its time in bold mono and is amber (an alarm too, with its bell),
+overdue crimson with its alert, done faint with its check; cells too narrow for chips (a phone) show
+a dot per kind of open entry and the day's count. The **week**: the same heads, hours and numbers in
+meta, an event as tall as it lasts (a pill's height at least), no frames, a reminder's entry amber
+with its alarm clock and an alarm's with its bell. The **agenda** and the **day panel** share the
+new rows (`EntryRows::newRow`, `planningrow.h`): the time in a column of its own in mono (amber for
+a reminder or an alarm), the task's 17-px box (crimson while overdue) or the entry's icon, the
+title and its chips in one flow as the Tasks rows' (`newlookchips.h`: the kind of date with its
+icon, the recurrence, the priority as an arrow in ink — the text wraps first, a chip moves to the
+next line whole), where it is written under them; an alarm's row amber; a day's overdue entries
+first. Days part by room, not a line. The day panel (Layer 2 in the side column, no line beside
+it): the date as a title with its relative words in meta and its week, Overdue (crimson) and "Plan
+of the day" as sentence-case labels with counts, "Journal" with the row that opens or starts the
+daily note, and at its foot "Reminder" and "Task" (the view's one coral button). Off, all of it
+stays as it was (`tst_atrament_month` / `_week` / `_agenda` / `_daypanel` newLook*, the self-tests
+`tst_views_qml_atrament_{agenda,month,week}_newlook[_phone]`, `tst_shell_newlook_goldens`'s
+calendar rows).
 
 In Settings it draws the General, Appearance, Layout, Editor, Notebook and Reminders groups, the Application, Privacy, Search, Backups and Keyboard shortcuts sections, the Extensions and AI groups and the first cards of Automation and Sync (`qml/shell/SettingsAtramentGroup.qml` over
 `src/app/views/atrament/settingsview.h`, the other sections staying QML): its heading and card, a

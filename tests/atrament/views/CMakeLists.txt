@@ -210,6 +210,12 @@ if(TARGET brulion AND BRULION_DEV_QML_ENABLED AND NOT ANDROID AND NOT EMSCRIPTEN
         ARGS --demo --route "{\"view\":\"calendar\",\"mode\":\"agenda\"}"
             --editor-script agenda-atrament-selftest --atrament-views --size 1000x800
             --now "2026-10-14 10:00")
+    # The same in the new look (`--new-look`, docs/REDESIGN.md "Screens → Calendar"): its rows, the
+    # day panel's journal row and foot actions answer as the old ones.
+    brulion_atrament_selftest(tst_views_qml_atrament_agenda_newlook PHONE
+        ARGS --demo --route "{\"view\":\"calendar\",\"mode\":\"agenda\"}"
+            --editor-script agenda-atrament-selftest --atrament-views --new-look --size 1200x800
+            --now "2026-10-14 10:00")
     # Settings' General group drawn by Atrament (qml/dev/SettingsAtramentSelfTest.qml): as tall as
     # its rows, English and Polski picked by a click and →, Tab to the intro's button.
     brulion_atrament_selftest(tst_views_qml_atrament_settings PHONE
@@ -306,11 +312,19 @@ if(TARGET brulion AND BRULION_DEV_QML_ENABLED AND NOT ANDROID AND NOT EMSCRIPTEN
         ARGS --demo --route "{\"view\":\"calendar\",\"mode\":\"month\"}"
             --editor-script month-atrament-selftest --atrament-views --size 1200x800
             --now "2026-10-14 10:00")
+    brulion_atrament_selftest(tst_views_qml_atrament_month_newlook PHONE
+        ARGS --demo --route "{\"view\":\"calendar\",\"mode\":\"month\"}"
+            --editor-script month-atrament-selftest --atrament-views --new-look --size 1200x800
+            --now "2026-10-14 10:00")
     # The Calendar's week drawn by Atrament (qml/dev/WeekAtramentSelfTest.qml): a day's head
     # clicked, →, PageDown / PageUp, a timed entry opening it.
     brulion_atrament_selftest(tst_views_qml_atrament_week PHONE
         ARGS --demo --route "{\"view\":\"calendar\",\"mode\":\"week\"}"
             --editor-script week-atrament-selftest --atrament-views --size 1200x800
+            --now "2026-10-14 10:00")
+    brulion_atrament_selftest(tst_views_qml_atrament_week_newlook PHONE
+        ARGS --demo --route "{\"view\":\"calendar\",\"mode\":\"week\"}"
+            --editor-script week-atrament-selftest --atrament-views --new-look --size 1200x800
             --now "2026-10-14 10:00")
     # Code mode's file viewer with its lines drawn by Atrament, in the gallery
     # (qml/dev/CodeFileAtramentSelfTest.qml; tests/data/code/kalkulator.py): a click, Shift+click, the

@@ -15,9 +15,11 @@ AtramentView {
     property Item calendarView
 
     view: "daypanel"
-    backgroundColor: Theme.bgElevated
+    backgroundColor: Theme.newLook ? Theme.bgSunken : Theme.bgElevated
+    // (The new look, Theme.newLook — DESIGN.md "Nocny 2", docs/REDESIGN.md "Screens → Calendar":
+    // its fields from `newLook` on; off, the view reads none of them and stays as it was.)
     viewLook: ({
-        background: Theme.bgElevated,
+        background: Theme.newLook ? Theme.bgSunken : Theme.bgElevated,
         text: Theme.fg,
         muted: Theme.fgMuted,
         faint: Theme.fgFaint,
@@ -47,6 +49,14 @@ AtramentView {
         entryMarker: Theme.touchUi ? Theme.touchTarget : 24,
         rowHeight: Theme.listItemHeight,
         uiFamily: Theme.fontUi,
+        newLook: Theme.newLook,
+        monoFamily: Theme.fontMono,
+        metaSize: Theme.textXs,
+        labelSize: Theme.textSm,
+        titleSize: Theme.textLg,
+        boxSize: Theme.iconSize + 1,
+        chipHeight: Theme.lineHeightPx(Theme.textXs, 1.8),
+        buttonHeight: Theme.controlHeight,
         chips: {
             due: { background: Theme.chipBg("due"), text: Theme.chipFg("due") },
             overdue: { background: Theme.chipBg("overdue"), text: Theme.chipFg("overdue") },
@@ -54,6 +64,7 @@ AtramentView {
             reminder: { background: Theme.chipBg("reminder"), text: Theme.chipFg("reminder") },
             alarm: { background: Theme.chipBg("alarm"), text: Theme.chipFg("alarm") },
             done: { background: Theme.chipBg("done"), text: Theme.chipFg("done") },
+            recurrence: { background: Theme.chipBg("recurrence"), text: Theme.chipFg("recurrence") },
             neutral: { background: Theme.chipBg("neutral"), text: Theme.chipFg("neutral") }
         }
     })

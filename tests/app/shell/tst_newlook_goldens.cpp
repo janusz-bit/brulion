@@ -144,6 +144,12 @@ void TestNewLookGoldens::shot_data()
             << u"tasks"_s << desktop + QStringList{u"--theme"_s, u"dark"_s} + atrament + oldLook;
     QTest::addRow("tasks-phone-light-atrament-oldlook")
             << u"tasks"_s << phone + QStringList{u"--theme"_s, u"light"_s} + atrament + oldLook;
+    // The Calendar drawn by Atrament (docs/REDESIGN.md "Screens → Calendar"): the month with the
+    // day's panel on the desktop (the remake's calendar-light mockup), the agenda on the phone.
+    QTest::addRow("calendar-month-desktop-light-atrament")
+            << uR"({"view":"calendar","mode":"month"})"_s << desktop + QStringList{u"--theme"_s, u"light"_s} + atrament;
+    QTest::addRow("calendar-agenda-phone-light-atrament")
+            << uR"({"view":"calendar","mode":"agenda"})"_s << phone + QStringList{u"--theme"_s, u"light"_s} + atrament;
     // The editor drawn by Atrament (AppSettings.editorAtrament): the margin and Linie there too,
     // the note in the editor's font (Literata in the new look).
     const QStringList atramentEditor{u"--atrament-editor"_s};

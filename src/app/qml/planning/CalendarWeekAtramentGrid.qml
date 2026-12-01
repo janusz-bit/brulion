@@ -18,6 +18,8 @@ AtramentView {
     view: "week"
     focus: true
     backgroundColor: Theme.bg
+    // (The new look, Theme.newLook — DESIGN.md "Nocny 2", docs/REDESIGN.md "Screens → Calendar":
+    // its fields from `newLook` on; off, the view reads none of them and stays as it was.)
     viewLook: ({
         background: Theme.bg,
         text: Theme.fg,
@@ -45,6 +47,10 @@ AtramentView {
         tinySize: Theme.textXs,
         radiusSm: Theme.radiusSm,
         uiFamily: Theme.fontUi,
+        newLook: Theme.newLook,
+        monoFamily: Theme.fontMono,
+        metaSize: Theme.textXs,
+        iconSize: Theme.textXs,
         weekdays: DatesHelper.weekdayNames("short", DatesHelper.locale),
         chips: {
             due: { background: Theme.chipBg("due"), text: Theme.chipFg("due") },

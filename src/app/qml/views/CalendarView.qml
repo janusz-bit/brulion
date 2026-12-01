@@ -493,8 +493,10 @@ FocusScope {
                     bottomMargin: Theme.space4
                 }
             }
+            // (The new look parts the day's panel by its shade, Layer 2 as the inspector's, not by a
+            // line: DESIGN.md "No Hairline".)
             Rectangle {
-                visible: root.sideBySide
+                visible: root.sideBySide && !Theme.newLook
                 Layout.preferredWidth: 1
                 Layout.fillHeight: true
                 color: Theme.border
@@ -503,7 +505,7 @@ FocusScope {
                 visible: root.sideBySide
                 Layout.preferredWidth: Math.min(400, Math.max(300, root.width * 0.3))
                 Layout.fillHeight: true
-                color: Theme.bgElevated
+                color: Theme.newLook && root.agendaAtrament && !Theme.touchUi ? Theme.bgSunken : Theme.bgElevated
 
                 // Drawn by Atrament with a mouse (agendaAtrament), loaded by file name; else the QML panel.
                 Loader {

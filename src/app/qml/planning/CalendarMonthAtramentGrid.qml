@@ -29,6 +29,8 @@ AtramentView {
     view: "month"
     focus: true
     backgroundColor: Theme.bg
+    // (The new look, Theme.newLook — DESIGN.md "Nocny 2", docs/REDESIGN.md "Screens → Calendar":
+    // its fields from `newLook` on; off, the view reads none of them and stays as it was.)
     viewLook: ({
         background: Theme.bg,
         text: Theme.fg,
@@ -44,7 +46,7 @@ AtramentView {
         smallSize: Theme.textSm,
         tinySize: Theme.textXs,
         headerHeight: Theme.touchUi ? 30 : 26,
-        weekColumn: grid.showWeekNumbers ? (Theme.touchUi ? 26 : 28) : 0,
+        weekColumn: grid.showWeekNumbers ? (Theme.touchUi ? 26 : Theme.newLook ? 30 : 28) : 0,
         pillHeight: Theme.touchUi ? 20 : 18,
         pillsTop: Theme.touchUi ? 34 : 30,
         disc: Theme.touchUi ? 28 : 24,
@@ -52,6 +54,12 @@ AtramentView {
         dotsBelow: Theme.touchUi ? 96 : 72,
         timesFrom: 104,
         uiFamily: Theme.fontUi,
+        newLook: Theme.newLook,
+        monoFamily: Theme.fontMono,
+        metaSize: Theme.textXs,
+        chipTimeSize: Theme.textXs - 1,
+        chipLine: Theme.lineHeightPx(Theme.textXs, 1.3),
+        chipIcon: Theme.textXs,
         weekdays: DatesHelper.weekdayNames("short", DatesHelper.locale),
         weekNotes: grid.weekNotes,
         chips: {

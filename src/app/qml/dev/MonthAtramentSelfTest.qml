@@ -83,7 +83,8 @@ Item {
                        "the month is Atrament's (" + test.calendar.mode + ")")
             test.firstMonth = test.calendar.displayMonth
             const r = test.partRect(test.rowOf(test.tomorrow), "cell")
-            events.mouseClick(test.list, r.x + r.width / 2, r.y + r.height - 6, Qt.LeftButton, Qt.NoModifier, -1)
+            // (At the cell's top edge: the new look's chips may fill it down to its bottom.)
+            events.mouseClick(test.list, r.x + r.width / 2, r.y + 3, Qt.LeftButton, Qt.NoModifier, -1)
         }
         if (test.at())
             test.waitFor(test.calendar.anchorDate === test.tomorrow)

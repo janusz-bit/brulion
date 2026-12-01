@@ -2982,6 +2982,31 @@
         <source>Tasks and reminders you add here go into this day&apos;s journal.</source>
         <translation>Aufgaben und Erinnerungen, die du hier hinzufügst, kommen ins Journal dieses Tages.</translation>
     </message>
+    <message>
+        <location filename="../src/app/views/atrament/daypanelview.cpp" line="370"/>
+        <source>Week %1</source>
+        <translation>Woche %1</translation>
+    </message>
+    <message>
+        <location filename="../src/app/views/atrament/daypanelview.cpp" line="419"/>
+        <source>Journal</source>
+        <translation>Journal</translation>
+    </message>
+    <message>
+        <location filename="../src/app/views/atrament/daypanelview.cpp" line="425"/>
+        <source>No entry for this day yet.</source>
+        <translation>Für diesen Tag gibt es noch keinen Eintrag.</translation>
+    </message>
+    <message>
+        <location filename="../src/app/views/atrament/daypanelview.cpp" line="328"/>
+        <source>Reminder</source>
+        <translation>Erinnerung</translation>
+    </message>
+    <message>
+        <location filename="../src/app/views/atrament/daypanelview.cpp" line="329"/>
+        <source>Task</source>
+        <translation>Aufgabe</translation>
+    </message>
 </context>
 <context>
     <name>CalendarEventDialog</name>
@@ -3439,6 +3464,11 @@
             <numerusform>+%n weitere</numerusform>
             <numerusform>+%n weitere</numerusform>
         </translation>
+    </message>
+    <message>
+        <location filename="../src/app/views/atrament/monthview.cpp" line="512"/>
+        <source>Wk</source>
+        <translation>KW</translation>
     </message>
 </context>
 <context>
