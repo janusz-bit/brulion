@@ -4529,6 +4529,23 @@ Atrament's step is now fewer instructions than GPUI's and its frame the faster o
 is still behind (the editor's model and the field, which GPUI's prototype has none of). The
 targets are not met on this machine under load; a quiet run is still to do.
 
+On 2026-12-01 at night (main 3369e9078: the WebGPU device owned by the windows, the rail's
+clicks; 5 rounds interleaved, `taskset -c 0-11`, power profile `performance`, load average 9–15
+written before each run by run.py). Medians (min–max of the runs' medians):
+
+| scroll step, second pass | Atrament, WebGPU | GPUI | target |
+|---|---:|---:|---:|
+| input → presented, p50 / p95 | 0.82 (0.75–1.20) / 1.20 ms | 1.14 (0.84–1.62) / 4.29 ms | ≤ 0.7 ms |
+| present, p50 / p95 | 0.30 (0.27–0.45) / 0.43 ms | 0.40 (0.31–0.56) / 1.47 ms | ≤ 0.3 ms |
+| present's UI-thread instructions | 0.70 M | — | |
+| scene, p50 | 0.50 ms (3.57 M instructions) | 0.72 ms | |
+| UI thread's instructions a step | 4.34 M | 4.62 M | |
+| a keystroke in block 500, p50 / p95 | 0.95 / 1.39 ms | 0.77 / 1.10 ms | ≤ 0.6 ms |
+
+The present is at its target (its median, under load); input to presented is 0.12 ms over it, the
+scene's 0.50 ms the rest; the keystroke is still a whole frame of every row shown (91 % of its
+5.3 M instructions in Window::draw: the lead's row cache of M4 is the step that closes it).
+
 **WebGL2 in the browser** (2026-11-30, `gpu/webgl2renderer.h`, the browsers without WebGPU): the
 gallery's `--webgpu` build measured by the web stream's `atrament-web.mjs --bench --renderer
 cpu|gpu|webgl2` in headless Chromium at 4× CPU, the page's own time for a frame (WebGPU on
