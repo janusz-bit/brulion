@@ -206,6 +206,33 @@ if(TARGET brulion AND BRULION_DEV_QML_ENABLED AND NOT ANDROID AND NOT EMSCRIPTEN
     brulion_atrament_selftest(tst_views_qml_atrament_palette PHONE
         ARGS --demo --route journals --editor-script palette-atrament-selftest --atrament-views
             --size 1000x800 --now "2026-10-14 10:00")
+    # Stream 7's views in the new look (`--new-look`, docs/REDESIGN.md "The streams"): the picture,
+    # the PDF's pages, a sound's screen, the canvas and the drawing answer as in the old look.
+    brulion_atrament_selftest(tst_views_qml_atrament_picture_newlook PHONE
+        ARGS --demo --route "{\"view\":\"page\",\"path\":\"assets/plan-mieszkania.svg\"}"
+            --editor-script picture-atrament-selftest --atrament-views --new-look --size 1000x800
+            --now "2026-10-14 10:00")
+    brulion_atrament_selftest(tst_views_qml_atrament_pdf_newlook PHONE
+        ARGS --vault ${_pdf_vault} --route "{\"view\":\"page\",\"path\":\"wyklad.pdf\"}"
+            --editor-script pdf-atrament-selftest --atrament-views --new-look --size 1000x800
+            --now "2026-10-14 10:00")
+    brulion_atrament_selftest(tst_views_qml_atrament_media_newlook PHONE
+        ARGS --vault ${_media_vault} --route "{\"view\":\"page\",\"path\":\"cisza.wav\"}"
+            --editor-script media-atrament-selftest --atrament-views --new-look --size 1000x800
+            --now "2026-10-14 10:00")
+    brulion_atrament_selftest(tst_views_qml_atrament_canvas_newlook PHONE
+        ARGS --demo --route "{\"view\":\"canvas\",\"path\":\"Projekty/Plan remontu.canvas\"}"
+            --editor-script canvas-atrament-selftest --atrament-views --new-look --size 1000x800
+            --now "2026-10-14 10:00")
+    brulion_atrament_selftest(tst_views_qml_atrament_drawing_newlook PHONE
+        ARGS --vault ${_drawing_vault} --route "{\"view\":\"drawing\",\"path\":\"assets/Diagram.svg\"}"
+            --editor-script drawing-atrament-selftest --atrament-views --new-look --size 1000x800
+            --now "2026-10-14 10:00")
+    foreach(_kind pdf media drawing)
+        foreach(_t tst_views_qml_atrament_${_kind}_newlook tst_views_qml_atrament_${_kind}_newlook_phone)
+            set_property(TEST ${_t} APPEND PROPERTY FIXTURES_REQUIRED tst_views_qml_atrament_${_kind}_vault)
+        endforeach()
+    endforeach()
     # The link graph drawn by Atrament (qml/dev/GraphAtramentSelfTest.qml): its nodes drawn, a node
     # clicked opening it (a finger: tapped once selecting, twice opening).
     brulion_atrament_selftest(tst_views_qml_atrament_graph PHONE

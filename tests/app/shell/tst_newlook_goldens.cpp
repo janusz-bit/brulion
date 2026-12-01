@@ -185,6 +185,61 @@ void TestNewLookGoldens::shot_data()
             << u"habits"_s << desktop + QStringList{u"--theme"_s, u"dark"_s} + atrament;
     QTest::addRow("flashcards-phone-light-atrament")
             << uR"({"view":"flashcards","tab":"decks"})"_s << phone + QStringList{u"--theme"_s, u"light"_s} + atrament;
+    // Stream 7: media, Bases, canvas, drawings, file viewers (docs/REDESIGN.md "The streams"), each in
+    // both looks: a PDF's pages on Layer 2 unframed at night, a picture, the canvas's groups and cards
+    // parted by shade, a drawing's default paper on the page's ground, a page with a base (a board
+    // and a calendar: today in the accent, whole titles). The PDF, the drawing and the base come from
+    // the test's own notebook (`--fixture-vault`: makeFixtureVault), the picture and the canvas from
+    // the sample's.
+    const QStringList fixture{u"--fixture-vault"_s};
+    const QStringList night = desktop + QStringList{u"--theme"_s, u"dark"_s};
+    const struct {
+        const char *name;
+        QString route;
+        QStringList extra;
+    } stream7[] = {
+            {"pdf-desktop-dark-atrament", uR"({"view":"page","path":"wyklad.pdf"})"_s, night + atrament + fixture},
+            {"picture-desktop-dark-atrament", uR"({"view":"page","path":"assets/plan-mieszkania.svg"})"_s, night + atrament},
+            {"canvas-desktop-dark-atrament", uR"({"view":"canvas","path":"Projekty/Plan remontu.canvas"})"_s,
+             night + atrament},
+            {"drawing-desktop-dark-atrament", uR"({"view":"drawing","path":"assets/Diagram.svg"})"_s,
+             night + atrament + fixture},
+            {"base-desktop-dark-atrament-editor", uR"({"view":"page","path":"Zakupy.md"})"_s,
+             night + atrament + atramentEditor + fixture},
+    };
+    for (const auto &row : stream7) {
+        QTest::addRow("%s", row.name) << row.route << row.extra;
+        QTest::addRow("%s-oldlook", row.name) << row.route << row.extra + oldLook;
+    }
+    QTest::addRow("drawing-desktop-light-atrament")
+            << uR"({"view":"drawing","path":"assets/Diagram.svg"})"_s
+            << desktop + QStringList{u"--theme"_s, u"light"_s} + atrament + fixture;
+}
+
+/// Stream 7's notebook (`--fixture-vault`): a PDF (tests/data/pdf/wyklad.pdf), a drawing
+/// (tests/data/drawing/excalidraw_shapes.svg as assets/Diagram.svg), and Zakupy.md with a base of the
+/// shopping in Lista.md as a calendar and as a board (October 2026, the shots' `--now`).
+static bool makeFixtureVault(const QString &dir)
+{
+    const QDir data(QStringLiteral(BRULION_TEST_DATA));
+    if (!QDir().mkpath(dir + u"/assets"_s))
+        return false;
+    const auto write = [&dir](const QString &path, const QString &text) {
+        QFile f(dir + u'/' + path);
+        return f.open(QIODevice::WriteOnly) && f.write(text.toUtf8()) > 0;
+    };
+    return QFile::copy(data.filePath(u"pdf/wyklad.pdf"_s), dir + u"/wyklad.pdf"_s)
+           && QFile::copy(data.filePath(u"drawing/excalidraw_shapes.svg"_s), dir + u"/assets/Diagram.svg"_s)
+           && write(u"Lista.md"_s,
+                    u"- [ ] Farba do salonu, ciepła biel #zakupy 📅 2026-10-14\n"
+                    "- [ ] Wałek i kuweta #zakupy 📅 2026-10-14\n"
+                    "- [ ] Listwy przypodłogowe z marketu budowlanego na Żeraniu #zakupy 📅 2026-10-16\n"
+                    "- [/] Panele dębowe #zakupy 📅 2026-10-20\n"
+                    "- [x] Taśma malarska #zakupy 📅 2026-10-09\n"
+                    "- [ ] Klej do płytek #zakupy 📅 2026-10-27\n"_s)
+           && write(u"Zakupy.md"_s,
+                    u"# Zakupy\n\n```query\ntype:tasks tag:zakupy view:calendar\n```\n\n"
+                    "```query\ntype:tasks tag:zakupy view:board\n```\n"_s);
 }
 
 /// The app's screenshot of `route` (+ `extra`) after `delay` ms in a fresh home, shrunk; null on
@@ -211,11 +266,20 @@ QImage TestNewLookGoldens::take(const QString &route, QStringList extra, int del
         env.insert(u"BRULION_TEST_SAMPLE_DEVICES"_s, u"1"_s);
     if (extra.removeAll(u"--as-phone"_s) > 0)
         env.insert(u"BRULION_TEST_DEVICE_KIND"_s, u"phone"_s);
+    QStringList notebook{u"--demo"_s};
+    if (extra.removeAll(u"--fixture-vault"_s) > 0) {
+        const QString vault = home.path() + u"/vault"_s;
+        if (!makeFixtureVault(vault)) {
+            *why = u"no fixture notebook"_s;
+            return {};
+        }
+        notebook = QStringList{u"--vault"_s, vault};
+    }
     QProcess app;
     app.setProcessEnvironment(env);
     app.setProcessChannelMode(QProcess::MergedChannels);
     app.start(m_bin,
-              QStringList{u"--demo"_s, u"--route"_s, route, u"--no-single-instance"_s}
+              notebook + QStringList{u"--route"_s, route, u"--no-single-instance"_s}
                       + (oldLook ? QStringList() : QStringList{u"--new-look"_s})
                       + QStringList{u"--locale"_s, u"pl"_s, u"--now"_s, u"2026-10-14 10:00"_s, u"--reduced-motion"_s,
                                     u"--delay"_s, QString::number(delay), u"--screenshot"_s, file}

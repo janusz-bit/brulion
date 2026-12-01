@@ -3329,6 +3329,36 @@ phone, compared before it lands).
    lines' smoothing). Not yet: the element being made drawn by Atrament, the input (the pen's
    pressure, palm rejection, two fingers), the toolbars.
 
+**In the new look** (Theme.newLook, stream 7; DESIGN.md "Nocny 2": no screen of its own in
+docs/REDESIGN.md, so the tokens, the layers and "The No Hairline Rule" decide) these views keep
+their content — the pictures, the PDF's pages, the drawing's ink, the canvas's colours — and
+change their chrome, each through its look (`viewLook`); off, all of it stays as it was:
+
+* **One rule for lines**: at night the new look parts surfaces by shade alone — the hairline under
+  the bars of the picture, PDF and media viewers, the rule over their references, the PDF page's
+  frame (`PdfPagesLook::frame`: the white page on Layer 2), a sound's card's frame, a canvas card's
+  and an untinted group's line (`CanvasBoardLook::newLook`: the group on Layer 2 opaque, the card on
+  Layer 3; the accent's line while selected), a base's cards' line (`MediaLook::newLook`) go; by
+  day, where Layer 2 and 3 are too close to the cool paper to part by shade, the lines stay.
+* **The PDF's selection** in the theme's own (coral at 30 %, paper 20 %) instead of one blue.
+* **Drawings** (`DrawingPaperLook`): the default white paper shown in the app's own light or dark
+  takes the page's ground (`Theme.bg`: true black at night, cool paper by day), its lines and grid
+  the rule of that ground (`paperShown`); a paper of the drawing's own colour, or a drawing shown in
+  the other theme than the app's, as before.
+* **Bases** (the editor's database views, `MediaLook::newLook`): a calendar's day numbers in the
+  mono font with tabular figures and today's in the accent (as the Calendar's month), its rows'
+  pills with their whole titles wrapping, never cut, at Label's line, on the hover tint (the
+  neutral chip — `Theme.chipBg("neutral")`, `newlookchips.h`'s — is Layer 3 itself, the base's
+  frame's own); at night the cards without their line.
+
+Tested by `tst_atrament_pdfpages` newLookPagesUnframed, `tst_atrament_canvasboard`
+newLookGroupOnLayerTwo, `tst_atrament_drawingpaper` newLookPaperOnTheGround / newLookFromItsMap,
+`tst_atrament_databases` newLookCalendar / newLookCardsUnlinedAtNight / oldLookUnchanged, the
+self-tests `tst_views_qml_atrament_{picture,pdf,media,canvas,drawing}_newlook[_phone]` and
+`tst_shell_newlook_goldens`' stream 7 rows (pdf, picture, canvas, drawing, base; each also
+`-oldlook`). Not yet: the drawing's and the canvas's toolbars (QML), the editor's media cards
+(the editor's stream), a base's table (the editor's `TableLook`, shared with Markdown tables).
+
 ### Extension views (stream 8)
 
 Luau extensions' views (`b.view`, `b.ui`) drawn by Atrament instead of `ShellExtensionView.qml`:

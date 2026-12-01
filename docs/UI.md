@@ -29,7 +29,9 @@ components — no Material/Fusion look, so all targets look identical.
   `tst_shell_newlook_goldens` compares the journal, a page (also in "Lines") and Settings →
   Appearance in both modes on the desktop and the phone, and Settings, Tasks and the Calendar
   (its month on the desktop, its agenda on the phone) drawn by Atrament (`--atrament-views`; Tasks
-  also in the old look), with their goldens (`tests/data/goldens/newlook`, shrunk to an eighth;
+  also in the old look; stream 7's file viewers, canvas, drawing and a base in both looks:
+  docs/ATRAMENT.md "Views of the notebook"), with their goldens (`tests/data/goldens/newlook`,
+  shrunk to an eighth;
   `BRULION_UPDATE_GOLDENS=1` writes them). Tasks follows it (below, "The task list drawn by
   Atrament").
 * **Graphite, the default look** (since the redesign after 0.27.0, modelled on chat apps the
