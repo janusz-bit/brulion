@@ -142,6 +142,30 @@ private Q_SLOTS:
         QCOMPARE(dir.relayed().first().token, u"own"_s);
     }
 
+    void aSampleForScreenshots()
+    {
+        // BRULION_TEST_SAMPLE_DEVICES (tst_newlook_goldens): a computer working, a phone asking, a
+        // browser not heard of for days (offline), an offer — no host asked, and the real hosts change nothing.
+        FakeHost host;
+        DeviceDirectory dir;
+        dir.setTransport([&host] { return &host; });
+        dir.setClock([] { return Now; });
+        dir.setThisDevice(u"Laptop"_s, acp::DeviceKind::Computer);
+        dir.showSample(Now);
+        dir.setActive(true);
+        dir.setHosts({{Stary, u"t2"_s, u"stary"_s}});
+        dir.setOffers({});
+        QVERIFY(host.pending.isEmpty());
+        const QList<DeviceSnapshot> &list = dir.threads()->devices();
+        QStringList shown;
+        for (const DeviceSnapshot &d : list)
+            shown << d.name + u' ' + d.connection;
+        QCOMPARE(shown, (QStringList{u"Laptop online"_s, u"nixos online"_s, u"Pixel online"_s, u"Chrome offline"_s,
+                                     u"stary notPaired"_s}));
+        QCOMPARE(dir.threads()->runningCount(), 1);
+        QCOMPARE(dir.threads()->waitingCount(), 1);
+    }
+
     void askingTheHosts()
     {
         FakeHost host;

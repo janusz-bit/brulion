@@ -50,6 +50,16 @@ bool chatBefore(const acp::RemoteChat &a, const acp::RemoteChat &b)
     return !a.active() && endedAt(a) > endedAt(b);
 }
 
+/// A device's threads running or queued, and those asking.
+int runningOf(const DeviceSnapshot &d)
+{
+    return int(std::ranges::count_if(d.chats, [](const acp::RemoteChat &c) { return c.state == u"running" || c.state == u"queued"; }));
+}
+int waitingOf(const DeviceSnapshot &d)
+{
+    return int(std::ranges::count_if(d.chats, [](const acp::RemoteChat &c) { return c.state == u"asking"; }));
+}
+
 } // namespace
 
 QList<DeviceRow> deviceRows(const QList<DeviceSnapshot> &devices)
@@ -80,15 +90,16 @@ void DeviceThreads::setDevices(const QList<DeviceSnapshot> &devices)
     m_devices = devices;
     m_rows = deviceRows(m_devices);
     endResetModel();
-    int running = 0, waiting = 0;
-    for (const DeviceSnapshot &d : std::as_const(m_devices))
-        for (const acp::RemoteChat &c : d.chats) {
-            running += c.state == u"running" || c.state == u"queued" ? 1 : 0;
-            waiting += c.state == u"asking" ? 1 : 0;
-        }
-    if (running != m_running || waiting != m_waiting) {
+    int running = 0, waiting = 0, others = 0;
+    for (const DeviceSnapshot &d : std::as_const(m_devices)) {
+        running += runningOf(d);
+        waiting += waitingOf(d);
+        others += d.thisDevice ? 0 : 1;
+    }
+    if (running != m_running || waiting != m_waiting || others != m_others) {
         m_running = running;
         m_waiting = waiting;
+        m_others = others;
         Q_EMIT countsChanged();
     }
 }
@@ -107,9 +118,10 @@ QVariant DeviceThreads::data(const QModelIndex &index, int role) const
     if (role == RowKindRole)
         return row.chat < 0 ? u"device"_s : u"thread"_s;
     const QVariant shared = deviceData(d, role);
-    if (shared.isValid() || row.chat < 0)
+    if (shared.isValid())
         return shared;
-    return threadData(d, d.chats.at(row.chat), role);
+    // (A device's row has a thread's roles too, empty: a delegate's required properties take them.)
+    return threadData(d, row.chat < 0 ? acp::RemoteChat() : d.chats.at(row.chat), role);
 }
 
 QVariant DeviceThreads::deviceData(const DeviceSnapshot &d, int role) const
@@ -123,6 +135,8 @@ QVariant DeviceThreads::deviceData(const DeviceSnapshot &d, int role) const
     case LastSeenRole: return d.lastSeen;
     case CanSteerRole: return d.thisDevice || d.scopes.testFlag(acp::Scope::Steer);
     case CanStartRole: return d.thisDevice || d.scopes.testFlag(acp::Scope::Start);
+    case RunningRole: return runningOf(d);
+    case WaitingRole: return waitingOf(d);
     default: return {};
     }
 }
@@ -156,7 +170,8 @@ QHash<int, QByteArray> DeviceThreads::roleNames() const
             {StateRole, "state"},           {WaitingForYouRole, "waitingForYou"},
             {StatusRole, "status"},         {ChangedFilesRole, "changedFiles"},
             {UpdatedRole, "updated"},       {AgentNameRole, "agentName"},
-            {CanSteerRole, "canSteer"},     {CanStartRole, "canStart"}};
+            {CanSteerRole, "canSteer"},     {CanStartRole, "canStart"},
+            {RunningRole, "running"},       {WaitingRole, "waiting"}};
 }
 
 void DeviceThreads::open(int row)

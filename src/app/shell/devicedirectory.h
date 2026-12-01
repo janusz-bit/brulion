@@ -86,6 +86,10 @@ public:
     void setActive(bool active);
     /// Tests: what each host said, without a network (refresh() after).
     void setHeard(const QString &url, const Heard &heard);
+    /// Screenshots (BRULION_TEST_SAMPLE_DEVICES: tst_newlook_goldens): a computer with a thread
+    /// working, a phone asking, a browser offline, an offer not paired — at `now`, asked of no host
+    /// and kept so (setHosts() and setOffers() then change nothing).
+    void showSample(const QDateTime &now);
 
     DeviceThreads *threads() const { return m_threads; }
     /// The devices the hosts relay, as ComputerChats follows them (each an address of its own:
@@ -128,6 +132,7 @@ private:
     QString m_name;
     acp::DeviceKind m_kind = acp::DeviceKind::Computer;
     bool m_active = false;
+    bool m_sample = false; // showSample(): no host asked
     QTimer *m_timer = nullptr;
     DeviceThreads *m_threads = nullptr;
     ActiveThreads *m_activeThreads = nullptr;

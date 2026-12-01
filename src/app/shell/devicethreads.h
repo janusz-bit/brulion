@@ -60,6 +60,8 @@ class DeviceThreads : public QAbstractListModel {
     QML_UNCREATABLE("Workspace.deviceThreads")
     Q_PROPERTY(int runningCount READ runningCount NOTIFY countsChanged FINAL)
     Q_PROPERTY(int waitingCount READ waitingCount NOTIFY countsChanged FINAL)
+    /// The devices listed other than this one (Agenci's "Urządzenia" shown while there is one).
+    Q_PROPERTY(int otherDevices READ otherDevices NOTIFY countsChanged FINAL)
 
 public:
     enum Role {
@@ -83,6 +85,8 @@ public:
         AgentNameRole,
         CanSteerRole,
         CanStartRole,
+        RunningRole, ///< the device's threads running or queued
+        WaitingRole, ///< … asking
     };
     Q_ENUM(Role)
 
@@ -92,6 +96,7 @@ public:
     const QList<DeviceSnapshot> &devices() const { return m_devices; }
     int runningCount() const { return m_running; }
     int waitingCount() const { return m_waiting; }
+    int otherDevices() const { return m_others; }
 
     int rowCount(const QModelIndex &parent = {}) const override;
     QVariant data(const QModelIndex &index, int role) const override;
@@ -118,6 +123,7 @@ private:
     QList<DeviceRow> m_rows;
     int m_running = 0;
     int m_waiting = 0;
+    int m_others = 0;
 };
 
 /// The running, queued and asking threads of every device (no device rows): the tree's Agents

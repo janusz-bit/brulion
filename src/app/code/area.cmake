@@ -24,4 +24,8 @@ qt_target_qml_sources(brulion
         qml/code/CodeSetupBanner.qml
         qml/code/CodeOpenIn.qml
         qml/code/CodeThreadTitle.qml
+        qml/code/AgentsDevices.qml
+        qml/code/AgentsHeading.qml
+        qml/code/AgentsThreadRow.qml
+        qml/code/AgentsDeviceRow.qml
 )

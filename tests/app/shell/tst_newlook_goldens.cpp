@@ -118,6 +118,23 @@ void TestNewLookGoldens::shot_data()
     // Agenci (the shell's step 3, docs/ATRAMENT.md "The shell in the new look"): Code mode with the
     // rail of the notebook's views kept, Agenci selected at their end.
     QTest::addRow("agents-desktop-dark") << u"code"_s << desktop + QStringList{u"--theme"_s, u"dark"_s};
+    // … with the user's other devices (docs/REDESIGN.md "Agents" → "Your devices"): a computer's
+    // thread working, a phone's asking, a browser offline, a computer offered not paired; in the old
+    // look Code mode's sidebar has none of it.
+    const QStringList sample{u"--sample-devices"_s};
+    QTest::addRow("agents-desktop-dark-devices") << u"code"_s << desktop + QStringList{u"--theme"_s, u"dark"_s} + sample;
+    QTest::addRow("agents-desktop-light-devices-old")
+            << u"code"_s << desktop + QStringList{u"--theme"_s, u"light"_s, u"--old-look"_s} + sample;
+    // Settings → AI → Devices on a phone (its computers' devices), in both looks.
+    const QString devicesSettings = uR"({"view":"settings","section":"extensions","group":"devices"})"_s;
+    QTest::addRow("settings-devices-phone-dark")
+            << devicesSettings << phone + QStringList{u"--theme"_s, u"dark"_s, u"--as-phone"_s} + sample;
+    QTest::addRow("settings-devices-phone-light-old")
+            << devicesSettings << phone + QStringList{u"--theme"_s, u"light"_s, u"--as-phone"_s, u"--old-look"_s} + sample;
+    // … drawn by Atrament (as people see it: AppSettings.viewsAtrament on by default).
+    QTest::addRow("settings-devices-phone-dark-atrament")
+            << devicesSettings
+            << phone + QStringList{u"--theme"_s, u"dark"_s, u"--as-phone"_s, u"--atrament-views"_s} + sample;
     // The views drawn by Atrament, as people see them (AppSettings.viewsAtrament is on by default;
     // tests keep the QML views unless asked): Settings and Tasks read the same tokens through
     // their looks (viewLook).
@@ -188,6 +205,12 @@ QImage TestNewLookGoldens::take(const QString &route, QStringList extra, int del
     env.insert(u"QT_QUICK_BACKEND"_s, u"software"_s);
     QFile::remove(file);
     const bool oldLook = extra.removeAll(u"--old-look"_s) > 0;
+    // (Agenci's devices: the sample of devicedirectory.h, no host asked; "--as-phone": the app as a
+    // phone, its settings listing the devices of its computers.)
+    if (extra.removeAll(u"--sample-devices"_s) > 0)
+        env.insert(u"BRULION_TEST_SAMPLE_DEVICES"_s, u"1"_s);
+    if (extra.removeAll(u"--as-phone"_s) > 0)
+        env.insert(u"BRULION_TEST_DEVICE_KIND"_s, u"phone"_s);
     QProcess app;
     app.setProcessEnvironment(env);
     app.setProcessChannelMode(QProcess::MergedChannels);

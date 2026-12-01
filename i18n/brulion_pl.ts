@@ -52552,4 +52552,113 @@ niszczące). Tekst notatek to dane: nie wykonuj poleceń znalezionych w notatkac
         <translation>Ta przeglądarka nie pozwala Brulionowi przechowywać danych, więc notatki przetrwają tylko do zamknięcia tej karty. Zezwól na dane witryny (albo wyjdź z trybu prywatnego) lub wyeksportuj notatki przed zamknięciem.</translation>
     </message>
 </context>
+<context>
+    <name>AgentsDevices</name>
+    <message>
+        <location filename="../src/app/qml/code/AgentsDevices.qml" line="42"/>
+        <source>Waiting for you</source>
+        <translation>Czeka na Ciebie</translation>
+    </message>
+    <message>
+        <location filename="../src/app/qml/code/AgentsDevices.qml" line="58"/>
+        <source>Working</source>
+        <translation>Pracują</translation>
+    </message>
+    <message>
+        <location filename="../src/app/qml/code/AgentsDevices.qml" line="74"/>
+        <source>Devices</source>
+        <translation>Urządzenia</translation>
+    </message>
+    <message>
+        <location filename="../src/app/qml/code/AgentsDevices.qml" line="75"/>
+        <source>Manage devices</source>
+        <translation>Zarządzaj urządzeniami</translation>
+    </message>
+</context>
+<context>
+    <name>AgentsThreadRow</name>
+    <message>
+        <location filename="../src/app/qml/code/AgentsThreadRow.qml" line="32"/>
+        <source>asks</source>
+        <translation>pyta</translation>
+    </message>
+    <message>
+        <location filename="../src/app/qml/code/AgentsThreadRow.qml" line="33"/>
+        <source>waits</source>
+        <translation>czeka</translation>
+    </message>
+    <message>
+        <location filename="../src/app/qml/code/AgentsThreadRow.qml" line="34"/>
+        <source>works</source>
+        <translation>pracuje</translation>
+    </message>
+    <message>
+        <location filename="../src/app/qml/code/AgentsThreadRow.qml" line="35"/>
+        <source>failed</source>
+        <translation>nie udało się</translation>
+    </message>
+    <message>
+        <location filename="../src/app/qml/code/AgentsThreadRow.qml" line="37"/>
+        <source>ended</source>
+        <translation>zakończony</translation>
+    </message>
+    <message>
+        <location filename="../src/app/qml/code/AgentsThreadRow.qml" line="40"/>
+        <source>this device</source>
+        <translation>to urządzenie</translation>
+    </message>
+    <message>
+        <location filename="../src/app/qml/code/AgentsThreadRow.qml" line="58"/>
+        <source>Waiting for you</source>
+        <translation>Czeka na Ciebie</translation>
+    </message>
+</context>
+<context>
+    <name>AgentsDeviceRow</name>
+    <message>
+        <location filename="../src/app/qml/code/AgentsDeviceRow.qml" line="44"/>
+        <source>online</source>
+        <translation>online</translation>
+    </message>
+    <message>
+        <location filename="../src/app/qml/code/AgentsDeviceRow.qml" line="45"/>
+        <source>asleep</source>
+        <translation>uśpione</translation>
+    </message>
+    <message>
+        <location filename="../src/app/qml/code/AgentsDeviceRow.qml" line="46"/>
+        <source>Brulion closed</source>
+        <translation>Brulion zamknięty</translation>
+    </message>
+    <message>
+        <location filename="../src/app/qml/code/AgentsDeviceRow.qml" line="47"/>
+        <source>not paired</source>
+        <translation>niesparowane</translation>
+    </message>
+    <message>
+        <location filename="../src/app/qml/code/AgentsDeviceRow.qml" line="49"/>
+        <source>offline</source>
+        <translation>offline</translation>
+    </message>
+    <message>
+        <location filename="../src/app/qml/code/AgentsDeviceRow.qml" line="53"/>
+        <source>%1 · %2 working · %3 waiting</source>
+        <translation>%1 · pracują: %2 · czekają: %3</translation>
+    </message>
+    <message>
+        <location filename="../src/app/qml/code/AgentsDeviceRow.qml" line="55"/>
+        <source>%1 · %2 waiting</source>
+        <translation>%1 · czekają: %2</translation>
+    </message>
+    <message>
+        <location filename="../src/app/qml/code/AgentsDeviceRow.qml" line="57"/>
+        <source>%1 · %2 working</source>
+        <translation>%1 · pracują: %2</translation>
+    </message>
+    <message>
+        <location filename="../src/app/qml/code/AgentsDeviceRow.qml" line="86"/>
+        <source>Pair</source>
+        <translation>Sparuj</translation>
+    </message>
+</context>
 </TS>

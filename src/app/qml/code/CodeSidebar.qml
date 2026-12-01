@@ -312,9 +312,21 @@ Rectangle {
                 // What the desktop app on the user's other computers is doing (its threads, its
                 // conversations with agents): followed and steered from here.
                 ChatComputerList {
+                    id: computerList
                     Layout.fillWidth: true
+                    visible: !Theme.newLook && computerList.rows.length > 0
                     current: sidebar.routePath
                     onOpened: (path) => sidebar.go({ view: "code", path: path })
+                }
+                // The new look (Agenci, docs/REDESIGN.md "Agents"): what waits for the user and what
+                // works, on every device, then the devices themselves.
+                AgentsDevices {
+                    objectName: "agentsDevices"
+                    Layout.fillWidth: true
+                    visible: Theme.newLook && (Workspace.deviceThreads.runningCount + Workspace.deviceThreads.waitingCount > 0
+                                               || Workspace.deviceThreads.otherDevices > 0)
+                    current: sidebar.routePath
+                    onOpened: (path, code) => sidebar.go({ view: "code", path: path })
                 }
 
                 // Clones running, and those that failed (CodeProjects.clones).

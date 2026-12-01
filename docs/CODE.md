@@ -645,8 +645,13 @@ first, and nothing needs a phone to accept a connection.
    served onward as its own (`ChatControl::noteTurns`, `chats`), so two computers following each
    other do not list each other's turns twice.
 
-**The app's model** (`DeviceThreads`, shell/devicethreads.h, tested without QML; the shell draws it
-in "Agents": docs/REDESIGN.md "Agents", the lead's): one list, a row per device and a row per thread
+**The app's model** (`DeviceThreads`, shell/devicethreads.h, tested without QML; drawn in "Agents" —
+docs/REDESIGN.md "Agents" → "Your devices", the place the lead's —, built behind the new look:
+`AgentsDevices` in Code mode's sidebar, "Czeka na Ciebie" and "Pracują" from `ActiveThreads` with the
+device in a thread's meta line, "Urządzenia" a row per other device — its kind's icon, its
+connection in a word and a dot, its `running` and `waiting` counts — opening to its threads, "Sparuj"
+for one offered, the header's "Zarządzaj urządzeniami" opening Settings → AI → Devices; the old
+look keeps "On your other devices"): one list, a row per device and a row per thread
 under it — this device first, the others by when they were last used, those not paired last; a
 device's threads running, queued and asking first, then the ended, newest first; a device offline
 without threads one row. Its roles are raw (the view formats dates and words): `rowKind` (device |
@@ -655,7 +660,8 @@ thread), `deviceId`, `deviceName`, `deviceKind` (computer | phone | browser), `t
 `title`, `threadKind` (chat | code), `project`, `branch`, `state` (running | queued | asking | failed |
 ended), `waitingForYou` (a question, a plan or a file change to approve), `status` (what it asks, why
 it failed or what it does: one line), `changedFiles`, `updated`, `agentName`, `canSteer`, `canStart`;
-`runningCount` and `waitingCount` over every device (the rail's and the pill's violet dot and count).
+`runningCount` and `waitingCount` over every device (the rail's and the pill's violet dot and count),
+a device's own `running` and `waiting`, and `otherDevices` (how many besides this one).
 `ActiveThreads`, a proxy over the same model, has the running, queued and asking threads of every
 device without device rows (the tree's Agents section; one source, so its connections once). A
 thread row opens the chat view as a remote turn does today (`open()` → `openRequested`, `watch()`,
