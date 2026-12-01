@@ -3917,7 +3917,11 @@ Qt), implementing `ui/platform.h` as the Wayland platform does:
   collapses it), SelectionItem (a selectable one — a tab, a list's row: its click selects it; its
   container the node around it) and Scroll (a scrolling node: percents and view sizes per axis,
   `Scroll` by pages and tenths, `SetScrollPercent` — the core's ScrollTo), and UIA events from each
-  frame's changes while a client listens (expanded, selected and scrolled among them). The gallery exposes its tree. A text input has the Text pattern too: its text by
+  frame's changes while a client listens (expanded, selected and scrolled among them; the calls an
+  event makes are `uiaEventsFor`'s, tested without a client). A live region has its LiveSetting
+  (polite, assertive) and raises LiveRegionChanged when it says something else; a pane's new title
+  is a notification (said once, the newest); a slider whose words are more than its number
+  ("100 %") gives them through Value too. The gallery exposes its tree. A text input has the Text pattern too: its text by
   ranges (characters as graphemes, words as the editor's, the layout's lines, paragraphs, the
   document), the selection as a range, moving and expanding by units, a search, the ranges'
   rectangles on the screen, a range selected; text and selection changes raised as UIA's text
