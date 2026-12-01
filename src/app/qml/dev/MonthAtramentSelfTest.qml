@@ -29,6 +29,10 @@ Item {
     property int stepCursor: 0
     property bool stepDone: true
     property rect _rect: Qt.rect(0, 0, 0, 0)
+    property Item planHeader: null
+    property string planWords
+    property string planShown
+    readonly property string planCapitals: Js.toUpperCase(test.planWords)
 
     DevEvents { id: events }
 
@@ -78,6 +82,15 @@ Item {
         const stacked = test.stacked // (read once: the calls below may change what is read after them)
         if (test.at())
             test.waitFor(test.rowOf(test.tomorrow) >= 0 && test.partRect(test.rowOf(test.tomorrow), "cell").height > 0)
+        // (A phone: the day under the grid is the QML panel; its "Plan of the day" in the new look is
+        // a sentence-case label, DESIGN.md "Sentence Case", not the old look's capitals.)
+        if (stacked && test.at()) {
+            test.planHeader = DevTest.findItem(test.calendarView, "dayPlanHeader")
+            test.planWords = test.planHeader === null ? "" : "" + QmlCall.get(test.planHeader, "text")
+            test.planShown = test.planHeader === null ? "" : "" + QmlCall.get(test.planHeader, "shownText")
+            test.check(test.planWords !== "" && test.planShown === (Theme.newLook ? test.planWords : test.planCapitals),
+                       "the day's plan label: " + test.planShown)
+        }
         if (test.at()) {
             test.check(QmlCall.object(test.calendarView, "atramentMonth") === test.list,
                        "the month is Atrament's (" + test.calendar.mode + ")")

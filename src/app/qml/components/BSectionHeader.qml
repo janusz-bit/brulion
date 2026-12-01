@@ -17,6 +17,11 @@ T.AbstractButton {
     property bool expanded: true
     property string actionIcon
     property string actionLabel
+    /// The title as written, a Label (DESIGN.md "Sentence Case": Inter 500, the count in mono) in
+    /// place of the small capitals; for the new look's headers.
+    property bool sentenceCase: false
+    /// The title as shown.
+    readonly property string shownText: sentenceCase ? text : Js.toUpperCase(text)
 
     signal actionClicked()
     /// The user expanded/collapsed the section (click, Space). Bind `expanded` to your state
@@ -58,11 +63,11 @@ T.AbstractButton {
                 id: title
                 y: Math.round(parent.height / 2) - Math.round(height / 2)
                 textFormat: Text.PlainText
-                text: Js.toUpperCase(control.text)
+                text: control.shownText
                 font.family: Theme.fontUi
-                font.pixelSize: Theme.textXs
-                font.weight: Theme.weightSemiBold
-                font.letterSpacing: 0.6
+                font.pixelSize: control.sentenceCase ? Theme.textSm : Theme.textXs
+                font.weight: control.sentenceCase ? Theme.weightMedium : Theme.weightSemiBold
+                font.letterSpacing: control.sentenceCase ? 0 : 0.6
                 color: control.hovered ? Theme.fg : Theme.fgMuted
             }
             Text {
@@ -70,7 +75,7 @@ T.AbstractButton {
                 visible: control.count >= 0
                 textFormat: Text.PlainText
                 text: control.count
-                font.family: Theme.fontUi
+                font.family: control.sentenceCase ? Theme.fontMono : Theme.fontUi
                 font.pixelSize: Theme.textXs
                 color: Theme.fgFaint
             }

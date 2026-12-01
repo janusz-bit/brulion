@@ -160,6 +160,7 @@ FocusScope {
 
             // ---- Overdue (today) -------------------------------------------------------------
             BSectionHeader {
+                sentenceCase: Theme.newLook
                 Layout.fillWidth: true
                 Layout.topMargin: Theme.space2
                 visible: root.showOverdue
@@ -187,6 +188,8 @@ FocusScope {
             // ---- The day -----------------------------------------------------------------
             BSectionHeader {
                 id: dayHeader
+                objectName: "dayPlanHeader"
+                sentenceCase: Theme.newLook
                 Layout.fillWidth: true
                 Layout.topMargin: Theme.space2
                 text: qsTr("Plan of the day")
