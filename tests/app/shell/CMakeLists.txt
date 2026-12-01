@@ -469,3 +469,7 @@ brulion_add_test(tst_shell_devicethreads SOURCES tst_devicethreads.cpp LIBS brul
 # conversations, offers not paired; GET devices while active, the relayed devices' long polls, an
 # older host left alone.
 brulion_add_test(tst_shell_devicedirectory SOURCES tst_devicedirectory.cpp LIBS brulion_shell)
+# A device that cannot serve shares its conversations through its hosts (devicepublisher.h): published
+# when they change (not more often than every half second), the inbox's requests done by the chat
+# control and said done or refused, an older host left alone.
+brulion_add_test(tst_shell_devicepublisher SOURCES tst_devicepublisher.cpp LIBS brulion_shell)
