@@ -3483,7 +3483,9 @@ and socket notifiers). `brulion-atrament --vault <folder>
 [--profile <name>]` (`src/app/entry/linux`) is the entry on Wayland (X11 without a compositor):
 the profile and names as the Qt app's, the fonts from the source tree's assets/fonts (or
 BRULION_ATRAMENT_FONTS; `FontCollection::addFontFilesIn`), AT-SPI as the gallery's, SIGTERM / SIGINT
-ending the loop as closing the window does, the app's words in the system's language (the Qt
+ending the loop as closing the window does; its fonts from BRULION_ATRAMENT_FONTS, else
+<prefix>/share/brulion/fonts beside an installed program (`BRULION_INSTALL_ATRAMENT_ENTRY=ON`, off by
+default: the packages ship the Qt Quick app), else the source tree's (`fontsFolder`); the app's words in the system's language (the Qt
 app's translations, ":/i18n/", also in brulion-atrament); the journal's words are ContentJournalDay's
 (translated; a touch-first device — `AppStart::touch`, Android's — taps, a desktop clicks) and its
 days' long dates the app's language's (`tst_app_entry` wordsForTheDeviceAndLanguage, in Polish); its

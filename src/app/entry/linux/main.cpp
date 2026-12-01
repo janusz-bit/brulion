@@ -4,7 +4,8 @@
 //
 //   brulion-atrament --vault <notebook folder> [--profile <name>]
 //
-// The fonts: the source tree's assets/fonts, or the folder in BRULION_ATRAMENT_FONTS.
+// The fonts: the folder in BRULION_ATRAMENT_FONTS, else <prefix>/share/brulion/fonts beside an
+// installed program (BRULION_INSTALL_ATRAMENT_ENTRY), else the source tree's assets/fonts.
 #include "appentry.h"
 #include "freedesktop/qtloophost.h"
 #include "linuxstart.h"
@@ -101,7 +102,9 @@ int main(int argc, char **argv)
         QCoreApplication::installTranslator(&translator);
 
     app::LinuxStart start = app::linuxStart(QCoreApplication::arguments(),
-                                            qEnvironmentVariable("BRULION_ATRAMENT_FONTS", QStringLiteral(BRULION_ATRAMENT_FONTS)));
+                                            app::fontsFolder(qEnvironmentVariable("BRULION_ATRAMENT_FONTS"),
+                                                              QCoreApplication::applicationDirPath(),
+                                                              QStringLiteral(BRULION_ATRAMENT_FONTS)));
     if (!start.error.isEmpty()) {
         std::fprintf(stderr, "brulion-atrament: %s\n", qPrintable(start.error));
         return 2;

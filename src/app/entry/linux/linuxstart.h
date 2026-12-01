@@ -17,4 +17,9 @@ struct LinuxStart {
 // as QCoreApplication's names are set); the locale: the system's.
 LinuxStart linuxStart(const QStringList &arguments, const QString &fontsDir);
 
+// The app's fonts' folder: `variable` (BRULION_ATRAMENT_FONTS) when set; else the one installed
+// beside the program (`programDir`/../share/brulion/fonts) when it exists; else `sourceFonts` (the
+// source tree's, for a build run where it was built).
+QString fontsFolder(const QString &variable, const QString &programDir, const QString &sourceFonts);
+
 } // namespace brulion::app

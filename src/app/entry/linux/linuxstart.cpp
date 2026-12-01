@@ -2,6 +2,7 @@
 
 #include "text/fonts.h"
 
+#include <QDir>
 #include <QLocale>
 #include <QStandardPaths>
 
@@ -10,6 +11,14 @@
 namespace brulion::app {
 
 using namespace Qt::StringLiterals;
+
+QString fontsFolder(const QString &variable, const QString &programDir, const QString &sourceFonts)
+{
+    if (!variable.isEmpty())
+        return variable;
+    const QString installed = QDir(programDir).filePath(u"../share/brulion/fonts"_s);
+    return QDir(installed).exists() ? installed : sourceFonts;
+}
 
 LinuxStart linuxStart(const QStringList &arguments, const QString &fontsDir)
 {

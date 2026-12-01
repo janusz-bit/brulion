@@ -58,6 +58,23 @@ private Q_SLOTS:
         QCOMPARE(fonts.faceCount(), std::size_t(0));
     }
 
+    // Where the fonts are: BRULION_ATRAMENT_FONTS when set; else installed beside the program
+    // (<prefix>/bin/brulion-atrament → <prefix>/share/brulion/fonts) when that folder is there; else
+    // the source tree's (a build run where it was built).
+    void fontsFolderInOrder()
+    {
+        QTemporaryDir prefix;
+        const QString bin = prefix.filePath(u"bin"_s);
+        const QString installed = prefix.filePath(u"share/brulion/fonts"_s);
+        const QString source = u"/źródła/assets/fonts"_s;
+        QVERIFY(QDir().mkpath(bin));
+        QCOMPARE(fontsFolder(u"/moje/czcionki"_s, bin, source), u"/moje/czcionki"_s);
+        QCOMPARE(fontsFolder(QString(), bin, source), source); // (nothing installed yet)
+        QVERIFY(QDir().mkpath(installed));
+        QCOMPARE(QDir::cleanPath(fontsFolder(QString(), bin, source)), installed);
+        QCOMPARE(fontsFolder(u"/moje/czcionki"_s, bin, source), u"/moje/czcionki"_s); // (the variable first)
+    }
+
     // The folder's fonts and its `ui` folder's; other files and deeper folders left.
     void fontsOfTheFolder()
     {
