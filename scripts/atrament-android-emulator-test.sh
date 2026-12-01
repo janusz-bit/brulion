@@ -151,8 +151,9 @@ EOF
 many_colours() { (($(pixels distinct "$OUT/$1.raw") > 40)); }
 differ() { (($(pixels differs "$OUT/$1.raw" "$OUT/$2.raw") > 200)); }
 same() { (($(pixels differs "$OUT/$1.raw" "$OUT/$2.raw") < 50)); }
-# (Its threshold: a few antialiased edges move with a sub-pixel place; another place differs in thousands.)
-same_content() { (($(pixels content-differs "$OUT/$1.raw" "$OUT/$2.raw") < 150)); }
+# (Its threshold: a place restored to a fraction of a pixel draws its glyphs a little differently —
+# about 200 samples on the emulator; three pixels off is 850 and more, another place thousands.)
+same_content() { (($(pixels content-differs "$OUT/$1.raw" "$OUT/$2.raw") < 400)); }
 
 # The log as it comes (kept even when the emulator ends early): logcat-live.txt.
 "$SDK/platform-tools/adb" -s "$SERIAL" logcat -v time >"$OUT/logcat-live.txt" 2>/dev/null &
@@ -443,7 +444,8 @@ if [[ -n ${ATRAMENT_M4_APP_APK:-} ]]; then
   # Its journal scrolled to earlier days, the process ended in the background, started again: the
   # same days at the same place (openApp's savedState: the day and its offset).
   # shellcheck disable=SC2046 # (two coordinates each)
-  adb shell input swipe $(dp 180 560) $(dp 180 220) 300 # (a finger up the screen: earlier days, below)
+  # (Slowly, no fling: the same place each run — into the first block of yesterday, under its date.)
+  adb shell input swipe $(dp 180 600) $(dp 180 225) 2500 # (a finger up the screen: earlier days, below)
   sleep 2
   shot app-scrolled
   kill_in_background "$APP_PKG"
