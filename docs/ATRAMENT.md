@@ -3558,9 +3558,8 @@ moc → GraphItem / GraphScene (QQuickItem) — likely gone with E1; (E4) `shell
 `ui::MemoryPolicy` (Quick, Qml) → NearView (a QQuickItem); (E5) QtGui itself, the lead's part
 (QImage, QColor, QTextDocument). The order proposed: E1, E4, E2, E3, each cut agreed with its
 owner first. **Not yet**: the shell as the root (the lead's, slice 7), the journal's looks from the
-theme's tokens (the defaults until the tokens come without QML),
-fonts
-installed with the app (the source tree's today), `BRULION_ATRAMENT_APP` making it `brulion`.
+theme's tokens (the defaults until the tokens come without QML), `BRULION_ATRAMENT_APP` making it
+`brulion`.
 
 
 ### M4, step 1: Wayland without Qt (designed and built 2026-11-28)

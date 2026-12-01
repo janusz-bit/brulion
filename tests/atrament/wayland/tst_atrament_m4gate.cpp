@@ -9,14 +9,15 @@
 #include <QDir>
 #include <QElapsedTimer>
 #include <QFile>
+#include <QFileInfo>
 #include <QProcess>
 #include <QRegularExpression>
-#include <QScopeGuard>
 #include <QTemporaryDir>
 #include <QTest>
 
 using namespace Qt::StringLiterals;
 using brulion::atrament::wayland::test::HeadlessSway;
+using brulion::atrament::wayland::test::VirtualSeat;
 
 namespace {
 
@@ -44,6 +45,72 @@ bool enforced()
     return qgetenv("ATRAMENT_M4_GATE") == "enforce";
 #endif
 }
+
+
+// brulion-atrament run on a headless sway with a notebook and XDG folders of its own.
+struct EntryRun {
+    HeadlessSway sway;
+    QTemporaryDir home;
+    QProcess app;
+    QByteArray output;
+
+    ~EntryRun()
+    {
+        if (app.state() != QProcess::NotRunning) {
+            app.kill();
+            app.waitForFinished();
+        }
+    }
+    QString dayPath(QDate date) const
+    {
+        return home.filePath(u"Notatki/journals/%1.md"_s.arg(date.toString(Qt::ISODate)));
+    }
+    bool writeDay(QDate date, const QByteArray &note)
+    {
+        QFile f(dayPath(date));
+        return QDir().mkpath(QFileInfo(f).path()) && f.open(QIODevice::WriteOnly) && f.write(note) == note.size();
+    }
+    // Started, its window shown on the compositor (by its desktop id).
+    bool start()
+    {
+        QProcessEnvironment env = QProcessEnvironment::systemEnvironment();
+        for (const char *name : {"DISPLAY", "AT_SPI_BUS_ADDRESS", "DBUS_SESSION_BUS_ADDRESS", "BRULION_PROFILE"})
+            env.remove(QString::fromLatin1(name));
+        env.insert(u"XDG_RUNTIME_DIR"_s, QFileInfo(QString::fromLocal8Bit(sway.socket())).path());
+        env.insert(u"WAYLAND_DISPLAY"_s, QString::fromLocal8Bit(sway.socket()));
+        env.insert(u"HOME"_s, home.path());
+        for (const auto &[name, dir] : {std::pair{"XDG_CONFIG_HOME", "config"}, {"XDG_DATA_HOME", "data"},
+                                        {"XDG_CACHE_HOME", "cache"}, {"XDG_STATE_HOME", "state"}}) {
+            QDir(home.path()).mkpath(QString::fromLatin1(dir));
+            env.insert(QString::fromLatin1(name), home.filePath(QString::fromLatin1(dir)));
+        }
+        app.setProcessEnvironment(env);
+        app.setProcessChannelMode(QProcess::MergedChannels);
+        app.start(QStringLiteral(BRULION_APP), {u"--profile"_s, u"m4gate"_s, u"--vault"_s, home.filePath(u"Notatki"_s)});
+        if (!app.waitForStarted())
+            return false;
+        QElapsedTimer t;
+        t.start();
+        while (t.elapsed() < 60000 && app.state() == QProcess::Running) {
+            if (sway.windowRect(u"io.github.januszbit.brulion"_s)) // (its .desktop file's name)
+                return true;
+            QTest::qWait(100);
+        }
+        return false;
+    }
+    // Ended as a session ends it (SIGTERM): cleanly, code 0 (the notebook's writes done).
+    bool terminate()
+    {
+        app.terminate();
+        const bool ended = app.waitForFinished(30000);
+        return ended && app.exitStatus() == QProcess::NormalExit && app.exitCode() == 0;
+    }
+    QByteArray said()
+    {
+        output += app.readAll();
+        return output.right(4000);
+    }
+};
 
 } // namespace
 
@@ -80,61 +147,18 @@ private Q_SLOTS:
     {
         if (!HeadlessSway::available())
             QSKIP("no sway on PATH (nix shell nixpkgs#sway)");
-        HeadlessSway sway;
-        QVERIFY2(sway.start(), sway.log().constData());
-        QTemporaryDir home;
-        QVERIFY(QDir(home.path()).mkpath(u"Notatki/journals"_s));
-        QFile day(home.filePath(u"Notatki/journals/%1.md"_s.arg(QDate::currentDate().toString(Qt::ISODate))));
-        QVERIFY(day.open(QIODevice::WriteOnly));
-        day.write("- dzień próbny: zażółć gęślą jaźń\n");
-        day.close();
+        EntryRun run;
+        QVERIFY2(run.sway.start(), run.sway.log().constData());
+        QVERIFY(run.writeDay(QDate::currentDate(), "- dzień próbny: zażółć gęślą jaźń\n"));
+        QVERIFY2(run.start(), run.said().constData());
 
-        QProcessEnvironment env = QProcessEnvironment::systemEnvironment();
-        for (const char *name : {"DISPLAY", "AT_SPI_BUS_ADDRESS", "DBUS_SESSION_BUS_ADDRESS", "BRULION_PROFILE"})
-            env.remove(QString::fromLatin1(name));
-        const QString runtime = QFileInfo(QString::fromLocal8Bit(sway.socket())).path();
-        env.insert(u"XDG_RUNTIME_DIR"_s, runtime);
-        env.insert(u"WAYLAND_DISPLAY"_s, QString::fromLocal8Bit(sway.socket()));
-        env.insert(u"QT_QPA_PLATFORM"_s, u"wayland"_s);
-        env.insert(u"HOME"_s, home.path());
-        for (const auto &[name, dir] : {std::pair{"XDG_CONFIG_HOME", "config"}, {"XDG_DATA_HOME", "data"},
-                                        {"XDG_CACHE_HOME", "cache"}, {"XDG_STATE_HOME", "state"}}) {
-            QVERIFY(QDir(home.path()).mkpath(QString::fromLatin1(dir)));
-            env.insert(QString::fromLatin1(name), home.filePath(QString::fromLatin1(dir)));
-        }
-        QProcess app;
-        app.setProcessEnvironment(env);
-        app.setProcessChannelMode(QProcess::MergedChannels);
-        app.start(QStringLiteral(BRULION_APP), {u"--profile"_s, u"m4gate"_s, u"--vault"_s, home.filePath(u"Notatki"_s)});
-        QVERIFY2(app.waitForStarted(), qPrintable(app.errorString()));
-        auto stop = qScopeGuard([&app] {
-            app.kill();
-            app.waitForFinished();
-        });
-
-        QElapsedTimer t;
-        t.start();
-        bool shown = false;
-        while (!shown && t.elapsed() < 60000 && app.state() == QProcess::Running) {
-            shown = sway.windowRect(u"io.github.januszbit.brulion"_s).has_value(); // (its .desktop file's name)
-            if (!shown)
-                QTest::qWait(100);
-        }
-        QVERIFY2(shown, app.readAll().right(4000).constData());
-
-        QFile maps(u"/proc/%1/maps"_s.arg(app.processId()));
+        QFile maps(u"/proc/%1/maps"_s.arg(run.app.processId()));
         QVERIFY(maps.open(QIODevice::ReadOnly));
         const QStringList loaded = guiLibraries(maps.readAll());
         qInfo("%s mapped: %s", BRULION_APP, loaded.isEmpty() ? "no QtGui / QtQuick" : qPrintable(loaded.join(u", ")));
         const QStringList quick = loaded.filter(QRegularExpression(u"^libQt6Quick"_s));
         const QStringList gui = loaded.filter(QRegularExpression(u"^libQt6Gui\\."_s));
-        // Ended as a session ends it (SIGTERM): the app quits cleanly (the notebook's writes done).
-        app.terminate();
-        QVERIFY2(app.waitForFinished(30000), "the app did not end on SIGTERM");
-        stop.dismiss();
-        const QByteArray said = app.readAll().right(4000);
-        QVERIFY2(app.exitStatus() == QProcess::NormalExit, said.constData());
-        QVERIFY2(app.exitCode() == 0, said.constData());
+        QVERIFY2(run.terminate(), run.said().constData());
         // No Qt Quick, for good (E1–E4 cut it, 2026-11-30): nothing may bring it back.
         QVERIFY2(quick.isEmpty(), qPrintable(quick.join(u", ")));
         // QtGui until E5 (the lead's): QImage, QColor and QTextDocument in the core (paperdoc, the
@@ -142,6 +166,47 @@ private Q_SLOTS:
         if (!enforced())
             QEXPECT_FAIL("", "QtGui stays until M4's edge E5 (QImage, QColor, QTextDocument)", Abort);
         QVERIFY2(gui.isEmpty(), qPrintable(gui.join(u", ")));
+    }
+
+    // The entry end to end on Wayland: a click on today's prompt begins the day, an input method's
+    // Polish text (input-method-v2, as fcitx5 gives it) is written into it, and the notebook's file
+    // has it once SIGTERM ended the app (its writes done).
+    void typingThroughTheEntryReachesTheNote()
+    {
+        if (!HeadlessSway::available())
+            QSKIP("no sway on PATH (nix shell nixpkgs#sway)");
+        EntryRun run;
+        QVERIFY2(run.sway.start(), run.sway.log().constData());
+        QVERIFY(run.writeDay(QDate::currentDate().addDays(-1), "- wczoraj\n"));
+        QVERIFY2(run.start(), run.said().constData());
+        VirtualSeat seat(run.sway.socket());
+        QVERIFY(seat.ok());
+        // Today's prompt: under the day's heading in the text column (where exactly: the look's) —
+        // clicked down the column until a text input takes the input method.
+        const auto imOn = [&] {
+            for (int i = 0; i < 20; ++i) {
+                seat.sync();
+                if (seat.imActive())
+                    return true;
+                QTest::qWait(25);
+            }
+            return false;
+        };
+        bool editing = false;
+        for (int y = 60; y < 400 && !editing; y += 20) {
+            seat.click({500, double(y)});
+            editing = imOn();
+        }
+        QVERIFY2(editing, run.said().constData());
+        seat.commitString(u"Dziś: zażółć gęślą jaźń"_s);
+        seat.commitIm();
+        seat.sync();
+        QTest::qWait(300);
+        QVERIFY2(run.terminate(), run.said().constData());
+        QFile today(run.dayPath(QDate::currentDate()));
+        QVERIFY2(today.open(QIODevice::ReadOnly), qPrintable(today.fileName()));
+        const QString text = QString::fromUtf8(today.readAll());
+        QVERIFY2(text.contains(u"Dziś: zażółć gęślą jaźń"), qPrintable(text));
     }
 };
 
