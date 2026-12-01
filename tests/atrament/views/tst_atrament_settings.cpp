@@ -192,6 +192,7 @@ private Q_SLOTS:
     void extraIconButton();
     void tabAsksToRevealItsRow();
     void checksRow();
+    void aDeviceRowWithItsDangerButton();
     void orderRow();
     void slotsRow();
     void optionsAsParts();
@@ -795,6 +796,37 @@ static QVariantMap item(const QString &value, const QString &text, const QString
 
 // The sidebar's entries as check boxes under the row's words, two columns (compact one); a click
 // asks to show or hide that one.
+// Settings → AI → Devices: a device's row — its scopes as check boxes, Unpair after them, a
+// destructive button (the error's words on its tint); the check boxes' values and the button's key
+// name the device.
+void TestAtramentSettings::aDeviceRowWithItsDangerButton()
+{
+    const QVariantMap row{
+            {u"key"_s, u"deviceScopes"_s},
+            {u"kind"_s, u"checks"_s},
+            {u"title"_s, u"Pixel Jadwigi"_s},
+            {u"description"_s, u"Telefon · Uśpiony"_s},
+            {u"options"_s, QVariantList{item(u"see dev_7"_s, u"Widzi wątki"_s), item(u"steer dev_7"_s, u"Steruje nimi"_s),
+                                        item(u"start dev_7"_s, u"Zaczyna wątki"_s)}},
+            {u"checked"_s, QStringList{u"see dev_7"_s}},
+            {u"extras"_s, QVariantList{QVariantMap{{u"key"_s, u"deviceUnpair:dev_7"_s}, {u"text"_s, u"Odparuj"_s},
+                                                   {u"variant"_s, u"danger"_s}}}}};
+    QCOMPARE(buttonVariantNamed(u"danger"_s), ButtonVariant::Danger);
+    const QVariantMap look{{u"rows"_s, QVariantList{row}},
+                           {u"danger"_s, QColor(0xc0, 0x10, 0x10)},
+                           {u"dangerBg"_s, QColor(0xff, 0xe0, 0xe0)}};
+    Harness h(look, {640, 400});
+    const at::AccessibilityNode *unpair = h.node(at::Role::Button, u"Odparuj");
+    QVERIFY2(unpair, qPrintable(h.dump()));
+    QVERIFY(h.quadsIn(at::rgb(0xffe0e0), unpair->bounds) > 0); // (its tint)
+    QVERIFY(h.node(at::Role::CheckBox, u"Widzi wątki")->states.checked);
+    QVERIFY(!h.node(at::Role::CheckBox, u"Steruje nimi")->states.checked);
+    h.tw.simulateClick(h.node(at::Role::CheckBox, u"Steruje nimi")->bounds.center());
+    QCOMPARE(h.actions.last(), u"toggle key=deviceScopes on=true value=steer dev_7"_s);
+    h.tw.simulateClick(unpair->bounds.center());
+    QCOMPARE(h.actions.last(), u"click key=deviceUnpair:dev_7"_s);
+}
+
 void TestAtramentSettings::checksRow()
 {
     const QVariantMap row{
