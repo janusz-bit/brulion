@@ -68,14 +68,14 @@ class TestDeviceDirectory : public QObject {
 private Q_SLOTS:
     void fromWhatWasHeard()
     {
-        const QList<DeviceDirectory::Host> hosts{{Nixos, u"t1"_s, u"nixos"_s, u"dev_9"_s},
-                                                 {Stary, u"t2"_s, u"stary"_s, QString()}};
+        const QList<DeviceDirectory::Host> hosts{{Nixos, u"t1"_s, u"nixos"_s}, {Stary, u"t2"_s, u"stary"_s}};
         DeviceDirectory::Heard nixos;
         nixos.reached = true;
         nixos.devices = true;
         nixos.appRuns = true;
         nixos.heardAt = Now;
         nixos.list.devices = {relayed(u"dev_7"_s, u"Pixel Jadwigi"_s, 60), relayed(u"dev_9"_s, u"Laptop"_s, 10)};
+        nixos.list.you = u"dev_9"_s; // (this device: it publishes there)
         nixos.chats.insert(u"dev_7"_s, {chat(u"Żółw"_s, u"asking"_s)});
         const QHash<QString, DeviceDirectory::Heard> heard{{Nixos, nixos}};
         const QList<ComputerChats::Chat> hostChats{{chat(u"Popraw testy"_s, u"running"_s), Nixos, u"nixos"_s}};
@@ -102,8 +102,7 @@ private Q_SLOTS:
 
     void aDeviceTwoHostsRelayListedOnce()
     {
-        const QList<DeviceDirectory::Host> hosts{{Nixos, u"t1"_s, u"nixos"_s, QString()},
-                                                 {Stary, u"t2"_s, u"stary"_s, QString()}};
+        const QList<DeviceDirectory::Host> hosts{{Nixos, u"t1"_s, u"nixos"_s}, {Stary, u"t2"_s, u"stary"_s}};
         DeviceDirectory::Heard a, b;
         a.reached = b.reached = a.devices = b.devices = true;
         a.list.devices = {relayed(u"dev_1"_s, u"Pixel Jadwigi"_s, 300)};
@@ -129,7 +128,7 @@ private Q_SLOTS:
         dir.setTransport([&host] { return &host; });
         dir.setClock([] { return Now; });
         dir.setThisDevice(u"Laptop"_s, acp::DeviceKind::Computer);
-        dir.setHosts({{Nixos, u"t1"_s, u"nixos"_s, QString()}});
+        dir.setHosts({{Nixos, u"t1"_s, u"nixos"_s}});
         QVERIFY(host.pending.isEmpty()); // (not active: nothing asked)
         dir.setActive(true);
         FakeHost::Pending list = host.take();
@@ -138,7 +137,8 @@ private Q_SLOTS:
         acp::RemoteDevice me;
         me.id = u"host"_s;
         me.name = u"nixos"_s;
-        answer.devices = {me, relayed(u"dev_7"_s, u"Pixel Jadwigi"_s, 30)};
+        answer.devices = {me, relayed(u"dev_7"_s, u"Pixel Jadwigi"_s, 30), relayed(u"dev_2"_s, u"Laptop"_s, 0)};
+        answer.you = u"dev_2"_s; // (this device, publishing there: not followed)
         QSignalSpy relayed(&dir, &DeviceDirectory::relayedChanged);
         list.done(FakeHost::json(200, answer.toJson()));
         // The relayed device: followed by ComputerChats as an address of its own (its host's).
@@ -160,7 +160,7 @@ private Q_SLOTS:
         DeviceDirectory dirOld;
         dirOld.setTransport([&old] { return &old; });
         dirOld.setClock([] { return Now; });
-        dirOld.setHosts({{Stary, u"t2"_s, u"stary"_s, QString()}});
+        dirOld.setHosts({{Stary, u"t2"_s, u"stary"_s}});
         dirOld.setActive(true);
         old.take().done(FakeHost::error(404, u"not_found"_s, u"Not found"_s));
         dirOld.setActive(false);

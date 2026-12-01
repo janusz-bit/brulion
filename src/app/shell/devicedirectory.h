@@ -10,8 +10,8 @@
 // the host — the remote mode of the chat view as for a computer's turns); an older host (404:
 // v0.35.0) is one device, asked no more for RetryOldMs; a host not reached keeps its devices' last
 // state (their connection then by when they were last heard of). A device relayed by two hosts is
-// listed once (by its name and kind), the host that heard of it last winning. This device's own id
-// on a host (it publishes there: a phone) is left out of that host's devices.
+// listed once (by its name and kind), the host that heard of it last winning. This device itself
+// among a host's devices (it publishes there: a phone; the host names it, `you`) is left out.
 //
 // snapshots() is a pure function of what was heard (tested without a network); refresh() puts its
 // result into the model.
@@ -45,13 +45,11 @@ public:
     explicit DeviceDirectory(QObject *parent = nullptr);
     ~DeviceDirectory() override;
 
-    /// A host this device is paired with (as ComputerChats' computers), and the id this device has
-    /// there ("" unknown: it does not publish there).
+    /// A host this device is paired with (as ComputerChats' computers).
     struct Host {
         QString url;
         QString token;
         QString name;
-        QString myId;
         friend bool operator==(const Host &, const Host &) = default;
     };
     /// A host the notebook offers (hostoffer.h) that this device is not paired with.

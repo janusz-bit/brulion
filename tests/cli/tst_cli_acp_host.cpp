@@ -1593,6 +1593,9 @@ private Q_SLOTS:
         QCOMPARE(devices.devices.at(1).name, u"Pixel Jadwigi"_s);
         QCOMPARE(devices.devices.at(1).kind, acp::DeviceKind::Phone);
         QCOMPARE(devices.devices.at(1).scopes, acp::Scope::See | acp::Scope::Steer);
+        QCOMPARE(devices.you, laptopId);
+        // The phone finds itself among them (what it publishes: left out of its own list).
+        QCOMPARE(acp::RemoteDevices::fromJson(http("GET", u"devices"_s, {}, bearer(phone)).json).you, phoneId);
         const HttpResult chats = http("GET", u"chats?since=-1&device="_s + phoneId, {}, bearer(laptop));
         QCOMPARE(chats.status, 200);
         QCOMPARE(acp::RemoteChats::fromJson(chats.json)->chats.first().question, u"Dodać przypomnienie?"_s);

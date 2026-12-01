@@ -28,6 +28,12 @@ QList<acp::RemoteChat> chatsOf(const QList<ComputerChats::Chat> &hostChats, cons
     return out;
 }
 
+/// `d` is a device the host relays: not the host itself, not this device (`you`, publishing there).
+bool relays(const acp::RemoteDevices &list, const acp::RemoteDevice &d)
+{
+    return d.id != u"host" && d.id != list.you;
+}
+
 /// A relayed device as the list shows it.
 DeviceSnapshot relayedSnapshot(const QString &url, const acp::RemoteDevice &d, const QList<acp::RemoteChat> &chats,
                                const QDateTime &now)
@@ -190,7 +196,7 @@ QList<ComputerChats::Computer> DeviceDirectory::relayed() const
         if (heard == m_heard.cend())
             continue;
         for (const acp::RemoteDevice &d : heard->list.devices)
-            if (d.id != u"host" && (h.myId.isEmpty() || d.id != h.myId))
+            if (relays(heard->list, d))
                 out.append({acp::deviceAddress(QUrl(h.url), d.id).toString(), h.token, d.name});
     }
     return out;
@@ -223,7 +229,7 @@ QList<DeviceSnapshot> DeviceDirectory::snapshots(const DeviceSnapshot &self, con
         const Heard hd = heard.value(h.url);
         out << hostSnapshot(h, hd, hostChats);
         for (const acp::RemoteDevice &d : hd.list.devices) {
-            if (d.id == u"host" || (!h.myId.isEmpty() && d.id == h.myId))
+            if (!relays(hd.list, d))
                 continue;
             const QString key = acp::deviceKindName(d.kind) + u'/' + d.name;
             // (Its conversations as ComputerChats follows them; what the host said, before.)

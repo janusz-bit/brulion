@@ -85,6 +85,7 @@ acp::Scopes AcpDevices::allowed(const Asker &asker, const Device &d) const
 http::Response AcpDevices::list(const Asker &asker, acp::RemoteDevice self, const QHash<QString, QString> &paired) const
 {
     acp::RemoteDevices out;
+    out.you = asker.id;
     self.scopes = asker.scopes;
     out.devices << self;
     for (auto it = m_devices.begin(); it != m_devices.end() && out.devices.size() < acp::MaxDevices; ++it) {

@@ -1317,9 +1317,10 @@ and the conversation's chat), this server carries the calls (`src/core/acp/apptu
 docs/CODE.md "The user's devices and their threads": every device lists every other device of the
 user with its threads and agents, and acts on them. On the server (GET info's feature `devices`):
 
-* `GET devices` → `{devices: [RemoteDevice]}`: this host (`kind: computer`; `app: false` while its
-  app does not run) and every device that publishes through it, each `{id, name, kind, online,
-  lastSeen, lastActive, features, scopes}` — `scopes` what the asking device may do there.
+* `GET devices` → `{devices: [RemoteDevice], you}`: this host (`kind: computer`; `app: false` while
+  its app does not run) and every device that publishes through it, each `{id, name, kind, online,
+  lastSeen, lastActive, features, scopes}` — `scopes` what the asking device may do there; `you` the
+  asking device's own id (one that publishes here finds itself among them).
 * `GET chats?device=<id>` and `POST chats/answer|send|start|stop|option|resume` with `"device"`: a
   publishing device's conversations (its last publication) and requests for it; without `device`,
   this host's app as before.

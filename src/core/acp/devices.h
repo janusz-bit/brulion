@@ -8,8 +8,9 @@
 //        ▲  POST devices/publish (a phone, the browser: what they run)
 //        └─ GET devices/inbox?wait= / POST devices/done (what others ask of them: a reverse channel)
 //
-//   GET  devices                 → {devices: [RemoteDevice]} — the host itself and every device that
-//                                  publishes through it, with what the asking device may do there
+//   GET  devices                 → {devices: [RemoteDevice], you?} — the host itself and every device
+//                                  that publishes through it, with what the asking device may do
+//                                  there; `you`: the asking device's own id
 //   POST devices/publish  DevicePublication → {}
 //   GET  devices/inbox?wait=S    → {requests: [InboxRequest]} — a long poll of the publishing device
 //   POST devices/done {id, ok, code?, message?} → {}
@@ -92,7 +93,10 @@ struct RemoteDevice {
 /// GET devices.
 struct RemoteDevices {
     QList<RemoteDevice> devices;
-    /// At most MaxDevices, a device listed twice once (the first).
+    /// The asking device's own id on the host ("" the host's app, or a host that does not say): a
+    /// device that publishes there finds itself among the devices by it.
+    QString you;
+    /// At most MaxDevices, a device listed twice once (the first); `you` an id or "".
     static RemoteDevices fromJson(const QJsonObject &o);
     QJsonObject toJson() const;
     friend bool operator==(const RemoteDevices &, const RemoteDevices &) = default;
