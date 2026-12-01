@@ -1682,8 +1682,10 @@ void AtramentView::applyJournalLook()
     look.todayWord = word("today", look.todayWord);
     look.yesterdayWord = word("yesterday", look.yesterdayWord);
     look.openAsPage = word("openAsPage", look.openAsPage);
-    look.promptToday = word("promptToday", look.promptToday);
-    look.promptDay = word("promptDay", look.promptDay);
+    look.promptTodayClick = word("promptTodayClick", look.promptTodayClick);
+    look.promptTodayTap = word("promptTodayTap", look.promptTodayTap);
+    look.promptDayClick = word("promptDayClick", look.promptDayClick);
+    look.promptDayTap = word("promptDayTap", look.promptDayTap);
     look.readOnlyToday = word("readOnlyToday", look.readOnlyToday);
     look.readOnlyDay = word("readOnlyDay", look.readOnlyDay);
     m_journal->entity.update(runtime().app,

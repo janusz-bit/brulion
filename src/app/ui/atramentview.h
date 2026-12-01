@@ -318,7 +318,7 @@ class AtramentView : public brulion::atrament::AtramentItem {
     // faint, accentText, accent, onAccent, neutralBadge, separator, hover, pressed, background
     // (colours), dateFamily, uiFamily, dateSize, todaySize, compactDateSize, captionSize,
     // buttonSize, badgeSize, lineHeightTight, gap, space2, space3, touchTarget, radius, iconSize,
-    // compact, touch, readOnly, today, yesterday, openAsPage, promptToday, promptDay, readOnlyToday,
+    // compact, touch, readOnly, today, yesterday, openAsPage, promptTodayClick / Tap, promptDayClick / Tap, readOnlyToday,
     // readOnlyDay). `streamHeader` / `streamFooter`: the QML items above and below the days. The
     // room the docked touch toolbar covers: `bottomInset`.
     // The page API above (editRow, editText, revealRow, rowTop, linkPoint, selectInEdited…) and the

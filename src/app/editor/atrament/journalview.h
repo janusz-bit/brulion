@@ -84,8 +84,11 @@ public:
         QString todayWord = QStringLiteral("Today");
         QString yesterdayWord = QStringLiteral("Yesterday");
         QString openAsPage = QStringLiteral("Open as page");
-        QString promptToday = QStringLiteral("What's on today? Click to start writing.");
-        QString promptDay = QStringLiteral("Nothing written on this day. Click to start writing.");
+        // A day without blocks: both words, the one of `touch` shown (a finger taps, a mouse clicks).
+        QString promptTodayClick = QStringLiteral("What's on today? Click to start writing.");
+        QString promptTodayTap = QStringLiteral("What's on today? Tap to start writing.");
+        QString promptDayClick = QStringLiteral("Nothing written on this day. Click to start writing.");
+        QString promptDayTap = QStringLiteral("Nothing written on this day. Tap to start writing.");
         QString readOnlyToday = QStringLiteral("Nothing written today yet.");
         QString readOnlyDay = QStringLiteral("Nothing written on this day.");
     };

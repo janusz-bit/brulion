@@ -68,10 +68,11 @@ EditorAtramentPage {
         today: qsTranslate("ContentJournalDay", "Today"),
         yesterday: qsTranslate("ContentJournalDay", "Yesterday"),
         openAsPage: qsTranslate("ContentJournalDay", "Open as page"),
-        promptToday: Theme.touchUi ? qsTranslate("ContentJournalDay", "What's on today? Tap to start writing.")
-                                   : qsTranslate("ContentJournalDay", "What's on today? Click to start writing."),
-        promptDay: Theme.touchUi ? qsTranslate("ContentJournalDay", "Nothing written on this day. Tap to start writing.")
-                                 : qsTranslate("ContentJournalDay", "Nothing written on this day. Click to start writing."),
+        // (Both: the view takes the one of `touch`.)
+        promptTodayTap: qsTranslate("ContentJournalDay", "What's on today? Tap to start writing."),
+        promptTodayClick: qsTranslate("ContentJournalDay", "What's on today? Click to start writing."),
+        promptDayTap: qsTranslate("ContentJournalDay", "Nothing written on this day. Tap to start writing."),
+        promptDayClick: qsTranslate("ContentJournalDay", "Nothing written on this day. Click to start writing."),
         readOnlyToday: qsTranslate("ContentJournalDay", "Nothing written today yet."),
         readOnlyDay: qsTranslate("ContentJournalDay", "Nothing written on this day.")
     })

@@ -1476,7 +1476,8 @@ at::AnyElement JournalView::prompt(int day, const DayInfo &info)
     const PageController *c = controller(day);
     const bool readOnly = l.readOnly || (c && c->readOnly());
     const QString text = readOnly ? (info.isToday ? l.readOnlyToday : l.readOnlyDay)
-                                  : (info.isToday ? l.promptToday : l.promptDay);
+                                  : info.isToday ? (l.touch ? l.promptTodayTap : l.promptTodayClick)
+                                                 : (l.touch ? l.promptDayTap : l.promptDayClick);
     const float x = m.contentX + m.gutter - l.space2;
     const float w = std::max(0.0f, (m.contentWidth > 0 ? m.contentWidth : 600.0f) - m.gutter + 2 * l.space2);
     const std::shared_ptr<const at::VectorIcon> icon = pageIcon(QStringLiteral("square-pen"));

@@ -244,6 +244,8 @@ struct Harness {
 class TestAtramentJournal : public QObject {
     Q_OBJECT
 private Q_SLOTS:
+    void promptForTheDevice_data();
+    void promptForTheDevice();
     void textColumnOfAWidth_data();
     void textColumnOfAWidth();
     void columnFollowsTheWindowsWidth();
@@ -1010,6 +1012,36 @@ void TestAtramentJournal::undoAndRedoInADay()
     QVERIFY(h.tw.simulateKeystrokes(u"ctrl-y"));
     h.tw.settle();
     QVERIFY(first->sourceText().contains(u"źdźbło"_s));
+}
+
+// A day without blocks prompts as the device is used: the look holds both words, the view takes the
+// one of its touch (a finger taps, a mouse clicks) — one decision, here.
+void TestAtramentJournal::promptForTheDevice_data()
+{
+    QTest::addColumn<bool>("touch");
+    QTest::addColumn<QString>("prompt");
+    QTest::newRow("a mouse") << false << u"Kliknij, aby pisać dziś"_s;
+    QTest::newRow("a finger") << true << u"Stuknij, aby pisać dziś"_s;
+}
+
+void TestAtramentJournal::promptForTheDevice()
+{
+    QFETCH(bool, touch);
+    QFETCH(QString, prompt);
+    Harness h;
+    h.journal.update(h.app, [touch](JournalView &j, at::Context<JournalView> &cx) {
+        JournalView::Look look;
+        look.touch = touch;
+        look.promptTodayClick = u"Kliknij, aby pisać dziś"_s;
+        look.promptTodayTap = u"Stuknij, aby pisać dziś"_s;
+        j.setLook(look, cx);
+    });
+    h.app.windows().front()->setAccessibilityEnabled(true);
+    h.tw.settle();
+    h.tw.draw();
+    const QString tree = str(h.app.windows().front()->accessibilityTree().dump());
+    QVERIFY2(tree.contains(prompt), qPrintable(tree));
+    QVERIFY2(!tree.contains(touch ? u"Kliknij"_s : u"Stuknij"_s), qPrintable(tree));
 }
 
 // The text column for a view's width (BlockEditor.qml's rule, once in C++): centred at the measure,

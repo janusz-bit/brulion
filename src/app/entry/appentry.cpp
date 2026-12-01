@@ -93,9 +93,10 @@ JournalView::Look journalLook(bool touch)
     look.todayWord = tr("Today");
     look.yesterdayWord = tr("Yesterday");
     look.openAsPage = tr("Open as page");
-    look.promptToday = touch ? tr("What's on today? Tap to start writing.") : tr("What's on today? Click to start writing.");
-    look.promptDay = touch ? tr("Nothing written on this day. Tap to start writing.")
-                           : tr("Nothing written on this day. Click to start writing.");
+    look.promptTodayTap = tr("What's on today? Tap to start writing.");
+    look.promptTodayClick = tr("What's on today? Click to start writing.");
+    look.promptDayTap = tr("Nothing written on this day. Tap to start writing.");
+    look.promptDayClick = tr("Nothing written on this day. Click to start writing.");
     look.readOnlyToday = tr("Nothing written today yet.");
     look.readOnlyDay = tr("Nothing written on this day.");
     return look;
