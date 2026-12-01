@@ -4303,6 +4303,12 @@ load rose from 4.5 to 16 during the run, so the spread is the machine's; the qui
 is close to the 3.31 s measured before the calculation and the table were drawn. (The first frames vary with
 the machine's load between runs: the sizes are the measure.)
 
+**At a lower load** (2026-12-01, 04:50 UTC, the same site and command with `--loads 7`; the load
+1.5 at the start, 18 at the end as other sessions' builds began): the first visit's first frame
+**3.35 s** median (max 3.56 s), 5.94 MB transferred; the repeat visit's **160 ms**, 0 bytes, four
+files from the service worker. The page's drawn rows cost nothing measurable against the 3.31 s
+before them; the spread of the run before was the machine's.
+
 ### Today's browser app by Qt module: what M5 takes out (2026-11-30)
 
 Step 3 of docs/ATRAMENT.md "M5 in the browser": today's `brulion.wasm` (`scripts/wasm-build.sh`,
