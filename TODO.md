@@ -135,6 +135,10 @@ item that gets done in the repository simply disappears from the list.
   platforms: no QtGui or QtQuick loaded on Linux and Android) and M5 (Qt Quick, QML, Controls, Svg
   and Pdf out of the build); each milestone's gate, the steps and what each step has not done yet
   are in docs/ATRAMENT.md ("Roadmap").
+* **The Android job builds the APK without Qt Quick** (scripts/atrament-android-app.sh) — then
+  `tst_scripts_atrament_android_keep` and R8's keep rules are checked against the libraries CI
+  packs, and the size and memory of M5 are measured there, not only on a desktop's emulator
+  (docs/ATRAMENT.md's M5 Android row).
 
 ### The new look
 
