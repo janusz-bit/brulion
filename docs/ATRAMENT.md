@@ -3852,11 +3852,21 @@ platform and fonts, no app core) — the app's native heap 18.2 MB against 10.9 
 scudo's secondary, 12.7 against 7.8; its small ones 5.6 against 4.2), its Java heap 12.9 against
 3.3 (Qt's Java classes and what ART makes of them), its PSS 62.9 against 42.8 MB: the 7.8 MB of
 large blocks are any window's on this platform (the framework's hwui, the fonts' 1.6 MB copied from
-the assets, the glyph atlas's 1 MB page), the app's core adds about 7 MB of native heap. heaptrack
+the assets, the glyph atlas's 1 MB page), the app's core adds about 7 MB of native heap (below: where). heaptrack
 of brulion-atrament's start on the desktop (the same core and notebook; peak 13.3 MB) names its
 largest: the CPU frame of the Wayland window 3.5 MB (gone on Android), the fonts 1.5, the atlas's
 page 1.0, the elements' arena 0.5, strings from UTF-8 (the notebook's files) 1.1 MB in 19 600
-blocks; nothing else above 0.4 MB. So under 60 MB asks for the Java side (Qt6Android.jar's 2.7 MB
+blocks; nothing else above 0.4 MB. By the deepest frame of ours in each stack at the peak (13.0
+MB): the Wayland window's frame 3.4; **a WebGPU device 3.1** — instance, adapter and device made at
+the start and kept after the window fell back to the CPU renderer ("the adapter cannot present to
+this window": Linux only, Android's APK has no WebGPU); the fonts 1.6; **the built-in extensions'
+sources 0.94** (`extensions::builtinExtensions`: every one of them read into a QString — UTF-16,
+twice its UTF-8 — at the start, whether it runs or not); the atlas's page 1.0; the arena 0.5; the
+scene 0.3; then the block model 0.17, the chats' secrets 0.16, the calendars 0.08, the search index
+0.08, the sync's network information 0.06 MB… So on Android the core's own heap is the fonts, the
+atlas, the arena and the scene (≈ 3.4 MB, any window's) plus ≈ 1 MB of the extensions' sources and
+small parts; the rest of the 7 MB over the gallery is Qt's and libc++'s own (QCoreApplication,
+static data) and the Workspace's index of the notebook. So under 60 MB asks for the Java side (Qt6Android.jar's 2.7 MB
 of dex, and the ~9.6 MB of Java heap the app has over the gallery) as much as for the native heap.
 **R8 on the app's Java** (2026-12-01, only this APK — the Qt Quick app's stays as it is until this
 entry replaces it): `scripts/atrament-android-keep.py` writes the keep rules from the classes the
