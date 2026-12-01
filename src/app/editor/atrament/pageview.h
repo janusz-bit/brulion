@@ -1283,6 +1283,7 @@ private:
     atrament::AnyElement databaseBoard(std::size_t row, quint64 key);
     atrament::AnyElement databaseCalendar(std::size_t row, quint64 key);
     atrament::Div inMono(atrament::Div &&d) const;
+    atrament::Div cardShell(float width) const;
     atrament::Div dayNumber(int number, bool today, bool inMonth) const;
     atrament::AnyElement databaseFrame(std::size_t row, quint64 uid, const QString &name, atrament::AnyElement inside);
     // Where a card is drawn: a gallery, a board's column `group` (its press a drag), the drag's ghost.

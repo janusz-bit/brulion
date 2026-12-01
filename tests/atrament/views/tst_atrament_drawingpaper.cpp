@@ -335,6 +335,20 @@ void TestAtramentDrawingPaper::newLookFromItsMap()
     }
     QVERIFY(rules > 5);
 
+    // By day: the rule multiplied into the cool paper.
+    Harness day;
+    DrawingPaperLook light = look;
+    light.dark = false;
+    light.ground = at::rgb(0xfbfcfd);
+    day.open(light);
+    const QString dayRule = QColor(brulion::drawing::displayRule(false, u"#fbfcfd")).name();
+    int dayRules = 0;
+    for (int y = 0; y < 600; ++y) {
+        const at::Pixel p = day.tw.pixel(780, y);
+        dayRules += QColor(p.r, p.g, p.b).name() == dayRule ? 1 : 0;
+    }
+    QVERIFY(dayRules > 5);
+
     Harness old;
     DrawingPaperLook off = look;
     off.newLook = false;

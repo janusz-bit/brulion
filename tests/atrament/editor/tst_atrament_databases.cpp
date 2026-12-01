@@ -34,7 +34,8 @@ std::shared_ptr<at::FontCollection> loadFonts()
     static std::shared_ptr<at::FontCollection> fonts = [] {
         auto f = std::make_shared<at::FontCollection>();
         const std::string dir = BRULION_SOURCE_DIR "/assets/fonts/";
-        for (const char *file : {"ui/BrulionInter-Regular.ttf", "ui/BrulionInter-Bold.ttf", "BrulionEmoji.ttf"})
+        for (const char *file : {"ui/BrulionInter-Regular.ttf", "ui/BrulionInter-Bold.ttf", "BrulionEmoji.ttf",
+                                 "ui/BrulionJetBrainsMono-Regular.ttf", "ui/BrulionJetBrainsMono-Bold.ttf"})
             f->addFontFile(dir + file);
         f->setFallbackFamilies({u"Brulion Emoji", u"Brulion Inter"});
         return f;
@@ -1182,7 +1183,7 @@ PageView::MediaLook newLook(bool on, bool dark = false)
     look.newLook = on;
     look.dark = dark;
     look.accent = at::rgb(0xff7a66);
-    look.monoFamily = u"Brulion Inter";
+    look.monoFamily = u"Brulion JetBrains Mono";
     look.border = at::rgb(0xff00ff);
     look.queryBackground = at::rgb(0x1c1c20);
     return look;
@@ -1219,6 +1220,16 @@ void TestAtramentDatabases::newLookCalendar()
     QVERIFY2(wrapped.height() > cut.height() * 1.8f, qPrintable(u"%1 vs %2"_s.arg(wrapped.height()).arg(cut.height())));
     QCOMPARE(todayNew, 2); // ("28")
     QCOMPARE(todayOld, 0);
+    // The numbers in the mono font: drawn otherwise than in the UI's.
+    PageView::MediaLook uiNumbers = newLook(true);
+    uiNumbers.monoFamily = u"Brulion Inter";
+    Harness mono(calendar, false, newLook(true)), ui(calendar, false, uiNumbers);
+    for (Harness *h : {&mono, &ui}) {
+        h->host.setFile(u"Lista.md"_s, Shopping);
+        h->results()->refresh();
+        QVERIFY(h->waitCards());
+    }
+    QVERIFY(!(mono.tw.lastScene()->primitives() == ui.tw.lastScene()->primitives()));
 }
 
 // The new look at night: a board's cards on Layer 3 with no line around them; by day their line.

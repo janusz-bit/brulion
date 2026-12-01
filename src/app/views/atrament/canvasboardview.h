@@ -21,6 +21,7 @@
 #include <functional>
 #include <memory>
 #include <optional>
+#include <utility>
 #include <vector>
 
 namespace brulion::canvasview {
@@ -99,6 +100,7 @@ private:
     void paintGroups(atrament::Window &window, const atrament::PathTransform &t);
     void paintEdges(atrament::Window &window, const atrament::PathTransform &t);
     atrament::Color tinted(const QString &canvasColor, atrament::Color fallback) const;
+    std::pair<atrament::Color, atrament::Color> groupColours(atrament::Color tint, bool selected) const;
     void paintBackground(atrament::Window &window, atrament::Rect frame, const QString &path, const QString &style);
 
     QPointer<canvasview::CanvasEditor> m_board;

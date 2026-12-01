@@ -85,11 +85,8 @@ QString nameOf(at::Color c)
 
 DrawingPaperLook DrawingPaperLook::fromMap(const QVariantMap &map)
 {
-    DrawingPaperLook look;
-    look.newLook = map.value(u"newLook"_s).toBool();
-    look.dark = map.value(u"dark"_s).toBool();
-    look.ground = colorAt(map, u"ground"_s, look.ground);
-    return look;
+    return {map.value(u"newLook"_s).toBool(), map.value(u"dark"_s).toBool(),
+            colorAt(map, u"ground"_s, DrawingPaperLook{}.ground)};
 }
 
 PaperShown paperShown(QStringView paper, bool dark, const DrawingPaperLook &look)

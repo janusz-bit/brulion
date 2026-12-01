@@ -629,6 +629,24 @@ at::Div PageView::cardActions(at::Div &&card, std::size_t row, quint64 uid, int 
                          group);
 }
 
+// A card's box: Layer 3 framed in the border, rounded (the new look at night: no line —
+// MediaLook::newLook).
+at::Div PageView::cardShell(float width) const
+{
+    const MediaLook &look = m_mediaLook;
+    return at::div()
+            .relative()
+            .w(width)
+            .flexCol()
+            .gap(4)
+            .pb(8)
+            .bg(look.queryBackground)
+            .border(1)
+            .borderColor(look.newLook && look.dark ? at::transparent() : look.border)
+            .rounded(look.radius)
+            .overflowHidden();
+}
+
 // A row's card (DatabaseView's Card): its cover (always in a gallery, else when it has one), its
 // headline, three details at most; a click opens the row, on a board (`group` its column) a press
 // drags it (databasedrag.cpp). The drag's ghost is its copy, nothing to click.
@@ -645,18 +663,7 @@ at::AnyElement PageView::databaseCard(std::size_t row, quint64 uid, int r, float
     const auto headline = renderedOnce(cache, 0, at.data(ViewResultModel::HeadlineRole).toString());
     const QString cover = model->rowCover(r);
     const QString colour = model->rowCoverColor(r);
-    at::Div card = at::div()
-                           .relative()
-                           .w(width)
-                           .flexCol()
-                           .gap(4)
-                           .pb(8)
-                           .bg(look.queryBackground)
-                           .border(1)
-                           // (The new look at night: Layer 3 on the page, no line — MediaLook::newLook.)
-                           .borderColor(look.newLook && look.dark ? at::transparent() : look.border)
-                           .rounded(look.radius)
-                           .overflowHidden();
+    at::Div card = cardShell(width);
     if (in != CardIn::Ghost)
         card = cardActions(std::move(card), row, uid, r, in == CardIn::Board ? group : -1);
     if (gallery || !cover.isEmpty() || !colour.isEmpty())

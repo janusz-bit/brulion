@@ -146,6 +146,19 @@ at::Color CanvasBoardView::tinted(const QString &canvasColor, at::Color fallback
     return c.isValid() ? at::Color{float(c.redF()), float(c.greenF()), float(c.blueF()), 1.0f} : fallback;
 }
 
+// A group's fill and line: its tint at 0.08 and the tint, else the sunken background at 0.55 and
+// the strong border — in the new look at night Layer 2 itself with no line (CanvasBoardLook::newLook)
+// —; the accent's line while selected.
+std::pair<at::Color, at::Color> CanvasBoardView::groupColours(at::Color tint, bool selected) const
+{
+    const bool coloured = tint.a > 0;
+    const bool shaded = m_look.newLook && m_look.dark && !coloured;
+    const at::Color fill = coloured ? tint.fadedBy(0.08f) : shaded ? m_look.sunken : m_look.sunken.fadedBy(0.55f);
+    if (selected)
+        return {fill, m_look.accent};
+    return {fill, coloured ? tint : shaded ? at::transparent() : m_look.strongBorder};
+}
+
 // A group's frame (CanvasCard.qml's groupFrame): its fill, its border; rounded as Theme.radiusLg in
 // canvas units (the world is scaled).
 void CanvasBoardView::paintGroups(at::Window &window, const at::PathTransform &t)
@@ -161,7 +174,6 @@ void CanvasBoardView::paintGroups(at::Window &window, const at::PathTransform &t
         const bool selected = nodes->data(i, CanvasNodeModel::SelectedRole).toBool();
         const QString color = nodes->data(i, CanvasNodeModel::ColorRole).toString();
         const at::Color tint = tinted(color, at::transparent());
-        const bool tinted = tint.a > 0;
         // (As Qt Quick draws a Rectangle without antialiasing in the scaled world: its outer and
         // its inner edges each on whole device pixels — a 1.5 px border is 1 or 2 by side.)
         const at::Point topLeft = t.apply({float(world.left()), float(world.top())});
@@ -172,10 +184,7 @@ void CanvasBoardView::paintGroups(at::Window &window, const at::PathTransform &t
         const at::Rect frame = at::Rect::fromXYWH(float(snapped.outer.x()), float(snapped.outer.y()),
                                                   float(snapped.outer.width()), float(snapped.outer.height()));
         const at::Edges border{float(snapped.top), float(snapped.right), float(snapped.bottom), float(snapped.left)};
-        // (The new look at night: Layer 2 with no line — CanvasBoardLook::newLook.)
-        const bool shaded = m_look.newLook && m_look.dark && !tinted;
-        const at::Color fill = tinted ? tint.fadedBy(0.08f) : shaded ? m_look.sunken : m_look.sunken.fadedBy(0.55f);
-        const at::Color line = selected ? m_look.accent : tinted ? tint : shaded ? at::transparent() : m_look.strongBorder;
+        const auto [fill, line] = groupColours(tint, selected);
         window.paintQuad(frame, at::Background::solid(fill), border, line, at::Corners::all(m_look.radius * t.scale));
         const QString background = nodes->data(i, CanvasNodeModel::BackgroundRole).toString();
         if (!background.isEmpty())
