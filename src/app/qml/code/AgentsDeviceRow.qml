@@ -6,8 +6,8 @@ import Brulion
 
 // AgentsDeviceRow — a row of Workspace.deviceThreads in Agenci's "Urządzenia" (the new look,
 // docs/REDESIGN.md "Agents" → "Your devices"): a device other than this one — its kind's icon, its
-// name, its connection in a word and a dot (green online, ink faint asleep, offline or its app
-// closed), its running and waiting counts; a click opens it to its threads, one the notebook offers
+// name, its connection's dot beside its word in the meta line (green online, ink faint asleep,
+// offline or its app closed), its running and waiting counts; a click opens it to its threads, one the notebook offers
 // that is not paired yet has "Sparuj" — or one of its threads while it is open (AgentsThreadRow).
 // This device's rows are not shown here: its threads are in "Czeka na Ciebie" / "Pracują".
 ColumnLayout {
@@ -66,19 +66,16 @@ ColumnLayout {
         visible: row.isDevice
         Layout.fillWidth: true
         text: row.deviceName
+        // (The connection's dot beside its word: green online, ink faint else; `subtitle` says it to
+        // a screen reader.)
         subtitle: row.countsText()
+        subtitleMarkup: "<font color=\"" + (row.connection === "online" ? Theme.success : Theme.fgFaint).toString()
+                        + "\">●</font> " + TextHelper.escapeHtml(row.countsText())
         subtitleColor: Theme.fgFaint
         iconName: row.deviceKind === "phone" ? "smartphone" : row.deviceKind === "browser" ? "globe" : "laptop"
         dense: true
         Accessible.description: row.connectionText()
         trailing: Row {
-            spacing: Theme.space2
-            BBadge {
-                anchors.verticalCenter: parent.verticalCenter
-                visible: row.connection !== "notPaired"
-                dot: true
-                variant: row.connection === "online" ? "success" : "neutral"
-            }
             BButton {
                 objectName: "agentsDevicePair"
                 visible: row.connection === "notPaired"
