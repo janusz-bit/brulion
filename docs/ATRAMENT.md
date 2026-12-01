@@ -4864,7 +4864,12 @@ the journal's, the page tree's and the list's tests. A text's runs are hashed on
 Measured (callgrind, `Window::draw` only): a keystroke's frames 182.0 M → 155.4 M instructions
 (−14.6 %) on TestPlatform; on Wayland with the WebGPU renderer (`bench_atrament_window`, 5 rounds
 interleaved) the UI thread's instructions a scroll step 4.34 M → 3.79 M (−13 %), the scene's
-3.58 M → 3.04 M; the times not compared — the machine at load 20–35.
+3.58 M → 3.04 M; the times not compared — the machine at load 20–35. Again at load 2.5–3.6 (5
+rounds interleaved, `taskset -c 0-11`; medians of the runs' medians, min–max): input to presented
+0.95 (0.85–1.17) → 0.78 (0.67–1.68) ms a scroll step (the target 0.7), the scene 0.60 → 0.47 ms,
+the present 0.36 → 0.30 ms; a keystroke in block 500 1.09 (1.00–2.08) → 1.11 (0.88–2.29) ms — no
+change beyond the runs' spread, still over its 0.6 ms target: its frame's other parts (the edited
+row, laid out every time, the rows' render and paint, the dispatch) are what is left.
 
 ### M5: QRhi out — what goes with the Qt host (inventory, GPU stream, 2026-11-30)
 
