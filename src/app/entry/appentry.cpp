@@ -5,6 +5,7 @@
 
 #include "journallistmodel.h"
 #include "journalview.h"
+#include "lookmap.h"
 #include "notebook/session.h"
 #include "pagecontroller.h"
 #include "workspace.h"
@@ -100,6 +101,20 @@ JournalView::Look journalLook(bool touch)
     return look;
 }
 
+// The days' text column as the Qt app's BlockEditor has it (textColumn: centred at Theme.measure,
+// Theme.space8 from the edges, space3 on a compact width), the touch UI's rows on touch.
+editor::atr::PageMetrics journalMetrics(bool touch)
+{
+    const views::atr::ThemeTokens tokens;
+    editor::atr::PageMetrics m;
+    m.measure = 680; // (Theme.measure: not among the tokens yet)
+    m.padding = tokens.space8;
+    m.compactPadding = tokens.space3;
+    m.compactBelow = 600; // (Theme.compactBreakpoint: the same)
+    m.touch = touch;
+    return m;
+}
+
 // The journal's days as ContentJournalDay sets them up: a controller per day over the Workspace,
 // the long date in the app's language.
 void hookJournal(JournalView &journal, shell::Workspace *workspace, const QString &locale)
@@ -156,6 +171,7 @@ AppEntry makeApp(std::shared_ptr<at::Platform> platform, AppStart start)
     state->journal.update(*entry.app, [&](JournalView &j, at::Context<JournalView> &cx) {
         hookJournal(j, state->workspace.get(), qs(entry.start.locale));
         j.setLook(journalLook(entry.start.touch), cx);
+        j.setPageStyle(journalMetrics(entry.start.touch), editor::atr::PagePalette{}, editor::atr::PageMetrics{}.gutter, cx);
     });
     entry.state = std::move(state);
     return entry;

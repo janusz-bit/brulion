@@ -2,6 +2,8 @@
 # C++, the journal (JournalView over JournalListModel) as the root view. No QML is loaded.
 qt_add_library(brulion_app_entry STATIC appentry.h appentry.cpp)
 target_include_directories(brulion_app_entry PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
+# (The theme's tokens, views/atrament/lookmap.h: a header; the views' library itself not linked.)
+target_include_directories(brulion_app_entry PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../views/atrament)
 target_link_libraries(brulion_app_entry
     PUBLIC Qt6::Core brulion_atrament_ui
     PRIVATE brulion_shell brulion_content brulion_editor_atrament brulion_editor_model brulion_core_notebook brulion_core_dates

@@ -273,6 +273,38 @@ private Q_SLOTS:
         QVERIFY(page.copySelection().value(u"text"_s).toString().isEmpty());
     }
 
+    // The journal's text column as the Qt app's (BlockEditor's rule, textColumn): a phone's keeps a
+    // margin from the screen's edges, a wide window's is centred at the measure.
+    void journalColumnFollowsTheWindow()
+    {
+        QTemporaryDir dir;
+        write(dir.filePath(u"Notatki/journals/%1.md"_s.arg(QDate::currentDate().addDays(-1).toString(Qt::ISODate))),
+              "- wczoraj: zażółć\n");
+        int fontLoads = 0;
+        auto platform = std::make_shared<at::TestPlatform>();
+        AppEntry entry = makeApp(platform, startIn(dir, &fontLoads));
+        at::TestWindow &window = platform->newWindow({360, 700}, 1);
+        const OpenedApp opened = openApp(entry, window);
+        opened.window->setAccessibilityEnabled(true);
+        const auto textX = [&]() -> float {
+            window.settle();
+            window.draw();
+            const at::AccessibilityTree &tree = opened.window->accessibilityTree();
+            for (const at::AccessibilityNode *n : tree.nodes())
+                if (n->name.find(u"wczoraj: zażółć") != std::u16string_view::npos && n->role == at::Role::Text)
+                    return n->bounds.origin.x;
+            return -1;
+        };
+        float x = -1;
+        QTRY_VERIFY_WITH_TIMEOUT((x = textX()) >= 0, 10000);
+        // A phone: 12 px from the edge, the gutter after it.
+        QVERIFY2(x >= 12 + 16 && x < 80, qPrintable(QString::number(x))); // (16: the gutter)
+        window.resize({1600, 700});
+        x = textX();
+        // A wide window: the column at (1600 − 680) / 2.
+        QVERIFY2(x > 460 && x < 540, qPrintable(QString::number(x)));
+    }
+
     // The notebook's folder is a file: nothing opens, the error says so.
     void notebookThatCannotOpen()
     {
