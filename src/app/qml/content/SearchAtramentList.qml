@@ -29,7 +29,9 @@ AtramentView {
         text: Theme.fg,
         muted: Theme.fgMuted,
         faint: Theme.fgFaint,
-        match: Theme.accentText,
+        // (A match bold in ink in the new look: coral is for "here", today and the main action only —
+        // DESIGN.md "One Warm Light".)
+        match: Theme.newLook ? Theme.fg : Theme.accentText,
         hover: Theme.bgHover,
         selected: Theme.bgSelected,
         pressed: Theme.bgPressed,
