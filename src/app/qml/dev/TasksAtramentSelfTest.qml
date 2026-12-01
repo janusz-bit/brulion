@@ -182,6 +182,19 @@ Item {
     function runSteps(): void {
         if (test.at())
             test.waitFor(test.list !== null && test.model.rowCount() > 0 && test.partRect(0, "row").height > 0)
+        // The new look switched on while the view lives (Settings → Appearance → New look) and off
+        // again: its filters (in one row on a phone in the new look) follow without a binding loop.
+        // (Not in a run with `--new-look`: that keeps the new look whatever the setting.)
+        if (test.at() && DevTools.newLook !== true) {
+            AppSettings.newLook = true
+            test.waitFor(Theme.newLook === true)
+        }
+        if (test.at() && DevTools.newLook !== true) {
+            AppSettings.newLook = false
+            test.waitFor(Theme.newLook === false)
+        }
+        if (test.at() && DevTools.newLook !== true)
+            test.check(Theme.newLook === false, "the new look switched on and off while the view lives")
         if (test.at()) {
             const listView = QmlCall.object(test.tasksView, "listView")
             test.check(listView === null || QmlCall.integer(QmlCall.get(listView, "count")) === 0,

@@ -238,7 +238,7 @@ FocusScope {
             Layout.leftMargin: root.chipsInOneRow ? 0 : root.toolbarMargin
             Layout.rightMargin: root.chipsInOneRow ? 0 : root.toolbarMargin
             Layout.preferredHeight: toolbarFlow.height
-            contentWidth: root.chipsInOneRow ? toolbarFlow.childrenRect.width + 2 * root.toolbarMargin : width
+            contentWidth: root.chipsInOneRow ? toolbarFlow.implicitWidth + 2 * root.toolbarMargin : width
             contentHeight: toolbarFlow.height
             flickableDirection: Flickable.HorizontalFlick
             boundsBehavior: Flickable.StopAtBounds

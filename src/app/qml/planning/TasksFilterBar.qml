@@ -130,7 +130,7 @@ ColumnLayout {
         objectName: "tasksFilterChips"
         Layout.fillWidth: true
         Layout.preferredHeight: chipFlow.height
-        contentWidth: root.chipsInOneRow ? chipFlow.childrenRect.width : width
+        contentWidth: root.chipsInOneRow ? chipFlow.implicitWidth : width
         contentHeight: chipFlow.height
         flickableDirection: Flickable.HorizontalFlick
         boundsBehavior: Flickable.StopAtBounds
