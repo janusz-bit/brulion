@@ -23,6 +23,8 @@
 #include <QBuffer>
 #include <QImage>
 #include <QImageWriter>
+#include <QMutex>
+#include <QThread>
 #include <QTest>
 
 #include <array>
@@ -934,9 +936,26 @@ void TestAtramentMedia::drawingFromItsProvider()
 {
     // A drawing's preview from its image provider (the app's image://drawing/…): in the theme's
     // version, at its own size (never enlarged), a click opening it.
-    QSize requested;
-    PictureCache::setImageProvider(u"testdrawing"_s, [&requested](const QString &id, QSize *size, const QSize &req) {
-        requested = req;
+    // The provider runs on the cache's reader thread (maybe still after the test, its state shared):
+    // what it was asked for is read under a lock. The first decode is at a side before the frame is
+    // measured, the frame's own follows; that one is slowed down so the test always sees the
+    // preview while it is still on its way.
+    struct Requests {
+        QMutex lock;
+        QSize last;
+    };
+    const auto requests = std::make_shared<Requests>();
+    const auto lastRequested = [requests] {
+        const QMutexLocker locked(&requests->lock);
+        return requests->last;
+    };
+    PictureCache::setImageProvider(u"testdrawing"_s, [requests](const QString &id, QSize *size, const QSize &req) {
+        if (req.width() >= 400)
+            QThread::msleep(150);
+        {
+            const QMutexLocker locked(&requests->lock);
+            requests->last = req;
+        }
         if (size)
             *size = QSize(400, 200);
         QImage picture(req.width(), req.width() / 2, QImage::Format_ARGB32);
@@ -958,7 +977,9 @@ void TestAtramentMedia::drawingFromItsProvider()
              qPrintable(u"%1 × %2"_s.arg(b.width()).arg(b.height())));
     at::Pixel p = h.tw.pixel(int(b.center().x), int(b.center().y));
     QVERIFY2(p.g > 150 && p.r < 60, qPrintable(u"%1 %2 %3"_s.arg(p.r).arg(p.g).arg(p.b)));
-    QVERIFY(requested.width() >= 400 && requested.width() == requested.height());
+    // Decoded at its frame's side at last (a square: the provider fits the picture into it).
+    QTRY_VERIFY2(lastRequested().width() >= 400 && lastRequested().width() == lastRequested().height(),
+                 qPrintable(u"%1 × %2"_s.arg(lastRequested().width()).arg(lastRequested().height())));
     QVariantMap clicked;
     h.page.update(h.app, [&](PageView &v, at::Context<PageView> &) {
         v.onEmbedClick = [&](int, const QVariantMap &embed) { clicked = embed; };
