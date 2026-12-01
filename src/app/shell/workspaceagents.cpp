@@ -232,6 +232,9 @@ WorkspaceAgents::WorkspaceAgents(Workspace *workspace, QObject *parent)
     m_devices->setThisDevice(deviceName(), deviceKind());
     m_devices->setHostChats([this] { return m_computerChats->chats(); });
     connect(m_computerChats, &ComputerChats::changed, m_devices, &DeviceDirectory::refresh);
+    // The devices the hosts relay are followed (and steered) as those hosts' apps are.
+    connect(m_devices, &DeviceDirectory::relayedChanged, this,
+            [this] { m_computerChats->setComputers(m_hostComputers + m_devices->relayed()); });
     m_publisher = new DevicePublisher(this);
     m_publisher->setTransport([this] { return transport(); });
     m_publisher->setKind(deviceKind());
@@ -757,7 +760,8 @@ void WorkspaceAgents::setAgents(const QList<AgentConfig> &agents)
         }
     }
     m_remoteProjects->setComputers(computers);
-    m_computerChats->setComputers(apps);
+    m_hostComputers = apps;
+    m_computerChats->setComputers(apps + m_devices->relayed());
     QList<DeviceDirectory::Host> hosts;
     for (const ComputerChats::Computer &c : std::as_const(apps))
         hosts.append({c.url, c.token, c.host.isEmpty() ? QUrl(c.url).host() : c.host, QString()});

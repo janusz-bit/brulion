@@ -77,6 +77,7 @@
 #include "acp/codehost.h"
 #include "acp/devices.h"
 #include "acp/remote.h"
+#include "computerchats.h"
 #include "types.h"
 
 #include <QHash>
@@ -100,7 +101,6 @@ class QTimer;
 
 namespace brulion::shell {
 
-class ComputerChats;
 class DeviceDirectory;
 class DevicePublisher;
 class RemoteProjects;
@@ -668,6 +668,8 @@ private:
     RemoteProjects *m_remoteProjects = nullptr;
     ComputerChats *m_computerChats = nullptr;
     DeviceDirectory *m_devices = nullptr;
+    QList<ComputerChats::Computer>
+            m_hostComputers; // the paired hosts' apps (ComputerChats has the relayed devices too)
     DevicePublisher *m_publisher = nullptr;
     /// The folder each thread's session works in (another one now: a new session there).
     QHash<QString, QString> m_threadFolders;

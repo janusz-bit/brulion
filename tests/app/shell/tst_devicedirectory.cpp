@@ -7,6 +7,7 @@
 #include "../../core/acp/fakehost.h"
 #include "devicedirectory.h"
 
+#include <QSignalSpy>
 #include <QTest>
 
 using namespace Qt::StringLiterals;
@@ -137,20 +138,21 @@ private Q_SLOTS:
         me.id = u"host"_s;
         me.name = u"nixos"_s;
         answer.devices = {me, relayed(u"dev_7"_s, u"Pixel Jadwigi"_s, 30)};
+        QSignalSpy relayed(&dir, &DeviceDirectory::relayedChanged);
         list.done(FakeHost::json(200, answer.toJson()));
-        // The relayed device's conversations asked for.
-        FakeHost::Pending chats = host.take();
-        QCOMPARE(chats.endpoint(), u"chats"_s);
-        QCOMPARE(chats.query().queryItemValue(u"device"_s), u"dev_7"_s);
-        acp::RemoteChats some;
-        some.revision = 4;
-        some.chats = {chat(u"Żółw"_s, u"asking"_s)};
-        chats.done(FakeHost::json(200, some.toJson()));
-        QTRY_VERIFY(dir.threads()->rowCount() >= 4);
+        // The relayed device: followed by ComputerChats as an address of its own (its host's).
+        QCOMPARE(relayed.count(), 1);
+        QCOMPARE(dir.relayed().size(), 1);
+        QCOMPARE(acp::deviceOf(QUrl(dir.relayed().first().url)), u"dev_7"_s);
+        QCOMPARE(dir.relayed().first().token, u"t1"_s);
+        QCOMPARE(dir.relayed().first().host, u"Pixel Jadwigi"_s);
+        QVERIFY(host.pending.isEmpty()); // (no polls of its own)
+        // Its conversations, as ComputerChats has them, under it.
+        dir.setHostChats([&dir] {
+            return QList<ComputerChats::Chat>{{chat(u"Żółw"_s, u"asking"_s), dir.relayed().first().url, u"Pixel"_s}};
+        });
+        dir.refresh();
         QCOMPARE(dir.threads()->waitingCount(), 1);
-        // Asked again in a long poll from that revision.
-        FakeHost::Pending again = host.take();
-        QCOMPARE(again.query().queryItemValue(u"since"_s), u"4"_s);
 
         // An older host: GET devices 404 — one device, not asked again soon.
         FakeHost old;

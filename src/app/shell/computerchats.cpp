@@ -18,9 +18,13 @@ namespace brulion::shell {
 
 namespace {
 
+/// A computer's address as typed, normalized — a device it relays keeps its "#device=<id>"
+/// (acp::deviceAddress(): its requests go to the computer, naming the device).
 QString baseOf(const QString &url)
 {
-    return acp::normalizeRemoteBase(url).toString();
+    const QUrl given(url);
+    const QUrl host = acp::normalizeRemoteBase(acp::hostAddressOf(given).toString());
+    return host.isEmpty() ? QString() : acp::deviceAddress(host, acp::deviceOf(given)).toString();
 }
 
 /// The shortest wait between two long polls (a computer that writes an answer changes ten times a
@@ -373,7 +377,8 @@ void ComputerChats::fetchPage(Poll *p, const QString &path)
 {
     sync::HttpTransport *t = transport();
     const QString key = path.toLower();
-    if (!t || p->fetching.contains(key))
+    // (A device the computer relays has no page there: its notebook's sync brings it.)
+    if (!t || p->fetching.contains(key) || !acp::deviceOf(QUrl(p->computer.url)).isEmpty())
         return;
     p->fetching.insert(key);
     const int generation = p->generation;

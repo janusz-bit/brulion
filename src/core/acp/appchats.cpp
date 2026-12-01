@@ -489,9 +489,8 @@ void fetchRemoteChats(sync::HttpTransport *transport, const QUrl &base, const QS
     QString endpoint = u"chats?since=%1&wait=%2"_s.arg(QString::number(since), QString::number(wait));
     if (!path.isEmpty())
         endpoint += u"&path="_s + queryValue(path);
-    if (!device.isEmpty())
-        endpoint += u"&device="_s + queryValue(device);
-    sync::HttpRequest request = remoteRequest("GET", base, endpoint, token, nullptr);
+    sync::HttpRequest request =
+            remoteRequest("GET", device.isEmpty() ? base : deviceAddress(base, device), endpoint, token, nullptr);
     request.timeoutMs += wait * 1000; // (the long poll's own wait)
     transport->send(request, [done](const sync::HttpResponse &response) {
         QJsonObject o;

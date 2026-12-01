@@ -126,8 +126,16 @@ struct RemoteError {
 /// The error of an answer (RemoteError::Kind::None for a 2xx answer that is a JSON object; the
 /// object in `object`).
 RemoteError remoteErrorOf(const sync::HttpResponse &response, QJsonObject *object = nullptr);
-/// A request of the host's API: `endpoint` under `base` (remoteUrl(), its query after "?"), the
-/// device's token ("" none), a JSON body (nullptr none), the time limits of every request.
+/// A device a host relays (acp/devices.h) as an address of its own: the host's with
+/// "#device=<id>". Every request to it (remoteRequest()) names the device — a GET in its query, a
+/// POST in its body — and goes to the host: so each of the requests below reaches a device too.
+QUrl deviceAddress(const QUrl &host, const QString &device);
+/// The device an address names ("" the host itself), and the host's address without it.
+QString deviceOf(const QUrl &address);
+QUrl hostAddressOf(const QUrl &address);
+/// A request of the host's API: `endpoint` under `base` (remoteUrl(), its query after "?"; a device's
+/// address names the device), the device's token ("" none), a JSON body (nullptr none), the time
+/// limits of every request.
 sync::HttpRequest remoteRequest(const QByteArray &method, const QUrl &base, const QString &endpoint,
                                 const QString &token, const QJsonObject *body);
 

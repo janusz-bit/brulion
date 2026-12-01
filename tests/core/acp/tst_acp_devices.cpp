@@ -257,6 +257,27 @@ private Q_SLOTS:
         QCOMPARE(got, publication().chats);
     }
 
+    void aDevicesAddress()
+    {
+        // A relayed device as an address of its own: every request goes to its host, naming it.
+        const QUrl phone = deviceAddress(Base, u"dev_7f3a"_s);
+        QCOMPARE(deviceOf(phone), u"dev_7f3a"_s);
+        QCOMPARE(hostAddressOf(phone), Base);
+        QCOMPARE(deviceOf(Base), QString());
+        FakeHost host;
+        postRemoteChat(&host, phone, u"tok"_s, u"chats/stop"_s, {{u"path"_s, u"AI/x.md"_s}},
+                       [](const RemoteError &) { });
+        FakeHost::Pending stop = host.take();
+        QVERIFY(!stop.request.url.hasFragment());
+        QCOMPARE(stop.endpoint(), u"chats/stop"_s);
+        QCOMPARE(stop.body(), (QJsonObject{{u"path"_s, u"AI/x.md"_s}, {u"device"_s, u"dev_7f3a"_s}}));
+        fetchRemoteChats(&host, phone, u"tok"_s, -1, 0, QString(), [](const RemoteChats &, const RemoteError &) { });
+        FakeHost::Pending list = host.take();
+        QVERIFY(!list.request.url.hasFragment());
+        QCOMPARE(list.query().queryItemValue(u"device"_s), u"dev_7f3a"_s);
+        QCOMPARE(list.query().queryItemValue(u"since"_s), u"-1"_s); // (the endpoint's own query kept)
+    }
+
     void theInboxLongPoll()
     {
         FakeHost host;
