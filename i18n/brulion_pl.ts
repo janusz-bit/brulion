@@ -8125,6 +8125,16 @@
         <source>The title could not be regenerated: %1</source>
         <translation>Nie udało się wygenerować tytułu: %1</translation>
     </message>
+    <message>
+        <location filename="../src/app/qml/code/CodeSidebar.qml" line="231"/>
+        <source>Agents</source>
+        <translation>Agenci</translation>
+    </message>
+    <message>
+        <location filename="../src/app/qml/code/CodeSidebar.qml" line="309"/>
+        <source>New conversation</source>
+        <translation>Nowa rozmowa</translation>
+    </message>
 </context>
 <context>
     <name>CodeSnoozeMenu</name>

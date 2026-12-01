@@ -227,7 +227,8 @@ Rectangle {
 
     color: Theme.bgSunken
     Accessible.role: Accessible.Pane
-    Accessible.name: qsTr("Projects")
+    // (The new look: Agenci, the AI agents' one destination — docs/REDESIGN.md.)
+    Accessible.name: Theme.newLook ? qsTr("Agents") : qsTr("Projects")
 
     // (The other computers' projects: asked for again when shown.)
     function refreshRemote(): void {
@@ -256,8 +257,9 @@ Rectangle {
             Layout.rightMargin: Theme.space2
             spacing: Theme.space1
             BText {
+                objectName: "codePanelName"
                 Layout.fillWidth: true
-                text: qsTr("Projects")
+                text: Theme.newLook ? qsTr("Agents") : qsTr("Projects")
                 font.weight: Theme.weightSemiBold
                 elide: Text.ElideRight
             }
@@ -291,6 +293,24 @@ Rectangle {
             placeholderText: qsTr("Filter threads")
             accessibleName: qsTr("Filter threads by title or branch")
             onSearch: (query) => sidebar.filter = query
+        }
+        // Agenci's one main action (the new look; the remake's mockup desktop-agents/chat-dark): a new
+        // conversation — the palette's New thread in the project shown or last used; with no project
+        // yet, the menu to add one.
+        BListItem {
+            id: newConversation
+            objectName: "codeNewConversation"
+            visible: Theme.newLook
+            Layout.fillWidth: true
+            Layout.leftMargin: Theme.space1
+            Layout.rightMargin: Theme.space1
+            Layout.bottomMargin: Theme.space1
+            iconName: "square-pen"
+            text: qsTr("New conversation")
+            onClicked: {
+                if (!CommandModel.run("code.newThread"))
+                    addMenu.popup(newConversation, 0, newConversation.height)
+            }
         }
 
         Flickable {
