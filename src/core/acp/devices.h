@@ -104,8 +104,8 @@ struct DevicePublication {
     DeviceKind kind = DeviceKind::Phone; ///< what the device is (one that cannot serve: a phone, the browser)
     bool active = true;
     QDateTime lastActive;
-    /// Which devices (their ids) may see, steer or start on this one's threads; one not named may
-    /// do nothing.
+    /// Which devices (their ids on the host) may see, steer or start on this one's threads; "*" every
+    /// device paired with the host that is not named; one not named (and no "*") may do nothing.
     QHash<QString, Scopes> allow;
     /// nullopt without the chats' revision; `allow` bounded to MaxDevices entries.
     static std::optional<DevicePublication> fromJson(const QJsonObject &o);

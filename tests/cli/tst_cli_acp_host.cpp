@@ -1642,6 +1642,17 @@ private Q_SLOTS:
                 QJsonDocument(QJsonObject{{u"device"_s, phoneId}, {u"path"_s, chat.path}}).toJson(), bearer(laptop));
         QCOMPARE(stop.status, 504);
         QCOMPARE(stop.json.value(u"error"_s).toObject().value(u"code"_s).toString(), u"device_asleep"_s);
+        // "*": what every device paired here may do there, one not named.
+        acp::DevicePublication every = p;
+        every.allow = {{u"*"_s, acp::Scopes(acp::Scope::See)}};
+        QCOMPARE(http("POST", u"devices/publish"_s, QJsonDocument(every.toJson()).toJson(), bearer(phone)).status, 200);
+        QCOMPARE(http("GET", u"chats?since=-1&device="_s + phoneId, {}, bearer(laptop)).status, 200);
+        QCOMPARE(http("POST", u"chats/stop"_s,
+                      QJsonDocument(QJsonObject{{u"device"_s, phoneId}, {u"path"_s, chat.path}}).toJson(),
+                      bearer(laptop))
+                         .status,
+                 403);
+        QCOMPARE(http("POST", u"devices/publish"_s, QJsonDocument(p.toJson()).toJson(), bearer(phone)).status, 200);
 
         // This host's own scopes: steer taken back from the laptop (it stays paired, sees still).
         const Result revoked = run(u"acp.revoke"_s, QJsonObject{{u"device"_s, laptopId}, {u"scope"_s, u"steer"_s}});

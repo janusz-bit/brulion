@@ -79,7 +79,7 @@ bool AcpDevices::knows(const QString &device) const
 
 acp::Scopes AcpDevices::allowed(const Asker &asker, const Device &d) const
 {
-    return asker.scopes & d.last.allow.value(asker.id);
+    return asker.scopes & d.last.allow.value(asker.id, d.last.allow.value(u"*"_s));
 }
 
 http::Response AcpDevices::list(const Asker &asker, acp::RemoteDevice self, const QHash<QString, QString> &paired) const
