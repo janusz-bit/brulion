@@ -1,4 +1,5 @@
 #include "ui/measuredlist.h"
+#include "text/textsystem.h"
 
 #include <algorithm>
 #include <cmath>
@@ -461,12 +462,15 @@ void MeasuredList::prepaint(Rect bounds, Window &window, App &app)
 
 void MeasuredList::fitAnchor(const Frame &f)
 {
-    // A new width: every height an estimate again; the anchor among the rows there are.
+    // A new width or other fonts (a font that came later): every height an estimate again; the
+    // anchor among the rows there are.
     ListHandle::State &st = *f.st;
-    if (st.width != f.inner.width()) {
+    const std::uint64_t fonts = f.app->textSystem().fonts().generation();
+    if (st.width != f.inner.width() || st.fonts != fonts) {
         if (st.width >= 0)
             m_extents->markAllEstimated();
         st.width = f.inner.width();
+        st.fonts = fonts;
     }
     if (st.anchorRow >= f.n) {
         st.anchorRow = f.n - 1;

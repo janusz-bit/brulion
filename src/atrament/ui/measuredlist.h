@@ -131,6 +131,7 @@ public:
         float anchorInto = 0; // from the anchor row's top to the view's top (may be < 0)
         float lastY = 0;      // the y the last frame drew
         float width = -1;     // the width the rows were measured at
+        std::uint64_t fonts = 0; // and the fonts' generation (FontCollection::generation())
         bool atEnd = false;   // scrolled to the end: the last row stays at the bottom
         bool atTop = true;    // scrolled to the very top (the header's): it stays there
         float leading = 0;    // the header's height (above row 0) and the footer's, last laid out

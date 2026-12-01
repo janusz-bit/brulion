@@ -97,6 +97,30 @@ struct Paragraphs {
     }
 };
 
+// Lines in Brulion Literata (a later font: Inter draws them until it comes), each its own row.
+struct LaterFontLines {
+    RowHeights heights{200, 10};
+    ListHandle handle;
+    AnyElement render(Window &, Context<LaterFontLines> &)
+    {
+        return div().sizeFull().child(list(u"lines", heights,
+                                           [](std::size_t i, Window &, App &) -> AnyElement {
+                                               return div().fontFamily(u"Brulion Literata").textSize(20).child(
+                                                       u"Wiersz " + std::u16string(1, char16_t(u'0' + i % 10)));
+                                           })
+                                              .trackScroll(handle)
+                                              .w(300)
+                                              .hFull());
+    }
+};
+
+std::shared_ptr<FontCollection> interOnly()
+{
+    auto f = std::make_shared<FontCollection>();
+    f->addFontFile(BRULION_SOURCE_DIR "/assets/fonts/ui/BrulionInter-Regular.ttf");
+    return f;
+}
+
 // Rows of 100 px but row 50: a part of `above` px (blue), a red stripe of 20, 60 px under it — a
 // journal day whose blocks above the one on screen are laid out anew.
 struct Parted {
@@ -141,6 +165,7 @@ private Q_SLOTS:
     void endOfTheList();
     void scrollToEnd();
     void newWidthMeasuresAgain();
+    void laterFontMeasuresAgain();
     void scrollToRow_data();
     void scrollToRow();
     void scrollToRowPart();
@@ -384,6 +409,63 @@ void TestAtramentList::newWidthMeasuresAgain()
     QVERIFY(!rows.isMeasured(10));
     QCOMPARE(rows.heightOf(10), wide);
     QCOMPARE(rows.heightOf(40), 24.0f);
+}
+
+// A font that comes later lays the rows out anew: the list's measured heights were the fallback's,
+// so the next frame measures the rows in view again (as the list with the font from the start
+// does) and the rows below them follow; the rows out of view are estimates until they are shown.
+void TestAtramentList::laterFontMeasuresAgain()
+{
+    const std::string literata = BRULION_SOURCE_DIR "/assets/fonts/ui/BrulionLiterata-Regular.ttf";
+    auto withLiterata = interOnly();
+    withLiterata->addFontFile(literata);
+    auto refPlatform = std::make_shared<TestPlatform>();
+    App ref(refPlatform, withLiterata);
+    TestWindow &refWindow = refPlatform->newWindow({400, 300}, 1);
+    Entity<LaterFontLines> refLines = ref.newEntity<LaterFontLines>();
+    ref.openWindow(refWindow, refLines);
+    refWindow.settle();
+    const float literataRow = refLines.read(ref).heights.heightOf(0);
+
+    auto platform = std::make_shared<TestPlatform>();
+    App app(platform, interOnly());
+    TestWindow &tw = platform->newWindow({400, 300}, 1);
+    Entity<LaterFontLines> lines = app.newEntity<LaterFontLines>();
+    app.openWindow(tw, lines);
+    tw.settle();
+    const RowHeights &rows = lines.read(app).heights;
+    const float interRow = rows.heightOf(0);
+    QVERIFY2(std::abs(interRow - literataRow) >= 1,
+             qPrintable(QStringLiteral("Inter %1, Literata %2").arg(interRow).arg(literataRow)));
+    // Further down: the rows at the top measured with the fallback, out of view.
+    lines.update(app, [](LaterFontLines &l, Context<LaterFontLines> &cx) {
+        l.handle.scrollToRow(100);
+        cx.notify();
+    });
+    tw.settle();
+    QVERIFY(rows.isMeasured(0));
+    QCOMPARE(rows.heightOf(100), interRow);
+
+    app.addFonts({FontFile{literata}});
+    QCOMPARE(tw.settle(), 1);
+    // The rows in view measured with the font, as the list that had it from the start; the view
+    // still on row 100.
+    QCOMPARE(lines.read(app).handle.anchorRow(), std::size_t(100));
+    for (std::size_t row = 100; row < 104; ++row) {
+        QVERIFY(rows.isMeasured(row));
+        QCOMPARE(rows.heightOf(row), literataRow);
+        QCOMPARE(rows.offsetOf(row + 1) - rows.offsetOf(row), literataRow);
+    }
+    // Measured with the fallback and out of view now: an estimate until it is shown again.
+    QVERIFY(!rows.isMeasured(0));
+    lines.update(app, [](LaterFontLines &l, Context<LaterFontLines> &cx) {
+        l.handle.scrollToTop();
+        cx.notify();
+    });
+    tw.settle();
+    QVERIFY(rows.isMeasured(0));
+    QCOMPARE(rows.heightOf(0), literataRow);
+    QCOMPARE(rows.offsetOf(3), 3 * literataRow);
 }
 
 void TestAtramentList::scrollToRow_data()
