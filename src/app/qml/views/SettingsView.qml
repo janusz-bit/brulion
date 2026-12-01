@@ -761,16 +761,22 @@ Item {
                ? qsTr("What your other devices may do with the threads of this one, through the computers it is paired with: see them, steer them (answer, approve, stop, write), start new ones on its agents.")
                : qsTr("The devices paired with this computer and what each may do with its threads and with those of the phones it passes on: see them, steer them (answer, approve, stop, write), start new ones on its agents.")
     }
-    /// A device's kind and connection in words: "Phone · Asleep".
-    function deviceDescription(kind: string, connection: string): string {
-        const what = kind === "phone" ? qsTr("Phone") : kind === "browser" ? qsTr("Browser") : qsTr("Computer")
+    /// A device's connection in words (its kind is its icon: deviceIcon()), as Agenci says it.
+    function deviceDescription(connection: string): string {
         switch (connection) {
-        case "online": return qsTr("%1 · Online").arg(what)
-        case "asleep": return qsTr("%1 · Asleep").arg(what)
-        case "offline": return qsTr("%1 · Offline").arg(what)
-        case "appClosed": return qsTr("%1 · Brulion is not open there").arg(what)
+        case "online": return qsTr("Online")
+        case "asleep": return qsTr("Asleep")
+        case "offline": return qsTr("Offline")
+        case "appClosed": return qsTr("Brulion is not open there")
         }
-        return what
+        return qsTr("Paired")
+    }
+    function deviceIcon(kind: string): string {
+        return kind === "phone" ? "smartphone" : kind === "browser" ? "globe" : "laptop"
+    }
+    /// The dot beside the connection's word: green online, ink faint else.
+    function deviceDot(connection: string): color {
+        return connection === "online" ? Theme.success : Theme.fgFaint
     }
     function deviceAccessText(i: int, field: string): string {
         return "" + AppController.routeText(Workspace.chats.deviceAccess[i], field)
@@ -805,14 +811,18 @@ Item {
         if (i >= Workspace.chats.deviceAccess.length)
             return root.noSettingRows
         const key = root.deviceAccessText(i, "key"), name = root.deviceAccessText(i, "name")
-        const description = root.deviceDescription(root.deviceAccessText(i, "kind"), root.deviceAccessText(i, "connection"))
+        const connection = root.deviceAccessText(i, "connection")
+        const description = root.deviceDescription(connection)
+        const icon = root.deviceIcon(root.deviceAccessText(i, "kind"))
+        const dot = root.deviceDot(connection)
         const unpairs = root.deviceAccessFlag(i, "unpairs")
         const checked = root.deviceChecked(i, key, 0)
         const options = root.deviceScopeChecks(key)
         const extras = unpairs ? root.deviceUnpairButton(key) : root.noSettingRows
         const rest = root.devicesRows(i + 1)
         return Js.insertedAt(rest, 0, { key: "deviceScopes", kind: "checks", title: name, description: description,
-                                        options: options, checked: checked, extras: extras })
+                                        icon: icon, dot: dot, inline: true, options: options, checked: checked,
+                                        extras: extras })
     }
     /// The name of the device of `key` in deviceAccess ("" none).
     function deviceNameOf(key: string): string {
@@ -4644,10 +4654,39 @@ Item {
                         objectName: "deviceAccess_" + deviceRow.index
                         Layout.fillWidth: true
                         spacing: Theme.space2
-                        ShellSettingRow {
+                        // Its kind's icon, its name, its connection's dot and word (as Agenci shows it), Unpair.
+                        RowLayout {
                             Layout.fillWidth: true
-                            title: deviceRow.deviceName
-                            description: root.deviceDescription(deviceRow.deviceKind, deviceRow.connection)
+                            spacing: Theme.space2
+                            BIcon {
+                                name: root.deviceIcon(deviceRow.deviceKind)
+                                size: Theme.iconSize
+                                color: Theme.fg
+                            }
+                            ColumnLayout {
+                                Layout.fillWidth: true
+                                spacing: 2
+                                BText {
+                                    Layout.fillWidth: true
+                                    text: deviceRow.deviceName
+                                    font.weight: Font.Medium
+                                    wrapMode: Text.Wrap
+                                }
+                                RowLayout {
+                                    spacing: 4
+                                    Rectangle {
+                                        implicitWidth: 6
+                                        implicitHeight: 6
+                                        radius: 3
+                                        color: root.deviceDot(deviceRow.connection)
+                                    }
+                                    BText {
+                                        text: root.deviceDescription(deviceRow.connection)
+                                        variant: "caption"
+                                        color: Theme.fgMuted
+                                    }
+                                }
+                            }
                             BButton {
                                 objectName: "deviceUnpair"
                                 size: "small"
@@ -4658,10 +4697,11 @@ Item {
                                 onClicked: root.askUnpairDevice(deviceRow.deviceKey, deviceRow.deviceName)
                             }
                         }
-                        // Its three scopes, wrapping on a narrow window (as the sidebar's entries).
+                        // Its three scopes: in one line on a computer, a column of touch-high rows on
+                        // a phone (nothing between them).
                         Flow {
                             Layout.fillWidth: true
-                            spacing: Theme.space2
+                            spacing: Theme.compact ? 0 : Theme.space5
                             Repeater {
                                 model: root.deviceScopeOptions
                                 delegate: BCheckBox {
@@ -4669,6 +4709,7 @@ Item {
                                     required property string value
                                     required text
                                     objectName: "deviceScope_" + scopeBox.value
+                                    width: Theme.compact ? parent.width : implicitWidth
                                     checked: AppController.routeFlag(deviceRow.modelData, scopeBox.value)
                                     onToggled: Workspace.chats.setDeviceScope(deviceRow.deviceKey, scopeBox.value, scopeBox.checked)
                                 }

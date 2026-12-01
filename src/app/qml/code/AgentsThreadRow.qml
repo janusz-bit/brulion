@@ -21,6 +21,8 @@ BListItem {
     required property string status
     /// Shown in its section (the list's Repeater gives every active thread to both sections).
     property bool shown: true
+    /// The "Czeka na Ciebie" chip while it asks (not in that section itself: its heading says so).
+    property bool chip: true
     property string current
 
     signal openRequested(string path, bool code)
@@ -54,7 +56,7 @@ BListItem {
     trailing: Row {
         BBadge {
             objectName: "agentsThreadWaiting"
-            visible: row.waitingForYou
+            visible: row.waitingForYou && row.chip
             text: qsTr("Waiting for you")
             variant: "agent"
         }

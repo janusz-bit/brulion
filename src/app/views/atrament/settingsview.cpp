@@ -32,6 +32,8 @@ constexpr ColorField<SettingsLook> kColors[] = {{"text", &SettingsLook::text},
                                                 {"field", &SettingsLook::field},
                                                 {"danger", &SettingsLook::danger},
                                                 {"dangerBg", &SettingsLook::dangerBg},
+                                                {"checkFill", &SettingsLook::checkFill},
+                                                {"checkMark", &SettingsLook::checkMark},
                                                 {"successBg", &SettingsLook::successBg},
                                                 {"successFg", &SettingsLook::successFg},
                                                 {"warningBg", &SettingsLook::warningBg},
@@ -151,6 +153,7 @@ SettingControl checksFrom(const QVariantMap &row)
         const QVariant value = option.value(u"value"_s);
         c.options.push_back({value, option.value(u"text"_s).toString(), listed.contains(value) != byUnchecked});
     }
+    c.inLine = row.value(u"inline"_s).toBool();
     return c;
 }
 
@@ -251,6 +254,20 @@ bool buttonFills(const SettingRow &r, const SettingButton &b)
     return b.variant != ButtonVariant::Ghost && !r.title.isEmpty();
 }
 
+// Words with a mark before them (a device's icon, its connection's dot), `gap` apart — the words
+// alone, as they were, without one.
+at::AnyElement marked(std::optional<at::AnyElement> mark, float gap, at::AnyElement words)
+{
+    if (!mark)
+        return words;
+    return at::div()
+            .flexRow()
+            .itemsCenter()
+            .gap(gap)
+            .child(std::move(*mark))
+            .child(at::div().flex1().minW(0).child(std::move(words)));
+}
+
 ButtonTone buttonTone(const SettingsLook &look, ButtonVariant variant)
 {
     switch (variant) {
@@ -306,6 +323,9 @@ SettingRow SettingRow::fromMap(const QVariantMap &row)
         r.extras.push_back(e);
     r.disabled = row.value(u"disabled"_s).toBool();
     r.busy = row.value(u"busy"_s).toBool();
+    r.icon = row.value(u"icon"_s).toString();
+    if (const QColor dot = row.value(u"dot"_s).value<QColor>(); dot.isValid())
+        r.dot = at::Color{float(dot.redF()), float(dot.greenF()), float(dot.blueF()), float(dot.alphaF())};
     if (const QVariant progress = row.value(u"progress"_s); progress.isValid())
         r.progress = std::clamp(progress.toFloat(), 0.0f, 1.0f);
     return r;
@@ -457,19 +477,28 @@ at::Div SettingsView::button(int row, const SettingButton &b)
             });
 }
 
-// The sidebar's entries: a check box each, two columns (compact: one).
+// The sidebar's entries: a check box each, two columns (compact: one) — or in one line (`inLine`:
+// compact a column of rows with nothing between them). A checked box's fill and mark are the look's
+// (the new look's ink).
 at::AnyElement SettingsView::checks(int row, const SettingChecks &c, at::Context<SettingsView> &cx)
 {
     const QString key = m_look.rows[std::size_t(row)].key;
-    at::Div grid = at::div().wFull().flexRow().flexWrap().gapY(8);
+    at::ControlLook boxLook = m_look.controls;
+    boxLook.trackOn = m_look.checkFill;
+    boxLook.knob = m_look.checkMark;
+    const bool column = m_look.compact || !c.inLine;
+    at::Div grid = at::div().wFull().flexRow().flexWrap().gapY(c.inLine ? 0 : 8);
     for (std::size_t i = 0; i < c.options.size(); ++i) {
         const SettingCheck &o = c.options[i];
         const QVariant value = o.value;
         std::move(grid).child(
                 at::div()
                         .relative()
-                        .w(at::Length::percent(m_look.compact ? 100 : 50))
-                        .pr(8)
+                        .when(column,
+                              [this, &c](at::Div &&d) {
+                                  return std::move(d).w(at::Length::percent(m_look.compact || c.inLine ? 100 : 50));
+                              })
+                        .pr(c.inLine && !column ? 24 : 8)
                         .child(m_parts.tracker(row, {Part::Option, int(i)}))
                         .child(at::checkBox(
                                 at::ElementId(u"check", std::uint64_t(row * 1000 + int(i))), o.checked, u16View(o.text),
@@ -477,7 +506,7 @@ at::AnyElement SettingsView::checks(int row, const SettingChecks &c, at::Context
                                                          at::Context<SettingsView> &) {
                                     v.act(u"toggle"_s, {{u"key"_s, key}, {u"value"_s, value}, {u"on"_s, on}});
                                 }),
-                                m_look.controls)));
+                                boxLook)));
     }
     return grid;
 }
@@ -615,13 +644,20 @@ at::Div SettingsView::words(int row)
                            .fontMedium()
                            .when(dangerWords(r.control),
                                  [this](at::Div &&d) { return std::move(d).textColor(m_look.danger); })
-                           .child(at::text(u16View(r.title))))
+                           .child(marked(r.icon.isEmpty() ? std::nullopt
+                                                          : std::optional<at::AnyElement>(editor::atr::iconElement(
+                                                                    r.icon, m_look.iconSize + 2, m_look.text)),
+                                         8, at::text(u16View(r.title)))))
             .when(!r.description.isEmpty(),
                   [this, &r](at::Div &&d) {
-                      return std::move(d).child(at::div()
-                                                        .textSize(m_look.smallSize)
-                                                        .textColor(m_look.muted)
-                                                        .child(at::text(u16View(r.description))));
+                      return std::move(d).child(
+                              at::div()
+                                      .textSize(m_look.smallSize)
+                                      .textColor(m_look.muted)
+                                      .child(marked(r.dot ? std::optional<at::AnyElement>(
+                                                                    at::div().size(6).flexShrink0().rounded(3).bg(*r.dot))
+                                                          : std::nullopt,
+                                                    4, at::text(u16View(r.description)))));
                   })
             .child(m_parts.tracker(row, Part::Text, false));
 }

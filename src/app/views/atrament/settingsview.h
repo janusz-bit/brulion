@@ -75,6 +75,9 @@ struct SettingCheck {
 };
 struct SettingChecks {
     std::vector<SettingCheck> options;
+    // In one line, wrapping (a device's scopes: Settings → AI → Devices; compact: a column of
+    // touch-high rows with nothing between them) instead of two columns.
+    bool inLine = false;
 };
 // An item of a list in order (the sidebar's sections) or of a row of buttons (the bottom
 // navigation's slots).
@@ -136,6 +139,8 @@ struct SettingRow {
     bool disabled = false;            // drawn faded, asking nothing (a choice, a switch, a button)
     std::optional<float> progress;    // a bar under the row, its share (0–1) filled
     bool busy = false;                // BSpinner at its end, turning
+    QString icon;                     // before its title ("": none; a device's kind)
+    std::optional<atrament::Color> dot; // before its description (a device's connection)
     // From one of the look's `rows`: {key, title, description, kind} and the kind's own — "switch"
     // {on}, "choice" {options: [{value, text, icon}], value}, "button" {text, icon, variant} (without
     // a title: the button alone), "swatches" {options: [{value, colour, label, icon}], value},
@@ -143,7 +148,8 @@ struct SettingRow {
     // [{value, text, icon}]},
     // "slots" {items: [{value, text, icon}]}, "field" {text, placeholder, icon, error, multiline, password}, "text"
     // (its words only, {tone: "danger"}; its extras at its end), "keys" {keys: [words], none}; any other kind a
-    // heading; any kind's `progress` (0–1), `busy`; any kind's `extra` {key, icon, label}: an icon button after it.
+    // heading; any kind's `progress` (0–1), `busy`; any kind's `extra` {key, icon, label}: an icon button after it;
+    // any kind's `icon` before its title and `dot` (a colour) before its description.
     static SettingRow fromMap(const QVariantMap &row);
 };
 
@@ -160,6 +166,10 @@ struct SettingsLook {
     atrament::Color field = atrament::rgb(0xffffff);        // a text field's: Theme.bgElevated
     atrament::Color danger = atrament::rgb(0xcf222e);       // an error's: Theme.danger
     atrament::Color dangerBg = atrament::rgba(0xcf222e1f);  // a destructive button's tint: Theme.dangerBg
+    // A checked box's fill and its mark (BCheckBox's: Theme.link and white; the new look's ink,
+    // Theme.primary under Theme.primaryFg — the focus blue is the focus ring's alone).
+    atrament::Color checkFill = atrament::rgb(0x3b5bdb);
+    atrament::Color checkMark = atrament::rgb(0xffffff);
     atrament::Color successBg = atrament::rgba(0x1a7f3726); // BBadge's tones: Theme.successBg / successText
     atrament::Color successFg = atrament::rgb(0x1a7f37);
     atrament::Color warningBg = atrament::rgba(0x9a670026); // Theme.warningBg / warningText

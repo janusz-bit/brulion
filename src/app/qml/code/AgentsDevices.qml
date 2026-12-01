@@ -47,6 +47,7 @@ ColumnLayout {
             id: waitingRow
             Layout.fillWidth: true
             shown: waitingRow.waitingForYou
+            chip: false
             current: devices.current
             onOpenRequested: (path, code) => devices.opened(path, code)
         }
@@ -72,7 +73,8 @@ ColumnLayout {
         Layout.fillWidth: true
         visible: Workspace.deviceThreads.otherDevices > 0
         text: qsTr("Devices")
-        action: qsTr("Manage devices")
+        // (A phone's drawer has room for the verb alone beside the heading's words.)
+        action: Theme.compact ? qsTr("Manage") : qsTr("Manage devices")
         onActionTriggered: AppController.navigate({ view: "settings", section: "extensions", group: "devices" })
     }
     Repeater {

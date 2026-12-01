@@ -810,12 +810,29 @@ void TestAtramentSettings::aDeviceRowWithItsDangerButton()
                                         item(u"start dev_7"_s, u"Zaczyna wątki"_s)}},
             {u"checked"_s, QStringList{u"see dev_7"_s}},
             {u"extras"_s, QVariantList{QVariantMap{{u"key"_s, u"deviceUnpair:dev_7"_s}, {u"text"_s, u"Odparuj"_s},
-                                                   {u"variant"_s, u"danger"_s}}}}};
+                                                   {u"variant"_s, u"danger"_s}}}},
+            {u"icon"_s, u"smartphone"_s},
+            {u"dot"_s, QColor(0x10, 0xc0, 0x40)},
+            {u"inline"_s, true}};
     QCOMPARE(buttonVariantNamed(u"danger"_s), ButtonVariant::Danger);
-    const QVariantMap look{{u"rows"_s, QVariantList{row}},
-                           {u"danger"_s, QColor(0xc0, 0x10, 0x10)},
-                           {u"dangerBg"_s, QColor(0xff, 0xe0, 0xe0)}};
+    QVariantMap look{{u"rows"_s, QVariantList{row}},
+                     {u"danger"_s, QColor(0xc0, 0x10, 0x10)},
+                     {u"dangerBg"_s, QColor(0xff, 0xe0, 0xe0)},
+                     {u"checkFill"_s, QColor(0x20, 0x24, 0x30)}};
     Harness h(look, {640, 400});
+    // Its connection's dot before its words; a checked box in the look's fill (the new look's ink).
+    QVERIFY(h.quadsIn(at::rgb(0x10c040), h.part(0, SettingsView::Part::Text)) > 0);
+    QVERIFY(h.quadsIn(at::rgb(0x202430), h.node(at::Role::CheckBox, u"Widzi wątki")->bounds) > 0);
+    QCOMPARE(h.quadsIn(at::rgb(0x202430), h.node(at::Role::CheckBox, u"Steruje nimi")->bounds), 0);
+    // In one line on a computer; on a phone a column, the rows touching.
+    const at::Rect see = h.node(at::Role::CheckBox, u"Widzi wątki")->bounds;
+    const at::Rect start = h.node(at::Role::CheckBox, u"Zaczyna wątki")->bounds;
+    QVERIFY2(std::abs(see.top() - start.top()) < 1, qPrintable(h.dump()));
+    look[u"compact"_s] = true;
+    Harness phone(look, {360, 600});
+    const at::Rect pSee = phone.node(at::Role::CheckBox, u"Widzi wątki")->bounds;
+    const at::Rect pSteer = phone.node(at::Role::CheckBox, u"Steruje nimi")->bounds;
+    QVERIFY2(std::abs(pSteer.top() - pSee.bottom()) < 1, qPrintable(phone.dump()));
     const at::AccessibilityNode *unpair = h.node(at::Role::Button, u"Odparuj");
     QVERIFY2(unpair, qPrintable(h.dump()));
     QVERIFY(h.quadsIn(at::rgb(0xffe0e0), unpair->bounds) > 0); // (its tint)

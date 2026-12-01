@@ -42,6 +42,8 @@ AtramentView {
         field: Theme.bgElevated,
         danger: Theme.dangerText,
         dangerBg: Theme.dangerBg,
+        checkFill: Theme.newLook ? Theme.primary : Theme.link,
+        checkMark: Theme.newLook ? Theme.primaryFg : Theme.dark ? Theme.bg : "#ffffff",
         successBg: Theme.successBg,
         successFg: Theme.successText,
         warningBg: Theme.warningBg,

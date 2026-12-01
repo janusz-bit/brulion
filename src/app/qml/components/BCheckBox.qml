@@ -41,7 +41,8 @@ T.CheckBox {
         x: 2
         y: control.topPadding + content.firstLineCenter - height / 2
         radius: Theme.radiusSm - 1
-        color: control.checkState !== Qt.Unchecked ? Theme.link : Theme.bgElevated
+        // (The new look: an ink fill — the focus blue is the focus ring's alone.)
+        color: control.checkState === Qt.Unchecked ? Theme.bgElevated : Theme.newLook ? Theme.primary : Theme.link
         border.width: control.checkState !== Qt.Unchecked ? 0 : 1.5
         border.color: control.hovered ? Theme.fgMuted : Theme.borderControl
         Behavior on color { ColorAnimation { duration: Theme.durationFast } }
@@ -51,7 +52,7 @@ T.CheckBox {
             // (No image for an unchecked box: rows of them in lists.)
             name: control.checkState === Qt.Unchecked ? "" : control.checkState === Qt.PartiallyChecked ? "minus" : "check"
             size: box.boxSize - 4
-            color: Theme.dark ? Theme.bg : "#ffffff"
+            color: Theme.newLook ? Theme.primaryFg : Theme.dark ? Theme.bg : "#ffffff"
             visible: control.checkState !== Qt.Unchecked
             scale: visible ? 1 : 0.6
             Behavior on scale { NumberAnimation { duration: Theme.durationFast; easing.type: Easing.OutBack } }
