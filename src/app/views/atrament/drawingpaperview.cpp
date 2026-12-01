@@ -2,6 +2,7 @@
 
 #include "drawingcanvas.h"
 #include "drawingrender.h"
+#include "lookmap.h"
 #include "picturecache.h"
 #include "scene/vectorpath.h"
 
@@ -74,7 +75,33 @@ bool rastered(const drawing::Stroke &e)
     return e.type == drawing::ElementType::Text || e.type == drawing::ElementType::Image;
 }
 
+// "#rrggbb" of an opaque colour.
+QString nameOf(at::Color c)
+{
+    return QColor::fromRgbF(c.r, c.g, c.b).name();
+}
+
 } // namespace
+
+DrawingPaperLook DrawingPaperLook::fromMap(const QVariantMap &map)
+{
+    DrawingPaperLook look;
+    look.newLook = map.value(u"newLook"_s).toBool();
+    look.dark = map.value(u"dark"_s).toBool();
+    look.ground = colorAt(map, u"ground"_s, look.ground);
+    return look;
+}
+
+PaperShown paperShown(QStringView paper, bool dark, const DrawingPaperLook &look)
+{
+    const bool plain = drawing::displayPaper(paper, false) == drawing::DefaultPaper;
+    if (!look.newLook || !plain || dark != look.dark)
+        return {drawing::displayPaper(paper, dark), drawing::displayRule(dark, paper)};
+    const QString ground = nameOf(look.ground);
+    // (At night the dark theme's rule, a blue grey on any near-black; by day the rule multiplied
+    // into the ground, as on white.)
+    return {ground, dark ? drawing::displayRule(true) : drawing::displayRule(false, ground)};
+}
 
 DrawingPaperView::DrawingPaperView(at::Context<DrawingPaperView> &cx, DrawingCanvas *canvas)
     : m_canvas(canvas)
@@ -168,12 +195,12 @@ void DrawingPaperView::paintPaper(at::Rect bounds, at::Window &window)
 {
     const DrawingCanvas::Layer layer = m_canvas->layer();
     const drawing::Drawing &d = *layer.drawing;
-    window.paintQuad(bounds, at::Background::solid(colorOf(drawingview::toQColor(drawing::displayPaper(d.paper, layer.dark)))),
-                     {}, {}, {});
+    const PaperShown shown = paperShown(d.paper, layer.dark, m_look);
+    window.paintQuad(bounds, at::Background::solid(colorOf(drawingview::toQColor(shown.paper))), {}, {}, {});
     const double spacing = d.background == drawing::Background::Lines ? drawing::LineSpacing : drawing::GridSpacing;
     if (d.background == drawing::Background::Plain || spacing * m_scale < 6)
         return;
-    const at::Color rule = colorOf(drawingview::toQColor(drawing::displayRule(layer.dark, d.paper)));
+    const at::Color rule = colorOf(drawingview::toQColor(shown.rule));
     const float dpr = window.scaleFactor();
     // (The device pixel a cosmetic line through its middle covers.)
     const auto snap = [dpr](double v) { return float(std::round(v * dpr) / dpr); };

@@ -44,9 +44,26 @@ std::vector<double> ruleOffsets(double from, double to, double spacing);
 // `exact` grown to whole device pixels at `dpr`.
 QRectF pixelBox(QRectF exact, double dpr);
 
+// The new look (Theme.newLook; DESIGN.md "Nocny 2": the note on Ground): the drawing's default
+// paper (white, or see-through) shown in the app's own light or dark takes the page's ground —
+// true black at night, cool paper by day — and its lines and grid the rule of that ground; a paper
+// of the drawing's own colour, a drawing shown in the other theme than the app's and the ink as
+// they are. Off, the paper as DrawingCanvas paints it.
 struct DrawingPaperLook {
-    static DrawingPaperLook fromMap(const QVariantMap &) { return {}; }
+    bool newLook = false;
+    bool dark = false;                               // the app's theme (Theme.dark)
+    atrament::Color ground = atrament::rgb(0xffffff); // Theme.bg
+
+    static DrawingPaperLook fromMap(const QVariantMap &look);
 };
+
+// The paper's and its rules' colours as shown ("#rrggbb"): drawing::displayPaper / displayRule of
+// `paper` shown `dark`, or the look's ground (above) and its rule. Pure.
+struct PaperShown {
+    QString paper;
+    QString rule;
+};
+PaperShown paperShown(QStringView paper, bool dark, const DrawingPaperLook &look);
 
 class DrawingPaperView {
 public:
@@ -60,7 +77,12 @@ public:
     DrawingPaperView &operator=(const DrawingPaperView &) = delete;
 
     atrament::AnyElement render(atrament::Window &window, atrament::Context<DrawingPaperView> &cx);
-    void setLook(DrawingPaperLook, atrament::Context<DrawingPaperView> &cx) { cx.notify(); }
+    void setLook(DrawingPaperLook look, atrament::Context<DrawingPaperView> &cx)
+    {
+        m_look = look;
+        cx.notify();
+    }
+    const DrawingPaperLook &look() const { return m_look; }
 
     std::function<void(const QString &action, const QVariantMap &args)> onAction;
 
@@ -88,6 +110,7 @@ private:
     const Paths &pathsOf(int index);
 
     QPointer<drawingview::DrawingCanvas> m_canvas;
+    DrawingPaperLook m_look;
     std::vector<QMetaObject::Connection> m_connections;
     QHash<QString, std::shared_ptr<Paths>> m_paths;
     struct Raster {

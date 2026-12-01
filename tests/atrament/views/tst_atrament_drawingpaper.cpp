@@ -8,6 +8,7 @@
 #include "drawingpaperview.h"
 
 #include "drawing/drawing.h"
+#include "drawing/palette.h"
 #include "drawing/svgwrite.h"
 #include "text/fonts.h"
 #include "ui/testplatform.h"
@@ -40,11 +41,14 @@ std::shared_ptr<at::FontCollection> loadFonts()
     return fonts;
 }
 
-QByteArray drawingFile()
+QByteArray drawingFile(brulion::drawing::Background background = brulion::drawing::Background::Lines,
+                       const QString &paper = {})
 {
     using namespace brulion::drawing;
     Drawing d;
-    d.background = Background::Lines;
+    d.background = background;
+    if (!paper.isEmpty())
+        d.paper = paper;
     Stroke r;
     r.type = ElementType::Rectangle;
     r.id = u"prostokat"_s;
@@ -101,10 +105,11 @@ struct Harness {
         canvas.render(&p, QSizeF(800, 600));
         return image;
     }
-    void open()
+    void open(const DrawingPaperLook &look = {})
     {
         canvas.setLayerElsewhere(true);
         view = app.newEntity<DrawingPaperView>(&canvas);
+        view.update(app, [&look](DrawingPaperView &v, at::Context<DrawingPaperView> &cx) { v.setLook(look, cx); });
         app.openWindow(tw, view);
         tw.settle();
     }
@@ -144,6 +149,9 @@ private Q_SLOTS:
     void canvasTransparentOverTheLayer();
     void followsTheCamera();
     void hiddenWhileEdited();
+    void newLookPaperOnTheGround_data();
+    void newLookPaperOnTheGround();
+    void newLookFromItsMap();
 };
 
 void TestAtramentDrawingPaper::vectorPaths()
@@ -260,6 +268,79 @@ void TestAtramentDrawingPaper::hiddenWhileEdited()
     h.canvas.select({u"napis"_s});
     h.canvas.deleteSelection();
     QCOMPARE(h.drawn().elementsDrawn(), 3);
+}
+
+// The new look (DrawingPaperLook::newLook): the default white paper shown in the app's own light
+// or dark takes the page's ground (Theme.bg: true black at night, cool paper by day), the rules
+// following it; a paper of the drawing's own colour, or a drawing shown in the other theme than
+// the app's, as before.
+void TestAtramentDrawingPaper::newLookPaperOnTheGround_data()
+{
+    QTest::addColumn<bool>("appDark");
+    QTest::addColumn<QString>("paper");
+    QTest::addColumn<QString>("theme");
+    QTest::addColumn<QString>("ground");
+    QTest::addColumn<QString>("shown");
+    QTest::newRow("night, white paper") << true << u"#ffffff"_s << u"auto"_s << u"#000000"_s << u"#000000"_s;
+    QTest::newRow("day, white paper") << false << u"#ffffff"_s << u"auto"_s << u"#fbfcfd"_s << u"#fbfcfd"_s;
+    QTest::newRow("night, see-through paper") << true << u"transparent"_s << u"auto"_s << u"#000000"_s << u"#000000"_s;
+    QTest::newRow("night, its own paper") << true << u"#fff3bf"_s << u"auto"_s << u"#000000"_s
+                                          << QColor(brulion::drawing::displayPaper(u"#fff3bf", true)).name();
+    QTest::newRow("a light drawing at night") << true << u"#ffffff"_s << u"light"_s << u"#000000"_s << u"#ffffff"_s;
+    QTest::newRow("a dark drawing by day") << false << u"#ffffff"_s << u"dark"_s << u"#fbfcfd"_s
+                                           << QColor(brulion::drawing::displayPaper(u"#ffffff", true)).name();
+}
+
+void TestAtramentDrawingPaper::newLookPaperOnTheGround()
+{
+    QFETCH(bool, appDark);
+    QFETCH(QString, paper);
+    QFETCH(QString, theme);
+    QFETCH(QString, ground);
+    QFETCH(QString, shown);
+    Harness h(drawingFile(brulion::drawing::Background::Plain, paper));
+    h.canvas.setAppDark(appDark);
+    h.canvas.setTheme(theme);
+    DrawingPaperLook look;
+    look.newLook = true;
+    look.dark = appDark;
+    const QColor g(ground);
+    look.ground = at::rgb(uint32_t(g.rgb() & 0xffffff));
+    h.open(look);
+    const at::Pixel p = h.tw.pixel(780, 580);
+    QCOMPARE(QColor(p.r, p.g, p.b).name(), shown);
+}
+
+// Lined paper on the night's ground: its rules as the dark theme's (not the ground's colour); the
+// old look (newLook off) the same picture as the canvas's whatever the other fields say.
+void TestAtramentDrawingPaper::newLookFromItsMap()
+{
+    const DrawingPaperLook look = DrawingPaperLook::fromMap(
+            {{u"newLook"_s, true}, {u"dark"_s, true}, {u"ground"_s, QColor(u"#000000"_s)}});
+    QVERIFY(look.newLook && look.dark);
+    QCOMPARE(look.ground, at::rgb(0x000000));
+    QVERIFY(!DrawingPaperLook::fromMap({}).newLook);
+
+    Harness lined;
+    lined.canvas.setAppDark(true);
+    lined.open(look);
+    QVERIFY(lined.drawn().rulesDrawn() > 5);
+    int rules = 0;
+    for (int y = 0; y < 600; ++y) {
+        const at::Pixel p = lined.tw.pixel(780, y);
+        if (QColor(p.r, p.g, p.b).name() == QColor(brulion::drawing::displayRule(true)).name())
+            ++rules;
+        else
+            QCOMPARE(QColor(p.r, p.g, p.b).name(), u"#000000"_s);
+    }
+    QVERIFY(rules > 5);
+
+    Harness old;
+    DrawingPaperLook off = look;
+    off.newLook = false;
+    const QImage ref = old.reference();
+    old.open(off);
+    QVERIFY(old.differing(ref, 48) < 50);
 }
 
 QTEST_MAIN(TestAtramentDrawingPaper)

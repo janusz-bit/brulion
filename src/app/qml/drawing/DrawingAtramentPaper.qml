@@ -13,6 +13,12 @@ AtramentView {
 
     view: "drawingpaper"
     enabled: false // (the canvas over it takes the pen, the fingers and the mouse)
-    viewLook: ({})
+    // (The new look, Theme.newLook — DESIGN.md "Nocny 2": the default white paper on the page's
+    // ground, true black at night, its rules following; the drawing's own colours as they are.)
+    viewLook: ({
+        newLook: Theme.newLook,
+        dark: Theme.dark,
+        ground: Theme.bg
+    })
     Accessible.ignored: true
 }
