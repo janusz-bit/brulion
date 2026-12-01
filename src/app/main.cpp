@@ -801,7 +801,9 @@ int main(int argc, char *argv[])
             if (brulion::shell::WorkspaceAgents::publishes()) {
                 brulion::shell::DevicePublisher *publisher = agents->publisher();
                 const QString shareToken = control->localShareGrant(u"Brulion on your other devices"_s);
-                publisher->setLive([control] { return control ? control->chatControl()->liveNow() : QJsonObject(); });
+                publisher->setLive([control](const QString &path) {
+                    return control ? control->chatControl()->liveNow(path) : QJsonObject();
+                });
                 publisher->setDispatch(
                         [control,
                          shareToken](const QString &method, const QJsonObject &params,

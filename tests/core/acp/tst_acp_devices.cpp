@@ -51,7 +51,22 @@ DevicePublication publication()
     p.lastActive = Now;
     p.allow.insert(u"host"_s, AllScopes);
     p.allow.insert(u"dev_laptop"_s, Scope::See);
+    RemoteChatDetail detail;
+    detail.path = chat.path;
+    detail.state = u"asking"_s;
+    detail.question.text = chat.question;
+    detail.question.options = {u"Tak"_s, u"Nie"_s};
+    p.details << detail;
     return p;
+}
+
+RemoteChatDetail detailOf(const QString &path)
+{
+    RemoteChatDetail d;
+    d.path = path;
+    d.state = u"running"_s;
+    d.partial = u"Piszę…"_s;
+    return d;
 }
 
 } // namespace
@@ -213,6 +228,75 @@ private Q_SLOTS:
         QCOMPARE(keys, (QStringList{u"*"_s, u"dev_ok"_s})); // (every device's rule kept, an odd id dropped)
     }
 
+    void aPublicationsDetailsBounded()
+    {
+        // The details of the conversations someone follows: MaxWatched at most, one per path, odd
+        // ones dropped.
+        DevicePublication p = publication();
+        p.details.clear();
+        for (int i = 0; i < MaxWatched + 3; ++i)
+            p.details << detailOf(u"AI/2026-12-01 Wątek "_s + QString::number(i) + u".md"_s);
+        QJsonObject json = p.toJson();
+        QJsonArray details = json.value(u"details"_s).toArray();
+        details.prepend(QJsonObject{{u"path"_s, u"../poza.md"_s}, {u"state"_s, u"running"_s}});
+        details.prepend(acp::toJson(detailOf(u"AI/2026-12-01 Wątek 1.md"_s)));
+        json.insert(u"details"_s, details);
+        const std::optional<DevicePublication> read = DevicePublication::fromJson(json);
+        QVERIFY(read);
+        QCOMPARE(read->details.size(), MaxWatched);
+        QCOMPARE(read->details.at(0).path, u"AI/2026-12-01 Wątek 1.md"_s);
+        QCOMPARE(read->details.at(1).path, u"AI/2026-12-01 Wątek 0.md"_s); // (the odd one dropped)
+        QCOMPARE(read->details.at(2).path, u"AI/2026-12-01 Wątek 2.md"_s); // (Wątek 1 twice: once)
+        // A publication without any (a device before them).
+        json.remove(u"details"_s);
+        QVERIFY(DevicePublication::fromJson(json)->details.isEmpty());
+    }
+
+    void whatOthersFollow_data()
+    {
+        QTest::addColumn<QJsonValue>("watch");
+        QTest::addColumn<QStringList>("read");
+        const QString a = u"AI/2026-12-01 Żółw.md"_s;
+        const QString b = u"AI/2026-12-01 Plan.md"_s;
+        QTest::newRow("two") << QJsonValue(QJsonArray{a, b}) << QStringList{a, b};
+        QTest::newRow("none") << QJsonValue() << QStringList();
+        QTest::newRow("not a conversation, twice")
+                << QJsonValue(QJsonArray{u"../x.md"_s, a, 7, a, u"Notatki/x.md"_s}) << QStringList{a};
+        QJsonArray many;
+        QStringList first;
+        for (int i = 0; i < MaxWatched + 2; ++i) {
+            const QString path = u"AI/W "_s + QString::number(i) + u".md"_s;
+            many << path;
+            if (i < MaxWatched)
+                first << path;
+        }
+        QTest::newRow("too many") << QJsonValue(many) << first;
+    }
+    void whatOthersFollow()
+    {
+        // The paths a host wants the details of (someone follows them), with its inbox's answer and
+        // a publication's.
+        QFETCH(QJsonValue, watch);
+        QFETCH(QStringList, read);
+        QJsonObject answer{{u"requests"_s, QJsonArray()}};
+        if (!watch.isUndefined() && !watch.isNull())
+            answer.insert(u"watch"_s, watch);
+        FakeHost host;
+        QStringList fromInbox{u"stale"_s};
+        fetchInbox(&host, Base, u"tok"_s, 1, [&](const QList<InboxRequest> &, const QStringList &w, const RemoteError &) {
+            fromInbox = w;
+        });
+        host.take().done(FakeHost::json(200, answer));
+        QCOMPARE(fromInbox, read);
+        QStringList fromPublish{u"stale"_s};
+        publishDevice(&host, Base, u"tok"_s, publication(), [&](const QStringList &w, const RemoteError &) {
+            fromPublish = w;
+        });
+        answer.remove(u"requests"_s);
+        host.take().done(FakeHost::json(200, answer));
+        QCOMPARE(fromPublish, read);
+    }
+
     void inboxRequests_data()
     {
         QTest::addColumn<QJsonObject>("json");
@@ -253,7 +337,7 @@ private Q_SLOTS:
         QCOMPARE(got, answer);
 
         // A publication.
-        publishDevice(&host, Base, u"tok"_s, publication(), [&](const RemoteError &e) { error = e; });
+        publishDevice(&host, Base, u"tok"_s, publication(), [&](const QStringList &, const RemoteError &e) { error = e; });
         FakeHost::Pending publish = host.take();
         QCOMPARE(publish.request.method, "POST"_ba);
         QCOMPARE(publish.endpoint(), u"devices/publish"_s);
@@ -304,7 +388,8 @@ private Q_SLOTS:
     {
         FakeHost host;
         QList<InboxRequest> got;
-        fetchInbox(&host, Base, u"tok"_s, 600, [&](const QList<InboxRequest> &r, const RemoteError &) { got = r; });
+        fetchInbox(&host, Base, u"tok"_s, 600,
+                   [&](const QList<InboxRequest> &r, const QStringList &, const RemoteError &) { got = r; });
         FakeHost::Pending poll = host.take();
         QCOMPARE(poll.endpoint(), u"devices/inbox"_s);
         QCOMPARE(poll.query().queryItemValue(u"wait"_s), QString::number(InboxWaitSeconds)); // (bounded)

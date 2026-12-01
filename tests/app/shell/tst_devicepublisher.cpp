@@ -18,15 +18,26 @@ namespace {
 const QString Nixos = u"http://nixos.tail1ea20e.ts.net:8790"_s;
 const QDateTime Now = QDateTime(QDate(2026, 12, 1), QTime(1, 0), QTimeZone::UTC);
 
-QJsonObject live(qint64 revision, const QString &state)
+const QString Zolw = u"AI/2026-12-01 Żółw.md"_s;
+
+/// chatLive's answer: the conversations, with the detail of `path` when it is one of them.
+QJsonObject live(qint64 revision, const QString &state, const QString &path = QString())
 {
     acp::RemoteChats chats;
     chats.revision = revision;
     acp::RemoteChat c;
-    c.path = u"AI/2026-12-01 Żółw.md"_s;
+    c.path = Zolw;
     c.name = u"Żółw"_s;
     c.state = state;
     chats.chats << c;
+    if (path == Zolw) {
+        acp::RemoteChatDetail d;
+        d.path = Zolw;
+        d.state = state;
+        d.question.text = u"Zapisać Zgoda.md?"_s;
+        d.question.options = {u"Allow"_s, u"Reject"_s};
+        chats.detail = d;
+    }
     return chats.toJson();
 }
 
@@ -65,7 +76,7 @@ private Q_SLOTS:
         p.setTransport([&host] { return &host; });
         p.setClock([] { return Now; });
         p.setKind(acp::DeviceKind::Phone);
-        p.setLive([&] { return live(revision, state); });
+        p.setLive([&](const QString &path) { return live(revision, state, path); });
         p.setAllow({{u"*"_s, acp::Scope::See | acp::Scope::Steer}});
         p.setActive(true, Now);
         p.setDispatch([&](const QString &method, const QJsonObject &params,
@@ -137,13 +148,57 @@ private Q_SLOTS:
         QVERIFY(host.pending.isEmpty()); // (two changes: one publication)
     }
 
+    void theDetailsOthersFollow()
+    {
+        // The host says which conversations someone follows (its inbox's answer, a publication's):
+        // their details published (the question's options, the answer being written) — of those
+        // this device has, none of a conversation gone.
+        FakeHost host;
+        DevicePublisher p;
+        p.setTransport([&host] { return &host; });
+        p.setClock([] { return Now; });
+        p.setLive([](const QString &path) { return live(5, u"asking"_s, path); });
+        p.setHosts({{Nixos, u"tok"_s}});
+        FakeHost::Pending first = host.take();
+        QVERIFY(acp::DevicePublication::fromJson(first.body())->details.isEmpty()); // (nobody follows)
+        first.done(FakeHost::json(200, {}));
+        const QString gone = u"AI/2026-11-30 Stary.md"_s;
+        host.take().done(FakeHost::json(200, {{u"requests"_s, QJsonArray()}, {u"watch"_s, QJsonArray{Zolw, gone}}}));
+        QTRY_VERIFY_WITH_TIMEOUT(std::ranges::any_of(host.pending, [](const FakeHost::Pending &r) {
+                                     return r.endpoint() == u"devices/publish";
+                                 }),
+                                 2000);
+        const auto again = std::ranges::find_if(host.pending, [](const FakeHost::Pending &r) {
+            return r.endpoint() == u"devices/publish";
+        });
+        const acp::DevicePublication pub = *acp::DevicePublication::fromJson(again->body());
+        QCOMPARE(pub.details.size(), 1);
+        QCOMPARE(pub.details.first().path, Zolw);
+        QCOMPARE(pub.details.first().question.options, (QStringList{u"Allow"_s, u"Reject"_s}));
+        QVERIFY(!pub.chats.detail); // (the details apart)
+
+        // Nobody follows any more (a publication's answer says so): none again.
+        FakeHost::Pending answered = *again;
+        host.pending.erase(again);
+        answered.done(FakeHost::json(200, {{u"watch"_s, QJsonArray()}}));
+        p.changed();
+        QTRY_VERIFY_WITH_TIMEOUT(std::ranges::any_of(host.pending, [](const FakeHost::Pending &r) {
+                                     return r.endpoint() == u"devices/publish";
+                                 }),
+                                 2000);
+        const auto last = std::ranges::find_if(host.pending, [](const FakeHost::Pending &r) {
+            return r.endpoint() == u"devices/publish";
+        });
+        QVERIFY(acp::DevicePublication::fromJson(last->body())->details.isEmpty());
+    }
+
     void anOlderHostLeftAlone()
     {
         FakeHost host;
         DevicePublisher p;
         p.setTransport([&host] { return &host; });
         p.setClock([] { return Now; });
-        p.setLive([] { return live(1, u"running"_s); });
+        p.setLive([](const QString &path) { return live(1, u"running"_s, path); });
         p.setHosts({{Nixos, u"tok"_s}});
         host.take().done(FakeHost::error(404, u"not_found"_s, u"Not found"_s));
         QVERIFY(host.pending.isEmpty()); // (no inbox asked of it)

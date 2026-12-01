@@ -103,9 +103,9 @@ public:
     static constexpr int LiveIntervalMs = 100;
     /// chatLive's revision now.
     qint64 revision() const { return m_revision; }
-    /// chatLive's answer now, none in full: what a phone that publishes its conversations sends its
-    /// hosts (devicepublisher.h).
-    QJsonObject liveNow() { return liveAnswer(QString()); }
+    /// chatLive's answer now, `path` in full ("" none): what a phone that publishes its conversations
+    /// sends its hosts (devicepublisher.h), with the detail of one another device follows.
+    QJsonObject liveNow(const QString &path = QString()) { return liveAnswer(path); }
 
     /// `method` is one of the chat's.
     static bool handles(const QString &method);

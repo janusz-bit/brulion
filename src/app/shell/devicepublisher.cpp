@@ -11,6 +11,7 @@ struct DevicePublisher::Link {
     bool old = false; // the host lists no devices (an older one): left alone until retryAt
     QDateTime retryAt;
     bool polling = false; // its inbox's long poll is on its way
+    QStringList watch;    // the conversations others follow there
 };
 
 DevicePublisher::DevicePublisher(QObject *parent)
@@ -68,7 +69,7 @@ void DevicePublisher::setHosts(const QList<Host> &hosts)
     for (const Host &h : hosts) {
         if (linkOf(h.url))
             continue;
-        auto *l = new Link{h, false, {}, false};
+        auto *l = new Link{h, false, {}, false, {}};
         m_links << l;
         publish(l);
     }
@@ -101,11 +102,31 @@ void DevicePublisher::changed()
         m_soon->start();
 }
 
+void DevicePublisher::setWatch(Link *l, const QStringList &watch)
+{
+    if (watch == l->watch)
+        return;
+    l->watch = watch;
+    changed();
+}
+
 acp::DevicePublication DevicePublisher::publication() const
 {
     acp::DevicePublication p;
-    if (m_live)
-        p.chats = acp::RemoteChats::fromJson(m_live()).value_or(acp::RemoteChats{});
+    if (m_live) {
+        p.chats = acp::RemoteChats::fromJson(m_live(QString())).value_or(acp::RemoteChats{});
+        p.chats.detail.reset();
+        QStringList followed; // (every host's, once)
+        for (const Link *l : m_links)
+            for (const QString &path : l->watch)
+                if (!followed.contains(path, Qt::CaseInsensitive) && followed.size() < acp::MaxWatched)
+                    followed << path;
+        for (const QString &path : std::as_const(followed)) {
+            const std::optional<acp::RemoteChats> with = acp::RemoteChats::fromJson(m_live(path));
+            if (with && with->detail && with->detail->path.compare(path, Qt::CaseInsensitive) == 0)
+                p.details << *with->detail;
+        }
+    }
     p.kind = m_kind;
     p.active = m_active;
     p.lastActive = m_lastActive;
@@ -120,26 +141,32 @@ void DevicePublisher::publish(Link *l)
         return;
     const std::weak_ptr<bool> alive = m_alive;
     const QString url = l->host.url;
-    acp::publishDevice(t, QUrl(url), l->host.token, publication(), [this, alive, url](const acp::RemoteError &e) {
-        Link *link = alive.expired() ? nullptr : linkOf(url);
-        if (!link)
-            return;
-        if (e.status == 404) { // (an older host: no devices there)
-            link->old = true;
-            link->retryAt = m_now().addMSecs(RetryOldMs);
-            return;
-        }
-        link->old = false;
-        if (e.failed()) {
-            QTimer::singleShot(RetryMs, this, [this, alive, url] {
-                if (Link *again = alive.expired() ? nullptr : linkOf(url))
-                    publish(again);
-            });
-            return;
-        }
-        if (!link->polling)
-            pollInbox(link);
-    });
+    acp::publishDevice(t, QUrl(url), l->host.token, publication(),
+                       [this, alive, url](const QStringList &watch, const acp::RemoteError &e) {
+                           if (Link *link = alive.expired() ? nullptr : linkOf(url))
+                               published(link, watch, e);
+                       });
+}
+
+void DevicePublisher::published(Link *l, const QStringList &watch, const acp::RemoteError &e)
+{
+    if (e.status == 404) { // (an older host: no devices there)
+        l->old = true;
+        l->retryAt = m_now().addMSecs(RetryOldMs);
+        return;
+    }
+    l->old = false;
+    if (e.failed()) {
+        const std::weak_ptr<bool> alive = m_alive;
+        QTimer::singleShot(RetryMs, this, [this, alive, url = l->host.url] {
+            if (Link *again = alive.expired() ? nullptr : linkOf(url))
+                publish(again);
+        });
+        return;
+    }
+    setWatch(l, watch);
+    if (!l->polling)
+        pollInbox(l);
 }
 
 void DevicePublisher::pollInbox(Link *l)
@@ -151,18 +178,24 @@ void DevicePublisher::pollInbox(Link *l)
     const std::weak_ptr<bool> alive = m_alive;
     const QString url = l->host.url;
     acp::fetchInbox(t, QUrl(url), l->host.token, acp::InboxWaitSeconds,
-                    [this, alive, url](const QList<acp::InboxRequest> &requests, const acp::RemoteError &e) {
-                        Link *link = alive.expired() ? nullptr : linkOf(url);
-                        if (!link)
-                            return;
-                        link->polling = false;
-                        if (e.failed())
-                            return; // (asked again with the next publication)
-                        for (const acp::InboxRequest &r : requests)
-                            handle(link, r);
-                        if (!link->polling)
-                            pollInbox(link);
+                    [this, alive, url](const QList<acp::InboxRequest> &requests, const QStringList &watch,
+                                       const acp::RemoteError &e) {
+                        if (Link *link = alive.expired() ? nullptr : linkOf(url))
+                            polled(link, requests, watch, e);
                     });
+}
+
+void DevicePublisher::polled(Link *l, const QList<acp::InboxRequest> &requests, const QStringList &watch,
+                             const acp::RemoteError &e)
+{
+    l->polling = false;
+    if (e.failed())
+        return; // (asked again with the next publication)
+    setWatch(l, watch);
+    for (const acp::InboxRequest &r : requests)
+        handle(l, r);
+    if (!l->polling)
+        pollInbox(l);
 }
 
 void DevicePublisher::handle(Link *l, const acp::InboxRequest &request)

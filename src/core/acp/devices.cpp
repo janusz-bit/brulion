@@ -221,6 +221,16 @@ std::optional<DevicePublication> DevicePublication::fromJson(const QJsonObject &
     for (auto it = allow.begin(); it != allow.end() && p.allow.size() < MaxDevices; ++it)
         if (validId(it.key()) || it.key() == u"*")
             p.allow.insert(it.key(), scopesOf(it.value()));
+    QSet<QString> paths;
+    for (const QJsonValue &v : o.value("details"_L1).toArray()) {
+        if (p.details.size() >= MaxWatched)
+            break;
+        std::optional<RemoteChatDetail> d = remoteChatDetailFromJson(v.toObject());
+        if (!d || paths.contains(d->path.toLower()))
+            continue;
+        paths.insert(d->path.toLower());
+        p.details << std::move(*d);
+    }
     return p;
 }
 
@@ -235,6 +245,12 @@ QJsonObject DevicePublication::toJson() const
     for (auto it = allow.begin(); it != allow.end(); ++it)
         a.insert(it.key(), QJsonArray::fromStringList(scopeNames(it.value())));
     o.insert(u"allow"_s, a);
+    if (!details.isEmpty()) {
+        QJsonArray list;
+        for (const RemoteChatDetail &d : details)
+            list << acp::toJson(d);
+        o.insert(u"details"_s, list);
+    }
     return o;
 }
 
@@ -265,14 +281,37 @@ void fetchRemoteDevices(sync::HttpTransport *transport, const QUrl &base, const 
                     });
 }
 
-void publishDevice(sync::HttpTransport *transport, const QUrl &base, const QString &token,
-                   const DevicePublication &publication, std::function<void(const RemoteError &)> done)
+QStringList watchedFrom(const QJsonObject &answer)
 {
-    postRemoteChat(transport, base, token, u"devices/publish"_s, publication.toJson(), std::move(done));
+    QStringList out;
+    QSet<QString> seen;
+    for (const QJsonValue &v : answer.value("watch"_L1).toArray()) {
+        if (out.size() >= MaxWatched)
+            break;
+        const QString path = v.toString();
+        if (!isRemoteChatPath(path) || seen.contains(path.toLower()))
+            continue;
+        seen.insert(path.toLower());
+        out << path;
+    }
+    return out;
+}
+
+void publishDevice(sync::HttpTransport *transport, const QUrl &base, const QString &token,
+                   const DevicePublication &publication,
+                   std::function<void(const QStringList &, const RemoteError &)> done)
+{
+    const QJsonObject body = publication.toJson();
+    transport->send(remoteRequest("POST", base, u"devices/publish"_s, token, &body),
+                    [done](const sync::HttpResponse &response) {
+                        QJsonObject o;
+                        const RemoteError e = remoteErrorOf(response, &o);
+                        done(e.failed() ? QStringList() : watchedFrom(o), e);
+                    });
 }
 
 void fetchInbox(sync::HttpTransport *transport, const QUrl &base, const QString &token, int waitSeconds,
-                std::function<void(const QList<InboxRequest> &, const RemoteError &)> done)
+                std::function<void(const QList<InboxRequest> &, const QStringList &, const RemoteError &)> done)
 {
     const int wait = std::clamp(waitSeconds, 0, InboxWaitSeconds);
     sync::HttpRequest request =
@@ -288,7 +327,7 @@ void fetchInbox(sync::HttpTransport *transport, const QUrl &base, const QString 
             if (std::optional<InboxRequest> r = InboxRequest::fromJson(v.toObject()))
                 requests << std::move(*r);
         }
-        done(e.failed() ? QList<InboxRequest>() : requests, e);
+        done(e.failed() ? QList<InboxRequest>() : requests, e.failed() ? QStringList() : watchedFrom(o), e);
     });
 }
 

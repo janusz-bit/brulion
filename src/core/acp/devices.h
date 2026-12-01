@@ -11,8 +11,11 @@
 //   GET  devices                 → {devices: [RemoteDevice], you?} — the host itself and every device
 //                                  that publishes through it, with what the asking device may do
 //                                  there; `you`: the asking device's own id
-//   POST devices/publish  DevicePublication → {}
-//   GET  devices/inbox?wait=S    → {requests: [InboxRequest]} — a long poll of the publishing device
+//   POST devices/publish  DevicePublication → {watch}
+//   GET  devices/inbox?wait=S    → {requests: [InboxRequest], watch} — a long poll of the publishing
+//                                  device; `watch` (both answers): the conversations others follow
+//                                  now, whose details it publishes (the question's options, the
+//                                  answer being written) — the poll answered at once when it grows
 //   POST devices/done {id, ok, code?, message?} → {}
 //
 // A host without the feature `devices` (v0.35.0) is one device, asked GET chats as before. The
@@ -48,6 +51,8 @@ inline constexpr qint64 OnlineMs = 2 * 60 * 1000;
 inline constexpr qint64 AsleepMs = 24 * 60 * 60 * 1000;
 /// How long a request to a publishing device waits for its `done` (then 504 "device_asleep").
 inline constexpr int InboxWaitSeconds = 25;
+/// The conversations of one device others follow at once (their details published), at most.
+inline constexpr int MaxWatched = 8;
 
 enum class DeviceKind : quint8 { Computer, Phone, Browser };
 QString deviceKindName(DeviceKind kind);
@@ -111,7 +116,11 @@ struct DevicePublication {
     /// Which devices (their ids on the host) may see, steer or start on this one's threads; "*" every
     /// device paired with the host that is not named; one not named (and no "*") may do nothing.
     QHash<QString, Scopes> allow;
-    /// nullopt without the chats' revision; `allow` bounded to MaxDevices entries.
+    /// The details of the conversations others follow (the host's `watch`), the one of a path given
+    /// to the device that asks GET chats?path= of it.
+    QList<RemoteChatDetail> details;
+    /// nullopt without the chats' revision; `allow` bounded to MaxDevices entries, `details` to
+    /// MaxWatched (one per path, odd ones dropped).
     static std::optional<DevicePublication> fromJson(const QJsonObject &o);
     QJsonObject toJson() const;
     friend bool operator==(const DevicePublication &, const DevicePublication &) = default;
@@ -131,13 +140,19 @@ struct InboxRequest {
 /// GET devices.
 void fetchRemoteDevices(sync::HttpTransport *transport, const QUrl &base, const QString &token,
                         std::function<void(const RemoteDevices &devices, const RemoteError &error)> done);
-/// POST devices/publish.
+/// The conversations a host's answer says others follow (`watch`): paths of conversations, each once,
+/// MaxWatched at most.
+QStringList watchedFrom(const QJsonObject &answer);
+/// POST devices/publish: done with the conversations others follow now.
 void publishDevice(sync::HttpTransport *transport, const QUrl &base, const QString &token,
-                   const DevicePublication &publication, std::function<void(const RemoteError &error)> done);
+                   const DevicePublication &publication,
+                   std::function<void(const QStringList &watch, const RemoteError &error)> done);
 /// GET devices/inbox?wait=: what others ask of this device (a long poll, `waitSeconds` at most
-/// InboxWaitSeconds).
+/// InboxWaitSeconds), and the conversations they follow now.
 void fetchInbox(sync::HttpTransport *transport, const QUrl &base, const QString &token, int waitSeconds,
-                std::function<void(const QList<InboxRequest> &requests, const RemoteError &error)> done);
+                std::function<void(const QList<InboxRequest> &requests, const QStringList &watch,
+                                   const RemoteError &error)>
+                        done);
 /// POST devices/done: request `id` done (`error` none) or refused with the host's words.
 void reportInboxDone(sync::HttpTransport *transport, const QUrl &base, const QString &token, const QString &id,
                      const RemoteError &error, std::function<void(const RemoteError &error)> done);
