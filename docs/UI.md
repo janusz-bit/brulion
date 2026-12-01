@@ -1472,7 +1472,8 @@ mode (`AppSettings.appMode`: "notes" | "code") switches on the rail's first butt
 `code` icon in Notes mode, `notebook-pen` in Code mode; "Code mode" / "Notes mode", in the drawer
 "Code" / "Notes"; in the new look none: Agenci, `railAgents`, after the views opens Code mode and
 is selected there, the views staying in both modes — one clicked in Code mode goes back to Notes
-mode), the palette's `mode.code` / `mode.notes` and Settings → Extensions → Code mode
+mode; its panel is named Agents, its one main action New conversation, `codeNewConversation`: the
+palette's New thread, with no project yet the menu to add one), the palette's `mode.code` / `mode.notes` and Settings → Extensions → Code mode
 (`codeSettings`: the mode `appModeSetting`, "Open in" `codePreferredEditorSetting` — the editors found,
 the custom command, the file manager —, the custom command `codeEditorSetting`, "New threads work"
 `codeNewThreadEnvSetting` (As t3.json says / Local / New worktree), the branch prefix

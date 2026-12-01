@@ -11635,6 +11635,32 @@ void checkAppearance(QQmlApplicationEngine *engine, QQuickWindow *window, AppCon
             check(agents && activate(agents) && waitFor([&] { return settings->appMode() == u"code"_s; })
                           && shownItem(u"sidebarNav_calendar"_s) != nullptr,
                   "Agenci opens Code mode, the rail's views stay");
+            // Agenci's panel (the remake's review; mockup desktop-agents/chat-dark): named Agenci, not
+            // Projects, its one main action a new conversation — a new thread's route, or with no
+            // project yet the menu to add one.
+            {
+                QQuickItem *newConversation = shownItem(u"codeNewConversation"_s);
+                const QString agentsName = QCoreApplication::translate("CodeSidebar", "Agents");
+                QQuickItem *panelName = shownItem(u"codePanelName"_s);
+                check(newConversation && panelName && panelName->property("text").toString() == agentsName,
+                      "Agenci's panel is named Agenci, with a new conversation as its main action");
+                const bool projects = app->workspace()->projects()->count() > 0;
+                check(newConversation && activate(newConversation) && waitFor([&] {
+                          return projects ? app->currentRoute().value(u"new"_s).toBool()
+                                          : openMenus(window) > 0; // (the add-project menu)
+                      }),
+                      "a new conversation opens a new thread (or, with no project, the menu to add one)");
+                if (!(projects ? app->currentRoute().value(u"new"_s).toBool() : openMenus(window) > 0))
+                    std::fprintf(
+                            stderr, "selftest: new conversation: %d projects, route %s, %d menus\n",
+                            int(app->workspace()->projects()->count()),
+                            qPrintable(QString::fromUtf8(QJsonDocument(QJsonObject::fromVariantMap(app->currentRoute()))
+                                                                 .toJson(QJsonDocument::Compact))),
+                            openMenus(window));
+                closeMenus(window);
+                app->navigate({{u"view"_s, u"code"_s}});
+                waitFor([&] { return app->currentView() == u"code"_s; });
+            }
             QQuickItem *calendar = shownItem(u"sidebarNav_calendar"_s);
             check(calendar && activate(calendar)
                           && waitFor([&] { return settings->appMode() == u"notes"_s && app->currentView() == u"calendar"_s; }),
