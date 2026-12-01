@@ -74,7 +74,12 @@ Item {
     /// The colour of a preset or a hex colour ("" none).
     readonly property string tint: CanvasColors.hex(cardColor, Theme.dark)
     readonly property color tintColor: tint !== "" ? tint : "transparent"
-    readonly property color frameColor: tint !== "" ? tint : (isGroup ? Theme.borderStrong : Theme.border)
+    /// The new look at night (DESIGN.md "Nocny 2", "The No Hairline Rule"): a card or group without a
+    /// colour parts from the board by its shade alone — a card on Layer 3, a group on Layer 2 — with
+    /// no line at rest (the accent's while selected); by day, and in the old look, its line stays.
+    readonly property bool shadedOnly: Theme.newLook && Theme.dark && tint === ""
+    readonly property color frameColor: tint !== "" ? tint : shadedOnly ? "transparent"
+                                                                         : isGroup ? Theme.borderStrong : Theme.border
     readonly property list<var> noRows: []
     /// One screen pixel in canvas units.
     readonly property real px: 1 / Math.max(0.01, zoom)
@@ -114,7 +119,8 @@ Item {
         visible: card.isGroup
         anchors.fill: parent
         radius: Theme.radiusLg
-        color: card.frameDrawn ? "transparent" : card.tint !== "" ? card.tintColor.alpha(0.08) : Theme.bgSunken.alpha(0.55)
+        color: card.frameDrawn ? "transparent" : card.tint !== "" ? card.tintColor.alpha(0.08)
+                                : card.shadedOnly ? Theme.bgSunken : Theme.bgSunken.alpha(0.55)
         border.width: card.frameDrawn ? 0 : (card.selected ? 2.5 : 1.5) * card.px
         border.color: card.selected ? Theme.accent : card.frameColor
         clip: true

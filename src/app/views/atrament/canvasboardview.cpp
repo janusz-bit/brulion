@@ -74,6 +74,7 @@ CanvasBoardLook CanvasBoardLook::fromMap(const QVariantMap &map)
 {
     CanvasBoardLook look = lookFields(map, kColors, kSizes);
     look.dark = map.value(u"dark"_s).toBool();
+    look.newLook = map.value(u"newLook"_s).toBool();
     look.cards = qobject_cast<canvasview::CanvasCards *>(map.value(u"cards"_s).value<QObject *>());
     return look;
 }
@@ -171,9 +172,11 @@ void CanvasBoardView::paintGroups(at::Window &window, const at::PathTransform &t
         const at::Rect frame = at::Rect::fromXYWH(float(snapped.outer.x()), float(snapped.outer.y()),
                                                   float(snapped.outer.width()), float(snapped.outer.height()));
         const at::Edges border{float(snapped.top), float(snapped.right), float(snapped.bottom), float(snapped.left)};
-        window.paintQuad(frame, at::Background::solid(tinted ? tint.fadedBy(0.08f) : m_look.sunken.fadedBy(0.55f)),
-                         border, selected ? m_look.accent : tinted ? tint : m_look.strongBorder,
-                         at::Corners::all(m_look.radius * t.scale));
+        // (The new look at night: Layer 2 with no line — CanvasBoardLook::newLook.)
+        const bool shaded = m_look.newLook && m_look.dark && !tinted;
+        const at::Color fill = tinted ? tint.fadedBy(0.08f) : shaded ? m_look.sunken : m_look.sunken.fadedBy(0.55f);
+        const at::Color line = selected ? m_look.accent : tinted ? tint : shaded ? at::transparent() : m_look.strongBorder;
+        window.paintQuad(frame, at::Background::solid(fill), border, line, at::Corners::all(m_look.radius * t.scale));
         const QString background = nodes->data(i, CanvasNodeModel::BackgroundRole).toString();
         if (!background.isEmpty())
             paintBackground(window, frame, background, nodes->data(i, CanvasNodeModel::BackgroundStyleRole).toString());

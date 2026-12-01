@@ -56,6 +56,10 @@ struct CanvasBoardLook {
     atrament::Color sunken = atrament::rgb(0xf3f1ec);           // Theme.bgSunken
     float radius = 14;                                          // Theme.radiusLg
     bool dark = false;                                          // Theme.dark (the presets' shades)
+    // The new look (Theme.newLook; DESIGN.md "Nocny 2"): at night a group without a colour on Layer 2
+    // (the sunken background opaque) with no line around it ("The No Hairline Rule": it parts from
+    // the board's Ground by its shade), the accent's border while selected; by day as before.
+    bool newLook = false;
     QPointer<canvasview::CanvasCards> cards; // a group's background picture's URL (its pictureUrl)
 
     static CanvasBoardLook fromMap(const QVariantMap &look);

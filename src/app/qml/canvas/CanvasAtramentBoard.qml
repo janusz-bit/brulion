@@ -22,6 +22,7 @@ AtramentView {
         sunken: Theme.bgSunken,
         radius: Theme.radiusLg,
         dark: Theme.dark,
+        newLook: Theme.newLook,
         cards: layer.cards
     })
     Accessible.ignored: true

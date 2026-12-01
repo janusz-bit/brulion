@@ -101,6 +101,7 @@ private Q_SLOTS:
     void followsTheCamera();
     void groupWithoutColour();
     void groupBackgroundPicture();
+    void newLookGroupOnLayerTwo();
     void lookFromItsMap();
 };
 
@@ -245,8 +246,53 @@ void TestAtramentCanvasBoard::groupBackgroundPicture()
     QVERIFY(h.tw.pixel(int(g.left()) - 3, int(g.center().y)).g > 200);
 }
 
+// The new look at night (newLook, dark): a group without a colour on Layer 2 itself (the sunken
+// background opaque) with no line around it — DESIGN.md "The No Hairline Rule" —, the accent's
+// border while selected; a tinted group as before. By day, or off, as the old look.
+void TestAtramentCanvasBoard::newLookGroupOnLayerTwo()
+{
+    const QByteArray plain = R"({"nodes":[{"id":"g","type":"group","x":0,"y":0,"width":400,"height":300}],"edges":[]})";
+    const auto drawnWith = [&plain](bool newLook, bool dark) {
+        auto h = std::make_unique<Harness>();
+        h->board.load(plain);
+        CanvasBoardLook look;
+        look.sunken = at::rgb(0x141417);
+        look.strongBorder = at::rgb(0xff00ff);
+        look.newLook = newLook;
+        look.dark = dark;
+        h->view.update(h->app, [&look](CanvasBoardView &v, at::Context<CanvasBoardView> &cx) { v.setLook(look, cx); });
+        h->drawn();
+        return h;
+    };
+    const auto edgeOf = [](Harness &h) {
+        const at::Rect g = *h.drawn().partBounds(0, CanvasBoardView::Part::Group);
+        return h.tw.pixel(int(g.center().x), int(g.top()));
+    };
+    const auto middleOf = [](Harness &h) {
+        const at::Rect g = *h.drawn().partBounds(0, CanvasBoardView::Part::Group);
+        return h.tw.pixel(int(g.center().x), int(g.center().y));
+    };
+    auto night = drawnWith(true, true);
+    const at::Pixel inside = middleOf(*night);
+    QVERIFY2(inside.r == 0x14 && inside.g == 0x14 && inside.b == 0x17, qPrintable(QString::number(inside.r)));
+    const at::Pixel top = edgeOf(*night);
+    QVERIFY2(top.r == 0x14 && top.b == 0x17, qPrintable(u"%1 %2 %3"_s.arg(top.r).arg(top.g).arg(top.b)));
+    night->board.select({u"g"_s});
+    const at::Pixel selected = edgeOf(*night);
+    QVERIFY2(selected.b > 200 && selected.r < 60, qPrintable(u"%1 %2 %3"_s.arg(selected.r).arg(selected.g).arg(selected.b)));
+    // By day and in the old look: the strong border, the sunken background at 0.55.
+    for (const auto &[newLook, dark] : {std::pair{true, false}, std::pair{false, true}}) {
+        auto h = drawnWith(newLook, dark);
+        const at::Pixel border = edgeOf(*h);
+        QVERIFY2(border.r > 200 && border.b > 200 && border.g < 60, qPrintable(u"%1 %2 %3"_s.arg(border.r).arg(border.g).arg(border.b)));
+        QVERIFY(middleOf(*h).r > 0x14);
+    }
+}
+
 void TestAtramentCanvasBoard::lookFromItsMap()
 {
+    QVERIFY(CanvasBoardLook::fromMap({{u"newLook"_s, true}}).newLook);
+    QVERIFY(!CanvasBoardLook::fromMap({}).newLook);
     const CanvasBoardLook look = CanvasBoardLook::fromMap(
             {{u"accent"_s, QColor(u"#ff0000"_s)}, {u"radius"_s, 9}, {u"dark"_s, true}});
     QCOMPARE(look.accent, at::rgb(0xff0000));
