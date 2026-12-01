@@ -1,0 +1,11 @@
+What's new in 0.36.1:
+• Views drawn by Atrament, now by default
+• A new look to try
+• Your notes' font in the editor drawn by Atrament
+• Easier to hit on the phone
+• For extensions
+• Faster rich text
+• Smaller things
+• Under the hood
+
+Full release notes: https://github.com/janusz-bit/brulion/releases/tag/v0.36.1

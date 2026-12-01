@@ -1,0 +1,11 @@
+Nowości w 0.36.1:
+• Widoki rysowane Atramentem, teraz domyślnie
+• Nowy wygląd do wypróbowania
+• Czcionka notatek w edytorze rysowanym Atramentem
+• Łatwiej trafić na telefonie
+• Dla rozszerzeń
+• Szybszy tekst sformatowany
+• Drobniejsze
+• Pod maską
+
+Pełny opis: https://github.com/janusz-bit/brulion/releases/tag/v0.36.1
