@@ -40,6 +40,20 @@
 
 namespace brulion::atrament {
 
+// Pixels the renderer draws into without owning them (a window's buffer: ANativeWindow's, a DIB):
+// `height` rows of `width` pixels, each row `stride` pixels after the one before (stride ≥ width; the
+// padding after a row's pixels is never touched).
+struct RasterView {
+    Pixel *data = nullptr;
+    int width = 0;
+    int height = 0;
+    int stride = 0;
+
+    // Whether it can be drawn into: memory, rows that do not overlap. (One of no size draws nothing.)
+    bool isValid() const { return data && stride >= width; }
+    Pixel *row(int y) const { return data + std::size_t(y) * std::size_t(stride); }
+};
+
 struct RasterTarget {
     int width = 0;
     int height = 0;
@@ -49,6 +63,13 @@ struct RasterTarget {
     Pixel &at(int x, int y) { return pixels[std::size_t(y) * std::size_t(width) + std::size_t(x)]; }
     Pixel at(int x, int y) const { return pixels[std::size_t(y) * std::size_t(width) + std::size_t(x)]; }
     void fill(Pixel p);
+    // Its pixels as a view (rows without padding): what the renderer draws into — none when they are
+    // fewer than its size says.
+    RasterView view()
+    {
+        const bool complete = pixels.size() >= std::size_t(width) * std::size_t(height);
+        return {complete ? pixels.data() : nullptr, width, height, width};
+    }
 };
 
 struct RasterStats {
@@ -60,6 +81,9 @@ class RasterRenderer {
 public:
     // Clears `damage` (default: the whole target) to `clear`, then draws every primitive that
     // meets it, in order.
+    RasterStats render(const Scene &scene, const Atlas &atlas, const RasterView &target, Color clear,
+                       std::optional<Rect> damage = std::nullopt);
+    // (Its own pixels: the view of them, when they are the size it says.)
     RasterStats render(const Scene &scene, const Atlas &atlas, RasterTarget &target, Color clear,
             std::optional<Rect> damage = std::nullopt);
 };

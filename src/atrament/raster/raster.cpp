@@ -452,12 +452,12 @@ struct Scratch {
 };
 
 struct Context {
-    RasterTarget &target;
+    const RasterView &target;
     const Atlas &atlas;
     IRect full; // the whole target: what limitTo() measures against, the same with any damage
     Scratch &scratch;
 
-    Pixel *row(int y) { return target.pixels.data() + std::size_t(y) * std::size_t(target.width); }
+    Pixel *row(int y) { return target.row(y); }
 };
 
 // ---- Quads --------------------------------------------------------------------------------------
@@ -1301,9 +1301,14 @@ Pixel blendOver(Pixel dst, PremulColor src, float coverage)
 RasterStats RasterRenderer::render(const Scene &scene, const Atlas &atlas, RasterTarget &target, Color clear,
                                    std::optional<Rect> damage)
 {
+    return render(scene, atlas, target.view(), clear, damage);
+}
+
+RasterStats RasterRenderer::render(const Scene &scene, const Atlas &atlas, const RasterView &target, Color clear,
+                                   std::optional<Rect> damage)
+{
     RasterStats stats;
-    if (target.width <= 0 || target.height <= 0
-        || target.pixels.size() < std::size_t(target.width) * std::size_t(target.height))
+    if (!target.isValid())
         return stats;
     const IRect full{0, 0, target.width, target.height};
     const IRect clip = damage ? pixelsCovering(*damage, full) : full;

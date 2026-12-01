@@ -16,6 +16,7 @@
 #include <QImage>
 #include <QtTest>
 
+#include <algorithm>
 #include <cmath>
 #include <cstring>
 #include <limits>
@@ -183,6 +184,9 @@ private Q_SLOTS:
     void maskClipping_data();
     void maskClipping();
     void damageClipping();
+    void viewWithStride_data();
+    void viewWithStride();
+    void malformedViewDrawsNothing();
     void primitivesOutsideOrMalformed();
     void hugeQuadStaysExact();
     void occlusionChangesNothing();
@@ -1115,6 +1119,77 @@ void TestAtramentRaster::damageClipping()
     renderer.render(scene, atlas, untouched, white(), Rect::fromXYWH(10, 10, 0, 5));
     renderer.render(scene, atlas, untouched, white(), Rect::fromXYWH(100, 100, 10, 10));
     QVERIFY(untouched.pixels == part.pixels);
+}
+
+// Memory the renderer does not own (a window's buffer, ANativeWindow's): rows `stride` pixels apart,
+// wider than the frame. The frame's pixels are those of a RasterTarget's — the damaged ones only, the
+// rest as they were — and the padding at each row's end is never touched.
+void TestAtramentRaster::viewWithStride_data()
+{
+    QTest::addColumn<int>("padding");
+    QTest::addColumn<bool>("partial");
+    for (const int padding : {0, 1, 7, 64}) {
+        QTest::addRow("padding %d, the whole frame", padding) << padding << false;
+        QTest::addRow("padding %d, a damage", padding) << padding << true;
+    }
+}
+
+void TestAtramentRaster::viewWithStride()
+{
+    QFETCH(int, padding);
+    QFETCH(bool, partial);
+    Scene scene;
+    scene.insert(shadow(Rect::fromXYWH(10, 10, 40, 30), black(), 12, Corners::all(6)));
+    scene.insert(quad(Rect::fromXYWH(10, 10, 40, 30), rgb(0xf1faee), Corners::all(6), Edges::all(1), rgb(0x1d3557)));
+    scene.insert(quad(Rect::fromXYWH(55, 5, 10, 10), rgb(0xe63946)));
+    const int w = 70;
+    const int h = 50;
+    const RasterTarget full = render(scene, w, h, rgb(0xa8dadc));
+
+    const int stride = w + padding;
+    const Pixel sentinel = px(9, 8, 7, 6);
+    std::vector<Pixel> memory(std::size_t(stride) * std::size_t(h), sentinel);
+    const RasterView view{memory.data(), w, h, stride};
+    const std::optional<Rect> damage =
+            partial ? std::optional<Rect>(Rect::fromLTRB(20.5f, 0.2f, 48.7f, 25)) : std::nullopt;
+    static const Atlas atlas;
+    RasterRenderer renderer;
+    const RasterStats stats = renderer.render(scene, atlas, view, rgb(0xa8dadc), damage);
+    QCOMPARE(stats.primitives, std::size_t(partial ? 2 : 3));
+    for (int y = 0; y < h; ++y) {
+        for (int x = 0; x < stride; ++x) {
+            const Pixel got = memory[std::size_t(y) * std::size_t(stride) + std::size_t(x)];
+            const bool drawn = x < w && (!partial || (x >= 20 && x < 49 && y < 25));
+            if (got != (drawn ? full.at(x, y) : sentinel))
+                QFAIL(qPrintable(QStringLiteral("pixel %1,%2").arg(x).arg(y)));
+        }
+    }
+}
+
+// A view whose rows overlap (stride under its width), or of no size or memory: nothing is drawn.
+void TestAtramentRaster::malformedViewDrawsNothing()
+{
+    Scene scene;
+    scene.insert(quad(Rect::fromXYWH(0, 0, 20, 20), rgb(0xe63946)));
+    const Pixel sentinel = px(9, 8, 7, 6);
+    std::vector<Pixel> memory(400, sentinel);
+    static const Atlas atlas;
+    RasterRenderer renderer;
+    for (const RasterView view : {RasterView{memory.data(), 20, 20, 19}, RasterView{memory.data(), 0, 20, 20},
+                                  RasterView{memory.data(), 20, 0, 20}, RasterView{nullptr, 20, 20, 20}}) {
+        QCOMPARE(renderer.render(scene, atlas, view, white()).primitives, std::size_t(0));
+        QVERIFY(std::all_of(memory.begin(), memory.end(), [&](Pixel p) { return p == sentinel; }));
+    }
+    // A target whose pixels are fewer than its size: none, and nothing drawn (never past its end).
+    RasterTarget torn;
+    torn.width = 20;
+    torn.height = 20;
+    torn.pixels.assign(399, sentinel);
+    QCOMPARE(torn.view().data, nullptr);
+    QCOMPARE(renderer.render(scene, atlas, torn, white()).primitives, std::size_t(0));
+    QVERIFY(std::all_of(torn.pixels.begin(), torn.pixels.end(), [&](Pixel p) { return p == sentinel; }));
+    torn.pixels.push_back(sentinel);
+    QCOMPARE(torn.view().data, torn.pixels.data());
 }
 
 void TestAtramentRaster::primitivesOutsideOrMalformed()
