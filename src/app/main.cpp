@@ -81,6 +81,8 @@
 #ifdef BRULION_APP_CONTROL
 // AI agents drive and change the running app (the desktop's socket; in process for an agent on
 // another computer, Android too).
+#include "chatcontrol.h"
+#include "devicepublisher.h"
 #include "remotecontrol.h"
 #include "workspaceagents.h"
 #include "workspacechats.h"
@@ -793,6 +795,31 @@ int main(int argc, char *argv[])
                 control->dispatch(token, method, params, reply);
             };
             agents->setAppControl(inProcess);
+            // A phone or the browser (it cannot serve): its own conversations shared with the user's
+            // other devices through its hosts, what they ask of it done by the chat control as the
+            // user (devicepublisher.h; docs/CODE.md "The user's devices and their threads").
+            if (!brulion::shell::WorkspaceAgents::available()) {
+                brulion::shell::DevicePublisher *publisher = agents->publisher();
+                const QString shareToken = control->localShareGrant(u"Brulion on your other devices"_s);
+                publisher->setLive([control] { return control ? control->chatControl()->liveNow() : QJsonObject(); });
+                publisher->setDispatch(
+                        [control,
+                         shareToken](const QString &method, const QJsonObject &params,
+                                     std::function<void(const brulion::shell::DevicePublisher::Answer &)> done) {
+                            if (!control) {
+                                done({false, {}, u"not_ready"_s, u"The app is closing"_s});
+                                return;
+                            }
+                            const brulion::ipc::ControlReply reply(
+                                    QJsonValue(), [done](const brulion::ipc::ControlReply::Answer &a) {
+                                        done({a.ok, a.result.toObject(), a.code, a.message});
+                                    });
+                            control->dispatch(shareToken, method, params, reply);
+                        });
+                QObject::connect(control->chatControl(), &brulion::shell::ChatControl::revisionChanged, publisher,
+                                 &brulion::shell::DevicePublisher::changed);
+                publisher->changed();
+            }
         }
 #endif
 #ifdef Q_OS_WASM

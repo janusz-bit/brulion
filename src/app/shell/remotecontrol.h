@@ -119,6 +119,12 @@ public:
     /// another computer, `client` its name in the journal ("Claude Code on raspberry-pi-4"),
     /// `chatOnly` the chat's methods alone. Its token never leaves the app. revokeGrant() ends it.
     QString localGrant(const QString &client, bool chatOnly);
+    /// The agent sharing's grant answered in process: a phone or the browser that publishes its own
+    /// conversations to its hosts does what the user's other devices ask of them through it
+    /// (devicepublisher.h) — the sharing's methods only (chatLive, chatSend, chatAnswer …), as the user.
+    QString localShareGrant(const QString &client);
+    /// The chat's control (made when first needed): chatLive's answer and its changes.
+    ChatControl *chatControl();
     /// Answers `method` with `params` as the client of the in-process grant `token`: checked as a
     /// socket's request (the method, its parameters, the grant's scope), never quit, a screenshot as
     /// `{png (base64), width, height, devicePixelRatio}` (no path: no file of this device).
@@ -254,6 +260,7 @@ private:
     struct LocalGrant {
         QString client;
         bool chatOnly = false;
+        bool share = false;
     };
     QHash<QString, LocalGrant> m_localGrants; ///< in process (dispatch()), by token
 
