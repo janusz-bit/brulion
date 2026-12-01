@@ -470,8 +470,10 @@ public:
     // the edited row, a row revealed), the rest of the column is room of their heights.
     void setEmbeddedView(float top, float bottom);
     // Embedded: the row the last layout of the page put at `y` (from the section's top, as
-    // embeddedPart's), its uid and its part; nothing between rows or for a row not laid out.
-    std::optional<std::pair<quint64, atrament::RowPart>> embeddedRowAt(float y, atrament::Window &window) const;
+    // embeddedPart's), its uid and its part; else the one whose bottom is nearest above `y` within
+    // `reach` px (the air between two blocks, below a short day's last one) — one pass.
+    std::optional<std::pair<quint64, atrament::RowPart>> embeddedRowAtOrAbove(float y, float reach,
+                                                                              atrament::Window &window) const;
     // Embedded: embeddedPart() of the block `uid` (wherever its row is now).
     std::optional<atrament::RowPart> embeddedPartOfBlock(quint64 uid, atrament::Window &window) const;
     // A table's cell is edited, or a drag of blocks goes on: the page is busy (the stream keeps it).
