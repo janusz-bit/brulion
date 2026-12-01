@@ -390,8 +390,13 @@ acp::DeviceKind WorkspaceAgents::deviceKind()
 #elif defined(Q_OS_WASM)
     return acp::DeviceKind::Browser;
 #else
-    return acp::DeviceKind::Computer;
+    return acp::deviceKindFrom(qEnvironmentVariable("BRULION_TEST_DEVICE_KIND")).value_or(acp::DeviceKind::Computer);
 #endif
+}
+
+bool WorkspaceAgents::publishes()
+{
+    return deviceKind() != acp::DeviceKind::Computer;
 }
 
 bool WorkspaceAgents::remoteAvailable()
@@ -768,7 +773,7 @@ void WorkspaceAgents::setAgents(const QList<AgentConfig> &agents)
         hosts.append({c.url, c.token, c.host.isEmpty() ? QUrl(c.url).host() : c.host});
     m_devices->setHosts(hosts);
     QList<DevicePublisher::Host> publishTo;
-    if (!available()) // (a computer serves its own: acp serve)
+    if (publishes())
         for (const ComputerChats::Computer &c : std::as_const(apps))
             publishTo.append({c.url, c.token});
     m_publisher->setHosts(publishTo);
