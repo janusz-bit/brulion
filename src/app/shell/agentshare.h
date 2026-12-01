@@ -143,6 +143,17 @@ public:
     static constexpr auto TokenVariable = "BRULION_APP_SHARE_TOKEN";
     /// The token of the server running now ("" none).
     QString appToken() const { return m_appToken; }
+    /// This app as a client of its own server (docs/CODE.md "The user's devices and their threads":
+    /// every device is a client of its own computer's host too): a new token for each process, only
+    /// in its environment (acp::OwnAppTokenVariable), with which the app lists the devices that
+    /// publish through it and follows and steers their threads — nothing else of the server.
+    struct OwnHost {
+        QString url;
+        QString token;
+        friend bool operator==(const OwnHost &, const OwnHost &) = default;
+    };
+    /// … while the server runs ({} else).
+    OwnHost ownHost() const;
 
     /// A pairing code for a device (`acp pair`): pairingChanged() with it, or message() why not.
     Q_INVOKABLE void newPairing();
@@ -248,6 +259,7 @@ private:
     GrantFunction m_grant;
     RevokeFunction m_revoke;
     QString m_appToken; ///< the app's grant of the process running now
+    QString m_ownToken; ///< the app's own token of the process running now (OwnHost)
 };
 
 } // namespace brulion::shell

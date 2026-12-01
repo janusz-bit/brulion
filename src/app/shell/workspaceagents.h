@@ -253,6 +253,10 @@ public:
 
     void setAgents(const QList<AgentConfig> &agents);
     QList<AgentConfig> agents() const { return m_agents; }
+    /// This app's own server (AgentShare::ownHost(): "" none — it does not share): asked as the
+    /// user's other hosts are for the devices that publish through it (docs/CODE.md "The user's
+    /// devices and their threads", every device a client of its own computer's host too).
+    void setOwnHost(const QString &url, const QString &token);
     /// Code mode's projects of the computers whose agents are paired here (Workspace.projects.remote).
     RemoteProjects *remoteProjects() const { return m_remoteProjects; }
     /// The conversations the app on those computers runs, followed and steered from here
@@ -675,6 +679,8 @@ private:
     DeviceDirectory *m_devices = nullptr;
     QList<ComputerChats::Computer>
             m_hostComputers; // the paired hosts' apps (ComputerChats has the relayed devices too)
+    QString m_ownUrl, m_ownToken; // this app's own server ("": none)
+    void updateDeviceHosts();
     DevicePublisher *m_publisher = nullptr;
     /// The folder each thread's session works in (another one now: a new session there).
     QHash<QString, QString> m_threadFolders;

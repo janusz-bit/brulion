@@ -10,6 +10,7 @@
 #include "workspace.h"
 
 #include "acp/codehost.h"
+#include "acp/hostoffer.h"
 #include "chat/chat.h"
 #include "codefiles/viewer.h"
 #include "index/vaultindex.h"
@@ -768,16 +769,33 @@ void WorkspaceAgents::setAgents(const QList<AgentConfig> &agents)
     m_remoteProjects->setComputers(computers);
     m_hostComputers = apps;
     m_computerChats->setComputers(apps + m_devices->relayed());
-    QList<DeviceDirectory::Host> hosts;
-    for (const ComputerChats::Computer &c : std::as_const(apps))
-        hosts.append({c.url, c.token, c.host.isEmpty() ? QUrl(c.url).host() : c.host});
-    m_devices->setHosts(hosts);
+    updateDeviceHosts();
     QList<DevicePublisher::Host> publishTo;
     if (publishes())
         for (const ComputerChats::Computer &c : std::as_const(apps))
             publishTo.append({c.url, c.token});
     m_publisher->setHosts(publishTo);
     Q_EMIT sessionChanged(QString());
+}
+
+void WorkspaceAgents::setOwnHost(const QString &url, const QString &token)
+{
+    if (url == m_ownUrl && token == m_ownToken)
+        return;
+    m_ownUrl = url;
+    m_ownToken = token;
+    updateDeviceHosts();
+}
+
+void WorkspaceAgents::updateDeviceHosts()
+{
+    QList<DeviceDirectory::Host> hosts;
+    for (const ComputerChats::Computer &c : std::as_const(m_hostComputers))
+        hosts.append({c.url, c.token, c.host.isEmpty() ? QUrl(c.url).host() : c.host});
+    if (!m_ownUrl.isEmpty() && !m_ownToken.isEmpty()
+        && std::ranges::none_of(hosts, [this](const DeviceDirectory::Host &h) { return acp::sameHost(h.url, m_ownUrl); }))
+        hosts.append({m_ownUrl, m_ownToken, deviceName(), true});
+    m_devices->setHosts(hosts);
 }
 
 const AgentConfig *WorkspaceAgents::config(const QString &id) const

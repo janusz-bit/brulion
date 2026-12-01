@@ -53,6 +53,9 @@ inline constexpr qint64 AsleepMs = 24 * 60 * 60 * 1000;
 inline constexpr int InboxWaitSeconds = 25;
 /// The conversations of one device others follow at once (their details published), at most.
 inline constexpr int MaxWatched = 8;
+/// The environment variable of `acp serve` that holds the token of the app that started it, a client
+/// of its own server: it lists the devices that publish there and follows their threads (as "host").
+inline constexpr char OwnAppTokenVariable[] = "BRULION_ACP_OWN_TOKEN";
 
 enum class DeviceKind : quint8 { Computer, Phone, Browser };
 QString deviceKindName(DeviceKind kind);

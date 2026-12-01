@@ -3,6 +3,7 @@
 #include "codeprojects.h"
 
 #include "acp/codehost.h"
+#include "acp/devices.h"
 #include "acp/hostoffer.h"
 #include "acp/remote.h"
 #include "log/categories.h"
@@ -21,6 +22,7 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QLocale>
+#include <QRandomGenerator>
 #include <QSaveFile>
 #include <QStandardPaths>
 #include <QTimer>
@@ -118,6 +120,13 @@ void AgentShare::grantFor(QProcessEnvironment &env)
     revokeAppGrant();
     env.remove(QString::fromLatin1(SocketVariable));
     env.remove(QString::fromLatin1(TokenVariable));
+    // (This app as a client of it: a new token too.)
+    quint32 words[8];
+    QRandomGenerator::system()->fillRange(words);
+    m_ownToken.clear();
+    for (const quint32 w : words)
+        m_ownToken += u"%1"_s.arg(w, 8, 16, u'0');
+    env.insert(QString::fromLatin1(acp::OwnAppTokenVariable), m_ownToken);
     if (!m_grant)
         return;
     const AppGrant g = m_grant();
@@ -138,6 +147,13 @@ void AgentShare::revokeAppGrant()
     const QString token = std::exchange(m_appToken, QString());
     if (!token.isEmpty() && m_revoke)
         m_revoke(token);
+}
+
+AgentShare::OwnHost AgentShare::ownHost() const
+{
+    if (state() != u"running" || m_url.isEmpty() || m_ownToken.isEmpty())
+        return {};
+    return {m_url, m_ownToken};
 }
 
 bool AgentShare::available() const

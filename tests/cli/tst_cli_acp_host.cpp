@@ -1554,6 +1554,46 @@ private Q_SLOTS:
 
     // ---- The app's own conversations (acp/appchats.h) ----------------------------------------------
 
+    void theOwnAppAsksForItsDevices()
+    {
+        // The app that started this server, a client of it with its own token: the devices that
+        // publish here (as "host"), their threads — nothing else; another token is no way in.
+        AcpHostOptions o = options();
+        o.ownToken = u"0f1e2d3c4b5a69788796a5b4c3d2e1f0"_s;
+        startHost(*m_ctx, o);
+        const auto [phone, phoneId] = pairDevice(u"Pixel Jadwigi"_s);
+        acp::DevicePublication p;
+        p.chats.revision = 2;
+        acp::RemoteChat chat;
+        chat.path = u"AI/2026-12-01 Żółw.md"_s;
+        chat.state = u"running"_s;
+        p.chats.chats << chat;
+        p.allow.insert(u"*"_s, acp::Scopes(acp::Scope::See));
+        QCOMPARE(http("POST", u"devices/publish"_s, QJsonDocument(p.toJson()).toJson(), bearer(phone)).status, 200);
+        const auto own = bearer(u"0f1e2d3c4b5a69788796a5b4c3d2e1f0"_s);
+        const acp::RemoteDevices devices = acp::RemoteDevices::fromJson(http("GET", u"devices"_s, {}, own).json);
+        QCOMPARE(devices.you, u"host"_s);
+        QCOMPARE(devices.devices.size(), 2);
+        QCOMPARE(devices.devices.at(1).id, phoneId);
+        QCOMPARE(devices.devices.at(1).scopes, acp::Scopes(acp::Scope::See)); // (the phone's rule counts)
+        QCOMPARE(http("GET", u"chats?since=-1&device="_s + phoneId, {}, own).status, 200);
+        QCOMPARE(http("POST", u"chats/stop"_s,
+                      QJsonDocument(QJsonObject{{u"device"_s, phoneId}, {u"path"_s, chat.path}}).toJson(), own)
+                         .status,
+                 403); // (see only)
+        QCOMPARE(http("GET", u"info"_s, {}, own).status, 200);
+        // Not the app's own conversations, an agent, a device's inbox, a publication.
+        for (const auto &[method, endpoint] :
+             {std::pair{"GET"_ba, u"chats?since=-1"_s}, std::pair{"POST"_ba, u"streams"_s},
+              std::pair{"GET"_ba, u"devices/inbox?wait=0"_s}, std::pair{"POST"_ba, u"devices/publish"_s},
+              std::pair{"GET"_ba, u"projects"_s}}) {
+            const HttpResult r = http(method, endpoint, method == "POST" ? R"({"agent":"fake"})"_ba : QByteArray(), own);
+            QCOMPARE(r.status, 403);
+            QCOMPARE(r.json.value(u"error"_s).toObject().value(u"code"_s).toString(), u"own_app"_s);
+        }
+        QCOMPARE(http("GET", u"devices"_s, {}, bearer(u"inny-token"_s)).status, 401);
+    }
+
     void devicesRelayed()
     {
         // A phone (that cannot serve) publishes here, a laptop lists it, reads its conversations and

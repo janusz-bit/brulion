@@ -317,6 +317,10 @@ struct AcpHostOptions {
     /// (BRULION_APP_SOCKET, BRULION_APP_SHARE_TOKEN; "" none — no conversations of the app here).
     QString appSocket;
     QString appToken;
+    /// … and that app as a client of this server (BRULION_ACP_OWN_TOKEN, "" none): it may list the
+    /// devices that publish here and follow and steer their threads, as the device "host" — nothing
+    /// else (docs/CODE.md "The user's devices and their threads").
+    QString ownToken;
     /// GET chats waiting for the app at once at most, and of one device.
     int maxChatPolls = 32;
     int maxChatPollsPerDevice = 4;
@@ -396,6 +400,8 @@ private:
     void onRequest(const http::Request &request, const http::Reply &reply);
     /// The device of a request's token (nullptr: none; `refusal` the answer then).
     const PairedDevice *authenticate(const http::Request &request, http::Response *refusal);
+    /// The app that started this server, asking with its own token (`ownToken`).
+    bool ownApp(const http::Request &request) const;
     void maintain();
 
     void pair(const http::Request &request, const http::Reply &reply);

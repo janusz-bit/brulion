@@ -121,6 +121,27 @@ private Q_SLOTS:
         QCOMPARE(phones, 1);
     }
 
+    void thisAppsOwnServer()
+    {
+        // The server this app runs (AgentShare): not a device of its own (it is this one), the
+        // devices that publish through it listed and followed.
+        const QList<DeviceDirectory::Host> hosts{{Nixos, u"own"_s, u"nixos"_s, true}};
+        DeviceDirectory::Heard heard;
+        heard.reached = heard.devices = true;
+        acp::RemoteDevice host;
+        host.id = u"host"_s;
+        heard.list.devices = {host, relayed(u"dev_7"_s, u"Pixel Jadwigi"_s, 30)};
+        heard.list.you = u"host"_s;
+        const QList<DeviceSnapshot> list = DeviceDirectory::snapshots(self(), hosts, {{Nixos, heard}}, {}, {}, Now);
+        QCOMPARE(ids(list), (QStringList{u"this online"_s, Nixos + u"#dev_7 online"_s}));
+        DeviceDirectory dir;
+        dir.setHosts(hosts);
+        dir.setHeard(Nixos, heard);
+        QCOMPARE(dir.relayed().size(), 1);
+        QCOMPARE(acp::deviceOf(QUrl(dir.relayed().first().url)), u"dev_7"_s);
+        QCOMPARE(dir.relayed().first().token, u"own"_s);
+    }
+
     void askingTheHosts()
     {
         FakeHost host;

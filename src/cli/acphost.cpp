@@ -927,6 +927,44 @@ bool AcpHost::hostAllowed(const QByteArray &host) const
               });
 }
 
+bool AcpHost::ownApp(const http::Request &request) const
+{
+    const QByteArray header = request.headers.value("Authorization");
+    return !m_options.ownToken.isEmpty() && header.startsWith("Bearer ")
+           && sameSecret(secretHash(QString::fromLatin1(header.mid(7).trimmed())), secretHash(m_options.ownToken));
+}
+
+namespace {
+
+/// A query's value (nullopt: not given; a malformed query: no value at all).
+std::optional<QString> queryValue(const http::Request &request, const QString &name)
+{
+    const std::optional<QList<std::pair<QString, QString>>> form = http::parseForm(request.query);
+    if (!form)
+        return std::nullopt;
+    for (const auto &[key, value] : *form) {
+        if (key == name)
+            return value;
+    }
+    return std::nullopt;
+}
+
+/// What the app that started this server may ask of it as its own client: GET info, GET devices,
+/// a publishing device's chats (GET's `device`, a POST's "device").
+bool ownAppMayAsk(const QString &endpoint, const http::Request &request)
+{
+    if (endpoint == u"info" || endpoint == u"devices")
+        return request.method == "GET";
+    if (endpoint != u"chats" && !endpoint.startsWith(u"chats/"))
+        return false;
+    const QString target = request.method == "GET"
+                                   ? queryValue(request, u"device"_s).value_or(QString())
+                                   : QJsonDocument::fromJson(request.body).object().value(u"device"_s).toString();
+    return !target.isEmpty() && target != u"host";
+}
+
+} // namespace
+
 const PairedDevice *AcpHost::authenticate(const http::Request &request, http::Response *refusal)
 {
     const QByteArray header = request.headers.value("Authorization");
@@ -1023,7 +1061,7 @@ std::optional<http::Response> AcpHost::onHeaders(const http::Request &head, qint
         return std::nullopt;
     }
     http::Response refusal;
-    if (!authenticate(head, &refusal))
+    if (!ownApp(head) && !authenticate(head, &refusal))
         return refusal;
     if (endpoint == u"info") {
         if (head.method != "GET")
@@ -1113,8 +1151,17 @@ void AcpHost::onRequest(const http::Request &request, const http::Reply &rawRepl
         pair(request, reply);
         return;
     }
+    // The app that started this server: its devices, nothing else.
+    std::optional<PairedDevice> own;
+    if (ownApp(request)) {
+        if (!ownAppMayAsk(endpoint, request)) {
+            reply.send(apiError(403, u"own_app"_s, u"The app that started this server asks only for its devices"_s));
+            return;
+        }
+        own = PairedDevice{u"host"_s, QSysInfo::machineHostName(), {}, {}, {}, acp::AllScopes};
+    }
     http::Response refusal;
-    const PairedDevice *device = authenticate(request, &refusal);
+    const PairedDevice *device = own ? &*own : authenticate(request, &refusal);
     if (!device) {
         reply.send(refusal);
         return;
@@ -1952,18 +1999,6 @@ http::Response appUnavailable()
                     u"The app on this computer does not answer (it shares its conversations while it runs)"_s);
 }
 
-/// A query's value (nullopt: not given; a malformed query: no value at all).
-std::optional<QString> queryValue(const http::Request &request, const QString &name)
-{
-    const std::optional<QList<std::pair<QString, QString>>> form = http::parseForm(request.query);
-    if (!form)
-        return std::nullopt;
-    for (const auto &[key, value] : *form) {
-        if (key == name)
-            return value;
-    }
-    return std::nullopt;
-}
 
 } // namespace
 
@@ -4334,6 +4369,8 @@ int serveAcpHost(Context &context, const Command &command, const QJsonObject &ar
         qunsetenv(ipc::ControlClient::ShareTokenVariable);
         qunsetenv(ipc::ControlClient::SocketVariable);
     }
+    options.ownToken = qEnvironmentVariable(acp::OwnAppTokenVariable).trimmed();
+    qunsetenv(acp::OwnAppTokenVariable);
     if (auto e = context.resolveVault()) {
         Result r;
         r.error = e;
