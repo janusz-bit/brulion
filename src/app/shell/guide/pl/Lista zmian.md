@@ -7,6 +7,14 @@ brulion: document
 
 Tu znajdziesz zmiany w każdej wersji Brulionu, od najnowszej. Pełne opisy wydań z plikami do pobrania są na GitHubie: https://github.com/janusz-bit/brulion/releases
 
+## 0.36.3 — 2 grudnia 2026
+
+**Poprawki**
+- Wersja 0.36.2 dostała tag, ale nie została opublikowana: na runnerze aarch64 wąski test agendy wysyłał Escape do listy, zanim arkusz dnia dostał klawiaturę, więc arkusz zostawał nad przyciskiem dziennika. Test zamyka teraz arkusz przez okno; wersje 0.36.0 i 0.36.1 zatrzymały wcześniej stałe listopadowe daty i kolejność startu aplikacji.
+
+**Uwaga**
+- To pierwsza opublikowana wersja 0.36.
+
 ## 0.36.2 — 1 grudnia 2026
 
 **Poprawki**
@@ -16,7 +24,7 @@ Tu znajdziesz zmiany w każdej wersji Brulionu, od najnowszej. Pełne opisy wyda
 - Aplikacja na Windows startuje przez własną platformę Win32 Atramentu z własną pętlą zdarzeń; na Androidzie biblioteka idzie za kolejnością startu buildu, a naciśnięcie przycisku nie przerywa kliknięcia, gdy przesuwa się fokus.
 
 **Uwaga**
-- To pierwsza opublikowana wersja 0.36. Tagi 0.36.0 i 0.36.1 zatrzymał ten sam test z listopadowymi datami.
+- Tag v0.36.2 nie został opublikowany: wydanie zatrzymał wąski test agendy. Tagi 0.36.0 i 0.36.1 zatrzymał ten sam test z listopadowymi datami.
 
 ## 0.36.1 — 1 grudnia 2026
 

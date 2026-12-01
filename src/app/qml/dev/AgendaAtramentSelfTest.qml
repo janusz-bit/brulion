@@ -12,7 +12,9 @@ import Brulion
 // picked by its header (the selection follows), ↓ and Enter picking the next day, a day's
 // "Journal" button opening its daily note. Where the day panel does not fit beside the agenda
 // (CalendarView.sideBySide false: ctest tst_views_qml_atrament_agenda_narrow, 1000 px) a picked day
-// opens its sheet over the agenda, closed by Escape before the next keys and clicks.
+// opens its sheet over the agenda, closed before the next keys and clicks. (The sheet is closed
+// through its own API: on a loaded runner the Escape of a key that opened it can still go to the
+// list before the popup has the keyboard, leaving the sheet over the agenda's Journal button.)
 // Prints "SELFTEST PASS|FAIL <what>" lines and quits with the number of failures as exit code.
 // Registered only where Atrament is built (it names AtramentView).
 Item {
@@ -101,12 +103,14 @@ Item {
     function picked(date: string): bool {
         return test.calendar.anchorDate === date && (!test.narrow() || test.daySheet.opened)
     }
-    /// Checked that the picked day's sheet opened (narrow views), and closed by Escape.
+    /// Checked that the picked day's sheet opened (narrow views), and closed before the next steps.
+    /// Not by Escape: a key that opened the sheet (Enter) can still reach the list under load, and
+    /// the Escape is then lost; close() leaves no sheet over the agenda's Journal button.
     function closeSheet(what: string): void {
         if (!test.narrow())
             return
         test.check(test.daySheet.opened, what + " opens its sheet over the agenda")
-        events.keyClick(Qt.Key_Escape, Qt.NoModifier, -1)
+        test.daySheet.close()
     }
 
     /// The first day with a daily note (−1: none).

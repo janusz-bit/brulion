@@ -2190,7 +2190,7 @@ the theme's tokens and nothing visual is written into a view as a number:
    (qml/dev/AgendaAtramentSelfTest.qml: tomorrow's task ticked off in its file by its box, a day
    picked by its header, ↓ and Enter, the Journal button; `_narrow` at 1000 px, where the view is
    too narrow for the day panel beside it and a picked day opens its sheet over the agenda, closed
-   by Escape). Measured: a scroll step through 120 days
+   before the next keys and clicks). Measured: a scroll step through 120 days
    of four entries 0.2 ms of scene, 0.6 ms with the CPU renderer (median; docs/PERFORMANCE.md
    "Atrament's views against M3"). Tab through the entries (2026-11-29): Tab / Shift+Tab go from
    the current (else the selected) day's first (last) entry through the next days' (the days

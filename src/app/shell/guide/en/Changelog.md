@@ -7,6 +7,14 @@ brulion: document
 
 Here you'll find what changed in every version of Brulion, newest first. Full release notes with downloads are on GitHub: https://github.com/janusz-bit/brulion/releases
 
+## 0.36.3 — December 2, 2026
+
+**Fixes**
+- 0.36.2 was tagged but not published: on the aarch64 release runner the narrow agenda's self-test sent Escape to the list before the day's sheet had the keyboard, so the sheet stayed over the Journal button. The self-test now closes the sheet through its dialog; 0.36.0 and 0.36.1 were stopped earlier by fixed November dates and the app's start order.
+
+**Note**
+- This is the first published version of 0.36.
+
 ## 0.36.2 — December 1, 2026
 
 **Fixes**
@@ -16,7 +24,7 @@ Here you'll find what changed in every version of Brulion, newest first. Full re
 - The Windows app starts through Atrament's Win32 platform with its own event loop; on Android the library follows the build's start order and a button press no longer cancels a click while the focus moves.
 
 **Note**
-- This is the first published version of 0.36. The tags of 0.36.0 and 0.36.1 were stopped by the same test with November's dates.
+- The tag v0.36.2 was not published: its release stopped on the narrow agenda's self-test. The tags of 0.36.0 and 0.36.1 were stopped by the same test with November's dates.
 
 ## 0.36.1 — December 1, 2026
 
