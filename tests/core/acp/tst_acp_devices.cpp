@@ -173,6 +173,28 @@ private Q_SLOTS:
         QCOMPARE(RemoteDevices::fromJson(read.toJson()), read);
     }
 
+    void theAskersOwnIdNamed_data()
+    {
+        QTest::addColumn<QJsonValue>("you");
+        QTest::addColumn<QString>("read");
+        QTest::newRow("a device's id") << QJsonValue(u"dev_7"_s) << u"dev_7"_s;
+        QTest::newRow("none (the host's app, an older host)") << QJsonValue() << QString();
+        QTest::newRow("not an id") << QJsonValue(u"../dev"_s) << QString();
+        QTest::newRow("not text") << QJsonValue(7) << QString();
+    }
+    void theAskersOwnIdNamed()
+    {
+        // A device that publishes through the host finds itself among the devices by `you`.
+        QFETCH(QJsonValue, you);
+        QFETCH(QString, read);
+        QJsonObject json{{u"devices"_s, QJsonArray{phone().toJson()}}};
+        if (!you.isUndefined() && !you.isNull())
+            json.insert(u"you"_s, you);
+        const RemoteDevices d = RemoteDevices::fromJson(json);
+        QCOMPARE(d.you, read);
+        QCOMPARE(RemoteDevices::fromJson(d.toJson()), d);
+    }
+
     void publicationsBothWays()
     {
         const DevicePublication p = publication();

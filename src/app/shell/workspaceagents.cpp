@@ -765,7 +765,7 @@ void WorkspaceAgents::setAgents(const QList<AgentConfig> &agents)
     m_computerChats->setComputers(apps + m_devices->relayed());
     QList<DeviceDirectory::Host> hosts;
     for (const ComputerChats::Computer &c : std::as_const(apps))
-        hosts.append({c.url, c.token, c.host.isEmpty() ? QUrl(c.url).host() : c.host, QString()});
+        hosts.append({c.url, c.token, c.host.isEmpty() ? QUrl(c.url).host() : c.host});
     m_devices->setHosts(hosts);
     QList<DevicePublisher::Host> publishTo;
     if (!available()) // (a computer serves its own: acp serve)

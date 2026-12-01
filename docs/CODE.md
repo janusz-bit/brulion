@@ -580,7 +580,7 @@ first, and nothing needs a phone to accept a connection.
    * `GET devices` on a host: itself (`kind` computer, its app's state) and every device that
      publishes through it — `RemoteDevice {id, name, kind (computer | phone | browser), online,
      lastSeen, lastActive, features, scopes}`; `scopes` is what the asking device may do there
-     (below). The client keeps the last answer per host in the notebook's device state
+     (below), and `you` names the asking device (a phone publishing there leaves itself out). The client keeps the last answer per host in the notebook's device state
      (`devices/known`), so a host not reached still lists its devices with their last state.
    * The app's list (`shell/devicethreads.h`, `DeviceThreads`): this device first, then each other
      device once — by its id, whichever host lists it, the one that reached it last winning —, a

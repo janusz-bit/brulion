@@ -191,6 +191,8 @@ RemoteDevices RemoteDevices::fromJson(const QJsonObject &o)
         seen.insert(d->id);
         out.devices << std::move(*d);
     }
+    if (const QString you = o.value("you"_L1).toString(); validId(you))
+        out.you = you;
     return out;
 }
 
@@ -199,7 +201,10 @@ QJsonObject RemoteDevices::toJson() const
     QJsonArray list;
     for (const RemoteDevice &d : devices)
         list << d.toJson();
-    return {{u"devices"_s, list}};
+    QJsonObject o{{u"devices"_s, list}};
+    if (!you.isEmpty())
+        o.insert(u"you"_s, you);
+    return o;
 }
 
 std::optional<DevicePublication> DevicePublication::fromJson(const QJsonObject &o)
