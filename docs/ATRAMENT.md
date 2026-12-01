@@ -3830,9 +3830,20 @@ shell's whole Workspace (chats, agents, sync, extensions with Luau, CalDAV, code
 through it, and 6 MB of Qt resources (translations, guides) — about 19 MB without QtGui. **Memory
 after the start 86–88 MB PSS** (`dumpsys meminfo`, the emulator test reports it): the code's pages
 31 MB, the native heap 27.5 MB (the CPU renderer's frame at 1080 × 2400 alone is 10 MB), the Java
-side 11 MB and the framework's boot image 10 MB (any app's). M5's 60 MB asks for less code mapped
-(the Workspace split), the GPU renderer's frame instead of the CPU one, and the native heap
-measured part by part. The Android job prints each APK's size
+side 11 MB and the framework's boot image 10 MB (any app's). Then (2026-12-01): the CPU renderer draws
+straight into the window's buffer (`RasterView`, no frame of its own: the native heap 27.5 → 19.8
+MB), and the library is laid out by `cmake/startup-order.txt` (the Qt app's start, whose core this
+one runs too): PSS 72–74 MB. **Where the rest is** (`/proc/<pid>/smaps`, and `/proc/<pid>/pagemap`
+for the pages per section): libbrulionatrament.so 12.7 MB resident (15.2 without the order) — .text
+9.4 MB of 22 MB (12.1 without), .rodata 1.9 MB of 7.2, the relocations small (.rela.dyn 0.85 MB
+read, .data.rel.ro / GOT 0.34 MB dirty), .data / .bss 0.06 MB; the native heap's large blocks
+(scudo's secondary) 12.6 MB, its small ones 5.5 MB; QtCore 4.3, QtGui 2.0, QtNetwork 1.0,
+libc++ 1.0 MB; the framework's boot images ≈ 10 MB and the JIT's 6 MB (any app's). The code a start
+touches is spread over the library (pages are mapped 64 KB around a fault): the Workspace's parts
+made at its start (extensions with Luau's compiler, agents, chats, code projects, sync, GitHub,
+backups) next to the editor and markdown — so an order made from this entry's own start (instead of
+the Qt app's) and the Workspace making its parts at their first use are the levers; relocations are
+not. The Android job prints each APK's size
 against M5's 20 MB. The GPU renderer's OpenGL ES fallback on the emulator (2026-11-30,
 `debug.atrament.webgpu.backend=gl`, wgpu-native built with GLES): the APK builds (x86_64, 9.1 MB),
 the gallery starts and aborts at its first present — `wgpuQueueSubmit` fails

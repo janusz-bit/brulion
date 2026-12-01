@@ -56,6 +56,9 @@ if(ANDROID AND TARGET brulion_atrament_android_ndk AND TARGET brulion_atrament_q
     # (Only the shared libraries its code uses — M4's gate — and only JNI's entry points out: the
     # static libraries' symbols hidden, so what nothing reaches is collected.)
     target_link_options(brulionatrament PRIVATE LINKER:--as-needed -Wl,--gc-sections -Wl,--exclude-libs,ALL)
+    # (The functions a start runs laid out first: cmake/startup-order.txt, the Qt app's start, whose
+    # core — the Workspace, the index, markdown — this one runs too.)
+    brulion_order_startup(brulionatrament)
     brulion_set_warnings(brulionatrament)
 endif()
 
