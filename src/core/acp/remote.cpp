@@ -1,5 +1,7 @@
 #include "acp/remote.h"
 
+#include <QUrlQuery>
+
 #include "acp/codehost.h"
 
 #include <QElapsedTimer>
@@ -143,18 +145,47 @@ RemoteError remoteErrorOf(const sync::HttpResponse &response, QJsonObject *objec
     return e;
 }
 
+QUrl deviceAddress(const QUrl &host, const QString &device)
+{
+    QUrl out = hostAddressOf(host);
+    if (!device.isEmpty())
+        out.setFragment(u"device="_s + device);
+    return out;
+}
+
+QString deviceOf(const QUrl &address)
+{
+    const QString fragment = address.fragment();
+    return fragment.startsWith(u"device=") ? fragment.mid(7) : QString();
+}
+
+QUrl hostAddressOf(const QUrl &address)
+{
+    QUrl out = address;
+    out.setFragment(QString());
+    return out;
+}
+
 sync::HttpRequest remoteRequest(const QByteArray &method, const QUrl &base, const QString &endpoint,
                                 const QString &token, const QJsonObject *body)
 {
     sync::HttpRequest r;
     r.method = method;
-    r.url = remoteUrl(base, endpoint);
+    r.url = remoteUrl(hostAddressOf(base), endpoint);
+    const QString device = deviceOf(base);
     r.headers.append({"Accept"_ba, "application/json"_ba});
     if (!token.isEmpty())
         r.headers.append({"Authorization"_ba, "Bearer "_ba + token.toUtf8()});
     if (body) {
         r.headers.append({"Content-Type"_ba, "application/json"_ba});
-        r.body = jsonBody(*body);
+        QJsonObject named = *body;
+        if (!device.isEmpty())
+            named.insert(u"device"_s, device);
+        r.body = jsonBody(named);
+    } else if (!device.isEmpty()) {
+        QUrlQuery query(r.url);
+        query.addQueryItem(u"device"_s, device);
+        r.url.setQuery(query);
     }
     r.timeoutMs = RequestTimeoutMs;
     r.maxBodyBytes = MaxAnswerBytes;

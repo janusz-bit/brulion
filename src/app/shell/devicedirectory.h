@@ -5,7 +5,9 @@
 // conversations, GET chats?device=), and the hosts the notebook offers that are not paired yet.
 //
 // While active (the app in front) every host with the feature `devices` is asked GET devices every
-// ListIntervalMs and each device it relays GET chats?device= in a long poll; an older host (404:
+// ListIntervalMs; the devices it relays are followed by ComputerChats like computers (relayed(): each
+// an address of its own, GET chats?device= in its long poll, its question answered, Stop … through
+// the host — the remote mode of the chat view as for a computer's turns); an older host (404:
 // v0.35.0) is one device, asked no more for RetryOldMs; a host not reached keeps its devices' last
 // state (their connection then by when they were last heard of). A device relayed by two hosts is
 // listed once (by its name and kind), the host that heard of it last winning. This device's own id
@@ -86,6 +88,9 @@ public:
     void setHeard(const QString &url, const Heard &heard);
 
     DeviceThreads *threads() const { return m_threads; }
+    /// The devices the hosts relay, as ComputerChats follows them (each an address of its own:
+    /// acp::deviceAddress(), the host's token, its name) — WorkspaceAgents adds them to the hosts'.
+    QList<ComputerChats::Computer> relayed() const;
     /// The running, queued and asking threads of every device (over threads()).
     ActiveThreads *activeThreads() const { return m_activeThreads; }
 
@@ -95,6 +100,10 @@ public:
                                            const QList<ComputerChats::Chat> &hostChats, const QList<Offer> &offers,
                                            const QDateTime &now);
 
+Q_SIGNALS:
+    /// relayed() changed.
+    void relayedChanged();
+
 public Q_SLOTS:
     /// The model again from what was heard (and this device's conversations now).
     void refresh();
@@ -102,7 +111,6 @@ public Q_SLOTS:
 private:
     struct Poll;
     void askDevices(const Host &host);
-    void askChats(const Host &host, const QString &device, qint64 since);
     sync::HttpTransport *transport() const { return m_transport ? m_transport() : nullptr; }
 
     std::function<sync::HttpTransport *()> m_transport;
@@ -113,7 +121,7 @@ private:
     QList<Offer> m_offers;
     QHash<QString, Heard> m_heard;        // by host url
     QHash<QString, QDateTime> m_oldUntil; // hosts without devices: not asked again before
-    QHash<QString, qint64> m_revisions;   // url#device → the last revision heard
+    QList<ComputerChats::Computer> m_relayed;
     QString m_name;
     acp::DeviceKind m_kind = acp::DeviceKind::Computer;
     bool m_active = false;

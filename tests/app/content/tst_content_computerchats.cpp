@@ -233,6 +233,44 @@ private Q_SLOTS:
         QVERIFY2(acp::RemoteChats::fromJson(live)->chats.isEmpty(), QJsonDocument(live).toJson().constData());
     }
 
+    void aRelayedDevicesTurn()
+    {
+        // A phone the computer relays (GET devices lists it): followed as the computer's app is — its
+        // turn mirrored here, its question answered through the computer, naming the phone.
+        auto ws = open();
+        WorkspaceChats *c = ws->chats();
+        QTRY_VERIFY(m_computer.waiting(u"devices"_s));
+        acp::RemoteDevices devices;
+        acp::RemoteDevice self;
+        self.id = u"host"_s;
+        acp::RemoteDevice phone;
+        phone.id = u"dev_7"_s;
+        phone.name = u"Pixel Jadwigi"_s;
+        phone.kind = acp::DeviceKind::Phone;
+        devices.devices = {self, phone};
+        m_computer.take(u"devices"_s)->done(FakeComputer::json(200, devices.toJson()));
+        // Its long poll, the phone named in the query.
+        const auto isPhonePoll = [](const FakeComputer::Pending &w) {
+            return w.endpoint() == u"chats" && w.query(u"device"_s) == u"dev_7";
+        };
+        QTRY_VERIFY(std::ranges::any_of(m_computer.pending, isPhonePoll));
+        const auto at = std::ranges::find_if(m_computer.pending, isPhonePoll);
+        const FakeComputer::Pending poll = *at;
+        m_computer.pending.erase(at);
+        acp::RemoteChat asking = row(u"asking"_s);
+        asking.question = u"Uruchomić ctest?"_s;
+        poll.done(FakeComputer::json(200, chats(5, {asking})));
+        QTRY_VERIFY(c->isRunning(Path));
+        QCOMPARE(c->turn(Path)->remoteHost(), u"Pixel Jadwigi"_s);
+        // The answer goes to the computer, the phone named in its body.
+        c->answer(Path, u"Allow once"_s);
+        QTRY_VERIFY(m_computer.waiting(u"chats/answer"_s));
+        const FakeComputer::Pending answer = *m_computer.take(u"chats/answer"_s);
+        QCOMPARE(answer.body().value(u"device"_s).toString(), u"dev_7"_s);
+        QCOMPARE(answer.body().value(u"option"_s).toString(), u"Allow once"_s);
+        QVERIFY(!answer.request.url.hasFragment());
+    }
+
     void followedAndSteered()
     {
         auto ws = open();

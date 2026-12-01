@@ -8,6 +8,24 @@ namespace brulion::shell {
 
 namespace {
 
+/// `url` is `host`'s own address (`device` ""), or that of a device it relays.
+bool sameAddress(const QString &url, const QString &host, const QString &device)
+{
+    const QUrl given(url);
+    return acp::deviceOf(given) == device
+           && acp::normalizeRemoteBase(acp::hostAddressOf(given).toString()) == acp::normalizeRemoteBase(host);
+}
+
+/// The conversations ComputerChats follows of `host` (or of the device it relays).
+QList<acp::RemoteChat> chatsOf(const QList<ComputerChats::Chat> &hostChats, const QString &host, const QString &device)
+{
+    QList<acp::RemoteChat> out;
+    for (const ComputerChats::Chat &c : hostChats)
+        if (sameAddress(c.url, host, device))
+            out << c.row;
+    return out;
+}
+
 /// A relayed device as the list shows it.
 DeviceSnapshot relayedSnapshot(const QString &url, const acp::RemoteDevice &d, const QList<acp::RemoteChat> &chats,
                                const QDateTime &now)
@@ -38,9 +56,7 @@ DeviceSnapshot hostSnapshot(const DeviceDirectory::Host &h, const DeviceDirector
         if (d.id == u"host" && d.lastActive.isValid())
             s.lastActive = d.lastActive;
     s.connection = !heard.reached ? u"offline"_s : heard.appRuns || !heard.devices ? u"online"_s : u"appClosed"_s;
-    for (const ComputerChats::Chat &c : hostChats)
-        if (c.url == h.url)
-            s.chats << c.row;
+    s.chats = chatsOf(hostChats, h.url, QString());
     return s;
 }
 
@@ -142,39 +158,29 @@ void DeviceDirectory::askDevices(const Host &host)
                                     for (const acp::RemoteDevice &d : devices.devices) {
                                         if (d.id == u"host")
                                             h.appRuns = d.app;
-                                        else if (d.id != host.myId && !m_revisions.contains(host.url + u'#' + d.id))
-                                            askChats(host, d.id, -1);
                                     }
+                                }
+                                const QList<ComputerChats::Computer> relayedNow = relayed();
+                                if (relayedNow != m_relayed) {
+                                    m_relayed = relayedNow;
+                                    Q_EMIT relayedChanged();
                                 }
                                 refresh();
                             });
 }
 
-void DeviceDirectory::askChats(const Host &host, const QString &device, qint64 since)
+QList<ComputerChats::Computer> DeviceDirectory::relayed() const
 {
-    sync::HttpTransport *t = transport();
-    if (!t)
-        return;
-    const QString key = host.url + u'#' + device;
-    m_revisions.insert(key, since);
-    const std::weak_ptr<bool> alive = m_alive;
-    acp::fetchRemoteChats(
-            t, QUrl(host.url), host.token, since, since < 0 ? 0 : ComputerChats::WaitSeconds, QString(),
-            [this, alive, host, device, key](const acp::RemoteChats &chats, const acp::RemoteError &e) {
-                if (alive.expired())
-                    return;
-                if (e.failed() || !m_hosts.contains(host)) {
-                    m_revisions.remove(key); // (asked again with the next list)
-                    return;
-                }
-                m_heard[host.url].chats.insert(device, chats.chats);
-                refresh();
-                if (m_active)
-                    askChats(host, device, chats.revision);
-                else
-                    m_revisions.remove(key);
-            },
-            device);
+    QList<ComputerChats::Computer> out;
+    for (const Host &h : m_hosts) {
+        const auto heard = m_heard.constFind(h.url);
+        if (heard == m_heard.cend())
+            continue;
+        for (const acp::RemoteDevice &d : heard->list.devices)
+            if (d.id != u"host" && (h.myId.isEmpty() || d.id != h.myId))
+                out.append({acp::deviceAddress(QUrl(h.url), d.id).toString(), h.token, d.name});
+    }
+    return out;
 }
 
 void DeviceDirectory::refresh()
@@ -207,7 +213,10 @@ QList<DeviceSnapshot> DeviceDirectory::snapshots(const DeviceSnapshot &self, con
             if (d.id == u"host" || (!h.myId.isEmpty() && d.id == h.myId))
                 continue;
             const QString key = acp::deviceKindName(d.kind) + u'/' + d.name;
-            const DeviceSnapshot s = relayedSnapshot(h.url, d, hd.chats.value(d.id), now);
+            // (Its conversations as ComputerChats follows them; what the host said, before.)
+            const QList<acp::RemoteChat> followed = chatsOf(hostChats, h.url, d.id);
+            const DeviceSnapshot s =
+                    relayedSnapshot(h.url, d, followed.isEmpty() ? hd.chats.value(d.id) : followed, now);
             const qsizetype at = byName.value(key, -1);
             if (at < 0) {
                 byName.insert(key, relayed.size());
