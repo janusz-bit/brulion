@@ -424,6 +424,11 @@ Item {
     /// One view: its icon (and its name beside it while expanded), the selected one tinted in the
     /// accent with a pill at the rail's edge.
     component RailButton: BIconButton {
+        // The keyboard from Tab only (as a toolbar's buttons): a mouse's click leaves it where it
+        // was (the page's editor), and no focus taken elsewhere while it is pressed can cancel the
+        // press (QQuickAbstractButton::focusOutEvent ungrabs: a view built ahead, the AI chat's
+        // field took it in tst_remote_control_qml findAndClick under load).
+        focusPolicy: Qt.TabFocus
         id: button
         property bool selected: false
         /// A count at the icon's corner (the flashcards to study now); 0: none.

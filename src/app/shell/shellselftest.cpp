@@ -12304,6 +12304,51 @@ void checkViewsKept(QQuickWindow *window, AppController *app, const Check &check
               return focus && calendar->isAncestorOf(focus);
           }),
           "and gives it the keyboard");
+    // Built ahead, the graph leaves the keyboard alone — not even for a moment: a view that took it
+    // on completion and was handed off (hiddenFocused) cancelled a press elsewhere meanwhile (a
+    // button's focusOutEvent ungrabs it: tst_remote_control_qml findAndClick's lost rail clicks).
+    int focusChanges = 0;
+    const QMetaObject::Connection counting = QObject::connect(window, &QQuickWindow::activeFocusItemChanged, window,
+                                                              [&focusChanges] { ++focusChanges; });
+    routeView->setProperty("recentView", u"graph"_s);
+    routeView->setProperty("_preloaded", false);
+    QMetaObject::invokeMethod(routeView, "preloadNext");
+    QQuickItem *graph = nullptr;
+    const bool graphBuilt = waitFor(
+            [&] {
+                graph = viewIn("GraphView");
+                return graph != nullptr;
+            },
+            15000);
+    settle(100);
+    QObject::disconnect(counting);
+    check(graphBuilt && !graph->isVisible() && focusChanges == 0,
+          "the graph built ahead leaves the keyboard alone, not even for a moment");
+    // A click on the rail's button goes through whatever takes the keyboard while it is pressed (a
+    // view built ahead, the AI chat's field, a popup): the button never takes the keyboard from a
+    // mouse, so no focus change cancels its press (QQuickAbstractButton::focusOutEvent ungrabs).
+    if (QQuickItem *railTasks = shownNamed(window->contentItem(), u"sidebarNav_tasks"_s)) {
+        uidriver::Gesture click = uidriver::mouseClick(window, pointIn(railTasks));
+        if (click.size() == 3) {
+            const std::function<void()> press = click[1].act;
+            click[1].act = [press, mainPane] {
+                press();
+                mainPane->forceActiveFocus(); // (the thief: the keyboard taken mid-press)
+            };
+        }
+        uidriver::run(click);
+        check(waitFor([&] { return app->currentView() == u"tasks"; }, 3000),
+              "a click on the rail goes through a focus taken while it is pressed");
+        // The pointer off the rail again: resting on it, it widens the rail over the page panel,
+        // whose tree the steps after this one click.
+        uidriver::run(uidriver::mouseMove(window, QPointF(window->width() * 0.6, window->height() * 0.5)));
+        waitFor(
+                [&] {
+                    return !shownNamed(window->contentItem(), u"shellRail"_s)
+                           || !shownNamed(window->contentItem(), u"shellRail"_s)->property("expanded").toBool();
+                },
+                3000);
+    }
     // (The steps after this one start at home with no way back.)
     for (int i = 0; i < 20 && app->canGoBack(); ++i)
         sendKey(window, Qt::Key_Back);
