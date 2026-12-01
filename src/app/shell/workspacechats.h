@@ -999,6 +999,7 @@ private:
     bool m_runningShown = false;
     QString m_notifyMode = QStringLiteral("background");
     std::function<bool()> m_appActive;
+    QDateTime m_lastUsed;     ///< when the app was last in front (another device used later notifies instead)
     QString m_defaultPartner; // the device's choice (defaultPartner(): if it answers)
     // Checkpoints of threads (checkpoints()): git, the turn waiting for its snapshot (key → token).
     gitcli::Client *m_git = nullptr;

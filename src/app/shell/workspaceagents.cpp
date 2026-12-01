@@ -229,6 +229,7 @@ WorkspaceAgents::WorkspaceAgents(Workspace *workspace, QObject *parent)
     // The user's devices: those hosts again, the devices they relay, this one.
     m_devices = new DeviceDirectory(this);
     m_devices->setTransport([this] { return transport(); });
+    m_devices->setClock([this] { return m_workspace ? m_workspace->now().toUTC() : QDateTime::currentDateTimeUtc(); });
     m_devices->setThisDevice(deviceName(), deviceKind());
     m_devices->setHostChats([this] { return m_computerChats->chats(); });
     connect(m_computerChats, &ComputerChats::changed, m_devices, &DeviceDirectory::refresh);

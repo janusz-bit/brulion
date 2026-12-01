@@ -1,5 +1,7 @@
 #include "devicedirectory.h"
 
+#include "acp/hostoffer.h"
+
 #include <QTimer>
 
 using namespace Qt::StringLiterals;
@@ -169,6 +171,17 @@ void DeviceDirectory::askDevices(const Host &host)
                             });
 }
 
+bool DeviceDirectory::anotherInUse(const QDateTime &mine) const
+{
+    const QDateTime now = m_now();
+    for (const Heard &h : m_heard)
+        for (const acp::RemoteDevice &d : h.list.devices)
+            if (d.lastActive.isValid() && (!mine.isValid() || d.lastActive > mine)
+                && d.lastActive.msecsTo(now) <= acp::OnlineMs)
+                return true;
+    return false;
+}
+
 QList<ComputerChats::Computer> DeviceDirectory::relayed() const
 {
     QList<ComputerChats::Computer> out;
@@ -228,7 +241,7 @@ QList<DeviceSnapshot> DeviceDirectory::snapshots(const DeviceSnapshot &self, con
     }
     out << relayed;
     for (const Offer &o : offers) {
-        if (std::ranges::any_of(hosts, [&o](const Host &h) { return h.url == o.url; }))
+        if (std::ranges::any_of(hosts, [&o](const Host &h) { return acp::sameHost(h.url, o.url); }))
             continue;
         DeviceSnapshot s;
         s.id = o.url + u"#offer"_s;
