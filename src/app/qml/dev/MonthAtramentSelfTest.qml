@@ -65,6 +65,11 @@ Item {
     property int firstMonth: 0
     function rowOf(date: string): int { return test.calendar.rowForDate(date) }
     /// The day stacked under the grid (a phone): no side column; narrow cells with icons, no pills.
+    /// Whether the last step leaves the calendar (a pill, or a phone's week number: none on a phone
+    /// in the new look).
+    readonly property bool leaves: !test.stacked || !test.noWeeks
+    /// A phone in the new look: no week numbers.
+    readonly property bool noWeeks: Theme.newLook && Theme.compact
     readonly property bool stacked: QmlCall.isTrue(QmlCall.get(test.calendarView, "stackedDay"))
     /// A finger's swipe across the grid's middle, `share` of its width (negative: to the left).
     function swipe(share: real): void {
@@ -146,17 +151,23 @@ Item {
         }
         if (stacked && test.at())
             test.waitFor(test.calendar.displayMonth === test.firstMonth && test.partRect(test.rowOf(test.tomorrow), "cell").height > 0)
+        // (A phone in the new look has no week numbers: DESIGN.md's compact month, the remake's
+        // decision — the cells get their width.)
         if (stacked && test.at()) {
             test.check(test.calendar.displayMonth === test.firstMonth, "a swipe to the right comes back")
             const w = test.partRect(Math.floor(test.rowOf(test.tomorrow) / 7), "week")
-            const x = w.x + w.width / 2
-            const y = w.y + w.height / 2
-            events.touchPress(test.list, x, y)
-            events.touchRelease(test.list, x, y)
+            if (test.noWeeks) {
+                test.check(w.width <= 0, "no week numbers on a phone in the new look: " + w.width)
+            } else {
+                const x = w.x + w.width / 2
+                const y = w.y + w.height / 2
+                events.touchPress(test.list, x, y)
+                events.touchRelease(test.list, x, y)
+            }
         }
-        if (test.at())
+        if (test.leaves && test.at())
             test.waitFor(AppController.currentView !== "calendar")
-        if (test.at())
+        if (test.leaves && test.at())
             test.check(AppController.currentView !== "calendar",
                        (stacked ? "a week's number opens its note: " : "a pill opens its entry: ") + AppController.currentView)
     }

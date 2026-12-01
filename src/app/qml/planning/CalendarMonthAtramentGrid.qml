@@ -46,7 +46,8 @@ AtramentView {
         smallSize: Theme.textSm,
         tinySize: Theme.textXs,
         headerHeight: Theme.touchUi ? 30 : 26,
-        weekColumn: grid.showWeekNumbers ? (Theme.touchUi ? 26 : Theme.newLook ? 30 : 28) : 0,
+        // (None on a phone in the new look: the cells get the width — the remake's decision.)
+        weekColumn: grid.showWeekNumbers && !(Theme.newLook && Theme.compact) ? (Theme.touchUi ? 26 : Theme.newLook ? 30 : 28) : 0,
         pillHeight: Theme.touchUi ? 20 : 18,
         pillsTop: Theme.touchUi ? 34 : 30,
         disc: Theme.touchUi ? 28 : 24,
