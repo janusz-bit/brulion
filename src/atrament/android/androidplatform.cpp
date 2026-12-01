@@ -1,5 +1,6 @@
 #include "android/androidplatform.h"
 
+#include "android/androidframe.h"
 #include "base/color.h"
 
 #include <android/choreographer.h>
@@ -188,32 +189,52 @@ void AndroidWindow::present(const Scene &scene, Atlas &atlas)
 {
     if (!m_surface)
         return;
+    const bool gpu = m_gpu.present(NativeSurface{NativeSurface::Android{m_surface}}, scene, atlas, m_widthPx,
+                                   m_heightPx, white());
+    if ((gpu || drawIntoWindow(scene, atlas)) && m_frames++ == 0)
+        __android_log_print(ANDROID_LOG_INFO, "Atrament", "first frame: %dx%d px at %.2f px/dp%s", m_widthPx,
+                            m_heightPx, double(m_density), gpu ? " (GPU)" : "");
+}
+
+// The CPU renderer's frame into the window's buffer: straight into it when it is the renderer's
+// pixel, else drawn apart and copied. The whole frame is asked for (the platform's frames are whole);
+// the lock answers what to draw, the rest copied back from the frame before by the system.
+bool AndroidWindow::drawIntoWindow(const Scene &scene, Atlas &atlas)
+{
     const int w = m_widthPx;
     const int h = m_heightPx;
-    if (m_gpu.present(NativeSurface{NativeSurface::Android{m_surface}}, scene, atlas, w, h, white())) {
-        if (m_frames++ == 0)
-            __android_log_print(ANDROID_LOG_INFO, "Atrament", "first frame: %dx%d px at %.2f px/dp (GPU)", w, h,
-                                double(m_density));
-        return;
+    ARect dirty{0, 0, w, h};
+    ANativeWindow_Buffer buffer{};
+    if (ANativeWindow_setBuffersGeometry(m_surface, w, h, WINDOW_FORMAT_RGBA_8888) != 0
+        || ANativeWindow_lock(m_surface, &buffer, &dirty) != 0)
+        return false;
+    if (const std::optional<RasterView> view =
+                directView({buffer.bits, buffer.width, buffer.height, buffer.stride, buffer.format}, w, h)) {
+        m_target = RasterTarget{}; // (no frame of its own, no copy)
+        m_renderer.render(scene, atlas, *view, white(),
+                          damageOf(dirty.left, dirty.top, dirty.right, dirty.bottom, w, h));
+    } else {
+        drawAndCopy(scene, atlas, buffer);
     }
+    ANativeWindow_unlockAndPost(m_surface);
+    return true;
+}
+
+// (Another pixel format, or a buffer not yet the frame's size: the whole frame drawn apart, then
+// copied row by row.)
+void AndroidWindow::drawAndCopy(const Scene &scene, Atlas &atlas, const ANativeWindow_Buffer &buffer)
+{
+    const int w = m_widthPx;
+    const int h = m_heightPx;
     if (m_target.width != w || m_target.height != h)
         m_target.resize(w, h);
     m_renderer.render(scene, atlas, m_target, white());
-    if (ANativeWindow_setBuffersGeometry(m_surface, w, h, WINDOW_FORMAT_RGBA_8888) != 0)
-        return;
-    ANativeWindow_Buffer buffer{};
-    if (ANativeWindow_lock(m_surface, &buffer, nullptr) != 0)
-        return;
     const int rows = std::min(h, buffer.height);
     const std::size_t rowBytes = std::size_t(std::min(w, buffer.width)) * sizeof(Pixel);
     auto *out = static_cast<std::uint8_t *>(buffer.bits);
     for (int y = 0; y < rows; ++y)
         std::memcpy(out + std::size_t(y) * std::size_t(buffer.stride) * 4,
                     &m_target.pixels[std::size_t(y) * std::size_t(w)], rowBytes);
-    ANativeWindow_unlockAndPost(m_surface);
-    if (m_frames++ == 0)
-        __android_log_print(ANDROID_LOG_INFO, "Atrament", "first frame: %dx%d px at %.2f px/dp", w, h,
-                            double(m_density));
 }
 
 void AndroidWindow::trimMemory()

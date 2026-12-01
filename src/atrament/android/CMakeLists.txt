@@ -4,7 +4,8 @@
 # AChoreographer, ANativeWindow) and its JNI only for Android.
 brulion_add_atrament_module(android
     SOURCES androidinput.cpp androidinput.h imeconnection.cpp imeconnection.h androidaccessibility.cpp androidaccessibility.h
-    DEPS ui)
+            androidframe.cpp androidframe.h
+    DEPS ui raster)
 
 # (The platform implements qtloop/loophost.h, Qt-free, in androidlooper.h; brulion_atrament_qtloop
 # itself is linked only by the app's entry, never by these libraries.)

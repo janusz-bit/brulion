@@ -18,6 +18,7 @@
 #include <string>
 
 struct ANativeWindow;
+struct ANativeWindow_Buffer;
 
 namespace brulion::atrament::droid {
 
@@ -124,6 +125,8 @@ public:
 private:
     struct VsyncPending;
     static void onVsync(long frameTimeNanos, void *data);
+    bool drawIntoWindow(const Scene &scene, Atlas &atlas);
+    void drawAndCopy(const Scene &scene, Atlas &atlas, const ANativeWindow_Buffer &buffer);
     void frameNow();
 
     ANativeWindow *m_surface = nullptr;

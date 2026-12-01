@@ -4,6 +4,7 @@
 // a suggestion replacing one), the text around the caret, newCursorPosition, deletions that keep
 // a composition and never split a surrogate pair, batch edits told once —, a MotionEvent's
 // fingers, pens and mice, and a KeyEvent's names and text.
+#include "android/androidframe.h"
 #include "android/androidinput.h"
 #include "android/imeconnection.h"
 #include "text/fonts.h"
@@ -11,6 +12,8 @@
 #include "ui/testplatform.h"
 
 #include <QtTest>
+
+#include <array>
 
 using namespace brulion::atrament;
 using namespace brulion::atrament::droid;
@@ -74,6 +77,59 @@ QString q(const std::optional<std::u16string> &s)
 class TestAtramentAndroid : public QObject {
     Q_OBJECT
 private Q_SLOTS:
+    // A window buffer drawn into straight: only in the renderer's pixel format (RGBA8 / RGBX8), at
+    // least the frame's size, rows not overlapping; the view is the frame's size, the buffer's stride.
+    void windowBufferAsView_data()
+    {
+        QTest::addColumn<int>("format");
+        QTest::addColumn<int>("bufferWidth");
+        QTest::addColumn<int>("bufferHeight");
+        QTest::addColumn<int>("stride");
+        QTest::addColumn<bool>("direct");
+        QTest::newRow("RGBA_8888, its stride wider") << 1 << 1080 << 2400 << 1088 << true;
+        QTest::newRow("RGBX_8888") << 2 << 1080 << 2400 << 1080 << true;
+        QTest::newRow("RGB_565 (another pixel)") << 4 << 1080 << 2400 << 1088 << false;
+        QTest::newRow("RGBA_FP16") << 0x16 << 1080 << 2400 << 1088 << false;
+        QTest::newRow("narrower than the frame (a resize under way)") << 1 << 720 << 2400 << 720 << false;
+        QTest::newRow("shorter than the frame") << 1 << 1080 << 1200 << 1088 << false;
+        QTest::newRow("rows overlapping") << 1 << 1080 << 2400 << 1000 << false;
+    }
+    void windowBufferAsView()
+    {
+        QFETCH(int, format);
+        QFETCH(int, bufferWidth);
+        QFETCH(int, bufferHeight);
+        QFETCH(int, stride);
+        QFETCH(bool, direct);
+        Pixel pixel{};
+        const WindowBuffer buffer{&pixel, bufferWidth, bufferHeight, stride, format};
+        const std::optional<RasterView> view = directView(buffer, 1080, 2400);
+        QCOMPARE(view.has_value(), direct);
+        if (view) {
+            QCOMPARE(view->data, &pixel);
+            QCOMPARE(view->width, 1080);
+            QCOMPARE(view->height, 2400);
+            QCOMPARE(view->stride, stride);
+        }
+        // (No memory: never drawn into.)
+        QVERIFY(!directView({nullptr, bufferWidth, bufferHeight, stride, format}, 1080, 2400));
+    }
+
+    // What the lock answered to draw as the renderer's damage: the whole frame (or more) is no
+    // damage; a part is its rectangle.
+    void lockedBoundsAsDamage()
+    {
+        QCOMPARE(damageOf(0, 0, 1080, 2400, 1080, 2400), std::nullopt);
+        QCOMPARE(damageOf(-5, -5, 2000, 3000, 1080, 2400), std::nullopt);
+        for (const auto &[l, t, r, b] :
+             {std::array{1, 0, 1080, 2400}, std::array{0, 1, 1080, 2400}, std::array{0, 0, 1079, 2400},
+              std::array{0, 0, 1080, 2399}, std::array{100, 200, 300, 400}}) {
+            const std::optional<Rect> d = damageOf(l, t, r, b, 1080, 2400);
+            QVERIFY(d);
+            QCOMPARE(*d, Rect::fromLTRB(float(l), float(t), float(r), float(b)));
+        }
+    }
+
     void gboardComposesAWord()
     {
         Harness h;
