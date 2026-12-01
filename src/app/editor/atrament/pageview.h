@@ -1061,6 +1061,14 @@ public:
         std::u16string uiFamily; // Theme.fontUi ("": the page's)
         // Words of the views (translated by the host; English by default).
         QString embeddedName = QStringLiteral("Embedded: %1");
+        // The new look of the database views (Theme.newLook; DESIGN.md "Nocny 2", as the Calendar's
+        // month in it): a calendar's day numbers in the mono font (`monoFamily`, tabular figures),
+        // today's in `accent`, its rows' pills with their whole words wrapping (never cut); at night
+        // (`dark`) the cards on Layer 3 with no line around them ("The No Hairline Rule"). Off, none
+        // of these is read.
+        bool newLook = false;
+        atrament::Color accent = atrament::rgb(0x3b5bdb); // Theme.accentText: today
+        std::u16string monoFamily;                        // Theme.fontMono
     };
     void setDrawsMedia(unsigned kinds, const MediaLook &look, atrament::Context<PageView> &cx);
     unsigned drawsMedia() const { return m_mediaKinds; }
@@ -1274,6 +1282,8 @@ private:
     atrament::AnyElement databaseGallery(std::size_t row, quint64 key);
     atrament::AnyElement databaseBoard(std::size_t row, quint64 key);
     atrament::AnyElement databaseCalendar(std::size_t row, quint64 key);
+    atrament::Div inMono(atrament::Div &&d) const;
+    atrament::Div dayNumber(int number, bool today, bool inMonth) const;
     atrament::AnyElement databaseFrame(std::size_t row, quint64 uid, const QString &name, atrament::AnyElement inside);
     // Where a card is drawn: a gallery, a board's column `group` (its press a drag), the drag's ghost.
     enum class CardIn { Gallery, Board, Ghost };

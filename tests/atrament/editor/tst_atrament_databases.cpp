@@ -76,7 +76,8 @@ struct Harness {
     QStringList menus;   // "row menu key=value…" of each menu asked for
     at::Point menuAt;    // where the last one opens
 
-    explicit Harness(const QString &content = Query, bool tables = false) : tw(platform->newWindow({800, 700}, 1))
+    explicit Harness(const QString &content = Query, bool tables = false, const PageView::MediaLook &look = {})
+        : tw(platform->newWindow({800, 700}, 1))
     {
         host.setFile(u"Dom.md"_s, project(u"Dom"_s, 100, u"plan"_s, false));
         host.setFile(u"Ogród.md"_s, project(u"Ogród"_s, 50, u"zakupy"_s, true));
@@ -88,9 +89,9 @@ struct Harness {
         controller.setHost(&host);
         controller.setPath(PagePath);
         page = app.newEntity<PageView>(controller.blocks());
-        page.update(app, [this, tables](PageView &v, at::Context<PageView> &cx) {
+        page.update(app, [this, tables, &look](PageView &v, at::Context<PageView> &cx) {
             v.setController(&controller, cx);
-            v.setDrawsMedia(PageView::Queries | PageView::Databases, PageView::MediaLook{}, cx);
+            v.setDrawsMedia(PageView::Queries | PageView::Databases, look, cx);
             if (tables)
                 v.setDrawsTables(true, PageView::TableLook{}, cx);
             v.onNotice = [this](const QString &text, const QString &level) { notices.append(level + u": "_s + text); };
@@ -285,6 +286,9 @@ private Q_SLOTS:
     void cardDragTakesItsEvents();
     void cardDragEndsAnEdit();
     void calendarDayShowsThreePills();
+    void newLookCalendar();
+    void newLookCardsUnlinedAtNight();
+    void oldLookUnchanged();
     void noticeTexts_data();
     void noticeTexts();
     void countTexts_data();
@@ -1155,6 +1159,103 @@ void TestAtramentDatabases::calendarDayShowsThreePills()
     for (const QString &title : {u"Mleko"_s, u"Chleb"_s, u"Masło"_s, u"Sól"_s, u"Pieprz"_s, u"Cukier"_s})
         QVERIFY2(h.window().accessibilityTree().dump().find(title.toStdU16String()) != std::u16string::npos,
                  qPrintable(title));
+}
+
+namespace {
+
+const QString Shopping = u"- [ ] Kupić ziemniaki, marchew, pietruszkę i seler na zupę jarzynową #zakupy 📅 2026-11-10\n"
+                         "- [ ] Sól #zakupy 📅 2026-11-28\n"_s;
+
+// The glyphs drawn in `colour`.
+int glyphsIn(at::TestWindow &tw, at::Color colour)
+{
+    int n = 0;
+    for (const at::Primitive &p : tw.lastScene()->primitives())
+        if (const auto *g = std::get_if<at::MonochromeSprite>(&p); g && g->color == colour)
+            ++n;
+    return n;
+}
+
+PageView::MediaLook newLook(bool on, bool dark = false)
+{
+    PageView::MediaLook look;
+    look.newLook = on;
+    look.dark = dark;
+    look.accent = at::rgb(0xff7a66);
+    look.monoFamily = u"Brulion Inter";
+    look.border = at::rgb(0xff00ff);
+    look.queryBackground = at::rgb(0x1c1c20);
+    return look;
+}
+
+} // namespace
+
+// The new look's calendar (MediaLook::newLook, as the Calendar's month): today's number in the
+// accent, a row's pill with its whole words wrapping (never cut) — in the old look one line.
+void TestAtramentDatabases::newLookCalendar()
+{
+    const QString calendar = u"```query\ntype:tasks tag:zakupy view:calendar\n```\n"_s;
+    const auto pillOf = [&calendar](const PageView::MediaLook &look, int *today) {
+        auto h = std::make_unique<Harness>(calendar, false, look);
+        h->host.setFile(u"Lista.md"_s, Shopping);
+        h->results()->refresh();
+        if (!h->waitCards())
+            return at::Rect{};
+        *today = glyphsIn(h->tw, at::rgb(0xff7a66));
+        int r = -1;
+        for (int k = 0; k < h->results()->rowCount(); ++k) {
+            const QModelIndex i = h->results()->index(k);
+            const QString words = i.data(ViewResultModel::TextsRole).toStringList().value(0) + u' '
+                                  + i.data(ViewResultModel::TitleRole).toString();
+            if (words.contains(u"Kupić"_s))
+                r = k;
+        }
+        return h->view().databaseCardBounds(h->row, r).value_or(at::Rect{});
+    };
+    int todayNew = 0, todayOld = 0;
+    const at::Rect wrapped = pillOf(newLook(true), &todayNew);
+    const at::Rect cut = pillOf(newLook(false), &todayOld);
+    QVERIFY(wrapped.height() > 0 && cut.height() > 0);
+    QVERIFY2(wrapped.height() > cut.height() * 1.8f, qPrintable(u"%1 vs %2"_s.arg(wrapped.height()).arg(cut.height())));
+    QCOMPARE(todayNew, 2); // ("28")
+    QCOMPARE(todayOld, 0);
+}
+
+// The new look at night: a board's cards on Layer 3 with no line around them; by day their line.
+void TestAtramentDatabases::newLookCardsUnlinedAtNight()
+{
+    for (const bool dark : {true, false}) {
+        Harness h(Board, false, newLook(true, dark));
+        QVERIFY(h.waitCards());
+        const at::Rect card = *h.view().databaseCardBounds(h.row, h.rowOf(u"Dom"_s));
+        // (Its line around the tracked box: a row or two above its top.)
+        bool lined = false;
+        for (int y = int(card.top()) - 2; y <= int(card.top()) + 1; ++y) {
+            const at::Pixel edge = h.tw.pixel(int(card.center().x), y);
+            lined = lined || (edge.r > 200 && edge.b > 200 && edge.g < 60);
+        }
+        QVERIFY2(lined != dark, dark ? "a line at night" : "no line by day");
+    }
+}
+
+// The old look (newLook off) draws the same whatever the new look's fields say.
+void TestAtramentDatabases::oldLookUnchanged()
+{
+    const QString calendar = u"```query\ntype:tasks tag:zakupy view:calendar\n```\n"_s;
+    PageView::MediaLook plain;
+    plain.border = at::rgb(0xff00ff);
+    plain.queryBackground = at::rgb(0x1c1c20);
+    plain.dark = true;
+    for (const QString &content : {calendar, Board}) {
+        Harness before(content, false, plain);
+        Harness after(content, false, newLook(false, true));
+        for (Harness *h : {&before, &after}) {
+            h->host.setFile(u"Lista.md"_s, Shopping);
+            h->results()->refresh();
+            QVERIFY(h->waitCards());
+        }
+        QVERIFY(before.tw.lastScene()->primitives() == after.tw.lastScene()->primitives());
+    }
 }
 
 // What the view's notice says (DatabaseView's noticeText), in its order of precedence.

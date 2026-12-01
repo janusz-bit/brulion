@@ -241,7 +241,11 @@ AtramentView {
         frames: notePictureFrames >= 0 ? notePictureFrames > 0 : AppSettings.pictureFrames,
         lightBacking: Theme.dark && (notePictureBacking >= 0 ? notePictureBacking > 0 : AppSettings.lightPictureBacking),
         dark: Theme.dark,
-        uiFamily: Theme.fontUi
+        uiFamily: Theme.fontUi,
+        // (The new look of the database views: pageview.h MediaLook.)
+        newLook: Theme.newLook,
+        accent: Theme.accentText,
+        monoFamily: Theme.fontMono
     })
     // The new look's margin and Linie (BlockEditor's values: BlockPartMargin's, BlockPartBullet's,
     // BlockDelegate's guide lines; pageview.h MarginLook, OutlineLook).

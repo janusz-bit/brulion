@@ -500,16 +500,36 @@ at::AnyElement PageView::databaseDay(std::size_t row, quint64 uid, int d)
                             v.dayClicked(row, uid, d, click, c);
                         });
                     })
-                    .child(at::div()
-                                   .textSize(look.smallSize)
-                                   .when(model->dayIsToday(d), [](at::Div &&n) { return std::move(n).fontBold(); })
-                                   .textColor(model->dayInMonth(d) ? m_palette.text : look.faint)
-                                   .child(at::text(u16View(QString::number(model->dayNumber(d))))));
+                    .child(dayNumber(model->dayNumber(d), model->dayIsToday(d), model->dayInMonth(d)));
     for (qsizetype k = 0; k < std::min<qsizetype>(rows.size(), 3); ++k)
         std::move(day).child(databasePill(row, uid, rows.at(k), false));
     if (!more.isEmpty())
-        std::move(day).child(at::div().textSize(look.tinySize).textColor(look.faint).child(at::text(u16View(more))));
+        std::move(day).child(inMono(at::div().textSize(look.tinySize).textColor(look.faint)).child(at::text(u16View(more))));
     return std::move(day);
+}
+
+// The new look's numbers (MediaLook::newLook) in the mono font with tabular figures; else as they are.
+at::Div PageView::inMono(at::Div &&d) const
+{
+    const MediaLook &look = m_mediaLook;
+    if (!look.newLook)
+        return std::move(d);
+    std::move(d).fontFeatures(u"tnum");
+    if (!look.monoFamily.empty())
+        std::move(d).fontFamily(look.monoFamily);
+    return std::move(d);
+}
+
+// A calendar's day number: today's bold (in the new look also in the accent), another month's faint.
+at::Div PageView::dayNumber(int number, bool today, bool inMonth) const
+{
+    const MediaLook &look = m_mediaLook;
+    const at::Color ink = today && look.newLook ? look.accent : inMonth ? m_palette.text : look.faint;
+    return inMono(at::div()
+                          .textSize(look.smallSize)
+                          .when(today, [](at::Div &&n) { return std::move(n).fontBold(); })
+                          .textColor(ink))
+            .child(at::text(u16View(QString::number(number))));
 }
 
 // A day clicked beside its pills: a double click (or a screen reader's press) adds a row to it; a
@@ -539,8 +559,13 @@ at::AnyElement PageView::databasePill(std::size_t row, quint64 uid, int r, bool 
                            .rounded(look.radiusSm)
                            .bg(look.chipBackground)
                            .textSize(look.tinySize)
-                           .textColor(look.chipText)
-                           .child(at::text(u16View(title)).maxLines(1));
+                           .textColor(look.chipText);
+    if (look.newLook)
+        // Its whole words, wrapping — never cut —, at Label's line (1.4), a step over the frame's
+        // Layer 3 (the neutral chip is Layer 3 itself: `hover`, ink at 7 %, lifts it).
+        std::move(pill).py(2).bg(look.hover).lineHeight(look.tinySize * 1.4f).child(at::text(u16View(title)));
+    else
+        std::move(pill).child(at::text(u16View(title)).maxLines(1));
     if (ghost)
         return std::move(pill);
     return pressedAsCard(std::move(pill)
@@ -628,7 +653,8 @@ at::AnyElement PageView::databaseCard(std::size_t row, quint64 uid, int r, float
                            .pb(8)
                            .bg(look.queryBackground)
                            .border(1)
-                           .borderColor(look.border)
+                           // (The new look at night: Layer 3 on the page, no line — MediaLook::newLook.)
+                           .borderColor(look.newLook && look.dark ? at::transparent() : look.border)
                            .rounded(look.radius)
                            .overflowHidden();
     if (in != CardIn::Ghost)

@@ -903,6 +903,9 @@ void AtramentView::styleOne(const PageHandle &handle)
         media.lightBacking = m_mediaLook.value(u"lightBacking"_s).toBool();
         media.dark = m_mediaLook.value(u"dark"_s).toBool();
         media.uiFamily = std::u16string(u16View(m_mediaLook.value(u"uiFamily"_s).toString()));
+        media.newLook = m_mediaLook.value(u"newLook"_s).toBool();
+        media.accent = mediaColour("accent", media.accent);
+        media.monoFamily = std::u16string(u16View(m_mediaLook.value(u"monoFamily"_s).toString()));
         media.embeddedName = QCoreApplication::translate("TransclusionView", "Embedded: %1");
         page.setDrawsMedia((m_drawsPictures ? PageView::Pictures : 0u) | (m_drawsFiles ? PageView::Files : 0u)
                                    | (m_drawsTransclusions ? PageView::Transclusions : 0u)
