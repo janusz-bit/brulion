@@ -1011,6 +1011,7 @@ void ChatControl::bumpRevision()
 {
     m_revision = std::max(m_revision + 1, QDateTime::currentMSecsSinceEpoch());
     m_sinceRevision.restart();
+    Q_EMIT revisionChanged();
     // The waits for an older revision answered (one answer for the waits of the same conversation).
     QHash<QString, QJsonObject> answers;
     const QList<std::shared_ptr<LiveWait>> waits = m_liveWaits;

@@ -103,6 +103,9 @@ public:
     static constexpr int LiveIntervalMs = 100;
     /// chatLive's revision now.
     qint64 revision() const { return m_revision; }
+    /// chatLive's answer now, none in full: what a phone that publishes its conversations sends its
+    /// hosts (devicepublisher.h).
+    QJsonObject liveNow() { return liveAnswer(QString()); }
 
     /// `method` is one of the chat's.
     static bool handles(const QString &method);
@@ -111,6 +114,10 @@ public:
     /// The conversation `ref` names: a vault path (".md" and "AI/" optional, any letter case) or
     /// a conversation's name without its date when one alone has it; "" none (`*ambiguous`: several).
     QString resolve(const QString &ref, QStringList *ambiguous = nullptr) const;
+
+Q_SIGNALS:
+    /// chatLive's revision went up (something of the conversations changed).
+    void revisionChanged();
 
 private:
     struct Wait;

@@ -102,6 +102,7 @@ namespace brulion::shell {
 
 class ComputerChats;
 class DeviceDirectory;
+class DevicePublisher;
 class RemoteProjects;
 class Workspace;
 
@@ -255,6 +256,10 @@ public:
     /// The user's devices and their threads (devicedirectory.h): the hosts paired here, the devices
     /// they relay, this device.
     DeviceDirectory *devices() const { return m_devices; }
+    /// A device that cannot serve (available() false: a phone, the browser) shares its own
+    /// conversations with the user's other devices through these hosts (devicepublisher.h; the app
+    /// gives it its chat control).
+    DevicePublisher *publisher() const { return m_publisher; }
     /// The partner ("acp:<id>") that answers a thread of `project` when `partner` is asked for: it,
     /// when it is an agent of the computer that has the project (this device's for one of its own);
     /// else the same agent there, else that computer's first; "" none.
@@ -663,6 +668,7 @@ private:
     RemoteProjects *m_remoteProjects = nullptr;
     ComputerChats *m_computerChats = nullptr;
     DeviceDirectory *m_devices = nullptr;
+    DevicePublisher *m_publisher = nullptr;
     /// The folder each thread's session works in (another one now: a new session there).
     QHash<QString, QString> m_threadFolders;
 };

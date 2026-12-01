@@ -7,6 +7,7 @@
 #include "codeprojects.h"
 #include "computerchats.h"
 #include "devicedirectory.h"
+#include "devicepublisher.h"
 #include "remoteprojects.h"
 
 #include "workspace.h"
@@ -3355,6 +3356,7 @@ void WorkspaceChats::updateFollowing()
         running = running || (t->m_running && !t->m_remoteHost.isEmpty());
     m_agents->computerChats()->setActive(appActive() || running);
     m_agents->devices()->setActive(appActive());
+    m_agents->publisher()->setActive(appActive(), m_workspace ? m_workspace->now() : QDateTime::currentDateTime());
 }
 
 QString WorkspaceChats::computerRunning(const QString &path) const

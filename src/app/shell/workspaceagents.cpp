@@ -5,6 +5,7 @@
 #include "codeprojects.h"
 #include "computerchats.h"
 #include "devicedirectory.h"
+#include "devicepublisher.h"
 #include "remoteprojects.h"
 #include "workspace.h"
 
@@ -231,6 +232,11 @@ WorkspaceAgents::WorkspaceAgents(Workspace *workspace, QObject *parent)
     m_devices->setThisDevice(deviceName(), deviceKind());
     m_devices->setHostChats([this] { return m_computerChats->chats(); });
     connect(m_computerChats, &ComputerChats::changed, m_devices, &DeviceDirectory::refresh);
+    m_publisher = new DevicePublisher(this);
+    m_publisher->setTransport([this] { return transport(); });
+    m_publisher->setKind(deviceKind());
+    // (Until the user says otherwise: what a paired device could always do.)
+    m_publisher->setAllow({{u"*"_s, acp::AllScopes}});
     m_remoteProjects->setStorage(
             [this]() -> QByteArray {
                 LocalStore *local = m_workspace && m_workspace->vault() ? m_workspace->vault()->store() : nullptr;
@@ -756,6 +762,11 @@ void WorkspaceAgents::setAgents(const QList<AgentConfig> &agents)
     for (const ComputerChats::Computer &c : std::as_const(apps))
         hosts.append({c.url, c.token, c.host.isEmpty() ? QUrl(c.url).host() : c.host, QString()});
     m_devices->setHosts(hosts);
+    QList<DevicePublisher::Host> publishTo;
+    if (!available()) // (a computer serves its own: acp serve)
+        for (const ComputerChats::Computer &c : std::as_const(apps))
+            publishTo.append({c.url, c.token});
+    m_publisher->setHosts(publishTo);
     Q_EMIT sessionChanged(QString());
 }
 

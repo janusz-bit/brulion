@@ -385,6 +385,20 @@ void RemoteControl::revokeGrant(const QString &token)
         apply();
 }
 
+QString RemoteControl::localShareGrant(const QString &client)
+{
+    const QString token = localGrant(client, false);
+    m_localGrants[token].share = true;
+    return token;
+}
+
+ChatControl *RemoteControl::chatControl()
+{
+    if (!m_chat)
+        m_chat = new ChatControl(m_app->workspace(), this);
+    return m_chat;
+}
+
 QString RemoteControl::localGrant(const QString &client, bool chatOnly)
 {
     quint32 words[8];
@@ -392,7 +406,7 @@ QString RemoteControl::localGrant(const QString &client, bool chatOnly)
     QString token;
     for (const quint32 w : words)
         token += u"%1"_s.arg(w, 8, 16, u'0');
-    m_localGrants.insert(token, LocalGrant{ipc::cleanClientName(client), chatOnly});
+    m_localGrants.insert(token, LocalGrant{ipc::cleanClientName(client), chatOnly, false});
     qCInfo(lcApp).noquote() << (chatOnly ? u"Remote control: a chat grant in process for %1"_s
                                          : u"Remote control: a grant in process for %1"_s)
                                        .arg(ipc::cleanClientName(client));
@@ -413,9 +427,17 @@ void RemoteControl::dispatch(const QString &token, const QString &method, const 
     request.granted = true;
     request.grant = token;
     request.chatOnly = grant->chatOnly;
+    request.shareOnly = grant->share;
     // The checks a socket's connection gets: the method, its parameters, the grant's scope.
     if (const std::optional<ipc::ControlFailure> problem = ipc::checkRequest(request))
         return reply.fail(problem->code, problem->message, problem->details);
+    if (grant->share && method != u"hello") {
+        const ipc::MethodSpec *spec = ipc::findControlMethod(method);
+        if (!spec || !spec->share)
+            return reply.fail(code(E::Unauthorized),
+                              u"This grant covers the agent sharing's methods only (chats, chatLive, chatSend, "
+                              u"chatAnswer …), not %1"_s.arg(method));
+    }
     if (grant->chatOnly && method != u"hello") {
         const ipc::MethodSpec *spec = ipc::findControlMethod(method);
         if (!spec || !spec->chat)
