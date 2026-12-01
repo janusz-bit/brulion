@@ -135,6 +135,15 @@ elif cmd == 'differs':
     w, h, a = load(sys.argv[2]); _, _, b = load(sys.argv[3])
     lo, hi = (h * 8 // 100) * w * 4, (h * 90 // 100) * w * 4
     print(sum(1 for i in range(lo, min(hi, len(a), len(b)), 4 * 13) if a[i:i + 4] != b[i:i + 4]))
+elif cmd == 'content-differs':
+    # (As differs, without the right edge's scroll bar — its thumb follows the list's estimated
+    # height, which a fresh start has not measured yet — and the best of the second moved up to two
+    # device pixels up or down: a place kept in logical pixels lands within one.)
+    w, h, a = load(sys.argv[2]); _, _, b = load(sys.argv[3])
+    edge = w * 94 // 100
+    def at(px, x, y): return px[(y * w + x) * 4:(y * w + x) * 4 + 4]
+    print(min(sum(1 for y in range(h * 10 // 100, h * 88 // 100, 7) for x in range(0, edge, 13)
+                  if at(a, x, y) != at(b, x, y + dy)) for dy in range(-2, 3)))
 elif cmd == 'size':
     w, h, _ = load(sys.argv[2]); print(w, h)
 EOF
@@ -142,6 +151,8 @@ EOF
 many_colours() { (($(pixels distinct "$OUT/$1.raw") > 40)); }
 differ() { (($(pixels differs "$OUT/$1.raw" "$OUT/$2.raw") > 200)); }
 same() { (($(pixels differs "$OUT/$1.raw" "$OUT/$2.raw") < 50)); }
+# (Its threshold: a few antialiased edges move with a sub-pixel place; another place differs in thousands.)
+same_content() { (($(pixels content-differs "$OUT/$1.raw" "$OUT/$2.raw") < 150)); }
 
 # The log as it comes (kept even when the emulator ends early): logcat-live.txt.
 "$SDK/platform-tools/adb" -s "$SERIAL" logcat -v time >"$OUT/logcat-live.txt" 2>/dev/null &
@@ -416,12 +427,19 @@ if [[ -n ${ATRAMENT_M4_APP_APK:-} ]]; then
     printf -- '- Dzień %s: zakupy — chleb, masło, żurek\n- Zadzwonić do Łucji o %d\n- Notatka źdźbło %d\n' "$day" "$d" "$d" |
       adb shell run-as "$APP_PKG" sh -c "'cat > files/notebook/journals/$day.md'"
   done
+  # (Polish for the app alone — Android 13's per-app language: the translations and the locale.)
+  adb shell cmd locale set-app-locales "$APP_PKG" --locales pl-PL >/dev/null 2>&1 || true
   adb shell monkey -p "$APP_PKG" -c android.intent.category.LAUNCHER 1 >/dev/null 2>&1
   sleep 15
   app_started() { adb logcat -d -s Brulion:I | grep -F "started: " >/dev/null; }
   check "the app ($APP_PKG) opened its notebook" app_started
   shot app
   check "the app draws its window" many_colours app
+  # Its words: a phone's (tap, not click), in the app's language (its QTranslator, the .qm files).
+  adb shell uiautomator dump /sdcard/brulion.xml >/dev/null 2>&1
+  adb shell cat /sdcard/brulion.xml >"$OUT/app-tree.xml"
+  app_says() { grep -F -- "$1" "$OUT/app-tree.xml" >/dev/null; }
+  check "the app's journal speaks Polish to a finger (Stuknij, aby zacząć pisać)" app_says "Stuknij, aby zacząć pisać"
   # Its journal scrolled to earlier days, the process ended in the background, started again: the
   # same days at the same place (openApp's savedState: the day and its offset).
   # shellcheck disable=SC2046 # (two coordinates each)
@@ -430,11 +448,13 @@ if [[ -n ${ATRAMENT_M4_APP_APK:-} ]]; then
   shot app-scrolled
   kill_in_background "$APP_PKG"
   check "the app's process ended in the background" not_running "$APP_PKG"
-  adb shell am start -W -n "$APP_PKG/.BrulionActivity" >/dev/null
+  # (Back through the launcher's intent, as it started: its task, so Android hands the activity
+  # its saved state — an explicit `am start -n` would be another task's fresh start.)
+  adb shell monkey -p "$APP_PKG" -c android.intent.category.LAUNCHER 1 >/dev/null 2>&1
   sleep 6
   shot app-restored
   check "the app scrolled (earlier days shown)" differ app app-scrolled
-  check "the app back as it was: the same days, from its saved state" same app-scrolled app-restored
+  check "the app back as it was: the same days, from its saved state" same_content app-scrolled app-restored
   loaded_libs "$APP_PKG" "$ATRAMENT_M4_APP_APK" >"$OUT/app-libs.txt" || true
   qt_quick=$(grep -E -i 'libQt6(Gui|Quick)[^ ]*\.so' "$OUT/app-libs.txt" | tr '\n' ' ' || true)
   if ! grep -q -x libbrulionatrament.so "$OUT/app-libs.txt"; then
