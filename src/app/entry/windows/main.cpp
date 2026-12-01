@@ -6,9 +6,10 @@
 //
 //   brulion-atrament --vault <notebook folder> [--profile <name>]
 //
-// The fonts: the source tree's assets/fonts, or the folder in BRULION_ATRAMENT_FONTS. The command
-// line and the folders are read as the Linux entry reads them (linux/linuxstart.h: nothing in it
-// is Linux's).
+// The fonts: the folder in BRULION_ATRAMENT_FONTS, else <prefix>/share/brulion/fonts beside an
+// installed program (BRULION_INSTALL_ATRAMENT_ENTRY: <prefix>/bin/brulion-atrament.exe), else the
+// source tree's assets/fonts. The command line, the folders and the fonts' search are the Linux
+// entry's (linux/linuxstart.h: nothing in it is Linux's).
 #include "appentry.h"
 #include "linuxstart.h"
 #include "profile.h"
@@ -67,9 +68,10 @@ int main(int argc, char **argv)
     if (translator.load(QLocale::system(), QStringLiteral("brulion"), QStringLiteral("_"), QStringLiteral(":/i18n")))
         QCoreApplication::installTranslator(&translator);
 
-    app::LinuxStart start =
-            app::linuxStart(QCoreApplication::arguments(),
-                            qEnvironmentVariable("BRULION_ATRAMENT_FONTS", QStringLiteral(BRULION_ATRAMENT_FONTS)));
+    app::LinuxStart start = app::linuxStart(QCoreApplication::arguments(),
+                                            app::fontsFolder(qEnvironmentVariable("BRULION_ATRAMENT_FONTS"),
+                                                             QCoreApplication::applicationDirPath(),
+                                                             QStringLiteral(BRULION_ATRAMENT_FONTS)));
     if (!start.error.isEmpty()) {
         std::fprintf(stderr, "brulion-atrament: %s\n", qPrintable(start.error));
         return 2;

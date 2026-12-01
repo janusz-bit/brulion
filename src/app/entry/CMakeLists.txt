@@ -72,4 +72,13 @@ if(TARGET brulion_atrament_win32)
     target_link_libraries(brulion-atrament PRIVATE brulion_app_entry brulion_atrament_win32 brulion_ipc Qt6::Core)
     target_compile_definitions(brulion-atrament PRIVATE BRULION_ATRAMENT_FONTS="${PROJECT_SOURCE_DIR}/assets/fonts")
     brulion_set_warnings(brulion-atrament)
+    # Installed only when asked, as on Linux (the packages ship the Qt Quick app): bin/ and the fonts
+    # it finds from there (linuxstart.h fontsFolder: <prefix>/share/brulion/fonts).
+    option(BRULION_INSTALL_ATRAMENT_ENTRY "Install brulion-atrament and its fonts (the app's entry without Qt Quick)" OFF)
+    if(BRULION_INSTALL_ATRAMENT_ENTRY)
+        include(GNUInstallDirs)
+        install(TARGETS brulion-atrament RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
+        install(DIRECTORY ${PROJECT_SOURCE_DIR}/assets/fonts/ DESTINATION ${CMAKE_INSTALL_DATADIR}/brulion/fonts
+            FILES_MATCHING PATTERN "*.ttf" PATTERN "*.otf" PATTERN "*.ttc")
+    endif()
 endif()
