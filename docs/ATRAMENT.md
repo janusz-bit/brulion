@@ -3565,8 +3565,35 @@ Multimedia via media::Transcriber, the tray's layer shell): per-file moc include
 moc → GraphItem / GraphScene (QQuickItem) — likely gone with E1; (E4) `shell/localai.cpp` →
 `ui::MemoryPolicy` (Quick, Qml) → NearView (a QQuickItem); (E5) QtGui itself, the lead's part
 (QImage, QColor, QTextDocument). The order proposed: E1, E4, E2, E3, each cut agreed with its
-owner first. **Not yet**: the shell as the root (the lead's, slice 7), the journal's looks from the
-theme's tokens (the defaults until the tokens come without QML), `BRULION_ATRAMENT_APP` making it
+owner first. **E5 designed (2026-12-01, the lead)**: on Android the entry maps QtGui (≈ 2 MB PSS of
+the app's 67 MB; M5's aim is 60) for, by the symbols libbrulionatrament.so takes from it:
+QGuiApplication's clipboard, applicationState, allWindows, primaryScreen and platformName;
+QClipboard; QDesktopServices::openUrl; QColor (fromString, name, redF…); QImage; QBrush and
+QGradient — and, past E2, poppler-qt6 and the paper documents' QTextDocument. The cuts, in this
+order, each a step with its test and the owner of its code:
+
+1. *The platform's services*: the clipboard is ui/platform.h's already (`writeClipboard`,
+   `readClipboard`); the application's state (active, background), opening a URL and the
+   screen's size join it, so the core asks Atrament's platform and only the Qt host answers
+   through QGuiApplication. The lead's (the core), each platform's stream its own answer.
+2. *Colours*: QColor's parsing and naming in the code the entry runs (the theme's tokens,
+   `lookmap`'s callers outside QML) become base/'s `Color` parse and format — pure, tested
+   against QColor's results for every token the themes use; `lookmap.h` stays the Qt host's.
+3. *Pictures*: QImage in what the entry draws (attachments' thumbnails, media covers, page
+   icons) goes through raster/'s image data, decoded by the platform (Android's
+   ImageDecoder, the browser's, a small decoder on the desktop) — the views' and media's
+   streams, after their measurement.
+4. *QBrush / QGradient*: what uses them (the drawing's and canvas's fills) paints through
+   Atrament's own; then
+5. *The paper documents and poppler*: brulion_core_io_paper (PDF, printing, DOCX) and
+   poppler-qt6 stay out of the entry, their own library loaded when a document is exported
+   or a PDF opened.
+
+The gate: `tst_atrament_m4gate` reads `/proc/<pid>/maps` for libQt6Gui as well, enforced
+once step 5 is in; each step's commit gives the entry's PSS on the emulator before and after.
+
+**Not yet**: the shell as the root (the lead's, slice 7), the journal's looks from the theme's
+tokens (the defaults until the tokens come without QML), `BRULION_ATRAMENT_APP` making it
 `brulion`.
 
 
