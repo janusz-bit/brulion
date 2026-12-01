@@ -3846,7 +3846,18 @@ touches is spread over the library (pages are mapped 64 KB around a fault): the 
 made at its start (extensions with Luau's compiler, agents, chats, code projects, sync, GitHub,
 backups) next to the editor and markdown. Not making those parts' start (an experiment: their
 attach and start left out) saved 2.9 MB of PSS — under the 8 MB that would call for a lazy
-Workspace —, so the levers are the order (above) and the native heap; relocations are not. The Android job prints each APK's size
+Workspace —, so the levers are the order (above) and the native heap; relocations are not. **The
+native heap, part by part** (2026-12-01): beside the gallery on the same emulator (the same
+platform and fonts, no app core) — the app's native heap 18.2 MB against 10.9 (its large blocks,
+scudo's secondary, 12.7 against 7.8; its small ones 5.6 against 4.2), its Java heap 12.9 against
+3.3 (Qt's Java classes and what ART makes of them), its PSS 62.9 against 42.8 MB: the 7.8 MB of
+large blocks are any window's on this platform (the framework's hwui, the fonts' 1.6 MB copied from
+the assets, the glyph atlas's 1 MB page), the app's core adds about 7 MB of native heap. heaptrack
+of brulion-atrament's start on the desktop (the same core and notebook; peak 13.3 MB) names its
+largest: the CPU frame of the Wayland window 3.5 MB (gone on Android), the fonts 1.5, the atlas's
+page 1.0, the elements' arena 0.5, strings from UTF-8 (the notebook's files) 1.1 MB in 19 600
+blocks; nothing else above 0.4 MB. So under 60 MB asks for the Java side (Qt6Android.jar's 2.7 MB
+of dex, and the ~9.6 MB of Java heap the app has over the gallery) as much as for the native heap. The Android job prints each APK's size
 against M5's 20 MB. The GPU renderer's OpenGL ES fallback on the emulator (2026-11-30,
 `debug.atrament.webgpu.backend=gl`, wgpu-native built with GLES): the APK builds (x86_64, 9.1 MB),
 the gallery starts and aborts at its first present — `wgpuQueueSubmit` fails
