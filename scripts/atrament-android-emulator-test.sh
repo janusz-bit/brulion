@@ -457,6 +457,10 @@ if [[ -n ${ATRAMENT_M4_APP_APK:-} ]]; then
   shot app-restored
   check "the app scrolled (earlier days shown)" differ app app-scrolled
   check "the app back as it was: the same days, from its saved state" same_content app-scrolled app-restored
+  # M5's memory after the start (60 MB): the process's proportional set size, reported.
+  adb shell dumpsys meminfo "$APP_PKG" | tr -d '\r' >"$OUT/app-meminfo.txt"
+  app_pss=$(sed -nE 's/^ *TOTAL PSS: *([0-9]+).*/\1/p; s/^ *TOTAL +([0-9]+) .*/\1/p' "$OUT/app-meminfo.txt" | head -n1)
+  echo "  M5's memory: the app's PSS after its start ${app_pss:-?} kB (target < 61440 kB)"
   loaded_libs "$APP_PKG" "$ATRAMENT_M4_APP_APK" >"$OUT/app-libs.txt" || true
   qt_quick=$(grep -E -i 'libQt6(Gui|Quick)[^ ]*\.so' "$OUT/app-libs.txt" | tr '\n' ' ' || true)
   if ! grep -q -x libbrulionatrament.so "$OUT/app-libs.txt"; then
