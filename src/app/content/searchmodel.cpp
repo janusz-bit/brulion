@@ -157,10 +157,6 @@ void SearchResultModel::refresh()
     int total = 0;
     int attachmentTotal = 0;
     QHash<QString, int> folderCounts;
-    // (A note's excerpt rendered: only for a view that draws it, which gives the colours.)
-    const bool rendered = !m_paletteMap.isEmpty();
-    const markdown::Palette palette = rendered ? paletteFromMap(m_paletteMap) : markdown::Palette();
-    const QDate today = rendered ? effectiveToday(QString(), workspace()) : QDate();
     // The query's own filters (in:pdf …) and its words.
     const attachments::SearchFilters filters = attachments::parseSearchFilters(m_query);
     const QString text = filters.text;
@@ -293,15 +289,9 @@ void SearchResultModel::refresh()
                 continue;
             hit.excerptMatches = toVariantList(matchPositions(hit.excerpt, terms));
             hit.titleMatches = toVariantList(matchPositions(hit.title, terms));
-            if (rendered && !attachment) {
-                markdown::RenderContext context =
-                        renderContext(idx, hit.path, today, dates::uiLocaleOr(m_locale), palette);
-                context.taskCheckbox = false;
-                std::tie(hit.excerptHtml, hit.excerptHtmlMatches) =
-                        renderedExcerpt(hit.excerpt, hit.excerptMatches, context);
-            }
             next.append(std::move(hit));
         }
+        renderExcerpts(next, idx);
     }
     applyRows(m_rows, next, [](const Hit &h) { return h.path; }, [](const Hit &a, const Hit &b) { return a == b; });
 
@@ -323,6 +313,23 @@ void SearchResultModel::refresh()
         m_queryFiltered = filters.filtered;
         m_attachmentCount = attachmentTotal;
         Q_EMIT resultsChanged();
+    }
+}
+
+// The notes' excerpts rendered (excerptHtml): only for a view that draws them, which gives the
+// colours (`palette`).
+void SearchResultModel::renderExcerpts(QList<Hit> &hits, const VaultIndex *index) const
+{
+    if (m_paletteMap.isEmpty())
+        return;
+    const markdown::Palette palette = paletteFromMap(m_paletteMap);
+    const QDate today = effectiveToday(QString(), workspace());
+    for (Hit &hit : hits) {
+        if (hit.kind != u"note")
+            continue;
+        markdown::RenderContext context = renderContext(index, hit.path, today, dates::uiLocaleOr(m_locale), palette);
+        context.taskCheckbox = false;
+        std::tie(hit.excerptHtml, hit.excerptHtmlMatches) = renderedExcerpt(hit.excerpt, hit.excerptMatches, context);
     }
 }
 

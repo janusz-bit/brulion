@@ -250,8 +250,22 @@ void TestAtramentSearchField::newLookMeaningToggle()
     h.tw.simulateClick(part->center());
     QCOMPARE(h.actions.last(), u"meaning on=true"_s);
     QVERIFY(h.view.read(h.app).input().read(h.app).focusHandle().isFocused(h.window()));
+    // Off, the pointer over it shows the hover's background; on, its own.
+    look.insert(u"hover"_s, QColor(u"#0a0b0c"_s));
+    h.setLook(look);
+    const auto hoverQuads = [&h] {
+        int n = 0;
+        for (const at::Primitive &p : h.tw.lastScene()->primitives())
+            if (const auto *q = std::get_if<at::Quad>(&p); q && q->background.color == at::rgb(0x0a0b0c))
+                ++n;
+        return n;
+    };
+    h.tw.simulateMouseMove(h.view.read(h.app).partBounds(0, SearchFieldView::Part::Meaning)->center());
+    QCOMPARE(hoverQuads(), 1);
     look.insert(u"meaning"_s, true);
     h.setLook(look);
+    h.tw.simulateMouseMove(h.view.read(h.app).partBounds(0, SearchFieldView::Part::Meaning)->center());
+    QCOMPARE(hoverQuads(), 0);
     toggle = h.node(at::Role::Switch, u"Szukaj w znaczeniu");
     QVERIFY(toggle && toggle->states.checked);
     QCOMPARE(onQuads(), 1);

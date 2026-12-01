@@ -1028,15 +1028,19 @@ private Q_SLOTS:
     {
         auto ws = open({
                 { u"Dom.md"_s, u"- zamówić farbę na remont 📅 2026-10-16 #remont\n"_s },
+                { u"Kuchnia.md"_s, u"- TODO remont kuchni\n"_s },
         });
         SearchResultModel model;
         model.setWorkspace(ws.get());
         model.setQuery(u"remont"_s);
         model.refreshNow();
-        QCOMPARE(model.rowCount(), 1);
-        QCOMPARE(value(model, 0, "excerpt").toString(), u"zamówić farbę na remont 📅 2026-10-16 #remont"_s);
-        QCOMPARE(value(model, 0, "excerptHtml").toString(), QString());
-        QVERIFY(value(model, 0, "excerptHtmlMatches").toList().isEmpty());
+        QCOMPARE(model.rowCount(), 2);
+        const int kitchen = column(model, "path").indexOf(u"Kuchnia.md"_s);
+        QVERIFY(kitchen >= 0);
+        const int home = 1 - kitchen;
+        QCOMPARE(value(model, home, "excerpt").toString(), u"zamówić farbę na remont 📅 2026-10-16 #remont"_s);
+        QCOMPARE(value(model, home, "excerptHtml").toString(), QString());
+        QVERIFY(value(model, home, "excerptHtmlMatches").toList().isEmpty());
         QSignalSpy palette(&model, &SearchResultModel::paletteChanged);
         QSignalSpy locale(&model, &SearchResultModel::localeChanged);
         model.setPalette({ { u"tagFg"_s, u"#6a4bd6"_s }, { u"dueFg"_s, u"#123456"_s } });
@@ -1047,18 +1051,27 @@ private Q_SLOTS:
         QCOMPARE(locale.count(), 1);
         QCOMPARE(model.locale(), u"en"_s);
         QCOMPARE(model.palette().value(u"tagFg"_s).toString(), u"#6a4bd6"_s);
-        model.refreshNow();
-        const QString html = value(model, 0, "excerptHtml").toString();
+        // (Rendered again by themselves: a new palette or language runs the search again.)
+        QTRY_VERIFY(!value(model, home, "excerptHtml").toString().isEmpty());
+        const QString html = value(model, home, "excerptHtml").toString();
         QVERIFY2(html.contains(u"#6a4bd6"_s) && html.contains(u"#123456"_s), qPrintable(html));
         const brulion::markdown::RenderedText rt = brulion::markdown::renderedTextFromHtml(html);
         QVERIFY2(!rt.text.contains(u"2026-10-16"_s), qPrintable(rt.text)); // the chip's date in words
         QVERIFY2(rt.text.startsWith(u"zamówić farbę na remont"_s) && rt.text.contains(u"📅"_s), qPrintable(rt.text));
-        QCOMPARE(markedText(rt.text, value(model, 0, "excerptHtmlMatches").toList()),
+        QCOMPARE(markedText(rt.text, value(model, home, "excerptHtmlMatches").toList()),
                  u"remont| #remont "_s); // (the tag whole, its pill's padding too)
+        // A task's marker is not drawn (no box to tick in a result); the match then at the start.
+        const brulion::markdown::RenderedText task =
+                brulion::markdown::renderedTextFromHtml(value(model, kitchen, "excerptHtml").toString());
+        QVERIFY2(task.text.startsWith(u"remont kuchni"_s), qPrintable(task.text));
+        QCOMPARE(markedText(task.text, value(model, kitchen, "excerptHtmlMatches").toList()), u"remont"_s);
+        // Another language: the chip's date in it.
+        model.setLocale(u"pl"_s);
+        QTRY_VERIFY(value(model, home, "excerptHtml").toString().contains(u"paź"_s));
         // The palette gone: plain excerpts again.
         model.setPalette({});
         model.refreshNow();
-        QCOMPARE(value(model, 0, "excerptHtml").toString(), QString());
+        QCOMPARE(value(model, home, "excerptHtml").toString(), QString());
     }
 
     void searchRealMatchesBeforeTypos()
@@ -1132,6 +1145,12 @@ private Q_SLOTS:
         QCOMPARE(value(model, column(model, "kind").indexOf(u"note"_s), "page").toInt(), 0);
         QCOMPARE(model.attachmentCount(), 1);
         QVERIFY(!model.queryFiltered());
+        // With a palette the notes' excerpts are rendered, never the PDF's (its text is not Markdown).
+        model.setPalette({ { u"tagFg"_s, u"#6a4bd6"_s } });
+        model.refreshNow();
+        QCOMPARE(value(model, row, "excerptHtml").toString(), QString());
+        QVERIFY(!value(model, column(model, "kind").indexOf(u"note"_s), "excerptHtml").toString().isEmpty());
+        model.setPalette({});
 
         // The scope.
         model.setScope(u"attachments"_s);

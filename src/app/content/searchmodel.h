@@ -156,6 +156,7 @@ private:
         friend bool operator==(const Hit &, const Hit &) = default;
     };
     void connectAttachments();
+    void renderExcerpts(QList<Hit> &hits, const VaultIndex *index) const;
     QList<Hit> m_rows;
     /// The query whose vector the list waits for (MeaningWaitMs), and that wait.
     QString m_meaningWait;

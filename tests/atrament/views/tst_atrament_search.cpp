@@ -34,7 +34,8 @@ std::shared_ptr<at::FontCollection> loadFonts()
     static std::shared_ptr<at::FontCollection> fonts = [] {
         auto f = std::make_shared<at::FontCollection>();
         const std::string dir = BRULION_SOURCE_DIR "/assets/fonts/";
-        for (const char *file : {"ui/BrulionInter-Regular.ttf", "ui/BrulionInter-Bold.ttf"})
+        for (const char *file : {"ui/BrulionInter-Regular.ttf", "ui/BrulionInter-Bold.ttf",
+                                 "ui/BrulionJetBrainsMono-Regular.ttf"})
             f->addFontFile(dir + file);
         f->setFallbackFamilies({u"Brulion Inter"});
         return f;
@@ -213,6 +214,7 @@ private Q_SLOTS:
     void newLookKindIconAndFolderMeta();
     void newLookFromItsMap();
     void oldLookUnchanged();
+    void newLookCaptionsClampAndMetaFont();
 };
 
 // Each result a row — its title (a daily note's date in words), its folder (not a daily note's),
@@ -669,6 +671,50 @@ void TestAtramentSearch::oldLookUnchanged()
     QCOMPARE(after.results().look().radius, 10.0f);
     QVERIFY(before.tw.lastScene()->primitives() == after.tw.lastScene()->primitives());
     QCOMPARE(after.dump(), before.dump());
+}
+
+// The new look keeps a result's captions ("Close in meaning", an attachment's page), clamps a long
+// rendered excerpt to two lines, sets the folder in the meta font (wider glyphs in JetBrains Mono)
+// and gives it its full width from 600 px on.
+void TestAtramentSearch::newLookCaptionsClampAndMetaFont()
+{
+    Harness h(600, newLookMap(true));
+    const QString dump = h.dump();
+    QVERIFY2(dump.contains(u"Close in meaning"_s) && dump.contains(u"Page 3 of 12"_s), qPrintable(dump));
+    // Two lines at most.
+    QString longText;
+    for (int k = 0; k < 30; ++k)
+        longText += u"remont kuchni i łazienki "_s;
+    h.model.item(3)->setData(longText, SearchResultModel::ExcerptRole);
+    h.setRendered(3, rendered(longText, {}));
+    const SearchLook &look = h.results().look();
+    const at::Rect row = h.part(3, SearchResultsView::Part::Row);
+    const at::Rect title = h.part(3, SearchResultsView::Part::Title);
+    // (The row: its title, two lines of excerpt, "Close in meaning", its padding.)
+    QVERIFY2(row.bottom() - title.bottom() <= 2 + 2 * look.lineHeight + 2 + look.lineHeight + 8 + 1,
+             qPrintable(QString::number(row.bottom() - title.bottom())));
+    // The folder's glyphs in the meta font: wider than the UI font's; at 600 px not cut to 120.
+    const QString folder = u"iiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiii"_s;
+    const auto folderWidth = [&folder](const QString &family) {
+        QVariantMap map = newLookMap(true);
+        map.insert(u"metaFamily"_s, family);
+        Harness x(600, map);
+        x.model.item(0)->setData(folder, SearchResultModel::FolderRole);
+        x.tw.settle();
+        const at::Rect t = x.part(0, SearchResultsView::Part::Title);
+        float left = t.right(), right = t.left();
+        for (const at::Primitive &p : x.tw.lastScene()->primitives())
+            if (const auto *g = std::get_if<at::MonochromeSprite>(&p);
+                g && g->color == x.results().look().faint && t.contains(g->bounds.center())) {
+                left = std::min(left, g->bounds.left());
+                right = std::max(right, g->bounds.right());
+            }
+        return right - left;
+    };
+    const float mono = folderWidth(u"Brulion JetBrains Mono"_s);
+    const float ui = folderWidth(u"Brulion Inter"_s);
+    QVERIFY2(mono > ui + 20, qPrintable(u"%1 vs %2"_s.arg(mono).arg(ui)));
+    QVERIFY2(mono > 140, qPrintable(QString::number(mono)));
 }
 
 QTEST_GUILESS_MAIN(TestAtramentSearch)
