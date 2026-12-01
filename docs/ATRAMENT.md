@@ -3857,7 +3857,20 @@ of brulion-atrament's start on the desktop (the same core and notebook; peak 13.
 largest: the CPU frame of the Wayland window 3.5 MB (gone on Android), the fonts 1.5, the atlas's
 page 1.0, the elements' arena 0.5, strings from UTF-8 (the notebook's files) 1.1 MB in 19 600
 blocks; nothing else above 0.4 MB. So under 60 MB asks for the Java side (Qt6Android.jar's 2.7 MB
-of dex, and the ~9.6 MB of Java heap the app has over the gallery) as much as for the native heap. The Android job prints each APK's size
+of dex, and the ~9.6 MB of Java heap the app has over the gallery) as much as for the native heap.
+**R8 on the app's Java** (2026-12-01, only this APK — the Qt Quick app's stays as it is until this
+entry replaces it): `scripts/atrament-android-keep.py` writes the keep rules from the classes the
+packed libraries name for JNI (QtCore's `org/qtproject/qt/android/…` nine, QtNetwork's one; ours,
+`io.github.januszbit.**`, whole), and fails the build on a class a library names that the rules do
+not keep (`tst_scripts_atrament_android_keep`); R8's mapping is kept beside the APK
+(`build-atrament-android-app/brulion-atrament-mapping.txt`: a crash's stack read back). The dex
+2.85 MB → 134 kB, the APK 26.5 → 23.8 MB; three alternating runs on one emulator, the same
+library: Java heap 10.9 → 10.9 MB (the framework's and ART's, not Qt's classes'), code 27.6–28.6 →
+25.4–25.9 MB, PSS 70.4–76.6 → 67.3–67.5 MB. The emulator test runs the app's whole path with it —
+start, Polish, a tap and text into today's note (the input connection through JNI), the process
+ended in the background and back at its place; the Play build's SAF folder, sync, the alarms'
+notifications and sharing into the app are the Qt app's still, not this entry's, so they wait for
+it. The Android job prints each APK's size
 against M5's 20 MB. The GPU renderer's OpenGL ES fallback on the emulator (2026-11-30,
 `debug.atrament.webgpu.backend=gl`, wgpu-native built with GLES): the APK builds (x86_64, 9.1 MB),
 the gallery starts and aborts at its first present — `wgpuQueueSubmit` fails

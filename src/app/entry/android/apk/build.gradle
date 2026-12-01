@@ -38,10 +38,15 @@ android {
         versionCode = 1
         versionName = '0.1'
     }
+    // R8 shrinks the Java (Qt6Android.jar's classes, ours): kept what the native libraries reach
+    // through JNI — the rules written from their strings (scripts/atrament-android-keep.py).
     buildTypes {
         debug {
             debuggable = true
             jniDebuggable = false
+            minifyEnabled = System.getenv('ATRAMENT_R8') != '0' // (0: the Java whole, to compare)
+            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'),
+                file(System.getenv('ATRAMENT_KEEP_RULES') ?: 'keep.pro')
         }
     }
     sourceSets {

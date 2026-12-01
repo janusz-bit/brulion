@@ -7,11 +7,14 @@
 # Builds libbrulionatrament.so (src/app/entry, target brulionatrament) with scripts/android-build.sh
 # in build-atrament-android-app (Qt for Android, the SDK and NDK as the app's own build), copies it
 # and every library it needs that the system has not (QtCore, libc++_shared, …: read from their
-# NEEDED entries) into the APK's jniLibs, and packs src/app/entry/android/apk with Gradle.
+# NEEDED entries) into the APK's jniLibs, and packs src/app/entry/android/apk with Gradle — its Java
+# shrunk by R8, kept what the libraries reach through JNI (scripts/atrament-android-keep.py: the
+# rules from their strings; the mapping beside the APK, brulion-atrament-mapping.txt).
 # --no-build packs what was built; --check lists the APK's libraries and fails on QtQuick or QtQml
 # among them (QtGui: reported, M4's gate until the app's C++ leaves it — as tst_atrament_m4gate's
 # expected failure; ATRAMENT_M4_GATE=enforce fails on it too); --install installs it with adb.
-# Environment: BRULION_ANDROID_ABIS (default x86_64, one ABI), the variables of
+# Environment: BRULION_ANDROID_ABIS (default x86_64, one ABI), ATRAMENT_R8=0 (the Java not shrunk:
+# to compare), the variables of
 # scripts/android-build.sh and scripts/atrament-android.sh (ANDROID_SDK_ROOT, NDK_VERSION, GRADLE).
 set -euo pipefail
 
@@ -106,6 +109,9 @@ while ((${#queue[@]})); do
   done < <("$readelf" -d "$so" | sed -nE 's/.*\(NEEDED\).*\[(.*)\]/\1/p')
 done
 echo "packed: ${!seen[*]}"
+# R8's keep rules: the Java classes the packed libraries reach through JNI (scripts/atrament-android-keep.py).
+python3 "$ROOT/scripts/atrament-android-keep.py" rules "$jni"/*.so >"$OUT/keep.pro"
+python3 "$ROOT/scripts/atrament-android-keep.py" check "$OUT/keep.pro" "$jni"/*.so || die "the keep rules miss a class"
 
 if [[ -z ${JAVA_HOME:-} ]]; then
   JAVA_HOME=$(dirname -- "$(dirname -- "$(readlink -f -- "$(command -v java)")")")
@@ -118,7 +124,7 @@ if [[ -z $gradle ]]; then
   done
 fi
 [[ -n $gradle ]] || gradle="nix run nixpkgs#gradle --"
-export ATRAMENT_APP_BUILD=$OUT
+export ATRAMENT_APP_BUILD=$OUT ATRAMENT_KEEP_RULES=$OUT/keep.pro
 export ATRAMENT_QT_ANDROID_JAR=$QT_LIB/../jar/Qt6Android.jar
 [[ -f $ATRAMENT_QT_ANDROID_JAR ]] || die "no $ATRAMENT_QT_ANDROID_JAR"
 # (A fresh APK each time: debug packaging is incremental and leaves replaced libraries' bytes in it.)
@@ -130,6 +136,13 @@ apk=$(find "$OUT/gradle/outputs/apk" -name '*.apk' | head -n1)
 [[ -f $apk ]] || die "no APK was built"
 cp -- "$apk" "$BUILD/brulion-atrament.apk"
 apk=$BUILD/brulion-atrament.apk
+# R8's mapping (the obfuscated names of a crash's stack back to the sources'), beside the APK.
+if [[ ${ATRAMENT_R8:-1} != 0 ]]; then
+  mapping=$(find "$OUT/gradle/outputs/mapping" -name mapping.txt 2>/dev/null | head -n1)
+  [[ -f $mapping ]] || die "no R8 mapping was written"
+  cp -- "$mapping" "$BUILD/brulion-atrament-mapping.txt"
+  echo "R8 mapping: $BUILD/brulion-atrament-mapping.txt"
+fi
 echo "APK: $apk ($(du -h -- "$apk" | cut -f1))"
 
 if ((check)); then

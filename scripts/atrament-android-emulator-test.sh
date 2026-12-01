@@ -457,6 +457,32 @@ if [[ -n ${ATRAMENT_M4_APP_APK:-} ]]; then
   shot app-restored
   check "the app scrolled (earlier days shown)" differ app app-scrolled
   check "the app back as it was: the same days, from its saved state" same_content app-scrolled app-restored
+  # Writing in it (after its place's check: the keyboard it opens stays on the screen): a tap on
+  # today's prompt (where its accessibility node is), then text from the
+  # input method's side (AtramentInputConnection's commitText through JNI; with R8 on, a class the
+  # native side reaches but R8 left out shows here, at run time).
+  # (Back to today, at the stream's top, and the tree read again: where its prompt is now.)
+  # shellcheck disable=SC2046 # (two coordinates each)
+  adb shell input swipe $(dp 180 200) $(dp 180 700) 300
+  sleep 1
+  # shellcheck disable=SC2046
+  adb shell input swipe $(dp 180 200) $(dp 180 700) 300
+  sleep 2
+  adb shell uiautomator dump /sdcard/brulion.xml >/dev/null 2>&1
+  adb shell cat /sdcard/brulion.xml >"$OUT/app-tree-top.xml"
+  prompt=$(grep -o 'text="[^"]*Stuknij[^"]*"[^>]*bounds="\[[0-9]*,[0-9]*\]\[[0-9]*,[0-9]*\]"' "$OUT/app-tree-top.xml" |
+    sed -nE 's/.*bounds="\[([0-9]+),([0-9]+)\]\[([0-9]+),([0-9]+)\]".*/\1 \2 \3 \4/p' | head -n1)
+  if [[ -n $prompt ]]; then
+    read -r x0 y0 x1 y1 <<<"$prompt"
+    adb shell input tap $(((x0 + x1) / 2)) $(((y0 + y1) / 2))
+    sleep 2
+    adb shell input text "Kupic%schleb%si%smaslo"
+    sleep 2
+    adb shell uiautomator dump /sdcard/brulion.xml >/dev/null 2>&1
+    adb shell cat /sdcard/brulion.xml >"$OUT/app-tree-typed.xml"
+  fi
+  app_typed() { grep -F -- "Kupic chleb i maslo" "$OUT/app-tree-typed.xml" >/dev/null 2>&1; }
+  check "the app takes text into today's note (a tap, the input method's commit)" app_typed
   # M5's memory after the start (60 MB): the process's proportional set size, reported.
   adb shell dumpsys meminfo "$APP_PKG" | tr -d '\r' >"$OUT/app-meminfo.txt"
   app_pss=$(sed -nE 's/^ *TOTAL PSS: *([0-9]+).*/\1/p; s/^ *TOTAL +([0-9]+) .*/\1/p' "$OUT/app-meminfo.txt" | head -n1)
