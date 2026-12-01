@@ -165,12 +165,12 @@ QImage TestNewLookGoldens::take(const QString &route, QStringList extra, int del
     QProcess app;
     app.setProcessEnvironment(env);
     app.setProcessChannelMode(QProcess::MergedChannels);
-    app.start(m_bin, QStringList{u"--demo"_s, u"--route"_s, route, u"--no-single-instance"_s}
-                             + (oldLook ? QStringList() : QStringList{u"--new-look"_s})
-                             + QStringList{u"--locale"_s, u"pl"_s, u"--now"_s, u"2026-10-14 10:00"_s,
-                                           u"--reduced-motion"_s, u"--delay"_s, QString::number(delay),
-                                           u"--screenshot"_s, file}
-                             + extra);
+    app.start(m_bin,
+              QStringList{u"--demo"_s, u"--route"_s, route, u"--no-single-instance"_s}
+                      + (oldLook ? QStringList() : QStringList{u"--new-look"_s})
+                      + QStringList{u"--locale"_s, u"pl"_s, u"--now"_s, u"2026-10-14 10:00"_s, u"--reduced-motion"_s,
+                                    u"--delay"_s, QString::number(delay), u"--screenshot"_s, file}
+                      + extra);
     if (!app.waitForStarted()) {
         *why = app.errorString();
         return {};
