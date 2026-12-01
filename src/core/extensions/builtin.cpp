@@ -2,33 +2,21 @@
 
 #include "extensions/pageextension.h"
 
-#include <QFile>
-
 using namespace Qt::StringLiterals;
 
 namespace brulion::extensions {
 
-namespace {
-
-QByteArray resource(const QString &name)
-{
-    QFile file(u":/extensions/"_s + name);
-    if (!file.open(QIODevice::ReadOnly))
-        return {};
-    return file.readAll();
-}
-
-} // namespace
-
 QList<BuiltinExtension> builtinExtensions()
 {
-    // Read once: the palette asks for their titles per command (immutable resources; a static
-    // local is initialised once, thread-safely). The gym's catalog — 880 exercises with their
-    // instructions — and the assistant's reference are only named here (DataFile).
+    // Made once: the palette asks for their titles per command (a static local is initialised
+    // once, thread-safely). Their sources are only named (sourceFile): read when one is loaded —
+    // kept as text from the start they were 0.94 MB of the heap (docs/ATRAMENT.md, M5 Android). The
+    // gym's catalog — 880 exercises with their instructions — and the assistant's reference are
+    // only named here too (DataFile).
     static const QList<BuiltinExtension> builtins = [] {
         BuiltinExtension gym;
         gym.extension.id = u"silownia"_s;
-        gym.extension.source = QString::fromUtf8(resource(u"silownia.luau"_s));
+        gym.extension.sourceFile = u":/extensions/silownia.luau"_s;
         gym.extension.permissions = {u"write"_s};
         // The catalog (scripts/gym-catalog.py): the exercises, and their instructions by id —
         // b.data("instructions", id) gives one exercise's (English; free-exercise-db's), and
@@ -43,7 +31,7 @@ QList<BuiltinExtension> builtinExtensions()
         gym.titlePl = u"Siłownia"_s;
         BuiltinExtension assistant;
         assistant.extension.id = u"asystent"_s;
-        assistant.extension.source = QString::fromUtf8(resource(u"asystent.luau"_s));
+        assistant.extension.sourceFile = u":/extensions/asystent.luau"_s;
         // (`app`: its tools for the app itself — settings, a theme, a button, a command —, offered
         // only where the app runs it and the model is on the network: ctx.appTools.)
         assistant.extension.permissions = {u"ai"_s, u"app"_s, u"write"_s};
@@ -53,13 +41,13 @@ QList<BuiltinExtension> builtinExtensions()
         assistant.titlePl = u"Asystent AI"_s;
         BuiltinExtension habits;
         habits.extension.id = u"nawyki"_s;
-        habits.extension.source = QString::fromUtf8(resource(u"nawyki.luau"_s));
+        habits.extension.sourceFile = u":/extensions/nawyki.luau"_s;
         habits.extension.permissions = {u"write"_s};
         habits.titleEn = u"Habits"_s;
         habits.titlePl = u"Nawyki"_s;
         BuiltinExtension cards;
         cards.extension.id = u"fiszki"_s;
-        cards.extension.source = QString::fromUtf8(resource(u"fiszki.luau"_s));
+        cards.extension.sourceFile = u":/extensions/fiszki.luau"_s;
         cards.extension.permissions = {u"write"_s};
         cards.titleEn = u"Flashcards"_s;
         cards.titlePl = u"Fiszki"_s;

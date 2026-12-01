@@ -4058,6 +4058,25 @@ Reproduce: tests/bench/app/README.md, scenario `memory`. Guards: `tst_memory_pol
 `tst_qmlcall`, `tst_vault_contentcache`, `bench_index:memory` (limits.csv: 158 MiB at 10 000
 notes), the shell self-test's "0b" and "0d".
 
+### The built-in extensions' sources off the heap until loaded (2026-12-01)
+
+`builtinExtensions()` read the sources of the four built-ins (the assistant, the flashcards, the
+habits, the gym: 486 KB of UTF-8) into QStrings at the start and kept them, running or not — 990 814
+bytes of UTF-16, what heaptrack showed of the heap at brulion-atrament's start under
+`extensions::` (M5 Android: docs/ATRAMENT.md; the budget after a phone's start is 60 MB). Now a
+built-in names its resource (`Extension::sourceFile`), read as UTF-8 for the compiler when it is
+loaded and let go. brulion-atrament with the sample notebook, headless sway, against the commit
+before:
+
+| | before | after |
+|---|---:|---:|
+| heaptrack, the start's peak: `extensions::` in the stacks | 952 kB | 1 kB |
+| heaptrack, the heap's peak | 13.33 MB | 12.70 MB |
+| `smaps_rollup` Anonymous 15 s after the start (3 runs, alternating) | 64.7 / 64.9 / 64.7 MB | 63.5 / 63.7 / 62.3 MB |
+
+−0.95 MB at the start's peak, −1.2 to −2.3 MB of anonymous memory on a desktop (measured by the
+Android stream; the emulator's numbers come once it is on main).
+
 ### Scrolling: empty texts no longer walked (2026-11-28)
 
 A `Text` starts with Qt's `ItemObservesViewport` flag "until its size is known" and drops it when

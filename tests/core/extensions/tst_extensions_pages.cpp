@@ -75,6 +75,30 @@ class TestExtensionsPages : public QObject
     Q_OBJECT
 
 private Q_SLOTS:
+    void builtinsKeepNoSourceUntilLoaded()
+    {
+        // The built-ins hold no text of their source (UTF-16, some 0.94 MB of the app's heap from its
+        // start: docs/ATRAMENT.md, M5 Android) — only its resource, read when one is loaded (and for
+        // its page) and let go.
+        for (const BuiltinExtension &b : builtinExtensions()) {
+            QVERIFY2(b.extension.source.isEmpty(), qPrintable(b.extension.id));
+            QVERIFY2(b.extension.sourceFile.startsWith(u":/extensions/"_s), qPrintable(b.extension.id));
+            QVERIFY2(sourceText(b.extension).contains(u"b.command"_s) || sourceText(b.extension).contains(u"b.view"_s),
+                     qPrintable(b.extension.id));
+            QCOMPARE(sourceBytes(b.extension), sourceText(b.extension).toUtf8());
+            NullHost host;
+            Engine engine;
+            QVERIFY(engine.start(&host, kRoomy));
+            const Result loaded = engine.load(b.extension);
+            QVERIFY2(loaded.status == Status::Ok, qPrintable(b.extension.id + u": "_s + loaded.error));
+        }
+        // An extension of its own text: that text.
+        Extension own;
+        own.source = u"return {}"_s;
+        QCOMPARE(sourceBytes(own), QByteArray("return {}"));
+        QCOMPARE(sourceText(own), own.source);
+    }
+
     void ids_data()
     {
         QTest::addColumn<QString>("title");
@@ -472,7 +496,7 @@ private Q_SLOTS:
         // views, under the same id (the page overrides it), with the built-in's data.
         QFETCH(QString, language);
         const Extension gym = builtinExtension(u"silownia"_s);
-        QVERIFY(!gym.source.isEmpty());
+        QVERIFY(!sourceText(gym).isEmpty());
         const QString content = builtinSourcePage(gym, language);
         // Its words in the page's language, the keys English but in Polish.
         const QHash<QString, QStringList> words{

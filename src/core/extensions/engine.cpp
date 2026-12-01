@@ -1049,6 +1049,19 @@ namespace {
 const char kBusy[] = "the extension engine is busy: a call runs (a host function may not start another)";
 }
 
+QByteArray sourceBytes(const Extension &extension)
+{
+    if (extension.sourceFile.isEmpty())
+        return extension.source.toUtf8();
+    QFile file(extension.sourceFile);
+    return file.open(QIODevice::ReadOnly) ? file.readAll() : QByteArray();
+}
+
+QString sourceText(const Extension &extension)
+{
+    return extension.sourceFile.isEmpty() ? extension.source : QString::fromUtf8(sourceBytes(extension));
+}
+
 Result Engine::load(const Extension &extension)
 {
     if (!m_L)
@@ -1058,7 +1071,7 @@ Result Engine::load(const Extension &extension)
     dropExtension(extension.id);
     // Brulion compiles the source itself: scripts never see a compiler or a bytecode loader
     // (loading untrusted bytecode would not be safe).
-    const QByteArray src = extension.source.toUtf8();
+    const QByteArray src = sourceBytes(extension);
     lua_CompileOptions options = {};
     options.optimizationLevel = 1;
     options.debugLevel = 1; // line info for errors and tracebacks

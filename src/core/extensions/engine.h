@@ -80,7 +80,15 @@ struct Extension
     QStringList permissions; ///< "write" lets it change notes (reading is always allowed)
     QVariantMap data;        ///< b.data(name): read-only data bundled with it (parsed JSON, or a DataFile)
     QString name; ///< the name in error messages ("Licznik słów:14: …"); "" = the id
+    /// Or, instead of `source`, the resource that holds it (UTF-8: a built-in's), read when it is
+    /// loaded and let go — no text of it kept meanwhile ("": `source`). sourceBytes(), sourceText().
+    QString sourceFile = {};
 };
+
+/// What `extension` runs: its `source`, or its `sourceFile` read now — UTF-8 for the compiler, or as
+/// text (its page, a type check).
+QByteArray sourceBytes(const Extension &extension);
+QString sourceText(const Extension &extension);
 
 enum class Status {
     Ok,

@@ -356,11 +356,12 @@ Result extensionShow(Call &call)
         return call.ok(o, t->content);
     }
     const ext::Extension b = ext::builtinExtension(t->builtin);
-    o.insert(u"code"_s, b.source);
+    const QString code = ext::sourceText(b);
+    o.insert(u"code"_s, code);
     // The page that would run instead of it (the app's "Edit the code"): extension write --content.
     o.insert(u"overridePage"_s, ext::builtinSourcePage(b, call.ctx.language()));
     o.insert(u"data"_s, QJsonArray::fromStringList(b.data.keys()));
-    return call.ok(o, b.source);
+    return call.ok(o, code);
 }
 
 // ---- the sandbox ------------------------------------------------------------------------------------

@@ -157,7 +157,9 @@ QByteArray contentKey(const QString &content)
 /// What an extension was loaded from: loading again only when this changes.
 QString loadKey(const extensions::Extension &e)
 {
-    return QString::fromLatin1(contentKey(e.name + u'\n' + e.permissions.join(u',') + u'\n' + e.source).toHex());
+    // (A built-in's source is a resource of the app: the same for as long as it runs.)
+    return QString::fromLatin1(
+            contentKey(e.name + u'\n' + e.permissions.join(u',') + u'\n' + e.sourceFile + u'\n' + e.source).toHex());
 }
 
 /// A value of the console as Luau would write it ("text" quoted inside tables, raw on its own).

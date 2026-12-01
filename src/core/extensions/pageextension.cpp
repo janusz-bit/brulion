@@ -616,7 +616,7 @@ QString builtinSourcePage(const Extension &builtin, const QString &language)
     out += keys.description + u": "_s + words.description + u'\n';
     out += u"---\n"_s;
     out += words.intro + u'\n';
-    return out + sourceSections(builtin.source, words.start.toString());
+    return out + sourceSections(sourceText(builtin), words.start.toString());
 }
 
 QList<CodeDiffLine> codeDiff(const QString &approved, const QString &code, int context)
