@@ -52,13 +52,19 @@ std::uint64_t hashValue(const T &v, std::uint64_t h = kHashSeed)
     return hashBytes(&v, sizeof(T), h);
 }
 
-inline std::uint64_t hashFloat(float f, std::uint64_t h = kHashSeed)
+// A float's bits with -0 as +0: equal values, equal bits (NaNs are never equal anyway).
+inline std::uint32_t floatBits(float f)
 {
     if (f == 0)
-        f = 0; // -0 and +0 alike
+        f = 0;
     std::uint32_t bits;
     std::memcpy(&bits, &f, sizeof bits);
-    return hashCombine(h, bits);
+    return bits;
+}
+
+inline std::uint64_t hashFloat(float f, std::uint64_t h = kHashSeed)
+{
+    return hashCombine(h, floatBits(f));
 }
 
 } // namespace brulion::atrament

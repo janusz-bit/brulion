@@ -1,5 +1,6 @@
 #include "ui/text.h"
 
+#include "base/hash.h"
 #include "text/fonts.h"
 #include "text/textsystem.h"
 #include "ui/app.h"
@@ -191,7 +192,7 @@ std::shared_ptr<const TextLayout> Text::layoutAt(std::optional<float> wrapWidth,
     if (cutsAtItsBox())
         style.ellipsisWidth = boxWidth;
     return m_app->textSystem().layout(std::u16string_view(m_text.data(), m_text.size()),
-            std::span<const FontRun>(m_runs.data(), m_runs.size()), style);
+            std::span<const FontRun>(m_runs.data(), m_runs.size()), style, m_runsKey);
 }
 
 NodeId Text::requestLayout(Window &window, App &app)
@@ -200,6 +201,15 @@ NodeId Text::requestLayout(Window &window, App &app)
     buildRuns(window);
     LayoutStyle style;
     Text *self = this; // in the frame arena for as long as the layout runs
+    // What the measure's layout depends on besides the width it is given (layoutAt): the runs, the
+    // paragraph's line height, lines, alignment and wrapping, and the fonts' generation (a font
+    // added later draws the same runs with other glyphs).
+    m_runsKey = TextSystem::runsKey(std::u16string_view(m_text.data(), m_text.size()),
+                                    std::span<const FontRun>(m_runs.data(), m_runs.size()));
+    std::uint64_t key = hashCombine(m_runsKey, app.textSystem().fonts().generation());
+    key = hashFloat(m_lineHeight, key);
+    key = hashCombine(key, std::uint64_t(std::max(0, m_maxLines)) << 16 | std::uint64_t(m_align) << 8
+                                   | std::uint64_t(m_whiteSpace));
     return window.requestMeasuredLayout(style,
             [self](std::optional<float> knownWidth, std::optional<float> knownHeight, AvailableSpace availableWidth,
                     AvailableSpace) -> Size {
@@ -217,7 +227,8 @@ NodeId Text::requestLayout(Window &window, App &app)
                 if (knownHeight)
                     size.height = *knownHeight;
                 return size;
-            });
+            },
+            key);
 }
 
 // The layout's last measure was at another width than the element's (min-content while sizing):

@@ -51,3 +51,7 @@ brulion_add_test(tst_atrament_selection SOURCES tst_atrament_selection.cpp
 target_compile_definitions(tst_atrament_selection PRIVATE BRULION_SOURCE_DIR="${PROJECT_SOURCE_DIR}")
 set_tests_properties(tst_atrament_selection PROPERTIES
     ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software;QML_NO_TOUCH_COMPRESSION=1;QML_IMPORT_PATH=${_brulion_atrament_qml_root}")
+# The layout memo checked in every frame of the editor's tests (layout/memo.h): a kept root's rects
+# laid out again and compared; a difference aborts, naming the node.
+set_tests_properties(tst_atrament_editor tst_atrament_editing tst_atrament_journal PROPERTIES
+    ENVIRONMENT "ATRAMENT_LAYOUT_MEMO_CHECK=1")

@@ -533,6 +533,11 @@ NodeId Window::requestMeasuredLayout(const LayoutStyle &style, MeasureFunction m
     return m_layout.newLeaf(style, std::move(measure));
 }
 
+NodeId Window::requestMeasuredLayout(const LayoutStyle &style, MeasureFunction measure, std::uint64_t measureKey)
+{
+    return m_layout.newLeaf(style, std::move(measure), measureKey);
+}
+
 Rect Window::layoutBounds(NodeId node) const
 {
     return m_layout.absolute(node).translated(elementOffset());

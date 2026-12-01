@@ -7,6 +7,7 @@
 // layout.cpp holds the engine, the leaves and the cache; flexbox.cpp the flex algorithm.
 
 #include "layout/layout.h"
+#include "layout/memo.h"
 
 #include <algorithm>
 #include <array>
@@ -68,6 +69,7 @@ struct Node {
     // It has a width, height, min-*, max-* or aspect ratio: its content size (SizingMode) can
     // differ from its inherent size, so the sizing mode is part of its cache key.
     bool sizedByStyle = false;
+    Fingerprint print; // its subtree's, for the memo (layout/memo.h)
 };
 
 // One cached size of a node for one set of inputs (-1: not known / indefinite).
@@ -195,6 +197,14 @@ public:
     std::uint32_t generation = 0;
     std::size_t measureCalls = 0;
     NodeId root = kNoNode;
+    LayoutMemo memo;
+    void computeRoot(NodeId top, AvailableSpace width, AvailableSpace height);
+    void layOut(NodeId top, AvailableSpace width, AvailableSpace height);
+    void collect(NodeId id, std::vector<NodeLayout> &into) const;
+    void restore(NodeId id, const std::vector<NodeLayout> &from, std::size_t &next);
+    void verify(NodeId id, const std::vector<NodeLayout> &from, std::size_t &next) const;
+    bool memoOn = true;
+    bool memoCheck = false;
 
 private:
     Size computeLeaf(NodeId id, const LayoutInput &in);

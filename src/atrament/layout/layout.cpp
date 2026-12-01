@@ -5,6 +5,10 @@
 
 #include "layout/engine.h"
 
+#include <cstdio>
+#include <cstdlib>
+#include <string_view>
+
 namespace brulion::atrament {
 
 using namespace layout_detail;
@@ -276,9 +280,83 @@ Size Engine::computeLeaf(NodeId id, const LayoutInput &in)
 
 } // namespace layout_detail
 
+// A root laid out, or its layout from the memo when its subtree and space are the same as a
+// frame's before (checked against laying it out again in the checking mode).
+void Engine::computeRoot(NodeId top, AvailableSpace width, AvailableSpace height)
+{
+    const Fingerprint &print = nodes[top].print;
+    const bool keep = memoOn && print.keyed;
+    const std::vector<NodeLayout> *kept = keep ? memo.find(print, width, height) : nullptr;
+    std::size_t next = 0;
+    if (kept && !memoCheck) {
+        restore(top, *kept, next);
+        return;
+    }
+    layOut(top, width, height);
+    if (kept) {
+        verify(top, *kept, next);
+    } else if (keep) {
+        std::vector<NodeLayout> layouts;
+        collect(top, layouts);
+        memo.store(print, width, height, std::move(layouts));
+    }
+}
+
+void Engine::layOut(NodeId top, AvailableSpace width, AvailableSpace height)
+{
+    LayoutInput in;
+    in.parent = {width.isDefinite() ? OptFloat(width.value) : std::nullopt,
+                 height.isDefinite() ? OptFloat(height.value) : std::nullopt};
+    in.availableWidth = width;
+    in.availableHeight = height;
+    // As a parent does with its items: the size first, then the layout at that size (so an
+    // auto-sized top's percentages and stretched items resolve against the size it got).
+    const Size size = computeNode(top, in);
+    in.known = {size.width, size.height};
+    in.mode = RunMode::PerformLayout;
+    computeNode(top, in);
+    nodes[top].layout.rect.origin = {};
+}
+
+// The subtree's rects in the memo's order (the node, then each child's subtree).
+void Engine::collect(NodeId id, std::vector<NodeLayout> &into) const
+{
+    into.push_back(nodes[id].layout);
+    for (const NodeId child : childrenOf(nodes[id]))
+        collect(child, into);
+}
+
+void Engine::restore(NodeId id, const std::vector<NodeLayout> &from, std::size_t &next)
+{
+    nodes[id].layout = from[next++];
+    for (const NodeId child : childrenOf(nodes[id]))
+        restore(child, from, next);
+}
+
+// The checking mode: a kept layout must be what laying the subtree out again gives.
+void Engine::verify(NodeId id, const std::vector<NodeLayout> &from, std::size_t &next) const
+{
+    const NodeLayout &kept = from[next++];
+    const NodeLayout &now = nodes[id].layout;
+    if (!(kept.rect == now.rect) || !(kept.contentSize == now.contentSize)) {
+        std::fprintf(stderr,
+                     "atrament layout memo: node %u kept (%g, %g, %g × %g) but lays out at (%g, %g, %g × %g); "
+                     "its fingerprint misses something its layout depends on\n",
+                     unsigned(id), kept.rect.left(), kept.rect.top(), kept.rect.width(), kept.rect.height(),
+                     now.rect.left(), now.rect.top(), now.rect.width(), now.rect.height());
+        std::abort();
+    }
+    for (const NodeId child : childrenOf(nodes[id]))
+        verify(child, from, next);
+}
+
 struct LayoutEngine::Impl : Engine { };
 
-LayoutEngine::LayoutEngine() : d(std::make_unique<Impl>()) { }
+LayoutEngine::LayoutEngine() : d(std::make_unique<Impl>())
+{
+    const char *check = std::getenv("ATRAMENT_LAYOUT_MEMO_CHECK");
+    d->memoCheck = check && std::string_view(check) == "1";
+}
 
 LayoutEngine::~LayoutEngine() = default;
 
@@ -289,6 +367,7 @@ void LayoutEngine::clear()
     d->cacheCount = 0;
     d->root = kNoNode;
     d->measureCalls = 0;
+    d->memo.endFrame();
 }
 
 NodeId LayoutEngine::newNode(const LayoutStyle &style, std::span<const NodeId> children)
@@ -309,6 +388,10 @@ NodeId LayoutEngine::newNode(const LayoutStyle &style, std::span<const NodeId> c
     node.childCount = std::uint32_t(d->childIds.size()) - node.firstChild;
     if (node.childCount > 0)
         node.cache = d->cacheCount++;
+    node.print = Fingerprint::ofStyle(style);
+    node.print.add(std::uint64_t(node.childCount));
+    for (const NodeId child : d->childrenOf(node))
+        node.print.add(d->nodes[child].print);
     return id;
 }
 
@@ -319,7 +402,17 @@ NodeId LayoutEngine::newLeaf(const LayoutStyle &style, MeasureFunction measure)
     if (measure) {
         node.measure = std::move(measure);
         node.cache = d->cacheCount++;
+        node.print.keyed = false; // its size is the measure's, which says nothing of what it depends on
     }
+    return id;
+}
+
+NodeId LayoutEngine::newLeaf(const LayoutStyle &style, MeasureFunction measure, std::uint64_t measureKey)
+{
+    const NodeId id = newLeaf(style, std::move(measure));
+    Fingerprint &print = d->nodes[id].print;
+    print.add(measureKey);
+    print.keyed = true;
     return id;
 }
 
@@ -345,19 +438,7 @@ void LayoutEngine::compute(NodeId root, AvailableSpace width, AvailableSpace hei
         width.value = nonNegative(width.value);
     if (height.isDefinite())
         height.value = nonNegative(height.value);
-
-    LayoutInput in;
-    in.parent = {width.isDefinite() ? OptFloat(width.value) : std::nullopt,
-                 height.isDefinite() ? OptFloat(height.value) : std::nullopt};
-    in.availableWidth = width;
-    in.availableHeight = height;
-    // As a parent does with its items: the size first, then the layout at that size (so an
-    // auto-sized root's percentages and stretched items resolve against the size it got).
-    const Size size = d->computeNode(root, in);
-    in.known = {size.width, size.height};
-    in.mode = RunMode::PerformLayout;
-    d->computeNode(root, in);
-    d->nodes[root].layout.rect.origin = {};
+    d->computeRoot(root, width, height);
 }
 
 const NodeLayout &LayoutEngine::layout(NodeId node) const
@@ -400,6 +481,21 @@ std::size_t LayoutEngine::nodeCount() const
 std::size_t LayoutEngine::measureCalls() const
 {
     return d->measureCalls;
+}
+
+void LayoutEngine::setMemoEnabled(bool on)
+{
+    d->memoOn = on;
+}
+
+void LayoutEngine::setMemoCheck(bool on)
+{
+    d->memoCheck = on;
+}
+
+LayoutEngine::MemoStats LayoutEngine::memoStats() const
+{
+    return {d->memo.hits(), d->memo.misses(), d->memo.size()};
 }
 
 } // namespace brulion::atrament

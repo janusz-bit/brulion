@@ -275,6 +275,7 @@ public:
 
     std::vector<NodeId> preorder; // the nodes in the order the browser lists them
     std::string error;
+    bool keyLeaves = false; // texts with a measure key (their words' widths): the memo keeps them
 
 private:
     void fail(const std::string &why)
@@ -314,7 +315,14 @@ private:
             ++at; // |
             const LayoutStyle s = style(until("]"));
             ++at;
-            id = e.newLeaf(s, words(widths));
+            if (keyLeaves) {
+                std::uint64_t key = widths.size();
+                for (const float w : widths)
+                    key = key * 1000003u + std::uint64_t(std::llround(w * 64));
+                id = e.newLeaf(s, words(widths), key);
+            } else {
+                id = e.newLeaf(s, words(widths));
+            }
         } else if (open == '(') {
             const LayoutStyle s = style(until("|)"));
             std::vector<NodeId> children;
@@ -568,6 +576,13 @@ private Q_SLOTS:
     void browserScenes_data();
     void browserScenes();
     void tenThousandNodes();
+    void memoKeepsTheBrowserScenes_data();
+    void memoKeepsTheBrowserScenes();
+    void memoMissesEveryStyleField_data();
+    void memoMissesEveryStyleField();
+    void memoMissesAnotherSpaceTreeOrKey();
+    void memoNeverKeepsALeafWithoutKey();
+    void memoForgetsWhatAFrameDidNotUse();
 };
 
 void TestAtramentLayout::emptyAndInvalid()
@@ -2007,6 +2022,244 @@ void TestAtramentLayout::tenThousandNodes()
 #ifdef __OPTIMIZE__
     QVERIFY2(computeNs < 5'000'000LL * BRULION_TEST_SLOWDOWN, qPrintable(QString::number(computeNs)));
 #endif
+}
+
+// --- The memo: a root's layout kept across frames (layout/memo.h) ----------------------------
+
+// Every browser scene again in a next frame, rebuilt: its layout comes from the memo — checked
+// against laying it out again (the checking mode aborts on any difference) — and is the browser's.
+void TestAtramentLayout::memoKeepsTheBrowserScenes_data()
+{
+    browserScenes_data();
+}
+
+void TestAtramentLayout::memoKeepsTheBrowserScenes()
+{
+    QFETCH(float, windowWidth);
+    QFETCH(float, windowHeight);
+    QFETCH(QString, scene);
+    QFETCH(QList<float>, rects);
+    LayoutEngine e;
+    for (int frame = 0; frame < 2; ++frame) {
+        e.clear();
+        e.setMemoCheck(frame == 1);
+        SceneParser parser(e, scene.toStdString());
+        parser.keyLeaves = true;
+        const NodeId root = parser.parse();
+        QVERIFY2(parser.error.empty(), parser.error.c_str());
+        e.compute(root, Size{windowWidth, windowHeight});
+        QCOMPARE(e.memoStats().hits, std::size_t(frame));
+        QCOMPARE(e.memoStats().misses, std::size_t(1));
+        for (std::size_t i = 0; i < parser.preorder.size(); ++i) {
+            const auto at = qsizetype(i * 4);
+            const QString m = mismatch(e.layout(parser.preorder[i]).rect,
+                                       Rect::fromXYWH(rects[at], rects[at + 1], rects[at + 2], rects[at + 3]), 0.02f);
+            QVERIFY2(m.isEmpty(), qPrintable(QStringLiteral("frame %1, node %2: ").arg(frame).arg(i) + m));
+        }
+    }
+    // Without the checking mode, the kept layout is used as it is: no measure runs.
+    e.clear();
+    e.setMemoCheck(false);
+    SceneParser parser(e, scene.toStdString());
+    parser.keyLeaves = true;
+    e.compute(parser.parse(), Size{windowWidth, windowHeight});
+    QCOMPARE(e.memoStats().hits, std::size_t(2));
+    QCOMPARE(e.measureCalls(), std::size_t(0));
+}
+
+namespace {
+
+// A row of a text, an icon and a box with children: the node under test is the middle box.
+struct MemoTree {
+    NodeId root = kNoNode;
+    NodeId box = kNoNode;
+    NodeId text = kNoNode;
+};
+
+MemoTree memoTree(LayoutEngine &e, const LayoutStyle &boxStyle, std::uint64_t textKey = 7)
+{
+    MemoTree t;
+    t.text = e.newLeaf(S().grow(1), words({40, 30, 50, 20}), textKey);
+    const NodeId icon = e.newLeaf(S().size(16, 16));
+    const NodeId a = e.newLeaf(S().size(30, 12));
+    const NodeId b = e.newLeaf(S().size(50, 20).grow(1));
+    t.box = e.newNode(boxStyle, std::vector<NodeId>{a, b});
+    t.root = node(e, S().row().w(240).pad(4), {t.text, icon, t.box});
+    return t;
+}
+
+// Every rect under `root` of `memo` against a fresh engine's for the same tree.
+QString sameAsFresh(LayoutEngine &memo, const std::vector<NodeId> &nodes, LayoutEngine &fresh,
+                    const std::vector<NodeId> &freshNodes)
+{
+    for (std::size_t i = 0; i < nodes.size(); ++i) {
+        const QString m = mismatch(memo.layout(nodes[i]).rect, fresh.layout(freshNodes[i]).rect, 0);
+        if (!m.isEmpty())
+            return QStringLiteral("node %1: ").arg(i) + m;
+    }
+    return {};
+}
+
+} // namespace
+
+// The box's style differs in one field from the last frame's: the memo misses (its fingerprint
+// holds every field) and the layout is what a fresh engine gives.
+void TestAtramentLayout::memoMissesEveryStyleField_data()
+{
+    QTest::addColumn<int>("field");
+    const char *names[] = {"display", "position", "flexDirection", "flexWrap", "justifyContent", "alignItems",
+                           "alignSelf", "alignContent", "flexGrow", "flexShrink", "flexBasis", "width", "height",
+                           "minWidth", "minHeight", "maxWidth", "maxHeight", "aspectRatio", "margin", "padding",
+                           "border", "rowGap", "columnGap", "inset", "overflowX", "overflowY", "-0 for +0"};
+    for (int i = 0; i < int(std::size(names)); ++i)
+        QTest::newRow(names[i]) << i;
+}
+
+void TestAtramentLayout::memoMissesEveryStyleField()
+{
+    QFETCH(int, field);
+    LayoutStyle base = S().row().w(100).s;
+    base.flexBasis = px(60);
+    base.margin.left = px(1);
+    LayoutStyle changed = base;
+    switch (field) {
+    case 0: changed.display = Display::None; break;
+    case 1: changed.position = PositionType::Absolute; break;
+    case 2: changed.flexDirection = FlexDirection::Column; break;
+    case 3: changed.flexWrap = FlexWrap::Wrap; break;
+    case 4: changed.justifyContent = JustifyContent::Center; break;
+    case 5: changed.alignItems = AlignItems::Center; break;
+    case 6: changed.alignSelf = AlignItems::FlexEnd; break;
+    case 7: changed.alignContent = AlignContent::Center; break;
+    case 8: changed.flexGrow = 1; break;
+    case 9: changed.flexShrink = 0; break;
+    case 10: changed.flexBasis = px(70); break;
+    case 11: changed.width = px(110); break;
+    case 12: changed.height = px(30); break;
+    case 13: changed.minWidth = px(120); break;
+    case 14: changed.minHeight = px(40); break;
+    case 15: changed.maxWidth = px(90); break;
+    case 16: changed.maxHeight = px(10); break;
+    case 17: changed.aspectRatio = 2.0f; break;
+    case 18: changed.margin.top = px(3); break;
+    case 19: changed.padding.left = 5; break;
+    case 20: changed.border.bottom = 2; break;
+    case 21: changed.rowGap = 4; break;
+    case 22: changed.columnGap = 6; break;
+    case 23: changed.inset.left = px(8); break;
+    case 24: changed.overflowX = Overflow::Hidden; break;
+    case 25: changed.overflowY = Overflow::Scroll; break;
+    case 26: changed.margin.left = px(1); changed.padding.top = -0.0f; break; // equal: kept
+    default: QFAIL("no such field");
+    }
+    LayoutEngine e;
+    memoTree(e, base);
+    e.compute(NodeId(e.nodeCount() - 1), AvailableSpace::definite(300), AvailableSpace::maxContent());
+    e.clear();
+    const MemoTree t = memoTree(e, changed);
+    e.compute(t.root, AvailableSpace::definite(300), AvailableSpace::maxContent());
+    const bool equal = field == 26;
+    QCOMPARE(e.memoStats().hits, std::size_t(equal ? 1 : 0));
+    QCOMPARE(e.memoStats().misses, std::size_t(equal ? 1 : 2));
+    LayoutEngine fresh;
+    fresh.setMemoEnabled(false);
+    const MemoTree f = memoTree(fresh, changed);
+    fresh.compute(f.root, AvailableSpace::definite(300), AvailableSpace::maxContent());
+    const QString m = sameAsFresh(e, {t.root, t.box, t.text}, fresh, {f.root, f.box, f.text});
+    QVERIFY2(m.isEmpty(), qPrintable(m));
+}
+
+// The same styles but another available space (its kind or its size), another measure key, the
+// children in another order or one more: each is laid out again.
+void TestAtramentLayout::memoMissesAnotherSpaceTreeOrKey()
+{
+    const LayoutStyle box = S().row().w(100).s;
+    LayoutEngine e;
+    const auto frame = [&](AvailableSpace w, AvailableSpace h, std::uint64_t key) {
+        e.clear();
+        const MemoTree t = memoTree(e, box, key);
+        e.compute(t.root, w, h);
+        return t;
+    };
+    frame(AvailableSpace::definite(300), AvailableSpace::maxContent(), 7);
+    frame(AvailableSpace::definite(300), AvailableSpace::maxContent(), 7);
+    QCOMPARE(e.memoStats().hits, std::size_t(1));
+    frame(AvailableSpace::definite(301), AvailableSpace::maxContent(), 7);
+    frame(AvailableSpace::definite(300), AvailableSpace::definite(0), 7);
+    frame(AvailableSpace::definite(300), AvailableSpace::minContent(), 7);
+    frame(AvailableSpace::maxContent(), AvailableSpace::maxContent(), 7);
+    frame(AvailableSpace::definite(300), AvailableSpace::maxContent(), 8);
+    QCOMPARE(e.memoStats().hits, std::size_t(1));
+    QCOMPARE(e.memoStats().misses, std::size_t(6));
+    // The children in another order, then one more.
+    e.clear();
+    const NodeId a = e.newLeaf(S().size(10, 10));
+    const NodeId b = e.newLeaf(S().size(20, 10));
+    const NodeId swapped = node(e, S().row().w(100), {b, a});
+    e.compute(swapped, Size{300, 300});
+    e.clear();
+    const NodeId a2 = e.newLeaf(S().size(10, 10));
+    const NodeId b2 = e.newLeaf(S().size(20, 10));
+    const NodeId row = node(e, S().row().w(100), {a2, b2});
+    e.compute(row, Size{300, 300});
+    QCOMPARE(e.layout(b2).rect.left(), 10.0f);
+    e.clear();
+    const NodeId a3 = e.newLeaf(S().size(10, 10));
+    const NodeId b3 = e.newLeaf(S().size(20, 10));
+    const NodeId c3 = e.newLeaf(S().size(5, 10));
+    e.compute(node(e, S().row().w(100), {a3, b3, c3}), Size{300, 300});
+    QCOMPARE(e.memoStats().hits, std::size_t(1));
+    QCOMPARE(e.memoStats().misses, std::size_t(9));
+}
+
+// A measured leaf that gave no key (an image whose size comes later, a field): its root is laid
+// out in every frame, its measure asked again.
+void TestAtramentLayout::memoNeverKeepsALeafWithoutKey()
+{
+    LayoutEngine e;
+    float pictureHeight = 20;
+    for (int frame = 0; frame < 3; ++frame) {
+        e.clear();
+        const NodeId picture = e.newLeaf({}, [&pictureHeight](std::optional<float>, std::optional<float>,
+                                                              AvailableSpace, AvailableSpace) {
+            return Size{40, pictureHeight};
+        });
+        const NodeId label = e.newLeaf(S().h(10), words({30}), 3);
+        const NodeId root = node(e, S().col().w(100), {picture, label});
+        e.compute(root, Size{300, 300});
+        QCOMPARE(e.layout(label).rect.top(), pictureHeight);
+        QVERIFY(e.measureCalls() > 0);
+        pictureHeight += 15; // its size arrives
+    }
+    QCOMPARE(e.memoStats().hits, std::size_t(0));
+    QCOMPARE(e.memoStats().misses, std::size_t(0));
+    QCOMPARE(e.memoStats().kept, std::size_t(0));
+}
+
+// What a frame laid out or took from the memo stays for the next one; what it did not ask for
+// goes at the clear() after it.
+void TestAtramentLayout::memoForgetsWhatAFrameDidNotUse()
+{
+    LayoutEngine e;
+    const auto rowOf = [&e](float width) {
+        return node(e, S().row().w(width), {e.newLeaf(S().size(10, 10)), e.newLeaf(S().grow(1), words({20}), 1)});
+    };
+    e.clear();
+    e.compute(rowOf(100), Size{300, 300});
+    e.compute(rowOf(120), Size{300, 300});
+    QCOMPARE(e.memoStats().kept, std::size_t(2));
+    e.clear(); // the next frame: only the first row
+    e.compute(rowOf(100), Size{300, 300});
+    QCOMPARE(e.memoStats().hits, std::size_t(1));
+    QCOMPARE(e.memoStats().kept, std::size_t(2)); // the second goes at the next clear
+    e.clear();
+    QCOMPARE(e.memoStats().kept, std::size_t(1));
+    e.clear();
+    QCOMPARE(e.memoStats().kept, std::size_t(0));
+    // Off: nothing is kept.
+    e.setMemoEnabled(false);
+    e.compute(rowOf(100), Size{300, 300});
+    QCOMPARE(e.memoStats().kept, std::size_t(0));
 }
 
 QTEST_GUILESS_MAIN(TestAtramentLayout)

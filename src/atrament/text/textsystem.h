@@ -43,6 +43,12 @@ public:
 
     std::shared_ptr<const TextLayout> layout(std::u16string_view text, std::span<const FontRun> runs,
             const ParagraphStyle &style);
+    // What layout() of `text` and `runs` depends on besides the paragraph style, as a hash: a text
+    // element's measure key for the layout memo (layout/layout.h newLeaf).
+    static std::uint64_t runsKey(std::u16string_view text, std::span<const FontRun> runs);
+    // layout() with runsKey(text, runs) computed already (a text element's, once a frame).
+    std::shared_ptr<const TextLayout> layout(std::u16string_view text, std::span<const FontRun> runs,
+            const ParagraphStyle &style, std::uint64_t runsKey);
 
     // The tile of a glyph at `devicePixelSize` (the font size × the scale factor) and subpixel
     // variant `subpixelX` (0–3: the pen's x fraction in quarters). Empty glyphs (a space) give an

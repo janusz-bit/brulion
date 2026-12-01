@@ -208,6 +208,7 @@ private:
     void linkPressed(const MouseDownEvent &down, int under, Window &w, App &app);
     void linkReleased(const MouseUpEvent &up, int under, Window &w, App &app);
     ArenaVector<FontRun> m_runs;
+    std::uint64_t m_runsKey = 0; // TextSystem::runsKey of the text and m_runs (requestLayout)
     ArenaVector<TextPaintStyle> m_paint;
     ElementId m_id;
     float m_lineHeight = 0;

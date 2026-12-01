@@ -3,6 +3,7 @@
 // the screen still while rows above it are measured, hidden rows, the end of the list, a new
 // width, scrollToRow, rows inserted in front of the anchor, a finger's drag, the accessibility list.
 #include "text/fonts.h"
+#include "text/textsystem.h"
 #include "ui/atrament.h"
 #include "ui/testplatform.h"
 
@@ -84,11 +85,13 @@ struct Blocks {
 struct Paragraphs {
     RowHeights heights{50, 24};
     float width = 400;
+    float textSize = 16;
     AnyElement render(Window &, Context<Paragraphs> &)
     {
+        const float size = textSize;
         return div().sizeFull().child(list(u"text", heights,
-                                           [](std::size_t i, Window &, App &) -> AnyElement {
-                                               return div().textSize(16).child(
+                                           [size](std::size_t i, Window &, App &) -> AnyElement {
+                                               return div().textSize(size).child(
                                                        u"Akapit " + std::u16string(1, char16_t(u'0' + i % 10))
                                                        + u": zażółć gęślą jaźń, pchnąć w tę łódź jeża");
                                            })
@@ -176,6 +179,7 @@ private Q_SLOTS:
     void textStyleReachesMeasuredRows();
     void headerAndFooter();
     void hiddenRowRootHasNoItem();
+    void rowsKeepTheirLayoutAcrossFrames();
 };
 
 void TestAtramentList::rowHeights()
@@ -446,8 +450,12 @@ void TestAtramentList::laterFontMeasuresAgain()
     QVERIFY(rows.isMeasured(0));
     QCOMPARE(rows.heightOf(100), interRow);
 
+    // (The rows' kept layouts were made with the fallback: the fonts' generation is in their key.)
+    const LayoutEngine &layout = app.windows().front()->layoutEngine();
+    const std::size_t missesBefore = layout.memoStats().misses;
     app.addFonts({FontFile{literata}});
     QCOMPARE(tw.settle(), 1);
+    QVERIFY(layout.memoStats().misses > missesBefore);
     // The rows in view measured with the font, as the list that had it from the start; the view
     // still on row 100.
     QCOMPARE(lines.read(app).handle.anchorRow(), std::size_t(100));
@@ -879,6 +887,80 @@ void TestAtramentList::hiddenRowRootHasNoItem()
     QCOMPARE(items[0], std::int64_t(0));
     QCOMPARE(items[1], std::int64_t(1));
     QCOMPARE(items[2], std::int64_t(3));
+}
+
+// The rows' layouts kept across frames (layout/memo.h): a frame with nothing changed lays no row
+// out again, nor does a scroll over rows like those shown, a new width every row; each frame's
+// scene is the one a window without the memo draws.
+void TestAtramentList::rowsKeepTheirLayoutAcrossFrames()
+{
+    Harness kept({600, 300});
+    Harness fresh({600, 300});
+    Entity<Paragraphs> a = kept.app.newEntity<Paragraphs>();
+    Entity<Paragraphs> b = fresh.app.newEntity<Paragraphs>();
+    Window &w = kept.open(a);
+    Window &f = fresh.open(b);
+    f.layoutEngine().setMemoEnabled(false);
+    w.layoutEngine().setMemoCheck(true); // (a kept layout that differs aborts)
+    const auto stats = [&w] { return w.layoutEngine().memoStats(); };
+    const auto sameScenes = [&] {
+        QVERIFY(kept.tw.lastScene() && fresh.tw.lastScene());
+        QVERIFY(kept.tw.lastScene()->primitives() == fresh.tw.lastScene()->primitives());
+    };
+    const auto both = [&](const std::function<void(Harness &)> &step) {
+        step(kept);
+        step(fresh);
+        kept.tw.settle();
+        fresh.tw.settle();
+    };
+    sameScenes();
+    LayoutEngine::MemoStats before = stats();
+    both([](Harness &h) { h.app.windows().front()->refresh(); });
+    QVERIFY2(stats().hits > before.hits + 5, qPrintable(QStringLiteral("%1 → %2").arg(before.hits).arg(stats().hits)));
+    QCOMPARE(stats().misses, before.misses);
+    sameScenes();
+    // A scroll: the rows still shown are kept, and so are the ones it brings in — their texts are
+    // those of rows shown before (the paragraphs repeat every ten rows), the same subtree at the
+    // same width.
+    before = stats();
+    both([](Harness &h) { h.tw.simulateScroll({50, 50}, {0, 90}); });
+    QVERIFY(stats().hits > before.hits);
+    QCOMPARE(stats().misses, before.misses);
+    sameScenes();
+    // A new width: every row shown laid out again.
+    before = stats();
+    a.update(kept.app, [](Paragraphs &p, Context<Paragraphs> &cx) { p.width = 120; cx.notify(); });
+    b.update(fresh.app, [](Paragraphs &p, Context<Paragraphs> &cx) { p.width = 120; cx.notify(); });
+    kept.tw.settle();
+    fresh.tw.settle();
+    QVERIFY(stats().misses >= before.misses + 5);
+    sameScenes();
+    // Another scale: layout is in logical px, so the rows' layouts stay; the scene is the one
+    // without the memo at that scale.
+    kept.tw.setScaleFactor(2);
+    fresh.tw.setScaleFactor(2);
+    kept.tw.settle();
+    fresh.tw.settle();
+    sameScenes();
+    // Another text size (what rem would change): the texts' runs differ, every row laid out again.
+    before = stats();
+    a.update(kept.app, [](Paragraphs &p, Context<Paragraphs> &cx) { p.textSize = 20; cx.notify(); });
+    b.update(fresh.app, [](Paragraphs &p, Context<Paragraphs> &cx) { p.textSize = 20; cx.notify(); });
+    kept.tw.settle();
+    fresh.tw.settle();
+    QVERIFY(stats().misses > before.misses);
+    sameScenes();
+    // Other fallback families: the same runs (their faces chosen by family) may shape with other
+    // fonts now — the fonts' generation is in a text's key, every row laid out again.
+    before = stats();
+    for (Harness *h : {&kept, &fresh}) {
+        h->app.textSystem().fonts().setFallbackFamilies({u"Brulion Literata"});
+        h->app.windows().front()->refresh();
+        h->tw.settle();
+    }
+    QVERIFY(stats().misses > before.misses);
+    QCOMPARE(stats().hits, before.hits + 1); // (only the window's root, which holds no text)
+    sameScenes();
 }
 
 QTEST_GUILESS_MAIN(TestAtramentList)

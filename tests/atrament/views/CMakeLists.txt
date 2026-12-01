@@ -352,3 +352,5 @@ if(TARGET brulion AND BRULION_DEV_QML_ENABLED AND NOT ANDROID AND NOT EMSCRIPTEN
         ARGS --gallery --section gitdiff --editor-script gitdiff-atrament-selftest --atrament-views
             --size 1200x800)
 endif()
+# The layout memo checked in every frame (layout/memo.h; tests/atrament/editor/CMakeLists.txt).
+set_tests_properties(tst_atrament_pagetree PROPERTIES ENVIRONMENT "ATRAMENT_LAYOUT_MEMO_CHECK=1")

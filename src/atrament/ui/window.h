@@ -179,6 +179,9 @@ public:
     // --- used by elements during requestLayout
     NodeId requestLayout(const LayoutStyle &style, std::span<const NodeId> children);
     NodeId requestMeasuredLayout(const LayoutStyle &style, MeasureFunction measure);
+    // A measured leaf whose measure depends only on `measureKey` (and its style): its row keeps its
+    // layout across frames (LayoutEngine::newLeaf).
+    NodeId requestMeasuredLayout(const LayoutStyle &style, MeasureFunction measure, std::uint64_t measureKey);
     LayoutEngine &layoutEngine() { return m_layout; }
 
     // --- identity and state (all phases)

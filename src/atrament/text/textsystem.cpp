@@ -261,6 +261,18 @@ struct TextSystem::Impl {
         for (Map *map : {&current, &previous, &shapedCurrent, &shapedPrevious})
             map->clear();
     }
+
+    // A layout of the same text and runs (at another width, say), to rewrap without shaping.
+    std::shared_ptr<const TextLayout> shaped(std::uint64_t shapedKey, std::u16string_view text,
+                                             std::span<const FontRun> runs) const
+    {
+        for (const Map *map : {&shapedCurrent, &shapedPrevious}) {
+            const auto it = map->find(shapedKey);
+            if (it != map->end() && it->second->layout->text() == text && sameRuns(runs, it->second->runs))
+                return it->second->layout;
+        }
+        return nullptr;
+    }
 };
 
 TextSystem::TextSystem(std::shared_ptr<FontCollection> fonts)
@@ -269,11 +281,21 @@ TextSystem::TextSystem(std::shared_ptr<FontCollection> fonts)
 
 TextSystem::~TextSystem() = default;
 
+std::uint64_t TextSystem::runsKey(std::u16string_view text, std::span<const FontRun> runs)
+{
+    return hashRuns(text, runs);
+}
+
 std::shared_ptr<const TextLayout> TextSystem::layout(std::u16string_view text, std::span<const FontRun> runs,
                                                      const ParagraphStyle &style)
 {
+    return layout(text, runs, style, hashRuns(text, runs));
+}
+
+std::shared_ptr<const TextLayout> TextSystem::layout(std::u16string_view text, std::span<const FontRun> runs,
+                                                     const ParagraphStyle &style, std::uint64_t shapedKey)
+{
     d->forgetLayoutsUnless(m_fonts->generation());
-    const std::uint64_t shapedKey = hashRuns(text, runs);
     const std::uint64_t key = hashStyle(style, shapedKey);
     auto matches = [&](const Impl::Entry &e) {
         return e.layout->text() == text && sameRuns(runs, e.runs) && sameStyle(e.style, style);
@@ -287,14 +309,7 @@ std::shared_ptr<const TextLayout> TextSystem::layout(std::u16string_view text, s
         d->shapedCurrent[shapedKey] = entry;
         return entry->layout;
     }
-    std::shared_ptr<const TextLayout> shaped;
-    for (Impl::Map *map : {&d->shapedCurrent, &d->shapedPrevious}) {
-        auto it = map->find(shapedKey);
-        if (it != map->end() && it->second->layout->text() == text && sameRuns(runs, it->second->runs)) {
-            shaped = it->second->layout;
-            break;
-        }
-    }
+    const std::shared_ptr<const TextLayout> shaped = d->shaped(shapedKey, text, runs);
     auto entry = std::make_shared<Impl::Entry>();
     entry->layout = std::make_shared<const TextLayout>(shaped ? rewrapParagraph(*m_fonts, *shaped, runs, style)
                                                               : layoutParagraph(*m_fonts, text, runs, style));

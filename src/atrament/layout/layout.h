@@ -159,6 +159,12 @@ public:
 
     NodeId newNode(const LayoutStyle &style, std::span<const NodeId> children);
     NodeId newLeaf(const LayoutStyle &style, MeasureFunction measure = {});
+    // A measured leaf whose measure depends only on its style and `measureKey` (a text's runs and
+    // paragraph style, its fonts' generation): a root holding only such leaves keeps its layout
+    // across frames — the same subtree in the same space is not laid out again, its rects come
+    // from the last frame that laid it out (docs/ATRAMENT.md "M4: a keystroke's frame"). A leaf
+    // without a key is measured every time.
+    NodeId newLeaf(const LayoutStyle &style, MeasureFunction measure, std::uint64_t measureKey);
 
     // Lays out the tree under `root` in `available` space (a definite width and height for a
     // window). The root is placed at (0, 0).
@@ -177,6 +183,18 @@ public:
     // How many times measure functions ran during the last compute() (caching keeps this near
     // the number of leaves; tests use it).
     std::size_t measureCalls() const;
+
+    // The roots' layouts kept across frames (newLeaf with a key): on by default. Checking lays a
+    // kept root out again anyway and aborts, naming the node, when a rect differs — a fingerprint
+    // missing something the layout depends on; on from the start with ATRAMENT_LAYOUT_MEMO_CHECK=1.
+    void setMemoEnabled(bool on);
+    void setMemoCheck(bool on);
+    struct MemoStats {
+        std::size_t hits = 0;   // roots whose kept layout was used
+        std::size_t misses = 0; // roots with a fingerprint laid out (and kept)
+        std::size_t kept = 0;   // layouts kept now
+    };
+    MemoStats memoStats() const;
 
 private:
     struct Impl;

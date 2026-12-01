@@ -4850,6 +4850,22 @@ arena capturing their element (`self`), so a replayed row needs an arena of its 
 the bounds its listeners captured. Before that, the layout's own cost per node is the cheaper
 step (the lead's decision, 2026-12-01): measured again after it, on Wayland.
 
+**The layout memo** (built 2026-12-01, `layout/memo.h`): a root laid out in a frame keeps its
+nodes' rects; a next frame whose root has the same subtree — every style field of every node, the
+children in order, each measured leaf's key — in the same available space (its kind and its size)
+takes them back instead of running the flex algorithm. A text gives its runs, its paragraph style
+and the fonts' generation as its key (`Window::requestMeasuredLayout(…, key)`); a measured leaf
+without a key (a field, a picture whose size comes later) keeps its root out of the memo. The
+fingerprint is 128 bits in two lanes mixed differently, a style packed into 64-bit words (−0 as +0,
+`floatBits`); what a frame did not use is dropped at the next. `ATRAMENT_LAYOUT_MEMO_CHECK=1` lays a
+kept root out again anyway and aborts on a differing rect, naming the node — on in the editor's,
+the journal's, the page tree's and the list's tests. A text's runs are hashed once a frame
+(`TextSystem::layout(…, runsKey)`).
+Measured (callgrind, `Window::draw` only): a keystroke's frames 182.0 M → 155.4 M instructions
+(−14.6 %) on TestPlatform; on Wayland with the WebGPU renderer (`bench_atrament_window`, 5 rounds
+interleaved) the UI thread's instructions a scroll step 4.34 M → 3.79 M (−13 %), the scene's
+3.58 M → 3.04 M; the times not compared — the machine at load 20–35.
+
 ### M5: QRhi out — what goes with the Qt host (inventory, GPU stream, 2026-11-30)
 
 The QRhi renderer exists for one case: Atrament drawn inside Qt Quick's own render pass (an
