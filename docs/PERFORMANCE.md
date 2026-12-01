@@ -4286,8 +4286,15 @@ first visit in proportion.
 its default) — `atrament-web.mjs --check-page` holds every row of the sample page Atrament's but
 its properties (the one row the app still hosts as QML). The module stays 5.27 MB brotli and the
 first visit 5.94 MB: those rows' code was linked already (the switches are run-time); the first
-frame now draws the calculation too. Its time was not measured again — the machine ran at a load
-of 60 that night; the sizes are the measure. (The first frames vary with
+frame now draws the calculation too.
+
+**Repeat visits** (2026-12-01): the probe's site registers the gallery's service worker
+(`sw.js?cache=…&files=…`: the same worker, its cache and files named in its URL), so a repeat visit
+starts from the cache — `atrament-web.mjs --bench --no-frames` (20 Mbit/s, 40 ms, brotli): **0
+bytes transferred, the page's first frame after 340 ms** (the gallery's 56 ms). The first visit's
+first frame, five loads: 3.55–6.02 s, median 4.84 s, the frame itself 56–257 ms — the machine's
+load rose from 4.5 to 16 during the run, so the spread is the machine's; the quietest load, 3.55 s,
+is close to the 3.31 s measured before the calculation and the table were drawn. (The first frames vary with
 the machine's load between runs: the sizes are the measure.)
 
 ### Today's browser app by Qt module: what M5 takes out (2026-11-30)

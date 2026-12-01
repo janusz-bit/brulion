@@ -75,7 +75,7 @@ if [[ -n $page ]]; then
     out=$build/tests/bench/web/pageprobe
     site=$build/page-site
     rm -rf "$site" && mkdir -p "$site"
-    cp "$out"/index.html "$out"/qtloader.js "$out"/brulion-page-probe.{js,data} "$site"/
+    cp "$out"/index.html "$out"/sw.js "$out"/qtloader.js "$out"/brulion-page-probe.{js,data} "$site"/
     cp "$build/brulion-page-probe-stripped.wasm" "$site/brulion-page-probe.wasm"
     for f in "$site"/*; do
         echo "$(basename "$f"): $(stat -c%s "$f") B raw, $(gzip -9c "$f" | wc -c) B gzip, $(brotli -c -q 11 "$f" | wc -c) B brotli"

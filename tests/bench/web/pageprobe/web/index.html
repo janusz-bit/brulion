@@ -21,6 +21,11 @@
   qtLoad({ qt: { entryFunction: window.brulion_page_probe_entry,
                  containerElements: [document.getElementById('qt')] } })
     .catch((e) => console.error(e));
+  // Repeat visits from the cache: the gallery's service worker (src/atrament/gallery/web/sw.js) over
+  // this site's files; a page opened from disk or without a secure origin has none.
+  if ('serviceWorker' in navigator && window.isSecureContext)
+    navigator.serviceWorker.register('sw.js?cache=brulion-page-probe&files=./,index.html,qtloader.js,'
+      + 'brulion-page-probe.js,brulion-page-probe.wasm,brulion-page-probe.data').catch(() => {});
 </script>
 </body>
 </html>

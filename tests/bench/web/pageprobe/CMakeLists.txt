@@ -18,3 +18,4 @@ qt_import_plugins(brulion-page-probe EXCLUDE_BY_TYPE imageformats iconengines)
 brulion_set_warnings(brulion-page-probe)
 # The page: Atrament's canvas, Qt's loader (tests/atrament/web/atrament-web.mjs --page-probe opens it).
 configure_file(web/index.html ${CMAKE_CURRENT_BINARY_DIR}/index.html COPYONLY)
+configure_file(${PROJECT_SOURCE_DIR}/src/atrament/gallery/web/sw.js ${CMAKE_CURRENT_BINARY_DIR}/sw.js COPYONLY)

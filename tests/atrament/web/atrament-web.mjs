@@ -9,7 +9,8 @@
 //   node tests/atrament/web/atrament-web.mjs --dist DIR --webgl2 [--shots DIR]  (the same, WebGL2)
 //   node tests/atrament/web/atrament-web.mjs --dist DIR --bench [--loads 5] [--encoding br]
 //       [--throttle 20000,40] [--cpu-throttle 4] [--renderer cpu|gpu|webgl2] [--out results.json]
-//       [--first-visit-only]   (another site with Atrament's web platform: the page probe's)
+//       [--first-visit-only | --no-frames]   (another site with Atrament's web platform, the page
+//       probe's: its first visits only, or the repeat visit too — not the gallery's frames)
 //   node tests/atrament/web/atrament-web.mjs --dist DIR --check-page [--shots DIR]
 //
 // --check-page (the page probe's site, scripts/web-core-probe.sh --page: the app's page drawn by
@@ -59,6 +60,7 @@ function parseArgs(argv) {
     else if (k === '--renderer') a.renderer = v();
     else if (k === '--timeout') a.timeout = Number(v());
     else if (k === '--first-visit-only') a.firstVisitOnly = true;
+    else if (k === '--no-frames') a.noFrames = true;
     else throw new Error(`unknown option ${k}`);
   }
   if (!a.dist || (!a.check && !a.checkPage && !a.bench && !a.gpu && !a.webgl2))
@@ -99,9 +101,10 @@ async function openPage(url, profile, { throttle, cpuThrottle, webgpu } = {}) {
   return b;
 }
 
-async function waitFor(cdp, expression, timeoutS, what) {
+// (`awaitPromise`: the expression's promise awaited — else a promise is a truthy object.)
+async function waitFor(cdp, expression, timeoutS, what, awaitPromise = false) {
   for (const end = Date.now() + timeoutS * 1000; Date.now() < end; await sleep(50)) {
-    const v = await evaluate(cdp, expression).catch(() => null);
+    const v = await evaluate(cdp, expression, awaitPromise).catch(() => null);
     if (v) return v;
   }
   throw new Error(`timed out waiting for ${what}`);
@@ -693,10 +696,11 @@ async function repeatVisit(args, url) {
   try {
     await b.cdp.send('Network.setCacheDisabled', { cacheDisabled: false });
     await waitFor(b.cdp, 'window.atramentWeb && window.atramentWeb.firstFrameAt', args.timeout, 'the first frame');
+    // (The site's own cache, whatever its name: every file it lists cached.)
     await waitFor(b.cdp, `navigator.serviceWorker.ready.then(async () => {
-      const c = await caches.open('atrament-gallery');
-      return (await c.keys()).length >= 4;
-    })`, 30, 'the service worker\'s cache');
+      const names = await caches.keys();
+      return names.length > 0 && (await (await caches.open(names[0])).keys()).length >= 4;
+    })`, 30, 'the service worker\'s cache', true);
     await b.cdp.send('Page.navigate', { url });
     await sleep(200);
     await waitFor(b.cdp, 'window.atramentWeb && window.atramentWeb.firstFrameAt', args.timeout, 'the first frame again');
@@ -776,6 +780,14 @@ async function bench(args, url) {
   result.repeat_visit = await repeatVisit(args, url);
   console.log(`repeat visit: first frame ${round(result.repeat_visit.first_frame_ms)} ms, ` +
     `${result.repeat_visit.transferred_bytes} bytes transferred, ${result.repeat_visit.from_service_worker} files from the service worker`);
+  if (args.noFrames) {
+    if (args.out) writeFileSync(args.out, JSON.stringify(result, null, 2));
+    // (The page probe's site: a repeat visit is the service worker's.)
+    const fromCache = result.repeat_visit.from_service_worker > 0
+      && result.repeat_visit.transferred_bytes < (result.first_visit.transferred_bytes ?? 0) / 10;
+    console.log(`${fromCache ? 'PASS' : 'FAIL'}  a repeat visit starts from the service worker's cache`);
+    return fromCache;
+  }
   result.frames = await frameTimes(args, url);
   console.log(`frames at ${args.cpuThrottle}× CPU: scroll ${JSON.stringify(result.frames.scroll)}, typing ` +
     `${JSON.stringify(result.frames.typing)}; wasm memory ${result.frames.wasm_memory_mb} MB`);
