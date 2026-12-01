@@ -106,6 +106,8 @@ const QString StoreKey = u"acp/sessions"_s;
 const QString RemoteProjectsKey = u"code/remoteProjects"_s;
 /// What this device allows each device of its hosts (deviceaccess.h allowJson()).
 const QString DeviceAllowKey = u"devices/allow"_s;
+/// What each host said last (DeviceDirectory: its devices, their last conversations).
+const QString DevicesKnownKey = u"devices/known"_s;
 /// The approvals of conversations ({path → mode}) and the mode chosen last ("" key).
 const QString ApprovalsKey = u"chat/approvals"_s;
 
@@ -236,6 +238,16 @@ WorkspaceAgents::WorkspaceAgents(Workspace *workspace, QObject *parent)
     m_devices->setClock([this] { return m_workspace ? m_workspace->now().toUTC() : QDateTime::currentDateTimeUtc(); });
     m_devices->setThisDevice(deviceName(), deviceKind());
     m_devices->setHostChats([this] { return m_computerChats->chats(); });
+    m_devices->setStorage(
+            [this]() -> QByteArray {
+                LocalStore *local = m_workspace && m_workspace->vault() ? m_workspace->vault()->store() : nullptr;
+                return local ? QJsonDocument(local->get(DevicesKnownKey).toObject()).toJson(QJsonDocument::Compact)
+                             : QByteArray();
+            },
+            [this](const QByteArray &json) {
+                if (LocalStore *local = m_workspace && m_workspace->vault() ? m_workspace->vault()->store() : nullptr)
+                    local->set(DevicesKnownKey, QJsonDocument::fromJson(json).object());
+            });
     connect(m_computerChats, &ComputerChats::changed, m_devices, &DeviceDirectory::refresh);
     // (Screenshots of Agenci's devices: a sample, no host asked — tst_newlook_goldens.)
     if (qEnvironmentVariableIsSet("BRULION_TEST_SAMPLE_DEVICES"))
@@ -3011,6 +3023,7 @@ void WorkspaceAgents::abandon()
 void WorkspaceAgents::reset()
 {
     m_remoteProjects->reload(); // (the next notebook's lists, once it is open)
+    m_devices->reload();
     m_threadFolders.clear();
     m_released.clear();
     m_turns.clear();

@@ -2,6 +2,9 @@
 
 #include "acp/hostoffer.h"
 
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
 #include <QTimer>
 
 using namespace Qt::StringLiterals;
@@ -68,6 +71,42 @@ DeviceSnapshot hostSnapshot(const DeviceDirectory::Host &h, const DeviceDirector
     return s;
 }
 
+/// What a host said, as it is kept: when, its devices, each one's conversations (`chats`: those
+/// ComputerChats followed, else what was heard).
+QJsonObject heardJson(const DeviceDirectory::Heard &h, const QHash<QString, QList<acp::RemoteChat>> &chats)
+{
+    QJsonObject byDevice;
+    for (auto it = chats.begin(); it != chats.end(); ++it) {
+        QJsonArray list;
+        for (const acp::RemoteChat &c : it.value())
+            list << acp::toJson(c);
+        byDevice.insert(it.key(), list);
+    }
+    return {{u"heardAt"_s, h.heardAt.toUTC().toString(Qt::ISODateWithMs)},
+            {u"appRuns"_s, h.appRuns},
+            {u"list"_s, h.list.toJson()},
+            {u"chats"_s, byDevice}};
+}
+
+/// … read back: not reached (yet), its devices as they were.
+DeviceDirectory::Heard heardFrom(const QJsonObject &o)
+{
+    DeviceDirectory::Heard h;
+    h.devices = true;
+    h.appRuns = o.value(u"appRuns"_s).toBool();
+    h.heardAt = QDateTime::fromString(o.value(u"heardAt"_s).toString(), Qt::ISODateWithMs).toUTC();
+    h.list = acp::RemoteDevices::fromJson(o.value(u"list"_s).toObject());
+    const QJsonObject chats = o.value(u"chats"_s).toObject();
+    for (auto it = chats.begin(); it != chats.end(); ++it) {
+        QList<acp::RemoteChat> list;
+        for (const QJsonValue &v : it.value().toArray())
+            if (std::optional<acp::RemoteChat> c = acp::remoteChatFromJson(v.toObject()))
+                list << *c;
+        h.chats.insert(it.key(), list);
+    }
+    return h;
+}
+
 } // namespace
 
 DeviceDirectory::DeviceDirectory(QObject *parent)
@@ -100,6 +139,7 @@ void DeviceDirectory::setHosts(const QList<Host> &hosts)
         if (m_heard.contains(h.url))
             kept.insert(h.url, m_heard.value(h.url));
     m_heard = kept;
+    adoptKnown();
     if (m_active)
         for (const Host &h : std::as_const(m_hosts))
             askDevices(h);
@@ -167,6 +207,7 @@ void DeviceDirectory::askDevices(const Host &host)
                                         if (d.id == u"host")
                                             h.appRuns = d.app;
                                     }
+                                    saveKnown();
                                 }
                                 const QList<ComputerChats::Computer> relayedNow = relayed();
                                 if (relayedNow != m_relayed) {
@@ -218,6 +259,73 @@ void DeviceDirectory::showSample(const QDateTime &now)
     refresh();
 }
 
+void DeviceDirectory::setStorage(std::function<QByteArray()> load, std::function<void(const QByteArray &)> save)
+{
+    m_load = std::move(load);
+    m_save = std::move(save);
+    m_knownLoaded = false;
+}
+
+void DeviceDirectory::reload()
+{
+    m_knownLoaded = false;
+    m_known.clear();
+}
+
+void DeviceDirectory::adoptKnown()
+{
+    loadKnown();
+    bool adopted = false;
+    for (const Host &h : std::as_const(m_hosts)) {
+        if (!m_heard.contains(h.url) && m_known.contains(h.url)) { // (as it was when last heard of)
+            m_heard.insert(h.url, m_known.value(h.url));
+            adopted = true;
+        }
+    }
+    if (!adopted)
+        return;
+    const QList<ComputerChats::Computer> relayedNow = relayed();
+    if (relayedNow != m_relayed) {
+        m_relayed = relayedNow;
+        Q_EMIT relayedChanged();
+    }
+}
+
+void DeviceDirectory::loadKnown()
+{
+    if (m_knownLoaded || !m_load)
+        return;
+    const QByteArray json = m_load();
+    if (json.isEmpty())
+        return; // (the notebook not open yet: asked again)
+    m_knownLoaded = true;
+    const QJsonObject all = QJsonDocument::fromJson(json).object();
+    for (auto it = all.begin(); it != all.end(); ++it)
+        m_known.insert(it.key(), heardFrom(it.value().toObject()));
+}
+
+void DeviceDirectory::saveKnown() const
+{
+    if (!m_save || m_sample)
+        return;
+    const QList<ComputerChats::Chat> followed = m_hostChats ? m_hostChats() : QList<ComputerChats::Chat>();
+    QJsonObject all;
+    for (const Host &h : m_hosts) {
+        const auto heard = m_heard.constFind(h.url);
+        if (heard == m_heard.cend() || !heard->devices || !heard->heardAt.isValid())
+            continue;
+        QHash<QString, QList<acp::RemoteChat>> chats;
+        for (const acp::RemoteDevice &d : heard->list.devices) {
+            if (!relays(heard->list, d))
+                continue;
+            const QList<acp::RemoteChat> its = chatsOf(followed, h.url, d.id);
+            chats.insert(d.id, its.isEmpty() ? heard->chats.value(d.id) : its);
+        }
+        all.insert(h.url, heardJson(*heard, chats));
+    }
+    m_save(QJsonDocument(all).toJson(QJsonDocument::Compact));
+}
+
 bool DeviceDirectory::anotherInUse(const QDateTime &mine) const
 {
     const QDateTime now = m_now();
@@ -245,6 +353,7 @@ QList<ComputerChats::Computer> DeviceDirectory::relayed() const
 
 void DeviceDirectory::refresh()
 {
+    adoptKnown(); // (the notebook's device state, once it is open)
     DeviceSnapshot self;
     self.id = u"this"_s;
     self.name = m_name;

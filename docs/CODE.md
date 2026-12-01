@@ -584,7 +584,9 @@ first, and nothing needs a phone to accept a connection.
      lastSeen, lastActive, features, scopes}`; `scopes` is what the asking device may do there
      (below), and `you` names the asking device (a phone publishing there leaves itself out).
      The client keeps the last answer per host in the notebook's device state (`devices/known`),
-     so a host not reached still lists its devices with their last state.
+     so a host not reached still lists its devices with their last state — built
+     (`DeviceDirectory::setStorage`: each device's last conversations with it, by when it was last
+     heard of; a host unpaired meanwhile not listed).
    * The app's list (`shell/devicethreads.h`, `DeviceThreads`): this device first, then each other
      device once — by its id, whichever host lists it, the one that reached it last winning —, a
      device known only from the notebook's offers (`agentHosts`, `hostoffer.h`) or seen in the

@@ -86,6 +86,12 @@ public:
     void setActive(bool active);
     /// Tests: what each host said, without a network (refresh() after).
     void setHeard(const QString &url, const Heard &heard);
+    /// Where each host's last answer is kept (the notebook's device state, devices/known): a host not
+    /// reached after the app starts again still lists its devices, by when they were last heard
+    /// of, with their last conversations. Unset: in memory only.
+    void setStorage(std::function<QByteArray()> load, std::function<void(const QByteArray &)> save);
+    /// The notebook changed: what is kept read again (once it is open).
+    void reload();
     /// Screenshots (BRULION_TEST_SAMPLE_DEVICES: tst_newlook_goldens): a computer with a thread
     /// working, a phone asking, a browser offline, an offer not paired — at `now`, asked of no host
     /// and kept so (setHosts() and setOffers() then change nothing).
@@ -118,6 +124,10 @@ public Q_SLOTS:
 private:
     struct Poll;
     void askDevices(const Host &host);
+    void loadKnown();
+    void saveKnown() const;
+    /// What was kept of a host not heard of since the app started (its last answer).
+    void adoptKnown();
     sync::HttpTransport *transport() const { return m_transport ? m_transport() : nullptr; }
 
     std::function<sync::HttpTransport *()> m_transport;
@@ -127,6 +137,10 @@ private:
     QList<Host> m_hosts;
     QList<Offer> m_offers;
     QHash<QString, Heard> m_heard;        // by host url
+    QHash<QString, Heard> m_known;        // … kept from before (devices/known), read once
+    bool m_knownLoaded = false;
+    std::function<QByteArray()> m_load;
+    std::function<void(const QByteArray &)> m_save;
     QHash<QString, QDateTime> m_oldUntil; // hosts without devices: not asked again before
     QList<ComputerChats::Computer> m_relayed;
     QString m_name;
