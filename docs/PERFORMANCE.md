@@ -4319,6 +4319,30 @@ The same bench (now counting what arrived by the first frame; seven loads, the m
 median (max 3.70 s); the repeat visit 168 ms, 0 bytes, 14 files from the service worker (the fonts
 too). The whole site, everything a first visit ends up downloading: 6.09 MB brotli.
 
+**Drawn by the GPU** (2026-12-01): the probe is built with Atrament's GPU renderer
+(`BRULION_ATRAMENT_WEBGPU_WEB`: WebGPU, WebGL2 where it is not, `?renderer=cpu` the CPU's), as the
+app's site will be. `atrament-web.mjs --bench --renderer cpu|webgl2|gpu` (the same 20 Mbit/s, 40 ms,
+brotli; `gpu` is Chromium's WebGPU on SwiftShader, no GPU on this machine); the memory as the first
+frame leaves it.
+
+| the page probe | CPU only (before) | with the GPU renderer |
+|---|---:|---:|
+| the module without names, brotli | 5.28 MB | 5.30 MB (+20 kB) |
+| the script, brotli | 48.7 kB | 56.7 kB (emdawnwebgpu's and WebGL2's bindings) |
+| the `.data`, brotli | 0.20 MB | 0.20 MB |
+| bytes before the first frame | 5.59 MB | **5.62 MB** |
+| the whole site | 6.09 MB | 6.12 MB |
+| the module's linear memory after the first frame | 50 MB | 50 MB |
+| the page's JS heap after the first frame | 4.3 MB | 4.9 (WebGL2) – 5.6 MB (WebGPU) |
+
+The first frame (three or seven loads each): unthrottled every renderer's is 0.49–0.52 s, so the
+device's request (WebGPU's adapter and device are promises; nothing is drawn meanwhile) costs no
+visible time here; at 20 Mbit/s, at a load of 3–8, WebGL2 3.23 s and WebGPU 3.28 s median, the CPU's
+3.40 s in the run before. The earlier runs of the same day gave WebGPU 7.65 s and the CPU 3.56 s as
+the machine's load went from 3 to 29 (the GPU process on SwiftShader suffers most from it): the
+first frame does not tell the renderers apart on this machine, the sizes do — the GPU renderer
+costs 30 kB of the first visit.
+
 ### Today's browser app by Qt module: what M5 takes out (2026-11-30)
 
 Step 3 of docs/ATRAMENT.md "M5 in the browser": today's `brulion.wasm` (`scripts/wasm-build.sh`,
