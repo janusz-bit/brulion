@@ -4611,6 +4611,31 @@ native libraries stored uncompressed, so an AAB on Play is smaller), the Win32 s
 web already has, with the CPU behind it until WebGL2 lands); Android after a real device and a
 decision on old Vulkan; Windows after a real GPU.
 
+### M4: a keystroke's frame — where it goes (GPU stream, 2026-12-01)
+
+The keystroke's target (≤ 0.6 ms from the key to the frame presented, docs/PERFORMANCE.md) was
+0.95 ms on Wayland with the WebGPU renderer, its UI thread 5.3 M instructions. Where they go, from
+callgrind over `bench_atrament_page typing` (39 keystrokes in block 500 of a 1 000-block page,
+TestPlatform, the scene not rasterized; 43 frames), per frame:
+
+| part | instructions | |
+|---|---:|---|
+| the rows' layout (`layoutAsRoot`, ≈ 27 rows) | 1.36 M | ≈ 31 k a row in `LayoutEngine::compute` (flex: ≈ 9.5 flex computations a row — the wrapper column, the row's divs — at ≈ 3.2 k each; the text's measure only 0.31 M of it), ≈ 12 k a row in `requestLayout` |
+| the rows' render (`PageView::renderRow`: the model's `data()`, the spans) | 0.78 M | |
+| paint | 0.54 M | glyphs into sprites the most |
+| prepaint of the rows shown | 0.21 M | |
+| the key's dispatch (the field, `PageController`, the model's row) | 0.47 M a key | |
+| the damage (`sceneDamage`, only where the platform draws the damage: the web, TestPlatform) | 1.45 M → 0.17 M | the shared start and end paired in order, the floats hashed without a call (2026-12-01) |
+
+No single function holds the rest: it is the whole frame rebuilt for every row shown (D4), and
+the flex algorithm's overhead per node more than the text in it. What can take a row out of the
+frame — keeping what an unchanged row recorded (its primitives, hitboxes, listeners, nodes) and
+replaying it — meets three things the frame relies on today: listeners are `Fn`s in the frame's
+arena capturing their element (`self`), so a replayed row needs an arena of its own; a
+`HitboxId` is the hitbox's index in the frame, captured by value; and a row that moved would move
+the bounds its listeners captured. Before that, the layout's own cost per node is the cheaper
+step (the lead's decision, 2026-12-01): measured again after it, on Wayland.
+
 ### M5: QRhi out — what goes with the Qt host (inventory, GPU stream, 2026-11-30)
 
 The QRhi renderer exists for one case: Atrament drawn inside Qt Quick's own render pass (an
