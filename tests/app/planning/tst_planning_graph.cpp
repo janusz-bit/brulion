@@ -391,6 +391,9 @@ private Q_SLOTS:
         m.setLocale(u"en"_s);
         QVERIFY(m.nodeInfo(u"journals/2026-10-15.md"_s).value(u"title"_s).toString().contains(u"Oct 15"_s));
         QCOMPARE(m.find(u"2026-10-15"_s).size(), 1); // found by its path too
+        // A daily note's day (the graph's new look draws today's in coral), none for a page.
+        QCOMPARE(m.nodes().at(m.indexOf(u"journals/2026-10-15.md"_s)).date, QDate(2026, 10, 15));
+        QVERIFY(m.nodes().at(m.indexOf(u"A.md"_s)).date.isNull());
         QCOMPARE(m.nodeInfo(u"A.md"_s).value(u"kind"_s).toString(), u"page"_s);
         QCOMPARE(m.neighbors(u"D.md"_s), (QStringList{u"B.md"_s, u"E.md"_s}));
 

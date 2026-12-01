@@ -219,6 +219,26 @@ std::pair<double, double> offsetFor(const QString &id, std::uint32_t seed)
     return {std::cos(a) * r, std::sin(a) * r};
 }
 
+// A graph's node as the model keeps it (its kind; a daily note — `note` with a day — titled by its
+// date in `locale`'s words and with its day), its place aside.
+GraphModel::Node nodeOf(const GraphNode &gn, const ParsedNote *note, dates::UiLocale locale, int thisYear)
+{
+    GraphModel::Node n;
+    n.id = gn.id;
+    n.title = gn.title;
+    if (gn.isTag || gn.isMissing) {
+        n.kind = gn.isTag ? GraphModel::Kind::Tag : GraphModel::Kind::Missing;
+        return n;
+    }
+    n.path = gn.id;
+    n.kind = note && note->journalDate ? GraphModel::Kind::Journal : GraphModel::Kind::Page;
+    if (n.kind == GraphModel::Kind::Journal) {
+        n.title = dates::formatDateShort(*note->journalDate, locale, thisYear);
+        n.date = *note->journalDate;
+    }
+    return n;
+}
+
 } // namespace
 
 GraphModel::GraphModel(QObject *parent) : QObject(parent)
@@ -866,20 +886,8 @@ void GraphModel::rebuild()
             templateIds.insert(gn.id);
             continue;
         }
-        Node n;
-        n.id = gn.id;
-        n.title = gn.title;
-        if (gn.isTag) {
-            n.kind = Kind::Tag;
-        } else if (gn.isMissing) {
-            n.kind = Kind::Missing;
-        } else {
-            n.path = gn.id;
-            const ParsedNote *note = m_index ? m_index->note(gn.id) : nullptr;
-            n.kind = note && note->journalDate ? Kind::Journal : Kind::Page;
-            if (n.kind == Kind::Journal)
-                n.title = dates::formatDateShort(*note->journalDate, locale, thisYear);
-        }
+        const ParsedNote *note = m_index && !gn.isTag && !gn.isMissing ? m_index->note(gn.id) : nullptr;
+        const Node n = nodeOf(gn, note, locale, thisYear);
         if (n.kind == Kind::Journal && !m_showJournals)
             continue;
         allIndex.insert(n.id, int(all.size()));

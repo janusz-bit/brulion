@@ -45,6 +45,7 @@
 #include "forcelayout.h"
 #include "graphsimulation.h"
 
+#include <QDate>
 #include <QHash>
 #include <QList>
 #include <QObject>
@@ -122,6 +123,7 @@ public:
         Kind kind = Kind::Page;
         int degree = 0;
         double radius = 4; ///< world units
+        QDate date;        ///< a daily note's day (null for any other node)
     };
 
     explicit GraphModel(QObject *parent = nullptr);

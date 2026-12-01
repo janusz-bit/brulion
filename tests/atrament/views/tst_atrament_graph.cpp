@@ -129,6 +129,8 @@ private Q_SLOTS:
     void commands();
     void keys();
     void newLookLabelsInsideTheView();
+    void newLookDotsTodayAndLit();
+    void oldLookUnchanged();
     void lookFromItsMap();
 };
 
@@ -269,6 +271,76 @@ void TestAtramentGraph::newLookLabelsInsideTheView()
     }
 }
 
+// The new look's fields (Theme.newLook; docs/REDESIGN.md "Screens → Graph"), distinct colours.
+static GraphLook newLookOf(GraphLook look, bool on)
+{
+    look.newLook = on;
+    look.today = at::rgb(0xff7a66);
+    look.lit = at::rgb(0xededf0);
+    look.todayDate = QDate(2026, 10, 15);
+    return look;
+}
+
+// The new look: each dot ringed in Ground (a disc of the background a little wider under it), today's
+// daily note in the today colour; a node highlighted lights it and its neighbours (the lit colour),
+// the others dimmed.
+void TestAtramentGraph::newLookDotsTodayAndLit()
+{
+    Harness h;
+    h.view.update(h.app, [](LinkGraphView &v, at::Context<LinkGraphView> &cx) { v.setLook(newLookOf(v.look(), true), cx); });
+    h.tw.settle();
+    const GraphLook &look = h.graph().look();
+    QCOMPARE(h.quads(look.today), 1); // (the journal of 2026-10-15)
+    QCOMPARE(h.quads(look.journal), 0);
+    // A ring of Ground under every disc but a missing page's (a ring itself, Ground inside), and
+    // the view's own Ground.
+    QCOMPARE(h.quads(look.background), h.model.nodeCount() + 1);
+    const at::Rect a = *h.graph().nodeBounds(h.model.indexOf(u"A.md"_s));
+    bool ringed = false;
+    for (const at::Primitive &p : h.tw.lastScene()->primitives())
+        if (const auto *q = std::get_if<at::Quad>(&p); q && q->background.color == look.background)
+            ringed = ringed
+                     || (std::abs(q->bounds.width() - a.width() - 3) <= 1 && std::abs(q->bounds.height() - a.height() - 3) <= 1
+                         && std::abs(q->bounds.center().x - a.center().x) <= 0.5f
+                         && std::abs(q->bounds.center().y - a.center().y) <= 0.5f);
+    QVERIFY(ringed); // (1.5 px of Ground on each side, centred)
+    QCOMPARE(h.quads(look.lit), 0);
+    // A hovered: A and its neighbours lit (pages; today stays coral), the others dimmed.
+    h.tw.simulateMouseMove(a.center());
+    h.tw.settle();
+    const QStringList hood = h.model.neighbors(u"A.md"_s) << u"A.md"_s;
+    int litPages = 0;
+    for (const QString &id : hood)
+        litPages += h.model.nodes().at(h.model.indexOf(id)).kind == GraphModel::Kind::Page ? 1 : 0;
+    QCOMPARE(h.quads(look.lit), litPages);
+    QCOMPARE(h.quads(look.today), 1);
+    QVERIFY(h.quads(look.page.fadedBy(0.28f)) > 0);
+    // No day known: nothing is today (not the pages without a day either).
+    Harness unknown;
+    unknown.view.update(unknown.app, [](LinkGraphView &v, at::Context<LinkGraphView> &cx) {
+        GraphLook l = newLookOf(v.look(), true);
+        l.todayDate = QDate();
+        v.setLook(l, cx);
+    });
+    unknown.tw.settle();
+    QCOMPARE(unknown.quads(look.today), 0);
+}
+
+// With the new look off its fields change nothing: the same frame as a look without them.
+void TestAtramentGraph::oldLookUnchanged()
+{
+    Harness before;
+    Harness after;
+    after.view.update(after.app, [](LinkGraphView &v, at::Context<LinkGraphView> &cx) { v.setLook(newLookOf(v.look(), false), cx); });
+    after.tw.settle();
+    QVERIFY(before.tw.lastScene()->primitives() == after.tw.lastScene()->primitives());
+    for (Harness *h : {&before, &after}) {
+        h->tw.simulateMouseMove(h->nodePoint(u"A.md"_s));
+        h->tw.settle();
+    }
+    QVERIFY(before.tw.lastScene()->primitives() == after.tw.lastScene()->primitives());
+}
+
 void TestAtramentGraph::commands()
 {
     Harness h;
@@ -327,12 +399,19 @@ void TestAtramentGraph::lookFromItsMap()
                                                {u"labelZoom"_s, 1.0},
                                                {u"fitTop"_s, 64},
                                                {u"touch"_s, true},
+                                               {u"today"_s, QColor(u"#ff7a66"_s)},
+                                               {u"lit"_s, QColor(u"#ededf0"_s)},
+                                               {u"todayDate"_s, u"2026-10-14"_s},
                                                {u"uiFamily"_s, u"Brulion Inter"_s}});
     QCOMPARE(look.page, at::rgb(0x102030));
     QCOMPARE(look.labelZoom, 1.0f);
     QCOMPARE(look.fitTop, 64.0f);
     QVERIFY(look.touch);
+    QCOMPARE(look.today, at::rgb(0xff7a66));
+    QCOMPARE(look.lit, at::rgb(0xededf0));
+    QCOMPARE(look.todayDate, QDate(2026, 10, 14));
     QVERIFY(!GraphLook::fromMap({}).touch);
+    QVERIFY(GraphLook::fromMap({}).todayDate.isNull());
 }
 
 QTEST_MAIN(TestAtramentGraph)

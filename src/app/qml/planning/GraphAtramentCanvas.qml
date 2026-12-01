@@ -20,13 +20,19 @@ AtramentView {
     focus: true
     viewLook: ({
         background: Theme.bg,
-        edge: Theme.fg.alpha(Theme.dark ? 0.5 : 0.42),
-        highlight: Theme.accent,
-        page: Theme.link,
-        journal: Theme.markColor("journal"),
-        tag: Theme.chipRecurrenceFg,
-        missing: Theme.linkMissing,
-        focus: Theme.warning,
+        // (The new look — docs/REDESIGN.md "Screens → Graph": the dots in ink ringed in Ground, tags
+        // violet, the links in ink faint, the highlighted node and its neighbours lit in ink, today
+        // and the current page coral; GraphView's GraphItem and legend the same colours.)
+        edge: Theme.newLook ? Theme.fgFaint : Theme.fg.alpha(Theme.dark ? 0.5 : 0.42),
+        highlight: Theme.newLook ? Theme.fg : Theme.accent,
+        page: Theme.newLook ? Theme.fgMuted : Theme.link,
+        journal: Theme.newLook ? Theme.fgFaint : Theme.markColor("journal"),
+        tag: Theme.newLook ? Theme.tagFg : Theme.chipRecurrenceFg,
+        missing: Theme.newLook ? Theme.fgFaint : Theme.linkMissing,
+        focus: Theme.newLook ? Theme.accent : Theme.warning,
+        today: Theme.accent,
+        lit: Theme.fg,
+        todayDate: DatesHelper.today,
         label: Theme.fg,
         labelBackground: Theme.bg.alpha(0.8),
         textSize: Theme.textXs,

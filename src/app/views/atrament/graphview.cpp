@@ -26,7 +26,7 @@ constexpr ColorField<GraphLook> kColors[] = {
         {"background", &GraphLook::background}, {"edge", &GraphLook::edge},       {"highlight", &GraphLook::highlight},
         {"page", &GraphLook::page},             {"journal", &GraphLook::journal}, {"tag", &GraphLook::tag},
         {"missing", &GraphLook::missing},       {"focus", &GraphLook::focus},     {"label", &GraphLook::label},
-        {"labelBackground", &GraphLook::labelBackground}};
+        {"labelBackground", &GraphLook::labelBackground}, {"today", &GraphLook::today}, {"lit", &GraphLook::lit}};
 constexpr SizeField<GraphLook> kSizes[] = {{"textSize", &GraphLook::textSize},
                                            {"labelZoom", &GraphLook::labelZoom},
                                            {"fitTop", &GraphLook::fitTop},
@@ -37,6 +37,8 @@ constexpr GraphModel::Kind kDrawOrder[] = {GraphModel::Kind::Journal, GraphModel
                                            GraphModel::Kind::Missing};
 // A label's text is cut at this width with "…" (GraphItem's kLabelMaxWidth).
 constexpr float kLabelMaxWidth = 220;
+// The new look's ring of Ground around a dot (px): the dot stands clear of the lines under it.
+constexpr float kGroundRing = 1.5f;
 
 at::Point point(QPointF p)
 {
@@ -49,7 +51,9 @@ constexpr FlagField<GraphLook> kFlags[] = {{"touch", &GraphLook::touch}, {"newLo
 
 GraphLook GraphLook::fromMap(const QVariantMap &map)
 {
-    return lookFrom(map, kColors, kSizes, kFlags);
+    GraphLook look = lookFrom(map, kColors, kSizes, kFlags);
+    look.todayDate = QDate::fromString(map.value(u"todayDate"_s).toString(), Qt::ISODate);
+    return look;
 }
 
 LinkGraphView::LinkGraphView(at::Context<LinkGraphView> &cx, GraphModel *model)
@@ -215,22 +219,42 @@ void LinkGraphView::paintDiscs(at::Window &window, const gf::Frame &f) const
         const bool dimPass = pass == 0;
         if (dimPass && !f.dimming)
             continue;
+        // (Not dimmed while a node is highlighted: lit.)
+        const bool lit = f.dimming != dimPass;
         for (const GraphModel::Kind kind : kDrawOrder)
             for (int i = 0; i < f.n; ++i)
                 if (m_model->nodes().at(i).kind == kind && (!f.dimming || (f.hood[std::size_t(i)] == 0) == dimPass))
-                    paintDisc(window, i, kind, dimPass);
+                    paintDisc(window, i, kind, dimPass, lit);
     }
 }
 
-// A node's disc (a missing page's a ring), dimmed or not.
-void LinkGraphView::paintDisc(at::Window &window, int i, GraphModel::Kind kind, bool dimmed) const
+// A node's colour: its kind's; the new look's today's daily note in the today colour, a lit page
+// (the highlight's neighbourhood) in the lit one.
+at::Color LinkGraphView::discColor(int i, GraphModel::Kind kind, bool lit) const
+{
+    if (!m_look.newLook)
+        return kindColor(kind);
+    const QDate &date = m_model->nodes().at(i).date;
+    if (!date.isNull() && date == m_look.todayDate)
+        return m_look.today;
+    const bool page = kind == GraphModel::Kind::Page || kind == GraphModel::Kind::Journal;
+    return lit && page ? m_look.lit : kindColor(kind);
+}
+
+// A node's disc (a missing page's a ring; the new look's ringed in Ground), dimmed or lit.
+void LinkGraphView::paintDisc(at::Window &window, int i, GraphModel::Kind kind, bool dimmed, bool lit) const
 {
     const at::Rect &disc = m_discs[std::size_t(i)];
     if (disc.width() <= 0)
         return;
-    const at::Color c = dimmed ? kindColor(kind).fadedBy(0.28f) : kindColor(kind);
+    const at::Color c = dimmed ? discColor(i, kind, false).fadedBy(0.28f) : discColor(i, kind, lit);
     const at::Corners round = at::Corners::all(disc.width() / 2);
     if (kind != GraphModel::Kind::Missing) {
+        if (m_look.newLook) {
+            const at::Rect ring = at::Rect::fromLTRB(disc.left() - kGroundRing, disc.top() - kGroundRing,
+                                                     disc.right() + kGroundRing, disc.bottom() + kGroundRing);
+            window.paintQuad(ring, at::Background::solid(m_look.background), {}, {}, at::Corners::all(ring.width() / 2));
+        }
         window.paintQuad(disc, at::Background::solid(c), {}, {}, round);
         return;
     }

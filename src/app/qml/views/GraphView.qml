@@ -237,13 +237,16 @@ FocusScope {
         fitTopMargin: toolbar.visible ? toolbar.y + toolbar.implicitHeight + Theme.space2 : Theme.space8
         fitBottomMargin: Theme.narrow ? Theme.space12 : Theme.space10
         backgroundColor: Theme.bg
-        edgeColor: Theme.fg.alpha(Theme.dark ? 0.5 : 0.42)
-        highlightColor: Theme.accent
-        pageColor: Theme.link
-        journalColor: Theme.markColor("journal")
-        tagColor: Theme.chipRecurrenceFg
-        missingColor: Theme.linkMissing
-        focusColor: Theme.warning
+        // (The new look — docs/REDESIGN.md "Screens → Graph": the dots in ink, tags violet, the
+        // links in ink faint, the highlight lit in ink, the current page coral; the legend follows.
+        // GraphAtramentCanvas's look the same.)
+        edgeColor: Theme.newLook ? Theme.fgFaint : Theme.fg.alpha(Theme.dark ? 0.5 : 0.42)
+        highlightColor: Theme.newLook ? Theme.fg : Theme.accent
+        pageColor: Theme.newLook ? Theme.fgMuted : Theme.link
+        journalColor: Theme.newLook ? Theme.fgFaint : Theme.markColor("journal")
+        tagColor: Theme.newLook ? Theme.tagFg : Theme.chipRecurrenceFg
+        missingColor: Theme.newLook ? Theme.fgFaint : Theme.linkMissing
+        focusColor: Theme.newLook ? Theme.accent : Theme.warning
         labelColor: Theme.fg
         labelBackground: Theme.bg.alpha(0.8)
         font.family: Theme.fontUi

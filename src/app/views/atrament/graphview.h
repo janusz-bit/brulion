@@ -27,6 +27,7 @@
 #include "graphmodel.h"
 #include "ui/atrament.h"
 
+#include <QDate>
 #include <QHash>
 #include <QMetaObject>
 #include <QPointer>
@@ -58,7 +59,14 @@ struct GraphLook {
     float fitTop = 0;       // px kept clear of the toolbar
     float fitBottom = 0;    // of the zoom buttons
     bool touch = false;
-    bool newLook = false; // Theme.newLook: labels moved inside the view (docs/REDESIGN.md)
+    // The new look (Theme.newLook; docs/REDESIGN.md "Screens → Graph", DESIGN.md "Nocny 2"): the
+    // labels moved inside the view, every dot ringed in Ground (the background), today's daily note
+    // in `today`, a highlighted node's pages and its neighbours' in `lit`; off, the fields below
+    // are not read.
+    bool newLook = false;
+    atrament::Color today = atrament::rgb(0xff7a66); // Theme.accent (coral)
+    atrament::Color lit = atrament::rgb(0xededf0);   // Theme.fg (ink)
+    QDate todayDate;                                 // DatesHelper.today
     std::u16string uiFamily;
 
     static GraphLook fromMap(const QVariantMap &look);
@@ -102,8 +110,9 @@ private:
     void paint(atrament::Rect bounds, atrament::Window &window, atrament::App &app);
     void paintEdges(atrament::Window &window, const planning::graphframe::Frame &f) const;
     void paintDiscs(atrament::Window &window, const planning::graphframe::Frame &f) const;
-    void paintDisc(atrament::Window &window, int i, planning::GraphModel::Kind kind, bool dimmed) const;
+    void paintDisc(atrament::Window &window, int i, planning::GraphModel::Kind kind, bool dimmed, bool lit) const;
     atrament::Color kindColor(planning::GraphModel::Kind kind) const;
+    atrament::Color discColor(int i, planning::GraphModel::Kind kind, bool lit) const;
     bool startDrag(QPointF pos);
     void zoomCommand(const QVariantMap &args);
     void panCommand(const QVariantMap &args);
