@@ -123,6 +123,9 @@ private Q_SLOTS:
     void viewBoxPlacement();
     void sharedReader();
     void basicShapesAsPaths();
+    void fillRule_data();
+    void fillRule();
+    void evenOddGolden();
 };
 
 void TestAtramentSvgDocument::sizeOfTheDocument()
@@ -264,7 +267,7 @@ void TestAtramentSvgDocument::notSupportedShowsACard_data()
             {"transform's count", "<svg><rect width='5' height='5' transform='rotate(1 2)'/></svg>", "transform"},
             {"transform's words", "<svg><rect width='5' height='5' transform='translate(a)'/></svg>", "transform"},
             {"transform backwards", "<svg><rect width='5' height='5' transform='a)b('/></svg>", "transform"},
-            {"even-odd", "<svg><path d='M0 0h9v9H0z M2 2h5v5H2z' style='fill-rule:evenodd'/></svg>", "fill-rule"},
+            {"fill-rule unknown", "<svg><path d='M0 0h9v9H0z' fill-rule='alternate'/></svg>", "fill-rule"},
             {"hidden", "<svg><rect width='5' height='5' display='none'/></svg>", "display"},
             {"invisible", "<svg><g visibility='hidden'><rect width='5' height='5'/></g></svg>", "visibility"},
             {"dashes negative", "<svg><line x2='5' stroke='red' stroke-dasharray='2 -1'/></svg>", "stroke-dasharray"},
@@ -540,6 +543,64 @@ void TestAtramentSvgDocument::basicShapesAsPaths()
     QCOMPARE(drawn.size(), std::size_t(1));
     QVERIFY(drawn[0].bounds.right() > 19);
     QVERIFY(same("<ellipse cx='10' cy='10' rx='4' ry='4' fill='red'/>", "<circle cx='10' cy='10' r='4' fill='red'/>"));
+}
+
+void TestAtramentSvgDocument::fillRule_data()
+{
+    // A 20 × 20 square with a square inside it wound the same way: under even-odd its middle is a
+    // hole, under non-zero (SVG's initial value) filled. The rule as an attribute, in style, or
+    // inherited from a group; a stroke is always filled non-zero (its outline is one winding).
+    QTest::addColumn<QString>("svg");
+    QTest::addColumn<FillRule>("rule");
+    const char *rows[][2] = {
+            {"initial", "<path d='M0 0h20v20H0z M5 5h10v10H5z' fill='black'/>"},
+            {"nonzero", "<path d='M0 0h20v20H0z M5 5h10v10H5z' fill='black' fill-rule='nonzero'/>"},
+            {"evenodd", "<path d='M0 0h20v20H0z M5 5h10v10H5z' fill='black' fill-rule='evenodd'/>"},
+            {"in style", "<path d='M0 0h20v20H0z M5 5h10v10H5z' style='fill: black; fill-rule: evenodd'/>"},
+            {"inherited", "<g fill-rule='evenodd'><path d='M0 0h20v20H0z M5 5h10v10H5z' fill='black'/></g>"},
+            {"inherited, then nonzero",
+             "<g fill-rule='evenodd'><path d='M0 0h20v20H0z M5 5h10v10H5z' fill='black' fill-rule='nonzero'/></g>"},
+    };
+    for (const auto &[tag, elements] : rows)
+        QTest::newRow(tag) << QString::fromUtf8(elements)
+                           << (std::string_view(tag) == "initial" || std::string_view(tag) == "nonzero"
+                                               || std::string_view(tag) == "inherited, then nonzero"
+                                       ? FillRule::NonZero
+                                       : FillRule::EvenOdd);
+}
+
+void TestAtramentSvgDocument::fillRule()
+{
+    QFETCH(QString, svg);
+    QFETCH(FillRule, rule);
+    const auto d = doc("<svg viewBox='0 0 20 20'>" + svg.toStdString() + "</svg>");
+    QVERIFY(d->supported());
+    const std::vector<PathPrimitive> p = d->paint(Rect::fromXYWH(0, 0, 20, 20));
+    QCOMPARE(p.size(), std::size_t(1));
+    QCOMPARE(p[0].fillRule, rule);
+    const RasterTarget t = draw(*d, 20, 20);
+    QCOMPARE(at(t, 10, 10), rule == FillRule::EvenOdd ? (Pixel{255, 255, 255, 255}) : (Pixel{0, 0, 0, 255}));
+    QCOMPARE(at(t, 2, 10), (Pixel{0, 0, 0, 255}));
+    // A stroke stays non-zero: its outline's overlaps add nothing.
+    const auto stroked = doc("<svg viewBox='0 0 20 20' fill-rule='evenodd'><path d='M2 2h16v16H2z' fill='none' "
+                             "stroke='black' stroke-width='4'/></svg>");
+    QCOMPARE(stroked->paint(Rect::fromXYWH(0, 0, 20, 20)).at(0).fillRule, FillRule::NonZero);
+}
+
+// A pentagram as one self-crossing contour and a ring as one path of two same-direction circles,
+// both even-odd: their middles holes (compared once with Chromium's <img>, docs/ATRAMENT.md).
+void TestAtramentSvgDocument::evenOddGolden()
+{
+    const auto d = doc(R"svg(<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 60" fill-rule="evenodd">
+        <path d="M30 4 L45.3 51 L5.3 22 L54.7 22 L14.7 51 Z" fill="#c62828"/>
+        <path d="M90 6 a24 24 0 1 0 0.01 0 Z M90 18 a12 12 0 1 0 0.01 0 Z" fill="#1565c0"/>
+    </svg>)svg");
+    QVERIFY(d && d->supported());
+    const RasterTarget t = draw(*d, 240, 120);
+    QCOMPARE(at(t, 60, 64), (Pixel{255, 255, 255, 255}));  // the pentagram's middle
+    QCOMPARE(at(t, 180, 60), (Pixel{255, 255, 255, 255})); // the ring's hole
+    QCOMPARE(at(t, 180, 24), (Pixel{0x15, 0x65, 0xc0, 255}));
+    compareGolden(t, "evenodd");
 }
 
 QTEST_GUILESS_MAIN(TestAtramentSvgDocument)

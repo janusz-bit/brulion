@@ -250,6 +250,7 @@ struct State {
     float opacity = 1;
     float fillOpacity = 1;
     float strokeOpacity = 1;
+    FillRule fillRule = FillRule::NonZero; // SVG's initial fill-rule
     StrokeStyle style;
     Affine transform;
 };
@@ -353,19 +354,25 @@ public:
             st.dashes.insert(st.dashes.end(), d->begin(), d->end());
     }
 
-    // Values beyond the subset: filters, masks and clips (unless none), the even-odd rule, what
-    // hides an element.
+    // nonzero or evenodd; any other value is beyond the subset (never a wrong picture).
+    void applyFillRule(std::string_view v, FillRule &rule)
+    {
+        if (v == "nonzero")
+            rule = FillRule::NonZero;
+        else if (v == "evenodd")
+            rule = FillRule::EvenOdd;
+        else
+            reject("fill-rule");
+    }
+
+    // Values beyond the subset: filters, masks and clips (unless none), what hides an element.
     void checkBeyond(std::string_view key, std::string_view v)
     {
-        static constexpr std::array<std::pair<std::string_view, std::string_view>, 7> kBeyond{{
-                {"filter", ""},
-                {"mask", ""},
-                {"clip-path", ""},
-                {"fill-rule", "evenodd"},
-                {"display", "none"},
-                {"visibility", "hidden"},
-                {"visibility", "collapse"},
-        }};
+        static constexpr std::pair<std::string_view, std::string_view> kBeyond[] = {
+                {"filter", ""},           {"mask", ""},
+                {"clip-path", ""},        {"display", "none"},
+                {"visibility", "hidden"}, {"visibility", "collapse"},
+        };
         for (const auto &[k, value] : kBeyond)
             if (k == key && (value.empty() ? v != "none" : v == value))
                 reject(key);
@@ -377,6 +384,8 @@ public:
         const std::string_view v = trimmed(value);
         if (key == "fill" || key == "stroke")
             applyPaint(v, key == "fill" ? s.fill : s.stroke);
+        if (key == "fill-rule")
+            applyFillRule(v, s.fillRule);
         applyOpacity(key, v, s);
         applyStroke(key, v, s.style);
         applyDashes(key, v, s.style);
@@ -477,6 +486,7 @@ public:
         out.transform = s.transform;
         out.filled = hasInside && s.fill.on;
         out.fill = s.fill.colour.fadedBy(s.opacity * s.fillOpacity);
+        out.fillRule = s.fillRule;
         out.stroked = s.stroke.on && s.style.width > 0;
         out.stroke = s.stroke.colour.fadedBy(s.opacity * s.strokeOpacity);
         out.style = s.style;
@@ -641,7 +651,9 @@ std::vector<PathPrimitive> SvgDocument::paint(Rect box) const
         if (s.filled) {
             PathBuilder b;
             fillContours(contours, b);
-            addTransformed(out, std::move(b).build(s.fill, mask), t);
+            PathPrimitive fill = std::move(b).build(s.fill, mask);
+            fill.fillRule = s.fillRule;
+            addTransformed(out, std::move(fill), t);
         }
         if (s.stroked) {
             PathBuilder b;

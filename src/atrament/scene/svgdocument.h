@@ -60,6 +60,7 @@ public:
         Affine transform; // to the viewBox's units
         bool filled = false;
         Color fill;
+        FillRule fillRule = FillRule::NonZero; // the fill's (a stroke's outline is always non-zero)
         bool stroked = false;
         Color stroke;
         StrokeStyle style; // in its own units

@@ -4489,8 +4489,8 @@ memory < 60 MB, a first browser visit < 6 MB):
   none); stroke caps, joins, miter limit and dashes; presentation as attributes or inline `style`.
   `supported()` false — the file's card, `unsupported()` saying why — for text, gradients and
   patterns, `<use>`, `<image>`, filters, masks, clips, `<style>`, `<foreignObject>`, nested
-  `<svg>`, any other element, an unknown colour or transform, `fill-rule: evenodd` (the renderers
-  fill non-zero), `display: none` and `visibility: hidden`, more path data than its bound, and
+  `<svg>`, any other element, an unknown colour or transform, a `fill-rule` other than `nonzero` or
+  `evenodd`, `display: none` and `visibility: hidden`, more path data than its bound, and
   always scripts (`<script>`, `on…`, `javascript:`) and references outside the document: never a
   wrong picture. `paint(box)`: path primitives for the CPU and GPU
   renderers. Tested against goldens from the CPU renderer (`tst_atrament_svgdocument`), the same
@@ -4498,8 +4498,14 @@ memory < 60 MB, a first browser visit < 6 MB):
   anti-aliasing at shape edges. The app's SVG attachments (2026-11-30): the picture cache draws an
   SVG it reads with Atrament's CPU renderer at the side asked (`svgpicture.h`, on its workers;
   scalable, transparent where nothing is drawn), one beyond the subset QImageReader's where Qt Svg
-  is, else a failure — the file's card; the page probe links no Qt image plugin since. Not yet:
-  `<text>`, even-odd fills.
+  is, else a failure — the file's card; the page probe links no Qt image plugin since.
+  **Even-odd fills** (2026-12-02, the web stream, three steps the lead approved): base/coverage's
+  `FillRule` (`CoverageRasterizer::setFillRule`: |winding area| folded into a triangle wave of
+  period 2, so a contour wound once keeps non-zero's anti-aliasing), `PathPrimitive::fillRule`
+  (the CPU renderer and the GPU frame builder's path tiles, keyed by it; damage when it changes),
+  and `fill-rule` read as a presentation property (inherited; a stroke's outline stays non-zero).
+  A pentagram and a ring as one path (`svg-evenodd.png`) against Chromium's `<img>`: the holes and
+  interiors identical, the differences only at shape edges. Not yet: `<text>`.
 * **The hook's asynchronous decoding** (2026-11-30, the web stream with the lead's agreement):
   `Platform::decodeImageAsync(bytes, maxSide, done)` — `decodeImage`'s contract, `done` always
   later on the main thread (through `post()`, never inside the call), the bytes the caller's for
