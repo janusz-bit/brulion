@@ -2941,8 +2941,9 @@ the theme's tokens and nothing visual is written into a view as a number:
       review)**: BPalette's content — the search row, the results, the empty state, the keys'
       hints — as `views/atrament/palette.h` (`PaletteView`, the kind `"palette"` over BPalette's
       `PaletteFilter`), hosted by `qml/components/BPaletteAtrament.qml` in BPalette's
-      `contentItem` where Atrament's views are on (`usesAtrament`: `viewsAtrament`; the suite's QML
-      tests keep QML through `BRULION_TEST_QML_VIEWS`). Its field is a search field
+      `contentItem` when asked for (`usesAtrament`: `--atrament-views` only — not `viewsAtrament`,
+      on by default, while Atrament's work is paused: the palette's phone review first; the
+      suite's QML tests keep QML through `BRULION_TEST_QML_VIEWS`). Its field is a search field
       (`InputHandler::Purpose::Search`: no word predictions, the lead's condition for
       `viewsAtrament`), so a phone's keyboard gives each letter as typed and the rows follow it. One view for both of its users: Ctrl K's
       BCommandPalette (CommandModel's commands) and Ctrl O's BQuickSwitcher (the pages, "Create

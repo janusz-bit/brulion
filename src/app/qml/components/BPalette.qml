@@ -53,8 +53,10 @@ T.Popup {
     readonly property int resultCount: filter.count
     /// The filter (BPaletteAtrament's model).
     readonly property PaletteFilter filterModel: filter
-    /// Atrament draws the content (its height told: atramentHeight).
-    readonly property bool usesAtrament: DeviceInfo.atrament && (AppSettings.viewsAtrament || DevTools.atramentViews)
+    /// Atrament draws the content (its height told: atramentHeight) — only when asked for with
+    /// `--atrament-views` while Atrament's work is paused (TODO.md "Now → Atrament"): Settings'
+    /// viewsAtrament, on by default, keeps today's palette until the palette's review on a phone.
+    readonly property bool usesAtrament: DeviceInfo.atrament && DevTools.atramentViews
     property real atramentHeight: 0
 
     signal itemActivated(var item)
