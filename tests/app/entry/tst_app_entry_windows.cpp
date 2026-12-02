@@ -3,7 +3,8 @@
 // process, the window closed (WM_CLOSE: the close button), the process ends with code 0 — Qt's loop
 // ended by the platform's last window. And the Qt libraries it loaded are printed — M4's gate on
 // Windows: no Qt Quick or QML ever; QtGui expected until the lead's E5 (ATRAMENT_M4_GATE=enforce
-// makes it a failure, as on Linux).
+// makes it a failure, as on Linux). Its memory once the window shows is printed too: M5's start-up
+// memory on Windows (the gate: < 60 MB).
 #include <QDir>
 #include <QProcess>
 #include <QRegularExpression>
@@ -58,6 +59,29 @@ QStringList modulesOf(DWORD pid)
     return names;
 }
 
+/// The process's memory once its window shows (M5's start-up memory: < 60 MB): the working set
+/// (what Task Manager calls memory), its peak, and the private bytes; MB, -1 when unreadable.
+struct Memory {
+    double workingSet = -1, peakWorkingSet = -1, privateBytes = -1;
+};
+
+Memory memoryOf(DWORD pid)
+{
+    Memory m;
+    HANDLE process = OpenProcess(PROCESS_QUERY_INFORMATION | PROCESS_VM_READ, FALSE, pid);
+    if (!process)
+        return m;
+    PROCESS_MEMORY_COUNTERS_EX counters{};
+    counters.cb = sizeof counters;
+    if (GetProcessMemoryInfo(process, reinterpret_cast<PROCESS_MEMORY_COUNTERS *>(&counters), sizeof counters)) {
+        constexpr double Mb = 1024.0 * 1024.0;
+        m = {double(counters.WorkingSetSize) / Mb, double(counters.PeakWorkingSetSize) / Mb,
+             double(counters.PrivateUsage) / Mb};
+    }
+    CloseHandle(process);
+    return m;
+}
+
 } // namespace
 
 class TestAppEntryWindows : public QObject {
@@ -80,6 +104,13 @@ private Q_SLOTS:
         const QStringList modules = modulesOf(found.process);
         QVERIFY2(!modules.isEmpty(), "the process's modules could not be read");
         const QStringList qt = modules.filter(QRegularExpression(u"^qt6"_s));
+        // (Its first frames drawn and the notebook's index settled: a second, then the measure.)
+        QTest::qWait(1000);
+        const Memory memory = memoryOf(found.process);
+        qInfo("brulion-atrament.exe memory after its first frames: working set %.1f MB (peak %.1f MB), "
+              "private %.1f MB",
+              memory.workingSet, memory.peakWorkingSet, memory.privateBytes);
+        QVERIFY(memory.workingSet > 0);
         qInfo("brulion-atrament.exe loaded: %s", qPrintable(qt.join(u", ")));
         QVERIFY2(!modules.contains(u"qt6quick.dll"_s), qPrintable(modules.join(u' ')));
         QVERIFY2(!modules.contains(u"qt6qml.dll"_s), qPrintable(modules.join(u' ')));

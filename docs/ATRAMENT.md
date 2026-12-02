@@ -4097,10 +4097,16 @@ checked by `galleryWithoutQt` in every Windows run) and the platform does everyt
 needs of a system without Qt: windows and frames (the CPU renderer or the GPU's through D3D12),
 the mouse, the keyboard, touch and pen, input methods (IMM32 and TSF), the clipboard, drag and
 drop, per-monitor DPI, the system's look and motion, UI Automation (with text ranges), pictures
-decoded by WIC and the file dialog (M5's hook). What is left is the app's side, as on Linux:
-its `main` making a Win32Platform instead of the Qt host once M3 has taken QML out of its
-journey, and the share sheet (Windows' DataTransferManager is WinRT: its sheet cannot be driven
-by a test, so it waits for a person to check it).
+decoded by WIC and the file dialog (M5's hook). The app's side is built too:
+`brulion-atrament.exe` (`src/app/entry/windows`, 2026-12-01) is the app's entry on Win32 — Qt's
+own loop for its QtCore C++ (QEventDispatcherWin32 dispatches the Atrament windows' messages; the
+platform's tasks and timers run under any loop, its last window closed ends it), the fonts found
+as on Linux, UI Automation — and `tst_app_entry_windows` starts it on a notebook in every Windows
+run: its window shown, closed, exit code 0, Qt Quick and QML never loaded, the Qt libraries and
+the memory once its window shows printed (M5's start-up memory on Windows), QtGui expected until
+E5 (the lead's; `ATRAMENT_M4_GATE=enforce` makes it a failure, as on Linux). Left: E5, and the
+share sheet (Windows' DataTransferManager is WinRT: its sheet cannot be driven by a test, so it
+waits for a person to check it).
 
 **The GPU renderer on Win32**: the window offers each frame to the GPU stream's `GpuPresenter`
 first (`NativeSurface::Win32`: the HWND), behind `BRULION_ATRAMENT_RENDERER=gpu`; the DIB path draws
