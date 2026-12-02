@@ -1,8 +1,8 @@
 # To do
 
-A list of ideas and known gaps in two parts: **Now** — where the work goes (AI, Atrament — paused,
-the new look) — and **Later**, everything else, for after them. Within a part the order means
-nothing. An item that gets done in the repository simply disappears from the list.
+A list of ideas and known gaps in two parts: **Now** — where the work goes (AI, Atrament, the new
+look) — and **Later**, everything else, for after them. Within a part the order means nothing. An
+item that gets done in the repository simply disappears from the list.
 
 ## Now
 
@@ -125,9 +125,6 @@ nothing. An item that gets done in the repository simply disappears from the lis
     licence that is not free software (a store build without it: `BRULION_LOCAL_AI=OFF`).
 
 ### Atrament
-
-**Paused** (since 2026-12-02): no work on Atrament until the user resumes it; the items below wait
-where they stand.
 
 * **Atrament to the end of its plan** — M3 (no QML in the default journey), M4 (the app on its own
   platforms: no QtGui or QtQuick loaded on Linux and Android) and M5 (Qt Quick, QML, Controls, Svg
