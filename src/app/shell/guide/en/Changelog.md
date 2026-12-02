@@ -7,13 +7,21 @@ brulion: document
 
 Here you'll find what changed in every version of Brulion, newest first. Full release notes with downloads are on GitHub: https://github.com/janusz-bit/brulion/releases
 
+## 0.36.4 — December 2, 2026
+
+**Fixes**
+- 0.36.3 was tagged but not published: the Windows release job's shell self-test looked for the block menu's “Copy link” item before the menu's delegate had shown it. The test now waits for the item; 0.36.0–0.36.2 were stopped earlier by fixed November dates, the app's start order and the narrow agenda's day sheet.
+
+**Note**
+- This is the first published version of 0.36.
+
 ## 0.36.3 — December 2, 2026
 
 **Fixes**
 - 0.36.2 was tagged but not published: on the aarch64 release runner the narrow agenda's self-test sent Escape to the list before the day's sheet had the keyboard, so the sheet stayed over the Journal button. The self-test now closes the sheet through its dialog; 0.36.0 and 0.36.1 were stopped earlier by fixed November dates and the app's start order.
 
 **Note**
-- This is the first published version of 0.36.
+- The tag v0.36.3 was not published: its release stopped on the Windows shell's self-test.
 
 ## 0.36.2 — December 1, 2026
 

@@ -7,13 +7,21 @@ brulion: document
 
 Hier findest du, was sich in jeder Version von Brulion geändert hat, die neueste zuerst. Die vollständigen Versionshinweise mit Downloads stehen auf GitHub: https://github.com/janusz-bit/brulion/releases
 
+## 0.36.4 — 2. Dezember 2026
+
+**Korrekturen**
+- 0.36.3 wurde getaggt, aber nicht veröffentlicht: der Shell-Selbsttest im Windows-Release suchte den Eintrag „Link kopieren“ des Blockmenüs, bevor dessen Delegat ihn gezeigt hatte. Der Test wartet jetzt auf den Eintrag; 0.36.0–0.36.2 wurden zuvor durch feste Novemberdaten, die Startreihenfolge der App und das Tagesblatt in der schmalen Agenda angehalten.
+
+**Hinweis**
+- Das ist die erste veröffentlichte Version von 0.36.
+
 ## 0.36.3 — 2. Dezember 2026
 
 **Korrekturen**
 - 0.36.2 wurde getaggt, aber nicht veröffentlicht: auf dem aarch64-Release-Runner schickte der schmale Agendatest Escape an die Liste, bevor das Tagesblatt den Tastaturfokus hatte; das Blatt blieb über der Journal-Schaltfläche. Der Test schließt das Blatt jetzt über den Dialog; 0.36.0 und 0.36.1 wurden zuvor durch feste Novemberdaten und die Startreihenfolge der App angehalten.
 
 **Hinweis**
-- Das ist die erste veröffentlichte Version von 0.36.
+- Der Tag v0.36.3 wurde nicht veröffentlicht: die Veröffentlichung hielt der Shell-Selbsttest unter Windows an.
 
 ## 0.36.2 — 1. Dezember 2026
 
