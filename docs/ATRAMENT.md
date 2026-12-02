@@ -3736,6 +3736,20 @@ order, each a step with its test and the owner of its code:
 The gate: `tst_atrament_m4gate` reads `/proc/<pid>/maps` for libQt6Gui as well, enforced
 once step 5 is in; each step's commit gives the entry's PSS on the emulator before and after.
 
+**The Linux entry's share of QtGui** (2026-12-03, `brulion-atrament`, Debug, Clang; counted as the
+dynamic symbols it takes from libQt6Gui, each object it links found with lld's `--why-extract`): 148
+symbols — QImage 27, QPainter 18, QImageReader 18, QUndoStack 14, QColor 8, QWindow 7, QImageWriter 7,
+QGuiApplication 7, QPainterPath 5, QClipboard 5, QTextDocument 4 and fewer of the rest. Two users the
+cuts above do not name yet: **QUndoStack / QUndoCommand** (QtGui's since Qt 6: the editor model's
+PageController) and **QWindow, QWindowSystemInterface, QHighDpiScaling** (`ui/uiscale.cpp`, which
+AppSettings links for `cleanInterfaceScale`). Much of the rest comes through AUTOMOC's one moc file per
+library (E1 again): linked for any QObject of its library, it pulls every class with a moc there. The
+first such cut: FakeEditorHost, the editor's test double, keeps its moc in its own file
+(`#include "moc_fakeeditorhost.cpp"`), so the model's moc file no longer pulls it — 148 → 125
+symbols (QTextDocument, QPainterPath and the gradients gone, QPainter 18 → 11). Next by the same
+measure: the moc files of brulion_content (→ PageTools → Workspace), brulion_pdfview (→ the PDF
+viewer's model), core sync, backup and github.
+
 **Not yet**: the shell as the root (the lead's, slice 7), the journal's looks from the theme's
 tokens (the defaults until the tokens come without QML), `BRULION_ATRAMENT_APP` making it
 `brulion`.

@@ -1115,3 +1115,9 @@ void FakeEditorHost::setTagStyle(const QString &tag, const QString &tint, bool f
 }
 
 } // namespace brulion::editor
+
+// Its moc here, not in the library's one moc file (AUTOMOC's mocs_compilation.cpp): that file is
+// linked whenever any QObject of brulion_editor_model is, and with this class's moc in it it pulled
+// the whole test double (QPainter, QTextDocument, gradients, the query runner) into the app's entry
+// without Qt Quick (docs/ATRAMENT.md, M4's gate: edge E1).
+#include "moc_fakeeditorhost.cpp"
