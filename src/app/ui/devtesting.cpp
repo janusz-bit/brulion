@@ -580,6 +580,11 @@ QVariant DevTest::property(QObject *item, const QString &name) const
     return item ? item->property(name.toUtf8().constData()) : QVariant();
 }
 
+QString DevTest::fontFamily(QObject *item) const
+{
+    return property(item, u"font"_s).value<QFont>().family();
+}
+
 QObject *DevTest::objectProperty(QObject *item, const QString &name) const
 {
     return property(item, name).value<QObject *>();

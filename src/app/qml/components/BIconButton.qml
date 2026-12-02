@@ -12,7 +12,9 @@ import Brulion
 //
 // variant: "ghost" (default) | "secondary" (outlined) | "primary" | "danger"
 // size:    "small" | "normal" (default) | "large"
-// A checked (toggle) button gets a tinted background and the link colour.
+// A checked (toggle) button gets a tinted background and the link colour — in ink with
+// `checkedInk` (a toolbar's chosen tool in the new look: DESIGN.md "The One Job Rule", blue is the
+// links'; the selected layer says it is chosen).
 // `unavailable`: shown but not possible now — drawn disabled, the reason as its tooltip and
 // description; it still clicks, so the click can say why with a toast (as BMenuItem).
 // On touch UIs the hit area is at least Theme.touchTarget (44 px) square.
@@ -28,6 +30,8 @@ T.Button {
     property bool toolTipBelow: false
     property bool toolTipBeside: false
     property string unavailable: ""
+    /// Checked in ink, not the link's colour (see the header).
+    property bool checkedInk: false
     /// The tooltip when it says more than the label ("" = the label).
     property string toolTip: ""
     /// What the tooltip says: the label (or `toolTip`), or why the button does nothing now.
@@ -38,7 +42,7 @@ T.Button {
         switch (variant) {
         case "primary": return Theme.buttonPrimaryFg
         case "danger": return Theme.dangerFg
-        default: return control.checked ? Theme.link : control.hovered || control.down ? Theme.fg : Theme.fgMuted
+        default: return control.checked ? (control.checkedInk ? Theme.fg : Theme.link) : control.hovered || control.down ? Theme.fg : Theme.fgMuted
         }
     }
 

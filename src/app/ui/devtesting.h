@@ -201,6 +201,9 @@ public:
     Q_INVOKABLE QVariant valueAt(const QVariant &value, const QString &path) const;
     /// The length of the list or string at `path` in `value` (valueAt()), 0 for anything else.
     Q_INVOKABLE int lengthAt(const QVariant &value, const QString &path) const;
+    /// The family of `item`'s font (a Text's, a control's), "" without one — compiled QML cannot
+    /// look into a font through a type that may be shadowed.
+    Q_INVOKABLE QString fontFamily(QObject *item) const;
     /// item[name] for a property that holds an object (a dialog's own field): the object, or null.
     Q_INVOKABLE QObject *objectProperty(QObject *item, const QString &name) const;
     /// item[name] = value, for a property of a component the caller's type does not know.
