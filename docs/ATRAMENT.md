@@ -4218,7 +4218,11 @@ platform's tasks and timers run under any loop, its last window closed ends it),
 as on Linux, UI Automation — and `tst_app_entry_windows` starts it on a notebook in every Windows
 run: its window shown, closed, exit code 0, Qt Quick and QML never loaded, the Qt libraries and
 the memory once its window shows printed (M5's start-up memory on Windows), QtGui expected until
-E5 (the lead's; `ATRAMENT_M4_GATE=enforce` makes it a failure, as on Linux). Left: E5, and the
+E5 (the lead's; `ATRAMENT_M4_GATE=enforce` makes it a failure, as on Linux). Measured 2026-12-02 on
+GitHub's windows-2022 (a notebook folder of its own, after its first frames): working set 42.9 MB
+(peak 42.9 MB), private bytes 17.1 MB — under M5's start-up gate of 60 MB; Qt loaded: Qt6Core,
+Qt6Network, Qt6Gui and Qt6Pdf (no PDFium in the Windows build: platform/CMakeLists.txt's `auto`
+takes aqt's Qt PDF there — M5's PDF step, the views stream's, names what that build would need). Left: E5, and the
 share sheet (Windows' DataTransferManager is WinRT: its sheet cannot be driven by a test, so it
 waits for a person to check it).
 
