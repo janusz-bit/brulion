@@ -2,8 +2,9 @@
 #include "dates/languages.h"
 
 #include "gallery.h"
-#include "galleryfonts.h"
+#include "qthost.h"
 #include "ui/app.h"
+#include "uifonts.h"
 
 #include <QCoreApplication>
 #include <QGuiApplication>
@@ -58,9 +59,20 @@ QObject *cppOwned(QObject *object)
     return object;
 }
 
+// Atrament's fonts in the app (uifonts.h: atramentFontFiles()): the bundled text fonts and, for
+// emoji and symbols, Brulion Emoji and Brulion Math — on Android too, where Atrament reads no font
+// of the system's.
+std::shared_ptr<at::FontCollection> atramentFonts()
+{
+    auto fonts = std::make_shared<at::FontCollection>();
+    at::addQtFonts(*fonts, brulion::ui::atramentFontFiles());
+    fonts->setFallbackFamilies({u"Brulion Emoji", u"Brulion Math", u"Brulion Inter"});
+    return fonts;
+}
+
 struct Runtime {
     std::shared_ptr<at::QtPlatform> platform = std::make_shared<at::QtPlatform>();
-    at::App app { platform, at::gallery::loadFonts({ u":/fonts/ui"_s, u":/fonts"_s }) };
+    at::App app{platform, atramentFonts()};
     at::Entity<at::gallery::Gallery> gallery;
 };
 

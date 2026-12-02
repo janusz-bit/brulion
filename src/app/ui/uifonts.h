@@ -20,6 +20,12 @@ inline constexpr char16_t kBundledMonoFamily[] = u"Brulion JetBrains Mono";
 /// The font files (":/fonts/ui/…") of the three families.
 QStringList bundledFontFiles();
 
+/// The font files Atrament's text system gets in the app (AtramentView's runtime): the bundled
+/// text fonts, then the fallback fonts for emoji and symbols (":/fonts/BrulionEmoji.ttf",
+/// ":/fonts/BrulionMath.otf"; fallbackfonts.h) — on every platform, Android too: Atrament reads no
+/// font of the system's, so without them its dates' 📅, files' 📎 and pages' ⧉ were boxes there.
+QStringList atramentFontFiles();
+
 /// Loads the bundled fonts as application fonts (once per process; later calls return the first
 /// call's result): the families that loaded, each once. Needs a QGuiApplication.
 QStringList installBundledFonts();

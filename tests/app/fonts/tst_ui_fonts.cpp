@@ -4,6 +4,9 @@
 // a ligature or a contextual alternate (Inter's em dash between spaces) came out of a PDF as
 // nothing (scripts/ui-fonts.py leaves those features out).
 #include "uifonts.h"
+#ifdef BRULION_TEST_ATRAMENT_FONTS
+#include "text/fonts.h"
+#endif
 
 #include <QFontDatabase>
 #include <QGlyphRun>
@@ -46,6 +49,45 @@ private Q_SLOTS:
             QCOMPARE(QByteArray(reinterpret_cast<const char *>(resource.data()), 4), QByteArray("\x00\x01\x00\x00", 4));
         }
     }
+
+#ifdef BRULION_TEST_ATRAMENT_FONTS
+    // Atrament's fonts in the app (atramentFontFiles(): AtramentView's runtime reads no font of
+    // the system's, on Android least of all): the symbols of the journal's chips and links come
+    // from a face that has them — the bundled fallbacks — never .notdef. Without the fallback
+    // files (the text fonts alone: what Android's app had) none of them has a face.
+    void atramentDrawsChipsAndLinks_data()
+    {
+        QTest::addColumn<QString>("symbol");
+        for (const QString &s : {u"📅"_s, u"🛫"_s, u"➕"_s, u"✅"_s, u"❌"_s, u"🔁"_s, u"⛔"_s, u"📎"_s, u"🖼"_s,
+                                 u"⧉"_s, u"🔒"_s, u"🔐"_s, u"⏰"_s})
+            QTest::newRow(qPrintable(s)) << s;
+    }
+    void atramentDrawsChipsAndLinks()
+    {
+        QFETCH(QString, symbol);
+        const char32_t cp = symbol.toUcs4().constFirst();
+        const auto collection = [](const QStringList &files) {
+            auto fonts = std::make_shared<brulion::atrament::FontCollection>();
+            for (const QString &file : files) {
+                const QResource resource(file);
+                if (!resource.isValid())
+                    continue;
+                const QByteArray bytes = resource.uncompressedData();
+                fonts->addFontData(std::make_shared<std::vector<std::uint8_t>>(bytes.begin(), bytes.end()));
+            }
+            fonts->setFallbackFamilies({u"Brulion Emoji", u"Brulion Math", u"Brulion Inter"});
+            return fonts;
+        };
+        const auto app = collection(brulion::ui::atramentFontFiles());
+        const brulion::atrament::FaceId text = app->match(u"Brulion Inter");
+        QVERIFY(text != brulion::atrament::kNoFace);
+        const brulion::atrament::FaceId face = app->faceFor(cp, text);
+        QVERIFY2(face != brulion::atrament::kNoFace, qPrintable(symbol));
+        QVERIFY(app->hasGlyph(face, cp));
+        const auto textOnly = collection(brulion::ui::bundledFontFiles());
+        QCOMPARE(textOnly->faceFor(cp, textOnly->match(u"Brulion Inter")), brulion::atrament::kNoFace);
+    }
+#endif
 
     void shapedGlyphsHaveCharacters_data()
     {

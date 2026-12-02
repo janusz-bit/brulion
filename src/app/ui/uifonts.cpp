@@ -21,6 +21,11 @@ QStringList bundledFontFiles()
     return files;
 }
 
+QStringList atramentFontFiles()
+{
+    return bundledFontFiles() + QStringList{u":/fonts/BrulionEmoji.ttf"_s, u":/fonts/BrulionMath.otf"_s};
+}
+
 QStringList installBundledFonts()
 {
     static const QStringList families = [] {
