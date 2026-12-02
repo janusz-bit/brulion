@@ -166,18 +166,16 @@ FocusScope {
     readonly property real contentWidth: Math.max(120, Math.min(maxTextWidth, width - 2 * horizontalPadding))
 
     // ---- The margin and Linie (the new look: DESIGN.md "The margin", "Outline style") ------------
-    /// The live margin left of the text: a full-height rule, each block's tick level with its first
-    /// line (BlockPartMargin; BlockListModel's marginTicks), the edited block's dot. The new look's
-    /// only; focus mode hides it, reading mode keeps it. A page draws its rule here, a journal
-    /// stream through all its days (JournalsView), the page drawn by Atrament its own.
+    /// The live margin left of the text: each block's tick level with its first line
+    /// (BlockPartMargin; BlockListModel's marginTicks), the edited block's dot — no line of its own.
+    /// The new look's only; focus mode hides it, reading mode keeps it.
     readonly property bool marginShown: Theme.newLook && !AppSettings.focusMode
-    /// The rule's centre: `marginGap` left of the text of the outline's first level (22 px left of
-    /// its bullets), at least `marginEdge` from the editor's edge; on a phone at that edge.
+    /// The margin's axis (the ticks' and the dot's centre): `marginGap` left of the text of the
+    /// outline's first level (22 px left of its bullets), at least `marginEdge` from the editor's
+    /// edge; on a phone at that edge.
     readonly property real marginGap: 38
     readonly property real marginEdge: 10
     readonly property real marginRuleX: Theme.compact ? marginEdge : Math.max(marginEdge, contentX + gutter - marginGap)
-    /// The rule's width (thinner on the phone).
-    readonly property real marginRuleWidth: Theme.touchUi ? 1 : 1.5
     /// A tick: 11 × 3 px, 2-px rounding; the edited block's dot 9 px, ringed in the page's colour.
     readonly property real marginTickWidth: 11
     readonly property real marginTickHeight: 3
@@ -3004,20 +3002,6 @@ FocusScope {
         mergeDialog.open()
     }
     // ---- The blocks --------------------------------------------------------------------------
-
-    // The margin's rule of a page, under its rows (marginShown): over the editor's whole height. A
-    // journal day's is the stream's (one line through every day), the page drawn by Atrament draws
-    // its own, source mode has none.
-    Rectangle {
-        objectName: "marginRule"
-        visible: editor.marginShown && !editor.autoHeight && !editor.usesAtrament && !editor.usesPageItem
-                 && editor.controller !== null && !editor.controller.sourceMode
-        x: editor.marginRuleX - width / 2
-        y: list.y
-        width: editor.marginRuleWidth
-        height: list.height
-        color: Theme.marginRule
-    }
 
     ListView {
         id: list

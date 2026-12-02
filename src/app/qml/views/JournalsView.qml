@@ -616,21 +616,6 @@ FocusScope {
                 anchors.fill: parent
                 color: Theme.bg
             }
-            // The margin's rule of the new look (BlockEditor.marginShown): one line through every
-            // day, at the days' editors' place (the day written in, else the formula they share).
-            Rectangle {
-                objectName: "journalMarginRule"
-                readonly property BlockEditor dayEditor: root.activeDay !== null ? root.activeDay.editor : null
-                readonly property real pad: Theme.compact ? Theme.space3 : Theme.space8
-                readonly property real maxWidth: AppSettings.editorWidth > 0 ? AppSettings.editorWidth : 100000
-                readonly property real ruleX: dayEditor !== null ? dayEditor.marginRuleX
-                                              : Theme.compact ? 10 : Math.max(10, Math.max(pad, (list.width - maxWidth) / 2) - 2)
-                visible: Theme.newLook && !AppSettings.focusMode
-                x: ruleX - width / 2
-                width: dayEditor !== null ? dayEditor.marginRuleWidth : Theme.touchUi ? 1 : 1.5
-                height: parent.height
-                color: Theme.marginRule
-            }
 
             ListView {
                 id: list

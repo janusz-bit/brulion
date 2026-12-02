@@ -1,6 +1,6 @@
 // The new look's margin and Linie in the editor drawn by Atrament (pagemargin.cpp; DESIGN.md "The
 // margin", "Outline style \"Linie\""), headless on Atrament's test platform with the looks' colours
-// made distinct to read them off the pixels: the rule drawn once on a page and once through the
+// made distinct to read them off the pixels: no line of the margin's own, on a page or through the
 // journal stream; a tick of each kind in its colour, level with its block's first line; the label
 // on the desktop, none on the phone; a click and a finger held on a tick telling its kind and link;
 // nothing drawn and nothing moved with the margin off; Linie's rings, stations and guide lines, in
@@ -45,7 +45,6 @@ std::shared_ptr<at::FontCollection> loadFonts()
 }
 
 // The looks' colours, each its own to tell them apart on the pixels (the page is white).
-constexpr at::Color kRule = at::rgb(0x0000ff);
 constexpr at::Color kOverdue = at::rgb(0xff0000);
 constexpr at::Color kReminder = at::rgb(0x00c000);
 constexpr at::Color kLabel = at::rgb(0x000000);
@@ -56,6 +55,12 @@ bool near(at::Pixel p, at::Color c, int tolerance = 40)
 {
     return std::abs(int(p.r) - int(c.r * 255)) <= tolerance && std::abs(int(p.g) - int(c.g * 255)) <= tolerance
            && std::abs(int(p.b) - int(c.b * 255)) <= tolerance;
+}
+
+// The page's own colour (white): nothing drawn there.
+bool blank(at::Pixel p)
+{
+    return near(p, at::rgb(0xffffff), 8);
 }
 
 bool sameColour(at::Color a, at::Color b)
@@ -90,8 +95,6 @@ PageView::MarginLook marginLook()
 {
     PageView::MarginLook l;
     l.shown = true;
-    l.rule = kRule;
-    l.ruleWidth = 2;
     l.overdue = kOverdue;
     l.reminder = kReminder;
     l.overdueText = kLabel;
@@ -228,7 +231,6 @@ struct Stream {
             m.contentWidth = 480;
             m.gutter = 36;
             j.setPageStyle(m, PagePalette{}, m.gutter, cx);
-            j.setMarginLook(marginLook(), cx);
         });
         app.openWindow(tw, journal);
         tw.settle();
@@ -241,7 +243,7 @@ struct Stream {
 class TestAtramentEditorMargin : public QObject {
     Q_OBJECT
 private Q_SLOTS:
-    void ruleOnceOnAPage();
+    void noRuleOnAPage();
     void ticksInTheirColours();
     void ticksOfEveryKindHaveTheirColour();
     void headingTickLevelWithItsLine();
@@ -253,60 +255,50 @@ private Q_SLOTS:
     void aTickLands();
     void reducedMotionLandsAtOnce();
     void rowsLeavingTheModelAreForgotten();
-    void ruleOnceThroughTheStream();
+    void noRuleThroughTheStream();
 };
 
-void TestAtramentEditorMargin::ruleOnceOnAPage()
+void TestAtramentEditorMargin::noRuleOnAPage()
 {
     Harness h(Ticks, marginLook());
     const float x = h.ruleX();
     QCOMPARE(x, 100.0f + h.view().metrics().gutter - h.view().marginLook().ruleGap);
-    // Down the whole page (the rows, under them; a tick over it on its block's first line), and one
-    // rule only on every scanline.
-    const auto onRule = [&](at::Pixel p) { return near(p, kRule) || near(p, kOverdue) || near(p, kReminder); };
-    for (int y = 0; y < 300; y += 7) {
-        QVERIFY2(onRule(h.at(x, float(y))) || onRule(h.at(x - 1, float(y))), qPrintable(u"y %1"_s.arg(y)));
-        QVERIFY2(h.columnsOf(kRule, y) <= 3, qPrintable(u"y %1: %2 columns"_s.arg(y).arg(h.columnsOf(kRule, y))));
+    // The margin draws no line of its own: down the whole page its axis is the page's colour but
+    // for the ticks on their blocks' first lines.
+    const auto onTick = [&](int y) {
+        return std::abs(float(y) - h.lineCentre(0)) < 4 || std::abs(float(y) - h.lineCentre(1)) < 4;
+    };
+    for (int y = 0; y < 300; ++y) {
+        if (onTick(y))
+            continue;
+        QVERIFY2(blank(h.at(x, float(y))) && blank(h.at(x - 1, float(y))), qPrintable(u"y %1"_s.arg(y)));
     }
-    // One quad, the page's whole height, centred on its place.
-    const std::vector<at::Quad> rules = quadsOf(h.tw, kRule);
-    QCOMPARE(rules.size(), std::size_t(1));
-    QCOMPARE(rules[0].bounds.top(), 0.0f);
-    QCOMPARE(rules[0].bounds.height(), 300.0f);
-    QVERIFY(std::abs(rules[0].bounds.center().x - x) <= 0.5f);
-    // A wider rule: still centred on its place.
-    PageView::MarginLook wide = marginLook();
-    wide.ruleWidth = 6;
-    Harness w(Ticks, wide);
-    const std::vector<at::Quad> wideRules = quadsOf(w.tw, kRule);
-    QCOMPARE(wideRules.size(), std::size_t(1));
-    QCOMPARE(wideRules[0].bounds.left(), x - 3);
-    QCOMPARE(wideRules[0].bounds.width(), 6.0f);
-    // A phone: at the edge, whatever the text's place.
+    // A phone: the axis at the edge, whatever the text's place, and nothing there between the ticks.
     PageView::MarginLook phone = marginLook();
     phone.atEdge = true;
     Harness p(Ticks, phone);
     QCOMPARE(p.ruleX(), phone.ruleEdge);
-    QVERIFY(near(p.at(phone.ruleEdge, 150), kRule) || near(p.at(phone.ruleEdge - 1, 150), kRule));
+    QVERIFY(blank(p.at(phone.ruleEdge, 290)) && blank(p.at(phone.ruleEdge - 1, 290)));
 }
 
 void TestAtramentEditorMargin::ticksInTheirColours()
 {
     Harness h(Ticks, marginLook());
     const float x = h.ruleX();
-    // On the rule, level with the first line: crimson for the overdue task, amber for the reminder.
+    // On the margin's axis, level with the first line: crimson for the overdue task, amber for the
+    // reminder.
     const float overdue = h.lineCentre(0);
     const float reminder = h.lineCentre(1);
     QVERIFY(overdue > 0 && reminder > overdue);
     QVERIFY(near(h.at(x - 3, overdue), kOverdue));
     QVERIFY(near(h.at(x + 3, overdue), kOverdue));
     QVERIFY(near(h.at(x - 3, reminder), kReminder));
-    // As high as the tick: above and below it the rule again.
+    // As high as the tick: above and below it nothing.
     QVERIFY(!near(h.at(x - 3, overdue - 4), kOverdue));
     QVERIFY(!near(h.at(x - 3, overdue + 4), kOverdue));
-    // The plain block: the rule only.
+    // The plain block: no tick.
     QVERIFY(!near(h.at(x - 3, h.lineCentre(2)), kOverdue) && !near(h.at(x - 3, h.lineCentre(2)), kReminder));
-    // Its shape: 11 × 3 px, rounded, centred on the rule and on the line.
+    // Its shape: 11 × 3 px, rounded, centred on the axis and on the line.
     const std::vector<at::Quad> ticks = quadsOf(h.tw, kOverdue);
     QCOMPARE(ticks.size(), std::size_t(1));
     const PageView::MarginLook l = marginLook();
@@ -386,7 +378,7 @@ void TestAtramentEditorMargin::editedBlockShowsItsDot()
     controller.startEditing(0, -1);
     tw.settle();
     QCOMPARE(view.editedRow(), 0);
-    // The dot over the rule and the tick; its ring the page's colour, over the rule too.
+    // The dot over the tick; its ring the page's colour.
     QVERIFY(near(tw.pixel(int(x), int(centreOf(0))), look.edit));
     QVERIFY(near(tw.pixel(int(x), int(centreOf(0) - look.dotSize / 2 - 1)), look.ground));
     QVERIFY(!near(tw.pixel(int(x - 5), int(centreOf(0))), kOverdue));
@@ -712,24 +704,15 @@ void TestAtramentEditorMargin::rowsLeavingTheModelAreForgotten()
     QCOMPARE(h.view().marginRowsKnown(), std::size_t(0));
 }
 
-void TestAtramentEditorMargin::ruleOnceThroughTheStream()
+void TestAtramentEditorMargin::noRuleThroughTheStream()
 {
     Stream s;
     QVERIFY(s.view().dayBounds(0) && s.view().dayBounds(1));
     const float x = marginLook().ruleX(100, 36);
-    // From the top through the days' headings and blocks, one rule on every scanline (the days'
-    // pages draw none of their own).
-    for (int y = 0; y < 700; y += 5) {
-        int n = 0;
-        for (int c = 0; c < 600; ++c)
-            n += near(s.tw.pixel(c, y), kRule) ? 1 : 0;
-        QVERIFY2(n >= 1 && n <= 3, qPrintable(u"y %1: %2 columns of the rule"_s.arg(y).arg(n)));
-        QVERIFY(near(s.tw.pixel(int(x), y), kRule) || near(s.tw.pixel(int(x) - 1, y), kRule));
-    }
-    const std::vector<at::Quad> rules = quadsOf(s.tw, kRule);
-    QCOMPARE(rules.size(), std::size_t(1));
-    QCOMPARE(rules[0].bounds.top(), 0.0f);
-    QCOMPARE(rules[0].bounds.height(), 700.0f);
+    // From the top through the days' headings and blocks (none with a tick): no line on the
+    // margin's axis, the stream's nor a day's.
+    for (int y = 0; y < 700; ++y)
+        QVERIFY2(blank(s.tw.pixel(int(x), y)) && blank(s.tw.pixel(int(x) - 1, y)), qPrintable(u"y %1"_s.arg(y)));
     // Linie: today's day in today's colour, the day before in the line's.
     const auto guideIn = [&](int day) {
         const std::optional<at::Rect> child = s.view().rowBounds(day, 1);

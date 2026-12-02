@@ -362,7 +362,6 @@ TextColors textColors(bool dark, QStringView surfaceName)
 Roles roles(bool dark, QStringView surfaceName, const Accent &a, const TextColors &t)
 {
     Roles r;
-    r.marginRule = a.accent;
     r.tickEdit = a.accent;
     r.tickOverdue = t.dangerText;
     r.tickConflict = t.link;
@@ -515,7 +514,6 @@ QVariantMap paletteMap(bool dark, QStringView lightSurface, QStringView darkSurf
     m.insert(u"scrimModal"_s, toHexArgb(scrim.color, scrim.alpha));
     put("bgRail", s.bgRail);
     put("bgPane", s.bgPane);
-    m.insert(u"marginRule"_s, toHexArgb(r.marginRule, marginRuleAlpha()));
     put("marginTickReminder", r.tickReminder);
     put("marginTickOverdue", r.tickOverdue);
     put("marginTickAgent", r.tickAgent);

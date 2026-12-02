@@ -1,6 +1,6 @@
 // PageView's margin of the new look and its outline style "Linie" (DESIGN.md "The margin",
 // "Outline style \"Linie\""; the QML editor's BlockPartMargin, BlockPartBullet and BlockDelegate's
-// guide lines, the same values through the look): the rule of a page, a row's tick from
+// guide lines, the same values through the look): a row's tick from
 // BlockListModel's marginTicks (the most urgent of the block's states) with its label and its hit
 // area — a button in the accessibility tree named by every state of the block —, the edited row's
 // dot, Linie's guide lines and its bullets. Nothing of it unless its look turns it on, so the page
@@ -82,16 +82,6 @@ void PageView::setJournalToday(bool today, at::Context<PageView> &cx)
         return;
     m_journalToday = today;
     cx.notify();
-}
-
-std::optional<at::AnyElement> PageView::marginRule() const
-{
-    const MarginLook &l = m_marginLook;
-    if (!l.shown)
-        return std::nullopt;
-    const float x = marginRuleX();
-    return at::AnyElement(
-            at::div().absolute().left(x - l.ruleWidth / 2).top(0).bottom(0).w(l.ruleWidth).bg(l.rule).ariaHidden());
 }
 
 void PageView::forgetTicks(const QList<quint64> &uids)
@@ -268,7 +258,7 @@ at::AnyElement PageView::tickTarget(std::size_t row, const QVariantList &ticks, 
 
 at::AnyElement PageView::editDot(float x, float firstLine) const
 {
-    // The edited row: the coral dot, ringed in the page's colour over the rule.
+    // The edited row: the coral dot, ringed in the page's colour.
     const MarginLook &l = m_marginLook;
     const float size = l.dotSize + 2 * l.dotRing;
     return at::div()
@@ -324,7 +314,7 @@ std::optional<at::Point> PageView::marginTickPoint(int row) const
 {
     if (!m_marginLook.shown || m_model->marginTicksAt(row).isEmpty())
         return std::nullopt;
-    // On the rule, level with the row's first line (addMarginParts()).
+    // On the margin's axis, level with the row's first line (addMarginParts()).
     const at::TextLayoutHandle *text = rowText(row);
     const float firstLine = firstLineCentreOf(m_model->index(row, 0)) - m_metrics.rowPad;
     return text ? std::optional(at::Point{marginRuleX(), text->bounds().top() + firstLine}) : std::nullopt;

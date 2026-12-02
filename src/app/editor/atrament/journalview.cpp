@@ -921,12 +921,6 @@ void JournalView::setPageStyle(const PageMetrics &metrics, const PagePalette &pa
     cx.notify();
 }
 
-void JournalView::setMarginLook(const PageView::MarginLook &look, at::Context<JournalView> &cx)
-{
-    m_marginLook = look;
-    cx.notify();
-}
-
 void JournalView::setStreamSelection(StreamSelection *selection)
 {
     if (selection == m_stream)
@@ -1343,18 +1337,6 @@ at::AnyElement JournalView::render(at::Window &window, at::Context<JournalView> 
     JournalView *self = this;
     const at::EntityId id = m_selfId;
     at::Div stream = at::div().sizeFull().bg(m_look.background).flexCol();
-    // The new look's margin rule: one line through every day, under them (an outline day's place).
-    if (m_marginLook.shown) {
-        const float x = m_marginLook.ruleX(m_metrics.contentX, m_metrics.gutter);
-        std::move(stream).child(at::div()
-                                        .absolute()
-                                        .left(x - m_marginLook.ruleWidth / 2)
-                                        .top(0)
-                                        .bottom(0)
-                                        .w(m_marginLook.ruleWidth)
-                                        .bg(m_marginLook.rule)
-                                        .ariaHidden());
-    }
     return std::move(stream)
             // A mouse's release anywhere: the days' pressed blocks are let go (a drag that left its
             // day ends here).

@@ -285,7 +285,7 @@ edits:
 | Overdue Crimson | `danger*` (a fill under dark ink at night, white on paper), `chipOverdue*` | | |
 | Agent Violet | `tagBg` / `tagFg`, `agent` / `agentBg` (new) | | |
 | Link Blue, Synced Green, Focus Blue | `link`, `success*`, `focusRing` | | |
-| The margin | `marginRule`, `marginTickReminder` / `Overdue` / `Agent` / `Conflict` / `Edit` (new) | | |
+| The margin | `marginTickReminder` / `Overdue` / `Agent` / `Conflict` / `Edit` (new) | | |
 
 The palette's own tokens come from the look; the tokens Theme.qml keeps for itself (danger, focus,
 selection, hover, the chips' and states' tints, the diff) come as the look's built-in overrides
@@ -398,9 +398,9 @@ Every interactive component has these states: rest, hover (Layer +1 or the colou
 (`Theme.disabledOpacity`, no hover), loading (a 14-px ring spinner in the component's colour), and
 where it applies selected, error (Crimson text + icon under the field), empty.
 
-- **The margin** (signature): a full-height rule (`marginRule`, 1.5 px) 22 px left of the text
-  column; ticks 11 × 3 px with 2-px rounding on it, level with their block's first line: amber
-  (reminder or alarm), crimson (overdue), violet (an agent changed it since you last saw it, until
+- **The margin** (signature): no line of its own — ticks 11 × 3 px with 2-px rounding on an axis
+  22 px left of the text column, level with their block's first line: amber (reminder or alarm),
+  crimson (overdue), violet (an agent changed it since you last saw it, until
   opened), blue (a sync conflict in it); the edited block a 9-px coral dot ringed in Ground. Desktop
   shows a meta label beside a tick ("17:30", "−1 d", "agent"); the phone shows ticks only, a long
   press names them. A click on a tick opens its subject (the reminder's dialog, the task's date

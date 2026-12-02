@@ -4,7 +4,7 @@ import Brulion
 
 // BlockPartMargin — a block's place on the margin of the new look (DESIGN.md "The margin", docs/UI.md
 // "The margin"), made by a BlockDelegate Loader through BlockParts.part("Margin") only for a block
-// with a tick or being edited. Its tick lies on the rule (BlockEditor.marginRuleX), level with the
+// with a tick or being edited. Its tick lies on the margin's axis (BlockEditor.marginRuleX), level with the
 // block's first line: amber a reminder or alarm, crimson an overdue task, violet an agent's change,
 // blue a sync conflict — the most urgent of the block's states (BlockListModel's marginTicks); the
 // desktop shows its meta label beside it ("17:30", "−1 d"). The edited block shows the coral dot

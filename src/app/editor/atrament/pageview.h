@@ -169,16 +169,14 @@ public:
     };
     void setCalloutLook(const CalloutLook &look);
     // The margin of the new look (DESIGN.md "The margin"; BlockEditor's margin* values, BlockPartMargin):
-    // a full-height rule left of the text (a page's: a journal day's is the stream's, JournalView),
-    // each drawn row's tick — the most urgent of its BlockListModel marginTicks — on it level with
-    // its first line, its meta label beside it on the desktop, the edited row's dot ringed in the
+    // left of the text (no line of its own), each drawn row's tick — the most urgent of its
+    // BlockListModel marginTicks — on the margin's axis level with its first line, its meta label beside it on the desktop, the edited row's dot ringed in the
     // page's colour. A tick that appears on a row already shown lands (slides `slide` px in and
     // fades in over `duration` ms; 0: at once). A click on a tick (its label) is onMarginTick's, a
     // finger held on it too (`named`: name it). Off (`shown` false): nothing of it, nothing moves.
     struct MarginLook {
         bool shown = false;
         bool labels = true; // the desktop's meta labels
-        atrament::Color rule = atrament::rgba(0xff7a666b);
         atrament::Color reminder = atrament::rgb(0xf2b33d);
         atrament::Color overdue = atrament::rgb(0xff5d5d);
         atrament::Color agent = atrament::rgb(0xa58bff);
@@ -189,12 +187,11 @@ public:
         atrament::Color agentText = atrament::rgb(0xa58bff);
         atrament::Color conflictText = atrament::rgb(0x5b9dff);
         atrament::Color ground = atrament::rgb(0xffffff); // the dot's ring: the page's colour
-        // From the first level's text to the rule's centre; the rule's least distance from the
-        // view's edge; the rule at that edge whatever the text's place (a phone).
+        // From the first level's text to the margin's axis (the ticks' centre); the axis's least
+        // distance from the view's edge; the axis at that edge whatever the text's place (a phone).
         float ruleGap = 38;
         float ruleEdge = 10;
         bool atEdge = false;
-        float ruleWidth = 1.5f;
         float tickWidth = 11;
         float tickHeight = 3;
         float tickRadius = 2;
@@ -209,8 +206,8 @@ public:
         float target = 24;          // a tick's hit area (a touch UI: the touch target)
         float slide = 4;            // a landing tick's way in from the left
         float duration = 200;       // its landing, ms (0, or the window's reduced motion: none)
-        // The rule's centre in a view whose text column starts at `contentX`, its first level's text
-        // `gutter` further in.
+        // The margin's axis in a view whose text column starts at `contentX`, its first level's
+        // text `gutter` further in.
         float ruleX(float contentX, float gutter) const
         {
             return atEdge ? ruleEdge : std::max(ruleEdge, contentX + gutter - ruleGap);
@@ -607,11 +604,9 @@ private:
     };
     MarginState m_margin;
     bool m_reducedMotion = false; // the window's appearance (Appearance::reducedMotion)
-    // The rule of a page (pageColumn); the margin's parts of row `row` (its tick, label and — the
-    // row being edited — its dot, `firstLine` its first line's centre from the row's top); Linie's
-    // guide lines of a row.
-    std::optional<atrament::AnyElement> marginRule() const;
-    float marginRuleX() const; // the rule's centre in the view
+    // The margin's parts of row `row` (its tick, label and — the row being edited — its dot,
+    // `firstLine` its first line's centre from the row's top); Linie's guide lines of a row.
+    float marginRuleX() const; // the margin's axis in the view
     void addMarginParts(atrament::Div &line, std::size_t row, const QModelIndex &index, float firstLine);
     void addTick(atrament::Div &line, std::size_t row, const QVariantList &ticks, float x, float firstLine,
                  float landed, bool edited) const;

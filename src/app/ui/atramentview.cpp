@@ -215,8 +215,7 @@ at::Color atColor(const QColor &c)
 using MarginLook = brulion::editor::atr::PageView::MarginLook;
 using OutlineLook = brulion::editor::atr::PageView::OutlineLook;
 namespace lookmap = brulion::views::atr;
-constexpr lookmap::ColorField<MarginLook> kMarginColors[] = {{"rule", &MarginLook::rule},
-                                                             {"reminder", &MarginLook::reminder},
+constexpr lookmap::ColorField<MarginLook> kMarginColors[] = {{"reminder", &MarginLook::reminder},
                                                              {"overdue", &MarginLook::overdue},
                                                              {"agent", &MarginLook::agent},
                                                              {"conflict", &MarginLook::conflict},
@@ -228,7 +227,6 @@ constexpr lookmap::ColorField<MarginLook> kMarginColors[] = {{"rule", &MarginLoo
                                                              {"ground", &MarginLook::ground}};
 constexpr lookmap::SizeField<MarginLook> kMarginSizes[] = {{"ruleGap", &MarginLook::ruleGap},
                                                            {"ruleEdge", &MarginLook::ruleEdge},
-                                                           {"ruleWidth", &MarginLook::ruleWidth},
                                                            {"tickWidth", &MarginLook::tickWidth},
                                                            {"tickHeight", &MarginLook::tickHeight},
                                                            {"tickRadius", &MarginLook::tickRadius},
@@ -720,10 +718,8 @@ void AtramentView::applyStyle()
         m.headingSizes[0] = m.fontSize;
         PagePalette p;
         paletteFromItem(p);
-        const MarginLook margin = marginLookFrom(m_marginLook);
         m_journal->entity.update(runtime().app, [&](JournalView &journal, at::Context<JournalView> &cx) {
             journal.setPageStyle(m, p, float(m_documentGutter), cx);
-            journal.setMarginLook(margin, cx);
         });
     }
     forEachPage([this](const PageHandle &page) { styleOne(page); });

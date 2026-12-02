@@ -21,7 +21,7 @@ components — no Material/Fusion look, so all targets look identical.
   blue links, green done and synced, the **blue focus ring** (`#9fc3e6` / `#2f6fd0`), a coral
   selection, neutral due, scheduled and recurring chips. The tokens Theme.qml keeps for itself come
   as the look's built-in overrides (`ThemePalette` `newLookTokens()`) under a theme page's or an
-  extension's own; the new roles (`bgRail`, `bgPane`, `marginRule`, `marginTick*`, `agent`) exist
+  extension's own; the new roles (`bgRail`, `bgPane`, `marginTick*`, `agent`) exist
   in every look (in the others the panes are `bgSunken`). Serif (Literata) becomes the editor's
   default font. **Outline style** (`AppSettings.outlineStyle`, `ui/outlineStyle`, Dots | Lines;
   `--outline-style`; `Theme.outlineLines`, only in the new look) — "Lines" draws the outline as a
@@ -5421,10 +5421,10 @@ self-test (`--editor-script selftest`: `checkTagStyles`).
 ### The margin and Linie (the new look)
 
 In the new look (`Theme.newLook`, DESIGN.md "The margin", "Outline style \"Linie\"") the editor has
-the design's **margin**: a full-height rule (`Theme.marginRule`, 1.5 px; 1 px on a phone) 38 px left
-of the outline's first-level text — 22 px left of its bullets —, on a phone 10 px from the edge
-(`BlockEditor.marginRuleX`). On it each block that needs you has a **tick** (11 × 3 px, 2-px
-rounding) level with its first line: amber (`marginTickReminder`) a reminder or an alarm that is not
+the design's **margin**, with no line of its own (the full-height rule it had was dropped on
+2026-12-03): an axis 38 px left of the outline's first-level text — 22 px left of its bullets —, on
+a phone 10 px from the edge (`BlockEditor.marginRuleX`). On it each block that needs you has a
+**tick** (11 × 3 px, 2-px rounding) level with its first line: amber (`marginTickReminder`) a reminder or an alarm that is not
 done — also one whose time has passed; a recurring one tells its next time —, crimson
 (`marginTickOverdue`) an open task whose due date (📅, a Logseq `DEADLINE:`) is before today, violet
 (`marginTickAgent`) an agent's change, blue (`marginTickConflict`) a sync conflict. The edited block
@@ -5446,11 +5446,10 @@ tick and its chip always agree; `link` is the chip's own `date:` / `reminder:` l
 among the text's roles (`tst_editor_typing` checks it is told) and changes with the day
 (`setToday`). `agent` and `conflict` are kinds of the API without a source yet. In the QML editor a
 block with a tick or being edited makes a `BlockPartMargin` (through `BlockRowData.marginTicks`,
-read only while the margin shows); a page draws its rule in `BlockEditor`, the journal stream one
-rule through every day (`JournalsView`). The page drawn by Atrament draws the same
+read only while the margin shows). The page drawn by Atrament draws the same
 (`src/app/editor/atrament/pagemargin.cpp`: `PageView::MarginLook` and `OutlineLook` from
 `AtramentView.marginLook` through lookmap.h's field tables, `EditorAtramentPage`'s map of the
-editor's values; its journal stream's rule is `JournalView`'s), a click or a long press on a tick
+editor's values), a click or a long press on a tick
 going back to the editor (`AtramentView.marginTickActivated`, `BlockEditor.openMarginTick`). Its
 landing runs on the platform's clock, a timer asking for each next frame only while a tick lands
 (none with the window's reduced motion or a duration of 0); the state it keeps per row is dropped

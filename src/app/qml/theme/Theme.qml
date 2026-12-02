@@ -357,10 +357,9 @@ QtObject {
     }
 
     // ---- The margin and the agents (the new look's roles) ----------------------------------
-    /// The margin beside the note's text (DESIGN.md "The margin"): its rule (the accent at 42 %), the
-    /// ticks of a block's state — a reminder or alarm (amber), overdue (crimson), changed by an
-    /// agent (violet), a sync conflict (blue) — and the edited block's dot (the accent).
-    readonly property color marginRule: palette.marginRule
+    /// The margin beside the note's text (DESIGN.md "The margin"): the ticks of a block's state — a
+    /// reminder or alarm (amber), overdue (crimson), changed by an agent (violet), a sync conflict
+    /// (blue) — and the edited block's dot (the accent).
     readonly property color marginTickReminder: palette.marginTickReminder
     readonly property color marginTickOverdue: palette.marginTickOverdue
     readonly property color marginTickAgent: palette.marginTickAgent

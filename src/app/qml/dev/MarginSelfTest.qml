@@ -8,8 +8,8 @@ import Brulion
 // tst_editor_qml_margin, desktop, tst_editor_qml_margin_touch, a phone with --touch, and
 // tst_editor_qml_margin_atrament, the page drawn by Atrament with --atrament-editor): an overdue
 // task and a reminder have their ticks, a plain block none; on the QML editor the overdue one is
-// crimson, the reminder's amber, the desktop labels it ("−1 d") and a phone does not, the rule is
-// drawn and a tick is named for screen readers; a click or tap on the overdue tick opens its due
+// crimson, the reminder's amber, the desktop labels it ("−1 d") and a phone does not, and a tick
+// is named for screen readers; a click or tap on the overdue tick opens its due
 // date's menu, on the reminder's the reminder's dialog — nothing written; the edited block shows
 // its dot; a reminder typed into a block gives it a tick.
 // Steps run on the playground's step runner (EditorPlayground.runSteps).
@@ -109,8 +109,6 @@ QtObject {
                 const target = part(reminderRow, "marginTarget")
                 check(target !== null && "" + DevTest.property(target, "objectName") === "marginTarget"
                       && target.width >= (Theme.touchUi ? 20 : 24), "the tick has its hit area")
-                const rule = test.shownIn(editor, "marginRule")
-                check(rule !== null && rule.width > 0 && rule.height > 0, "the rule is drawn")
             }
         }
         // ---- A click on the reminder's tick: its dialog -----------------------------------------

@@ -199,8 +199,8 @@ class AtramentView : public brulion::atrament::AtramentItem {
     Q_PROPERTY(QVariantMap calcLook MEMBER m_calcLook NOTIFY styleChanged FINAL)
     // The new look's margin and its outline style Linie (pageview.h MarginLook, OutlineLook; the
     // QML editor's BlockEditor.margin* / linesRing… values, EditorAtramentPage): { shown, labels,
-    // atEdge, rule, reminder, overdue, agent, conflict, edit, reminderText, overdueText, agentText,
-    // conflictText, ground (colours), ruleGap, ruleEdge, ruleWidth, tickWidth, tickHeight, tickRadius,
+    // atEdge, reminder, overdue, agent, conflict, edit, reminderText, overdueText, agentText,
+    // conflictText, ground (colours), ruleGap, ruleEdge, tickWidth, tickHeight, tickRadius,
     // dotSize, dotRing, labelGap, labelSize, labelFamily, target, slide, duration; lines, line,
     // todayLine, lineWidth, ring, ringStroke, station }. Without `shown` / `lines`: as before.
     Q_PROPERTY(QVariantMap marginLook MEMBER m_marginLook NOTIFY styleChanged FINAL)

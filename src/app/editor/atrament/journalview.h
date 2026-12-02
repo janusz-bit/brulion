@@ -133,9 +133,6 @@ public:
                       atrament::Context<JournalView> &cx);
     // The geometry of day `day`'s page (its note mode's).
     PageMetrics dayMetrics(int day) const;
-    // The new look's margin (PageView::MarginLook, the days' own): its rule drawn once through the
-    // whole stream, at the outline days' place.
-    void setMarginLook(const PageView::MarginLook &look, atrament::Context<JournalView> &cx);
     const PagePalette &palette() const { return m_palette; }
     // The journal template a day without a note starts from (beginDay).
     void setJournalTemplate(const QString &path) { m_template = path; }
@@ -349,7 +346,6 @@ private:
     bool dayReadable(int row) const;
     PageMetrics m_metrics;
     PagePalette m_palette;
-    PageView::MarginLook m_marginLook;
     float m_documentGutter = 0;
     Look m_look;
     QString m_template;

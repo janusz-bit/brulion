@@ -464,9 +464,6 @@ at::AnyElement PageView::pageColumn()
     PageView *self = this;
     const at::EntityId rootSelf = m_selfId;
     at::Div page = at::div().sizeFull().bg(m_palette.background).flexCol();
-    // The new look's margin rule, under the rows (pagemargin.cpp).
-    if (std::optional<at::AnyElement> rule = marginRule())
-        std::move(page).child(std::move(*rule));
     return std::move(page)
             // A mouse's release ends a press that may have selected blocks (after the rows' click).
             .onMouseUp(at::MouseButton::Left,

@@ -642,7 +642,6 @@ void TestThemePalette::newLookIsNocny2_data()
                                             {u"successText"_s, u"#1b7046"_s},
                                             {u"chipDueFg"_s, u"#4c5361"_s},
                                             {u"chipReminderFg"_s, u"#8f5c00"_s},
-                                            {u"marginRule"_s, u"#6bb8461c"_s},
                                             {u"marginTickReminder"_s, u"#8f5c00"_s},
                                             {u"marginTickOverdue"_s, u"#c01f43"_s},
                                             {u"marginTickAgent"_s, u"#6a4bd6"_s},
@@ -670,7 +669,6 @@ void TestThemePalette::newLookIsNocny2_data()
                                            {u"successText"_s, u"#7fd1a8"_s},
                                            {u"chipDueFg"_s, u"#a9a9b1"_s},
                                            {u"chipReminderFg"_s, u"#f2b33d"_s},
-                                           {u"marginRule"_s, u"#6bff7a66"_s},
                                            {u"marginTickReminder"_s, u"#f2b33d"_s},
                                            {u"marginTickOverdue"_s, u"#ff5d7a"_s},
                                            {u"marginTickAgent"_s, u"#b9a2ff"_s},
@@ -771,10 +769,6 @@ void TestThemePalette::newLookTokensReadable()
             QVERIFY2(contrast(c, bg) >= 3.0, qPrintable(describe(tick, c, bg)));
         }
     }
-    // The rule is seen beside the text but stays below it (a quiet line, not a mark).
-    const Rgb rule = tokenOver(m, "marginRule", s.bg);
-    QVERIFY2(contrast(rule, s.bg) >= 1.8, qPrintable(describe("marginRule", rule, s.bg)));
-    QVERIFY(contrast(rule, s.bg) < contrast(rgb(m.value(u"accent"_s).toString()), s.bg));
     // Every token has a value Theme.qml can take ("#rrggbb" / "#aarrggbb").
     for (auto it = t.cbegin(); it != t.cend(); ++it) {
         const QString v = it.value().toString();
@@ -795,7 +789,6 @@ void TestThemePalette::rolesInEveryLook()
             QCOMPARE(m.value(u"marginTickReminder"_s), m.value(u"warningText"_s));
             QCOMPARE(m.value(u"agent"_s), m.value(u"tagFg"_s));
             QCOMPARE(m.value(u"marginTickEdit"_s), m.value(u"accent"_s));
-            QCOMPARE(m.value(u"marginRule"_s).toString().size(), 9);
         }
     }
 }

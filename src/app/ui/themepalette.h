@@ -107,7 +107,6 @@ TextColors textColors(bool dark, QStringView surfaceName = {});
 
 /// The new look's roles beside the text colours (every look has them: the margin, the agents).
 struct Roles {
-    Rgb marginRule;        ///< the margin's rule: the accent at marginRuleAlpha()
     Rgb tickReminder;      ///< a block with a reminder or an alarm (amber)
     Rgb tickOverdue;       ///< an overdue task (crimson; dangerText in the other looks)
     Rgb tickAgent;         ///< changed by an agent since last seen (violet)
@@ -115,11 +114,6 @@ struct Roles {
     Rgb tickEdit;          ///< the edited block's dot (the accent)
     Rgb agent;             ///< AI agents: their spinner, state icon and chip text (violet)
 };
-/// The rule's opacity over the page.
-constexpr double marginRuleAlpha()
-{
-    return 0.42;
-}
 /// agentBg's opacity in a mode (agent's tint, like the tags').
 constexpr double agentBgAlpha(bool dark)
 {
@@ -148,7 +142,7 @@ Scrim modalScrim(bool dark, const Surface &s, const TextColors &t);
 /// "#aarrggbb" (QML's colour string with alpha), lower case.
 QString toHexArgb(const Rgb &c, double alpha);
 
-/// Every token above by its Theme.qml name, as "#rrggbb" (scrimModal, marginRule, agentBg:
+/// Every token above by its Theme.qml name, as "#rrggbb" (scrimModal, agentBg:
 /// "#aarrggbb"; onAccent as "accentOn"). `newLook`: the new look's surfaces and colours, whatever
 /// surfaces are chosen.
 QVariantMap paletteMap(bool dark, QStringView lightSurface, QStringView darkSurface, QStringView accentName,
@@ -252,7 +246,6 @@ class ThemeColors : public QObject {
     Q_PROPERTY(QString scrimModal READ scrimModal NOTIFY colorsChanged FINAL)
     Q_PROPERTY(QString bgRail READ bgRail NOTIFY colorsChanged FINAL)
     Q_PROPERTY(QString bgPane READ bgPane NOTIFY colorsChanged FINAL)
-    Q_PROPERTY(QString marginRule READ marginRule NOTIFY colorsChanged FINAL)
     Q_PROPERTY(QString marginTickReminder READ marginTickReminder NOTIFY colorsChanged FINAL)
     Q_PROPERTY(QString marginTickOverdue READ marginTickOverdue NOTIFY colorsChanged FINAL)
     Q_PROPERTY(QString marginTickAgent READ marginTickAgent NOTIFY colorsChanged FINAL)
@@ -319,7 +312,6 @@ public:
     QString scrimModal() const { return token(u"scrimModal"); }
     QString bgRail() const { return token(u"bgRail"); }
     QString bgPane() const { return token(u"bgPane"); }
-    QString marginRule() const { return token(u"marginRule"); }
     QString marginTickReminder() const { return token(u"marginTickReminder"); }
     QString marginTickOverdue() const { return token(u"marginTickOverdue"); }
     QString marginTickAgent() const { return token(u"marginTickAgent"); }
