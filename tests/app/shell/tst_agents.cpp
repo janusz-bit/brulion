@@ -63,6 +63,7 @@
 #include "chatschedules.h"
 #include "chatsecrets.h"
 #include "codeprojects.h"
+#include "devicepublisher.h"
 #include "remoteprojects.h"
 #include "workspace.h"
 #include "workspaceagents.h"
@@ -72,6 +73,8 @@
 
 #include "acp/appchats.h"
 #include "acp/codehost.h"
+#include "acp/devices.h"
+#include "acp/remote.h"
 #include "agentusage.h"
 #include "chat/chat.h"
 #include "log/redact.h"
@@ -4124,6 +4127,164 @@ private Q_SLOTS:
         ws.reset();
         host.kill(); // (terminate() does not end a console program on Windows)
         QVERIFY(host.waitForFinished(10000));
+#endif
+    }
+
+    // The user's devices end to end (docs/CODE.md "The user's devices and their threads"): the real
+    // brulion-cli acp serve with the fake agent; this app playing a phone (BRULION_TEST_DEVICE_KIND),
+    // paired with it, publishing its conversations there and taking what others ask of it from its
+    // inbox (DevicePublisher over the chat control, as main.cpp wires it); and a laptop — another
+    // device paired with the same host, over HTTP — that finds the phone among the host's devices,
+    // follows its turn asking a question, answers it there (the turn goes on with that answer), sees
+    // its end, and sends the next message, which the phone runs.
+    void devicesEndToEnd()
+    {
+#ifndef BRULION_CLI
+        QSKIP("brulion-cli is not built here");
+#else
+        qputenv("BRULION_TEST_DEVICE_KIND", "phone");
+        qputenv("BRULION_DEVICE_NAME", "Pixel Ali");
+        auto unset = qScopeGuard([] {
+            qunsetenv("BRULION_TEST_DEVICE_KIND");
+            qunsetenv("BRULION_DEVICE_NAME");
+        });
+        const QString computer = m_tmp.filePath(u"urzadzenia-komputer"_s);
+        QVERIFY(writeRaw(computer + u"/Dom.md"_s, "- na komputerze: żółw błotny\n"));
+        const QString stateFile = m_tmp.filePath(u"urzadzenia-stan/acp-remote.json"_s);
+        auto ws = open({});
+        WorkspaceChats *chats = ws->chats();
+        ChatControl control(ws.get());
+        shell::DevicePublisher *publisher = chats->agents()->publisher();
+        publisher->setLive([&control](const QString &path) { return control.liveNow(path); });
+        publisher->setDispatch([&control](const QString &method, const QJsonObject &params,
+                                          std::function<void(const shell::DevicePublisher::Answer &)> done) {
+            ChatControl::Reply reply;
+            reply.ok = [done](const QJsonObject &result) { done({true, result, QString(), QString()}); };
+            reply.fail = [done](const QString &code, const QString &message, const QJsonObject &) {
+                done({false, QJsonObject(), code, message});
+            };
+            control.handle(method, params, {}, reply);
+        });
+        connect(&control, &ChatControl::revisionChanged, publisher, &shell::DevicePublisher::changed);
+
+        QProcessEnvironment env = QProcessEnvironment::systemEnvironment();
+        for (const char *name : {"HOME", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_CACHE_HOME"})
+            env.insert(QString::fromLatin1(name), m_tmp.filePath(u"urzadzenia-dom/"_s + QString::fromLatin1(name)));
+        env.remove(u"BRULION_TEST_DEVICE_KIND"_s); // (the host is a computer)
+        const QStringList common{u"--vault"_s, computer, u"--state-dir"_s, m_tmp.filePath(u"urzadzenia-komputer-stan"_s)};
+        QProcess host;
+        host.setProcessEnvironment(env);
+        host.setProgram(QStringLiteral(BRULION_CLI));
+        host.setArguments(common + QStringList{u"acp"_s, u"serve"_s, u"--agent"_s, u"fake:Fałszywy="_s + command(),
+                                               u"--port"_s, u"0"_s, u"--state-file"_s, stateFile});
+        host.start();
+        QVERIFY(host.waitForStarted(10000));
+        auto stopHost = qScopeGuard([&host] {
+            host.kill();
+            host.waitForFinished(10000);
+        });
+        QTRY_VERIFY_WITH_TIMEOUT(host.canReadLine(), 20000);
+        const QString url = QJsonDocument::fromJson(host.readLine()).object().value(u"result"_s).toObject().value(u"url"_s).toString();
+        QVERIFY(!url.isEmpty());
+        const auto pairingCode = [&env, &common, &stateFile] {
+            QProcess pairing;
+            pairing.setProcessEnvironment(env);
+            pairing.start(QStringLiteral(BRULION_CLI), common + QStringList{u"acp"_s, u"pair"_s, u"--state-file"_s, stateFile});
+            pairing.waitForFinished(20000);
+            return QJsonDocument::fromJson(pairing.readAllStandardOutput()).object().value(u"result"_s).toObject().value(u"code"_s).toString();
+        };
+
+        // The phone pairs: the computer's agent is its partner, and it publishes through that host.
+        QList<AgentConfig> paired;
+        connect(chats, &WorkspaceChats::agentsPaired, this, [&paired](const QList<AgentConfig> &agents) { paired = agents; });
+        chats->pairAgentHost(url, pairingCode());
+        QTRY_COMPARE_WITH_TIMEOUT(paired.size(), 1, 20000);
+        AgentConfig agent = paired.first();
+        agent.id = u"komputer-fake"_s;
+        chats->setAgents({agent});
+        // The laptop pairs with the same host.
+        sync::NetworkHttpTransport transport;
+        acp::RemotePairing laptop;
+        acp::RemoteError error;
+        bool done = false;
+        acp::pairRemote(&transport, QUrl(url), acp::normalizePairingCode(pairingCode()), u"Laptop"_s,
+                        [&](const acp::RemotePairing &p, const acp::RemoteError &e) {
+                            laptop = p;
+                            error = e;
+                            done = true;
+                        });
+        QTRY_VERIFY_WITH_TIMEOUT(done, 20000);
+        QVERIFY2(!error.failed(), qPrintable(error.detail));
+        QVERIFY(!laptop.token.isEmpty());
+
+        // The phone's conversation with the computer's agent asks a question.
+        const QString path = chats->send(QString(), u"Daj pozwolenie"_s, QString(), {}, u"acp:komputer-fake"_s);
+        shell::ChatTurn *turn = chats->turn(path);
+        QTRY_VERIFY_WITH_TIMEOUT(!chats->questionOptions(path).isEmpty(), 30000);
+
+        // The laptop: the host lists the phone (by the name it gave), its turn asking.
+        QString phone;
+        const auto findPhone = [&] {
+            bool answered = false;
+            acp::fetchRemoteDevices(&transport, QUrl(url), laptop.token,
+                                    [&](const acp::RemoteDevices &devices, const acp::RemoteError &) {
+                                        for (const acp::RemoteDevice &d : devices.devices) {
+                                            if (d.kind == acp::DeviceKind::Phone && d.name == u"Pixel Ali")
+                                                phone = d.id;
+                                        }
+                                        answered = true;
+                                    });
+            (void)QTest::qWaitFor([&answered] { return answered; }, 20000);
+        };
+        acp::RemoteChat row;
+        const auto readRow = [&] {
+            bool answered = false;
+            row = acp::RemoteChat();
+            acp::fetchRemoteChats(
+                    &transport, QUrl(url), laptop.token, -1, 0, QString(),
+                    [&](const acp::RemoteChats &c, const acp::RemoteError &) {
+                        for (const acp::RemoteChat &r : c.chats) {
+                            if (r.path == path)
+                                row = r;
+                        }
+                        answered = true;
+                    },
+                    phone);
+            (void)QTest::qWaitFor([&answered] { return answered; }, 20000);
+        };
+        QTRY_VERIFY_WITH_TIMEOUT((findPhone(), !phone.isEmpty()), 30000);
+        QTRY_VERIFY_WITH_TIMEOUT((readRow(), row.state == u"asking"), 30000);
+        QVERIFY2(row.question.startsWith(u"Fałszywy asks"_s), qPrintable(row.question));
+        QCOMPARE(row.partnerName, u"Fałszywy"_s);
+
+        // Answered on the laptop: the phone's turn goes on with that answer.
+        const QUrl phoneAt = acp::deviceAddress(QUrl(url), phone);
+        done = false;
+        acp::answerRemoteChat(&transport, phoneAt, laptop.token, path, u"Allow"_s, [&](const acp::RemoteError &e) {
+            error = e;
+            done = true;
+        });
+        QTRY_VERIFY_WITH_TIMEOUT(done, 40000);
+        QVERIFY2(!error.failed(), qPrintable(error.detail));
+        QTRY_VERIFY_WITH_TIMEOUT(!turn->running(), 30000);
+        QCOMPARE(turn->failure(), QString());
+        QVERIFY2(ws->read(path).contains(u"- 🤖 Zapisano."_s), qPrintable(ws->read(path)));
+        QVERIFY(QFile::exists(computer + u"/Zgoda.md"_s));
+        // Its end, as the laptop sees it.
+        QTRY_VERIFY_WITH_TIMEOUT((readRow(), row.state == u"idle" && !row.ended.isEmpty()), 30000);
+
+        // The next message, written on the laptop, runs on the phone.
+        done = false;
+        acp::sendRemoteChat(&transport, phoneAt, laptop.token, path, u"czytaj"_s, acp::SendMode::Now, {},
+                            [&](const acp::RemoteError &e) {
+                                error = e;
+                                done = true;
+                            });
+        QTRY_VERIFY_WITH_TIMEOUT(done, 40000);
+        QVERIFY2(!error.failed(), qPrintable(error.detail));
+        QTRY_VERIFY_WITH_TIMEOUT(ws->read(path).contains(u"Przeczytano: - na komputerze: żółw błotny"_s), 30000);
+        QTRY_VERIFY_WITH_TIMEOUT(!turn->running(), 30000);
+        ws.reset();
 #endif
     }
 
