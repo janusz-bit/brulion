@@ -72,7 +72,9 @@ Item {
         }
         radius: Theme.radiusLg
         color: Theme.bgElevated
-        border.width: 1
+        // Floating on Layer 3: parted by shade alone in the new look at night (DESIGN.md "The No
+        // Hairline Rule"); by day the line stays (Layer 3 is too close to the cool paper).
+        border.width: Theme.newLook && Theme.dark ? 0 : 1
         border.color: Theme.borderSubtle
         clip: true
 
@@ -273,7 +275,7 @@ Item {
                 anchors.fill: parent
                 color: Theme.bgElevated
                 radius: Theme.radiusLg
-                border.width: 1
+                border.width: Theme.newLook && Theme.dark ? 0 : 1
                 border.color: Theme.borderSubtle
             }
         }

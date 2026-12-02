@@ -52,6 +52,17 @@ Item {
         }
         return -1
     }
+    /// The new look at night: surfaces part by shade, no hairlines (DESIGN.md "The No Hairline Rule").
+    readonly property bool nightNewLook: Theme.newLook && Theme.dark
+    /// The tool bar shown: above the paper, at the bottom on a phone.
+    function toolbar(): Item {
+        const top = DevTest.findShown(test.drawingView, "drawingToolbar")
+        return top !== null ? top : DevTest.findShown(test.drawingView, "drawingToolbarBottom")
+    }
+    function inBar(name: string): Item {
+        const bar = test.toolbar()
+        return bar !== null ? DevTest.findItem(bar, name) : null
+    }
     function widthOf(index: int): real {
         test._rect = test.list.viewPartRect(index, "element")
         return test._rect.width
@@ -76,6 +87,24 @@ Item {
         if (test.at()) {
             const w = test.widthOf(test.first)
             test.check(w > test.widthBefore * 1.3, "the layer follows the canvas's zoom: " + test.widthBefore + " → " + w)
+            test.canvas.tool = "pen"
+        }
+        if (test.at()) {
+            // The chrome around the paper (DESIGN.md, Nocny 2): the bar without its hairline at night,
+            // the chosen tool in ink on its selected layer (blue is the links' colour), numbers in mono.
+            console.log("drawing chrome: newLook " + Theme.newLook + ", dark " + Theme.dark)
+            const hairline = test.inBar("drawingToolbarHairline")
+            test.check(hairline !== null && hairline.visible === !test.nightNewLook,
+                       "the tool bar's hairline only where the new look's night does not drop it")
+            const pen = test.inBar("drawingPen") as BIconButton
+            test.check(pen !== null && pen.checked && Qt.colorEqual(pen.iconColor, Theme.newLook ? Theme.fg : Theme.link),
+                       "the chosen tool in ink in the new look, the link's colour in the old")
+            const zoom = DevTest.findShown(test.drawingView, "drawingZoom")
+            test.check(zoom !== null && (DevTest.fontFamily(zoom) === Theme.fontMono) === Theme.newLook,
+                       "the zoom in mono in the new look")
+            const frame = DevTest.findItem(test.drawingView, "drawingSelectionBar") 
+            test.check(frame !== null && DevTest.valueAt(frame, "border.width") === (test.nightNewLook ? 0 : 1),
+                       "the selection's floating bar parted by shade at night in the new look")
         }
     }
 

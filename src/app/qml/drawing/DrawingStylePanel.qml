@@ -65,7 +65,8 @@ T.Popup {
             anchors.fill: parent
             color: Theme.bgElevated
             radius: Theme.radiusLg
-            border.width: 1
+            // (Floating: by shade alone in the new look at night, as the selection's bar.)
+            border.width: Theme.newLook && Theme.dark ? 0 : 1
             border.color: Theme.borderSubtle
         }
     }
@@ -75,6 +76,8 @@ T.Popup {
         id: choice
         required property string label
         property bool selected: false
+        /// A number ("75 %"): in the mono font in the new look (DESIGN.md "The Three Voices Rule").
+        property bool numeric: false
         implicitWidth: Math.max(choiceText.implicitWidth + 2 * Theme.space2, Theme.touchUi ? Theme.touchTarget : Theme.controlHeight)
         implicitHeight: Theme.touchUi ? Theme.touchTarget : Theme.controlHeight
         focusPolicy: Qt.NoFocus
@@ -95,7 +98,7 @@ T.Popup {
             textFormat: Text.PlainText
             text: choice.label
             color: Theme.fg
-            font.family: Theme.fontUi
+            font.family: choice.numeric && Theme.newLook ? Theme.fontMono : Theme.fontUi
             font.pixelSize: Theme.textSm
             horizontalAlignment: Text.AlignHCenter
             verticalAlignment: Text.AlignVCenter
@@ -125,6 +128,8 @@ T.Popup {
         id: options
         required property string key
         property list<var> choices: []
+        /// The choices are numbers (Choice.numeric).
+        property bool numeric: false
         /// The selection's value of `key`, as text (the choices' values compared as text).
         readonly property string valueText: panel.styleText(options.key)
         Repeater {
@@ -135,6 +140,7 @@ T.Popup {
                 required property var value
                 readonly property string valueText: AppController.routeText(modelData, "value")
                 objectName: "drawingStyle_" + options.key + "_" + valueText
+                numeric: options.numeric
                 selected: options.valueText === valueText
                 onClicked: panel.canvas.styleSelection(Js.withKey({}, options.key, choiceItem.value))
             }
@@ -285,6 +291,7 @@ T.Popup {
             Options {
                 title: qsTr("Opacity")
                 key: "opacity"
+                numeric: true
                 choices: [
                     { value: 100, label: "100 %" },
                     { value: 75, label: "75 %" },

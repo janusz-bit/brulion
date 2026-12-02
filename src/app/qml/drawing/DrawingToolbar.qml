@@ -208,6 +208,11 @@ Rectangle {
     color: Theme.bgElevated
 
     Rectangle {
+        // The hairline to the paper; none in the new look at night (DESIGN.md "The No Hairline
+        // Rule": the bar on Layer 3 parts from the paper by shade). By day Layer 3 is too close to the
+        // cool paper: it stays.
+        objectName: "drawingToolbarHairline"
+        visible: !(Theme.newLook && Theme.dark)
         anchors.left: parent.left
         anchors.right: parent.right
         y: bar.atBottom ? 0 : parent.height - 1
@@ -287,6 +292,8 @@ Rectangle {
     component BarButton: BIconButton {
         anchors.verticalCenter: parent.verticalCenter
         focusPolicy: Qt.NoFocus
+        // The chosen tool in ink on its selected layer in the new look (never the links' blue).
+        checkedInk: Theme.newLook
     }
 
     /// The corner caret of a tool with a menu behind its second click (Select, Shapes): a small
@@ -779,7 +786,8 @@ Rectangle {
                 anchors.fill: parent
                 color: Theme.bgElevated
                 radius: Theme.radiusLg
-                border.width: 1
+                // (A floating surface: by shade alone in the new look at night.)
+                border.width: Theme.newLook && Theme.dark ? 0 : 1
                 border.color: Theme.borderSubtle
             }
         }

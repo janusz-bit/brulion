@@ -1056,6 +1056,8 @@ FocusScope {
                 anchors.margins: Theme.space3
                 text: Math.round(canvas.zoom * 100) + " %"
                 variant: "caption"
+                // A number: in mono in the new look (DESIGN.md "The Three Voices Rule").
+                font.family: Theme.newLook ? Theme.fontMono : Theme.fontUi
                 // On the paper (light or dark as the drawing is shown): 6.9:1 / 7.2:1.
                 color: canvas.paperIsDark ? "#9ba1af" : "#535a6a"
             }
