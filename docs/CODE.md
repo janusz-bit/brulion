@@ -599,11 +599,13 @@ first, and nothing needs a phone to accept a connection.
    * An older host (v0.35.0: no feature `devices`) is one device, its threads from `GET chats` as
      today; nothing else is asked of it.
 2. **Each device's threads and agents.** Its AI chat's conversations and Code mode's threads (a
-   `RemoteChat` with its `project`, `worktree`, `branch` and now `kind` chat | code, `changed` — the
-   files the last turn changed — and `updated`), and its agents (`GET chats` already names a
-   conversation's `partner`; a host's `chatPartners` with each agent's state: ready, running
-   (how many turns), signed out). A device's threads come from its host (`GET chats?device=<id>`;
-   for the host itself the parameter is left out, as v0.35.0's).
+   `RemoteChat` with its `project`, `worktree`, `branch` — a thread with a project is Code mode's —
+   and `changed`, the files its last turn changed there, as its change card lists them: built,
+   `WorkspaceChats::changedFiles`, the thread row's meta line "… · 2 pliki"; when a thread was last
+   updated is its device's `lastSeen` while it runs, its `ended` after), and its agents (`GET chats`
+   already names a conversation's `partner`; a host's `chatPartners` with each agent's state: ready,
+   running (how many turns), signed out — not yet). A device's threads come from its host (`GET
+   chats?device=<id>`; for the host itself the parameter is left out, as v0.35.0's).
 3. **Publishing** (a phone, the browser): while the app runs, the device sends its conversations
    to each host it is paired with (`POST devices/publish {revision, chats, details?, active,
    lastActive}` — the same `RemoteChats` shape a host's app gives, the publisher's own
@@ -773,11 +775,14 @@ thread's files opening the viewer at their line (`CodeView.openFileInViewer(path
   the Changes panel), not yet a session by hand with a real agent; a worktree of a repository whose
   paths pass 260 characters needs git's `core.longpaths`; a terminal before Windows 10 1809.
 * The rest of docs/CODE-GIT.md "Not done (yet)".
-* Threads on the phone: the branch picker, "Revert to before turn N" and the terminal of a project
-  of another computer (the phone commits, pushes, opens pull requests and reverts the last turn there),
-  the commit message and pull request written by AI there; a waiting message of a turn the
-  computer's app runs taken back there; projects of two computers with the same id
-  (the first computer's is listed).
+* Threads on the phone: the branch picker and "Revert to before turn N" of a project of another
+  computer (the phone commits, pushes, opens pull requests, reverts the last turn and opens its
+  terminal there), the commit message and pull request written by AI there; a waiting message of a
+  turn the computer's app runs taken back there.
+* The user's devices: each device's agents with their state, and a new thread started on another
+  device's agent from its row in Agenci (a computer's shared agents are this device's partners
+  already); tried on a real phone in a real tailnet and with the browser build ("The user's devices
+  and their threads" above).
 * Multi-repository projects and custom worktree layouts: T3 Code 0.1.10 (its t3.json schema:
   `$schema`, `iconPath`, `defaultThreadEnvMode`, `worktreeSubmodules`, `scripts`; nothing in its
   settings either) has no such fields to follow — left until it has.

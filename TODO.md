@@ -67,17 +67,16 @@ nothing. An item that gets done in the repository simply disappears from the lis
   front, behind the home screen and with the screen off — a screenshot then refused as not on
   screen); untried on a real phone (asleep for long, a screenshot over a mobile network) and with
   `services.brulion-acp`.
-* **The AI threads and agents of the user's other Brulions, from any device** — today one
-  direction works: the phone runs threads on a computer's agents through `brulion-cli acp serve`
-  and follows and steers the turns the desktop app runs (docs/CODE.md "Threads on the phone", "The
-  computer's own turns on the phone"; docs/CLI.md "AI agents for other devices"). Missing: the same
-  between any two of the user's devices, in every direction — a computer controlling the threads
-  and agents of another computer's Brulion and of the phone's, the browser version as well —, with
-  one list of those devices (the notebook's devices, the tailnet's), each one's threads (the AI chat
-  and Code mode) and agents with their state; starting a thread on another device's agent, in that
-  device's notebook or project; answering its questions, approving its plans and file changes,
-  stopping it, queueing and steering messages; its notifications on the device in use; pairing and
-  revoking per device and per scope (see, steer, start); and what a device asleep or offline shows.
+* **The AI threads and agents of the user's other Brulions: what is still missing** — every device
+  lists the others with their threads (the AI chat and Code mode), follows and steers them —
+  answers, approvals, Stop, messages now, queued or steered —, a phone and the browser publishing
+  theirs through the hosts they are paired with, per device and scope (see, steer, start), the
+  device in use notifying, asleep and offline shown, the tailnet's computers offered (docs/CODE.md
+  "The user's devices and their threads"; end to end with a real `acp serve`: tst_shell_agents
+  devicesEndToEnd). Missing: each device's agents with their state (ready, running, signed out) and
+  a new thread started on another device's agent from its row in Agenci; a try with real devices — a
+  phone in a real tailnet steered from a laptop and the other way round, the browser build
+  publishing, the Android emulator (`scripts/android-emulator-test.sh`).
 * **The AI chat and the writing assistant: what is still to check** — on a real phone: a photo
   from the phone's camera app for a message (the emulator's camera and the app's process ended
   while it is in front are checked: `scripts/android-emulator-test.sh --camera`) and dictation with

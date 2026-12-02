@@ -150,6 +150,15 @@ critique.md`, its P-tags).
   desktop, the Agenci screen on the phone) — "Czeka na Ciebie" first (approvals, questions), then
   "Pracują" (running, on this device or steered on another), then the conversations and the
   projects' threads by day; one primary "Nowa rozmowa" with the partner as a chip.
+* **Your devices** (`Workspace.deviceThreads`, `activeThreads`): a thread on another device sits in
+  "Czeka na Ciebie" / "Pracują" with the others — what needs you first, whichever device it runs
+  on —, its device named in its meta line ("laptop · sklep · pracuje", in the UI's font: words are
+  Inter, only a time or a count is mono). Below "Pracują" a section
+  **Urządzenia**: one row per device (an icon by kind, its name, the connection — online, asleep,
+  offline, the app closed — in words and a dot, its running and waiting counts), opening to its
+  threads; a device not paired yet shows "Sparuj" as its one action. Settings stay in Settings
+  (Settings → AI → Devices, docs/CODE.md: what each device may see, steer and start, unpairing);
+  the section's header links there ("Zarządzaj urządzeniami").
 * **The thread:** the transcript at the reading measure on Ground; the user's turns in Layer 3
   bubbles, the partner's as reading text with a small header (partner, model, time); tool use as one
   collapsed **work-log line** ("Przeczytano 2 strony · zmieniono 1", expandable to the steps); the
