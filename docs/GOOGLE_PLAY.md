@@ -385,7 +385,7 @@ location, SMS, call log, accessibility services, `MANAGE_EXTERNAL_STORAGE`, `USE
 * **Production**: after production access is granted; a staged rollout (e.g. 20 %) first. Every
   production release goes through review.
 * Until the app has been published to any track, Play keeps it a **draft app**, and the API takes
-  only draft releases (`PLAY_RELEASE_STATUS=draft`, section 9).
+  only draft releases.
 
 ## 9. Releases from CI
 
@@ -395,33 +395,19 @@ location, SMS, call log, accessibility services, `MANAGE_EXTERNAL_STORAGE`, `USE
   the Play APK and AAB, signed with the upload key, in the workflow artifact
   **`brulion-android-play`** (30 days). It is not a file of the GitHub release and nothing of the
   release waits for it;
-* the job **Upload to Google Play (internal testing)** runs once the GitHub release is published
-  and only for an AAB signed with a key of the repository (never the throwaway key): with the
-  secret `PLAY_SERVICE_ACCOUNT_JSON` it uploads the AAB to the **internal** track with the
-  version's release notes (`changelogs/<versionCode>.txt` of `en-US` and `pl` as `pl-PL`), through
-  [r0adkll/upload-google-play](https://github.com/r0adkll/upload-google-play) pinned to the commit
-  of v1.1.5; without the secret it only notes that the AAB waits in the artifact.
+* **CI never publishes the AAB to Google Play.** Upload the AAB from the artifact in Play Console
+  yourself, with the version's release notes (`changelogs/<versionCode>.txt` of `en-US` and `pl`).
+  The app is not in Play Console yet (section 1); Play keeps every versionCode it was given, so
+  upload a version only once the GitHub release it belongs to is published.
 
-Secrets and variables (Settings → Secrets and variables → Actions):
+Secrets (Settings → Secrets and variables → Actions):
 
 | Name | What | Without it |
 |---|---|---|
-| `PLAY_UPLOAD_KEYSTORE_BASE64`, `_STORE_PASS`, `_KEY_PASS`, `_ALIAS` | the upload key (`scripts/android-new-keystore.sh --play` prints the commands) | the release key (`QT_ANDROID_KEYSTORE_*`), else a throwaway key and no upload |
-| `PLAY_SERVICE_ACCOUNT_JSON` | the JSON key of a Google Cloud service account with release rights for the app | the AAB stays in the artifact for a manual upload |
-| variable `PLAY_RELEASE_STATUS` | `draft` while the app is a draft app; `completed` (default) afterwards | `completed` |
+| `PLAY_UPLOAD_KEYSTORE_BASE64`, `_STORE_PASS`, `_KEY_PASS`, `_ALIAS` | the upload key (`scripts/android-new-keystore.sh --play` prints the commands) | the release key (`QT_ANDROID_KEYSTORE_*`), else a throwaway key that Play will not accept as the upload key |
 
-The service account (check in Play Console; the Console's steps change): in Google Cloud, a
-project with the **Google Play Android Developer API** enabled and a service account with a JSON
-key; in Play Console → **Users and permissions** → invite the service account's e-mail with the
-app's permissions to release to testing tracks (not production); then
-
-```sh
-gh secret set PLAY_SERVICE_ACCOUNT_JSON < play-service-account.json
-gh variable set PLAY_RELEASE_STATUS --body draft     # until the app is published on a track
-```
-
-Promoting a release from internal testing to closed testing and production stays a step in Play
-Console. By hand without a release: Actions → Android → Run workflow → **play**.
+Uploading by hand in Play Console keeps every step there: creating the app, the closed test and the
+staged production rollout. By hand without a release: Actions → Android → Run workflow → **play**.
 
 ## 10. Apps outside Google Play: developer verification
 
