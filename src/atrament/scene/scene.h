@@ -11,6 +11,7 @@
 // (filled polygons) and underlines (straight or wavy).
 
 #include "base/color.h"
+#include "base/coverage.h"
 #include "base/geometry.h"
 #include "scene/atlas.h"
 
@@ -106,13 +107,15 @@ struct Picture {
     bool operator==(const Picture &) const = default;
 };
 
-// A filled polygon (non-zero), possibly of several contours. Points in device pixels.
+// A filled polygon, possibly of several contours: non-zero unless `fillRule` says even-odd (SVG's
+// fill-rule). Points in device pixels.
 struct PathPrimitive {
     ContentMask mask;
     Color color;
     Rect bounds; // of all points
     std::vector<Point> points;
     std::vector<std::uint32_t> contourEnds; // index one past each contour's last point
+    FillRule fillRule = FillRule::NonZero;
     bool operator==(const PathPrimitive &) const = default;
 };
 

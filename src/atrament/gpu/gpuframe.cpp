@@ -371,10 +371,10 @@ private:
             contour(start, n);
     }
 
-    // The path atlas's key: the tile's size and every contour's local points.
+    // The path atlas's key: the tile's size, the fill rule and every contour's local points.
     static std::uint64_t pathKey(const PathPrimitive &p, const PathFrame &local, int w, int h)
     {
-        std::uint64_t key = hashCombine(hashValue(w), std::uint64_t(h));
+        std::uint64_t key = hashCombine(hashCombine(hashValue(w), std::uint64_t(h)), std::uint64_t(p.fillRule));
         forEachContour(p, [&](std::size_t begin, std::size_t end) {
             key = hashCombine(key, end - begin);
             for (std::size_t i = begin; i < end; ++i) {
@@ -389,6 +389,7 @@ private:
     AtlasBitmap rasterizePath(const PathPrimitive &p, const PathFrame &local, int w, int h)
     {
         m_rasterizer.reset(w, h);
+        m_rasterizer.setFillRule(p.fillRule);
         forEachContour(p, [&](std::size_t begin, std::size_t end) {
             if (end < begin + 2)
                 return;

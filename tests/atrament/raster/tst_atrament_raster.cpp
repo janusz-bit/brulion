@@ -178,6 +178,9 @@ private Q_SLOTS:
     void pathArea();
     void pathWinding();
     void pathMalformed();
+    void pathFillRule();
+    void pathPixelsTouched_data();
+    void pathPixelsTouched();
     void straightUnderline_data();
     void straightUnderline();
     void wavyUnderline();
@@ -979,6 +982,70 @@ void TestAtramentRaster::pathMalformed()
     QCOMPARE(t.at(5, 5), px(0, 255, 0, 255));
     for (const Pixel &p : t.pixels)
         QVERIFY(p.r <= p.a && p.g <= p.a && p.b <= p.a);
+}
+
+// Two squares wound the same way, one inside the other: non-zero fills the inner one, even-odd
+// leaves it a hole.
+void TestAtramentRaster::pathFillRule()
+{
+    PathPrimitive squares;
+    squares.mask = everywhere();
+    squares.color = black();
+    squares.points = {{2, 2}, {18, 2}, {18, 18}, {2, 18}, {6, 6}, {14, 6}, {14, 14}, {6, 14}};
+    squares.contourEnds = {4, 8};
+    squares.bounds = Rect::fromXYWH(2, 2, 16, 16);
+    Scene nonZero;
+    nonZero.insert(squares);
+    squares.fillRule = FillRule::EvenOdd;
+    Scene evenOdd;
+    evenOdd.insert(squares);
+    const RasterTarget filled = render(nonZero, 20, 20);
+    const RasterTarget holed = render(evenOdd, 20, 20);
+    QCOMPARE(filled.at(10, 10), px(0, 0, 0, 255));
+    QCOMPARE(holed.at(10, 10), Pixel{});
+    QCOMPARE(holed.at(4, 10), px(0, 0, 0, 255));
+    QCOMPARE(holed.at(4, 10), filled.at(4, 10));
+}
+
+// The pixels a path is evaluated at: its whole pixels inside the target, none for a path that is
+// not drawn (too few points, transparent, outside the target, a NaN).
+void TestAtramentRaster::pathPixelsTouched_data()
+{
+    PathPrimitive square;
+    square.mask = everywhere();
+    square.color = black();
+    square.points = {{2, 2}, {18, 2}, {18, 18}, {2, 18}};
+    square.bounds = Rect::fromXYWH(2, 2, 16, 16);
+    QTest::addColumn<PathPrimitive>("path");
+    QTest::addColumn<int>("touched");
+    QTest::newRow("drawn") << square << 16 * 16;
+    PathPrimitive two = square;
+    two.points.resize(2);
+    QTest::newRow("two points") << two << 0;
+    PathPrimitive clear = square;
+    clear.color = Color{0, 0, 0, 0};
+    QTest::newRow("transparent") << clear << 0;
+    PathPrimitive outside = square;
+    for (Point &pt : outside.points)
+        pt.x += 100;
+    outside.bounds = Rect::fromXYWH(102, 2, 16, 16);
+    QTest::newRow("outside the target") << outside << 0;
+    PathPrimitive nan = square;
+    nan.points[3].y = kNaN;
+    QTest::newRow("a NaN") << nan << 0;
+}
+
+void TestAtramentRaster::pathPixelsTouched()
+{
+    QFETCH(PathPrimitive, path);
+    QFETCH(int, touched);
+    Scene scene;
+    scene.insert(path);
+    RasterTarget target;
+    target.resize(20, 20);
+    RasterRenderer renderer;
+    static const Atlas atlas;
+    QCOMPARE(int(renderer.render(scene, atlas, target, white()).pixelsTouched), touched);
 }
 
 void TestAtramentRaster::straightUnderline_data()

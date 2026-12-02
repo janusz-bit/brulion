@@ -1025,32 +1025,19 @@ std::size_t draw(Context &cx, const Picture &p, const IRect &clip)
 
 // ---- Paths --------------------------------------------------------------------------------------
 
-std::size_t draw(Context &cx, const PathPrimitive &p, const IRect &clip)
+// The path's contours into `raster`, in the region's own coordinates (kept where the rasterizer's
+// slopes stay finite); contour ends clamped, the points after the last end one more contour.
+void rasterizeContours(CoverageRasterizer &raster, const PathPrimitive &p, const IRect &region)
 {
-    const std::size_t n = p.points.size();
-    if (n < 3)
-        return 0;
-    const Paint paint = paintOf(p.color);
-    if (!(paint.a > 0))
-        return 0;
-    const IRect region = pixelsCovering(p.bounds, clip);
-    if (region.isEmpty())
-        return 0;
-    for (const Point &pt : p.points) {
-        if (!std::isfinite(pt.x) || !std::isfinite(pt.y))
-            return 0;
-    }
-    const int w = region.x1 - region.x0;
-    const int h = region.y1 - region.y0;
-    CoverageRasterizer &raster = cx.scratch.rasterizer;
-    raster.reset(w, h);
-    // Region-local coordinates, kept where the rasterizer's slopes stay finite.
+    raster.reset(region.x1 - region.x0, region.y1 - region.y0);
+    raster.setFillRule(p.fillRule);
     constexpr float kFar = 1e7f;
     const float ox = float(region.x0);
     const float oy = float(region.y0);
     const auto local = [&](const Point &pt) {
         return Point{std::clamp(pt.x - ox, -kFar, kFar), std::clamp(pt.y - oy, -kFar, kFar)};
     };
+    const std::size_t n = p.points.size();
     std::size_t start = 0;
     const auto contour = [&](std::size_t end) {
         if (end >= start + 2) {
@@ -1065,9 +1052,26 @@ std::size_t draw(Context &cx, const PathPrimitive &p, const IRect &clip)
         contour(std::clamp<std::size_t>(e, start, n));
     if (start < n)
         contour(n);
+}
+
+std::size_t draw(Context &cx, const PathPrimitive &p, const IRect &clip)
+{
+    if (p.points.size() < 3)
+        return 0;
+    const Paint paint = paintOf(p.color);
+    if (!(paint.a > 0))
+        return 0;
+    const IRect region = pixelsCovering(p.bounds, clip);
+    if (region.isEmpty())
+        return 0;
+    if (!std::all_of(p.points.begin(), p.points.end(),
+                     [](const Point &pt) { return std::isfinite(pt.x) && std::isfinite(pt.y); }))
+        return 0;
+    CoverageRasterizer &raster = cx.scratch.rasterizer;
+    rasterizeContours(raster, p, region);
     std::vector<float> &cov = cx.scratch.coverage;
     raster.accumulate(cov);
-
+    const int w = region.x1 - region.x0;
     for (int y = region.y0; y < region.y1; ++y)
         blendAlpha(cx.row(y) + region.x0, w, paint, cov.data() + std::size_t(y - region.y0) * std::size_t(w));
     return region.area();

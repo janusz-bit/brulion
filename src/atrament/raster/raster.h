@@ -16,7 +16,7 @@
 //   ColorSprite       the Color atlas tile scaled into the bounds (bilinear), × opacity
 //   Picture           the image (or its source rect) scaled into the bounds, bilinear, clipped to
 //                     the rounded corners, × opacity, optionally grey
-//   PathPrimitive     non-zero fill of the contours (base/coverage.h), anti-aliased
+//   PathPrimitive     the contours filled by its rule (non-zero or even-odd, base/coverage.h), anti-aliased
 //   Underline         straight (a rectangle `thickness` high at the bottom of the bounds) or wavy
 //                     (a sine of period ~4×thickness, amplitude filling the bounds' height)
 //

@@ -39,6 +39,7 @@ class TestAtramentGpuFrame : public QObject {
 
 private Q_SLOTS:
     void rowsOfTextMakeTwoBatches();
+    void aPathsFillRuleIsItsOwnTile();
     void overlappingPrimitivesKeepTheirOrder();
     void aPrimitiveJoinsPastWhatItDoesNotTouch();
     void differentTexturesStayApart();
@@ -95,6 +96,37 @@ void TestAtramentGpuFrame::aPrimitiveJoinsPastWhatItDoesNotTouch()
     QCOMPARE(kinds(frame), (std::vector<GpuKind>{GpuKind::Quad, GpuKind::Sprite, GpuKind::Quad}));
     QCOMPARE(frame.batches[0].count, 2u);
     QCOMPARE(frame.batches[2].count, 1u);
+}
+
+// The same path filled non-zero and even-odd: two coverages, so two tiles of the path atlas; each
+// drawn again finds its own.
+void TestAtramentGpuFrame::aPathsFillRuleIsItsOwnTile()
+{
+    PathBuilder b;
+    for (const float inset : {0.0f, 8.0f}) {
+        b.moveTo({4 + inset, 4 + inset});
+        b.lineTo({36 - inset, 4 + inset});
+        b.lineTo({36 - inset, 36 - inset});
+        b.lineTo({4 + inset, 36 - inset});
+        b.close();
+    }
+    const PathPrimitive nonZero = std::move(b).build(black(), everywhere());
+    PathPrimitive evenOdd = nonZero;
+    evenOdd.fillRule = FillRule::EvenOdd;
+    Atlas atlas(64);
+    GpuFrameBuilder builder;
+    const auto draw = [&](const PathPrimitive &p) {
+        Scene scene;
+        scene.insert(p);
+        builder.build(scene, atlas, 40, 40);
+    };
+    draw(nonZero);
+    QCOMPARE(builder.pathAtlas().tileCount(), std::size_t(1));
+    draw(evenOdd);
+    QCOMPARE(builder.pathAtlas().tileCount(), std::size_t(2));
+    draw(nonZero);
+    draw(evenOdd);
+    QCOMPARE(builder.pathAtlas().tileCount(), std::size_t(2));
 }
 
 // Glyphs of two atlas pages: a batch per page, however far apart.

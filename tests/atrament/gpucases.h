@@ -439,6 +439,20 @@ inline void paths(const Compare &compare)
     ring.arcTo({120, 40}, 18, 2 * std::numbers::pi_v<float>, 0); // a hole, the other way round
     ring.close();
     scene.insert(std::move(ring).build(Color{0.1f, 0.3f, 0.9f, 0.7f}, everywhere()));
+    // A five-pointed star as one contour crossing itself, even-odd: its middle a hole.
+    PathBuilder pentagram;
+    for (int i = 0; i < 5; ++i) {
+        const float a = float(i) * 4 * std::numbers::pi_v<float> / 5 - std::numbers::pi_v<float> / 2;
+        const Point p{60.2f + 26 * std::cos(a), 92.4f + 26 * std::sin(a)};
+        if (i == 0)
+            pentagram.moveTo(p);
+        else
+            pentagram.lineTo(p);
+    }
+    pentagram.close();
+    PathPrimitive holed = std::move(pentagram).build(rgb(0x206040), everywhere());
+    holed.fillRule = FillRule::EvenOdd;
+    scene.insert(holed);
     PathBuilder curve;
     curve.moveTo({170, 10});
     curve.cubicTo({260, 0}, {250, 90}, {180, 70});

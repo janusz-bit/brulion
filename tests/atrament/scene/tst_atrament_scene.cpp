@@ -363,6 +363,9 @@ void TestAtramentScene::damageOfEveryKind()
     PathPrimitive moved = path;
     moved.points[2] = {106, 10};
     QCOMPARE(sceneDamage(before, sceneOf({shadow, glyph, emoji, picture, moved, underline})), path.bounds);
+    PathPrimitive evenOdd = path;
+    evenOdd.fillRule = FillRule::EvenOdd;
+    QCOMPARE(sceneDamage(before, sceneOf({shadow, glyph, emoji, picture, evenOdd, underline})), path.bounds);
     Underline wavy = underline;
     wavy.wavy = true;
     QCOMPARE(sceneDamage(before, sceneOf({shadow, glyph, emoji, picture, path, wavy})), underline.bounds);
