@@ -41,6 +41,17 @@ Item {
     function waitFor(ready: bool): void {
         test.stepDone = ready
     }
+    /// The new look at night: surfaces part by shade, no hairlines (DESIGN.md "The No Hairline Rule").
+    readonly property bool nightNewLook: Theme.newLook && Theme.dark
+    /// The tool bar shown: above the board, at the bottom on a phone.
+    function toolbar(): Item {
+        const top = DevTest.findShown(test.canvasView, "canvasToolbar")
+        return top !== null ? top : DevTest.findShown(test.canvasView, "canvasToolbarBottom")
+    }
+    function inBar(name: string): Item {
+        const bar = test.toolbar()
+        return bar !== null ? DevTest.findItem(bar, name) : null
+    }
     function part(name: string): rect {
         test._rect = test.list.viewPartRect(test.firstRow(name), name)
         return test._rect
@@ -72,6 +83,26 @@ Item {
         if (test.at()) {
             const w = test.part("group").width
             test.check(w > test.widthBefore * 1.3, "the group follows the board's zoom: " + test.widthBefore + " → " + w)
+            test.board.selectMode = true
+        }
+        if (test.at()) {
+            // The chrome around the board (DESIGN.md, Nocny 2): the bar without its hairline at night,
+            // the zoom in mono, the selection's floating bar parted by shade, a chosen tool in ink.
+            console.log("canvas chrome: newLook " + Theme.newLook + ", dark " + Theme.dark)
+            const hairline = test.inBar("canvasToolbarHairline")
+            test.check(hairline !== null && hairline.visible === !test.nightNewLook,
+                       "the tool bar's hairline only where the new look's night does not drop it")
+            const zoom = test.inBar("canvasZoom")
+            test.check(zoom !== null && (DevTest.fontFamily(zoom) === Theme.fontMono) === Theme.newLook,
+                       "the zoom in mono in the new look")
+            const bubble = DevTest.findItem(test.canvasView, "canvasSelectionBubble") 
+            test.check(bubble !== null && DevTest.valueAt(bubble, "border.width") === (test.nightNewLook ? 0 : 1),
+                       "the selection's floating bar parted by shade at night in the new look")
+            const select = test.inBar("canvasSelectMode") as BIconButton
+            test.check(!Theme.touchUi || select !== null && select.checked
+                       && Qt.colorEqual(select.iconColor, Theme.newLook ? Theme.fg : Theme.link),
+                       "\"Select several\" chosen in ink in the new look, the link's colour in the old")
+            test.board.selectMode = false
         }
     }
 

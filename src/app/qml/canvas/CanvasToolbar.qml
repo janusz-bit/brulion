@@ -32,6 +32,11 @@ Rectangle {
     function openAdd(): void { addMenu.popup(addButton, 0, bar.atBottom ? -addMenu.implicitHeight : addButton.height) }
 
     Rectangle {
+        // The hairline to the board; none in the new look at night (DESIGN.md "The No Hairline
+        // Rule": the bar on Layer 3 parts from the board by shade). By day Layer 3 is too close to the
+        // cool paper: it stays.
+        objectName: "canvasToolbarHairline"
+        visible: !(Theme.newLook && Theme.dark)
         anchors.left: parent.left
         anchors.right: parent.right
         y: bar.atBottom ? 0 : parent.height - 1
@@ -49,6 +54,8 @@ Rectangle {
         anchors.verticalCenter: parent.verticalCenter
         focusPolicy: Qt.NoFocus
         toolTipBelow: !bar.atBottom
+        // A chosen mode in ink on its selected layer in the new look (never the links' blue).
+        checkedInk: Theme.newLook
     }
 
     Flickable {
@@ -154,6 +161,8 @@ Rectangle {
                 variant: "ghost"
                 size: "small"
                 text: Math.round(bar.board.zoom * 100) + " %"
+                // A number: in mono in the new look (DESIGN.md "The Three Voices Rule").
+                font.family: Theme.newLook ? Theme.fontMono : Theme.fontUi
                 onClicked: bar.board.setZoom(1)
             }
             BarButton {

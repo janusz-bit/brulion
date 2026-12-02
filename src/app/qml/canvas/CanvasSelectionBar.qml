@@ -52,11 +52,14 @@ Item {
     BShadow { target: bubble; level: 2 }
     Rectangle {
         id: bubble
+        objectName: "canvasSelectionBubble"
         width: buttons.width + 2 * Theme.space1
         height: buttons.height + 2 * Theme.space1
         radius: Theme.radiusLg
         color: Theme.bgElevated
-        border.width: 1
+        // Floating on Layer 3: parted from the board by shade alone in the new look at night (DESIGN.md
+        // "The No Hairline Rule"); by day the line stays (Layer 3 is too close to the cool paper).
+        border.width: Theme.newLook && Theme.dark ? 0 : 1
         border.color: Theme.border
 
         Row {
