@@ -2216,7 +2216,9 @@ void checkRowsAndMenus(QQuickWindow *window, AppController *app, const Check &ch
         openMenuOn(dot);
         check(waitFor([&] { return openMenus(window) == 1; }) && controller->property("zoomBlock").toInt() < 0,
               "a long press or right-click on a bullet opens the block menu (and does not zoom)");
-        check(findShown(window->contentItem(),
+        // The item of a submenu is made by the menu's delegate when the menu opens; on a loaded
+        // runner (the Windows release job) it can arrive after the menu itself is already open.
+        check(waitShown(window->contentItem(),
                         [](QQuickItem *item) {
                             const auto *sub = item->property("subMenu").value<QObject *>();
                             return sub && sub->objectName() == u"copyLinkMenu";
