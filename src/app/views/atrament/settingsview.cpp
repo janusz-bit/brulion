@@ -281,6 +281,15 @@ ButtonTone buttonTone(const SettingsLook &look, ButtonVariant variant)
 
 } // namespace
 
+// The focused control's ring while the keys move the focus (focusRow, Tab); none after a press.
+at::Div::StyleRefinement SettingsView::focusRingStyle() const
+{
+    return [self = this, c = m_look.focusRing](at::Style &s) {
+        if (self->m_keysRing)
+            ring(s, c);
+    };
+}
+
 // A button after a row's control: its words by their keys.
 constexpr std::pair<const char *, QString SettingExtra::*> kExtraWords[] = {{"key", &SettingExtra::key},
                                                                             {"label", &SettingExtra::label}};
@@ -465,7 +474,7 @@ at::Div SettingsView::button(int row, const SettingButton &b)
             .disabled(r.disabled)
             .opacity(r.disabled ? 0.5f : 1.0f)
             .trackFocus(m_focus[std::size_t(row)])
-            .focused([c = m_look.focusRing](at::Style &s) { ring(s, c); })
+            .focused(focusRingStyle())
             .role(at::Role::Button)
             .ariaLabel(u16View(b.text))
             .ariaDescription(u16View(r.description))
@@ -709,7 +718,7 @@ at::Div SettingsView::choiceControl(int row, const SettingChoice &choice, at::Co
             .opacity(disabled ? 0.5f : 1.0f)
             .flexGrow(1)
             .trackFocus(m_focus[std::size_t(row)])
-            .focused([c = m_look.focusRing](at::Style &s) { ring(s, c); });
+            .focused(focusRingStyle());
 }
 
 // The row's control (a heading has none): a choice of segments, a button; a switch is its row.
@@ -936,7 +945,7 @@ at::AnyElement SettingsView::swatches(int row, const SettingSwatches &s, at::Con
                     .role(at::Role::Group)
                     .ariaLabel(u16View(r.title))
                     .trackFocus(m_focus[std::size_t(row)])
-                    .focused([c = m_look.focusRing](at::Style &st) { ring(st, c); })
+                    .focused(focusRingStyle())
                     .onKeyDown([self, key, values, selected](const at::KeyDownEvent &e, at::Window &w, at::App &) {
                         const int to = e.keystroke.modifiers.any()
                                                ? -1
@@ -973,7 +982,7 @@ at::AnyElement SettingsView::switchRow(int row, const SettingSwitch &sw, at::Con
             .relative()
             .rounded(m_look.radius)
             .trackFocus(m_focus[std::size_t(row)])
-            .focused([c = m_look.focusRing](at::Style &s) { ring(s, c); })
+            .focused(focusRingStyle())
             .child(m_parts.tracker(row, Part::Row, true))
             .child(m_parts.tracker(row, Part::Text, false))
             .child(m_parts.tracker(row, Part::Control, false));
@@ -1199,6 +1208,11 @@ at::AnyElement SettingsView::render(at::Window &window, at::Context<SettingsView
             .textColor(m_look.text)
             .when(!m_look.uiFamily.empty(), [this](at::Div &&d) { return std::move(d).fontFamily(m_look.uiFamily); })
             .trackFocus(m_root)
+            // (The focus ring is the keyboard's: a key shows it, a press of the mouse or a finger
+            // hides it — a tap focuses the control it toggles, and it stayed ringed on a phone.)
+            .captureKeyDown([self](const at::KeyDownEvent &, at::Window &, at::App &) { self->m_keysRing = true; })
+            .onMouseDown(at::MouseButton::Left,
+                         [self](const at::MouseDownEvent &, at::Window &, at::App &) { self->m_keysRing = false; })
             .onKeyDown([id](const at::KeyDownEvent &e, at::Window &w, at::App &a) {
                 bool handled = false;
                 a.updateEntity<SettingsView>(id, [&](SettingsView &v, at::Context<SettingsView> &c) {

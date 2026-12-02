@@ -217,6 +217,7 @@ private Q_SLOTS:
     void multilineField();
     void passwordField();
     void bandAsTallAsTheTheme();
+    void tappedRowLeavesNoRingNorShade();
 };
 
 // The rows as they come in: each kind's control and its values.
@@ -1185,6 +1186,42 @@ void TestAtramentSettings::disabledChoiceAsksNothing()
     QVERIFY(h.node(at::Role::TabList, u"Sprawdzaj")->states.disabled);
     h.tw.simulateClick(fifteen->bounds.center());
     QVERIFY(h.actions.isEmpty());
+}
+
+// A finger's tap on a switch row (a phone): it toggles, and once lifted the row is as before — no
+// focus ring (the keyboard's, light blue) around it nor a hover or pressed shade left on it (a phone
+// showed "Numery linii w blokach kodu" lit across its width after a tap). Tab still rings it.
+void TestAtramentSettings::tappedRowLeavesNoRingNorShade()
+{
+    const at::Color ringColour = at::rgb(0x4aa3ff), hover = at::rgb(0x123456), pressed = at::rgb(0x234567);
+    QVariantMap look = generalLook();
+    look.insert(u"touch"_s, true);
+    look.insert(u"focusRing"_s, QColor(u"#4aa3ff"_s));
+    look.insert(u"hover"_s, QColor(u"#123456"_s));
+    look.insert(u"pressed"_s, QColor(u"#234567"_s));
+    Harness h(look, {412, 800});
+    const at::Rect row = h.part(1, SettingsView::Part::Row);
+    QVERIFY(row.width() > 0);
+    QVERIFY(h.tw.simulateTap(row.center()));
+    h.tw.settle();
+    QCOMPARE(h.actions.value(0), u"toggle key=motion on=true"_s);
+    const auto painted = [&h](at::Color c) {
+        int n = 0;
+        for (const at::Primitive &p : h.tw.lastScene()->primitives()) {
+            if (const auto *q = std::get_if<at::Quad>(&p); q && q->background.color == c)
+                ++n;
+            if (const auto *sh = std::get_if<at::Shadow>(&p); sh && sh->color == c)
+                ++n;
+        }
+        return n;
+    };
+    QCOMPARE(painted(ringColour), 0);
+    QCOMPARE(painted(hover), 0);
+    QCOMPARE(painted(pressed), 0);
+    // The keys move the focus: the ring again.
+    h.tw.simulateKeystrokes(u"tab");
+    h.tw.settle();
+    QVERIFY(painted(ringColour) > 0);
 }
 
 QTEST_GUILESS_MAIN(TestAtramentSettings)

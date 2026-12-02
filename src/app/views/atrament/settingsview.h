@@ -237,6 +237,7 @@ public:
     void revealRow(int row, atrament::Context<SettingsView> &cx);
 
 private:
+    atrament::Div::StyleRefinement focusRingStyle() const;
     void noteFocus(atrament::Window &window);
     atrament::Div card(atrament::Context<SettingsView> &cx);
     atrament::AnyElement rowElement(int row, atrament::Context<SettingsView> &cx);
@@ -295,6 +296,7 @@ private:
     std::map<QString, FieldInput> m_fields;
     atrament::App *m_app = nullptr; // (the fields' entities read outside a context)
     int m_focusedRow = -1;
+    bool m_keysRing = true; // the focus ring shown: the keys moved the focus last, not a press
     float m_toldHeight = -1;
     float m_viewWidth = 0; // the window's, for the swatches' even lines
     PartRecorder<Part> m_parts;
