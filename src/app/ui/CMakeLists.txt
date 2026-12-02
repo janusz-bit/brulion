@@ -95,7 +95,7 @@ brulion_set_warnings(brulion_ui_files)
 # (QHighDpiScaling: Qt6::GuiPrivate). A static library so that tests/app/tst_uiscale checks the
 # choices without the app.
 qt_add_library(brulion_ui_scale STATIC
-    uiscale.h uiscale.cpp
+    uiscale.h uiscale.cpp uiscale_choices.cpp
 )
 target_include_directories(brulion_ui_scale PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(brulion_ui_scale PUBLIC Qt6::Core Qt6::Gui PRIVATE Qt6::GuiPrivate)

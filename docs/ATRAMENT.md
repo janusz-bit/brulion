@@ -3746,7 +3746,10 @@ AppSettings links for `cleanInterfaceScale`). Much of the rest comes through AUT
 library (E1 again): linked for any QObject of its library, it pulls every class with a moc there. The
 first such cut: FakeEditorHost, the editor's test double, keeps its moc in its own file
 (`#include "moc_fakeeditorhost.cpp"`), so the model's moc file no longer pulls it — 148 → 125
-symbols (QTextDocument, QPainterPath and the gradients gone, QPainter 18 → 11). Next by the same
+symbols (QTextDocument, QPainterPath and the gradients gone, QPainter 18 → 11). Then the interface
+scale's pure choices in their own file (`ui/uiscale_choices.cpp`: AppSettings links only them, not
+uiscale.cpp's QHighDpiScaling and windows) — 125 → 120 (QWindowSystemInterface and QHighDpiScaling
+gone). Next by the same
 measure: the moc files of brulion_content (→ PageTools → Workspace), brulion_pdfview (→ the PDF
 viewer's model), core sync, backup and github.
 
