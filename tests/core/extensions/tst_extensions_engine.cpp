@@ -804,6 +804,37 @@ private Q_SLOTS:
         QVERIFY(engine->memoryUsed() < (32ll << 20));
     }
 
+    void aSlowCycleAfterRunningOutOfMemory()
+    {
+        // A call that runs out of memory ends with the engine collecting all: the heap shrinks
+        // from the limit to what the extensions keep. A call after it whose GC marks slowly (its
+        // allocations far apart) has the GC's next start computed from a heap smaller than at the
+        // end of the GC's last cycle — growth Luau's getheaptrigger took as an unsigned
+        // difference, near 2^64, then a double outside int64's range (the sanitizers' build in
+        // CI, 2026-12-01; Luau's fix, DFFlag::LuauGcHeapShrinkFix, on: 3rdparty/luau/CMakeLists.txt).
+        LOAD_OK(ext(u"sterta"_s, uR"lua(
+            b.command("bomba", function()
+                local t, i = {}, 0 while true do i += 1 t[i] = string.rep('x', 1024) .. i end
+            end)
+            b.command("powoli", function()
+                local keep = {}
+                for i = 1, 2000 do keep[i] = {} end -- (at once: the GC's next cycle starts)
+                for i = 1, 300 do -- (a kilobyte half a millisecond apart: it marks slowly)
+                    table.insert(keep, string.rep('ż', 500) .. i)
+                    local t0 = os.clock()
+                    while os.clock() - t0 < 0.0005 do end
+                end
+                return #keep
+            end)
+        )lua"_s));
+        engine->setLimits(Limits{brulion::test::kRoomyMs, engine->memoryUsed() + (4ll << 20)});
+        QCOMPARE(engine->runCommand(u"sterta"_s, u"bomba"_s, {}).status, Status::OutOfMemory);
+        engine->setLimits(kRoomy);
+        const Result r = engine->runCommand(u"sterta"_s, u"powoli"_s, {});
+        QVERIFY2(r.ok(), qPrintable(r.error));
+        QCOMPARE(r.value.toLongLong(), 2300);
+    }
+
     void escapes()
     {
         LOAD_OK(ext(u"ucieczki"_s, uR"lua(

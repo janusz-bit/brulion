@@ -23,7 +23,9 @@ LUAU_FLAGVERSION(LuauGcTraceUdata, 4)
 LUAU_FASTFLAG(LuauFastpcall)
 LUAU_FASTFLAG(LuauCoroutineFinally)
 LUAU_FASTFLAG(LuauFrozenMetaButterfly)
-LUAU_DYNAMIC_FASTFLAGVARIABLE(LuauGcHeapShrinkFix, false)
+// Brulion: on (upstream ships it off) — the GC trigger after a heap that shrank took the growth as
+// an unsigned difference near 2^64, then a double outside int64_t's range (UBSan in CI).
+LUAU_DYNAMIC_FASTFLAGVARIABLE(LuauGcHeapShrinkFix, true)
 
 /*
  * Luau uses an incremental non-generational non-moving mark&sweep garbage collector.

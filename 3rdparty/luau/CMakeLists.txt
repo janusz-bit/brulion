@@ -10,6 +10,10 @@
 #     numbers are read with '.' whatever the C locale (Qt sets it from the environment; with a
 #     Polish locale Luau's own strtod failed on 82.5 — "Malformed number"); string.format's %f / %g
 #     write '.' too (VM/src/lstrlib.cpp).
+#   * VM/src/lgc.cpp: DFFlag::LuauGcHeapShrinkFix on — a GC cycle started after a call that ran out
+#     of memory (the heap shrunk to what the extensions keep) computed its trigger from a negative
+#     growth taken as unsigned: a double outside int64_t's range, undefined behaviour (UBSan in CI,
+#     tst_extensions_hostile; tst_extensions_engine aSlowCycleAfterRunningOutOfMemory).
 #
 # One static library; warnings are disabled for this third-party code (Brulion's -Werror never
 # applies to it). Errors are setjmp/longjmp (LUA_USE_LONGJMP=1) on every platform: the browser's Qt
