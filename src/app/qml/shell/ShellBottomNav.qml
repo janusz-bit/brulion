@@ -106,10 +106,9 @@ Rectangle {
     Accessible.name: qsTr("Navigation")
 
     /// A view's item is current: its view is shown (the Journal's: a day too, Tags': a tag; Agenci's:
-    /// Code mode, as the rail's).
+    /// Code mode's view, as the rail's — Settings opened from Code mode keep the mode, not the item).
     function isCurrent(id: string): bool {
         return id === nav.view || (id === "journals" && nav.view === "journal") || (id === "tags" && nav.view === "tag")
-                || (id === "code" && AppSettings.appMode === "code")
     }
     /// The bar drawn by Atrament (docs/ATRAMENT.md step 12, the shell's first slice; Settings →
     /// Editor, AppSettings.viewsAtrament, or `--atrament-views`): ShellBottomNavAtrament in the

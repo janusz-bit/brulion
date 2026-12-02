@@ -11663,6 +11663,17 @@ void checkAppearance(QQmlApplicationEngine *engine, QQuickWindow *window, AppCon
                 app->navigate({{u"view"_s, u"code"_s}});
                 waitFor([&] { return app->currentView() == u"code"_s; });
             }
+            // Settings opened from there keep Code mode, but the rail says where you are. (After the
+            // panel's checks: back in Code mode its panel slides in again, its buttons moving.)
+            app->navigate({{u"view"_s, u"settings"_s}});
+            check(waitFor([&] {
+                      QQuickItem *button = shownItem(u"railAgents"_s);
+                      return app->currentView() == u"settings"_s && settings->appMode() == u"code"_s && button
+                             && !button->property("selected").toBool();
+                  }),
+                  "Settings opened in Code mode: Agenci is not the rail's selected view");
+            app->navigate({{u"view"_s, u"code"_s}});
+            waitFor([&] { return app->currentView() == u"code"_s; });
             QQuickItem *calendar = shownItem(u"sidebarNav_calendar"_s);
             check(calendar && activate(calendar)
                           && waitFor([&] { return settings->appMode() == u"notes"_s && app->currentView() == u"calendar"_s; }),
@@ -11906,6 +11917,17 @@ void checkAppearance(QQmlApplicationEngine *engine, QQuickWindow *window, AppCon
                       return settings->appMode() == u"code"_s && agents && agents->property("current").toBool();
                   }),
                   "Agenci opens Code mode and is current there");
+            // Settings opened from there keep Code mode (the route decides the mode only for the
+            // notebook's views and Code's), but the pill says where you are: no Agenci there.
+            app->navigate({{u"view"_s, u"settings"_s}});
+            check(waitFor([&] {
+                      QQuickItem *tab = shownItem(u"bottomNav_code"_s);
+                      return app->currentView() == u"settings"_s && settings->appMode() == u"code"_s && tab
+                             && !tab->property("current").toBool();
+                  }),
+                  "Settings opened in Code mode: Agenci is not the pill's current tab");
+            app->navigate({{u"view"_s, u"code"_s}});
+            waitFor([&] { return app->currentView() == u"code"_s; });
             const QString newConversation = QCoreApplication::translate("ShellBottomNav", "New conversation");
             pillCapture = shownItem(u"bottomNavCapture"_s);
             check(bar && bar->property("captureLabel").toString() == newConversation && pillCapture

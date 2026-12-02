@@ -357,7 +357,9 @@ Item {
                         label: qsTr("Agents")
                         shortName: qsTr("Agents", "the drawer's short name of the agents' destination")
                         iconName: "sparkles"
-                        selected: AppSettings.appMode === "code"
+                        // (Code mode's view, not the mode: Settings opened from Code mode keep the
+                        // mode, and the rail shows where you are.)
+                        selected: rail.routeView === "code"
                         onClicked: {
                             AppSettings.appMode = "code"
                             rail.navigated()
