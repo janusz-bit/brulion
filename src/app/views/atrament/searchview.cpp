@@ -181,6 +181,9 @@ at::AnyElement SearchResultsView::render(at::Window &window, at::Context<SearchR
             .sizeFull()
             .flexCol()
             .bg(m_look.background)
+            // (The words with no colour of their own — the recent searches, "Clear" — in the look's ink:
+            // the default was black, unseen on the night's ground.)
+            .textColor(m_look.text)
             .when(!family.empty(), [family](at::Div &&d) { return std::move(d).fontFamily(family); })
             .child(m_look.idle ? renderRecent()
                                : at::AnyElement(at::list(u"results", m_rows.heights(),

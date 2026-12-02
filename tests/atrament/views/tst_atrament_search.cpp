@@ -208,6 +208,7 @@ private Q_SLOTS:
     void hoverAndCaptionIcons();
     void farResultRevealedAndRestyled();
     void recentSearchesWhileIdle();
+    void recentSearchesInTheLooksInk();
     void pressedRowShown();
     void newLookExcerptRenderedLikeTheNote();
     void newLookMatchesBoldOutsideChipsInTheAccent();
@@ -487,6 +488,22 @@ void TestAtramentSearch::recentSearchesWhileIdle()
     h.tw.settle();
     QVERIFY(!h.dump().contains(u"Recent searches"_s));
     QVERIFY(h.dump().contains(u"Remont mieszkania"_s));
+}
+
+// The recent searches' words in the look's ink (a phone at night: they were drawn in the default
+// colour, black on the night's ground, so only the history icons showed).
+void TestAtramentSearch::recentSearchesInTheLooksInk()
+{
+    Harness h;
+    const SearchLook look = SearchLook::fromMap({{u"recent"_s, QStringList{u"remont"_s, u"żółw"_s}},
+                                                 {u"idle"_s, true},
+                                                 {u"background"_s, QColor(u"#000000"_s)},
+                                                 {u"text"_s, QColor(u"#e8e6e3"_s)}});
+    h.view.update(h.app, [&](SearchResultsView &v, at::Context<SearchResultsView> &cx) { v.setLook(look, cx); });
+    h.tw.settle();
+    // "remont", "żółw" and "Clear": every glyph of theirs in the look's text colour.
+    const int inInk = h.glyphs(at::rgb(0xe8e6e3));
+    QVERIFY2(inInk >= int(u"remontżółwClear"_s.size()), qPrintable(QString::number(inInk)));
 }
 
 // A row held down shows the delegate's pressed background (Theme.bgPressed), gone on release.
