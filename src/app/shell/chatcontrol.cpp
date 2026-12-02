@@ -133,6 +133,8 @@ ChatControl::ChatControl(Workspace *workspace, QObject *parent)
     connect(m_chats, &WorkspaceChats::questionsChanged, this, turns);
     connect(m_chats, &WorkspaceChats::queueChanged, this, turns);
     connect(m_chats, &WorkspaceChats::agentsChanged, this, turns);
+    // (A turn's changed files settle as it ends: the rows' `changed`.)
+    connect(m_chats, &WorkspaceChats::changesChanged, this, &ChatControl::liveChanged);
     connect(m_chats, &WorkspaceChats::written, this, [this](const QString &path) {
         m_activity.insert(path.toLower(), ++m_activitySerial);
         liveChanged();
@@ -1161,6 +1163,7 @@ acp::RemoteChat ChatControl::liveRow(const QString &path)
     c.messages = f.messages;
     c.waiting = int(m_chats->queued(path).size());
     c.held = c.waiting > 0 && m_chats->queueHeld(path);
+    c.changed = m_chats->changedFiles(path);
     if (!c.active()) {
         for (const auto &[ended, at] : recentlyEnded()) {
             if (ended.compare(path, Qt::CaseInsensitive) == 0) {

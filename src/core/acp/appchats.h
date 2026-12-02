@@ -99,6 +99,9 @@ struct RemoteChat {
     int waiting = 0;  ///< messages written while it runs, waiting for its turn to end
     bool held = false; ///< they wait for chats/resume: the turn before them stopped or failed
     QString ended;    ///< when its turn ended, ISO ("" one that runs)
+    /// The files its last turn changed there, as its change card lists them (notes and files the
+    /// agent wrote; Undo there): a count, 0 none.
+    int changed = 0;
     bool active() const { return state == u"running" || state == u"queued" || state == u"asking"; }
     friend bool operator==(const RemoteChat &, const RemoteChat &) = default;
 };

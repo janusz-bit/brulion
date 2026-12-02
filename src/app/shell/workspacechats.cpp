@@ -610,6 +610,7 @@ QList<acp::RemoteChat> WorkspaceChats::ownChats() const
         c.name = QFileInfo(path).completeBaseName();
         c.partner = partnerOf(path);
         c.partnerName = partnerLabel(c.partner);
+        c.changed = changedFiles(path);
         return c;
     };
     for (const ChatTurn *t : std::as_const(m_turns)) {
@@ -726,6 +727,11 @@ void WorkspaceChats::setApprovals(const QString &path, const QString &mode)
 QVariantList WorkspaceChats::changes(const QString &path, int) const
 {
     return m_agents->changes(path);
+}
+
+int WorkspaceChats::changedFiles(const QString &path) const
+{
+    return m_agents->changedFiles(path);
 }
 
 QString WorkspaceChats::undoChanges(const QString &path)

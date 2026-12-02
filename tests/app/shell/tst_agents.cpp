@@ -1961,9 +1961,24 @@ private Q_SLOTS:
         QCOMPARE(change.value(u"oldText"_s).toString(), dom);
         QVERIFY(change.value(u"known"_s).toBool());
         QVERIFY(change.value(u"existed"_s).toBool());
+        // The user's other devices are told how many (the app's conversations: chatLive's `changed`).
+        const auto changedThere = [&ws, &path] {
+            ChatControl control(ws.get());
+            const auto a = ask(control, u"chatLive"_s, {});
+            const std::optional<acp::RemoteChats> live = acp::RemoteChats::fromJson(a->result);
+            if (!a->done || !live)
+                return -1;
+            for (const acp::RemoteChat &row : live->chats) {
+                if (row.path == path)
+                    return row.changed;
+            }
+            return -1;
+        };
+        QCOMPARE(changedThere(), 1);
         QVERIFY(!chats->undoChanges(path).isEmpty());
         QCOMPARE(ws->read(u"Dom.md"_s), dom);
         QVERIFY(chats->changes(path).isEmpty());
+        QCOMPARE(changedThere(), 0);
 
         // A change it asked for (a new file): undone to the trash.
         chats->setApprovals(path, u"edits"_s);

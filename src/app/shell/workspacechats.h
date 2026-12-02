@@ -694,6 +694,8 @@ public:
     /// The files the last turn of `path` changed ({path, oldText, newText, existed, exists, known};
     /// WorkspaceAgents::changes). `serial`: changesSerial.
     Q_INVOKABLE QVariantList changes(const QString &path, int serial = 0) const;
+    /// How many files changes() lists (another device's list of threads says it).
+    int changedFiles(const QString &path) const;
     /// Puts them back as they were before that turn: what it did, in words (a toast's).
     Q_INVOKABLE QString undoChanges(const QString &path);
     Q_INVOKABLE void forgetChanges(const QString &path);

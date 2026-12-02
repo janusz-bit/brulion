@@ -373,6 +373,8 @@ public:
     /// another program's changes while the turn runs a command (notesChanging()); kept until its
     /// next turn starts (in memory). [] none — or the agent is on another computer.
     QVariantList changes(const QString &path) const;
+    /// How many files changes() lists (without their texts).
+    int changedFiles(const QString &path) const { return int(m_changes.value(path).size()); }
     /// The notebook's files are about to change (Workspace::onVaultChanged, before the index takes
     /// their new text): another program's changes while a turn runs a command — a shell command of
     /// the agent names no file (Claude Code's Bash) — are that turn's changes, their text before

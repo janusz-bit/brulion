@@ -152,7 +152,7 @@ QVariant DeviceThreads::threadData(const DeviceSnapshot &d, const acp::RemoteCha
     case StateRole: return stateOf(c);
     case WaitingForYouRole: return c.state == u"asking";
     case StatusRole: return statusOf(c);
-    case ChangedFilesRole: return 0; // (not told by the hosts yet)
+    case ChangedFilesRole: return c.changed;
     case UpdatedRole: return c.active() ? d.lastSeen : endedAt(c);
     case AgentNameRole: return c.partnerName;
     default: return {};

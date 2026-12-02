@@ -3,8 +3,8 @@ import Brulion
 
 // AgentsThreadRow — a thread of Agenci's "Czeka na Ciebie" / "Pracują" in the new look (a row of
 // Workspace.activeThreads or of a device opened in "Urządzenia": DeviceThreads' roles): its title, a
-// meta line in the mono face naming its device, its project and its state ("laptop · sklep ·
-// pracuje"), a spinner while it runs, a violet "Czeka na Ciebie" chip while it asks. A click opens
+// meta line in the UI's font naming its device, its project, its state and the files its last turn
+// changed ("laptop · sklep · zakończony · 2 pliki"), a spinner while it runs, a violet "Czeka na Ciebie" chip while it asks. A click opens
 // it where it lives (the chat view, or Code mode for a thread of a project).
 BListItem {
     id: row
@@ -19,6 +19,7 @@ BListItem {
     required property string state
     required property bool waitingForYou
     required property string status
+    required property int changedFiles
     /// Shown in its section (the list's Repeater gives every active thread to both sections).
     property bool shown: true
     /// The "Czeka na Ciebie" chip while it asks (not in that section itself: its heading says so).
@@ -40,7 +41,8 @@ BListItem {
     }
     function metaText(): string {
         const where = row.thisDevice ? qsTr("this device") : row.deviceName
-        return row.project !== "" ? where + " · " + row.project + " · " + row.stateText() : where + " · " + row.stateText()
+        const what = row.project !== "" ? where + " · " + row.project + " · " + row.stateText() : where + " · " + row.stateText()
+        return row.changedFiles > 0 ? what + " · " + qsTr("%n file(s)", "changed by the thread's last turn", row.changedFiles) : what
     }
 
     objectName: "agentsThread_" + row.title

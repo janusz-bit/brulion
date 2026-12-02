@@ -114,6 +114,8 @@ QJsonObject toJson(const RemoteChat &c)
         o.insert(u"waiting"_s, c.waiting);
     if (c.held)
         o.insert(u"held"_s, true);
+    if (c.changed > 0)
+        o.insert(u"changed"_s, c.changed);
     return o;
 }
 
@@ -137,6 +139,7 @@ std::optional<RemoteChat> remoteChatFromJson(const QJsonObject &o)
     c.messages = count(o, "messages"_L1);
     c.waiting = count(o, "waiting"_L1);
     c.held = o.value(u"held"_s).toBool() && c.waiting > 0;
+    c.changed = count(o, "changed"_L1);
     if (c.name.isEmpty())
         c.name = c.path.section(u'/', -1).chopped(3);
     return c;

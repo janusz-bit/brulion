@@ -50,6 +50,7 @@ QList<DeviceSnapshot> sample()
     phone.kind = acp::DeviceKind::Phone;
     phone.scopes = acp::Scope::See | acp::Scope::Steer;
     phone.chats[1].question = u"Dodać przypomnienie?"_s;
+    phone.chats[2].changed = 2; // ("Nowszy": its last turn changed two files there)
     DeviceSnapshot nixos = device(u"http://nixos:8790#host"_s, u"nixos"_s, 1, {chat(u"Popraw testy"_s, u"queued"_s)});
     nixos.chats[0].project = u"brulion"_s;
     nixos.chats[0].branch = u"popraw-testy"_s;
@@ -117,6 +118,7 @@ private Q_SLOTS:
         QCOMPARE(at(5, DeviceThreads::CanSteerRole).toBool(), true);
         QCOMPARE(at(5, DeviceThreads::CanStartRole).toBool(), false); // (the phone does not let it)
         QCOMPARE(at(6, DeviceThreads::StateRole).toString(), u"ended"_s);
+        QCOMPARE(at(6, DeviceThreads::ChangedFilesRole).toInt(), 2);
         QCOMPARE(at(6, DeviceThreads::UpdatedRole).toDateTime(),
                  QDateTime(QDate(2026, 11, 30), QTime(22, 0), QTimeZone::UTC));
         QCOMPARE(at(3, DeviceThreads::ThreadKindRole).toString(), u"code"_s); // (a project's)

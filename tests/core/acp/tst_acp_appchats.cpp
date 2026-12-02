@@ -51,6 +51,7 @@ RemoteChats sample()
     ended.name = u"Plan wyjazdu"_s;
     ended.state = u"idle"_s;
     ended.messages = 8;
+    ended.changed = 3; // (its last turn changed three files there)
     ended.ended = u"2026-11-26T09:12:00"_s;
     chats.chats = {running, ended};
     RemoteChatDetail detail;
@@ -398,6 +399,16 @@ private Q_SLOTS:
         QVERIFY(!row({{u"held"_s, true}})->held);
         QVERIFY(!row({{u"held"_s, false}, {u"waiting"_s, 2}})->held);
         QVERIFY(row({{u"held"_s, true}, {u"waiting"_s, 2}})->held);
+        // The files a turn changed: a count, nothing else.
+        QCOMPARE(row({{u"changed"_s, 4}})->changed, 4);
+        QCOMPARE(row({{u"changed"_s, -2}})->changed, 0);
+        QCOMPARE(row({{u"changed"_s, u"dwa"_s}})->changed, 0);
+        QCOMPARE(row({{u"changed"_s, 1e12}})->changed, 0);
+        QCOMPARE(row({})->changed, 0);
+        RemoteChat bare;
+        bare.path = Path;
+        bare.state = u"idle"_s;
+        QVERIFY(!toJson(bare).contains(u"changed"_s)); // (none: not said)
         const auto detail = [](const QJsonObject &extra) {
             QJsonObject o{{u"path"_s, Path}, {u"state"_s, u"idle"_s}};
             for (auto it = extra.begin(); it != extra.end(); ++it)

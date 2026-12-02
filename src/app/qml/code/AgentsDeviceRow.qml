@@ -27,6 +27,7 @@ ColumnLayout {
     required property string state
     required property bool waitingForYou
     required property string status
+    required property int changedFiles
     required property int running
     required property int waiting
     /// Its device opened to its threads.
@@ -105,6 +106,7 @@ ColumnLayout {
         state: row.state
         waitingForYou: row.waitingForYou
         status: row.status
+        changedFiles: row.changedFiles
         current: row.current
         onOpenRequested: (path, code) => row.openRequested(path, code)
     }

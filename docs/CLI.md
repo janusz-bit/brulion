@@ -377,7 +377,7 @@ Never compute a hash yourself.
 | `app chat resume <conversation>` | | the messages held after its turn stopped or failed go on — the first sent now (`live --path`'s `detail.held`): `{path, resumed}`; exit 4 `not_held` | yes |
 | `app chat wait <conversation>` | `[--timeout MS]` | until its turn ends: `{state, answer}`; exit 1 `turn_failed`, 5 `waiting_for_user`, 3 `timeout` | |
 | `app chat stop <conversation>` | | stop its turn: `{stopped}` | yes |
-| `app chat live` | `[--path C] [--since N] [--timeout MS]` | the conversations whose turn runs, waits or asks and those that ended lately, newest activity first: `{revision, chats [{path, name, partner, partnerName, state, status?, question?, failure?, project?, worktree?, branch?, messages, waiting?, held?, ended?}], detail?}` — `--path` one in full (its answer being written, tools, plan, question, waiting messages, held or not, its agent's options); `--since` a long poll ("Conversations" below) | |
+| `app chat live` | `[--path C] [--since N] [--timeout MS]` | the conversations whose turn runs, waits or asks and those that ended lately, newest activity first: `{revision, chats [{path, name, partner, partnerName, state, status?, question?, failure?, project?, worktree?, branch?, messages, waiting?, held?, ended?, changed?}], detail?}` — `--path` one in full (its answer being written, tools, plan, question, waiting messages, held or not, its agent's options); `--since` a long poll ("Conversations" below) | |
 | `app chat answer <conversation> <option>` | | answer the question its turn waits on with one of its options, as the user: `{path, answered, option}`; exit 4 `no_question`, 2 `bad_option` (with `options`) | yes |
 | `app chat partners` | | who may answer: `{partners [{id, name, kind, by, default?}], default, projects [{id, name}]}` (the default partner; Code mode's projects for `start --project`) | |
 | `app chat schedule list` | | the scheduled conversations of the open notebook with their next run | |
@@ -1073,7 +1073,8 @@ written, its plan and steps, the diffs of files, its questions, its model and mo
   * `GET chats?since=R&wait=S&path=P` → `{revision, chats, detail?}` — the app's `chat live`
     ("Conversations" above): at once when its revision is past `R` (`-1`: always), else when it
     changes, `S` seconds at most (as `wait` of streams: 30 at most); `detail` the conversation `P`'s.
-    What the app answers is passed on bounded as the device takes it (unknown states, paths outside
+    A row's `changed` counts the files its last turn changed there (its change card's, Undo there;
+    left out when none). What the app answers is passed on bounded as the device takes it (unknown states, paths outside
     `AI/`, a conversation twice left out). A long poll whose device left is dropped; 4 of a device
     and 32 in all wait at once at most (then 429 `too_many_requests`).
   * `GET chats/page?path=P` → `{path, text}`: the conversation's page as this computer has it (the
@@ -1703,7 +1704,7 @@ mistyped parameters `bad_params` (with `param`) before the app runs anything.
 | `chatWait` | `path`, `ms` (60000, at most 600000) | `{path, state, answer? \| question? \| failure? \| partial?}`; `timeout` with them |
 | `chatStop` | `path` | `{path, stopped}` |
 | `chatPartners` | | `{partners: [{id, name, kind: assistant \| agent \| extension, by, default?}], default, projects: [{id, name}]}` |
-| `chatLive` | `since` (a revision; -1, the default: at once), `timeout` (ms with `since`, 30000, at most 60000), `path` | core acp/appchats.h's `RemoteChats`: `{revision, chats: [{path, name, partner, partnerName, state, status?, question?, failure?, project?, worktree?, branch?, messages, waiting?, held?, ended?}], detail?: {path, state, status?, partial?, partialCut?, thoughts?, failure?, tools?: [{title, status, kind?}], plan?: [{content, status}], question?: {text, options, details?, plan?, diff?: {path, oldText, newText}}, waiting?, held?, options?: [{id, name, description?, boolean?, current, currentName?, choices?}], messages}}` — at once when the revision is past `since`, else when it changes or `timeout` ends ("Conversations" below) |
+| `chatLive` | `since` (a revision; -1, the default: at once), `timeout` (ms with `since`, 30000, at most 60000), `path` | core acp/appchats.h's `RemoteChats`: `{revision, chats: [{path, name, partner, partnerName, state, status?, question?, failure?, project?, worktree?, branch?, messages, waiting?, held?, ended?, changed?}], detail?: {path, state, status?, partial?, partialCut?, thoughts?, failure?, tools?: [{title, status, kind?}], plan?: [{content, status}], question?: {text, options, details?, plan?, diff?: {path, oldText, newText}}, waiting?, held?, options?: [{id, name, description?, boolean?, current, currentName?, choices?}], messages}}` — at once when the revision is past `since`, else when it changes or `timeout` ends ("Conversations" below) |
 | `chatOption` | `path`, `option`, `value` | `{path, option, value}`: one of the conversation's AI agent's options set (as its picker in the chat does); `bad_option` (with `options` or `values`) |
 | `chatResume` | `path` | `{path, resumed}`: its held messages go on (the first sent now); `not_held` |
 | `chatAnswer` | `path`, `option` | `{path, answered: true, option}`; `no_question`, `bad_option` (with `options`), `refused` for an AI agent's grant — the user's answer alone (not one of a chat grant's methods) |
