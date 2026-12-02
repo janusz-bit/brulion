@@ -7,13 +7,22 @@ brulion: document
 
 Tu znajdziesz zmiany w każdej wersji Brulionu, od najnowszej. Pełne opisy wydań z plikami do pobrania są na GitHubie: https://github.com/janusz-bit/brulion/releases
 
+## 0.36.5 — 2 grudnia 2026
+
+**Poprawki**
+- Wersja 0.36.4 dostała tag, ale nie została opublikowana: test powiadomień na telefonie w wydaniu na Windows klikał „Cofnij”, zanim Atrament wyrysował przycisk. Test czeka teraz na przycisk; wersje 0.36.0–0.36.3 zatrzymały wcześniej stałe listopadowe daty, kolejność startu aplikacji, arkusz dnia w wąskiej agendzie i pozycję „Kopiuj odnośnik” w menu bloku.
+- Wydania nie wysyłają już aplikacji do Google Play. Paczka AAB zostaje w artefakcie do ręcznego wysłania w Play Console (docs/GOOGLE_PLAY.md).
+
+**Uwaga**
+- To pierwsza opublikowana wersja 0.36.
+
 ## 0.36.4 — 2 grudnia 2026
 
 **Poprawki**
 - Wersja 0.36.3 dostała tag, ale nie została opublikowana: test powłoki w wydaniu na Windows szukał pozycji „Kopiuj odnośnik” w menu bloku, zanim delegat menu ją pokazał. Test czeka teraz na pozycję; wersje 0.36.0–0.36.2 zatrzymały wcześniej stałe listopadowe daty, kolejność startu aplikacji i arkusz dnia w wąskiej agendzie.
 
 **Uwaga**
-- To pierwsza opublikowana wersja 0.36.
+- Tag v0.36.4 nie został opublikowany: wydanie zatrzymał test powiadomień na Windows.
 
 ## 0.36.3 — 2 grudnia 2026
 

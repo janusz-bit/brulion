@@ -7,13 +7,22 @@ brulion: document
 
 Here you'll find what changed in every version of Brulion, newest first. Full release notes with downloads are on GitHub: https://github.com/janusz-bit/brulion/releases
 
+## 0.36.5 — December 2, 2026
+
+**Fixes**
+- 0.36.4 was tagged but not published: the Windows release job's toasts self-test on a phone clicked Undo before the Atrament toast's button had been measured. The test now waits for the button; 0.36.0–0.36.3 were stopped earlier by fixed November dates, the app's start order, the narrow agenda's day sheet and the block menu's Copy link item.
+- Releases no longer upload the app to Google Play. The Play AAB stays in the workflow artifact for a manual upload in Play Console (docs/GOOGLE_PLAY.md).
+
+**Note**
+- This is the first published version of 0.36.
+
 ## 0.36.4 — December 2, 2026
 
 **Fixes**
 - 0.36.3 was tagged but not published: the Windows release job's shell self-test looked for the block menu's “Copy link” item before the menu's delegate had shown it. The test now waits for the item; 0.36.0–0.36.2 were stopped earlier by fixed November dates, the app's start order and the narrow agenda's day sheet.
 
 **Note**
-- This is the first published version of 0.36.
+- The tag v0.36.4 was not published: its release stopped on the Windows toasts' self-test.
 
 ## 0.36.3 — December 2, 2026
 

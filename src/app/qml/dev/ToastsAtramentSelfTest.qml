@@ -72,7 +72,8 @@ Item {
             test.undoId = test.host.showToast("Przeniesiono do kosza „Zakupy”", "info", "Cofnij", 0)
         }
         if (test.at())
-            test.waitFor(test.partRect(1, "toast").height > 0 && test.partRect(0, "toast").height > 0)
+            test.waitFor(test.partRect(1, "toast").height > 0 && test.partRect(0, "toast").height > 0
+                         && test.partRect(0, "action").height > 0 && test.partRect(0, "close").height > 0)
         if (test.at()) {
             const newestY = test.partRect(0, "toast").y
             const olderY = test.partRect(1, "toast").y
@@ -82,6 +83,7 @@ Item {
             test.check(Math.abs(bottom - (test.host.height - test.host.bottomMargin)) <= 1,
                        "the stack at the window's bottom, as tall as it: " + bottom + " / " + test.host.height)
             test.check(test.view.width <= 480 || Theme.compact, "at most 480 wide: " + test.view.width)
+            test.check(test.partRect(0, "action").height > 0, "the newest toast shows its Undo button")
             test._focus = test.view.Window.activeFocusItem
             test.click(0, "action")
         }
