@@ -135,6 +135,7 @@ ChatControl::ChatControl(Workspace *workspace, QObject *parent)
     connect(m_chats, &WorkspaceChats::agentsChanged, this, turns);
     // (A turn's changed files settle as it ends: the rows' `changed`.)
     connect(m_chats, &WorkspaceChats::changesChanged, this, &ChatControl::liveChanged);
+    connect(m_chats, &WorkspaceChats::partnersChanged, this, &ChatControl::liveChanged); // (the answers' `agents`)
     connect(m_chats, &WorkspaceChats::written, this, [this](const QString &path) {
         m_activity.insert(path.toLower(), ++m_activitySerial);
         liveChanged();
@@ -1301,6 +1302,17 @@ QJsonObject ChatControl::liveAnswer(const QString &wanted)
     out.revision = m_revision;
     for (const QString &path : livePaths())
         out.chats.append(liveRow(path));
+    // Who a new conversation here may be with (another device starts one: chats/start's partner),
+    // each with its conversations at work now.
+    for (const QVariant &v : m_chats->partners()) {
+        const QVariantMap p = v.toMap();
+        acp::RemoteChatPartner agent{p.value(u"id"_s).toString(), p.value(u"label"_s).toString().simplified(), 0};
+        for (const acp::RemoteChat &c : std::as_const(out.chats))
+            agent.running += c.active() && c.partner == agent.id ? 1 : 0;
+        out.agents.append(agent);
+        if (out.agents.size() >= acp::MaxRemotePartners)
+            break;
+    }
     // One of them in full: the conversation the device shows (any, its turn running or not).
     QString path;
     if (!wanted.isEmpty()) {

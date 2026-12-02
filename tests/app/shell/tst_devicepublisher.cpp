@@ -131,7 +131,8 @@ private Q_SLOTS:
                 break;
         }
         QCOMPARE(reports.size(), 2);
-        QCOMPARE(reports.at(0), (QJsonObject{{u"id"_s, u"req_1"_s}, {u"ok"_s, true}}));
+        // (What the method answered goes back with it: the asking device gets it.)
+        QCOMPARE(reports.at(0), (QJsonObject{{u"id"_s, u"req_1"_s}, {u"ok"_s, true}, {u"result"_s, QJsonObject{{u"answered"_s, true}}}}));
         QCOMPARE(reports.at(1).value(u"code"_s).toString(), u"bad_option"_s);
 
         // A change published again, not more often than MinIntervalMs.

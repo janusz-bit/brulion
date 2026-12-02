@@ -4136,7 +4136,8 @@ private Q_SLOTS:
     // inbox (DevicePublisher over the chat control, as main.cpp wires it); and a laptop — another
     // device paired with the same host, over HTTP — that finds the phone among the host's devices,
     // follows its turn asking a question, answers it there (the turn goes on with that answer), sees
-    // its end, and sends the next message, which the phone runs.
+    // its end, sends the next message, which the phone runs, and starts a new conversation there with
+    // one of the phone's partners (the phone's page of it coming back with the host's done).
     void devicesEndToEnd()
     {
 #ifndef BRULION_CLI
@@ -4284,6 +4285,37 @@ private Q_SLOTS:
         QVERIFY2(!error.failed(), qPrintable(error.detail));
         QTRY_VERIFY_WITH_TIMEOUT(ws->read(path).contains(u"Przeczytano: - na komputerze: żółw błotny"_s), 30000);
         QTRY_VERIFY_WITH_TIMEOUT(!turn->running(), 30000);
+
+        // The phone's partners as the laptop hears them; a new conversation started there with
+        // one: the phone's page of it comes back, and the phone runs its turn.
+        acp::RemoteChats heard;
+        done = false;
+        acp::fetchRemoteChats(
+                &transport, QUrl(url), laptop.token, -1, 0, QString(),
+                [&](const acp::RemoteChats &c, const acp::RemoteError &) {
+                    heard = c;
+                    done = true;
+                },
+                phone);
+        QTRY_VERIFY_WITH_TIMEOUT(done, 20000);
+        const auto fake = std::ranges::find_if(heard.agents, [](const acp::RemoteChatPartner &a) {
+            return a.id == u"acp:komputer-fake";
+        });
+        QVERIFY(fake != heard.agents.cend());
+        QCOMPARE(fake->name, u"Fałszywy"_s);
+        QString started;
+        done = false;
+        acp::startRemoteThread(&transport, phoneAt, laptop.token, QString(), u"Cześć z laptopa"_s, u"acp:komputer-fake"_s,
+                               QString(), QString(), {}, [&](const QString &p, const acp::RemoteError &e) {
+                                   started = p;
+                                   error = e;
+                                   done = true;
+                               });
+        QTRY_VERIFY_WITH_TIMEOUT(done, 40000);
+        QVERIFY2(!error.failed(), qPrintable(error.detail));
+        QVERIFY(!started.isEmpty() && started != path);
+        QTRY_VERIFY_WITH_TIMEOUT(ws->read(started).contains(u"- 🤖 Odpowiedź na: Cześć z laptopa"_s), 30000);
+        QVERIFY2(ws->read(started).contains(u"partner: acp:komputer-fake"_s), qPrintable(ws->read(started)));
         ws.reset();
 #endif
     }

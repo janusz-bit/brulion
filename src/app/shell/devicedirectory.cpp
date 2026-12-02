@@ -389,30 +389,54 @@ void DeviceDirectory::refresh()
     for (const Offer &o : std::as_const(m_tailnetOffers))
         if (std::ranges::none_of(offers, [&o](const Offer &x) { return acp::sameHost(x.url, o.url); }))
             offers << o;
+    QHash<QString, QList<acp::RemoteChatPartner>> agents;
+    if (m_hostAgents) {
+        for (const Host &h : std::as_const(m_hosts))
+            agents.insert(h.url, m_hostAgents(h.url));
+        for (const ComputerChats::Computer &c : relayed())
+            agents.insert(c.url, m_hostAgents(c.url));
+    }
     m_threads->setDevices(snapshots(self, m_hosts, m_heard, m_hostChats ? m_hostChats() : QList<ComputerChats::Chat>(),
-                                    offers, m_now()));
+                                    offers, m_now(), agents));
+}
+
+QString DeviceDirectory::addressOf(const QString &deviceId)
+{
+    const qsizetype at = deviceId.lastIndexOf(u'#');
+    if (at <= 0)
+        return QString();
+    const QString url = deviceId.left(at);
+    const QString device = deviceId.mid(at + 1);
+    if (device == u"host")
+        return url;
+    if (device.isEmpty() || device == u"offer")
+        return QString();
+    return acp::deviceAddress(QUrl(url), device).toString();
 }
 
 QList<DeviceSnapshot> DeviceDirectory::snapshots(const DeviceSnapshot &self, const QList<Host> &hosts,
                                                  const QHash<QString, Heard> &heard,
                                                  const QList<ComputerChats::Chat> &hostChats,
-                                                 const QList<Offer> &offers, const QDateTime &now)
+                                                 const QList<Offer> &offers, const QDateTime &now,
+                                                 const QHash<QString, QList<acp::RemoteChatPartner>> &agents)
 {
     QList<DeviceSnapshot> out{self};
     QList<DeviceSnapshot> relayed;
     QHash<QString, qsizetype> byName; // a device relayed by two hosts: once (its name and kind)
     for (const Host &h : hosts) {
         const Heard hd = heard.value(h.url);
-        if (!h.own) // (this app's own server: this device)
+        if (!h.own) { // (this app's own server: this device)
             out << hostSnapshot(h, hd, hostChats);
+            out.last().agents = agents.value(h.url);
+        }
         for (const acp::RemoteDevice &d : hd.list.devices) {
             if (!relays(hd.list, d))
                 continue;
             const QString key = acp::deviceKindName(d.kind) + u'/' + d.name;
             // (Its conversations as ComputerChats follows them; what the host said, before.)
             const QList<acp::RemoteChat> followed = chatsOf(hostChats, h.url, d.id);
-            const DeviceSnapshot s =
-                    relayedSnapshot(h.url, d, followed.isEmpty() ? hd.chats.value(d.id) : followed, now);
+            DeviceSnapshot s = relayedSnapshot(h.url, d, followed.isEmpty() ? hd.chats.value(d.id) : followed, now);
+            s.agents = agents.value(acp::deviceAddress(QUrl(h.url), d.id).toString());
             const qsizetype at = byName.value(key, -1);
             if (at < 0) {
                 byName.insert(key, relayed.size());

@@ -411,6 +411,16 @@ private Q_SLOTS:
                                                   {u"ok"_s, false},
                                                   {u"code"_s, u"no_question"_s},
                                                   {u"message"_s, u"Nie ma pytania"_s}}));
+        // With what the method answered (a new conversation's row): sent along while it is small,
+        // never with a refusal, left out when too large.
+        const QJsonObject row{{u"path"_s, u"AI/2026-12-03 Żółw.md"_s}, {u"state"_s, u"running"_s}};
+        reportInboxDone(&host, Base, u"tok"_s, u"req_2"_s, RemoteError(), [](const RemoteError &) { }, row);
+        reportInboxDone(&host, Base, u"tok"_s, u"req_3"_s, error, [](const RemoteError &) { }, row);
+        reportInboxDone(&host, Base, u"tok"_s, u"req_4"_s, RemoteError(), [](const RemoteError &) { },
+                        QJsonObject{{u"path"_s, QString(MaxInboxResultBytes, u'ż')}});
+        QCOMPARE(host.take().body().value(u"result"_s).toObject(), row);
+        QVERIFY(!host.take().body().contains(u"result"_s));
+        QCOMPARE(host.take().body(), (QJsonObject{{u"id"_s, u"req_4"_s}, {u"ok"_s, true}}));
     }
 };
 

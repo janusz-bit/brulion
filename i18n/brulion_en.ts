@@ -2,6 +2,17 @@
 <!DOCTYPE TS>
 <TS version="2.1" language="en" sourcelanguage="en">
 <context>
+    <name>AgentsDeviceStartDialog</name>
+    <message numerus="yes">
+        <location filename="../src/app/qml/code/AgentsDeviceStartDialog.qml" line="78"/>
+        <source>%1 · %n working</source>
+        <translation>
+            <numerusform>%1 · %n working</numerusform>
+            <numerusform>%1 · %n working</numerusform>
+        </translation>
+    </message>
+</context>
+<context>
     <name>AgentsThreadRow</name>
     <message numerus="yes">
         <location filename="../src/app/qml/code/AgentsThreadRow.qml" line="45"/>
@@ -3137,7 +3148,7 @@
 <context>
     <name>brulion::shell::WorkspaceAgents</name>
     <message numerus="yes">
-        <location filename="../src/app/shell/workspaceagents.cpp" line="1587"/>
+        <location filename="../src/app/shell/workspaceagents.cpp" line="1604"/>
         <source>%n AI agents are answering…</source>
         <translation>
             <numerusform>%n AI agent is answering…</numerusform>

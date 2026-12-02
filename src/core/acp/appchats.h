@@ -178,13 +178,26 @@ struct RemoteChatDetail {
 };
 
 /// GET chats: the app's conversations now.
+/// An AI partner of the app there: who a new conversation there may be with (chats/start's
+/// `partner`), and how busy it is.
+struct RemoteChatPartner {
+    QString id;      ///< "acp:claude" (chatPartners' id; "" the app's assistant)
+    QString name;    ///< "Claude Code"
+    int running = 0; ///< its conversations whose turn runs, waits or asks there now
+    friend bool operator==(const RemoteChatPartner &, const RemoteChatPartner &) = default;
+};
+/// The partners one answer names at most.
+inline constexpr int MaxRemotePartners = 16;
+
 struct RemoteChats {
     /// Changes whenever anything of them changes (a long poll waits for a newer one).
     qint64 revision = 0;
     QList<RemoteChat> chats;
     std::optional<RemoteChatDetail> detail;
-    /// Bounded, odd entries dropped (no path, a path twice, not a conversation's page); nullopt for
-    /// no revision.
+    /// The app's partners (an app that names none: an older one, or one with no AI set up).
+    QList<RemoteChatPartner> agents;
+    /// Bounded, odd entries dropped (no path, a path twice, not a conversation's page; a partner
+    /// without an id or named twice); nullopt for no revision.
     static std::optional<RemoteChats> fromJson(const QJsonObject &o);
     QJsonObject toJson() const;
     friend bool operator==(const RemoteChats &, const RemoteChats &) = default;

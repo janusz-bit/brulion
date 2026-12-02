@@ -142,6 +142,34 @@ private Q_SLOTS:
         QCOMPARE(dir.relayed().first().token, u"own"_s);
     }
 
+    void eachDevicesPartners()
+    {
+        // Who a new conversation may be with, by the address each device is followed at: a host's
+        // app at its url, a device it relays at its own (acp::deviceAddress()); addressOf() goes back
+        // from a row's id to it.
+        const QList<DeviceDirectory::Host> hosts{{Nixos, u"t"_s, u"nixos"_s}};
+        DeviceDirectory::Heard heard;
+        heard.reached = heard.devices = heard.appRuns = true;
+        acp::RemoteDevice host;
+        host.id = u"host"_s;
+        host.app = true;
+        heard.list.devices = {host, relayed(u"dev_7"_s, u"Pixel Jadwigi"_s, 30)};
+        const QString phoneAt = acp::deviceAddress(QUrl(Nixos), u"dev_7"_s).toString();
+        const QHash<QString, QList<acp::RemoteChatPartner>> agents{
+                {Nixos, {{u"acp:claude"_s, u"Claude Code"_s, 2}}},
+                {phoneAt, {{QString(), u"Asystent"_s, 0}, {u"acp:codex"_s, u"Codex"_s, 0}}}};
+        const QList<DeviceSnapshot> list =
+                DeviceDirectory::snapshots(self(), hosts, {{Nixos, heard}}, {}, {}, Now, agents);
+        QCOMPARE(ids(list), (QStringList{u"this online"_s, Nixos + u"#host online"_s, Nixos + u"#dev_7 online"_s}));
+        QCOMPARE(list.at(1).agents, agents.value(Nixos));
+        QCOMPARE(list.at(2).agents, agents.value(phoneAt));
+        QVERIFY(list.at(0).agents.isEmpty());
+        QCOMPARE(DeviceDirectory::addressOf(list.at(1).id), Nixos);
+        QCOMPARE(DeviceDirectory::addressOf(list.at(2).id), phoneAt);
+        QCOMPARE(DeviceDirectory::addressOf(u"this"_s), QString());
+        QCOMPARE(DeviceDirectory::addressOf(Nixos + u"#offer"_s), QString());
+    }
+
     void aSampleForScreenshots()
     {
         // BRULION_TEST_SAMPLE_DEVICES (tst_newlook_goldens): a computer working, a phone asking, a

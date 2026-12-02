@@ -46,6 +46,7 @@ struct ComputerChats::Poll {
     QElapsedTimer lastOk;
     QList<acp::RemoteChat> rows;
     std::optional<acp::RemoteChatDetail> detail;
+    QList<acp::RemoteChatPartner> agents;
     struct Page {
         QString text;
         int messages = 0;
@@ -336,6 +337,10 @@ void ComputerChats::apply(Poll *p, const acp::RemoteChats &chats, bool withDetai
                                     return c.path.compare(m_watched, Qt::CaseInsensitive) == 0;
                                 });
     p->rows = chats.chats;
+    if (chats.agents != p->agents) {
+        p->agents = chats.agents;
+        listChanged = true;
+    }
     const int detailMessages = p->detail ? p->detail->messages : -1;
     if (withDetail) {
         std::optional<acp::RemoteChatDetail> detail = chats.detail;
@@ -478,6 +483,12 @@ bool ComputerChats::attached(const QString &url) const
 {
     const Poll *p = pollOf(url);
     return p && p->attached;
+}
+
+QList<acp::RemoteChatPartner> ComputerChats::agentsOf(const QString &url) const
+{
+    const Poll *p = pollOf(url);
+    return p ? p->agents : QList<acp::RemoteChatPartner>();
 }
 
 std::optional<ComputerChats::Computer> ComputerChats::computerOf(const QString &path) const

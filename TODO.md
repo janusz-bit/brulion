@@ -73,10 +73,11 @@ nothing. An item that gets done in the repository simply disappears from the lis
   theirs through the hosts they are paired with, per device and scope (see, steer, start), the
   device in use notifying, asleep and offline shown, the tailnet's computers offered (docs/CODE.md
   "The user's devices and their threads"; end to end with a real `acp serve`: tst_shell_agents
-  devicesEndToEnd). Missing: each device's agents with their state (ready, running, signed out) and
-  a new thread started on another device's agent from its row in Agenci; a try with real devices — a
-  phone in a real tailnet steered from a laptop and the other way round, the browser build
-  publishing, the Android emulator (`scripts/android-emulator-test.sh`).
+  devicesEndToEnd), each device's partners with their conversations at work, and a new
+  conversation started on another device from its row in Agenci. Missing: whether a device's agent
+  is signed out there; a try with real devices — a phone in a real tailnet steered from a laptop and
+  the other way round, the browser build publishing, the Android emulator
+  (`scripts/android-emulator-test.sh`).
 * **The AI chat and the writing assistant: what is still to check** — on a real phone: a photo
   from the phone's camera app for a message (the emulator's camera and the app's process ended
   while it is in front are checked: `scripts/android-emulator-test.sh --camera`) and dictation with

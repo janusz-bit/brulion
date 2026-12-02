@@ -16,7 +16,8 @@
 //                                  device; `watch` (both answers): the conversations others follow
 //                                  now, whose details it publishes (the question's options, the
 //                                  answer being written) — the poll answered at once when it grows
-//   POST devices/done {id, ok, code?, message?} → {}
+//   POST devices/done {id, ok, code?, message?, result?} → {} — `result` (MaxInboxResultBytes at
+//                                  most) is the asking device's answer, with `done`
 //
 // A host without the feature `devices` (v0.35.0) is one device, asked GET chats as before. The
 // chats/… requests (appchats.h) name a device with `device` (none: the host's own app).
@@ -156,9 +157,14 @@ void fetchInbox(sync::HttpTransport *transport, const QUrl &base, const QString 
                 std::function<void(const QList<InboxRequest> &requests, const QStringList &watch,
                                    const RemoteError &error)>
                         done);
-/// POST devices/done: request `id` done (`error` none) or refused with the host's words.
+/// What a device's answer to a request may carry back to the device that asked (a chats/start's
+/// new conversation: its `path`), in bytes of JSON at most.
+inline constexpr int MaxInboxResultBytes = 16 * 1024;
+/// POST devices/done: request `id` done (`error` none; `result` what the method answered, passed on
+/// to the device that asked when it is small enough) or refused with the host's words.
 void reportInboxDone(sync::HttpTransport *transport, const QUrl &base, const QString &token, const QString &id,
-                     const RemoteError &error, std::function<void(const RemoteError &error)> done);
+                     const RemoteError &error, std::function<void(const RemoteError &error)> done,
+                     const QJsonObject &result = {});
 
 } // namespace brulion::acp
 

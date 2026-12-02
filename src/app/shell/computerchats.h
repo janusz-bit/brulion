@@ -100,6 +100,8 @@ public:
     QList<Chat> chats() const;
     /// The computer at `url` shares its app's conversations (its app runs; the last poll answered).
     bool attached(const QString &url) const;
+    /// Who a new conversation in the app at `url` may be with, as it said last (none: an older app).
+    QList<acp::RemoteChatPartner> agentsOf(const QString &url) const;
     /// The computer that lists `path` ({} none).
     std::optional<Computer> computerOf(const QString &path) const;
 

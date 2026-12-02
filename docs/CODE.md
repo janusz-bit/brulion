@@ -602,10 +602,13 @@ first, and nothing needs a phone to accept a connection.
    `RemoteChat` with its `project`, `worktree`, `branch` — a thread with a project is Code mode's —
    and `changed`, the files its last turn changed there, as its change card lists them: built,
    `WorkspaceChats::changedFiles`, the thread row's meta line "… · 2 pliki"; when a thread was last
-   updated is its device's `lastSeen` while it runs, its `ended` after), and its agents (`GET chats`
-   already names a conversation's `partner`; a host's `chatPartners` with each agent's state: ready,
-   running (how many turns), signed out — not yet). A device's threads come from its host (`GET
-   chats?device=<id>`; for the host itself the parameter is left out, as v0.35.0's).
+   updated is its device's `lastSeen` while it runs, its `ended` after), and its agents: `GET
+   chats`' `agents` — the app's partners (chatPartners: the assistant, its AI agents, extensions'
+   partners) with how many of its conversations each has at work there (`running`), 16 at most —
+   built (`acp::RemoteChatPartner`, ChatControl::liveAnswer, so a phone publishes them too;
+   `ComputerChats::agentsOf`, DeviceThreads' `agents`). Whether an agent is signed out there is not
+   told. A device's threads come from its host (`GET chats?device=<id>`; for the host itself the
+   parameter is left out, as v0.35.0's).
 3. **Publishing** (a phone, the browser): while the app runs, the device sends its conversations
    to each host it is paired with (`POST devices/publish {revision, chats, details?, active,
    lastActive}` — the same `RemoteChats` shape a host's app gives, the publisher's own
@@ -624,9 +627,16 @@ first, and nothing needs a phone to accept a connection.
    device the host queues the request and the device takes it through a **reverse channel**: its
    own long poll `GET devices/inbox?wait=25` (the request, an id), done by the device's
    `WorkspaceChats` as if it were its own user's, acknowledged by `POST devices/done {id, ok,
-   error}`; the asking device's request waits for that (25 s, then 504 `device_asleep`, which the
-   app says: "Pixel did not answer: it may be asleep."; a message sent then runs from the asking
-   device instead, as when a computer's app refuses one — built, `ComputerChats::errorText`).
+   error, result?}` — `result` what its app answered (a new conversation's row: its `path`; 16 KiB
+   at most), which the asking device gets with `done`; the asking device's request waits for that
+   (25 s, then 504 `device_asleep`, which the app says: "Pixel did not answer: it may be asleep."; a
+   message sent then runs from the asking device instead, as when a computer's app refuses one —
+   built, `ComputerChats::errorText`). A new conversation on another device is started from Agenci:
+   an open device this one may start threads on (its scope **start**, online or asleep) offers
+   "Nowa rozmowa…" (AgentsDeviceStartDialog: one of its partners, the first message), sent as
+   `chats/start` with no project (`DeviceThreads::start` → `ComputerChats::start` at the device's
+   address), and the conversation opens once its app started it — built; a thread of one of its
+   projects is started in Code mode as before.
 5. **Access per device and scope.** A paired device's record on a host (`PairedDevice` in
    `acp-remote.json`) gets `scopes`: **see** (its devices and threads), **steer** (answer, approve,
    stop, send, options, resume), **start** (new threads on its agents). A device paired before has
@@ -779,10 +789,10 @@ thread's files opening the viewer at their line (`CodeView.openFileInViewer(path
   computer (the phone commits, pushes, opens pull requests, reverts the last turn and opens its
   terminal there), the commit message and pull request written by AI there; a waiting message of a
   turn the computer's app runs taken back there.
-* The user's devices: each device's agents with their state, and a new thread started on another
-  device's agent from its row in Agenci (a computer's shared agents are this device's partners
-  already); tried on a real phone in a real tailnet and with the browser build ("The user's devices
-  and their threads" above).
+* The user's devices: whether a device's agent is signed out there; a new thread of one of a
+  phone's projects (a phone has none) or the assistant chosen on a device whose default partner is
+  another (chats/start names no partner for it); tried on a real phone in a real tailnet and with
+  the browser build ("The user's devices and their threads" above).
 * Multi-repository projects and custom worktree layouts: T3 Code 0.1.10 (its t3.json schema:
   `$schema`, `iconPath`, `defaultThreadEnvMode`, `worktreeSubmodules`, `scripts`; nothing in its
   settings either) has no such fields to follow — left until it has.

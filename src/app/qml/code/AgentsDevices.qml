@@ -12,7 +12,8 @@ import Brulion
 // in a word and a dot, its running and waiting counts), opening to its threads; one the notebook
 // offers that is not paired yet has "Sparuj". The section's header links to Settings → AI → Devices.
 // A thread opens where it lives: the chat view (or Code mode's) follows a turn of another device
-// as the remote mode does a computer's.
+// as the remote mode does a computer's. An open device offers a new conversation there
+// (AgentsDeviceStartDialog).
 ColumnLayout {
     id: devices
 
@@ -98,6 +99,20 @@ ColumnLayout {
             // (Paired in Settings → AI agents: its pairing dialog, the address filled in.)
             onPairRequested: devices.pairOffer(deviceRow.deviceId)
             onOpenRequested: (path, code) => devices.opened(path, code)
+            onStartRequested: startDialog.openFor(deviceRow.index, deviceRow.deviceName, deviceRow.agents)
+        }
+    }
+    // A new conversation on another device: opened once its app started it, else why not.
+    AgentsDeviceStartDialog {
+        id: startDialog
+    }
+    Connections {
+        target: Workspace.deviceThreads
+        function onStarted(deviceId: string, path: string, error: string): void {
+            if (path !== "")
+                devices.opened(path, false)
+            else
+                AppController.toast(error !== "" ? error : qsTr("The conversation could not be started there"), "error")
         }
     }
 }

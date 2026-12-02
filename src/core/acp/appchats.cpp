@@ -470,6 +470,20 @@ std::optional<RemoteChats> RemoteChats::fromJson(const QJsonObject &o)
     }
     if (const QJsonValue detail = o.value(u"detail"_s); detail.isObject())
         chats.detail = remoteChatDetailFromJson(detail.toObject());
+    QSet<QString> partners;
+    for (const QJsonValue &v : o.value(u"agents"_s).toArray()) {
+        const QJsonObject a = v.toObject();
+        RemoteChatPartner agent{line(a, "id"_L1, 100), line(a, "name"_L1), count(a, "running"_L1)};
+        // ("" is an id: the app's assistant.)
+        if (!a.value(u"id"_s).isString() || partners.contains(agent.id))
+            continue;
+        partners.insert(agent.id);
+        if (agent.name.isEmpty())
+            agent.name = agent.id.isEmpty() ? u"Assistant"_s : agent.id;
+        chats.agents.append(agent);
+        if (chats.agents.size() >= MaxRemotePartners)
+            break;
+    }
     return chats;
 }
 
@@ -481,6 +495,16 @@ QJsonObject RemoteChats::toJson() const
     QJsonObject o{{u"revision"_s, double(revision)}, {u"chats"_s, list}};
     if (detail)
         o.insert(u"detail"_s, acp::toJson(*detail));
+    if (!agents.isEmpty()) {
+        QJsonArray partners;
+        for (const RemoteChatPartner &a : agents) {
+            QJsonObject p{{u"id"_s, a.id}, {u"name"_s, a.name}};
+            if (a.running > 0)
+                p.insert(u"running"_s, a.running);
+            partners.append(p);
+        }
+        o.insert(u"agents"_s, partners);
+    }
     return o;
 }
 

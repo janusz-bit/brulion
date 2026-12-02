@@ -193,6 +193,36 @@ private Q_SLOTS:
         m.pair(0); // (this device is paired)
         QCOMPARE(paired.count(), 1);
     }
+
+    void startingOnADevice()
+    {
+        // A device's partners as it named them (a row's `agents`); a new conversation asked for
+        // with one of them, where this device may start one (its scope) and the device is reached
+        // or asleep — never on this device itself, an unknown partner or an empty message.
+        QList<DeviceSnapshot> devices = sample();
+        devices[3].agents = {{u"acp:claude"_s, u"Claude Code"_s, 1}};  // nixos
+        devices[1].agents = {{u"acp:codex"_s, u"Codex"_s, 0}};         // the phone (see and steer only)
+        devices[2].agents = {{u"acp:claude"_s, u"Claude Code"_s, 0}};  // stary, offline
+        devices[4].agents = {{u"acp:claude"_s, u"Claude Code"_s, 0}};  // this device
+        DeviceThreads m;
+        m.setDevices(devices);
+        const auto at = [&m](int row, DeviceThreads::Role role) { return m.data(m.index(row), role); };
+        QCOMPARE(at(2, DeviceThreads::AgentsRole).toList(),
+                 (QVariantList{QVariantMap{{u"id"_s, u"acp:claude"_s}, {u"name"_s, u"Claude Code"_s}, {u"running"_s, 1}}}));
+        QVERIFY(at(9, DeviceThreads::AgentsRole).toList().isEmpty()); // (an offer: none)
+        QVERIFY(m.roleNames().values().contains("agents"));
+        QSignalSpy asked(&m, &DeviceThreads::startRequested);
+        m.start(2, u"acp:claude"_s, u"  Popraw testy żółwia \n"_s);
+        QCOMPARE(asked.count(), 1);
+        QCOMPARE(asked.first(), (QVariantList{u"http://nixos:8790#host"_s, u"acp:claude"_s, u"Popraw testy żółwia"_s}));
+        m.start(2, u"acp:gemini"_s, u"Cześć"_s); // (no such partner there)
+        m.start(2, u"acp:claude"_s, u"   "_s);  // (nothing to send)
+        m.start(4, u"acp:codex"_s, u"Cześć"_s);  // (the phone lets it see and steer only)
+        m.start(8, u"acp:claude"_s, u"Cześć"_s); // (offline)
+        m.start(0, u"acp:claude"_s, u"Cześć"_s); // (this device: its own chat starts it)
+        m.start(99, u"acp:claude"_s, u"Cześć"_s);
+        QCOMPARE(asked.count(), 1);
+    }
 };
 
 QTEST_GUILESS_MAIN(TestDeviceThreads)

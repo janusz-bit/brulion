@@ -8,7 +8,9 @@ import Brulion
 // docs/REDESIGN.md "Agents" → "Your devices"): a device other than this one — its kind's icon, its
 // name, its connection's dot beside its word in the meta line (green online, ink faint asleep,
 // offline or its app closed), its running and waiting counts; a click opens it to its threads, one the notebook offers
-// that is not paired yet has "Sparuj" — or one of its threads while it is open (AgentsThreadRow).
+// that is not paired yet has "Sparuj" — or one of its threads while it is open (AgentsThreadRow). Open, a
+// device this one may start threads on (its scope "start", reached or asleep, with partners named)
+// offers "New conversation…" first (startRequested: AgentsDeviceStartDialog).
 // This device's rows are not shown here: its threads are in "Czeka na Ciebie" / "Pracują".
 ColumnLayout {
     id: row
@@ -30,12 +32,15 @@ ColumnLayout {
     required property int changedFiles
     required property int running
     required property int waiting
+    required property bool canStart
+    required property list<var> agents
     /// Its device opened to its threads.
     property bool open: false
     property string current
 
     signal toggleRequested()
     signal pairRequested()
+    signal startRequested()
     signal openRequested(string path, bool code)
 
     readonly property bool isDevice: row.rowKind === "device"
@@ -91,6 +96,18 @@ ColumnLayout {
             else
                 row.toggleRequested()
         }
+    }
+    BListItem {
+        objectName: "agentsDeviceStart_" + row.deviceName
+        visible: row.isDevice && row.open && row.canStart && row.agents.length > 0
+                 && (row.connection === "online" || row.connection === "asleep")
+        Layout.fillWidth: true
+        Layout.leftMargin: Theme.space4
+        text: qsTr("New conversation…")
+        iconName: "plus"
+        iconColor: Theme.agent
+        dense: true
+        onClicked: row.startRequested()
     }
     AgentsThreadRow {
         visible: !row.isDevice

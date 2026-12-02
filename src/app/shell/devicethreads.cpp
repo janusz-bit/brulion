@@ -137,6 +137,12 @@ QVariant DeviceThreads::deviceData(const DeviceSnapshot &d, int role) const
     case CanStartRole: return d.thisDevice || d.scopes.testFlag(acp::Scope::Start);
     case RunningRole: return runningOf(d);
     case WaitingRole: return waitingOf(d);
+    case AgentsRole: {
+        QVariantList agents;
+        for (const acp::RemoteChatPartner &a : d.agents)
+            agents.append(QVariantMap{{u"id"_s, a.id}, {u"name"_s, a.name}, {u"running"_s, a.running}});
+        return agents;
+    }
     default: return {};
     }
 }
@@ -171,7 +177,8 @@ QHash<int, QByteArray> DeviceThreads::roleNames() const
             {StatusRole, "status"},         {ChangedFilesRole, "changedFiles"},
             {UpdatedRole, "updated"},       {AgentNameRole, "agentName"},
             {CanSteerRole, "canSteer"},     {CanStartRole, "canStart"},
-            {RunningRole, "running"},       {WaitingRole, "waiting"}};
+            {RunningRole, "running"},       {WaitingRole, "waiting"},
+            {AgentsRole, "agents"}};
 }
 
 void DeviceThreads::open(int row)
@@ -180,6 +187,18 @@ void DeviceThreads::open(int row)
         return;
     const DeviceSnapshot &d = m_devices.at(m_rows.at(row).device);
     Q_EMIT openRequested(d.id, d.chats.at(m_rows.at(row).chat).path);
+}
+
+void DeviceThreads::start(int row, const QString &partner, const QString &text)
+{
+    if (row < 0 || row >= m_rows.size() || text.trimmed().isEmpty())
+        return;
+    const DeviceSnapshot &d = m_devices.at(m_rows.at(row).device);
+    const bool known = std::ranges::any_of(d.agents, [&partner](const acp::RemoteChatPartner &a) { return a.id == partner; });
+    if (d.thisDevice || !known || !d.scopes.testFlag(acp::Scope::Start)
+        || (d.connection != u"online" && d.connection != u"asleep"))
+        return;
+    Q_EMIT startRequested(d.id, partner, text.trimmed());
 }
 
 void DeviceThreads::pair(int row)

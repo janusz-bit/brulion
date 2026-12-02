@@ -206,9 +206,10 @@ void DevicePublisher::handle(Link *l, const acp::InboxRequest &request)
     const QString method = methodFor(request.endpoint);
     const Host host = l->host;
     const std::weak_ptr<bool> alive = m_alive;
-    const auto report = [alive, t, host, id = request.id](const acp::RemoteError &error) {
+    const auto report = [alive, t, host, id = request.id](const acp::RemoteError &error,
+                                                          const QJsonObject &result = QJsonObject()) {
         if (!alive.expired() && t)
-            acp::reportInboxDone(t, QUrl(host.url), host.token, id, error, [](const acp::RemoteError &) { });
+            acp::reportInboxDone(t, QUrl(host.url), host.token, id, error, [](const acp::RemoteError &) { }, result);
     };
     if (method.isEmpty() || !m_dispatch) {
         report({acp::RemoteError::Kind::Refused, 404, u"not_found"_s, u"No such request here"_s});
@@ -216,9 +217,11 @@ void DevicePublisher::handle(Link *l, const acp::InboxRequest &request)
     }
     QJsonObject params = request.body;
     params.remove(u"from"_s); // (the host's word of who asked: not the method's)
+    // (What the method answered goes back to the device that asked: a new conversation's path.)
     m_dispatch(method, params, [report](const Answer &answer) {
         report(answer.ok ? acp::RemoteError()
-                         : acp::RemoteError{acp::RemoteError::Kind::Refused, 409, answer.code, answer.message});
+                         : acp::RemoteError{acp::RemoteError::Kind::Refused, 409, answer.code, answer.message},
+               answer.ok ? answer.result : QJsonObject());
     });
 }
 

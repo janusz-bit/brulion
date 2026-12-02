@@ -29,6 +29,7 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QJsonDocument>
+#include <QPointer>
 #include <QLocale>
 #if QT_CONFIG(process) // (not in the browser: AI agents run in the desktop app)
 #include <QProcess>
@@ -248,7 +249,23 @@ WorkspaceAgents::WorkspaceAgents(Workspace *workspace, QObject *parent)
                 if (LocalStore *local = m_workspace && m_workspace->vault() ? m_workspace->vault()->store() : nullptr)
                     local->set(DevicesKnownKey, QJsonDocument::fromJson(json).object());
             });
+    m_devices->setHostAgents([this](const QString &url) { return m_computerChats->agentsOf(url); });
     connect(m_computerChats, &ComputerChats::changed, m_devices, &DeviceDirectory::refresh);
+    // A new conversation on another device (Agenci, a device's "New conversation…"): started by its
+    // app there (POST chats/start, through its host for a device it relays), followed as its other
+    // conversations are.
+    connect(m_devices->threads(), &DeviceThreads::startRequested, this,
+            [this](const QString &deviceId, const QString &partner, const QString &text) {
+                const QString address = DeviceDirectory::addressOf(deviceId);
+                if (address.isEmpty())
+                    return;
+                const QPointer<DeviceThreads> threads = m_devices->threads();
+                m_computerChats->start(address, QString(), text, partner, QString(), QString(), {},
+                                       [threads, deviceId](const QString &path, const QString &error) {
+                                           if (threads)
+                                               Q_EMIT threads->started(deviceId, path, error);
+                                       });
+            });
     // (Screenshots of Agenci's devices: a sample, no host asked — tst_newlook_goldens.)
     if (qEnvironmentVariableIsSet("BRULION_TEST_SAMPLE_DEVICES"))
         m_devices->showSample(m_workspace ? m_workspace->now().toUTC() : QDateTime::currentDateTimeUtc());

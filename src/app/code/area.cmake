@@ -28,4 +28,5 @@ qt_target_qml_sources(brulion
         qml/code/AgentsHeading.qml
         qml/code/AgentsThreadRow.qml
         qml/code/AgentsDeviceRow.qml
+        qml/code/AgentsDeviceStartDialog.qml
 )

@@ -54,6 +54,7 @@ RemoteChats sample()
     ended.changed = 3; // (its last turn changed three files there)
     ended.ended = u"2026-11-26T09:12:00"_s;
     chats.chats = {running, ended};
+    chats.agents = {{u"acp:claude"_s, u"Claude Code"_s, 1}, {u"asystent"_s, u"Asystent Brulionu"_s, 0}};
     RemoteChatDetail detail;
     detail.path = Path;
     detail.state = u"asking"_s;
@@ -384,6 +385,30 @@ private Q_SLOTS:
         QCOMPARE(d->options.first().choices.size(), MaxOptionChoices);
         QVERIFY(!remoteChatOptionFromJson(QJsonObject{{u"id"_s, u"x"_s}}));
         QVERIFY(remoteChatOptionFromJson(QJsonObject{{u"id"_s, u"x"_s}, {u"boolean"_s, true}}));
+    }
+
+    void theAppsPartners()
+    {
+        // Each with an id, once; its name the id when it has none; a count never below 0; so many
+        // at most. None named: the key left out.
+        QJsonArray agents{QJsonObject{{u"name"_s, u"Bez id"_s}},
+                          QJsonObject{{u"id"_s, 7}, {u"name"_s, u"Liczba"_s}},
+                          QJsonObject{{u"id"_s, QString()}, {u"name"_s, u"Asystent"_s}},
+                          QJsonObject{{u"id"_s, u"acp:codex"_s}, {u"running"_s, -3}},
+                          QJsonObject{{u"id"_s, u"acp:codex"_s}, {u"name"_s, u"Drugi raz"_s}},
+                          QJsonObject{{u"id"_s, u"acp:gemini"_s}, {u"name"_s, u"Gemini\nCLI"_s}, {u"running"_s, 2}}};
+        for (int i = 0; i < MaxRemotePartners + 4; ++i)
+            agents.append(QJsonObject{{u"id"_s, u"acp:a%1"_s.arg(i)}, {u"name"_s, u"Agent żółwia %1"_s.arg(i)}});
+        const std::optional<RemoteChats> read =
+                RemoteChats::fromJson(QJsonObject{{u"revision"_s, 3}, {u"chats"_s, QJsonArray()}, {u"agents"_s, agents}});
+        QVERIFY(read);
+        QCOMPARE(read->agents.size(), MaxRemotePartners);
+        QCOMPARE(read->agents.at(0), (RemoteChatPartner{QString(), u"Asystent"_s, 0})); // ("": the assistant)
+        QCOMPARE(read->agents.at(1), (RemoteChatPartner{u"acp:codex"_s, u"acp:codex"_s, 0}));
+        QCOMPARE(read->agents.at(2), (RemoteChatPartner{u"acp:gemini"_s, u"Gemini CLI"_s, 2})); // (one line)
+        QCOMPARE(read->agents.at(3).name, u"Agent żółwia 0"_s);
+        QVERIFY(!RemoteChats{}.toJson().contains(u"agents"_s));
+        QVERIFY(RemoteChats::fromJson(QJsonObject{{u"revision"_s, 3}, {u"agents"_s, u"nie lista"_s}})->agents.isEmpty());
     }
 
     void heldNeedsWaiting()

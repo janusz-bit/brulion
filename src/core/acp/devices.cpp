@@ -1,6 +1,7 @@
 #include "acp/devices.h"
 
 #include <QJsonArray>
+#include <QJsonDocument>
 #include <QSet>
 #include <QUrl>
 
@@ -332,12 +333,15 @@ void fetchInbox(sync::HttpTransport *transport, const QUrl &base, const QString 
 }
 
 void reportInboxDone(sync::HttpTransport *transport, const QUrl &base, const QString &token, const QString &id,
-                     const RemoteError &error, std::function<void(const RemoteError &)> done)
+                     const RemoteError &error, std::function<void(const RemoteError &)> done, const QJsonObject &result)
 {
     QJsonObject body{{u"id"_s, id}, {u"ok"_s, !error.failed()}};
     if (error.failed()) {
         body.insert(u"code"_s, error.code);
         body.insert(u"message"_s, error.detail);
+    } else if (!result.isEmpty()
+               && QJsonDocument(result).toJson(QJsonDocument::Compact).size() <= MaxInboxResultBytes) {
+        body.insert(u"result"_s, result);
     }
     postRemoteChat(transport, base, token, u"devices/done"_s, body, std::move(done));
 }

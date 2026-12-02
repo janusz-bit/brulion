@@ -1705,6 +1705,55 @@ private Q_SLOTS:
         QTRY_VERIFY_WITH_TIMEOUT(answered, kTimeoutMs);
         QVERIFY2(!answerError.failed(), qPrintable(answerError.detail));
 
+        // A new conversation started there (the phone lets the laptop start one now): what the
+        // phone's app answered — its page — comes back to the laptop with the done; a result too
+        // large is left out.
+        acp::DevicePublication starting = p;
+        starting.allow.insert(laptopId, acp::AllScopes);
+        QCOMPARE(http("POST", u"devices/publish"_s, QJsonDocument(starting.toJson()).toJson(), bearer(phone)).status, 200);
+        for (const bool large : {false, true}) {
+            QString startedPath = u"?"_s;
+            acp::RemoteError startError;
+            bool startDone = false;
+            acp::startRemoteThread(m_transport.get(), acp::deviceAddress(QUrl(m_base), phoneId), laptop, QString(),
+                                   u"Cześć z laptopa"_s, u"acp:claude"_s, QString(), QString(), {},
+                                   [&](const QString &path, const acp::RemoteError &e) {
+                                       startedPath = path;
+                                       startError = e;
+                                       startDone = true;
+                                   });
+            requests.clear();
+            QTRY_VERIFY_WITH_TIMEOUT(
+                    [&] {
+                        const HttpResult inbox = http("GET", u"devices/inbox?wait=0"_s, {}, bearer(phone));
+                        for (const QJsonValue &v : inbox.json.value(u"requests"_s).toArray())
+                            if (auto r = acp::InboxRequest::fromJson(v.toObject()))
+                                requests << *r;
+                        return !requests.isEmpty();
+                    }(),
+                    kTimeoutMs);
+            QCOMPARE(requests.first().endpoint, u"chats/start"_s);
+            QCOMPARE(requests.first().body.value(u"partner"_s).toString(), u"acp:claude"_s);
+            QJsonObject result{{u"path"_s, u"AI/2026-12-03 Cześć z laptopa.md"_s}, {u"state"_s, u"running"_s}};
+            if (large)
+                result.insert(u"padding"_s, QString(acp::MaxInboxResultBytes, u'x'));
+            QCOMPARE(http("POST", u"devices/done"_s,
+                          QJsonDocument(QJsonObject{{u"id"_s, requests.first().id}, {u"ok"_s, true}, {u"result"_s, result}})
+                                  .toJson(),
+                          bearer(phone))
+                             .status,
+                     200);
+            QTRY_VERIFY_WITH_TIMEOUT(startDone, kTimeoutMs);
+            if (large) { // (only `done`: no page named)
+                QVERIFY(startError.failed());
+                QCOMPARE(startError.kind, acp::RemoteError::Kind::Malformed);
+            } else {
+                QVERIFY2(!startError.failed(), qPrintable(startError.detail));
+                QCOMPARE(startedPath, u"AI/2026-12-03 Cześć z laptopa.md"_s);
+            }
+        }
+        QCOMPARE(http("POST", u"devices/publish"_s, QJsonDocument(p.toJson()).toJson(), bearer(phone)).status, 200);
+
         // Beyond what the phone allows: 403 with the scope it needs.
         const HttpResult start = http(
                 "POST", u"chats/start"_s,

@@ -87,6 +87,11 @@ public:
     void setLocalChats(std::function<QList<acp::RemoteChat>()> chats) { m_localChats = std::move(chats); }
     /// The hosts' apps' conversations (ComputerChats::chats(): they stay its).
     void setHostChats(std::function<QList<ComputerChats::Chat>()> chats) { m_hostChats = std::move(chats); }
+    /// Each followed address's partners (ComputerChats::agentsOf).
+    void setHostAgents(std::function<QList<acp::RemoteChatPartner>(const QString &url)> agents)
+    {
+        m_hostAgents = std::move(agents);
+    }
     void setClock(std::function<QDateTime()> now) { m_now = std::move(now); }
     void setActive(bool active);
     /// Tests: what each host said, without a network (refresh() after).
@@ -113,10 +118,16 @@ public:
     ActiveThreads *activeThreads() const { return m_activeThreads; }
 
     /// The devices as DeviceThreads shows them, from what was heard (pure).
+    /// `agents`: each address's partners (a host's url, a device it relays: acp::deviceAddress()) as
+    /// ComputerChats heard them.
     static QList<DeviceSnapshot> snapshots(const DeviceSnapshot &self, const QList<Host> &hosts,
                                            const QHash<QString, Heard> &heard,
                                            const QList<ComputerChats::Chat> &hostChats, const QList<Offer> &offers,
-                                           const QDateTime &now);
+                                           const QDateTime &now,
+                                           const QHash<QString, QList<acp::RemoteChatPartner>> &agents = {});
+    /// The address ComputerChats follows a device of the list by (its snapshot's id: "<url>#host", a
+    /// relayed one's "<url>#<id>"); "" for this device and an offer.
+    static QString addressOf(const QString &deviceId);
 
 Q_SIGNALS:
     /// relayed() changed.
@@ -138,6 +149,7 @@ private:
     std::function<sync::HttpTransport *()> m_transport;
     std::function<QList<acp::RemoteChat>()> m_localChats;
     std::function<QList<ComputerChats::Chat>()> m_hostChats;
+    std::function<QList<acp::RemoteChatPartner>(const QString &url)> m_hostAgents;
     std::function<QDateTime()> m_now;
     QList<Host> m_hosts;
     QList<Offer> m_offers;

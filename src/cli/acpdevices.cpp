@@ -196,8 +196,16 @@ http::Response AcpDevices::done(const QString &id, const QJsonObject &body)
     if (!p || p->device != id)
         return apiError(404, u"not_found"_s, u"No such request waits for this device"_s);
     device(id).lastSeen = m_now();
-    if (body.value(u"ok"_s).toBool())
-        finish(request, http::Response::json(200, QJsonObject{{u"done"_s, true}}));
+    if (body.value(u"ok"_s).toBool()) {
+        // (What the device's app answered — a new conversation's path — goes to the device that
+        // asked, bounded; `done` always.)
+        QJsonObject answer;
+        if (const QJsonValue result = body.value(u"result"_s); result.isObject()
+            && QJsonDocument(result.toObject()).toJson(QJsonDocument::Compact).size() <= acp::MaxInboxResultBytes)
+            answer = result.toObject();
+        answer.insert(u"done"_s, true);
+        finish(request, http::Response::json(200, answer));
+    }
     else
         finish(request, apiError(409, body.value(u"code"_s).toString(u"refused"_s).left(64),
                                  body.value(u"message"_s).toString().left(500)));

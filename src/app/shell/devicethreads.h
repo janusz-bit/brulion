@@ -41,6 +41,8 @@ struct DeviceSnapshot {
     QDateTime lastActive;
     acp::Scopes scopes = acp::AllScopes; ///< what this device may do there
     QList<acp::RemoteChat> chats;
+    /// Who a new conversation there may be with (its app's partners, as it said last).
+    QList<acp::RemoteChatPartner> agents;
     friend bool operator==(const DeviceSnapshot &, const DeviceSnapshot &) = default;
 };
 
@@ -87,6 +89,7 @@ public:
         CanStartRole,
         RunningRole, ///< the device's threads running or queued
         WaitingRole, ///< … asking
+        AgentsRole,  ///< a device's: who a new conversation there may be with [{id, name, running}]
     };
     Q_ENUM(Role)
 
@@ -108,12 +111,20 @@ Q_SIGNALS:
     void openRequested(const QString &deviceId, const QString &path);
     /// A device not paired yet asked to be paired (pair()).
     void pairRequested(const QString &deviceId);
+    /// A new conversation asked for on a device (start()): its id, the partner there, the message.
+    void startRequested(const QString &deviceId, const QString &partner, const QString &text);
+    /// … started there (`path` its page; "" with `error` in words: it was not).
+    void started(const QString &deviceId, const QString &path, const QString &error);
 
 public:
     /// The thread of row `row` opened (the chat view, as a remote turn).
     Q_INVOKABLE void open(int row);
     /// The device of row `row` paired (one not paired yet).
     Q_INVOKABLE void pair(int row);
+    /// A new conversation on the device of row `row` with its partner `partner` (one of its
+    /// `agents`), its first message `text` — where it may start one (canStart) and is reached; the
+    /// answer comes as started().
+    Q_INVOKABLE void start(int row, const QString &partner, const QString &text);
 
 private:
     QVariant deviceData(const DeviceSnapshot &d, int role) const;

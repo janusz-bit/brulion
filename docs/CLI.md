@@ -1074,7 +1074,8 @@ written, its plan and steps, the diffs of files, its questions, its model and mo
     ("Conversations" above): at once when its revision is past `R` (`-1`: always), else when it
     changes, `S` seconds at most (as `wait` of streams: 30 at most); `detail` the conversation `P`'s.
     A row's `changed` counts the files its last turn changed there (its change card's, Undo there;
-    left out when none). What the app answers is passed on bounded as the device takes it (unknown states, paths outside
+    left out when none); `agents` names the app's partners with how many of its conversations each
+    has at work. What the app answers is passed on bounded as the device takes it (unknown states, paths outside
     `AI/`, a conversation twice left out). A long poll whose device left is dropped; 4 of a device
     and 32 in all wait at once at most (then 429 `too_many_requests`).
   * `GET chats/page?path=P` → `{path, text}`: the conversation's page as this computer has it (the
@@ -1325,7 +1326,8 @@ user with its threads and agents, and acts on them. On the server (GET info's fe
   asking device's own id (one that publishes here finds itself among them).
 * `GET chats?device=<id>` and `POST chats/answer|send|start|stop|option|resume` with `"device"`: a
   publishing device's conversations (its last publication) and requests for it; without `device`,
-  this host's app as before.
+  this host's app as before. Both name the app's partners (`agents: [{id, name, running?}]`, 16 at
+  most: who `chats/start` may name there, each with its conversations at work).
 * `POST devices/publish {revision, chats, details?, active, lastActive, allow}` → `{watch}` — a
   device that cannot serve (a phone, the browser) sends its conversations, at most twice a second
   and every 60 s while its app runs; `allow` names which devices may see, steer or start there;
@@ -1336,8 +1338,10 @@ user with its threads and agents, and acts on them. On the server (GET info's fe
   still shows), at most 64 devices and the `chats` limits of today.
 * `GET devices/inbox?wait=25` → `{requests: [{id, method, body}], watch}` (the publishing device's
   reverse channel: what others ask of it, answered at once when someone starts following one of
-  its conversations) and `POST devices/done {id, ok, error?}`; a request waits for its `done` 25 s,
-  then 504 `device_asleep`.
+  its conversations) and `POST devices/done {id, ok, error?, result?}`; a request waits for its
+  `done` 25 s, then 504 `device_asleep`. `result` (16 KiB of JSON at most, else left out) is what
+  the device's app answered — `chats/start`'s new conversation with its `path` — and the asking
+  device gets it with `done: true`.
 * **Scopes** per paired device (`acp-remote.json`): `see`, `steer`, `start`; a device paired before
   them has all three. `brulion-cli acp clients` lists them, `acp grant <device> see,steer` sets them
   (all at once; "" none), `acp revoke <device> --scope steer` takes one back (the device stays

@@ -1107,7 +1107,8 @@ std::optional<http::Response> AcpHost::onHeaders(const http::Request &head, qint
             return apiError(404, u"not_found"_s, u"Not found"_s);
         if (head.method != (get ? "GET" : "POST"))
             return apiError(405, u"method"_s, u"Method not allowed"_s);
-        *maxBody = parts.value(1) == u"publish" ? 4 * 1024 * 1024 : get ? 0 : 4096;
+        // (A done carries what the device's app answered: acp::MaxInboxResultBytes at most.)
+        *maxBody = parts.value(1) == u"publish" ? 4 * 1024 * 1024 : get ? 0 : acp::MaxInboxResultBytes + 4096;
         return std::nullopt;
     }
     // Code mode's projects (acp/codehost.h).
