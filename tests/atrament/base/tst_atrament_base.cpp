@@ -8,6 +8,7 @@
 
 #include <QtTest>
 
+#include <algorithm>
 #include <cmath>
 #include <numeric>
 
@@ -32,8 +33,13 @@ private Q_SLOTS:
     void coverageFullPixels();
     void coverageHalfPixel();
     void coverageCircleArea();
+    void coverageQuadArea();
+    void coverageContoursWithoutMoveTo();
     void coverageWindingOfHole();
     void coverageClipsOutside();
+    void coverageFillRule_data();
+    void coverageFillRule();
+    void coverageFillRuleKeepsEdges();
     void hashStable();
 };
 
@@ -284,6 +290,52 @@ void TestAtramentBase::coverageCircleArea()
     QVERIFY2(std::abs(area - expected) / expected < 0.005, qPrintable(QString::number(area)));
 }
 
+void TestAtramentBase::coverageQuadArea()
+{
+    // The parabola from (0, 10) through the control (10, -10) to (20, 10) closed by its chord: two
+    // thirds of 20 × 10, within 1 % — also when the curve starts a contour after a close().
+    for (const bool afterClose : {false, true}) {
+        CoverageRasterizer r;
+        r.reset(24, 12);
+        r.moveTo({0, 10});
+        if (afterClose)
+            r.close();
+        r.quadTo({10, -10}, {20, 10});
+        r.close();
+        std::vector<float> out;
+        r.accumulate(out);
+        const double area = std::accumulate(out.begin(), out.end(), 0.0);
+        QVERIFY2(std::abs(area - 400.0 / 3) / (400.0 / 3) < 0.01, qPrintable(QString::number(area)));
+    }
+}
+
+void TestAtramentBase::coverageContoursWithoutMoveTo()
+{
+    // A lineTo with no contour open starts one there; a cubicTo after close() starts at the closed
+    // contour's start; a one-row target is filled as any other.
+    CoverageRasterizer r;
+    r.reset(8, 1);
+    r.lineTo({2, 0});
+    r.lineTo({6, 0});
+    r.lineTo({6, 1});
+    r.lineTo({2, 1});
+    r.close();
+    std::vector<std::uint8_t> row(8);
+    r.accumulate(row.data(), 8);
+    QCOMPARE(std::vector<int>(row.begin(), row.end()), (std::vector<int>{0, 0, 255, 255, 255, 255, 0, 0}));
+
+    CoverageRasterizer c;
+    c.reset(10, 10);
+    c.moveTo({1, 1});
+    c.close();
+    c.cubicTo({9, 1}, {9, 1}, {9, 9}); // (a triangle's two sides, its control points on the corner)
+    c.close();
+    std::vector<float> out;
+    c.accumulate(out);
+    const double area = std::accumulate(out.begin(), out.end(), 0.0);
+    QVERIFY2(area > 25 && area < 32, qPrintable(QString::number(area)));
+}
+
 void TestAtramentBase::coverageWindingOfHole()
 {
     // An outer square clockwise and an inner one counter-clockwise: a ring with a hole.
@@ -324,6 +376,109 @@ void TestAtramentBase::coverageClipsOutside()
         QCOMPARE(int(out[std::size_t(y * 4 + 2)]), 0);
         QCOMPARE(int(out[std::size_t(y * 4 + 3)]), 0);
     }
+}
+
+using Contours = std::vector<std::vector<Point>>;
+
+namespace {
+
+// A square [from, to) on both axes, clockwise (y down) unless `reversed`.
+std::vector<Point> square(float from, float to, bool reversed = false)
+{
+    if (reversed)
+        return {{from, from}, {from, to}, {to, to}, {to, from}};
+    return {{from, from}, {to, from}, {to, to}, {from, to}};
+}
+
+// A pentagram around (6, 6), radius 6: one contour crossing itself, its middle wound twice.
+std::vector<Point> pentagram()
+{
+    std::vector<Point> star;
+    for (int i = 0; i < 5; ++i) {
+        const double a = -M_PI / 2 + i * 4 * M_PI / 5;
+        star.push_back({float(6 + 6 * std::cos(a)), float(6 + 6 * std::sin(a))});
+    }
+    return star;
+}
+
+CoverageRasterizer rasterized(const Contours &contours, FillRule rule)
+{
+    CoverageRasterizer r;
+    r.reset(12, 12);
+    r.setFillRule(rule);
+    for (const std::vector<Point> &contour : contours) {
+        r.moveTo(contour.front());
+        for (std::size_t i = 1; i < contour.size(); ++i)
+            r.lineTo(contour[i]);
+        r.close();
+    }
+    return r;
+}
+
+} // namespace
+
+void TestAtramentBase::coverageFillRule_data()
+{
+    // Contours in a 12 × 12 target; a pixel's coverage under each rule (8-bit, the floats' the same).
+    QTest::addColumn<Contours>("contours");
+    QTest::addColumn<FillRule>("rule");
+    QTest::addColumn<QPoint>("pixel");
+    QTest::addColumn<int>("coverage");
+    const Contours nested{square(0, 12), square(3, 9)};
+    const Contours ring{square(0, 12), square(3, 9, true)};
+    const Contours three{square(0, 12), square(2, 10), square(4, 8)};
+    const Contours half{square(0, 12), square(3.5f, 8.5f)};
+    const Contours star{pentagram()};
+    QTest::newRow("nested, non-zero: the middle filled") << nested << FillRule::NonZero << QPoint(6, 6) << 255;
+    QTest::newRow("nested, even-odd: the middle a hole") << nested << FillRule::EvenOdd << QPoint(6, 6) << 0;
+    QTest::newRow("nested, even-odd: the outer band filled") << nested << FillRule::EvenOdd << QPoint(1, 6) << 255;
+    QTest::newRow("ring, non-zero: a hole (unchanged)") << ring << FillRule::NonZero << QPoint(6, 6) << 0;
+    QTest::newRow("ring, even-odd: a hole") << ring << FillRule::EvenOdd << QPoint(6, 6) << 0;
+    QTest::newRow("ring, non-zero: the band filled") << ring << FillRule::NonZero << QPoint(1, 6) << 255;
+    QTest::newRow("three, even-odd: the innermost filled") << three << FillRule::EvenOdd << QPoint(6, 6) << 255;
+    QTest::newRow("three, even-odd: the second band a hole") << three << FillRule::EvenOdd << QPoint(3, 6) << 0;
+    QTest::newRow("half pixel, even-odd: the hole's edge half") << half << FillRule::EvenOdd << QPoint(3, 6) << 128;
+    QTest::newRow("half pixel, even-odd: the hole's corner") << half << FillRule::EvenOdd << QPoint(3, 3) << 191;
+    QTest::newRow("half pixel, non-zero: the edge full") << half << FillRule::NonZero << QPoint(3, 6) << 255;
+    QTest::newRow("pentagram, non-zero: the middle filled") << star << FillRule::NonZero << QPoint(6, 6) << 255;
+    QTest::newRow("pentagram, even-odd: the middle a hole") << star << FillRule::EvenOdd << QPoint(6, 6) << 0;
+    // (Its top point's pixel, wound once: anti-aliased alike.)
+    QTest::newRow("pentagram, non-zero: a point") << star << FillRule::NonZero << QPoint(6, 1) << 124;
+    QTest::newRow("pentagram, even-odd: a point as non-zero's") << star << FillRule::EvenOdd << QPoint(6, 1) << 124;
+}
+
+void TestAtramentBase::coverageFillRule()
+{
+    QFETCH(Contours, contours);
+    QFETCH(FillRule, rule);
+    QFETCH(QPoint, pixel);
+    QFETCH(int, coverage);
+    const CoverageRasterizer r = rasterized(contours, rule);
+    std::vector<std::uint8_t> bytes(144);
+    r.accumulate(bytes.data(), 12);
+    std::vector<float> floats;
+    r.accumulate(floats);
+    const std::size_t at = std::size_t(pixel.y() * 12 + pixel.x());
+    QCOMPARE(int(bytes[at]), coverage);
+    QCOMPARE(int(floats[at] * 255.0f + 0.5f), coverage);
+}
+
+void TestAtramentBase::coverageFillRuleKeepsEdges()
+{
+    // One contour wound once: both rules give its anti-aliased edges the same coverage, pixel by pixel.
+    const Contours circle{[] {
+        std::vector<Point> points;
+        for (int i = 0; i < 64; ++i)
+            points.push_back({float(6 + 4.7 * std::cos(i * M_PI / 32)), float(6 + 4.7 * std::sin(i * M_PI / 32))});
+        return points;
+    }()};
+    std::vector<float> nonZero, evenOdd;
+    rasterized(circle, FillRule::NonZero).accumulate(nonZero);
+    rasterized(circle, FillRule::EvenOdd).accumulate(evenOdd);
+    QCOMPARE(evenOdd.size(), nonZero.size());
+    for (std::size_t i = 0; i < nonZero.size(); ++i)
+        QVERIFY2(std::abs(evenOdd[i] - nonZero[i]) < 1e-5f, qPrintable(QString::number(i)));
+    QVERIFY(std::any_of(nonZero.begin(), nonZero.end(), [](float c) { return c > 0.1f && c < 0.9f; }));
 }
 
 void TestAtramentBase::hashStable()

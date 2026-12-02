@@ -71,6 +71,43 @@ void CoverageRasterizer::close()
     m_open = false;
 }
 
+namespace {
+
+// One row's part of a line from x0 to x1 (x0 <= x1, inside [0, width]) covering `d` of its height
+// (signed): the area each cell gains, so that the row's prefix sum is the coverage.
+inline void addSpan(float *row, float x0, float x1, float d)
+{
+    const float x0floor = std::floor(x0);
+    const int x0i = int(x0floor);
+    const float x1ceil = std::ceil(x1);
+    const int x1i = int(x1ceil);
+    if (x1i <= x0i + 1) {
+        const float xmf = 0.5f * (x0 + x1) - x0floor;
+        row[x0i] += d - d * xmf;
+        row[x0i + 1] += d * xmf;
+        return;
+    }
+    const float s = 1 / (x1 - x0);
+    const float x0f = x0 - x0floor;
+    const float a0 = 0.5f * s * (1 - x0f) * (1 - x0f);
+    const float x1f = x1 - x1ceil + 1;
+    const float am = 0.5f * s * x1f * x1f;
+    row[x0i] += d * a0;
+    if (x1i == x0i + 2) {
+        row[x0i + 1] += d * (1 - a0 - am);
+    } else {
+        const float a1 = s * (1.5f - x0f);
+        row[x0i + 1] += d * (a1 - a0);
+        for (int xi = x0i + 2; xi < x1i - 1; ++xi)
+            row[xi] += d * s;
+        const float a2 = a1 + float(x1i - x0i - 3) * s;
+        row[x1i - 1] += d * (1 - a2 - am);
+    }
+    row[x1i] += d * am;
+}
+
+} // namespace
+
 void CoverageRasterizer::addLine(Point p0, Point p1)
 {
     if (m_height == 0 || std::abs(p0.y - p1.y) <= 1e-6f)
@@ -99,65 +136,51 @@ void CoverageRasterizer::addLine(Point p0, Point p1)
         const float xNext = x + dxdy * dy;
         const float d = dy * dir;
         // Clipped to [0, width]: what lies left of 0 covers the whole row to its right anyway.
-        float x0 = std::clamp(std::min(x, xNext), 0.0f, maxX);
-        float x1 = std::clamp(std::max(x, xNext), 0.0f, maxX);
-        const float x0floor = std::floor(x0);
-        const int x0i = int(x0floor);
-        const float x1ceil = std::ceil(x1);
-        const int x1i = int(x1ceil);
-        if (x1i <= x0i + 1) {
-            const float xmf = 0.5f * (x0 + x1) - x0floor;
-            row[x0i] += d - d * xmf;
-            row[x0i + 1] += d * xmf;
-        } else {
-            const float s = 1 / (x1 - x0);
-            const float x0f = x0 - x0floor;
-            const float a0 = 0.5f * s * (1 - x0f) * (1 - x0f);
-            const float x1f = x1 - x1ceil + 1;
-            const float am = 0.5f * s * x1f * x1f;
-            row[x0i] += d * a0;
-            if (x1i == x0i + 2) {
-                row[x0i + 1] += d * (1 - a0 - am);
-            } else {
-                const float a1 = s * (1.5f - x0f);
-                row[x0i + 1] += d * (a1 - a0);
-                for (int xi = x0i + 2; xi < x1i - 1; ++xi)
-                    row[xi] += d * s;
-                const float a2 = a1 + float(x1i - x0i - 3) * s;
-                row[x1i - 1] += d * (1 - a2 - am);
-            }
-            row[x1i] += d * am;
-        }
+        addSpan(row, std::clamp(std::min(x, xNext), 0.0f, maxX), std::clamp(std::max(x, xNext), 0.0f, maxX), d);
         x = xNext;
     }
 }
 
-void CoverageRasterizer::accumulate(std::uint8_t *out, int stride) const
+namespace {
+
+// A pixel's coverage from the winding area accumulated up to it (coverage.h).
+float coverageOf(float winding, FillRule rule)
 {
-    for (int y = 0; y < m_height; ++y) {
-        const float *row = m_cells.data() + std::size_t(y) * std::size_t(m_stride);
-        std::uint8_t *o = out + std::ptrdiff_t(y) * stride;
+    const float w = std::abs(winding);
+    if (rule == FillRule::NonZero)
+        return std::min(w, 1.0f);
+    const float folded = std::fmod(w, 2.0f);
+    return std::min(folded, 2.0f - folded);
+}
+
+// Every pixel's coverage, row by row (cells: `stride` per row): put(x, y, coverage in [0, 1]).
+template<typename Put>
+void forEachCoverage(const float *cells, int stride, int width, int height, FillRule rule, Put &&put)
+{
+    for (int y = 0; y < height; ++y) {
+        const float *row = cells + std::size_t(y) * std::size_t(stride);
         float acc = 0;
-        for (int x = 0; x < m_width; ++x) {
+        for (int x = 0; x < width; ++x) {
             acc += row[x];
-            const float c = std::min(std::abs(acc), 1.0f);
-            o[x] = std::uint8_t(c * 255.0f + 0.5f);
+            put(x, y, coverageOf(acc, rule));
         }
     }
+}
+
+} // namespace
+
+void CoverageRasterizer::accumulate(std::uint8_t *out, int stride) const
+{
+    forEachCoverage(m_cells.data(), m_stride, m_width, m_height, m_rule, [&](int x, int y, float c) {
+        out[std::ptrdiff_t(y) * stride + x] = std::uint8_t(c * 255.0f + 0.5f);
+    });
 }
 
 void CoverageRasterizer::accumulate(std::vector<float> &out) const
 {
     out.resize(std::size_t(m_width) * std::size_t(m_height));
-    for (int y = 0; y < m_height; ++y) {
-        const float *row = m_cells.data() + std::size_t(y) * std::size_t(m_stride);
-        float *o = out.data() + std::size_t(y) * std::size_t(m_width);
-        float acc = 0;
-        for (int x = 0; x < m_width; ++x) {
-            acc += row[x];
-            o[x] = std::min(std::abs(acc), 1.0f);
-        }
-    }
+    forEachCoverage(m_cells.data(), m_stride, m_width, m_height, m_rule,
+                    [&](int x, int y, float c) { out[std::size_t(y) * std::size_t(m_width) + std::size_t(x)] = c; });
 }
 
 } // namespace brulion::atrament

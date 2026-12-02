@@ -5,6 +5,8 @@
 // one row of `width + 2` cells per pixel row; a prefix sum along each row gives the coverage.
 // The non-zero winding rule, approximated as min(|winding area|, 1) — exact for outlines whose
 // contours do not overlap with opposite directions, which holds for fonts and Atrament's paths.
+// The even-odd rule (SVG's fill-rule: evenodd) as |winding area| folded into a triangle wave of
+// period 2: 0 → 1 → 0 as the winding goes 0 → 1 → 2, so an edge's anti-aliasing is as non-zero's.
 //
 // Coordinates are in pixels of the target, y down; anything outside [0, width] × [0, height]
 // is clipped (left of 0 it still counts for the pixels to its right).
@@ -15,6 +17,8 @@
 #include <vector>
 
 namespace brulion::atrament {
+
+enum class FillRule : std::uint8_t { NonZero, EvenOdd };
 
 class CoverageRasterizer {
 public:
@@ -36,6 +40,8 @@ public:
 
     // Curve flattening tolerance in pixels (default 0.05: a 1 % smaller area of round shapes at 0.2).
     void setTolerance(float tolerance) { m_tolerance = tolerance; }
+    // How the winding becomes coverage (default non-zero); kept across reset().
+    void setFillRule(FillRule rule) { m_rule = rule; }
 
 private:
     void addLine(Point p0, Point p1);
@@ -48,6 +54,7 @@ private:
     Point m_current;
     bool m_open = false;
     float m_tolerance = 0.05f;
+    FillRule m_rule = FillRule::NonZero;
 };
 
 } // namespace brulion::atrament
