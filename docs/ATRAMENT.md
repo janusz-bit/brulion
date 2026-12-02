@@ -3364,6 +3364,14 @@ change their chrome, each through its look (`viewLook`); off, all of it stays as
   takes the page's ground (`Theme.bg`: true black at night, cool paper by day), its lines and grid
   the rule of that ground (`paperShown`); a paper of the drawing's own colour, or a drawing shown in
   the other theme than the app's, as before.
+* **The drawing's and the canvas's chrome** (QML: DrawingToolbar, DrawingSelectionBar,
+  DrawingStylePanel, CanvasToolbar, CanvasSelectionBar): the bars on Layer 3 without their hairline
+  to the paper or the board at night, the floating bars, the style panel and the compact bar's
+  colours on Layer 3 with the Float shadow and no frame at night (the radii as they were: 14 for a
+  floating bar, 10 for a button); the chosen tool (and the canvas's "Select several") in ink on
+  its selected layer instead of the links' blue (`BIconButton.checkedInk`, opt-in); the zoom
+  ("150 %", the drawing's in its corner and the canvas's button) and the style panel's opacities in
+  the mono font; the one primary button stays "Done" (coral). By day the lines stay.
 * **Bases** (the editor's database views, `MediaLook::newLook`): a calendar's day numbers in the
   mono font with tabular figures and today's in the accent (as the Calendar's month), its rows'
   pills with their whole titles wrapping, never cut, at Label's line, on the hover tint (the
@@ -3375,7 +3383,8 @@ newLookGroupOnLayerTwo, `tst_atrament_drawingpaper` newLookPaperOnTheGround / ne
 `tst_atrament_databases` newLookCalendar / newLookCardsUnlinedAtNight / oldLookUnchanged, the
 self-tests `tst_views_qml_atrament_{picture,pdf,media,canvas,drawing}_newlook[_phone]` and
 `tst_shell_newlook_goldens`' stream 7 rows (pdf, picture, canvas, drawing, base; each also
-`-oldlook`). Not yet: the drawing's and the canvas's toolbars (QML), the editor's media cards
+`-oldlook`); the chrome by the same self-tests (the toolbar's hairline, the chosen tool's ink, the
+zoom's font, the floating bar's frame). Not yet: the editor's media cards
 (the editor's stream), a base's table (the editor's `TableLook`, shared with Markdown tables).
 
 ### Extension views (stream 8)
