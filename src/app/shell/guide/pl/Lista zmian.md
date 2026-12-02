@@ -7,6 +7,18 @@ brulion: document
 
 Tu znajdziesz zmiany w każdej wersji Brulionu, od najnowszej. Pełne opisy wydań z plikami do pobrania są na GitHubie: https://github.com/janusz-bit/brulion/releases
 
+## 0.36.6 — 3 grudnia 2026
+
+**Zmiany**
+- **Znowu rysowane przez Qt** — Atrament, własny silnik rysowania Brulionu, jest wstrzymany: widoki rysują się jak przed 0.36.0, a jego przełączniki (Ustawienia → Edytor, Ustawienia → Tryb Kod) zniknęły.
+- **Agenci w nowym wyglądzie** — panel nazywa się Agenci; jego jedyna główna akcja zaczyna nową rozmowę.
+- **Twoje urządzenia w Agentach** (nowy wygląd) — co czeka na Ciebie i co pracuje na każdym z Twoich urządzeń, a potem same urządzenia: inne komputery, telefony i przeglądarki z ich rozmowami, które śledzisz i prowadzisz z każdego z nich; telefon albo przeglądarka udostępniają je przez komputer, z którym są sparowane; komputery z Twojego tailnetu na liście z przyciskiem Sparuj; Ustawienia → AI → Urządzenia: co każde z nich może tu robić.
+- **Model na urządzeniu i długie strony** — za długa dla niego strona przychodzi jako początek, koniec i wiersze ze słowami pytania.
+- **Więcej nowego wyglądu** — Wszystkie strony, Tagi, graf, przeglądarka PDF, obrazki, tablice, rysunki (z ich paskami narzędzi), dźwięki i wideo oraz Obsidian Bases; nagłówki sekcji zwykłym zdaniem; miesiąc w Kalendarzu na telefonie bez numerów tygodni; margines obok notatek bez kreski przez całą stronę (znaczniki zostają).
+
+**Poprawki**
+- Agenci nie świecą na dolnym pasku ani na pasku widoków, gdy widać Ustawienia otwarte z trybu Kod.
+
 ## 0.36.5 — 2 grudnia 2026
 
 **Poprawki**

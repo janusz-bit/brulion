@@ -7,6 +7,18 @@ brulion: document
 
 Here you'll find what changed in every version of Brulion, newest first. Full release notes with downloads are on GitHub: https://github.com/janusz-bit/brulion/releases
 
+## 0.36.6 — December 3, 2026
+
+**Changes**
+- **Drawn by Qt again** — Atrament, Brulion's own renderer, is paused: the views are drawn as before 0.36.0, and its switches (Settings → Editor, Settings → Code mode) are gone.
+- **Agents in the new look** — the panel is named Agents; its one main action starts a new conversation.
+- **Your devices in Agents** (the new look) — what waits for you and what is working on each of your devices, then the devices: your other computers, phones and browsers with their conversations, followed and steered from any of them; a phone or the browser shares through the computer it is paired with; your computers in the tailnet listed with Pair; Settings → AI → Devices: what each may do here.
+- **The model on the device and long pages** — a page too long for it comes as its beginning, its end and the lines with the question's words.
+- **More of the new look** — All pages, Tags, the graph, the PDF viewer, pictures, canvases, drawings (with their toolbars), sounds and videos and Obsidian Bases; section headers in sentence case; the Calendar's month on a phone without week numbers; the margin beside notes without its line down the page (its marks stay).
+
+**Fixes**
+- Agents is no longer lit in the bottom bar or the rail while Settings opened from Code mode are shown.
+
 ## 0.36.5 — December 2, 2026
 
 **Fixes**
