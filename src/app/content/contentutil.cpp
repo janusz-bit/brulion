@@ -1,6 +1,7 @@
 #include "contentutil.h"
 
 #include "editorhost.h"
+#include "util/colors.h"
 #include "util/unicode.h"
 
 #include "dates/format.h"
@@ -11,7 +12,6 @@
 #include "util/paths.h"
 #include "workspace.h"
 
-#include <QColor>
 #include <QDateTime>
 #include <QLocale>
 #include <QRegularExpression>
@@ -48,11 +48,10 @@ QString colorString(const QVariant &v, const QString &fallback)
 {
     if (!v.isValid())
         return fallback;
-    const QColor c =
-            v.metaType() == QMetaType::fromType<QColor>() ? v.value<QColor>() : QColor::fromString(v.toString());
-    if (!c.isValid())
-        return fallback;
-    return c.alpha() == 255 ? c.name(QColor::HexRgb) : c.name(QColor::HexArgb);
+    // (A QColor from QML gives its text through Qt's own conversion; read without QColor:
+    // util/colors.h.)
+    const std::optional<util::Rgba> c = util::parseColor(v.toString());
+    return c ? util::colorHex(*c) : fallback;
 }
 
 /// Case-insensitive, Unicode whole-word regex for a page name; whitespace inside the name

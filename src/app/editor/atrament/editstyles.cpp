@@ -1,8 +1,7 @@
 #include "editstyles.h"
 
 #include "renderedspans.h"
-
-#include <QColor>
+#include "util/colors.h"
 
 #include <algorithm>
 
@@ -17,16 +16,14 @@ constexpr int BackgroundRoles = int(BackgroundRole::Tint) + 1;
 
 std::optional<at::Color> toColor(const QVariant &v)
 {
-    QColor c;
     if (!v.isValid())
         return std::nullopt;
-    if (v.metaType() == QMetaType::fromType<QColor>())
-        c = v.value<QColor>();
-    else
-        c = QColor::fromString(v.toString());
-    if (!c.isValid())
+    // (A QColor from QML gives its text through Qt's own conversion; read without QColor:
+    // util/colors.h.)
+    const std::optional<util::Rgba> c = util::parseColor(v.toString());
+    if (!c)
         return std::nullopt;
-    return at::Color{float(c.redF()), float(c.greenF()), float(c.blueF()), float(c.alphaF())};
+    return at::Color{float(c->r), float(c->g), float(c->b), float(c->a)};
 }
 
 // MarkdownHighlighter::paletteColor(): the key, the fallback key, the built-in colour.

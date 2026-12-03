@@ -1,8 +1,8 @@
 #include "renderedspans.h"
 
 #include "pageicons.h"
+#include "util/colors.h"
 
-#include <QColor>
 #include <QStringList>
 
 #include <algorithm>
@@ -38,10 +38,10 @@ at::Color cssColor(const QString &css, at::Color fallback)
         }
         return {v[0], v[1], v[2], v[3]};
     }
-    const QColor c = QColor::fromString(t);
-    if (!c.isValid())
+    const std::optional<util::Rgba> c = util::parseColor(t); // (QColor::fromString's forms)
+    if (!c)
         return fallback;
-    return {float(c.redF()), float(c.greenF()), float(c.blueF()), float(c.alphaF())};
+    return {float(c->r), float(c->g), float(c->b), float(c->a)};
 }
 
 namespace {

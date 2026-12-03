@@ -3766,8 +3766,13 @@ registers, PDF selections, secrets and exports go through it — 110 → 102: QC
 QGuiApplication gone from the entry.
 The editor's history in QtCore (`editor/undostack.h`: `UndoStack`, QUndoStack's behaviour for what
 PageController uses — a pushed step done at once, the waiting redo steps dropped, steps of one id
-merged, setIndex step by step) — 102 → 85: QUndoStack and QUndoCommand gone. What is left: pictures
-(QImage, its reader and writer, QPainter: cut 3), QColor (cut 2) and QDesktopServices.
+merged, setIndex step by step) — 102 → 85: QUndoStack and QUndoCommand gone. Cut 2's first part:
+colours read from text without QColor (`util/colors.h`: `parseColor` reads what QColor::fromString
+reads, every name QColor knows and its hex forms, tested against QColor; `colorHex` writes QVariant's
+text of a QColor; a QColor from QML reaches it as that text) in the look maps of the editor, the
+views and the content models — 85 → 79. What is left: pictures (QImage, its reader and writer,
+QPainter: cut 3), PageController's `spellMarkedHtml` taking a QML colour (QColor's metatype: its
+QML side to change with it) and QDesktopServices.
 Next by the same
 measure: the moc files of brulion_content (→ PageTools → Workspace), brulion_pdfview (→ the PDF
 viewer's model), core sync, backup and github.

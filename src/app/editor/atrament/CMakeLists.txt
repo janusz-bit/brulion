@@ -42,6 +42,7 @@ qt_add_library(brulion_editor_atrament STATIC
 )
 target_include_directories(brulion_editor_atrament PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(brulion_editor_atrament PUBLIC brulion_editor_model brulion_atrament_ui Qt6::Core Qt6::Gui)
+target_link_libraries(brulion_editor_atrament PRIVATE brulion_core_util) # (util/colors.h: the look's colours read)
 brulion_set_warnings(brulion_editor_atrament)
 
 if(NOT TARGET brulion_atrament_qt)

@@ -1,6 +1,7 @@
 #include "blocklistmodel.h"
 #include "blockmargin.h"
 #include "taskhelpers.h"
+#include "util/colors.h"
 
 #include "markdown/logbook.h"
 #include "markdown/taskdeps.h"
@@ -437,12 +438,10 @@ namespace {
 // A colour of the map as the renderer writes it ("#rrggbb", "#aarrggbb"); `fallback` when none.
 QString colorString(const QVariant &v, const QString &fallback)
 {
-    // (An invalid variant reads as "": no colour either.)
-    const QColor c =
-            v.metaType() == QMetaType::fromType<QColor>() ? v.value<QColor>() : QColor::fromString(v.toString());
-    if (!c.isValid())
-        return fallback;
-    return c.name(c.alpha() == 255 ? QColor::HexRgb : QColor::HexArgb);
+    // (An invalid variant reads as "": no colour either. A QColor from QML gives its text through
+    // Qt's own conversion; read without QColor: util/colors.h.)
+    const std::optional<util::Rgba> c = util::parseColor(v.toString());
+    return c ? util::colorHex(*c) : fallback;
 }
 
 } // namespace
