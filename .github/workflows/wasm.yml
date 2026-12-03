@@ -67,7 +67,7 @@ jobs:
       - uses: actions/checkout@v7
 
       # aqt runs through uvx (scripts/wasm-build.sh).
-      - uses: astral-sh/setup-uv@v10.3.3
+      - uses: astral-sh/setup-uv@v10.4.0
         with:
           enable-cache: false
 
