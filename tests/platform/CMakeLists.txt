@@ -3,6 +3,8 @@
 # AppUserModelID of the toasts (appidentity.h). Runs on every desktop platform.
 # The app's state for the C++ without QGuiApplication (appactivity.h): told once per change.
 brulion_add_test(tst_appactivity SOURCES tst_appactivity.cpp LIBS brulion_platform)
+# The display's scale for the C++ without QScreen (displayratio.h): read from its source when asked.
+brulion_add_test(tst_displayratio SOURCES tst_displayratio.cpp LIBS brulion_platform)
 brulion_add_test(tst_autostart SOURCES tst_autostart.cpp LIBS brulion_platform)
 # The camera of capture.h: the photos the Android camera hands out (capturedPhotos: Polish names,
 # entries without a file left out) and a camera of the app's own registered (setPhotoCamera) — pure

@@ -3756,6 +3756,8 @@ suspended) through `platform/appactivity.h` (`AppActivity`, QtCore only), which 
 from QGuiApplication and the entry from its window's activity (`Window::onActiveChanged`) — the
 page's save as the app leaves the front, sync, the devices' list and the notifications read it,
 not QGuiApplication (whose state the entry never had: it counted itself always away) — 114 → 112.
+The display's scale for the PDF's thumbnails through `platform/displayratio.h` (read when asked from
+a source: the Qt app's primary screen, the entry's window) — 112 → 110, QScreen gone.
 Next by the same
 measure: the moc files of brulion_content (→ PageTools → Workspace), brulion_pdfview (→ the PDF
 viewer's model), core sync, backup and github.

@@ -7,6 +7,7 @@
 // next PDF page (the neighbouring page's drawing beside the current one's).
 #include "workspace.h"
 
+#include "displayratio.h"
 #include "externalfiles.h"
 #include "openexternal.h"
 #include "pdfpages.h"
@@ -27,9 +28,7 @@
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
-#include <QGuiApplication>
 #include <QLocale>
-#include <QScreen>
 #include <QStandardPaths>
 
 #include <algorithm>
@@ -146,8 +145,9 @@ pdfview::PdfThumbnails *Workspace::pdfThumbnails() const
     }
     m_pdfThumbnails = new pdfview::PdfThumbnails(dir, self);
     m_pdfThumbnails->setCacheBytes(thumbnailCacheBytes());
-    const QScreen *screen = QGuiApplication::primaryScreen();
-    m_pdfThumbnails->setLongSide(pdfview::PdfThumbnails::longSideForRatio(screen ? screen->devicePixelRatio() : 1));
+    // (The display's scale without QScreen: platform/displayratio.h — the entry without Qt Quick has
+    // no screens.)
+    m_pdfThumbnails->setLongSide(pdfview::PdfThumbnails::longSideForRatio(platform::displayRatio()));
     connect(m_pdfThumbnails, &pdfview::PdfThumbnails::changed, self, [self](const QString &file) {
         const QString path = self->m_pdfAsked.value(file);
         if (!path.isEmpty())

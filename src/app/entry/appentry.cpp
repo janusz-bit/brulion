@@ -4,6 +4,7 @@
 #include "dates/names.h"
 
 #include "appactivity.h"
+#include "displayratio.h"
 #include "journallistmodel.h"
 #include "journalview.h"
 #include "lookmap.h"
@@ -63,6 +64,7 @@ void AppEntry::release()
     // the App with its views — the days' controllers over the Workspace —, then the Workspace.
     if (state)
         state->journal = {};
+    brulion::platform::setDisplayRatioSource({}); // (its window goes with the App)
     app.reset();
     state.reset();
 }
@@ -234,6 +236,9 @@ OpenedApp openApp(AppEntry &entry, at::PlatformWindow &window)
     // the front, sync and the devices woken as it comes back, notifications held while it is seen).
     brulion::platform::AppActivity::instance().setActive(opened.isActive());
     opened.onActiveChanged([](bool active) { brulion::platform::AppActivity::instance().setActive(active); });
+    // The display's scale for the C++ that sizes pictures (platform/displayratio.h): the window's,
+    // read when asked (it moves between screens); dropped in release() before the App and its window.
+    brulion::platform::setDisplayRatioSource([&opened] { return qreal(opened.scaleFactor()); });
     // The place saved before the process ended: restored once its day is listed (the Workspace
     // lists the notebook after it opened).
     if (const std::optional<JournalView::ViewState> place = placeOf(entry.start.savedState))
