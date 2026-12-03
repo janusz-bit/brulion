@@ -3749,7 +3749,9 @@ first such cut: FakeEditorHost, the editor's test double, keeps its moc in its o
 symbols (QTextDocument, QPainterPath and the gradients gone, QPainter 18 → 11). Then the interface
 scale's pure choices in their own file (`ui/uiscale_choices.cpp`: AppSettings links only them, not
 uiscale.cpp's QHighDpiScaling and windows) — 125 → 120 (QWindowSystemInterface and QHighDpiScaling
-gone). Next by the same
+gone); and the platform's startup notification (the one function of `platform.cpp` that needs a
+window, the entry linking that file for `copySensitiveText`) in its own file — 120 → 114, QWindow
+gone. Next by the same
 measure: the moc files of brulion_content (→ PageTools → Workspace), brulion_pdfview (→ the PDF
 viewer's model), core sync, backup and github.
 

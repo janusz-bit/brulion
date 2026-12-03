@@ -29,7 +29,7 @@
 #                per build, below).
 #                Tests: tests/platform.
 qt_add_library(brulion_platform STATIC
-    platform.h platform.cpp
+    platform.h platform.cpp startupnotification.cpp
     autostart.h autostart.cpp
     appidentity.h appidentity.cpp
     pickedfiles.h pickedfiles.cpp
