@@ -10,7 +10,8 @@
 // (malformed entries left out, what the chat learnt kept); the notebook's files read and written
 // through the app (none outside it), a terminal's output with its tool call and its exit code, a
 // plan, a turn of tool calls only, usage and slash commands; a session's options learnt, chosen in
-// the chat, remembered for the agent's next sessions and set before their first prompt; a session
+// the chat, remembered for the agent's next sessions and set before their first prompt; the model
+// picker's rows (OpenCode's many providers under their headings, a search); a session
 // resumed after a restart, a new one when the conversation changed meanwhile; Check; a question no
 // chat view shows; Windows' batch files, fs/read_text_file's lines, a terminal's output kept. An
 // agent on another computer: the real brulion-cli acp serve with the same fake agent — paired with
@@ -2285,6 +2286,99 @@ private Q_SLOTS:
         const QString second = chats->send(QString(), u"Jaki model w nowej?"_s, QString(), {}, u"acp:fake"_s);
         QTRY_VERIFY_WITH_TIMEOUT(!chats->turn(second)->running(), 20000);
         QVERIFY2(ws->read(second).contains(u"- 🤖 Model: opus, tryb: code"_s), qPrintable(ws->read(second)));
+    }
+
+    // The model picker's (ChatModelPicker, docs/UI.md "The model picker"): an agent that serves
+    // many providers' models (OpenCode's names, before a session: the options its last one offered)
+    // lists them under their providers, the current one's open; a search; another model chosen;
+    // the fake's own two models in a session as one list; an agent naming none: nothing.
+    void modelPicker()
+    {
+        QJsonArray models;
+        const auto add = [&models](const QString &value, const QString &name) {
+            models.append(QJsonObject{{u"value"_s, value}, {u"name"_s, name}});
+        };
+        add(u"opencode/big-pickle"_s, u"Default / OpenCode/Big Pickle"_s);
+        add(u"opencode/claude-opus-5-5"_s, u"Default / OpenCode/Claude Opus 5.5"_s);
+        add(u"opencode/kimi-k3"_s, u"Default / OpenCode/Kimi K3"_s);
+        add(u"opencode-go/kimi-k3"_s, u"OpenCode Go/Kimi K3"_s);
+        add(u"opencode-go/glm-5.3"_s, u"OpenCode Go/GLM-5.3"_s);
+        add(u"opencode-go/qwen4-max"_s, u"OpenCode Go/Qwen4 Max"_s);
+        add(u"ollama-cloud/gpt-oss:120b"_s, u"Ollama Cloud/gpt-oss:120b"_s);
+        add(u"ollama-cloud/kimi-k3"_s, u"Ollama Cloud/kimi-k3"_s);
+        add(u"ollama-cloud/minimax-m3"_s, u"Ollama Cloud/minimax-m3"_s);
+        add(u"google/gemini-4-argon"_s, u"Google/Gemini 4 Argon"_s);
+        add(u"google/gemini-3.8-flash"_s, u"Google/Gemini 3.8 Flash"_s);
+        add(u"google/gemini-3-pro-image"_s, u"Google/Nano Banana Pro"_s);
+        add(u"google/gemma-4-31b-it"_s, u"Google/Gemma 4 31B IT"_s);
+        AgentConfig openCode = fake(false, u"--config"_s);
+        openCode.id = u"opencode"_s;
+        openCode.name = u"OpenCode"_s;
+        openCode.known = QJsonArray{
+                QJsonObject{{u"id"_s, u"model"_s}, {u"name"_s, u"Model"_s}, {u"category"_s, u"model"_s}, {u"type"_s, u"select"_s},
+                            {u"currentValue"_s, u"opencode/big-pickle"_s}, {u"options"_s, models}},
+                QJsonObject{{u"id"_s, u"mode"_s}, {u"name"_s, u"Session Mode"_s}, {u"category"_s, u"mode"_s}, {u"type"_s, u"select"_s},
+                            {u"currentValue"_s, u"build"_s},
+                            {u"options"_s, QJsonArray{QJsonObject{{u"value"_s, u"build"_s}, {u"name"_s, u"build"_s}},
+                                                      QJsonObject{{u"value"_s, u"plan"_s}, {u"name"_s, u"plan"_s}}}}}};
+        openCode.options = QJsonObject{{u"model"_s, u"opencode-go/glm-5.3"_s}};
+        auto ws = open({fake(false, u"--config"_s), openCode});
+        WorkspaceChats *chats = ws->chats();
+        const QString agent = u"acp:opencode"_s;
+
+        // The model chosen now, by its own name and provider.
+        QVariantMap model = chats->agentModel(QString(), agent);
+        QCOMPARE(model.value(u"id"_s).toString(), u"model"_s);
+        QCOMPARE(model.value(u"current"_s).toString(), u"opencode-go/glm-5.3"_s);
+        QCOMPARE(model.value(u"name"_s).toString(), u"GLM-5.3"_s);
+        QCOMPARE(model.value(u"provider"_s).toString(), u"OpenCode Go"_s);
+
+        // Its rows: four providers, OpenCode Go's open.
+        const auto summary = [](const QVariantList &rows) {
+            QStringList out;
+            for (const QVariant &v : rows) {
+                const QVariantMap r = v.toMap();
+                out << (r.value(u"heading"_s).toBool()
+                                ? u"# %1 %2"_s.arg(r.value(u"name"_s).toString(), r.value(u"open"_s).toBool() ? u"+"_s : u"-"_s)
+                                : (r.value(u"current"_s).toBool() ? u"*"_s : QString()) + r.value(u"name"_s).toString());
+            }
+            return out;
+        };
+        QCOMPARE(summary(chats->agentModelRows(QString(), agent, QString(), {})),
+                 (QStringList{u"# OpenCode -"_s, u"# OpenCode Go +"_s, u"Kimi K3"_s, u"*GLM-5.3"_s, u"Qwen4 Max"_s,
+                              u"# Ollama Cloud -"_s, u"# Google -"_s}));
+        // A heading clicked; a search.
+        QCOMPARE(summary(chats->agentModelRows(QString(), agent, QString(), {u"Google"_s, u"OpenCode Go"_s})),
+                 (QStringList{u"# OpenCode -"_s, u"# OpenCode Go -"_s, u"# Ollama Cloud -"_s, u"# Google +"_s,
+                              u"Gemini 4 Argon"_s, u"Gemini 3.8 Flash"_s, u"Nano Banana Pro"_s, u"Gemma 4 31B IT"_s}));
+        QCOMPARE(summary(chats->agentModelRows(QString(), agent, u"kimi"_s, {})),
+                 (QStringList{u"# OpenCode +"_s, u"Kimi K3"_s, u"# OpenCode Go +"_s, u"Kimi K3"_s, u"# Ollama Cloud +"_s, u"kimi-k3"_s}));
+        const QVariantMap row = chats->agentModelRows(QString(), agent, u"nano banana"_s, {}).at(1).toMap();
+        QCOMPARE(row.value(u"value"_s).toString(), u"google/gemini-3-pro-image"_s);
+        QCOMPARE(row.value(u"provider"_s).toString(), u"Google"_s);
+
+        // Another one chosen: remembered for the agent's next session.
+        chats->setAgentOption(QString(), agent, u"model"_s, u"google/gemini-3-pro-image"_s);
+        model = chats->agentModel(QString(), agent);
+        QCOMPARE(model.value(u"name"_s).toString(), u"Nano Banana Pro"_s);
+        QCOMPARE(model.value(u"provider"_s).toString(), u"Google"_s);
+
+        // The fake's own options in a session: two models of no provider, one list.
+        const QString path = chats->send(QString(), u"Jaki model?"_s, QString(), {}, u"acp:fake"_s);
+        QTRY_VERIFY_WITH_TIMEOUT(!chats->turn(path)->running(), 20000);
+        QCOMPARE(chats->agentModel(path, u"acp:fake"_s).value(u"name"_s).toString(), u"Sonnet"_s);
+        QCOMPARE(chats->agentModel(path, u"acp:fake"_s).value(u"provider"_s).toString(), QString());
+        QCOMPARE(summary(chats->agentModelRows(path, u"acp:fake"_s, QString(), {})), (QStringList{u"*Sonnet"_s, u"Opus"_s}));
+        QCOMPARE(chats->agentModelRows(path, u"acp:fake"_s, QString(), {}).at(1).toMap().value(u"description"_s).toString(),
+                 u"Największy"_s);
+
+        // An agent that named none (no session yet, nothing known), and no agent: nothing.
+        AgentConfig quiet = fake(false);
+        quiet.id = u"cichy"_s;
+        chats->setAgents({quiet});
+        QVERIFY(chats->agentModel(QString(), u"acp:cichy"_s).isEmpty());
+        QVERIFY(chats->agentModelRows(QString(), u"acp:cichy"_s, QString(), {}).isEmpty());
+        QVERIFY(chats->agentModel(QString(), QString()).isEmpty());
     }
 
     void resumeAfterRestart()

@@ -16,12 +16,20 @@ import Brulion
 // The option and value names come from the agent (in English): the known kinds (model, mode,
 // effort, speed) and the common values (low … max, on, off, auto, the permission modes) are
 // shown in the interface's language; others as the agent wrote them.
+// In the composer's foot in Agenci (ChatView's `t3Look`): `skipModel` — the model is the model
+// picker's (ChatModelPicker) —, `flat` chips.
 Flow {
     id: bar
 
     /// The conversation ("" a new one) and who answers it.
     property string path
     property string partner
+    /// Shown at all (its own rule decides then).
+    property bool shown: true
+    /// The model option left out (ChatModelPicker chooses it).
+    property bool skipModel: false
+    /// Filled chips instead of outlined ones (in the composer's card).
+    property bool flat: false
 
     readonly property WorkspaceChats chats: Workspace.chats
     readonly property list<var> options: bar.chats.agentOptions(bar.path, bar.partner, bar.chats.agentSerial)
@@ -92,7 +100,7 @@ Flow {
     }
 
     readonly property bool limitsShown: bar.chats.isAgent(bar.partner) && bar.chats.limits.applies(bar.partner, bar.chats.limits.serial)
-    visible: bar.chats.isAgent(bar.partner) && (bar.options.length > 0 || bar.usage !== "" || bar.limitsShown)
+    visible: bar.shown && bar.chats.isAgent(bar.partner) && (bar.options.length > 0 || bar.usage !== "" || bar.limitsShown)
     spacing: Theme.space1
 
     Repeater {
@@ -113,8 +121,10 @@ Flow {
             readonly property string valueText: bar.valueName(AppController.routeText(chip.modelData, "currentName"))
             readonly property string about: bar.aboutOf(chip.category, AppController.routeText(chip.modelData, "description"))
             objectName: "chatAgentOption"
+            visible: !(bar.skipModel && (chip.category === "model" || (chip.category === "" && chip.optionId === "model")))
             size: "small"
             interactive: true
+            outlined: !bar.flat
             iconName: bar.iconOf(chip.category)
             selected: chip.isSwitch && chip.isOn
             text: chip.isSwitch ? chip.label : qsTr("%1: %2").arg(chip.label).arg(chip.valueText)

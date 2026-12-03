@@ -1603,6 +1603,31 @@ docs/CODE-TERMINAL.md "Drawn by Atrament"); shown where agents run).
   takes the first), and a link of an answer or a tool call's file (`chatToolFile`) to a file of the
   folder opens it in the Files tab at its line (ChatView's `filesFolder`, `fileLinkActivated(path,
   line)` → `CodeView.openFileInViewer(path, line)`).
+* **A thread in Agenci** (the new look: CodeView's `newLook`, ChatView's `t3Look` — `Theme.newLook`
+  in a thread; the old look keeps the layout above) is laid out as T3 Code's (its 0.1.13 interface:
+  ChatHeader, ComposerSurface, BranchToolbar, ModelPicker): the header is the breadcrumb **project /
+  thread** — the project (`codeProjectChip`, a folder icon and the name in ink muted; a click starts a
+  new thread of it, for a new thread the projects' menu `codeProjectPick`), "/", the thread's name
+  (`codeThreadTitle`) — with the actions on its right as before and the thread's own in "⋯"
+  (`codeThreadMenuButton` → `codeThreadMenu`: Rename… `codeThreadMenuRename`, Find in the
+  conversation `codeThreadMenuFind`, Ask a side question `codeThreadMenuAside`, Open the conversation
+  as a page `codeThreadMenuPage` — ChatView's chips row above the messages is gone there, but for a
+  fork's source and a page it is about). The messages and the composer share one centred column
+  (`ChatView.columnWidth`, `Theme.measureList`): the user's in a Layer 3 bubble (paper: coral at
+  10 %), the agent's as reading text without one, flush with the column, as is the answer being
+  written and its work log. The composer is a card (`chatComposer`: Layer 2, `radiusLg`, a 1-px
+  border, stronger while the field has the focus): the field on top, its foot (`chatComposerFoot`)
+  one row that scrolls sideways — who answers and its model (`chatModelButton`: "OpenCode · Kimi K3",
+  the model picker below, "AI agents (ACP)" → "The model picker"), the approvals
+  (`chatComposerApprovals`), the agent's other options, usage and limits (`chatComposerOptions`:
+  ChatAgentOptions with `skipModel` and `flat`) — then attach (`chatAttach`), dictation
+  (`chatDictate`) and the round send / Stop (`chatSend`, `chatQueue`, `chatStop`: BButton `round`).
+  Under the card, where the thread works (ChatView's `contextStrip`, CodeView's component; T3 Code's
+  branch toolbar, `chatContextStrip`): a new thread's environment (`codeEnvironment`, Ctrl+Shift+X
+  opens its menu there), its pull request (`codePullRequestChip`), a spinner while the worktree is
+  made, on the right the branch or a new worktree's base (`codeBaseBranch`); a thread's folder
+  (`codeWhereKind`: Local / Worktree, the folder in its tooltip) and branch (`codeWhere`: the branch
+  picker). The new thread's empty state stands in the column above the card.
 * **Narrow** (CodeView's `narrow`: under 640 px — a phone, a narrow window): the header keeps the
   project, where the thread works and the toggles — no title (the top bar has it), no "Open in…", the
   scripts only in their menu (`codeScriptsMenuButton`) —; the changes' toggle (and Ctrl+D) shows the
@@ -2294,6 +2319,30 @@ Codex 2.8 and OpenCode 1.19 (the opt-in test `tst_shell_agents realAgent`,
   model the account cannot use is chosen once (Codex on a ChatGPT Free plan). After them the
   session's usage (`chatAgentUsage`: "4.3 % of the context · 0.21 USD", the agent's `usage_update`)
   and the subscription's limits (below).
+* **The model picker** (`ChatModelPicker.qml`, `chatModelPicker`; the composer's `chatModelButton`
+  in a thread of Agenci, ChatView's `t3Look`) — T3 Code's: a popup (Layer 3/4 with the Float shadow,
+  `radiusLg`) above or below the button, the AI agents on its left (`chatModelAgents`, a row each:
+  `chatModelAgent`, a coral dot on the one answering now; with one agent no column), the models of
+  the one picked on its right — a search field (`chatModelSearch`: typing searches, ↑ / ↓ move, Enter
+  picks — on a heading folds or opens it —, Esc closes) and the list (`chatModelList`): the model
+  option's choices (`Workspace.chats.agentModel(path, partner)`: {id, current, name, provider} — the
+  first option of the category "model", else one with the id "model";
+  `agentModelRows(path, partner, query, toggled)`: core `acp/models.h`). An agent that serves many
+  providers' models names them "Provider/Model" with the provider's id in the value (OpenCode's 131:
+  "OpenCode Go/Kimi K3" `opencode-go/kimi-k3`; its default provider's "Default / OpenCode/Big
+  Pickle" — what precedes " / " is left out): more than 12 of two providers or more are listed under
+  the providers' headings (`chatModelHeading`: a chevron, the provider, the count in meta), folded but
+  for the one holding the model chosen now — a click toggles one —, each model (`chatModel`) by its
+  own name ("Kimi K3"), its description or (one list of many providers) its provider as a second line,
+  ✓ on the current one; a search lists every match under open headings; an agent's own groups
+  (ACP's grouped options) are its headings, models of no provider come first without one. Claude
+  Code's few models are one list. Picking one of another agent makes that agent answer (a new
+  thread: its partner; a thread: `setPartner`, as the partner menu did) and sets the model
+  (`setAgentOption`: on the session, remembered for the agent's next ones); the focus goes back to the
+  field. An agent that named no models yet (no session, never checked): "… names its models when its
+  first conversation starts (or Check it in Settings → AI agents)." (`chatModelEmpty`) and "Answer with
+  …" (`chatModelUseAgent`). Tests: `tst_acp_models` (names, headings, toggles, searches, malformed
+  names), `tst_shell_agents` `modelPicker`.
 * **Its limits** (`chatAgentLimits`, `ChatAgentLimits.qml`; `Workspace.chats.limits`,
   `src/app/shell/agentlimits.h`; core `agentlimits/`): for an agent **of this computer** that is
   Claude Code or Codex — known by its command (`agentlimits::providerOf()`: the presets,

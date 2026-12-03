@@ -1,6 +1,7 @@
 pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Layouts
+import QtQuick.Templates as T
 import Brulion
 
 // ChatView — route "chat" (docs/UI.md "AI chat"): conversations with the AI, as in a messenger.
@@ -63,6 +64,15 @@ FocusScope {
     /// … on that pull request ("#123 Title", "" none): its agent is told (WorkspaceChats.startThread).
     property string newPullRequest
     readonly property bool codeThread: root.routeView === "code"
+    /// Agenci in the new look (docs/UI.md "Code mode" → "A thread in Agenci"): a thread as T3 Code
+    /// shows one — the messages and the composer in one centred column, the agent's answers as
+    /// reading text without a bubble, the composer a card with who answers, its model
+    /// (ChatModelPicker) and options in its foot, where the thread works under it (`contextStrip`).
+    readonly property bool t3Look: root.codeThread && Theme.newLook
+    /// That column's width.
+    readonly property real columnWidth: Theme.measureList
+    /// Under the composer there: where the thread works (CodeView's environment and branch).
+    property Component contextStrip: null
     /// The list of conversations beside the conversation (CodeView: its sidebar lists the threads).
     property bool showList: true
     /// A new thread wants a git worktree of its own: the first Send asks for it (worktreeWanted:
@@ -820,6 +830,38 @@ FocusScope {
     function attachFiles(files: list<url>): void {
         // (A file that is no picture: picturesRefused().)
         root.attached = root.chats.addPicturesTo(root.attached, files)
+    }
+    /// A picture can go with a message (a file, the camera, the browser's picker).
+    readonly property bool canAttach: picturePicker.available || root.chats.cameraAvailable || root.chats.browserPicker
+    /// The paperclip `item` pressed: the camera's menu where there is a camera, else the file pick.
+    function attachFrom(item: Item): void {
+        if (root.chats.cameraAvailable)
+            attachMenu.popup(item, 0, -attachMenu.implicitHeight - Theme.space1)
+        else
+            root.pickPictures()
+    }
+    /// Something to send (Stop shows with an empty field while a turn runs; written then, it waits).
+    readonly property bool hasText: Js.trim(input.typedText) !== "" || root.attached.length > 0
+    readonly property bool sendStops: root.busyHere && !root.hasText
+    readonly property string sendLabel: root.sendStops ? qsTr("Stop") : root.busyHere ? qsTr("Send after the answer") : qsTr("Send")
+    function sendOrStop(): void {
+        if (root.sendStops)
+            root.chats.stop(root.path)
+        else
+            root.send()
+    }
+    /// The model picker's choice (ChatModelPicker): `agent` answers (a new conversation's partner,
+    /// or this one's from now on), with `value` of its model option `option` ("" the agent only).
+    function chooseModel(agent: string, option: string, value: string): void {
+        if (root.path === "")
+            root.newPartner = agent
+        else if (agent !== root.partnerHere && root.chats.setPartner(root.path, agent))
+            root.partnerHere = agent
+        if (option !== "" && (root.path === "" || root.partnerHere === agent))
+            root.chats.setAgentOption(root.path, agent, option, value)
+        // (Back to writing, as T3 Code's picker leaves it; a touch screen keeps its keyboard down.)
+        if (!Theme.touchUi)
+            input.forceActiveFocus()
     }
     /// The paperclip's file pick: the browser's own picker in the browser build (its pictures
     /// come with picturesPicked), else the FilePicker.
@@ -1691,7 +1733,8 @@ FocusScope {
                 Layout.leftMargin: Theme.space3
                 Layout.rightMargin: Theme.space2
                 Layout.topMargin: Theme.space2
-                visible: root.path !== ""
+                // (Agenci: who answers and how are the composer's; only where it came from here.)
+                visible: root.path !== "" && (!root.t3Look || root.forkSource !== "" || messages.page !== "")
                 spacing: Theme.space2
                 // The chips wrap onto another line where they do not fit (a phone), and a chip
                 // wider than the whole line elides its text: chips in the row itself, at their
@@ -1706,7 +1749,7 @@ FocusScope {
                     BChip {
                         id: partnerChip
                         objectName: "chatPartner"
-                        visible: root.choosesPartner || root.partnerHere !== ""
+                        visible: (root.choosesPartner || root.partnerHere !== "") && !root.t3Look
                         width: Math.min(implicitWidth, 200, headerChips.width)
                         iconName: "sparkles"
                         text: root.partnerName(root.partnerHere)
@@ -1719,7 +1762,7 @@ FocusScope {
                     BChip {
                         id: approvalsChip
                         objectName: "chatApprovals"
-                        visible: root.chats.isAgent(root.partnerHere)
+                        visible: root.chats.isAgent(root.partnerHere) && !root.t3Look
                         width: Math.min(implicitWidth, headerChips.width)
                         iconName: "shield-check"
                         text: root.approvalsLabel(root.approvalsHere)
@@ -1753,6 +1796,8 @@ FocusScope {
                 BIconButton {
                     objectName: "chatAskAside"
                     Layout.alignment: Qt.AlignTop
+                    // (Agenci: CodeView's thread menu.)
+                    visible: !root.t3Look
                     label: qsTr("Ask a side question (/btw): answered beside the conversation, not in it")
                     iconName: "message-square"
                     onClicked: root.startAside()
@@ -1760,6 +1805,7 @@ FocusScope {
                 BIconButton {
                     objectName: "chatOpenPage"
                     Layout.alignment: Qt.AlignTop
+                    visible: !root.t3Look
                     label: qsTr("Open the conversation as a page")
                     iconName: "file-text"
                     onClicked: AppController.openPage(root.path)
@@ -1767,7 +1813,7 @@ FocusScope {
                 BIconButton {
                     objectName: "chatNewHere"
                     Layout.alignment: Qt.AlignTop
-                    visible: !root.listShown
+                    visible: !root.listShown && !root.t3Look
                     label: qsTr("New conversation")
                     iconName: "plus"
                     onClicked: root.open("", true)
@@ -1780,6 +1826,8 @@ FocusScope {
                 Layout.leftMargin: Theme.space3
                 Layout.rightMargin: Theme.space2
                 Layout.topMargin: Theme.space1
+                // (Agenci: in the composer's foot.)
+                shown: !root.t3Look
                 path: root.path
                 partner: root.partnerHere
             }
@@ -1832,6 +1880,14 @@ FocusScope {
                         onClicked: root.openSide(sideChip.sidePath)
                     }
                 }
+            }
+            // Who answers and with which model (the composer's in Agenci).
+            ChatModelPicker {
+                id: modelPicker
+                path: root.path
+                partner: root.path !== "" ? root.partnerHere : root.newPartner
+                partners: root.partners
+                onChosen: (agent, option, value) => root.chooseModel(agent, option, value)
             }
             BMenu {
                 id: approvalsMenu
@@ -2007,8 +2063,10 @@ FocusScope {
                     spacing: Theme.space2
                     topMargin: Theme.space3
                     bottomMargin: Theme.space3
-                    leftMargin: Theme.narrow ? Theme.space3 : Theme.space5
-                    rightMargin: Theme.narrow ? Theme.space3 : Theme.space5
+                    // (Agenci: one centred column, as wide as the composer under it.)
+                    leftMargin: root.t3Look ? Math.max(Theme.narrow ? Theme.space3 : Theme.space5, Math.floor((list.width - root.columnWidth) / 2))
+                                            : Theme.narrow ? Theme.space3 : Theme.space5
+                    rightMargin: list.leftMargin
                     TouchFlick.enabled: true
                     boundsBehavior: Flickable.StopAtBounds
                     BRowScrollBar { list: list }
@@ -2056,7 +2114,12 @@ FocusScope {
                         property bool selecting: false
                         /// The pointer is over its text (an I-beam: it can be selected).
                         property bool overText: false
-                        readonly property real maxWidth: Math.min(message.width * (message.mine ? 0.82 : 0.92), 720)
+                        readonly property real maxWidth: root.t3Look ? (message.mine ? message.width * 0.85 : message.width)
+                                                                     : Math.min(message.width * (message.mine ? 0.82 : 0.92), 720)
+                        /// Agenci: the agent's answer is reading text without a bubble (DESIGN.md
+                        /// "Messages"), flush with the column; the user's a Layer 3 bubble.
+                        readonly property bool plain: root.t3Look && !message.mine
+                        readonly property real padX: message.plain ? 0 : Theme.space3
                         readonly property real picturesWidth: message.pictures.length > 0 ? Math.min(message.maxWidth - 2 * Theme.space3, 280) : 0
                         width: ListView.view.width - ListView.view.leftMargin - ListView.view.rightMargin
                         height: messageColumn.height
@@ -2232,7 +2295,7 @@ FocusScope {
                             // its tool calls and plan as they ended, kept on this device
                             // (WorkspaceChats.workLog); a tap on the line opens them.
                             Loader {
-                                width: Math.min(parent.width, 640)
+                                width: root.t3Look ? parent.width : Math.min(parent.width, 640)
                                 active: message.workTools.length > 0 || message.workPlan.length > 0
                                 visible: active
                                 sourceComponent: ChatActivity {
@@ -2257,14 +2320,17 @@ FocusScope {
                                     id: bubble
                                     objectName: message.mine ? "chatMessageUser" : "chatMessageAi"
                                     x: message.mine ? parent.width - width : 0
-                                    width: Math.min(message.maxWidth, Math.max(body.visible ? body.implicitWidth : 0, message.inParts ? parts.naturalWidth : 0,
-                                                                               message.picturesWidth, 24) + 2 * Theme.space3)
+                                    width: message.plain ? parent.width
+                                                         : Math.min(message.maxWidth, Math.max(body.visible ? body.implicitWidth : 0, message.inParts ? parts.naturalWidth : 0,
+                                                                                               message.picturesWidth, 24) + 2 * Theme.space3)
                                     height: bubbleColumn.height + 2 * Theme.space2 + 2
-                                    radius: Theme.radiusXl
-                                    color: message.mine ? Theme.accentBg : Theme.bgElevated
+                                    radius: root.t3Look ? Theme.radiusLg : Theme.radiusXl
+                                    // (Agenci: the user's in Layer 3 at night, coral at 10 % on paper — DESIGN.md "Messages".)
+                                    color: message.plain ? "transparent" : message.mine && root.t3Look && Theme.dark ? Theme.bgElevated
+                                           : message.mine ? Theme.accentBg : Theme.bgElevated
                                     // (A search's match, a moment: the accent's border.)
                                     border.color: message.line === root.foundLine ? Theme.accent
-                                                  : message.mine ? "transparent" : Theme.borderSubtle
+                                                  : message.mine || message.plain ? "transparent" : Theme.borderSubtle
                                     border.width: message.line === root.foundLine ? 2 : 1
                                     opacity: message.sent ? 1 : 0.6
                                     Accessible.role: Accessible.StaticText
@@ -2272,9 +2338,9 @@ FocusScope {
 
                                     Column {
                                         id: bubbleColumn
-                                        x: Theme.space3
+                                        x: message.padX
                                         y: Theme.space2 + 1
-                                        width: bubble.width - 2 * Theme.space3
+                                        width: bubble.width - 2 * message.padX
                                         spacing: Theme.space2
                                         // Its pictures (a tap opens one).
                                         Flow {
@@ -2417,7 +2483,7 @@ FocusScope {
                                 width: parent.width
                                 visible: message.time !== ""
                                 horizontalAlignment: message.mine ? Text.AlignRight : Text.AlignLeft
-                                leftPadding: message.mine ? 0 : Theme.space3
+                                leftPadding: message.mine ? 0 : message.padX
                                 rightPadding: message.mine ? Theme.space3 : 0
                                 text: message.time
                                 variant: "caption"
@@ -2462,26 +2528,29 @@ FocusScope {
                                 objectName: "chatLive"
                                 readonly property bool writing: root.liveShown && root.turn.partial !== ""
                                 readonly property bool thinking: root.liveShown && root.turn.thoughts !== ""
-                                readonly property real maxWidth: Math.min(footerColumn.width * 0.92, 720)
+                                readonly property real maxWidth: root.t3Look ? footerColumn.width : Math.min(footerColumn.width * 0.92, 720)
+                                /// Agenci: reading text as the answers above it, no bubble.
+                                readonly property real padX: root.t3Look ? 0 : Theme.space3
                                 /// Its finished blocks in parts when one is a drawing (ChatSegments), else [].
                                 readonly property list<var> settledParts: live.writing && root.turn.partialSettled !== ""
                                                                           ? messages.segments(root.turn.partialSettled) : root.noVars
                                 visible: root.liveShown
-                                Layout.preferredWidth: Math.min(live.maxWidth, Math.max(live.writing ? Math.max(liveSettled.implicitWidth, liveParts.visible ? liveParts.naturalWidth : 0,
-                                                                                                                liveTail.implicitWidth) : 0,
-                                                                                        live.thinking ? (root.thoughtsOpen ? liveThoughts.implicitWidth : thoughtsHeader.implicitWidth) : 0, 24) + 2 * Theme.space3)
+                                Layout.preferredWidth: root.t3Look ? live.maxWidth
+                                                                   : Math.min(live.maxWidth, Math.max(live.writing ? Math.max(liveSettled.implicitWidth, liveParts.visible ? liveParts.naturalWidth : 0,
+                                                                                                                              liveTail.implicitWidth) : 0,
+                                                                                                      live.thinking ? (root.thoughtsOpen ? liveThoughts.implicitWidth : thoughtsHeader.implicitWidth) : 0, 24) + 2 * Theme.space3)
                                 implicitHeight: liveColumn.implicitHeight + 2 * Theme.space2 + 2
                                 radius: Theme.radiusXl
-                                color: Theme.bgElevated
-                                border.color: Theme.borderSubtle
+                                color: root.t3Look ? "transparent" : Theme.bgElevated
+                                border.color: root.t3Look ? "transparent" : Theme.borderSubtle
                                 Accessible.role: Accessible.StaticText
                                 Accessible.name: live.writing ? qsTr("AI") + ": " + root.turn.partial : qsTr("The AI thinks: %1").arg(root.liveShown ? root.turn.thoughts : "")
 
                                 Column {
                                     id: liveColumn
-                                    x: Theme.space3
+                                    x: live.padX
                                     y: Theme.space2 + 1
-                                    width: live.width - 2 * Theme.space3
+                                    width: live.width - 2 * live.padX
                                     spacing: Theme.space2
 
                                     // What the model thinks, collapsed to a line of its end; a tap
@@ -2960,9 +3029,10 @@ FocusScope {
                     ColumnLayout {
                         id: emptyColumn
                         objectName: "chatEmpty"
-                        x: Theme.space4
+                        // (Agenci: in the column, over the composer.)
+                        width: root.t3Look ? Math.min(root.columnWidth, emptyFlick.width - 2 * Theme.space4) : emptyFlick.width - 2 * Theme.space4
+                        x: Math.round((emptyFlick.width - emptyColumn.width) / 2)
                         y: Math.max(0, emptyFlick.height - emptyFlick.contentHeight)
-                        width: emptyFlick.width - 2 * Theme.space4
                         spacing: Theme.space3
                         BEmptyState {
                             Layout.alignment: Qt.AlignHCenter
@@ -3064,13 +3134,21 @@ FocusScope {
 
             // ---- What to send ---------------------------------------------------------------
             Rectangle {
+                // (Agenci: the composer is a card of its own, under the column.)
+                visible: !root.t3Look
                 Layout.fillWidth: true
                 implicitHeight: 1
                 color: Theme.borderSubtle
             }
             ColumnLayout {
-                Layout.fillWidth: true
-                Layout.margins: Theme.narrow ? Theme.space2 : Theme.space3
+                id: composer
+                readonly property real sideMargin: Theme.narrow ? Theme.space2 : Theme.space3
+                // (Agenci: as wide as the messages' column, centred.)
+                Layout.fillWidth: !root.t3Look
+                Layout.preferredWidth: root.t3Look ? Math.min(root.columnWidth, conversationPane.width - 2 * composer.sideMargin) : -1
+                Layout.alignment: Qt.AlignHCenter
+                Layout.margins: composer.sideMargin
+                Layout.topMargin: root.t3Look ? Theme.space1 : composer.sideMargin
                 spacing: Theme.space2
 
                 // What a prompt link brought: read it before sending (hidden characters taken out,
@@ -3119,8 +3197,9 @@ FocusScope {
                     id: newChipStrip
                     objectName: "chatNewChips"
                     readonly property bool oneRow: Theme.narrow
-                    readonly property bool chipsShown: root.path === "" && (root.page !== "" || root.choosesPartner || root.chats.isAgent(root.newPartner))
-                    readonly property bool optionsShown: root.path === "" && root.chats.isAgent(root.newPartner)
+                    // (Agenci: who answers and its options are the composer card's.)
+                    readonly property bool chipsShown: root.path === "" && !root.t3Look && (root.page !== "" || root.choosesPartner || root.chats.isAgent(root.newPartner))
+                    readonly property bool optionsShown: root.path === "" && !root.t3Look && root.chats.isAgent(root.newPartner)
                     Layout.fillWidth: true
                     visible: newChipStrip.chipsShown || newChipStrip.optionsShown
                     implicitHeight: newChipGrid.height
@@ -3392,167 +3471,321 @@ FocusScope {
                     }
                 }
 
-                RowLayout {
+                // The field — in Agenci a card, as T3 Code's composer: the text on top, its foot
+                // with who answers and its model (ChatModelPicker), the approvals, the agent's
+                // options, then attach, dictation and the round send; where the thread works under
+                // it (`contextStrip`, CodeView's).
+                Rectangle {
+                    id: composerCard
+                    objectName: "chatComposer"
                     Layout.fillWidth: true
-                    spacing: Theme.space2
-                    // A picture: a file, or a photo from the camera.
-                    BIconButton {
-                        id: attachButton
-                        objectName: "chatAttach"
-                        Layout.alignment: Qt.AlignBottom
-                        visible: picturePicker.available || root.chats.cameraAvailable || root.chats.browserPicker
-                        label: qsTr("Add a picture")
-                        iconName: "paperclip"
-                        onClicked: {
-                            if (root.chats.cameraAvailable)
-                                attachMenu.popup(attachButton, 0, -attachMenu.implicitHeight - Theme.space1)
-                            else
-                                root.pickPictures()
-                        }
-                    }
-                    BMenu {
-                        id: attachMenu
-                        objectName: "chatAttachMenu"
-                        BMenuItem {
-                            objectName: "chatTakePhoto"
-                            text: qsTr("Take a photo")
-                            iconName: "camera"
-                            onTriggered: root.takePhoto()
-                        }
-                        BMenuItem {
-                            objectName: "chatPickPicture"
-                            visible: picturePicker.available || root.chats.browserPicker
-                            height: visible ? implicitHeight : 0
-                            text: qsTr("Picture from a file…")
-                            iconName: "image"
-                            onTriggered: root.pickPictures()
-                        }
-                    }
-                    Rectangle {
-                        Layout.fillWidth: true
-                        Layout.alignment: Qt.AlignBottom
-                        implicitHeight: Math.min(input.implicitHeight, 168) + 2
-                        radius: Theme.radiusLg
-                        color: Theme.bgElevated
-                        border.color: root.chats.listening && root.dictating ? Theme.danger : input.activeFocus ? Theme.accent : Theme.border
-                        Flickable {
-                            id: inputFlick
-                            anchors.fill: parent
-                            anchors.margins: 1
-                            clip: true
-                            contentWidth: width
-                            contentHeight: input.implicitHeight
-                            boundsBehavior: Flickable.StopAtBounds
-                            interactive: contentHeight > height
-                            function keepCaret(): void {
-                                const r = input.cursorRectangle
-                                if (r.y < inputFlick.contentY)
-                                    inputFlick.contentY = r.y
-                                else if (r.y + r.height + input.bottomPadding > inputFlick.contentY + inputFlick.height)
-                                    inputFlick.contentY = r.y + r.height + input.bottomPadding - inputFlick.height
+                    implicitHeight: cardColumn.implicitHeight + 2 * cardColumn.y
+                    radius: Theme.radiusLg
+                    color: root.t3Look ? Theme.bgSunken : "transparent"
+                    border.width: root.t3Look ? 1 : 0
+                    border.color: root.chats.listening && root.dictating ? Theme.danger
+                                  : input.activeFocus ? Theme.borderStrong : Theme.border
+                    ColumnLayout {
+                        id: cardColumn
+                        x: root.t3Look ? Theme.space2 : 0
+                        y: root.t3Look ? Theme.space1 : 0
+                        width: composerCard.width - 2 * cardColumn.x
+                        spacing: Theme.space1
+
+                        RowLayout {
+                            Layout.fillWidth: true
+                            spacing: Theme.space2
+                            // A picture: a file, or a photo from the camera.
+                            BIconButton {
+                                id: attachButton
+                                objectName: root.t3Look ? "" : "chatAttach"
+                                Layout.alignment: Qt.AlignBottom
+                                // (Agenci: in the card's foot.)
+                                visible: root.canAttach && !root.t3Look
+                                label: qsTr("Add a picture")
+                                iconName: "paperclip"
+                                onClicked: root.attachFrom(attachButton)
                             }
-                            BTextArea {
-                                id: input
-                                objectName: "chatInput"
-                                width: inputFlick.width
-                                background: null
-                                wrapMode: TextEdit.Wrap
-                                // (Read-only while dictation records: its text goes in at the caret.)
-                                readOnly: root.dictationBusy
-                                placeholderText: root.chats.listening && root.dictating ? qsTr("Listening…")
-                                                 : root.chats.recognizing && root.dictating ? qsTr("Making what you said into text…")
-                                                 : root.queuedHere ? qsTr("Waiting for the model on this device…")
-                                                 : root.busyHere ? qsTr("Write on: it waits for the answer (Ctrl+Enter: now)")
-                                                 : qsTr("Ask, or ask to do something…")
-                                accessibleName: qsTr("Message to the AI")
-                                onCursorRectangleChanged: inputFlick.keepCaret()
-                                // Enter sends (Shift+Enter: a new line); on touch the keyboard's Enter
-                                // is a new line and the button sends. Ctrl+V with a picture on the
-                                // clipboard: it goes with the message.
-                                Keys.onPressed: (event) => {
-                                    const key = event.key
-                                    const shift = (event.modifiers & Qt.ShiftModifier) !== 0
-                                    const control = (event.modifiers & Qt.ControlModifier) !== 0
-                                    // Dictating: Enter finishes, Esc throws it away.
-                                    if (root.dictationBusy && (key === Qt.Key_Return || key === Qt.Key_Enter || key === Qt.Key_Escape)) {
-                                        event.accepted = true
-                                        if (key === Qt.Key_Escape)
-                                            root.cancelDictation()
-                                        else if (root.chats.listening)
-                                            root.chats.stopDictation()
-                                    } else if ((key === Qt.Key_Return || key === Qt.Key_Enter) && control && root.busyHere) {
-                                        event.accepted = true
-                                        root.steer()
-                                    } else if ((key === Qt.Key_Return || key === Qt.Key_Enter) && !shift && root.codeThread
-                                               && mentionList.pages.length > 0) {
-                                        // (A thread's file being named: Enter takes the first, as Tab.)
-                                        event.accepted = true
-                                        root.insertMention(AppController.routeText(mentionList.pages[0], "title"))
-                                    } else if ((key === Qt.Key_Return || key === Qt.Key_Enter) && !shift && !Theme.touchUi) {
-                                        event.accepted = true
-                                        root.send()
-                                    } else if (event.matches(StandardKey.Paste) && root.pastePicture()) {
-                                        event.accepted = true
-                                    } else if ((key === Qt.Key_Up || key === Qt.Key_Down) && !shift && !control
-                                               && root.recall(key === Qt.Key_Up)) {
-                                        event.accepted = true
-                                    } else if (key === Qt.Key_Tab && mentionList.pages.length > 0) {
-                                        event.accepted = true
-                                        root.insertMention(AppController.routeText(mentionList.pages[0], "title"))
+                            BMenu {
+                                id: attachMenu
+                                objectName: "chatAttachMenu"
+                                BMenuItem {
+                                    objectName: "chatTakePhoto"
+                                    text: qsTr("Take a photo")
+                                    iconName: "camera"
+                                    onTriggered: root.takePhoto()
+                                }
+                                BMenuItem {
+                                    objectName: "chatPickPicture"
+                                    visible: picturePicker.available || root.chats.browserPicker
+                                    height: visible ? implicitHeight : 0
+                                    text: qsTr("Picture from a file…")
+                                    iconName: "image"
+                                    onTriggered: root.pickPictures()
+                                }
+                            }
+                            Rectangle {
+                                Layout.fillWidth: true
+                                Layout.alignment: Qt.AlignBottom
+                                implicitHeight: Math.min(input.implicitHeight, 168) + 2
+                                radius: Theme.radiusLg
+                                // (Agenci: the card is the field.)
+                                color: root.t3Look ? "transparent" : Theme.bgElevated
+                                border.color: root.t3Look ? "transparent"
+                                              : root.chats.listening && root.dictating ? Theme.danger : input.activeFocus ? Theme.accent : Theme.border
+                                Flickable {
+                                    id: inputFlick
+                                    anchors.fill: parent
+                                    anchors.margins: 1
+                                    clip: true
+                                    contentWidth: width
+                                    contentHeight: input.implicitHeight
+                                    boundsBehavior: Flickable.StopAtBounds
+                                    interactive: contentHeight > height
+                                    function keepCaret(): void {
+                                        const r = input.cursorRectangle
+                                        if (r.y < inputFlick.contentY)
+                                            inputFlick.contentY = r.y
+                                        else if (r.y + r.height + input.bottomPadding > inputFlick.contentY + inputFlick.height)
+                                            inputFlick.contentY = r.y + r.height + input.bottomPadding - inputFlick.height
+                                    }
+                                    BTextArea {
+                                        id: input
+                                        objectName: "chatInput"
+                                        width: inputFlick.width
+                                        background: null
+                                        wrapMode: TextEdit.Wrap
+                                        // (Read-only while dictation records: its text goes in at the caret.)
+                                        readOnly: root.dictationBusy
+                                        placeholderText: root.chats.listening && root.dictating ? qsTr("Listening…")
+                                                         : root.chats.recognizing && root.dictating ? qsTr("Making what you said into text…")
+                                                         : root.queuedHere ? qsTr("Waiting for the model on this device…")
+                                                         : root.busyHere ? qsTr("Write on: it waits for the answer (Ctrl+Enter: now)")
+                                                         : qsTr("Ask, or ask to do something…")
+                                        accessibleName: qsTr("Message to the AI")
+                                        onCursorRectangleChanged: inputFlick.keepCaret()
+                                        // Enter sends (Shift+Enter: a new line); on touch the keyboard's Enter
+                                        // is a new line and the button sends. Ctrl+V with a picture on the
+                                        // clipboard: it goes with the message.
+                                        Keys.onPressed: (event) => {
+                                            const key = event.key
+                                            const shift = (event.modifiers & Qt.ShiftModifier) !== 0
+                                            const control = (event.modifiers & Qt.ControlModifier) !== 0
+                                            // Dictating: Enter finishes, Esc throws it away.
+                                            if (root.dictationBusy && (key === Qt.Key_Return || key === Qt.Key_Enter || key === Qt.Key_Escape)) {
+                                                event.accepted = true
+                                                if (key === Qt.Key_Escape)
+                                                    root.cancelDictation()
+                                                else if (root.chats.listening)
+                                                    root.chats.stopDictation()
+                                            } else if ((key === Qt.Key_Return || key === Qt.Key_Enter) && control && root.busyHere) {
+                                                event.accepted = true
+                                                root.steer()
+                                            } else if ((key === Qt.Key_Return || key === Qt.Key_Enter) && !shift && root.codeThread
+                                                       && mentionList.pages.length > 0) {
+                                                // (A thread's file being named: Enter takes the first, as Tab.)
+                                                event.accepted = true
+                                                root.insertMention(AppController.routeText(mentionList.pages[0], "title"))
+                                            } else if ((key === Qt.Key_Return || key === Qt.Key_Enter) && !shift && !Theme.touchUi) {
+                                                event.accepted = true
+                                                root.send()
+                                            } else if (event.matches(StandardKey.Paste) && root.pastePicture()) {
+                                                event.accepted = true
+                                            } else if ((key === Qt.Key_Up || key === Qt.Key_Down) && !shift && !control
+                                                       && root.recall(key === Qt.Key_Up)) {
+                                                event.accepted = true
+                                            } else if (key === Qt.Key_Tab && mentionList.pages.length > 0) {
+                                                event.accepted = true
+                                                root.insertMention(AppController.routeText(mentionList.pages[0], "title"))
+                                            }
+                                        }
                                     }
                                 }
                             }
+                            // How long dictation has recorded (of its five minutes), then that it is heard.
+                            BText {
+                                id: dictationTime
+                                objectName: "chatDictationTime"
+                                Layout.alignment: Qt.AlignBottom
+                                Layout.bottomMargin: Theme.space2
+                                visible: root.dictationBusy && (root.chats.recognizing || root.chats.dictationElapsed >= 0)
+                                text: root.chats.recognizing
+                                      ? qsTr("Transcribing…")
+                                      : root.chats.dictationLimit > 0
+                                        ? qsTr("%1 / %2", "dictation: recorded / at most").arg(root.clockText(root.chats.dictationElapsed)).arg(root.clockText(root.chats.dictationLimit))
+                                        : root.clockText(root.chats.dictationElapsed)
+                                variant: "caption"
+                                color: root.chats.recognizing ? Theme.fgMuted : Theme.dangerText
+                                font.features: { "tnum": 1 }
+                                Accessible.name: root.chats.recognizing ? dictationTime.text : qsTr("Recorded %1").arg(dictationTime.text)
+                            }
+                            // Dictation: the system's speech recognizer (or the app's own).
+                            BIconButton {
+                                objectName: root.t3Look ? "" : "chatDictate"
+                                Layout.alignment: Qt.AlignBottom
+                                visible: root.chats.dictationAvailable && !root.t3Look
+                                enabled: !(root.chats.recognizing && root.dictating)
+                                variant: root.chats.listening && root.dictating ? "secondary" : "ghost"
+                                iconColor: root.chats.listening && root.dictating ? Theme.danger : Theme.fgMuted
+                                label: root.chats.listening && root.dictating ? qsTr("Stop dictating (Enter); Esc throws it away")
+                                       : root.chats.recognizing && root.dictating ? qsTr("Transcribing…")
+                                       : qsTr("Dictate")
+                                iconName: root.chats.listening && root.dictating ? "square" : "mic"
+                                onClicked: root.toggleDictation()
+                            }
+                            BButton {
+                                id: sendButton
+                                objectName: root.t3Look ? "" : root.sendStops ? "chatStop" : root.busyHere ? "chatQueue" : "chatSend"
+                                Layout.alignment: Qt.AlignBottom
+                                visible: !root.t3Look
+                                variant: root.sendStops ? "secondary" : "primary"
+                                iconName: root.sendStops ? "square" : root.busyHere ? "clock" : "arrow-up"
+                                enabled: root.sendStops || root.hasText
+                                Accessible.name: root.sendLabel
+                                onClicked: root.sendOrStop()
+                            }
+                        }
+
+                        // Agenci: the card's foot.
+                        RowLayout {
+                            id: composerFoot
+                            objectName: "chatComposerFoot"
+                            visible: root.t3Look
+                            Layout.fillWidth: true
+                            Layout.bottomMargin: Theme.space1
+                            spacing: Theme.space1
+                            // Who answers, its model and options: one row that scrolls sideways
+                            // (DESIGN.md: chip rows never wrap).
+                            Flickable {
+                                id: footStrip
+                                Layout.fillWidth: true
+                                implicitHeight: footRow.height
+                                contentWidth: footRow.width
+                                contentHeight: footRow.height
+                                flickableDirection: Flickable.HorizontalFlick
+                                boundsBehavior: Flickable.StopAtBounds
+                                interactive: footStrip.contentWidth > footStrip.width + 0.5
+                                clip: footStrip.interactive
+                                Row {
+                                    id: footRow
+                                    spacing: Theme.space1
+                                    // Who answers and its model (T3 Code's model picker).
+                                    T.AbstractButton {
+                                        id: modelButton
+                                        objectName: "chatModelButton"
+                                        readonly property string agent: root.path !== "" ? root.partnerHere : root.newPartner
+                                        readonly property var model: root.chats.agentModel(root.path, modelButton.agent, root.chats.agentSerial)
+                                        readonly property string modelName: AppController.routeText(modelButton.model, "name")
+                                        visible: root.chats.isAgent(modelButton.agent) || root.partners.length > 0
+                                        anchors.verticalCenter: parent.verticalCenter
+                                        implicitWidth: modelRow.implicitWidth + 2 * Theme.space2
+                                        implicitHeight: Theme.touchUi ? Theme.touchTarget : Theme.controlHeightSm
+                                        hoverEnabled: true
+                                        text: modelButton.modelName !== "" ? qsTr("%1 · %2").arg(root.partnerName(modelButton.agent)).arg(modelButton.modelName)
+                                                                           : root.partnerName(modelButton.agent)
+                                        Accessible.role: Accessible.Button
+                                        Accessible.name: qsTr("Who answers and its model: %1").arg(modelButton.text)
+                                        onClicked: modelPicker.openAt(modelButton)
+                                        background: Rectangle {
+                                            radius: Theme.radius
+                                            color: modelButton.down || modelPicker.opened ? Theme.bgPressed : modelButton.hovered ? Theme.bgHover : "transparent"
+                                        }
+                                        contentItem: Item {
+                                            RowLayout {
+                                                id: modelRow
+                                                anchors.centerIn: parent
+                                                spacing: Theme.space1
+                                                BIcon {
+                                                    name: "sparkles"
+                                                    size: Theme.iconSizeSm
+                                                    color: Theme.agent
+                                                }
+                                                BText {
+                                                    objectName: "chatModelButtonText"
+                                                    text: modelButton.text
+                                                    variant: "small"
+                                                    font.weight: Theme.weightMedium
+                                                    color: modelButton.hovered ? Theme.fg : Theme.fgMuted
+                                                }
+                                                BIcon {
+                                                    name: "chevron-down"
+                                                    size: Theme.iconSizeSm
+                                                    color: Theme.fgFaint
+                                                }
+                                            }
+                                        }
+                                    }
+                                    // How an agent's questions are answered (T3 Code's access).
+                                    BChip {
+                                        id: footApprovals
+                                        objectName: "chatComposerApprovals"
+                                        anchors.verticalCenter: parent.verticalCenter
+                                        visible: root.chats.isAgent(modelButton.agent)
+                                        size: "small"
+                                        iconName: "shield-check"
+                                        text: root.approvalsLabel(root.approvalsHere)
+                                        interactive: true
+                                        outlined: false
+                                        Accessible.name: qsTr("Approvals: %1").arg(footApprovals.text)
+                                        onClicked: approvalsMenu.popup(footApprovals, 0, -approvalsMenu.implicitHeight - Theme.space1)
+                                    }
+                                    // The agent's other options (effort, mode, fast …), its usage and limits.
+                                    ChatAgentOptions {
+                                        id: footOptions
+                                        readonly property list<Item> items: footOptions.children
+                                        objectName: "chatComposerOptions"
+                                        anchors.verticalCenter: parent.verticalCenter
+                                        width: root.rowWidth(footOptions.items, footOptions.spacing)
+                                        shown: root.t3Look
+                                        skipModel: true
+                                        flat: true
+                                        path: root.path
+                                        partner: modelButton.agent
+                                    }
+                                }
+                            }
+                            BIconButton {
+                                id: footAttach
+                                objectName: root.t3Look ? "chatAttach" : ""
+                                visible: root.canAttach
+                                size: "small"
+                                label: qsTr("Add a picture")
+                                iconName: "paperclip"
+                                onClicked: root.attachFrom(footAttach)
+                            }
+                            BIconButton {
+                                objectName: root.t3Look ? "chatDictate" : ""
+                                visible: root.chats.dictationAvailable
+                                size: "small"
+                                enabled: !(root.chats.recognizing && root.dictating)
+                                variant: root.chats.listening && root.dictating ? "secondary" : "ghost"
+                                iconColor: root.chats.listening && root.dictating ? Theme.danger : Theme.fgMuted
+                                label: root.chats.listening && root.dictating ? qsTr("Stop dictating (Enter); Esc throws it away")
+                                       : root.chats.recognizing && root.dictating ? qsTr("Transcribing…")
+                                       : qsTr("Dictate")
+                                iconName: root.chats.listening && root.dictating ? "square" : "mic"
+                                onClicked: root.toggleDictation()
+                            }
+                            BButton {
+                                objectName: root.t3Look ? (root.sendStops ? "chatStop" : root.busyHere ? "chatQueue" : "chatSend") : ""
+                                size: "small"
+                                round: true
+                                variant: root.sendStops ? "secondary" : "primary"
+                                iconName: root.sendStops ? "square" : root.busyHere ? "clock" : "arrow-up"
+                                enabled: root.sendStops || root.hasText
+                                Accessible.name: root.sendLabel
+                                onClicked: root.sendOrStop()
+                            }
                         }
                     }
-                    // How long dictation has recorded (of its five minutes), then that it is heard.
-                    BText {
-                        id: dictationTime
-                        objectName: "chatDictationTime"
-                        Layout.alignment: Qt.AlignBottom
-                        Layout.bottomMargin: Theme.space2
-                        visible: root.dictationBusy && (root.chats.recognizing || root.chats.dictationElapsed >= 0)
-                        text: root.chats.recognizing
-                              ? qsTr("Transcribing…")
-                              : root.chats.dictationLimit > 0
-                                ? qsTr("%1 / %2", "dictation: recorded / at most").arg(root.clockText(root.chats.dictationElapsed)).arg(root.clockText(root.chats.dictationLimit))
-                                : root.clockText(root.chats.dictationElapsed)
-                        variant: "caption"
-                        color: root.chats.recognizing ? Theme.fgMuted : Theme.dangerText
-                        font.features: { "tnum": 1 }
-                        Accessible.name: root.chats.recognizing ? dictationTime.text : qsTr("Recorded %1").arg(dictationTime.text)
-                    }
-                    // Dictation: the system's speech recognizer (or the app's own).
-                    BIconButton {
-                        objectName: "chatDictate"
-                        Layout.alignment: Qt.AlignBottom
-                        visible: root.chats.dictationAvailable
-                        enabled: !(root.chats.recognizing && root.dictating)
-                        variant: root.chats.listening && root.dictating ? "secondary" : "ghost"
-                        iconColor: root.chats.listening && root.dictating ? Theme.danger : Theme.fgMuted
-                        label: root.chats.listening && root.dictating ? qsTr("Stop dictating (Enter); Esc throws it away")
-                               : root.chats.recognizing && root.dictating ? qsTr("Transcribing…")
-                               : qsTr("Dictate")
-                        iconName: root.chats.listening && root.dictating ? "square" : "mic"
-                        onClicked: root.toggleDictation()
-                    }
-                    BButton {
-                        id: sendButton
-                        /// A message being written while a turn runs: it waits (Stop shows with an empty field).
-                        readonly property bool hasText: Js.trim(input.typedText) !== "" || root.attached.length > 0
-                        readonly property bool stops: root.busyHere && !sendButton.hasText
-                        objectName: sendButton.stops ? "chatStop" : root.busyHere ? "chatQueue" : "chatSend"
-                        Layout.alignment: Qt.AlignBottom
-                        variant: sendButton.stops ? "secondary" : "primary"
-                        iconName: sendButton.stops ? "square" : root.busyHere ? "clock" : "arrow-up"
-                        enabled: sendButton.stops || sendButton.hasText
-                        Accessible.name: sendButton.stops ? qsTr("Stop") : root.busyHere ? qsTr("Send after the answer") : qsTr("Send")
-                        onClicked: {
-                            if (sendButton.stops)
-                                root.chats.stop(root.path)
-                            else
-                                root.send()
-                        }
-                    }
+                }
+                // Where the thread works (CodeView's: Local / New worktree, the branch).
+                Loader {
+                    objectName: "chatContextStrip"
+                    Layout.fillWidth: true
+                    active: root.t3Look && root.contextStrip !== null
+                    visible: active
+                    sourceComponent: root.contextStrip
                 }
             }
         }

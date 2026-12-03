@@ -30,6 +30,10 @@ import Brulion
 // The right panel has tabs (CodePanelTabs, kept in "code/rightTab"): Changes, Files (CodeFilesPanel:
 // the file viewer — openFileInViewer(path, line) opens a file there: the picker's, a search result's,
 // a link of the agent's answer, the other panels'), Search (CodeSearchPanel); docs/CODE-FILES.md.
+// In Agenci (the new look, `newLook`; docs/UI.md "Code mode" → "A thread in Agenci") as T3 Code: the
+// header is the breadcrumb "project / thread" with the actions on its right (a thread's own in its
+// "⋯" menu), and where the thread works sits under the composer (ChatView's `contextStrip`: Local /
+// New worktree / a worktree, and the branch).
 // A project of another computer (its threads run there, docs/CODE.md "Threads on the phone"): the
 // computer's name in the header, no terminal, editor or scripts here, and CodeRemoteChanges — that
 // computer's changes of the thread, its commit, push, pull request and the turn's revert asked there
@@ -82,6 +86,10 @@ FocusScope {
     /// toggles (the scripts in their menu, no title — the top bar has it); the right panel, when
     /// shown, takes the thread's place (its toggle goes back).
     readonly property bool narrow: root.width < 640
+    /// Agenci in the new look: T3 Code's layout (see the header).
+    readonly property bool newLook: Theme.newLook
+    /// The strip's environment button (Ctrl+Shift+X opens its menu there).
+    property Item envAnchor: null
 
     // ---- where a new thread works (T3 Code's environment) -------------------------------------------
     /// "local" (the project's folder), "worktree" (a new one, made before the first message) or
@@ -95,6 +103,14 @@ FocusScope {
     property string pullRequest
     /// The project's worktrees (listWorktrees, for the environment menu).
     property list<var> worktrees
+    /// A new thread's base branch (a new worktree's) or branch (a Local one's) is shown and picked.
+    readonly property bool baseShown: root.path === "" && root.project !== "" && root.envMode !== "existing" && root.madeWorktree === ""
+                                      && (!root.remote || root.envMode === "worktree") && !Workspace.projects.isScratch(root.project)
+    readonly property string baseText: root.envMode === "worktree"
+                                       ? qsTr("From %1").arg(root.baseBranch !== "" ? root.baseBranch : root.currentBranch !== "" ? root.currentBranch : "HEAD")
+                                       : root.currentBranch !== "" ? root.currentBranch : qsTr("Branch")
+    /// A thread's branch, as its folder has it now.
+    readonly property string whereText: root.currentBranch !== "" ? root.currentBranch : root.worktree ? root.branch : qsTr("Local")
     /// The worktree made for the new thread (its setup may still run: the message waits).
     property string madeWorktree
     property string madeBranch
@@ -637,7 +653,7 @@ FocusScope {
             case "code:branches": root.openBranches(); break
             case "code:environment":
                 if (root.path === "")
-                    envMenu.openBelow(envChip)
+                    envMenu.openBelow(root.newLook && root.envAnchor !== null ? root.envAnchor : envChip)
                 break
             case "code:openInEditor": openIn.open(openIn.current); break
             case "code:toggleChanges":
@@ -760,7 +776,8 @@ FocusScope {
 
             BChip {
                 id: projectChip
-                objectName: "codeProjectChip"
+                objectName: root.newLook ? "" : "codeProjectChip"
+                visible: !root.newLook
                 // (Another computer's project: that computer's name with it.)
                 iconName: root.remote ? "laptop" : "folder"
                 text: root.projectName === "" ? qsTr("No project")
@@ -769,6 +786,66 @@ FocusScope {
                 interactive: root.path === ""
                 Accessible.name: qsTr("Project: %1").arg(projectChip.text)
                 onClicked: projectMenu.popup(projectChip, 0, projectChip.height)
+            }
+            // Agenci: the project as the breadcrumb's first part (T3 Code's header) — a click starts a
+            // new thread of it (a new thread: the projects' menu).
+            T.AbstractButton {
+                id: projectCrumb
+                objectName: root.newLook ? "codeProjectChip" : ""
+                visible: root.newLook
+                Layout.maximumWidth: Math.max(80, root.width / 4)
+                implicitWidth: crumbRow.implicitWidth + 2 * Theme.space1
+                implicitHeight: Theme.touchUi ? Theme.touchTarget : Theme.controlHeightSm
+                hoverEnabled: true
+                text: root.projectName === "" ? qsTr("No project")
+                      : root.remote && root.host !== "" && root.path !== "" ? root.projectName + " · " + root.host
+                      : root.projectName
+                Accessible.role: Accessible.Button
+                Accessible.name: root.path === "" ? qsTr("Project: %1").arg(projectCrumb.text)
+                                                  : qsTr("New thread in %1").arg(projectCrumb.text)
+                C.ToolTip.visible: projectCrumb.hovered && root.path !== ""
+                C.ToolTip.text: qsTr("New thread in %1").arg(projectCrumb.text)
+                onClicked: {
+                    if (root.path === "")
+                        projectMenu.popup(projectCrumb, 0, projectCrumb.height)
+                    else
+                        AppController.navigate({ view: "code", new: true, project: root.project })
+                }
+                background: Rectangle {
+                    radius: Theme.radiusSm
+                    color: projectCrumb.down ? Theme.bgPressed : projectCrumb.hovered ? Theme.bgHover : "transparent"
+                }
+                contentItem: Item {
+                    RowLayout {
+                        id: crumbRow
+                        anchors.verticalCenter: parent.verticalCenter
+                        x: Theme.space1
+                        width: Math.min(implicitWidth, parent.width - 2 * Theme.space1)
+                        spacing: Theme.space1
+                        BIcon {
+                            name: root.remote ? "laptop" : "folder"
+                            size: Theme.iconSizeSm
+                            color: Theme.fgFaint
+                        }
+                        BText {
+                            Layout.fillWidth: true
+                            text: projectCrumb.text
+                            elide: Text.ElideMiddle
+                            color: projectCrumb.hovered ? Theme.fg : Theme.fgMuted
+                        }
+                        BIcon {
+                            visible: root.path === ""
+                            name: "chevron-down"
+                            size: Theme.iconSizeSm
+                            color: Theme.fgFaint
+                        }
+                    }
+                }
+            }
+            BText {
+                visible: root.newLook && !root.narrow
+                text: "/"
+                color: Theme.fgFaint
             }
             CodeThreadTitle {
                 id: titleItem
@@ -781,10 +858,11 @@ FocusScope {
             // A thread: where it works — its folder's branch (the branch picker).
             BChip {
                 id: whereChip
-                objectName: "codeWhere"
-                visible: root.path !== ""
+                objectName: root.newLook ? "" : "codeWhere"
+                // (Agenci: under the composer.)
+                visible: root.path !== "" && !root.newLook
                 iconName: root.worktree ? "git-branch" : "hard-drive"
-                text: root.currentBranch !== "" ? root.currentBranch : root.worktree ? root.branch : qsTr("Local")
+                text: root.whereText
                 interactive: root.folder !== "" && !root.remote
                 Accessible.name: qsTr("Branch: %1").arg(whereChip.text)
                 C.ToolTip.visible: hovered
@@ -795,9 +873,9 @@ FocusScope {
             // A new thread: in the project's folder, in a new worktree, or in an existing one.
             BChip {
                 id: envChip
-                objectName: "codeEnvironment"
+                objectName: root.newLook ? "" : "codeEnvironment"
                 // (A thread without a project: always a folder of its own.)
-                visible: root.path === "" && root.project !== "" && !Workspace.projects.isScratch(root.project)
+                visible: root.path === "" && root.project !== "" && !Workspace.projects.isScratch(root.project) && !root.newLook
                 iconName: root.envMode === "local" ? "hard-drive" : "folder-tree"
                 text: root.envLabel()
                 interactive: !root.makingWorktree && root.settingUp === ""
@@ -807,27 +885,24 @@ FocusScope {
             // … a new worktree's base branch / a Local one's branch.
             BChip {
                 id: baseChip
-                objectName: "codeBaseBranch"
-                visible: root.path === "" && root.project !== "" && root.envMode !== "existing" && root.madeWorktree === ""
-                         && (!root.remote || root.envMode === "worktree") && !Workspace.projects.isScratch(root.project)
+                objectName: root.newLook ? "" : "codeBaseBranch"
+                visible: root.baseShown && !root.newLook
                 iconName: "git-branch"
-                text: root.envMode === "worktree"
-                      ? qsTr("From %1").arg(root.baseBranch !== "" ? root.baseBranch : root.currentBranch !== "" ? root.currentBranch : "HEAD")
-                      : root.currentBranch !== "" ? root.currentBranch : qsTr("Branch")
+                text: root.baseText
                 interactive: !root.makingWorktree && root.settingUp === ""
                 Accessible.name: root.envMode === "worktree" ? qsTr("The new worktree's base branch: %1").arg(baseChip.text)
                                                              : qsTr("Branch: %1").arg(baseChip.text)
                 onClicked: root.openBranches()
             }
             BChip {
-                objectName: "codePullRequestChip"
-                visible: root.path === "" && root.pullRequest !== ""
+                objectName: root.newLook ? "" : "codePullRequestChip"
+                visible: root.path === "" && root.pullRequest !== "" && !root.newLook
                 size: "small"
                 iconName: "git-pull-request"
                 text: root.pullRequest
             }
             BSpinner {
-                visible: root.makingWorktree
+                visible: root.makingWorktree && !root.newLook
                 size: Theme.iconSize
             }
             Item {
@@ -894,6 +969,15 @@ FocusScope {
                             root.setChangesOpen(!root.changesOpen)
                     }
                 }
+                // Agenci: the thread's own actions (the old header's buttons by the conversation).
+                BIconButton {
+                    id: threadMore
+                    objectName: "codeThreadMenuButton"
+                    visible: root.newLook && root.path !== ""
+                    iconName: "ellipsis"
+                    label: qsTr("Thread actions")
+                    onClicked: threadMenu.popup(threadMore, threadMore.width - threadMenu.implicitWidth, threadMore.height)
+                }
             }
         }
         Rectangle {
@@ -942,6 +1026,8 @@ FocusScope {
                     routeView: "code"
                     showList: false
                     project: root.project
+                    // (Agenci: where the thread works, under the composer.)
+                    contextStrip: root.newLook ? contextStrip : null
                     // (A thread's @-mentions are the folder's files; its file links open the viewer.)
                     filesFolder: root.folder
                     onFileLinkActivated: (path, line) => root.openFileInViewer(path, line)
@@ -1101,6 +1187,144 @@ FocusScope {
                     }
                 }
             }
+        }
+    }
+
+    // Agenci: where the thread works, under the composer (T3 Code's branch toolbar) — a thread: its
+    // folder (Local / Worktree) and branch (the branch picker); a new thread: Local / New worktree / a
+    // worktree of the project (Ctrl+Shift+X), and the branch or a new worktree's base.
+    Component {
+        id: contextStrip
+        RowLayout {
+            spacing: Theme.space1
+            StripButton {
+                id: stripEnv
+                objectName: "codeEnvironment"
+                visible: root.path === "" && root.project !== "" && !Workspace.projects.isScratch(root.project)
+                iconName: root.envMode === "local" ? "hard-drive" : "folder-tree"
+                text: root.envLabel()
+                menu: true
+                enabled: !root.makingWorktree && root.settingUp === ""
+                Accessible.name: qsTr("Where the thread works: %1").arg(stripEnv.text)
+                Component.onCompleted: root.envAnchor = stripEnv
+                Component.onDestruction: if (root.envAnchor === stripEnv) root.envAnchor = null
+                onClicked: envMenu.openBelow(stripEnv)
+            }
+            // A thread: in the project's folder or a worktree of its own.
+            StripButton {
+                id: stripKind
+                objectName: "codeWhereKind"
+                visible: root.path !== "" && root.folder !== ""
+                iconName: root.worktree ? "folder-tree" : "hard-drive"
+                text: root.worktree ? qsTr("Worktree") : qsTr("Local")
+                tip: root.worktree ? qsTr("A worktree of its own: %1").arg(root.folder) : qsTr("The project's folder: %1").arg(root.folder)
+            }
+            StripButton {
+                objectName: "codePullRequestChip"
+                visible: root.path === "" && root.pullRequest !== ""
+                iconName: "git-pull-request"
+                text: root.pullRequest
+            }
+            BSpinner {
+                visible: root.makingWorktree
+                size: Theme.iconSizeSm
+            }
+            Item {
+                Layout.fillWidth: true
+                Layout.preferredHeight: 1
+            }
+            // The branch: a thread's (switch, create, a pull request), a new thread's base.
+            StripButton {
+                id: stripBranch
+                objectName: root.path !== "" ? "codeWhere" : "codeBaseBranch"
+                visible: root.path !== "" ? root.folder !== "" || root.remote : root.baseShown
+                iconName: "git-branch"
+                text: root.path !== "" ? root.whereText : root.baseText
+                menu: root.path !== "" ? root.folder !== "" && !root.remote : !root.makingWorktree && root.settingUp === ""
+                Accessible.name: root.path === "" && root.envMode === "worktree" ? qsTr("The new worktree's base branch: %1").arg(stripBranch.text)
+                                                                                 : qsTr("Branch: %1").arg(stripBranch.text)
+                onClicked: if (stripBranch.menu) root.openBranches()
+            }
+        }
+    }
+    /// A flat button of the strip: an icon, its text, a chevron when it opens a menu (`menu`), a
+    /// tooltip (`tip`).
+    component StripButton: T.AbstractButton {
+        id: strip
+        property string iconName
+        property bool menu: false
+        property string tip
+        implicitWidth: stripRow.implicitWidth + 2 * Theme.space2
+        implicitHeight: Theme.touchUi ? Theme.touchTarget : 26
+        hoverEnabled: true
+        focusPolicy: strip.menu ? Qt.TabFocus : Qt.NoFocus
+        Accessible.role: Accessible.Button
+        Accessible.name: strip.text
+        Accessible.description: strip.tip
+        C.ToolTip.visible: strip.tip !== "" && strip.hovered
+        C.ToolTip.text: strip.tip
+        background: Rectangle {
+            radius: Theme.radiusSm
+            color: !strip.menu ? "transparent" : strip.down ? Theme.bgPressed : strip.hovered ? Theme.bgHover : "transparent"
+            BFocusRing {
+                visible: strip.visualFocus
+                targetRadius: Theme.radiusSm
+            }
+        }
+        contentItem: Item {
+            RowLayout {
+                id: stripRow
+                anchors.centerIn: parent
+                spacing: Theme.space1
+                BIcon {
+                    name: strip.iconName
+                    size: Theme.iconSizeSm
+                    color: Theme.fgFaint
+                }
+                BText {
+                    text: strip.text
+                    variant: "small"
+                    color: strip.menu && strip.hovered ? Theme.fg : Theme.fgMuted
+                }
+                BIcon {
+                    visible: strip.menu
+                    name: "chevron-down"
+                    size: Theme.iconSizeSm
+                    color: Theme.fgFaint
+                }
+            }
+        }
+    }
+    // Agenci: the thread's own actions (the header's "⋯").
+    BMenu {
+        id: threadMenu
+        objectName: "codeThreadMenu"
+        BMenuItem {
+            objectName: "codeThreadMenuRename"
+            text: qsTr("Rename…")
+            iconName: "pencil"
+            shortcut: "F2"
+            onTriggered: titleItem.edit()
+        }
+        BMenuItem {
+            objectName: "codeThreadMenuFind"
+            text: qsTr("Find in the conversation")
+            iconName: "search"
+            shortcut: ShortcutMap.sequences["page.find"] || ""
+            onTriggered: chat.openFind()
+        }
+        BMenuItem {
+            objectName: "codeThreadMenuAside"
+            text: qsTr("Ask a side question")
+            hint: qsTr("answered beside the thread, not in it")
+            iconName: "message-square"
+            onTriggered: chat.startAside()
+        }
+        BMenuItem {
+            objectName: "codeThreadMenuPage"
+            text: qsTr("Open the conversation as a page")
+            iconName: "file-text"
+            onTriggered: AppController.openPage(root.path)
         }
     }
 
