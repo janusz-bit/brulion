@@ -69,6 +69,7 @@ qt_add_library(brulion_editor_model STATIC
     scrollanchor.h scrollanchor.cpp
     pagerows.h pagerows.cpp
     suggestionmodel.h suggestionmodel.cpp
+    undostack.h undostack.cpp
     fakeeditorhost.h fakeeditorhost.cpp
 )
 target_include_directories(brulion_editor_model PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})

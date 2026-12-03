@@ -85,8 +85,6 @@
 #include <memory>
 #include <optional>
 
-class QUndoStack;
-
 namespace brulion::platform {
 struct PickedFile; // pickedfiles.h (brulion_platform): one file of the browser's picker
 }
@@ -100,6 +98,8 @@ class EditorHost;
 }
 
 namespace brulion::editor {
+
+class UndoStack;
 
 /// Result of a three-way merge of external changes (see PageController::setMergeFunction).
 struct MergeOutcome {
@@ -1544,7 +1544,7 @@ private:
     QPointer<EditorHost> m_shownHost; ///< told by showFile() that this editor shows m_shownPath
     QString m_shownPath;
     BlockListModel *m_model = nullptr;
-    QUndoStack *m_undo = nullptr;
+    UndoStack *m_undo = nullptr;
     int m_undoGeneration = 0; ///< bumped whenever m_undo is cleared (undoToken())
     /// countPageStats(): its last request (a result of an earlier one is dropped) and the page
     /// loads (a result for a page loaded before is dropped too).

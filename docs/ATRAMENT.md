@@ -3764,6 +3764,10 @@ selection, `readsAtOnce`, `supportsSelection`): the Qt app installs QClipboard's
 given back with its formats while the system holds its text) — the editor's copies and pastes, Vim's
 registers, PDF selections, secrets and exports go through it — 110 → 102: QClipboard and
 QGuiApplication gone from the entry.
+The editor's history in QtCore (`editor/undostack.h`: `UndoStack`, QUndoStack's behaviour for what
+PageController uses — a pushed step done at once, the waiting redo steps dropped, steps of one id
+merged, setIndex step by step) — 102 → 85: QUndoStack and QUndoCommand gone. What is left: pictures
+(QImage, its reader and writer, QPainter: cut 3), QColor (cut 2) and QDesktopServices.
 Next by the same
 measure: the moc files of brulion_content (→ PageTools → Workspace), brulion_pdfview (→ the PDF
 viewer's model), core sync, backup and github.

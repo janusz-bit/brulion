@@ -2,6 +2,7 @@
 
 #include "appactivity.h"
 #include "clipboard.h"
+#include "undostack.h"
 
 #include "blockrender_p.h"
 #include "blocktext.h"
@@ -57,8 +58,6 @@
 #include <QRegularExpression>
 #include <QScopedValueRollback>
 #include <QSysInfo>
-#include <QUndoCommand>
-#include <QUndoStack>
 #include <QUrl>
 
 #include "pickedfiles.h"
@@ -86,7 +85,7 @@ using markdown::EditResult;
 /// goes through a command or clears the stack, so the document is always the version a step
 /// expects; a mismatch is refused, never patched. Typing commands (typingUid != 0) merge while
 /// the user keeps typing in the same block.
-class EditCommand : public QUndoCommand {
+class EditCommand : public UndoCommand {
 public:
     /// Made right after the edit: `delta` leads from the version before it to the document.
     EditCommand(PageController *controller, BlockDocument::Delta delta, PageController::Focus focusBefore,
@@ -108,12 +107,12 @@ public:
         m_controller->applyStep(m_delta, PageController::StepDirection::Redo, m_focusAfter);
     }
     int id() const override { return m_typingUid ? 1 : -1; }
-    bool mergeWith(const QUndoCommand *other) override
+    bool mergeWith(const UndoCommand *other) override
     {
         const auto *o = static_cast<const EditCommand *>(other);
         if (!m_typingUid || o->m_typingUid != m_typingUid || !o->m_mergeable)
             return false;
-        // QUndoStack merges right after `o`'s edit: the document is its result. Bounded: a merge
+        // The stack merges right after `o`'s edit: the document is its result. Bounded: a merge
         // costs the blocks of the joined run at every keystroke, so a step that also changed blocks
         // far away (typing at the top renumbered a loose ordered list below) stays one of its own.
         std::optional<BlockDocument::Delta> merged =
@@ -228,7 +227,7 @@ int PageController::liveCount()
 }
 
 PageController::PageController(QObject *parent)
-    : QObject(parent), m_model(new BlockListModel(this)), m_undo(new QUndoStack(this))
+    : QObject(parent), m_model(new BlockListModel(this)), m_undo(new UndoStack(this))
 {
     m_saveTimer.setSingleShot(true);
     m_saveTimer.setInterval(400ms);
@@ -238,8 +237,8 @@ PageController::PageController(QObject *parent)
         if (m_dirty && !m_conflict && !m_writeInFlight)
             saveInBackground();
     });
-    connect(m_undo, &QUndoStack::canUndoChanged, this, &PageController::undoStateChanged);
-    connect(m_undo, &QUndoStack::canRedoChanged, this, &PageController::undoStateChanged);
+    connect(m_undo, &UndoStack::canUndoChanged, this, &PageController::undoStateChanged);
+    connect(m_undo, &UndoStack::canRedoChanged, this, &PageController::undoStateChanged);
     // The leading "# Title" (titleRow) follows every change of the first blocks.
     connect(m_model, &QAbstractItemModel::modelReset, this, &PageController::updateTitleRow);
     connect(m_model, &QAbstractItemModel::rowsInserted, this, &PageController::updateTitleRow);
@@ -932,9 +931,7 @@ void PageController::dropEditorSpace(quint64 uid)
         return;
     const BlockDocument::Delta delta = m_model->document().diffFrom(before);
     const int last = m_undo->index() - 1;
-    auto *step = last >= 0 && last + 1 == m_undo->count()
-                         ? static_cast<EditCommand *>(const_cast<QUndoCommand *>(m_undo->command(last)))
-                         : nullptr;
+    auto *step = last >= 0 && last + 1 == m_undo->count() ? static_cast<EditCommand *>(m_undo->command(last)) : nullptr;
     if (!step || !step->amendResult(delta))
         m_undo->push(new EditCommand(this, delta, focusBefore, Focus{-1, -1}, 0));
     m_typingOpen = false;

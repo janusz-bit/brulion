@@ -3,6 +3,8 @@
 brulion_add_test(tst_editor_blocktext
     SOURCES tst_editor_blocktext.cpp
     LIBS brulion_editor brulion_core_markdown brulion_core_calc brulion_core_text)
+# The editor's history (undostack.h): QUndoStack's behaviour in QtCore (docs/ATRAMENT.md, E5).
+brulion_add_test(tst_editor_undostack SOURCES tst_editor_undostack.cpp LIBS brulion_editor_model)
 # (brulion_core_notebook: the links `brulion-cli block link` gives, compared with the copied ones.)
 # (brulion_platform: the browser pick's files, pickedfiles.h, for PageController::pictureReceiver.)
 brulion_add_test(tst_editor_controller
