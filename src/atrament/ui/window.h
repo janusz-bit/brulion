@@ -70,6 +70,9 @@ public:
     Point mousePosition() const { return m_mouse; }
     Modifiers modifiers() const { return m_modifiers; }
     bool isActive() const { return m_platform && m_platform->isActive(); }
+    // Told when the window becomes active or not (after it redrew for it): the app's entry tells the
+    // app's state with it (app/entry/appentry.cpp). One handler; a new one replaces it.
+    void onActiveChanged(std::function<void(bool active)> handler) { m_activeChanged = std::move(handler); }
     // The system's look and motion (ui/platform.h Appearance) and the insets its bars and cut-outs
     // cover (logical px; a view pads its own bars by them, edge to edge), as the platform window
     // told them: when the window opened and at each change (appearanceChanged, resized), which also
@@ -534,6 +537,7 @@ private:
     };
     Fling m_fling;
     std::function<void(const TouchTrace &)> m_touchTrace;
+    std::function<void(bool)> m_activeChanged;
     std::optional<Rect> m_reveal;
     bool revealPending();
     std::unordered_map<std::uint64_t, std::unique_ptr<AnyState>> m_states;

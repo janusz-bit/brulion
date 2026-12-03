@@ -1,5 +1,6 @@
 #include "pagecontroller.h"
 
+#include "appactivity.h"
 #include "guiapplication.h"
 
 #include "blockrender_p.h"
@@ -263,14 +264,13 @@ PageController::PageController(QObject *parent)
     connect(this, &PageController::sourceModeChanged, this, &PageController::updatePageProperties);
     // Leaving the foreground (Android may then kill the process without running destructors)
     // and quitting flush the page; the QML tear-down after the event loop may come too late
-    // (hosts owned elsewhere can be gone by then). qobject_cast, not qGuiApp: tests and the entry
-    // without Qt Quick (brulion-atrament) run without a QGuiApplication.
-    if (auto *gui = qobject_cast<QGuiApplication *>(QCoreApplication::instance())) {
-        connect(gui, &QGuiApplication::applicationStateChanged, this, [this](Qt::ApplicationState state) {
-            if (state != Qt::ApplicationActive)
-                flush();
-        });
-    }
+    // (hosts owned elsewhere can be gone by then). The app's activity, not QGuiApplication's
+    // state: the entry without Qt Quick (brulion-atrament) has no QGuiApplication (AppActivity).
+    connect(&platform::AppActivity::instance(), &platform::AppActivity::stateChanged, this,
+            [this](Qt::ApplicationState state) {
+                if (state != Qt::ApplicationActive)
+                    flush();
+            });
     if (QCoreApplication::instance())
         connect(QCoreApplication::instance(), &QCoreApplication::aboutToQuit, this, &PageController::flush);
     // Midnight: "tomorrow 17:30" becomes "today 17:30", overdue dates turn red, `today` queries move on.

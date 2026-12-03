@@ -1,6 +1,8 @@
 # OS integration (library brulion_platform, src/platform): "Start when you sign in" (autostart.h:
 # the Run value's command, Task Manager's switch, Autostart on INI files) and the Windows
 # AppUserModelID of the toasts (appidentity.h). Runs on every desktop platform.
+# The app's state for the C++ without QGuiApplication (appactivity.h): told once per change.
+brulion_add_test(tst_appactivity SOURCES tst_appactivity.cpp LIBS brulion_platform)
 brulion_add_test(tst_autostart SOURCES tst_autostart.cpp LIBS brulion_platform)
 # The camera of capture.h: the photos the Android camera hands out (capturedPhotos: Polish names,
 # entries without a file left out) and a camera of the app's own registered (setPhotoCamera) — pure

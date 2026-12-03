@@ -3751,7 +3751,12 @@ scale's pure choices in their own file (`ui/uiscale_choices.cpp`: AppSettings li
 uiscale.cpp's QHighDpiScaling and windows) — 125 → 120 (QWindowSystemInterface and QHighDpiScaling
 gone); and the platform's startup notification (the one function of `platform.cpp` that needs a
 window, the entry linking that file for `copySensitiveText`) in its own file — 120 → 114, QWindow
-gone. Next by the same
+gone. And the first part of cut 1: the app's state (in front, behind a window, hidden,
+suspended) through `platform/appactivity.h` (`AppActivity`, QtCore only), which the Qt app feeds
+from QGuiApplication and the entry from its window's activity (`Window::onActiveChanged`) — the
+page's save as the app leaves the front, sync, the devices' list and the notifications read it,
+not QGuiApplication (whose state the entry never had: it counted itself always away) — 114 → 112.
+Next by the same
 measure: the moc files of brulion_content (→ PageTools → Workspace), brulion_pdfview (→ the PDF
 viewer's model), core sync, backup and github.
 

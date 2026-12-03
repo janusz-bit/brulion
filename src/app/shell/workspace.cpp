@@ -5,6 +5,7 @@
 #include "uilayout/uilayout.h"
 #include "vault/settingsnote.h"
 
+#include "appactivity.h"
 #include "devicedirectory.h"
 #include "indexworkers.h"
 #include "picturesize.h"
@@ -45,7 +46,6 @@
 #include <QElapsedTimer>
 #include <QFile>
 #include <QFileInfo>
-#include <QGuiApplication>
 #include <QJsonArray>
 #include <QLocale>
 #include <QLoggingCategory>
@@ -261,8 +261,9 @@ Workspace::Workspace(QObject *parent) : EditorHost(parent)
         notifyFolderChange({from, to}, false);
         Q_EMIT folderRenamed(from, to);
     });
-    if (auto *app = qobject_cast<QGuiApplication *>(QCoreApplication::instance()))
-        connect(app, &QGuiApplication::applicationStateChanged, this, &Workspace::applicationStateChanged);
+    // The app's state (AppActivity: fed by the Qt app and by the entry without Qt Quick).
+    connect(&platform::AppActivity::instance(), &platform::AppActivity::stateChanged, this,
+            &Workspace::applicationStateChanged);
 }
 
 std::function<void()> Workspace::askBranchName(const QString &message, std::function<void(const QString &)> done)

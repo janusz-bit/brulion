@@ -1,9 +1,9 @@
 #include "notificationcenter.h"
 
+#include "appactivity.h"
 #include "vault/localstore.h"
 
 #include <QCoreApplication>
-#include <QGuiApplication>
 #include <QJsonArray>
 #include <QJsonObject>
 
@@ -68,9 +68,7 @@ void NotificationCenter::detach()
 
 bool NotificationCenter::appActive() const
 {
-    return m_appActive ? m_appActive()
-                       : qobject_cast<QGuiApplication *>(QCoreApplication::instance()) != nullptr
-                                 && QGuiApplication::applicationState() == Qt::ApplicationActive;
+    return m_appActive ? m_appActive() : platform::AppActivity::instance().isActive();
 }
 
 void NotificationCenter::setAllowed(Kind kind, bool allowed)

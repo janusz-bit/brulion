@@ -2,6 +2,7 @@
 
 #include "acp/hostoffer.h"
 #include "agentshare.h"
+#include "appactivity.h"
 #include "chatlineage.h"
 #include "chatschedules.h"
 #include "chattools.h"
@@ -289,8 +290,8 @@ WorkspaceChats::WorkspaceChats(Workspace *workspace, WorkspaceExtensions *extens
         Q_EMIT computerChatsChanged();
     });
     connect(computers, &ComputerChats::pageChanged, this, &WorkspaceChats::computerPageCame);
-    if (auto *app = qobject_cast<QGuiApplication *>(QCoreApplication::instance()))
-        connect(app, &QGuiApplication::applicationStateChanged, this, &WorkspaceChats::updateFollowing);
+    connect(&platform::AppActivity::instance(), &platform::AppActivity::stateChanged, this,
+            &WorkspaceChats::updateFollowing);
     connect(this, &WorkspaceChats::shownChanged, this, [this] {
         // (The conversation shown: its whole turn is asked for — the last one shown of them.)
         QString shown = isShown(m_lastShown) ? m_lastShown : QString();
@@ -2068,9 +2069,7 @@ void WorkspaceChats::notifyUser(const QString &path, const QString &text, bool q
 
 bool WorkspaceChats::appActive() const
 {
-    return m_appActive ? m_appActive()
-                       : qobject_cast<QGuiApplication *>(QCoreApplication::instance()) != nullptr
-                                 && QGuiApplication::applicationState() == Qt::ApplicationActive;
+    return m_appActive ? m_appActive() : platform::AppActivity::instance().isActive();
 }
 
 void WorkspaceChats::setDefaultPartner(const QString &partner)

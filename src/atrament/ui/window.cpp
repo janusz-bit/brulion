@@ -44,7 +44,11 @@ Window::Window(App &app, PlatformWindow &platform, AnyView root)
         m_safeArea = m_platform->safeArea();
         refresh();
     };
-    callbacks.activeChanged = [this](bool) { refresh(); };
+    callbacks.activeChanged = [this](bool active) {
+        refresh();
+        if (m_activeChanged)
+            m_activeChanged(active);
+    };
     callbacks.inputHandler = [this] { return inputHandler(); };
     callbacks.dragEntered = [this](Point p, const DragOffer &offer) {
         m_dragOffer = offer;

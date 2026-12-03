@@ -17,6 +17,8 @@
 #include "ui/uifonts.h" // the bundled text fonts (Inter, Literata, JetBrains Mono)
 #include "ui/uiscale.h" // the interface scale ("Interface size", "Automatic" by the screen)
 
+#include "appactivity.h" // the app's state for the C++ without QGuiApplication (src/platform)
+
 #include "appcontroller.h" // the shell (src/app/shell): app state, vault, navigation
 #include "appsettings.h"
 #include "backdrops.h"            // a drawing's backdrop: vault paths → files (src/app/drawing)
@@ -192,6 +194,11 @@ int main(int argc, char *argv[])
 #else
     QGuiApplication app(argc, argv);
 #endif
+    // The app's state for the C++ that reacts to it without QGuiApplication (platform/appactivity.h:
+    // the page saved, sync and the devices woken, notifications held).
+    brulion::platform::AppActivity::instance().setState(app.applicationState());
+    QObject::connect(&app, &QGuiApplication::applicationStateChanged, &brulion::platform::AppActivity::instance(),
+                     &brulion::platform::AppActivity::setState);
     // Last before the application object goes: QML items the engine's own destruction handed to it
     // are deleted while it still exists (ui/qmlshutdown.h; its destructor crashed deleting them).
     const auto qmlLeftovers = qScopeGuard([] { brulion::ui::deleteQmlLeftovers(); });

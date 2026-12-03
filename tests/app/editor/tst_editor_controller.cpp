@@ -2,6 +2,7 @@
 // byte-for-byte round trip of untouched blocks, CRLF, zoom and folding, tokens, completions,
 // slash commands, tables, links, debounced saving and changes made outside the editor.
 // Runs with a FakeEditorHost (in-memory files) and a fixed clock.
+#include "appactivity.h"
 #include "blocklistmodel.h"
 #include "blocktext.h"
 #include "dayclock.h"
@@ -42,6 +43,14 @@ using namespace brulion::editor;
 using namespace Qt::StringLiterals;
 
 namespace {
+
+// The app leaving the front (platform/appactivity.h, which PageController saves on): in front
+// first, so that the change is told — as QGuiApplication tells only changes.
+void leaveFront()
+{
+    platform::AppActivity::instance().setState(Qt::ApplicationActive);
+    platform::AppActivity::instance().setState(Qt::ApplicationSuspended);
+}
 
 const QString Page = u"Notatki/Strona.md"_s;
 const QString Now = u"2026-10-15 10:00"_s;
@@ -6522,7 +6531,7 @@ GGML_CUDA_ENABLE_UNIFIED_MEMORY=1 llama serve -m Ternary-Bonsai-2-27B-PTQ1_0.ggu
         else if (how == u"setHost")
             page->setHost(&other);
         else
-            Q_EMIT qGuiApp->applicationStateChanged(Qt::ApplicationSuspended);
+            leaveFront();
         QCOMPARE(host.file(Page), u"- zdalnie\n"_s);
         QStringList copies;
         for (const QString &p : host.files()) {
@@ -6762,13 +6771,13 @@ GGML_CUDA_ENABLE_UNIFIED_MEMORY=1 llama serve -m Ternary-Bonsai-2-27B-PTQ1_0.ggu
             }
             return out;
         };
-        Q_EMIT qGuiApp->applicationStateChanged(Qt::ApplicationSuspended);
+        leaveFront();
         QCOMPARE(copies().size(), 1);
         QCOMPARE(host.file(copies().first()), u"- lokalnie\n"_s);
         QCOMPARE(host.file(Page), u"- zdalnie\n"_s); // the other version is not overwritten
         page.setEditText(0, u"lokalnie 2"_s, 10);
-        Q_EMIT qGuiApp->applicationStateChanged(Qt::ApplicationSuspended);
-        Q_EMIT qGuiApp->applicationStateChanged(Qt::ApplicationActive);
+        leaveFront();
+        platform::AppActivity::instance().setState(Qt::ApplicationActive);
         QCOMPARE(copies().size(), 1);
         QCOMPARE(host.file(copies().first()), u"- lokalnie 2\n"_s);
         // Resolving ends the conflict; a later conflict gets a copy of its own.

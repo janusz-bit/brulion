@@ -3,6 +3,7 @@
 #include "dates/languages.h"
 #include "dates/names.h"
 
+#include "appactivity.h"
 #include "journallistmodel.h"
 #include "journalview.h"
 #include "lookmap.h"
@@ -229,6 +230,10 @@ OpenedApp openApp(AppEntry &entry, at::PlatformWindow &window)
     if (!entry.app || !entry.state)
         return {};
     at::Window &opened = entry.app->openWindow(window, entry.state->journal);
+    // The app's state follows its window (platform/appactivity.h: the page saved as the app leaves
+    // the front, sync and the devices woken as it comes back, notifications held while it is seen).
+    brulion::platform::AppActivity::instance().setActive(opened.isActive());
+    opened.onActiveChanged([](bool active) { brulion::platform::AppActivity::instance().setActive(active); });
     // The place saved before the process ended: restored once its day is listed (the Workspace
     // lists the notebook after it opened).
     if (const std::optional<JournalView::ViewState> place = placeOf(entry.start.savedState))
