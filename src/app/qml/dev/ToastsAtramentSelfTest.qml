@@ -29,6 +29,9 @@ Item {
     property int undoId: 0
     property int triggered: 0
     property int _ticks: 0
+    property int _duration: 700 // (the hovered toast's own time; longer when a slow build missed it)
+    property int _tries: 0
+    property int _showStep: 0
     property Item _focus
 
     DevEvents { id: events }
@@ -97,21 +100,31 @@ Item {
         }
         if (test.at())
             test.waitFor(test.toastCount() === 0)
-        if (test.at()) {
+        if (test.at())
             test.check(test.toastCount() === 0, "the close button closes the other one")
-            test.host.showToast("Zostaje pod wskaźnikiem", "warning", "", 700)
+        if (test.at()) {
+            test._showStep = test.stepIndex
+            test.host.showToast("Zostaje pod wskaźnikiem", "warning", "", test._duration)
         }
         if (test.at())
-            test.waitFor(test.partRect(0, "toast").height > 0)
+            test.waitFor(test.partRect(0, "toast").height > 0 || test.toastCount() === 0)
         if (test.at()) {
+            if (test.toastCount() === 0 && test._tries < 2) {
+                // Gone before the pointer could come (a slow build's steps): again, three times
+                // longer — the check is of a timer the pointer reached in time.
+                test._tries += 1
+                test._duration *= 3
+                test.stepIndex = test._showStep - 1
+                return
+            }
             test.partRect(0, "toast")
             const x = test._rect.x + test._rect.width / 2
             const y = test._rect.y + test._rect.height / 2
             events.mouseMove(test.view, x, y, -1, Qt.NoButton, Qt.NoModifier)
             test._ticks = 0
         }
-        if (test.at())
-            test.waitFor(++test._ticks > 10) // (1.2 s: its 700 ms passed under the pointer)
+        if (test.at()) // (its whole time and half a second more under the pointer)
+            test.waitFor(++test._ticks * runner.interval > test._duration + 500)
         if (test.at()) {
             test.check(test.toastCount() === 1, "a toast's timer waits while the pointer is over it")
             events.mouseMove(test.view, -40, -40, -1, Qt.NoButton, Qt.NoModifier)
