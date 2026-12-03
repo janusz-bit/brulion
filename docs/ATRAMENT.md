@@ -8,6 +8,15 @@ code editor does, and talks to the operating system directly where Qt sits in be
 This document is the design and the roadmap. It is the reference for anything under
 `src/atrament/`; a change to a decision recorded here changes this document first.
 
+**Paused** (2026-12-03, the user's decision: "not needed in my project, and a large expense; maybe
+I will think about it later"). The app draws with Qt again: `AppSettings::atramentPaused()` makes
+`viewsAtrament`, `editorAtrament` and `terminalAtrament` read false whatever a device stored (the
+views had been Atrament's by default since v0.36.0) and Settings hides their switches; the stored
+choices stay for when it resumes (atramentPaused() false again). The developers' flags
+(`--atrament-views`, `--atrament-editor`, `--atrament-chat`) and every Atrament test still work.
+The work in flight — E5's cut 3 past step 3's first users (the editor's picture sizes and the
+picture cache on the codec) — is parked on the branch `t3/atrament-e5-pictures`.
+
 ## Why
 
 Measured on 0.30 (docs/PERFORMANCE.md): about 130 MB of memory a quarter of a minute after the

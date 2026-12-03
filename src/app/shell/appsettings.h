@@ -262,6 +262,11 @@ class AppSettings : public QObject {
     /// copy, the file and the export have none).
     Q_PROPERTY(bool codeLineNumbers READ codeLineNumbers WRITE setCodeLineNumbers NOTIFY codeLineNumbersChanged
                        FINAL)
+    /// Atrament paused (the user's choice, 2026-12-03; docs/ATRAMENT.md "Paused"): Qt draws the
+    /// editor, the views and the terminals whatever this device stored, and Settings hides their
+    /// switches (terminalAtrament, editorAtrament and viewsAtrament read false, their setters do
+    /// nothing). The developers' flags (`--atrament-views`, `--atrament-editor`) still ask for it.
+    Q_PROPERTY(bool atramentPaused READ atramentPaused CONSTANT FINAL)
     /// Code mode's terminals drawn by Atrament (docs/CODE-TERMINAL.md "Drawn by Atrament"; default
     /// off; where Atrament is built: TerminalRegistry.atramentAvailable). This device's.
     Q_PROPERTY(
@@ -277,7 +282,8 @@ class AppSettings : public QObject {
     Q_PROPERTY(bool editorAtrament READ editorAtrament WRITE setEditorAtrament NOTIFY editorAtramentChanged FINAL)
     /// The views drawn by Atrament (docs/ATRAMENT.md "The views in Atrament (M3)": the lists, the
     /// calendar, search, the chat, Code mode's file and diff, Settings, the shell's slices; default
-    /// on, off in test runs: BRULION_TEST_QML_VIEWS; where Atrament is built). This device's.
+    /// on, off in test runs: BRULION_TEST_QML_VIEWS; where Atrament is built; off while
+    /// atramentPaused). This device's.
     Q_PROPERTY(bool viewsAtrament READ viewsAtrament WRITE setViewsAtrament NOTIFY viewsAtramentChanged FINAL)
     /// Spell checking in the editor (SpellCheck, docs/UI.md "Spell checking"; default on).
     Q_PROPERTY(bool spellCheck READ spellCheck WRITE setSpellCheck NOTIFY spellCheckChanged FINAL)
@@ -629,6 +635,7 @@ public:
     void setLightPictureBacking(bool on);
     bool codeLineNumbers() const;
     void setCodeLineNumbers(bool on);
+    static bool atramentPaused();
     bool terminalAtrament() const;
     void setTerminalAtrament(bool on);
     QString exportWebPictures() const;

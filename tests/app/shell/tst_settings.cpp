@@ -85,22 +85,38 @@ private Q_SLOTS:
         QVERIFY(again.saveMemory());
     }
 
-    void viewsDrawnByAtramentByDefault()
+    // Atrament paused (2026-12-03, docs/ATRAMENT.md "Paused"): Qt draws the editor, the views and
+    // the terminals whatever a device stored (the views were Atrament's by default, a choice made
+    // on); nothing is stored or told while paused, and what was stored stays for when it resumes.
+    void atramentPausedDrawsWithQt()
     {
-        // The views drawn by Atrament are the default (2026-11-30, docs/ATRAMENT.md "The views in
-        // Atrament (M3)"); the test runs keep the QML views (BRULION_TEST_QML_VIEWS, set for every
-        // test by tests/CMakeLists.txt) unless a run asks for Atrament's; a choice made is kept.
+        QVERIFY(AppSettings::atramentPaused());
         const QByteArray testViews = qgetenv("BRULION_TEST_QML_VIEWS");
-        qunsetenv("BRULION_TEST_QML_VIEWS");
+        qunsetenv("BRULION_TEST_QML_VIEWS"); // (the default the app has outside the tests)
         const QString file = nextFile();
         {
-            AppSettings s(file, m_tmp.path());
-            QVERIFY(s.viewsAtrament());
-            s.setViewsAtrament(false);
+            QSettings stored(file, QSettings::IniFormat);
+            stored.setValue(u"views/atrament"_s, true);
+            stored.setValue(u"editor/atrament"_s, true);
+            stored.setValue(u"code/terminalAtrament"_s, true);
         }
-        QVERIFY(!AppSettings(file, m_tmp.path()).viewsAtrament());
-        qputenv("BRULION_TEST_QML_VIEWS", "1");
-        QVERIFY(!AppSettings(nextFile(), m_tmp.path()).viewsAtrament());
+        {
+            AppSettings s(file, m_tmp.path());
+            QVERIFY(!s.viewsAtrament());
+            QVERIFY(!s.editorAtrament());
+            QVERIFY(!s.terminalAtrament());
+            QSignalSpy views(&s, &AppSettings::viewsAtramentChanged);
+            QSignalSpy editor(&s, &AppSettings::editorAtramentChanged);
+            QSignalSpy terminal(&s, &AppSettings::terminalAtramentChanged);
+            s.setViewsAtrament(false);
+            s.setEditorAtrament(true);
+            s.setTerminalAtrament(true);
+            QVERIFY(!s.viewsAtrament() && !s.editorAtrament() && !s.terminalAtrament());
+            QCOMPARE(views.size() + editor.size() + terminal.size(), qsizetype(0));
+        }
+        QVERIFY(!AppSettings(nextFile(), m_tmp.path()).viewsAtrament()); // (a new device: Qt's too)
+        QSettings stored(file, QSettings::IniFormat);
+        QCOMPARE(stored.value(u"views/atrament"_s).toBool(), true); // (kept for when it resumes)
         if (testViews.isNull())
             qunsetenv("BRULION_TEST_QML_VIEWS");
         else
@@ -823,11 +839,7 @@ private Q_SLOTS:
             s.setCodeLineNumbers(true);
             s.setCodeLineNumbers(true);
             QCOMPARE(lineNumbers.size(), 1);
-            QVERIFY(!s.terminalAtrament()); // (terminals drawn by Qt until Atrament is asked for)
-            QSignalSpy atrament(&s, &AppSettings::terminalAtramentChanged);
-            s.setTerminalAtrament(true);
-            s.setTerminalAtrament(true);
-            QCOMPARE(atrament.size(), 1);
+            QVERIFY(!s.terminalAtrament()); // (terminals drawn by Qt: Atrament paused, atramentPausedDrawsWithQt)
             QSignalSpy vim(&s, &AppSettings::vimModeChanged);
             s.setVimMode(true);
             s.setVimMode(true);
@@ -857,7 +869,7 @@ private Q_SLOTS:
             QVERIFY(s.pictureFrames()); // kept after a restart
             QVERIFY(!s.lightPictureBacking());
             QVERIFY(s.codeLineNumbers());
-            QVERIFY(s.terminalAtrament());
+            QVERIFY(!s.terminalAtrament()); // (paused: not kept, atramentPausedDrawsWithQt)
             const QVariantMap shortcuts = s.shortcutOverrides();
             QCOMPARE(shortcuts.size(), 3);
             QCOMPARE(shortcuts.value(u"journal.today"_s).toString(), u"Ctrl+Alt+J"_s);

@@ -1470,7 +1470,7 @@ Item {
                                    description: qsTr("Long lines are hard to read; the editor keeps text within this width."),
                                    options: root.editorWidthOptions, value: AppSettings.editorWidth })
         rows = Js.concat(rows, root.editorModeSwitches)
-        if (DeviceInfo.atrament)
+        if (DeviceInfo.atrament && !AppSettings.atramentPaused)
             rows = Js.concat(rows, root.atramentSwitches)
         if (SpellCheck.available)
             rows = Js.concat(rows, root.spellCheckSwitch)
@@ -2900,7 +2900,7 @@ Item {
             // "The block editor in Atrament (M2)"), where it is built.
             SettingSwitch {
                 objectName: "settingsEditorAtrament"
-                visible: DeviceInfo.atrament
+                visible: DeviceInfo.atrament && !AppSettings.atramentPaused
                 text: qsTr("Draw the editor with Atrament")
                 description: qsTr("Experimental: Brulion's own renderer draws pages and the journal instead of Qt.")
                 checked: AppSettings.editorAtrament
@@ -2910,7 +2910,7 @@ Item {
             // default since 2026-11-30).
             SettingSwitch {
                 objectName: "settingsViewsAtrament"
-                visible: DeviceInfo.atrament
+                visible: DeviceInfo.atrament && !AppSettings.atramentPaused
                 text: qsTr("Draw the views with Atrament")
                 description: qsTr("Brulion's own renderer draws the views — the lists, the calendar, search, the chat, Code mode's files, Settings — instead of Qt. Off: Qt's views, as before.")
                 checked: AppSettings.viewsAtrament
@@ -4923,7 +4923,7 @@ Item {
                 // (docs/CODE-TERMINAL.md "Drawn by Atrament", docs/ATRAMENT.md M3).
                 SettingSwitch {
                     objectName: "codeTerminalAtramentSetting"
-                    visible: TerminalRegistry.atramentAvailable
+                    visible: TerminalRegistry.atramentAvailable && !AppSettings.atramentPaused
                     text: qsTr("Draw terminals with Atrament")
                     description: qsTr("Experimental: Brulion's own renderer draws the terminal on the graphics card instead of Qt. Keys, the mouse and selection work as before.")
                     checked: AppSettings.terminalAtrament

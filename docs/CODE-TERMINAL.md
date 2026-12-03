@@ -456,7 +456,8 @@ existing file's path or a `file:` URL), `contextMenuRequested(x, y)`, `findReque
 ### Drawn by Atrament
 
 `atrament: true` (the panel binds Settings → Code mode → "Draw terminals with Atrament",
-`AppSettings.terminalAtrament`, a device setting, off by default) draws the screen with Atrament,
+`AppSettings.terminalAtrament`, a device setting, off by default; off and hidden while Atrament is
+paused, docs/ATRAMENT.md "Paused") draws the screen with Atrament,
 Brulion's own UI framework (docs/ATRAMENT.md, M3), where it is built (`BRULION_ATRAMENT`: the
 switch is shown when `TerminalRegistry.atramentAvailable`). The first view of the app Atrament
 draws.

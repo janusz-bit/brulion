@@ -1818,39 +1818,49 @@ void AppSettings::setCodeLineNumbers(bool on)
         Q_EMIT codeLineNumbersChanged();
 }
 
+bool AppSettings::atramentPaused()
+{
+    // The user paused Atrament on 2026-12-03 ("it is not needed in my project, and it is a large
+    // expense"): back to Qt everywhere until they resume it — then this is false again, and what
+    // each device stored before counts as it did.
+    return true;
+}
+
 bool AppSettings::terminalAtrament() const
 {
-    return m_settings->value(kTerminalAtrament, false).toBool();
+    return !atramentPaused() && m_settings->value(kTerminalAtrament, false).toBool();
 }
 
 void AppSettings::setTerminalAtrament(bool on)
 {
-    if (store(kTerminalAtrament, on, terminalAtrament()))
+    if (!atramentPaused() && store(kTerminalAtrament, on, terminalAtrament()))
         Q_EMIT terminalAtramentChanged();
 }
 
 bool AppSettings::editorAtrament() const
 {
-    return m_settings->value(kEditorAtrament, false).toBool();
+    return !atramentPaused() && m_settings->value(kEditorAtrament, false).toBool();
 }
 
 void AppSettings::setEditorAtrament(bool on)
 {
-    if (store(kEditorAtrament, on, editorAtrament()))
+    if (!atramentPaused() && store(kEditorAtrament, on, editorAtrament()))
         Q_EMIT editorAtramentChanged();
 }
 
 bool AppSettings::viewsAtrament() const
 {
     // On by default (2026-11-30: every view drawn by Atrament passed its self-tests on the desktop
-    // and on a phone); test runs keep the QML views unless they ask for Atrament's
-    // (BRULION_TEST_QML_VIEWS, set for every test by tests/CMakeLists.txt; `--atrament-views`).
-    return m_settings->value(kViewsAtrament, !qEnvironmentVariableIsSet("BRULION_TEST_QML_VIEWS")).toBool();
+    // and on a phone) but while paused; test runs keep the QML views unless they ask for
+    // Atrament's (BRULION_TEST_QML_VIEWS, set for every test by tests/CMakeLists.txt;
+    // `--atrament-views`).
+    return !atramentPaused()
+           && m_settings->value(kViewsAtrament, !qEnvironmentVariableIsSet("BRULION_TEST_QML_VIEWS")).toBool();
 }
 
 void AppSettings::setViewsAtrament(bool on)
 {
-    if (store(kViewsAtrament, on, viewsAtrament()))
+    if (!atramentPaused() && store(kViewsAtrament, on, viewsAtrament()))
         Q_EMIT viewsAtramentChanged();
 }
 
