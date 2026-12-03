@@ -52,6 +52,8 @@ target_compile_definitions(tst_atrament_selection PRIVATE BRULION_SOURCE_DIR="${
 set_tests_properties(tst_atrament_selection PROPERTIES
     ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software;QML_NO_TOUCH_COMPRESSION=1;QML_IMPORT_PATH=${_brulion_atrament_qml_root}")
 # The layout memo checked in every frame of the editor's tests (layout/memo.h): a kept root's rects
-# laid out again and compared; a difference aborts, naming the node.
-set_tests_properties(tst_atrament_editor tst_atrament_editing tst_atrament_journal PROPERTIES
+# laid out again and compared; a difference aborts, naming the node. (APPEND: the tests keep the
+# environment brulion_add_test gave them — QT_QPA_PLATFORM=offscreen among it; set_tests_properties
+# replaced it, and on CI's runner, which has no display, the three could not start.)
+set_property(TEST tst_atrament_editor tst_atrament_editing tst_atrament_journal APPEND PROPERTY
     ENVIRONMENT "ATRAMENT_LAYOUT_MEMO_CHECK=1")
