@@ -3,6 +3,7 @@
 #include "drawing/drawingfile.h"
 #include "drawing/excalidraw.h"
 #include "drawing/svgwrite.h"
+#include "util/pictureheader.h"
 
 #include <QBuffer>
 #include <QByteArray>
@@ -139,6 +140,10 @@ QSize pictureSize(QIODevice *device, const QString &fileName)
         QImageReader reader(device, "svgz");
         return readerSize(reader);
     }
+    // The formats whose headers Brulion reads itself (util/pictureheader.h: PNG, JPEG, GIF, BMP,
+    // WebP), by their content — no image plugin asked.
+    if (const util::PictureHeader header = util::readPictureHeader(device); header.isValid())
+        return QSize(header.shownWidth(), header.shownHeight());
     // The name's format first, without guessing (guessing asks every image plugin Qt has, loading
     // them all); a picture whose content is of another format, by its content.
     if (const QByteArray format = pictureFormatName(fileName).toLower().toLatin1();

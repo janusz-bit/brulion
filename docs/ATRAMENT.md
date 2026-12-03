@@ -3785,6 +3785,33 @@ an opener in the browser; none in tests, which open nothing) — 74 → 73, QDes
 left: pictures (QImage, its reader and writer, QPainter: cut 3). `brulion_pdfview`'s classes keep
 their moc in their own files (E1): the thumbnails the Workspace makes no longer bring the PDF viewer's
 page pictures (`pdfpagepictures`, `pdfpicture`) — 773 → 770 objects linked, two picture users fewer.
+
+**Cut 3, pictures (designed 2026-12-03, the lead)**: what is left of QtGui in the entry is QImage
+and its reader, writer and painter in ten users — the picture cache and the pictures' sizes (the
+editor), the AI's pictures and the web pictures (shell), the attachments' OCR and its Tesseract
+backend, the PDF's thumbnails and pages (PDFium), the document scanner. In steps, each with its
+test against QImage's results:
+
+1. *Sizes from the headers* (done 2026-12-03): `util/pictureheader.h` reads a picture's size and
+   EXIF orientation from its first bytes — PNG, JPEG (its frame within the first MB), GIF, BMP,
+   WebP — as QImageReader's `size()` and `transformation()` give them (`tst_pictureheader`: every
+   orientation in either byte order, Qt's own files, every truncation), so the editor's layout
+   sizes them without an image plugin (the Qt app gains too: no plugin asked); any other format,
+   and SVG, still through QImageReader, the platform's codec's in step 3.
+2. *Pixels*: `util/pixels.h`, RGBA8 premultiplied (Atrament's `DecodedImage`'s contract) and what
+   the users do to them — fitted by area averaging, turned by an EXIF orientation, flattened on a
+   colour, grey for OCR, a quadrilateral warped flat (the scanner).
+3. *The codec*: `platform/picturecodec.h` decodes (bytes, the longer side wanted, turned upright)
+   into pixels and encodes PNG and JPEG — the Qt app's over QImageReader / QImageWriter (every
+   plugin it has), the entry's over Atrament's `Platform::decodeImage` (Android's ImageDecoder,
+   WIC, the browser's) with PNG written by miniz and JPEG by a small encoder of our own; the users
+   move over one by one (PDFium's pages go straight into pixels).
+4. *Linux's decoder* for Atrament's own platforms (`decodeImage` on Wayland and X11, none today):
+   Wuffs (memory-safe decoders in one C file: PNG, JPEG, GIF, BMP, lossless WebP) or the system's
+   libpng / libjpeg-turbo / libwebp, which Qt's own plugins use — chosen by measuring both
+   (notes come from anywhere: a decoder of untrusted bytes is the security boundary).
+
+Then the entry's QtGui is none: `tst_atrament_m4gate` enforces QtGui's absence on Linux.
 Next by the same
 measure: the moc files of brulion_content (→ PageTools → Workspace), brulion_pdfview (→ the PDF
 viewer's model), core sync, backup and github.

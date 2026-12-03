@@ -43,7 +43,7 @@ if(NOT TARGET brulion_editorhost)
         ${CMAKE_CURRENT_SOURCE_DIR}/editor/picturesize.h ${CMAKE_CURRENT_SOURCE_DIR}/editor/picturesize.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/editor/taskhelpers.h ${CMAKE_CURRENT_SOURCE_DIR}/editor/taskhelpers.cpp)
     target_include_directories(brulion_editorhost PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/editor)
-    target_link_libraries(brulion_editorhost PUBLIC Qt6::Core PRIVATE Qt6::Gui brulion_core_drawing
+    target_link_libraries(brulion_editorhost PUBLIC Qt6::Core PRIVATE Qt6::Gui brulion_core_drawing brulion_core_util
         brulion_core_markdown brulion_core_notebook)
     qt_extract_metatypes(brulion_editorhost)
     brulion_set_warnings(brulion_editorhost)
