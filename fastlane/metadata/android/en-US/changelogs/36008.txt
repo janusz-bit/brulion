@@ -1,0 +1,4 @@
+What's new in 0.36.8:
+• A coding thread as in T3 Code
+
+Full release notes: https://github.com/janusz-bit/brulion/releases/tag/v0.36.8
