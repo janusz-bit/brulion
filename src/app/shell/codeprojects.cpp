@@ -3,7 +3,6 @@
 #include "acp/codehost.h"
 #include "remoteprojects.h"
 
-#include <QDesktopServices>
 #include "gitcli/client.h"
 
 #include <QDir>

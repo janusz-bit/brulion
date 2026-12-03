@@ -20,6 +20,7 @@
 #include "appactivity.h"  // the app's state for the C++ without QGuiApplication (src/platform)
 #include "displayratio.h" // the display's scale for the C++ without QScreen (src/platform)
 #include "qtclipboard.h"  // QClipboard as the app's clipboard for the C++ without it (src/platform)
+#include "qturlopener.h"  // QDesktopServices as the app's URL opener for the C++ without it
 
 #include "appcontroller.h" // the shell (src/app/shell): app state, vault, navigation
 #include "appsettings.h"
@@ -202,6 +203,9 @@ int main(int argc, char *argv[])
     // The system's clipboard for the C++ that copies and pastes without QClipboard
     // (platform/clipboard.h).
     brulion::platform::installQtClipboard();
+    // The browser, the mail client and the file manager for the C++ that opens links and folders
+    // without QDesktopServices (platform/openurl.h).
+    brulion::platform::installQtUrlOpener();
     // The display's scale for the C++ that sizes pictures without QScreen (platform/displayratio.h),
     // read when asked: after the interface scale is applied, as the screen tells it then.
     brulion::platform::setDisplayRatioSource([] {

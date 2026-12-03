@@ -814,6 +814,11 @@ std::optional<DecodedImage> Win32Platform::decodeImage(std::span<const std::uint
     return decodeWithWic(bytes, maxSide);
 }
 
+bool Win32Platform::openUrl(const std::string &url)
+{
+    return shellOpen(url);
+}
+
 std::chrono::milliseconds Win32Platform::doubleClickInterval() const
 {
     return std::chrono::milliseconds(GetDoubleClickTime());

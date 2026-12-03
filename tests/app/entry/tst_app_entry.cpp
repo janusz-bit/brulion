@@ -5,6 +5,7 @@
 #include "appentry.h"
 #include "clipboard.h"
 #include "editorhost.h"
+#include "openurl.h"
 #include "pagecontroller.h"
 
 #include "text/fonts.h"
@@ -415,6 +416,29 @@ private Q_SLOTS:
             QCOMPARE(clipboard->text(), u"z innej aplikacji"_s);
         }
         QVERIFY(!brulion::platform::clipboard());
+    }
+
+    // Links and folders go to the platform's apps while the entry lives (platform/openurl.h), as
+    // encoded URLs; none once it is gone.
+    void urlsOpenThroughThePlatform()
+    {
+        QTemporaryDir dir;
+        int fontLoads = 0;
+        auto platform = std::make_shared<at::TestPlatform>();
+        {
+            AppEntry entry = makeApp(platform, startIn(dir, &fontLoads));
+            QVERIFY2(entry.error.empty(), entry.error.c_str());
+            QVERIFY(brulion::platform::openUrl(QUrl(u"https://pl.wikipedia.org/wiki/Żółw"_s)));
+            QVERIFY(brulion::platform::openUrl(QUrl::fromLocalFile(u"/home/u/Notatki/kopie zapasowe"_s)));
+            platform->setOpensUrls(false);
+            QVERIFY(!brulion::platform::openUrl(QUrl(u"mailto:jan@example.org"_s)));
+            const std::vector<std::string> expected{"https://pl.wikipedia.org/wiki/%C5%BB%C3%B3%C5%82w",
+                                                    "file:///home/u/Notatki/kopie%20zapasowe",
+                                                    "mailto:jan@example.org"};
+            QVERIFY(platform->openedUrls() == expected);
+        }
+        QVERIFY(!brulion::platform::openUrl(QUrl(u"https://example.org"_s)));
+        QCOMPARE(platform->openedUrls().size(), std::size_t(3));
     }
 };
 

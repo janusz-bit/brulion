@@ -141,6 +141,7 @@ struct Host {
     jmethodID readClipboard = nullptr;
     jmethodID accessibilityEvent = nullptr;
     jmethodID share = nullptr;
+    jmethodID openUrl = nullptr;
     jmethodID pickFiles = nullptr;
     VirtualIds ids; // the semantic tree's nodes as Android's virtual views
     std::shared_ptr<AndroidPlatform> platform;
@@ -473,6 +474,7 @@ JNIEXPORT jlong JNICALL Java_io_github_januszbit_atrament_AtramentView_nativeCre
     h->accessibilityEvent = e->GetMethodID(cls, "accessibilityEvent", "(III)V");
     h->share = e->GetMethodID(cls, "share",
                               "(Ljava/lang/String;Ljava/lang/String;[Ljava/lang/String;Ljava/lang/String;)Z");
+    h->openUrl = e->GetMethodID(cls, "openUrl", "(Ljava/lang/String;)Z");
     h->platform = std::make_shared<AndroidPlatform>();
     h->platform->setGestureValues(touchSlopDp, std::chrono::milliseconds(doubleTapMs),
                                   std::chrono::milliseconds(longPressMs));
@@ -509,6 +511,13 @@ JNIEXPORT jlong JNICALL Java_io_github_januszbit_atrament_AtramentView_nativeCre
         for (jobject o : {jobject(title), jobject(text), jobject(mime), jobject(files)})
             e2->DeleteLocalRef(o);
         return shown;
+    };
+    h->platform->urlOpener = [h](const std::string &url) {
+        JNIEnv *e2 = env();
+        jstring u = e2->NewStringUTF(url.c_str());
+        const bool opened = e2->CallBooleanMethod(h->view, h->openUrl, u);
+        e2->DeleteLocalRef(u);
+        return opened;
     };
     h->platform->clipboardWriter = [h](std::u16string_view text) {
         JNIEnv *e2 = env();

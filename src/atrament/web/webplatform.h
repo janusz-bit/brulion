@@ -46,6 +46,9 @@ public:
     // /picked/<n>/ (a page's files have no paths), those paths to `done`; empty when cancelled. No
     // SaveFile (the browser saves by downloading): false.
     bool pickFiles(const FilePickRequest &request, std::function<void(std::vector<std::string>)> done) override;
+    // A new tab for an http(s): or mailto: URL (window.open without an opener: the page there never
+    // reaches this one); false for anything else (a page has no file: of its own to show).
+    bool openUrl(const std::string &url) override;
     // The browser's decoders (createImageBitmap, else an <img>'s decode()): always asynchronous;
     // the synchronous decodeImage has none (nullopt).
     void decodeImageAsync(std::span<const std::uint8_t> bytes, int maxSide,

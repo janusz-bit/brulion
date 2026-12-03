@@ -250,6 +250,22 @@ class AtramentView(context: Context, savedState: String? = null) : SurfaceView(c
         return true
     }
 
+    // The app for a URL (Platform::openUrl): the browser, the mail client. A file: URL never leaves
+    // the app (Android throws FileUriExposedException; files go through a content provider).
+    @Suppress("unused")
+    private fun openUrl(url: String): Boolean {
+        val uri = android.net.Uri.parse(url)
+        if (uri.scheme.isNullOrEmpty() || uri.scheme.equals("file", ignoreCase = true)) return false
+        val view = Intent(Intent.ACTION_VIEW, uri)
+        if (context !is Activity) view.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        return try {
+            context.startActivity(view)
+            true
+        } catch (_: android.content.ActivityNotFoundException) {
+            false
+        }
+    }
+
     // The Storage Access Framework's picker (Platform::pickFiles): `kind` as FilePickRequest's —
     // 0 a file, 1 files, 2 a folder, 3 a file to save. The activity hands its result to
     // onActivityResult below; what was chosen stays readable (and writable) across restarts.

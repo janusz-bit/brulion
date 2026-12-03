@@ -1,6 +1,7 @@
 #include "workspacebackups.h"
 
 #include "documentpaths.h"
+#include "openurl.h"
 
 #include "dates/dates.h"
 #include "log/categories.h"
@@ -14,7 +15,6 @@
 #include "wasm/wasmfiles.h"
 #endif
 
-#include <QDesktopServices>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
@@ -1340,7 +1340,7 @@ void WorkspaceBackups::openFolder()
 {
     if (const QString path = folder(); canOpenFolder() && !path.isEmpty()) {
         QDir().mkpath(path);
-        QDesktopServices::openUrl(QUrl::fromLocalFile(path));
+        platform::openUrl(QUrl::fromLocalFile(path));
     }
 }
 

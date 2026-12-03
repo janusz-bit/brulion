@@ -271,6 +271,8 @@ public:
     std::optional<std::u16string> readFromPrimarySelection() { return m_platform->readPrimarySelection(); }
     // The system's share sheet (Platform::share); false: none — copy instead.
     bool share(const ShareRequest &request) { return m_platform->share(request); }
+    // The system's app for `url` (Platform::openUrl); false: not handed over.
+    bool openUrl(const std::string &url) { return m_platform->openUrl(url); }
 
     // Every change to entities happens inside an update: effects run when the outermost ends.
     template<class F>

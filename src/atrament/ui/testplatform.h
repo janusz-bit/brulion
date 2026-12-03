@@ -260,6 +260,14 @@ public:
     bool share(const ShareRequest &request) override;
     const std::optional<ShareRequest> &lastShare() const { return m_lastShare; }
     void setShareSheet(bool available) { m_shareSheet = available; }
+    // Records the URL; returns whether it was handed over (setOpensUrls, true at first).
+    bool openUrl(const std::string &url) override
+    {
+        m_openedUrls.push_back(url);
+        return m_opensUrls;
+    }
+    const std::vector<std::string> &openedUrls() const { return m_openedUrls; }
+    void setOpensUrls(bool opens) { m_opensUrls = opens; }
     // The platform's decoder: what `decoder` returns (none set: no decoder, as the base); the
     // function is called as the platform's would be, from any thread.
     std::optional<DecodedImage> decodeImage(std::span<const std::uint8_t> bytes, int maxSide) override
@@ -310,6 +318,8 @@ private:
     std::optional<std::u16string> m_primary;
     std::optional<ShareRequest> m_lastShare;
     bool m_shareSheet = true;
+    std::vector<std::string> m_openedUrls;
+    bool m_opensUrls = true;
     std::function<std::optional<DecodedImage>(std::span<const std::uint8_t>, int)> m_decoder;
     std::optional<FilePickRequest> m_lastPick;
     std::function<void(std::vector<std::string>)> m_pickDone;

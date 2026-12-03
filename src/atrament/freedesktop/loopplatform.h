@@ -7,6 +7,7 @@
 #include "freedesktop/atspi.h"
 #endif
 #include "freedesktop/eventloop.h"
+#include "freedesktop/launch.h"
 #include "ui/platform.h"
 
 #include <chrono>
@@ -31,6 +32,8 @@ public:
     }
     void cancel(TimerId timer) override { m_loop.cancel(timer); }
     std::chrono::steady_clock::time_point now() const override { return std::chrono::steady_clock::now(); }
+    // xdg-open's app for the URL (launch.h).
+    bool openUrl(const std::string &url) override { return openWithXdgOpen(url); }
 
     // The loop: the display's events, posted tasks and due timers, until every window opened is
     // closed (its exit code: 0) or the connection is lost (1).

@@ -28,6 +28,8 @@ void atrament_web_gpu_presented();
 void atrament_web_set_cursor(const char *css);
 void atrament_web_set_title(const char16_t *text, int length);
 void atrament_web_write_clipboard(const char16_t *text, int length);
+// A new tab (no opener) for an http(s): or mailto: URL; 0 for any other.
+int atrament_web_open_url(const char *url);
 // The textarea at the caret (window logical px) with an inputmode, or (`on` 0) the canvas focused.
 void atrament_web_text_input(int on, double x, double y, double width, double height, int purpose);
 // Decodes the bytes (copied by the page) at most maxSide px long; the answer comes to
@@ -291,6 +293,11 @@ void WebPlatform::decoded(int id, int width, int height, const std::uint8_t *rgb
         premultiply(image->pixels);
     }
     decode.mapped()(std::move(image));
+}
+
+bool WebPlatform::openUrl(const std::string &url)
+{
+    return atrament_web_open_url(url.c_str()) != 0;
 }
 
 bool WebPlatform::pickFiles(const FilePickRequest &request, std::function<void(std::vector<std::string>)> done)

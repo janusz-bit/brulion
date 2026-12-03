@@ -15,6 +15,7 @@
 #include "automation/automation.h"
 #include "notebook/journals.h"
 #include "notebook/session.h"
+#include "openurl.h"
 #include "util/paths.h"
 #include "vault/vault.h"
 #include "workspacechats.h"
@@ -27,7 +28,6 @@
 #include "wasm/wasmshell.h"
 #endif
 
-#include <QDesktopServices>
 #include <QDir>
 #include <QFileInfo>
 #include <QJsonArray>
@@ -485,7 +485,7 @@ void AppController::callBack(const automation::Request &request, const automatio
         qCWarning(lcApp) << "Not opening a brulion:// request's callback address of the scheme" << url.scheme();
         return;
     }
-    QDesktopServices::openUrl(url);
+    platform::openUrl(url);
 }
 
 QVariantMap AppController::pendingAutomation() const

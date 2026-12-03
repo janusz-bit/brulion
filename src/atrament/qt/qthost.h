@@ -98,6 +98,8 @@ public:
     // Android: Material's 48 dp (Qt's logical px are dp there); elsewhere none (a mouse's pointer
     // hits the drawn box).
     float minimumHitSize() const override;
+    // QDesktopServices::openUrl (the Qt Quick app's way to the browser and the file manager).
+    bool openUrl(const std::string &url) override;
     // share(): none (Platform's false) — the app's own AndroidBridge (src/platform/android) shares
     // today, outside Atrament. flingLimits(): Android's defaults, which are ViewConfiguration's.
 

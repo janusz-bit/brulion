@@ -2,8 +2,8 @@
 // app"; the browser build's PDFs open in a new tab). One implementation per build, chosen by
 // src/platform/CMakeLists.txt:
 //
-//   desktop   QDesktopServices::openUrl(QUrl::fromLocalFile(path)): the default app (xdg-open,
-//             ShellExecute) — openexternal_desktop.cpp
+//   desktop   openUrl(QUrl::fromLocalFile(path)) (openurl.h: QDesktopServices or the Atrament
+//             entry's platform): the default app (xdg-open, ShellExecute) — openexternal_desktop.cpp
 //   Android   ACTION_VIEW of a content:// URI of Brulion's FileProvider with a read grant; a file
 //             outside the provider's roots (a memory card) copied into the cache first —
 //             openexternal_android.cpp → AndroidBridge::viewFile → OpenWith.kt

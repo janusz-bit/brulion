@@ -5,11 +5,11 @@
 
 #include "fileexchange.h"
 #include "log/logger.h"
+#include "openurl.h"
 #include "platform.h"
 
 #include <QClipboard>
 #include <QCoreApplication>
-#include <QDesktopServices>
 #include <QDir>
 #include <QFile>
 #include <QGuiApplication>
@@ -309,7 +309,7 @@ void LogController::openFolder()
 {
     const QString folder = location();
     if (!folder.isEmpty())
-        QDesktopServices::openUrl(QUrl::fromLocalFile(folder));
+        platform::openUrl(QUrl::fromLocalFile(folder));
 }
 
 void LogController::clear()

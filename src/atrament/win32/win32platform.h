@@ -45,6 +45,8 @@ public:
     bool pickFiles(const FilePickRequest &request, std::function<void(std::vector<std::string>)> done) override;
     // WIC's decoders (win32system.h), any thread.
     std::optional<DecodedImage> decodeImage(std::span<const std::uint8_t> bytes, int maxSide) override;
+    // The shell's app for the URL (win32system.h shellOpen).
+    bool openUrl(const std::string &url) override;
 
     // The loop: the windows' messages, posted tasks and due timers, until every window opened is
     // closed (its exit code: 0) or WM_QUIT comes (its code).

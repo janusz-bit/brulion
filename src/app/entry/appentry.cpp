@@ -10,6 +10,7 @@
 #include "journalview.h"
 #include "lookmap.h"
 #include "notebook/session.h"
+#include "openurl.h"
 #include "pagecontroller.h"
 #include "workspace.h"
 
@@ -108,6 +109,7 @@ void AppEntry::release()
     if (state) {
         state->journal = {};
         brulion::platform::setDisplayRatioSource({}); // (its window goes with the App)
+        brulion::platform::setUrlOpener({});          // (the App's platform opens)
         if (brulion::platform::clipboard() == state->clipboard.get())
             brulion::platform::setClipboard(nullptr); // (over the App's platform)
     }
@@ -224,6 +226,11 @@ AppEntry makeApp(std::shared_ptr<at::Platform> platform, AppStart start)
     // The app's clipboard (platform/clipboard.h): the platform's, while the entry lives.
     state->clipboard = std::make_unique<PlatformClipboard>(entry.app->platform());
     brulion::platform::setClipboard(state->clipboard.get());
+    // The app's way to the browser and the file manager (platform/openurl.h): the platform's
+    // (xdg-open, ShellExecute, Android's ACTION_VIEW), while the entry lives.
+    brulion::platform::setUrlOpener([app = entry.app.get()](const QUrl &url) {
+        return app->openUrl(url.toString(QUrl::FullyEncoded).toStdString());
+    });
     state->workspace = std::move(workspace);
     state->days = std::make_unique<content::JournalListModel>();
     state->days->setWorkspace(state->workspace.get());

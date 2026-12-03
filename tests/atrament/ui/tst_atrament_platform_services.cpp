@@ -1,6 +1,7 @@
 // The platform's services the core asks for instead of Qt's (docs/ATRAMENT.md "M5: Qt Quick out"):
-// a picture decoded by the platform's own decoders, the system's file picker — none by default
-// (a platform without them changes nothing), the test platform's as tests set them up.
+// a picture decoded by the platform's own decoders, the system's file picker, the app for a URL —
+// none by default (a platform without them changes nothing), the test platform's as tests set them
+// up.
 #include "ui/testplatform.h"
 
 #include <QtTest>
@@ -39,6 +40,20 @@ private Q_SLOTS:
         QVERIFY(!called);
         QVERIFY(!p.openMedia("film.mp4"));
         QVERIFY(!p.probeMedia("film.mp4", [&](std::optional<MediaInfo>) { called = true; }));
+        QVERIFY(!p.openUrl("https://example.org"));
+    }
+
+    // URLs handed over as given, in order; a platform with no way answers false (the caller says so).
+    void theTestPlatformsUrls()
+    {
+        TestPlatform p;
+        QVERIFY(p.openUrl("https://pl.wikipedia.org/wiki/Za%C5%BC%C3%B3%C5%82%C4%87"));
+        QVERIFY(p.openUrl("mailto:jan@example.org"));
+        p.setOpensUrls(false);
+        QVERIFY(!p.openUrl("file:///home/u/Notatki"));
+        const std::vector<std::string> expected{"https://pl.wikipedia.org/wiki/Za%C5%BC%C3%B3%C5%82%C4%87",
+                                                "mailto:jan@example.org", "file:///home/u/Notatki"};
+        QVERIFY(p.openedUrls() == expected);
     }
 
     void theTestPlatformsDecoder()

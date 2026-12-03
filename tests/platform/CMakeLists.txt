@@ -5,6 +5,9 @@
 brulion_add_test(tst_appactivity SOURCES tst_appactivity.cpp LIBS brulion_platform)
 # The display's scale for the C++ without QScreen (displayratio.h): read from its source when asked.
 brulion_add_test(tst_displayratio SOURCES tst_displayratio.cpp LIBS brulion_platform)
+# The app's URL opener for the C++ without QDesktopServices (openurl.h): none until installed, the
+# URL as it is; a desktop file handed over as its file: URL.
+brulion_add_test(tst_openurl SOURCES tst_openurl.cpp LIBS brulion_platform)
 brulion_add_test(tst_autostart SOURCES tst_autostart.cpp LIBS brulion_platform)
 # The camera of capture.h: the photos the Android camera hands out (capturedPhotos: Polish names,
 # entries without a file left out) and a camera of the app's own registered (setPhotoCamera) — pure

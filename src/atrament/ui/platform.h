@@ -343,6 +343,11 @@ public:
     // Shows the system's share sheet with `request`; false: the platform has none (the caller
     // copies instead).
     virtual bool share(const ShareRequest &) { return false; }
+    // Hands `url` (UTF-8, percent-encoded: https:, mailto:, file:// of a file or a folder) to the
+    // system's app for it — the browser, the mail client, the file manager. The caller decides what
+    // may be opened (never a scheme a note could make run something). False: not handed over (the
+    // platform has no way, or nothing takes it).
+    virtual bool openUrl(const std::string & /*url*/) { return false; }
     // The picture in `bytes` (PNG, JPEG, WebP, GIF's first frame, HEIF…) decoded by the platform's
     // own decoders — the contract every platform keeps:
     //   * turned by its EXIF Orientation already (a phone's photo stands as taken: Android's

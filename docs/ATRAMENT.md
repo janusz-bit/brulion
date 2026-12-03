@@ -100,14 +100,19 @@ once, at their end state: a fling puts its container where it would have stopped
 `paintSpinner` draws a still frame (the arc from the top). `Platform::flingLimits()` (`FlingLimits`:
 Android's 50 and 8000 px/s by default) is what `FlingCurve` starts and caps by;
 `Platform::share(const ShareRequest &)` (title, text, files, MIME type; `App::share`) shows the
-system's share sheet, false where there is none (the caller copies). The test platform sets each
+system's share sheet, false where there is none (the caller copies);
+`Platform::openUrl(const std::string &)` (UTF-8, percent-encoded; `App::openUrl`) hands a URL to the
+system's app for it — the browser, the mail client, the file manager —, false where nothing took it
+(the caller decides what may be opened). The test platform sets each
 (`TestWindow::setAppearance`, `setSafeArea`; `TestPlatform::setFlingLimits`, `setShareSheet`,
-`lastShare`). The Qt host: dark from `QStyleHints::colorScheme()`, high contrast and reduced motion
+`lastShare`, `setOpensUrls`, `openedUrls`). The Qt host: dark from `QStyleHints::colorScheme()`, high contrast and reduced motion
 from `QStyleHints::accessibility()` (`contrastPreference`, Qt 6.10; `motionPreference`, Qt 6.12),
 followed through their change signals; the text scale 1 (the app's Theme scales its fonts itself);
 the safe area from `QWindow::safeAreaMargins()` (Qt 6.9) where it reaches over the item, followed
 through `safeAreaMarginsChanged` and the item's moves; no share sheet (the app's own AndroidBridge
-shares today); the default fling limits.
+shares today); URLs through QDesktopServices; the default fling limits. The Linux platforms start
+xdg-open detached for a URL (a grandchild in its own session: never a zombie of the app's; Wayland's
+xdg-activation token not passed yet, so a compositor may not raise the browser's window).
 
 ### A frame
 
@@ -3772,8 +3777,12 @@ reads, every name QColor knows and its hex forms, tested against QColor; `colorH
 text of a QColor; a QColor from QML reaches it as that text) in the look maps of the editor, the
 views and the content models — 85 → 79; and the spelling underline's colour as text
 (PageController's `spellMarkedHtml` takes QML's colour as a QVariant, read by `parseColor`) — 79 → 74,
-QColor gone from the entry. What is left: pictures (QImage, its reader and writer, QPainter: cut 3) and
-QDesktopServices.
+QColor gone from the entry. Opening a URL (a note's link, a backup's or the logs' folder, a PDF in
+another app) through `platform/openurl.h` (`openUrl`, an opener installed: QDesktopServices in the Qt
+app, `platform/qturlopener.h`; in the entry Atrament's `Platform::openUrl` — xdg-open started detached
+on Linux (`freedesktop/launch.h`), ShellExecute on Windows, `ACTION_VIEW` on Android, a new tab without
+an opener in the browser; none in tests, which open nothing) — 74 → 73, QDesktopServices gone. What is
+left: pictures (QImage, its reader and writer, QPainter: cut 3).
 Next by the same
 measure: the moc files of brulion_content (→ PageTools → Workspace), brulion_pdfview (→ the PDF
 viewer's model), core sync, backup and github.

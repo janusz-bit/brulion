@@ -5,6 +5,8 @@
 // (After windows.h, which they need.)
 #include <objbase.h>
 #include <propvarutil.h>
+#include <shellapi.h>
+#include <shlwapi.h>
 #include <shobjidl.h>
 #include <wincodec.h>
 
@@ -267,6 +269,29 @@ std::vector<std::string> showFileDialog(void *owner, const FilePickRequest &requ
     dialog->Release();
     std::erase(chosen, std::string());
     return chosen;
+}
+
+bool shellOpen(const std::string &url)
+{
+    if (url.empty())
+        return false;
+    const int units = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, url.data(), int(url.size()), nullptr, 0);
+    if (units <= 0)
+        return false;
+    std::wstring target(std::size_t(units), L'\0');
+    MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, url.data(), int(url.size()), target.data(), units);
+    if (target.size() > 5 && CompareStringOrdinal(target.c_str(), 5, L"file:", 5, TRUE) == CSTR_EQUAL) {
+        // (Explorer and the files' apps take paths, spaces and all: what the URL names, decoded.)
+        std::wstring path(MAX_PATH * 4, L'\0');
+        DWORD size = DWORD(path.size());
+        if (FAILED(PathCreateFromUrlW(target.c_str(), path.data(), &size, 0)))
+            return false;
+        path.resize(size);
+        target = std::move(path);
+    }
+    const auto result =
+            reinterpret_cast<INT_PTR>(ShellExecuteW(nullptr, nullptr, target.c_str(), nullptr, nullptr, SW_SHOWNORMAL));
+    return result > 32;
 }
 
 } // namespace brulion::atrament::win32

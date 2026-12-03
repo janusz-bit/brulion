@@ -11,6 +11,8 @@
 #                below), ocrdata (where its engine and models are looked for, its languages: pure,
 #                tested everywhere), openexternal (a file
 #                handed to the system's app: desktop, Android, a browser tab — one per build, below),
+#                openurl (a URL handed to the system's app by the app's opener: QDesktopServices —
+#                qturlopener — or the Atrament entry's platform),
 #                externalfiles (which attachments may be handed over: an allow-list by name and first
 #                bytes; pure, tested everywhere),
 #                documentpaths (the file an Android document URI names: a picked file
@@ -34,6 +36,8 @@ qt_add_library(brulion_platform STATIC
     displayratio.h displayratio.cpp
     clipboard.h clipboard.cpp
     qtclipboard.h qtclipboard.cpp
+    openurl.h openurl.cpp
+    qturlopener.h qturlopener.cpp
     autostart.h autostart.cpp
     appidentity.h appidentity.cpp
     pickedfiles.h pickedfiles.cpp

@@ -55,6 +55,10 @@ public:
     // The system's share sheet (AtramentView's chooser); false without one.
     bool share(const ShareRequest &request) override { return sharer && sharer(request); }
     std::function<bool(const ShareRequest &)> sharer;
+    // An app for the URL (AtramentView.openUrl: ACTION_VIEW; never a file: URL, which Android
+    // refuses to hand to other apps); false without one.
+    bool openUrl(const std::string &url) override { return urlOpener && urlOpener(url); }
+    std::function<bool(const std::string &)> urlOpener;
     // Android's ImageDecoder through JNI (AtramentImages.decode), from any thread.
     std::optional<DecodedImage> decodeImage(std::span<const std::uint8_t> bytes, int maxSide) override;
     // Android's MediaPlayer (AtramentMedia), its frames through an ImageReader; the card's

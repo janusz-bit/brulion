@@ -612,6 +612,15 @@ addToLibrary({
       document.title = UTF16ToString(text, length * 2);
   },
 
+  atrament_web_open_url__deps: ['$UTF8ToString'],
+  atrament_web_open_url: function (url) {
+    const s = UTF8ToString(url);
+    if (!/^(https?|mailto):/i.test(s))
+      return 0;
+    window.open(s, '_blank', 'noopener,noreferrer');
+    return 1;
+  },
+
   atrament_web_write_clipboard__deps: ['$UTF16ToString'],
   atrament_web_write_clipboard: function (text, length) {
     const s = UTF16ToString(text, length * 2);

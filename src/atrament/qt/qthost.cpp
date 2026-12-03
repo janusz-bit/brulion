@@ -10,6 +10,7 @@
 #include <QClipboard>
 #include <QCoreApplication>
 #include <QCursor>
+#include <QDesktopServices>
 #include <QFile>
 #include <QGuiApplication>
 #include <QInputMethod>
@@ -24,6 +25,7 @@
 #include <QStyleHints>
 #include <QTimer>
 #include <QTouchEvent>
+#include <QUrl>
 #include <QWheelEvent>
 #include <QtGui/private/qpointingdevice_p.h>
 #include <rhi/qrhi.h>
@@ -449,6 +451,11 @@ std::chrono::milliseconds QtPlatform::doubleClickInterval() const
 float QtPlatform::touchSlop() const
 {
     return float(std::max(1, QGuiApplication::styleHints()->startDragDistance()));
+}
+
+bool QtPlatform::openUrl(const std::string &url)
+{
+    return QDesktopServices::openUrl(QUrl::fromEncoded(QByteArray::fromStdString(url)));
 }
 
 float QtPlatform::minimumHitSize() const

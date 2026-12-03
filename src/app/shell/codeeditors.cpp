@@ -8,8 +8,8 @@
 #include "codeprojects.h"
 
 #include "codefiles/viewer.h"
+#include "openurl.h"
 
-#include <QDesktopServices>
 #include <QDir>
 #include <QFileInfo>
 #include <QProcess>
@@ -222,7 +222,7 @@ bool CodeProjects::openFolder(const QString &folder) const
     if (folder.isEmpty() || !QFileInfo::exists(folder))
         return false;
     const QString dir = QFileInfo(folder).isDir() ? folder : QFileInfo(folder).absolutePath();
-    return QDesktopServices::openUrl(QUrl::fromLocalFile(dir));
+    return platform::openUrl(QUrl::fromLocalFile(dir));
 }
 
 QStringList CodeProjects::splitCommand(const QString &command)

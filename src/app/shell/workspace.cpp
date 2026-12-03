@@ -15,6 +15,7 @@
 #include "workspacesync.h"
 
 #include "documentpaths.h"
+#include "openurl.h"
 
 #include "canvas/canvas.h"
 #include "codeai/codeai.h"
@@ -41,7 +42,6 @@
 #endif
 
 #include <QBuffer>
-#include <QDesktopServices>
 #include <QDir>
 #include <QElapsedTimer>
 #include <QFile>
@@ -1900,7 +1900,7 @@ void Workspace::openUrl(const QUrl &url)
         qCWarning(lcWorkspace) << "Refusing to open" << url.scheme() << "link";
         return;
     }
-    QDesktopServices::openUrl(url);
+    platform::openUrl(url);
 }
 
 // ---- Pages ------------------------------------------------------------------------------------
