@@ -1,6 +1,7 @@
 #include "workspacechats.h"
 
 #include "acp/hostoffer.h"
+#include "acp/models.h"
 #include "agentshare.h"
 #include "appactivity.h"
 #include "chatlineage.h"
@@ -531,6 +532,77 @@ void WorkspaceChats::setAgentOption(const QString &path, const QString &partner,
     }
     if (isAgent(partner))
         m_agents->setOption(path, partner, option, value);
+}
+
+namespace {
+
+/// The model option of agentOptions()' rows ({} none): the first of the category "model", else
+/// the one with the id "model" (a computer's conversation names no categories).
+QVariantMap modelOptionOf(const QVariantList &options)
+{
+    for (const QVariant &row : options) {
+        const QVariantMap o = row.toMap();
+        if (o.value(u"category"_s).toString() == u"model" && !o.value(u"boolean"_s).toBool())
+            return o;
+    }
+    for (const QVariant &row : options) {
+        const QVariantMap o = row.toMap();
+        if (o.value(u"id"_s).toString() == u"model" && !o.value(u"boolean"_s).toBool())
+            return o;
+    }
+    return {};
+}
+
+/// The option of such a row, as acp::modelRows() reads it.
+acp::ConfigOption configOptionOf(const QVariantMap &row)
+{
+    acp::ConfigOption o;
+    o.id = row.value(u"id"_s).toString();
+    o.name = row.value(u"name"_s).toString();
+    o.category = row.value(u"category"_s).toString();
+    o.current = row.value(u"current"_s).toString();
+    for (const QVariant &v : row.value(u"choices"_s).toList()) {
+        const QVariantMap c = v.toMap();
+        o.choices.append(acp::Choice{c.value(u"value"_s).toString(), c.value(u"name"_s).toString(),
+                                     c.value(u"description"_s).toString(), c.value(u"group"_s).toString()});
+    }
+    return o;
+}
+
+} // namespace
+
+QVariantMap WorkspaceChats::agentModel(const QString &path, const QString &partner, int) const
+{
+    const QVariantMap row = modelOptionOf(agentOptions(path, partner));
+    if (row.isEmpty())
+        return {};
+    const acp::ConfigOption option = configOptionOf(row);
+    const QString current = option.current.toString();
+    acp::ModelName name{{}, row.value(u"currentName"_s).toString()};
+    for (const acp::Choice &c : option.choices) {
+        if (c.value == current)
+            name = acp::modelName(c);
+    }
+    return {{u"id"_s, option.id}, {u"current"_s, current}, {u"name"_s, name.name}, {u"provider"_s, name.provider}};
+}
+
+QVariantList WorkspaceChats::agentModelRows(const QString &path, const QString &partner, const QString &query,
+                                            const QStringList &toggled, int) const
+{
+    const QVariantMap row = modelOptionOf(agentOptions(path, partner));
+    QVariantList out;
+    if (row.isEmpty())
+        return out;
+    for (const acp::ModelRow &r : acp::modelRows(configOptionOf(row), query, toggled))
+        out.append(QVariantMap{{u"heading"_s, r.heading},
+                               {u"provider"_s, r.provider},
+                               {u"value"_s, r.value},
+                               {u"name"_s, r.name},
+                               {u"description"_s, r.description},
+                               {u"current"_s, r.current},
+                               {u"open"_s, r.open},
+                               {u"count"_s, r.count}});
+    return out;
 }
 
 QVariantList WorkspaceChats::agentCommands(const QString &path, const QString &partner, const QString &typed, int) const

@@ -608,6 +608,16 @@ public:
                                           int serial = 0) const;
     Q_INVOKABLE void setAgentOption(const QString &path, const QString &partner, const QString &option,
                                     const QString &value);
+    /// The model option among them (the first of the category "model", else one with the id
+    /// "model"; docs/UI.md "AI agents (ACP)" → "The model picker"): {id, current, name (the model's
+    /// own name: acp::modelName — "Big Pickle" of OpenCode's "Default / OpenCode/Big Pickle"),
+    /// provider ("" none)}; {} none — an agent without one, or none known before its first session.
+    Q_INVOKABLE QVariantMap agentModel(const QString &path, const QString &partner, int serial = 0) const;
+    /// The model picker's rows for it (acp::modelRows: {heading, provider, value, name,
+    /// description, current, open, count}) — `query` its search, `toggled` the providers' headings
+    /// clicked; [] no model option.
+    Q_INVOKABLE QVariantList agentModelRows(const QString &path, const QString &partner, const QString &query,
+                                            const QStringList &toggled, int serial = 0) const;
     /// The slash commands matching what is typed (`typed` starts with "/"; {name, description,
     /// hint, app}, at most 12): the app's own `/btw` (a side question, `app` true: never sent to an
     /// agent) in a conversation that is no side chat, whoever answers it, then an AI agent's; []

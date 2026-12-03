@@ -442,7 +442,19 @@ where it applies selected, error (Crimson text + icon under the field), empty.
 - **Composer:** Layer 2 capsule field (multi-line up to 6 lines), attach and mic as icon buttons,
   send as the coral round button; above it **one** row of chips that scrolls sideways and fades at
   its edge (model with its full name and a chevron, the page it is about, the agent mode) — never
-  wrapping, never cutting a name (a long name scrolls).
+  wrapping, never cutting a name (a long name scrolls). **In a Code thread of Agenci** it is T3
+  Code's card instead: Layer 2, radius 14 (`radiusLg`), a 1-px `border` (`borderStrong` while
+  writing), as wide as the transcript's column (`measureList`, centred); the field on top, the card's
+  foot one row that scrolls sideways — who answers and its model ("OpenCode · Kimi K3", label size,
+  ink muted, the agent's violet sparkle, a chevron; it opens the **model chooser**), the approvals and
+  the agent's options as filled chips, usage in ink faint — then attach and mic as small icon buttons
+  and the coral round send (Stop: Layer 3); under the card, in ink muted at label size, where the
+  thread works (Local / New worktree, a chevron where it opens a menu) and on the right the branch.
+- **Model chooser** (desktop menu, the phone's sheet later): Layer 3 (Layer 4 at night) with Float,
+  radius 14; the agents on the left as rows (the browsed one `bgSelected`, a coral dot on the one
+  answering), the search field at the top of the models, models by provider under folding headings
+  (Label, ink muted, a count in meta), each model by its own name with one line of what it is for in
+  ink faint, the current one checked in coral text.
 - **Messages:** the user's in a Layer 3 bubble (paper: coral at 10 %), the AI's as plain reading
   text with a small header (icon, "Asystent", time in meta); every message selectable (selection
   handles and the system's copy bar on touch); **change cards** on Layer 2: what changed (old line

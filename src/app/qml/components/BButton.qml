@@ -28,6 +28,9 @@ T.Button {
     property bool iconRight: false
     property bool busy: false
     property bool fill: false
+    /// Icon-only: a circle instead of the rounded square (the composer's send in Agenci — DESIGN.md
+    /// "send as the coral round button").
+    property bool round: false
     property color textColor: {
         switch (variant) {
         case "primary": return Theme.buttonPrimaryFg
@@ -144,7 +147,7 @@ T.Button {
         id: backgroundRect
         implicitWidth: control.iconOnly ? control.visualHeight : 64
         implicitHeight: control.visualHeight
-        radius: Theme.radius
+        radius: control.round && control.iconOnly ? control.visualHeight / 2 : Theme.radius
         color: {
             switch (control.variant) {
             case "primary":
@@ -175,7 +178,7 @@ T.Button {
 
         BFocusRing {
             visible: control.visualFocus
-            targetRadius: Theme.radius
+            targetRadius: backgroundRect.radius
         }
     }
 

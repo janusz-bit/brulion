@@ -171,6 +171,12 @@ critique.md`, its P-tags).
   or the branch — never wrapping (the author's bug).
 * **The model chooser:** a sheet (phone) or a menu as wide as its longest name (desktop): models by
   provider, full names, one line of what each is for, the current checked, a search field.
+* **A Code thread as T3 Code shows one** (the author's request, 2026-12-03; built: docs/UI.md "Code
+  mode" → "A thread in Agenci"): the header the breadcrumb "project / thread" with its actions and
+  a "⋯", the transcript and the composer in one centred column, the composer a card whose foot holds
+  who answers and its model (the model chooser: agents on the left, models by provider with a search
+  — OpenCode's many), the approvals and options, attach, mic and send; under it Local / worktree and
+  the branch.
 * **Code mode** is a project's threads inside Agenci: the rail and the notes stay (P1 Code mode
   swapping the rail). A Code thread adds the branch / worktree chip, the **Changes** panel in the
   inspector's place (files with +/−, the diff, "Zatwierdź" the one primary button — coral, never
