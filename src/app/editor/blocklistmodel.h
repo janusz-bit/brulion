@@ -88,7 +88,6 @@
 #include "spell/spellwords.h"
 
 #include <QAbstractListModel>
-#include <QColor>
 #include <QDate>
 #include <QHash>
 #include <QPointer>
@@ -235,7 +234,7 @@ public:
     /// for blocks spell checking covers (text, headings, quotes, callouts); the html role as it is
     /// for others, with no misspelled word or without `spell`. Kept while the html and the words
     /// are the same.
-    QString spellMarkedHtml(int row, SpellCheck *spell, const QColor &color) const;
+    QString spellMarkedHtml(int row, SpellCheck *spell, const QString &color) const;
     /// The misspelled word shown at display position `position` of `row`'s rendered text (the
     /// position in its rich text: a TextEdit's positionAt(), the word's end included): {from, to
     /// (its range in the block's body), word (as checked), text (as written)}; {} when none.
@@ -402,7 +401,7 @@ private:
         QString spellHtml;
         QString spellHtmlOf;
         QList<spell::WordSpan> spellWrong;
-        QColor spellColor;
+        QString spellColor;
         QVariantList embeds;
         bool onlyEmbeds = false;
         QVariantList calcResults;

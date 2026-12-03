@@ -26,7 +26,6 @@
 #include "picturesize.h"
 #include "webpicture/webpicture.h"
 
-#include <QColor>
 #include <QFileInfo>
 #include <QRegularExpression>
 #include <QScopedValueRollback>
@@ -651,7 +650,7 @@ bool spellChecked(BlockView view)
 
 } // namespace
 
-QString BlockListModel::spellMarkedHtml(int row, SpellCheck *spell, const QColor &color) const
+QString BlockListModel::spellMarkedHtml(int row, SpellCheck *spell, const QString &color) const
 {
     const int i = docIndexOfRow(row);
     if (i < 0)

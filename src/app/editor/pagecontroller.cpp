@@ -3,6 +3,7 @@
 #include "appactivity.h"
 #include "clipboard.h"
 #include "undostack.h"
+#include "util/colors.h"
 
 #include "blockrender_p.h"
 #include "blocktext.h"
@@ -50,7 +51,6 @@
 #endif
 
 #include <QBuffer>
-#include <QColor>
 #include <QFile>
 #include <QFileInfo>
 #include <QImage>
@@ -2780,14 +2780,17 @@ int PageController::replaceRange(int row, int from, int to, const QString &repla
     return cursor;
 }
 
-QString PageController::spellMarkedHtml(int row, const QString &html, int revision, const QColor &color) const
+QString PageController::spellMarkedHtml(int row, const QString &html, int revision, const QVariant &color) const
 {
     Q_UNUSED(revision)
     SpellCheck *spell = m_spell ? m_spell.data() : SpellCheck::instance();
     if (!validRow(row) || !spell->active()
         || m_model->data(m_model->index(row), BlockListModel::HtmlRole).toString() != html)
         return html;
-    return m_model->spellMarkedHtml(row, spell, color);
+    // (QML's colour reaches it as a QVariant: its text read without QColor, opaque as the underline
+    // always was — util/colors.h.)
+    const std::optional<util::Rgba> c = util::parseColor(color.toString());
+    return m_model->spellMarkedHtml(row, spell, util::colorHex(c ? util::Rgba{c->r, c->g, c->b, 1} : util::Rgba{}));
 }
 
 QVariantMap PageController::misspelledInRendered(int row, int position) const

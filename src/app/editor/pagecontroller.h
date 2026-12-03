@@ -69,7 +69,6 @@
 #include "spellcheck.h"
 #include "text/find.h"
 
-#include <QColor>
 #include <QDateTime>
 #include <QObject>
 #include <QPoint>
@@ -585,7 +584,7 @@ public:
     /// underlined in `color` (BlockListModel::spellMarkedHtml over the app's SpellCheck, or
     /// setSpellCheck()'s); `revision` (SpellCheck.revision) only makes a binding follow new
     /// verdicts. `html` itself when it is no longer the row's rendering.
-    Q_INVOKABLE QString spellMarkedHtml(int row, const QString &html, int revision, const QColor &color) const;
+    Q_INVOKABLE QString spellMarkedHtml(int row, const QString &html, int revision, const QVariant &color) const;
     /// The misspelled word at `position` of the row's rendered text ({from, to — its range in the
     /// block's body —, word, text}; {} when none: BlockListModel::misspelledInRendered).
     Q_INVOKABLE QVariantMap misspelledInRendered(int row, int position) const;

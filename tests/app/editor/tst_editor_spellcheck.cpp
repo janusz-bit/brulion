@@ -992,7 +992,7 @@ private Q_SLOTS:
         const QList<spell::WordSpan> wrong = spell->wrongWords(body);
         const markdown::InlineRenderer renderer;
         const markdown::TracedHtml traced = renderer.renderBlockTraced(body, BlockKind(kind));
-        const QString html = markMisspelledHtml(traced.html, traced.anchors, body, wrong, QColor(u"#c0392b"_s));
+        const QString html = markMisspelledHtml(traced.html, traced.anchors, body, wrong, u"#c0392b"_s);
         QCOMPARE(markedInHtml(html), marked);
         // The text Qt shows is the same with the marks.
         QTextDocument plain;
@@ -1001,7 +1001,7 @@ private Q_SLOTS:
         withMarks.setHtml(html);
         QCOMPARE(withMarks.toPlainText(), plain.toPlainText());
         // Nothing to mark: the HTML itself.
-        QCOMPARE(markMisspelledHtml(traced.html, traced.anchors, body, {}, QColor(u"#c0392b"_s)), traced.html);
+        QCOMPARE(markMisspelledHtml(traced.html, traced.anchors, body, {}, u"#c0392b"_s), traced.html);
     }
 
     void renderedBlockMenuAndCorrection()

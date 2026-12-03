@@ -56,13 +56,13 @@ qsizetype escapedLength(QStringView source, qsizetype from, qsizetype to)
 
 } // namespace
 
-QString spellMarkStyle(const QColor &color)
+QString spellMarkStyle(const QString &color)
 {
-    return u"text-decoration:underline;text-decoration-color:"_s + color.name(QColor::HexRgb);
+    return u"text-decoration:underline;text-decoration-color:"_s + color;
 }
 
 QString markMisspelledHtml(const QString &html, const QList<markdown::HtmlSourceAnchor> &anchors, QStringView source,
-                           const QList<spell::WordSpan> &wrong, const QColor &color)
+                           const QList<spell::WordSpan> &wrong, const QString &color)
 {
     if (wrong.isEmpty() || anchors.isEmpty())
         return html;
