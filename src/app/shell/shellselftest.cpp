@@ -11330,8 +11330,11 @@ void checkAppearance(QQmlApplicationEngine *engine, QQuickWindow *window, AppCon
     const auto activate = [&](QQuickItem *item) {
         if (!item)
             return false;
+        // (Out of the window, not at (1, 1): that corner is the rail's, and in the new look a
+        // hovered rail opens over the page panel — over Agenci's "new conversation" while the
+        // check waited for it to stand still.)
         if (!touch)
-            mouseMove(window, QPointF(1, 1));
+            mouseMove(window, QPointF(-4, -4));
         uidriver::scrollIntoView(window, item);
         const QPointer<QQuickItem> target(item);
         QPointF at;
