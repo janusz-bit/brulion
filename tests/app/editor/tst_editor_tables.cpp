@@ -7,6 +7,7 @@
 #include "chartview.h"
 #include "fakeeditorhost.h"
 #include "pagecontroller.h"
+#include "qtclipboard.h"
 
 #include <QClipboard>
 #include <QDir>
@@ -100,6 +101,11 @@ int inkOf(const QImage &img)
 class TestEditorTables : public QObject {
     Q_OBJECT
 private Q_SLOTS:
+    void initTestCase()
+    {
+        // The system's clipboard as the app's (platform/clipboard.h): what main.cpp installs.
+        brulion::platform::installQtClipboard();
+    }
     /// `<br>` in a cell (GFM's line break, also `<br/>`, `<br />`, any case): a header's lines one
     /// under the other — the header row as tall as its most, up to three —, a body cell's one after
     /// another; the file keeps the tags.

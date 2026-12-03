@@ -3,6 +3,7 @@
 // the journal in the window — the days written in the notebook drawn by Atrament (read back from
 // the window's accessibility tree); a notebook that cannot open says why. Atrament's test platform.
 #include "appentry.h"
+#include "clipboard.h"
 #include "editorhost.h"
 #include "pagecontroller.h"
 
@@ -11,13 +12,14 @@
 #include "ui/testplatform.h"
 
 #include <QDate>
-#include <QGuiApplication>
 #include <QDir>
 #include <QFile>
+#include <QGuiApplication>
 #include <QJsonDocument>
 #include <QJsonObject>
-#include <QTemporaryDir>
+#include <QMimeData>
 #include <QScopeGuard>
+#include <QTemporaryDir>
 #include <QTest>
 #include <QTranslator>
 
@@ -385,6 +387,34 @@ private Q_SLOTS:
         AppEntry entry = makeApp(std::make_shared<at::TestPlatform>(), startIn(dir, &fontLoads));
         QVERIFY(!entry.error.empty());
         QVERIFY(!entry.state);
+    }
+
+    // The app's clipboard (platform/clipboard.h) while the entry lives: the platform's, carrying
+    // text — what the app set given back as it was (its HTML too) while the system holds its text,
+    // the system's own text read when asked, the selection apart; none once the entry is gone.
+    void clipboardIsThePlatforms()
+    {
+        QTemporaryDir dir;
+        int fontLoads = 0;
+        auto platform = std::make_shared<at::TestPlatform>();
+        {
+            AppEntry entry = makeApp(platform, startIn(dir, &fontLoads));
+            QVERIFY2(entry.error.empty(), entry.error.c_str());
+            brulion::platform::Clipboard *clipboard = brulion::platform::clipboard();
+            QVERIFY(clipboard);
+            auto *data = new QMimeData;
+            data->setText(u"- zażółć gęślą jaźń"_s);
+            data->setHtml(u"<ul><li>zażółć gęślą jaźń</li></ul>"_s);
+            clipboard->setMimeData(data);
+            QCOMPARE(platform->readClipboard(), std::optional<std::u16string>(u"- zażółć gęślą jaźń"));
+            QCOMPARE(clipboard->mimeData(), data); // (the editor's own copy: its HTML kept)
+            platform->writeClipboard(u"z innej aplikacji");
+            QCOMPARE(clipboard->text(), u"z innej aplikacji"_s);
+            clipboard->setText(u"środkowy klik"_s, brulion::platform::Clipboard::Mode::Selection);
+            QCOMPARE(platform->readPrimarySelection(), std::optional<std::u16string>(u"środkowy klik"));
+            QCOMPARE(clipboard->text(), u"z innej aplikacji"_s);
+        }
+        QVERIFY(!brulion::platform::clipboard());
     }
 };
 

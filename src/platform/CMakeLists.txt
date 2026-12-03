@@ -32,6 +32,8 @@ qt_add_library(brulion_platform STATIC
     platform.h platform.cpp startupnotification.cpp
     appactivity.h appactivity.cpp
     displayratio.h displayratio.cpp
+    clipboard.h clipboard.cpp
+    qtclipboard.h qtclipboard.cpp
     autostart.h autostart.cpp
     appidentity.h appidentity.cpp
     pickedfiles.h pickedfiles.cpp

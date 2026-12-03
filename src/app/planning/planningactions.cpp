@@ -1,6 +1,6 @@
 #include "planningactions.h"
 
-#include "guiapplication.h"
+#include "clipboard.h"
 #include "dates/languages.h"
 
 #include "dates/format.h"
@@ -21,8 +21,6 @@
 #include "reminders/snooze.h"
 #include "taskhelpers.h"
 
-#include <QClipboard>
-#include <QGuiApplication>
 #include <QUrl>
 
 #include <cstdlib>
@@ -538,7 +536,7 @@ QString PlanningActions::linkPartTarget(const QString &url, const QString &fromP
 
 bool PlanningActions::copyText(const QString &text) const
 {
-    QClipboard *clipboard = guiClipboard();
+    platform::Clipboard *clipboard = platform::clipboard();
     if (!clipboard || text.isEmpty())
         return false;
     clipboard->setText(text);

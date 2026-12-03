@@ -3758,6 +3758,12 @@ page's save as the app leaves the front, sync, the devices' list and the notific
 not QGuiApplication (whose state the entry never had: it counted itself always away) — 114 → 112.
 The display's scale for the PDF's thumbnails through `platform/displayratio.h` (read when asked from
 a source: the Qt app's primary screen, the entry's window) — 112 → 110, QScreen gone.
+The clipboard through `platform/clipboard.h` (`Clipboard`, QtCore only: the clipboard and the
+selection, `readsAtOnce`, `supportsSelection`): the Qt app installs QClipboard's
+(`platform/qtclipboard.h`), the entry one over Atrament's platform (text only: what the app set is
+given back with its formats while the system holds its text) — the editor's copies and pastes, Vim's
+registers, PDF selections, secrets and exports go through it — 110 → 102: QClipboard and
+QGuiApplication gone from the entry.
 Next by the same
 measure: the moc files of brulion_content (→ PageTools → Workspace), brulion_pdfview (→ the PDF
 viewer's model), core sync, backup and github.

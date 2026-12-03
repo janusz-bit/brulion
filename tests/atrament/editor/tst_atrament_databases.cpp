@@ -8,6 +8,7 @@
 #include "fakeeditorhost.h"
 #include "pagecontroller.h"
 #include "pageview.h"
+#include "qtclipboard.h"
 #include "text/fonts.h"
 #include "ui/testplatform.h"
 #include "viewresultmodel.h"
@@ -254,6 +255,11 @@ struct Grid {
 class TestAtramentDatabases : public QObject {
     Q_OBJECT
 private Q_SLOTS:
+    void initTestCase()
+    {
+        // The system's clipboard as the app's (platform/clipboard.h): what main.cpp installs.
+        brulion::platform::installQtClipboard();
+    }
     void fieldBesideSteps_data();
     void fieldBesideSteps();
     void cellBesideSteps_data();

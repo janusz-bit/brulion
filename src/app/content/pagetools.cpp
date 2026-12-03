@@ -1,4 +1,5 @@
 #include "pagetools.h"
+#include "clipboard.h"
 #include "dates/languages.h"
 
 #include "contentutil.h"
@@ -13,9 +14,7 @@
 #include "vault/vault.h"
 #include "workspace.h"
 
-#include <QClipboard>
 #include <QFile>
-#include <QGuiApplication>
 #include <QMimeData>
 #include <QRegularExpression>
 #include <QSet>
@@ -626,7 +625,7 @@ QString PageTools::journalPathFor(const QString &date) const
 
 bool PageTools::copyText(const QString &text) const
 {
-    QClipboard *clipboard = QGuiApplication::clipboard();
+    platform::Clipboard *clipboard = platform::clipboard();
     if (!clipboard)
         return false;
     clipboard->setText(text);
@@ -751,7 +750,7 @@ QString PageTools::exportText(const QString &path, const QString &format) const
 
 bool PageTools::copyExport(const QString &path, const QString &format) const
 {
-    QClipboard *clipboard = QGuiApplication::clipboard();
+    platform::Clipboard *clipboard = platform::clipboard();
     if (!clipboard || !m_workspace)
         return false;
     const QByteArray data = exportData(path, format);

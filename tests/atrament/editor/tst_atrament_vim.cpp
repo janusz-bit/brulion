@@ -12,6 +12,7 @@
 #include "fakeeditorhost.h"
 #include "pagecontroller.h"
 #include "pageview.h"
+#include "qtclipboard.h"
 #include "text/fonts.h"
 #include "ui/testplatform.h"
 #include "vimsession.h"
@@ -177,6 +178,8 @@ private Q_SLOTS:
 
 void TestAtramentVim::initTestCase()
 {
+    // The system's clipboard as the app's (platform/clipboard.h): what main.cpp installs.
+    brulion::platform::installQtClipboard();
     // The clipboard of the offscreen platform: "+ is read back.
     QGuiApplication::clipboard()->setText(QString());
 }

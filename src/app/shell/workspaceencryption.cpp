@@ -1,6 +1,7 @@
 #include "workspaceencryption.h"
 
 #include "appsettings.h"
+#include "clipboard.h"
 #include "platform.h" // src/platform
 #include "workspace.h"
 
@@ -12,8 +13,6 @@
 #include "vault/history.h"
 #include "vault/vault.h"
 
-#include <QClipboard>
-#include <QGuiApplication>
 #include <QMimeData>
 #include <QtGlobal>
 
@@ -816,7 +815,7 @@ bool WorkspaceEncryption::copySecret(const QString &text)
     // Android 13+: the clipboard's preview and the keyboard's suggestions leave it out.
     if (platform::copySensitiveText(text))
         return true;
-    QClipboard *clipboard = QGuiApplication::clipboard();
+    platform::Clipboard *clipboard = platform::clipboard();
     if (!clipboard)
         return false;
     auto *data = new QMimeData;

@@ -7,6 +7,7 @@
 // size limit, nothing edited. Offscreen QGuiApplication: a real clipboard in the process.
 #include "fakeeditorhost.h"
 #include "pagecontroller.h"
+#include "qtclipboard.h"
 #include "streamselection.h"
 
 #include <QClipboard>
@@ -109,6 +110,11 @@ class TestStreamSelection : public QObject {
     Q_OBJECT
 
 private Q_SLOTS:
+    void initTestCase()
+    {
+        // The system's clipboard as the app's (platform/clipboard.h): what main.cpp installs.
+        brulion::platform::installQtClipboard();
+    }
     void spanRanges_data()
     {
         QTest::addColumn<int>("anchorPage");

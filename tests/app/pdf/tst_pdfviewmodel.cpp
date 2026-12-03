@@ -10,6 +10,7 @@
 // jumped to before the real page sizes arrived (a new version reopened at it) staying current; and the
 // image provider's ids (pure).
 #include "pdfviewmodel.h"
+#include "qtclipboard.h"
 
 #include "pdfpagepictures.h"
 #include "pdfpages.h"
@@ -89,6 +90,11 @@ class TestPdfViewModel : public QObject {
     Q_OBJECT
 
 private Q_SLOTS:
+    void initTestCase()
+    {
+        // The system's clipboard as the app's (platform/clipboard.h): what main.cpp installs.
+        brulion::platform::installQtClipboard();
+    }
     void init()
     {
         const QByteArray name = QTest::currentTestFunction();

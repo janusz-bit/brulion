@@ -6,6 +6,7 @@
 #include "chatlineage.h"
 #include "chatschedules.h"
 #include "chattools.h"
+#include "clipboard.h"
 #include "codeprojects.h"
 #include "computerchats.h"
 #include "deviceaccess.h"
@@ -35,12 +36,10 @@
 #include "vault/vault.h"
 
 #include <QBuffer>
-#include <QClipboard>
 #include <QDateTime>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
-#include <QGuiApplication>
 #include <QImage>
 #include <QJsonArray>
 #include <QJsonObject>
@@ -2289,8 +2288,7 @@ QStringList WorkspaceChats::addPicturesTo(const QStringList &attached, const QLi
 
 QString WorkspaceChats::addClipboardPicture()
 {
-    const QClipboard *clipboard =
-            qobject_cast<QGuiApplication *>(QCoreApplication::instance()) ? QGuiApplication::clipboard() : nullptr;
+    const platform::Clipboard *clipboard = platform::clipboard();
     const QMimeData *data = clipboard ? clipboard->mimeData() : nullptr;
     if (!data || !m_workspace->ready())
         return {};

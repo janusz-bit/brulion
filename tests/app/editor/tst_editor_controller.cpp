@@ -19,6 +19,7 @@
 #include "notefind.h"
 #include "pagecontroller.h"
 #include "pickedfiles.h"
+#include "qtclipboard.h"
 
 #include "testtiming.h"
 
@@ -260,6 +261,11 @@ class TestPageController : public QObject {
     Q_OBJECT
 
 private Q_SLOTS:
+    void initTestCase()
+    {
+        // The system's clipboard as the app's (platform/clipboard.h): what main.cpp installs.
+        brulion::platform::installQtClipboard();
+    }
     // --- loading and roles --------------------------------------------------------------------------
 
     void loadsAndRoundTrips_data()

@@ -1,7 +1,7 @@
 #include "pagecontroller.h"
 
 #include "appactivity.h"
-#include "guiapplication.h"
+#include "clipboard.h"
 
 #include "blockrender_p.h"
 #include "blocktext.h"
@@ -49,11 +49,9 @@
 #endif
 
 #include <QBuffer>
-#include <QClipboard>
 #include <QColor>
 #include <QFile>
 #include <QFileInfo>
-#include <QGuiApplication>
 #include <QImage>
 #include <QMimeData>
 #include <QRegularExpression>
@@ -4579,7 +4577,7 @@ QVariantMap PageController::copyText(const QString &text)
     QVariantMap result{{u"ok"_s, !text.isEmpty()}, {u"text"_s, text}, {u"reason"_s, QString()}};
     if (text.isEmpty())
         return result;
-    QClipboard *clipboard = guiClipboard();
+    platform::Clipboard *clipboard = platform::clipboard();
     if (clipboard)
         clipboard->setText(text);
     // Read back: a platform without a clipboard (or one that refused) must not be told "copied".
@@ -4729,7 +4727,7 @@ QStringList PageController::imageNameFilters() const
 
 bool PageController::clipboardHasImage() const
 {
-    const QClipboard *clipboard = guiClipboard();
+    const platform::Clipboard *clipboard = platform::clipboard();
     const QMimeData *data = clipboard ? clipboard->mimeData() : nullptr;
     return imageWithoutText(data) || !copiedFiles(data).isEmpty();
 }
@@ -5214,7 +5212,7 @@ QVariantMap PageController::pasteImage(int row, int from, int to)
 {
     if (refusesEdit())
         return readOnlyResult();
-    const QClipboard *clipboard = guiClipboard();
+    const platform::Clipboard *clipboard = platform::clipboard();
     const QMimeData *data = clipboard ? clipboard->mimeData() : nullptr;
     if (const QList<QUrl> files = copiedFiles(data); !files.isEmpty())
         return insertFiles(row, from, to, files);

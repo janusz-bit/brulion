@@ -7,9 +7,11 @@
 // block ids a paste must not duplicate (kept after a cut: a move) and HTML pasted from other
 // apps. Offscreen QGuiApplication: a real clipboard in the process.
 #include "blocklistmodel.h"
+#include "clipboard.h"
 #include "fakeeditorhost.h"
 #include "lazyhtmlmimedata.h"
 #include "pagecontroller.h"
+#include "qtclipboard.h"
 
 #include <QAbstractItemModelTester>
 #include <QClipboard>
@@ -81,6 +83,11 @@ class TestSelection : public QObject {
     Q_OBJECT
 
 private Q_SLOTS:
+    void initTestCase()
+    {
+        // The system's clipboard as the app's (platform/clipboard.h): what main.cpp installs.
+        brulion::platform::installQtClipboard();
+    }
     // The page's and the selection's word counts (stats/textstats.h; the page footer).
     void stats()
     {
@@ -316,7 +323,7 @@ private Q_SLOTS:
     {
         QFETCH(QString, content);
         Fixture f(content);
-        QVERIFY(!clipboardReadsAtOnce()); // offscreen: as desktops
+        QVERIFY(!platform::clipboard()->readsAtOnce()); // offscreen: as desktops
         f.page.selectAll();
         const QString md = f.page.selectionMarkdown();
         QVERIFY(!md.isEmpty());

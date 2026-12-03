@@ -6,6 +6,7 @@
 #include "blocklistmodel.h"
 #include "fakeeditorhost.h"
 #include "pagecontroller.h"
+#include "qtclipboard.h"
 
 #include <QClipboard>
 #include <QGuiApplication>
@@ -77,6 +78,8 @@ class TestReadOnly : public QObject {
 private Q_SLOTS:
     void initTestCase()
     {
+        // The system's clipboard as the app's (platform/clipboard.h): what main.cpp installs.
+        brulion::platform::installQtClipboard();
         QVERIFY(Content.contains(u"| Łata |"_s)); // (the table the edits below aim at)
     }
 

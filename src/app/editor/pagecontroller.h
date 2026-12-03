@@ -291,7 +291,7 @@ public:
     /// Put `text` on the clipboard (refused over ClipboardLimit; on Linux the primary selection too;
     /// read back: { ok, reason: "tooLarge" | "noClipboard" }) with a text/html flavour that `html`
     /// renders when an application asks for it (LazyHtmlMimeData; none without `html`). Android and
-    /// the browser take the data at once (clipboardReadsAtOnce()): rendered here, kept only while
+    /// the browser take the data at once (the clipboard's readsAtOnce()): rendered here, kept only while
     /// both flavours fit ClipboardLimit. Also the journal stream's copy (StreamSelection).
     static QVariantMap writeClipboard(const QString &text, const LazyHtmlMimeData::Render &html);
     bool canUndo() const;

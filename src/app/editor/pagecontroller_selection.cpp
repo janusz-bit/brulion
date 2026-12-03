@@ -2,7 +2,7 @@
 // see the "Block selection" part of pagecontroller.h.
 #include "pagecontroller.h"
 
-#include "guiapplication.h"
+#include "clipboard.h"
 
 #include "blocklistmodel.h"
 #include "blocktext.h"
@@ -14,9 +14,7 @@
 #include "util/paths.h"
 #include "webpicture/webpicture.h"
 
-#include <QClipboard>
 #include <QCoreApplication>
-#include <QGuiApplication>
 #include <QMimeData>
 #include <QPointer>
 #include <QRegularExpression>
@@ -511,11 +509,11 @@ QVariantMap PageController::writeClipboard(const QString &text, const LazyHtmlMi
     const qsizetype bytes = text.toUtf8().size();
     if (bytes > ClipboardLimit)
         return failure(u"tooLarge"_s);
-    QClipboard *clipboard = guiClipboard();
+    platform::Clipboard *clipboard = platform::clipboard();
     if (!clipboard)
         return failure(u"noClipboard"_s);
     QMimeData *mime = nullptr; // the clipboard takes it
-    if (html && !clipboardReadsAtOnce()) {
+    if (html && !clipboard->readsAtOnce()) {
         // Linux desktops (X11, Wayland): rendered when an application asks for it (a paste into a mail or office app);
         // their clipboards take megabytes, so the HTML has no limit of its own.
         mime = new LazyHtmlMimeData(text, html);
@@ -533,7 +531,7 @@ QVariantMap PageController::writeClipboard(const QString &text, const LazyHtmlMi
     clipboard->setMimeData(mime);
     // X11 / Wayland: the primary selection too (a middle click pastes it).
     if (clipboard->supportsSelection())
-        clipboard->setText(text, QClipboard::Selection);
+        clipboard->setText(text, platform::Clipboard::Mode::Selection);
     // Read back: a platform without a clipboard (or one that refused) must not be told "copied".
     if (clipboard->text() != text)
         return failure(u"noClipboard"_s);
@@ -1026,7 +1024,7 @@ QVariantMap PageController::replaceSelection(const QString &pasted)
 
 QString PageController::clipboardText() const
 {
-    QClipboard *clipboard = guiClipboard();
+    const platform::Clipboard *clipboard = platform::clipboard();
     const QMimeData *mime = clipboard ? clipboard->mimeData() : nullptr;
     if (!mime)
         return {};

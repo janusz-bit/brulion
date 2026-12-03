@@ -5,6 +5,7 @@
 // QTextDocument as a TextEdit does: a key's text inserted at its cursor while the key event is
 // delivered (the helper watches the events, as on SourceEditor.qml's TextEdit).
 #include "fakeeditorhost.h"
+#include "qtclipboard.h"
 #include "sourceinputrules.h"
 
 #include <QGuiApplication>
@@ -82,6 +83,11 @@ class TstSourceInputRules : public QObject {
     Q_OBJECT
 
 private Q_SLOTS:
+    void initTestCase()
+    {
+        // The system's clipboard as the app's (platform/clipboard.h): what main.cpp installs.
+        brulion::platform::installQtClipboard();
+    }
     void typingReplacesAndUndoBringsTheTypedTextBack()
     {
         Fixture f(u"# Notatka\n\n- Dom "_s);

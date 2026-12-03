@@ -7,10 +7,11 @@
 // Ctrl+Z / Ctrl+Y through the page's undo, Esc, an input method's line break and composition, a
 // task's marker, the highlighter's spans in the field.
 #include "blocklistmodel.h"
+#include "editstyles.h"
 #include "fakeeditorhost.h"
 #include "pagecontroller.h"
-#include "editstyles.h"
 #include "pageview.h"
+#include "qtclipboard.h"
 #include "text/fonts.h"
 #include "ui/testplatform.h"
 
@@ -112,6 +113,11 @@ struct Harness {
 class TestAtramentEditing : public QObject {
     Q_OBJECT
 private Q_SLOTS:
+    void initTestCase()
+    {
+        // The system's clipboard as the app's (platform/clipboard.h): what main.cpp installs.
+        brulion::platform::installQtClipboard();
+    }
     void clickEditsAtTheCharacter();
     void clickMapsThroughMarkup();
     void typingReachesTheController();

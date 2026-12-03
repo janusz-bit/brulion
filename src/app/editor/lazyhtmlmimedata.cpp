@@ -1,10 +1,8 @@
 #include "lazyhtmlmimedata.h"
 
-#include "guiapplication.h"
+#include "clipboard.h"
 
-#include <QClipboard>
 #include <QCoreApplication>
-#include <QGuiApplication>
 
 using namespace Qt::StringLiterals;
 
@@ -22,7 +20,8 @@ LazyHtmlMimeData::LazyHtmlMimeData(const QString &text, Render render)
     // notebook is still open. Only while this is still what the clipboard holds.
     if (m_render && QCoreApplication::instance()) {
         connect(QCoreApplication::instance(), &QCoreApplication::aboutToQuit, this, [this] {
-            if (QClipboard *clipboard = guiClipboard(); clipboard && clipboard->mimeData() == this)
+            if (const platform::Clipboard *clipboard = platform::clipboard();
+                clipboard && clipboard->mimeData() == this)
                 materialize();
         });
     }
@@ -56,14 +55,6 @@ QVariant LazyHtmlMimeData::retrieveData(const QString &mimeType, QMetaType type)
     if (m_html->isEmpty())
         return {};
     return *m_html; // a QString: QMimeData::data() gives it as UTF-8
-}
-
-bool clipboardReadsAtOnce()
-{
-    const QString platform = QGuiApplication::platformName();
-    // Windows: OleSetClipboard() enumerates the formats, and Qt's CF_HTML converter offers its
-    // format only for non-empty html() — the render runs inside setMimeData() there too.
-    return platform == u"android" || platform == u"wasm" || platform == u"windows";
 }
 
 } // namespace brulion::editor

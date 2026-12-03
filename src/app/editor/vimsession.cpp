@@ -1,12 +1,9 @@
 #include "vimsession.h"
 
-#include "guiapplication.h"
+#include "clipboard.h"
 
 #include "editorhost.h"
 #include "pagecontroller.h"
-
-#include <QClipboard>
-#include <QGuiApplication>
 
 using namespace Qt::StringLiterals;
 
@@ -17,11 +14,11 @@ vim::Shared *VimSession::shared()
     static vim::Shared *s = [] {
         auto *shared = new vim::Shared;
         shared->readClipboard = [] {
-            QClipboard *clipboard = guiClipboard();
+            const platform::Clipboard *clipboard = platform::clipboard();
             return clipboard ? clipboard->text() : QString();
         };
         shared->writeClipboard = [](const QString &text) {
-            if (QClipboard *clipboard = guiClipboard())
+            if (platform::Clipboard *clipboard = platform::clipboard())
                 clipboard->setText(text);
         };
         return shared;

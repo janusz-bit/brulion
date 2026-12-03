@@ -17,6 +17,7 @@
 #include "foreignhost.h"
 #include "pagecontroller.h"
 #include "pageview.h"
+#include "qtclipboard.h"
 #include "qthost.h"
 #include "text/fonts.h"
 #include "ui/testplatform.h"
@@ -220,6 +221,11 @@ Item {
 class TestAtramentSelection : public QObject {
     Q_OBJECT
 private Q_SLOTS:
+    void initTestCase()
+    {
+        // The system's clipboard as the app's (platform/clipboard.h): what main.cpp installs.
+        brulion::platform::installQtClipboard();
+    }
     void escapeThenSelectionKeys();
     void arrowsMoveTheSelection();
     void enterEditsAndFoldKey();

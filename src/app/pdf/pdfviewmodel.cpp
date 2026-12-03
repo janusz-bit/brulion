@@ -1,16 +1,15 @@
 #include "pdfviewmodel.h"
 
+#include "clipboard.h"
 #include "pdfrenderpool.h"
 
 #include "pdfpages.h"
 #include "pdfsearch.h"
 #include "pdftext.h"
 
-#include <QClipboard>
 #include <QCoreApplication>
 #include <QElapsedTimer>
 #include <QFileInfo>
-#include <QGuiApplication>
 #include <QPointer>
 #include <QScopedValueRollback>
 
@@ -1257,9 +1256,9 @@ QVariantList PdfViewModel::selectionRects(int page) const
 
 bool PdfViewModel::copySelection()
 {
-    if (m_selectedText.isEmpty() || !qobject_cast<QGuiApplication *>(QCoreApplication::instance()))
+    if (m_selectedText.isEmpty())
         return false;
-    QClipboard *clipboard = QGuiApplication::clipboard();
+    platform::Clipboard *clipboard = platform::clipboard();
     if (!clipboard)
         return false;
     clipboard->setText(m_selectedText);

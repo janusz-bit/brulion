@@ -17,8 +17,9 @@
 //
 // Platforms that read the data inside setMimeData() (Android builds its ClipData there, the
 // browser writes navigator.clipboard in the same gesture, Windows' OleSetClipboard enumerates the
-// formats and Qt offers CF_HTML only for a non-empty html()) gain nothing: clipboardReadsAtOnce()
-// tells the editor to render there before it decides what goes on the clipboard.
+// formats and Qt offers CF_HTML only for a non-empty html()) gain nothing: the clipboard's
+// readsAtOnce() (platform/clipboard.h) tells the editor to render there before it decides what goes
+// on the clipboard.
 #pragma once
 
 #include <QMimeData>
@@ -54,10 +55,5 @@ private:
     Render m_render;
     mutable std::optional<QString> m_html;
 };
-
-/// The platform's clipboard takes every format inside QClipboard::setMimeData() (Android, the
-/// browser, Windows): a lazy flavour would be rendered right there anyway, so the editor renders first and
-/// keeps the size rule (PageController::ClipboardLimit for both flavours together).
-bool clipboardReadsAtOnce();
 
 } // namespace brulion::editor

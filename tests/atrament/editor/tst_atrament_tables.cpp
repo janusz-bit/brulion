@@ -15,6 +15,7 @@
 #include "fakeeditorhost.h"
 #include "pagecontroller.h"
 #include "pageview.h"
+#include "qtclipboard.h"
 #include "tablelayout.h"
 #include "text/fonts.h"
 #include "text/textsystem.h"
@@ -196,6 +197,11 @@ struct Harness {
 class TestAtramentTables : public QObject {
     Q_OBJECT
 private Q_SLOTS:
+    void initTestCase()
+    {
+        // The system's clipboard as the app's (platform/clipboard.h): what main.cpp installs.
+        brulion::platform::installQtClipboard();
+    }
     void tableDrawnByAtrament();
     void gridGeometry();
     void gridLook();

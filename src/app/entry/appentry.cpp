@@ -4,6 +4,7 @@
 #include "dates/names.h"
 
 #include "appactivity.h"
+#include "clipboard.h"
 #include "displayratio.h"
 #include "journallistmodel.h"
 #include "journalview.h"
@@ -32,7 +33,49 @@ using namespace Qt::StringLiterals;
 using editor::PageController;
 using editor::atr::JournalView;
 
+namespace {
+
+// The app's clipboard (platform/clipboard.h) over Atrament's platform, which carries text: what was
+// set here is given back as it was (its formats too) while the system still holds its text; else
+// the system's text, read when asked.
+class PlatformClipboard final : public brulion::platform::Clipboard {
+public:
+    explicit PlatformClipboard(at::Platform &platform) : m_platform(platform) { }
+
+    const QMimeData *mimeData(Mode mode) const override
+    {
+        const int at = mode == Mode::Selection ? 1 : 0;
+        const std::optional<std::u16string> text = at ? m_platform.readPrimarySelection() : m_platform.readClipboard();
+        if (!text)
+            return m_own[at] && m_own[at]->text().isEmpty() ? m_own[at].get() : nullptr;
+        const QString now = QString::fromStdU16String(*text);
+        if (m_own[at] && m_own[at]->text() == now)
+            return m_own[at].get();
+        m_read[at] = std::make_unique<QMimeData>();
+        m_read[at]->setText(now);
+        return m_read[at].get();
+    }
+    void setMimeData(QMimeData *data, Mode mode) override
+    {
+        const int at = mode == Mode::Selection ? 1 : 0;
+        m_own[at].reset(data);
+        const std::u16string text = data ? data->text().toStdU16String() : std::u16string();
+        if (at)
+            m_platform.writePrimarySelection(text);
+        else
+            m_platform.writeClipboard(text);
+    }
+
+private:
+    at::Platform &m_platform;
+    std::unique_ptr<QMimeData> m_own[2];
+    mutable std::unique_ptr<QMimeData> m_read[2];
+};
+
+} // namespace
+
 struct AppEntry::State {
+    std::unique_ptr<PlatformClipboard> clipboard; // (the app's, installed while the entry lives)
     std::unique_ptr<shell::Workspace> workspace;
     std::unique_ptr<content::JournalListModel> days;
     at::Entity<JournalView> journal;
@@ -62,9 +105,12 @@ void AppEntry::release()
 {
     // The order: the root's handle while its App lives (a handle tells its App when it goes), then
     // the App with its views — the days' controllers over the Workspace —, then the Workspace.
-    if (state)
+    if (state) {
         state->journal = {};
-    brulion::platform::setDisplayRatioSource({}); // (its window goes with the App)
+        brulion::platform::setDisplayRatioSource({}); // (its window goes with the App)
+        if (brulion::platform::clipboard() == state->clipboard.get())
+            brulion::platform::setClipboard(nullptr); // (over the App's platform)
+    }
     app.reset();
     state.reset();
 }
@@ -175,6 +221,9 @@ AppEntry makeApp(std::shared_ptr<at::Platform> platform, AppStart start)
     }
     entry.app = std::make_unique<at::App>(std::move(platform), fontsOf(entry.start));
     auto state = std::make_unique<AppEntry::State>();
+    // The app's clipboard (platform/clipboard.h): the platform's, while the entry lives.
+    state->clipboard = std::make_unique<PlatformClipboard>(entry.app->platform());
+    brulion::platform::setClipboard(state->clipboard.get());
     state->workspace = std::move(workspace);
     state->days = std::make_unique<content::JournalListModel>();
     state->days->setWorkspace(state->workspace.get());
