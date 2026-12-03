@@ -7,6 +7,11 @@ brulion: document
 
 Tu znajdziesz zmiany w każdej wersji Brulionu, od najnowszej. Pełne opisy wydań z plikami do pobrania są na GitHubie: https://github.com/janusz-bit/brulion/releases
 
+## 0.36.8 — 3 grudnia 2026
+
+**Zmiany**
+- **Wątek kodowania jak w T3 Code** (nowy wygląd) — nagłówek to *projekt / wątek* z menu ⋯ (zmiana nazwy, szukanie, pytanie na boku, otwarcie jako strona); rozmowa i pole wiadomości w jednej kolumnie pośrodku, odpowiedzi agenta jako zwykły tekst; pole wiadomości to karta z wyborem, kto odpowiada i jakim modelem (agenci po lewej, ich modele po prawej z wyszukiwaniem, modele OpenCode pogrupowane po dostawcach), zatwierdzaniem, opcjami agenta, obrazkiem, dyktowaniem i okrągłym przyciskiem wysyłania; pod nią to, gdzie agent pracuje, i gałąź.
+
 ## 0.36.7 — 3 grudnia 2026
 
 **Zmiany**

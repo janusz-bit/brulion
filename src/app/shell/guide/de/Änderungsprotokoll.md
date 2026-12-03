@@ -7,6 +7,11 @@ brulion: document
 
 Hier findest du, was sich in jeder Version von Brulion geändert hat, die neueste zuerst. Die vollständigen Versionshinweise mit Downloads stehen auf GitHub: https://github.com/janusz-bit/brulion/releases
 
+## 0.36.8 — 3. Dezember 2026
+
+**Änderungen**
+- **Ein Coding-Thread wie in T3 Code** (neues Aussehen) — der Kopfbereich zeigt *Projekt / Thread* mit einem ⋯-Menü (umbenennen, suchen, Nebenfrage, als Seite öffnen); Gespräch und Nachrichtenfeld teilen sich eine Spalte in der Mitte, die Antworten des Agenten als schlichter Text; das Nachrichtenfeld ist eine Karte mit der Wahl, wer antwortet und mit welchem Modell (links die Agenten, rechts ihre Modelle mit einer Suche, die Modelle von OpenCode nach Anbieter gruppiert), den Freigaben, den Optionen des Agenten, einem Bild, dem Diktieren und dem runden Senden-Knopf; darunter, wo der Agent arbeitet, und der Branch.
+
 ## 0.36.7 — 3. Dezember 2026
 
 **Änderungen**
