@@ -35,12 +35,10 @@
 #include "vault/localstore.h"
 #include "vault/vault.h"
 
-#include <QBuffer>
 #include <QDateTime>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
-#include <QImage>
 #include <QJsonArray>
 #include <QJsonObject>
 #include <QJsonValue>
@@ -2302,10 +2300,9 @@ QString WorkspaceChats::addClipboardPicture()
     // (Text with a picture — a browser's copy of a page — is pasted as text.)
     if (!data->hasImage() || (data->hasText() && !data->text().trimmed().isEmpty()))
         return {};
-    const QImage image = qvariant_cast<QImage>(data->imageData());
-    QByteArray png;
-    QBuffer buffer(&png);
-    if (image.isNull() || !buffer.open(QIODevice::WriteOnly) || !image.save(&buffer, "PNG"))
+    // (As PNG by the clipboard: QImage is the Qt app's — platform/clipboard.h.)
+    const QByteArray png = clipboard->imagePng();
+    if (png.isEmpty())
         return {};
     const QString name = tr("Pasted image %1").arg(m_workspace->now().toString(u"yyyyMMddHHmmss"_s)) + u".png"_s;
     const QString path = m_workspace->importAttachment(name, png);

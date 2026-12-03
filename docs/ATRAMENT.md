@@ -3808,7 +3808,9 @@ test against QImage's results:
    into pixels and encodes PNG and JPEG — the Qt app's over QImageReader / QImageWriter (every
    plugin it has), the entry's over Atrament's `Platform::decodeImage` (Android's ImageDecoder,
    WIC, the browser's) with PNG written by miniz and JPEG by a small encoder of our own; the users
-   move over one by one (PDFium's pages go straight into pixels).
+   move over one by one (PDFium's pages go straight into pixels). First (2026-12-03): a picture
+   pasted into a page or the AI chat comes from the clipboard as PNG (`Clipboard::imagePng`: the
+   Qt app's encodes QMimeData's QImage, the entry's has none) — 73 → 68 symbols.
 4. *Linux's decoder* for Atrament's own platforms (`decodeImage` on Wayland and X11, none today):
    Wuffs (memory-safe decoders in one C file: PNG, JPEG, GIF, BMP, lossless WebP) or the system's
    libpng / libjpeg-turbo / libwebp, which Qt's own plugins use — chosen by measuring both

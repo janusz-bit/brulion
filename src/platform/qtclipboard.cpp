@@ -2,8 +2,10 @@
 
 #include "clipboard.h"
 
+#include <QBuffer>
 #include <QClipboard>
 #include <QGuiApplication>
+#include <QImage>
 
 using namespace Qt::StringLiterals;
 
@@ -31,6 +33,18 @@ public:
         return platform == u"android" || platform == u"wasm" || platform == u"windows";
     }
     bool supportsSelection() const override { return QGuiApplication::clipboard()->supportsSelection(); }
+    QByteArray imagePng(Mode mode) const override
+    {
+        const QMimeData *data = mimeData(mode);
+        if (!data || !data->hasImage())
+            return {};
+        const QImage image = qvariant_cast<QImage>(data->imageData());
+        QByteArray png;
+        QBuffer buffer(&png);
+        if (image.isNull() || !buffer.open(QIODevice::WriteOnly) || !image.save(&buffer, "PNG"))
+            return {};
+        return png;
+    }
 };
 
 } // namespace

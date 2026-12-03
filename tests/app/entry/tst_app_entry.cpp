@@ -414,6 +414,7 @@ private Q_SLOTS:
             clipboard->setText(u"środkowy klik"_s, brulion::platform::Clipboard::Mode::Selection);
             QCOMPARE(platform->readPrimarySelection(), std::optional<std::u16string>(u"środkowy klik"));
             QCOMPARE(clipboard->text(), u"z innej aplikacji"_s);
+            QVERIFY(clipboard->imagePng().isEmpty()); // (text only: no picture to paste)
         }
         QVERIFY(!brulion::platform::clipboard());
     }

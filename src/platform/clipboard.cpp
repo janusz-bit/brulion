@@ -14,6 +14,11 @@ QString Clipboard::text(Mode mode) const
     return data && data->hasText() ? data->text() : QString();
 }
 
+QByteArray Clipboard::imagePng(Mode) const
+{
+    return {};
+}
+
 void Clipboard::setText(const QString &text, Mode mode)
 {
     auto *data = new QMimeData;

@@ -1,5 +1,6 @@
 #pragma once
 
+#include <QByteArray>
 #include <QMimeData>
 #include <QString>
 
@@ -26,6 +27,9 @@ public:
     virtual bool readsAtOnce() const { return false; }
     /// Whether it has the selection (X11's primary).
     virtual bool supportsSelection() const { return false; }
+    /// The picture it holds (an image copied in another app: QMimeData's image) as PNG; empty when it
+    /// holds none or cannot give it so (the entry's, which carries text: always).
+    virtual QByteArray imagePng(Mode mode = Mode::Clipboard) const;
 
     /// Its text ("" when it holds none).
     QString text(Mode mode = Mode::Clipboard) const;

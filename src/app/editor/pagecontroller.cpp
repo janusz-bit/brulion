@@ -50,10 +50,8 @@
 #include "sync/merge.h"
 #endif
 
-#include <QBuffer>
 #include <QFile>
 #include <QFileInfo>
-#include <QImage>
 #include <QMimeData>
 #include <QRegularExpression>
 #include <QScopedValueRollback>
@@ -5218,10 +5216,9 @@ QVariantMap PageController::pasteImage(int row, int from, int to)
         return insertFiles(row, from, to, files);
     if (!imageWithoutText(data))
         return caretResult(-1, -1);
-    const QImage image = qvariant_cast<QImage>(data->imageData());
-    QByteArray png;
-    QBuffer buffer(&png);
-    if (image.isNull() || !buffer.open(QIODevice::WriteOnly) || !image.save(&buffer, "PNG"))
+    // (As PNG by the clipboard: QImage is the Qt app's — platform/clipboard.h.)
+    const QByteArray png = clipboard->imagePng();
+    if (png.isEmpty())
         return caretResult(-1, -1);
     const QString name = tr("Pasted image %1").arg(currentDateTime().toString(u"yyyyMMddHHmmss"_s)) + u".png"_s;
     return insertAttachment(row, from, to, name, png);
