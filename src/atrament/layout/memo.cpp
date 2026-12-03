@@ -82,8 +82,7 @@ std::uint64_t LayoutMemo::keyOf(const Fingerprint &print, AvailableSpace width, 
     return hashFloat(height.value, h);
 }
 
-const std::vector<NodeLayout> *LayoutMemo::find(const Fingerprint &print, AvailableSpace width,
-                                                AvailableSpace height)
+const std::vector<NodeLayout> *LayoutMemo::find(const Fingerprint &print, AvailableSpace width, AvailableSpace height)
 {
     const auto it = m_entries.find(keyOf(print, width, height));
     if (it == m_entries.end() || !(it->second.print == print) || !(it->second.width == width)

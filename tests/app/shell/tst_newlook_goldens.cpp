@@ -211,7 +211,8 @@ void TestNewLookGoldens::shot_data()
         QStringList extra;
     } stream7[] = {
             {"pdf-desktop-dark-atrament", uR"({"view":"page","path":"wyklad.pdf"})"_s, night + atrament + fixture},
-            {"picture-desktop-dark-atrament", uR"({"view":"page","path":"assets/plan-mieszkania.svg"})"_s, night + atrament},
+            {"picture-desktop-dark-atrament", uR"({"view":"page","path":"assets/plan-mieszkania.svg"})"_s,
+             night + atrament},
             {"canvas-desktop-dark-atrament", uR"({"view":"canvas","path":"Projekty/Plan remontu.canvas"})"_s,
              night + atrament},
             {"drawing-desktop-dark-atrament", uR"({"view":"drawing","path":"assets/Diagram.svg"})"_s,
@@ -242,16 +243,14 @@ static bool makeFixtureVault(const QString &dir)
     };
     return QFile::copy(data.filePath(u"pdf/wyklad.pdf"_s), dir + u"/wyklad.pdf"_s)
            && QFile::copy(data.filePath(u"drawing/excalidraw_shapes.svg"_s), dir + u"/assets/Diagram.svg"_s)
-           && write(u"Lista.md"_s,
-                    u"- [ ] Farba do salonu, ciepła biel #zakupy 📅 2026-10-14\n"
-                    "- [ ] Wałek i kuweta #zakupy 📅 2026-10-14\n"
-                    "- [ ] Listwy przypodłogowe z marketu budowlanego na Żeraniu #zakupy 📅 2026-10-16\n"
-                    "- [/] Panele dębowe #zakupy 📅 2026-10-20\n"
-                    "- [x] Taśma malarska #zakupy 📅 2026-10-09\n"
-                    "- [ ] Klej do płytek #zakupy 📅 2026-10-27\n"_s)
-           && write(u"Zakupy.md"_s,
-                    u"# Zakupy\n\n```query\ntype:tasks tag:zakupy view:calendar\n```\n\n"
-                    "```query\ntype:tasks tag:zakupy view:board\n```\n"_s);
+           && write(u"Lista.md"_s, u"- [ ] Farba do salonu, ciepła biel #zakupy 📅 2026-10-14\n"
+                                   "- [ ] Wałek i kuweta #zakupy 📅 2026-10-14\n"
+                                   "- [ ] Listwy przypodłogowe z marketu budowlanego na Żeraniu #zakupy 📅 2026-10-16\n"
+                                   "- [/] Panele dębowe #zakupy 📅 2026-10-20\n"
+                                   "- [x] Taśma malarska #zakupy 📅 2026-10-09\n"
+                                   "- [ ] Klej do płytek #zakupy 📅 2026-10-27\n"_s)
+           && write(u"Zakupy.md"_s, u"# Zakupy\n\n```query\ntype:tasks tag:zakupy view:calendar\n```\n\n"
+                                    "```query\ntype:tasks tag:zakupy view:board\n```\n"_s);
 }
 
 /// The app's screenshot of `route` (+ `extra`) after `delay` ms in a fresh home, shrunk; null on

@@ -1,8 +1,8 @@
 // PdfPagesView — the PDF viewer's pages drawn by Atrament (docs/ATRAMENT.md "Views of the notebook",
 // PDF): ContentPdfView.qml's pages as its Repeater draws them — white paper framed in the theme's
-// subtle border (unframed in the new look at night: PdfPagesLook::frame) on the sunken background, the base picture over it, the detail picture once the
-// view settled zoomed in, the search's hits (the current one stronger) and the selected text — for
-// the pages near the view (PdfViewModel's PdfVisiblePages), their pictures from PdfPagePictures
+// subtle border (unframed in the new look at night: PdfPagesLook::frame) on the sunken background, the base picture
+// over it, the detail picture once the view settled zoomed in, the search's hits (the current one stronger) and the
+// selected text — for the pages near the view (PdfViewModel's PdfVisiblePages), their pictures from PdfPagePictures
 // (the provider "pdfview"'s, by the same URLs). AtramentView's kind "pdfpages" over the
 // PdfViewModel.
 //

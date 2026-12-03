@@ -315,8 +315,8 @@ void TestAtramentDrawingPaper::newLookPaperOnTheGround()
 // old look (newLook off) the same picture as the canvas's whatever the other fields say.
 void TestAtramentDrawingPaper::newLookFromItsMap()
 {
-    const DrawingPaperLook look = DrawingPaperLook::fromMap(
-            {{u"newLook"_s, true}, {u"dark"_s, true}, {u"ground"_s, QColor(u"#000000"_s)}});
+    const DrawingPaperLook look =
+            DrawingPaperLook::fromMap({{u"newLook"_s, true}, {u"dark"_s, true}, {u"ground"_s, QColor(u"#000000"_s)}});
     QVERIFY(look.newLook && look.dark);
     QCOMPARE(look.ground, at::rgb(0x000000));
     QVERIFY(!DrawingPaperLook::fromMap({}).newLook);

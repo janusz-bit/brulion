@@ -66,7 +66,8 @@ struct Harness {
     at::Entity<PagesView> view;
     QStringList actions;
 
-    explicit Harness(bool wide = true, const QVariantList &folders = {}, const std::function<void(PagesLook &)> &styled = {})
+    explicit Harness(bool wide = true, const QVariantList &folders = {},
+                     const std::function<void(PagesLook &)> &styled = {})
         : tw(platform->newWindow({wide ? 1000.0f : 400.0f, 700}, 1))
     {
         model.appendRow(page(u"Projekty/Łazienka.md"_s, u"Łazienka"_s, u"Projekty"_s, u"today 09:12"_s, 3,
@@ -438,7 +439,8 @@ static int glyphsIn(Harness &h, const at::Rect &box, at::Color colour, float *ta
 {
     int n = 0;
     for (const at::Primitive &p : h.tw.lastScene()->primitives())
-        if (const auto *g = std::get_if<at::MonochromeSprite>(&p); g && g->color == colour && box.contains(g->bounds.center())) {
+        if (const auto *g = std::get_if<at::MonochromeSprite>(&p);
+            g && g->color == colour && box.contains(g->bounds.center())) {
             ++n;
             if (tallest)
                 *tallest = std::max(*tallest, g->bounds.height());

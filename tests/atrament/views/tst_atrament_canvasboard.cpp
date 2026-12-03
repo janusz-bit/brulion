@@ -279,12 +279,14 @@ void TestAtramentCanvasBoard::newLookGroupOnLayerTwo()
     QVERIFY2(top.r == 0x14 && top.b == 0x17, qPrintable(u"%1 %2 %3"_s.arg(top.r).arg(top.g).arg(top.b)));
     night->board.select({u"g"_s});
     const at::Pixel selected = edgeOf(*night);
-    QVERIFY2(selected.b > 200 && selected.r < 60, qPrintable(u"%1 %2 %3"_s.arg(selected.r).arg(selected.g).arg(selected.b)));
+    QVERIFY2(selected.b > 200 && selected.r < 60,
+             qPrintable(u"%1 %2 %3"_s.arg(selected.r).arg(selected.g).arg(selected.b)));
     // By day and in the old look: the strong border, the sunken background at 0.55.
     for (const auto &[newLook, dark] : {std::pair{true, false}, std::pair{false, true}}) {
         auto h = drawnWith(newLook, dark);
         const at::Pixel border = edgeOf(*h);
-        QVERIFY2(border.r > 200 && border.b > 200 && border.g < 60, qPrintable(u"%1 %2 %3"_s.arg(border.r).arg(border.g).arg(border.b)));
+        QVERIFY2(border.r > 200 && border.b > 200 && border.g < 60,
+                 qPrintable(u"%1 %2 %3"_s.arg(border.r).arg(border.g).arg(border.b)));
         QVERIFY(middleOf(*h).r > 0x14);
     }
 }

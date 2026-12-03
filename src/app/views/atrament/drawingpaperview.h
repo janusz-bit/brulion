@@ -51,7 +51,7 @@ QRectF pixelBox(QRectF exact, double dpr);
 // they are. Off, the paper as DrawingCanvas paints it.
 struct DrawingPaperLook {
     bool newLook = false;
-    bool dark = false;                               // the app's theme (Theme.dark)
+    bool dark = false;                                // the app's theme (Theme.dark)
     atrament::Color ground = atrament::rgb(0xffffff); // Theme.bg
 
     static DrawingPaperLook fromMap(const QVariantMap &look);

@@ -504,7 +504,8 @@ at::AnyElement PageView::databaseDay(std::size_t row, quint64 uid, int d)
     for (qsizetype k = 0; k < std::min<qsizetype>(rows.size(), 3); ++k)
         std::move(day).child(databasePill(row, uid, rows.at(k), false));
     if (!more.isEmpty())
-        std::move(day).child(inMono(at::div().textSize(look.tinySize).textColor(look.faint)).child(at::text(u16View(more))));
+        std::move(day).child(
+                inMono(at::div().textSize(look.tinySize).textColor(look.faint)).child(at::text(u16View(more))));
     return std::move(day);
 }
 

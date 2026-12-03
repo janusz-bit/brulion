@@ -23,10 +23,12 @@ using namespace Qt::StringLiterals;
 namespace {
 
 constexpr ColorField<GraphLook> kColors[] = {
-        {"background", &GraphLook::background}, {"edge", &GraphLook::edge},       {"highlight", &GraphLook::highlight},
-        {"page", &GraphLook::page},             {"journal", &GraphLook::journal}, {"tag", &GraphLook::tag},
-        {"missing", &GraphLook::missing},       {"focus", &GraphLook::focus},     {"label", &GraphLook::label},
-        {"labelBackground", &GraphLook::labelBackground}, {"today", &GraphLook::today}, {"lit", &GraphLook::lit}};
+        {"background", &GraphLook::background}, {"edge", &GraphLook::edge},
+        {"highlight", &GraphLook::highlight},   {"page", &GraphLook::page},
+        {"journal", &GraphLook::journal},       {"tag", &GraphLook::tag},
+        {"missing", &GraphLook::missing},       {"focus", &GraphLook::focus},
+        {"label", &GraphLook::label},           {"labelBackground", &GraphLook::labelBackground},
+        {"today", &GraphLook::today},           {"lit", &GraphLook::lit}};
 constexpr SizeField<GraphLook> kSizes[] = {{"textSize", &GraphLook::textSize},
                                            {"labelZoom", &GraphLook::labelZoom},
                                            {"fitTop", &GraphLook::fitTop},
@@ -253,7 +255,8 @@ void LinkGraphView::paintDisc(at::Window &window, int i, GraphModel::Kind kind, 
         if (m_look.newLook) {
             const at::Rect ring = at::Rect::fromLTRB(disc.left() - kGroundRing, disc.top() - kGroundRing,
                                                      disc.right() + kGroundRing, disc.bottom() + kGroundRing);
-            window.paintQuad(ring, at::Background::solid(m_look.background), {}, {}, at::Corners::all(ring.width() / 2));
+            window.paintQuad(ring, at::Background::solid(m_look.background), {}, {},
+                             at::Corners::all(ring.width() / 2));
         }
         window.paintQuad(disc, at::Background::solid(c), {}, {}, round);
         return;

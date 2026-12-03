@@ -192,7 +192,7 @@ std::shared_ptr<const TextLayout> Text::layoutAt(std::optional<float> wrapWidth,
     if (cutsAtItsBox())
         style.ellipsisWidth = boxWidth;
     return m_app->textSystem().layout(std::u16string_view(m_text.data(), m_text.size()),
-            std::span<const FontRun>(m_runs.data(), m_runs.size()), style, m_runsKey);
+                                      std::span<const FontRun>(m_runs.data(), m_runs.size()), style, m_runsKey);
 }
 
 NodeId Text::requestLayout(Window &window, App &app)
@@ -210,9 +210,10 @@ NodeId Text::requestLayout(Window &window, App &app)
     key = hashFloat(m_lineHeight, key);
     key = hashCombine(key, std::uint64_t(std::max(0, m_maxLines)) << 16 | std::uint64_t(m_align) << 8
                                    | std::uint64_t(m_whiteSpace));
-    return window.requestMeasuredLayout(style,
+    return window.requestMeasuredLayout(
+            style,
             [self](std::optional<float> knownWidth, std::optional<float> knownHeight, AvailableSpace availableWidth,
-                    AvailableSpace) -> Size {
+                   AvailableSpace) -> Size {
                 std::optional<float> wrap;
                 if (knownWidth)
                     wrap = *knownWidth;

@@ -55,8 +55,7 @@ struct Harness {
     at::TestWindow &tw;
     at::Entity<PdfPagesView> view;
 
-    explicit Harness(bool framed = true)
-        : tw(platform->newWindow({800, 600}, 1))
+    explicit Harness(bool framed = true) : tw(platform->newWindow({800, 600}, 1))
     {
         model->setViewportWidth(800);
         model->setViewportHeight(600);

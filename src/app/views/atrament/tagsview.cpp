@@ -26,15 +26,20 @@ QString viewWords(const char *text, int n = -1)
 }
 
 constexpr ColorField<TagsLook> kColors[] = {
-        {"background", &TagsLook::background}, {"text", &TagsLook::text},         {"muted", &TagsLook::muted},
-        {"faint", &TagsLook::faint},           {"match", &TagsLook::match},       {"tag", &TagsLook::tag},
-        {"hover", &TagsLook::hover},           {"selected", &TagsLook::selected}, {"pressed", &TagsLook::pressed},
+        {"background", &TagsLook::background}, {"text", &TagsLook::text},           {"muted", &TagsLook::muted},
+        {"faint", &TagsLook::faint},           {"match", &TagsLook::match},         {"tag", &TagsLook::tag},
+        {"hover", &TagsLook::hover},           {"selected", &TagsLook::selected},   {"pressed", &TagsLook::pressed},
         {"badge", &TagsLook::badge},           {"badgeText", &TagsLook::badgeText}, {"guide", &TagsLook::guide}};
-constexpr SizeField<TagsLook> kSizes[] = {{"textSize", &TagsLook::textSize},     {"smallSize", &TagsLook::smallSize},
-                                          {"rowHeight", &TagsLook::rowHeight},   {"sideMargin", &TagsLook::sideMargin},
-                                          {"indent", &TagsLook::indent},         {"bottomMargin", &TagsLook::bottomMargin},
-                                          {"radius", &TagsLook::radius},         {"iconSize", &TagsLook::iconSize},
-                                          {"gap", &TagsLook::gap},               {"buttonSize", &TagsLook::buttonSize},
+constexpr SizeField<TagsLook> kSizes[] = {{"textSize", &TagsLook::textSize},
+                                          {"smallSize", &TagsLook::smallSize},
+                                          {"rowHeight", &TagsLook::rowHeight},
+                                          {"sideMargin", &TagsLook::sideMargin},
+                                          {"indent", &TagsLook::indent},
+                                          {"bottomMargin", &TagsLook::bottomMargin},
+                                          {"radius", &TagsLook::radius},
+                                          {"iconSize", &TagsLook::iconSize},
+                                          {"gap", &TagsLook::gap},
+                                          {"buttonSize", &TagsLook::buttonSize},
                                           {"metaSize", &TagsLook::metaSize}};
 
 constexpr FlagField<TagsLook> kFlags[] = {{"nested", &TagsLook::nested}, {"newLook", &TagsLook::newLook}};
@@ -144,10 +149,21 @@ at::AnyElement TagListView::renderRow(std::size_t row)
                            .minW(0)
                            .flexCol()
                            .gap(2)
-                           .child(at::div().flexCol().lineClamp(1).whitespaceNowrap().textSize(m_look.textSize).fontMedium().child(
-                                   matchedText(nested ? d.leaf : d.display, nested ? QVariantList() : d.matches, match, 1)))
-                           .child(at::div().flexCol().lineClamp(1).whitespaceNowrap().textSize(m_look.smallSize).textColor(m_look.muted).child(
-                                   at::text(u16View(subtitle(d)))))
+                           .child(at::div()
+                                          .flexCol()
+                                          .lineClamp(1)
+                                          .whitespaceNowrap()
+                                          .textSize(m_look.textSize)
+                                          .fontMedium()
+                                          .child(matchedText(nested ? d.leaf : d.display,
+                                                             nested ? QVariantList() : d.matches, match, 1)))
+                           .child(at::div()
+                                          .flexCol()
+                                          .lineClamp(1)
+                                          .whitespaceNowrap()
+                                          .textSize(m_look.smallSize)
+                                          .textColor(m_look.muted)
+                                          .child(at::text(u16View(subtitle(d)))))
                            .child(tracker(r, Part::Title)))
             .child(trailing(r, d, current))
             .child(tracker(r, Part::Row));
@@ -177,7 +193,9 @@ at::Div TagListView::rowFrame(int row, const RowData &d, bool current, bool nest
             })
             .active([look = m_look.pressed](at::Style &s) { s.background = at::Background::solid(look); })
             .cursorPointer()
-            .onClick([self, tag](const at::ClickEvent &, at::Window &, at::App &) { self->act(u"open"_s, {{u"tag"_s, tag}}); });
+            .onClick([self, tag](const at::ClickEvent &, at::Window &, at::App &) {
+                self->act(u"open"_s, {{u"tag"_s, tag}});
+            });
 }
 
 // The new look's tag (DESIGN.md "Rows"): a guide under each ancestor's "#" (nested), the "#" in ink
@@ -199,8 +217,13 @@ at::AnyElement TagListView::newLookRow(int row, const RowData &d, bool current, 
                                       .w(1)
                                       .bg(m_look.guide));
     at::Div title = at::div().relative().flex1().minW(0).flexRow().itemsCenter().gap(8).child(
-            at::div().minW(0).flexCol().lineClamp(1).whitespaceNowrap().textSize(m_look.textSize).child(
-                    matchedText(name, nested ? QVariantList() : d.matches, match, 1)));
+            at::div()
+                    .minW(0)
+                    .flexCol()
+                    .lineClamp(1)
+                    .whitespaceNowrap()
+                    .textSize(m_look.textSize)
+                    .child(matchedText(name, nested ? QVariantList() : d.matches, match, 1)));
     if (!d.pageTitle.isEmpty() && d.pageTitle.toLower() != d.leaf.toLower())
         std::move(title).child(at::div()
                                        .flex1()

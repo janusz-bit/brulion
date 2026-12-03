@@ -40,8 +40,7 @@ public:
     // The rects of the subtree laid out for this fingerprint in this space (in the engine's walk
     // order), or nullptr.
     const std::vector<NodeLayout> *find(const Fingerprint &print, AvailableSpace width, AvailableSpace height);
-    void store(const Fingerprint &print, AvailableSpace width, AvailableSpace height,
-               std::vector<NodeLayout> layouts);
+    void store(const Fingerprint &print, AvailableSpace width, AvailableSpace height, std::vector<NodeLayout> layouts);
     // A frame ended: what it did not use goes.
     void endFrame();
 

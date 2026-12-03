@@ -2107,10 +2107,11 @@ QString sameAsFresh(LayoutEngine &memo, const std::vector<NodeId> &nodes, Layout
 void TestAtramentLayout::memoMissesEveryStyleField_data()
 {
     QTest::addColumn<int>("field");
-    const char *names[] = {"display", "position", "flexDirection", "flexWrap", "justifyContent", "alignItems",
-                           "alignSelf", "alignContent", "flexGrow", "flexShrink", "flexBasis", "width", "height",
-                           "minWidth", "minHeight", "maxWidth", "maxHeight", "aspectRatio", "margin", "padding",
-                           "border", "rowGap", "columnGap", "inset", "overflowX", "overflowY", "-0 for +0"};
+    const char *names[] = {"display",   "position",     "flexDirection", "flexWrap",   "justifyContent", "alignItems",
+                           "alignSelf", "alignContent", "flexGrow",      "flexShrink", "flexBasis",      "width",
+                           "height",    "minWidth",     "minHeight",     "maxWidth",   "maxHeight",      "aspectRatio",
+                           "margin",    "padding",      "border",        "rowGap",     "columnGap",      "inset",
+                           "overflowX", "overflowY",    "-0 for +0"};
     for (int i = 0; i < int(std::size(names)); ++i)
         QTest::newRow(names[i]) << i;
 }
@@ -2149,7 +2150,10 @@ void TestAtramentLayout::memoMissesEveryStyleField()
     case 23: changed.inset.left = px(8); break;
     case 24: changed.overflowX = Overflow::Hidden; break;
     case 25: changed.overflowY = Overflow::Scroll; break;
-    case 26: changed.margin.left = px(1); changed.padding.top = -0.0f; break; // equal: kept
+    case 26:
+        changed.margin.left = px(1);
+        changed.padding.top = -0.0f;
+        break; // equal: kept
     default: QFAIL("no such field");
     }
     LayoutEngine e;
@@ -2220,10 +2224,9 @@ void TestAtramentLayout::memoNeverKeepsALeafWithoutKey()
     float pictureHeight = 20;
     for (int frame = 0; frame < 3; ++frame) {
         e.clear();
-        const NodeId picture = e.newLeaf({}, [&pictureHeight](std::optional<float>, std::optional<float>,
-                                                              AvailableSpace, AvailableSpace) {
-            return Size{40, pictureHeight};
-        });
+        const NodeId picture =
+                e.newLeaf({}, [&pictureHeight](std::optional<float>, std::optional<float>, AvailableSpace,
+                                               AvailableSpace) { return Size{40, pictureHeight}; });
         const NodeId label = e.newLeaf(S().h(10), words({30}), 3);
         const NodeId root = node(e, S().col().w(100), {picture, label});
         e.compute(root, Size{300, 300});

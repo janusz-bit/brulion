@@ -287,7 +287,8 @@ static GraphLook newLookOf(GraphLook look, bool on)
 void TestAtramentGraph::newLookDotsTodayAndLit()
 {
     Harness h;
-    h.view.update(h.app, [](LinkGraphView &v, at::Context<LinkGraphView> &cx) { v.setLook(newLookOf(v.look(), true), cx); });
+    h.view.update(h.app,
+                  [](LinkGraphView &v, at::Context<LinkGraphView> &cx) { v.setLook(newLookOf(v.look(), true), cx); });
     h.tw.settle();
     const GraphLook &look = h.graph().look();
     QCOMPARE(h.quads(look.today), 1); // (the journal of 2026-10-15)
@@ -300,7 +301,8 @@ void TestAtramentGraph::newLookDotsTodayAndLit()
     for (const at::Primitive &p : h.tw.lastScene()->primitives())
         if (const auto *q = std::get_if<at::Quad>(&p); q && q->background.color == look.background)
             ringed = ringed
-                     || (std::abs(q->bounds.width() - a.width() - 3) <= 1 && std::abs(q->bounds.height() - a.height() - 3) <= 1
+                     || (std::abs(q->bounds.width() - a.width() - 3) <= 1
+                         && std::abs(q->bounds.height() - a.height() - 3) <= 1
                          && std::abs(q->bounds.center().x - a.center().x) <= 0.5f
                          && std::abs(q->bounds.center().y - a.center().y) <= 0.5f);
     QVERIFY(ringed); // (1.5 px of Ground on each side, centred)
@@ -331,7 +333,9 @@ void TestAtramentGraph::oldLookUnchanged()
 {
     Harness before;
     Harness after;
-    after.view.update(after.app, [](LinkGraphView &v, at::Context<LinkGraphView> &cx) { v.setLook(newLookOf(v.look(), false), cx); });
+    after.view.update(after.app, [](LinkGraphView &v, at::Context<LinkGraphView> &cx) {
+        v.setLook(newLookOf(v.look(), false), cx);
+    });
     after.tw.settle();
     QVERIFY(before.tw.lastScene()->primitives() == after.tw.lastScene()->primitives());
     for (Harness *h : {&before, &after}) {

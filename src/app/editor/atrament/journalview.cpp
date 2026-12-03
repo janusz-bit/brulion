@@ -1159,7 +1159,7 @@ bool JournalView::reachedPendingBlock() const
 {
     // The same block at the top, the same px into it — the block alone is not the place.
     return m_topBlock.date == m_pendingPlace->date && m_topBlock.block == m_pendingPlace->block
-            && std::abs(m_topBlock.intoBlock - m_pendingPlace->intoBlock) < kSamePlace;
+           && std::abs(m_topBlock.intoBlock - m_pendingPlace->intoBlock) < kSamePlace;
 }
 
 bool JournalView::landOnBlock(int row, at::Window &window)

@@ -260,8 +260,8 @@ at::AnyElement PagesView::wideColumns(int row, const RowData &d, at::Color match
             .child(column(row, Part::Folder, c.folder, shownFolder(d.folder, m_look.folderNames), m_look.muted))
             // (The new look: the change and the backlinks in meta.)
             .child(column(row, Part::Modified, c.modified, d.modified, m_look.muted, false, m_look.newLook))
-            .child(column(row, Part::Backlinks, c.backlinks, backlinksText(d), d.backlinks > 0 ? m_look.text : m_look.faint,
-                          true, m_look.newLook))
+            .child(column(row, Part::Backlinks, c.backlinks, backlinksText(d),
+                          d.backlinks > 0 ? m_look.text : m_look.faint, true, m_look.newLook))
             .child(column(row, Part::Tags, c.tags, tagsText(d.tags), m_look.tag));
 }
 
@@ -272,7 +272,8 @@ at::Div PagesView::meta(at::Div &&e) const
     return std::move(e)
             .textSize(m_look.metaSize)
             .textColor(m_look.faint)
-            .when(!m_look.metaFamily.empty(), [this](at::Div &&d) { return std::move(d).fontFamily(m_look.metaFamily); });
+            .when(!m_look.metaFamily.empty(),
+                  [this](at::Div &&d) { return std::move(d).fontFamily(m_look.metaFamily); });
 }
 
 // Narrow: the title over one line of details (the new look: the last change at the title's line's
@@ -330,20 +331,20 @@ at::AnyElement PagesView::titleLine(int row, const RowData &d, at::Color match, 
 }
 
 // A fixed column: its text on one line, cut at its width with "…" (`inMeta`: in meta).
-at::AnyElement PagesView::column(int row, Part part, float width, const QString &text, at::Color colour, bool alignRight,
-                                 bool inMeta)
+at::AnyElement PagesView::column(int row, Part part, float width, const QString &text, at::Color colour,
+                                 bool alignRight, bool inMeta)
 {
     at::Div cell = at::div()
-            .relative()
-            .w(width)
-            .flexShrink0()
-            .pr(alignRight ? 16 : 12)
-            .when(alignRight, [](at::Div &&d) { return std::move(d).textRight(); })
-            .textSize(part == Part::Tags ? m_look.smallSize : m_look.textSize)
-            .textColor(colour)
-            .flexCol() // (the text as wide as the column: cut there with "…")
-            .lineClamp(1)
-            .whitespaceNowrap();
+                           .relative()
+                           .w(width)
+                           .flexShrink0()
+                           .pr(alignRight ? 16 : 12)
+                           .when(alignRight, [](at::Div &&d) { return std::move(d).textRight(); })
+                           .textSize(part == Part::Tags ? m_look.smallSize : m_look.textSize)
+                           .textColor(colour)
+                           .flexCol() // (the text as wide as the column: cut there with "…")
+                           .lineClamp(1)
+                           .whitespaceNowrap();
     return (inMeta ? meta(std::move(cell)) : std::move(cell)).child(at::text(u16View(text))).child(tracker(row, part));
 }
 
@@ -393,7 +394,9 @@ at::AnyElement PagesView::folderRow(const QVariantMap &folder)
             .cursorPointer()
             .role(at::Role::ListItem)
             .ariaLabel(u16View(name + u", "_s + viewWords("%n page(s)", pages)))
-            .onClick([self, path](const at::ClickEvent &, at::Window &, at::App &) { self->act(u"folder"_s, {{u"path"_s, path}}); })
+            .onClick([self, path](const at::ClickEvent &, at::Window &, at::App &) {
+                self->act(u"folder"_s, {{u"path"_s, path}});
+            })
             .onMouseDown(at::MouseButton::Right,
                          [menu](const at::MouseDownEvent &e, at::Window &w, at::App &) {
                              menu(e.position);

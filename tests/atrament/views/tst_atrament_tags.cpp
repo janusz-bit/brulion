@@ -274,13 +274,13 @@ void TestAtramentTags::newLookRows()
     const TagsLook &look = h.tags().look();
     QCOMPARE(h.tags().drawnRows(), 3);
     const QString dump = h.dump();
-    for (const QString &item : {u"listItem \"Praca, 5 note(s), 12\""_s,
-                                u"listItem \"Praca/projekt, 2 note(s) · → Projekty firmy, 4\""_s,
-                                u"listItem \"zakupy, 1 note(s), 1\""_s})
+    for (const QString &item :
+         {u"listItem \"Praca, 5 note(s), 12\""_s, u"listItem \"Praca/projekt, 2 note(s) · → Projekty firmy, 4\""_s,
+          u"listItem \"zakupy, 1 note(s), 1\""_s})
         QVERIFY2(dump.contains(item), qPrintable(item + u" in "_s + dump));
     QCOMPARE(h.quads(look.badge), 0);
     QCOMPARE(h.glyphs(look.badgeText), 0);
-    QCOMPARE(h.glyphs(look.tag), 0); // (the "#" in ink faint)
+    QCOMPARE(h.glyphs(look.tag), 0);   // (the "#" in ink faint)
     QCOMPARE(h.glyphs(look.match), 2); // ("Pr")
     // The count in meta, its line's end before the overview's button; the name and the count on
     // one line.
@@ -294,7 +294,8 @@ void TestAtramentTags::newLookRows()
         const at::Rect r = h.part(row, TagListView::Part::Row);
         int n = 0;
         for (const at::Primitive &p : h.tw.lastScene()->primitives())
-            if (const auto *g = std::get_if<at::MonochromeSprite>(&p); g && g->color == look.muted && r.contains(g->bounds.center()))
+            if (const auto *g = std::get_if<at::MonochromeSprite>(&p);
+                g && g->color == look.muted && r.contains(g->bounds.center()))
                 ++n;
         return n;
     };

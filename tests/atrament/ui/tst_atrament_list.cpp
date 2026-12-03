@@ -929,8 +929,14 @@ void TestAtramentList::rowsKeepTheirLayoutAcrossFrames()
     sameScenes();
     // A new width: every row shown laid out again.
     before = stats();
-    a.update(kept.app, [](Paragraphs &p, Context<Paragraphs> &cx) { p.width = 120; cx.notify(); });
-    b.update(fresh.app, [](Paragraphs &p, Context<Paragraphs> &cx) { p.width = 120; cx.notify(); });
+    a.update(kept.app, [](Paragraphs &p, Context<Paragraphs> &cx) {
+        p.width = 120;
+        cx.notify();
+    });
+    b.update(fresh.app, [](Paragraphs &p, Context<Paragraphs> &cx) {
+        p.width = 120;
+        cx.notify();
+    });
     kept.tw.settle();
     fresh.tw.settle();
     QVERIFY(stats().misses >= before.misses + 5);
@@ -944,8 +950,14 @@ void TestAtramentList::rowsKeepTheirLayoutAcrossFrames()
     sameScenes();
     // Another text size (what rem would change): the texts' runs differ, every row laid out again.
     before = stats();
-    a.update(kept.app, [](Paragraphs &p, Context<Paragraphs> &cx) { p.textSize = 20; cx.notify(); });
-    b.update(fresh.app, [](Paragraphs &p, Context<Paragraphs> &cx) { p.textSize = 20; cx.notify(); });
+    a.update(kept.app, [](Paragraphs &p, Context<Paragraphs> &cx) {
+        p.textSize = 20;
+        cx.notify();
+    });
+    b.update(fresh.app, [](Paragraphs &p, Context<Paragraphs> &cx) {
+        p.textSize = 20;
+        cx.notify();
+    });
     kept.tw.settle();
     fresh.tw.settle();
     QVERIFY(stats().misses > before.misses);

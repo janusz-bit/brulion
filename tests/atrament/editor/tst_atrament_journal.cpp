@@ -1191,7 +1191,8 @@ namespace {
 float blockTopInDay1(Harness &h, int block)
 {
     for (float y = 0; y < 600; y += 6) {
-        h.journal.update(h.app, [&](JournalView &j, at::Context<JournalView> &cx) { j.restoreViewState({dayDate(1), y}, cx); });
+        h.journal.update(
+                h.app, [&](JournalView &j, at::Context<JournalView> &cx) { j.restoreViewState({dayDate(1), y}, cx); });
         h.tw.settle();
         h.tw.draw();
         const JournalView::ViewState s = h.view().viewState();
@@ -1213,7 +1214,8 @@ void TestAtramentJournal::placeAtABlocksTop()
     h.tw.settle();
     const float top = blockTopInDay1(h, 2);
     QVERIFY(top > 0);
-    h.journal.update(h.app, [&](JournalView &j, at::Context<JournalView> &cx) { j.restoreViewState({dayDate(1), top}, cx); });
+    h.journal.update(h.app,
+                     [&](JournalView &j, at::Context<JournalView> &cx) { j.restoreViewState({dayDate(1), top}, cx); });
     h.tw.settle();
     h.tw.draw();
     const JournalView::ViewState s = h.view().viewState();
@@ -1243,7 +1245,8 @@ void TestAtramentJournal::landedRestoreAsksNoMoreFrames()
     h.tw.settle();
     const float top = blockTopInDay1(h, 1);
     QVERIFY(top > 0);
-    h.journal.update(h.app, [&](JournalView &j, at::Context<JournalView> &cx) { j.restoreViewState({dayDate(4), 0}, cx); });
+    h.journal.update(h.app,
+                     [&](JournalView &j, at::Context<JournalView> &cx) { j.restoreViewState({dayDate(4), 0}, cx); });
     h.tw.settle();
     const JournalView::ViewState place{dayDate(1), top + 14, block, 14};
     h.journal.update(h.app, [&](JournalView &j, at::Context<JournalView> &cx) { j.restoreViewState(place, cx); });

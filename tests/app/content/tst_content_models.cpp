@@ -729,9 +729,9 @@ private Q_SLOTS:
         // A canvas (or any page the index lists that is not Markdown) has its last change too: the
         // list reads every listed path's stat, not only the Markdown files'.
         auto ws = open({
-                { u"Łąka.md"_s, u"- [[Plan remontu.canvas]]\n"_s },
-                { u"Projekty/Plan remontu.canvas"_s,
-                  u"{\"nodes\":[{\"id\":\"a\",\"type\":\"text\",\"text\":\"Ściany\",\"x\":0,\"y\":0,\"width\":100,\"height\":60}],\"edges\":[]}"_s },
+                {u"Łąka.md"_s, u"- [[Plan remontu.canvas]]\n"_s},
+                {u"Projekty/Plan remontu.canvas"_s,
+                 u"{\"nodes\":[{\"id\":\"a\",\"type\":\"text\",\"text\":\"Ściany\",\"x\":0,\"y\":0,\"width\":100,\"height\":60}],\"edges\":[]}"_s},
         });
         PageListModel model;
         model.setWorkspace(ws.get());
@@ -740,7 +740,8 @@ private Q_SLOTS:
         QVERIFY2(paths.contains(u"Projekty/Plan remontu.canvas"_s), qPrintable(paths.join(u", "_s)));
         for (int row = 0; row < model.rowCount(); ++row) {
             QVERIFY2(value(model, row, "modified").toLongLong() > 0, qPrintable(value(model, row, "path").toString()));
-            QVERIFY2(!value(model, row, "modifiedLabel").toString().isEmpty(), qPrintable(value(model, row, "path").toString()));
+            QVERIFY2(!value(model, row, "modifiedLabel").toString().isEmpty(),
+                     qPrintable(value(model, row, "path").toString()));
         }
     }
 

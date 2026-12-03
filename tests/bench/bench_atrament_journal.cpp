@@ -212,9 +212,8 @@ void BenchAtramentJournal::longDay()
 void BenchAtramentJournal::shortDaysGap()
 {
     Harness h;
-    h.journal.update(h.app, [](JournalView &j, at::Context<JournalView> &cx) {
-        j.scrollToDay(2, at::ListPosition::Start, cx);
-    });
+    h.journal.update(
+            h.app, [](JournalView &j, at::Context<JournalView> &cx) { j.scrollToDay(2, at::ListPosition::Start, cx); });
     h.tw.settle();
     std::vector<double> ms;
     for (int pass = 0; pass < 20; ++pass) {
