@@ -250,6 +250,12 @@ void TestAtramentWaylandSway::appIdNamesTheWindow()
     QVERIFY(f.until([&] { return f.sway.windowRect(u"brulion-atrament"_s).has_value(); }));
     std::unique_ptr<PlatformWindow> named =
             f.platform->openWindow({u"Brulion — próba", {300, 200}, "io.github.januszbit.brulion.test"});
+    // The app — with its window over `named` — goes before `named` does, as the fixture's own
+    // window goes before its platform's (a Window outliving its platform window writes into it).
+    const auto appFirst = qScopeGuard([&f] {
+        f.view = {};
+        f.app.reset();
+    });
     // (Shown once it has a frame: the same view drawn into it.)
     f.app->openWindow(*named, f.app->newEntity<View>());
     QVERIFY(f.until([&] { return f.sway.windowRect(u"io.github.januszbit.brulion.test"_s).has_value(); }));
