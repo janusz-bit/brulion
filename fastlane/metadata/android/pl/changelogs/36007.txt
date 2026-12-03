@@ -1,0 +1,9 @@
+Nowości w 0.36.7:
+• Znowu rysowane przez Qt
+• Agenci w nowym wyglądzie
+• Wszystkie Twoje urządzenia w Agentach
+• Model na urządzeniu lepiej czyta długie strony
+• Więcej nowego wyglądu
+• Poprawka z telefonu
+
+Pełny opis: https://github.com/janusz-bit/brulion/releases/tag/v0.36.7
