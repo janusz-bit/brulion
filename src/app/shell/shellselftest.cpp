@@ -11336,8 +11336,12 @@ void checkAppearance(QQmlApplicationEngine *engine, QQuickWindow *window, AppCon
         const QPointer<QQuickItem> target(item);
         QPointF at;
         if (!steadyItem(window, [&target] { return target.data(); }, &at)) {
-            std::fprintf(stderr, "selftest: %s did not stay put (at %.1f, %.1f)\n",
-                         target ? qPrintable(target->objectName()) : "an item gone meanwhile", at.x(), at.y());
+            // (Which item a press there reaches instead: a tooltip, a popup or a panel over it.)
+            QQuickItem *over = at.x() >= 0 ? uidriver::pressTargetAt(window, at) : nullptr;
+            std::fprintf(stderr, "selftest: %s did not stay put (at %.1f, %.1f; a press there reaches %s %s)\n",
+                         target ? qPrintable(target->objectName()) : "an item gone meanwhile", at.x(), at.y(),
+                         over ? over->metaObject()->className() : "nothing",
+                         over ? qPrintable(over->objectName()) : "");
             return false;
         }
         tapOrClick(window, at, touch);
