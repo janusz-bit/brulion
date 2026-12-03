@@ -28,8 +28,9 @@
 #include "vault/vault.h"
 #include "vault/vaultconfig.h"
 
+#include "testtiming.h"
+
 #include <QDir>
-#include <QElapsedTimer>
 #include <QFile>
 #include <QSet>
 #include <QTemporaryDir>
@@ -104,7 +105,7 @@ class TestExtensionsFlashcards : public QObject
         options.updateIndex = true;
         m_host = std::make_unique<NotebookHost>(*m_vault, *m_index, options);
         m_engine = std::make_unique<Engine>();
-        if (!m_engine->start(m_host.get(), Limits{2000 * BRULION_TEST_SLOWDOWN, 64ll << 20}))
+        if (!m_engine->start(m_host.get(), Limits{test::kRoomyMs, 64ll << 20}))
             return false;
         const Result loaded = m_engine->load(builtinExtension(kCards));
         if (!loaded.ok())
@@ -1484,7 +1485,9 @@ private Q_SLOTS:
             files.insert(u"Talie/%1.md"_s.arg(p), note);
         }
         QVERIFY(open(files));
-        QElapsedTimer timer;
+        // Within the app's time limit (Limits::timeoutMs) of work: the CPU time of this thread,
+        // where the engine runs, not a wall clock a stalled runner moves on.
+        test::CpuTimer timer;
         timer.start();
         const QVariantMap n = command(u"count"_s);
         const qint64 first = timer.elapsed();
@@ -1498,6 +1501,8 @@ private Q_SLOTS:
         const qint64 again = timer.elapsed();
         QVERIFY(!firstOfType(render(u"decks"_s), u"stats"_s).isEmpty());
         qInfo("5000 cards counted in %lld ms, again after another note changed in %lld ms", first, again);
+        QVERIFY2(first < Limits{}.timeoutMs * BRULION_TEST_SLOWDOWN, qPrintable(QString::number(first)));
+        QVERIFY2(again < Limits{}.timeoutMs * BRULION_TEST_SLOWDOWN, qPrintable(QString::number(again)));
     }
 };
 

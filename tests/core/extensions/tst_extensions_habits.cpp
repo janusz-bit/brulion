@@ -22,8 +22,9 @@
 #include "index/vaultindex.h"
 #include "vault/vault.h"
 
+#include "testtiming.h"
+
 #include <QDir>
-#include <QElapsedTimer>
 #include <QFile>
 #include <QTemporaryDir>
 #include <QTest>
@@ -150,7 +151,7 @@ class TestExtensionsHabits : public QObject
         options.updateIndex = true;
         m_host = std::make_unique<NotebookHost>(*m_vault, *m_index, options);
         m_engine = std::make_unique<Engine>();
-        if (!m_engine->start(m_host.get(), Limits{2000 * BRULION_TEST_SLOWDOWN, 64ll << 20}))
+        if (!m_engine->start(m_host.get(), Limits{test::kRoomyMs, 64ll << 20}))
             return false;
         const Result loaded = m_engine->load(builtinExtension(u"nawyki"_s));
         if (!loaded.ok())
@@ -1525,7 +1526,8 @@ private Q_SLOTS:
         const QDate last = first.addDays(1999);
         m_now = QDateTime(last, QTime(21, 0));
         QVERIFY(open(files));
-        QElapsedTimer timer;
+        // The CPU time of this thread, where the engine runs: a stalled runner does not move it.
+        test::CpuTimer timer;
         timer.start();
         const QVariantMap view = render();
         const qint64 firstRender = timer.restart();
