@@ -309,3 +309,7 @@ void PdfThumbnails::schedulePrune()
 }
 
 } // namespace brulion::pdfview
+
+// Its moc here, not in brulion_pdfview's one moc file, which the app's entry would link for any of the
+// library's QObjects (docs/ATRAMENT.md, E1).
+#include "moc_pdfthumbnails.cpp"

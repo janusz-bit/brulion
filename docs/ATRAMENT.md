@@ -3782,7 +3782,9 @@ another app) through `platform/openurl.h` (`openUrl`, an opener installed: QDesk
 app, `platform/qturlopener.h`; in the entry Atrament's `Platform::openUrl` — xdg-open started detached
 on Linux (`freedesktop/launch.h`), ShellExecute on Windows, `ACTION_VIEW` on Android, a new tab without
 an opener in the browser; none in tests, which open nothing) — 74 → 73, QDesktopServices gone. What is
-left: pictures (QImage, its reader and writer, QPainter: cut 3).
+left: pictures (QImage, its reader and writer, QPainter: cut 3). `brulion_pdfview`'s classes keep
+their moc in their own files (E1): the thumbnails the Workspace makes no longer bring the PDF viewer's
+page pictures (`pdfpagepictures`, `pdfpicture`) — 773 → 770 objects linked, two picture users fewer.
 Next by the same
 measure: the moc files of brulion_content (→ PageTools → Workspace), brulion_pdfview (→ the PDF
 viewer's model), core sync, backup and github.
