@@ -3811,10 +3811,17 @@ test against QImage's results:
    move over one by one (PDFium's pages go straight into pixels). First (2026-12-03): a picture
    pasted into a page or the AI chat comes from the clipboard as PNG (`Clipboard::imagePng`: the
    Qt app's encodes QMimeData's QImage, the entry's has none) — 73 → 68 symbols.
-4. *Linux's decoder* for Atrament's own platforms (`decodeImage` on Wayland and X11, none today):
-   Wuffs (memory-safe decoders in one C file: PNG, JPEG, GIF, BMP, lossless WebP) or the system's
-   libpng / libjpeg-turbo / libwebp, which Qt's own plugins use — chosen by measuring both
-   (notes come from anywhere: a decoder of untrusted bytes is the security boundary).
+4. *Linux's decoder* for Atrament's own platforms (done 2026-12-03: `freedesktop/imagedecode.h`,
+   `decodeImage` on Wayland and X11): the system's libpng (the simplified reader; a 16-bit file
+   without gAMA taken as sRGB, as Qt and browsers take it), libjpeg-turbo (decoded at the smallest
+   eighth that keeps the side asked, Adobe's CMYK, the first EXIF segment's orientation) and libwebp
+   (scaled by its own rescaler; an animation left to the caller), each where pkg-config finds it —
+   the libraries Qt's own plugins decode with on Linux, so untrusted notes meet the same code as in
+   the Qt app (Wuffs, memory-safe, was the other candidate: no lossy WebP, a vendored decoder to
+   keep up to date). At most 256 MB of pixels (Qt's allocation limit): a header claiming more costs
+   nothing. `tst_atrament_imagedecode` against QImage: PNG of every kind exactly, JPEG in the eight
+   orientations and fitted, WebP lossy and lossless, prefixes and broken bytes, eight threads at
+   once; valgrind-clean. GIF stays QImageReader's in the picture cache (its animations too).
 
 Then the entry's QtGui is none: `tst_atrament_m4gate` enforces QtGui's absence on Linux.
 Next by the same

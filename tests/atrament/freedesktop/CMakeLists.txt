@@ -7,6 +7,10 @@ brulion_add_test(tst_atrament_mimedata SOURCES tst_atrament_mimedata.cpp LIBS br
 brulion_add_test(tst_atrament_eventloop SOURCES tst_atrament_eventloop.cpp LIBS brulion_atrament_freedesktop)
 # Programs started detached (xdg-open for Platform::openUrl): arguments as given, no child left.
 brulion_add_test(tst_atrament_launch SOURCES tst_atrament_launch.cpp LIBS brulion_atrament_freedesktop)
+# Pictures decoded by the system's libraries (imagedecode.h) against QImage's decoding: QtGui in
+# this test only.
+find_package(Qt6 REQUIRED COMPONENTS Gui)
+brulion_add_test(tst_atrament_imagedecode SOURCES tst_atrament_imagedecode.cpp LIBS brulion_atrament_freedesktop Qt6::Gui)
 # Qt's loop as that loop's rounds (the app's entry): timers, socket notifiers, posted events.
 if(TARGET brulion_atrament_qtloophost)
     brulion_add_test(tst_atrament_qtdispatcher SOURCES tst_atrament_qtdispatcher.cpp LIBS brulion_atrament_qtloophost)

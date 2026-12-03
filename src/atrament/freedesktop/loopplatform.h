@@ -7,6 +7,7 @@
 #include "freedesktop/atspi.h"
 #endif
 #include "freedesktop/eventloop.h"
+#include "freedesktop/imagedecode.h"
 #include "freedesktop/launch.h"
 #include "ui/platform.h"
 
@@ -34,6 +35,11 @@ public:
     std::chrono::steady_clock::time_point now() const override { return std::chrono::steady_clock::now(); }
     // xdg-open's app for the URL (launch.h).
     bool openUrl(const std::string &url) override { return openWithXdgOpen(url); }
+    // The system's libpng, libjpeg-turbo and libwebp (imagedecode.h), from any thread.
+    std::optional<DecodedImage> decodeImage(std::span<const std::uint8_t> bytes, int maxSide) override
+    {
+        return decodeWithSystemLibraries(bytes, maxSide);
+    }
 
     // The loop: the display's events, posted tasks and due timers, until every window opened is
     // closed (its exit code: 0) or the connection is lost (1).

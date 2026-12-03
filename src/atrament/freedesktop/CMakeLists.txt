@@ -14,9 +14,24 @@ if(NOT ATRAMENT_XKB_FOUND)
     return()
 endif()
 brulion_add_atrament_module(freedesktop
-    SOURCES appearance.cpp appearance.h eventloop.cpp eventloop.h imeedit.cpp imeedit.h launch.cpp launch.h loopplatform.h mimedata.cpp mimedata.h xkbinput.cpp xkbinput.h
+    SOURCES appearance.cpp appearance.h eventloop.cpp eventloop.h imagedecode.cpp imagedecode.h imeedit.cpp imeedit.h launch.cpp launch.h loopplatform.h mimedata.cpp mimedata.h xkbinput.cpp xkbinput.h
     DEPS ui raster
     LIBS PkgConfig::ATRAMENT_XKB)
+# Pictures decoded by the system's libpng, libjpeg(-turbo) and libwebp (imagedecode.h: the
+# platforms' decodeImage), each where it is found — Qt's image plugins use the same libraries.
+foreach(_lib png:libpng jpeg:libjpeg webp:libwebp)
+    string(REPLACE ":" ";" _pair "${_lib}")
+    list(GET _pair 0 _name)
+    list(GET _pair 1 _module)
+    string(TOUPPER "${_name}" _upper)
+    pkg_check_modules(ATRAMENT_${_upper} QUIET IMPORTED_TARGET ${_module})
+    if(ATRAMENT_${_upper}_FOUND)
+        target_link_libraries(brulion_atrament_freedesktop PRIVATE PkgConfig::ATRAMENT_${_upper})
+        target_compile_definitions(brulion_atrament_freedesktop PRIVATE ATRAMENT_${_upper})
+    else()
+        message(STATUS "Atrament: no ${_module}: its pictures are not decoded by the Linux platforms")
+    endif()
+endforeach()
 # The desktop's appearance from xdg-desktop-portal's settings, where libdbus is found (else the
 # defaults: appearance.h).
 pkg_check_modules(ATRAMENT_DBUS QUIET IMPORTED_TARGET dbus-1)
