@@ -31,3 +31,7 @@ brulion_add_test(tst_acp_remoteterminal SOURCES tst_acp_remoteterminal.cpp LIBS 
 # (odd ones dropped, bounds), and the device's requests (the list, a publication, the inbox's poll,
 # done or refused).
 brulion_add_test(tst_acp_devices SOURCES tst_acp_devices.cpp LIBS brulion_core_acp)
+# A model picker's rows (models.h): providers and names as OpenCode, Claude Code and grouped options
+# give them (malformed ones too), headings only for many models of several providers, folded but the
+# current one's, a click, a search.
+brulion_add_test(tst_acp_models SOURCES tst_acp_models.cpp LIBS brulion_core_acp)

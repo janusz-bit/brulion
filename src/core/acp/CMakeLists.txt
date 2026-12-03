@@ -15,9 +15,11 @@
 # remoteterminal.h: a terminal of a project's thread on another computer, run there for the device.
 # devices.h: the user's devices and their threads — a host's list of devices, a phone's or a
 # browser's conversations published to it, what others ask of them through an inbox, the scopes.
+# models.h: a model picker's rows — the models of many providers (OpenCode's) under their headings.
 brulion_add_core_module(acp
     SOURCES
         acp.h acp.cpp
+        models.h models.cpp
         remote.h remote.cpp
         hostoffer.h hostoffer.cpp
         apptunnel.h apptunnel.cpp
