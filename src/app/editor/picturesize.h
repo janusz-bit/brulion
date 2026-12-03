@@ -21,7 +21,7 @@ class QIODevice;
 
 namespace brulion::editor {
 
-/// Largest SVG / SVGZ file parsed whole for its size.
+/// Largest SVG / SVGZ file parsed whole for its size (the codec's: platform/picturecodec.h).
 inline constexpr qint64 MaxFullSvgBytes = 64 * 1024;
 
 /// The size of the picture in `device` (open for reading, at its start); `fileName` tells SVG

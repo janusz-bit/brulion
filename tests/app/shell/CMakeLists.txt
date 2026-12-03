@@ -50,7 +50,7 @@ target_compile_definitions(tst_shell_appupdates PRIVATE BRULION_UPDATE_CHECK_EXP
 # The model on the device as the app keeps it (localai.h): the chosen model, its download from a
 # local HTTP server and its removal, requests answered on the worker thread by a fake runner.
 brulion_add_test(tst_shell_localai SOURCES tst_localai.cpp LIBS brulion_shell brulion_core_ai Qt6::Network)
-brulion_add_test(tst_shell_workspace SOURCES tst_workspace.cpp LIBS brulion_shell brulion_core_vault brulion_core_markdown)
+brulion_add_test(tst_shell_workspace SOURCES tst_workspace.cpp LIBS brulion_shell brulion_platform brulion_core_vault brulion_core_markdown)
 # Workspace.calendars against an in-memory CalDAV server (tests/core/caldav/fakecaldav.h) and a feed.
 brulion_add_test(tst_shell_workspace_calendars SOURCES tst_workspace_calendars.cpp
     LIBS brulion_shell brulion_caldav_testsupport)

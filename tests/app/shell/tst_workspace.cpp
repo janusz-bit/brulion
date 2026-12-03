@@ -4,6 +4,7 @@
 // index-backed suggestions and block ids, configuration, favourites, recent pages and the
 // sidebar's folder tree; the calendar ranges and queries it keeps caches of.
 #include "foldertreemodel.h"
+#include "qtpicturecodec.h"
 #include "workspace.h"
 
 #include "filesystemtraits.h"
@@ -90,7 +91,12 @@ class TestWorkspace : public QObject {
     }
 
 private Q_SLOTS:
-    void initTestCase() { QVERIFY(m_tmp.isValid()); }
+    void initTestCase()
+    {
+        QVERIFY(m_tmp.isValid());
+        // (The formats the Qt app's codec decodes: platform/picturecodec.h.)
+        brulion::platform::installQtPictureCodec();
+    }
 
     void openAndClose()
     {

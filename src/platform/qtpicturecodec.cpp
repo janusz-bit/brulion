@@ -9,9 +9,11 @@
 #include <QImageWriter>
 #include <QMutex>
 #include <QMutexLocker>
+#include <QXmlStreamReader>
 
 #include <algorithm>
 #include <cstring>
+#include <optional>
 
 namespace brulion::platform {
 
@@ -36,6 +38,69 @@ QImage imageOf(const util::Pixels &pixels)
     for (int y = 0; y < pixels.height; ++y)
         std::memcpy(image.scanLine(y), pixels.at(0, y), std::size_t(pixels.width) * 4);
     return image;
+}
+
+/// A document of the root <svg> element's width, height and viewBox only (nullopt: the file does
+/// not start with an <svg> element, or is not well-formed up to it).
+std::optional<QByteArray> svgRootOnly(QIODevice *device)
+{
+    QXmlStreamReader xml(device);
+    while (!xml.atEnd()) {
+        switch (xml.readNext()) {
+        case QXmlStreamReader::StartElement: {
+            if (xml.name() != QLatin1StringView("svg"))
+                return std::nullopt;
+            const QXmlStreamAttributes attributes = xml.attributes();
+            QString doc = QStringLiteral("<svg xmlns=\"http://www.w3.org/2000/svg\"");
+            for (const QString &name : {QStringLiteral("width"), QStringLiteral("height"), QStringLiteral("viewBox")}) {
+                if (attributes.hasAttribute(name))
+                    doc += u' ' + name
+                           + QStringLiteral("=\"") + attributes.value(name).toString().toHtmlEscaped() + u'"';
+            }
+            doc += QStringLiteral("/>");
+            return doc.toUtf8();
+        }
+        case QXmlStreamReader::Invalid: return std::nullopt;
+        default: break;
+        }
+    }
+    return std::nullopt;
+}
+
+QSize readerSize(QImageReader &reader)
+{
+    const QSize size = reader.size();
+    return size.isValid() && !size.isEmpty() ? size : QSize();
+}
+
+/// readerSize() as the picture is shown: a photo stored sideways (its EXIF orientation a quarter
+/// turn) upright, as the editor's and the picture view's `Image.autoTransform` draw it.
+QSize shownSize(QImageReader &reader)
+{
+    const QSize size = readerSize(reader);
+    return reader.transformation().testFlag(QImageIOHandler::TransformationRotate90) ? size.transposed() : size;
+}
+
+/// An SVG's size by Qt's SVG reader: the root's width, height and viewBox as a document of their
+/// own (a 2.4 MB drawing parsed whole for its size: 0.6 s on a phone-class CPU), the whole document
+/// only when the root leaves the size to the drawing, up to MaxFullSvgBytes.
+QSize svgSize(QIODevice *device)
+{
+    const qint64 start = device->pos();
+    if (std::optional<QByteArray> root = svgRootOnly(device)) {
+        QBuffer buffer(&*root);
+        if (buffer.open(QIODevice::ReadOnly)) {
+            QImageReader reader(&buffer, "svg");
+            // Empty: the size comes from the drawing's bounds (no viewBox, no absolute width and
+            // height) — only the whole document has it.
+            if (const QSize size = readerSize(reader); size.isValid())
+                return size;
+        }
+    }
+    if (device->size() - start > MaxFullSvgBytes || !device->seek(start))
+        return {};
+    QImageReader reader(device, "svg");
+    return readerSize(reader);
 }
 
 // QImageReader's formats as file suffixes name them ("jpg" is its "jpeg").
@@ -72,14 +137,10 @@ public:
         if (!device || !device->isReadable())
             return {};
         const qint64 start = device->pos();
-        QImageReader reader(device, readerFormat(format));
-        reader.setDecideFormatFromContent(true);
-        QSize size = reader.size();
-        if (size.isValid() && reader.transformation().testFlag(QImageIOHandler::TransformationRotate90))
-            size.transpose();
+        const QSize size = sizeFrom(device, readerFormat(format));
         if (!device->isSequential())
             device->seek(start);
-        return size.isValid() && !size.isEmpty() ? size : QSize();
+        return size;
     }
 
     bool canDecode(const QByteArray &format) override
@@ -120,6 +181,31 @@ public:
     }
 
 private:
+    QSize sizeFrom(QIODevice *device, const QByteArray &format)
+    {
+        if (format == "svg")
+            return svgSize(device);
+        if (format == "svgz") {
+            if (device->size() - device->pos() > MaxFullSvgBytes)
+                return {};
+            QImageReader reader(device, "svgz");
+            return readerSize(reader);
+        }
+        // The name's format first, without guessing (guessing asks every image plugin Qt has,
+        // loading them all); a picture whose content is of another format, by its content.
+        if (!format.isEmpty() && canDecode(format)) {
+            const qint64 start = device->pos();
+            QImageReader named(device, format);
+            named.setAutoDetectImageFormat(false);
+            if (named.canRead())
+                return shownSize(named);
+            if (device->isSequential() || !device->seek(start))
+                return {};
+        }
+        QImageReader reader(device);
+        return shownSize(reader);
+    }
+
     QMutex m_mutex;
     QHash<QByteArray, bool> m_known;
 };

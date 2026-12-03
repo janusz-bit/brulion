@@ -14,6 +14,7 @@
 #include "drawingrender.h"
 #include "pdfpageimageprovider.h"
 #include "pdfpages.h"
+#include "qtpicturecodec.h"
 
 #include "drawing/backdrop.h"
 #include "drawing/drawingfile.h"
@@ -450,6 +451,9 @@ class TestDrawingCanvas : public QObject {
     }
 
 private Q_SLOTS:
+    // (Pictures' sizes as the Qt app's codec reads them: platform/picturecodec.h.)
+    void initTestCase() { brulion::platform::installQtPictureCodec(); }
+
     void init()
     {
         window = std::make_unique<QQuickWindow>();

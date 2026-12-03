@@ -4,6 +4,7 @@
 // (QImageReader::supportedImageFormats() loads them all: 53 libraries with KDE's formats).
 // A process of its own: once loaded, a plugin stays.
 #include "picturesize.h"
+#include "qtpicturecodec.h"
 
 #include <QBuffer>
 #include <QFile>
@@ -38,6 +39,9 @@ class TestImagePlugins : public QObject {
     Q_OBJECT
 
 private Q_SLOTS:
+    // (The Qt app's codec asks the plugins: platform/picturecodec.h.)
+    void initTestCase() { brulion::platform::installQtPictureCodec(); }
+
     void onlyThePluginOfTheFormat()
     {
 #ifndef Q_OS_LINUX

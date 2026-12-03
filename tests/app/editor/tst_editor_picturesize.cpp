@@ -3,6 +3,7 @@
 // are compared with Qt's reader on the whole document (units, percentages, viewBox, prologues);
 // a large drawing whose root gives its size is read only at its start.
 #include "picturesize.h"
+#include "qtpicturecodec.h"
 
 #include "drawing/drawing.h"
 #include "drawing/drawingfile.h"
@@ -125,6 +126,8 @@ class TestPictureSize : public QObject {
 private Q_SLOTS:
     void initTestCase()
     {
+        // (The sizes the Qt app's codec reads: platform/picturecodec.h.)
+        brulion::platform::installQtPictureCodec();
         if (!QImageReader::supportedImageFormats().contains("svg"))
             QSKIP("Qt's SVG image format plugin is not available");
     }

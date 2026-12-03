@@ -12,6 +12,10 @@ class QIODevice;
 
 namespace brulion::platform {
 
+/// The largest SVG / SVGZ file a codec parses whole for its size (a root that leaves the size to
+/// the drawing; SVGZ always): beyond it, unknown.
+inline constexpr qint64 MaxFullSvgBytes = 64 * 1024;
+
 /// Pictures decoded and encoded for the C++ that has no QImage (docs/ATRAMENT.md, E5's cut 3, step
 /// 3): the Qt app's codec reads and writes with QImageReader and QImageWriter (every format a Qt
 /// plugin has: platform/qtpicturecodec.h, installed by main.cpp), the app's entry without Qt Quick
@@ -26,8 +30,9 @@ public:
     /// (0: as it is; never enlarged). Null when not decoded.
     virtual util::Pixels decode(QByteArrayView bytes, const QByteArray &format, int maxSide) = 0;
     /// The size it shows at (upright) of the picture `device` holds from its position, for what
-    /// util::readPictureHeader does not read (SVG, TIFF, HEIF…); invalid when not known. The
-    /// position is put back where the device allows.
+    /// util::readPictureHeader does not read (SVG — `format` "svg" or "svgz" —, TIFF, HEIF…);
+    /// invalid when not known. Cheap for any file (the editor asks while it scrolls): an SVG read
+    /// whole only up to MaxFullSvgBytes. The position is put back where the device allows.
     virtual QSize size(QIODevice *device, const QByteArray &format) = 0;
     /// Whether pictures of `format` (a file's suffix, lower case) decode here.
     virtual bool canDecode(const QByteArray &format) = 0;

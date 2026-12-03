@@ -3816,7 +3816,11 @@ test against QImage's results:
    the tests that decode), the entry's over Atrament's `decodeImage`, `decodesImageFormat` (each
    platform's list: the system's libraries on Linux, WIC's own codecs, ImageDecoder's, the
    browser's) and the SVG reader's size, PNG written by miniz (`util::encodedPng`); the AI's
-   pictures (`Workspace::aiPicture`) are its first user — 68 → 67.
+   pictures (`Workspace::aiPicture`) are its first user — 68 → 67. Then the editor's sizes and
+   formats (`editor::pictureSize`, `canDecodePictureFormat`): the header reader first, the rest and
+   SVG by the codec (the Qt app's keeps Qt's SVG rules: the root's width, height and viewBox read
+   alone, the whole document only up to 64 KB), the formats the codec decodes; without a codec (a
+   test or a tool) the formats whose headers Brulion reads — 67 → 64.
 4. *Linux's decoder* for Atrament's own platforms (done 2026-12-03: `freedesktop/imagedecode.h`,
    `decodeImage` on Wayland and X11): the system's libpng (the simplified reader; a 16-bit file
    without gAMA taken as sRGB, as Qt and browsers take it), libjpeg-turbo (decoded at the smallest

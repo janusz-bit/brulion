@@ -3,22 +3,19 @@
 #include "drawing/drawingfile.h"
 #include "drawing/excalidraw.h"
 #include "drawing/svgwrite.h"
+#include "picturecodec.h"
 #include "util/pictureheader.h"
 
-#include <QBuffer>
 #include <QByteArray>
 #include <QDateTime>
 #include <QFile>
 #include <QFileInfo>
 #include <QHash>
-#include <QImageReader>
 #include <QMutex>
 #include <QMutexLocker>
 #include <QSet>
-#include <QXmlStreamReader>
 
 #include <cmath>
-#include <optional>
 
 using namespace Qt::StringLiterals;
 
@@ -29,65 +26,6 @@ namespace {
 bool hasSuffix(const QString &name, QLatin1StringView suffix)
 {
     return name.endsWith(suffix, Qt::CaseInsensitive);
-}
-
-/// A document of the root <svg> element's width, height and viewBox only (nullopt: the file does
-/// not start with an <svg> element, or is not well-formed up to it).
-std::optional<QByteArray> svgRootOnly(QIODevice *device)
-{
-    QXmlStreamReader xml(device);
-    while (!xml.atEnd()) {
-        switch (xml.readNext()) {
-        case QXmlStreamReader::StartElement: {
-            if (xml.name() != u"svg")
-                return std::nullopt;
-            const QXmlStreamAttributes attributes = xml.attributes();
-            QString doc = u"<svg xmlns=\"http://www.w3.org/2000/svg\""_s;
-            for (const QString &name : {u"width"_s, u"height"_s, u"viewBox"_s}) {
-                if (attributes.hasAttribute(name))
-                    doc += u' ' + name + u"=\""_s + attributes.value(name).toString().toHtmlEscaped() + u'"';
-            }
-            doc += u"/>"_s;
-            return doc.toUtf8();
-        }
-        case QXmlStreamReader::Invalid: return std::nullopt;
-        default: break;
-        }
-    }
-    return std::nullopt;
-}
-
-QSize readerSize(QImageReader &reader)
-{
-    const QSize size = reader.size();
-    return size.isValid() && !size.isEmpty() ? size : QSize();
-}
-
-/// readerSize() as the picture is shown: a photo stored sideways (its EXIF orientation a quarter
-/// turn) upright, as the editor's and the picture view's `Image.autoTransform` draw it.
-QSize shownSize(QImageReader &reader)
-{
-    const QSize size = readerSize(reader);
-    return reader.transformation().testFlag(QImageIOHandler::TransformationRotate90) ? size.transposed() : size;
-}
-
-QSize svgSize(QIODevice *device)
-{
-    const qint64 start = device->pos();
-    if (std::optional<QByteArray> root = svgRootOnly(device)) {
-        QBuffer buffer(&*root);
-        if (buffer.open(QIODevice::ReadOnly)) {
-            QImageReader reader(&buffer, "svg");
-            // Empty: the size comes from the drawing's bounds (no viewBox, no absolute width and
-            // height) — only the whole document has it.
-            if (const QSize size = readerSize(reader); size.isValid())
-                return size;
-        }
-    }
-    if (device->size() - start > MaxFullSvgBytes || !device->seek(start))
-        return {};
-    QImageReader reader(device, "svg");
-    return readerSize(reader);
 }
 
 /// What was read from local files, per file, while its modification time and size stay the same
@@ -132,32 +70,17 @@ QSize pictureSize(QIODevice *device, const QString &fileName)
 {
     if (!device || !device->isReadable())
         return {};
-    if (hasSuffix(fileName, ".svg"_L1))
-        return svgSize(device);
-    if (hasSuffix(fileName, ".svgz"_L1)) {
-        if (device->size() - device->pos() > MaxFullSvgBytes)
-            return {};
-        QImageReader reader(device, "svgz");
-        return readerSize(reader);
+    // SVG by the app's codec (Qt's SVG reader in the Qt app, Atrament's in the entry).
+    const QByteArray format = pictureFormatName(fileName).toLower().toLatin1();
+    if (format != "svg" && format != "svgz") {
+        // The formats whose headers Brulion reads itself (util/pictureheader.h: PNG, JPEG, GIF,
+        // BMP, WebP), by their content — no image plugin asked.
+        if (const util::PictureHeader header = util::readPictureHeader(device); header.isValid())
+            return QSize(header.shownWidth(), header.shownHeight());
     }
-    // The formats whose headers Brulion reads itself (util/pictureheader.h: PNG, JPEG, GIF, BMP,
-    // WebP), by their content — no image plugin asked.
-    if (const util::PictureHeader header = util::readPictureHeader(device); header.isValid())
-        return QSize(header.shownWidth(), header.shownHeight());
-    // The name's format first, without guessing (guessing asks every image plugin Qt has, loading
-    // them all); a picture whose content is of another format, by its content.
-    if (const QByteArray format = pictureFormatName(fileName).toLower().toLatin1();
-        !format.isEmpty() && canReadImageFormat(format)) {
-        const qint64 start = device->pos();
-        QImageReader named(device, format);
-        named.setAutoDetectImageFormat(false);
-        if (named.canRead())
-            return shownSize(named);
-        if (device->isSequential() || !device->seek(start))
-            return {};
-    }
-    QImageReader reader(device);
-    return shownSize(reader);
+    // Any other by the app's codec (platform/picturecodec.h: QImageReader's plugins in the Qt app).
+    const std::shared_ptr<platform::PictureCodec> codec = platform::pictureCodec();
+    return codec ? codec->size(device, format) : QSize();
 }
 
 QSize localPictureSize(const QString &file)
@@ -245,23 +168,11 @@ QSize localDrawingSize(const QString &file)
 
 bool canReadImageFormat(const QByteArray &format)
 {
-    // A reader of that format on an empty buffer, without guessing: it looks only at QtGui's own
-    // decoders and the plugins that name the format (QImageReader::supportedImageFormats() loads
-    // every plugin Qt has to ask each). A handler found but given no bytes is "cannot read", not
-    // "unsupported format". Plugins never change while the process runs: asked once per format.
-    static QMutex mutex;
-    static QHash<QByteArray, bool> known;
-    const QMutexLocker locker(&mutex);
-    if (const auto it = known.constFind(format); it != known.cend())
-        return *it;
-    QBuffer empty;
-    empty.open(QIODevice::ReadOnly);
-    QImageReader reader(&empty, format);
-    reader.setAutoDetectImageFormat(false);
-    reader.canRead();
-    const bool readable = reader.error() != QImageReader::UnsupportedFormatError;
-    known.insert(format, readable);
-    return readable;
+    if (const std::shared_ptr<platform::PictureCodec> codec = platform::pictureCodec())
+        return codec->canDecode(format);
+    // No codec (a test, a tool): the formats Brulion reads the headers of.
+    static const QSet<QByteArray> known{"png", "jpeg", "jpg", "gif", "bmp", "webp"};
+    return known.contains(format.toLower());
 }
 
 bool canDecodePictureFormat(const QString &fileName)

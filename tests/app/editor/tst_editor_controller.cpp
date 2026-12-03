@@ -20,6 +20,7 @@
 #include "pagecontroller.h"
 #include "pickedfiles.h"
 #include "qtclipboard.h"
+#include "qtpicturecodec.h"
 
 #include "testtiming.h"
 
@@ -265,6 +266,8 @@ private Q_SLOTS:
     {
         // The system's clipboard as the app's (platform/clipboard.h): what main.cpp installs.
         brulion::platform::installQtClipboard();
+        // And its picture codec (platform/picturecodec.h): embeds' sizes and formats as it reads them.
+        brulion::platform::installQtPictureCodec();
     }
     // --- loading and roles --------------------------------------------------------------------------
 
