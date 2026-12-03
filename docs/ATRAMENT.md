@@ -3820,7 +3820,13 @@ test against QImage's results:
    formats (`editor::pictureSize`, `canDecodePictureFormat`): the header reader first, the rest and
    SVG by the codec (the Qt app's keeps Qt's SVG rules: the root's width, height and viewBox read
    alone, the whole document only up to 64 KB), the formats the codec decodes; without a codec (a
-   test or a tool) the formats whose headers Brulion reads — 67 → 64.
+   test or a tool) the formats whose headers Brulion reads — 67 → 64. Then the picture cache
+   (`editor/atrament/picturecache.cpp`): the size from the header or the codec, a still picture the
+   platform's decoders first as before, an animation's frames (`PictureCodec::frames`), an SVG
+   beyond Atrament's subset and any plugin's format by the codec (`decodeAt`: exactly the size
+   asked, a scalable one larger too); image providers give pixels; the QImage overloads in their
+   own file (`picturecache_qimage.cpp`) — 64 → 60. In the entry an animation shows its first frame
+   (no codec of its plays one yet) and a GIF on Linux its card (no system GIF decoder).
 4. *Linux's decoder* for Atrament's own platforms (done 2026-12-03: `freedesktop/imagedecode.h`,
    `decodeImage` on Wayland and X11): the system's libpng (the simplified reader; a 16-bit file
    without gAMA taken as sRGB, as Qt and browsers take it), libjpeg-turbo (decoded at the smallest

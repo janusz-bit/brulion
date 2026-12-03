@@ -33,7 +33,7 @@ qt_add_library(brulion_editor_atrament STATIC
     tablerows_p.h tablerows.cpp
     tableselection.cpp
     tablefilters.cpp
-    picturecache.h picturecache.cpp
+    picturecache.h picturecache.cpp picturecache_qimage.cpp
     svgpicture.h svgpicture.cpp
     mediarows_p.h mediarows.cpp queryrows.cpp
     mediasource.h mediacards.cpp
@@ -42,7 +42,8 @@ qt_add_library(brulion_editor_atrament STATIC
 )
 target_include_directories(brulion_editor_atrament PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(brulion_editor_atrament PUBLIC brulion_editor_model brulion_atrament_ui Qt6::Core Qt6::Gui)
-target_link_libraries(brulion_editor_atrament PRIVATE brulion_core_util) # (util/colors.h: the look's colours read)
+# (util/colors.h: the look's colours read; util/pixels.h: the picture cache's pixels, in its API.)
+target_link_libraries(brulion_editor_atrament PUBLIC brulion_core_util)
 brulion_set_warnings(brulion_editor_atrament)
 
 if(NOT TARGET brulion_atrament_qt)

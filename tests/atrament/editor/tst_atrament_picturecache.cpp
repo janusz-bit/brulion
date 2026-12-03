@@ -8,6 +8,7 @@
 #include "animatedgif.h"
 #include "exifjpeg.h"
 #include "picturecache.h"
+#include "qtpicturecodec.h"
 #include "svgpicture.h"
 
 #include <QBuffer>
@@ -149,6 +150,10 @@ public:
 class TestAtramentPictureCache : public QObject {
     Q_OBJECT
 private Q_SLOTS:
+    // (Pictures the Qt app's codec decodes — animations, SVG beyond Atrament's subset, any plugin's
+    // format: platform/picturecodec.h, as main.cpp installs it.)
+    void initTestCase() { brulion::platform::installQtPictureCodec(); }
+
     void sidesInSteps();
     void decodesForTheSide();
     void dataUrlsAndNames();
@@ -389,7 +394,7 @@ void TestAtramentPictureCache::imageProviderPictures()
             *size = QSize(800, 400);
         QImage picture(req.width(), req.width() / 2, QImage::Format_ARGB32);
         picture.fill(QColor(20, 40, 160));
-        return picture;
+        return PictureCache::pixels(picture);
     });
     QVERIFY(PictureCache::readable(url));
     PictureCache cache;

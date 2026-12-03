@@ -27,12 +27,12 @@ brulion_add_test(tst_atrament_tables SOURCES tst_atrament_tables.cpp LIBS brulio
 target_compile_definitions(tst_atrament_tables PRIVATE BRULION_SOURCE_DIR="${PROJECT_SOURCE_DIR}")
 # Pictures, files, embedded blocks and query results drawn by Atrament (mediarows.cpp, queryrows.cpp),
 # and the cache that decodes the pictures off the GUI thread (picturecache.h).
-brulion_add_test(tst_atrament_media SOURCES tst_atrament_media.cpp LIBS brulion_editor_atrament)
+brulion_add_test(tst_atrament_media SOURCES tst_atrament_media.cpp LIBS brulion_editor_atrament brulion_platform)
 target_compile_definitions(tst_atrament_media PRIVATE BRULION_SOURCE_DIR="${PROJECT_SOURCE_DIR}")
 # A database view's table edited by Atrament (databasecells.cpp): its cells' field, cursor and rectangle.
 brulion_add_test(tst_atrament_databases SOURCES tst_atrament_databases.cpp LIBS brulion_editor_atrament)
 target_compile_definitions(tst_atrament_databases PRIVATE BRULION_SOURCE_DIR="${PROJECT_SOURCE_DIR}")
-brulion_add_test(tst_atrament_picturecache SOURCES tst_atrament_picturecache.cpp LIBS brulion_editor_atrament)
+brulion_add_test(tst_atrament_picturecache SOURCES tst_atrament_picturecache.cpp LIBS brulion_editor_atrament brulion_platform)
 # The edited text's spell marks and the drawn rows' (pagespell.cpp): a SpellCheck over word lists.
 brulion_add_test(tst_atrament_spell SOURCES tst_atrament_spell.cpp LIBS brulion_editor_atrament brulion_core_spell)
 target_compile_definitions(tst_atrament_spell PRIVATE BRULION_SOURCE_DIR="${PROJECT_SOURCE_DIR}")

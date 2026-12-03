@@ -98,6 +98,14 @@ public:
         p.rgba = std::move(d->pixels);
         return p.isNull() ? util::Pixels{} : p;
     }
+    util::Pixels decodeAt(QByteArrayView bytes, const QByteArray &format, QSize shown) override
+    {
+        if (!shown.isValid() || shown.isEmpty())
+            return {};
+        // (The platform's decoders never enlarge: a smaller picture scaled up to the size asked.)
+        const util::Pixels p = decode(bytes, format, std::max(shown.width(), shown.height()));
+        return p.isNull() ? p : util::scaled(p, shown.width(), shown.height());
+    }
     QSize size(QIODevice *device, const QByteArray &format) override
     {
         if (!device || format.toLower() != "svg")

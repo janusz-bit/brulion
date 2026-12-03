@@ -4,6 +4,7 @@
 // screen reader is told, a tap, a key and a menu as the user makes them, a card's lines as one card.
 #include "extensionpageview.h"
 #include "extensionviewmodel.h"
+#include "qtpicturecodec.h"
 #include "workspaceextensions.h"
 
 #include "editorhost.h"
@@ -236,7 +237,12 @@ class TestAtramentExtensionView : public QObject {
     }
 
 private Q_SLOTS:
-    void initTestCase() { editor::atr::setPageIconFolder(QStringLiteral(BRULION_SOURCE_DIR "/assets/icons")); }
+    void initTestCase()
+    {
+        editor::atr::setPageIconFolder(QStringLiteral(BRULION_SOURCE_DIR "/assets/icons"));
+        // (Pictures decoded as the Qt app does: platform/picturecodec.h, installed by main.cpp.)
+        brulion::platform::installQtPictureCodec();
+    }
 
     void init()
     {

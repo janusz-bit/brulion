@@ -6,6 +6,7 @@
 // the fragment; the video let go with the view.
 #include "mediascreenview.h"
 #include "pageicons.h"
+#include "qtpicturecodec.h"
 
 #include "text/fonts.h"
 #include "ui/testplatform.h"
@@ -122,7 +123,12 @@ int pixelsOf(at::TestWindow &tw, at::Color c, at::Rect r)
 class TestAtramentMediaScreen : public QObject {
     Q_OBJECT
 private Q_SLOTS:
-    void initTestCase() { editor::atr::setPageIconFolder(QStringLiteral(BRULION_SOURCE_DIR "/assets/icons")); }
+    void initTestCase()
+    {
+        editor::atr::setPageIconFolder(QStringLiteral(BRULION_SOURCE_DIR "/assets/icons"));
+        // (A poster decoded as the Qt app does: platform/picturecodec.h.)
+        brulion::platform::installQtPictureCodec();
+    }
     void soundIconAndPlaying();
     void soundThatCannotPlay();
     void clickPlaysFromTheFragment();

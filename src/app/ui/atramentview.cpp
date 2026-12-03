@@ -455,7 +455,7 @@ void AtramentView::provideDrawingPictures()
         auto provider = std::make_shared<brulion::drawingview::DrawingImageProvider>();
         brulion::editor::atr::PictureCache::setImageProvider(
                 u"drawing"_s, [provider](const QString &id, QSize *size, const QSize &requested) {
-                    return provider->requestImage(id, size, requested);
+                    return brulion::editor::atr::PictureCache::pixels(provider->requestImage(id, size, requested));
                 });
         return true;
     }();

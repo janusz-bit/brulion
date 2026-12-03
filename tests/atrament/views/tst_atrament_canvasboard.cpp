@@ -7,6 +7,7 @@
 #include "canvascards.h"
 #include "canvaseditor.h"
 #include "fakeeditorhost.h"
+#include "qtpicturecodec.h"
 
 #include "text/fonts.h"
 #include "ui/testplatform.h"
@@ -94,6 +95,9 @@ struct Harness {
 class TestAtramentCanvasBoard : public QObject {
     Q_OBJECT
 private Q_SLOTS:
+    // (Pictures decoded as the Qt app does: platform/picturecodec.h, installed by main.cpp.)
+    void initTestCase() { brulion::platform::installQtPictureCodec(); }
+
     void widths();
     void snappedFrames();
     void groupAndEdgeOnTheCamera();

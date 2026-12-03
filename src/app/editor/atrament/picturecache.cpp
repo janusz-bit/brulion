@@ -2,11 +2,13 @@
 
 #include "svgpicture.h"
 
+#include "picturecodec.h"
+#include "util/pictureheader.h"
+#include "util/pixels.h"
+
 #include <QBuffer>
 #include <QFile>
 #include <QFileInfo>
-#include <QImage>
-#include <QImageReader>
 #include <QMutex>
 #include <QPointer>
 #include <QRegularExpression>
@@ -87,54 +89,14 @@ Decoded provided(const QUrl &url, int side)
     // (The id as Qt Quick gives it to a provider: the path after the provider's name, the query.)
     const QString id = url.toString(QUrl::RemoveScheme | QUrl::RemoveAuthority).mid(1);
     QSize natural;
-    QImage picture = (*provider)(id, &natural, QSize(side, side));
-    if (picture.isNull())
+    util::Pixels picture = (*provider)(id, &natural, QSize(side, side));
+    if (picture.isNull() || qint64(picture.width) * qint64(picture.height) > PictureCache::MaxPixels)
         return out;
-    if (qint64(picture.width()) * qint64(picture.height()) > PictureCache::MaxPixels)
-        return {};
-    if (picture.width() > side || picture.height() > side)
-        picture = picture.scaled(side, side, Qt::KeepAspectRatio, Qt::SmoothTransformation);
-    out.natural = natural.isValid() && !natural.isEmpty() ? natural : picture.size();
-    out.image = PictureCache::imageData(std::move(picture));
+    if (picture.width > side || picture.height > side)
+        picture = util::fitted(picture, side);
+    out.natural = natural.isValid() && !natural.isEmpty() ? natural : QSize(picture.width, picture.height);
+    out.image = PictureCache::imageData(picture);
     return out;
-}
-
-// Every frame of an animated picture at `target` (none when it has one frame: a still picture).
-void decodeFrames(QImageReader &reader, QSize target, Decoded &out)
-{
-    const int count = reader.imageCount(); // (0: not known before reading)
-    if (target.isValid() && !target.isEmpty() && count > 1) {
-        // More pixels than an animation may hold: every frame smaller, fitted into that.
-        const qint64 frame = qint64(target.width()) * target.height() * 4;
-        const qint64 total = frame * std::min(count, PictureCache::MaxFrames);
-        if (total > PictureCache::MaxAnimationBytes) {
-            const double f = std::sqrt(double(PictureCache::MaxAnimationBytes) / double(total));
-            target = QSize(std::max(1, int(target.width() * f)), std::max(1, int(target.height() * f)));
-            reader.setScaledSize(target);
-            out.full = false;
-        }
-    }
-    auto animation = std::make_shared<PictureCache::Animation>();
-    qint64 bytes = 0;
-    while (int(animation->frames.size()) < PictureCache::MaxFrames) {
-        QImage picture = reader.read();
-        if (picture.isNull())
-            break;
-        bytes += qint64(picture.width()) * picture.height() * 4;
-        if (bytes > PictureCache::MaxAnimationBytes && !animation->frames.empty())
-            break;
-        int delay = reader.nextImageDelay();
-        if (delay < 20)
-            delay = 100;
-        animation->frames.push_back(PictureCache::imageData(std::move(picture)));
-        animation->delays.push_back(delay);
-        animation->duration += delay;
-    }
-    if (animation->frames.empty())
-        return;
-    out.image = std::const_pointer_cast<at::ImageData>(animation->frames.front());
-    if (animation->frames.size() > 1)
-        out.animation = std::move(animation);
 }
 
 // The file's bytes (a local file, a data: URL); empty when there are none.
@@ -168,7 +130,8 @@ Decoded fromPlatform(const at::DecodedImage &d, int side, QSize natural)
     return out;
 }
 
-// The platform's synchronous decoders (Android's, Windows'; any thread); nullopt when it has none.
+// The platform's synchronous decoders (Android's, Windows', Linux's libraries; any thread); nullopt
+// when it has none.
 std::optional<Decoded> platformDecoded(at::Platform *platform, const QByteArray &bytes, int side, QSize natural)
 {
     if (!platform)
@@ -194,46 +157,74 @@ QSize fitted(QSize size, int side, bool scalable)
     return {std::max(1, int(std::lround(size.width() * s))), std::max(1, int(std::lround(size.height() * s)))};
 }
 
-// A picture whose header gave no size: decoded whole (within the reader's allocation limit),
-// fitted after.
-Decoded wholeThenFitted(QImage picture, int side, bool scalable)
+// A picture whose size nothing told before: decoded whole (within the decoder's own limits), fitted
+// after.
+Decoded wholeThenFitted(util::Pixels picture, int side, bool scalable)
 {
-    if (picture.isNull() || qint64(picture.width()) * qint64(picture.height()) > PictureCache::MaxPixels)
+    if (picture.isNull() || qint64(picture.width) * qint64(picture.height) > PictureCache::MaxPixels)
         return {};
     Decoded out;
-    out.natural = picture.size();
-    const QSize target = fitted(picture.size(), side, scalable);
-    out.full = !scalable && target == picture.size();
-    if (target != picture.size())
-        picture = picture.scaled(target, Qt::IgnoreAspectRatio, Qt::SmoothTransformation);
-    out.image = PictureCache::imageData(std::move(picture));
+    out.natural = QSize(picture.width, picture.height);
+    const QSize target = fitted(out.natural, side, scalable);
+    out.full = !scalable && target == out.natural;
+    if (target != out.natural)
+        picture = util::scaled(picture, target.width(), target.height());
+    out.image = PictureCache::imageData(picture);
     return out;
 }
 
-// QImageReader's decoding of a picture of `size` (upright; invalid: its header did not say).
-Decoded readerDecoded(QImageReader &reader, QSize size, bool turned, int side, bool scalable)
+// Formats whose files may hold an animation (Qt's readers play GIF and WebP; KDE's plugins AVIF,
+// JPEG XL, APNG): the codec's frames first, not the platform's still decoders.
+bool mayAnimate(util::PictureFormat format, const QByteArray &hint)
 {
+    if (format == util::PictureFormat::Gif || format == util::PictureFormat::Webp)
+        return true;
+    if (format != util::PictureFormat::Unknown)
+        return false;
+    static const QSet<QByteArray> animated{"gif", "webp", "avif", "jxl", "apng", "mng"};
+    return animated.contains(hint);
+}
+
+// The codec's decoding (platform/picturecodec.h: QImageReader's in the Qt app) of a picture of
+// `size` (upright; invalid: nothing told it): an animation's frames, else the still picture.
+Decoded codecDecoded(const QByteArray &bytes, const QByteArray &hint, QSize size, int side, bool scalable,
+                     bool animated)
+{
+    const std::shared_ptr<platform::PictureCodec> codec = platform::pictureCodec();
+    if (!codec)
+        return {};
     if (!known(size))
-        return wholeThenFitted(reader.read(), side, scalable);
+        return wholeThenFitted(codec->decode(bytes, hint, 0), side, scalable);
     Decoded out;
     out.natural = size;
     const QSize target = fitted(size, side, scalable);
     out.full = !scalable && target == size;
-    if (target != size)
-        reader.setScaledSize(turned ? target.transposed() : target);
-    if (reader.supportsAnimation() && reader.imageCount() != 1) {
-        decodeFrames(reader, target, out);
-        return out;
+    if (animated) {
+        const platform::PictureFrames frames =
+                codec->frames(bytes, hint, target, PictureCache::MaxAnimationBytes, PictureCache::MaxFrames);
+        if (!frames.frames.isEmpty()) {
+            auto animation = std::make_shared<PictureCache::Animation>();
+            for (const platform::PictureFrame &f : frames.frames) {
+                animation->frames.push_back(PictureCache::imageData(f.pixels));
+                animation->delays.push_back(f.delay);
+                animation->duration += f.delay;
+            }
+            out.full = out.full && !frames.fitted;
+            out.image = std::const_pointer_cast<at::ImageData>(animation->frames.front());
+            if (animation->frames.size() > 1)
+                out.animation = std::move(animation);
+            return out;
+        }
     }
-    QImage picture = reader.read();
+    const util::Pixels picture = codec->decodeAt(bytes, hint, target);
     if (!picture.isNull())
-        out.image = PictureCache::imageData(std::move(picture));
+        out.image = PictureCache::imageData(picture);
     return out;
 }
 
-// The bytes of a picture of `size` QImageReader did not decode: the platform's synchronous
-// decoders unless they were asked already, else kept for its asynchronous ones.
-Decoded afterTheReader(Decoded out, QByteArray bytes, int side, QSize size, at::Platform *platform, bool asked)
+// The bytes of a picture of `size` the codec did not decode: the platform's synchronous decoders
+// unless they were asked already, else kept for its asynchronous ones.
+Decoded afterTheCodec(Decoded out, QByteArray bytes, int side, QSize size, at::Platform *platform, bool asked)
 {
     if (!asked)
         if (std::optional<Decoded> d = platformDecoded(platform, bytes, side, size))
@@ -254,33 +245,42 @@ std::optional<Decoded> drawnSvg(const QByteArray &bytes, int side)
     return out;
 }
 
-// A file's bytes decoded (`hint`: its format by name): a still picture the platform's decoders
-// first, an animated or scalable one QImageReader's, then the other.
-Decoded decodeBytes(QByteArray bytes, const QByteArray &hint, int side, bool scalable, at::Platform *platform)
+// A picture's size as shown (upright): its header's (util/pictureheader.h), else the codec's (SVG,
+// a plugin's format); invalid when nothing tells it.
+QSize shownSizeOf(QByteArray &bytes, const util::PictureHeader &header, const QByteArray &hint)
 {
+    if (header.isValid())
+        return {header.shownWidth(), header.shownHeight()};
+    const std::shared_ptr<platform::PictureCodec> codec = platform::pictureCodec();
+    if (!codec)
+        return {};
     QBuffer buffer(&bytes);
     buffer.open(QIODevice::ReadOnly);
-    // The suffix's format first, the bytes' if it is not that (a .jpg that is a PNG).
-    QImageReader reader(&buffer, hint);
+    return codec->size(&buffer, hint);
+}
+
+// A file's bytes decoded (`hint`: its format by name): a still picture the platform's decoders
+// first, an animated or scalable one the codec's, then the other.
+Decoded decodeBytes(QByteArray bytes, const QByteArray &hint, int side, bool scalable, at::Platform *platform)
+{
     // Shown upright by its EXIF orientation, as QML's Image (autoTransform) and the header's size
-    // (editor::pictureSize): a quarter turn transposes the size; Qt scales the file's pixels, then
-    // turns them.
-    reader.setAutoTransform(true);
-    const bool turned = reader.transformation() & QImageIOHandler::TransformationRotate90;
-    const QSize size = turned ? reader.size().transposed() : reader.size();
+    // (editor::pictureSize): a quarter turn transposes the size.
+    const util::PictureHeader header = util::readPictureHeader(bytes);
+    const QSize size = shownSizeOf(bytes, header, scalable ? QByteArray("svg") : hint);
     if (known(size) && qint64(size.width()) * qint64(size.height()) > PictureCache::MaxPixels)
         return {};
-    const bool platformFirst = !scalable && !reader.supportsAnimation();
+    const bool animated = mayAnimate(header.format, hint);
+    const bool platformFirst = !scalable && !animated;
     if (platformFirst)
         if (std::optional<Decoded> d = platformDecoded(platform, bytes, side, size))
             return std::move(*d);
-    Decoded out = readerDecoded(reader, size, turned, side, scalable);
+    Decoded out = codecDecoded(bytes, hint, size, side, scalable, animated);
     if (out.image || scalable)
         return out;
-    return afterTheReader(std::move(out), std::move(bytes), side, size, platform, platformFirst);
+    return afterTheCodec(std::move(out), std::move(bytes), side, size, platform, platformFirst);
 }
 
-// Reads and decodes on a worker thread (QImageReader is reentrant; a platform's decodeImage may be
+// Reads and decodes on a worker thread (the codec is any thread's; a platform's decodeImage may be
 // called from any thread). Nothing decoded it: its bytes in `undecoded`, for the platform's
 // asynchronous decoders (the caller's, on the main thread).
 Decoded decode(const QUrl &url, int side, bool scalable, at::Platform *platform)
@@ -316,15 +316,13 @@ std::shared_ptr<PictureCache> PictureCache::shared()
     return *cache;
 }
 
-std::shared_ptr<at::ImageData> PictureCache::imageData(QImage picture)
+std::shared_ptr<at::ImageData> PictureCache::imageData(const util::Pixels &picture)
 {
-    picture = picture.convertToFormat(QImage::Format_RGBA8888_Premultiplied);
-    const int w = picture.width();
-    const int h = picture.height();
-    std::vector<at::Pixel> pixels(std::size_t(w) * std::size_t(h));
-    for (int y = 0; y < h; ++y)
-        std::memcpy(pixels.data() + std::size_t(y) * std::size_t(w), picture.constScanLine(y), std::size_t(w) * 4);
-    return at::ImageData::make(w, h, std::move(pixels));
+    if (picture.isNull())
+        return {};
+    std::vector<at::Pixel> pixels(std::size_t(picture.width) * std::size_t(picture.height));
+    std::memcpy(pixels.data(), picture.rgba.data(), picture.rgba.size());
+    return at::ImageData::make(picture.width, picture.height, std::move(pixels));
 }
 
 bool PictureCache::readable(const QUrl &url)
@@ -346,22 +344,18 @@ void PictureCache::setImageProvider(const QString &providerId, ImageProvider pro
 
 bool PictureCache::decodableName(const QString &fileName)
 {
-    static const QSet<QByteArray> formats = [] {
-        QSet<QByteArray> set;
-        for (const QByteArray &f : QImageReader::supportedImageFormats())
-            set.insert(f.toLower());
-        return set;
-    }();
     const QByteArray suffix = QFileInfo(fileName).suffix().toLower().toLatin1();
-    if (suffix.isEmpty())
+    if (suffix.isEmpty() || suffix == "svg")
+        return true; // (the bytes tell; an SVG Atrament draws itself, beyond its subset the codec)
+    static const QSet<QByteArray> pictures{"png",  "gif", "bmp", "webp", "avif", "svgz", "tif", "tiff", "ico",  "heic",
+                                           "heif", "jxl", "tga", "ppm",  "pgm",  "pbm",  "xpm", "xbm",  "jpeg", "jpg"};
+    if (!pictures.contains(suffix))
         return true;
-    if (suffix == "jpeg" || suffix == "jpg")
-        return formats.contains("jpeg") || formats.contains("jpg");
-    if (suffix == "svgz")
-        return formats.contains("svgz") || formats.contains("svg");
-    static const QSet<QByteArray> pictures{"png", "gif", "bmp", "webp", "avif", "svg", "tif", "tiff", "ico", "heic",
-                                           "heif", "jxl", "tga", "ppm", "pgm", "pbm", "xpm", "xbm"};
-    return !pictures.contains(suffix) || formats.contains(suffix);
+    if (const std::shared_ptr<platform::PictureCodec> codec = platform::pictureCodec())
+        return codec->canDecode(suffix) || (suffix == "svgz" && codec->canDecode("svg"));
+    // (No codec: a test, a tool — the formats whose headers Brulion reads.)
+    static const QSet<QByteArray> read{"png", "jpeg", "jpg", "gif", "bmp", "webp"};
+    return read.contains(suffix);
 }
 
 int PictureCache::sideFor(float width, float height, float scale)

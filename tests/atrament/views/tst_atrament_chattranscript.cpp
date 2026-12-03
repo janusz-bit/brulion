@@ -9,6 +9,7 @@
 #include "chattranscript.h"
 #include "markdown/inlinerenderer.h"
 #include "pageicons.h"
+#include "qtpicturecodec.h"
 #include "text/fonts.h"
 #include "ui/testplatform.h"
 
@@ -193,7 +194,12 @@ struct Harness {
 class TestAtramentChatTranscript : public QObject {
     Q_OBJECT
 private Q_SLOTS:
-    void initTestCase() { editor::atr::setPageIconFolder(QStringLiteral(BRULION_SOURCE_DIR "/assets/icons")); }
+    void initTestCase()
+    {
+        editor::atr::setPageIconFolder(QStringLiteral(BRULION_SOURCE_DIR "/assets/icons"));
+        // (Pictures decoded as the Qt app does: platform/picturecodec.h, installed by main.cpp.)
+        brulion::platform::installQtPictureCodec();
+    }
     void messagesDrawn();
     void bubblesOnTheirSides();
     void bubbleAsWideAsItsText();

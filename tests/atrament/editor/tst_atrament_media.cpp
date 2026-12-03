@@ -10,15 +10,16 @@
 #include "animatedgif.h"
 #include "blocklistmodel.h"
 #include "fakeeditorhost.h"
-#include "pagecontroller.h"
 #include "mediarows_p.h"
 #include "mediasource.h"
+#include "pagecontroller.h"
 #include "pageview.h"
 #include "picturecache.h"
+#include "qtpicturecodec.h"
 #include "queryresultmodel.h"
-#include "viewresultmodel.h"
 #include "text/fonts.h"
 #include "ui/testplatform.h"
+#include "viewresultmodel.h"
 
 #include <QBuffer>
 #include <QImage>
@@ -188,6 +189,10 @@ struct FakeMedia : MediaSource {
 class TestAtramentMedia : public QObject {
     Q_OBJECT
 private Q_SLOTS:
+    // (Pictures the Qt app's codec decodes — animations, SVG beyond Atrament's subset, any plugin's
+    // format: platform/picturecodec.h, as main.cpp installs it.)
+    void initTestCase() { brulion::platform::installQtPictureCodec(); }
+
     void audioCardDrawnAndPlayed();
     void videoCardPosterAndScreen();
     void nothingPlaysHere();
@@ -960,7 +965,7 @@ void TestAtramentMedia::drawingFromItsProvider()
             *size = QSize(400, 200);
         QImage picture(req.width(), req.width() / 2, QImage::Format_ARGB32);
         picture.fill(id.endsWith(u"dark=1"_s) ? QColor(20, 30, 120) : QColor(30, 170, 60));
-        return picture;
+        return PictureCache::pixels(picture);
     });
     const QByteArray scene = "{\n  \"type\": \"excalidraw\",\n  \"version\": 2,\n  \"elements\": []\n}\n";
     Harness h(u"![[szkic.excalidraw]]\n"_s,

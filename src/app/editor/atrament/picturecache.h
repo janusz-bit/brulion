@@ -7,10 +7,12 @@
 // 2048; a raster picture never enlarged, an SVG rendered at that size), as premultiplied RGBA —
 // Atrament's ImageData, which both of its renderers draw. The decoders: the platform's own for a
 // still picture (setPlatform(): Platform::decodeImage on the workers — Android's ImageDecoder,
-// Windows' WIC), Qt's QImageReader for an animated or scalable one and whatever the platform does
-// not decode, and last the platform's asynchronous decoders on the main thread
+// Windows' WIC, the system's libraries on Linux), the app's codec (platform/picturecodec.h:
+// QImageReader in the Qt app) for an animated or scalable one and whatever the platform does not
+// decode, and last the platform's asynchronous decoders on the main thread
 // (Platform::decodeImageAsync: the browser's createImageBitmap) for a file nothing else read. A
-// platform's picture comes upright (EXIF), its size from the file's header.
+// picture comes upright (EXIF), its size from the file's header (util/pictureheader.h) or the
+// codec's.
 //
 //   auto cache = PictureCache::shared();
 //   const PictureCache::Result r = cache->picture(path, url, PictureCache::sideFor(w, h, scale), header);
@@ -22,7 +24,7 @@
 // trimmed once it scrolls away. One picture per URL: decoded again for another side (a wider
 // window) it replaces the old one once the new one is there (the old one shown meanwhile).
 // Notes come from anywhere: a file larger than MaxPixels in its header is not decoded, nor one
-// QImageReader refuses (its allocation limit); a failure is remembered (no new try every frame)
+// its decoder refuses (QImageReader's allocation limit); a failure is remembered (no new try every frame)
 // until the file's header size the model reports changes.
 //
 // An animated picture (a GIF, an animated WebP where Qt reads one) is decoded whole, every frame
@@ -42,6 +44,8 @@
 
 #include <QHash>
 #include <QImage>
+
+#include "util/pixels.h"
 #include <QObject>
 #include <QSize>
 #include <QThreadPool>
@@ -79,15 +83,19 @@ public:
     // A URL the cache reads: a local file, a data: URL, image://<id>/… of a provider registered
     // (setImageProvider). (qrc:, http: are not its.)
     static bool readable(const QUrl &url);
-    // A picture as Atrament's premultiplied RGBA (a video's frame too: atramentmedia.cpp).
+    // A picture as Atrament's premultiplied RGBA.
+    static std::shared_ptr<atrament::ImageData> imageData(const util::Pixels &picture);
+    // A QImage so (a video's frame: atramentmedia.cpp; the Qt app's views) and as pixels — their
+    // own file, picturecache_qimage.cpp: what links only the cache never links QImage.
     static std::shared_ptr<atrament::ImageData> imageData(QImage picture);
+    static util::Pixels pixels(QImage picture);
     // The picture of `id` (an image:// URL's path and query, as Qt Quick gives a provider), `size`
     // set to its own size, fitted into `requested`: QQuickImageProvider::requestImage's contract.
-    using ImageProvider = std::function<QImage(const QString &id, QSize *size, const QSize &requested)>;
+    using ImageProvider = std::function<util::Pixels(const QString &id, QSize *size, const QSize &requested)>;
     // Registers the provider of image://<providerId>/… for the process (null: none).
     static void setImageProvider(const QString &providerId, ImageProvider provider);
-    // Whether QImageReader has a decoder for the picture format of `fileName` (by its suffix:
-    // "svg" needs Qt Svg's plugin). Unknown suffixes: true (the reader looks at the bytes).
+    // Whether the app's codec (or Atrament, for SVG) decodes the picture format of `fileName` (by
+    // its suffix). Unknown suffixes: true (the decoders look at the bytes).
     static bool decodableName(const QString &fileName);
     // The side a place of `width` × `height` logical px at `scale` decodes at (PictureDecode::sideFor).
     static int sideFor(float width, float height, float scale);

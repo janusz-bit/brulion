@@ -12,6 +12,7 @@
 #include <QXmlStreamReader>
 
 #include <algorithm>
+#include <cmath>
 #include <cstring>
 #include <optional>
 
@@ -130,6 +131,70 @@ public:
         if (maxSide > 0 && std::max(image.width(), image.height()) > maxSide)
             image = image.scaled(maxSide, maxSide, Qt::KeepAspectRatio, Qt::SmoothTransformation);
         return pixelsOf(std::move(image));
+    }
+
+    util::Pixels decodeAt(QByteArrayView bytes, const QByteArray &format, QSize shown) override
+    {
+        if (!shown.isValid() || shown.isEmpty())
+            return {};
+        QBuffer buffer;
+        buffer.setData(bytes.toByteArray());
+        buffer.open(QIODevice::ReadOnly);
+        QImageReader reader(&buffer, readerFormat(format));
+        reader.setDecideFormatFromContent(true);
+        reader.setAutoTransform(true);
+        // (Qt scales the file's pixels, then turns them.)
+        const bool turned = reader.transformation() & QImageIOHandler::TransformationRotate90;
+        reader.setScaledSize(turned ? shown.transposed() : shown);
+        QImage image = reader.read();
+        if (image.isNull())
+            return {};
+        if (image.size() != shown) // (a reader that does not scale)
+            image = image.scaled(shown, Qt::IgnoreAspectRatio, Qt::SmoothTransformation);
+        return pixelsOf(std::move(image));
+    }
+
+    PictureFrames frames(QByteArrayView bytes, const QByteArray &format, QSize shown, qint64 maxBytes,
+                         int maxFrames) override
+    {
+        QBuffer buffer;
+        buffer.setData(bytes.toByteArray());
+        buffer.open(QIODevice::ReadOnly);
+        QImageReader reader(&buffer, readerFormat(format));
+        reader.setDecideFormatFromContent(true);
+        reader.setAutoTransform(true);
+        if (!reader.supportsAnimation() || reader.imageCount() == 1)
+            return {};
+        PictureFrames out;
+        QSize target = shown;
+        const bool turned = reader.transformation() & QImageIOHandler::TransformationRotate90;
+        const int count = reader.imageCount(); // (0: not known before reading)
+        if (target.isValid() && !target.isEmpty() && count > 1) {
+            // More pixels than an animation may hold: every frame smaller, fitted into that.
+            const qint64 frame = qint64(target.width()) * target.height() * 4;
+            const qint64 total = frame * std::min(count, maxFrames);
+            if (total > maxBytes) {
+                const double f = std::sqrt(double(maxBytes) / double(total));
+                target = QSize(std::max(1, int(target.width() * f)), std::max(1, int(target.height() * f)));
+                out.fitted = true;
+            }
+        }
+        if (target.isValid() && !target.isEmpty())
+            reader.setScaledSize(turned ? target.transposed() : target);
+        qint64 used = 0;
+        while (out.frames.size() < maxFrames) {
+            QImage picture = reader.read();
+            if (picture.isNull())
+                break;
+            used += qint64(picture.width()) * picture.height() * 4;
+            if (used > maxBytes && !out.frames.isEmpty())
+                break;
+            int delay = reader.nextImageDelay();
+            if (delay < 20)
+                delay = 100;
+            out.frames.append({pixelsOf(std::move(picture)), delay});
+        }
+        return out;
     }
 
     QSize size(QIODevice *device, const QByteArray &format) override

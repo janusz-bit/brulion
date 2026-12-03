@@ -5,6 +5,7 @@
 // dragging it) —, with the light backing in a dark theme, the places a search found framed, the
 // status told to the host and a click toggling the size.
 #include "pictureview.h"
+#include "qtpicturecodec.h"
 
 #include "text/fonts.h"
 #include "ui/testplatform.h"
@@ -116,6 +117,9 @@ PictureLook lookOf(const QString &file, QSize natural)
 class TestAtramentPicture : public QObject {
     Q_OBJECT
 private Q_SLOTS:
+    // (Pictures decoded as the Qt app does: platform/picturecodec.h, installed by main.cpp.)
+    void initTestCase() { brulion::platform::installQtPictureCodec(); }
+
     void decodeSide_data();
     void decodeSide();
     void actualLayout_data();
