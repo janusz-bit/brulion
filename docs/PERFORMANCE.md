@@ -3248,6 +3248,9 @@ over the whole build), which the load does not move.
   without (`-DBRULION_PCH=OFF`), so a missing `#include` still fails there. ccache caches these
   compiles only with `sloppiness = pch_defines,time_macros` and `-fno-pch-timestamp`: both are
   set for the targets with a header (the sloppiness as `ccache sloppiness=… clang++`, ccache 4.8+).
+  A header carries its files' text (`-Xclang -fmodules-embed-all-files`): ccache hands a header
+  made in one worktree to the others, and without the text Clang looked for the files in the
+  first worktree's build directory, so every build failed once that worktree was removed.
 * **Android and the browser** (2026-11-28): precompiled headers by default there too (Clang in
   both). The same tree built from scratch without and with them, no ccache, pinned to the P-cores,
   under other sessions' builds (load 7–45: only the instructions and the CPU time count):

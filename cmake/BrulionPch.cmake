@@ -34,6 +34,16 @@ option(BRULION_PCH "Precompile the Qt and standard headers most sources include 
 set(BRULION_PCH_MIN_SOURCES 3 CACHE STRING
     "The fewest C++ sources a library or program needs for a precompiled header of its own")
 
+# The headers' text inside the precompiled header (Clang's -fmodules-embed-all-files): Clang names
+# the files a header was made from by their absolute paths and reads them again when it is used,
+# and ccache gives a header made in one checkout to every other (cmake/BrulionCcache.cmake's
+# base_dir) — with the files' text inside, it never looks for the first checkout's build
+# directory, which may be gone (a removed worktree: "could not find file …/cmake_pch.hxx
+# referenced by AST file", 2026-12-03) or hold other text (that checkout on another branch).
+if(CMAKE_CXX_COMPILER_ID STREQUAL "Clang")
+    list(APPEND CMAKE_CXX_COMPILE_OPTIONS_CREATE_PCH -Xclang -fmodules-embed-all-files)
+endif()
+
 set(_brulion_pch_core_headers
     <algorithm> <array> <atomic> <cmath> <functional> <limits> <memory> <optional> <utility>
     <vector>
