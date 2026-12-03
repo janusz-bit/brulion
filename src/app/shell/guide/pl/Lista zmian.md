@@ -7,7 +7,7 @@ brulion: document
 
 Tu znajdziesz zmiany w każdej wersji Brulionu, od najnowszej. Pełne opisy wydań z plikami do pobrania są na GitHubie: https://github.com/janusz-bit/brulion/releases
 
-## 0.36.6 — 3 grudnia 2026
+## 0.36.7 — 3 grudnia 2026
 
 **Zmiany**
 - **Znowu rysowane przez Qt** — Atrament, własny silnik rysowania Brulionu, jest wstrzymany: widoki rysują się jak przed 0.36.0, a jego przełączniki (Ustawienia → Edytor, Ustawienia → Tryb Kod) zniknęły.

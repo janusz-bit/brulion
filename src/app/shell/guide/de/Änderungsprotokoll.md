@@ -7,7 +7,7 @@ brulion: document
 
 Hier findest du, was sich in jeder Version von Brulion geändert hat, die neueste zuerst. Die vollständigen Versionshinweise mit Downloads stehen auf GitHub: https://github.com/janusz-bit/brulion/releases
 
-## 0.36.6 — 3. Dezember 2026
+## 0.36.7 — 3. Dezember 2026
 
 **Änderungen**
 - **Wieder von Qt gezeichnet** — Atrament, Brulions eigener Renderer, ist pausiert: die Ansichten werden wie vor 0.36.0 gezeichnet, und seine Schalter (Einstellungen → Editor, Einstellungen → Code-Modus) sind weg.

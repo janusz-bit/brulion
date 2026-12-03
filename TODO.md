@@ -136,6 +136,12 @@ the codec) is parked on the branch `t3/atrament-e5-pictures`.
   platforms: no QtGui or QtQuick loaded on Linux and Android) and M5 (Qt Quick, QML, Controls, Svg
   and Pdf out of the build); each milestone's gate, the steps and what each step has not done yet
   are in docs/ATRAMENT.md ("Roadmap").
+* **The palette's self-test under the sanitizers** — `tst_views_qml_atrament_palette` and its
+  `_phone` failed on CI's sanitizers' job in every run from 2026-12-03 (b5398865c, v0.36.6's tag):
+  the field drawn by Atrament held something other than the "zadania" typed into it, while both
+  pass locally with and without the sanitizers (nixpkgs' Clang and Qt) and passed on CI at
+  25fdedb9b. Disabled under the sanitizers (tests/atrament/views/CMakeLists.txt) until the cause —
+  between 25fdedb9b and b5398865c, or CI's Clang 18 / aqt's Qt — is found.
 * **The Android job builds the APK without Qt Quick** (scripts/atrament-android-app.sh) — then
   `tst_scripts_atrament_android_keep` and R8's keep rules are checked against the libraries CI
   packs, and the size and memory of M5 are measured there, not only on a desktop's emulator
