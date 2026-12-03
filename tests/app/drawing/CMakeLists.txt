@@ -28,5 +28,5 @@ if(TARGET brulion AND NOT ANDROID AND NOT EMSCRIPTEN AND NOT WIN32 AND EXISTS "$
                 ${PROJECT_SOURCE_DIR}/tests/data/drawing)
     set_tests_properties(tst_drawing_qml PROPERTIES
         ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software;QT_FORCE_STDERR_LOGGING=1;QML_IMPORT_PATH=${BRULION_TEST_QML_IMPORT_PATH}"
-        TIMEOUT ${_drawing_qml_timeout})
+        TIMEOUT ${_drawing_qml_timeout} PROCESSORS 4)
 endif()

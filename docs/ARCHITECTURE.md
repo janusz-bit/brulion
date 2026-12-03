@@ -953,7 +953,7 @@ What protects what (docs/UI.md "Encrypted notes", "App lock"; docs/SYNTAX.md §1
   tests; shell scripts in `tests/scripts` (`tst_scripts_release`: `scripts/release.sh` in
   throwaway git repositories; `tst_scripts_appimage_update_check`). Development builds:
   `scripts/remote-build.sh` (x86_64 laptop) or
-  `scripts/dev-build.sh` (locked, `-j2`) — see CLAUDE.md. Sanitizer builds (`-fsanitize=` in
+  `scripts/dev-build.sh` (locked, a compile per core and 1.5 GB of memory) — see CLAUDE.md. Sanitizer builds (`-fsanitize=` in
   `CMAKE_CXX_FLAGS`, CI) get `BRULION_TEST_SLOWDOWN=25`, an unoptimised Debug build 4 (its stack
   frames are about four times larger): tests multiply their wall-clock limits and worker-thread
   stack sizes by it (1 otherwise), the editor playground's self-tests their

@@ -3340,6 +3340,56 @@ All of it in the Nix package (`nix build .#brulion`; before: the 0.23.0 package,
 | `lib/brulion` (llama.cpp, ggml, the plugin) | 16.3 MB | 14.5 MB | −1.8 MB |
 | the package | 143.0 MB | 93.6 MB | −49.5 MB (−35 %) |
 
+### Builds in many checkouts, tests side by side (2026-12-03)
+
+Most work happens in git worktrees — an agent's thread, a branch next to main — each with its own
+`build-clang`, so a new one used to build everything from scratch although another had compiled the
+same commit minutes before. Measured on the x86_64 desktop (16 threads) with other sessions' builds
+running (load 15–85: the CPU times and ccache's counts are what to compare), `scripts/dev-build.sh`
+Debug, Clang, `-j16`:
+
+| a new worktree of the same commit, Debug build with the tests | wall | CPU (user) | ccache hits |
+|---|---:|---:|---:|
+| before: the shared ccache (5 GiB, full) | 11.6 min | 8 094 s | 10 of 3 243 (0.3 %) |
+| after, the first checkout (an empty cache) | 10.8 min | 7 603 s | – |
+| after, a second checkout (the cache the first one filled) | **3.2 min** | **1 740 s** | 2 964 of 3 243 (91.4 %) |
+| after, + split debug information, the first checkout | 8.8 min | 7 184 s | – |
+
+* **ccache shared by the checkouts** (cmake/BrulionCcache.cmake). ccache keys a compile by its
+  command line, which named the checkout's folder in every `-I`, source and output. Its `base_dir`
+  (the home folder, given on the launcher's command line: `ccache base_dir=… clang++`, ccache 4.8+)
+  makes those paths relative to the build directory, and `-fdebug-compilation-dir=.` keeps the
+  folder out of the debug information, so ccache need not hash it; the precompiled headers then
+  come out the same to the byte in two checkouts, and so does everything compiled with them. What a
+  folder still reaches is a path in a definition (`-DFOO="/home/…"`), which ccache cannot rewrite:
+  Qt Test put two on every test's compile (`QT_TESTCASE_BUILDDIR`/`SOURCEDIR`, for QFINDTESTDATA,
+  which no test uses: now off), `brulion_add_test()` the test data's folder (now only on the
+  sources that name `BRULION_TEST_DATA`), and the local model's build folder sat on all 126 sources
+  of `brulion_shell` and `brulion_cli` (now on the one that reads it). The 279 compiles still
+  missing are mostly tests that read `BRULION_SOURCE_DIR` themselves. The debug information names
+  sources relative to the build directory: start the debugger there (or `directory <build dir>`).
+  The cache itself: 5 GiB, ccache's default, held barely two builds of the app (2–3 GB each,
+  compressed) and had been cleaned 100 000 times; with several branches built every day a bigger
+  one (`ccache -M 40G`) keeps them.
+* **Split debug information** (`-gsplit-dwarf -gno-pubnames`, Debug builds with Clang on Linux,
+  `-DBRULION_SPLIT_DWARF=OFF` turns it off): the ~360 test programs each link most of the app, and
+  three quarters of such a program (346 MB for `tst_shell_workspace_editor`) was debug information
+  the linker copied in. Now it stays in a `.dwo` beside each object: that program is 139 MB and
+  links in 1.25 instead of 2.9 s of CPU, a build directory takes 24 instead of 49 GB. gdb and lldb
+  read the `.dwo` files from the build directory. Without `-gno-pubnames` Clang adds an index for
+  the linker's `--gdb-index` (`.debug_gnu_pubnames`/`pubtypes`), which nothing asks for: a quarter of
+  the programs again.
+* **`JOBS` from the machine**: `scripts/dev-build.sh` compiled with `-j2` (the Raspberry Pi's)
+  unless told otherwise, which a build after a rebase (1 000–2 300 targets of generated QML) made
+  30–40 minutes long. Now a compile per core, at most one per 1.5 GB of memory (2 on the Pi, 16
+  here), and the tests it runs (`-t`) run `TEST_JOBS` at once (default: `JOBS`) instead of one by
+  one. Its machine-wide lock covers the configuration and the build, no longer the tests.
+* **The QML smoke tests' runs side by side** (tests/app/smoke-runs.sh): `tst_content_qml`,
+  `tst_planning_qml` and `tst_drawing_qml` start the app once per route, size and theme (60, 26
+  and 104 runs of 1.5–2 s), one after another; they were the three longest tests and the end of
+  every parallel run. Now four runs at once (`SMOKE_JOBS`, the tests' `PROCESSORS 4`), each in a
+  folder of its own: 103 → 27 s, 41 → 11 s, 145 → 38 s.
+
 ### Database views and property filters (2026-11-20)
 
 Query blocks with `view:` and Obsidian bases (docs/SYNTAX.md §10 "Views", "Obsidian Bases") read

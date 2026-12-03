@@ -190,7 +190,10 @@ if(BRULION_LOCAL_AI_ENABLED)
     target_compile_definitions(brulion_shell PRIVATE BRULION_LOCAL_AI
         BRULION_LOCALAI_RELATIVE_DIR="${_brulion_localai_dir}")
     if(CMAKE_BUILD_TYPE STREQUAL "Debug")
-        target_compile_definitions(brulion_shell PRIVATE BRULION_LOCALAI_BUILD_DIR="${BRULION_LOCAL_AI_OUTPUT_DIR}")
+        # On the one source that reads it: an absolute path on all of them would keep ccache from
+        # sharing their compiles between checkouts (cmake/BrulionCcache.cmake).
+        set_property(SOURCE ${_brulion_shell_dir}/appcontroller.cpp TARGET_DIRECTORY brulion_shell APPEND
+            PROPERTY COMPILE_DEFINITIONS BRULION_LOCALAI_BUILD_DIR="${BRULION_LOCAL_AI_OUTPUT_DIR}")
     endif()
 endif()
 qt_extract_metatypes(brulion_shell)

@@ -51,35 +51,38 @@ routes=(
 )
 pattern='qml/(content/|views/(JournalsView|PageView|AllPagesView|TagsView|SearchView|TrashView|CleanupView|ReplaceView|HistoryView)|shell/ShellBackupSettings|editor/FindBar)'
 
-failed=0
-for size in desktop phone; do
+# One run: the route at one size, in its own folder ($run, tests/app/smoke-runs.sh).
+run_route() {
+  local size="$1" route="$2" geometry
   if [[ "$size" == desktop ]]; then geometry=(--size 1280x800); else geometry=(--size 412x915 --touch); fi
+  local home="$run/home" log="$run/log.txt" status
+  XDG_CONFIG_HOME="$home/config" XDG_DATA_HOME="$home/data" XDG_CACHE_HOME="$home/cache" XDG_STATE_HOME="$home/state" \
+    timeout --kill-after=10 "$run_timeout" "$bin" --demo --route "$route" --no-single-instance "${geometry[@]}" --now "2026-10-14 10:00" \
+    --locale pl --delay 1500 --screenshot "$run/shot.png" 2> "$log"
+  status=$?
+  if (( status == 124 || status == 137 )); then
+    echo "FAIL: the app hung for $route ($size): no screenshot within ${run_timeout} s (a layout or polish loop?)"
+    tail -n 20 "$log"
+    return 1
+  fi
+  if (( status != 0 )); then
+    echo "FAIL: the app did not run for $route ($size)"
+    cat "$log"
+    return 1
+  fi
+  if grep -E "$pattern" "$log"; then
+    echo "FAIL: QML warnings for $route ($size)"
+    return 1
+  fi
+  echo "ok: $route ($size)"
+  rm -rf "$run"/home
+}
+
+source "$(dirname "${BASH_SOURCE[0]}")/../smoke-runs.sh"
+for size in desktop phone; do
   for route in "${routes[@]}"; do
-    home="$work/home"
-    rm -rf "$home"
-    log="$work/log.txt"
-    XDG_CONFIG_HOME="$home/config" XDG_DATA_HOME="$home/data" XDG_CACHE_HOME="$home/cache" XDG_STATE_HOME="$home/state" \
-      timeout --kill-after=10 "$run_timeout" "$bin" --demo --route "$route" --no-single-instance "${geometry[@]}" --now "2026-10-14 10:00" \
-      --locale pl --delay 1500 --screenshot "$work/shot.png" 2> "$log"
-    status=$?
-    if (( status == 124 || status == 137 )); then
-      echo "FAIL: the app hung for $route ($size): no screenshot within ${run_timeout} s (a layout or polish loop?)"
-      tail -n 20 "$log"
-      failed=$((failed + 1))
-      continue
-    fi
-    if (( status != 0 )); then
-      echo "FAIL: the app did not run for $route ($size)"
-      cat "$log"
-      failed=$((failed + 1))
-      continue
-    fi
-    if grep -E "$pattern" "$log"; then
-      echo "FAIL: QML warnings for $route ($size)"
-      failed=$((failed + 1))
-    else
-      echo "ok: $route ($size)"
-    fi
+    smoke_run "$work" run_route "$size" "$route"
   done
 done
-exit "$failed"
+smoke_wait
+exit "$smoke_failed"

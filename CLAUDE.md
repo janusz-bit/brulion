@@ -48,7 +48,11 @@ Read before changing code:
 * `scripts/dev-build.sh` — configure + build `./build` (Ninja, ccache, Debug, -Werror).
   `scripts/dev-build.sh -t tst_dates` builds and runs tests matching a regex.
   `BUILD_DIR=build-foo scripts/dev-build.sh` uses another build dir.
-  The script holds a machine-wide lock: only one compilation at a time on this machine.
+  The script holds a machine-wide lock while it configures and compiles (not while the tests
+  run): only one compilation at a time on this machine. `JOBS` defaults to one per core but at
+  most one per 1.5 GB of memory (2 on the Pi), `TEST_JOBS` (tests at once) to `JOBS`.
+  ccache is shared by every checkout under the home folder (git worktrees: `cmake/BrulionCcache.cmake`),
+  so keep the build directory's name (`build`, `build-clang`) the same in each.
 * Run the app from the build dir: `./build/src/app/brulion` (`QT_QPA_PLATFORM=offscreen` for
   headless smoke runs; screenshots via the app's `--screenshot` option once it exists). Runs of
   your own use `--profile <name>` (or fresh XDG dirs), so their notebooks never land among the
@@ -60,7 +64,7 @@ Read before changing code:
 ## Resource limits on the dev machine (important)
 
 The dev machine is a Raspberry Pi 4 (aarch64, 3.7 GB RAM) that crashed once from memory
-exhaustion. Always build through `scripts/dev-build.sh` (default `-j2`, locked); never start
+exhaustion. Always build through `scripts/dev-build.sh` (`-j2` there by default, locked); never start
 parallel compiles or several GUI processes. Heavy builds (Android, WebAssembly, full release
 builds) run on the x86_64 laptop via `flock <lock> laptop-run …` or in GitHub Actions.
 

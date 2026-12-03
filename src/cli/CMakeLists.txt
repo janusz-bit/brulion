@@ -70,7 +70,9 @@ if(BRULION_LOCAL_AI_ENABLED)
     target_compile_definitions(brulion_cli PRIVATE BRULION_LOCAL_AI
         BRULION_LOCALAI_RELATIVE_DIR="${_brulion_cli_localai_dir}")
     if(CMAKE_BUILD_TYPE STREQUAL "Debug")
-        target_compile_definitions(brulion_cli PRIVATE BRULION_LOCALAI_BUILD_DIR="${BRULION_LOCAL_AI_OUTPUT_DIR}")
+        # On the one source that reads it (cmake/BrulionCcache.cmake: no absolute path on them all).
+        set_property(SOURCE commands_common.cpp APPEND
+            PROPERTY COMPILE_DEFINITIONS BRULION_LOCALAI_BUILD_DIR="${BRULION_LOCAL_AI_OUTPUT_DIR}")
     endif()
 endif()
 brulion_set_warnings(brulion_cli)
