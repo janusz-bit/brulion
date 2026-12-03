@@ -3798,9 +3798,12 @@ test against QImage's results:
    orientation in either byte order, Qt's own files, every truncation), so the editor's layout
    sizes them without an image plugin (the Qt app gains too: no plugin asked); any other format,
    and SVG, still through QImageReader, the platform's codec's in step 3.
-2. *Pixels*: `util/pixels.h`, RGBA8 premultiplied (Atrament's `DecodedImage`'s contract) and what
-   the users do to them — fitted by area averaging, turned by an EXIF orientation, flattened on a
-   colour, grey for OCR, a quadrilateral warped flat (the scanner).
+2. *Pixels* (done 2026-12-03 but the scanner's warp, which comes with the scanner in step 3):
+   `util/pixels.h`, RGBA8 premultiplied (Atrament's `DecodedImage`'s contract) and what the users
+   do to them — scaled by area averaging (larger: bilinear), fitted as `QSize::scaled` fits, turned
+   by an EXIF orientation as Qt's readers turn it, flattened on a colour as QPainter draws, grey as
+   Qt 6's Grayscale8 (luminance in linear light, alpha left out), premultiplied as `qPremultiply`
+   (`tst_pixels`, against QImage); a quadrilateral warped flat (the scanner) still to come.
 3. *The codec*: `platform/picturecodec.h` decodes (bytes, the longer side wanted, turned upright)
    into pixels and encodes PNG and JPEG — the Qt app's over QImageReader / QImageWriter (every
    plugin it has), the entry's over Atrament's `Platform::decodeImage` (Android's ImageDecoder,
