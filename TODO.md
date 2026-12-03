@@ -136,7 +136,8 @@ item that gets done in the repository simply disappears from the list.
   (docs/ATRAMENT.md's M5 Android row).
 
 * **Clock job blocking** — ci.yml's `clock` job (the suite on a clock moved +3 and +40 days) is
-  non-blocking since 2026-12-01; after a week of main's runs with no false alarm, drop its
+  non-blocking; its runs count from 2026-12-03 (before, the runner's libfaketime 0.9.10 failed the
+  job's own self-check: no statx). After a week of main's runs with no false alarm, drop its
   `continue-on-error` so a test that holds today's date fails the series, not a release.
 
 ### The new look

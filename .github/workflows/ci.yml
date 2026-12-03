@@ -320,7 +320,7 @@ jobs:
     # the sanitizers' build and test time), two ctest runs. Its steps' limits (55 + 25 min and the
     # setup) stay under the job's: a job at its timeout is "cancelled", and so is the whole run.
     timeout-minutes: 95
-    # NON-BLOCKING until a week of main's runs without a false alarm (from 2026-12-01): then drop
+    # NON-BLOCKING until a week of main's runs without a false alarm (from 2026-12-03): then drop
     # continue-on-error so a time bomb fails the series (TODO.md, Now → Atrament: "clock job").
     continue-on-error: true
     env:
@@ -346,8 +346,14 @@ jobs:
           aqtversion: ==3.3.0
           cache: true
 
+      # libfaketime 0.9.11 built from its tag: Ubuntu 24.04's 0.9.10 does not fake statx(), through
+      # which coreutils' stat and Qt read a file's times — the moved clock never saw them (the
+      # self-check below failed by -40 d on every run until 2026-12-03).
       - name: Install ccache and libfaketime
-        run: sudo apt-get update -qq && sudo apt-get install -y -qq ccache faketime
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq ccache
+          git clone --quiet --depth 1 --branch v0.9.11 https://github.com/wolfcw/libfaketime "$RUNNER_TEMP/libfaketime"
+          make -C "$RUNNER_TEMP/libfaketime/src" -j"$(nproc)" FAKETIME_COMPILE_CFLAGS=-Wno-error > /dev/null
 
       - name: Restore the compiler cache
         uses: actions/cache/restore@v6
@@ -383,7 +389,7 @@ jobs:
       # goes through the same shift as the one stat() reads back — without it every test that
       # sets a file's time and compares it with now fails (tst_vault*, tst_sync_engine,
       # tst_agentusage, tst_webpicture, tst_gitcli_repo, tst_codegit, tst_shell_workspace_pictures:
-      # measured 2026-12-01), so the step first checks the runner's libfaketime keeps the two in step.
+      # measured 2026-12-01), so the step first checks the libfaketime built above keeps the two in step.
       # Known exceptions (-E), each with why:
       #   (none — the compositor tests, tst_atrament_wayland*, _m4gate, _atspi, skip on the runner:
       #   no sway, weston or pyatspi; locally their compositor runs on the moved clock too)
@@ -391,7 +397,7 @@ jobs:
       - name: ctest on a moved clock
         timeout-minutes: 25
         run: |
-          lib=$(find /usr/lib -name libfaketime.so.1 | head -1)
+          lib="$RUNNER_TEMP/libfaketime/src/libfaketime.so.1"
           export FAKE_UTIME=1 FAKETIME_DONT_FAKE_MONOTONIC=1 LD_PRELOAD="$lib"
           drift=$(FAKETIME=+40d bash -c 'f=$(mktemp); touch -d "@$(date +%s)" "$f"; echo $(( $(stat -c %Y "$f") - $(date +%s) ))')
           unset LD_PRELOAD
