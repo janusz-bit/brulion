@@ -75,6 +75,10 @@ include(cmake/BrulionLocalAi.cmake)
 include(cmake/BrulionSpeech.cmake)
 include(cmake/BrulionMultimedia.cmake)
 include(cmake/BrulionPch.cmake)
+# ccache shared by every checkout (git worktrees): paths relative to the build directory.
+include(cmake/BrulionCcache.cmake)
+brulion_enable_ccache_sharing()
+brulion_enable_split_dwarf()
 
 # The desktop (Linux and Windows): the system tray, one instance per session, the command line
 # brulion-cli and the self-tests of the real app (BRULION_DESKTOP_INTEGRATION in the code).

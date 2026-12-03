@@ -16,6 +16,11 @@ else()
     set(BRULION_TEST_SLOWDOWN 1)
 endif()
 
+# No QT_TESTCASE_BUILDDIR / QT_TESTCASE_SOURCEDIR (the test's folders, for QFINDTESTDATA, which no
+# test uses): absolute paths on every compile of a test would keep ccache from sharing it between
+# checkouts (cmake/BrulionCcache.cmake). Initialises the property of every target below.
+set(QT_SKIP_DEFAULT_TESTCASE_DIRS ON)
+
 # Time in tests that a stalled runner cannot fail (tests/common/testtiming.h): the thread's CPU
 # time, kept out of the headers (<windows.h>).
 add_library(brulion_test_timing STATIC common/testtiming.cpp)
@@ -30,8 +35,19 @@ function(brulion_add_test name)
     target_link_libraries(${name} PRIVATE Qt6::Test brulion_test_timing ${ARG_LIBS})
     # Helpers shared by tests (tests/common: centraleuropeantime.h, filesystemtraits.h).
     target_include_directories(${name} PRIVATE ${PROJECT_SOURCE_DIR}/tests/common)
-    target_compile_definitions(${name} PRIVATE BRULION_TEST_DATA="${PROJECT_SOURCE_DIR}/tests/data"
-                                                BRULION_TEST_SLOWDOWN=${BRULION_TEST_SLOWDOWN})
+    target_compile_definitions(${name} PRIVATE BRULION_TEST_SLOWDOWN=${BRULION_TEST_SLOWDOWN})
+    # The folder of the test data only on the sources that name it: an absolute path in a
+    # definition keeps ccache from sharing a compile between checkouts (cmake/BrulionCcache.cmake).
+    foreach(_source IN LISTS ARG_SOURCES)
+        get_filename_component(_path "${_source}" ABSOLUTE)
+        if(_path MATCHES "\\.(cpp|cc|cxx)$" AND EXISTS "${_path}")
+            file(STRINGS "${_path}" _uses REGEX "BRULION_TEST_DATA" LIMIT_COUNT 1)
+            if(_uses)
+                set_property(SOURCE "${_path}" APPEND PROPERTY COMPILE_DEFINITIONS
+                    BRULION_TEST_DATA="${PROJECT_SOURCE_DIR}/tests/data")
+            endif()
+        endif()
+    endforeach()
     brulion_set_warnings(${name})
     # The app's file calls for the vault's own writes (tests/common/testfilesync.cpp), where the
     # directory asks for them (tests/app: BRULION_TEST_FILE_SYNC).
