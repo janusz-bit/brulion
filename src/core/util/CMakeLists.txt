@@ -1,1 +1,6 @@
+if(NOT TARGET brulion_miniz)
+    add_subdirectory(${PROJECT_SOURCE_DIR}/3rdparty/miniz ${CMAKE_BINARY_DIR}/3rdparty/miniz)
+endif()
 brulion_add_core_module(util SOURCES ../types.h paths.h paths.cpp strings.h strings.cpp unicode.h unicode.cpp colors.h colors.cpp pictureheader.h pictureheader.cpp pixels.h pixels.cpp)
+# (PNG written by miniz: util/pixels.h encodedPng.)
+target_link_libraries(brulion_core_util PRIVATE brulion_miniz)

@@ -51,6 +51,14 @@ public:
     bool openUrl(const std::string &url) override;
     // The browser's decoders (createImageBitmap, else an <img>'s decode()): always asynchronous;
     // the synchronous decodeImage has none (nullopt).
+    // What every browser's createImageBitmap reads.
+    bool decodesImageFormat(std::string_view format) const override
+    {
+        for (std::string_view f : {"png", "jpeg", "jpg", "gif", "webp", "bmp", "ico", "avif"})
+            if (format == f)
+                return true;
+        return false;
+    }
     void decodeImageAsync(std::span<const std::uint8_t> bytes, int maxSide,
                           std::function<void(std::optional<DecodedImage>)> done) override;
     // (For the page: a decode's answer, straight RGBA from ImageData; no pixels: not decoded.)

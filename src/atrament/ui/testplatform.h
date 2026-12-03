@@ -18,6 +18,7 @@
 #include "ui/accessibility.h"
 #include "ui/platform.h"
 
+#include <algorithm>
 #include <chrono>
 #include <deque>
 #include <functional>
@@ -274,6 +275,12 @@ public:
     {
         return m_decoder ? m_decoder(bytes, maxSide) : std::nullopt;
     }
+    // The formats it says it decodes (setDecodedFormats; none at first).
+    bool decodesImageFormat(std::string_view format) const override
+    {
+        return std::find(m_decodedFormats.begin(), m_decodedFormats.end(), format) != m_decodedFormats.end();
+    }
+    void setDecodedFormats(std::vector<std::string> formats) { m_decodedFormats = std::move(formats); }
     void setDecoder(std::function<std::optional<DecodedImage>(std::span<const std::uint8_t>, int)> decoder)
     {
         m_decoder = std::move(decoder);
@@ -321,6 +328,7 @@ private:
     std::vector<std::string> m_openedUrls;
     bool m_opensUrls = true;
     std::function<std::optional<DecodedImage>(std::span<const std::uint8_t>, int)> m_decoder;
+    std::vector<std::string> m_decodedFormats;
     std::optional<FilePickRequest> m_lastPick;
     std::function<void(std::vector<std::string>)> m_pickDone;
     bool m_filePicker = true;

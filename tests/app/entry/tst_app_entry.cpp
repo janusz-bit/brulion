@@ -7,11 +7,13 @@
 #include "editorhost.h"
 #include "openurl.h"
 #include "pagecontroller.h"
+#include "picturecodec.h"
 
 #include "text/fonts.h"
 #include "ui/atrament.h"
 #include "ui/testplatform.h"
 
+#include <QBuffer>
 #include <QDate>
 #include <QDir>
 #include <QFile>
@@ -417,6 +419,43 @@ private Q_SLOTS:
             QVERIFY(clipboard->imagePng().isEmpty()); // (text only: no picture to paste)
         }
         QVERIFY(!brulion::platform::clipboard());
+    }
+
+    // Pictures decoded by the platform's decoders while the entry lives (platform/picturecodec.h),
+    // written as PNG (no JPEG yet), formats as the platform says; none once it is gone.
+    void picturesThroughThePlatform()
+    {
+        QTemporaryDir dir;
+        int fontLoads = 0;
+        auto platform = std::make_shared<at::TestPlatform>();
+        platform->setDecodedFormats({"png", "webp"});
+        platform->setDecoder([](std::span<const std::uint8_t> bytes, int maxSide) -> std::optional<at::DecodedImage> {
+            if (bytes.size() != 3)
+                return std::nullopt;
+            const int side = maxSide > 0 ? std::min(maxSide, 4) : 4;
+            return at::DecodedImage{side, 1, std::vector<std::uint8_t>(std::size_t(side) * 4, 255)};
+        });
+        {
+            AppEntry entry = makeApp(platform, startIn(dir, &fontLoads));
+            QVERIFY2(entry.error.empty(), entry.error.c_str());
+            const std::shared_ptr<brulion::platform::PictureCodec> codec = brulion::platform::pictureCodec();
+            QVERIFY(codec);
+            QVERIFY(codec->canDecode("PNG") && codec->canDecode("webp") && !codec->canDecode("heic"));
+            const brulion::util::Pixels pixels = codec->decode("abc", "png", 2);
+            QCOMPARE(pixels.width, 2);
+            QCOMPARE(pixels.height, 1);
+            QVERIFY(codec->decode("not a picture", "png", 0).isNull());
+            const QByteArray png = codec->encode(pixels, "png");
+            QVERIFY(png.startsWith("\x89PNG"));
+            QVERIFY(codec->encode(pixels, "jpeg", 85).isEmpty());
+            // An SVG's size by Atrament's reader.
+            QByteArray svg("<svg xmlns=\"http:\x2f\x2fwww.w3.org/2000/svg\" width=\"120\" height=\"45\"/>");
+            QBuffer buffer(&svg);
+            buffer.open(QIODevice::ReadOnly);
+            QCOMPARE(codec->size(&buffer, "svg"), QSize(120, 45));
+            QCOMPARE(buffer.pos(), 0);
+        }
+        QVERIFY(!brulion::platform::pictureCodec());
     }
 
     // Links and folders go to the platform's apps while the entry lives (platform/openurl.h), as

@@ -4,6 +4,7 @@
 // the page at it; without asking: no private hosts, cancelled when turned off, once a session;
 // the browser's data: URLs follow the cache — against a tiny HTTP server on 127.0.0.1.
 #include "pagecontroller.h"
+#include "qtpicturecodec.h"
 #include "workspace.h"
 
 #include "blocklistmodel.h"
@@ -98,6 +99,9 @@ class TestWorkspacePictures : public QObject {
     QTemporaryDir m_tmp;
 
 private Q_SLOTS:
+    // (The pictures for a model decoded and encoded as the Qt app does: platform/picturecodec.h.)
+    void initTestCase() { brulion::platform::installQtPictureCodec(); }
+
     void showsOnlyWhenAllowedAndStoresInTheVault()
     {
         MiniHttpServer server;

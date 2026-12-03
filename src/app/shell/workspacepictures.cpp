@@ -17,8 +17,10 @@
 // browser forbids (CORS, http:// on a https:// page).
 #include "workspace.h"
 
+#include "picturecodec.h"
 #include "picturesize.h"
 #include "util/paths.h"
+#include "util/pixels.h"
 #include "webpicture/picturecache.h"
 #include "webpicture/picturefetcher.h"
 
@@ -26,10 +28,7 @@
 #include <QDir>
 #include <QFileInfo>
 #include <QHash>
-#include <QImage>
-#include <QImageReader>
 #include <QMetaObject>
-#include <QPainter>
 #include <QSet>
 #include <QStandardPaths>
 
@@ -330,36 +329,19 @@ std::optional<ai::Image> Workspace::aiPicture(const QString &name, QString *why)
     if (bytes.isEmpty())
         return fail(u"it cannot be read"_s);
 
-    QBuffer buffer;
-    buffer.setData(bytes);
-    buffer.open(QIODevice::ReadOnly);
-    QImageReader reader(&buffer, QFileInfo(path).suffix().toLatin1());
-    reader.setDecideFormatFromContent(true);
-    reader.setAutoTransform(true); // a phone's photo, the way up it was taken
-    const QSize size = reader.size();
-    if (size.isValid() && std::max(size.width(), size.height()) > AiPictureSide)
-        reader.setScaledSize(size.scaled(AiPictureSide, AiPictureSide, Qt::KeepAspectRatio));
-    QImage image = reader.read();
-    if (image.isNull())
+    // Decoded upright, fitted, by the app's codec (platform/picturecodec.h: QImageReader in the Qt
+    // app, the platform's decoders in the entry without Qt Quick).
+    const std::shared_ptr<platform::PictureCodec> codec = platform::pictureCodec();
+    const util::Pixels pixels =
+            codec ? codec->decode(bytes, QFileInfo(path).suffix().toLower().toLatin1(), AiPictureSide) : util::Pixels{};
+    if (pixels.isNull())
         return fail(u"it cannot be read as a picture"_s);
-    if (std::max(image.width(), image.height()) > AiPictureSide)
-        image = image.scaled(AiPictureSide, AiPictureSide, Qt::KeepAspectRatio, Qt::SmoothTransformation);
     // JPEG has no transparency: on white, as a page shows it.
-    QImage flat(image.size(), QImage::Format_RGB888);
-    flat.fill(Qt::white);
-    {
-        QPainter painter(&flat);
-        painter.drawImage(0, 0, image);
-    }
-    QByteArray out;
-    QBuffer written(&out);
-    written.open(QIODevice::WriteOnly);
-    if (flat.save(&written, "JPEG", 85) && !out.isEmpty())
+    const util::Pixels flat = util::flattened(pixels, 255, 255, 255);
+    if (const QByteArray out = codec->encode(flat, "jpeg", 85); !out.isEmpty())
         return ai::Image{out, u"image/jpeg"_s};
-    // (A build without Qt's JPEG plugin.)
-    out.clear();
-    written.seek(0);
-    if (flat.save(&written, "PNG") && !out.isEmpty())
+    // (A build without a JPEG encoder.)
+    if (const QByteArray out = codec->encode(flat, "png"); !out.isEmpty())
         return ai::Image{out, u"image/png"_s};
     return fail(u"it cannot be prepared for the model"_s);
 }

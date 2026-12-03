@@ -11,11 +11,12 @@
 // a failure there, a page this device does not have yet, the app gone there (503) and an older
 // computer (404), asked again later; the agent's options there shown and set there, the messages
 // held there after Stop shown and resumed there.
+#include "chatcontrol.h"
 #include "chatmodels.h"
 #include "codeprojects.h"
-#include "chatcontrol.h"
 #include "computerchats.h"
 #include "devicethreads.h"
+#include "qtpicturecodec.h"
 #include "workspace.h"
 #include "workspaceagents.h"
 #include "workspacechats.h"
@@ -192,6 +193,9 @@ class TestComputerChats : public QObject {
     }
 
 private Q_SLOTS:
+    // (A message's pictures decoded and encoded as the Qt app does: platform/picturecodec.h.)
+    void initTestCase() { brulion::platform::installQtPictureCodec(); }
+
     void theDevicesList()
     {
         // The user's devices (Workspace.deviceThreads): this device, and the computer whose app

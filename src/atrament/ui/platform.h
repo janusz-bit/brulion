@@ -17,6 +17,7 @@
 #include <optional>
 #include <span>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -368,6 +369,9 @@ public:
     // thread (through post(), never inside the call). The bytes are the caller's for the call only
     // (a platform copies what it needs after it). The default decodes now with decodeImage and
     // posts the answer: a platform with a synchronous decoder overrides nothing.
+    // Whether decodeImage (or decodeImageAsync) reads pictures of `format` — a file's suffix in
+    // lower case ("png", "jpeg", "jpg", "webp", "gif", "heic"…); none by default.
+    virtual bool decodesImageFormat(std::string_view /*format*/) const { return false; }
     virtual void decodeImageAsync(std::span<const std::uint8_t> bytes, int maxSide,
                                   std::function<void(std::optional<DecodedImage>)> done)
     {

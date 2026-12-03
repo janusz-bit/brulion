@@ -30,6 +30,7 @@
 #include "aireportdraft.h"
 #include "capture.h"
 #include "pickedfiles.h"
+#include "qtpicturecodec.h"
 
 #include "workspace.h"
 #include "workspacechats.h"
@@ -231,7 +232,12 @@ class TestContentChat : public QObject {
     }
 
 private Q_SLOTS:
-    void initTestCase() { QVERIFY(m_tmp.isValid()); }
+    void initTestCase()
+    {
+        QVERIFY(m_tmp.isValid());
+        // (A message's pictures decoded and encoded as the Qt app does: platform/picturecodec.h.)
+        brulion::platform::installQtPictureCodec();
+    }
     void init()
     {
         m_model = Model();

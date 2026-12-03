@@ -1,5 +1,7 @@
 #include "pixels.h"
 
+#include <miniz.h>
+
 #include <algorithm>
 #include <cmath>
 
@@ -234,6 +236,34 @@ std::vector<std::uint8_t> straightRgba(const Pixels &pixels)
         for (std::size_t c = 0; c < 3; ++c)
             out[i + c] = a == 0 ? 0 : std::uint8_t(std::min<std::uint32_t>(255, (out[i + c] * 255u + a / 2) / a));
     }
+    return out;
+}
+
+std::vector<std::uint8_t> encodedPng(const Pixels &pixels)
+{
+    if (pixels.isNull())
+        return {};
+    std::vector<std::uint8_t> straight = straightRgba(pixels);
+    bool opaque = true;
+    for (std::size_t i = 3; i < straight.size() && opaque; i += 4)
+        opaque = straight[i] == 255;
+    int channels = 4;
+    if (opaque) {
+        // (RGB: a quarter smaller.)
+        std::size_t to = 0;
+        for (std::size_t i = 0; i < straight.size(); i += 4, to += 3)
+            std::copy_n(straight.data() + i, 3, straight.data() + to);
+        straight.resize(to);
+        channels = 3;
+    }
+    std::size_t length = 0;
+    void *png = tdefl_write_image_to_png_file_in_memory_ex(straight.data(), pixels.width, pixels.height, channels,
+                                                           &length, MZ_DEFAULT_LEVEL, MZ_FALSE);
+    if (!png)
+        return {};
+    const auto *bytes = static_cast<const std::uint8_t *>(png);
+    std::vector<std::uint8_t> out(bytes, bytes + length);
+    mz_free(png);
     return out;
 }
 

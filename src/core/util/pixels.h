@@ -54,6 +54,10 @@ std::vector<std::uint8_t> grey(const Pixels &pixels);
 
 /// The pixels with straight (not premultiplied) alpha, for an encoder (PNG keeps it so).
 std::vector<std::uint8_t> straightRgba(const Pixels &pixels);
+/// The pixels as a PNG file (miniz's writer: RGB when every pixel is opaque, else RGBA with
+/// straight alpha); empty for null pixels.
+std::vector<std::uint8_t> encodedPng(const Pixels &pixels);
+
 /// Pixels from straight RGBA8 (a decoder's or PNG's), alpha premultiplied; null when `rgba` is not
 /// width × height × 4 bytes.
 Pixels fromStraightRgba(int width, int height, std::vector<std::uint8_t> rgba);

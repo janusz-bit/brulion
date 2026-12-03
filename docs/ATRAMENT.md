@@ -3810,7 +3810,13 @@ test against QImage's results:
    WIC, the browser's) with PNG written by miniz and JPEG by a small encoder of our own; the users
    move over one by one (PDFium's pages go straight into pixels). First (2026-12-03): a picture
    pasted into a page or the AI chat comes from the clipboard as PNG (`Clipboard::imagePng`: the
-   Qt app's encodes QMimeData's QImage, the entry's has none) — 73 → 68 symbols.
+   Qt app's encodes QMimeData's QImage, the entry's has none) — 73 → 68 symbols. Then the codec
+   itself (`platform/picturecodec.h`, `pictureCodec()` shared, so a worker keeps the one it has):
+   the Qt app's over QImageReader / QImageWriter (`qtpicturecodec.h`, installed by main.cpp and by
+   the tests that decode), the entry's over Atrament's `decodeImage`, `decodesImageFormat` (each
+   platform's list: the system's libraries on Linux, WIC's own codecs, ImageDecoder's, the
+   browser's) and the SVG reader's size, PNG written by miniz (`util::encodedPng`); the AI's
+   pictures (`Workspace::aiPicture`) are its first user — 68 → 67.
 4. *Linux's decoder* for Atrament's own platforms (done 2026-12-03: `freedesktop/imagedecode.h`,
    `decodeImage` on Wayland and X11): the system's libpng (the simplified reader; a 16-bit file
    without gAMA taken as sRGB, as Qt and browsers take it), libjpeg-turbo (decoded at the smallest

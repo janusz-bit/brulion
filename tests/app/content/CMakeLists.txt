@@ -156,4 +156,4 @@ endif()
 # end with the answer from the computer's page (the messages' model, a notification), a failure,
 # a page not here yet, the app gone there, an older computer, a device unpaired, a computer restarted.
 brulion_add_test(tst_content_computerchats SOURCES tst_content_computerchats.cpp
-    LIBS brulion_content brulion_shell brulion_core_acp brulion_core_chat Qt6::Gui Qt6::Network)
+    LIBS brulion_content brulion_shell brulion_platform brulion_core_acp brulion_core_chat Qt6::Gui Qt6::Network)

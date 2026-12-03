@@ -248,6 +248,25 @@ private Q_SLOTS:
         QVERIFY(fromStraightRgba(2, 2, std::vector<std::uint8_t>(15)).isNull());
     }
 
+    // PNG as Qt reads it back: the translucent pixels within a level (straight alpha), an opaque
+    // picture exactly (and as RGB).
+    void pngAsQtReadsIt()
+    {
+        const Pixels translucent = fromQImage(sample(31, 7));
+        const std::vector<std::uint8_t> png = encodedPng(translucent);
+        QVERIFY(!png.empty());
+        const QImage back = QImage::fromData(png.data(), int(png.size()), "PNG");
+        QVERIFY(!back.isNull());
+        QVERIFY(back.hasAlphaChannel());
+        QVERIFY(difference(translucent, back, 1).over == 0);
+        const Pixels opaque = fromQImage(quadrants(16, 10));
+        const std::vector<std::uint8_t> rgb = encodedPng(opaque);
+        const QImage rgbBack = QImage::fromData(rgb.data(), int(rgb.size()), "PNG");
+        QVERIFY(!rgbBack.hasAlphaChannel());
+        QCOMPARE(difference(opaque, rgbBack, 0).over, qsizetype(0));
+        QVERIFY(encodedPng(Pixels{}).empty());
+    }
+
     void nullAndOdd()
     {
         QVERIFY(scaled(Pixels{}, 5, 5).isNull());

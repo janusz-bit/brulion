@@ -61,6 +61,14 @@ public:
     std::function<bool(const std::string &)> urlOpener;
     // Android's ImageDecoder through JNI (AtramentImages.decode), from any thread.
     std::optional<DecodedImage> decodeImage(std::span<const std::uint8_t> bytes, int maxSide) override;
+    // ImageDecoder's formats (Android 9+; AVIF from 12, which the app's minimum is not).
+    bool decodesImageFormat(std::string_view format) const override
+    {
+        for (std::string_view f : {"png", "jpeg", "jpg", "gif", "webp", "bmp", "heic", "heif", "ico"})
+            if (format == f)
+                return true;
+        return false;
+    }
     // Android's MediaPlayer (AtramentMedia), its frames through an ImageReader; the card's
     // information from MediaMetadataRetriever on a worker thread.
     std::unique_ptr<MediaPlayer> openMedia(const std::string &source) override;

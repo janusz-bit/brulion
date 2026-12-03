@@ -40,6 +40,11 @@ public:
     {
         return decodeWithSystemLibraries(bytes, maxSide);
     }
+    bool decodesImageFormat(std::string_view format) const override
+    {
+        return ((format == "png") && decodesPng()) || ((format == "jpeg" || format == "jpg") && decodesJpeg())
+               || ((format == "webp") && decodesWebp());
+    }
 
     // The loop: the display's events, posted tasks and due timers, until every window opened is
     // closed (its exit code: 0) or the connection is lost (1).

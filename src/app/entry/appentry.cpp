@@ -12,8 +12,11 @@
 #include "notebook/session.h"
 #include "openurl.h"
 #include "pagecontroller.h"
+#include "picturecodec.h"
+#include "util/pixels.h"
 #include "workspace.h"
 
+#include "scene/svgdocument.h"
 #include "text/fonts.h"
 #include "ui/atrament.h"
 
@@ -25,6 +28,7 @@
 #include <QPointer>
 #include <QString>
 
+#include <cmath>
 #include <optional>
 
 namespace brulion::app {
@@ -73,6 +77,58 @@ private:
     mutable std::unique_ptr<QMimeData> m_read[2];
 };
 
+// The app's picture codec (platform/picturecodec.h) over Atrament's platform: its decoders (the
+// system's libraries on Linux, WIC, ImageDecoder), an SVG's size by Atrament's reader, PNG written
+// by miniz (util/pixels.h); no JPEG encoder yet (the AI's pictures go as PNG). It keeps the platform
+// while a worker uses it.
+class PlatformPictureCodec final : public brulion::platform::PictureCodec {
+public:
+    explicit PlatformPictureCodec(std::shared_ptr<at::Platform> platform) : m_platform(std::move(platform)) { }
+
+    util::Pixels decode(QByteArrayView bytes, const QByteArray &, int maxSide) override
+    {
+        std::optional<at::DecodedImage> d = m_platform->decodeImage(
+                {reinterpret_cast<const std::uint8_t *>(bytes.data()), std::size_t(bytes.size())},
+                std::max(0, maxSide));
+        if (!d)
+            return {};
+        util::Pixels p;
+        p.width = d->width;
+        p.height = d->height;
+        p.rgba = std::move(d->pixels);
+        return p.isNull() ? util::Pixels{} : p;
+    }
+    QSize size(QIODevice *device, const QByteArray &format) override
+    {
+        if (!device || format.toLower() != "svg")
+            return {};
+        const qint64 start = device->pos();
+        const QByteArray text = device->read(qint64(at::SvgDocument::kMaxSvgBytes));
+        if (!device->isSequential())
+            device->seek(start);
+        const std::shared_ptr<const at::SvgDocument> svg =
+                at::SvgDocument::parse({text.constData(), std::size_t(text.size())});
+        if (!svg)
+            return {};
+        return {int(std::ceil(svg->size().width)), int(std::ceil(svg->size().height))};
+    }
+    bool canDecode(const QByteArray &format) override
+    {
+        const QByteArray f = format.toLower();
+        return m_platform->decodesImageFormat({f.constData(), std::size_t(f.size())});
+    }
+    QByteArray encode(const util::Pixels &pixels, const QByteArray &format, int) override
+    {
+        if (format.toLower() != "png")
+            return {};
+        const std::vector<std::uint8_t> png = util::encodedPng(pixels);
+        return QByteArray(reinterpret_cast<const char *>(png.data()), qsizetype(png.size()));
+    }
+
+private:
+    std::shared_ptr<at::Platform> m_platform;
+};
+
 } // namespace
 
 struct AppEntry::State {
@@ -110,6 +166,7 @@ void AppEntry::release()
         state->journal = {};
         brulion::platform::setDisplayRatioSource({}); // (its window goes with the App)
         brulion::platform::setUrlOpener({});          // (the App's platform opens)
+        brulion::platform::setPictureCodec(nullptr);  // (a worker that has it keeps it)
         if (brulion::platform::clipboard() == state->clipboard.get())
             brulion::platform::setClipboard(nullptr); // (over the App's platform)
     }
@@ -221,6 +278,8 @@ AppEntry makeApp(std::shared_ptr<at::Platform> platform, AppStart start)
         entry.error = error.isEmpty() ? "the notebook did not open" : error.toStdString();
         return entry;
     }
+    // The app's pictures decoded by the platform (platform/picturecodec.h), while the entry lives.
+    brulion::platform::setPictureCodec(std::make_shared<PlatformPictureCodec>(platform));
     entry.app = std::make_unique<at::App>(std::move(platform), fontsOf(entry.start));
     auto state = std::make_unique<AppEntry::State>();
     // The app's clipboard (platform/clipboard.h): the platform's, while the entry lives.

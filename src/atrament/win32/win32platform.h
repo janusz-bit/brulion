@@ -45,6 +45,14 @@ public:
     bool pickFiles(const FilePickRequest &request, std::function<void(std::vector<std::string>)> done) override;
     // WIC's decoders (win32system.h), any thread.
     std::optional<DecodedImage> decodeImage(std::span<const std::uint8_t> bytes, int maxSide) override;
+    // WIC's own codecs (HEIF, WebP and AVIF only with the Store's extensions: not counted on).
+    bool decodesImageFormat(std::string_view format) const override
+    {
+        for (std::string_view f : {"png", "jpeg", "jpg", "gif", "bmp", "tif", "tiff", "ico"})
+            if (format == f)
+                return true;
+        return false;
+    }
     // The shell's app for the URL (win32system.h shellOpen).
     bool openUrl(const std::string &url) override;
 
