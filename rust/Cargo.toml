@@ -39,7 +39,10 @@ brulion-encryption = { path = "crates/brulion-encryption" }
 brulion-diagram = { path = "crates/brulion-diagram" }
 brulion-chart = { path = "crates/brulion-chart" }
 brulion-media = { path = "crates/brulion-media" }
+brulion-qr = { path = "crates/brulion-qr" }
 flate2 = "1"
+# Nayuki's QR Code generator (brulion-qr): the Rust port of the C++ in 3rdparty/qrcodegen, MIT.
+qrcodegen = "1.8"
 fancy-regex = "0.21"
 jiff = { version = "1.1", default-features = false, features = ["std", "alloc", "tz-system", "tzdb-zoneinfo", "tzdb-bundle-platform"] }
 proptest = "1.12"
