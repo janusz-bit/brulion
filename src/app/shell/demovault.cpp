@@ -4,6 +4,7 @@
 #include "markdown/journal.h"
 #include "text/text.h"
 #include "vault/vault.h"
+#include "vault/vaultconfig.h"
 
 #include <QDir>
 #include <QDirIterator>
@@ -385,6 +386,7 @@ przeczytane = 200
 
 const auto kRecipes = uR"md(---
 tags: [kuchnia]
+brulion: document
 ---
 # Przepisy
 
@@ -823,6 +825,7 @@ finished = 200
 
 const auto kRecipes = uR"md(---
 tags: [cooking]
+brulion: document
 ---
 # Recipes
 
@@ -1260,6 +1263,7 @@ gelesen = 200
 
 const auto kRecipes = uR"md(---
 tags: [kochen]
+brulion: document
 ---
 # Rezepte
 
@@ -1719,9 +1723,18 @@ DocsUpdate updateDocsVault(Vault &vault, const QList<DemoFile> &pages)
     return updateDocs(vault, pages, true);
 }
 
+VaultConfig demoVaultConfig()
+{
+    VaultConfig config;
+    config.pageMode = config.journalMode;
+    return config;
+}
+
 int seedDemoVault(Vault &vault, const QDateTime &now, QStringView language)
 {
     int written = 0;
+    if (!vault.exists(vaultConfigPath()) && !vault.saveConfig(demoVaultConfig()))
+        return -1;
     for (const QList<DemoFile> files = demoVaultFiles(now, language); const DemoFile &file : files) {
         if (vault.exists(file.path))
             continue;

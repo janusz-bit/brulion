@@ -122,10 +122,13 @@ critique.md`, its P-tags).
 * Month, week, agenda, day as today. Narrow month cells (the phone, under 96 px on touch, 72 px
   with a mouse) show an icon per kind of open entry, never truncated titles ("Wybrać k…", P2);
   the titles live in the day's panel (the inspector's place on the desktop, a sheet on the phone).
-  Wide cells list the entries as pills in 12-px text, and a title one line would cut takes a
-  second line while the cell has room for it, the first entries first (UX benchmark round 2: the
-  judges read "Water the pl…" in 11-px one-line pills as unreadable; most days have room to
-  spare); a title still cut shows in full on hover and in the day's panel. Today coral, the
+  Wide cells list the entries as pills, one line of 12-px text each with the same ellipsis and
+  "+N more" for a full day; under 150 px the title alone, its time in the tooltip and the day's
+  panel; a cut title shows in full on hover and in the day's panel (the selected day's: the
+  keyboard's way). Decided in round 3 of the UX benchmark: round 2's fix (a second line while the
+  cell had room) read as inconsistent beside one-line pills ("wrap to two lines inconsistently"),
+  and "10:00 Buy fre…" as a title cut to a few characters — the time gave way, the title kept its
+  room. Today coral, the
   selected day Layer 4, week numbers in meta.
 * The week grid places events at their true length; reminders amber, alarms with the bell; an
   event's title wraps over the lines its height holds, a cut one shows in full on hover.
@@ -150,7 +153,15 @@ critique.md`, its P-tags).
   Enter (round 2: T3 Code's palette made a thread in 3, Brulion a named page in 5). The title of
   a page just made ("Untitled") is edited in place, no boxed field (a 2-px focus underline), its
   text selected in solid coral with on-coral ink (round 2: the translucent selection read as dark
-  red on black).
+  red on black). Opened empty, the palette is a short start, not the whole list: "Recent" (the
+  commands run from it last), then a few likely ones under "Go to", "Create" and "Appearance", each
+  group's title above its rows at Label size; its footer, at Label size too, says "Type to search
+  every command" (round 3: "the opening list is long", "the footer hints are tiny" — the palette won
+  by only +0.63 over T3 Code's grouped one).
+* **Where a link led from.** A note opened by following a link says so above its header: "← From
+  Friday, December 4" (a quiet ghost button; a click goes back). Round 3 (`link-backlinks`):
+  "nothing shows that the user arrived by following a link" — the backlinks that would say it are
+  in the Context panel or far down the page, out of sight.
 * **Keyboard sheet** (Ctrl /): every shortcut at a glance, filtered by typing — the keyboard-only
   flow had no map of its keys (UX benchmark round 1).
 
@@ -278,6 +289,19 @@ mode" → "Notes in Agenci".)
   (UX benchmark round 2: the judges read the start screen after the intro as a second "Welcome
   to Brulion"). Android (its folders and permissions) and the browser keep "Choose a notebook",
   the start screen after the intro.
+* **The intro's notes step asks one thing** (UX benchmark round 3: "packs many options into one
+  screen", "refers to other apps by name", the folder card cut by the footer): the style of notes,
+  Outline or Document, described by what it does (no other app named), and on the desktop the
+  folder, its path shown from "~". Journal file names, the first day of the week and the default
+  reminder time keep their defaults — Settings → Notebook has them.
+* **New pages follow the journal's style.** The style chosen is the new notebook's journal mode and
+  its new pages' mode alike (`journalMode` and `pageMode` in its config, the defaults' Outline when
+  nothing was chosen; the sample notebook, an outline journal, makes new pages as outlines too).
+  Decided in round 3 of the UX benchmark (`keyboard`: "Milk and Bread show as plain lines without
+  bullets" — a new page was a Document while the journal, where the user had just been writing,
+  was an Outline): a notebook writes one way unless the user says otherwise, and lists that
+  appear by themselves in a document (the other option) would rewrite what the user typed.
+  Notebooks that exist keep their saved page mode; Settings → Notebook → New pages still changes it.
 * One screen: the notebook mark, "Utwórz nowy brulion" (primary), "Otwórz folder…",
   "Przykładowy brulion", the recent notebooks as rows (name, path in meta, sync state). Two
   sentences at most (P2 walls of text). The intro's pages keep their content in the new type.

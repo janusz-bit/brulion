@@ -1074,6 +1074,7 @@ FocusScope {
                 periodic: root.periodic
                 startsWithTitle: root.startsWithTitle
                 inSidePanel: root.inSidePanel
+                cameFrom: AppController.routeText(root.route, "from")
                 onRenameRequested: (newTitle) => root.rename(newTitle)
                 onBodyRequested: bodyLater.restart()
                 onModeToggleRequested: root.toggleNoteMode()

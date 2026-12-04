@@ -236,8 +236,9 @@ FocusScope {
     }
     /// The keyboard to the query, selected (typing replaces it): whenever the view is shown —
     /// made shown, shown the first time after being built ahead, or shown again (kept while other
-    /// views were). Not on touch screens: the on-screen keyboard would come up over the recent
-    /// searches and the results whenever the tab is tapped; a tap on the field brings it.
+    /// views were). On touch screens only for an empty search (the bottom bar's Search: typing is
+    /// what comes next — one tap fewer, UX benchmark round 3), with the on-screen keyboard; with a
+    /// query its results stay in view (back from a result), a tap on the field brings the keyboard.
     /// Where the list is scrolled (a kept view let go comes back there: ShellRouteView).
     BListScrollState { id: scrollState; list: list }
     function viewState(): var { return scrollState.state() }
@@ -245,7 +246,12 @@ FocusScope {
 
     function takeFocus(): void {
         if (Theme.touchUi) {
-            field.focus = false
+            if (field.text !== "") {
+                field.focus = false
+                return
+            }
+            root.focusField()
+            DeviceInfo.showInputMethod()
             return
         }
         root.focusField()

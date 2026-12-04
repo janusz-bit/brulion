@@ -212,6 +212,12 @@ artefacts, kept here so later drivers avoid them:
   with `startWriting` (the caret may be ready). Ctrl+N makes the page at once, its title selected:
   `keyboard`'s keys stay the same (Ctrl+N, the name, Enter), its `new-page` shot shows the page, not
   a dialog.
+* **Steps the app made unnecessary (round 4, stream D2).** Settings open on Appearance (the section
+  shown last; at first Appearance, not General): `settings` clicks "Appearance" only when "Text
+  size" is not on screen, noting "Settings open on Appearance" otherwise (2 steps, was 3). The
+  phone's Search takes the keyboard when it opens empty: `phone` already skipped the field's tap
+  when it has the focus (8 steps, was 9). The `keyboard` scenario's "Milk" and "Bread" now become
+  bullets by themselves (the sample notebook's new pages are outlines): its keys stay the same.
 * **Round 3: none found.** Every Brulion run (all variants) ended "ok" and every shot showed the
   state its step names; one judge's claim (a dim red line in the terminal) was measured against the
   shot and is not so (7.2:1). A judge's colour claim is worth measuring (`magick … -crop … histogram:info:-`)

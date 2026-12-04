@@ -16,7 +16,7 @@ This page is a document; so is [[Tasks|Tasks]]. The journal is an outline by def
 ## Choosing and switching the mode
 - A new page (Ctrl+N) gets the mode you chose last; “New page in a folder…” in the command palette asks for it.
 - Later you switch it on a computer with the icon next to the title, and everywhere in the page menu **⋯** (“Switch to document” / “Switch to outline”) or with the “Toggle note mode” command in the palette; on a phone there is no icon next to the title — change the mode in the page menu.
-- The default modes of new pages and of the journal are set in *Settings → Notebook*.
+- The default modes of new pages and of the journal are set in *Settings → Notebook*. A notebook Brulion creates writes new pages the way its journal is written: the introduction asks once, and the sample notebook makes new pages as outlines.
 - The choice is saved in the note itself as the property `brulion: document` or `brulion: outline`, so it looks the same on every device.
 - Notes without this key guess the mode from their content: a page made only of bullet points opens as an outline, a page of headings and paragraphs as a document.
 

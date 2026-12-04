@@ -522,6 +522,7 @@ FocusScope {
         sourceComponent: ShellRail {
             objectName: "shellRail"
             expandable: AppSettings.railExpands && !Theme.touchUi
+            coverWidth: sidebarSlot.visible ? sidebarSlot.width : 0
             topInset: shell.SafeArea.margins.top
             bottomInset: Math.max(0, shell.navigationBar - shell.keyboardRoom)
         }

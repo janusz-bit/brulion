@@ -5613,6 +5613,30 @@ void checkSettingsClock(QQuickWindow *window, AppController *app, const Check &c
 /// Narrow windows: the settings start on the list of their sections (the notebook's row, the
 /// sections in groups); a tap on a row opens its section as a step of the history — Back returns
 /// to the list, and Back again leaves the settings; a route to a section shows it at once.
+/// Wide windows: Settings opened without a section shows the one shown last on this device,
+/// Appearance at first — not General's two rows (docs/UX-BENCHMARK.md "Round 3").
+void checkSettingsOpensWhereLeft(QQuickWindow *window, AppController *app, const Check &check)
+{
+    AppSettings *settings = app->settings();
+    const auto shownSection = [window] {
+        QQuickItem *view = findShown(window->contentItem(), [](QQuickItem *i) { return isA(i, "SettingsView"); });
+        return view ? view->property("section").toString() : QString();
+    };
+    settings->setValue(u"ui/settings/section"_s, QString());
+    app->navigate({{u"view"_s, u"settings"_s}});
+    check(waitFor([&] { return shownSection() == u"appearance"; }),
+          qPrintable(u"Settings open on Appearance at first: "_s + shownSection()));
+    app->navigate({{u"view"_s, u"settings"_s}, {u"section"_s, u"editor"_s}});
+    waitFor([&] { return shownSection() == u"editor"; });
+    app->goHome();
+    waitFor([app] { return app->currentView() == u"journals"; });
+    app->navigate({{u"view"_s, u"settings"_s}});
+    check(waitFor([&] { return shownSection() == u"editor"; }),
+          qPrintable(u"and again on the section shown last: "_s + shownSection()));
+    settings->setValue(u"ui/settings/section"_s, QString());
+    app->goHome();
+}
+
 void checkSettingsHome(QQuickWindow *window, AppController *app, const Check &check)
 {
     const auto named = [window](const QString &name) { return shownNamed(window->contentItem(), name); };
@@ -6173,9 +6197,10 @@ void checkPeriodicNotes(QQuickWindow *window, AppController *app, const Check &c
         check(waitFor([&] { return app->currentView() == u"page" && routePath() == expected; }, 3000),
               "a click on a week number opens that week's note");
     }
-    // The month's titles readable (docs/UX-BENCHMARK.md "Round 2", docs/REDESIGN.md "Calendar"):
-    // with a mouse, a title one line would cut takes a second line while its cell has room, and no
-    // pill reaches out of its cell.
+    // The month's titles (docs/UX-BENCHMARK.md "Round 3", docs/REDESIGN.md "Calendar"): with a
+    // mouse, every pill one line with the same ellipsis — round 2's second lines read as
+    // inconsistent —, the title with the pill's room (no time in a narrow cell), no pill out of its
+    // cell.
     if (!touch) {
         const QDate today = QDate::fromString(app->today(), Qt::ISODate);
         const QString day = today.addDays(today.day() <= 14 ? 10 : -10).toString(Qt::ISODate);
@@ -6198,12 +6223,14 @@ void checkPeriodicNotes(QQuickWindow *window, AppController *app, const Check &c
         QQuickItem *grid = pill ? enclosingOfType(pill, "CalendarMonthGrid") : nullptr;
         if (pill && grid) {
             const int one = grid->property("pillHeight").toInt();
-            const int line = grid->property("pillLine").toInt();
-            std::fprintf(stderr, "selftest: a long title's pill: cut at one line %d, two lines %d, %g px high\n",
-                         pill->property("cutAtOne").toBool(), pill->property("twoLines").toBool(), pill->height());
-            check(pill->property("cutAtOne").toBool() && pill->property("twoLines").toBool()
-                          && qAbs(pill->height() - (one + line)) < 0.5,
-                  "a month's title one line would cut takes two lines in a cell with room");
+            QQuickItem *text = findShown(pill, [](QQuickItem *i) { return i->objectName() == u"monthPillText"; });
+            std::fprintf(stderr, "selftest: a long title's pill: %g px high, cut %d, time shown %d\n", pill->height(),
+                         text && text->property("truncated").toBool(), grid->property("pillTimes").toBool());
+            check(qAbs(pill->height() - one) < 0.5 && text && text->property("truncated").toBool()
+                          && text->property("maximumLineCount").toInt() == 1,
+                  "a month's long title is one line, cut with an ellipsis");
+            check(grid->property("cellWidth").toReal() >= 150 || !grid->property("pillTimes").toBool(),
+                  "a narrow cell gives the title the pill's room (no time)");
             const qreal cellHeight = grid->property("cellHeight").toReal();
             const QPointF top = pill->mapToItem(grid, QPointF(0, 0));
             const qreal headerHeight = grid->property("headerHeight").toReal();
@@ -12168,6 +12195,13 @@ void checkAppearance(QQmlApplicationEngine *engine, QQuickWindow *window, AppCon
                 std::fprintf(stderr, "selftest: the page panel's tree at x %.2f, was %.2f (the rail %.1f wide)\n",
                              treeNow, treeX, railItem->width());
             check(treeNow == treeX, "the widened rail lies over the page panel: nothing beside it moves");
+            // All of it: no strip of the panel left beside the names (UX benchmark round 3).
+            const qreal panelRight = tree->mapToScene(QPointF(tree->width(), 0)).x();
+            const qreal railRight = railSurface->mapToScene(QPointF(railSurface->width(), 0)).x();
+            check(waitFor([&] {
+                      return railSurface->mapToScene(QPointF(railSurface->width(), 0)).x() >= panelRight - 1;
+                  }),
+                  qPrintable(u"the widened rail covers the whole page panel (rail to %1, panel to %2)"_s.arg(railRight).arg(panelRight)));
             // A click on a name over the page panel is the rail's (its items take the pointer
             // there, not the page panel under them).
             const QPointF onName = calendarEntry->mapToScene(QPointF(calendarEntry->width() - 30, calendarEntry->height() / 2));
@@ -13034,9 +13068,10 @@ void checkViewsLetGo(QQuickWindow *window, AppController *app, const Check &chec
 
 /// 5o. Search takes the keys whenever it is shown — from a route or a shortcut, the first time
 ///     and again after another view: the field has the focus, its query selected (typing
-///     replaces it). On touch (its tab on the bottom navigation) nothing takes the focus and
-///     the on-screen keyboard is not asked for (DeviceInfo.inputMethodRequests: offscreen has no
-///     keyboard to show) — it would cover the recent searches whenever the tab is tapped.
+///     replaces it). On touch (its tab on the bottom navigation) an empty search takes the focus
+///     and asks for the on-screen keyboard (DeviceInfo.inputMethodRequests: offscreen has no
+///     keyboard to show; UX benchmark round 3: one tap fewer), a search with a query does not —
+///     the keyboard would cover its results.
 void checkSearchTakesKeys(QQmlApplicationEngine *engine, QQuickWindow *window, AppController *app, const Check &check)
 {
     auto *device = engine->singletonInstance<QObject *>("Brulion", "DeviceInfo");
@@ -13063,14 +13098,15 @@ void checkSearchTakesKeys(QQmlApplicationEngine *engine, QQuickWindow *window, A
         if (touchUi)
             settle(100); // (a focus taken late would show now)
         const int asked = device->property("inputMethodRequests").toInt() - before;
-        return shown && asked == 0 && field->hasActiveFocus() != touchUi;
+        const bool typing = !touchUi || field->property("text").toString().isEmpty();
+        return shown && (asked > 0) == (touchUi && typing) && field->hasActiveFocus() == typing;
     };
-    check(openSearch(), touchUi ? "Search opened: no field takes the focus, the keyboard stays down"
+    check(openSearch(), touchUi ? "Search opened empty: its field takes the focus and asks for the keyboard"
                                 : "Search opened: its field has the keys");
     app->search(u"żółw"_s);
     check(waitFor([&] { return field && field->property("text").toString() == u"żółw"; }),
           "a search for „żółw” shows its query");
-    check(openSearch(), touchUi ? "Search opened again after the journal: no focus, no keyboard"
+    check(openSearch(), touchUi ? "Search opened again with its query: no focus, no keyboard over the results"
                                 : "Search opened again after the journal: the field has the keys");
     if (!touchUi)
         check(field && field->property("selectedText").toString() == u"żółw",
@@ -14054,6 +14090,8 @@ void checkBlockEditor(QQmlApplicationEngine *engine, QQuickWindow *window, AppCo
         checkSettingsClock(window, app, check);
         if (window->width() < 900)
             checkSettingsHome(window, app, check);
+        else
+            checkSettingsOpensWhereLeft(window, app, check);
         // 5f. The on-screen keyboard (phones).
         if (window->width() < 900)
             checkKeyboard(engine, window, app, check);

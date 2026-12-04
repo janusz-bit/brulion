@@ -16,7 +16,7 @@ Diese Seite ist ein Dokument, [[Aufgaben|Aufgaben]] ebenso. Das Journal ist stan
 ## Den Modus wählen und wechseln
 - Eine neue Seite (Ctrl+N) bekommt den zuletzt gewählten Modus; „Neue Seite in einem Ordner…“ in der Befehlspalette fragt danach.
 - Später wechselst du ihn auf einem Computer mit dem Symbol neben dem Titel und überall im Seitenmenü **⋯** („Zum Dokument wechseln“ / „Zur Gliederung wechseln“) oder mit dem Befehl „Notizmodus umschalten“ in der Palette; auf einem Telefon gibt es kein Symbol neben dem Titel — dort änderst du den Modus im Seitenmenü.
-- Die Standardmodi neuer Seiten und des Journals legst du unter *Einstellungen → Notizbuch* fest.
+- Die Standardmodi neuer Seiten und des Journals legst du unter *Einstellungen → Notizbuch* fest. Ein Notizbuch, das Brulion anlegt, schreibt neue Seiten so wie sein Journal: Die Einführung fragt einmal danach, und das Beispiel-Notizbuch legt neue Seiten als Gliederungen an.
 - Die Wahl wird in der Notiz selbst als Eigenschaft `brulion: document` oder `brulion: outline` gespeichert, sodass sie auf jedem Gerät gleich aussieht.
 - Notizen ohne diesen Schlüssel erraten den Modus aus ihrem Inhalt: Eine Seite, die nur aus Aufzählungspunkten besteht, öffnet sich als Gliederung, eine Seite aus Überschriften und Absätzen als Dokument.
 

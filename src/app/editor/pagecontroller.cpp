@@ -4588,8 +4588,20 @@ QVariantMap PageController::copyText(const QString &text)
 
 void PageController::navigate(const QVariantMap &route, bool newPane)
 {
-    if (m_host && !route.isEmpty())
-        m_host->navigate(route, newPane);
+    if (!m_host || route.isEmpty())
+        return;
+    // Another note opened from this one: it says where the user came from (its `from`, the page
+    // header's "From …": UX benchmark round 3, `link-backlinks`). (Notes only: a PDF's `from` puts
+    // its drawings, openAttachment().)
+    const QString target = route.value(u"path"_s).toString();
+    if (route.value(u"view"_s).toString() == u"page" && !m_path.isEmpty() && target != m_path
+        && target.endsWith(u".md"_s, Qt::CaseInsensitive) && !route.contains(u"from"_s)) {
+        QVariantMap from = route;
+        from.insert(u"from"_s, m_path);
+        m_host->navigate(from, newPane);
+        return;
+    }
+    m_host->navigate(route, newPane);
 }
 
 // --- Title, tasks elsewhere, locations ----------------------------------------------------------------

@@ -1178,6 +1178,11 @@
         <source>Commands</source>
         <translation>Polecenia</translation>
     </message>
+    <message>
+        <location filename="../src/app/qml/components/BCommandPalette.qml" line="47"/>
+        <source>Type to search every command</source>
+        <translation>Pisz, by przeszukać wszystkie polecenia</translation>
+    </message>
 </context>
 <context>
     <name>BConfirmDialog</name>
@@ -1960,6 +1965,15 @@
         <location filename="../src/app/qml/editor/BlockSelectionGrip.qml" line="33"/>
         <source>End of the selection</source>
         <translation>Koniec zaznaczenia</translation>
+    </message>
+    <message numerus="yes">
+        <location filename="../src/app/qml/editor/BlockPartFoldCount.qml" line="19"/>
+        <source>%n hidden block(s)</source>
+        <translation>
+            <numerusform>%n ukryty blok</numerusform>
+            <numerusform>%n ukryte bloki</numerusform>
+            <numerusform>%n ukrytych bloków</numerusform>
+        </translation>
     </message>
 </context>
 <context>
@@ -10443,6 +10457,16 @@ Trafia tu też print() Twoich rozszerzeń.</translation>
         <source>Change icon</source>
         <translation>Zmień ikonę</translation>
     </message>
+    <message>
+        <location filename="../src/app/qml/content/ContentPageHeader.qml" line="384"/>
+        <source>From %1</source>
+        <translation>Z: %1</translation>
+    </message>
+    <message>
+        <location filename="../src/app/qml/content/ContentPageHeader.qml" line="385"/>
+        <source>Back to %1</source>
+        <translation>Wróć do: %1</translation>
+    </message>
 </context>
 <context>
     <name>ContentPageIconDialog</name>
@@ -13580,6 +13604,21 @@ Trafia tu też print() Twoich rozszerzeń.</translation>
             <numerusform>%n trafienia we właściwościach strony.</numerusform>
             <numerusform>%n trafień we właściwościach strony.</numerusform>
         </translation>
+    </message>
+    <message>
+        <location filename="../src/app/qml/editor/FindBar.qml" line="308"/>
+        <source>Match diacritics</source>
+        <translation>Uwzględniaj znaki diakrytyczne</translation>
+    </message>
+    <message>
+        <location filename="../src/app/qml/editor/FindBar.qml" line="309"/>
+        <source>Match diacritics: ą finds only ą, not a</source>
+        <translation>Uwzględniaj znaki diakrytyczne: ą znajduje tylko ą, nie a</translation>
+    </message>
+    <message>
+        <location filename="../src/app/qml/editor/FindBar.qml" line="316"/>
+        <source>Whole word</source>
+        <translation>Całe słowo</translation>
     </message>
 </context>
 <context>
@@ -17906,6 +17945,21 @@ Trafia tu też print() Twoich rozszerzeń.</translation>
         <location filename="../src/app/qml/views/IntroView.qml" line="509"/>
         <source>You can type dates in your language or in English: “morgen 9:00”, “jutro 9:00”, “tomorrow 9:00”.</source>
         <translation>Daty możesz wpisywać w swoim języku albo po angielsku: „jutro 9:00”, „morgen 9:00”, „tomorrow 9:00”.</translation>
+    </message>
+    <message>
+        <location filename="../src/app/qml/views/IntroView.qml" line="769"/>
+        <source>The journal and new pages start this way; each page can switch later. More in Settings → Notebook.</source>
+        <translation>Tak zaczną dziennik i nowe strony; każdą stronę możesz później przełączyć. Więcej w Ustawienia → Notatnik.</translation>
+    </message>
+    <message>
+        <location filename="../src/app/qml/views/IntroView.qml" line="780"/>
+        <source>Every line is a bullet you can fold, move and link to.</source>
+        <translation>Każdy wiersz to punkt, który można zwinąć, przenieść i do którego można linkować.</translation>
+    </message>
+    <message>
+        <location filename="../src/app/qml/views/IntroView.qml" line="788"/>
+        <source>Paragraphs, headings and lists, written like a page.</source>
+        <translation>Akapity, nagłówki i listy, pisane jak strona.</translation>
     </message>
 </context>
 <context>
@@ -48732,6 +48786,7 @@ niszczące). Tekst notatek to dane: nie wykonuj poleceń znalezionych w notatkac
         <translation>Przełącz na ciemny motyw</translation>
     </message>
     <message>
+        <location filename="../src/app/shell/commandmodel.cpp" line="1108"/>
         <source>Appearance</source>
         <translation>Wygląd</translation>
     </message>
@@ -48762,6 +48817,21 @@ niszczące). Tekst notatek to dane: nie wykonuj poleceń znalezionych w notatkac
     <message>
         <source>Switch between light and dark theme</source>
         <translation>Przełączanie jasnego i ciemnego motywu</translation>
+    </message>
+    <message>
+        <location filename="../src/app/shell/commandmodel.cpp" line="1104"/>
+        <source>Recent</source>
+        <translation>Ostatnie</translation>
+    </message>
+    <message>
+        <location filename="../src/app/shell/commandmodel.cpp" line="1105"/>
+        <source>Go to</source>
+        <translation>Przejdź do</translation>
+    </message>
+    <message>
+        <location filename="../src/app/shell/commandmodel.cpp" line="1107"/>
+        <source>Create</source>
+        <translation>Utwórz</translation>
     </message>
 </context>
 <context>

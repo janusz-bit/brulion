@@ -471,6 +471,10 @@ where it applies selected, error (Crimson text + icon under the field), empty.
   menu, the agent's change, the conflict). Each tick is in the accessibility tree as the block's
   state. Reading mode keeps the margin (it is how a read note shows what needs you); focus mode
   hides it.
+- **Folds:** a collapsed block keeps its chevron and follows its text with a muted count of what it
+  hides ("· 2", Label size, ink muted, tabular figures; a click unfolds, "2 hidden blocks" as its
+  tooltip and accessible name) — a ring on the bullet alone did not say that anything was hidden
+  (UX benchmark round 3, `outline`).
 - **Outline style "Linie"** (option, Settings → Wygląd → Styl konspektu: Kropki | Linie): bullets
   become 9-px rings (2 px stroke), the indent guides 3-px lines in the page's line colour (coral in
   the journal's today, `ink-faint` elsewhere, a page's colour property when it has one), a block with
@@ -486,8 +490,11 @@ where it applies selected, error (Crimson text + icon under the field), empty.
   1-px rule under it, 2-px Focus Blue while it has the caret, crimson with an error; a text selected
   to type over (the "Untitled" of a page just made) is solid coral with on-coral ink, not the
   translucent selection (round 2 of the UX benchmark: "dark red on black, poor contrast").
-- **Calendar pills:** 12-px text (Label size), a title one line would cut gets a second line while
-  its day's cell has room, the first entries first; on hover the whole title.
+- **Calendar pills:** one line of 12-px text (Label size) each, cut with the same ellipsis, a full
+  day ending with "+N more"; in cells under 150 px the title alone (its time in the tooltip, the
+  accessible name and the day panel); on hover the whole title, and the selected day's panel lists
+  every title in full (UX benchmark round 3: round 2's second lines beside one-line pills read as
+  inconsistent, "10:00 Buy fre…" as cut to a few characters).
 - **Fields:** Layer 3, no border at rest, the focus ring on focus, the error line below; search
   fields as capsules with the key cap at their end on desktop.
 - **Chips and tags:** capsules; due (Layer 3, ink muted, calendar icon), reminder / alarm (amber,
@@ -510,7 +517,10 @@ where it applies selected, error (Crimson text + icon under the field), empty.
   muted; a coral dot for unsaved never — saving is automatic.
 - **Nav pill (phone):** Layer 2 capsule with Float shadow; items 48 px wide, icon + 11-px name, the
   current one a Layer 4 capsule with ink; an agent badge (violet dot).
-- **Inspector:** the segmented control, then sections with sentence-case labels; **Dzień**: the week
+- **Inspector:** the segmented control, then sections headed by their names in sentence case
+  (Inter 600 at body size, ink), a count right after the name in a neutral capsule and the fold's
+  chevron at the row's end — not small grey labels with counts far right (UX benchmark round 3);
+  a page's panel puts what links to it first; **Dzień**: the week
   strip (numerals in meta, today coral), Zaległe (crimson), Dziś, Jutro, later days, then the next
   alarm card (amber icon, mono time and countdown) and the actions "Przypomnienie" (secondary) and
   "Zadanie" (primary).

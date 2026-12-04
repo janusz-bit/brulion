@@ -70,6 +70,10 @@ Item {
     readonly property int collapsedWidth: labelled ? 76 : buttonSize + 2 * sidePadding
     /// The width with the names (expandable).
     readonly property int expandedWidth: 216
+    /// The page panel's width beside it (AppShell; 0 hidden): expanded, the rail covers all of it —
+    /// a strip of the panel left beside the names read as an empty column (UX benchmark round 3,
+    /// `keyboard`: Tab into the rail).
+    property real coverWidth: 0
 
     /// Widened: the pointer rested on it, the keyboard's focus is in it, or its notebook menu is
     /// open (the menu stays beside its button).
@@ -159,7 +163,7 @@ Item {
         objectName: "railSurface"
         /// The room it takes over the page panel; only this animates (the rail's own width, set
         /// as it is made, must not: its clipped buttons would take no clicks meanwhile).
-        property real overhang: rail.expanded ? rail.expandedWidth - rail.collapsedWidth : 0
+        property real overhang: rail.expanded ? Math.max(rail.expandedWidth - rail.collapsedWidth, rail.coverWidth) : 0
         width: rail.collapsedWidth + overhang
         height: rail.height
         clip: rail.expandable
