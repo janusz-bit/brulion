@@ -216,6 +216,9 @@ pub trait EditorHost {
     fn holds_text(&self, _path: &str, _text: &str) -> bool {
         false
     }
+    /// `saveOpenEditorsRequested()`: editors elsewhere write what they hold now (a notebook-wide
+    /// or stream-wide replace is about to read the files). Default: nothing to tell.
+    fn request_save_open_editors(&self) {}
     /// An editor shows `path` now / no longer.
     fn editor_opened(&self, _path: &str) {}
     fn editor_closed(&self, _path: &str) {}

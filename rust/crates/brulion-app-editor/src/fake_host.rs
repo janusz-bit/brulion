@@ -526,6 +526,10 @@ impl EditorHost for FakeEditorHost {
         self.complete_all_writes();
     }
 
+    fn request_save_open_editors(&self) {
+        self.emit(HostEvent::SaveOpenEditorsRequested);
+    }
+
     fn editor_opened(&self, path: &str) {
         self.open_editors.borrow_mut().push(path.to_owned());
     }
