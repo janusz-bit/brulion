@@ -1,0 +1,15 @@
+[package]
+name = "atrament-base"
+description = "Atrament's base: geometry, colours, the coverage rasterizer, hashing, the frame arena (docs/ATRAMENT.md, docs/RUST.md Phase 8)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+bumpalo = { workspace = true }
+bytemuck = { workspace = true }
+
+[lints]
+workspace = true

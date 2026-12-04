@@ -1,0 +1,18 @@
+[package]
+name = "atrament-text"
+description = "Atrament's text: fonts, shaping, segmentation (UAX #14/#29), paragraph layout and the glyph rasterizer (docs/ATRAMENT.md \"Text\")"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+atrament-base = { path = "../atrament-base" }
+atrament-scene = { path = "../atrament-scene" }
+harfrust.workspace = true
+read-fonts.workspace = true
+unicode-general-category.workspace = true
+
+[lints]
+workspace = true

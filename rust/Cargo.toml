@@ -46,9 +46,20 @@ sha2 = "0.10.9"
 subtle = "2.6.1"
 zeroize = "1.8.1"
 # Text
-unicode-general-category = "1.0.0"
+unicode-general-category = "1.1"
 # Tests
 quick-xml = "0.37.5"
+# atrament-rs (docs/RUST.md Phase 8)
+bumpalo = { version = "3.19", features = ["collections", "boxed"] }
+png = "0.18"
+bytemuck = { version = "1.24", features = ["derive"] }
+wide = "1.7"
+harfrust = "0.16"
+read-fonts = "0.47"
+wgpu = "30"
+pollster = "0.4"
+accesskit = "0.24"
+winit = "0.30"
 
 [workspace.lints.rust]
 unsafe_code = "forbid"
