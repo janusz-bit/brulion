@@ -5,6 +5,7 @@
 
 #![forbid(unsafe_code)]
 
+pub mod query;
 pub mod search;
 pub mod suggest;
 pub mod textutil;
