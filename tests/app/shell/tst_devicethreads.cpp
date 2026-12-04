@@ -140,6 +140,9 @@ private Q_SLOTS:
         QCOMPARE(m.runningCount(), 2); // (running here, queued on nixos)
         QCOMPARE(m.waitingCount(), 1); // (the phone asks)
         QCOMPARE(m.otherDevices(), 4); // (Agenci's "Urządzenia": all but this one)
+        // (Agenci's "Working" / "Waiting for you": the other devices' alone — this one's are its rows.)
+        QCOMPARE(m.elsewhereRunning(), 1); // (queued on nixos)
+        QCOMPARE(m.elsewhereWaiting(), 1); // (the phone asks)
         QCOMPARE(counts.count(), 1);
         // Each device's own counts, on its row and on its threads' (Agenci's device rows).
         for (int r = 0; r < m.rowCount(); ++r) {

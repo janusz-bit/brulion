@@ -702,7 +702,7 @@
 <context>
     <name>CodeSidebar</name>
     <message numerus="yes">
-        <location filename="../src/app/qml/code/CodeSidebar.qml" line="771"/>
+        <location filename="../src/app/qml/code/CodeSidebar.qml" line="782"/>
         <source>The worktree has uncommitted changes in %n file(s): deleting it loses them.</source>
         <translation>
             <numerusform>The worktree has uncommitted changes in %n file: deleting it loses them.</numerusform>
@@ -1038,7 +1038,7 @@
 <context>
     <name>GitChangesPanel</name>
     <message numerus="yes">
-        <location filename="../src/app/qml/gitpanel/GitChangesPanel.qml" line="800"/>
+        <location filename="../src/app/qml/gitpanel/GitChangesPanel.qml" line="803"/>
         <source>%n file(s) with conflicts: take a side, or edit them and mark them resolved.</source>
         <translation>
             <numerusform>%n file with conflicts: take a side, or edit them and mark them resolved.</numerusform>
@@ -1046,7 +1046,7 @@
         </translation>
     </message>
     <message numerus="yes">
-        <location filename="../src/app/qml/gitpanel/GitChangesPanel.qml" line="972"/>
+        <location filename="../src/app/qml/gitpanel/GitChangesPanel.qml" line="975"/>
         <source>and %n more file(s)</source>
         <translation>
             <numerusform>and %n more file</numerusform>
@@ -1054,7 +1054,7 @@
         </translation>
     </message>
     <message numerus="yes">
-        <location filename="../src/app/qml/gitpanel/GitChangesPanel.qml" line="1609"/>
+        <location filename="../src/app/qml/gitpanel/GitChangesPanel.qml" line="1614"/>
         <source>The files go back to how they were before the turn: the %n file(s) it changed are put back, files it added are deleted.</source>
         <translation>
             <numerusform>The files go back to how they were before the turn: the %n file it changed is put back, files it added are deleted.</numerusform>
@@ -3089,8 +3089,8 @@
         </translation>
     </message>
     <message numerus="yes">
-        <location filename="../src/app/shell/appcontroller.cpp" line="553"/>
-        <location filename="../src/app/shell/appcontroller.cpp" line="586"/>
+        <location filename="../src/app/shell/appcontroller.cpp" line="558"/>
+        <location filename="../src/app/shell/appcontroller.cpp" line="591"/>
         <source>%n day(s)</source>
         <comment>untouched for …</comment>
         <translation>
@@ -3099,7 +3099,7 @@
         </translation>
     </message>
     <message numerus="yes">
-        <location filename="../src/app/shell/appcontroller.cpp" line="555"/>
+        <location filename="../src/app/shell/appcontroller.cpp" line="560"/>
         <source>Archived %n conversation(s) untouched for %1</source>
         <translation>
             <numerusform>Archived %n conversation untouched for %1</numerusform>
@@ -3107,7 +3107,7 @@
         </translation>
     </message>
     <message numerus="yes">
-        <location filename="../src/app/shell/appcontroller.cpp" line="583"/>
+        <location filename="../src/app/shell/appcontroller.cpp" line="588"/>
         <source>Settled %n thread(s): the pull request was merged or closed</source>
         <translation>
             <numerusform>Settled %n thread: its pull request was merged or closed</numerusform>
@@ -3115,7 +3115,7 @@
         </translation>
     </message>
     <message numerus="yes">
-        <location filename="../src/app/shell/appcontroller.cpp" line="585"/>
+        <location filename="../src/app/shell/appcontroller.cpp" line="590"/>
         <source>Settled %n thread(s) untouched for %1</source>
         <translation>
             <numerusform>Settled %n thread untouched for %1</numerusform>

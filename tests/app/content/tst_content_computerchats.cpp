@@ -391,6 +391,10 @@ private Q_SLOTS:
         QCOMPARE(turn->status(), u"Uruchamiam ctest"_s);
         QCOMPARE(turn->tools().size(), 1);
         QCOMPARE(turn->tools().at(0).toMap().value(u"title"_s).toString(), u"Read tests/turtle.cpp"_s);
+        QCOMPARE(turn->toolsDone(), 1); // (Code mode's Changes panel looks again at each one ended)
+        QCOMPARE(ChatTurn::doneCount({QVariantMap{{u"status"_s, u"completed"_s}}, QVariantMap{{u"status"_s, u"in_progress"_s}},
+                                      QVariantMap{{u"status"_s, u"failed"_s}}, QVariantMap{{u"status"_s, u"pending"_s}}}),
+                 2);
         QCOMPARE(turn->plan().at(0).toMap().value(u"content"_s).toString(), u"Poprawić test żółwia"_s);
 
         // (The long poll on its way — sent before it was shown, or after —: answered without a detail.)

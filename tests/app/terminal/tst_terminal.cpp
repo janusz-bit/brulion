@@ -135,6 +135,7 @@ private Q_SLOTS:
     void cleanup();
     void availability();
     void echoThroughCat();
+    void cursorStaysDrawn();
     void shellInFolder();
     void sizeOfThePty();
     void titleFromProgram();
@@ -205,6 +206,53 @@ void TestTerminal::availability()
         QVERIFY(!session.errorString().isEmpty());
         QVERIFY(!session.isRunning());
     }
+}
+
+// The cursor of a focused terminal stays drawn — a steady block, never caught between two blinks
+// (the UX benchmark's round 1 saw "pantry $" without one) — unless `cursorBlink` asks for blinking;
+// a hollow block without the focus.
+void TestTerminal::cursorStaysDrawn()
+{
+    if (!m_posix)
+        QSKIP("no pseudo-terminal in this build");
+    TerminalSession session;
+    session.setCommand(u"cat"_s);
+    QVERIFY(session.start());
+    Window w;
+    QVERIFY(!w.view->cursorBlink());
+    w.view->setSession(&session);
+    QTRY_VERIFY_WITH_TIMEOUT(w.view->hasActiveFocus(), Timeout);
+    const QColor cursor = w.view->cursorColor();
+    const auto cursorShown = [&](bool filled) {
+        QImage image(640, 400, QImage::Format_ARGB32_Premultiplied);
+        image.fill(w.view->fillColor());
+        QPainter painter(&image);
+        w.view->paint(&painter);
+        painter.end();
+        // (Its middle, or a pixel of its left edge halfway down.)
+        const QPoint at = filled ? w.cell(0, 0).toPoint()
+                                 : QPoint(int(w.view->padding()), int(w.view->padding() + w.view->cellHeight() / 2));
+        return image.pixelColor(at) == cursor;
+    };
+    // Over three blink intervals: drawn every time it is looked at.
+    for (int i = 0; i < 6; ++i) {
+        QVERIFY2(cursorShown(true), qPrintable(u"look %1"_s.arg(i)));
+        QTest::qWait(300);
+    }
+    // Asked to blink: off at some point within a second.
+    w.view->setCursorBlink(true);
+    bool off = false;
+    for (int i = 0; i < 12 && !off; ++i) {
+        QTest::qWait(100);
+        off = !cursorShown(true);
+    }
+    QVERIFY(off);
+    // Without the focus: a hollow block (its edge drawn, its middle not).
+    w.view->setFocus(false);
+    QTRY_VERIFY_WITH_TIMEOUT(!w.view->hasActiveFocus(), Timeout);
+    QVERIFY(cursorShown(false));
+    QVERIFY(!cursorShown(true));
+    session.write(u"\x04"_s);
 }
 
 void TestTerminal::echoThroughCat()

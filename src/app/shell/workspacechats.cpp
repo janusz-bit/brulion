@@ -127,6 +127,14 @@ void ChatTurn::setActivity(const QVariantList &tools, const QVariantList &plan)
     Q_EMIT activityChanged();
 }
 
+int ChatTurn::doneCount(const QVariantList &tools)
+{
+    return int(std::ranges::count_if(tools, [](const QVariant &t) {
+        const QString status = t.toMap().value(u"status"_s).toString();
+        return status == u"completed" || status == u"failed";
+    }));
+}
+
 void ChatTurn::clearPartial()
 {
     m_partialTimer.stop();

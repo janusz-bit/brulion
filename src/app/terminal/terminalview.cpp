@@ -600,7 +600,8 @@ void TerminalView::updateCursorArea()
 void TerminalView::updateBlinking()
 {
     const term::Screen *s = screen();
-    const bool blinking = hasActiveFocus() && s && s->cursorBlinking() && s->cursorVisible() && m_session->isRunning();
+    const bool blinking = m_cursorBlink && hasActiveFocus() && s && s->cursorBlinking() && s->cursorVisible()
+                          && m_session->isRunning();
     if (blinking && !m_blinkTimer.isActive()) {
         m_blinkOn = true;
         m_blinkTimer.start();
@@ -609,6 +610,15 @@ void TerminalView::updateBlinking()
         m_blinkOn = true;
         updateCursorArea();
     }
+}
+
+void TerminalView::setCursorBlink(bool on)
+{
+    if (on == m_cursorBlink)
+        return;
+    m_cursorBlink = on;
+    updateBlinking();
+    Q_EMIT cursorBlinkChanged();
 }
 
 void TerminalView::resetBlink()

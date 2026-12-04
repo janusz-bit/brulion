@@ -1013,6 +1013,37 @@ QStringList CommandModel::ids() const
     return out;
 }
 
+QString CommandModel::newThreadProject(const QVariantMap &route) const
+{
+    Q_UNUSED(route) // (the current route, read below: a binding's dependency only)
+    const QVariantMap now = m_app->currentRoute();
+    const CodeProjects *projects = m_app->workspace()->projects();
+    // (The new look's Agenci without a project named — CodeView's own choice: the last place used,
+    // Notes too, else the first project but "No project", else Notes.)
+    if (m_app->settings()->newLook() && now.value(u"view"_s).toString() == u"code"
+        && now.value(u"path"_s).toString().isEmpty() && now.value(u"project"_s).toString().isEmpty()) {
+        const QString last = m_app->settings()->value(u"code/lastProject"_s).toString();
+        if (projects->contains(last) || last == CodeProjects::NotesId)
+            return last;
+        for (const QVariant &p : projects->list()) {
+            const QString id = p.toMap().value(u"id"_s).toString();
+            if (!projects->isScratch(id))
+                return id;
+        }
+        return CodeProjects::NotesId.toString();
+    }
+    // (The project shown — a thread's too —, else the last one used.)
+    QString project = codeProject(m_app);
+    if (project.isEmpty())
+        project = m_app->currentRoute().value(u"project"_s).toString();
+    // (A conversation about the notebook shown in Agenci: a new one of those.)
+    const QString shown = m_app->currentRoute().value(u"path"_s).toString();
+    if (project.isEmpty() && !shown.isEmpty() && m_app->currentView() == u"code"
+        && m_app->workspace()->chats()->threadPlace(shown).isEmpty())
+        project = CodeProjects::NotesId.toString();
+    return project;
+}
+
 bool CommandModel::run(const QString &id)
 {
     const QList<Command> all = allCommands(m_app);
@@ -1053,15 +1084,7 @@ bool CommandModel::run(const QString &id)
     } else if (id == u"mode.code" || id == u"mode.notes") {
         m_app->settings()->setAppMode(id.mid(5));
     } else if (id == u"code.newThread" || id == u"code.newLocalThread") {
-        // (The project shown — a thread's too —, else the last one used.)
-        QString project = codeProject(m_app);
-        if (project.isEmpty())
-            project = m_app->currentRoute().value(u"project"_s).toString();
-        // (A conversation about the notebook shown in Agenci: a new one of those.)
-        const QString shown = m_app->currentRoute().value(u"path"_s).toString();
-        if (project.isEmpty() && !shown.isEmpty() && m_app->currentView() == u"code"
-            && m_app->workspace()->chats()->threadPlace(shown).isEmpty())
-            project = CodeProjects::NotesId.toString();
+        const QString project = newThreadProject(m_app->currentRoute());
         m_app->settings()->setAppMode(u"code"_s);
         QVariantMap route{{u"view"_s, u"code"_s}, {u"new"_s, true}, {u"project"_s, project}};
         if (id == u"code.newLocalThread")

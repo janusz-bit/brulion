@@ -7,9 +7,10 @@ import Brulion
 // AgentsDevices — Agenci's threads of every device of the user's and the devices themselves, in the
 // new look (docs/REDESIGN.md "Agents" → "Your devices"; Workspace.deviceThreads, activeThreads —
 // shell/devicethreads.h): "Czeka na Ciebie" (a thread asking: a question, a plan or a change to
-// approve), "Pracują" (running or queued) — whichever device it runs on, the device named in its
-// meta line —, then "Urządzenia": a row per other device (its kind's icon, its name, its connection
-// in a word and a dot, its running and waiting counts), opening to its threads; one the notebook
+// approve), "Pracują" (running or queued) — of the other devices, the device named in its meta line
+// (this device's threads are listed once, in their project, their state on their row) —, then
+// "Urządzenia": a row per other device (its kind's icon, its name, its connection in a word and a
+// dot, its running and waiting counts), opening to its threads; one the notebook
 // offers that is not paired yet has "Sparuj". The section's header links to Settings → AI → Devices.
 // A thread opens where it lives: the chat view (or Code mode's) follows a turn of another device
 // as the remote mode does a computer's. An open device offers a new conversation there
@@ -25,7 +26,7 @@ ColumnLayout {
     signal opened(string path, bool code)
 
     spacing: 0
-    visible: Workspace.deviceThreads.runningCount + Workspace.deviceThreads.waitingCount > 0
+    visible: Workspace.deviceThreads.elsewhereRunning + Workspace.deviceThreads.elsewhereWaiting > 0
              || Workspace.deviceThreads.otherDevices > 0
 
     /// The address of the computer being paired (an offer's row: "<url>#offer").
@@ -49,7 +50,7 @@ ColumnLayout {
     // "Czeka na Ciebie": what needs the user, first.
     AgentsHeading {
         Layout.fillWidth: true
-        visible: Workspace.deviceThreads.waitingCount > 0
+        visible: Workspace.deviceThreads.elsewhereWaiting > 0
         text: qsTr("Waiting for you")
     }
     Repeater {
@@ -57,16 +58,16 @@ ColumnLayout {
         delegate: AgentsThreadRow {
             id: waitingRow
             Layout.fillWidth: true
-            shown: waitingRow.waitingForYou
+            shown: waitingRow.waitingForYou && !waitingRow.thisDevice
             chip: false
             current: devices.current
             onOpenRequested: (path, code) => devices.opened(path, code)
         }
     }
-    // "Pracują": running or queued, on this device or another.
+    // "Pracują": running or queued on another device.
     AgentsHeading {
         Layout.fillWidth: true
-        visible: Workspace.deviceThreads.runningCount > 0
+        visible: Workspace.deviceThreads.elsewhereRunning > 0
         text: qsTr("Working")
     }
     Repeater {
@@ -74,7 +75,7 @@ ColumnLayout {
         delegate: AgentsThreadRow {
             id: workingRow
             Layout.fillWidth: true
-            shown: !workingRow.waitingForYou
+            shown: !workingRow.waitingForYou && !workingRow.thisDevice
             current: devices.current
             onOpenRequested: (path, code) => devices.opened(path, code)
         }

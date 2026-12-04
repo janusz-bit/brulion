@@ -3385,9 +3385,12 @@ FocusScope {
             ColumnLayout {
                 id: composer
                 readonly property real sideMargin: Theme.narrow ? Theme.space2 : Theme.space3
-                // (Agenci: as wide as the messages' column, centred.)
-                Layout.fillWidth: !root.t3Look
-                Layout.preferredWidth: root.t3Look ? Math.min(root.columnWidth, conversationPane.width - 2 * composer.sideMargin) : -1
+                // (Agenci: as wide as the messages' column — min(measure, the room there is) —, centred.
+                // Filling up to the measure, not a preferred width read from the pane: a width that is
+                // not filled is fixed, and the pane's least width then followed it — shown narrower
+                // (the Changes panel opened beside it) the pane stayed wide, under the panel.)
+                Layout.fillWidth: true
+                Layout.maximumWidth: root.t3Look ? root.columnWidth : 100000
                 Layout.alignment: Qt.AlignHCenter
                 Layout.margins: composer.sideMargin
                 Layout.topMargin: root.t3Look ? Theme.space1 : composer.sideMargin

@@ -312,17 +312,28 @@ Rectangle {
         }
         // Agenci's one main action (the new look; the remake's mockup desktop-agents/chat-dark): a new
         // conversation — the palette's New thread where the one shown is, or the last place used
-        // (Notes or a project: its composer's "Where" changes it).
+        // (Notes or a project: its composer's "Where" changes it) —, named after where it starts
+        // ("New thread in pantry": the judges of the UX benchmark's round 1 did not find the way to
+        // a project's thread behind "New conversation").
         BListItem {
             id: newConversation
             objectName: "codeNewConversation"
+            readonly property string projectId: CommandModel.newThreadProject(AppController.currentRoute)
+            readonly property bool inProject: Workspace.projects.contains(newConversation.projectId)
             visible: Theme.newLook
             Layout.fillWidth: true
             Layout.leftMargin: Theme.space1
             Layout.rightMargin: Theme.space1
             Layout.bottomMargin: Theme.space1
             iconName: "square-pen"
-            text: qsTr("New conversation")
+            text: newConversation.inProject ? qsTr("New thread in %1").arg(Workspace.projects.nameOf(newConversation.projectId))
+                                            : qsTr("New conversation")
+            // (Its shortcut while pointed at: the row stays calm.)
+            trailing: BKbd {
+                visible: newConversation.hovered && !Theme.touchUi
+                sequence: ShortcutMap.sequence("code.newThread")
+                small: true
+            }
             onClicked: {
                 if (!CommandModel.run("code.newThread"))
                     addMenu.popup(newConversation, 0, newConversation.height)
@@ -359,7 +370,7 @@ Rectangle {
                 AgentsDevices {
                     objectName: "agentsDevices"
                     Layout.fillWidth: true
-                    visible: Theme.newLook && (Workspace.deviceThreads.runningCount + Workspace.deviceThreads.waitingCount > 0
+                    visible: Theme.newLook && (Workspace.deviceThreads.elsewhereRunning + Workspace.deviceThreads.elsewhereWaiting > 0
                                                || Workspace.deviceThreads.otherDevices > 0)
                     current: sidebar.routePath
                     onOpened: (path, code) => sidebar.go({ view: "code", path: path })

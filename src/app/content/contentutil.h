@@ -105,6 +105,11 @@ QString humanSize(qint64 bytes, dates::UiLocale locale);
 /// File time (ms since epoch, local) for lists: "today 09:12", "yesterday 18:00", "Fri, Oct 17",
 /// "Oct 17, 2025" — dates::formatHuman relative to `today`. "" for 0.
 QString humanTime(qint64 msecsSinceEpoch, QDate today, dates::UiLocale locale);
+/// How long ago, as short as a list row's corner allows (a thread's row, docs/UI.md "Code mode"):
+/// "now" (under a minute), "5 min", "3 h", "2 d" (under a week), "Oct 17" (this year),
+/// "Oct 17, 2025" — Polish "teraz", "5 min", "3 godz.", "2 dni", "17 paź"; German "jetzt", "5 Min.",
+/// "3 Std.", "2 T.", "17. Okt.". A time after `now` (another device's clock) is "now". "" for 0.
+QString shortAge(qint64 msecsSinceEpoch, const QDateTime &now, dates::UiLocale locale);
 
 /// Canonical tag key: trimmed, without a leading '#' (or "#[[…]]" brackets), NFC, lower case
 /// ("#Praca" -> "praca").

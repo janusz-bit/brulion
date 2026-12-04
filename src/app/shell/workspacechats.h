@@ -121,6 +121,9 @@ class ChatTurn : public QObject {
     /// status}) as they go; [] otherwise.
     Q_PROPERTY(QVariantList tools READ tools NOTIFY activityChanged FINAL)
     Q_PROPERTY(QVariantList plan READ plan NOTIFY activityChanged FINAL)
+    /// How many of `tools` ended (completed or failed): each one more may have changed files —
+    /// Code mode's Changes panel looks again (CodeView).
+    Q_PROPERTY(int toolsDone READ toolsDone NOTIFY activityChanged FINAL)
     /// The computer whose app runs this turn ("" this device): a conversation the desktop app on
     /// another computer of the user's runs, followed here as it works (ComputerChats) — its question
     /// answered, Stop and the next message go there.
@@ -144,10 +147,13 @@ public:
     QString speed() const { return m_speed; }
     QVariantList tools() const { return m_tools; }
     QVariantList plan() const { return m_plan; }
+    int toolsDone() const { return doneCount(m_tools); }
     QString remoteHost() const { return m_remoteHost; }
     /// How long the running turn has worked, in seconds (0 none): the thread's "Working for 12 s",
     /// asked again by the view every second.
     Q_INVOKABLE int elapsedSeconds() const;
+    /// The tool calls of `tools` ({status, …}) that ended: "completed" or "failed".
+    static int doneCount(const QVariantList &tools);
 
 Q_SIGNALS:
     void stateChanged();

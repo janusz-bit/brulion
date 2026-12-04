@@ -135,10 +135,13 @@ FocusScope {
 
     function firstProject(): string {
         const all = Workspace.projects.list
-        // (The new look: Notes, first in the panel too.)
-        if (root.notesShown)
-            return Workspace.projects.notesId
-        return all.length > 0 ? AppController.routeText(all[0], "id") : ""
+        // (The new look: Agenci opens on a project's new thread while there is a project — an agent's
+        // work is what it is for —, else on Notes; "No project", the scratch place — last in the list,
+        // so first only without another —, is no project.)
+        const first = all.length > 0 ? AppController.routeText(all[0], "id") : ""
+        if (first !== "" && !(root.notesShown && Workspace.projects.isScratch(first)))
+            return first
+        return root.notesShown ? Workspace.projects.notesId : ""
     }
     /// A new thread can start in `id`: a project of the list, or Notes (the new look).
     function knownPlace(id: string): bool {
@@ -604,6 +607,22 @@ FocusScope {
         changes.git.refresh()
     }
 
+    // A tool call of the running turn ended (an edit, a command): the Changes panel looks now, not
+    // at its next poll (the UX benchmark's round 1: "No changes in this turn" beside "edited 1 file").
+    property int toolsSeen: 0
+    Connections {
+        target: chat.turn
+        function onActivityChanged(): void {
+            const turn = chat.turn
+            const done = turn !== null ? turn.toolsDone : 0
+            if (done > root.toolsSeen && chat.busyHere) {
+                changes.git.refresh()
+                root.refreshRemoteChanges()
+            }
+            root.toolsSeen = done
+        }
+    }
+
     onPathChanged: {
         root.refreshPlace()
         root.takeDrop()
@@ -986,7 +1005,8 @@ FocusScope {
                     iconName: "terminal"
                     label: root.terminalOpen ? qsTr("Hide the terminal") : qsTr("Show the terminal")
                     checked: root.terminalOpen
-                    onClicked: root.setTerminalOpen(!root.terminalOpen)
+                    // (As Ctrl+J: shown, it has the keyboard.)
+                    onClicked: root.terminalAction("terminal:toggle")
                 }
                 BIconButton {
                     objectName: "codeChangesToggle"
@@ -1178,8 +1198,10 @@ FocusScope {
                         // and their reverts.
                         checkpoints: root.path !== "" ? Workspace.chats.checkpoints(root.path, Workspace.chats.checkpointSerial)
                                                       : changes.noRows
-                        // (While the agent works: its changes as they come.)
+                        // (While the agent works: its changes as they come — at each tool call that
+                        // ended too, `toolsSeen` —, the latest turn "in progress" until then.)
                         pollInterval: chat.busyHere ? 2000 : 0
+                        turnRunning: chat.busyHere
                         // (The thread's messages for the AI's pull request text: why it was done.)
                         onConversationWanted: changes.conversation = root.path !== "" ? Workspace.chats.threadContext(root.path) : ""
                         onActionFinished: (action, ok, message, url) => {

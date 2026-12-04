@@ -105,6 +105,10 @@ class TerminalView : public QQuickPaintedItem, private TerminalPictureSource {
     Q_PROPERTY(int findIndex READ findIndex NOTIFY findChanged FINAL)
     /// Drawn by Atrament (set: asked for; read: drawn so — false where Atrament is not built).
     Q_PROPERTY(bool atrament READ atrament WRITE setAtrament NOTIFY atramentChanged FINAL)
+    /// The cursor blinks as the program asks (DECSCUSR, mode 12) while the view has the focus; false
+    /// (the default, as T3 Code's and VS Code's terminals): it stays drawn — never caught between two
+    /// blinks, where typing goes is always shown (the UX benchmark's round 1).
+    Q_PROPERTY(bool cursorBlink READ cursorBlink WRITE setCursorBlink NOTIFY cursorBlinkChanged FINAL)
 
 public:
     explicit TerminalView(QQuickItem *parent = nullptr);
@@ -152,6 +156,8 @@ public:
     int findIndex() const { return m_findCurrent; }
     bool atrament() const { return m_atrament != nullptr; }
     void setAtrament(bool on);
+    bool cursorBlink() const { return m_cursorBlink; }
+    void setCursorBlink(bool on);
     /// Atrament can draw terminals here (built, and an App given: TerminalAtrament::available()).
     static bool atramentAvailable();
 
@@ -217,6 +223,7 @@ Q_SIGNALS:
     void hoveredLinkChanged();
     void findChanged();
     void atramentChanged();
+    void cursorBlinkChanged();
 
 protected:
     bool event(QEvent *event) override;
@@ -345,6 +352,7 @@ private:
     // Cursor and its blinking.
     QTimer m_blinkTimer;
     bool m_blinkOn = true;
+    bool m_cursorBlink = false;
     QRectF m_paintedCursor;
     QString m_preedit;
 

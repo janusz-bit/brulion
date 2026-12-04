@@ -597,6 +597,47 @@ private Q_SLOTS:
         QCOMPARE(app->settings()->appMode(), u"notes"_s);
     }
 
+    // Agenci (the rail's Agents, Code mode) opens where it was left: the thread shown there last,
+    // else a new thread (CodeView: the last project used, else the first) — never the thread of a
+    // page gone since (docs/CODE.md "Agenci opens where it was left").
+    void agentsOpenTheLastThread()
+    {
+        auto app = openApp(u"agenci-ostatni"_s);
+        const QString folder = m_tmp.filePath(u"Spiżarnia"_s);
+        QVERIFY(QDir().mkpath(folder));
+        const QString id = app->workspace()->projects()->add(folder);
+        QVERIFY(!id.isEmpty());
+        QCOMPARE(app->agentsHome(), (QVariantMap{{u"view"_s, u"code"_s}})); // (nothing shown yet)
+        // The new look's main action names where a new thread starts: the project, never "No
+        // project" (the scratch place, last in the list), Notes without a project.
+        app->settings()->setNewLook(true);
+        app->navigate({{u"view"_s, u"code"_s}});
+        QCOMPARE(app->commands()->newThreadProject(app->currentRoute()), id);
+        app->workspace()->projects()->remove(id);
+        QCOMPARE(app->commands()->newThreadProject(app->currentRoute()), CodeProjects::NotesId.toString());
+        QVERIFY(!app->workspace()->projects()->add(folder).isEmpty());
+        app->navigate({{u"view"_s, u"journals"_s}});
+        app->settings()->setNewLook(false);
+        const QString thread = u"AI/2026-12-04 Dodaj łyżki.md"_s;
+        app->workspace()->writeFile(thread, u"---\ntasks: ignore\npartner: nikt/rozmowa\nproject: "_s + id
+                                                + u"\n---\n- 🧑 Dodaj łyżki stołowe\n- 🤖 Gotowe.\n"_s);
+        app->settings()->setAppMode(u"code"_s);
+        QCOMPARE(app->currentRoute(), (QVariantMap{{u"view"_s, u"code"_s}}));
+        app->navigate({{u"view"_s, u"code"_s}, {u"path"_s, thread}});
+        QCOMPARE(app->settings()->value(u"code/lastThread"_s).toString(), thread);
+        // Away to the notes and back by the mode (the rail's Agents): the thread again.
+        app->navigate({{u"view"_s, u"journals"_s}});
+        QCOMPARE(app->settings()->appMode(), u"notes"_s);
+        app->settings()->setAppMode(u"code"_s);
+        QCOMPARE(app->currentRoute().value(u"view"_s).toString(), u"code"_s);
+        QCOMPARE(app->currentRoute().value(u"path"_s).toString(), thread);
+        // A new thread shown does not forget it; its page gone: a new thread.
+        app->navigate({{u"view"_s, u"code"_s}, {u"new"_s, true}, {u"project"_s, id}});
+        QCOMPARE(app->settings()->value(u"code/lastThread"_s).toString(), thread);
+        QVERIFY(!app->workspace()->deletePage(thread).isEmpty());
+        QCOMPARE(app->agentsHome(), (QVariantMap{{u"view"_s, u"code"_s}}));
+    }
+
     void demoVaultOpensTheGuide_data()
     {
         QTest::addColumn<QStringList>("args");
