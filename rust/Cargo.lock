@@ -960,6 +960,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "brulion-vault"
+version = "0.36.8"
+dependencies = [
+ "brulion-fsrsfit",
+ "brulion-markdown",
+ "brulion-periodic",
+ "brulion-qt",
+ "brulion-qtjson",
+ "brulion-text",
+ "brulion-util",
+ "brulion-vault",
+ "fancy-regex",
+ "jiff",
+ "proptest",
+ "rand 0.9.5",
+ "sha1",
+]
+
+[[package]]
 name = "brulion-vim"
 version = "0.36.8"
 dependencies = [
