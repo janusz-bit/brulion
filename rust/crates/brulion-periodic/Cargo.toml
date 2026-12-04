@@ -1,0 +1,19 @@
+[package]
+name = "brulion-periodic"
+description = "Brulion's weekly and monthly notes (src/core/periodic): ISO weeks, file names both ways, labels, typed phrases"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+brulion-dates.workspace = true
+brulion-text.workspace = true
+brulion-util.workspace = true
+
+[dev-dependencies]
+proptest.workspace = true
+
+[lints]
+workspace = true

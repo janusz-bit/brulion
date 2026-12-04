@@ -11,6 +11,7 @@
 //! | [`natural`] (`natural.h`) | [`parse_natural_date`], [`find_natural_dates`] → [`NaturalDate`] (spec + byte range), [`strip_natural_date`] |
 //! | [`recurrence`] (`recurrence.h`) | [`RecurrenceRule`], [`parse_recurrence`], [`format_recurrence`], [`canonical_recurrence`], [`parse_weekday_list`], [`repeater_to_rule`], [`rule_to_repeater`], [`normalize_rule`], [`next_occurrence`], [`occurrences_between`] |
 //! | [`expr`] (`expr.h`) | [`resolve_date_expr`] → [`DateExpr`] ([`DateRange`] or [`SpecialDate`]) |
+//! | [`qt_format`] (`QLocale`'s date formats) | [`QtLocale`], [`qt_format::format_date`], [`qt_format::parse_date`], month and day names of the C and Polish locales |
 //! | [`format`] (`format.h`) | [`format_human`], [`format_date_short`], [`format_date_with_weekday`], [`relative_day_word`] |
 //!
 //! Nothing here reads the system clock: callers pass `now` / `today`. Natural-language and
@@ -40,6 +41,7 @@ pub mod names;
 pub mod natural;
 mod natural_matchers;
 mod protect;
+pub mod qt_format;
 pub mod recurrence;
 pub mod vocabulary;
 
@@ -50,6 +52,7 @@ pub use languages::*;
 pub use names::*;
 pub use natural::{NaturalDate, Now, find_natural_dates, parse_natural_date, strip_natural_date};
 pub use protect::protected_mask;
+pub use qt_format::QtLocale;
 pub use recurrence::*;
 
 pub use jiff::ZonedDateTime;
