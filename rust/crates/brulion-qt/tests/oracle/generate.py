@@ -147,6 +147,19 @@ def rows():
     for b in texts:
         out.append(("frombase64", b))
         out.append(("frombase64strict", b))
+    # QString::arg: markers of every form, arguments holding markers, one to three arguments.
+    templates = ["%1", "Linia %1: %2", "%2 przed %1", "%1 i %1", "%2 %3", "%L1%", "%123", "bez", "%%1", "%",
+                 "%L", "%L%1", "% 1", "%0 %1", "%99 %100", "%1%2%3", "%3 %1 %3", "„%1” – %2 (%3%)", "%9 %10 %11",
+                 "%1 żółw %", "%A1"]
+    args = ["", "a", "%1", "%2 ż", "Żółw", "%L1", "🦕", "%"]
+    rng = random.Random(20261204)
+    for t in templates:
+        for n in (1, 2, 3):
+            out.append(("arg", "\x1f".join([t] + [rng.choice(args) for _ in range(n)]).encode()))
+    for _ in range(300):
+        t = "".join(rng.choice(["%", "1", "2", "L", "9", "0", "x ", "ż", "%1", "%2"]) for _ in range(rng.randint(0, 8)))
+        n = rng.randint(1, 3)
+        out.append(("arg", "\x1f".join([t] + [rng.choice(args) for _ in range(n)]).encode()))
     return out
 
 

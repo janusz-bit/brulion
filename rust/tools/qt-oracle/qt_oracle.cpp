@@ -35,6 +35,8 @@
 //   frombase64strict <bytes>  fromBase64Encoding(AbortOnBase64DecodingErrors): "OK <hex>" or "ERR"
 //   bytetouint <"base bytes">  QByteArray::toUInt(&ok, base): "OK <n>" or "ERR"
 //   strtouint <"base utf8">    QString::toUInt(&ok, base): "OK <n>" or "ERR"
+//   arg <utf8 template\x1fa1[\x1fa2[\x1fa3]]>  template.arg(a1) / .arg(a1, a2) / .arg(a1, a2, a3),
+//                          as hex
 //   icasestarts|icaseends|icasecontains <utf8 a\nb>  a.startsWith/endsWith/contains(b,
 //                          Qt::CaseInsensitive): "1" or "0"
 #include <QByteArray>
@@ -168,6 +170,13 @@ int main(int argc, char **argv)
                     : mode == "icaseends"        ? a.endsWith(b, Qt::CaseInsensitive)
                                                  : a.contains(b, Qt::CaseInsensitive);
             std::cout << int(r) << "\n";
+        } else if (mode == "arg") {
+            const QStringList f = QString::fromUtf8(input).split(QChar(0x1f));
+            const QString &t = f.at(0);
+            const QString r = f.size() == 2 ? t.arg(f.at(1))
+                    : f.size() == 3         ? t.arg(f.at(1), f.at(2))
+                                            : t.arg(f.value(1), f.value(2), f.value(3));
+            std::cout << hex(r.toUtf8()) << "\n";
         } else {
             std::cout << "?\n";
         }

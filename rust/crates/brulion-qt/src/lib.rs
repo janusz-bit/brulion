@@ -14,6 +14,7 @@
 //! | `QString::fromUtf8` | [`from_utf8`] (a leading BOM dropped, one U+FFFD per bad byte) |
 //! | `QString::fromLatin1`, `toLatin1` | [`from_latin1`], [`to_latin1`], [`utf16_to_latin1`] |
 //! | `QString::simplified`, `left` (UTF-16 units) | [`simplified`], [`left`] |
+//! | `QString::arg` with strings (one or several) | [`arg`] |
 //! | `compare`/`startsWith`/`endsWith`/`contains(…, Qt::CaseInsensitive)` | [`eq_ignoring_case`], [`starts_with_ignoring_case`], [`ends_with_ignoring_case`], [`strip_suffix_ignoring_case`], [`contains_ignoring_case`] |
 //! | `QString::toInt`, `toLongLong`, `toUInt` | [`string_to_i32`], [`string_to_i64`], [`string_to_u32`], [`utf16_to_u32`] |
 //! | `QByteArray::toInt`, `toLongLong`, `toUInt`, `toULongLong`; `qstrntoull`; `ascii_isspace` | [`bytes_to_i32`], [`bytes_to_i64`], [`bytes_to_u32`], [`bytes_to_u64`], [`strntoull`], [`ascii_space`] |
@@ -29,6 +30,7 @@
 
 #![forbid(unsafe_code)]
 
+mod arg;
 pub mod base64;
 mod dir;
 pub mod geom;
@@ -37,6 +39,7 @@ mod number;
 mod percent;
 mod text;
 
+pub use arg::arg;
 pub use dir::clean_path;
 pub use host_address::{HostAddress, Protocol};
 pub use number::{
