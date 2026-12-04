@@ -249,10 +249,9 @@ impl Default for Writer {
 
 impl Drop for Writer {
     fn drop(&mut self) {
+        // (The thread ends once the vaults that use it are gone too: they hold its sender.)
         self.sender = None;
-        if let Some(thread) = self.thread.take() {
-            let _ = thread.join();
-        }
+        self.thread = None;
     }
 }
 
