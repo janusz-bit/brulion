@@ -1,0 +1,17 @@
+[package]
+name = "brulion-appupdate"
+description = "Is a newer Brulion released on GitHub? Plain versions and the check, without I/O (src/core/appupdate)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+serde_json = { workspace = true }
+
+[dev-dependencies]
+proptest = { workspace = true }
+
+[lints]
+workspace = true

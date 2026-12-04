@@ -313,6 +313,7 @@ crate's documentation lists where it matches Qt's behaviour on purpose and how i
 | `brulion-fsrsfit` | 19 of 19 functions, 14 of 14 rows, + property tests (the simulations use the same mt19937 streams) | none; PCRE2's ASCII `\s`/`\d`, its `$` before a final newline and `QDate`'s Julian days matched and pinned |
 | `brulion-syntax` | 6 of 6 functions, 41 of 41 rows, + property tests | positions are UTF-8 byte offsets (R5); a lone surrogate is the facade's U+FFFD |
 | `brulion-uilayout` | 6 of 6 functions, 8 of 8 rows, + property tests | none (`QString::trimmed()` = `str::trim()`, pinned) |
+| `brulion-appupdate` | 7 of 7 functions, 35 of 35 rows (the checker's three as its I/O-free state machine fed the server's replies, R7), + property tests | the check is a state machine (request out, reply in) instead of a `QNetworkAccessManager`; `serde_json` refuses a lone surrogate escape that `QJsonDocument` reads |
 
 ## Rules while the move runs
 
