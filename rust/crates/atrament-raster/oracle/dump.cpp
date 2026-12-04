@@ -52,9 +52,16 @@ void dump(const std::string &name, const Scene &scene, const Atlas &atlas, int w
 gpucases::Compare dumping(const std::string &name)
 {
     auto counter = std::make_shared<int>(0);
-    return [name, counter](const Scene &scene, Atlas &atlas, int w, int h, Color clear, gpucases::Tolerance) {
+    return [name, counter](const Scene &scene, Atlas &atlas, int w, int h, Color clear, gpucases::Tolerance t) {
         const std::string base = *counter == 0 ? name : name + "-" + std::to_string(*counter);
         ++*counter;
+        // What a GPU renderer's pixels may differ by (gpucases.h's check): per channel, how many
+        // pixels past it, and the most any may.
+        std::FILE *tolerances = std::fopen((g_dir + "/tolerances.txt").c_str(), "a");
+        if (tolerances) {
+            std::fprintf(tolerances, "%s %d %zu %d\n", base.c_str(), t.tolerance, t.allowed, t.limit);
+            std::fclose(tolerances);
+        }
         dump(base, scene, atlas, w, h, clear, std::nullopt);
         dump(base + "-damage", scene, atlas, w, h, clear,
              Rect::fromXYWH(float(w) / 3 + 0.4f, float(h) / 4 + 0.6f, float(w) / 3, float(h) / 2));
@@ -196,6 +203,7 @@ int main(int argc, char **argv)
         return 2;
     }
     g_dir = argv[1];
+    std::remove((g_dir + "/tolerances.txt").c_str());
     gpucases::quads(dumping("quads"));
     gpucases::borders(dumping("borders"));
     gpucases::gradients(dumping("gradients"));

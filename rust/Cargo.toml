@@ -25,6 +25,8 @@ wide = "1.7"
 harfrust = "0.16"
 read-fonts = "0.47"
 unicode-general-category = "1.1"
+wgpu = "30"
+pollster = "0.4"
 
 [workspace.lints.rust]
 unsafe_code = "forbid"
