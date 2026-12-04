@@ -37,9 +37,14 @@
 //! * Positions are written in UTF-16 code units, as the C++'s `QString` counts them: a link's
 //!   `from`/`to`, a block's raw slice (`from`, `to`) and its text's place in the raw lines. They
 //!   are converted from and to byte offsets (R5) here, at the format's edge.
-//! * Strings are UTF-8 with the C++'s null/empty distinction: a field the C++ parser leaves null
-//!   when empty is written as null (0) when it is empty here, the others as an empty string; the
-//!   UTF-16 form (strings with lone surrogates) is read, lone surrogates becoming U+FFFD.
+//! * Strings are UTF-8, and an empty one is written in the C++ parser's form: null (0) for the
+//!   fields its parser leaves null when empty (block ids, languages, texts, link displays,
+//!   headings and block ids, reminder recurrences and texts, a property's empty value), an empty
+//!   string for the others (a link's target — `[[#^id]]` —, a task's text unless its block's text
+//!   is empty too, list items, keys). So a record of a parse is the C++'s byte for byte (4000
+//!   generated notes, the frozen corpus, 150 whole files). The UTF-16 form (strings with lone
+//!   surrogates) is read, lone surrogates becoming U+FFFD; `QString::fromUtf8`'s dropped leading
+//!   byte order mark is matched (`brulion_qt::from_utf8`).
 //! * `QVariantMap` keys are written in `QString` order (UTF-16 code units, `utf16_cmp`), not in
 //!   the `BTreeMap`'s byte order.
 //! * Dates are Julian day numbers (`QDate::toJulianDay`), times milliseconds since midnight.
@@ -47,13 +52,22 @@
 //!
 //! # Differences
 //!
-//! * Decoding refuses a position inside a surrogate pair (the C++ would cut the pair in two), a
-//!   date outside `jiff`'s years −9999…9999 and an invalid `QTime` (written with tag 2; the parser
-//!   never makes one): the note is parsed instead.
-//! * A `QDate`/`QDateTime` frontmatter value ([`Value::Date`], [`Value::DateTime`]) makes no record,
-//!   as any type the format cannot hold.
-//! * [`Identity::current`] takes the Qt and app version strings as arguments (no globals).
-//! * The stepped [`Writer`] asks `out_of_time` instead of reading a clock (R7).
+//! * Rust has one empty string where the C++ has two (null and empty): a record that is no
+//!   parse's (a mutated or hand-made one) decodes to the same note, but encoded again it writes
+//!   each empty string in the parser's form.
+//! * Decoding refuses ([`Refusal::Unrepresentable`]) what the C++ reads but Rust cannot hold: a
+//!   position inside a surrogate pair (the C++ would cut the pair in two), a date beyond `jiff`'s
+//!   years −9999…9999, an invalid date in a date spec or an optional date, an invalid `QTime`
+//!   (tag 2), a negative heading level. No parse writes one; the note is parsed instead.
+//! * A raw slice of length 0 is a text of its own here (`SharedText::slice` of an empty range).
+//! * A `QDate`/`QDateTime` frontmatter value ([`Value::Date`], [`Value::DateTime`]) makes no
+//!   record, as any type the format cannot hold.
+//! * [`decode_note`] takes the text as an `Arc<str>`: the decoded blocks' slices share it, as
+//!   `parse_note_shared`'s do.
+//! * [`Identity::current`] takes the full-text index's format and the Qt and app version strings
+//!   as arguments (no globals); [`Reader::open`] returns the reason as an `Err`.
+//! * The stepped [`Writer`] asks `out_of_time` instead of reading a clock (R7); the search
+//!   section comes through the [`SearchSection`] trait (the full-text index's codec).
 
 use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
@@ -1724,4 +1738,85 @@ pub fn encode(snapshot: Arc<SnapshotData>) -> Vec<u8> {
     let mut out = Vec::new();
     while writer.step(&mut || false, &mut out) == WriterState::More {}
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn julian_days_are_qdates() {
+        // (date, QDate::toJulianDay)
+        let rows: [((i16, i8, i8), i64); 7] = [
+            ((1970, 1, 1), 2_440_588),
+            ((2000, 1, 1), 2_451_545),
+            ((2026, 10, 29), 2_461_343),
+            ((1582, 10, 15), 2_299_161),
+            ((1, 1, 1), 1_721_426),
+            ((-4713, 11, 24), 0), // QDate(-4714, 11, 24): its year −4714 is jiff's −4713
+            ((9999, 12, 31), 5_373_484),
+        ];
+        for ((y, m, d), jd) in rows {
+            let date = Date::new(y, m, d).expect("date");
+            assert_eq!(julian_day(date), jd, "{date}");
+            assert_eq!(from_julian_day(jd), Some(date), "{jd}");
+        }
+        assert_eq!(from_julian_day(QDATE_JD.end() + 1), None);
+        assert_eq!(from_julian_day(i64::MIN), None);
+        assert_eq!(from_julian_day(i64::MAX), None);
+    }
+
+    #[test]
+    fn strings_null_and_utf16() {
+        let mut o = Out::default();
+        o.str(None);
+        o.text("");
+        o.text("żółw");
+        // The UTF-16 form, with a lone surrogate (U+FFFD here).
+        let units: [u16; 3] = [0x61, 0xd800, 0x62];
+        o.varint((((units.len() as u64 * 2) << 1) | 1) + 1);
+        for u in units {
+            o.b.extend_from_slice(&u.to_le_bytes());
+        }
+        let mut i = In::new(&o.b);
+        assert_eq!(i.str(), None);
+        assert_eq!(i.str().as_deref(), Some(""));
+        assert_eq!(i.str().as_deref(), Some("żółw"));
+        assert_eq!(i.str().as_deref(), Some("a\u{fffd}b"));
+        assert!(i.at_end() && !i.failed);
+        // An odd UTF-16 byte count, a length past the end.
+        assert_eq!(In::new(&[4, 0]).str(), None);
+        let mut past = In::new(&[21, b'a']);
+        assert_eq!(past.str(), None);
+        assert!(past.failed);
+    }
+
+    #[test]
+    fn varints_and_counts() {
+        let values = [0u64, 1, 127, 128, 300, u64::from(u32::MAX), u64::MAX];
+        let signed = [0i64, -1, 1, i64::MIN, i64::MAX];
+        let mut o = Out::default();
+        for v in values {
+            o.varint(v);
+        }
+        for v in signed {
+            o.zigzag(v);
+        }
+        let mut i = In::new(&o.b);
+        for v in values {
+            assert_eq!(i.varint(), v);
+        }
+        for v in signed {
+            assert_eq!(i.zigzag(), v);
+        }
+        assert!(i.at_end());
+        // Eleven bytes: too long.
+        let mut long = In::new(&[0xff; 11]);
+        long.varint();
+        assert!(long.failed);
+        // A count larger than the rest can hold.
+        let mut count = In::new(&[5, 1, 2]);
+        assert_eq!(count.count(1), 0);
+        assert!(count.failed);
+    }
 }
