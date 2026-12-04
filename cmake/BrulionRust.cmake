@@ -195,9 +195,14 @@ function(_brulion_cargo_config out)
     _brulion_cargo_home(_cargo_home)
     file(TO_NATIVE_PATH "${PROJECT_SOURCE_DIR}" _source)
     file(TO_NATIVE_PATH "${_cargo_home}" _cargo_home)
-    set(${out} --config
-        "target.${BRULION_RUST_TARGET}.rustflags=['--remap-path-prefix=${_source}=/brulion', '--remap-path-prefix=${_cargo_home}=/cargo']"
-        PARENT_SCOPE)
+    set(_flags "'--remap-path-prefix=${_source}=/brulion', '--remap-path-prefix=${_cargo_home}=/cargo'")
+    # Windows' Control Flow Guard over Rust's code too, as /guard:cf gives the C++
+    # (cmake/BrulionHardening.cmake). (Intel CET's marks on Linux have no stable Rust option:
+    # docs/RUST.md P15.)
+    if(BRULION_HARDENING AND BRULION_RUST_TARGET MATCHES "-windows-msvc$" AND NOT CMAKE_BUILD_TYPE STREQUAL "Debug")
+        string(APPEND _flags ", '-Ccontrol-flow-guard=checks'")
+    endif()
+    set(${out} --config "target.${BRULION_RUST_TARGET}.rustflags=[${_flags}]" PARENT_SCOPE)
 endfunction()
 
 message(STATUS "Brulion: Rust ${BRULION_RUSTC_VERSION} for ${BRULION_RUST_TARGET} (${BRULION_RUST_PROFILE}), "

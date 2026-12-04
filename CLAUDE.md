@@ -18,7 +18,7 @@ Read before changing code:
 * `docs/ATRAMENT.md` — Atrament, the own GPU-first UI framework replacing Qt Quick view by view
   (`src/atrament/`, no Qt outside its `qt/` host): its decisions, architecture and roadmap.
 * `docs/RUST.md` — the move of Brulion to Rust (incrementally, the interface on Atrament in Rust
-  at the end): decisions R1–R13, Phase 0's (P1–P14), the phases and Progress. The Cargo workspace
+  at the end): decisions R1–R13, Phase 0's (P1–P15), the phases and Progress. The Cargo workspace
   is `rust/`; its C++ half `src/core/bridge`. Rules below ("Rust while the move runs").
 * `docs/SYNC-ENCRYPTION.md` — end-to-end encrypted sync: formats, keys, decisions.
 * `docs/EXTENSIONS.md` — Luau extensions (scripting): the `brulion` API, extension pages, the sandbox.

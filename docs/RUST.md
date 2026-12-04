@@ -162,7 +162,7 @@ sanitizer job green; the build's time and the binaries' sizes recorded in docs/P
 
 ### Phase 0 as built (2026-12-04)
 
-What Phase 0 put in place, and the decisions taken on the way (P1–P14; each changes here first).
+What Phase 0 put in place, and the decisions taken on the way (P1–P15; each changes here first).
 
 * **The toolchain.** `flake.nix` builds the Rust `rust/rust-toolchain.toml` names from rust-overlay
   (pinned in `flake.lock`): the dev shell's and `packages.rust-toolchain` have every target
@@ -212,6 +212,7 @@ What Phase 0 put in place, and the decisions taken on the way (P1–P14; each ch
 | P12 | **Android CI builds the bridge for all three ABIs** (NDK r27c's Clang for cxx's C++); the APK stays arm64-v8a, `nix build .#brulion-android-x86_64` the emulator's. | Every ABI proven without three Qt-for-Android downloads per run. |
 | P13 | **jiff without its time-zone database** for now (`default-features = false`, civil dates). | Reminders are local wall-clock time; zones come with the module that needs them (and their size is measured then). |
 | P14 | **cargo-deny's licenses, bans and sources fail a run; RustSec's advisories warn** (CI's lint job). | A new advisory appears without a change of ours; it must be seen, not block every stream. |
+| P15 | **Linux programs that link Rust lose Intel CET's mark (IBT, SHSTK)**: the linker marks a program only when every object is marked, and stable Rust has no option to mark its code (`-Zcf-protection` is unstable) nor a marked standard library. Windows keeps Control Flow Guard (`-Ccontrol-flow-guard=checks` for Rust's code) and `/CETCOMPAT`; ARM64's branch protection and every other hardening option are unaffected. Back when Rust stabilises `cf-protection` (and ships its standard library with it). | Forcing the mark (`-z force-ibt`) would be a lie the hardware could enforce one day: Rust's code has no `endbr64` at indirect-call targets. (Linux does not enforce user-space IBT today; the loss is the shadow stack glibc could turn on for a fully marked program.) |
 
 ### Phase 1 — the leaves (≈ 26 k lines)
 
