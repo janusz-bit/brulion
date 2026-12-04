@@ -96,8 +96,10 @@ export const SESSION_VARS = ['WAYLAND_DISPLAY', 'WAYLAND_SOCKET', 'DISPLAY', 'DB
   'XDG_SESSION_TYPE', 'XDG_CURRENT_DESKTOP', 'DESKTOP_SESSION', 'GNOME_KEYRING_CONTROL', 'SSH_AUTH_SOCK',
   'XDG_RUNTIME_DIR'];
 
-export function isolatedEnv(home, extra = {}) {
-  const env = { ...process.env };
+// `minimal` keeps nothing of the caller's environment but what is given (and the locale): for
+// programs that would otherwise find the caller's agents, credentials or settings through it.
+export function isolatedEnv(home, { minimal = false, ...extra } = {}) {
+  const env = minimal ? { LANG: process.env.LANG ?? 'C.UTF-8' } : { ...process.env };
   for (const v of SESSION_VARS) delete env[v];
   return {
     ...env,
@@ -155,11 +157,16 @@ export class Page {
     const t = typeof target === 'string' ? { css: target } : target;
     return this.evaluate(`
       const t = ${J(t)};
+      // Shown on screen; or, when nothing on screen matches, shown further down a scrolled area (the
+      // user scrolls to it: scrollIntoView below).
+      let onScreenOnly = true;
       const visible = (e) => { const r = e.getBoundingClientRect(); const s = getComputedStyle(e);
         return r.width > 0 && r.height > 0 && s.visibility !== 'hidden' && s.display !== 'none' && Number(s.opacity) > 0.05
-          && r.bottom > 0 && r.right > 0 && r.top < innerHeight && r.left < innerWidth; };
+          && (!onScreenOnly || (r.bottom > 0 && r.right > 0 && r.top < innerHeight && r.left < innerWidth)); };
       const roots = t.within ? [...document.querySelectorAll(t.within)].filter(visible) : [document];
       let found = null;
+      for (const pass of [true, false]) {
+      onScreenOnly = pass;
       for (const root of roots) {
         if (t.css) {
           found = [...root.querySelectorAll(t.css)].filter(visible)[t.nth ?? 0] ?? null;
@@ -176,6 +183,8 @@ export class Page {
           found = inner[t.nth ?? 0] ?? null;
         }
         if (found) break;
+      }
+      if (found) break;
       }
       if (!found) return null;
       found.scrollIntoView?.({block: 'nearest', inline: 'nearest'});
@@ -212,9 +221,8 @@ export class Page {
       y = b.y + (offset?.y ?? b.h / 2);
     }
     if (this.touch) {
-      await this.cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y }] });
-      await sleep(60);
-      await this.cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+      // A tap as the touch screen's gesture recogniser makes it: touch events, then the click.
+      await this.cdp.send('Input.synthesizeTapGesture', { x, y, duration: 60, tapCount: 1, gestureSourceType: 'touch' });
     } else {
       await this.cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y, modifiers });
       for (let i = 1; i <= clickCount; ++i) {
@@ -227,8 +235,10 @@ export class Page {
   }
 
   async hover(target) {
-    const b = await this.waitFor(target);
+    const point = target && 'x' in target && 'y' in target && !('css' in target) && !('text' in target);
+    const b = point ? { x: target.x, y: target.y, w: 0, h: 0 } : await this.waitFor(target);
     await this.cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: b.x + b.w / 2, y: b.y + b.h / 2 });
+    await sleep(150);
     return b;
   }
 
@@ -303,9 +313,13 @@ const NAMED_KEYS = {
   Slash: { key: '/', code: 'Slash', windowsVirtualKeyCode: 191, text: '/' },
   BracketLeft: { key: '[', code: 'BracketLeft', windowsVirtualKeyCode: 219, text: '[' },
   F1: { key: 'F1', code: 'F1', windowsVirtualKeyCode: 112 },
+  Period: { key: '.', code: 'Period', windowsVirtualKeyCode: 190, text: '.' },
 };
 
+const PUNCTUATION = { '.': 'Period', ',': 'Comma', '\\': 'Backslash', '/': 'Slash', '[': 'BracketLeft' };
+
 function keyInfo(name, modifiers) {
+  if (PUNCTUATION[name]) name = PUNCTUATION[name];
   if (NAMED_KEYS[name]) {
     const k = { ...NAMED_KEYS[name] };
     if (modifiers & (1 | 2 | 4)) delete k.text; // a chord types nothing

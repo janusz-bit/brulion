@@ -55,7 +55,7 @@ async function withApp(scenario, { firstRun = false, route = 'journals', agents 
   }
   writeSettings(home, ini);
   const app = new BrulionApp({ bin: args.bin, cli: args.cli, home, extraPath: process.env.UXB_TOOL_PATH ?? '',
-    agentEnv: { UXB_AGENT_DELAY_MS: process.env.UXB_AGENT_DELAY_MS ?? '220' } });
+    agentEnv: { UXB_AGENT_DELAY_MS: process.env.UXB_AGENT_DELAY_MS ?? '220', SHELL: join(work, 'bench-shell') } });
   const appArgs = ['--size', size, '--theme', theme, '--locale', 'en', '--now', NOW, ...(phone ? ['--touch'] : []),
     ...(look === 'new' ? ['--new-look'] : []), ...extra];
   if (!firstRun) appArgs.push('--vault', vault, '--route', route);
@@ -95,11 +95,21 @@ function park(app) {
   app.idle();
 }
 
+// The point at the end of an item's text (its last line's right end): a click there puts the caret
+// after the last character, as Obsidian's click at a line's end does.
+function endOf(app, t) {
+  const item = app.find(t).find((i) => i.onScreen) ?? app.find(t)[0];
+  if (!item) throw new Error(`no item ${JSON.stringify(t)}`);
+  const g = item.geometry;
+  return { x: g.x + g.width - 6, y: g.y + g.height - 9 };
+}
+
 // Recorded user actions on an app.
 function user(app, rec) {
   const pointer = phone ? 'tap' : 'click';
   return {
     click(what, t, o) { rec?.step(pointer, what); return app.click(t, o); },
+    clickEnd(what, t) { rec?.step(pointer, what); return app.click(endOf(app, t)); },
     longPress(what, t, ms) { rec?.step('tap', `${what} (long press)`); return app.longPress(t, ms); },
     key(seq, n = 1) { for (let i = 0; i < n; ++i) { rec?.step('key', seq); app.key(seq); } },
     type(text) { rec?.step('type', text, { chars: [...text].length }); return app.type(text); },
@@ -137,19 +147,15 @@ S['open-edit'] = (sc) => withApp(sc, {}, async (app, rec) => {
   u.click('the note Home renovation in the sidebar', { text: 'Home renovation', exact: true, type: 'BListItem' });
   app.waitRoute({ view: 'page', path: 'Projects/Home renovation.md' });
   u.shot('note-open');
-  u.click('the first item, "The total budget…"', { text: 'The total budget' });
-  u.key('End');
+  u.clickEnd('the end of the first item, "The total budget…"', { text: 'The total budget' });
   u.type(' Paint is ordered.');
   u.shot('editing');
-  u.key('Escape');
-  u.shot('done');
 });
 
 S.outline = (sc) => withApp(sc, {}, async (app, rec) => {
   const u = user(app, rec);
   u.shot('journal');
-  u.click('the sub-item "or tomato soup…"', { text: 'or tomato soup' });
-  u.key('End');
+  u.clickEnd('the end of the sub-item "or tomato soup…"', { text: 'or tomato soup' });
   u.key('Return');
   u.type('or a salad');
   u.shot('new-sub-item');
@@ -170,8 +176,7 @@ S.outline = (sc) => withApp(sc, {}, async (app, rec) => {
 
 S['link-backlinks'] = (sc) => withApp(sc, {}, async (app, rec) => {
   const u = user(app, rec);
-  u.click('the last item, "Quick notes…"', { text: 'Quick notes (Ctrl+Shift+N' });
-  u.key('End');
+  u.clickEnd('the end of the last item, "Quick notes…"', { text: 'Quick notes (Ctrl+Shift+N' });
   u.key('Return');
   u.type('Shopping for [[Rec');
   u.shot('link-suggestions');
@@ -194,8 +199,7 @@ S.daily = (sc) => withApp(sc, { route: JSON.stringify({ view: 'page', path: 'Rec
   u.key('Ctrl+J');
   app.waitRoute('journal');
   u.shot('journal');
-  u.click('the last item of today', { text: 'Quick notes (Ctrl+Shift+N' });
-  u.key('End');
+  u.clickEnd('the end of the last item of today', { text: 'Quick notes (Ctrl+Shift+N' });
   u.key('Return');
   u.type('Call the plumber at 5 pm');
   u.shot('typed');
@@ -316,8 +320,8 @@ function startWriting(app, rec, u, where, tryKeys, fallback, newLine = false) {
   app.idle();
   if (app.state().editing) return;
   rec.note(`keyboard dead end: no key starts writing in ${where}; one click instead`);
-  u.click(`${fallback.text} (mouse: no keyboard way)`, fallback);
-  if (newLine) { u.key('End'); u.key('Return'); }
+  if (newLine) { u.clickEnd(`the end of ${fallback.text} (mouse: no keyboard way)`, fallback); u.key('Return'); }
+  else u.click(`${fallback.text} (mouse: no keyboard way)`, fallback);
 }
 
 // The agent scenarios are one session: each scenario's recorder takes its part of the flow.
@@ -389,17 +393,22 @@ async function agents(scenarios) {
 S.phone = (sc) => withApp(sc, {}, async (app, rec) => {
   const u = user(app, rec);
   u.shot('home');
-  u.click('the menu (drawer)', { objectName: 'drawerButton' });
+  u.click('the notebook\'s mark (opens the drawer)', { objectName: 'topBarMenu' });
   u.shot('drawer');
   u.click('Projects', { text: 'Projects', exact: true, type: 'BListItem' });
   u.click('Home renovation', { text: 'Home renovation', exact: true, type: 'BListItem' });
   app.idle();
   u.shot('note');
-  u.click('the first item', { text: 'The total budget' });
+  u.clickEnd('the end of the first item', { text: 'The total budget' });
   u.type(' Paint is ordered.');
   u.shot('editing');
   u.key('Escape');
   u.click('Search in the bottom bar', { text: 'Search', exact: true });
+  app.idle();
+  if (app.state().focusedItem?.type !== 'BTextField') {
+    rec.note('Search opens without the keyboard in its field: one more tap');
+    u.click('the search field', { type: 'BTextField' });
+  }
   u.type('paint');
   app.idle();
   u.shot('search');
