@@ -19,6 +19,7 @@ mod div;
 pub mod edgescroll;
 mod element;
 mod events;
+pub mod frametiming;
 pub mod gallery;
 mod keymap;
 pub mod list;
