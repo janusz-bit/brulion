@@ -1016,6 +1016,22 @@ QStringList CommandModel::ids() const
 QString CommandModel::newThreadProject(const QVariantMap &route) const
 {
     Q_UNUSED(route) // (the current route, read below: a binding's dependency only)
+    const QVariantMap now = m_app->currentRoute();
+    const CodeProjects *projects = m_app->workspace()->projects();
+    // (The new look's Agenci without a project named — CodeView's own choice: the last place used,
+    // Notes too, else the first project but "No project", else Notes.)
+    if (m_app->settings()->newLook() && now.value(u"view"_s).toString() == u"code"
+        && now.value(u"path"_s).toString().isEmpty() && now.value(u"project"_s).toString().isEmpty()) {
+        const QString last = m_app->settings()->value(u"code/lastProject"_s).toString();
+        if (projects->contains(last) || last == CodeProjects::NotesId)
+            return last;
+        for (const QVariant &p : projects->list()) {
+            const QString id = p.toMap().value(u"id"_s).toString();
+            if (!projects->isScratch(id))
+                return id;
+        }
+        return CodeProjects::NotesId.toString();
+    }
     // (The project shown — a thread's too —, else the last one used.)
     QString project = codeProject(m_app);
     if (project.isEmpty())

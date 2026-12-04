@@ -136,9 +136,11 @@ FocusScope {
     function firstProject(): string {
         const all = Workspace.projects.list
         // (The new look: Agenci opens on a project's new thread while there is a project — an agent's
-        // work is what it is for —, else on Notes.)
-        if (all.length > 0)
-            return AppController.routeText(all[0], "id")
+        // work is what it is for —, else on Notes; "No project", the scratch place — last in the list,
+        // so first only without another —, is no project.)
+        const first = all.length > 0 ? AppController.routeText(all[0], "id") : ""
+        if (first !== "" && !(root.notesShown && Workspace.projects.isScratch(first)))
+            return first
         return root.notesShown ? Workspace.projects.notesId : ""
     }
     /// A new thread can start in `id`: a project of the list, or Notes (the new look).
