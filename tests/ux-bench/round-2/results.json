@@ -1,0 +1,3666 @@
+{
+  "judges": [
+    "j01",
+    "j02",
+    "j03",
+    "j04",
+    "j05",
+    "j06",
+    "j07",
+    "j08",
+    "j09"
+  ],
+  "perScenario": {
+    "first-run": {
+      "t3code": {
+        "categories": {
+          "hierarchy": 7,
+          "consistency": 7,
+          "clarity": 5,
+          "navigation": 6,
+          "efficiency": 4,
+          "feedback": 4,
+          "accessibility": 5,
+          "aesthetics": 7,
+          "onboarding": 3,
+          "mobile": null
+        },
+        "overall": 5.33,
+        "judges": 3,
+        "best": 0,
+        "reasons": [
+          {
+            "judge": "j03",
+            "reason": "The welcome screen asks the user to sign in to external agents straight away (A1). Adding a project means typing a 94-character path into a search box (A3). The user ends at a composer that says 'Enable a provider in Settings to send a message' (A4, A5), so the first thread cannot actually be sent. Text is very small and low-contrast throughout, and a project popover stays open."
+          },
+          {
+            "judge": "j06",
+            "reason": "The welcome screen states its purpose. You must either sign in to an agent or take a low-contrast 'Start without an agent' link, and the blue 'Start' button looks disabled (01). Adding a project means typing a 94-character path. The composer then says 'Enable a provider in Settings to send a message' (04), so the first thread can be typed but not sent: a dead end."
+          },
+          {
+            "judge": "j08",
+            "reason": "Opens on an agent setup screen where both agents are 'Not authenticated' (C1); starting without one leads to 'What should we work on?' and adding a project required typing a 94-character path (C3). The final composer says 'Enable a provider in Settings to send a message' (C4/C5), so the first thread cannot actually be sent: the user is not at useful work."
+          }
+        ]
+      },
+      "brulion": {
+        "categories": {
+          "hierarchy": 8,
+          "consistency": 8,
+          "clarity": 7,
+          "navigation": 8,
+          "efficiency": 7,
+          "feedback": 8,
+          "accessibility": 7,
+          "aesthetics": 8,
+          "onboarding": 8,
+          "mobile": null
+        },
+        "overall": 7.67,
+        "judges": 3,
+        "best": 3,
+        "reasons": [
+          {
+            "judge": "j03",
+            "reason": "A stepped intro with a progress indicator, Back and Skip (language, look, notes), then a start screen that explains plain files and sync and suggests a folder (B4). It lands in an empty journal whose empty state says what to do (B5), and typing works at once (B6). It is long, though: two different 'Welcome to Brulion' screens, and settings like file-name format and week start that a newcomer does not need yet."
+          },
+          {
+            "judge": "j06",
+            "reason": "The 4-step wizard has a progress indicator, a Back button and Skip, and a folder is already suggested, so the user reaches today's journal with the caret on the first line (06). The empty journal has a clear empty state that explains what to write. The run is long: three wizard screens and then a second 'Welcome to Brulion' start screen (04). Question 4 asks about journal file names and the first day of the week before the user has written anything."
+          },
+          {
+            "judge": "j08",
+            "reason": "A stepped intro with progress dots, clear titles and sensible defaults (language, look, notes style) followed by a start screen that explains what the app is and pre-fills a folder (A4); one click lands in today's journal with an inviting 'What's on today? Click to start writing.' (A5). It is long (4 intro steps before any notes), and after typing the empty state 'Your journal starts today' stays below the note and 'Pages 0' is shown beside a Journal entry (A6)."
+          }
+        ]
+      },
+      "obsidian": {
+        "categories": {
+          "hierarchy": 7,
+          "consistency": 7,
+          "clarity": 6,
+          "navigation": 6,
+          "efficiency": 5,
+          "feedback": 5,
+          "accessibility": 5,
+          "aesthetics": 6,
+          "onboarding": 5,
+          "mobile": null
+        },
+        "overall": 5.78,
+        "judges": 3,
+        "best": 0,
+        "reasons": [
+          {
+            "judge": "j03",
+            "reason": "A simple vault chooser with clear options (C1), but creating a vault needs a name plus a system folder dialog (estimated steps). The user then sees an empty tab with only 'New note/base/canvas' (C3), and the first note opens as 'Untitled' with no guidance about what the app does (C4)."
+          },
+          {
+            "judge": "j06",
+            "reason": "The start screen is short and the choices are clear. Creating a vault needs a name plus a trip through the system folder dialog (3 estimated steps). The user then lands in an empty 'New tab' with three small buttons (03), and the first note is called 'Untitled' (04). Nothing explains what the app does or how notes are organised."
+          },
+          {
+            "judge": "j08",
+            "reason": "Minimal vault chooser (B1) but it immediately asks for a vault name and a location through the system folder dialog (B2), three steps estimated; then an empty 'New tab' with three small buttons (B3) and the note is still titled 'Untitled' with the text in the body (B4). Nothing explains what the app is or what a vault is."
+          }
+        ]
+      }
+    },
+    "open-edit": {
+      "brulion": {
+        "categories": {
+          "hierarchy": 8,
+          "consistency": 8,
+          "clarity": 9,
+          "navigation": 9,
+          "efficiency": 8,
+          "feedback": 8,
+          "accessibility": 7,
+          "aesthetics": 8,
+          "onboarding": null,
+          "mobile": null
+        },
+        "overall": 8.13,
+        "judges": 3,
+        "best": 3,
+        "reasons": [
+          {
+            "judge": "j02",
+            "reason": "On 02/03 the note opens with breadcrumb and sidebar selection, a computed table and a calculation block. The typed sentence lands before the faint '^budget1' anchor, and a dot in the margin marks the edited block. The serif body text and the many small grey labels (Properties, status) are a little busy, but the reading order is clear."
+          },
+          {
+            "judge": "j06",
+            "reason": "The note is rendered fully (02/03): the table and the calculation block show their computed values, and the properties are folded into one line. The sentence is inserted before the '^budget1' id, which stays muted. The caret line is marked by an accent dot, and the status bar shows 'Block 3 of 18'. Very little is weak here; the serif body and its spacing read well."
+          },
+          {
+            "judge": "j07",
+            "reason": "The note opens with its tag chip, collapsed properties, a rendered cost table with computed totals, and a calculation block with results (A2). The new sentence goes before the '^budget1' id, a marker shows the edited block, and the status bar reads 'Block 3 of 18' (A3). The sidebar highlights the note and the breadcrumb shows 'Projects > Home renovation'. The weak spot is the tiny monospace status-bar text and the dim block-id marker."
+          }
+        ]
+      },
+      "obsidian": {
+        "categories": {
+          "hierarchy": 5,
+          "consistency": 6,
+          "clarity": 4,
+          "navigation": 8,
+          "efficiency": 8,
+          "feedback": 5,
+          "accessibility": 6,
+          "aesthetics": 5,
+          "onboarding": null,
+          "mobile": null
+        },
+        "overall": 5.88,
+        "judges": 3,
+        "best": 0,
+        "reasons": [
+          {
+            "judge": "j02",
+            "reason": "Breadcrumb and explorer selection are clear, but the page shows the title twice (heading and properties header) and the table shows raw formulas ('=[Price]*[Qty]', '=sum(above)') instead of values. On 03 the sentence lands after the block anchor ('^budget1 Paint is ordered.'), so the anchor is now inside the text, and no caret or edit state shows."
+          },
+          {
+            "judge": "j06",
+            "reason": "Opening the note is direct, and the breadcrumb and sidebar selection show where you are. The page itself is noisy (02/03). The title appears twice ('Home renovation' and '# Home renovation'), and a technical 'brulion: outline' property is visible. The table shows raw formulas '=[Price]*[Qty]' and '=sum(above)' instead of values. The typed sentence lands after the raw '^budget1' block id."
+          },
+          {
+            "judge": "j07",
+            "reason": "Navigation is clear: the tab, the breadcrumb and the highlighted file row (B2). But the table shows raw '=[Price]*[Qty]' and '=sum(above)' instead of numbers, the calculation is a raw code block, and the heading repeats the title with a stray '#' (B2). The typed sentence lands after the '^budget1' block id, splitting the id from its end of line (B3)."
+          }
+        ]
+      }
+    },
+    "outline": {
+      "brulion": {
+        "categories": {
+          "hierarchy": 8,
+          "consistency": 8,
+          "clarity": 8,
+          "navigation": 8,
+          "efficiency": 8,
+          "feedback": 7,
+          "accessibility": 6,
+          "aesthetics": 8,
+          "onboarding": null,
+          "mobile": null
+        },
+        "overall": 7.63,
+        "judges": 3,
+        "best": 3,
+        "reasons": [
+          {
+            "judge": "j03",
+            "reason": "Alt+Up moves the block straight away (A3), and the collapsed parent shows a chevron plus a ringed bullet (A4). The journal has a clear serif date hierarchy, with Today/Yesterday chips. Weak points: the narrow icon rail and the small grey margin text ('tomorrow 17:30') are low-contrast and tiny."
+          },
+          {
+            "judge": "j04",
+            "reason": "A direct Alt+Up moves the new sub-item, and the outline shows nesting with guide lines and comfortable serif text (03); folding leaves a clear arrow beside 'Dinner idea' (04). An unexplained red dot in the gutter appears while editing, and the collapsed bullet has only a faint ring, no count of hidden children."
+          },
+          {
+            "judge": "j08",
+            "reason": "A real outliner: the new sub-item lands under 'Dinner idea' with a guide line, Alt+Up moves it above its sibling directly (A3), and the fold arrow collapses the block, leaving a ringed bullet and a chevron (A4). The collapsed state is subtle (no count of hidden items), and an unexplained red dot appears in the left margin while editing."
+          }
+        ]
+      },
+      "obsidian": {
+        "categories": {
+          "hierarchy": 6,
+          "consistency": 7,
+          "clarity": 7,
+          "navigation": 7,
+          "efficiency": 5,
+          "feedback": 6,
+          "accessibility": 5,
+          "aesthetics": 6,
+          "onboarding": null,
+          "mobile": null
+        },
+        "overall": 6.13,
+        "judges": 3,
+        "best": 0,
+        "reasons": [
+          {
+            "judge": "j03",
+            "reason": "Tabs and a breadcrumb make the location clear, and the collapsed block shows a '…' marker (B4). But moving a line has no default key, so the user opens the palette and types 'move line up' (12 characters). Small text floats in a wide empty page, and the file tree's grey labels are faint."
+          },
+          {
+            "judge": "j04",
+            "reason": "The outline result is correct and the collapsed item shows '…' (04). Moving a line needs the command palette and 12 typed characters, and the small text floats in a vast empty canvas with low-contrast bullets."
+          },
+          {
+            "judge": "j08",
+            "reason": "Adding the sub-item works, but moving it needs the command palette and typing 'move line up' because there is no default key (notes), a detour for a basic outline action. Bullets are tiny and low-contrast and the type is small (B1); the collapsed block shows an ellipsis '…' and a chevron, which is clear (B4)."
+          }
+        ]
+      }
+    },
+    "link-backlinks": {
+      "brulion": {
+        "categories": {
+          "hierarchy": 8,
+          "consistency": 8,
+          "clarity": 8,
+          "navigation": 8,
+          "efficiency": 8,
+          "feedback": 8,
+          "accessibility": 7,
+          "aesthetics": 8,
+          "onboarding": null,
+          "mobile": null
+        },
+        "overall": 7.88,
+        "judges": 3,
+        "best": 3,
+        "reasons": [
+          {
+            "judge": "j02",
+            "reason": "The suggestion popup on 01 highlights 'Recipes' (with 'Create page \"Rec\"' above it), and the link renders as [[Recipes]]. Following it selects Recipes in the sidebar, and on 04 a Context panel shows the outline, rendered backlinks grouped by page, and a small local graph. The 'Create page' row placed above the real match is a small oddity."
+          },
+          {
+            "judge": "j04",
+            "reason": "The suggestion list offers 'Create page \"Rec\"' and the existing 'Recipes' (pre-selected), the link renders as a link at once (02), and the Context panel gathers outline, rendered backlinks with the new 'Shopping for Recipes' line highlighted, and a local graph (04). The backlinks panel needs an obscure Ctrl+\\ shortcut, and the red gutter dot again goes unexplained."
+          },
+          {
+            "judge": "j08",
+            "reason": "Suggestions offer 'Recipes' plus 'Create page \"Rec\"' (B1); the inserted link renders as a link (B2); Ctrl+\\ opens a Context panel with an outline, backlinks rendered as text with live links grouped by page with counts, and a local graph (B4). The default highlighted suggestion is not the first row, and the suggestion pop-up covers the next day's heading."
+          }
+        ]
+      },
+      "obsidian": {
+        "categories": {
+          "hierarchy": 6,
+          "consistency": 7,
+          "clarity": 5,
+          "navigation": 7,
+          "efficiency": 7,
+          "feedback": 7,
+          "accessibility": 5,
+          "aesthetics": 6,
+          "onboarding": null,
+          "mobile": null
+        },
+        "overall": 6.25,
+        "judges": 3,
+        "best": 0,
+        "reasons": [
+          {
+            "judge": "j02",
+            "reason": "The suggestions on 01 show match highlighting and hints for headings and blocks, and the link is inserted cleanly. But after following it (03) a stray '#' and caret show on the duplicated 'Recipes' heading, and the backlinks panel (04) shows raw markup like '[[Recipes#Pancakes|pancakes]]' in yellow highlight with a nearly invisible 'Unlinked mentions'."
+          },
+          {
+            "judge": "j04",
+            "reason": "Suggestions highlight matched letters and show hints for headings/blocks (01). After following the link the page shows a raw '# Recipes' heading under a duplicate title (03), the backlinks panel lists raw Markdown like '[[Recipes#Pancakes|pancakes]]' in yellow highlight (04), and reaching it needs a click on an unlabelled sidebar toggle."
+          },
+          {
+            "judge": "j08",
+            "reason": "Link suggestions show the match with highlighted letters and helpful hints (A1), and following the link works by keyboard; but the page shows the title twice (filename 'Recipes' and the '# Recipes' heading with raw '#' at the cursor, A3), and the backlinks panel needs a mouse click on a small icon and shows raw markup like [[Recipes#Pancakes|pancakes]] in yellow highlight (A4)."
+          }
+        ]
+      }
+    },
+    "daily": {
+      "brulion": {
+        "categories": {
+          "hierarchy": 8,
+          "consistency": 8,
+          "clarity": 8,
+          "navigation": 9,
+          "efficiency": 9,
+          "feedback": 8,
+          "accessibility": 6,
+          "aesthetics": 8,
+          "onboarding": null,
+          "mobile": null
+        },
+        "overall": 8,
+        "judges": 3,
+        "best": 3,
+        "reasons": [
+          {
+            "judge": "j02",
+            "reason": "One chord opens today's journal with the caret already at the end, and the page reads 'Friday, December 4, 2026 / Today' with the day selected in the sidebar's Journal list and linked references below (02/03). The added item shows its caret and an edit dot. The small grey linked-reference text is the weakest part."
+          },
+          {
+            "judge": "j05",
+            "reason": "Ctrl+J opens today's journal with a readable title ('Friday, December 4, 2026', 'Today') and the caret already at the end of the last item, so Enter and typing are all that is needed (02/03); the sidebar expands Journal and highlights 'Fri, Dec 4'. An unexplained red dot beside the edited line and a '10' badge over a rail icon are small rough spots."
+          },
+          {
+            "judge": "j07",
+            "reason": "Ctrl+J opens 'Friday, December 4, 2026 · Today' with the caret already at the end of the last item, so Enter and typing are all that's left (B2–B3). The sidebar expands Journal with recent days and highlights today. Linked references sit under the page, and a dot marks the edited block. Small grey labels are the weak point."
+          }
+        ]
+      },
+      "obsidian": {
+        "categories": {
+          "hierarchy": 5,
+          "consistency": 7,
+          "clarity": 6,
+          "navigation": 6,
+          "efficiency": 7,
+          "feedback": 5,
+          "accessibility": 6,
+          "aesthetics": 5,
+          "onboarding": null,
+          "mobile": null
+        },
+        "overall": 5.88,
+        "judges": 3,
+        "best": 0,
+        "reasons": [
+          {
+            "judge": "j02",
+            "reason": "The ribbon button opens the note, but it needs an extra click to place the caret. The page is titled '2026-12-04' with raw ISO dates in the items, the journals folder stays collapsed with nothing selected in the explorer, and on 03 no caret or edit mark shows that the line was added."
+          },
+          {
+            "judge": "j05",
+            "reason": "The ribbon icon opens today's note, but the user must click at the end of the last item before typing (4 steps), and the ribbon icon is an unlabelled glyph among eight. The note title is a bare '2026-12-04', the file tree does not reveal the journal, and the final screen (03) shows no caret, so it is unclear where focus is."
+          },
+          {
+            "judge": "j07",
+            "reason": "A ribbon icon opens today's note, but the user still has to click the end of the last item and press Enter. The journal is plain: the heading is a bare ISO date, dates and times are raw, and the sidebar does not show which file is open (A2–A3). The new line appears, but there is no visible caret or edited-block marker."
+          }
+        ]
+      }
+    },
+    "switcher": {
+      "obsidian": {
+        "categories": {
+          "hierarchy": 6,
+          "consistency": 7,
+          "clarity": 5,
+          "navigation": 7,
+          "efficiency": 10,
+          "feedback": 7,
+          "accessibility": 6,
+          "aesthetics": 6,
+          "onboarding": null,
+          "mobile": null
+        },
+        "overall": 6.75,
+        "judges": 3,
+        "best": 0,
+        "reasons": [
+          {
+            "judge": "j01",
+            "reason": "The switcher is quick and ranks the right note first, but it also lists loose fuzzy matches (floor-plan.svg, Home renovation plan.canvas) that add noise. The opened note (02) shows the title twice (inline title plus '# Spanish' heading with raw '#') and raw '<!--SR:...-->' scheduling comments next to the flashcards; the sidebar does not reveal or select the opened note."
+          },
+          {
+            "judge": "j05",
+            "reason": "Same 3 steps and the right note comes first, but the fuzzy list adds unrelated files (floor-plan.svg, Home renovation plan.canvas) (01). The opened note (02) shows raw '<!--SR:!2026-12-04,4,250-->' comments and a '# Spanish' heading under the 'Spanish' title, so the title is doubled, and the file tree does not reveal or select the note."
+          },
+          {
+            "judge": "j07",
+            "reason": "The first result is correct, but loose fuzzy matches ('assets/floor-plan.svg', 'Home renovation plan.canvas') add noise (B1). The opened note shows raw spaced-repetition HTML comments ('<!--SR:!2026-12-04,4,250-->') after the cards and a stray '#' before the heading (B2)."
+          }
+        ]
+      },
+      "brulion": {
+        "categories": {
+          "hierarchy": 8,
+          "consistency": 8,
+          "clarity": 8,
+          "navigation": 9,
+          "efficiency": 10,
+          "feedback": 9,
+          "accessibility": 7,
+          "aesthetics": 8,
+          "onboarding": null,
+          "mobile": null
+        },
+        "overall": 8.38,
+        "judges": 3,
+        "best": 3,
+        "reasons": [
+          {
+            "judge": "j01",
+            "reason": "The switcher (01) shows one clear match with its folder, plus 'Create page' and 'Search the notes' fallbacks and a key legend. The opened note (02) is clean: rendered flashcards, a single title, tag chip, breadcrumb, and the sidebar expands Learning and highlights Spanish. Weak spot: the dimmed background and small grey key hints are low contrast."
+          },
+          {
+            "judge": "j05",
+            "reason": "The switcher puts 'Spanish' (with its folder Learning) first, then 'Create page' and 'Search the notes' as clearly different actions, with key hints at the foot (01). The opened note (02) is rendered with a clear title, and the sidebar expands Learning and highlights Spanish, so the user sees where they are."
+          },
+          {
+            "judge": "j07",
+            "reason": "The switcher shows 'Spanish' with its folder, highlighted match letters, 'Create page \"span\"' and 'Search the notes for \"span\"', plus key hints (A1). The note opens with breadcrumb and sidebar selection, and flashcards render cleanly (A2). Only the tiny key-hint footer is weak."
+          }
+        ]
+      }
+    },
+    "search": {
+      "brulion": {
+        "categories": {
+          "hierarchy": 8,
+          "consistency": 8,
+          "clarity": 8,
+          "navigation": 8,
+          "efficiency": 9,
+          "feedback": 8,
+          "accessibility": 7,
+          "aesthetics": 8,
+          "onboarding": null,
+          "mobile": null
+        },
+        "overall": 8,
+        "judges": 3,
+        "best": 3,
+        "reasons": [
+          {
+            "judge": "j01",
+            "reason": "Results (01) are rendered snippets grouped by note with folder labels, type filters (Pages, Journals, Attachments) and a '4 results' count; the hit word is highlighted. Opening a result (02) lands in the note with a find bar '1 of 4' and the sidebar selects the note. Weak spot: the match is shown as a heavy brown block around the whole table, while the word 'Paint' inside it is not highlighted."
+          },
+          {
+            "judge": "j04",
+            "reason": "Rendered, grouped results with type filters (All/Pages/Journals/Attachments), folder tags and '+3 more in this note' (01); the opened note keeps a find bar with '1 of 4' and highlights the hit. The whole cost table is washed in a heavy brown highlight that reads as a glitch, and the find options 'Aa ąa Word' are cryptic."
+          },
+          {
+            "judge": "j09",
+            "reason": "The search page shows rendered snippets with the folder name and filter chips (01). Opening a result turns it into a find bar with '1 of 4' and next/previous controls, scrolled to the match in a rendered, computed table (02). The current-match highlight paints the whole table in a heavy mustard box instead of the word, and the 'Aa / ąa / Word' toggles do not look like buttons."
+          }
+        ]
+      },
+      "obsidian": {
+        "categories": {
+          "hierarchy": 5,
+          "consistency": 7,
+          "clarity": 4,
+          "navigation": 7,
+          "efficiency": 8,
+          "feedback": 6,
+          "accessibility": 6,
+          "aesthetics": 5,
+          "onboarding": null,
+          "mobile": null
+        },
+        "overall": 6,
+        "judges": 3,
+        "best": 0,
+        "reasons": [
+          {
+            "judge": "j01",
+            "reason": "Search lives in the sidebar and lists every match per file, but snippets are raw Markdown ('- [ ] Go through [[Home renovation]]', '| Paint (gallon) | 45 | 6 | =[Price]*[Qty] |'), which is hard to scan in a narrow column. The opened note (02) shows the table with raw formulas instead of totals, a raw '^budget1' marker and a duplicated title; there is no in-note match highlight."
+          },
+          {
+            "judge": "j04",
+            "reason": "Results stay in a side panel grouped by file with counts, so one can open several without losing the list (02). But snippets are raw markup ('- [ ] Go through [[Home renovation]]', '| Paint (gallon) | 45 | 6 | =[Price]*[Qty] |'), and the opened note neither scrolls to nor highlights the match and shows formulas unevaluated."
+          },
+          {
+            "judge": "j09",
+            "reason": "The results are grouped by note with counts and highlighted matches (01), but the snippets are raw markup ('| Paint (gallon) | 45 | 6 | =[Price]*[Qty] |', '[[Home renovation]]'). The opened note shows unevaluated formulas in the table, shows the title twice, and does not mark where 'paint' is (02)."
+          }
+        ]
+      }
+    },
+    "palette": {
+      "brulion": {
+        "categories": {
+          "hierarchy": 8,
+          "consistency": 8,
+          "clarity": 8,
+          "navigation": 8,
+          "efficiency": 8,
+          "feedback": 9,
+          "accessibility": 7,
+          "aesthetics": 8,
+          "onboarding": null,
+          "mobile": null
+        },
+        "overall": 8,
+        "judges": 3,
+        "best": 2,
+        "reasons": [
+          {
+            "judge": "j01",
+            "reason": "The palette (01) opens with useful defaults (journals, new page) with icons, descriptions and shortcuts, and filters well (02). The new page (03) focuses the title field with 'Untitled' selected, and a toast 'Renamed to Ideas' plus sidebar selection confirm the result (04). Weak: the selected title text is dark red on near-black, hard to read, and the title field's outline looks like a form box."
+          },
+          {
+            "judge": "j04",
+            "reason": "Icons, descriptions, shortcut chips and footer key hints make the palette scannable (01, 02); the new page's title field has a visible focus ring, an empty state explains linking, and a 'Renamed to \"Ideas\"' toast confirms the result (04). The title's selection colour (dark red on near-black) is low contrast."
+          },
+          {
+            "judge": "j08",
+            "reason": "Grouped palette with icons, hints ('Shift+Enter: choose its folder and mode') and shortcut chips (C1/C2); the new page opens with the title field focused and ringed (C3) and a toast confirms 'Renamed to \"Ideas\"' (C4). The opening list leads with journal items instead of creation, and the search bar shows Ctrl O while the palette uses Ctrl K, which is slightly confusing."
+          }
+        ]
+      },
+      "obsidian": {
+        "categories": {
+          "hierarchy": 5,
+          "consistency": 7,
+          "clarity": 5,
+          "navigation": 7,
+          "efficiency": 8,
+          "feedback": 6,
+          "accessibility": 6,
+          "aesthetics": 6,
+          "onboarding": null,
+          "mobile": null
+        },
+        "overall": 6.25,
+        "judges": 3,
+        "best": 0,
+        "reasons": [
+          {
+            "judge": "j01",
+            "reason": "The palette opens on an alphabetical dump of every command (Add alias, Add cursor above...) that helps nobody (01); filtering works (02). The new note (03, 04) is a bare page: title selected, sidebar updates, but no confirmation and a large empty canvas with no hint what to do next."
+          },
+          {
+            "judge": "j04",
+            "reason": "Filtering works and shows the Ctrl+N shortcut; the new note opens with its title selected so typing renames it (03, 04). The palette opens on an alphabetical wall of commands ('Add alias', 'Add cursor above'…) with no icons or grouping, and the finished note is a bare title on an empty page with no hint or confirmation."
+          },
+          {
+            "judge": "j08",
+            "reason": "The palette opens on a long alphabetical wall of small grey commands (Add alias, Add cursor above...) with nothing prioritised (A1); filtering works and the new note's title is pre-selected for renaming (A3). No confirmation besides the sidebar entry, and text is small throughout."
+          }
+        ]
+      },
+      "t3code": {
+        "categories": {
+          "hierarchy": 8,
+          "consistency": 8,
+          "clarity": 8,
+          "navigation": 7,
+          "efficiency": 9,
+          "feedback": 7,
+          "accessibility": 6,
+          "aesthetics": 8,
+          "onboarding": null,
+          "mobile": null
+        },
+        "overall": 7.63,
+        "judges": 3,
+        "best": 1,
+        "reasons": [
+          {
+            "judge": "j01",
+            "reason": "Three steps: the palette groups Actions with shortcuts and the first item 'New thread in pantry' is exactly right; the result (03) is a clear empty state 'What should we build in pantry?' with the composer ready. Weak: the palette and its dimmed backdrop are very dark with low-contrast secondary text, and a floating project card overlaps the top right."
+          },
+          {
+            "judge": "j04",
+            "reason": "Grouped Actions/Settings with shortcuts and key hints; the result is a clear empty state 'What should we build in pantry?' with the composer ready (03), in only three steps. The backdrop dims to near-black so context is lost, a project popover stays open in the corner, and hint text is small and grey."
+          },
+          {
+            "judge": "j08",
+            "reason": "Three steps: the palette opens with the relevant actions on top, grouped, with shortcuts and a key legend (B1/B2), and Enter lands in a clear 'What should we build in pantry?' composer (B3). The backdrop is dimmed almost to black so context disappears, and the new thread is not visible in the sidebar ('No threads yet') until a message is sent."
+          }
+        ]
+      }
+    },
+    "tasks": {
+      "brulion": {
+        "categories": {
+          "hierarchy": 8,
+          "consistency": 8,
+          "clarity": 8,
+          "navigation": 9,
+          "efficiency": 10,
+          "feedback": 8,
+          "accessibility": 6,
+          "aesthetics": 8,
+          "onboarding": null,
+          "mobile": null
+        },
+        "overall": 8.13,
+        "judges": 3,
+        "best": 3,
+        "reasons": [
+          {
+            "judge": "j02",
+            "reason": "Two rail clicks: Tasks (01) groups 18 open tasks under Tomorrow / This week / Later with date, priority and source chips, plus filters and a quick-add field. Calendar (02) shows the month with today circled and a day panel. Calendar chips are truncated to a few characters ('Water the pl...') and their text is tiny."
+          },
+          {
+            "judge": "j04",
+            "reason": "Two rail clicks give a dedicated task list grouped Tomorrow / This week / Later with date, priority and source chips and an '18 open' count (01), then a month calendar with today marked and a day side panel (02). Chips are tiny and truncated ('Water the pl…', 'Pull up the old f…') with small grey text."
+          },
+          {
+            "judge": "j09",
+            "reason": "One click opens a dedicated task list grouped Tomorrow / This week / Later, with date, priority, reminder and source-page chips and an add field (01). A second click opens a month calendar with tasks per day and a day sidebar (02). The chips and calendar entries are small, low-contrast and truncated ('Water the pl...')."
+          }
+        ]
+      },
+      "obsidian": {
+        "categories": {
+          "hierarchy": 3,
+          "consistency": 5,
+          "clarity": 2,
+          "navigation": 4,
+          "efficiency": 1,
+          "feedback": 1,
+          "accessibility": 5,
+          "aesthetics": 4,
+          "onboarding": null,
+          "mobile": null
+        },
+        "overall": 3.13,
+        "judges": 3,
+        "best": 0,
+        "reasons": [
+          {
+            "judge": "j02",
+            "reason": "There is no task view or calendar; a typed search query was needed, and the screen shows a mangled query 'task-todo:path:' with '14 results' next to 'No matches found.' The note on the right is unchanged, so the user sees neither tasks nor dates nor a calendar."
+          },
+          {
+            "judge": "j04",
+            "reason": "There is no task view or calendar; the search query ends up as 'task-todo:path:' and the panel says '14 results' directly above 'No matches found.' (01) — contradictory and unusable. The editor still shows the unrelated journal, so nothing answers the task."
+          },
+          {
+            "judge": "j09",
+            "reason": "There is no task view and no calendar. The search workaround fails: the field shows 'task-todo:path:' (the query was altered), and the panel says '14 results' and 'No matches found.' at once (01). The user sees neither the tasks nor their dates."
+          }
+        ]
+      }
+    },
+    "settings": {
+      "brulion": {
+        "categories": {
+          "hierarchy": 8,
+          "consistency": 8,
+          "clarity": 8,
+          "navigation": 9,
+          "efficiency": 9,
+          "feedback": 9,
+          "accessibility": 7,
+          "aesthetics": 8,
+          "onboarding": null,
+          "mobile": null
+        },
+        "overall": 8.25,
+        "judges": 3,
+        "best": 3,
+        "reasons": [
+          {
+            "judge": "j01",
+            "reason": "Three steps: shortcut, Appearance, a labelled 'Text size' segmented control (Small/Normal/Large/Larger) visible without scrolling, and the whole UI grows at once (03). Settings open as a page with a title and selected section. Minor: the grey description lines are small and lower contrast, and an experimental 'New look' toggle sits first in Appearance."
+          },
+          {
+            "judge": "j06",
+            "reason": "Text size is a segmented Small/Normal/Large/Larger control near the top of Appearance. One click makes the whole app grow at once (03), in three steps with clear labels. The 'New look: The redesign in progress…' toggle at the top is internal-sounding and competes with the real options."
+          },
+          {
+            "judge": "j08",
+            "reason": "Settings open as a full page with a clear title; Appearance shows 'Text size: Small / Normal / Large / Larger' as a segmented control right in view (B2), and after one click the whole interface visibly grows with Large highlighted (B3). The best direct mapping of the task to a control."
+          }
+        ]
+      },
+      "obsidian": {
+        "categories": {
+          "hierarchy": 6,
+          "consistency": 7,
+          "clarity": 6,
+          "navigation": 7,
+          "efficiency": 7,
+          "feedback": 6,
+          "accessibility": 6,
+          "aesthetics": 6,
+          "onboarding": null,
+          "mobile": null
+        },
+        "overall": 6.38,
+        "judges": 3,
+        "best": 0,
+        "reasons": [
+          {
+            "judge": "j01",
+            "reason": "Settings open as a modal; Appearance (02) has no section title and the 'Font size' slider sits cut off at the bottom edge, below themes and CSS snippets. A slider with a bare number (16 → 23) is less clear than named sizes, though the text visibly grows (03)."
+          },
+          {
+            "judge": "j06",
+            "reason": "The shortcut opens settings and Appearance is easy to find. The font size slider sits at the very bottom of the modal, half cut off (02/03). It also jumps from 16 to 23 on 'two steps', and the modal covers the editor, so the change has no visible effect. The settings list is long and plugin-heavy."
+          },
+          {
+            "judge": "j08",
+            "reason": "A modal settings window with a two-level sidebar; Appearance shows the Font size slider only at the very bottom edge, half cut off (A2), and two clicks jumped it from 16 to 23, a big unexplained jump (A3). Small type and a cramped modal make reading effortful."
+          }
+        ]
+      },
+      "t3code": {
+        "categories": {
+          "hierarchy": 7,
+          "consistency": 7,
+          "clarity": 6,
+          "navigation": 7,
+          "efficiency": 5,
+          "feedback": 5,
+          "accessibility": 6,
+          "aesthetics": 8,
+          "onboarding": null,
+          "mobile": null
+        },
+        "overall": 6.38,
+        "judges": 3,
+        "best": 0,
+        "reasons": [
+          {
+            "judge": "j01",
+            "reason": "Five actions: gear, Appearance, scroll past colour schemes, themes, contrast and glass sliders to Typography, open a 12–20 px dropdown, pick 18 px. The Appearance page is attractive, but the setting is buried at the bottom; after the choice (04) the list has scrolled and the changed value is not in view, so the result is hard to confirm."
+          },
+          {
+            "judge": "j06",
+            "reason": "The settings are well organised with a breadcrumb, and after choosing 18 px the whole dialog visibly grows (04). The control is buried: you scroll past themes and many interface options to 'Typography' and open a 12-20 px dropdown (03), five steps in all. The dropdown overlaps the rows above it."
+          },
+          {
+            "judge": "j08",
+            "reason": "Attractive settings with breadcrumbs, but the font size lives far down under Typography and needs a scroll plus a dropdown of pixel values (C3); after choosing 18 px the view reflows and the Typography row is no longer visible (C4), so the user cannot see the chosen value. No keyboard shortcut was used to open settings."
+          }
+        ]
+      }
+    },
+    "theme": {
+      "obsidian": {
+        "categories": {
+          "hierarchy": 6,
+          "consistency": 7,
+          "clarity": 5,
+          "navigation": 6,
+          "efficiency": 5,
+          "feedback": 6,
+          "accessibility": 6,
+          "aesthetics": 6,
+          "onboarding": null,
+          "mobile": null
+        },
+        "overall": 5.88,
+        "judges": 3,
+        "best": 0,
+        "reasons": [
+          {
+            "judge": "j03",
+            "reason": "In the palette, 'theme' only offers 'Change theme…' (A2), which does not switch light and dark, so the user has to guess the word 'dark' to find 'Toggle light/dark mode' (A3). The switch itself is instant and complete (A4). The palette is plain, with low-contrast small text."
+          },
+          {
+            "judge": "j05",
+            "reason": "The palette's only answer to 'theme' is 'Change theme…', which hides light/dark, so the user has to guess the word 'dark' to find 'Toggle light/dark mode' (03). The switch itself is instant and the light main screen (04) is clean, but the palette is a bare text list with no icons, groups or hints."
+          },
+          {
+            "judge": "j07",
+            "reason": "'theme' only finds 'Change theme…' (C2). The user has to guess 'dark' to reach 'Toggle light/dark mode' (C3), which flips the theme at once (C4). The palette is bare: no descriptions, no key hints, no grouping. The note view has little hierarchy (small headings, raw ISO dates)."
+          }
+        ]
+      },
+      "brulion": {
+        "categories": {
+          "hierarchy": 8,
+          "consistency": 8,
+          "clarity": 9,
+          "navigation": 8,
+          "efficiency": 10,
+          "feedback": 9,
+          "accessibility": 7,
+          "aesthetics": 8,
+          "onboarding": null,
+          "mobile": null
+        },
+        "overall": 8.38,
+        "judges": 3,
+        "best": 3,
+        "reasons": [
+          {
+            "judge": "j03",
+            "reason": "Typing 'theme' puts 'Switch to light theme' first, with its category, plus 'Follow the system theme' and 'Appearance settings', and a footer of key hints (B2). One Enter switches the whole app (B3). This is the shortest path, and it is obvious. The only weak points are the small palette text and the faint hints."
+          },
+          {
+            "judge": "j05",
+            "reason": "Typing 'theme' gives 'Switch to light theme' as the first result, with 'Follow the system theme' and 'Appearance settings' under it, each with a short description (02); Enter switches at once and the whole main screen turns light (03). The light screen is crisp; only the amber 'tomorrow 17:30' gutter label and the '10' badge overlapping a rail icon are weak spots."
+          },
+          {
+            "judge": "j07",
+            "reason": "Typing 'theme' in the palette offers 'Switch to light theme' first, with 'Follow the system theme' and 'Appearance settings' below it, so the task takes three keystrokes (A2). The light screen (A3) keeps the same layout and accents. The weak spot is the small, faint grey metadata text in the palette and the sidebar."
+          }
+        ]
+      },
+      "t3code": {
+        "categories": {
+          "hierarchy": 7,
+          "consistency": 7,
+          "clarity": 6,
+          "navigation": 7,
+          "efficiency": 4,
+          "feedback": 7,
+          "accessibility": 6,
+          "aesthetics": 8,
+          "onboarding": null,
+          "mobile": null
+        },
+        "overall": 6.5,
+        "judges": 3,
+        "best": 0,
+        "reasons": [
+          {
+            "judge": "j03",
+            "reason": "The Appearance page is the most polished of the three: preview cards for System/Light/Dark, a selection ring and a breadcrumb (C4, C5). But the palette lists colour themes, not light/dark (C2), so the user escapes and goes through Settings → Appearance (6 steps). The last screen still shows the settings over the main view."
+          },
+          {
+            "judge": "j05",
+            "reason": "The palette answers 'theme' with 'Change theme' and named themes (T3 Code, T3 Chat, Grove) but nothing about light or dark, so the user gives up and walks Settings → Appearance (6 steps). The Appearance page itself (04/05) is well made, with visual previews for System, Light and Dark, but the result is only seen behind the settings modal, not on the main screen."
+          },
+          {
+            "judge": "j07",
+            "reason": "The palette's 'theme' results are colour presets ('Change theme: T3 Code/Chat/Grove'), with no light/dark command (B2), so the user has to back out and go through Settings → General → Appearance (B3–B4). The Appearance page is good: big System/Light/Dark previews and a clear selected state (B5). Still, six steps for a common toggle, and the settings modal covers the main screen."
+          }
+        ]
+      }
+    },
+    "keyboard": {
+      "obsidian": {
+        "categories": {
+          "hierarchy": 6,
+          "consistency": 7,
+          "clarity": 6,
+          "navigation": 7,
+          "efficiency": 6,
+          "feedback": 6,
+          "accessibility": 4,
+          "aesthetics": 6,
+          "onboarding": null,
+          "mobile": null
+        },
+        "overall": 6,
+        "judges": 3,
+        "best": 0,
+        "reasons": [
+          {
+            "judge": "j01",
+            "reason": "The whole task works without a mouse and new notes start with the title selected (02). But the Tab focus ring (01) is a faint grey box around a small forward arrow, easy to miss, and reaching today's journal needs a palette search ('daily') instead of a direct shortcut; list items needed a typed '- '. After following the link (06) there is no sign of the new backlink beyond the status-bar count."
+          },
+          {
+            "judge": "j06",
+            "reason": "The whole task works by keyboard and the selected 'Untitled' title is quick to overwrite (02). But after three Tabs the focus sits on the forward arrow, marked only by a faint grey box that is easy to miss (01). Getting to today's journal takes the palette and a typed 'daily' (steps 11-13). The followed note shows only a '1 backlink' count in the status bar."
+          },
+          {
+            "judge": "j09",
+            "reason": "Creating the note is direct (Untitled title pre-selected, 02) and the list renders as bullets. But the focus after three Tabs is a faint grey outline on a small arrow button (01), and there is no journal shortcut: reaching today's note takes the quick switcher, the word 'daily' and Ctrl+End. Journal and tab titles are bare ISO dates."
+          }
+        ]
+      },
+      "brulion": {
+        "categories": {
+          "hierarchy": 8,
+          "consistency": 7,
+          "clarity": 7,
+          "navigation": 8,
+          "efficiency": 8,
+          "feedback": 8,
+          "accessibility": 8,
+          "aesthetics": 8,
+          "onboarding": null,
+          "mobile": null
+        },
+        "overall": 7.75,
+        "judges": 3,
+        "best": 3,
+        "reasons": [
+          {
+            "judge": "j01",
+            "reason": "The focus ring (01) is a clear blue outline on a labelled rail item, Ctrl+J jumps straight to today's journal, and after following the link (06) the Groceries page shows '1 linked reference' to Friday's journal, confirming the work. Weak: Ctrl+N opens a dialog asking for title and note mode (02), an extra decision, and the rail expanding on focus covers the pages list."
+          },
+          {
+            "judge": "j06",
+            "reason": "The focus ring after Tab is a clear blue outline on 'Calendar' (01). Ctrl+J goes straight to today's journal with the caret ready, so it needs 3 fewer steps than A. The followed note lists the journal under 'Linked references', so the link is confirmed in place (06). The weak points: Ctrl+N opens a modal that asks about the note mode, an extra decision (02), and the raw '[[Groceries]]' stays visible while editing (05)."
+          },
+          {
+            "judge": "j09",
+            "reason": "The Tab focus ring is a clear, high-contrast outline on the Calendar row (01), Ctrl+J lands straight in today's journal with a friendly date title, and the followed page shows the new backlink (06). Weak spots: Ctrl+N opens a modal asking for the note mode (02), and the two items end up as plain paragraphs rather than a list (03)."
+          }
+        ]
+      }
+    },
+    "agent-start": {
+      "t3code": {
+        "categories": {
+          "hierarchy": 9,
+          "consistency": 8,
+          "clarity": 8,
+          "navigation": 7,
+          "efficiency": 7,
+          "feedback": 7,
+          "accessibility": 6,
+          "aesthetics": 8,
+          "onboarding": null,
+          "mobile": null
+        },
+        "overall": 7.5,
+        "judges": 3,
+        "best": 2,
+        "reasons": [
+          {
+            "judge": "j02",
+            "reason": "The new-thread screen (02/03) is calm and centred: one big question naming the project, a composer under it, and the send button turning blue once text is in. Weak points: the thread starts in 'Full access', so it took two uncounted clicks to make it safe, and the footer chips (Current checkout, main, Supervised) are small grey text."
+          },
+          {
+            "judge": "j05",
+            "reason": "The new-thread screen (02/03) is calm and centred: one large question naming the project, one composer, the send button turning blue once text is in. But every thread starts with 'Full access', so a careful user needs two extra clicks to switch to Supervised, and the floating project card in the top right stays open over the canvas with no clear purpose."
+          },
+          {
+            "judge": "j07",
+            "reason": "The centred 'What should we build in pantry?' prompt with one composer is calm and focused (B2–B3), and the send button turns blue once text is in. However, each thread starts in 'Full access', and the user had to switch to 'Supervised' with two extra clicks before sending. Also, the new thread does not appear in the sidebar, and the project popover floats in the corner."
+          }
+        ]
+      },
+      "brulion": {
+        "categories": {
+          "hierarchy": 6,
+          "consistency": 7,
+          "clarity": 6,
+          "navigation": 8,
+          "efficiency": 8,
+          "feedback": 7,
+          "accessibility": 7,
+          "aesthetics": 6,
+          "onboarding": null,
+          "mobile": null
+        },
+        "overall": 6.88,
+        "judges": 3,
+        "best": 1,
+        "reasons": [
+          {
+            "judge": "j02",
+            "reason": "One click on the rail lands in a new pantry thread with suggestion chips and a clear permission chip ('Ask first'), which is a safe default. But an empty Changes panel ('No changes') takes about 40% of the width on 02/03, pushing the composer into a narrow column at the bottom, and the explanatory paragraph plus a dense icon rail add noise."
+          },
+          {
+            "judge": "j05",
+            "reason": "One click on Agents opens a new thread already in pantry, with a safe 'Ask first' default, starter chips and a sentence that explains where changes will appear. The cost is noise: an empty Changes panel ('No changes') takes about a third of the width, a bright orange Publish button competes with the composer, and the composer sits low under a large empty area (03)."
+          },
+          {
+            "judge": "j07",
+            "reason": "One click on Agents lands in a new pantry thread with the field focused, an empty state that explains what the agent does, and three suggestion chips (A2). The breadcrumb 'pantry / New thread' and the safe 'Ask first' default are clear. The screen is split awkwardly: the composer and empty state sit low in the left half while an empty Changes panel and an orange 'Publish…' button take the right half (A3). The small grey text is hard to read."
+          }
+        ]
+      }
+    },
+    "agent-stream": {
+      "t3code": {
+        "categories": {
+          "hierarchy": 7,
+          "consistency": 7,
+          "clarity": 7,
+          "navigation": 7,
+          "efficiency": null,
+          "feedback": 6,
+          "accessibility": 5,
+          "aesthetics": 7,
+          "onboarding": null,
+          "mobile": null
+        },
+        "overall": 6.57,
+        "judges": 3,
+        "best": 0,
+        "reasons": [
+          {
+            "judge": "j02",
+            "reason": "The work log on 01/02 is compact ('Working for 4s', Tasks 2/3, Running python3), and the final answer on 03 is well typeset with a clean table and code block. But the approval request is only a tiny orange line 'Waiting for approval · Decline Approve More' under the command, easy to miss, and the sidebar 'Approval' badge is the only other cue."
+          },
+          {
+            "judge": "j06",
+            "reason": "The streaming answer reads cleanly, with a 'Working for 4s' timer and a compact activity list (01/02). The approval request is just a small 'Waiting for approval · Decline Approve More' text row under the command, easy to overlook (01). The plan is squeezed to 'Tasks 2/3'. The current thread jumps from the top of the sidebar to a 'Working' group at the bottom and is still listed there after the answer is done (03)."
+          },
+          {
+            "judge": "j09",
+            "reason": "The thread shows 'Working for 4s', a collapsed 'Tasks 2/3' line, the running command and an 'Approval' badge in the thread list (01), and a 'Working 10s' entry while the answer streams (02). The approval is only small inline text links ('Decline · Approve · More') and is easy to miss. The plan stays hidden behind one line, and a project popover stays open over the right side on every screen."
+          }
+        ]
+      },
+      "brulion": {
+        "categories": {
+          "hierarchy": 8,
+          "consistency": 8,
+          "clarity": 8,
+          "navigation": 8,
+          "efficiency": null,
+          "feedback": 9,
+          "accessibility": 8,
+          "aesthetics": 8,
+          "onboarding": null,
+          "mobile": null
+        },
+        "overall": 8.14,
+        "judges": 3,
+        "best": 3,
+        "reasons": [
+          {
+            "judge": "j02",
+            "reason": "On 01 the approval is a bordered card with the command, Allow once / Always allow / Reject and number shortcuts, and the plan shows its checkmarks. The Changes panel lists units.py +1 live, with Commit and Revert. Weak points: the thread title is repeated in the window title and the breadcrumb, and the answer's table on 03 is cramped into narrow columns."
+          },
+          {
+            "judge": "j06",
+            "reason": "Every stage is visible (01-03). The plan shows checkmarks per step ('Plan: 2 of 3 done'). The approval is a prominent card with 'Allow once / Always allow / Reject' and numbered shortcuts. A collapsed 'Worked for 18 s · Read 1 file · edited 1 file · ran 1 command' summary appears at the end, and the Changes panel lists the edited file. The sidebar keeps the thread in place and marks it 'Approve'. The plan's grey text is fairly small."
+          },
+          {
+            "judge": "j09",
+            "reason": "The working card lists the plan as a checklist ('Plan: 2 of 3 done', with check states) and the tool calls. The approval is a prominent card with the exact command and the buttons 'Allow once / Always allow / Reject', numbered 1–3 for the keyboard and focus-ringed (01). While the answer streams, the plan reads 3 of 3 and the table grows row by row (02). The plan's step text is small and grey."
+          }
+        ]
+      }
+    },
+    "agent-approve": {
+      "t3code": {
+        "categories": {
+          "hierarchy": 5,
+          "consistency": 7,
+          "clarity": 6,
+          "navigation": 8,
+          "efficiency": 8,
+          "feedback": 6,
+          "accessibility": 3,
+          "aesthetics": 7,
+          "onboarding": null,
+          "mobile": null
+        },
+        "overall": 6.25,
+        "judges": 3,
+        "best": 0,
+        "reasons": [
+          {
+            "judge": "j03",
+            "reason": "The thread list carries an amber 'Approval' badge, and the step reads 'Waiting for approval'. But 'Approve' is a small text link sitting between 'Decline' and 'More' in 12 px text, with no button shape (A1). A project popover stays open at the top right, unrelated to the approval."
+          },
+          {
+            "judge": "j04",
+            "reason": "Calm, uncluttered thread with a clear 'Approval' badge in the sidebar and 'Waiting for approval' state on the command (01). But the decision itself is three tiny inline text links (Decline · Approve · More) at body-small size, easy to miss and a small target; a floating project popover stays open over the right side."
+          },
+          {
+            "judge": "j08",
+            "reason": "The pending command is one line of small text with 'Waiting for approval · Decline Approve More' as tiny inline text links (A1); Approve is distinguished from Decline only by slightly brighter weight. The sidebar's 'Approval' badge and the breadcrumb help locate the thread, but the decision itself is easy to miss and a small target."
+          }
+        ]
+      },
+      "brulion": {
+        "categories": {
+          "hierarchy": 9,
+          "consistency": 8,
+          "clarity": 8,
+          "navigation": 8,
+          "efficiency": 9,
+          "feedback": 8,
+          "accessibility": 8,
+          "aesthetics": 8,
+          "onboarding": null,
+          "mobile": null
+        },
+        "overall": 8.25,
+        "judges": 3,
+        "best": 3,
+        "reasons": [
+          {
+            "judge": "j03",
+            "reason": "The approval is a framed card titled 'Bench Agent wants to run a command', with a plain-language purpose, the exact command, Details, and three buttons: a filled primary 'Allow once', 'Always allow' and 'Reject', each with a number key (B1). The plan shows the step in progress, and the composer says it waits for the answer."
+          },
+          {
+            "judge": "j04",
+            "reason": "The request is a framed card with a title ('Bench Agent wants to run a command'), the command shown, a solid primary 'Allow once' button, secondary choices and 1/2/3 key hints, plus a visible focus ring (01). The screen is busy (rail, thread list, Changes panel, status bar) and the plan's small grey lines compete a little."
+          },
+          {
+            "judge": "j08",
+            "reason": "A dedicated, outlined card 'Bench Agent wants to run a command' shows the purpose, the exact command and expandable details, with a large accent 'Allow once' button and numbered key hints 1/2/3 (B1). The plan with ticked steps and the Changes panel give context; the header title and the breadcrumb repeat the same thread name."
+          }
+        ]
+      }
+    },
+    "agent-diff": {
+      "brulion": {
+        "categories": {
+          "hierarchy": 7,
+          "consistency": 8,
+          "clarity": 8,
+          "navigation": 8,
+          "efficiency": 9,
+          "feedback": 8,
+          "accessibility": 7,
+          "aesthetics": 7,
+          "onboarding": null,
+          "mobile": null
+        },
+        "overall": 7.75,
+        "judges": 3,
+        "best": 3,
+        "reasons": [
+          {
+            "judge": "j01",
+            "reason": "The Changes panel is already docked and lists units.py with '+1'; one click shows the hunk (02) with old/new line numbers, the added line marked '+', and Stage/Revert actions next to it, plus Commit and Revert-turn below. Weak: the diff has no syntax colour and the narrow panel leaves the lower half empty."
+          },
+          {
+            "judge": "j05",
+            "reason": "The Changes panel already lists units.py with +1, and one click shows the unified diff with old and new line numbers, a hunk header, Stage and Revert per hunk, and a back arrow to the list (02). The turn summary ('Read 1 file · edited 1 file · ran 1 command') adds context; the orange Commit button is a bit loud."
+          },
+          {
+            "judge": "j09",
+            "reason": "The Changes panel is already open with the changed file and its +1 (01), and one click shows a diff with old and new line numbers, the hunk header, the added line marked '+', and Stage, Revert, Commit and 'Revert this turn' next to it (02). The diff has no syntax colouring, and the file list (01) is very sparse."
+          }
+        ]
+      },
+      "t3code": {
+        "categories": {
+          "hierarchy": 7,
+          "consistency": 7,
+          "clarity": 7,
+          "navigation": 7,
+          "efficiency": 7,
+          "feedback": 7,
+          "accessibility": 5,
+          "aesthetics": 8,
+          "onboarding": null,
+          "mobile": null
+        },
+        "overall": 6.88,
+        "judges": 3,
+        "best": 0,
+        "reasons": [
+          {
+            "judge": "j01",
+            "reason": "First a summary popover, then a click opens a wide Diff panel with a collapsed file row that needs another click to expand (02→03); the result is a pleasant syntax-coloured diff with +1 −0 counts. The toolbar is a row of small unlabelled icons and the grey hints ('3 unmodified lines', 'More unchanged context may be available') are faint."
+          },
+          {
+            "judge": "j05",
+            "reason": "The diff itself (03) is neat, with syntax colours and a highlighted added line, but reaching it takes two clicks: the summary card opens a Diff panel showing only one collapsed file row in a large empty panel (02), which must be expanded by hand. The diff toolbar is a row of unlabelled tiny icons."
+          },
+          {
+            "judge": "j09",
+            "reason": "The diff has syntax colouring and a clear green bar on the added line (03). It takes two clicks, through a summary popover and then a collapsed file row, and the diff toolbar is a row of tiny unlabelled icons. It shows only one line-number column and has no stage or revert action at the hunk."
+          }
+        ]
+      }
+    },
+    "agent-terminal": {
+      "brulion": {
+        "categories": {
+          "hierarchy": 7,
+          "consistency": 8,
+          "clarity": 7,
+          "navigation": 8,
+          "efficiency": 9,
+          "feedback": 8,
+          "accessibility": 7,
+          "aesthetics": 7,
+          "onboarding": null,
+          "mobile": null
+        },
+        "overall": 7.63,
+        "judges": 3,
+        "best": 3,
+        "reasons": [
+          {
+            "judge": "j03",
+            "reason": "Ctrl+J opens a terminal docked under the composer, with a named tab ('bench-shell'), controls to add and split, and a focused prompt (A1). The git status output is readable (A2). The screen is busy: an icon rail, a thread list, the title repeated in the header and the breadcrumb, and a changes panel all compete."
+          },
+          {
+            "judge": "j05",
+            "reason": "Same 4 keystrokes; the terminal opens as a labelled 'bench-shell' tab with add/split controls and a search button, so it is clear what it is and how to add more (02). The window is busier: the thread title appears twice (header and breadcrumb), and Commit/Revert buttons in orange compete with the terminal."
+          },
+          {
+            "judge": "j09",
+            "reason": "Ctrl+J opens a labelled 'bench-shell' tab with close, new and split controls, comfortable padding and a highlighted terminal toggle in the header (02), so it is clear what opened and how to close it. The chat and composer get squeezed upward a lot, and the red 'modified' line is dim on black."
+          }
+        ]
+      },
+      "t3code": {
+        "categories": {
+          "hierarchy": 7,
+          "consistency": 8,
+          "clarity": 7,
+          "navigation": 6,
+          "efficiency": 9,
+          "feedback": 7,
+          "accessibility": 6,
+          "aesthetics": 8,
+          "onboarding": null,
+          "mobile": null
+        },
+        "overall": 7.25,
+        "judges": 3,
+        "best": 0,
+        "reasons": [
+          {
+            "judge": "j03",
+            "reason": "The same one-key flow, with a cleaner, calmer layout and a well-styled diff panel (B2). But the terminal has no header or label, only a thin rule and four tiny icon buttons, so it is less clear what the pane is and how to close it. The chat above is scrolled so a line is cut at the top."
+          },
+          {
+            "judge": "j05",
+            "reason": "Ctrl+J opens a terminal straight under the chat, already at the project prompt, and git status output is readable with colour (02). The terminal has no tab or title, so it simply blends into the chat column, and its tool icons float over the top right of the output where long lines would run under them."
+          },
+          {
+            "judge": "j09",
+            "reason": "Ctrl+J opens a working shell straight away and git status runs (02). The terminal has no title or tab: the text sits flush against the panel's left edge, only four tiny icons float at the right, and the panel blends into the chat area with just a hairline separator."
+          }
+        ]
+      }
+    },
+    "agent-switch": {
+      "brulion": {
+        "categories": {
+          "hierarchy": 7,
+          "consistency": 8,
+          "clarity": 7,
+          "navigation": 8,
+          "efficiency": 9,
+          "feedback": 8,
+          "accessibility": 7,
+          "aesthetics": 7,
+          "onboarding": null,
+          "mobile": null
+        },
+        "overall": 7.63,
+        "judges": 3,
+        "best": 2,
+        "reasons": [
+          {
+            "judge": "j01",
+            "reason": "Switching is one click each way, the selected thread is highlighted, and the Changes panel answers clearly ('No changes in this turn' on 01, the changed file on 02). But the thread title is repeated in the top bar and again in the breadcrumb row, and the sidebar spends room on empty groups ('Notes — No conversations yet', 'No project — No threads yet'); the thread name is truncated ('Add tablespoons to th...')."
+          },
+          {
+            "judge": "j06",
+            "reason": "The layout stays stable between threads: the same Changes panel, with a useful 'No changes in this turn' empty state (01). The summary line 'Worked for 18 s · Read 1 file · edited 1 file · ran 1 command' tells what happened (02). The thread title is shown twice (top bar and breadcrumb), and the dense icon rail plus tree sidebar add chrome. The selected thread's highlight is subtle."
+          },
+          {
+            "judge": "j07",
+            "reason": "Threads are grouped under the project, with Notes and No project groups, a filter field and a highlighted selection. The breadcrumb, the 'Changes / Files / Search' tabs and the empty state 'No changes in this turn' say exactly what state each thread is in (B1). The turn summary 'Worked for 18 s · Read 1 file · edited 1 file · ran 1 command' adds feedback (B2). It is denser: icon rail plus sidebar plus panel, and the orange Commit button stands out more than the content."
+          }
+        ]
+      },
+      "t3code": {
+        "categories": {
+          "hierarchy": 8,
+          "consistency": 6,
+          "clarity": 7,
+          "navigation": 7,
+          "efficiency": 9,
+          "feedback": 7,
+          "accessibility": 6,
+          "aesthetics": 8,
+          "onboarding": null,
+          "mobile": null
+        },
+        "overall": 7.25,
+        "judges": 3,
+        "best": 1,
+        "reasons": [
+          {
+            "judge": "j01",
+            "reason": "The layout is calm with one title in the breadcrumb, a roomy transcript and two-line thread cards with project labels. However the right side changes form between threads: a floating summary popover on 01, a full Diff panel on 02, so the same area behaves differently. Secondary text (project 'nixos', 'Settled') is dim grey and low contrast."
+          },
+          {
+            "judge": "j06",
+            "reason": "The answer column is clean and well spaced, and the selected thread card is clearly highlighted (01/02). The right side changes from thread to thread: one shows a floating project popover over empty space (01), the other a diff panel (02). The composer also gains a 'Supervised' chip in one thread and not the other, so the surroundings shift as you switch."
+          },
+          {
+            "judge": "j07",
+            "reason": "The thread list is a minimal two-line list with a clear selected row, and the breadcrumb 'pantry / Explain the converter' updates (A1). Coming back shows a tidy diff panel and a rendered table (A2). Weak spots: the selection highlight is subtle, the metadata (project, 'now', 'nixos') is very small dim text, and a floating project popover covers part of the chat in A1."
+          }
+        ]
+      }
+    },
+    "phone": {
+      "obsidian": {
+        "categories": {
+          "hierarchy": 6,
+          "consistency": 5,
+          "clarity": 4,
+          "navigation": 5,
+          "efficiency": 5,
+          "feedback": 3,
+          "accessibility": 5,
+          "aesthetics": 5,
+          "onboarding": null,
+          "mobile": 6
+        },
+        "overall": 4.89,
+        "judges": 3,
+        "best": 0,
+        "reasons": [
+          {
+            "judge": "j03",
+            "reason": "Has a thumb-reachable floating bottom bar and the edit goes in cleanly (A4), but the note shows the title twice and raw table formulas ('=[Price]*[Qty]') where results should be (A3), and the floating bar covers table rows. The search (A5) is the worst moment: 'paint' appears in two fields over a blurred page and only 'Enter to create' shows, with no matches, even though the word is in several notes."
+          },
+          {
+            "judge": "j04",
+            "reason": "The bottom pill bar is thumb-reachable, but the drawer is a plain file tree and the note shows raw '=[Price]*[Qty]' formulas with the floating bar covering table rows (03). The magnifier opens a file-name switcher ('Enter to create') with two 'paint' fields and no full-text results over a blurred page (05), so the search part fails."
+          },
+          {
+            "judge": "j07",
+            "reason": "It has a floating pill bottom bar, a large-text drawer and a thumb-sized editing toolbar above the keyboard (A4). But the table shows raw formulas ('=[Price]*[Qty]') that are cut off, and the typed sentence lands after the raw '^budget1' marker (A4). Search 'paint' shows no results, only 'Enter to create' over a blurred page with two 'paint' fields (A5). The bottom bar also floats over the table content (A3)."
+          }
+        ]
+      },
+      "brulion": {
+        "categories": {
+          "hierarchy": 8,
+          "consistency": 8,
+          "clarity": 8,
+          "navigation": 9,
+          "efficiency": 7,
+          "feedback": 8,
+          "accessibility": 7,
+          "aesthetics": 8,
+          "onboarding": null,
+          "mobile": 8
+        },
+        "overall": 7.89,
+        "judges": 3,
+        "best": 3,
+        "reasons": [
+          {
+            "judge": "j03",
+            "reason": "A proper phone layout: a labelled bottom tab bar, a breadcrumb with a back arrow (B3), computed table totals, a change dot beside the edited line and a format toolbar above the tabs (B4). Search (B5) shows highlighted hits grouped by note, a result count and filter tabs. Weak points: search opens without focusing its field (one extra tap), and the tab labels and drawer-rail labels are very small."
+          },
+          {
+            "judge": "j04",
+            "reason": "A floating bottom bar (Journal/Tasks/Search/Agents), a labelled drawer rail, breadcrumbs and a back arrow make wayfinding clear (02, 03); editing adds a formatting toolbar above the bar (04), and search shows rendered results including the just-typed 'Paint is ordered.' (05). Search needed an extra tap to focus the field, and raw '^budget1' shows while editing."
+          },
+          {
+            "judge": "j07",
+            "reason": "The home screen has clear Journal/Tasks/Search/Agents tabs at the bottom, and the drawer has a labelled icon rail and page list (B2). The note opens with a breadcrumb, a rendered table with computed totals, and an edit toolbar above the bottom bar (B3–B4). Search gives filter chips and highlighted, grouped results (B5). The one extra tap is that Search opens without focusing its field."
+          }
+        ]
+      },
+      "t3code": {
+        "categories": {
+          "hierarchy": 7,
+          "consistency": 7,
+          "clarity": 7,
+          "navigation": 4,
+          "efficiency": 6,
+          "feedback": 3,
+          "accessibility": 4,
+          "aesthetics": 7,
+          "onboarding": null,
+          "mobile": 5
+        },
+        "overall": 5.56,
+        "judges": 3,
+        "best": 0,
+        "reasons": [
+          {
+            "judge": "j03",
+            "reason": "Only an agent-thread task is shown. The conversation is readable and the composer sits at the bottom with a clear send button, but tapping the sidebar button (C2) gives no visible response: the screen is the same as C1. The header is a desktop toolbar of four tiny icons, and there is no bottom navigation."
+          },
+          {
+            "judge": "j04",
+            "reason": "The thread reads well and the composer sits at the bottom with a clear send button that turns blue once text is typed (04). Tapping the sidebar button changes nothing on screen (02 is identical to 01), so the navigation to the thread is never visible, and the top bar packs five ~20 px icons at the top edge, far from the thumb."
+          },
+          {
+            "judge": "j07",
+            "reason": "It has no notes: the menu tap shows no drawer (C2 is identical to C1), and the 'navigation' just stays on the same thread, so the scenario reduces to typing in a composer. The top bar's icons are about 24 px, well under touch size, and the breadcrumb is the only wayfinding."
+          }
+        ]
+      }
+    }
+  },
+  "tables": {
+    "all": {
+      "brulion": {
+        "categories": {
+          "hierarchy": 7.79,
+          "consistency": 7.89,
+          "clarity": 7.79,
+          "navigation": 8.32,
+          "efficiency": 8.61,
+          "feedback": 8.16,
+          "accessibility": 7,
+          "aesthetics": 7.74,
+          "onboarding": 8,
+          "mobile": 8
+        },
+        "overall": 7.93,
+        "scenarios": 19
+      },
+      "obsidian": {
+        "categories": {
+          "hierarchy": 5.54,
+          "consistency": 6.62,
+          "clarity": 5,
+          "navigation": 6.46,
+          "efficiency": 6.31,
+          "feedback": 5.31,
+          "accessibility": 5.46,
+          "aesthetics": 5.54,
+          "onboarding": 5,
+          "mobile": 6
+        },
+        "overall": 5.72,
+        "scenarios": 13
+      },
+      "t3code": {
+        "categories": {
+          "hierarchy": 7.18,
+          "consistency": 7.18,
+          "clarity": 6.73,
+          "navigation": 6.64,
+          "efficiency": 6.8,
+          "feedback": 6,
+          "accessibility": 5.27,
+          "aesthetics": 7.64,
+          "onboarding": 3,
+          "mobile": 5
+        },
+        "overall": 6.14,
+        "scenarios": 11
+      }
+    },
+    "notes": {
+      "brulion": {
+        "categories": {
+          "hierarchy": 8,
+          "consistency": 7.88,
+          "clarity": 8,
+          "navigation": 8.5,
+          "efficiency": 8.75,
+          "feedback": 8,
+          "accessibility": 6.75,
+          "aesthetics": 8,
+          "onboarding": null,
+          "mobile": null
+        },
+        "overall": 7.99,
+        "scenarios": 8
+      },
+      "obsidian": {
+        "categories": {
+          "hierarchy": 5.25,
+          "consistency": 6.63,
+          "clarity": 4.88,
+          "navigation": 6.63,
+          "efficiency": 6.5,
+          "feedback": 5.38,
+          "accessibility": 5.38,
+          "aesthetics": 5.38,
+          "onboarding": null,
+          "mobile": null
+        },
+        "overall": 5.75,
+        "scenarios": 8
+      },
+      "t3code": {
+        "categories": {
+          "hierarchy": null,
+          "consistency": null,
+          "clarity": null,
+          "navigation": null,
+          "efficiency": null,
+          "feedback": null,
+          "accessibility": null,
+          "aesthetics": null,
+          "onboarding": null,
+          "mobile": null
+        },
+        "overall": null,
+        "scenarios": 0
+      }
+    },
+    "agents": {
+      "brulion": {
+        "categories": {
+          "hierarchy": 7.33,
+          "consistency": 7.83,
+          "clarity": 7.33,
+          "navigation": 8,
+          "efficiency": 8.8,
+          "feedback": 8,
+          "accessibility": 7.33,
+          "aesthetics": 7.17,
+          "onboarding": null,
+          "mobile": null
+        },
+        "overall": 7.72,
+        "scenarios": 6
+      },
+      "obsidian": {
+        "categories": {
+          "hierarchy": null,
+          "consistency": null,
+          "clarity": null,
+          "navigation": null,
+          "efficiency": null,
+          "feedback": null,
+          "accessibility": null,
+          "aesthetics": null,
+          "onboarding": null,
+          "mobile": null
+        },
+        "overall": null,
+        "scenarios": 0
+      },
+      "t3code": {
+        "categories": {
+          "hierarchy": 7.17,
+          "consistency": 7.17,
+          "clarity": 7,
+          "navigation": 7,
+          "efficiency": 8,
+          "feedback": 6.67,
+          "accessibility": 5.17,
+          "aesthetics": 7.67,
+          "onboarding": null,
+          "mobile": null
+        },
+        "overall": 6.98,
+        "scenarios": 6
+      }
+    },
+    "shared": {
+      "brulion": {
+        "categories": {
+          "hierarchy": 8,
+          "consistency": 8,
+          "clarity": 8,
+          "navigation": 8.4,
+          "efficiency": 8.2,
+          "feedback": 8.6,
+          "accessibility": 7,
+          "aesthetics": 8,
+          "onboarding": 8,
+          "mobile": 8
+        },
+        "overall": 8.02,
+        "scenarios": 5
+      },
+      "obsidian": {
+        "categories": {
+          "hierarchy": 6,
+          "consistency": 6.6,
+          "clarity": 5.2,
+          "navigation": 6.2,
+          "efficiency": 6,
+          "feedback": 5.2,
+          "accessibility": 5.6,
+          "aesthetics": 5.8,
+          "onboarding": 5,
+          "mobile": 6
+        },
+        "overall": 5.76,
+        "scenarios": 5
+      },
+      "t3code": {
+        "categories": {
+          "hierarchy": 7.2,
+          "consistency": 7.2,
+          "clarity": 6.4,
+          "navigation": 6.2,
+          "efficiency": 5.6,
+          "feedback": 5.2,
+          "accessibility": 5.4,
+          "aesthetics": 7.6,
+          "onboarding": 3,
+          "mobile": 5
+        },
+        "overall": 5.88,
+        "scenarios": 5
+      }
+    }
+  },
+  "steps": {
+    "first-run": {
+      "brulion": {
+        "status": "ok",
+        "counts": {
+          "clicks": 6,
+          "keys": 0,
+          "typed": 1,
+          "chars": 13,
+          "actions": 7
+        },
+        "timings": {
+          "controlMs": 405,
+          "firstReadyMs": 405,
+          "idleMs": 734
+        },
+        "notes": []
+      },
+      "obsidian": {
+        "status": "ok",
+        "counts": {
+          "clicks": 6,
+          "keys": 1,
+          "typed": 2,
+          "chars": 21,
+          "actions": 9
+        },
+        "timings": {
+          "windowMs": 6676,
+          "readyMs": 7451,
+          "vaultReadyMs": 5377
+        },
+        "notes": [
+          "Obsidian asks for the vault's location through the system folder dialog (3 steps estimated, not driven)"
+        ]
+      },
+      "t3code": {
+        "status": "ok",
+        "counts": {
+          "clicks": 3,
+          "keys": 1,
+          "typed": 2,
+          "chars": 109,
+          "actions": 6
+        },
+        "timings": {
+          "serverMs": 4820,
+          "firstContentfulPaintMs": 236,
+          "settledMs": 5829
+        },
+        "notes": [
+          "the agents T3 Code offers (Claude, Codex) need an account and a sign-in; the run starts without one, as Brulion's first run sets up no AI"
+        ]
+      }
+    },
+    "open-edit": {
+      "brulion": {
+        "status": "ok",
+        "counts": {
+          "clicks": 3,
+          "keys": 0,
+          "typed": 1,
+          "chars": 18,
+          "actions": 4
+        },
+        "timings": {
+          "controlMs": 2108,
+          "firstReadyMs": 2108,
+          "idleMs": 2714,
+          "viewsBuiltMs": 9150
+        },
+        "notes": []
+      },
+      "obsidian": {
+        "status": "ok",
+        "counts": {
+          "clicks": 3,
+          "keys": 0,
+          "typed": 1,
+          "chars": 18,
+          "actions": 4
+        },
+        "timings": {
+          "windowMs": 5088,
+          "firstReadyMs": 6032,
+          "readyMs": 8390
+        },
+        "notes": []
+      }
+    },
+    "outline": {
+      "brulion": {
+        "status": "ok",
+        "counts": {
+          "clicks": 2,
+          "keys": 3,
+          "typed": 1,
+          "chars": 10,
+          "actions": 6
+        },
+        "timings": {
+          "controlMs": 2105,
+          "firstReadyMs": 2105,
+          "idleMs": 2849,
+          "viewsBuiltMs": 9639
+        },
+        "notes": []
+      },
+      "obsidian": {
+        "status": "ok",
+        "counts": {
+          "clicks": 2,
+          "keys": 3,
+          "typed": 2,
+          "chars": 22,
+          "actions": 7
+        },
+        "timings": {
+          "windowMs": 4477,
+          "firstReadyMs": 5418,
+          "readyMs": 7880
+        },
+        "notes": [
+          "Obsidian has no default key for \"Move line up\": through the palette"
+        ]
+      }
+    },
+    "link-backlinks": {
+      "brulion": {
+        "status": "ok",
+        "counts": {
+          "clicks": 1,
+          "keys": 5,
+          "typed": 1,
+          "chars": 18,
+          "actions": 7
+        },
+        "timings": {
+          "controlMs": 1663,
+          "firstReadyMs": 1663,
+          "idleMs": 2405,
+          "viewsBuiltMs": 9606
+        },
+        "notes": []
+      },
+      "obsidian": {
+        "status": "ok",
+        "counts": {
+          "clicks": 2,
+          "keys": 4,
+          "typed": 1,
+          "chars": 18,
+          "actions": 7
+        },
+        "timings": {
+          "windowMs": 4831,
+          "firstReadyMs": 5979,
+          "readyMs": 7841
+        },
+        "notes": []
+      }
+    },
+    "daily": {
+      "brulion": {
+        "status": "ok",
+        "counts": {
+          "clicks": 0,
+          "keys": 2,
+          "typed": 1,
+          "chars": 24,
+          "actions": 3
+        },
+        "timings": {
+          "controlMs": 2025,
+          "firstReadyMs": 2025,
+          "idleMs": 2895,
+          "viewsBuiltMs": 11228
+        },
+        "notes": [
+          "Ctrl+J puts the caret at the end of today's last item"
+        ]
+      },
+      "obsidian": {
+        "status": "ok",
+        "counts": {
+          "clicks": 2,
+          "keys": 1,
+          "typed": 1,
+          "chars": 24,
+          "actions": 4
+        },
+        "timings": {
+          "windowMs": 6024,
+          "firstReadyMs": 7450,
+          "readyMs": 10328
+        },
+        "notes": []
+      }
+    },
+    "switcher": {
+      "brulion": {
+        "status": "ok",
+        "counts": {
+          "clicks": 0,
+          "keys": 2,
+          "typed": 1,
+          "chars": 4,
+          "actions": 3
+        },
+        "timings": {
+          "controlMs": 1114,
+          "firstReadyMs": 1342,
+          "idleMs": 2299,
+          "viewsBuiltMs": 7029
+        },
+        "notes": []
+      },
+      "obsidian": {
+        "status": "ok",
+        "counts": {
+          "clicks": 0,
+          "keys": 2,
+          "typed": 1,
+          "chars": 4,
+          "actions": 3
+        },
+        "timings": {
+          "windowMs": 6492,
+          "firstReadyMs": 8211,
+          "readyMs": 11036
+        },
+        "notes": []
+      }
+    },
+    "search": {
+      "brulion": {
+        "status": "ok",
+        "counts": {
+          "clicks": 1,
+          "keys": 1,
+          "typed": 1,
+          "chars": 5,
+          "actions": 3
+        },
+        "timings": {
+          "controlMs": 1580,
+          "firstReadyMs": 1580,
+          "idleMs": 2547,
+          "viewsBuiltMs": 11372
+        },
+        "notes": []
+      },
+      "obsidian": {
+        "status": "ok",
+        "counts": {
+          "clicks": 1,
+          "keys": 1,
+          "typed": 1,
+          "chars": 5,
+          "actions": 3
+        },
+        "timings": {
+          "windowMs": 6903,
+          "firstReadyMs": 8903,
+          "readyMs": 12875
+        },
+        "notes": []
+      }
+    },
+    "palette": {
+      "brulion": {
+        "status": "ok",
+        "counts": {
+          "clicks": 0,
+          "keys": 3,
+          "typed": 2,
+          "chars": 13,
+          "actions": 5
+        },
+        "timings": {
+          "controlMs": 3437,
+          "firstReadyMs": 3437,
+          "idleMs": 4344,
+          "viewsBuiltMs": 13698
+        },
+        "notes": []
+      },
+      "obsidian": {
+        "status": "ok",
+        "counts": {
+          "clicks": 0,
+          "keys": 3,
+          "typed": 2,
+          "chars": 13,
+          "actions": 5
+        },
+        "timings": {
+          "windowMs": 6114,
+          "firstReadyMs": 7408,
+          "readyMs": 10276
+        },
+        "notes": []
+      },
+      "t3code": {
+        "status": "ok",
+        "counts": {
+          "clicks": 0,
+          "keys": 2,
+          "typed": 1,
+          "chars": 10,
+          "actions": 3
+        },
+        "timings": {
+          "serverMs": 7024,
+          "firstContentfulPaintMs": 120,
+          "settledMs": 7232
+        },
+        "notes": []
+      }
+    },
+    "tasks": {
+      "brulion": {
+        "status": "ok",
+        "counts": {
+          "clicks": 2,
+          "keys": 0,
+          "typed": 0,
+          "chars": 0,
+          "actions": 2
+        },
+        "timings": {
+          "controlMs": 3814,
+          "firstReadyMs": 3814,
+          "idleMs": 6496,
+          "viewsBuiltMs": 15287
+        },
+        "notes": []
+      },
+      "obsidian": {
+        "status": "ok",
+        "counts": {
+          "clicks": 0,
+          "keys": 2,
+          "typed": 1,
+          "chars": 12,
+          "actions": 3
+        },
+        "timings": {
+          "windowMs": 7454,
+          "firstReadyMs": 9244,
+          "readyMs": 12122
+        },
+        "notes": [
+          "Obsidian's core has no task view and no calendar: open tasks through search (task-todo:), no calendar"
+        ]
+      }
+    },
+    "settings": {
+      "brulion": {
+        "status": "ok",
+        "counts": {
+          "clicks": 2,
+          "keys": 1,
+          "typed": 0,
+          "chars": 0,
+          "actions": 3
+        },
+        "timings": {
+          "controlMs": 3666,
+          "firstReadyMs": 3666,
+          "idleMs": 4590,
+          "viewsBuiltMs": 13516
+        },
+        "notes": []
+      },
+      "obsidian": {
+        "status": "ok",
+        "counts": {
+          "clicks": 2,
+          "keys": 1,
+          "typed": 0,
+          "chars": 0,
+          "actions": 3
+        },
+        "timings": {
+          "windowMs": 6877,
+          "firstReadyMs": 8182,
+          "readyMs": 9980
+        },
+        "notes": []
+      },
+      "t3code": {
+        "status": "ok",
+        "counts": {
+          "clicks": 4,
+          "keys": 0,
+          "typed": 0,
+          "chars": 0,
+          "actions": 4
+        },
+        "timings": {
+          "serverMs": 7423,
+          "firstContentfulPaintMs": 124,
+          "settledMs": 6468
+        },
+        "notes": []
+      }
+    },
+    "theme": {
+      "brulion": {
+        "status": "ok",
+        "counts": {
+          "clicks": 0,
+          "keys": 2,
+          "typed": 1,
+          "chars": 5,
+          "actions": 3
+        },
+        "timings": {
+          "controlMs": 2415,
+          "firstReadyMs": 2415,
+          "idleMs": 3030,
+          "viewsBuiltMs": 12063
+        },
+        "notes": []
+      },
+      "obsidian": {
+        "status": "ok",
+        "counts": {
+          "clicks": 0,
+          "keys": 3,
+          "typed": 2,
+          "chars": 9,
+          "actions": 5
+        },
+        "timings": {
+          "windowMs": 4713,
+          "firstReadyMs": 5681,
+          "readyMs": 7508
+        },
+        "notes": [
+          "the palette shows no theme command for \"theme\"; the user tries \"dark\""
+        ]
+      },
+      "t3code": {
+        "status": "ok",
+        "counts": {
+          "clicks": 3,
+          "keys": 2,
+          "typed": 1,
+          "chars": 5,
+          "actions": 6
+        },
+        "timings": {
+          "serverMs": 5617,
+          "firstContentfulPaintMs": 80,
+          "settledMs": 2978
+        },
+        "notes": [
+          "the palette shows no light/dark command for \"theme\"; the user goes to Settings → Appearance"
+        ]
+      }
+    },
+    "keyboard": {
+      "brulion": {
+        "status": "ok",
+        "counts": {
+          "clicks": 0,
+          "keys": 12,
+          "typed": 4,
+          "chars": 28,
+          "actions": 16
+        },
+        "timings": {
+          "controlMs": 4526,
+          "firstReadyMs": 4526,
+          "idleMs": 5475,
+          "viewsBuiltMs": 13379
+        },
+        "notes": [
+          "the caret is ready in the new page",
+          "the caret is ready in today's journal"
+        ]
+      },
+      "obsidian": {
+        "status": "ok",
+        "counts": {
+          "clicks": 0,
+          "keys": 14,
+          "typed": 5,
+          "chars": 35,
+          "actions": 19
+        },
+        "timings": {
+          "windowMs": 6686,
+          "firstReadyMs": 8050,
+          "readyMs": 10489
+        },
+        "notes": []
+      }
+    },
+    "agent-start": {
+      "brulion": {
+        "status": "ok",
+        "counts": {
+          "clicks": 1,
+          "keys": 1,
+          "typed": 1,
+          "chars": 55,
+          "actions": 3
+        },
+        "timings": {
+          "controlMs": 1352,
+          "firstReadyMs": 1352,
+          "idleMs": 2052,
+          "viewsBuiltMs": 8363
+        },
+        "notes": [
+          "Agents opens a new thread in pantry"
+        ]
+      },
+      "t3code": {
+        "status": "ok",
+        "counts": {
+          "clicks": 1,
+          "keys": 1,
+          "typed": 1,
+          "chars": 55,
+          "actions": 3
+        },
+        "timings": {
+          "serverMs": 12254,
+          "firstContentfulPaintMs": 492,
+          "settledMs": 10302
+        },
+        "notes": [
+          "T3 Code starts each thread with \"Full access\"; \"Supervised\" was chosen for it before sending (2 clicks, not counted)"
+        ]
+      }
+    },
+    "agent-stream": {
+      "brulion": {
+        "status": "ok",
+        "counts": {
+          "clicks": 0,
+          "keys": 0,
+          "typed": 0,
+          "chars": 0,
+          "actions": 0
+        },
+        "timings": {},
+        "notes": []
+      },
+      "t3code": {
+        "status": "ok",
+        "counts": {
+          "clicks": 0,
+          "keys": 0,
+          "typed": 0,
+          "chars": 0,
+          "actions": 0
+        },
+        "timings": {},
+        "notes": []
+      }
+    },
+    "agent-approve": {
+      "brulion": {
+        "status": "ok",
+        "counts": {
+          "clicks": 1,
+          "keys": 0,
+          "typed": 0,
+          "chars": 0,
+          "actions": 1
+        },
+        "timings": {},
+        "notes": []
+      },
+      "t3code": {
+        "status": "ok",
+        "counts": {
+          "clicks": 1,
+          "keys": 0,
+          "typed": 0,
+          "chars": 0,
+          "actions": 1
+        },
+        "timings": {},
+        "notes": []
+      }
+    },
+    "agent-diff": {
+      "brulion": {
+        "status": "ok",
+        "counts": {
+          "clicks": 1,
+          "keys": 0,
+          "typed": 0,
+          "chars": 0,
+          "actions": 1
+        },
+        "timings": {},
+        "notes": []
+      },
+      "t3code": {
+        "status": "ok",
+        "counts": {
+          "clicks": 2,
+          "keys": 0,
+          "typed": 0,
+          "chars": 0,
+          "actions": 2
+        },
+        "timings": {},
+        "notes": []
+      }
+    },
+    "agent-terminal": {
+      "brulion": {
+        "status": "ok",
+        "counts": {
+          "clicks": 0,
+          "keys": 3,
+          "typed": 1,
+          "chars": 10,
+          "actions": 4
+        },
+        "timings": {},
+        "notes": []
+      },
+      "t3code": {
+        "status": "ok",
+        "counts": {
+          "clicks": 0,
+          "keys": 3,
+          "typed": 1,
+          "chars": 10,
+          "actions": 4
+        },
+        "timings": {},
+        "notes": []
+      }
+    },
+    "agent-switch": {
+      "brulion": {
+        "status": "ok",
+        "counts": {
+          "clicks": 2,
+          "keys": 0,
+          "typed": 0,
+          "chars": 0,
+          "actions": 2
+        },
+        "timings": {},
+        "notes": []
+      },
+      "t3code": {
+        "status": "ok",
+        "counts": {
+          "clicks": 2,
+          "keys": 0,
+          "typed": 0,
+          "chars": 0,
+          "actions": 2
+        },
+        "timings": {},
+        "notes": []
+      }
+    },
+    "phone": {
+      "brulion": {
+        "status": "ok",
+        "counts": {
+          "clicks": 6,
+          "keys": 1,
+          "typed": 2,
+          "chars": 23,
+          "actions": 9
+        },
+        "timings": {
+          "controlMs": 993,
+          "firstReadyMs": 993,
+          "idleMs": 1524,
+          "viewsBuiltMs": 8441
+        },
+        "notes": [
+          "Search opens without the keyboard in its field: one more tap"
+        ]
+      },
+      "obsidian": {
+        "status": "ok",
+        "counts": {
+          "clicks": 6,
+          "keys": 0,
+          "typed": 2,
+          "chars": 23,
+          "actions": 8
+        },
+        "timings": {
+          "windowMs": 5190,
+          "firstReadyMs": 6304,
+          "readyMs": 8700
+        },
+        "notes": []
+      },
+      "t3code": {
+        "status": "ok",
+        "counts": {
+          "clicks": 3,
+          "keys": 0,
+          "typed": 1,
+          "chars": 15,
+          "actions": 4
+        },
+        "timings": {
+          "serverMs": 11244,
+          "firstContentfulPaintMs": 264,
+          "settledMs": 9985
+        },
+        "notes": []
+      }
+    }
+  },
+  "problems": [
+    {
+      "judge": "j01",
+      "scenario": "switcher",
+      "app": "obsidian",
+      "screen": "switcher-A-02.png",
+      "problem": "Raw spaced-repetition comments '<!--SR:!2026-12-04,4,250-->' are shown inline in the rendered note.",
+      "fix": "Hide SR metadata comments in live preview, or show them as a small due-date chip."
+    },
+    {
+      "judge": "j01",
+      "scenario": "switcher",
+      "app": "obsidian",
+      "screen": "switcher-A-02.png",
+      "problem": "The note title appears twice (inline title and an H1 with a raw '#' marker), wasting room and confusing which is the title.",
+      "fix": "Collapse an H1 equal to the file name into the inline title, and render the '#' only when the caret is on that line."
+    },
+    {
+      "judge": "j01",
+      "scenario": "switcher",
+      "app": "obsidian",
+      "screen": "switcher-A-01.png",
+      "problem": "Fuzzy matching lists unrelated files (assets/floor-plan.svg) for 'span', diluting the result list.",
+      "fix": "Require contiguous or word-start matches above a threshold, or drop weak matches below a separator."
+    },
+    {
+      "judge": "j01",
+      "scenario": "search",
+      "app": "obsidian",
+      "screen": "search-B-01.png",
+      "problem": "Search results show raw Markdown and table-pipe syntax with formulas, so the snippet is hard to read.",
+      "fix": "Render result snippets with the inline renderer (links, tasks, tables as text) and show computed values."
+    },
+    {
+      "judge": "j01",
+      "scenario": "search",
+      "app": "obsidian",
+      "screen": "search-B-02.png",
+      "problem": "After opening the result the term is not highlighted in the note and the table shows '=[Price]*[Qty]' instead of values.",
+      "fix": "Scroll to and highlight the matched occurrence; render computed table cells in the editor view."
+    },
+    {
+      "judge": "j01",
+      "scenario": "search",
+      "app": "brulion",
+      "screen": "search-A-02.png",
+      "problem": "The current match is a large brown frame around the whole table; the actual word 'Paint (gallon)' is not marked, so the eye must hunt.",
+      "fix": "Highlight the matched text span inside the table cell and use a subtle outline for the block."
+    },
+    {
+      "judge": "j01",
+      "scenario": "agent-switch",
+      "app": "brulion",
+      "screen": "agent-switch-A-01.png",
+      "problem": "The thread title is shown twice (header and breadcrumb row), costing a full row of vertical space.",
+      "fix": "Keep the title only in the breadcrumb row or the header, not both."
+    },
+    {
+      "judge": "j01",
+      "scenario": "agent-switch",
+      "app": "t3code",
+      "screen": "agent-switch-B-01.png",
+      "problem": "The right side shows a floating summary card on one thread and a docked diff panel on the other, so the user cannot predict what the panel will be.",
+      "fix": "Remember one right-panel state across threads, or always dock the same panel with its content per thread."
+    },
+    {
+      "judge": "j01",
+      "scenario": "agent-switch",
+      "app": "brulion",
+      "screen": "agent-switch-A-01.png",
+      "problem": "Empty sidebar groups ('Notes', 'No project') with 'No conversations yet' lines clutter the thread list.",
+      "fix": "Hide empty groups or collapse them into a single 'Other' header."
+    },
+    {
+      "judge": "j01",
+      "scenario": "settings",
+      "app": "t3code",
+      "screen": "settings-C-03.png",
+      "problem": "Interface font size is buried at the bottom of Appearance under Typography and needs a scroll and a dropdown.",
+      "fix": "Put a 'Text size' control near the top of Appearance, as a segmented control with named sizes."
+    },
+    {
+      "judge": "j01",
+      "scenario": "settings",
+      "app": "obsidian",
+      "screen": "settings-B-02.png",
+      "problem": "The 'Font size' slider is cut off at the bottom edge of the modal, below less common options.",
+      "fix": "Move font size above themes and CSS snippets, or give the modal enough height so it is fully visible."
+    },
+    {
+      "judge": "j01",
+      "scenario": "settings",
+      "app": "t3code",
+      "screen": "settings-C-04.png",
+      "problem": "After choosing 18 px the view jumps and the changed control is out of sight; no confirmation of the new value.",
+      "fix": "Keep the edited row in view after the dropdown closes and briefly highlight it."
+    },
+    {
+      "judge": "j01",
+      "scenario": "palette",
+      "app": "obsidian",
+      "screen": "palette-B-01.png",
+      "problem": "The empty palette lists all commands alphabetically, burying common actions like New note.",
+      "fix": "Show recent and most-used commands first when the query is empty."
+    },
+    {
+      "judge": "j01",
+      "scenario": "palette",
+      "app": "brulion",
+      "screen": "palette-A-03.png",
+      "problem": "The selected 'Untitled' title uses a dark red selection on black with a heavy outlined field, poor contrast and an odd look.",
+      "fix": "Use a lighter accent-tinted selection with AA contrast and drop the boxed field style for the inline title."
+    },
+    {
+      "judge": "j01",
+      "scenario": "palette",
+      "app": "t3code",
+      "screen": "palette-C-01.png",
+      "problem": "Palette text and the overlay are very dark; secondary rows and hints are faint against the dimmed background.",
+      "fix": "Raise the palette surface and secondary text contrast to at least 4.5:1."
+    },
+    {
+      "judge": "j01",
+      "scenario": "agent-diff",
+      "app": "t3code",
+      "screen": "agent-diff-B-02.png",
+      "problem": "Opening the diff shows only a collapsed file row; the user must click again to see any change.",
+      "fix": "Expand the file automatically when the turn changed a single file."
+    },
+    {
+      "judge": "j01",
+      "scenario": "agent-diff",
+      "app": "t3code",
+      "screen": "agent-diff-B-03.png",
+      "problem": "The diff toolbar is a row of tiny unlabelled icons, unclear without hovering.",
+      "fix": "Add tooltips and labels for the main toggles (split/unified, wrap) and group the rest into a menu."
+    },
+    {
+      "judge": "j01",
+      "scenario": "agent-diff",
+      "app": "brulion",
+      "screen": "agent-diff-A-02.png",
+      "problem": "The diff is monochrome; only a faint green row marks the added line.",
+      "fix": "Apply syntax highlighting and a stronger added/removed colour with a +/− gutter."
+    },
+    {
+      "judge": "j01",
+      "scenario": "keyboard",
+      "app": "obsidian",
+      "screen": "keyboard-A-01.png",
+      "problem": "The keyboard focus ring is a thin, low-contrast grey outline around a small icon button.",
+      "fix": "Use a 2px accent-coloured focus ring with 3:1 contrast against the toolbar."
+    },
+    {
+      "judge": "j01",
+      "scenario": "keyboard",
+      "app": "obsidian",
+      "screen": "keyboard-A-04.png",
+      "problem": "No direct shortcut to today's journal; the user must open the palette and search 'daily'.",
+      "fix": "Bind a default shortcut (e.g. Ctrl+J) to open today's note."
+    },
+    {
+      "judge": "j01",
+      "scenario": "keyboard",
+      "app": "brulion",
+      "screen": "keyboard-B-02.png",
+      "problem": "Creating a page interrupts with a modal asking for title and note mode each time.",
+      "fix": "Create the page directly with the default mode and an editable inline title; offer the mode choice via Shift+Enter or settings."
+    },
+    {
+      "judge": "j02",
+      "scenario": "agent-start",
+      "app": "brulion",
+      "screen": "agent-start-B-03.png",
+      "problem": "The empty Changes panel (only 'No changes') takes almost half the window before any work exists, squeezing the composer and the empty state.",
+      "fix": "Keep the Changes panel collapsed until the thread has a turn with changes, or show it as a small badge in the header."
+    },
+    {
+      "judge": "j02",
+      "scenario": "agent-start",
+      "app": "t3code",
+      "screen": "agent-start-A-02.png",
+      "problem": "New threads default to 'Full access'; making the run supervised takes extra clicks on a small grey footer chip.",
+      "fix": "Default to a supervised or ask-first mode and give the permission chip more contrast next to the send button."
+    },
+    {
+      "judge": "j02",
+      "scenario": "agent-start",
+      "app": "t3code",
+      "screen": "agent-start-A-03.png",
+      "problem": "The floating project/git panel in the top right covers content area and repeats information unrelated to writing the prompt.",
+      "fix": "Collapse it into the header by default and open it on demand."
+    },
+    {
+      "judge": "j02",
+      "scenario": "open-edit",
+      "app": "obsidian",
+      "screen": "open-edit-B-03.png",
+      "problem": "Typed text is appended after the block anchor '^budget1', so the anchor ends up mid-sentence and links to that block may break.",
+      "fix": "Place the caret before a trailing block id when clicking at the end of an item, and keep the id at the end."
+    },
+    {
+      "judge": "j02",
+      "scenario": "open-edit",
+      "app": "obsidian",
+      "screen": "open-edit-B-02.png",
+      "problem": "The table's Total column shows raw formulas '=[Price]*[Qty]' and '=sum(above)' instead of computed numbers.",
+      "fix": "Render formula cells as their results and show the formula only while that cell is edited."
+    },
+    {
+      "judge": "j02",
+      "scenario": "open-edit",
+      "app": "obsidian",
+      "screen": "open-edit-B-02.png",
+      "problem": "The title 'Home renovation' appears twice (title and a duplicate H1 under Properties), which wastes space and blurs the hierarchy.",
+      "fix": "Hide an H1 that repeats the file title, or treat it as the title."
+    },
+    {
+      "judge": "j02",
+      "scenario": "agent-stream",
+      "app": "t3code",
+      "screen": "agent-stream-A-01.png",
+      "problem": "The command approval is a small line of 12 px text links (Decline, Approve, More) with no button styling or focus, so a blocked agent is easy to overlook.",
+      "fix": "Show the approval as a card with real buttons and keyboard shortcuts, and give the approve action focus."
+    },
+    {
+      "judge": "j02",
+      "scenario": "agent-stream",
+      "app": "brulion",
+      "screen": "agent-stream-B-01.png",
+      "problem": "The thread title appears twice, in the top bar and in the breadcrumb row beneath it, taking two header rows.",
+      "fix": "Merge the breadcrumb into the title bar ('pantry / Add tablespoons…')."
+    },
+    {
+      "judge": "j02",
+      "scenario": "agent-stream",
+      "app": "brulion",
+      "screen": "agent-stream-B-03.png",
+      "problem": "The answer's table uses tight columns with no width or rules, so it reads as loose text.",
+      "fix": "Give rendered tables full content width, row dividers and right-aligned numbers."
+    },
+    {
+      "judge": "j02",
+      "scenario": "daily",
+      "app": "obsidian",
+      "screen": "daily-B-02.png",
+      "problem": "The daily note is titled with a bare ISO date and the reminders show '2026-12-05 17:30', so there is no weekday and no 'today' cue.",
+      "fix": "Show a human date title (weekday, month, day) with a Today badge and relative dates for reminders."
+    },
+    {
+      "judge": "j02",
+      "scenario": "daily",
+      "app": "obsidian",
+      "screen": "daily-B-02.png",
+      "problem": "The file explorer does not reveal or select the open journal, so the location is clear only from the small breadcrumb.",
+      "fix": "Auto-reveal and highlight the active file in the explorer."
+    },
+    {
+      "judge": "j02",
+      "scenario": "daily",
+      "app": "brulion",
+      "screen": "daily-A-03.png",
+      "problem": "The linked-reference block under the journal uses small low-contrast grey text ('Where to start?') that competes little and reads poorly.",
+      "fix": "Raise the secondary text contrast to at least 4.5:1 and enlarge it slightly."
+    },
+    {
+      "judge": "j02",
+      "scenario": "link-backlinks",
+      "app": "obsidian",
+      "screen": "link-backlinks-B-04.png",
+      "problem": "Backlink snippets show raw Markdown ('- Dinner idea: [[Recipes#Pancakes|pancakes]] #idea') with a yellow highlight, hard to read.",
+      "fix": "Render backlink snippets like the editor does: link text only, styled as a link."
+    },
+    {
+      "judge": "j02",
+      "scenario": "link-backlinks",
+      "app": "obsidian",
+      "screen": "link-backlinks-B-03.png",
+      "problem": "After following the link, the page shows its title twice and the second heading shows a raw '#' with the caret placed in it.",
+      "fix": "Put the caret in the first body block (or none) when navigating and hide an H1 identical to the title."
+    },
+    {
+      "judge": "j02",
+      "scenario": "link-backlinks",
+      "app": "brulion",
+      "screen": "link-backlinks-A-01.png",
+      "problem": "'Create page \"Rec\"' is listed above the exact page match, so the list order and the highlighted row disagree.",
+      "fix": "List existing matches first and put the create option last."
+    },
+    {
+      "judge": "j02",
+      "scenario": "tasks",
+      "app": "obsidian",
+      "screen": "tasks-B-01.png",
+      "problem": "The search reports '14 results' and 'No matches found.' at the same time, and the query got changed to 'task-todo:path:'; the task cannot be completed.",
+      "fix": "Add a task view that lists open tasks with dates, and make the result count and the list agree."
+    },
+    {
+      "judge": "j02",
+      "scenario": "tasks",
+      "app": "obsidian",
+      "screen": "tasks-B-01.png",
+      "problem": "No calendar exists, so the second half of the task is impossible.",
+      "fix": "Add a month calendar that shows tasks and journal days."
+    },
+    {
+      "judge": "j02",
+      "scenario": "tasks",
+      "app": "brulion",
+      "screen": "tasks-A-02.png",
+      "problem": "Calendar entries are cut to a few characters in 11 px chips ('Pull up the old f...'), so items cannot be told apart without hovering.",
+      "fix": "Let chips wrap to two lines or widen cells by narrowing the day panel; show full titles on focus."
+    },
+    {
+      "judge": "j03",
+      "scenario": "phone",
+      "app": "obsidian",
+      "screen": "phone-A-05.png",
+      "problem": "Searching 'paint' shows no results, only 'Enter to create', over a blurred page, with the query repeated in a top and a bottom field. It looks as though nothing matches.",
+      "fix": "List the matching notes and lines under one search field, with the 'create' option as the last row, and drop the duplicate field."
+    },
+    {
+      "judge": "j03",
+      "scenario": "phone",
+      "app": "obsidian",
+      "screen": "phone-A-03.png",
+      "problem": "The table shows raw formulas '=[Price]*[Qty]' instead of totals, the page title repeats as a heading, and the floating bottom bar hides table rows.",
+      "fix": "Render computed values in reading mode, hide the duplicate H1 when it matches the title, and pad the content by the bar's height."
+    },
+    {
+      "judge": "j03",
+      "scenario": "phone",
+      "app": "t3code",
+      "screen": "phone-C-02.png",
+      "problem": "Tapping the sidebar button changes nothing on screen: no drawer opens. The header icons are about 16 px, well below the 44 px touch size.",
+      "fix": "Open a full-height drawer with the thread list on tap, and give the header buttons 44 px hit areas, or move navigation into a bottom bar."
+    },
+    {
+      "judge": "j03",
+      "scenario": "outline",
+      "app": "obsidian",
+      "screen": "outline-B-03.png",
+      "problem": "'Move line up' needs the command palette and a typed query, because no default shortcut exists.",
+      "fix": "Bind Alt+Up and Alt+Down to move a line or list item by default, and show the binding in the palette row."
+    },
+    {
+      "judge": "j03",
+      "scenario": "outline",
+      "app": "obsidian",
+      "screen": "outline-B-04.png",
+      "problem": "The editor's body text is small and the file-tree labels are low-contrast grey on dark grey.",
+      "fix": "Raise the default editor font size and lift the sidebar text to at least 4.5:1 contrast."
+    },
+    {
+      "judge": "j03",
+      "scenario": "outline",
+      "app": "brulion",
+      "screen": "outline-A-04.png",
+      "problem": "The collapsed state differs only by a subtle ring around the bullet; the fold chevron is grey and small.",
+      "fix": "Show a count of hidden children ('2 hidden') or a stronger collapsed-bullet style."
+    },
+    {
+      "judge": "j03",
+      "scenario": "theme",
+      "app": "obsidian",
+      "screen": "theme-A-02.png",
+      "problem": "Searching 'theme' does not find the light/dark toggle; it only shows 'Change theme…'.",
+      "fix": "Add 'theme' as a keyword of 'Toggle light/dark mode', and list it first for that query."
+    },
+    {
+      "judge": "j03",
+      "scenario": "theme",
+      "app": "t3code",
+      "screen": "theme-C-02.png",
+      "problem": "The palette's 'theme' results offer colour themes and an editor but no light/dark switch, so the user must go through Settings.",
+      "fix": "Add 'Switch to light/dark color scheme' commands to the palette."
+    },
+    {
+      "judge": "j03",
+      "scenario": "theme",
+      "app": "brulion",
+      "screen": "theme-B-02.png",
+      "problem": "The palette rows and the key-hint footer use very small, low-contrast text.",
+      "fix": "Increase the palette font size and the contrast of the secondary labels."
+    },
+    {
+      "judge": "j03",
+      "scenario": "agent-terminal",
+      "app": "t3code",
+      "screen": "agent-terminal-B-02.png",
+      "problem": "The terminal pane has no title or tab; only tiny unlabeled icons mark it.",
+      "fix": "Add a small header with the shell name, a close button and the Ctrl+J hint."
+    },
+    {
+      "judge": "j03",
+      "scenario": "agent-terminal",
+      "app": "brulion",
+      "screen": "agent-terminal-A-02.png",
+      "problem": "The thread title appears twice, in the window header and in the breadcrumb right below it.",
+      "fix": "Keep the title in one place, for example the breadcrumb only, and use the header for global tools."
+    },
+    {
+      "judge": "j03",
+      "scenario": "agent-terminal",
+      "app": "t3code",
+      "screen": "agent-terminal-B-02.png",
+      "problem": "The terminal's buttons are about 16 px, below the 24 px desktop minimum.",
+      "fix": "Enlarge the hit areas to at least 24 px and add tooltips."
+    },
+    {
+      "judge": "j03",
+      "scenario": "agent-approve",
+      "app": "t3code",
+      "screen": "agent-approve-A-01.png",
+      "problem": "Approve and Decline are tiny inline text links, hard to see and hit, for a security-relevant decision.",
+      "fix": "Show a card with the command and proper buttons (a primary Approve, a secondary Decline), with keyboard shortcuts."
+    },
+    {
+      "judge": "j03",
+      "scenario": "agent-approve",
+      "app": "t3code",
+      "screen": "agent-approve-A-01.png",
+      "problem": "The project/git popover stays open over the right side while the user must act on the approval.",
+      "fix": "Close transient popovers when the thread needs attention, or anchor them so they never persist."
+    },
+    {
+      "judge": "j03",
+      "scenario": "agent-approve",
+      "app": "brulion",
+      "screen": "agent-approve-B-01.png",
+      "problem": "The number-key hints beside the buttons are tiny grey boxes that are easy to miss.",
+      "fix": "Put the shortcut inside each button's label, or show it in a tooltip, with higher contrast."
+    },
+    {
+      "judge": "j03",
+      "scenario": "first-run",
+      "app": "t3code",
+      "screen": "first-run-A-05.png",
+      "problem": "After setup the user can type but cannot send: the composer needs a provider enabled in Settings, so first-run ends at a dead end.",
+      "fix": "Make provider setup part of onboarding with an inline sign-in, or offer a working local/default option so the first message can be sent."
+    },
+    {
+      "judge": "j03",
+      "scenario": "first-run",
+      "app": "t3code",
+      "screen": "first-run-A-03.png",
+      "problem": "Adding a local folder means typing a long absolute path into a search box.",
+      "fix": "Open a native folder picker from 'Local folder' and suggest recent or common folders."
+    },
+    {
+      "judge": "j03",
+      "scenario": "first-run",
+      "app": "brulion",
+      "screen": "first-run-B-03.png",
+      "problem": "The intro asks about journal file-name formats, week start and reminder time before the user has written anything, and the screens after it repeat 'Welcome'.",
+      "fix": "Keep the intro to language and look, move the notebook details to Settings with defaults, and merge the two welcome screens."
+    },
+    {
+      "judge": "j04",
+      "scenario": "agent-approve",
+      "app": "t3code",
+      "screen": "agent-approve-A-01.png",
+      "problem": "Approve/Decline are ~12 px text links inline after the command, the main decision of the screen has no button weight and a tiny hit area.",
+      "fix": "Render the approval as a card with a primary 'Approve' button and secondary 'Decline', keyboard hints, at least 32 px tall."
+    },
+    {
+      "judge": "j04",
+      "scenario": "agent-approve",
+      "app": "t3code",
+      "screen": "agent-approve-A-01.png",
+      "problem": "A project/branch popover stays open in the top-right while the user is deciding, adding noise unrelated to the task.",
+      "fix": "Close transient popovers when the thread view changes, or dock that info in a panel the user toggles."
+    },
+    {
+      "judge": "j04",
+      "scenario": "agent-approve",
+      "app": "brulion",
+      "screen": "agent-approve-B-01.png",
+      "problem": "Plan steps and 'Read 1 file · edited 1 file' are small low-contrast grey text that compete with the approval card.",
+      "fix": "Collapse the finished plan steps while an approval is pending and raise the remaining text contrast to AA."
+    },
+    {
+      "judge": "j04",
+      "scenario": "search",
+      "app": "obsidian",
+      "screen": "search-A-01.png",
+      "problem": "Search results show raw Markdown (task brackets, wiki-link brackets, table pipes, formulas) instead of rendered snippets.",
+      "fix": "Render snippets through the same inline renderer as notes: checkbox icon, link text, table row as cells."
+    },
+    {
+      "judge": "j04",
+      "scenario": "search",
+      "app": "obsidian",
+      "screen": "search-A-02.png",
+      "problem": "Opening a result lands at the top of the note with no highlight of 'paint'; table totals are shown as raw '=[Price]*[Qty]'.",
+      "fix": "Scroll to and highlight the clicked match; show computed values in reading/live view."
+    },
+    {
+      "judge": "j04",
+      "scenario": "search",
+      "app": "brulion",
+      "screen": "search-B-02.png",
+      "problem": "The match inside the table highlights the entire table in a large brown block, overpowering the content and hiding which cell matched.",
+      "fix": "Highlight only the matching text run (as in the calculation block below) and outline the cell at most."
+    },
+    {
+      "judge": "j04",
+      "scenario": "tasks",
+      "app": "obsidian",
+      "screen": "tasks-B-01.png",
+      "problem": "Header claims '14 results' while the list says 'No matches found.'; the query was rewritten to 'task-todo:path:'.",
+      "fix": "Keep the count and the list from the same query, and provide a real open-tasks view reachable in one click."
+    },
+    {
+      "judge": "j04",
+      "scenario": "tasks",
+      "app": "obsidian",
+      "screen": "tasks-B-01.png",
+      "problem": "No calendar exists, so half of the task cannot be done.",
+      "fix": "Add a month calendar view listing dated tasks and reminders."
+    },
+    {
+      "judge": "j04",
+      "scenario": "tasks",
+      "app": "brulion",
+      "screen": "tasks-A-02.png",
+      "problem": "Calendar event chips are ~10 px text truncated after a few characters; content is hard to read and relies on hover.",
+      "fix": "Use larger chips with two-line wrap or show times/titles in the day panel; enlarge text to at least 12 px."
+    },
+    {
+      "judge": "j04",
+      "scenario": "outline",
+      "app": "obsidian",
+      "screen": "outline-B-03.png",
+      "problem": "Moving an item has no default key; the user must open the palette and type 'move line up'.",
+      "fix": "Bind Alt+Up/Alt+Down (or Ctrl+Shift+Up/Down) to move line/block by default."
+    },
+    {
+      "judge": "j04",
+      "scenario": "outline",
+      "app": "brulion",
+      "screen": "outline-A-03.png",
+      "problem": "A red dot appears in the left gutter beside the edited item with no label or explanation.",
+      "fix": "Explain it with a tooltip/legend (e.g. 'unsaved' or 'edited'), or replace with a less alarming, labelled marker."
+    },
+    {
+      "judge": "j04",
+      "scenario": "outline",
+      "app": "brulion",
+      "screen": "outline-A-04.png",
+      "problem": "The fold arrow is only shown on hover and the collapsed state is a subtle ring around the bullet.",
+      "fix": "Keep the arrow visible on collapsed items and add a child count or '…' after the text."
+    },
+    {
+      "judge": "j04",
+      "scenario": "phone",
+      "app": "obsidian",
+      "screen": "phone-C-05.png",
+      "problem": "The search button opens a note-name switcher offering 'Enter to create' and lists no content matches; the query appears twice (top and bottom).",
+      "fix": "Make the magnifier open full-text search with rendered results, with one search field docked near the keyboard."
+    },
+    {
+      "judge": "j04",
+      "scenario": "phone",
+      "app": "t3code",
+      "screen": "phone-A-02.png",
+      "problem": "Tapping the sidebar (menu) gives no visible response; the screen stays identical.",
+      "fix": "Open a drawer with projects and threads on tap (with a scrim), and animate it so the action is confirmed."
+    },
+    {
+      "judge": "j04",
+      "scenario": "phone",
+      "app": "obsidian",
+      "screen": "phone-C-03.png",
+      "problem": "The floating navigation bar overlaps the cost table, hiding a row, and totals are shown as raw formulas.",
+      "fix": "Reserve bottom padding equal to the bar height and render computed table values."
+    },
+    {
+      "judge": "j04",
+      "scenario": "link-backlinks",
+      "app": "obsidian",
+      "screen": "link-backlinks-B-04.png",
+      "problem": "Backlinks show raw wiki-link markup with yellow highlights in small text, hard to read.",
+      "fix": "Render backlink excerpts as rich text with the linked word styled as a link."
+    },
+    {
+      "judge": "j04",
+      "scenario": "link-backlinks",
+      "app": "obsidian",
+      "screen": "link-backlinks-B-03.png",
+      "problem": "The followed page shows the title twice, the second as raw '# Recipes' with the caret in it.",
+      "fix": "Hide the duplicate H1 when it equals the file title, and keep the caret out of rendered headings after navigation."
+    },
+    {
+      "judge": "j04",
+      "scenario": "link-backlinks",
+      "app": "brulion",
+      "screen": "link-backlinks-A-01.png",
+      "problem": "'Create page \"Rec\"' is listed above the exact existing match, inviting an accidental new page.",
+      "fix": "List existing matches first and put the create option last."
+    },
+    {
+      "judge": "j04",
+      "scenario": "palette",
+      "app": "obsidian",
+      "screen": "palette-A-01.png",
+      "problem": "The palette opens on a long alphabetical list without recents, groups or icons, so common actions are buried.",
+      "fix": "Show recent and most-used commands first, grouped with icons."
+    },
+    {
+      "judge": "j04",
+      "scenario": "palette",
+      "app": "obsidian",
+      "screen": "palette-A-04.png",
+      "problem": "After naming, the note is an empty page with no confirmation, placeholder or next step.",
+      "fix": "Add a body placeholder ('Start writing…') and place the caret in the body after the title is confirmed."
+    },
+    {
+      "judge": "j04",
+      "scenario": "palette",
+      "app": "t3code",
+      "screen": "palette-C-03.png",
+      "problem": "A project/branch popover remains open over the new thread screen, competing with the empty state.",
+      "fix": "Dismiss transient popovers when a new thread opens."
+    },
+    {
+      "judge": "j05",
+      "scenario": "agent-start",
+      "app": "t3code",
+      "screen": "agent-start-A-02.png",
+      "problem": "New threads default to 'Full access', so the agent may edit and run commands without asking; picking Supervised takes two extra clicks every time.",
+      "fix": "Default new threads to Supervised, or remember the last permission mode per project."
+    },
+    {
+      "judge": "j05",
+      "scenario": "agent-start",
+      "app": "brulion",
+      "screen": "agent-start-B-03.png",
+      "problem": "On a fresh thread the right panel shows an empty 'No changes' state and an orange Publish button that pulls attention away from the composer.",
+      "fix": "Collapse the Changes panel until the first turn produces a diff, and make Publish a quiet secondary button."
+    },
+    {
+      "judge": "j05",
+      "scenario": "agent-start",
+      "app": "t3code",
+      "screen": "agent-start-A-02.png",
+      "problem": "The project or environment card floats over the top right of the empty thread and covers space without relating to the task.",
+      "fix": "Show it only when its toggle is clicked, or dock it in the right panel."
+    },
+    {
+      "judge": "j05",
+      "scenario": "theme",
+      "app": "t3code",
+      "screen": "theme-A-02.png",
+      "problem": "Searching 'theme' in the palette lists only named colour themes, not light/dark, so the user has to leave the palette and go through Settings.",
+      "fix": "Add 'Switch to light/dark' and 'Follow system' palette commands that match 'theme', 'light', 'dark' and 'appearance'."
+    },
+    {
+      "judge": "j05",
+      "scenario": "theme",
+      "app": "obsidian",
+      "screen": "theme-B-02.png",
+      "problem": "'theme' only matches 'Change theme…'; the light/dark toggle is only found by guessing 'dark'.",
+      "fix": "Index the light/dark toggle under 'theme', 'appearance' and 'light' as well."
+    },
+    {
+      "judge": "j05",
+      "scenario": "theme",
+      "app": "brulion",
+      "screen": "theme-C-03.png",
+      "problem": "In light mode the amber 'tomorrow 17:30' gutter label is small and low in contrast on the near-white background, and the red '10' badge overlaps a rail icon.",
+      "fix": "Darken the amber for the light palette to reach 4.5:1, and give the badge its own corner offset so it does not cover the icon."
+    },
+    {
+      "judge": "j05",
+      "scenario": "agent-terminal",
+      "app": "t3code",
+      "screen": "agent-terminal-A-02.png",
+      "problem": "The terminal has no tab or title, and its icon toolbar sits over the first output lines, where long lines would be hidden.",
+      "fix": "Give the terminal a thin header with the shell name and put the icons there, outside the output area."
+    },
+    {
+      "judge": "j05",
+      "scenario": "agent-terminal",
+      "app": "brulion",
+      "screen": "agent-terminal-B-02.png",
+      "problem": "The thread title is shown twice, as the window header and again in the breadcrumb right below it, spending a row of vertical space the terminal needs.",
+      "fix": "Show the title once: either drop the big header in Agents or the last breadcrumb segment."
+    },
+    {
+      "judge": "j05",
+      "scenario": "agent-diff",
+      "app": "t3code",
+      "screen": "agent-diff-A-02.png",
+      "problem": "Opening the Diff panel shows a single collapsed file in an otherwise empty panel, so another click is needed to see anything.",
+      "fix": "Expand files by default when the turn changed only a few, or expand the first file automatically."
+    },
+    {
+      "judge": "j05",
+      "scenario": "agent-diff",
+      "app": "t3code",
+      "screen": "agent-diff-A-03.png",
+      "problem": "The diff toolbar is a row of about ten small unlabelled icons; their meaning is not discoverable and they are under 24 px.",
+      "fix": "Group them under a view menu with labels, keep only 2–3 primary icons with tooltips and larger hit areas."
+    },
+    {
+      "judge": "j05",
+      "scenario": "agent-diff",
+      "app": "brulion",
+      "screen": "agent-diff-B-02.png",
+      "problem": "Stage and Revert… sit in the hunk header as plain text next to each other with no visual distinction between a safe and a destructive action.",
+      "fix": "Style Revert as a destructive secondary button and separate it from Stage."
+    },
+    {
+      "judge": "j05",
+      "scenario": "switcher",
+      "app": "obsidian",
+      "screen": "switcher-B-02.png",
+      "problem": "Raw HTML comments with review data ('<!--SR:!2026-12-04,4,250-->') show inside the note text.",
+      "fix": "Hide such metadata comments in the editing view, or show them as a small icon with a tooltip."
+    },
+    {
+      "judge": "j05",
+      "scenario": "switcher",
+      "app": "obsidian",
+      "screen": "switcher-B-01.png",
+      "problem": "Loose fuzzy matching lists 'assets/floor-plan.svg' and 'Home renovation plan.canvas' for 'span', which look like noise.",
+      "fix": "Rank contiguous matches and require a minimum match quality before listing scattered-letter hits."
+    },
+    {
+      "judge": "j05",
+      "scenario": "switcher",
+      "app": "obsidian",
+      "screen": "switcher-B-02.png",
+      "problem": "After opening, the file tree stays collapsed and nothing is selected, so the sidebar does not show where the note lives.",
+      "fix": "Reveal and highlight the active file in the tree when a note is opened."
+    },
+    {
+      "judge": "j05",
+      "scenario": "daily",
+      "app": "obsidian",
+      "screen": "daily-B-02.png",
+      "problem": "Opening today's note leaves no caret in the text, so the user must click at the end of the last line before writing.",
+      "fix": "Place the caret at the end of today's note (or on a new empty bullet) when it is opened from the daily-note command."
+    },
+    {
+      "judge": "j05",
+      "scenario": "daily",
+      "app": "brulion",
+      "screen": "daily-A-03.png",
+      "problem": "A red dot appears in the gutter beside the line being written with no label; colour is the only cue and its meaning (unsaved? current block?) is unclear.",
+      "fix": "Give the marker a tooltip and a shape or text cue, or drop it when the save state is shown elsewhere."
+    },
+    {
+      "judge": "j05",
+      "scenario": "daily",
+      "app": "obsidian",
+      "screen": "daily-B-03.png",
+      "problem": "The journal title is a raw ISO date '2026-12-04' and the tree does not show the journals folder opened, weakening orientation.",
+      "fix": "Show a friendly date title (weekday, month, 'Today') and reveal the file in the tree."
+    },
+    {
+      "judge": "j06",
+      "scenario": "keyboard",
+      "app": "obsidian",
+      "screen": "keyboard-A-01.png",
+      "problem": "The keyboard focus on the forward arrow is only a faint 1px grey box that barely stands out from the toolbar, so after Tab you cannot tell where you are.",
+      "fix": "Draw a 2px accent-coloured focus ring with an offset on every focusable control."
+    },
+    {
+      "judge": "j06",
+      "scenario": "keyboard",
+      "app": "obsidian",
+      "screen": "keyboard-A-04.png",
+      "problem": "There is no direct shortcut to today's journal: you open the palette and type 'daily'.",
+      "fix": "Bind a default shortcut (e.g. Ctrl+J) to open today's daily note."
+    },
+    {
+      "judge": "j06",
+      "scenario": "keyboard",
+      "app": "brulion",
+      "screen": "keyboard-B-02.png",
+      "problem": "A new page needs a modal with a note-mode choice, which slows a quick capture.",
+      "fix": "Create the page right away in the default mode and offer the mode switch inside the page."
+    },
+    {
+      "judge": "j06",
+      "scenario": "open-edit",
+      "app": "obsidian",
+      "screen": "open-edit-A-03.png",
+      "problem": "The cost table shows formula source (=[Price]*[Qty], =sum(above)) instead of results, so the table is useless as a reading view.",
+      "fix": "Evaluate the table formulas and show the values, revealing the formula only when the cell is edited."
+    },
+    {
+      "judge": "j06",
+      "scenario": "open-edit",
+      "app": "obsidian",
+      "screen": "open-edit-A-03.png",
+      "problem": "The typed text lands after the raw '^budget1' block id, which shows in the item as plain text. The note's own heading repeats the page title.",
+      "fix": "Hide block ids (or show them muted) and keep the caret at the end of the item before the id. Suppress a first heading that equals the title."
+    },
+    {
+      "judge": "j06",
+      "scenario": "open-edit",
+      "app": "brulion",
+      "screen": "open-edit-B-02.png",
+      "problem": "The properties are folded to 'Properties 2 · status: in progress', so the tags field is hidden one click away.",
+      "fix": "Show the tag chip next to the folded summary (it already shows at the top) or expand the properties when there are few."
+    },
+    {
+      "judge": "j06",
+      "scenario": "agent-switch",
+      "app": "t3code",
+      "screen": "agent-switch-A-01.png",
+      "problem": "A floating project/git popover sits in the top-right over an empty area, while the other thread shows a diff panel instead. The right side is inconsistent between threads.",
+      "fix": "Keep one right-panel state across threads (or remember it per user, not per thread) and dock the project info into the panel."
+    },
+    {
+      "judge": "j06",
+      "scenario": "agent-switch",
+      "app": "brulion",
+      "screen": "agent-switch-B-02.png",
+      "problem": "The thread title appears twice, in the window bar and in the breadcrumb just below, which wastes a row.",
+      "fix": "Keep the title in one place, e.g. the breadcrumb only, and use the top bar for global actions."
+    },
+    {
+      "judge": "j06",
+      "scenario": "agent-switch",
+      "app": "brulion",
+      "screen": "agent-switch-B-01.png",
+      "problem": "The selected thread in the sidebar has only a faint grey background, hard to tell from hover.",
+      "fix": "Raise the contrast of the selected row or add an accent bar on its left edge."
+    },
+    {
+      "judge": "j06",
+      "scenario": "settings",
+      "app": "obsidian",
+      "screen": "settings-A-03.png",
+      "problem": "The font-size slider is cut off at the bottom of the modal, and the editor is hidden behind the dialog, so the user cannot see what the change did.",
+      "fix": "Put font size near the top of Appearance and show a live preview line next to it (or let the dialog sit beside the editor)."
+    },
+    {
+      "judge": "j06",
+      "scenario": "settings",
+      "app": "t3code",
+      "screen": "settings-B-03.png",
+      "problem": "Making text larger takes a scroll past theme cards and many options, then a 12-20 px dropdown that covers the rows above.",
+      "fix": "Put a prominent text-size control at the top of Appearance with named steps instead of raw pixel values."
+    },
+    {
+      "judge": "j06",
+      "scenario": "settings",
+      "app": "brulion",
+      "screen": "settings-C-02.png",
+      "problem": "The first Appearance row is a 'New look' toggle described as a 'redesign in progress', jargon that competes with the real options.",
+      "fix": "Move the experimental switch to an 'Experiments' section, or label it in plain words below the theme controls."
+    },
+    {
+      "judge": "j06",
+      "scenario": "first-run",
+      "app": "t3code",
+      "screen": "first-run-C-05.png",
+      "problem": "After setup the user can type a first thread but cannot send it, because no provider is enabled: the first run ends in a dead end.",
+      "fix": "Make agent sign-in part of the first run, with a guided sign-in right in the composer, or offer a local or demo agent."
+    },
+    {
+      "judge": "j06",
+      "scenario": "first-run",
+      "app": "obsidian",
+      "screen": "first-run-B-03.png",
+      "problem": "After creating the vault the user lands on an empty 'New tab' with tiny buttons and no explanation, and the location had to be chosen in a system dialog.",
+      "fix": "Suggest a default vault location, and open a welcome note that explains the basics with the caret ready."
+    },
+    {
+      "judge": "j06",
+      "scenario": "first-run",
+      "app": "brulion",
+      "screen": "first-run-A-04.png",
+      "problem": "After a 4-step intro, a second 'Welcome to Brulion' screen appears with sync options and several ways to start.",
+      "fix": "Fold notebook choice into the last wizard step, so 'Choose a notebook' opens the suggested notebook right away."
+    },
+    {
+      "judge": "j06",
+      "scenario": "agent-stream",
+      "app": "t3code",
+      "screen": "agent-stream-A-01.png",
+      "problem": "The command approval is a tiny inline text link row ('Decline Approve More') in small type, easy to miss while the agent is blocked.",
+      "fix": "Show approvals as a bordered card with full-size primary and secondary buttons and keyboard shortcuts, and focus it."
+    },
+    {
+      "judge": "j06",
+      "scenario": "agent-stream",
+      "app": "t3code",
+      "screen": "agent-stream-A-03.png",
+      "problem": "The finished thread is still listed under 'Working 1' and has moved from the top of the sidebar to the bottom, which is misleading and disorienting.",
+      "fix": "Move the thread to 'Settled' when the turn ends, and keep its place in the list stable while it changes state."
+    },
+    {
+      "judge": "j06",
+      "scenario": "agent-stream",
+      "app": "brulion",
+      "screen": "agent-stream-B-02.png",
+      "problem": "The plan steps and the 'Read 1 file · edited 1 file' line are small grey text on a dark card, at the edge of comfortable contrast.",
+      "fix": "Raise the plan text to body size and contrast, and keep grey only for completed steps."
+    },
+    {
+      "judge": "j07",
+      "scenario": "theme",
+      "app": "t3code",
+      "screen": "theme-B-02.png",
+      "problem": "Searching 'theme' lists colour presets and a theme editor but no light/dark switch, so the user hits a dead end and detours through Settings.",
+      "fix": "Add 'Switch to light/dark color scheme' and 'Color scheme: System' commands to the palette, and match 'theme', 'light' and 'dark' to them."
+    },
+    {
+      "judge": "j07",
+      "scenario": "theme",
+      "app": "obsidian",
+      "screen": "theme-C-02.png",
+      "problem": "'theme' matches only 'Change theme…', and the light/dark toggle is found only by typing 'dark'.",
+      "fix": "Add 'theme', 'light' and 'appearance' as aliases for 'Toggle light/dark mode' and show it among the 'theme' results."
+    },
+    {
+      "judge": "j07",
+      "scenario": "theme",
+      "app": "brulion",
+      "screen": "theme-A-03.png",
+      "problem": "In light mode the sidebar's section label, the status bar and the palette's key hints are tiny light-grey text below AA contrast.",
+      "fix": "Darken secondary text in the light palette to at least 4.5:1 and raise it to 12 px."
+    },
+    {
+      "judge": "j07",
+      "scenario": "agent-switch",
+      "app": "t3code",
+      "screen": "agent-switch-A-01.png",
+      "problem": "A floating project/branch popover stays open over the chat area, competing with the answer and hiding where the conversation ends on the right.",
+      "fix": "Dock it into the header as a collapsible strip, or close it once the user switches threads."
+    },
+    {
+      "judge": "j07",
+      "scenario": "agent-switch",
+      "app": "t3code",
+      "screen": "agent-switch-A-02.png",
+      "problem": "Sidebar metadata ('pantry', 'now', 'nixos') is tiny low-contrast grey; the selected row differs only by a faint fill.",
+      "fix": "Raise secondary text contrast to AA and add a stronger selected indicator (accent bar or brighter fill)."
+    },
+    {
+      "judge": "j07",
+      "scenario": "agent-switch",
+      "app": "brulion",
+      "screen": "agent-switch-B-01.png",
+      "problem": "The empty Changes panel takes almost half the width for a thread with no changes.",
+      "fix": "Collapse the Changes panel to a narrow tab when the turn has no changes, giving the conversation the room."
+    },
+    {
+      "judge": "j07",
+      "scenario": "phone",
+      "app": "obsidian",
+      "screen": "phone-A-05.png",
+      "problem": "Search for 'paint' shows no matches, only 'Enter to create' over a blurred backdrop, with the query duplicated in a top and a bottom field. Yet the note just edited contains 'Paint'.",
+      "fix": "Show live full-text results under one search field (bottom, near the thumb) and keep 'create' as a secondary row."
+    },
+    {
+      "judge": "j07",
+      "scenario": "phone",
+      "app": "t3code",
+      "screen": "phone-C-02.png",
+      "problem": "Tapping the sidebar button gives no visible response, and the header icons are ~24 px, too small for touch.",
+      "fix": "Open a full-height drawer with the thread list on that tap, and make header targets at least 44 px."
+    },
+    {
+      "judge": "j07",
+      "scenario": "phone",
+      "app": "obsidian",
+      "screen": "phone-A-04.png",
+      "problem": "The table shows raw '=[Price]*[Qty]' formulas cut off at the right edge, and the edit appends text after the raw '^budget1' marker.",
+      "fix": "Render computed table values with horizontal scroll on narrow screens, and hide block-id markers while placing the caret before them."
+    },
+    {
+      "judge": "j07",
+      "scenario": "agent-start",
+      "app": "t3code",
+      "screen": "agent-start-B-02.png",
+      "problem": "New threads default to 'Full access', shown only as a tiny label under the composer. That is a risky default the user must remember to change.",
+      "fix": "Default to a supervised/ask-first mode, or show the access level as a visible toggle in the composer with a warning colour for full access."
+    },
+    {
+      "judge": "j07",
+      "scenario": "agent-start",
+      "app": "brulion",
+      "screen": "agent-start-A-03.png",
+      "problem": "An empty Changes panel and a prominent orange 'Publish…' button take half the screen before any work exists, pulling attention from the composer.",
+      "fix": "Hide the Changes panel and Publish until the thread has changes; centre the empty state and composer."
+    },
+    {
+      "judge": "j07",
+      "scenario": "agent-start",
+      "app": "brulion",
+      "screen": "agent-start-A-02.png",
+      "problem": "The empty-state explanation and composer meta ('Bench Agent · Bench Large', 'Ask first', 'Local', 'main') are tiny low-contrast text.",
+      "fix": "Raise these to 12–13 px with AA contrast."
+    },
+    {
+      "judge": "j07",
+      "scenario": "open-edit",
+      "app": "obsidian",
+      "screen": "open-edit-B-03.png",
+      "problem": "' Paint is ordered.' is inserted after the '^budget1' block id, so the id is no longer at the end of the item and the raw id is shown in reading text.",
+      "fix": "Hide block ids in the rendered/editing view and put the caret before the id when the user clicks the end of the item."
+    },
+    {
+      "judge": "j07",
+      "scenario": "open-edit",
+      "app": "obsidian",
+      "screen": "open-edit-B-02.png",
+      "problem": "The table shows raw formulas ('=[Price]*[Qty]', '=sum(above)') and the calc block is unrendered code.",
+      "fix": "Evaluate table formulas and calc blocks in the view, and show the source only while editing that cell or block."
+    },
+    {
+      "judge": "j07",
+      "scenario": "open-edit",
+      "app": "brulion",
+      "screen": "open-edit-A-03.png",
+      "problem": "The status bar ('Block 3 of 18 · 110 words…') and the '^budget1' marker are very small and dim.",
+      "fix": "Use 11–12 px text at AA contrast in the status bar."
+    },
+    {
+      "judge": "j07",
+      "scenario": "switcher",
+      "app": "obsidian",
+      "screen": "switcher-B-02.png",
+      "problem": "Raw '<!--SR:…-->' review metadata is shown inline in the rendered note.",
+      "fix": "Hide HTML comments and scheduling metadata in the rendered view."
+    },
+    {
+      "judge": "j07",
+      "scenario": "switcher",
+      "app": "obsidian",
+      "screen": "switcher-B-01.png",
+      "problem": "Fuzzy matching lists unrelated files that only share scattered letters with 'span'.",
+      "fix": "Rank contiguous and word-start matches first and drop weak scattered matches below a threshold."
+    },
+    {
+      "judge": "j07",
+      "scenario": "switcher",
+      "app": "brulion",
+      "screen": "switcher-A-01.png",
+      "problem": "The key-hint footer ('navigate', 'open', 'close') is tiny low-contrast text.",
+      "fix": "Raise the footer text size and contrast."
+    },
+    {
+      "judge": "j07",
+      "scenario": "daily",
+      "app": "obsidian",
+      "screen": "daily-A-02.png",
+      "problem": "Opening today's note leaves no caret, so the user must aim a click at the end of the last item.",
+      "fix": "Place the caret at the end of today's last item (or a new empty item) when the daily note opens."
+    },
+    {
+      "judge": "j07",
+      "scenario": "daily",
+      "app": "obsidian",
+      "screen": "daily-A-03.png",
+      "problem": "The sidebar does not reveal or highlight the open journal file, and the title is a bare '2026-12-04'.",
+      "fix": "Reveal the active file in the explorer and title journals with a readable date ('Friday, December 4, 2026 · Today')."
+    },
+    {
+      "judge": "j07",
+      "scenario": "daily",
+      "app": "brulion",
+      "screen": "daily-B-03.png",
+      "problem": "The reminder time label in the left margin and the 'Where to start?' context are tiny and dim.",
+      "fix": "Raise secondary text to AA contrast and at least 11–12 px."
+    },
+    {
+      "judge": "j08",
+      "scenario": "palette",
+      "app": "obsidian",
+      "screen": "palette-A-01.png",
+      "problem": "The empty palette lists every command alphabetically in small grey type, so common actions like New note are buried.",
+      "fix": "Open with recent and most-used commands first (New note, Open file...), grouped with headings and shortcut chips."
+    },
+    {
+      "judge": "j08",
+      "scenario": "palette",
+      "app": "t3code",
+      "screen": "palette-B-03.png",
+      "problem": "After creating a thread the sidebar still says 'No threads yet', so it is unclear that anything was created.",
+      "fix": "Show the draft thread in the sidebar immediately, selected, with a 'New thread' label."
+    },
+    {
+      "judge": "j08",
+      "scenario": "palette",
+      "app": "brulion",
+      "screen": "palette-C-01.png",
+      "problem": "The top search field advertises Ctrl O while the palette was opened with Ctrl K; two entry points with different hints look like two different features.",
+      "fix": "Unify the search field and command palette under one shortcut or label the field clearly as 'Search pages (Ctrl O)'."
+    },
+    {
+      "judge": "j08",
+      "scenario": "settings",
+      "app": "t3code",
+      "screen": "settings-C-04.png",
+      "problem": "After picking 18 px the page reflows and scrolls away from the Typography setting, so the confirmation of the new value is out of view.",
+      "fix": "Keep the changed row anchored in view after a reflow, and move text size near the top of Appearance."
+    },
+    {
+      "judge": "j08",
+      "scenario": "settings",
+      "app": "obsidian",
+      "screen": "settings-A-02.png",
+      "problem": "The Font size slider sits at the cut-off bottom of the modal, its description clipped, and its steps are large (16 to 23 in two clicks).",
+      "fix": "Move text size to the top of Appearance, show it fully, and offer named sizes or finer steps with a live preview."
+    },
+    {
+      "judge": "j08",
+      "scenario": "settings",
+      "app": "t3code",
+      "screen": "settings-C-03.png",
+      "problem": "A plain pixel dropdown (12-20 px) for a common accessibility setting requires a scroll and a long list.",
+      "fix": "Offer a short segmented control (Small/Normal/Large/Larger) at the top of Appearance."
+    },
+    {
+      "judge": "j08",
+      "scenario": "first-run",
+      "app": "t3code",
+      "screen": "first-run-C-05.png",
+      "problem": "The first thread cannot be sent: the composer only says 'Enable a provider in Settings', after the user already skipped the agent setup.",
+      "fix": "Make the sign-in step part of the first run's main path (or offer a local/demo agent) and show a clear inline 'Connect an agent to send' button in the composer."
+    },
+    {
+      "judge": "j08",
+      "scenario": "first-run",
+      "app": "obsidian",
+      "screen": "first-run-B-02.png",
+      "problem": "A new user must name a 'vault' and pick a location in a system dialog before seeing the app, with no default folder.",
+      "fix": "Pre-fill a default location (e.g. Documents/Notes) so Create works in one click, and explain 'vault' in plain words."
+    },
+    {
+      "judge": "j08",
+      "scenario": "first-run",
+      "app": "brulion",
+      "screen": "first-run-A-06.png",
+      "problem": "After the first note is typed, the empty-state block 'Your journal starts today' with Import notes remains, and the sidebar shows 'Pages 0'.",
+      "fix": "Hide the empty state once the day has content and count the journal correctly."
+    },
+    {
+      "judge": "j08",
+      "scenario": "agent-approve",
+      "app": "t3code",
+      "screen": "agent-approve-A-01.png",
+      "problem": "Approve and Decline are tiny inline text links of nearly equal weight under the command, far below a comfortable 24 px target and easy to overlook.",
+      "fix": "Render the approval as a card with a primary 'Approve' button, a secondary 'Decline', a keyboard shortcut and a short description of what the command does."
+    },
+    {
+      "judge": "j08",
+      "scenario": "agent-approve",
+      "app": "brulion",
+      "screen": "agent-approve-B-01.png",
+      "problem": "The thread name is shown twice (window header and breadcrumb), wasting vertical room above the conversation.",
+      "fix": "Keep only the breadcrumb (project / thread) or only the header title."
+    },
+    {
+      "judge": "j08",
+      "scenario": "link-backlinks",
+      "app": "obsidian",
+      "screen": "link-backlinks-A-04.png",
+      "problem": "Backlinks show raw wiki markup ([[Recipes#Grandma's apple pie]]) highlighted in yellow instead of rendered links.",
+      "fix": "Render backlink context like the editor does (link text, heading path), with only the match emphasised."
+    },
+    {
+      "judge": "j08",
+      "scenario": "link-backlinks",
+      "app": "obsidian",
+      "screen": "link-backlinks-A-03.png",
+      "problem": "The page title appears twice: the inline title and an H1 '# Recipes' with its raw '#' visible.",
+      "fix": "Hide the inline title when the first heading equals the file name, or render the H1 without the marker when the cursor is not on it."
+    },
+    {
+      "judge": "j08",
+      "scenario": "link-backlinks",
+      "app": "brulion",
+      "screen": "link-backlinks-B-01.png",
+      "problem": "'Create page \"Rec\"' is listed first while the existing match is the selected row, so the visual order and the Enter target disagree.",
+      "fix": "List the existing match first and put 'Create page' last."
+    },
+    {
+      "judge": "j08",
+      "scenario": "outline",
+      "app": "obsidian",
+      "screen": "outline-B-03.png",
+      "problem": "Moving an item up has no default shortcut; the user must open the palette and type 'move line up'.",
+      "fix": "Bind Alt+Up/Alt+Down (move line) by default and show the binding in the palette."
+    },
+    {
+      "judge": "j08",
+      "scenario": "outline",
+      "app": "brulion",
+      "screen": "outline-A-04.png",
+      "problem": "A collapsed item is marked only by a faint ring around the bullet; nothing says how many children are hidden.",
+      "fix": "Show a filled/ringed bullet with a child count or an ellipsis after the text."
+    },
+    {
+      "judge": "j08",
+      "scenario": "outline",
+      "app": "brulion",
+      "screen": "outline-A-03.png",
+      "problem": "An unlabelled red dot appears in the left margin beside the edited line, with no hint of what it means.",
+      "fix": "Give the margin marker a tooltip/legend or only show it with a label (e.g. 'unsaved')."
+    },
+    {
+      "judge": "j09",
+      "scenario": "keyboard",
+      "app": "obsidian",
+      "screen": "keyboard-B-01.png",
+      "problem": "After three Tabs the focus is only a thin grey outline around the forward-arrow button, nearly invisible on the dark toolbar, and it is unclear why focus went there.",
+      "fix": "Use a 2px accent focus ring with 3:1 contrast and start the Tab order in the sidebar or editor, not the history arrows."
+    },
+    {
+      "judge": "j09",
+      "scenario": "keyboard",
+      "app": "obsidian",
+      "screen": "keyboard-B-04.png",
+      "problem": "Opening today's journal by keyboard takes the switcher, a typed 'daily', Enter and Ctrl+End to reach the end.",
+      "fix": "Add a direct 'today's journal' shortcut that puts the caret on a new line at the end."
+    },
+    {
+      "judge": "j09",
+      "scenario": "keyboard",
+      "app": "brulion",
+      "screen": "keyboard-A-03.png",
+      "problem": "The Ctrl+N dialog asks for a note mode every time, and Enter-separated lines become paragraphs, not list items, so 'two items' is not a list.",
+      "fix": "Remember the last mode and skip the dialog, or start a bullet when a line follows a short title line or '- ' is typed."
+    },
+    {
+      "judge": "j09",
+      "scenario": "agent-diff",
+      "app": "t3code",
+      "screen": "agent-diff-B-02.png",
+      "problem": "The diff panel opens with the only changed file collapsed, so it takes another click to see any change; the toolbar is a dozen small icons without labels.",
+      "fix": "Expand the file automatically when the turn changed only one or a few files, and label or group the toolbar's view options."
+    },
+    {
+      "judge": "j09",
+      "scenario": "agent-diff",
+      "app": "brulion",
+      "screen": "agent-diff-A-02.png",
+      "problem": "Diff lines are plain monochrome text; the changed value is distinguished only by a faint row tint and a small '+'.",
+      "fix": "Add syntax highlighting and a stronger added-line colour or gutter bar."
+    },
+    {
+      "judge": "j09",
+      "scenario": "agent-diff",
+      "app": "t3code",
+      "screen": "agent-diff-B-03.png",
+      "problem": "'More unchanged context may be available' and the tiny grey hunk-header text are low-contrast and vague.",
+      "fix": "Show '8 unchanged lines' as a clear expand control with readable contrast."
+    },
+    {
+      "judge": "j09",
+      "scenario": "agent-terminal",
+      "app": "t3code",
+      "screen": "agent-terminal-A-02.png",
+      "problem": "The terminal has no header or tab name, and its text starts at the panel's very edge; it is not clear which shell or folder this is or how to close it.",
+      "fix": "Add a tab strip with the shell's name and a close button, and inner padding."
+    },
+    {
+      "judge": "j09",
+      "scenario": "agent-terminal",
+      "app": "brulion",
+      "screen": "agent-terminal-B-02.png",
+      "problem": "The dark red 'modified: pantry/units.py' text has weak contrast on black.",
+      "fix": "Use a lighter red in the terminal's ANSI palette for dark backgrounds."
+    },
+    {
+      "judge": "j09",
+      "scenario": "agent-terminal",
+      "app": "t3code",
+      "screen": "agent-terminal-A-01.png",
+      "problem": "The terminal's controls are four tiny unlabelled icons (split, new, trash) with no visible hover labels.",
+      "fix": "Enlarge the targets to 24 px or more and give them tooltips or labels."
+    },
+    {
+      "judge": "j09",
+      "scenario": "tasks",
+      "app": "obsidian",
+      "screen": "tasks-A-01.png",
+      "problem": "The search reports '14 results' and 'No matches found.' at the same time, and the typed query became 'task-todo:path:'.",
+      "fix": "Don't let autocomplete append an operator on Enter, make the count and the list agree, and add a real task view."
+    },
+    {
+      "judge": "j09",
+      "scenario": "tasks",
+      "app": "obsidian",
+      "screen": "tasks-A-01.png",
+      "problem": "There is no calendar at all, so the task's second half cannot be done.",
+      "fix": "Provide a calendar view of dated tasks and journal days."
+    },
+    {
+      "judge": "j09",
+      "scenario": "tasks",
+      "app": "brulion",
+      "screen": "tasks-B-02.png",
+      "problem": "Calendar entries are tiny, truncated grey chips ('Water the pl...', '+2 more') that are hard to read.",
+      "fix": "Raise the chip text size and contrast and show full titles on hover or in the day sidebar."
+    },
+    {
+      "judge": "j09",
+      "scenario": "search",
+      "app": "obsidian",
+      "screen": "search-A-02.png",
+      "problem": "The opened note's table shows '=[Price]*[Qty]' and '=sum(above)' as raw text instead of totals, and the match is not highlighted.",
+      "fix": "Render the computed values and scroll to and highlight the clicked match."
+    },
+    {
+      "judge": "j09",
+      "scenario": "search",
+      "app": "obsidian",
+      "screen": "search-A-01.png",
+      "problem": "The result snippets show raw Markdown table pipes, wiki-link brackets and task syntax.",
+      "fix": "Render snippets as inline text (links as names, tables as 'Paint (gallon) · 45 · 6')."
+    },
+    {
+      "judge": "j09",
+      "scenario": "search",
+      "app": "brulion",
+      "screen": "search-B-02.png",
+      "problem": "The current match is shown as a thick mustard frame around the whole table, so the word 'paint' itself is hard to find.",
+      "fix": "Highlight only the matched text in the cell, with a lighter outline on the block if needed."
+    },
+    {
+      "judge": "j09",
+      "scenario": "agent-stream",
+      "app": "t3code",
+      "screen": "agent-stream-A-01.png",
+      "problem": "The approval request is a line of small text links under the command; a waiting agent is easy to overlook.",
+      "fix": "Show a distinct approval card with real buttons and keyboard shortcuts, and focus it."
+    },
+    {
+      "judge": "j09",
+      "scenario": "agent-stream",
+      "app": "t3code",
+      "screen": "agent-stream-A-01.png",
+      "problem": "The plan is collapsed to 'Tasks 2/3 · Run the tests', so the user cannot see which steps remain without expanding it.",
+      "fix": "Show the plan's steps with their states while the turn is running."
+    },
+    {
+      "judge": "j09",
+      "scenario": "agent-stream",
+      "app": "brulion",
+      "screen": "agent-stream-B-01.png",
+      "problem": "The plan steps and tool-call rows use small, low-contrast grey text.",
+      "fix": "Raise the step text to body size and contrast, keeping only finished steps dimmed."
+    }
+  ]
+}

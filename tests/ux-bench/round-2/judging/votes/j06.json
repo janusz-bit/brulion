@@ -1,0 +1,108 @@
+[
+  {
+    "scenario": "keyboard",
+    "scores": {
+      "A": {"hierarchy": 6, "consistency": 7, "clarity": 6, "navigation": 7, "efficiency": 6, "feedback": 6, "accessibility": 4, "aesthetics": 6, "onboarding": null, "mobile": null},
+      "B": {"hierarchy": 8, "consistency": 7, "clarity": 8, "navigation": 8, "efficiency": 8, "feedback": 8, "accessibility": 8, "aesthetics": 8, "onboarding": null, "mobile": null}
+    },
+    "reasons": {
+      "A": "The whole task works by keyboard and the selected 'Untitled' title is quick to overwrite (02). But after three Tabs the focus sits on the forward arrow, marked only by a faint grey box that is easy to miss (01). Getting to today's journal takes the palette and a typed 'daily' (steps 11-13). The followed note shows only a '1 backlink' count in the status bar.",
+      "B": "The focus ring after Tab is a clear blue outline on 'Calendar' (01). Ctrl+J goes straight to today's journal with the caret ready, so it needs 3 fewer steps than A. The followed note lists the journal under 'Linked references', so the link is confirmed in place (06). The weak points: Ctrl+N opens a modal that asks about the note mode, an extra decision (02), and the raw '[[Groceries]]' stays visible while editing (05)."
+    },
+    "best": "B",
+    "worst_problems": [
+      {"app": "A", "screen": "keyboard-A-01.png", "problem": "The keyboard focus on the forward arrow is only a faint 1px grey box that barely stands out from the toolbar, so after Tab you cannot tell where you are.", "fix": "Draw a 2px accent-coloured focus ring with an offset on every focusable control."},
+      {"app": "A", "screen": "keyboard-A-04.png", "problem": "There is no direct shortcut to today's journal: you open the palette and type 'daily'.", "fix": "Bind a default shortcut (e.g. Ctrl+J) to open today's daily note."},
+      {"app": "B", "screen": "keyboard-B-02.png", "problem": "A new page needs a modal with a note-mode choice, which slows a quick capture.", "fix": "Create the page right away in the default mode and offer the mode switch inside the page."}
+    ]
+  },
+  {
+    "scenario": "open-edit",
+    "scores": {
+      "A": {"hierarchy": 5, "consistency": 6, "clarity": 4, "navigation": 8, "efficiency": 8, "feedback": 5, "accessibility": 7, "aesthetics": 5, "onboarding": null, "mobile": null},
+      "B": {"hierarchy": 9, "consistency": 8, "clarity": 9, "navigation": 8, "efficiency": 8, "feedback": 8, "accessibility": 7, "aesthetics": 9, "onboarding": null, "mobile": null}
+    },
+    "reasons": {
+      "A": "Opening the note is direct, and the breadcrumb and sidebar selection show where you are. The page itself is noisy (02/03). The title appears twice ('Home renovation' and '# Home renovation'), and a technical 'brulion: outline' property is visible. The table shows raw formulas '=[Price]*[Qty]' and '=sum(above)' instead of values. The typed sentence lands after the raw '^budget1' block id.",
+      "B": "The note is rendered fully (02/03): the table and the calculation block show their computed values, and the properties are folded into one line. The sentence is inserted before the '^budget1' id, which stays muted. The caret line is marked by an accent dot, and the status bar shows 'Block 3 of 18'. Very little is weak here; the serif body and its spacing read well."
+    },
+    "best": "B",
+    "worst_problems": [
+      {"app": "A", "screen": "open-edit-A-03.png", "problem": "The cost table shows formula source (=[Price]*[Qty], =sum(above)) instead of results, so the table is useless as a reading view.", "fix": "Evaluate the table formulas and show the values, revealing the formula only when the cell is edited."},
+      {"app": "A", "screen": "open-edit-A-03.png", "problem": "The typed text lands after the raw '^budget1' block id, which shows in the item as plain text. The note's own heading repeats the page title.", "fix": "Hide block ids (or show them muted) and keep the caret at the end of the item before the id. Suppress a first heading that equals the title."},
+      {"app": "B", "screen": "open-edit-B-02.png", "problem": "The properties are folded to 'Properties 2 · status: in progress', so the tags field is hidden one click away.", "fix": "Show the tag chip next to the folded summary (it already shows at the top) or expand the properties when there are few."}
+    ]
+  },
+  {
+    "scenario": "agent-switch",
+    "scores": {
+      "A": {"hierarchy": 8, "consistency": 6, "clarity": 7, "navigation": 7, "efficiency": 9, "feedback": 7, "accessibility": 7, "aesthetics": 8, "onboarding": null, "mobile": null},
+      "B": {"hierarchy": 7, "consistency": 8, "clarity": 7, "navigation": 8, "efficiency": 9, "feedback": 8, "accessibility": 7, "aesthetics": 7, "onboarding": null, "mobile": null}
+    },
+    "reasons": {
+      "A": "The answer column is clean and well spaced, and the selected thread card is clearly highlighted (01/02). The right side changes from thread to thread: one shows a floating project popover over empty space (01), the other a diff panel (02). The composer also gains a 'Supervised' chip in one thread and not the other, so the surroundings shift as you switch.",
+      "B": "The layout stays stable between threads: the same Changes panel, with a useful 'No changes in this turn' empty state (01). The summary line 'Worked for 18 s · Read 1 file · edited 1 file · ran 1 command' tells what happened (02). The thread title is shown twice (top bar and breadcrumb), and the dense icon rail plus tree sidebar add chrome. The selected thread's highlight is subtle."
+    },
+    "best": "B",
+    "worst_problems": [
+      {"app": "A", "screen": "agent-switch-A-01.png", "problem": "A floating project/git popover sits in the top-right over an empty area, while the other thread shows a diff panel instead. The right side is inconsistent between threads.", "fix": "Keep one right-panel state across threads (or remember it per user, not per thread) and dock the project info into the panel."},
+      {"app": "B", "screen": "agent-switch-B-02.png", "problem": "The thread title appears twice, in the window bar and in the breadcrumb just below, which wastes a row.", "fix": "Keep the title in one place, e.g. the breadcrumb only, and use the top bar for global actions."},
+      {"app": "B", "screen": "agent-switch-B-01.png", "problem": "The selected thread in the sidebar has only a faint grey background, hard to tell from hover.", "fix": "Raise the contrast of the selected row or add an accent bar on its left edge."}
+    ]
+  },
+  {
+    "scenario": "settings",
+    "scores": {
+      "A": {"hierarchy": 7, "consistency": 8, "clarity": 6, "navigation": 7, "efficiency": 7, "feedback": 4, "accessibility": 6, "aesthetics": 7, "onboarding": null, "mobile": null},
+      "B": {"hierarchy": 7, "consistency": 7, "clarity": 6, "navigation": 8, "efficiency": 5, "feedback": 8, "accessibility": 6, "aesthetics": 8, "onboarding": null, "mobile": null},
+      "C": {"hierarchy": 8, "consistency": 8, "clarity": 8, "navigation": 8, "efficiency": 9, "feedback": 9, "accessibility": 7, "aesthetics": 8, "onboarding": null, "mobile": null}
+    },
+    "reasons": {
+      "A": "The shortcut opens settings and Appearance is easy to find. The font size slider sits at the very bottom of the modal, half cut off (02/03). It also jumps from 16 to 23 on 'two steps', and the modal covers the editor, so the change has no visible effect. The settings list is long and plugin-heavy.",
+      "B": "The settings are well organised with a breadcrumb, and after choosing 18 px the whole dialog visibly grows (04). The control is buried: you scroll past themes and many interface options to 'Typography' and open a 12-20 px dropdown (03), five steps in all. The dropdown overlaps the rows above it.",
+      "C": "Text size is a segmented Small/Normal/Large/Larger control near the top of Appearance. One click makes the whole app grow at once (03), in three steps with clear labels. The 'New look: The redesign in progress…' toggle at the top is internal-sounding and competes with the real options."
+    },
+    "best": "C",
+    "worst_problems": [
+      {"app": "A", "screen": "settings-A-03.png", "problem": "The font-size slider is cut off at the bottom of the modal, and the editor is hidden behind the dialog, so the user cannot see what the change did.", "fix": "Put font size near the top of Appearance and show a live preview line next to it (or let the dialog sit beside the editor)."},
+      {"app": "B", "screen": "settings-B-03.png", "problem": "Making text larger takes a scroll past theme cards and many options, then a 12-20 px dropdown that covers the rows above.", "fix": "Put a prominent text-size control at the top of Appearance with named steps instead of raw pixel values."},
+      {"app": "C", "screen": "settings-C-02.png", "problem": "The first Appearance row is a 'New look' toggle described as a 'redesign in progress', jargon that competes with the real options.", "fix": "Move the experimental switch to an 'Experiments' section, or label it in plain words below the theme controls."}
+    ]
+  },
+  {
+    "scenario": "first-run",
+    "scores": {
+      "A": {"hierarchy": 8, "consistency": 8, "clarity": 7, "navigation": 8, "efficiency": 6, "feedback": 8, "accessibility": 7, "aesthetics": 8, "onboarding": 8, "mobile": null},
+      "B": {"hierarchy": 7, "consistency": 7, "clarity": 6, "navigation": 6, "efficiency": 5, "feedback": 5, "accessibility": 6, "aesthetics": 6, "onboarding": 5, "mobile": null},
+      "C": {"hierarchy": 7, "consistency": 7, "clarity": 5, "navigation": 6, "efficiency": 3, "feedback": 4, "accessibility": 5, "aesthetics": 7, "onboarding": 2, "mobile": null}
+    },
+    "reasons": {
+      "A": "The 4-step wizard has a progress indicator, a Back button and Skip, and a folder is already suggested, so the user reaches today's journal with the caret on the first line (06). The empty journal has a clear empty state that explains what to write. The run is long: three wizard screens and then a second 'Welcome to Brulion' start screen (04). Question 4 asks about journal file names and the first day of the week before the user has written anything.",
+      "B": "The start screen is short and the choices are clear. Creating a vault needs a name plus a trip through the system folder dialog (3 estimated steps). The user then lands in an empty 'New tab' with three small buttons (03), and the first note is called 'Untitled' (04). Nothing explains what the app does or how notes are organised.",
+      "C": "The welcome screen states its purpose. You must either sign in to an agent or take a low-contrast 'Start without an agent' link, and the blue 'Start' button looks disabled (01). Adding a project means typing a 94-character path. The composer then says 'Enable a provider in Settings to send a message' (04), so the first thread can be typed but not sent: a dead end."
+    },
+    "best": "A",
+    "worst_problems": [
+      {"app": "C", "screen": "first-run-C-05.png", "problem": "After setup the user can type a first thread but cannot send it, because no provider is enabled: the first run ends in a dead end.", "fix": "Make agent sign-in part of the first run, with a guided sign-in right in the composer, or offer a local or demo agent."},
+      {"app": "B", "screen": "first-run-B-03.png", "problem": "After creating the vault the user lands on an empty 'New tab' with tiny buttons and no explanation, and the location had to be chosen in a system dialog.", "fix": "Suggest a default vault location, and open a welcome note that explains the basics with the caret ready."},
+      {"app": "A", "screen": "first-run-A-04.png", "problem": "After a 4-step intro, a second 'Welcome to Brulion' screen appears with sync options and several ways to start.", "fix": "Fold notebook choice into the last wizard step, so 'Choose a notebook' opens the suggested notebook right away."}
+    ]
+  },
+  {
+    "scenario": "agent-stream",
+    "scores": {
+      "A": {"hierarchy": 7, "consistency": 6, "clarity": 7, "navigation": 5, "efficiency": null, "feedback": 5, "accessibility": 5, "aesthetics": 7, "onboarding": null, "mobile": null},
+      "B": {"hierarchy": 8, "consistency": 8, "clarity": 8, "navigation": 8, "efficiency": null, "feedback": 9, "accessibility": 8, "aesthetics": 8, "onboarding": null, "mobile": null}
+    },
+    "reasons": {
+      "A": "The streaming answer reads cleanly, with a 'Working for 4s' timer and a compact activity list (01/02). The approval request is just a small 'Waiting for approval · Decline Approve More' text row under the command, easy to overlook (01). The plan is squeezed to 'Tasks 2/3'. The current thread jumps from the top of the sidebar to a 'Working' group at the bottom and is still listed there after the answer is done (03).",
+      "B": "Every stage is visible (01-03). The plan shows checkmarks per step ('Plan: 2 of 3 done'). The approval is a prominent card with 'Allow once / Always allow / Reject' and numbered shortcuts. A collapsed 'Worked for 18 s · Read 1 file · edited 1 file · ran 1 command' summary appears at the end, and the Changes panel lists the edited file. The sidebar keeps the thread in place and marks it 'Approve'. The plan's grey text is fairly small."
+    },
+    "best": "B",
+    "worst_problems": [
+      {"app": "A", "screen": "agent-stream-A-01.png", "problem": "The command approval is a tiny inline text link row ('Decline Approve More') in small type, easy to miss while the agent is blocked.", "fix": "Show approvals as a bordered card with full-size primary and secondary buttons and keyboard shortcuts, and focus it."},
+      {"app": "A", "screen": "agent-stream-A-03.png", "problem": "The finished thread is still listed under 'Working 1' and has moved from the top of the sidebar to the bottom, which is misleading and disorienting.", "fix": "Move the thread to 'Settled' when the turn ends, and keep its place in the list stable while it changes state."},
+      {"app": "B", "screen": "agent-stream-B-02.png", "problem": "The plan steps and the 'Read 1 file · edited 1 file' line are small grey text on a dark card, at the edge of comfortable contrast.", "fix": "Raise the plan text to body size and contrast, and keep grey only for completed steps."}
+    ]
+  }
+]

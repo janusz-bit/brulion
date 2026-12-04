@@ -1,0 +1,109 @@
+[
+  {
+    "scenario": "palette",
+    "scores": {
+      "A": {"hierarchy": 5, "consistency": 7, "clarity": 5, "navigation": 7, "efficiency": 7, "feedback": 6, "accessibility": 5, "aesthetics": 5, "onboarding": null, "mobile": null},
+      "B": {"hierarchy": 8, "consistency": 8, "clarity": 8, "navigation": 7, "efficiency": 9, "feedback": 7, "accessibility": 6, "aesthetics": 8, "onboarding": null, "mobile": null},
+      "C": {"hierarchy": 8, "consistency": 8, "clarity": 8, "navigation": 8, "efficiency": 7, "feedback": 9, "accessibility": 7, "aesthetics": 8, "onboarding": null, "mobile": null}
+    },
+    "reasons": {
+      "A": "The palette opens on a long alphabetical wall of small grey commands (Add alias, Add cursor above...) with nothing prioritised (A1); filtering works and the new note's title is pre-selected for renaming (A3). No confirmation besides the sidebar entry, and text is small throughout.",
+      "B": "Three steps: the palette opens with the relevant actions on top, grouped, with shortcuts and a key legend (B1/B2), and Enter lands in a clear 'What should we build in pantry?' composer (B3). The backdrop is dimmed almost to black so context disappears, and the new thread is not visible in the sidebar ('No threads yet') until a message is sent.",
+      "C": "Grouped palette with icons, hints ('Shift+Enter: choose its folder and mode') and shortcut chips (C1/C2); the new page opens with the title field focused and ringed (C3) and a toast confirms 'Renamed to \"Ideas\"' (C4). The opening list leads with journal items instead of creation, and the search bar shows Ctrl O while the palette uses Ctrl K, which is slightly confusing."
+    },
+    "best": "C",
+    "worst_problems": [
+      {"app": "A", "screen": "palette-A-01.png", "problem": "The empty palette lists every command alphabetically in small grey type, so common actions like New note are buried.", "fix": "Open with recent and most-used commands first (New note, Open file...), grouped with headings and shortcut chips."},
+      {"app": "B", "screen": "palette-B-03.png", "problem": "After creating a thread the sidebar still says 'No threads yet', so it is unclear that anything was created.", "fix": "Show the draft thread in the sidebar immediately, selected, with a 'New thread' label."},
+      {"app": "C", "screen": "palette-C-01.png", "problem": "The top search field advertises Ctrl O while the palette was opened with Ctrl K; two entry points with different hints look like two different features.", "fix": "Unify the search field and command palette under one shortcut or label the field clearly as 'Search pages (Ctrl O)'."}
+    ]
+  },
+  {
+    "scenario": "settings",
+    "scores": {
+      "A": {"hierarchy": 6, "consistency": 7, "clarity": 6, "navigation": 7, "efficiency": 7, "feedback": 6, "accessibility": 5, "aesthetics": 6, "onboarding": null, "mobile": null},
+      "B": {"hierarchy": 9, "consistency": 9, "clarity": 9, "navigation": 9, "efficiency": 9, "feedback": 9, "accessibility": 8, "aesthetics": 9, "onboarding": null, "mobile": null},
+      "C": {"hierarchy": 7, "consistency": 7, "clarity": 6, "navigation": 7, "efficiency": 5, "feedback": 4, "accessibility": 6, "aesthetics": 7, "onboarding": null, "mobile": null}
+    },
+    "reasons": {
+      "A": "A modal settings window with a two-level sidebar; Appearance shows the Font size slider only at the very bottom edge, half cut off (A2), and two clicks jumped it from 16 to 23, a big unexplained jump (A3). Small type and a cramped modal make reading effortful.",
+      "B": "Settings open as a full page with a clear title; Appearance shows 'Text size: Small / Normal / Large / Larger' as a segmented control right in view (B2), and after one click the whole interface visibly grows with Large highlighted (B3). The best direct mapping of the task to a control.",
+      "C": "Attractive settings with breadcrumbs, but the font size lives far down under Typography and needs a scroll plus a dropdown of pixel values (C3); after choosing 18 px the view reflows and the Typography row is no longer visible (C4), so the user cannot see the chosen value. No keyboard shortcut was used to open settings."
+    },
+    "best": "B",
+    "worst_problems": [
+      {"app": "C", "screen": "settings-C-04.png", "problem": "After picking 18 px the page reflows and scrolls away from the Typography setting, so the confirmation of the new value is out of view.", "fix": "Keep the changed row anchored in view after a reflow, and move text size near the top of Appearance."},
+      {"app": "A", "screen": "settings-A-02.png", "problem": "The Font size slider sits at the cut-off bottom of the modal, its description clipped, and its steps are large (16 to 23 in two clicks).", "fix": "Move text size to the top of Appearance, show it fully, and offer named sizes or finer steps with a live preview."},
+      {"app": "C", "screen": "settings-C-03.png", "problem": "A plain pixel dropdown (12-20 px) for a common accessibility setting requires a scroll and a long list.", "fix": "Offer a short segmented control (Small/Normal/Large/Larger) at the top of Appearance."}
+    ]
+  },
+  {
+    "scenario": "first-run",
+    "scores": {
+      "A": {"hierarchy": 8, "consistency": 8, "clarity": 7, "navigation": 8, "efficiency": 7, "feedback": 7, "accessibility": 7, "aesthetics": 8, "onboarding": 8, "mobile": null},
+      "B": {"hierarchy": 6, "consistency": 7, "clarity": 6, "navigation": 6, "efficiency": 5, "feedback": 5, "accessibility": 5, "aesthetics": 6, "onboarding": 5, "mobile": null},
+      "C": {"hierarchy": 7, "consistency": 7, "clarity": 5, "navigation": 6, "efficiency": 4, "feedback": 4, "accessibility": 5, "aesthetics": 7, "onboarding": 3, "mobile": null}
+    },
+    "reasons": {
+      "A": "A stepped intro with progress dots, clear titles and sensible defaults (language, look, notes style) followed by a start screen that explains what the app is and pre-fills a folder (A4); one click lands in today's journal with an inviting 'What's on today? Click to start writing.' (A5). It is long (4 intro steps before any notes), and after typing the empty state 'Your journal starts today' stays below the note and 'Pages 0' is shown beside a Journal entry (A6).",
+      "B": "Minimal vault chooser (B1) but it immediately asks for a vault name and a location through the system folder dialog (B2), three steps estimated; then an empty 'New tab' with three small buttons (B3) and the note is still titled 'Untitled' with the text in the body (B4). Nothing explains what the app is or what a vault is.",
+      "C": "Opens on an agent setup screen where both agents are 'Not authenticated' (C1); starting without one leads to 'What should we work on?' and adding a project required typing a 94-character path (C3). The final composer says 'Enable a provider in Settings to send a message' (C4/C5), so the first thread cannot actually be sent: the user is not at useful work."
+    },
+    "best": "A",
+    "worst_problems": [
+      {"app": "C", "screen": "first-run-C-05.png", "problem": "The first thread cannot be sent: the composer only says 'Enable a provider in Settings', after the user already skipped the agent setup.", "fix": "Make the sign-in step part of the first run's main path (or offer a local/demo agent) and show a clear inline 'Connect an agent to send' button in the composer."},
+      {"app": "B", "screen": "first-run-B-02.png", "problem": "A new user must name a 'vault' and pick a location in a system dialog before seeing the app, with no default folder.", "fix": "Pre-fill a default location (e.g. Documents/Notes) so Create works in one click, and explain 'vault' in plain words."},
+      {"app": "A", "screen": "first-run-A-06.png", "problem": "After the first note is typed, the empty-state block 'Your journal starts today' with Import notes remains, and the sidebar shows 'Pages 0'.", "fix": "Hide the empty state once the day has content and count the journal correctly."}
+    ]
+  },
+  {
+    "scenario": "agent-approve",
+    "scores": {
+      "A": {"hierarchy": 5, "consistency": 7, "clarity": 6, "navigation": 8, "efficiency": 7, "feedback": 6, "accessibility": 3, "aesthetics": 7, "onboarding": null, "mobile": null},
+      "B": {"hierarchy": 9, "consistency": 8, "clarity": 8, "navigation": 8, "efficiency": 9, "feedback": 8, "accessibility": 9, "aesthetics": 8, "onboarding": null, "mobile": null}
+    },
+    "reasons": {
+      "A": "The pending command is one line of small text with 'Waiting for approval · Decline Approve More' as tiny inline text links (A1); Approve is distinguished from Decline only by slightly brighter weight. The sidebar's 'Approval' badge and the breadcrumb help locate the thread, but the decision itself is easy to miss and a small target.",
+      "B": "A dedicated, outlined card 'Bench Agent wants to run a command' shows the purpose, the exact command and expandable details, with a large accent 'Allow once' button and numbered key hints 1/2/3 (B1). The plan with ticked steps and the Changes panel give context; the header title and the breadcrumb repeat the same thread name."
+    },
+    "best": "B",
+    "worst_problems": [
+      {"app": "A", "screen": "agent-approve-A-01.png", "problem": "Approve and Decline are tiny inline text links of nearly equal weight under the command, far below a comfortable 24 px target and easy to overlook.", "fix": "Render the approval as a card with a primary 'Approve' button, a secondary 'Decline', a keyboard shortcut and a short description of what the command does."},
+      {"app": "B", "screen": "agent-approve-B-01.png", "problem": "The thread name is shown twice (window header and breadcrumb), wasting vertical room above the conversation.", "fix": "Keep only the breadcrumb (project / thread) or only the header title."}
+    ]
+  },
+  {
+    "scenario": "link-backlinks",
+    "scores": {
+      "A": {"hierarchy": 6, "consistency": 7, "clarity": 5, "navigation": 7, "efficiency": 7, "feedback": 7, "accessibility": 5, "aesthetics": 6, "onboarding": null, "mobile": null},
+      "B": {"hierarchy": 8, "consistency": 8, "clarity": 9, "navigation": 8, "efficiency": 8, "feedback": 8, "accessibility": 7, "aesthetics": 9, "onboarding": null, "mobile": null}
+    },
+    "reasons": {
+      "A": "Link suggestions show the match with highlighted letters and helpful hints (A1), and following the link works by keyboard; but the page shows the title twice (filename 'Recipes' and the '# Recipes' heading with raw '#' at the cursor, A3), and the backlinks panel needs a mouse click on a small icon and shows raw markup like [[Recipes#Pancakes|pancakes]] in yellow highlight (A4).",
+      "B": "Suggestions offer 'Recipes' plus 'Create page \"Rec\"' (B1); the inserted link renders as a link (B2); Ctrl+\\ opens a Context panel with an outline, backlinks rendered as text with live links grouped by page with counts, and a local graph (B4). The default highlighted suggestion is not the first row, and the suggestion pop-up covers the next day's heading."
+    },
+    "best": "B",
+    "worst_problems": [
+      {"app": "A", "screen": "link-backlinks-A-04.png", "problem": "Backlinks show raw wiki markup ([[Recipes#Grandma's apple pie]]) highlighted in yellow instead of rendered links.", "fix": "Render backlink context like the editor does (link text, heading path), with only the match emphasised."},
+      {"app": "A", "screen": "link-backlinks-A-03.png", "problem": "The page title appears twice: the inline title and an H1 '# Recipes' with its raw '#' visible.", "fix": "Hide the inline title when the first heading equals the file name, or render the H1 without the marker when the cursor is not on it."},
+      {"app": "B", "screen": "link-backlinks-B-01.png", "problem": "'Create page \"Rec\"' is listed first while the existing match is the selected row, so the visual order and the Enter target disagree.", "fix": "List the existing match first and put 'Create page' last."}
+    ]
+  },
+  {
+    "scenario": "outline",
+    "scores": {
+      "A": {"hierarchy": 8, "consistency": 8, "clarity": 8, "navigation": 8, "efficiency": 8, "feedback": 7, "accessibility": 7, "aesthetics": 8, "onboarding": null, "mobile": null},
+      "B": {"hierarchy": 5, "consistency": 7, "clarity": 6, "navigation": 7, "efficiency": 4, "feedback": 6, "accessibility": 5, "aesthetics": 5, "onboarding": null, "mobile": null}
+    },
+    "reasons": {
+      "A": "A real outliner: the new sub-item lands under 'Dinner idea' with a guide line, Alt+Up moves it above its sibling directly (A3), and the fold arrow collapses the block, leaving a ringed bullet and a chevron (A4). The collapsed state is subtle (no count of hidden items), and an unexplained red dot appears in the left margin while editing.",
+      "B": "Adding the sub-item works, but moving it needs the command palette and typing 'move line up' because there is no default key (notes), a detour for a basic outline action. Bullets are tiny and low-contrast and the type is small (B1); the collapsed block shows an ellipsis '…' and a chevron, which is clear (B4)."
+    },
+    "best": "A",
+    "worst_problems": [
+      {"app": "B", "screen": "outline-B-03.png", "problem": "Moving an item up has no default shortcut; the user must open the palette and type 'move line up'.", "fix": "Bind Alt+Up/Alt+Down (move line) by default and show the binding in the palette."},
+      {"app": "A", "screen": "outline-A-04.png", "problem": "A collapsed item is marked only by a faint ring around the bullet; nothing says how many children are hidden.", "fix": "Show a filled/ringed bullet with a child count or an ellipsis after the text."},
+      {"app": "A", "screen": "outline-A-03.png", "problem": "An unlabelled red dot appears in the left margin beside the edited line, with no hint of what it means.", "fix": "Give the margin marker a tooltip/legend or only show it with a label (e.g. 'unsaved')."}
+    ]
+  }
+]
