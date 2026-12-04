@@ -7,8 +7,9 @@ answers.
 Each script is a page (Polish text, emoji, combining marks, nested lists, tasks, headings, code
 fences, quotes, tables, frontmatter), a block to start editing in at a UTF-16 position, and 1–25
 tokens of Vim keys (motions, operators, text objects, visual modes, counts, registers, macros, Ex
-commands, insert-mode typing); half of them keep the registers the scripts before them left. The
-oracle (tests/oracle/vim.cpp) runs them through the real
+commands, insert-mode typing); half of them keep the registers the scripts before them left, a
+third run in source mode (the page's text in the source TextEdit). Run it inside `nix develop`
+(the oracle's TextEdit needs QtQuick's QML). The oracle (tests/oracle/vim.cpp) runs them through the real
 VimSession + PageController + FakeEditorHost (TZ=UTC, offscreen); every output line is
 "<script hex>\t<answer hex>" — tests/vim_oracle.rs replays the scripts and compares each token's
 dump (the page's text, the caret, the mode, the message, the selected rows) and the text after `u`
@@ -70,6 +71,17 @@ def utf16_len(s):
     return len(s.encode("utf-16-le")) // 2
 
 
+def char_start(text, units):
+    """The UTF-16 position of the character `units` is in (never inside a surrogate pair)."""
+    seen = 0
+    for c in text:
+        n = 2 if ord(c) > 0xFFFF else 1
+        if seen + n > units:
+            return seen
+        seen += n
+    return seen
+
+
 def script(rng, first):
     content = page(rng)
     row = rng.randint(-1, 6)
@@ -77,7 +89,11 @@ def script(rng, first):
     keys = [rng.choice(TOKENS) for _ in range(rng.randint(1, 25))]
     # Half of the scripts keep the registers the scripts before them left (yank here, put there).
     fresh = "1" if first or rng.random() < 0.5 else "0"
-    return "\x1f".join([content, str(row), str(cursor), "\x1d".join(keys), fresh])
+    # A third in source mode: the content is the source TextEdit's text, the cursor its position.
+    mode = "s" if rng.random() < 0.3 else "b"
+    if mode == "s":
+        cursor = char_start(content, rng.randint(0, utf16_len(content)))
+    return "\x1f".join([content, str(row), str(cursor), "\x1d".join(keys), fresh, mode])
 
 
 def main():

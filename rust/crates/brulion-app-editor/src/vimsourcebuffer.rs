@@ -20,8 +20,9 @@
 //! * The lines `:g` marks follow the edits through positions the field tracks
 //!   ([`SourceEdit::track`], as a `QTextCursor` follows its document); they are released when the
 //!   change of Vim ends.
-//! * `>` and `<` replace the lines they change as one edit (the C++ made one edit block of each
-//!   line's indentation): the same text, one step of the field's history either way.
+//! * Kept from the C++: each edit is an edit block opened by a cursor at the text's start
+//!   (`QTextCursor c(doc)`), so `u` puts the caret at the text's start unless the change began
+//!   there (QTextDocument's CursorMoved command; [`SourceTextEdit`] keeps it).
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -44,7 +45,13 @@ pub trait SourceEdit {
     fn deselect(&mut self);
     /// The selection from where the caret is to `pos`, the caret there (`moveCursorSelection`).
     fn move_cursor_selection(&mut self, pos: usize);
-    /// `[from, to)` replaced by `text`: one step of the field's history (an edit block).
+    /// The edits until [`SourceEdit::end_edit_block`] are one step of the history
+    /// (`QTextCursor::beginEditBlock()` of a cursor standing at `cursor`: undoing the step puts the
+    /// caret back there when its first edit was elsewhere — `QTextDocument`'s CursorMoved item).
+    fn begin_edit_block(&mut self, cursor: usize);
+    fn end_edit_block(&mut self);
+    /// `[from, to)` replaced by `text` (outside an edit block: a step of its own). The caret and
+    /// the tracked positions follow the edit as `QTextCursor`s follow their document.
     fn replace(&mut self, from: usize, to: usize, text: &str);
     /// The steps the field can undo (`availableUndoSteps`).
     fn available_undo_steps(&self) -> usize;
@@ -53,9 +60,10 @@ pub trait SourceEdit {
     /// A step that changes nothing (a change of Vim starts with one, so that its typing never
     /// merges into the step before it).
     fn append_undo_barrier(&mut self);
-    /// Undo one step: where the caret goes for it (`None`: nothing moved — a barrier).
+    /// Undo one step: where `QTextDocument::undo(cursor)` puts the cursor (`None`: nowhere — a
+    /// barrier).
     fn undo(&mut self) -> Option<usize>;
-    /// Redo one step: where the caret goes for it.
+    /// Redo one step: where `QTextDocument::redo(cursor)` puts the cursor.
     fn redo(&mut self) -> Option<usize>;
     /// A position that follows the edits as a `QTextCursor` does (an insertion at it moves it on,
     /// a removal around it leaves it at the removal's start): its id.
@@ -65,18 +73,27 @@ pub trait SourceEdit {
     fn release(&mut self, id: u64);
 }
 
+/// One command of a step (`QTextUndoCommand`): an edit, or where the block's cursor stood.
 #[derive(Debug, Clone)]
-enum Step {
-    Barrier,
+enum Op {
     Edit {
-        from: usize,
+        pos: usize,
         removed: String,
         inserted: String,
     },
+    CursorMoved(usize),
 }
 
-/// A [`SourceEdit`] in memory: a plain text field with a document's history (each
-/// [`SourceEdit::replace`] one step; the caret after an undo where `QTextDocument` puts it).
+#[derive(Debug, Clone)]
+enum Step {
+    Barrier,
+    Block(Vec<Op>),
+}
+
+/// A [`SourceEdit`] in memory: a plain text field with `QTextDocument`'s history — an edit block
+/// one step, a barrier one, the caret after an undo or a redo where the document puts its cursor
+/// (`QTextDocumentPrivate::undoRedo()`: after what an undo brings back, where a redo's insertion
+/// ends; the block's own cursor when it moved before the first edit).
 #[derive(Debug, Default)]
 pub struct SourceTextEdit {
     text: String,
@@ -85,8 +102,26 @@ pub struct SourceTextEdit {
     steps: Vec<Step>,
     /// Steps done (the rest are undone).
     index: usize,
+    /// The edit block being made: its commands, and the position of the cursor that opened it
+    /// (`editBlockCursorPosition`, `None` once used).
+    open: Option<(Vec<Op>, Option<usize>)>,
+    depth: usize,
     tracked: Vec<(u64, usize)>,
     next_track: u64,
+}
+
+/// `p` moved by `removed_len` bytes removed at `from` and `inserted_len` inserted there
+/// (`QTextCursorPrivate::adjustPosition`: an insertion at the position moves it on).
+fn adjusted(p: usize, from: usize, removed_len: usize, inserted_len: usize) -> usize {
+    if p < from {
+        return p;
+    }
+    let p = if p < from + removed_len {
+        from
+    } else {
+        p - removed_len
+    };
+    p + inserted_len
 }
 
 impl SourceTextEdit {
@@ -104,6 +139,8 @@ impl SourceTextEdit {
         self.anchor = 0;
         self.steps.clear();
         self.index = 0;
+        self.open = None;
+        self.depth = 0;
     }
 
     pub fn selected_text(&self) -> String {
@@ -114,21 +151,24 @@ impl SourceTextEdit {
     fn apply(&mut self, from: usize, removed_len: usize, inserted: &str) {
         self.text.replace_range(from..from + removed_len, inserted);
         for (_, p) in &mut self.tracked {
-            if *p < from {
-                continue;
-            }
-            if removed_len > 0 && *p < from + removed_len {
-                *p = from;
-            } else {
-                *p -= removed_len;
-            }
-            if !inserted.is_empty() {
-                *p += inserted.len();
-            }
+            *p = adjusted(*p, from, removed_len, inserted.len());
         }
-        let len = self.text.len();
-        self.cursor = floor_boundary(&self.text, self.cursor.min(len));
-        self.anchor = floor_boundary(&self.text, self.anchor.min(len));
+        self.cursor = adjusted(self.cursor, from, removed_len, inserted.len());
+        self.anchor = adjusted(self.anchor, from, removed_len, inserted.len());
+    }
+
+    fn push_step(&mut self, step: Step) {
+        self.steps.truncate(self.index);
+        self.steps.push(step);
+        self.index = self.steps.len();
+    }
+
+    fn set_caret(&mut self, at: Option<usize>) -> Option<usize> {
+        if let Some(at) = at {
+            self.cursor = at;
+            self.anchor = at;
+        }
+        at
     }
 }
 
@@ -154,6 +194,28 @@ impl SourceEdit for SourceTextEdit {
         self.cursor = floor_boundary(&self.text, pos);
     }
 
+    fn begin_edit_block(&mut self, cursor: usize) {
+        if self.depth == 0 {
+            self.open = Some((Vec::new(), Some(cursor)));
+        }
+        self.depth += 1;
+    }
+
+    fn end_edit_block(&mut self) {
+        if self.depth == 0 {
+            return;
+        }
+        self.depth -= 1;
+        if self.depth > 0 {
+            return;
+        }
+        if let Some((ops, _)) = self.open.take()
+            && !ops.is_empty()
+        {
+            self.push_step(Step::Block(ops));
+        }
+    }
+
     fn replace(&mut self, from: usize, to: usize, text: &str) {
         let (from, to) = (from.min(to), from.max(to));
         let from = floor_boundary(&self.text, from);
@@ -163,15 +225,25 @@ impl SourceEdit for SourceTextEdit {
             return;
         }
         self.apply(from, removed.len(), text);
-        self.steps.truncate(self.index);
-        self.steps.push(Step::Edit {
-            from,
+        let op = Op::Edit {
+            pos: from,
             removed,
             inserted: text.to_owned(),
-        });
-        self.index = self.steps.len();
-        self.cursor = from + text.len();
-        self.anchor = self.cursor;
+        };
+        match &mut self.open {
+            Some((ops, block_cursor)) => {
+                // (QTextDocumentPrivate::appendUndoItem(): the block's cursor is recorded before
+                // the first command at another position)
+                if let Some(c) = *block_cursor
+                    && c != from
+                {
+                    ops.push(Op::CursorMoved(c));
+                    *block_cursor = None;
+                }
+                ops.push(op);
+            }
+            None => self.push_step(Step::Block(vec![op])),
+        }
     }
 
     fn available_undo_steps(&self) -> usize {
@@ -187,9 +259,7 @@ impl SourceEdit for SourceTextEdit {
     }
 
     fn append_undo_barrier(&mut self) {
-        self.steps.truncate(self.index);
-        self.steps.push(Step::Barrier);
-        self.index = self.steps.len();
+        self.push_step(Step::Barrier);
     }
 
     fn undo(&mut self) -> Option<usize> {
@@ -197,22 +267,40 @@ impl SourceEdit for SourceTextEdit {
             return None;
         }
         self.index -= 1;
-        match self.steps[self.index].clone() {
-            Step::Barrier => None,
-            Step::Edit {
-                from,
-                removed,
-                inserted,
-            } => {
-                self.apply(from, inserted.len(), &removed);
-                // (QTextDocument: an insertion undone leaves the caret where it was, a removal
-                // undone after what came back)
-                let at = from + removed.len();
-                self.cursor = at;
-                self.anchor = at;
-                Some(at)
+        let Step::Block(ops) = self.steps[self.index].clone() else {
+            return None;
+        };
+        // The commands backwards (an edit's insertion before its removal), the cursor where the
+        // last of them leaves editPos + editLength.
+        let (mut pos, mut len): (Option<usize>, usize) = (None, 0);
+        for op in ops.iter().rev() {
+            match op {
+                Op::CursorMoved(c) => {
+                    pos = Some(*c);
+                    len = 0;
+                }
+                Op::Edit {
+                    pos: at,
+                    removed,
+                    inserted,
+                } => {
+                    if !inserted.is_empty() {
+                        self.apply(*at, inserted.len(), "");
+                        pos = Some(*at);
+                        len = 0;
+                    }
+                    if !removed.is_empty() {
+                        self.apply(*at, 0, removed);
+                        if pos != Some(*at) {
+                            len = 0;
+                        }
+                        pos = Some(*at);
+                        len += removed.len();
+                    }
+                }
             }
         }
+        self.set_caret(pos.map(|p| p + len))
     }
 
     fn redo(&mut self) -> Option<usize> {
@@ -221,20 +309,36 @@ impl SourceEdit for SourceTextEdit {
         }
         let step = self.steps[self.index].clone();
         self.index += 1;
-        match step {
-            Step::Barrier => None,
-            Step::Edit {
-                from,
-                removed,
-                inserted,
-            } => {
-                self.apply(from, removed.len(), &inserted);
-                let at = from + inserted.len();
-                self.cursor = at;
-                self.anchor = at;
-                Some(at)
+        let Step::Block(ops) = step else { return None };
+        let (mut pos, mut len): (Option<usize>, usize) = (None, 0);
+        for op in &ops {
+            match op {
+                Op::CursorMoved(c) => {
+                    pos = Some(*c);
+                    len = 0;
+                }
+                Op::Edit {
+                    pos: at,
+                    removed,
+                    inserted,
+                } => {
+                    if !removed.is_empty() {
+                        self.apply(*at, removed.len(), "");
+                        pos = Some(*at);
+                        len = 0;
+                    }
+                    if !inserted.is_empty() {
+                        self.apply(*at, 0, inserted);
+                        if pos != Some(*at) {
+                            len = 0;
+                        }
+                        pos = Some(*at);
+                        len += inserted.len();
+                    }
+                }
             }
         }
+        self.set_caret(pos.map(|p| p + len))
     }
 
     fn track(&mut self, pos: usize) -> u64 {
@@ -536,6 +640,16 @@ impl std::fmt::Debug for SourceBuffer<'_> {
     }
 }
 
+/// `f`'s edits as one edit block opened by a cursor at the text's start, as the C++'s
+/// `QTextCursor c(doc); c.beginEditBlock();` (its undo puts the caret there when the first edit was
+/// elsewhere).
+fn edit_block(e: &Rc<RefCell<dyn SourceEdit>>, f: impl FnOnce(&mut dyn SourceEdit)) {
+    let mut e = e.borrow_mut();
+    e.begin_edit_block(0);
+    f(&mut *e);
+    e.end_edit_block();
+}
+
 impl SourceBuffer<'_> {
     fn edit(&self) -> Option<Rc<RefCell<dyn SourceEdit>>> {
         self.buf.edit.clone()
@@ -597,7 +711,7 @@ impl Buffer for SourceBuffer<'_> {
     fn replace(&mut self, from: Position, to: Position, text: &str) -> bool {
         let Some(e) = self.edit() else { return false };
         let (a, b) = (self.buf.position_of(from), self.buf.position_of(to));
-        e.borrow_mut().replace(a, b, text);
+        edit_block(&e, |e| e.replace(a, b, text));
         true
     }
 
@@ -616,7 +730,7 @@ impl Buffer for SourceBuffer<'_> {
         } else if first > 0 {
             start -= 1; // the last lines: the line break before them
         }
-        e.borrow_mut().replace(start, end, "");
+        edit_block(&e, |e| e.replace(start, end, ""));
         true
     }
 
@@ -629,10 +743,9 @@ impl Buffer for SourceBuffer<'_> {
         let (start, l) = VimSourceBuffer::line_start(&text, line);
         if below {
             let at = start + l.len();
-            e.borrow_mut().replace(at, at, &format!("\n{}", reg.text));
+            edit_block(&e, |e| e.replace(at, at, &format!("\n{}", reg.text)));
         } else {
-            e.borrow_mut()
-                .replace(start, start, &format!("{}\n", reg.text));
+            edit_block(&e, |e| e.replace(start, start, &format!("{}\n", reg.text)));
         }
         Some(if below { line + 1 } else { line })
     }
@@ -647,9 +760,9 @@ impl Buffer for SourceBuffer<'_> {
         let indent = brulion_vim::indentation_of(l).to_owned();
         if below {
             let at = start + l.len();
-            e.borrow_mut().replace(at, at, &format!("\n{indent}"));
+            edit_block(&e, |e| e.replace(at, at, &format!("\n{indent}")));
         } else {
-            e.borrow_mut().replace(start, start, &format!("{indent}\n"));
+            edit_block(&e, |e| e.replace(start, start, &format!("{indent}\n")));
         }
         Some(Position::new(
             if below { line + 1 } else { line },
@@ -665,40 +778,36 @@ impl Buffer for SourceBuffer<'_> {
         let unit = self.buf.indent_unit();
         let width = if unit == "\t" { 4 } else { unit.len() };
         let text = self.buf.text();
-        let mut lines: Vec<String> = text.split('\n').map(str::to_owned).collect();
-        let mut changed: Option<(usize, usize)> = None;
-        for i in (first..=last.min(lines.len().saturating_sub(1))).rev() {
-            let t = &lines[i];
-            if t.is_empty() {
-                continue;
-            }
-            let lead = brulion_vim::indentation_of(t).to_owned();
-            let mut out = lead.clone();
-            if levels > 0 {
-                out = format!("{}{lead}", unit.repeat(levels as usize));
-            } else {
-                for _ in 0..-levels {
-                    if out.starts_with('\t') {
-                        out.remove(0);
-                        continue;
-                    }
-                    let s = out.bytes().take(width).take_while(|&b| b == b' ').count();
-                    out.drain(..s);
+        let lines: Vec<&str> = text.split('\n').collect();
+        // Each line's indentation replaced, the last line first (the lines above keep their
+        // places), in one edit block.
+        edit_block(&e, |e| {
+            for i in (first..=last.min(lines.len().saturating_sub(1))).rev() {
+                let t = lines[i];
+                if t.is_empty() {
+                    continue;
                 }
+                let lead = brulion_vim::indentation_of(t);
+                let mut out = lead.to_owned();
+                if levels > 0 {
+                    out = format!("{}{lead}", unit.repeat(levels as usize));
+                } else {
+                    for _ in 0..-levels {
+                        if out.starts_with('\t') {
+                            out.remove(0);
+                            continue;
+                        }
+                        let s = out.bytes().take(width).take_while(|&b| b == b' ').count();
+                        out.drain(..s);
+                    }
+                }
+                if out == lead {
+                    continue;
+                }
+                let (start, _) = VimSourceBuffer::line_start(&text, i);
+                e.replace(start, start + lead.len(), &out);
             }
-            if out == lead {
-                continue;
-            }
-            lines[i] = format!("{out}{}", &t[lead.len()..]);
-            changed = Some(changed.map_or((i, i), |(a, b)| (a.min(i), b.max(i))));
-        }
-        if let Some((a, b)) = changed {
-            // The changed lines as one edit (one edit block in the C++).
-            let (start, _) = VimSourceBuffer::line_start(&text, a);
-            let (b_start, b_line) = VimSourceBuffer::line_start(&text, b);
-            let end = b_start + b_line.len();
-            e.borrow_mut().replace(start, end, &lines[a..=b].join("\n"));
-        }
+        });
         true
     }
 

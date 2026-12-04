@@ -4,8 +4,12 @@
 //! after every token the page's text, the caret (the C++'s UTF-16 number:
 //! [`PageController::cursor_position_utf16`]), the mode, the message and the selected rows must be
 //! the same, and so must the text after `u` back to the start. Half of the scripts keep the
-//! registers the ones before them left (the scripts run in order on one thread, as in the C++).
+//! registers the ones before them left (the scripts run in order on one thread, as in the C++); a
+//! third run in source mode, over the C++'s QML `TextEdit` and this crate's [`SourceTextEdit`]:
+//! the field's text, caret, selected text and visual block after every token, the text after `u`
+//! back to the start.
 
+use std::cell::RefCell;
 use std::io::{BufRead, BufReader};
 use std::rc::Rc;
 
@@ -13,6 +17,8 @@ use brulion_app_editor::controller::PageController;
 use brulion_app_editor::fake_host::FakeEditorHost;
 use brulion_app_editor::host::EditorHost;
 use brulion_app_editor::vimsession::{VimSession, with_shared};
+use brulion_app_editor::vimsourcebuffer::{SourceEdit, SourceTextEdit};
+use brulion_text_offsets::utf16_offset;
 use brulion_vim::Shared;
 
 const F: char = '\u{1f}';
@@ -41,12 +47,61 @@ fn snapped_utf8(text: &str, units: usize) -> usize {
     text.len()
 }
 
+/// A source mode script: the content is the source field's text, the cursor its position.
+fn run_source(f: &[&str]) -> Vec<String> {
+    let host = Rc::new(FakeEditorHost::new());
+    host.set_file("Strona.md", "- a\n");
+    let mut page = PageController::new();
+    page.set_now("2026-11-20 18:30");
+    page.set_save_delay(1_000_000);
+    page.set_host(Some(host.clone() as Rc<dyn EditorHost>));
+    page.set_path("Strona.md");
+    let mut vim = VimSession::new();
+    vim.set_enabled(&mut page, true);
+    page.set_source_mode(true);
+    let edit = Rc::new(RefCell::new(SourceTextEdit::new(f[0])));
+    let cursor: usize = f[2].parse().unwrap();
+    edit.borrow_mut()
+        .set_cursor_position(snapped_utf8(f[0], cursor));
+    vim.attach_source(&mut page, Some(edit.clone() as Rc<RefCell<dyn SourceEdit>>));
+    let mut steps = Vec::new();
+    for token in f[3].split('\u{1d}').filter(|t| !t.is_empty()) {
+        vim.keys(&mut page, token);
+        let e = edit.borrow();
+        let text = e.text();
+        let block: Vec<String> = vim
+            .block_selection()
+            .iter()
+            .map(|&p| utf16_offset(&text, p).to_string())
+            .collect();
+        steps.push(format!(
+            "{text}{F}{}{F}{}{F}{}{F}{}{F}{}",
+            utf16_offset(&text, e.cursor_position()),
+            vim.mode(),
+            vim.message(),
+            e.selected_text(),
+            block.join(",")
+        ));
+    }
+    vim.keys(&mut page, "<Esc><Esc>");
+    let mut guard = 0;
+    while edit.borrow().is_undo_available() && guard < 2000 {
+        vim.keys(&mut page, "u");
+        guard += 1;
+    }
+    steps.push(edit.borrow().text());
+    steps
+}
+
 /// The Rust answer to one script, as the C++ prints it (from fresh registers, or those the scripts
 /// before it left; no clipboard).
 fn run(script: &str) -> Vec<String> {
     let f: Vec<&str> = script.split(F).collect();
     if f.get(4) == Some(&"1") {
         with_shared(|s| *s = Shared::new());
+    }
+    if f.get(5) == Some(&"s") {
+        return run_source(&f);
     }
     let host = Rc::new(FakeEditorHost::new());
     host.set_file("Strona.md", f[0]);
