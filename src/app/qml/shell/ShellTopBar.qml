@@ -19,6 +19,8 @@ import Brulion
 // stream today's note) — it searches and reads the whole notebook and changes it with the user's
 // yes —, beside the page in the side panel (wide windows), the conversations, a summary of that
 // page as a new conversation; the button spins while a model answers (WorkspaceExtensions.aiPending).
+// In the new look the chat's routes open in Agenci (AppController::agentsRoute; the side panel
+// keeps the chat beside the page).
 // Phones (narrow windows) show no tab bar: with two tabs or more a square with their number comes
 // before Search — the tab switcher, a menu of the tabs (one tap shows it) with New tab, Close
 // tab and Close other tabs (docs/UI.md "Tabs, split view and windows").

@@ -22,6 +22,9 @@ import Brulion
 // repositories on GitHub, "owner/name" or any git address); a clone running or failed is a row above
 // the projects (CodeCloneRow: its progress, Cancel; Retry, Dismiss). AppShell shows it in place of ShellSidebar
 // while AppSettings.appMode is "code"; on phones it is the drawer's content.
+// The new look (Agenci, the one place of AI): first "Notes" — the conversations about the notebook,
+// the AI chat's (CodeProjects.notesId; a helper with the notebook's tools) —, then the projects (an
+// agent in a folder, without the notebook).
 // The projects of the user's other computers (CodeProjects' remote ones: their threads run there)
 // follow this device's, with the computer's name and only their threads' entries in the menu; their
 // lists are asked for again whenever the panel is shown.
@@ -70,13 +73,23 @@ Rectangle {
     function section(i: int): CodeProjectSection {
         return projectsRepeater.itemAt(i) as CodeProjectSection
     }
+    /// Notes (the new look) before the projects, in the order listed: Ctrl+1–9, the previous and next one.
+    readonly property bool notesShown: Theme.newLook
+    function listed(k: int): CodeProjectSection {
+        if (sidebar.notesShown)
+            return k === 0 ? notesSection : sidebar.section(k - 1)
+        return sidebar.section(k)
+    }
+    function listedCount(): int {
+        return projectsRepeater.count + (sidebar.notesShown ? 1 : 0)
+    }
 
     // ---- the threads in the sidebar's order: Ctrl+1–9, the previous and next one ------------------
     /// The path of the n-th thread listed (0-based; folded projects' threads are not listed), "" none.
     function threadAt(n: int): string {
         let left = n
-        for (let i = 0; i < projectsRepeater.count; ++i) {
-            const s = sidebar.section(i)
+        for (let i = 0; i < sidebar.listedCount(); ++i) {
+            const s = sidebar.listed(i)
             if (s === null || !s.open)
                 continue
             if (left < s.threadCount)
@@ -88,8 +101,8 @@ Rectangle {
     /// Where the thread `path` is listed (-1 not: folded, filtered out) and how many are.
     function threadIndex(path: string): int {
         let before = 0
-        for (let i = 0; i < projectsRepeater.count; ++i) {
-            const s = sidebar.section(i)
+        for (let i = 0; i < sidebar.listedCount(); ++i) {
+            const s = sidebar.listed(i)
             if (s === null || !s.open)
                 continue
             const row = s.threadRow(path)
@@ -101,8 +114,8 @@ Rectangle {
     }
     function threadTotal(): int {
         let n = 0
-        for (let i = 0; i < projectsRepeater.count; ++i) {
-            const s = sidebar.section(i)
+        for (let i = 0; i < sidebar.listedCount(); ++i) {
+            const s = sidebar.listed(i)
             if (s !== null && s.open)
                 n += s.threadCount
         }
@@ -225,6 +238,9 @@ Rectangle {
         }
     }
 
+    /// Notes as CodeProjectSection's model data.
+    readonly property var notesPlace: ({ id: Workspace.projects.notesId, name: qsTr("Notes"), notes: true })
+
     color: Theme.bgSunken
     Accessible.role: Accessible.Pane
     // (The new look: Agenci, the AI agents' one destination — docs/REDESIGN.md.)
@@ -266,7 +282,7 @@ Rectangle {
             BIconButton {
                 id: sortButton
                 objectName: "codeThreadSort"
-                visible: Workspace.projects.count > 0
+                visible: Workspace.projects.count > 0 || sidebar.notesShown
                 size: "small"
                 iconName: "arrow-down-wide-narrow"
                 label: Workspace.projects.threadSort === "created" ? qsTr("Threads: newest first") : qsTr("Threads: last activity first")
@@ -284,7 +300,7 @@ Rectangle {
         BSearchField {
             id: filterField
             objectName: "codeThreadFilter"
-            visible: Workspace.projects.count > 0
+            visible: Workspace.projects.count > 0 || sidebar.notesShown
             Layout.fillWidth: true
             Layout.leftMargin: Theme.space3
             Layout.rightMargin: Theme.space3
@@ -295,8 +311,8 @@ Rectangle {
             onSearch: (query) => sidebar.filter = query
         }
         // Agenci's one main action (the new look; the remake's mockup desktop-agents/chat-dark): a new
-        // conversation — the palette's New thread in the project shown or last used; with no project
-        // yet, the menu to add one.
+        // conversation — the palette's New thread where the one shown is, or the last place used
+        // (Notes or a project: its composer's "Where" changes it).
         BListItem {
             id: newConversation
             objectName: "codeNewConversation"
@@ -353,6 +369,28 @@ Rectangle {
                 Repeater {
                     model: Workspace.projects.clones
                     delegate: CodeCloneRow {}
+                }
+
+                // Notes (the new look): the conversations about the notebook — the AI chat's.
+                CodeProjectSection {
+                    id: notesSection
+                    visible: sidebar.notesShown
+                    modelData: sidebar.notesPlace
+                    index: -1
+                    open: !sidebar.folded(notesSection.projectId)
+                    filter: sidebar.filter
+                    sortBy: Workspace.projects.threadSort
+                    routePath: sidebar.routePath
+                    newShown: sidebar.routeNew && sidebar.routeProject === notesSection.projectId
+                    onNavigate: (route) => sidebar.go(route)
+                    onToggleRequested: sidebar.toggle(notesSection.projectId)
+                    onRenameThread: (path, title) => renameDialog.openFor(path, title)
+                    onSnoozeRequested: (path, title) => snoozeDialog.openFor(path, title)
+                    onDeleteThread: (path, title, worktree, branch, project) => sidebar.deleteThread(path, title, worktree, branch, project)
+                    onCopyRequested: (text, what) => {
+                        if (pageTools.copyText(text))
+                            AppController.toast(what, "success")
+                    }
                 }
 
                 Repeater {

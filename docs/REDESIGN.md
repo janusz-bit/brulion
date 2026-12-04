@@ -146,6 +146,10 @@ critique.md`, its P-tags).
 
 ### Agents (the AI chat and Code mode, one place)
 
+(Built, 2026-12-04: the AI chat's conversations are Agenci's "Notes", a new conversation's "Where"
+chooses Notes — a helper with the notebook — or a project — an agent without it; docs/UI.md "Code
+mode" → "Notes in Agenci".)
+
 * **One destination, one thread layout** (P1 "AI has no place"): the list (the tree's place on the
   desktop, the Agenci screen on the phone) — "Czeka na Ciebie" first (approvals, questions), then
   "Pracują" (running, on this device or steered on another), then the conversations and the

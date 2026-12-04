@@ -34,6 +34,8 @@ Item {
     /// Its project (the section's): its folder is the thread's without a worktree.
     property string projectId
     property string projectPath
+    /// A conversation about the notebook (CodeSidebar's Notes): no folder, worktree or editor.
+    property bool notes: false
     property string routePath
     readonly property bool current: thread.path === thread.routePath
     readonly property string folder: thread.worktree !== "" ? thread.worktree : thread.projectPath
@@ -93,6 +95,7 @@ Item {
         id: fileDrop
         objectName: "codeThreadDrop"
         anchors.fill: parent
+        enabled: !thread.notes
         keys: ["text/uri-list"]
         onDropped: (event) => {
             Workspace.projects.dropOnThread(thread.path, thread.folder, event.urls)
@@ -259,6 +262,8 @@ Item {
         BMenuSeparator {}
         BMenuItem {
             objectName: "codeThreadNewHere"
+            visible: !thread.notes
+            height: visible ? implicitHeight : 0
             text: thread.worktree !== "" ? qsTr("New thread in this worktree") : qsTr("New thread in the project's folder")
             iconName: "plus"
             onTriggered: {
@@ -270,6 +275,8 @@ Item {
         }
         BMenuItem {
             objectName: "codeThreadEditor"
+            visible: !thread.notes
+            height: visible ? implicitHeight : 0
             text: qsTr("Open in editor")
             iconName: "code"
             onTriggered: {
@@ -279,6 +286,8 @@ Item {
         }
         BMenuItem {
             objectName: "codeThreadCopyPath"
+            visible: !thread.notes
+            height: visible ? implicitHeight : 0
             text: qsTr("Copy path")
             iconName: "copy"
             onTriggered: thread.copyRequested(thread.folder, qsTr("Path copied"))

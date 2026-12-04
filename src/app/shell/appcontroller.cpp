@@ -508,6 +508,11 @@ AppController::AppController(const Options &options, QObject *parent)
                 u"flashcards"_s, u"allPages"_s, u"tags"_s,    u"tag"_s,      u"graph"_s,   u"search"_s,      u"chat"_s,
                 u"canvas"_s,     u"drawing"_s,  u"history"_s, u"replace"_s,  u"cleanup"_s, u"importExport"_s};
         const QString view = currentView();
+        // (The new look: the AI chat is Agenci's — a route from before, a tab or the history, too.)
+        if (view == u"chat" && m_settings->newLook()) {
+            replaceRoute(currentRoute());
+            return;
+        }
         if (view == u"code")
             m_settings->setAppMode(u"code"_s);
         else if (notes.contains(view))
@@ -955,7 +960,7 @@ void AppController::endTabs(const TabsSnapshot &before, bool pageOpened)
 
 void AppController::navigate(const QVariantMap &route, bool newPane)
 {
-    const QVariantMap r = normalizeRoute(route);
+    QVariantMap r = normalizeRoute(route);
     if (r.isEmpty()) {
         qCWarning(lcApp) << "Ignoring invalid route" << route;
         return;
@@ -968,6 +973,7 @@ void AppController::navigate(const QVariantMap &route, bool newPane)
         setSidePanelVisible(true);
         return;
     }
+    r = agentsRoute(r);
     // openIn(): this navigation (one) goes to a new tab or window.
     if (!newPane && !m_openIn.isEmpty()) {
         const QString target = std::exchange(m_openIn, {});
@@ -987,7 +993,7 @@ void AppController::navigate(const QVariantMap &route, bool newPane)
 void AppController::replaceRoute(const QVariantMap &route)
 {
     const TabsSnapshot before = beginTabs();
-    m_tabs.replace(0, route);
+    m_tabs.replace(0, agentsRoute(route));
     endTabs(before, false);
 }
 
@@ -1047,7 +1053,7 @@ int AppController::newTab(const QVariantMap &route)
 int AppController::openTab(const QVariantMap &route, bool background)
 {
     const TabsSnapshot before = beginTabs();
-    const int id = m_tabs.open(route, !background);
+    const int id = m_tabs.open(agentsRoute(route), !background);
     if (id == 0) {
         toast(tr("Too many tabs are open: close some first."), u"warning"_s);
         return 0;
@@ -1064,7 +1070,7 @@ int AppController::openWindow(const QVariantMap &route)
     if (!windowsAllowed())
         return openTab(route);
     const TabsSnapshot before = beginTabs();
-    const int id = m_tabs.openWindow(route);
+    const int id = m_tabs.openWindow(agentsRoute(route));
     if (id == 0) {
         toast(tr("Too many tabs are open: close some first."), u"warning"_s);
         return 0;
@@ -1431,7 +1437,21 @@ void AppController::applyPendingNotification()
 QVariantMap AppController::conversationRoute(const QString &path) const
 {
     const bool thread = !m_workspace->chats()->threadPlace(path).value(u"project"_s).toString().isEmpty();
-    return {{u"view"_s, thread ? u"code"_s : u"chat"_s}, {u"path"_s, path}};
+    return agentsRoute({{u"view"_s, thread ? u"code"_s : u"chat"_s}, {u"path"_s, path}});
+}
+
+QVariantMap AppController::agentsRoute(const QVariantMap &route) const
+{
+    if (!m_settings->newLook() || route.value(u"view"_s).toString() != u"chat")
+        return route;
+    QVariantMap r = route;
+    r.insert(u"view"_s, u"code"_s);
+    // (The list of conversations is Agenci's panel: a new one about the notebook beside it.)
+    if (r.value(u"path"_s).toString().isEmpty()) {
+        r.insert(u"new"_s, true);
+        r.insert(u"project"_s, CodeProjects::NotesId.toString());
+    }
+    return r;
 }
 
 void AppController::onPathRenamed(const QString &oldPath, const QString &newPath)

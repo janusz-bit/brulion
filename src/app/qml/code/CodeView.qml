@@ -34,6 +34,14 @@ import Brulion
 // header is the breadcrumb "project / thread" with the actions on its right (a thread's own in its
 // "⋯" menu), and where the thread works sits under the composer (ChatView's `contextStrip`: Local /
 // New worktree / a worktree, and the branch).
+// Agenci is the new look's one place of AI (docs/UI.md "Code mode" → "Notes in Agenci"): besides a
+// project's threads it shows the conversations about the notebook — "Notes" (CodeProjects.notesId) in
+// a project's place: a conversation of the AI chat (no `project:` in its page), answered by the
+// assistant or an agent with the notebook's tools, about a page that goes along —, no changes,
+// terminal, scripts or worktree with it. A new conversation's "Where" (the breadcrumb's first part)
+// chooses: Notes (a helper with the notebook) or a project (an agent in its folder, without it).
+//   {view: "code", new: true, project: ":notes", page?, prompt?, fromLink …}   the AI chat's new one
+//   {view: "code", path: "AI/….md"}                  … a conversation about the notebook too
 // A project of another computer (its threads run there, docs/CODE.md "Threads on the phone"): the
 // computer's name in the header, no terminal, editor or scripts here, and CodeRemoteChanges — that
 // computer's changes of the thread, its commit, push, pull request and the turn's revert asked there
@@ -47,12 +55,21 @@ FocusScope {
     /// Where the thread works ({project, projectName, worktree, branch, folder, known, exists}).
     property var place: ({})
     readonly property string lastProject: "" + AppSettings.value("code/lastProject", "")
-    /// The thread's project, else the new thread's: the route's, the last one used, the first.
-    readonly property string project: root.path !== "" ? AppController.routeText(root.place, "project")
-                                      : root.routeProject !== "" && Workspace.projects.contains(root.routeProject) ? root.routeProject
-                                      : root.lastProject !== "" && Workspace.projects.contains(root.lastProject) ? root.lastProject
+    /// Agenci in the new look: conversations about the notebook are its too (Notes).
+    readonly property bool notesShown: Theme.newLook
+    /// The thread's project, else the new thread's: the route's, the last one used, the first. (The
+    /// new look: a conversation without one is about the notebook — Notes —, as a new one is when no
+    /// project is.)
+    readonly property string project: root.path !== "" ? (AppController.routeText(root.place, "project") !== ""
+                                                           ? AppController.routeText(root.place, "project")
+                                                           : root.notesShown ? Workspace.projects.notesId : "")
+                                      : root.routeProject !== "" && root.knownPlace(root.routeProject) ? root.routeProject
+                                      : root.lastProject !== "" && root.knownPlace(root.lastProject) ? root.lastProject
                                       : root.firstProject()
-    readonly property string projectName: root.path !== "" ? AppController.routeText(root.place, "projectName")
+    /// A conversation about the notebook (Notes): no project, folder or git.
+    readonly property bool notes: Workspace.projects.isNotes(root.project)
+    readonly property string projectName: root.notes ? qsTr("Notes")
+                                          : root.path !== "" ? AppController.routeText(root.place, "projectName")
                                           : Workspace.projects.nameOf(root.project)
     readonly property string projectFolder: Workspace.projects.folderOf(root.project)
     /// Where it works: a thread's folder; a new thread's — the worktree it will work in (an existing
@@ -80,7 +97,8 @@ FocusScope {
     property bool terminalOpen: AppSettings.value("code/terminalOpen", false) === true
     /// A worktree is being made for the new thread's first message.
     property bool makingWorktree: false
-    readonly property string title: root.path !== "" ? chat.title : root.projectName !== "" ? qsTr("New thread") : qsTr("Code")
+    readonly property string title: root.path !== "" ? chat.title : root.notes ? qsTr("New conversation")
+                                    : root.projectName !== "" ? qsTr("New thread") : qsTr("Code")
     readonly property bool wide: root.width >= 900
     /// A phone or a narrow window: the header keeps the project, where the thread works and the
     /// toggles (the scripts in their menu, no title — the top bar has it); the right panel, when
@@ -117,7 +135,14 @@ FocusScope {
 
     function firstProject(): string {
         const all = Workspace.projects.list
+        // (The new look: Notes, first in the panel too.)
+        if (root.notesShown)
+            return Workspace.projects.notesId
         return all.length > 0 ? AppController.routeText(all[0], "id") : ""
+    }
+    /// A new thread can start in `id`: a project of the list, or Notes (the new look).
+    function knownPlace(id: string): bool {
+        return Workspace.projects.contains(id) || (root.notesShown && Workspace.projects.isNotes(id))
     }
     function refreshPlace(): void {
         root.place = root.path !== "" ? Workspace.chats.threadPlace(root.path) : root.noPlace
@@ -642,7 +667,7 @@ FocusScope {
     Connections {
         target: AppController
         function onUiActionRequested(action: string) {
-            if (!root.visible || Workspace.projects.count === 0)
+            if (!root.visible || (Workspace.projects.count === 0 && !root.notesShown))
                 return
             if (Js.startsWith(action, "code:script:")) {
                 root.runScriptById(Js.sliceFrom(action, 12))
@@ -655,7 +680,10 @@ FocusScope {
                 if (root.path === "")
                     envMenu.openBelow(root.newLook && root.envAnchor !== null ? root.envAnchor : envChip)
                 break
-            case "code:openInEditor": openIn.open(openIn.current); break
+            case "code:openInEditor":
+                if (!root.notes)
+                    openIn.open(openIn.current)
+                break
             case "code:toggleChanges":
                 if ((root.remote && !root.wide) || root.narrow)
                     root.remoteChangesShown = !root.remoteChangesShown
@@ -721,7 +749,8 @@ FocusScope {
     ColumnLayout {
         anchors.centerIn: parent
         width: Math.min(parent.width - 2 * Theme.space6, 480)
-        visible: Workspace.projects.count === 0
+        // (Agenci: Notes are there without a project.)
+        visible: Workspace.projects.count === 0 && !root.notesShown
         spacing: Theme.space4
         BEmptyState {
             objectName: "codeEmpty"
@@ -758,7 +787,7 @@ FocusScope {
 
     ColumnLayout {
         anchors.fill: parent
-        visible: Workspace.projects.count > 0
+        visible: Workspace.projects.count > 0 || root.notesShown
         spacing: 0
 
         // ---- The thread's header: project, name, where it works, scripts, editor, panels --------------
@@ -779,7 +808,7 @@ FocusScope {
                 objectName: root.newLook ? "" : "codeProjectChip"
                 visible: !root.newLook
                 // (Another computer's project: that computer's name with it.)
-                iconName: root.remote ? "laptop" : "folder"
+                iconName: root.notes ? "notebook-pen" : root.remote ? "laptop" : "folder"
                 text: root.projectName === "" ? qsTr("No project")
                       : root.remote && root.host !== "" && root.path !== "" ? root.projectName + " · " + root.host
                       : root.projectName
@@ -801,10 +830,14 @@ FocusScope {
                       : root.remote && root.host !== "" && root.path !== "" ? root.projectName + " · " + root.host
                       : root.projectName
                 Accessible.role: Accessible.Button
-                Accessible.name: root.path === "" ? qsTr("Project: %1").arg(projectCrumb.text)
-                                                  : qsTr("New thread in %1").arg(projectCrumb.text)
-                C.ToolTip.visible: projectCrumb.hovered && root.path !== ""
-                C.ToolTip.text: qsTr("New thread in %1").arg(projectCrumb.text)
+                Accessible.name: root.path === "" ? qsTr("Where: %1").arg(projectCrumb.text)
+                                 : root.notes ? qsTr("New conversation about your notes")
+                                 : qsTr("New thread in %1").arg(projectCrumb.text)
+                C.ToolTip.visible: projectCrumb.hovered
+                C.ToolTip.text: root.path === "" ? (root.notes ? qsTr("A helper with your notes: change to a project for an agent in its folder")
+                                                               : qsTr("An agent in the project's folder, without your notes: change to Notes for a helper with them"))
+                                : root.notes ? qsTr("New conversation about your notes")
+                                : qsTr("New thread in %1").arg(projectCrumb.text)
                 onClicked: {
                     if (root.path === "")
                         projectMenu.popup(projectCrumb, 0, projectCrumb.height)
@@ -823,7 +856,7 @@ FocusScope {
                         width: Math.min(implicitWidth, parent.width - 2 * Theme.space1)
                         spacing: Theme.space1
                         BIcon {
-                            name: root.remote ? "laptop" : "folder"
+                            name: root.notes ? "notebook-pen" : root.remote ? "laptop" : "folder"
                             size: Theme.iconSizeSm
                             color: Theme.fgFaint
                         }
@@ -944,12 +977,12 @@ FocusScope {
                 }
                 CodeOpenIn {
                     id: openIn
-                    visible: !root.remote && !root.narrow
+                    visible: !root.remote && !root.narrow && !root.notes
                     folder: root.folder
                 }
                 BIconButton {
                     objectName: "codeTerminalToggle"
-                    visible: !root.remote
+                    visible: !root.remote && !root.notes
                     iconName: "terminal"
                     label: root.terminalOpen ? qsTr("Hide the terminal") : qsTr("Show the terminal")
                     checked: root.terminalOpen
@@ -957,6 +990,7 @@ FocusScope {
                 }
                 BIconButton {
                     objectName: "codeChangesToggle"
+                    visible: !root.notes
                     iconName: "git-compare"
                     readonly property bool shown: (root.remote && !root.wide) || root.narrow ? root.remoteChangesShown : root.changesOpen
                     label: shown ? qsTr("Hide the changes") : qsTr("Show the changes")
@@ -1022,16 +1056,21 @@ FocusScope {
                     objectName: "codeChat"
                     C.SplitView.fillHeight: true
                     C.SplitView.minimumHeight: 200
-                    route: root.path !== "" ? root.route : { view: "code", new: true, project: root.project }
+                    // (Notes: the route as it is — the page that goes along, a prompt, a link's draft —,
+                    // naming Notes: ChatView reads where a new one goes from it.)
+                    route: root.path !== "" ? root.route
+                           : root.notes ? AppController.routeWith(root.route, { new: true, project: root.project }, root.newKeys)
+                           : { view: "code", new: true, project: root.project }
                     routeView: "code"
+                    notes: root.notes
                     showList: false
                     project: root.project
-                    // (Agenci: where the thread works, under the composer.)
-                    contextStrip: root.newLook ? contextStrip : null
+                    // (Agenci: where the thread works, under the composer — Notes: nowhere.)
+                    contextStrip: root.newLook && !root.notes ? contextStrip : null
                     // (A thread's @-mentions are the folder's files; its file links open the viewer.)
                     filesFolder: root.folder
                     onFileLinkActivated: (path, line) => root.openFileInViewer(path, line)
-                    wantsWorktree: root.envMode === "worktree"
+                    wantsWorktree: root.envMode === "worktree" && !root.notes
                     onWorktreeWanted: (text) => {
                         // (While it is made or set up the message waits; made already — its setup
                         // failed and was not sent —: it goes there now.)
@@ -1351,9 +1390,24 @@ FocusScope {
         onAnswered: (ok, text) => changes.aiWritten(ok, text)
     }
 
+    // Where a new conversation goes — and so what it may reach: Notes (a helper with the notebook's
+    // tools) or a project (an agent in its folder, never the notebook: docs/CODE.md "Threads").
     BMenu {
         id: projectMenu
         objectName: "codeProjectPick"
+        BMenuItem {
+            objectName: "codeProjectPickNotes"
+            visible: root.notesShown
+            height: visible ? implicitHeight : 0
+            text: qsTr("Notes")
+            hint: qsTr("a helper with your notes")
+            iconName: root.notes ? "check" : "notebook-pen"
+            onTriggered: AppController.replaceRoute({ view: "code", new: true, project: Workspace.projects.notesId })
+        }
+        BMenuSeparator {
+            visible: root.notesShown
+            height: visible ? implicitHeight : 0
+        }
         Instantiator {
             model: Workspace.projects.list
             delegate: BMenuItem {
@@ -1361,10 +1415,12 @@ FocusScope {
                 required property var modelData
                 readonly property string projectId: AppController.routeText(pickItem.modelData, "id")
                 text: AppController.routeText(pickItem.modelData, "name")
+                // (Beside Notes: what a project's agent may reach.)
+                hint: root.notesShown ? qsTr("an agent, without your notes") : ""
                 iconName: pickItem.projectId === root.project ? "check" : "folder"
                 onTriggered: AppController.replaceRoute({ view: "code", new: true, project: pickItem.projectId })
             }
-            onObjectAdded: (index, object) => projectMenu.insertItem(index, object as Item)
+            onObjectAdded: (index, object) => projectMenu.insertItem(index + 2, object as Item)
             onObjectRemoved: (index, object) => projectMenu.removeItem(object as Item)
         }
         BMenuSeparator {}
@@ -1436,6 +1492,8 @@ FocusScope {
         }
     }
     readonly property list<var> noVars: []
+    /// What a new conversation's route of Notes gets for ChatView (routeWith()).
+    readonly property list<string> newKeys: ["new", "project"]
 
     BMenu {
         id: scriptsMenu

@@ -407,7 +407,8 @@ static QList<Command> buildCommands(const AppController *app)
              ready && app->settings()->appMode() == u"code"},
             {u"code.newThread"_s, CommandModel::tr("New thread"),
              CommandModel::tr("Code mode: an AI agent's new thread in a project"), u"plus"_s, u"Ctrl+Shift+O"_s,
-             ready && app->workspace()->projects()->count() > 0, u"code"_s},
+             // (The new look: Agenci's conversations about the notebook need no project.)
+             ready && (app->workspace()->projects()->count() > 0 || app->settings()->newLook()), u"code"_s},
             {u"code.addProject"_s,
              CommandModel::tr("Add a project…"),
              CommandModel::tr("Code mode: a folder AI agents work in"),
@@ -1056,6 +1057,11 @@ bool CommandModel::run(const QString &id)
         QString project = codeProject(m_app);
         if (project.isEmpty())
             project = m_app->currentRoute().value(u"project"_s).toString();
+        // (A conversation about the notebook shown in Agenci: a new one of those.)
+        const QString shown = m_app->currentRoute().value(u"path"_s).toString();
+        if (project.isEmpty() && !shown.isEmpty() && m_app->currentView() == u"code"
+            && m_app->workspace()->chats()->threadPlace(shown).isEmpty())
+            project = CodeProjects::NotesId.toString();
         m_app->settings()->setAppMode(u"code"_s);
         QVariantMap route{{u"view"_s, u"code"_s}, {u"new"_s, true}, {u"project"_s, project}};
         if (id == u"code.newLocalThread")

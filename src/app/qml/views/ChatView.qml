@@ -63,12 +63,22 @@ FocusScope {
     property string newBranch
     /// … on that pull request ("#123 Title", "" none): its agent is told (WorkspaceChats.startThread).
     property string newPullRequest
-    readonly property bool codeThread: root.routeView === "code"
+    /// Agenci's conversation about the notebook (CodeView's Notes, the new look): the AI chat's —
+    /// any partner, the page that goes along, the notebook's pages for "@" — in Agenci's layout.
+    property bool notes: false
+    readonly property bool codeThread: root.routeView === "code" && !root.notes
+    onCodeThreadChanged: root.refreshPartners()
+    /// A new conversation's route starts a project's thread (not Notes): read from the route itself —
+    /// while it changes, before the bindings that follow it (CodeView names the place in it).
+    function threadRoute(): bool {
+        return root.routeView === "code" && !Workspace.projects.isNotes(AppController.routeText(root.route, "project"))
+    }
     /// Agenci in the new look (docs/UI.md "Code mode" → "A thread in Agenci"): a thread as T3 Code
     /// shows one — the messages and the composer in one centred column, the agent's answers as
     /// reading text without a bubble, the composer a card with who answers, its model
     /// (ChatModelPicker) and options in its foot, where the thread works under it (`contextStrip`).
-    readonly property bool t3Look: root.codeThread && Theme.newLook
+    /// A conversation about the notebook there too.
+    readonly property bool t3Look: root.routeView === "code" && Theme.newLook
     /// That column's width.
     readonly property real columnWidth: Theme.measureList
     /// Under the composer there: where the thread works (CodeView's environment and branch).
@@ -344,7 +354,7 @@ FocusScope {
         // A new conversation: the device's default answers it, unless another is chosen (a thread:
         // an agent).
         if (root.path === "")
-            root.newPartner = root.codeThread ? root.chats.threadPartner() : root.knownDefault
+            root.newPartner = root.threadRoute() ? root.chats.threadPartner() : root.knownDefault
         if (root.starting && prompt !== "") {
             input.text = prompt
             if (Workspace.ready)
@@ -529,7 +539,7 @@ FocusScope {
     }
     function loadDraft(): void {
         // (A new thread of Code mode: its project's draft — CodeSidebar shows it.)
-        root.draftPath = root.path !== "" || !root.codeThread ? root.path : "code:" + AppController.routeText(root.route, "project")
+        root.draftPath = root.path !== "" || !root.threadRoute() ? root.path : "code:" + AppController.routeText(root.route, "project")
         root.draftLoaded = true
         input.text = root.chats.draft(root.draftPath)
         root.attached = root.chats.draftPictures(root.draftPath)
@@ -3221,7 +3231,7 @@ FocusScope {
                             visible: newChipStrip.chipsShown
                             spacing: Theme.space2
                             BChip {
-                                objectName: "chatPage"
+                                objectName: root.t3Look ? "" : "chatPage"
                                 visible: root.page !== ""
                                 width: Math.min(implicitWidth, 260)
                                 iconName: "file-text"
@@ -3669,6 +3679,19 @@ FocusScope {
                                 Row {
                                     id: footRow
                                     spacing: Theme.space1
+                                    // A new conversation about the notebook: the page that goes along.
+                                    BChip {
+                                        objectName: root.t3Look ? "chatPage" : ""
+                                        anchors.verticalCenter: parent.verticalCenter
+                                        visible: root.path === "" && root.page !== ""
+                                        width: Math.min(implicitWidth, 220)
+                                        size: "small"
+                                        iconName: "file-text"
+                                        text: root.page
+                                        removable: true
+                                        Accessible.name: qsTr("The page %1 goes along").arg(root.page)
+                                        onRemoveClicked: root.page = ""
+                                    }
                                     // Who answers and its model (T3 Code's model picker).
                                     T.AbstractButton {
                                         id: modelButton

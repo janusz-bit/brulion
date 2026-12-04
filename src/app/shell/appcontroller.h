@@ -901,8 +901,13 @@ private:
     void onPathRemoved(const QString &path);
     void applyPendingNotification();
     /// Where conversation `path` is shown: a thread of a project in Code mode's view (docs/CODE.md),
-    /// any other conversation in the AI chat.
+    /// any other conversation in the AI chat — in the new look every one in Agenci (agentsRoute()).
     QVariantMap conversationRoute(const QString &path) const;
+    /// The new look's one place of AI (docs/UI.md "Code mode" → "Notes in Agenci"): a route of the AI
+    /// chat ("chat") as Agenci's ("code") — a conversation, a new one about the notebook (its page,
+    /// prompt and a prompt link's draft kept), the list a new one; any other route as it is. The
+    /// side panel keeps the chat (a conversation beside a page).
+    QVariantMap agentsRoute(const QVariantMap &route) const;
     /// The share dialog for the waiting share, once a user notebook is ready (appshare.cpp).
     void applyPendingShare();
     /// Forget the waiting share and remove its copies (inside shareInboxPath() only).
