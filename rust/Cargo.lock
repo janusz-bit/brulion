@@ -105,6 +105,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "brulion-applock"
+version = "0.36.8"
+dependencies = [
+ "brulion-crypto",
+ "proptest",
+]
+
+[[package]]
 name = "brulion-crypto"
 version = "0.36.8"
 dependencies = [

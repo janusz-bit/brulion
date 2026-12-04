@@ -309,6 +309,7 @@ crate's documentation lists where it matches Qt's behaviour on purpose and how i
 | Crate | Tests ported | Known differences |
 |---|---|---|
 | `brulion-crypto` | 25 of 26 functions, 84 of 84 rows, + property tests | RustCrypto instead of BearSSL (GCM composed from `aes` + `ghash` for IVs of any length); text is UTF-8, so a lone surrogate is the facade's U+FFFD; SHA-2/HMAC states inside RustCrypto are not wiped; `wipe(QString &)`/`wipe(QByteArray &)` and their test have no counterpart |
+| `brulion-applock` | 13 of 13 functions, 14 of 14 rows, + property tests | none |
 
 ## Rules while the move runs
 

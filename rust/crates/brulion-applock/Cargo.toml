@@ -1,0 +1,17 @@
+[package]
+name = "brulion-applock"
+description = "The app lock's state machine, the waits after wrong PINs and the PIN's stored hash (src/core/applock)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+brulion-crypto = { path = "../brulion-crypto" }
+
+[dev-dependencies]
+proptest = { workspace = true }
+
+[lints]
+workspace = true

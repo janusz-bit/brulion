@@ -46,3 +46,12 @@ panic = "abort"
 
 [profile.dev]
 panic = "abort"
+
+# The ciphers and hashes optimised in debug builds too: the tests run PBKDF2 with 210 000 rounds.
+[profile.dev.package]
+aes = { opt-level = 3 }
+ghash = { opt-level = 3 }
+polyval = { opt-level = 3 }
+sha2 = { opt-level = 3 }
+hmac = { opt-level = 3 }
+pbkdf2 = { opt-level = 3 }
