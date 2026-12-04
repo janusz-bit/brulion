@@ -976,6 +976,7 @@ dependencies = [
  "proptest",
  "rand 0.9.5",
  "sha1",
+ "unicode-normalization",
 ]
 
 [[package]]

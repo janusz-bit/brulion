@@ -27,6 +27,7 @@ sha1 = { workspace = true }
 
 [dev-dependencies]
 proptest = { workspace = true }
+unicode-normalization = { workspace = true }
 brulion-vault = { path = ".", features = ["std-fs"] }
 
 [lints]
