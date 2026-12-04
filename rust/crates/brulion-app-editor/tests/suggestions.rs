@@ -18,6 +18,15 @@ use brulion_app_editor::host::{
 };
 use brulion_app_editor::suggestions::{SlashContribution, SuggestionEvent, SuggestionModel};
 
+/// A row of the page tests: name, filter, titles, kinds, the default index.
+type PageRow = (
+    &'static str,
+    &'static str,
+    &'static [&'static str],
+    &'static [&'static str],
+    usize,
+);
+
 fn titles(m: &SuggestionModel) -> Vec<String> {
     m.items().iter().map(|i| i.title.clone()).collect()
 }
@@ -147,7 +156,7 @@ fn pages() {
 // Enter takes the first row (defaultIndex).
 #[test]
 fn create_page_item() {
-    let rows: &[(&str, &str, &[&str], &[&str], usize)] = &[
+    let rows: &[PageRow] = &[
         (
             "prefix of a page",
             "Proj",
@@ -272,7 +281,7 @@ fn create_page_item_with_many_matches() {
 // Other spellings of an existing page (its folder path, runs of spaces) are no new page.
 #[test]
 fn create_page_item_for_existing_spellings() {
-    let rows: &[(&str, &str, &[&str], &[&str], usize)] = &[
+    let rows: &[PageRow] = &[
         (
             "folder path",
             "Projekty/Remont kuchni",

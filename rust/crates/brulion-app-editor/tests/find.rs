@@ -351,7 +351,12 @@ fn find_in_source_mode_counts_text_edit_positions() {
     assert_eq!(ranges[0].start, at(9));
     assert_eq!(ranges[1].start, at(15));
     assert_eq!(ranges[1].end, at(19));
-    assert!(!f.page.borrow_mut().replace_text_ranges(&[0..1], "x")); // the TextEdit holds the text
+    let first = 0..1;
+    assert!(
+        !f.page
+            .borrow_mut()
+            .replace_text_ranges(std::slice::from_ref(&first), "x")
+    ); // the TextEdit holds the text
 }
 
 #[test]

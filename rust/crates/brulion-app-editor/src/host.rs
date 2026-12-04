@@ -29,7 +29,8 @@
 use std::collections::{BTreeMap, HashMap};
 
 use brulion_markdown::{
-    LinkPartTarget, MacroSpan, MacroView, MacroViewState, PageIcon, TagStyle, TaskDependencyView, Value,
+    LinkPartTarget, MacroSpan, MacroView, MacroViewState, PageIcon, TagStyle, TaskDependencyView,
+    Value,
 };
 
 use crate::inputrules::InputRule;
@@ -79,6 +80,17 @@ pub enum HostEvent {
     /// Writes of [`EditorHost::write_if_unchanged_async`] finished: their results wait in
     /// [`EditorHost::take_write_result`].
     WritesCompleted,
+}
+
+/// What changed in the index since a version (`IndexChanges`).
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct IndexChanges {
+    /// False when the log does not reach back to that version: every note changed.
+    pub complete: bool,
+    /// Notes whose parse or link resolution changed, sorted.
+    pub notes: Vec<String>,
+    /// A note or an attachment was added, removed or renamed, or aliases changed.
+    pub names: bool,
 }
 
 /// A page completion for `[[` (`suggestPages`' rows: `{path, title, alias?, folder}`).
@@ -202,7 +214,11 @@ pub trait EditorHost {
         {
             return WriteResult::Changed;
         }
-        if self.write(path, content) { WriteResult::Written } else { WriteResult::Failed }
+        if self.write(path, content) {
+            WriteResult::Written
+        } else {
+            WriteResult::Failed
+        }
     }
     /// `writeIfUnchanged()` whose work may run elsewhere. Default: at once.
     fn write_if_unchanged_async(&self, path: &str, content: &str, expected: &str) -> AsyncWrite {
@@ -253,7 +269,11 @@ pub trait EditorHost {
             Some(slash) => &stem[slash + 1..],
             None => stem,
         };
-        if self.resolve_link(title, from_path) == path { title.to_owned() } else { stem.to_owned() }
+        if self.resolve_link(title, from_path) == path {
+            title.to_owned()
+        } else {
+            stem.to_owned()
+        }
     }
     /// What parent part `part` (1-based) of the page-link target opens; `None` when the target
     /// does not split (or the host does not know parts).
@@ -285,6 +305,15 @@ pub trait EditorHost {
     fn task_dependency(&self, _id: &str) -> Option<TaskDependencyView> {
         None
     }
+    /// The index's identity and version (`taskIndex()`'s `serial()`, `version()`); `None`: the
+    /// host has no index (every index change renders everything again).
+    fn index_state(&self) -> Option<(u64, i64)> {
+        None
+    }
+    /// What changed in the index since `version` (`VaultIndex::changesSince`).
+    fn index_changes_since(&self, _version: i64) -> IndexChanges {
+        IndexChanges::default()
+    }
     /// The "Log task status changes" setting.
     fn task_status_history(&self) -> bool {
         false
@@ -308,7 +337,9 @@ pub trait EditorHost {
     /// app reads.
     fn can_decode_format(&self, file_name: &str) -> bool {
         matches!(
-            crate::picture::picture_format_name(file_name).to_lowercase().as_str(),
+            crate::picture::picture_format_name(file_name)
+                .to_lowercase()
+                .as_str(),
             "png" | "jpg" | "jpeg" | "gif" | "bmp" | "svg" | "webp" | "ico"
         )
     }
@@ -332,7 +363,10 @@ pub trait EditorHost {
 
     // --- Pictures from the internet ----------------------------------------------------------
     fn web_picture(&self, _url: &str) -> WebPicture {
-        WebPicture { state: "ask".into(), ..WebPicture::default() }
+        WebPicture {
+            state: "ask".into(),
+            ..WebPicture::default()
+        }
     }
     fn load_web_picture(&self, _url: &str, _for_download: bool) {}
     /// The cached bytes of a ready picture and its format.
@@ -342,7 +376,10 @@ pub trait EditorHost {
 
     // --- PDFs -------------------------------------------------------------------------------
     fn pdf_thumbnail(&self, _path: &str, _page: u32) -> PdfThumbnail {
-        PdfThumbnail { state: "unsupported".into(), ..PdfThumbnail::default() }
+        PdfThumbnail {
+            state: "unsupported".into(),
+            ..PdfThumbnail::default()
+        }
     }
     fn pdf_viewable(&self) -> bool {
         false
@@ -375,7 +412,10 @@ pub trait EditorHost {
         false
     }
     fn macro_view(&self, _macro_span: &MacroSpan, _path: &str) -> MacroView {
-        MacroView { state: MacroViewState::Unknown, ..MacroView::default() }
+        MacroView {
+            state: MacroViewState::Unknown,
+            ..MacroView::default()
+        }
     }
     fn suggest_macros(&self, _prefix: &str, _limit: usize) -> Vec<MacroSuggestion> {
         Vec::new()
@@ -383,7 +423,13 @@ pub trait EditorHost {
     fn embeddable_views(&self) -> Vec<EmbeddableView> {
         Vec::new()
     }
-    fn template_variable(&self, _extension: &str, _name: &str, _arguments: &str, _context: &ValueMap) -> Option<String> {
+    fn template_variable(
+        &self,
+        _extension: &str,
+        _name: &str,
+        _arguments: &str,
+        _context: &ValueMap,
+    ) -> Option<String> {
         None
     }
 
@@ -426,7 +472,13 @@ pub trait EditorHost {
     fn evaluate_dataview(&self, _expression: &str, _current_path: &str) -> ValueMap {
         ValueMap::new()
     }
-    fn run_view(&self, _language: &str, _source: &str, _current_path: &str, _state: &ValueMap) -> ValueMap {
+    fn run_view(
+        &self,
+        _language: &str,
+        _source: &str,
+        _current_path: &str,
+        _state: &ValueMap,
+    ) -> ValueMap {
         ValueMap::new()
     }
     /// Write a task's new status into another file; whether it changed.

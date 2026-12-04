@@ -38,6 +38,7 @@ pub mod model;
 pub mod notefind;
 pub mod picture;
 pub mod sourceinputrules;
+pub mod sourcetextsync;
 pub mod streamfind;
 pub mod suggestions;
 pub mod taskhelpers;
