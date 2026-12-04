@@ -1,6 +1,6 @@
 [package]
 name = "brulion-drawing"
-description = "Drawings in notes (src/core/drawing): LZ-String, the colours of the dark theme, the outline of a freehand line (perfect-freehand)"
+description = "Drawings in notes (src/core/drawing): Excalidraw scenes in SVG, .excalidraw and Obsidian plugin files, geometry, edits, merge"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -8,6 +8,11 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
+brulion-qtjson = { workspace = true }
+brulion-util = { workspace = true }
+flate2 = { workspace = true }
+rand = { workspace = true }
+sha1 = { workspace = true }
 
 [dev-dependencies]
 proptest = { workspace = true }

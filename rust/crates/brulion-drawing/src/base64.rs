@@ -1,0 +1,117 @@
+//! Base64 as `QByteArray::toBase64()` writes it and `fromBase64Encoding()` reads it (Qt 6.12's
+//! `fromBase64_helper`).
+
+const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+
+/// `QByteArray::toBase64()`: the standard alphabet, padded with '='.
+pub fn encode(data: &[u8]) -> String {
+    let mut out = String::with_capacity(data.len().div_ceil(3) * 4);
+    for chunk in data.chunks(3) {
+        let b = [
+            chunk[0],
+            chunk.get(1).copied().unwrap_or(0),
+            chunk.get(2).copied().unwrap_or(0),
+        ];
+        let n = (u32::from(b[0]) << 16) | (u32::from(b[1]) << 8) | u32::from(b[2]);
+        out.push(ALPHABET[(n >> 18) as usize & 63] as char);
+        out.push(ALPHABET[(n >> 12) as usize & 63] as char);
+        out.push(if chunk.len() > 1 {
+            ALPHABET[(n >> 6) as usize & 63] as char
+        } else {
+            '='
+        });
+        out.push(if chunk.len() > 2 {
+            ALPHABET[n as usize & 63] as char
+        } else {
+            '='
+        });
+    }
+    out
+}
+
+fn digit(ch: u8) -> Option<u32> {
+    match ch {
+        b'A'..=b'Z' => Some(u32::from(ch - b'A')),
+        b'a'..=b'z' => Some(u32::from(ch - b'a') + 26),
+        b'0'..=b'9' => Some(u32::from(ch - b'0') + 52),
+        b'+' => Some(62),
+        b'/' => Some(63),
+        _ => None,
+    }
+}
+
+/// `QByteArray::fromBase64Encoding(…, AbortOnBase64DecodingErrors)`: `None` for a character
+/// outside the alphabet, or '=' anywhere but as the last one or two of a length that is a
+/// multiple of 4. (Input without padding is taken; leftover bits are dropped.)
+pub fn decode_strict(input: &[u8]) -> Option<Vec<u8>> {
+    let mut out = Vec::with_capacity(input.len() / 4 * 3 + 3);
+    let (mut buf, mut nbits) = (0u32, 0u32);
+    let n = input.len();
+    let mut i = 0;
+    while i < n {
+        let ch = input[i];
+        match digit(ch) {
+            Some(d) => {
+                buf = (buf << 6) | d;
+                nbits += 6;
+                if nbits >= 8 {
+                    nbits -= 8;
+                    out.push((buf >> nbits) as u8);
+                    buf &= (1 << nbits) - 1;
+                }
+            }
+            None if ch == b'=' => {
+                if !n.is_multiple_of(4) {
+                    return None;
+                }
+                if i == n - 1 {
+                } else if i == n - 2 && input[i + 1] == b'=' {
+                    i += 1;
+                } else {
+                    return None;
+                }
+            }
+            None => return None,
+        }
+        i += 1;
+    }
+    Some(out)
+}
+
+/// `QByteArray::fromBase64()` (the default, tolerant mode): characters outside the alphabet are
+/// skipped.
+pub fn decode_lenient(input: &[u8]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(input.len() / 4 * 3 + 3);
+    let (mut buf, mut nbits) = (0u32, 0u32);
+    for &ch in input {
+        if let Some(d) = digit(ch) {
+            buf = (buf << 6) | d;
+            nbits += 6;
+            if nbits >= 8 {
+                nbits -= 8;
+                out.push((buf >> nbits) as u8);
+                buf &= (1 << nbits) - 1;
+            }
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn round_trips() {
+        for text in ["", "a", "ab", "abc", "abcd", "Zażółć"] {
+            let e = encode(text.as_bytes());
+            assert_eq!(decode_strict(e.as_bytes()).unwrap(), text.as_bytes());
+        }
+        assert_eq!(encode(b"ab"), "YWI=");
+        assert_eq!(decode_strict(b"YWI"), Some(b"ab".to_vec()));
+        assert_eq!(decode_strict(b"YW=I"), None);
+        assert_eq!(decode_strict(b"YWI=="), None);
+        assert_eq!(decode_strict(b"YQ=="), Some(b"a".to_vec()));
+        assert_eq!(decode_strict(b"Y Q=="), None);
+    }
+}
