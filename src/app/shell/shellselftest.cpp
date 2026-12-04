@@ -5867,6 +5867,9 @@ void checkFindAndReplace(QQuickWindow *window, AppController *app, const Check &
                      && count->mapToScene(QPointF(0, 0)).x() < editor->mapToScene(QPointF(editor->width() * 0.6, 0)).x();
           }),
           "the folded block counts what it hides right after its text: · 1");
+    if (QQuickItem *count = named(u"foldCount"_s))
+        std::fprintf(stderr, "selftest: the fold's count at x %.1f, the editor from %.1f, %.1f wide\n",
+                     count->mapToScene(QPointF(0, 0)).x(), editor->mapToScene(QPointF(0, 0)).x(), editor->width());
 
     // Ctrl+F opens the bar, the query goes to the nearest match; focus stays in the field.
     shortcut(Qt::Key_F);
@@ -13747,9 +13750,14 @@ void checkPaletteRows(QQmlApplicationEngine *engine, QQuickWindow *window, AppCo
         *detail = u"%1 rows, %2 with a subtitle"_s.arg(rows).arg(subtitled);
         return rows > 0 && subtitled > 0;
     };
-    // Every command (no query): a floating list fills its room with whole rows — it once stayed
-    // one row high when every row had the same height (nothing changed contentHeight to measure
-    // it again); full screen it fills the screen.
+    // Every command (no query and, for this check, no start groups: the list longer than its
+    // room): a floating list fills its room with whole rows — it once stayed one row high when
+    // every row had the same height (nothing changed contentHeight to measure it again); full
+    // screen it fills the screen.
+    auto *paletteFilter = palette->property("filterModel").value<ui::PaletteFilter *>();
+    const QVariantList startGroups = paletteFilter ? paletteFilter->startGroups() : QVariantList();
+    if (paletteFilter)
+        paletteFilter->setStartGroups({});
     if (!palette->property("fullScreen").toBool()) {
         QMetaObject::invokeMethod(palette, "open");
         QQuickItem *list = nullptr;
@@ -13784,6 +13792,8 @@ void checkPaletteRows(QQmlApplicationEngine *engine, QQuickWindow *window, AppCo
         QMetaObject::invokeMethod(palette, "close");
         waitFor([&] { return !isOpen(palette); });
     }
+    if (paletteFilter)
+        paletteFilter->setStartGroups(startGroups);
     // (The switcher is made the first time it opens: Ctrl+O's way, then closed again.)
     QObject *switcher = window->findChild<QObject *>(u"shellSwitcher"_s);
     if (!switcher) {

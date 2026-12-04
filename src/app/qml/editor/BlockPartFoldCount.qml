@@ -27,6 +27,19 @@ Item {
         function onImplicitHeightChanged(): void { placeLater.restart() }
         function onShownHtmlChanged(): void { placeLater.restart() }
         function onTextItemChanged(): void { placeLater.restart() }
+        function onTintedChanged(): void { placeLater.restart() }
+        function onRunsItemChanged(): void { placeLater.restart() }
+        function onTintedEditChanged(): void { placeLater.restart() }
+    }
+    // The drawn text laid out again (its first layout may come after the count is made).
+    Connections {
+        target: count.text !== null ? count.text.runsItem : null
+        function onLayoutChanged(): void { placeLater.restart() }
+    }
+    Connections {
+        target: count.text !== null ? count.text.tintedEdit : null
+        function onContentHeightChanged(): void { placeLater.restart() }
+        function onContentWidthChanged(): void { placeLater.restart() }
     }
     // (After the text's layout: a TextEdit lays out when it is next polished.)
     Later {
