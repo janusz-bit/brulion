@@ -249,6 +249,8 @@ pub struct SceneParser<'e> {
     /// The nodes in the order the browser lists them.
     pub preorder: Vec<NodeId>,
     pub error: String,
+    /// Texts with a measure key (their words' widths): the memo keeps them.
+    pub key_leaves: bool,
 }
 
 impl<'e> SceneParser<'e> {
@@ -259,6 +261,7 @@ impl<'e> SceneParser<'e> {
             at: 0,
             preorder: Vec::new(),
             error: String::new(),
+            key_leaves: false,
         }
     }
 
@@ -309,7 +312,17 @@ impl<'e> SceneParser<'e> {
             let css = self.until(b"]");
             let s = self.style(&css);
             self.at += 1;
-            self.e.new_leaf(&s, Some(words_of(widths)))
+            if self.key_leaves {
+                let mut key = widths.len() as u64;
+                for w in &widths {
+                    key = key
+                        .wrapping_mul(1000003)
+                        .wrapping_add((w * 64.0).round() as i64 as u64);
+                }
+                self.e.new_leaf_keyed(&s, words_of(widths), key)
+            } else {
+                self.e.new_leaf(&s, Some(words_of(widths)))
+            }
         } else if open == b'(' {
             let css = self.until(b"|)");
             let s = self.style(&css);

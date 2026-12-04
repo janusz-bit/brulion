@@ -1,6 +1,6 @@
 [package]
 name = "atrament-layout"
-description = "Atrament's layout: the flexbox subset Brulion's UI uses, over a tree rebuilt every frame (docs/ATRAMENT.md D9), on Taffy"
+description = "Atrament's layout: the flexbox subset Brulion's UI uses, over a tree rebuilt every frame (docs/ATRAMENT.md D9) (a port of the C++ engine)"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -9,7 +9,6 @@ publish.workspace = true
 
 [dependencies]
 atrament-base = { path = "../atrament-base" }
-taffy = { workspace = true }
 
 [lints]
 workspace = true

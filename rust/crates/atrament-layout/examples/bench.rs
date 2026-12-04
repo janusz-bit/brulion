@@ -95,16 +95,15 @@ fn main() {
     e.compute(root, window);
     let last = e.layout(*rows.last().expect("rows")).rect;
     let compute = fastest_ms(10, || e.compute(root, window));
+    let build_only = fastest_ms(10, || {
+        root = build(&mut e, &mut rows);
+    });
     let frame = fastest_ms(10, || {
         root = build(&mut e, &mut rows);
         e.compute(root, window);
     });
-    let build_only = fastest_ms(10, || {
-        root = build(&mut e, &mut rows);
-    });
-    println!("(build alone {build_only:.3} ms)");
     println!(
-        "Rust 10 001 nodes: compute {compute:.3} ms, build + compute {frame:.3} ms, {} measure calls; last row at {}, {} {} x {}",
+        "Rust 10 001 nodes: compute {compute:.3} ms, build + compute {frame:.3} ms (build {build_only:.3} ms), {} measure calls; last row at {}, {} {} x {}",
         e.measure_calls(),
         last.left(),
         last.top(),
