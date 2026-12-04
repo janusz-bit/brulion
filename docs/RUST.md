@@ -303,6 +303,13 @@ tests before Phase 0's bridge exists. It is not "moved" (Progress) until its fac
 C++ implementation behind the differential tests (R6); until then the C++ stays the source of
 truth, and a C++ fix to it is mirrored in the crate.
 
+Ported before the bridge (tests: the C++ test functions and `_data()` rows ported, of all; every
+crate's documentation lists where it matches Qt's behaviour on purpose and how it differs):
+
+| Crate | Tests ported | Known differences |
+|---|---|---|
+| `brulion-crypto` | 25 of 26 functions, 84 of 84 rows, + property tests | RustCrypto instead of BearSSL (GCM composed from `aes` + `ghash` for IVs of any length); text is UTF-8, so a lone surrogate is the facade's U+FFFD; SHA-2/HMAC states inside RustCrypto are not wiped; `wipe(QString &)`/`wipe(QByteArray &)` and their test have no counterpart |
+
 ## Rules while the move runs
 
 These go into CLAUDE.md when Phase 0 lands:

@@ -17,6 +17,20 @@ publish = false
 
 # Versions shared by the crates: a crate names `foo = { workspace = true }`.
 [workspace.dependencies]
+# Cryptography (brulion-crypto): RustCrypto, constant-time, no C.
+aes = { version = "0.8.4", features = ["zeroize"] }
+aes-siv = { version = "0.7.0", default-features = false, features = ["alloc"] }
+cmac = { version = "0.7.2", features = ["zeroize"] }
+getrandom = "0.3.4"
+ghash = { version = "0.5.1", features = ["zeroize"] }
+hkdf = "0.12.4"
+hmac = "0.12.1"
+pbkdf2 = { version = "0.12.2", default-features = false, features = ["hmac"] }
+sha2 = "0.10.9"
+subtle = "2.6.1"
+zeroize = "1.8.1"
+# Tests
+proptest = "1.7.0"
 
 [workspace.lints.rust]
 unsafe_code = "forbid"
