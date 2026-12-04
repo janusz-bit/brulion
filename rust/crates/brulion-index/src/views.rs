@@ -193,8 +193,7 @@ impl VaultIndex {
 
     /// Notes with a ```query block (by path).
     pub(crate) fn query_notes(&self) -> Arc<Vec<SharedPath>> {
-        let cached = self.cache.borrow().query_notes.clone();
-        if let Some(list) = cached {
+        if let Some(list) = self.cache.borrow().query_notes.clone() {
             self.cache.borrow_mut().unread_patches = 0;
             return list;
         }
@@ -213,8 +212,7 @@ impl VaultIndex {
     }
 
     pub(crate) fn tag_targets(&self) -> Arc<TagTargets> {
-        let cached = self.cache.borrow().tag_targets.clone();
-        if let Some(t) = cached {
+        if let Some(t) = self.cache.borrow().tag_targets.clone() {
             self.cache.borrow_mut().unread_patches = 0;
             return t;
         }
@@ -281,8 +279,7 @@ impl VaultIndex {
 
     /// Every note's path, sorted (code units).
     pub fn paths(&self) -> Arc<Vec<SharedPath>> {
-        let cached = self.cache.borrow().paths.clone();
-        if let Some(list) = cached {
+        if let Some(list) = self.cache.borrow().paths.clone() {
             self.cache.borrow_mut().unread_patches = 0;
             return list;
         }
@@ -313,8 +310,7 @@ impl VaultIndex {
 
     /// The attachments (non-Markdown files), sorted.
     pub fn attachments(&self) -> Arc<Vec<SharedPath>> {
-        let cached = self.cache.borrow().attachments.clone();
-        if let Some(list) = cached {
+        if let Some(list) = self.cache.borrow().attachments.clone() {
             self.cache.borrow_mut().unread_patches = 0;
             return list;
         }
@@ -613,8 +609,7 @@ impl VaultIndex {
 
     /// Link targets that do not exist (pages only), most linked first.
     pub fn missing_pages(&self) -> Arc<Vec<MissingPage>> {
-        let cached = self.cache.borrow().missing.clone();
-        if let Some(list) = cached {
+        if let Some(list) = self.cache.borrow().missing.clone() {
             self.cache.borrow_mut().unread_patches = 0;
             return list;
         }
@@ -703,8 +698,7 @@ impl VaultIndex {
 
     /// Tags with their use, most used first (ties by name).
     pub fn tags(&self) -> Arc<Vec<TagCount>> {
-        let cached = self.cache.borrow().tags.clone();
-        if let Some(list) = cached {
+        if let Some(list) = self.cache.borrow().tags.clone() {
             self.cache.borrow_mut().unread_patches = 0;
             return list;
         }
@@ -837,8 +831,7 @@ impl VaultIndex {
 
     /// Every task (notes by path, tasks in document order).
     pub fn tasks(&self) -> Arc<Vec<TaskRef>> {
-        let cached = self.cache.borrow().tasks.clone();
-        if let Some(list) = cached {
+        if let Some(list) = self.cache.borrow().tasks.clone() {
             self.cache.borrow_mut().unread_patches = 0;
             return list;
         }
@@ -857,8 +850,7 @@ impl VaultIndex {
 
     /// Every reminder (notes by path, document order), with the task when the block is one.
     pub fn reminders(&self) -> Arc<Vec<ReminderRef>> {
-        let cached = self.cache.borrow().reminders.clone();
-        if let Some(list) = cached {
+        if let Some(list) = self.cache.borrow().reminders.clone() {
             self.cache.borrow_mut().unread_patches = 0;
             return list;
         }
@@ -895,8 +887,7 @@ impl VaultIndex {
 
     /// Daily notes, newest first (ties by path).
     pub fn journals(&self) -> Arc<Vec<JournalRef>> {
-        let cached = self.cache.borrow().journals.clone();
-        if let Some(list) = cached {
+        if let Some(list) = self.cache.borrow().journals.clone() {
             self.cache.borrow_mut().unread_patches = 0;
             return list;
         }
