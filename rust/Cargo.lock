@@ -837,6 +837,7 @@ dependencies = [
  "proptest",
  "regex",
  "sha2",
+ "unicode-normalization",
 ]
 
 [[package]]
