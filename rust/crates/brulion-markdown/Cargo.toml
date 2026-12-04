@@ -1,0 +1,24 @@
+[package]
+name = "brulion-markdown"
+description = "Brulion's Markdown dialect (src/core/markdown, docs/SYNTAX.md): parseNote, inline links and tags, tokens, frontmatter, page properties, edits, journals, templates, note modes, BlockDocument and the rich-text renderer"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+brulion-dates.workspace = true
+brulion-text.workspace = true
+brulion-util.workspace = true
+fancy-regex.workspace = true
+jiff.workspace = true
+unicode-normalization.workspace = true
+
+[dev-dependencies]
+brulion-text-offsets = { path = "../brulion-text-offsets" }
+jiff = { workspace = true, features = ["tzdb-bundle-always"] }
+proptest.workspace = true
+
+[lints]
+workspace = true
