@@ -818,6 +818,7 @@ dependencies = [
  "jiff",
  "proptest",
  "regex",
+ "sha2",
  "unicode-normalization",
 ]
 
