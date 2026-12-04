@@ -7,7 +7,9 @@
 /// with it).
 pub fn picture_format_name(file_name: &str) -> String {
     let slash = file_name.rfind('/').map_or(-1, |s| s as isize);
-    let Some(dot) = file_name.rfind('.') else { return String::new() };
+    let Some(dot) = file_name.rfind('.') else {
+        return String::new();
+    };
     if dot as isize <= slash + 1 || dot == file_name.len() - 1 {
         return String::new();
     }

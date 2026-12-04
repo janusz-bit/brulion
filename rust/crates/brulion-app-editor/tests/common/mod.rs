@@ -1,29 +1,202 @@
-//! What the controller's tests share (`tst_editor_controller.cpp`'s namespace): the `Fixture` — a
-//! `PageController` over a `FakeEditorHost` with a fixed clock —, a `ViewMirror` that follows the
-//! model's events as a view does (and checks them as `QAbstractItemModelTester` would), and the
-//! helpers `blocks_of`, `indexed_of`, `verify_reload`.
+//! The tests' page on a fake host (`tst_editor_controller.cpp`'s `Fixture`), shared by the test
+//! files. The C++ host's signals reach the page at once (direct connections); here the test hands
+//! them over with [`Fixture::pump`] where the C++ emitted them.
 //!
-//! The C++'s tester and mirror run inside each signal; here the model's events are replayed when a
-//! test looks (`stale()`), every row a view fetches read then. Ranges are checked against the rows
-//! the mirror knows at each event.
-
+//! A fixture's [`ViewMirror`] follows the model's events as a view does (the C++'s
+//! `QAbstractItemModelTester` and `ViewMirror`): the C++'s run inside each signal; here the events
+//! are replayed when a test looks ([`Fixture::stale`], [`Fixture::row`], [`Fixture::model_events`]),
+//! every row a view fetches read then, and each event's range checked against the rows the mirror
+//! knows at that event. Tests with a mirror take the model's events only through
+//! [`Fixture::model_events`] (events taken elsewhere are lost to the mirror: it starts over).
 #![allow(dead_code)]
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
-use brulion_app_editor::controller::PageController;
+use brulion_app_editor::controller::{ControllerEvent, MergeOutcome, PageController};
 use brulion_app_editor::fake_host::FakeEditorHost;
 use brulion_app_editor::host::EditorHost;
 use brulion_app_editor::model::{BlockListModel, ModelEvent, Role, RowData};
 use brulion_markdown::{BlockDocument, VaultConfig, parse_note};
 
-pub mod script;
-
 pub const PAGE: &str = "Notatki/Strona.md";
 pub const NOW: &str = "2026-10-15 10:00";
 
-/// A UTF-16 position of `text` (the C++ row's) as a byte offset.
+/// A page controller on `content` at [`PAGE`] (and `Inna.md` beside it, as the C++ fixture).
+pub struct Fixture {
+    pub host: Rc<FakeEditorHost>,
+    pub page: PageController,
+    mirror: RefCell<Option<ViewMirror>>,
+    /// The model events [`Fixture::model_events`] has handed out.
+    events_seen: Cell<usize>,
+}
+
+impl Fixture {
+    pub fn new(content: &str) -> Self {
+        Self::with_delay(content, 0)
+    }
+
+    pub fn with_delay(content: &str, save_delay: u32) -> Self {
+        Self::at(content, save_delay, PAGE, &[])
+    }
+
+    /// No mirror: on pages of thousands of blocks it would take most of the time (the C++'s
+    /// `NoModelTester`).
+    pub fn without_tester(content: &str, save_delay: u32) -> Self {
+        let f = Self::with_delay(content, save_delay);
+        *f.mirror.borrow_mut() = None;
+        f
+    }
+
+    pub fn at(content: &str, save_delay: u32, path: &str, others: &[&str]) -> Self {
+        let host = Rc::new(FakeEditorHost::new());
+        host.set_file(path, content);
+        host.set_file(
+            "Inna.md",
+            "- Blok z innej strony #inne ^inny1\n- Drugi blok\n",
+        );
+        for other in others {
+            host.set_file(other, "- inna strona o tej nazwie\n");
+        }
+        let mut page = PageController::new();
+        page.set_now(NOW);
+        page.set_save_delay(save_delay);
+        page.set_host(Some(host.clone() as Rc<dyn EditorHost>));
+        page.set_path(path);
+        host.take_events();
+        page.take_events();
+        let mirror = ViewMirror::new(page.blocks());
+        let seen = page.blocks().events().len();
+        Fixture {
+            host,
+            page,
+            mirror: RefCell::new(Some(mirror)),
+            events_seen: Cell::new(seen),
+        }
+    }
+
+    /// Hands the host's signals to the page (as the C++'s connections deliver them).
+    pub fn pump(&mut self) {
+        pump(&self.host, &mut self.page);
+    }
+
+    pub fn text(&self) -> String {
+        self.page.text()
+    }
+
+    pub fn edit(&self, row: usize) -> String {
+        self.page.blocks().edit_text_at(row)
+    }
+
+    pub fn count(&self) -> usize {
+        self.page.blocks().count()
+    }
+
+    /// Another program writes the page's file and the host reports it.
+    pub fn external_write(&mut self, content: &str) {
+        self.host.external_write(PAGE, content);
+        self.pump();
+    }
+
+    pub fn model(&self) -> &BlockListModel {
+        self.page.blocks()
+    }
+
+    /// Every role of row `r` (the mirror follows the events first).
+    pub fn row(&self, r: usize) -> RowData {
+        self.follow();
+        self.model().row(r).unwrap_or_else(|| panic!("no row {r}"))
+    }
+
+    pub fn visible(&self) -> Vec<bool> {
+        (0..self.count())
+            .map(|r| self.model().is_row_visible(r))
+            .collect()
+    }
+
+    pub fn uid(&self, r: usize) -> u64 {
+        self.model().uid_at(r)
+    }
+
+    /// The mirror's checks of the events so far.
+    pub fn follow(&self) {
+        if let Some(m) = self.mirror.borrow_mut().as_mut() {
+            m.follow(self.model());
+        }
+    }
+
+    /// What the mirror of the model shows wrongly (`view.stale()`; empty: the view is current).
+    pub fn stale(&self) -> Vec<String> {
+        match self.mirror.borrow_mut().as_mut() {
+            Some(m) => m.stale(self.model()),
+            None => Vec::new(),
+        }
+    }
+
+    /// The model's events since the last call (a `QSignalSpy` on its signals), checked by the
+    /// mirror first.
+    pub fn model_events(&self) -> Vec<ModelEvent> {
+        self.follow();
+        let events = self.model().events();
+        let seen = self.events_seen.get().min(events.len());
+        self.events_seen.set(events.len());
+        events[seen..].to_vec()
+    }
+
+    /// Forgets the model events so far (`spy.clear()`).
+    pub fn clear_model_events(&self) {
+        let _ = self.model_events();
+    }
+}
+
+/// Hands `host`'s signals to `page` until there are none.
+pub fn pump(host: &FakeEditorHost, page: &mut PageController) {
+    loop {
+        let events = host.take_events();
+        if events.is_empty() {
+            return;
+        }
+        for e in &events {
+            page.handle_host_event(e);
+        }
+    }
+}
+
+/// A host for `page`.
+pub fn as_host(host: &Rc<FakeEditorHost>) -> Option<Rc<dyn EditorHost>> {
+    Some(host.clone() as Rc<dyn EditorHost>)
+}
+
+/// How many of `events` are `wanted` (a QSignalSpy's count).
+pub fn count(events: &[ControllerEvent], wanted: fn(&ControllerEvent) -> bool) -> usize {
+    events.iter().filter(|e| wanted(e)).count()
+}
+
+/// A spy on the page's events: those since the last call.
+pub struct Spy {
+    seen: Vec<ControllerEvent>,
+}
+
+impl Spy {
+    pub fn new(page: &mut PageController) -> Self {
+        page.take_events();
+        Spy { seen: Vec::new() }
+    }
+
+    /// Takes the page's new events in; how many of them so far match `wanted`.
+    pub fn count(
+        &mut self,
+        page: &mut PageController,
+        wanted: fn(&ControllerEvent) -> bool,
+    ) -> usize {
+        self.seen.extend(page.take_events());
+        count(&self.seen, wanted)
+    }
+}
+
+// --- the view's mirror ------------------------------------------------------------------------------
+
+/// A UTF-16 position of `text` (the C++ row's) as a byte offset; below 0 stays.
 pub fn u8at(text: &str, utf16: isize) -> isize {
     if utf16 < 0 {
         return utf16;
@@ -36,7 +209,7 @@ pub fn u16len(text: &str) -> usize {
     brulion_text_offsets::utf16_len(text)
 }
 
-/// Every role a view reads (`roleNames()`, without `uid`: no view shows it).
+/// Every role a view reads (`roleNames()` without `uid`: no view shows it; `display` as well).
 pub const VIEW_ROLES: [Role; 42] = [
     Role::Raw,
     Role::Body,
@@ -123,10 +296,10 @@ pub fn role_value(d: &RowData, role: Role) -> String {
         Role::SelectionEdge => d.selection_edge.name().to_owned(),
         Role::PropertiesInfo => format!("{:?}", d.properties_info),
         Role::TaskDated => d.task_dated.to_string(),
-        Role::RenderedText => String::new(),
         Role::TagTint => d.tag_tint.clone(),
         Role::TagTintMode => d.tag_tint_mode.to_string(),
         Role::MarginTicks => format!("{:?}", d.margin_ticks),
+        _ => String::new(),
     }
 }
 
@@ -181,7 +354,9 @@ impl ViewMirror {
     pub fn follow(&mut self, model: &BlockListModel) {
         let events = model.events();
         if self.seen > events.len() {
-            self.seen = 0; // taken by someone else: what is left is new
+            // Taken elsewhere: what the view was told is unknown, it starts over.
+            *self = ViewMirror::new(model);
+            return;
         }
         for e in &events[self.seen..] {
             let n = self.rows.len();
@@ -272,141 +447,7 @@ impl ViewMirror {
     }
 }
 
-/// A controller on `content` (with a mirror of the model following every event, unless made
-/// without one).
-pub struct Fixture {
-    pub host: Rc<FakeEditorHost>,
-    pub page: PageController,
-    mirror: RefCell<Option<ViewMirror>>,
-    /// The model events `model_events` has handed out.
-    events_seen: Cell<usize>,
-}
-
-impl Fixture {
-    pub fn new(content: &str) -> Self {
-        Self::build(content, 0, PAGE, &[], true)
-    }
-
-    pub fn with_delay(content: &str, save_delay: u32) -> Self {
-        Self::build(content, save_delay, PAGE, &[], true)
-    }
-
-    /// No mirror: on pages of thousands of blocks it would take most of the time.
-    pub fn without_tester(content: &str, save_delay: u32) -> Self {
-        Self::build(content, save_delay, PAGE, &[], false)
-    }
-
-    pub fn build(
-        content: &str,
-        save_delay: u32,
-        path: &str,
-        others: &[&str],
-        tester: bool,
-    ) -> Self {
-        let host = Rc::new(FakeEditorHost::new());
-        host.set_file(path, content);
-        host.set_file(
-            "Inna.md",
-            "- Blok z innej strony #inne ^inny1\n- Drugi blok\n",
-        );
-        for other in others {
-            host.set_file(other, "- inna strona o tej nazwie\n");
-        }
-        let mut page = PageController::new();
-        page.set_now(NOW);
-        page.set_save_delay(save_delay);
-        page.set_host(Some(host.clone() as Rc<dyn EditorHost>));
-        page.set_path(path);
-        let mirror = tester.then(|| ViewMirror::new(page.blocks()));
-        let f = Fixture {
-            host,
-            page,
-            mirror: RefCell::new(mirror),
-            events_seen: Cell::new(0),
-        };
-        f.events_seen.set(f.model().events().len());
-        f
-    }
-
-    pub fn model(&self) -> &BlockListModel {
-        self.page.blocks()
-    }
-
-    pub fn row(&self, r: usize) -> RowData {
-        self.follow();
-        self.model().row(r).unwrap_or_else(|| panic!("no row {r}"))
-    }
-
-    pub fn edit(&self, r: usize) -> String {
-        self.model().edit_text_at(r)
-    }
-
-    pub fn text(&self) -> String {
-        self.page.text()
-    }
-
-    pub fn count(&self) -> usize {
-        self.model().count()
-    }
-
-    pub fn visible(&self) -> Vec<bool> {
-        (0..self.count())
-            .map(|r| self.model().is_row_visible(r))
-            .collect()
-    }
-
-    pub fn uid(&self, r: usize) -> u64 {
-        self.model().uid_at(r)
-    }
-
-    /// The mirror's checks of the events so far.
-    pub fn follow(&self) {
-        if let Some(m) = self.mirror.borrow_mut().as_mut() {
-            m.follow(self.model());
-        }
-    }
-
-    /// What the mirror of the model shows wrongly (`view.stale()`; empty: the view is current).
-    pub fn stale(&self) -> Vec<String> {
-        match self.mirror.borrow_mut().as_mut() {
-            Some(m) => m.stale(self.model()),
-            None => Vec::new(),
-        }
-    }
-
-    /// The model's events since the last call (a `QSignalSpy` on its signals), checked by the
-    /// mirror first.
-    pub fn model_events(&self) -> Vec<ModelEvent> {
-        self.follow();
-        let events = self.model().events();
-        let seen = self.events_seen.get().min(events.len());
-        self.events_seen.set(events.len());
-        events[seen..].to_vec()
-    }
-
-    /// Forgets the model events so far (`spy.clear()`).
-    pub fn clear_model_events(&self) {
-        let _ = self.model_events();
-    }
-
-    /// Pumps the host's signals into the page (what a QTRY_* waited for).
-    pub fn pump(&mut self) {
-        for e in self.host.take_events() {
-            self.page.handle_host_event(&e);
-        }
-    }
-
-    pub fn external_write(&mut self, path: &str, content: &str) {
-        self.host.external_write(path, content);
-        self.pump();
-    }
-}
-
-/// A view's mirror over a fixture made without one (`const ViewMirror view(f.model())`).
-pub fn mirror(f: &Fixture) -> ViewMirror {
-    f.follow();
-    ViewMirror::new(f.model())
-}
+// --- what the controller tests compare ----------------------------------------------------------------
 
 /// The blocks of a document: kind, depth, block id and body of each.
 pub fn blocks_of(doc: &BlockDocument) -> Vec<String> {
@@ -424,6 +465,15 @@ pub fn blocks_of(doc: &BlockDocument) -> Vec<String> {
         .collect()
 }
 
+pub fn parse(content: &str) -> brulion_markdown::ParsedNote {
+    parse_note(
+        PAGE,
+        content,
+        &VaultConfig::default(),
+        &jiff::tz::TimeZone::UTC,
+    )
+}
+
 /// What the index takes from a note: tasks, block ids, links, tags and reminders.
 pub fn indexed_of(content: &str) -> String {
     let n = parse(content);
@@ -438,15 +488,6 @@ pub fn indexed_of(content: &str) -> String {
         links.join(","),
         n.tags.join(","),
         reminders.join("|")
-    )
-}
-
-pub fn parse(content: &str) -> brulion_markdown::ParsedNote {
-    parse_note(
-        PAGE,
-        content,
-        &VaultConfig::default(),
-        &jiff::tz::TimeZone::UTC,
     )
 }
 
@@ -467,4 +508,114 @@ pub fn verify_reload(f: &mut Fixture) {
     for r in 0..f.count() {
         assert_eq!(reopened.blocks().edit_text_at(r), f.edit(r));
     }
+}
+
+// --- a three-way merge for the tests ------------------------------------------------------------------
+
+/// The lines of `text`, each with its line break (the last one maybe without).
+fn lines_of(text: &str) -> Vec<&str> {
+    text.split_inclusive('\n').collect()
+}
+
+/// A change of one side: base lines `from..to` replaced by `lines`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Hunk<'a> {
+    from: usize,
+    to: usize,
+    lines: Vec<&'a str>,
+}
+
+/// The changes turning `base` into `side` (a longest common subsequence of lines).
+fn hunks<'a>(base: &[&'a str], side: &[&'a str]) -> Vec<Hunk<'a>> {
+    let (n, m) = (base.len(), side.len());
+    let mut lcs = vec![vec![0usize; m + 1]; n + 1];
+    for i in (0..n).rev() {
+        for j in (0..m).rev() {
+            lcs[i][j] = if base[i] == side[j] {
+                lcs[i + 1][j + 1] + 1
+            } else {
+                lcs[i + 1][j].max(lcs[i][j + 1])
+            };
+        }
+    }
+    let mut out = Vec::new();
+    let (mut i, mut j) = (0, 0);
+    let (mut from, mut start) = (0, 0);
+    loop {
+        let matched = i < n && j < m && base[i] == side[j];
+        if matched || (i == n && j == m) {
+            if from < i || start < j {
+                out.push(Hunk {
+                    from,
+                    to: i,
+                    lines: side[start..j].to_vec(),
+                });
+            }
+            if !matched {
+                return out;
+            }
+            i += 1;
+            j += 1;
+            from = i;
+            start = j;
+        } else if j < m && (i == n || lcs[i][j + 1] >= lcs[i + 1][j]) {
+            j += 1;
+        } else {
+            i += 1;
+        }
+    }
+}
+
+/// A test-only line-based three-way merge (the C++ default merge is `sync::merge3`, not in
+/// Rust): changes of one side are taken, the same change of both sides once, lines one side
+/// inserted right before or after lines the other side changed go with them (the C++'s adjacency
+/// rule); anything else — overlapping changes, changes of both sides that touch, different
+/// insertions at one place (`sync::merge3` unions those) — is a conflict, `text` the local side.
+pub fn merge3(base: &str, local: &str, remote: &str) -> MergeOutcome {
+    let conflict = || MergeOutcome {
+        text: local.to_owned(),
+        clean: false,
+    };
+    if local == remote || remote == base {
+        return MergeOutcome {
+            text: local.to_owned(),
+            clean: true,
+        };
+    }
+    if local == base {
+        return MergeOutcome {
+            text: remote.to_owned(),
+            clean: true,
+        };
+    }
+    let b = lines_of(base);
+    let (l, r) = (lines_of(local), lines_of(remote));
+    let mut all = hunks(&b, &l);
+    for h in hunks(&b, &r) {
+        if !all.contains(&h) {
+            all.push(h);
+        }
+    }
+    all.sort_by_key(|h| (h.from, h.to));
+    for (k, a) in all.iter().enumerate() {
+        for c in &all[k + 1..] {
+            let a_inserts = a.from == a.to;
+            let c_inserts = c.from == c.to;
+            let overlap = c.from < a.to;
+            let same_place = a_inserts && c_inserts && a.from == c.from;
+            let touching_changes = !a_inserts && !c_inserts && a.to == c.from;
+            if overlap || same_place || touching_changes {
+                return conflict();
+            }
+        }
+    }
+    let mut text = String::new();
+    let mut at = 0;
+    for h in &all {
+        text.extend(b[at..h.from].iter().copied());
+        text.extend(h.lines.iter().copied());
+        at = h.to;
+    }
+    text.extend(b[at..].iter().copied());
+    MergeOutcome { text, clean: true }
 }

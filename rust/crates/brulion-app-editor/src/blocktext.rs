@@ -40,7 +40,8 @@
 //!   never split a character (the C++ may split a surrogate pair of two emoji sharing their high
 //!   half; the texts these functions return are the same).
 //! * [`plain_text_of`] cut at its limit never keeps half of a surrogate pair (the C++ keeps a lone
-//!   high surrogate before the "…").
+//!   high surrogate before the "…", which UTF-8 cannot hold; the white space before it stays, as in
+//!   the C++).
 //! * [`source_edit_of`] returns `None` for a position inside a character.
 //! * Maps of the C++ (`QVariantMap`) are typed structs; the C++'s `tokenRefToMap` /
 //!   `tokenRefFromMap` and `CompletionTrigger::toMap` / `fromMap` are not needed (the struct is
@@ -162,19 +163,33 @@ fn byte_of_utf16(s: &str, units: usize) -> Option<usize> {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub enum BlockView {
     #[default]
+    /// Paragraphs and list items: rich text.
     Text,
+    /// ATX headings, also a list item's "## …".
     Heading,
+    /// Fenced code of any other language.
     Code,
+    /// ```` ```calc ````: a calculation.
     Calc,
+    /// ```` ```query ````, ```` ```dataview ````, ```` ```base ````: a query's results.
     Query,
+    /// ```` ```math ````, ```` ```latex ````, ```` ```tex ````: a formula.
     Math,
+    /// ```` ```mermaid ````: a diagram.
     Mermaid,
+    /// ```` ```chart ````: a chart of a table.
     Chart,
+    /// A GFM table.
     Table,
+    /// A block quote.
     Quote,
+    /// An Obsidian callout (`> [!note]`).
     Callout,
+    /// A thematic break (`---`).
     Rule,
+    /// YAML frontmatter or `key:: value` page properties.
     Frontmatter,
+    /// An HTML block.
     Html,
     /// A ```` ```view ```` block: an extension's view in the page (docs/SYNTAX.md §13 "View
     /// blocks").
@@ -269,6 +284,7 @@ pub struct Fence {
     pub marker: char,
     /// Number of markers in the opening fence.
     pub length: usize,
+    /// A closing fence line was found.
     pub closed: bool,
     /// `after` holds nothing but blank lines, standalone `^id` lines and `key:: value` properties.
     pub only_metadata_after: bool,
@@ -518,6 +534,7 @@ fn with_fence_closed(body: &str, before: &str) -> String {
 /// How a block is shown and which part of its body is edited inline.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct BlockShape {
+    /// The delegate the block is shown with.
     pub view: BlockView,
     /// Headings, also "# " list items (Logseq).
     pub heading_level: usize,
@@ -529,6 +546,7 @@ pub struct BlockShape {
     pub edit_suffix: usize,
     /// The text edited inline.
     pub edit_text: String,
+    /// The task status (a list item's marker; a parsed block's own).
     pub task: Option<TaskStatus>,
     /// "note", "tip", "warning", … (callouts).
     pub callout_type: String,
@@ -907,7 +925,13 @@ pub fn plain_text_of(e: &BlockEntry, max_length: usize) -> String {
     let t = PLAIN_PROPS.replace_all(&t, "${1}").into_owned();
     let t = brulion_qt::simplified(&t);
     if max_length > 0 && utf16_len(&t) > max_length {
-        return format!("{}…", brulion_qt::left(&t, max_length - 1).trim());
+        let cut = brulion_qt::left(&t, max_length - 1);
+        // A cut inside a surrogate pair: the C++ keeps the lone high surrogate (lost when the text
+        // becomes UTF-8), so nothing before it is trimmed.
+        if utf16_len(cut) < max_length - 1 {
+            return format!("{cut}…");
+        }
+        return format!("{}…", cut.trim());
     }
     t
 }
@@ -922,6 +946,7 @@ pub fn plain_text_of(e: &BlockEntry, max_length: usize) -> String {
 pub struct QueryFilter {
     /// Lower-case.
     pub key: String,
+    /// What follows `key:` (or `key::`).
     pub value: String,
     /// Written `-key:value`.
     pub negated: bool,
@@ -930,7 +955,9 @@ pub struct QueryFilter {
 /// The `query` role (the C++'s map `{ source, filters, terms, view }`).
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct QueryInfo {
+    /// The query as written.
     pub source: String,
+    /// The `key:value` words.
     pub filters: Vec<QueryFilter>,
     /// Words that are no filter; a quoted phrase without its quotes.
     pub terms: Vec<String>,
@@ -991,6 +1018,7 @@ pub fn query_info(source: &str, has_view: impl Fn(&str) -> bool) -> QueryInfo {
 /// `kind`): what [`PageProperty`] says, its type and source as names.
 #[derive(Debug, Clone, PartialEq)]
 pub struct PagePropertyMap {
+    /// As written (YAML key unquoted).
     pub key: String,
     /// One line to show (lists joined with ", ").
     pub value: String,
@@ -1000,10 +1028,15 @@ pub struct PagePropertyMap {
     pub source: String,
     /// The typed value: text, number, bool, date text, the list of items.
     pub raw: Value,
+    /// List: items as written; tags / aliases: names without '#'.
     pub items: Vec<String>,
+    /// No value.
     pub empty: bool,
+    /// The property can be edited safely.
     pub editable: bool,
+    /// A text with line breaks.
     pub multiline: bool,
+    /// A Logseq date written as `[[YYYY-MM-DD]]`.
     pub link_date: bool,
 }
 
@@ -1044,6 +1077,7 @@ pub struct FrontmatterPropertiesInfo {
     pub editable: bool,
     /// "" | "notMapping" | "indented".
     pub problem: String,
+    /// A property can be added (as `editable`).
     pub can_add: bool,
 }
 
@@ -1099,6 +1133,7 @@ pub struct Embed {
     pub target: String,
     /// Alt text / alias.
     pub alt: String,
+    /// A picture (by its extension, or any web picture).
     pub image: bool,
     /// An http(s) picture (`is_web_url`): always an image.
     pub web: bool,
@@ -1337,8 +1372,11 @@ pub fn shows_embeds(view: BlockView) -> bool {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum TransclusionKind {
     #[default]
+    /// A whole page.
     Page,
+    /// A section: a heading and what follows it.
     Heading,
+    /// One block (by its id).
     Block,
 }
 
@@ -1347,6 +1385,7 @@ pub enum TransclusionKind {
 /// and Logseq's vault-wide `!((id))`. Attachments (`![[photo.png]]`) are [`Embed`]s instead.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Transclusion {
+    /// What is embedded.
     pub kind: TransclusionKind,
     /// Page as written ("" = this page; empty for `!((id))`).
     pub target: String,
@@ -1408,15 +1447,18 @@ pub fn transclusions_of(body: &str) -> Vec<Transclusion> {
 pub struct TokenChip {
     /// The token's range in the body (bytes).
     pub from: usize,
+    /// The end of the token's range in the body (bytes).
     pub to: usize,
     /// "due" | "scheduled" | "start" | "created" | "done" | "cancelled" | "reminder" |
     /// "recurrence" | "priority" | "day".
     pub kind: String,
-    /// "YYYY-MM-DD[ HH:mm]" (tokens with a date and day links).
+    /// "YYYY-MM-DD" or "YYYY-MM-DD HH:mm" (tokens with a date and day links).
     pub at: Option<String>,
+    /// "YYYY-MM-DD" (tokens with a date and day links).
     pub date: Option<String>,
     /// "HH:mm", "" without one.
     pub time: Option<String>,
+    /// An alarm (⏰!).
     pub alarm: bool,
     /// Canonical: the 🔁 token's, for a reminder the block's; "" = none.
     pub rule: String,
@@ -1424,6 +1466,7 @@ pub struct TokenChip {
     pub priority: String,
     /// A Logseq priority.
     pub logseq: bool,
+    /// The block is a task (as the caller says).
     pub is_task: bool,
     /// A day link's target as written.
     pub target: Option<String>,
@@ -1924,8 +1967,11 @@ pub fn restore_line_endings(original: &str, edited: &str, eol: &str) -> String {
 /// replaced by `inserted`.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct SourceEdit {
+    /// Byte offset in the original text.
     pub from: usize,
+    /// Bytes of the original text replaced.
     pub removed: usize,
+    /// What replaces them, with the original's line terminators.
     pub inserted: String,
 }
 

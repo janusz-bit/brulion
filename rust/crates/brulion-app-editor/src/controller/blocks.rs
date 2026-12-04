@@ -14,7 +14,11 @@ use crate::host::{ValueMap, map_str};
 /// `vaultConfigFromMap` reads them: their folders follow the journals folder).
 pub(crate) fn periodic_settings_from_map(map: &ValueMap) -> brulion_periodic::PeriodicSettings {
     let mut s = brulion_periodic::PeriodicSettings::default();
-    let journals = if map.contains_key("journalsFolder") { map_str(map, "journalsFolder") } else { "journals".into() };
+    let journals = if map.contains_key("journalsFolder") {
+        map_str(map, "journalsFolder")
+    } else {
+        "journals".into()
+    };
     for (key, field) in [
         ("weeklyFileFormat", &mut s.weekly_file_format),
         ("weeklyTemplate", &mut s.weekly_template),
@@ -25,8 +29,16 @@ pub(crate) fn periodic_settings_from_map(map: &ValueMap) -> brulion_periodic::Pe
             *field = map_str(map, key);
         }
     }
-    s.weekly_folder = if map.contains_key("weeklyFolder") { map_str(map, "weeklyFolder") } else { journals.clone() };
-    s.monthly_folder = if map.contains_key("monthlyFolder") { map_str(map, "monthlyFolder") } else { journals };
+    s.weekly_folder = if map.contains_key("weeklyFolder") {
+        map_str(map, "weeklyFolder")
+    } else {
+        journals.clone()
+    };
+    s.monthly_folder = if map.contains_key("monthlyFolder") {
+        map_str(map, "monthlyFolder")
+    } else {
+        journals
+    };
     s
 }
 
@@ -41,7 +53,10 @@ impl PageController {
             return -1;
         }
         let was_zoom = row == self.zoom_block();
-        let prev = self.model.previous_visible_row(row as usize).map_or(-1, |p| p as isize);
+        let prev = self
+            .model
+            .previous_visible_row(row as usize)
+            .map_or(-1, |p| p as isize);
         let editing_this = self.editing_row() == row;
         let had_selection = self.selected_uid != 0;
         self.begin_command();
@@ -62,7 +77,11 @@ impl PageController {
             }
         }
         let f = Focus::at(focus_row, -1);
-        let after = if editing_this { f.clone() } else { self.current_focus() };
+        let after = if editing_this {
+            f.clone()
+        } else {
+            self.current_focus()
+        };
         self.end_command(after);
         if was_zoom {
             self.zoom_to(-1);
@@ -89,15 +108,23 @@ impl PageController {
         let row = if self.valid_row(row) { row } else { -1 };
         let (depth, list_item) = {
             let doc = self.model.document();
-            let depth = if row >= 0 { doc.at(row as usize).depth } else { 0 };
-            let list_item =
-                !self.document_mode() || (row >= 0 && doc.at(row as usize).kind == BlockKind::ListItem);
+            let depth = if row >= 0 {
+                doc.at(row as usize).depth
+            } else {
+                0
+            };
+            let list_item = !self.document_mode()
+                || (row >= 0 && doc.at(row as usize).kind == BlockKind::ListItem);
             (depth, list_item)
         };
         self.begin_command();
         let at = if row >= 0 { Some(row as usize) } else { None };
         let res = self.apply_op(|d| d.insert_after(at, body, depth, list_item));
-        let f = if res.changed() { self.focus_from_result(&res, row) } else { Focus::at(row, -1) };
+        let f = if res.changed() {
+            self.focus_from_result(&res, row)
+        } else {
+            Focus::at(row, -1)
+        };
         self.end_command(f.clone());
         if res.changed() {
             self.set_focus(&f, true);
@@ -112,7 +139,11 @@ impl PageController {
         if self.refuses_edit() || !self.valid_row(row) {
             return -1;
         }
-        let depth_row = if self.valid_row(depth_row) { depth_row } else { row };
+        let depth_row = if self.valid_row(depth_row) {
+            depth_row
+        } else {
+            row
+        };
         let text = markdown.replace("\r\n", "\n").replace('\r', "\n");
         let text = self.without_taken_ids(&text, &HashSet::new(), false);
         let inserted = BlockDocument::new(text.trim());
@@ -160,9 +191,14 @@ impl PageController {
             let (last, zoom_depth, last_is_item) = {
                 let doc = self.model.document();
                 let last = doc.subtree_range(zoom as usize).unwrap().last();
-                (last, doc.at(zoom as usize).depth, doc.at(last).kind == BlockKind::ListItem)
+                (
+                    last,
+                    doc.at(zoom as usize).depth,
+                    doc.at(last).kind == BlockKind::ListItem,
+                )
             };
-            if last as isize != zoom && self.edit_text_at(last as isize).is_empty() && last_is_item {
+            if last as isize != zoom && self.edit_text_at(last as isize).is_empty() && last_is_item
+            {
                 self.set_focus(&Focus::at(last as isize, 0), true);
                 self.sync_model();
                 return last as isize;
@@ -178,7 +214,8 @@ impl PageController {
         let last = self.model.count() as isize - 1;
         if last >= 0 && self.is_visible(last) && self.edit_text_at(last).is_empty() {
             let entry = self.model.document().at(last as usize);
-            let paragraph_or_item = entry.kind == BlockKind::Paragraph || entry.kind == BlockKind::ListItem;
+            let paragraph_or_item =
+                entry.kind == BlockKind::Paragraph || entry.kind == BlockKind::ListItem;
             let usable = if self.document_mode() {
                 paragraph_or_item && self.model.shape_at(last as usize).view == BlockView::Text
             } else {
@@ -194,7 +231,11 @@ impl PageController {
         self.begin_command();
         let at = if last >= 0 { Some(last as usize) } else { None };
         let res = self.apply_op(|d| d.insert_after(at, "", 0, list_item));
-        let f = if res.changed() { self.focus_from_result(&res, last) } else { Focus::at(last, -1) };
+        let f = if res.changed() {
+            self.focus_from_result(&res, last)
+        } else {
+            Focus::at(last, -1)
+        };
         self.end_command(f.clone());
         self.set_focus(&f, true);
         self.sync_model();
@@ -233,16 +274,40 @@ impl PageController {
             if self.valid_row(row) && self.edit_text_at(row).trim().is_empty() {
                 let start = doc.at(row as usize).line;
                 let end = start + line_count(doc.block_source(row as usize));
-                let last_eol = if end >= 1 && end - 1 < lines.len() { lines[end - 1].eol.as_str() } else { "" };
-                (format!("{}{}{}{}", join(0, start), md_eol, last_eol, join(end, lines.len())), start)
+                let last_eol = if end >= 1 && end - 1 < lines.len() {
+                    lines[end - 1].eol.as_str()
+                } else {
+                    ""
+                };
+                (
+                    format!(
+                        "{}{}{}{}",
+                        join(0, start),
+                        md_eol,
+                        last_eol,
+                        join(end, lines.len())
+                    ),
+                    start,
+                )
             } else {
-                let mut top: isize = if self.valid_row(row) { row } else { self.model.count() as isize - 1 };
+                let mut top: isize = if self.valid_row(row) {
+                    row
+                } else {
+                    self.model.count() as isize - 1
+                };
                 while top >= 0 && self.parent_of(top) >= 0 {
                     top = self.parent_of(top);
                 }
-                let last: isize = if top >= 0 { doc.subtree_range(top as usize).unwrap().last() as isize } else { -1 };
-                let insert_line =
-                    if ((last + 1) as usize) < doc.count() { doc.at((last + 1) as usize).line } else { lines.len() };
+                let last: isize = if top >= 0 {
+                    doc.subtree_range(top as usize).unwrap().last() as isize
+                } else {
+                    -1
+                };
+                let insert_line = if ((last + 1) as usize) < doc.count() {
+                    doc.at((last + 1) as usize).line
+                } else {
+                    lines.len()
+                };
                 let mut before = join(0, insert_line);
                 if insert_line >= lines.len() && lines.last().is_some_and(|l| !l.text.is_empty()) {
                     before = content.clone();
@@ -250,13 +315,21 @@ impl PageController {
                 if !before.is_empty() && !before.ends_with('\n') && !before.ends_with('\r') {
                     before.push_str(eol);
                 }
-                let list_after_list =
-                    md.starts_with("- ") && last >= 0 && doc.at(last as usize).kind == BlockKind::ListItem;
-                if !before.is_empty() && !list_after_list && !before.ends_with(&format!("{eol}{eol}")) {
+                let list_after_list = md.starts_with("- ")
+                    && last >= 0
+                    && doc.at(last as usize).kind == BlockKind::ListItem;
+                if !before.is_empty()
+                    && !list_after_list
+                    && !before.ends_with(&format!("{eol}{eol}"))
+                {
                     before.push_str(eol);
                 }
                 let after = join(insert_line, lines.len());
-                let gap = if after.is_empty() || after.starts_with(eol) || list_after_list { "" } else { eol };
+                let gap = if after.is_empty() || after.starts_with(eol) || list_after_list {
+                    ""
+                } else {
+                    eol
+                };
                 let first_line = line_count(&before).saturating_sub(1);
                 (format!("{before}{md_eol}{eol}{gap}{after}"), first_line)
             }
@@ -288,10 +361,17 @@ impl PageController {
         let host = self.host.clone();
         let context = self.template_context(template_path, now.date());
         let variable = move |extension: &str, name: &str, arguments: &str| {
-            host.as_ref().and_then(|h| h.template_variable(extension, name, arguments, &context))
+            host.as_ref()
+                .and_then(|h| h.template_variable(extension, name, arguments, &context))
         };
         let title = self.title();
-        let vars = TemplateVars { now, title: &title, locale: self.locale, end, variable: Some(&variable) };
+        let vars = TemplateVars {
+            now,
+            title: &title,
+            locale: self.locale,
+            end,
+            variable: Some(&variable),
+        };
         brulion_markdown::apply_template(tpl, &vars).text
     }
 
@@ -300,8 +380,12 @@ impl PageController {
         if self.refuses_edit() {
             return -1;
         }
-        let Some(host) = self.host.clone() else { return -1 };
-        let Some(tpl) = host.read(template_path) else { return -1 };
+        let Some(host) = self.host.clone() else {
+            return -1;
+        };
+        let Some(tpl) = host.read(template_path) else {
+            return -1;
+        };
         let filled = self.filled_template(&tpl, template_path, self.current_date_time(), None);
         self.insert_markdown(row, &filled)
     }
@@ -325,7 +409,9 @@ impl PageController {
         }
         let host = self.host.clone().unwrap();
         let normalized = brulion_util::paths::normalize(template_path);
-        let Some(tpl) = host.read(&normalized) else { return self.append_empty_block() };
+        let Some(tpl) = host.read(&normalized) else {
+            return self.append_empty_block();
+        };
         let mut now = self.current_date_time();
         let mut end = None;
         let map = host.vault_config();
@@ -362,7 +448,11 @@ impl PageController {
             let at = if last >= 0 { Some(last as usize) } else { None };
             let res = self.model.apply(|d| d.insert_after(at, "", 0, list_item));
             self.sync_model();
-            row = if res.changed() { self.focus_from_result(&res, last).row } else { last };
+            row = if res.changed() {
+                self.focus_from_result(&res, last).row
+            } else {
+                last
+            };
         }
         self.saved_text = self.text();
         if let Some(u) = &mut self.undo
@@ -445,18 +535,32 @@ impl PageController {
     /// then each of `crumbs`' titles ([`PageController::breadcrumb`]), "…" for one without a title.
     pub fn breadcrumb_items(&self, page_title: &str, crumbs: &[(isize, String)]) -> Vec<String> {
         let mut out = vec![page_title.to_owned()];
-        out.extend(crumbs.iter().map(|(_, title)| if title.is_empty() { "…".to_owned() } else { title.clone() }));
+        out.extend(crumbs.iter().map(|(_, title)| {
+            if title.is_empty() {
+                "…".to_owned()
+            } else {
+                title.clone()
+            }
+        }));
         out
     }
 
     /// The row of [`PageController::breadcrumb`]'s entry `i` (-1 out of range; `breadcrumbRow`).
     pub fn breadcrumb_row(&self, i: isize) -> isize {
         let crumbs = self.breadcrumb();
-        if i >= 0 && (i as usize) < crumbs.len() { crumbs[i as usize].0 } else { -1 }
+        if i >= 0 && (i as usize) < crumbs.len() {
+            crumbs[i as usize].0
+        } else {
+            -1
+        }
     }
 
     pub(crate) fn set_zoom_row(&mut self, row: isize) {
-        let uid = if self.valid_row(row) { self.uid_at(row) } else { 0 };
+        let uid = if self.valid_row(row) {
+            self.uid_at(row)
+        } else {
+            0
+        };
         if uid != self.model.zoom_uid() {
             self.clear_selection();
         }
@@ -563,7 +667,10 @@ impl PageController {
 
     /// The row of the block starting at or covering `line`.
     pub fn row_of_line(&self, line: usize) -> isize {
-        self.model.document().index_at_line(line).map_or(-1, |r| r as isize)
+        self.model
+            .document()
+            .index_at_line(line)
+            .map_or(-1, |r| r as isize)
     }
 
     pub fn row_of_block_id(&self, block_id: &str) -> isize {
@@ -571,7 +678,9 @@ impl PageController {
             return -1;
         }
         let doc = self.model.document();
-        (0..doc.count()).find(|&i| doc.at(i).block_id == block_id).map_or(-1, |i| i as isize)
+        (0..doc.count())
+            .find(|&i| doc.at(i).block_id == block_id)
+            .map_or(-1, |i| i as isize)
     }
 
     pub fn next_visible_row(&self, row: isize) -> isize {
@@ -582,7 +691,9 @@ impl PageController {
         if row < 0 {
             return -1;
         }
-        self.model.previous_visible_row(row as usize).map_or(-1, |r| r as isize)
+        self.model
+            .previous_visible_row(row as usize)
+            .map_or(-1, |r| r as isize)
     }
 
     pub fn last_visible_row(&self) -> isize {
@@ -601,7 +712,11 @@ impl PageController {
             return cursor;
         }
         let edit = self.edit_text_at(row);
-        let at = if cursor < 0 { edit.len() } else { blocktext::snap_to_character(&edit, cursor as usize) };
+        let at = if cursor < 0 {
+            edit.len()
+        } else {
+            blocktext::snap_to_character(&edit, cursor as usize)
+        };
         let (updated, new_cursor) = blocktext::insert_token_at(&edit, at, token);
         let body = blocktext::body_with_edit_text(self.model.document().at(row as usize), &updated);
         self.edit_body(row, &body, new_cursor as isize);
@@ -610,7 +725,13 @@ impl PageController {
     }
 
     /// `from..to` of `row`'s edit text replaced by `replacement`; the caret after it.
-    pub fn replace_range(&mut self, row: isize, from: isize, to: isize, replacement: &str) -> isize {
+    pub fn replace_range(
+        &mut self,
+        row: isize,
+        from: isize,
+        to: isize,
+        replacement: &str,
+    ) -> isize {
         if self.refuses_edit() {
             return -1;
         }
@@ -629,7 +750,14 @@ impl PageController {
     }
 
     /// `fragment` at `from..to` of `row`'s body (or wherever it is now) replaced by `text`.
-    pub fn replace_encrypted_fragment(&mut self, row: isize, from: isize, to: isize, fragment: &str, text: &str) -> bool {
+    pub fn replace_encrypted_fragment(
+        &mut self,
+        row: isize,
+        from: isize,
+        to: isize,
+        fragment: &str,
+        text: &str,
+    ) -> bool {
         if self.refuses_edit() || !self.valid_row(row) || fragment.is_empty() {
             return false;
         }
@@ -651,5 +779,4 @@ impl PageController {
         self.sync_model();
         true
     }
-
 }

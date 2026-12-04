@@ -9,6 +9,9 @@
 //!   another page that cut them is asked through its saved file (the C++ asks the other page
 //!   while it is open).
 
+// (Items the streams porting the rest of the controller use: dead until their merge.)
+#![allow(dead_code)]
+
 use std::cell::RefCell;
 use std::collections::HashSet;
 
@@ -85,7 +88,10 @@ impl PageController {
                 end = end.max(sub.first + sub.count);
             }
         }
-        RowRange { first, count: end - first }
+        RowRange {
+            first,
+            count: end - first,
+        }
     }
 
     /// The selected run (empty for picked blocks with gaps).
@@ -97,7 +103,10 @@ impl PageController {
         if rows.is_empty() || rows[rows.len() - 1] - rows[0] + 1 != rows.len() {
             return RowRange::default();
         }
-        RowRange { first: rows[0], count: rows.len() }
+        RowRange {
+            first: rows[0],
+            count: rows.len(),
+        }
     }
 
     /// The selected blocks that are no other selected block's descendants.
@@ -105,9 +114,17 @@ impl PageController {
         let doc = self.model.document();
         if self.picked_uids.is_empty() {
             let range = self.range_of(self.selection_anchor_row(), self.selected_row());
-            return if range.count > 0 { doc.range_tops(range.first, range.last()) } else { Vec::new() };
+            return if range.count > 0 {
+                doc.range_tops(range.first, range.last())
+            } else {
+                Vec::new()
+            };
         }
-        let rows: Vec<usize> = self.picked_uids.iter().filter_map(|u| self.model.row_of_uid(*u)).collect();
+        let rows: Vec<usize> = self
+            .picked_uids
+            .iter()
+            .filter_map(|u| self.model.row_of_uid(*u))
+            .collect();
         brulion_markdown::top_rows(doc, &rows)
     }
 
@@ -254,11 +271,10 @@ impl PageController {
             freed.retain(|id| !self.has_block_id(id));
         } else if let Some(host) = &self.host
             && !cut.path.is_empty()
+            && let Some(saved) = host.read(&cut.path)
         {
-            if let Some(saved) = host.read(&cut.path) {
-                for id in brulion_markdown::block_ids_of(&saved) {
-                    freed.remove(&id);
-                }
+            for id in brulion_markdown::block_ids_of(&saved) {
+                freed.remove(&id);
             }
         }
         freed
@@ -267,7 +283,12 @@ impl PageController {
     /// Remember a cut of `text` that took `ids` away.
     pub(crate) fn record_cut(&self, text: &str, ids: HashSet<String>) {
         LAST_CUT.with(|c| {
-            *c.borrow_mut() = LastCut { text: normalized_paste(text), ids, source: self.id, path: self.path.clone() };
+            *c.borrow_mut() = LastCut {
+                text: normalized_paste(text),
+                ids,
+                source: self.id,
+                path: self.path.clone(),
+            };
         });
     }
 
@@ -281,13 +302,20 @@ impl PageController {
 
     /// `text` without the block ids that already resolve elsewhere (`((id))` is vault-wide),
     /// except those in `freed` (a cut's: a move).
-    pub(crate) fn without_taken_ids(&mut self, text: &str, freed: &HashSet<String>, indexed: bool) -> String {
+    pub(crate) fn without_taken_ids(
+        &mut self,
+        text: &str,
+        freed: &HashSet<String>,
+        indexed: bool,
+    ) -> String {
         if !may_have_block_ids(text) || brulion_markdown::block_ids_of(text).is_empty() {
             return text.to_owned();
         }
         let doc = self.model.document();
-        let here: HashSet<String> =
-            (0..doc.count()).map(|i| doc.at(i).block_id.clone()).filter(|id| !id.is_empty()).collect();
+        let here: HashSet<String> = (0..doc.count())
+            .map(|i| doc.at(i).block_id.clone())
+            .filter(|id| !id.is_empty())
+            .collect();
         let host = self.host.clone();
         if let Some(h) = &host
             && !indexed

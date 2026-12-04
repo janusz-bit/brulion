@@ -957,20 +957,6 @@ fn undo_keeps_changed_rows_in_place() {
     assert_view_current(&f);
 }
 
-/// With `SCRIPT_OUT` set, the random tests write their commands there (a script for the C++
-/// oracle, `controller_oracle.rs`).
-fn trace(command: &str) {
-    if let Ok(path) = std::env::var("SCRIPT_OUT") {
-        use std::io::Write;
-        let mut out = std::fs::OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(path)
-            .unwrap();
-        writeln!(out, "{command}").unwrap();
-    }
-}
-
 #[test]
 fn undo_redo_random_commands() {
     // Random commands (typing, Enter, Backspace, Tab, moves, tasks, deletions, Markdown pasted, the
@@ -988,7 +974,6 @@ fn undo_redo_random_commands() {
             seed = (seed.wrapping_mul(1103515245).wrapping_add(12345)) % 2147483648;
             if n == 0 { 0 } else { seed % n }
         };
-        trace(&format!("load {}", script::hex(&f.text())));
         let mut texts = vec![f.text()];
         let mut token = f.page.undo_token();
         for _step in 0..40 {
@@ -996,23 +981,47 @@ fn undo_redo_random_commands() {
             let row = rnd(n as u32) as isize;
             let what = if n > 0 { rnd(13) } else { 12 };
             let r = row as usize;
-            let command = match what {
-                0 => format!("edit {row} {} -1", script::hex(&(f.edit(r) + " zażółć"))),
-                1 => format!("split {row} {}", rnd(u16len(&f.edit(r)) as u32 + 1)),
-                2 => format!("merge {row}"),
-                3 => format!("indent {row}"),
-                4 => format!("outdent {row}"),
-                5 => format!("up {row}"),
-                6 => format!("down {row}"),
-                7 => format!("toggle {row}"),
-                8 => format!("delete {row}"),
-                9 => format!("md {row} {}", script::hex("- wklejony ą\n- drugi ę\n")),
-                10 => format!("mode {}", if rnd(2) != 0 { "document" } else { "outline" }),
-                11 => format!("select {row} {}", (row + 1).min(n as isize - 1)),
-                _ => format!("after {} {}", row - 1, script::hex("nowy łoś")),
-            };
-            trace(&command);
-            script::run(&mut f, &command);
+            match what {
+                0 => {
+                    let t = f.edit(r) + " zażółć";
+                    f.page.set_edit_text(row, &t, -1);
+                }
+                1 => {
+                    let e = f.edit(r);
+                    let at = rnd(u16len(&e) as u32 + 1) as isize;
+                    f.page.split(row, u8at(&e, at));
+                }
+                2 => {
+                    f.page.merge_with_previous(row);
+                }
+                3 => {
+                    f.page.indent(row);
+                }
+                4 => {
+                    f.page.outdent(row);
+                }
+                5 => {
+                    f.page.move_up(row);
+                }
+                6 => {
+                    f.page.move_down(row);
+                }
+                7 => f.page.toggle_task(row),
+                8 => {
+                    f.page.delete_block(row);
+                }
+                9 => {
+                    f.page.insert_markdown(row, "- wklejony ą\n- drugi ę\n");
+                }
+                10 => {
+                    let mode = if rnd(2) != 0 { "document" } else { "outline" };
+                    f.page.set_mode(mode);
+                }
+                11 => f.page.select_range(row, (row + 1).min(n as isize - 1)),
+                _ => {
+                    f.page.insert_block_after(row - 1, "nowy łoś");
+                }
+            }
             // A new step, or the typing of the last one continued.
             if f.page.undo_token() != token {
                 texts.push(f.text());
@@ -1025,7 +1034,6 @@ fn undo_redo_random_commands() {
         assert!(texts.len() > 10);
         for k in (0..texts.len() - 1).rev() {
             assert!(f.page.can_undo());
-            trace("undo");
             f.page.undo();
             assert_eq!(f.text(), texts[k], "undo to version {k}");
             assert_view_current(&f);
@@ -1033,7 +1041,6 @@ fn undo_redo_random_commands() {
         assert!(!f.page.can_undo());
         for (k, text) in texts.iter().enumerate().skip(1) {
             assert!(f.page.can_redo());
-            trace("redo");
             f.page.redo();
             assert_eq!(&f.text(), text, "redo to version {k}");
             assert_view_current(&f);
@@ -2796,7 +2803,7 @@ fn lone_fence_compared_and_merged_as_saved() {
     // Dirty when the other device's change comes in: merged closed.
     f.page.set_edit_text(0, "```json", 7);
     assert!(f.page.dirty());
-    f.external_write(PAGE, &format!("```js\n```\n\n{task}- c zdalnie\n"));
+    f.external_write(&format!("```js\n```\n\n{task}- c zdalnie\n"));
     assert!(!f.page.conflict());
     assert_eq!(
         *merged_local.borrow(),
@@ -2980,7 +2987,7 @@ fn tracked_blocks_follow_changes() {
     let handle = f.page.track_block(1);
     assert!(handle > 0);
     assert_eq!(f.page.tracked_row(handle), 1);
-    f.external_write(PAGE, "- nowy z telefonu\n- a\n- b ąę\n- c\n"); // reload (not dirty)
+    f.external_write("- nowy z telefonu\n- a\n- b ąę\n- c\n"); // reload (not dirty)
     assert_eq!(f.page.tracked_row(handle), 2);
     f.page.split(0, -1);
     assert_eq!(f.page.tracked_row(handle), 3);
@@ -2997,7 +3004,7 @@ fn tracked_blocks_follow_changes() {
     assert_eq!(f.page.tracked_row(handle), 2);
     f.page.undo();
     assert!(f.page.save());
-    f.external_write(PAGE, "- nowy z telefonu\n- a\n- c\n"); // the block is gone
+    f.external_write("- nowy z telefonu\n- a\n- c\n"); // the block is gone
     assert_eq!(f.page.tracked_row(handle), -1);
     let other = f.page.track_block(2);
     assert_eq!(f.page.tracked_row(other), 2);
@@ -3171,7 +3178,8 @@ fn typing_after_a_far_change_is_a_step_of_its_own() {
     let content = format!("Początek\n\n{filler}1. jeden\n2. dwa\n\n1. trzy\n");
     let mut f = Fixture::without_tester(&content, 100000);
     f.page.start_editing(0, -1);
-    f.page.set_edit_text(0, "Początekx", "Początekx".len() as isize);
+    f.page
+        .set_edit_text(0, "Początekx", "Początekx".len() as isize);
     let first = f.text();
     assert!(first.ends_with("\n\n3. trzy\n"));
     for t in ["Początekxy", "Początekxyż"] {
@@ -3202,7 +3210,7 @@ fn external_reload_keeps_uids_of_kept_blocks() {
     let handle = f.page.track_block(3);
     f.page.set_folded(0, true);
     f.clear_model_events();
-    f.external_write(PAGE, "- a\n\t- a1\n- b zmienione na telefonie\n- c\n");
+    f.external_write("- a\n\t- a1\n- b zmienione na telefonie\n- c\n");
     assert_eq!(f.text(), "- a\n\t- a1\n- b zmienione na telefonie\n- c\n");
     assert_eq!(f.uid(0), a);
     assert_eq!(f.uid(3), c);
