@@ -17,8 +17,9 @@ Read before changing code:
   and `docs/CODE-FILES.md` (the project's files: picker, viewer, search, @-mentions).
 * `docs/ATRAMENT.md` — Atrament, the own GPU-first UI framework replacing Qt Quick view by view
   (`src/atrament/`, no Qt outside its `qt/` host): its decisions, architecture and roadmap.
-* `docs/RUST.md` — the plan to move Brulion to Rust (incrementally, the interface on Atrament in
-  Rust at the end); a plan only, nothing of it started.
+* `docs/RUST.md` — the move of Brulion to Rust (incrementally, the interface on Atrament in Rust
+  at the end): decisions R1–R13, Phase 0's (P1–P14), the phases and Progress. The Cargo workspace
+  is `rust/`; its C++ half `src/core/bridge`. Rules below ("Rust while the move runs").
 * `docs/SYNC-ENCRYPTION.md` — end-to-end encrypted sync: formats, keys, decisions.
 * `docs/EXTENSIONS.md` — Luau extensions (scripting): the `brulion` API, extension pages, the sandbox.
   A change to `brulion` goes into its reference there and into the documentation notebook's "Extension
@@ -69,6 +70,31 @@ The dev machine is a Raspberry Pi 4 (aarch64, 3.7 GB RAM) that crashed once from
 exhaustion. Always build through `scripts/dev-build.sh` (`-j2` there by default, locked); never start
 parallel compiles or several GUI processes. Heavy builds (Android, WebAssembly, full release
 builds) run on the x86_64 laptop via `flock <lock> laptop-run …` or in GitHub Actions.
+
+## Rust while the move runs
+
+From docs/RUST.md ("Rules while the move runs"):
+
+* A module marked as moved (docs/RUST.md, Progress) is changed in `rust/crates/brulion-<module>` only;
+  its C++ files hold the facade and nothing else (R4).
+* New core code goes into Rust when everything it depends on has moved; otherwise into C++ as
+  before.
+* A Rust change comes with its tests, clean `cargo clippy` and `cargo fmt`, and its docs.
+* The project's rules apply to Rust as they do to C++: English identifiers and comments, Polish
+  test text with diacritics, reminders in local wall-clock time, content edits as pure functions
+  that keep line endings and untouched bytes, no evaluation of note content by a script engine.
+* Text is UTF-8 in Rust and positions are byte offsets; UTF-16 positions are converted only in
+  facades (`bridge/text.h`, R5). Bridge functions return status values, never `Result` or a panic
+  (R10); `#![forbid(unsafe_code)]` in every core crate, `unsafe` only in `brulion-bridge`, the
+  platform crates and Atrament's GPU and platform layers, each block with `// SAFETY:` (R11).
+  Interface texts in Rust go through `tr!` (crate `brulion-tr`); run `scripts/rust-tr.py` after
+  adding one (R12). Shared dependency versions go into `rust/Cargo.toml`'s
+  `[workspace.dependencies]`; a new crate's license must pass `rust/deny.toml` (R13).
+* Commands: CMake builds the Rust half through Cargo by itself (`cmake/BrulionRust.cmake`); ctest's
+  `rust_*` entries run every crate's tests, clippy, rustfmt and cargo-deny
+  (`scripts/dev-build.sh -t rust_`), or in `rust/` inside `nix develop`: `cargo test`, `cargo clippy
+  --workspace --all-targets -- -D warnings`, `cargo fmt --all`, `cargo deny check licenses bans
+  sources`. Outside Nix, `scripts/rust-setup.sh [targets…]` installs the pinned Rust with rustup.
 
 ## Conventions
 

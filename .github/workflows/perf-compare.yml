@@ -184,6 +184,10 @@ jobs:
             libxcb-cursor0 libxcb-icccm4 libxcb-image0 libxcb-keysyms1 libxcb-randr0 libxcb-render-util0 \
             libxcb-shape0 libxcb-xfixes0 libxcb-xinerama0 libxcb-xkb1 fonts-dejavu-core
 
+      # The Rust half (docs/RUST.md), for a tree that has it (scripts/rust-setup.sh).
+      - name: Rust
+        run: head/scripts/rust-setup.sh
+
       - name: Build both apps (Release, no tests)
         run: |
           for tree in base head; do

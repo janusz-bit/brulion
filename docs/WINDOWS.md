@@ -320,7 +320,9 @@ and Ninja), Qt 6.12.0 for MSVC (the Qt installer or aqt newer than 3.3.0:
 `aqt install-qt windows desktop 6.12.0 win64_msvc2022_64 -O C:\Qt -m qtpdf qtmultimedia qtshadertools`;
 without `qtpdf` Brulion builds without PDFs: no thumbnails, PDF viewer or PDF backdrop — a PDF then
 opens in the system's default app; without `qtshadertools` Atrament's views are drawn by its CPU
-renderer), Inno Setup 6 (`winget install JRSoftware.InnoSetup`). A clone with Git for Windows
+renderer), Inno Setup 6 (`winget install JRSoftware.InnoSetup`), and Rust through rustup
+(https://rustup.rs; in the clone's `rust\` folder it takes the version `rust-toolchain.toml` names,
+docs/RUST.md — or `scripts/rust-setup.sh` in Git's bash). A clone with Git for Windows
 keeps LF line endings thanks to `.gitattributes` (`* -text`) — the tests compare bytes. In PowerShell
 in the repository directory:
 

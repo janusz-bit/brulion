@@ -30,6 +30,15 @@ New entries have `type="unfinished"` — translate them (Qt Linguist or a text e
 files are compiled by the normal build (`lrelease` in the `brulion` target, a second time for
 `brulion-cli`); its output shows the number of untranslated texts.
 
+## Texts in Rust
+
+The Rust half of the core (docs/RUST.md R12) marks its interface texts with `tr!("context", "text")`
+(crate `brulion-tr`) and asks Qt for their translations at run time — the same catalogs. After adding
+or changing one, run `scripts/rust-tr.py`: it writes `src/core/bridge/trtexts.cpp`, where lupdate
+finds the texts beside the C++ and QML ones (`update_translations` would otherwise drop them:
+`-no-obsolete`), and adds the new ones to `brulion_pl.ts` and `brulion_de.ts` at once (unfinished,
+with the Rust file and line for translators). ctest `rust_tr` fails while either is out of date.
+
 ## Rules
 
 * Plurals always through `%n`: `qsTr("%n note(s)", "", n)`. Polish has three forms:
