@@ -9,6 +9,8 @@
 #![forbid(unsafe_code)]
 
 pub mod blockmove;
+pub mod dayclock;
 pub mod inputrules;
 pub mod sourceinputrules;
+pub mod taskhelpers;
 pub mod undostack;
