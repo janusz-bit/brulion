@@ -17,6 +17,8 @@ publish = false
 
 # Versions shared by the crates: a crate names `foo = { workspace = true }`.
 [workspace.dependencies]
+# atrament-rs (docs/RUST.md Phase 8)
+bumpalo = { version = "3.19", features = ["collections", "boxed"] }
 
 [workspace.lints.rust]
 unsafe_code = "forbid"
