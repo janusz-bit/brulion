@@ -689,6 +689,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "brulion-canvas"
+version = "0.36.8"
+dependencies = [
+ "brulion-markdown",
+ "brulion-qt",
+ "brulion-qtjson",
+ "brulion-qurl",
+ "brulion-text",
+ "brulion-util",
+ "proptest",
+ "regex",
+ "sha2",
+]
+
+[[package]]
 name = "brulion-chat"
 version = "0.36.8"
 dependencies = [

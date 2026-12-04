@@ -439,9 +439,48 @@ pub fn number_g(v: f64, precision: usize) -> String {
     out
 }
 
+/// `QString::number(v, 'f', QLocale::FloatingPointShortest)`: the fewest digits that read back as
+/// `v`, in the fixed form without an exponent ("0.000001", "123.456", "-1.5",
+/// "100000000000000000000"); `nan`, `inf`, `-inf` as Qt writes them.
+pub fn number_f_shortest(v: f64) -> String {
+    if !v.is_finite() {
+        return not_finite(v).into();
+    }
+    // Rust's `Display` writes the shortest round-trip digits (as Qt's double-conversion) in the
+    // fixed form.
+    format!("{v}")
+}
+
+/// `QString::number(v, 'e', QLocale::FloatingPointShortest)`: the fewest digits that read back as
+/// `v`, one before the point, the exponent with its sign and at least two digits ("1.5e-07",
+/// "1e+21", "-2.5e+300").
+pub fn number_e_shortest(v: f64) -> String {
+    if !v.is_finite() {
+        return not_finite(v).into();
+    }
+    let text = format!("{v:e}");
+    let (mantissa, exponent) = text.split_once('e').unwrap_or((&text, "0"));
+    let mut out = mantissa.to_owned();
+    push_exponent(&mut out, exponent.parse::<i32>().unwrap_or(0));
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn shortest() {
+        assert_eq!(number_f_shortest(1.5), "1.5");
+        assert_eq!(number_f_shortest(-0.25), "-0.25");
+        assert_eq!(number_f_shortest(1e-6), "0.000001");
+        assert_eq!(number_f_shortest(0.1 + 0.2), "0.30000000000000004");
+        assert_eq!(number_f_shortest(1e20), "100000000000000000000");
+        assert_eq!(number_e_shortest(1.5e-7), "1.5e-07");
+        assert_eq!(number_e_shortest(1e21), "1e+21");
+        assert_eq!(number_e_shortest(-2.5e300), "-2.5e+300");
+        assert_eq!(number_e_shortest(f64::NAN), "nan");
+    }
 
     #[test]
     fn integers() {
