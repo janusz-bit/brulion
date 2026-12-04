@@ -462,8 +462,7 @@ where it applies selected, error (Crimson text + icon under the field), empty.
   Agenci** the agent's messages are Transcript text with no header, the turns 20 px apart, a
   message's time in meta shown on hover; a block of code is a **code block** (Layer 1, radius 10,
   its language in meta at the top left, a ghost "Copy" at the top right, the text in mono at Label
-  size, scrolling sideways); a table has a rule under each row (the header's `ink-muted`, the
-  others Layer 1) and no box; a code span naming a file of the thread is a link.
+  size, scrolling sideways); a table has no box and no rules, its header row on Layer 1; a code span naming a file of the thread is a link.
 - **Progress block** (a running agent turn, above the answer being written): Layer 2, radius 14;
   "Working for 12 s" (Inter 600 at Label size, a calm spinner — a still coral dot while words
   stream) and what it does in ink muted; the plan's count ("Plan: 1 of 3 done") and its steps as a

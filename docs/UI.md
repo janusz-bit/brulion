@@ -1624,7 +1624,7 @@ docs/CODE-TERMINAL.md "Drawn by Atrament"); shown where agents run).
   10 %), the agent's as reading text without one, flush with the column, as is the answer being
   written and its work log — set in Inter at 15 px (`ChatView.readingFont` / `readingSize`; the AI
   chat elsewhere keeps Literata): a heading `#`/`##` a step larger with room above it, a list's
-  marker hanging left of its lines, a table ruled under its rows with no box, each closed block of
+  marker hanging left of its lines, a table with no box, its header row on a Layer 1 tint, each closed block of
   code a code block (`chatSegmentCode`, ChatSegment's "code" part: Layer 1, its language and
   **Copy** `chatSegmentCodeCopy`, the text in mono, selectable, scrolling sideways), a code span
   naming a file of the thread's folder a link to it (`pantry/units.py`, `src/main.cpp:12`:

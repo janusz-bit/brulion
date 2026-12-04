@@ -94,11 +94,11 @@ void ChatMessageModel::setBudget(int budget)
 namespace {
 
 /// A table block of a message as a rich-text table: the header row bold, each cell's text
-/// rendered (escaped) as a paragraph's, the columns aligned as the delimiter row says, a thin rule
-/// under each row (the header's in the muted colour, the others' in `rule`), no box. Empty when `body` is no table (it is shown as written then).
+/// rendered (escaped) as a paragraph's, the columns aligned as the delimiter row says, the header
+/// row on `tint` (the code's background), no box and no rules. Empty when `body` is no table (it is shown as written then).
 /// QTextDocument lays the columns out in the bubble's width, wrapping a long cell.
-QString renderTable(const QString &body, const markdown::InlineRenderer &renderer, const QString &border,
-                    const QString &rule, int below, int indent, int top)
+QString renderTable(const QString &body, const markdown::InlineRenderer &renderer, const QString &tint, int below,
+                    int indent, int top)
 {
     // (In a list item the rows after the first are indented.)
     QStringList lines = body.split(u'\n');
@@ -113,14 +113,13 @@ QString renderTable(const QString &body, const markdown::InlineRenderer &rendere
                                   : align == calc::TableAlign::Center ? u"center"_s
                                                                       : u"left"_s;
         const QString html = renderer.renderBlock(text, BlockKind::Paragraph);
-        // (Rules under the rows only, no box: the header's in the muted colour, the others faint.)
-        const QString line = u"border-bottom-style:solid; border-bottom-width:1px; border-bottom-color:%1; "
-                             "border-top-style:none; border-left-style:none; border-right-style:none;"_s.arg(header ? border : rule);
-        return header ? u"<th align=\"%1\" style=\"%3\"><b>%2</b></th>"_s.arg(alignment, html, line)
-                      : u"<td align=\"%1\" style=\"%3\">%2</td>"_s.arg(alignment, html, line);
+        // (No box and no rules — QTextDocument draws no cell's own border —: the header row on a
+        // tint, the columns apart by their padding.)
+        return header ? u"<th align=\"%1\" bgcolor=\"%3\"><b>%2</b></th>"_s.arg(alignment, html, tint)
+                      : u"<td align=\"%1\">%2</td>"_s.arg(alignment, html);
     };
-    QString out = u"<table border=\"1\" cellspacing=\"0\" cellpadding=\"5\" style=\"border-collapse:collapse; "
-                  "border-style:none; margin-top:%3px; margin-bottom:%1px; margin-left:%2px;\"><tr>"_s.arg(below)
+    QString out = u"<table border=\"0\" cellspacing=\"0\" cellpadding=\"5\" style=\"border-collapse:collapse; "
+                  "margin-top:%3px; margin-bottom:%1px; margin-left:%2px;\"><tr>"_s.arg(below)
                           .arg(indent)
                           .arg(top);
     for (int c = 0; c < table->header.size(); ++c)
@@ -286,7 +285,7 @@ Rendered renderParts(const QString &markdown, const markdown::RenderContext &con
         const int below = b.trailing.contains(u'\n') ? 10 : b.kind == BlockKind::ListItem ? 2 : 6;
         QString part;
         if (b.kind == BlockKind::Table)
-            part = renderTable(b.body, renderer, context.palette.muted, context.palette.codeBackground, below, indent,
+            part = renderTable(b.body, renderer, context.palette.codeBackground, below, indent,
                                parts.isEmpty() ? 0 : 6);
         if (!part.isEmpty()) {
             // (A table.)

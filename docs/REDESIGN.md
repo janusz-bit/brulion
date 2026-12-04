@@ -193,7 +193,7 @@ mode" → "Notes in Agenci".)
   preferred them to T3 Code's text links) with their keys (1…, Enter; Alt+1… from the field); the
   answer in **Inter**, not Literata (the judges read the serif answer beside the sans UI as two
   voices in one place: an agent's transcript is work, not what the user wrote), headings a step
-  larger, lists with hanging markers, tables ruled without a box, code blocks on Layer 1 with their
+  larger, lists with hanging markers, tables without a box (the header row tinted), code blocks on Layer 1 with their
   language and Copy, file paths in code spans as links to the files; turns 20 px apart, times
   on hover; Esc stops the answer.
 * **Code mode** is a project's threads inside Agenci: the rail and the notes stay (P1 Code mode

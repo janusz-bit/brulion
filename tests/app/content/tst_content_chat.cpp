@@ -1292,16 +1292,15 @@ private Q_SLOTS:
         // A table: a rich-text table, not its Markdown — the header bold, the columns aligned,
         // the cells rendered and escaped, a short row filled, an escaped pipe kept in its cell.
         const QString weather = value(model, 2, "messageHtml").toString();
-        // (Ruled under its rows, no box.)
-        QVERIFY2(weather.contains(u"<table border=\"1\""_s) && !weather.contains(u"|---"_s), qPrintable(weather));
-        QVERIFY2(weather.contains(u"<th align=\"left\" style=\"border-bottom-style:solid;"_s)
+        // (No box: the header row on a tint.)
+        QVERIFY2(weather.contains(u"<table border=\"0\""_s) && !weather.contains(u"|---"_s), qPrintable(weather));
+        QVERIFY2(weather.contains(u"<th align=\"left\" bgcolor=\""_s)
                          && weather.contains(u"\"><b>Dzień</b></th><th align=\"center\""_s)
                          && weather.contains(u"\"><b>Min / Max</b></th><th align=\"right\""_s) && weather.contains(u"\"><b>Opady</b></th>"_s),
                  qPrintable(weather));
-        QVERIFY2(weather.contains(u"\"><b>Dziś</b></td>"_s), qPrintable(weather));
+        QVERIFY2(weather.contains(u"<td align=\"left\"><b>Dziś</b></td>"_s), qPrintable(weather));
         QVERIFY2(weather.contains(u"Jutro &lt;i&gt;"_s) && !weather.contains(u"<i>"_s), qPrintable(weather));
-        QVERIFY2(weather.contains(u"0,6 | 2,4°C</td><td align=\"right\" style=\""_s) && weather.contains(u"\"></td></tr></table>"_s),
-                 qPrintable(weather));
+        QVERIFY2(weather.contains(u"0,6 | 2,4°C</td><td align=\"right\"></td></tr></table>"_s), qPrintable(weather));
         QVERIFY2(weather.contains(u"Źródło: Open-Meteo."_s), qPrintable(weather));
         QCOMPARE(model.textAt(1), value(model, 1, "markdown").toString());
         QCOMPARE(model.textAt(9), QString());
@@ -2181,7 +2180,7 @@ private Q_SLOTS:
     void answerTypography()
     {
         // The answer's blocks (docs/UI.md "A thread in Agenci"): # and ## a step larger with room
-        // above, a list's marker hanging left of its text, a table ruled under its rows (no box).
+        // above, a list's marker hanging left of its text, a table with no box, its header on a tint.
         markdown::RenderContext context;
         const QString html = ChatMessageModel::renderMessage(
                 u"Wstęp.\n\n## Łyżki dodane\n\n- pierwsza\n- druga\n\n1. raz\n\n#### Mały\n\n| A | B |\n|---|--:|\n| ż | 1 |"_s, context);
@@ -2190,7 +2189,7 @@ private Q_SLOTS:
         QVERIFY2(html.contains(u"<b>Mały</b>"_s) && !html.contains(u"font-size:large;\"><b>Mały"_s), qPrintable(html));
         QVERIFY2(html.contains(u"margin-left:12px; text-indent:-12px;\">•&nbsp;&nbsp;pierwsza"_s), qPrintable(html));
         QVERIFY2(html.contains(u"margin-left:18px; text-indent:-18px;\">1.&nbsp;raz"_s), qPrintable(html));
-        QVERIFY2(html.contains(u"<table border=\"1\""_s) && html.contains(u"border-bottom-style:solid"_s), qPrintable(html));
+        QVERIFY2(html.contains(u"<table border=\"0\""_s) && html.contains(u"<th align=\"left\" bgcolor="_s), qPrintable(html));
         // The first block has no room above it.
         QVERIFY2(ChatMessageModel::renderMessage(u"# Tytuł\n\ntekst"_s, context).startsWith(u"<p style=\"margin-top:0px;"_s),
                  qPrintable(ChatMessageModel::renderMessage(u"# Tytuł"_s, context)));
