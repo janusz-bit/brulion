@@ -188,9 +188,14 @@ FocusScope {
                                              && !(changes.turnMode && changes.git.compareChanges.length > 0))
     /// The right panel shown (wide windows): open (the user's, kept) and something in it or asked for.
     readonly property bool changesShown: root.changesOpen && (root.changesAsked || !root.changesEmpty)
-    onChangesShownChanged: {
-        if (root.changesShown)
-            root.changesAsked = true
+    // (Kept shown: after the change is handled — set from its own handler the binding would loop.)
+    onChangesShownChanged: changesLatch.restart()
+    Later {
+        id: changesLatch
+        onTriggered: {
+            if (root.changesShown)
+                root.changesAsked = true
+        }
     }
     /// Ctrl+D, the header's toggle: the right panel shown or hidden (narrow: in the thread's place).
     function toggleChanges(): void {

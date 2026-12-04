@@ -1556,7 +1556,10 @@ docs/CODE-TERMINAL.md "Drawn by Atrament"); shown where agents run).
   `codeProjectSettings`, Remove from the list `codeProjectRemove` — confirmed: its folder and threads
   stay), a draft of a new thread when one was written and not sent (`codeDraft_<id>`, ChatView's draft
   "code:<id>"), its threads (`CodeThreadRow`, `codeThread`, `ChatListModel { project: id }` with the
-  filter and the order) and "No threads yet" / "No thread matches". **A thread's row**: its state by
+  filter and the order) and "No threads yet" / "No thread matches" — Notes and "No project" with
+  nothing in them (no thread, draft or filter, not on screen: `CodeProjectSection.emptyFixed`) are left
+  out of the list (UX benchmark round 2: two "… yet" groups took the threads' room; "New thread in …"
+  and the breadcrumb's Where reach them). **A thread's row**: its state by
   priority (`codeThreadState`: a plan to approve — `list-checks` and "Plan" —, an approval asked for —
   `circle-help` and "Approve" —, a spinner while it works, the alert and "Failed" in the danger colour, an
   accent dot while its answer is unread), the title (semibold unread or current), a pin, `terminal`
@@ -1564,7 +1567,8 @@ docs/CODE-TERMINAL.md "Drawn by Atrament"); shown where agents run).
   "Terminal process running"), `git-branch` for a worktree of its own (its branch in a tooltip), how
 long ago it changed, short and muted at the row's end (`codeThreadAge`: ChatListModel's `ageLabel` —
 "now", "5 min", "3 h", "2 d", "Nov 27"; the title keeps the room, the whole of it in a tooltip when
-cut); the current one selected; "⋯"
+cut); the current one selected — its fill and a 3-px coral bar at its left edge
+(`codeThreadCurrentBar`; DESIGN.md "Rows": the fill alone was too faint, UX benchmark round 2); "⋯"
   `codeThreadMore` on hover, a right click / long press: Rename… (`codeThreadRename`: a dialog
   `codeRenameThreadDialog` / `codeRenameThreadField`), Regenerate title (`codeThreadRegenerateTitle`,
   while the AI of Settings → AI is set up: T3 Code's — WorkspaceChats.regenerateTitle, the
@@ -1606,7 +1610,13 @@ cut); the current one selected; "⋯"
   (`CodeOpenIn`: `codeOpenEditor` opens the folder in the preferred editor, Ctrl+O; `codeOpenIn` the
   menu `codeOpenInMenu` of the editors, `codeOpenIn_<id>`: the one picked opens it and is remembered),
   the terminal's and the changes' toggles (`codeTerminalToggle`, `codeChangesToggle` Ctrl+D; kept in
-  `code/terminalOpen`, `code/changesOpen`). **The branch picker** (`CodeBranchPicker`,
+  `code/terminalOpen`, `code/changesOpen`). The right panel **waits for a change** (`changesShown`:
+  `changesOpen` and something to show or asked for; UX benchmark round 2 — an empty panel took a third
+  of a new thread's width): while the folder has no change and the thread's latest turn changed
+  nothing (a new thread, a question) it stays closed, and the first change — the agent's edit, seen
+  by the poll while the turn runs — opens it by itself; the toggle (Ctrl+D) or a tab asked for shows
+  it anyway (`changesAsked`), and once shown it stays while the threads are switched (a new thread
+  starts calm again). Closed, the toggle carries the number of changed files (`codeChangesBadge`). **The branch picker** (`CodeBranchPicker`,
   `codeBranchPicker`, a BPalette; Ctrl+Shift+G): the folder's branches with their badges in the rows'
   subtitles (current, default, remote, the worktree that has one, ↑ ahead ↓ behind), searched; typed text
   offers "Create branch “x”" for a new valid name and "Check out pull request #123" for `#123`, `123` or
@@ -1658,7 +1668,13 @@ cut); the current one selected; "⋯"
   ChatHeader, ComposerSurface, BranchToolbar, ModelPicker): the header is the breadcrumb **project /
   thread** — the project (`codeProjectChip`, a folder icon and the name in ink muted; a click starts a
   new thread of it, for a new thread the projects' menu `codeProjectPick`), "/", the thread's name
-  (`codeThreadTitle`) — with the actions on its right as before and the thread's own in "⋯"
+  (`codeThreadTitle`) — with the actions on its right as before; on a wide window that whole row is
+  **in the top bar**, in the title's place (CodeView's `topBar` component → ViewTraits `topBar` →
+  ShellRouteView `viewTopBar` → ShellTopBar `viewBar`, `topBarViewBar`, made in CodeView's context:
+  `headerHosted` hides the view's own row, `titleRef` / `envChipRef` / `openInRef` reach its parts) —
+  one row where the bar's title and the breadcrumb under it named the thread twice (UX benchmark
+  round 2); phones keep the row under the bar (the bar has the title, the row no title) —, the
+  thread's own actions in "⋯"
   (`codeThreadMenuButton` → `codeThreadMenu`: Rename… `codeThreadMenuRename`, Find in the
   conversation `codeThreadMenuFind`, Ask a side question `codeThreadMenuAside`, Open the conversation
   as a page `codeThreadMenuPage` — ChatView's chips row above the messages is gone there, but for a
@@ -1690,7 +1706,10 @@ cut); the current one selected; "⋯"
   opens its menu there), its pull request (`codePullRequestChip`), a spinner while the worktree is
   made, on the right the branch or a new worktree's base (`codeBaseBranch`); a thread's folder
   (`codeWhereKind`: Local / Worktree, the folder in its tooltip) and branch (`codeWhere`: the branch
-  picker). The new thread's empty state stands in the column above the card.
+  picker). The new thread's empty state stands in the column above the card; on a wide window the
+  two are one group in the middle of the pane (`chatCentreRoom` under the card, ChatView's
+  `centredStart`; T3 Code's new thread — UX benchmark round 2: the composer sat low under an empty
+  area), the empty state's text one sentence. Phones keep the card at the bottom, by the thumb.
 * **Notes in Agenci** (the new look; `CodeView.notesShown`, `CodeSidebar.notesShown`): Agenci is the
   one place of AI — the AI chat's conversations are its too, under **Notes** (`CodeProjects.notesId`,
   `":notes"`: no project of the device's — a colon no project's id has —, never kept nor in `list()`).
