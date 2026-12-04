@@ -38,6 +38,20 @@ fn answer(mode: &str, input: &[u8]) -> String {
     match mode {
         "fromutf8" => hex(from_utf8(input).as_bytes()),
         "simplified" => hex(simplified(&text()).as_bytes()),
+        "htmlescape" => hex(to_html_escaped(&text()).as_bytes()),
+        "graphemes" => {
+            let t = text();
+            grapheme_boundaries(&t)
+                .iter()
+                .map(|&b| t[..b].encode_utf16().count().to_string())
+                .collect::<Vec<_>>()
+                .join(" ")
+        }
+        "arg" => {
+            let t = text();
+            let f: Vec<&str> = t.split('\u{1f}').collect();
+            hex(arg(f[0], &f[1..]).as_bytes())
+        }
         "icase" => {
             let (a, b) = pair();
             flag(eq_ignoring_case(&a, &b))

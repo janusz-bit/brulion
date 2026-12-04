@@ -9,6 +9,7 @@
 
 use brulion_text::{join_lines, split_lines};
 use brulion_util::strings::random_text;
+use jiff::tz::TimeZone;
 
 use crate::lines::{is_space_or_tab, is_task_id_char, mask_inline_code};
 use crate::parse::{block_at_line, parse_note};
@@ -23,7 +24,7 @@ fn is_layout_token(kind: TokenKind) -> bool {
 
 /// The task's first line in the file's lines, `None` when `line` holds no task.
 fn task_first_line(content: &str, line: usize) -> Option<usize> {
-    let note = parse_note("", content, &VaultConfig::default());
+    let note = parse_note("", content, &VaultConfig::default(), &TimeZone::UTC);
     let b = block_at_line(&note, line)?;
     let block = &note.blocks[b];
     (block.kind == BlockKind::ListItem && block.task.is_some()).then_some(block.line)

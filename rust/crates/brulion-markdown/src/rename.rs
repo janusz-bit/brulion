@@ -11,6 +11,7 @@
 //! * [`tags_to_rename`]'s frontmatter names without a place have the range
 //!   `from = to = `[`NO_RANGE`] (the C++'s -1).
 
+use jiff::tz::TimeZone;
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -464,7 +465,7 @@ fn plan_tags(content: &str, rename: impl Fn(&str) -> Option<String>) -> TagRenam
         "",
         &Arc::from(content),
         &VaultConfig::default(),
-        &ParseOptions::default(),
+        &ParseOptions::in_zone(TimeZone::UTC),
         Some(&mut tags),
     );
     tags.sort_by_key(|t| t.from);
@@ -664,7 +665,7 @@ pub fn rename_links(
         return content.to_string();
     }
     let spec = make_spec(old_name, new_name, old_path, new_path);
-    let note = parse_note("", content, &VaultConfig::default());
+    let note = parse_note("", content, &VaultConfig::default(), &TimeZone::UTC);
     splice_links(content, &note.links, |link, src| match link.kind {
         LinkKind::Wiki | LinkKind::Embed => {
             rewrite_wiki(src, |written| new_wiki_target(written, &spec))
@@ -710,7 +711,7 @@ pub fn retarget_links(content: &str, edits: &[LinkEdit], links: Option<&[Link]>)
     let links = match links {
         Some(l) => l,
         None => {
-            parsed = parse_note("", content, &VaultConfig::default());
+            parsed = parse_note("", content, &VaultConfig::default(), &TimeZone::UTC);
             &parsed.links
         }
     };

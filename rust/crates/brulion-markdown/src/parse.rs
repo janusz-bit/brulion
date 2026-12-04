@@ -18,9 +18,9 @@
 //! * No interned strings (`internedString()`): Rust strings are owned; the pool only saved the
 //!   C++ index cache memory.
 //! * The time zone of `:LOGBOOK:` clocks (the elapsed time of a clock across a daylight-saving
-//!   change, `Task::clocked_seconds`) is [`ParseOptions::time_zone`], by default the system's
-//!   (looked up only when a block has a closed clock), where the C++ reads the process's local
-//!   time.
+//!   change, `Task::clocked_seconds`) is the caller's — a parameter of [`parse_note`] and
+//!   [`parse_note_shared`], [`ParseOptions::time_zone`] — where the C++ reads the process's local
+//!   time: the crate reads nothing of its environment (R7).
 //! * Text read from a masked line keeps one space per byte of a masked multi-byte character (the
 //!   crate-wide masking difference): a 🔁 rule the parser cannot read, kept as written, that runs
 //!   over a formula or code span with such characters has more spaces than the C++'s
@@ -92,24 +92,53 @@ pub struct NoteTag {
 }
 
 /// Options of [`parse_note_with`] (`parseNoteWith`'s structure options, plus the time zone).
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone)]
 pub struct ParseOptions {
     /// What may start the document (a block parsed on its own: neither).
     pub structure: StructureOptions,
-    /// The local time zone of `:LOGBOOK:` clocks; `None`: the system's.
-    pub time_zone: Option<TimeZone>,
+    /// The local time zone `:LOGBOOK:` clocks are measured in (the elapsed time of a clock across
+    /// a change of the clocks). Required: the crate reads no zone of its environment (R7); a
+    /// caller that reads no clock passes any (`TimeZone::UTC`).
+    pub time_zone: TimeZone,
+}
+
+impl ParseOptions {
+    /// A whole note's options, clocks measured in `time_zone`.
+    pub fn in_zone(time_zone: TimeZone) -> Self {
+        Self {
+            structure: StructureOptions::default(),
+            time_zone,
+        }
+    }
 }
 
 /// Parse a note. `path` gives the title (file base name) and, with `config`, the journal date;
-/// `config.default_reminder_time` completes date-only reminders. Never fails for any input and
+/// `config.default_reminder_time` completes date-only reminders; `time_zone` is the local zone
+/// `:LOGBOOK:` clocks are measured in (`Task::clocked_seconds`). Never fails for any input and
 /// runs in linear time.
-pub fn parse_note(path: &str, content: &str, config: &VaultConfig) -> ParsedNote {
-    parse_note_shared(path, &Arc::from(content), config)
+pub fn parse_note(
+    path: &str,
+    content: &str,
+    config: &VaultConfig,
+    time_zone: &TimeZone,
+) -> ParsedNote {
+    parse_note_shared(path, &Arc::from(content), config, time_zone)
 }
 
 /// [`parse_note`] on a shared text: the blocks' texts share `content` instead of a copy of it.
-pub fn parse_note_shared(path: &str, content: &Arc<str>, config: &VaultConfig) -> ParsedNote {
-    parse_note_with(path, content, config, &ParseOptions::default(), None)
+pub fn parse_note_shared(
+    path: &str,
+    content: &Arc<str>,
+    config: &VaultConfig,
+    time_zone: &TimeZone,
+) -> ParsedNote {
+    parse_note_with(
+        path,
+        content,
+        config,
+        &ParseOptions::in_zone(time_zone.clone()),
+        None,
+    )
 }
 
 /// `parseNoteWith()`: [`parse_note_shared`] with options (a block parsed on its own). With `tags`,
@@ -127,7 +156,7 @@ pub fn parse_note_with(
         st: &st,
         buf: content,
         default_time: config.default_reminder_time,
-        zone: options.time_zone.clone(),
+        zone: &options.time_zone,
         links: Vec::new(),
         tags,
     };
@@ -274,7 +303,7 @@ struct Ctx<'c, 'a> {
     st: &'c Structure<'a>,
     buf: &'c Arc<str>,
     default_time: Time,
-    zone: Option<TimeZone>,
+    zone: &'c TimeZone,
     links: Vec<Link>,
     /// Collects tag occurrences (find_note_tags) when set.
     tags: Option<&'c mut Vec<NoteTag>>,
@@ -678,7 +707,7 @@ fn task_clock_from_drawers(ctx: &mut Ctx<'_, '_>, infos: &[LineInfo<'_>], task: 
     if drawers.is_empty() || !drawers.contains("CLOCK:") {
         return;
     }
-    let zone = ctx.zone.get_or_insert_with(TimeZone::system);
+    let zone = ctx.zone;
     let book = read_logbook_in(&drawers, zone);
     task.clocked_seconds = clocked_seconds(&book.clocks, zone);
     if let Some(running) = book.running() {

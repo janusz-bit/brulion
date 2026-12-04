@@ -16,6 +16,7 @@ use brulion_markdown::structure::{
 use brulion_markdown::*;
 use brulion_text::split_lines;
 use jiff::civil::{date, time};
+use jiff::tz::TimeZone;
 
 /// A realistic note mixing Obsidian (frontmatter, Tasks emoji, callouts) and Logseq syntax.
 const FIXTURE: &str = r##"---
@@ -74,7 +75,7 @@ Stopka
 const PATH: &str = "Projekty/Remont łazienki.md";
 
 fn parse(path: &str, content: &str) -> ParsedNote {
-    parse_note(path, content, &VaultConfig::default())
+    parse_note(path, content, &VaultConfig::default(), &TimeZone::UTC)
 }
 
 fn strings(items: &[&str]) -> Vec<String> {
@@ -592,11 +593,11 @@ fn journal_date() {
         ..VaultConfig::default()
     };
     assert_eq!(
-        parse_note("Dziennik/2026_10_14.md", "", &cfg).journal_date,
+        parse_note("Dziennik/2026_10_14.md", "", &cfg, &TimeZone::UTC).journal_date,
         Some(date(2026, 10, 14))
     );
     assert!(
-        parse_note("journals/2026_10_14.md", "", &cfg)
+        parse_note("journals/2026_10_14.md", "", &cfg, &TimeZone::UTC)
             .journal_date
             .is_none()
     );
@@ -609,7 +610,7 @@ fn default_reminder_time() {
         ..VaultConfig::default()
     };
     assert_eq!(
-        parse_note("a.md", "x ⏰ 2026-10-15", &cfg).reminders[0]
+        parse_note("a.md", "x ⏰ 2026-10-15", &cfg, &TimeZone::UTC).reminders[0]
             .at
             .to_string(),
         "2026-10-15 07:15"

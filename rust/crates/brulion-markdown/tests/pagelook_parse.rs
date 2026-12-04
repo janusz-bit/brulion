@@ -3,6 +3,7 @@
 //! and renderedLinkIcons (InlineRenderer) are left for those modules' ports.
 
 use brulion_markdown::{VaultConfig, page_look, parse_note};
+use jiff::tz::TimeZone;
 
 #[test]
 fn looks() {
@@ -68,7 +69,15 @@ fn looks() {
         ("list icon", "---\nicon: [a, b]\n---\n", "", "", 0.5),
     ];
     for &(name, content, icon, cover, position) in rows {
-        let look = page_look(&parse_note("Strona.md", content, &VaultConfig::default()).properties);
+        let look = page_look(
+            &parse_note(
+                "Strona.md",
+                content,
+                &VaultConfig::default(),
+                &TimeZone::UTC,
+            )
+            .properties,
+        );
         assert_eq!(look.icon.name, icon, "{name}");
         assert_eq!(look.cover.target, cover, "{name}");
         assert_eq!(look.cover.position, position, "{name}");

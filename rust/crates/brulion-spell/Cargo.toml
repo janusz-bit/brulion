@@ -1,0 +1,23 @@
+[package]
+name = "brulion-spell"
+description = "Spell checking of notes (src/core/spell): the words of a line of Markdown worth checking, the checker over the host's dictionaries with the personal word list, the languages of a setting, Hunspell dictionaries' 8-bit encodings"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+brulion-markdown = { workspace = true }
+brulion-qt = { workspace = true }
+brulion-util = { workspace = true }
+regex = { workspace = true }
+unicode-general-category = { workspace = true }
+
+[dev-dependencies]
+flate2 = { workspace = true }
+proptest = { workspace = true }
+sha2 = { workspace = true }
+
+[lints]
+workspace = true

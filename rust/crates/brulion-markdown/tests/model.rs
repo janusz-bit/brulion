@@ -19,6 +19,7 @@ use std::sync::Arc;
 use brulion_dates::{Date, DateSpec};
 use brulion_markdown::*;
 use brulion_util::strings::utf16_cmp;
+use jiff::tz::TimeZone;
 
 // ---- the frozen corpus (notecorpus.h) -------------------------------------------------------------
 
@@ -541,7 +542,7 @@ fn dump_digest(dumps: &[String]) -> String {
 const PARSE_DIGEST: &str = "05109a55abc5e6c28a1bf1008ee82769";
 
 fn parse(path: &str, content: &str) -> ParsedNote {
-    parse_note(path, content, &VaultConfig::default())
+    parse_note(path, content, &VaultConfig::default(), &TimeZone::UTC)
 }
 
 #[test]
@@ -590,7 +591,7 @@ fn string_and_view_parses_agree() {
     for (path, content) in note_corpus() {
         let a = parse(&path, &content);
         let shared: Arc<str> = Arc::from(content.as_str());
-        let b = parse_note_shared(&path, &shared, &VaultConfig::default());
+        let b = parse_note_shared(&path, &shared, &VaultConfig::default(), &TimeZone::UTC);
         assert_eq!(dump_note(&a, &content), dump_note(&b, &content), "{path}");
     }
 }
@@ -650,7 +651,12 @@ fn block_source_slices() {
     ];
     for &(name, content, block, raw, slice) in rows {
         let shared: Arc<str> = Arc::from(content);
-        let note = parse_note_shared("Notatka.md", &shared, &VaultConfig::default());
+        let note = parse_note_shared(
+            "Notatka.md",
+            &shared,
+            &VaultConfig::default(),
+            &TimeZone::UTC,
+        );
         assert!(block < note.blocks.len(), "{name}");
         let source = &note.blocks[block].raw;
         assert_eq!(source.as_str(), raw, "{name}");
@@ -777,7 +783,12 @@ fn block_text_slices() {
     ];
     for &(name, content, block, text, slice) in rows {
         let shared: Arc<str> = Arc::from(content);
-        let note = parse_note_shared("Notatka.md", &shared, &VaultConfig::default());
+        let note = parse_note_shared(
+            "Notatka.md",
+            &shared,
+            &VaultConfig::default(),
+            &TimeZone::UTC,
+        );
         assert!(block < note.blocks.len(), "{name}");
         let t = &note.blocks[block].text;
         assert_eq!(t.as_str(), text, "{name}");

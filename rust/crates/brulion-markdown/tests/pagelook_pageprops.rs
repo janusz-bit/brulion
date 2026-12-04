@@ -1,3 +1,4 @@
+use jiff::tz::TimeZone;
 // tests/core/markdown/tst_markdown_pagelook.cpp — propertyRoundTrips (+ _data): setting and
 // removing the icon and the cover through the property edits changes only their lines.
 // (The other functions of the C++ file are in tests/pagelook.rs and tests/pagelook_parse.rs;
@@ -10,7 +11,15 @@ use brulion_markdown::{
 };
 
 fn look_of(content: &str) -> PageLook {
-    page_look(&parse_note("Strona.md", content, &VaultConfig::default()).properties)
+    page_look(
+        &parse_note(
+            "Strona.md",
+            content,
+            &VaultConfig::default(),
+            &TimeZone::UTC,
+        )
+        .properties,
+    )
 }
 
 /// The lines of `a` and `b` that differ (both split at '\n', the line endings kept); -1 when they

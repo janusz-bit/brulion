@@ -1379,8 +1379,8 @@ impl BlockDocument {
         it.properties_allowed = options.page_properties;
         let parse_options = ParseOptions {
             structure: options,
-            // (No clock of a block is read here: no system time zone either.)
-            time_zone: Some(TimeZone::UTC),
+            // (No clock of a block is read here: any zone.)
+            time_zone: TimeZone::UTC,
         };
         let note = parse_note_with("", &it.own, &DERIVE_CONFIG, &parse_options, None);
         let e = &mut it.entry;

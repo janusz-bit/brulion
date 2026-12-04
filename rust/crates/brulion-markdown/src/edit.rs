@@ -27,6 +27,7 @@ use brulion_text::{Line, preferred_eol};
 use brulion_util::strings::random_text;
 use brulion_util::unicode::is_letter;
 use jiff::civil::Date;
+use jiff::tz::TimeZone;
 
 use crate::lines::{
     MaskOptions, Range, fence_open, indent_of, is_blank, is_space_or_tab, mask_inline,
@@ -991,7 +992,7 @@ pub fn ensure_block_id_with(
         id: String::new(),
     };
     let config = VaultConfig::default();
-    let note = parse_note("", content, &config);
+    let note = parse_note("", content, &config, &TimeZone::UTC);
     let Some(b) = block_at_line(&note, line) else {
         return unchanged();
     };
@@ -1010,7 +1011,7 @@ pub fn ensure_block_id_with(
         id = generate_block_id();
     }
     for candidate in id_placements(content, block, &id) {
-        let parsed = parse_note("", &candidate, &config);
+        let parsed = parse_note("", &candidate, &config, &TimeZone::UTC);
         let Some(&i) = parsed.block_ids.get(&id) else {
             continue;
         };

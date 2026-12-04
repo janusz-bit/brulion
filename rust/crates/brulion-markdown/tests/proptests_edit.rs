@@ -9,6 +9,7 @@
 use brulion_markdown::*;
 use brulion_text::{preferred_eol, split_lines};
 use jiff::civil::{Date, date};
+use jiff::tz::TimeZone;
 use proptest::prelude::*;
 
 const TODAY: Date = date(2026, 10, 14);
@@ -236,7 +237,7 @@ proptest! {
             add_task_dependency(&content, line, id),
             add_task_dependency(&content, line, id)
         );
-        let note = parse_note("a.md", &content, &VaultConfig::default());
+        let note = parse_note("a.md", &content, &VaultConfig::default(), &TimeZone::UTC);
         for b in 0..note.blocks.len() + 2 {
             let p = subtask_progress(&note, b);
             prop_assert!(p.done <= p.total);
@@ -262,7 +263,7 @@ proptest! {
         if find_frontmatter(&content).is_none() {
             prop_assert_eq!(eols(&tags), eols(&content));
         }
-        let note = parse_note("", &content, &VaultConfig::default());
+        let note = parse_note("", &content, &VaultConfig::default(), &TimeZone::UTC);
         let edits: Vec<LinkEdit> = note
             .links
             .iter()

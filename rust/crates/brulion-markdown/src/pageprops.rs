@@ -205,22 +205,6 @@ fn number_text(v: &Value) -> String {
     }
 }
 
-/// `QString::toDouble` of a text of ASCII digits, sign, '.' and exponent: `None` on an overflow
-/// or when a non-zero number underflows to zero (Qt fails both).
-fn qt_to_double(t: &str) -> Option<f64> {
-    let d: f64 = t.parse().ok()?;
-    if !d.is_finite() {
-        return None;
-    }
-    if d == 0.0 {
-        let mantissa = t.split(['e', 'E']).next().unwrap_or("");
-        if mantissa.bytes().any(|c| (b'1'..=b'9').contains(&c)) {
-            return None;
-        }
-    }
-    Some(d)
-}
-
 /// The text a PCRE pattern ending in `$` (no multiline) matches against: `$` also matches before
 /// a final "\n".
 fn without_final_newline(s: &str) -> &str {
@@ -385,7 +369,7 @@ fn strict_number(s: &str) -> Option<Value> {
     {
         return Some(Value::Int(n));
     }
-    qt_to_double(t).map(Value::Double)
+    brulion_qt::to_double(t).map(Value::Double)
 }
 
 /// An item of a YAML list as text: scalars as written, an unquoted [[Page]] — a one-string nested
@@ -2602,7 +2586,7 @@ pub fn parse_number_input(text: &str) -> Option<Value> {
     {
         return Some(Value::Int(n));
     }
-    let d = qt_to_double(t)?;
+    let d = brulion_qt::to_double(t)?;
     if d == d.trunc() && d.abs() <= MAX_SAFE_INTEGER as f64 && floating {
         return Some(Value::Int(d as i64));
     }

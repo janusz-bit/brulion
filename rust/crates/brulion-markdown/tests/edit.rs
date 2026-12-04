@@ -23,6 +23,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use brulion_dates::{QtLocale, UiLocale};
 use brulion_markdown::*;
 use jiff::civil::{Date, date, datetime};
+use jiff::tz::TimeZone;
 
 const TODAY: Date = date(2026, 10, 14);
 
@@ -46,7 +47,7 @@ fn is_generated_id(id: &str) -> bool {
 }
 
 fn parse(content: &str) -> ParsedNote {
-    parse_note("a.md", content, &VaultConfig::default())
+    parse_note("a.md", content, &VaultConfig::default(), &TimeZone::UTC)
 }
 
 /// The block containing `id` resolves to `line`.
@@ -1502,7 +1503,7 @@ fn rename_links_and_tags() {
 
 /// Edits for the links of `content` (parse_note order) numbered in `targets`.
 fn edits_for(content: &str, targets: &BTreeMap<usize, String>) -> Vec<LinkEdit> {
-    let note = parse_note("", content, &VaultConfig::default());
+    let note = parse_note("", content, &VaultConfig::default(), &TimeZone::UTC);
     targets
         .iter()
         .filter_map(|(&k, v)| {
@@ -1625,15 +1626,20 @@ fn retarget_links_rows() {
         let out = retarget_links(content, &edits, None);
         assert_eq!(out, expected, "{name}");
         // The same with the links of a parse the caller has (the index's, with a path).
-        let parsed = parse_note("Notatki/Spotkanie.md", content, &VaultConfig::default());
+        let parsed = parse_note(
+            "Notatki/Spotkanie.md",
+            content,
+            &VaultConfig::default(),
+            &TimeZone::UTC,
+        );
         assert_eq!(
             retarget_links(content, &edits, Some(&parsed.links)),
             expected,
             "{name}"
         );
         // The links still parse, with their alias / heading / block id.
-        let before = parse_note("", content, &VaultConfig::default());
-        let after = parse_note("", &out, &VaultConfig::default());
+        let before = parse_note("", content, &VaultConfig::default(), &TimeZone::UTC);
+        let after = parse_note("", &out, &VaultConfig::default(), &TimeZone::UTC);
         assert_eq!(after.links.len(), before.links.len(), "{name}");
         for (i, (a, b)) in after.links.iter().zip(&before.links).enumerate() {
             assert_eq!(a.kind, b.kind, "{name}");
@@ -1769,13 +1775,13 @@ fn end_to_end() {
         tpl.text,
         "# środa\n- [ ] Przegląd [[Projekt]] ⏰ 2026-10-14 09:30"
     );
-    let note = parse_note(&path, &tpl.text, &def);
+    let note = parse_note(&path, &tpl.text, &def, &TimeZone::UTC);
     assert_eq!(note.journal_date, Some(day));
     assert_eq!(note.reminders[0].at.to_string(), "2026-10-14 09:30");
     assert_eq!(note.reminders[0].text, "Przegląd [[Projekt]]");
     assert_eq!(note.reminders[0].line, 1);
     let done = toggle_task(&tpl.text, 1, day);
-    let after = parse_note(&path, &done, &def);
+    let after = parse_note(&path, &done, &def, &TimeZone::UTC);
     assert_eq!(after.tasks[0].status, TaskStatus::Done);
     assert_eq!(after.tasks[0].done_date, Some(day));
     assert!(rename_links(&done, "Projekt", "Remont", "", "").contains("[[Remont]]"));

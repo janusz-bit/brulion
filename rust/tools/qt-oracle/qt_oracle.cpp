@@ -35,6 +35,11 @@
 //   frombase64strict <bytes>  fromBase64Encoding(AbortOnBase64DecodingErrors): "OK <hex>" or "ERR"
 //   bytetouint <"base bytes">  QByteArray::toUInt(&ok, base): "OK <n>" or "ERR"
 //   strtouint <"base utf8">    QString::toUInt(&ok, base): "OK <n>" or "ERR"
+//   arg <utf8 template\x1fa1[\x1fa2[\x1fa3]]>  template.arg(a1) / .arg(a1, a2) / .arg(a1, a2, a3),
+//                          as hex
+//   htmlescape <utf8>      QString::toHtmlEscaped(), as hex
+//   graphemes <utf8>       QTextBoundaryFinder(Grapheme): the boundaries after the start, UTF-16
+//                          positions joined by spaces
 //   icasestarts|icaseends|icasecontains <utf8 a\nb>  a.startsWith/endsWith/contains(b,
 //                          Qt::CaseInsensitive): "1" or "0"
 //   isodatetime <utf8>     QDateTime::fromString(text, Qt::ISODate) (run with TZ=UTC): "INVALID" or
@@ -52,6 +57,7 @@
 #include <QStringList>
 #include <QUrlQuery>
 #include <QStringDecoder>
+#include <QTextBoundaryFinder>
 
 #include <cstdio>
 #include <iostream>
@@ -184,6 +190,22 @@ int main(int argc, char **argv)
             }
             const QDate d = QDate::fromString(text, Qt::ISODate);
             std::cout << ' ' << (d.isValid() ? d.toString(u"yyyy-MM-dd"_s).toStdString() : std::string("INVALID")) << "\n";
+        } else if (mode == "htmlescape") {
+            std::cout << hex(QString::fromUtf8(input).toHtmlEscaped().toUtf8()) << "\n";
+        } else if (mode == "graphemes") {
+            const QString t = QString::fromUtf8(input);
+            QTextBoundaryFinder finder(QTextBoundaryFinder::Grapheme, t);
+            std::string out;
+            for (qsizetype at = finder.toNextBoundary(); at > 0; at = finder.toNextBoundary())
+                out += (out.empty() ? "" : " ") + std::to_string(at);
+            std::cout << out << "\n";
+        } else if (mode == "arg") {
+            const QStringList f = QString::fromUtf8(input).split(QChar(0x1f));
+            const QString &t = f.at(0);
+            const QString r = f.size() == 2 ? t.arg(f.at(1))
+                    : f.size() == 3         ? t.arg(f.at(1), f.at(2))
+                                            : t.arg(f.value(1), f.value(2), f.value(3));
+            std::cout << hex(r.toUtf8()) << "\n";
         } else {
             std::cout << "?\n";
         }

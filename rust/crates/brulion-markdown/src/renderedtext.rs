@@ -406,42 +406,6 @@ fn is_default_spelling(chars: &str, written: &str, in_pre: bool) -> bool {
     rest.is_empty()
 }
 
-/// `QString::toHtmlEscaped`.
-fn html_escaped(s: &str) -> Cow<'_, str> {
-    if !s.contains(['&', '<', '>', '"']) {
-        return Cow::Borrowed(s);
-    }
-    let mut out = String::with_capacity(s.len() + 8);
-    for c in s.chars() {
-        match c {
-            '&' => out.push_str("&amp;"),
-            '<' => out.push_str("&lt;"),
-            '>' => out.push_str("&gt;"),
-            '"' => out.push_str("&quot;"),
-            c => out.push(c),
-        }
-    }
-    Cow::Owned(out)
-}
-
-/// `QString::toUInt(&ok, radix)`: blanks around the number, an optional `+` and (in hex) an
-/// optional `0x` prefix; `None` when it is no number or does not fit.
-fn qt_to_uint(s: &str, radix: u32) -> Option<u32> {
-    let s = s.trim();
-    let s = s.strip_prefix('+').unwrap_or(s);
-    let digits = if radix == 16 {
-        s.strip_prefix("0x")
-            .or_else(|| s.strip_prefix("0X"))
-            .unwrap_or(s)
-    } else {
-        s
-    };
-    if digits.is_empty() || !digits.chars().all(|c| c.is_digit(radix)) {
-        return None;
-    }
-    u32::from_str_radix(digits, radix).ok()
-}
-
 /// The character an entity at byte `at` of `html` shows and the end past its ';'.
 fn entity_at(html: &str, at: usize) -> Option<(char, usize)> {
     let window = &html.as_bytes()[at..html.len().min(at + 12)];
@@ -460,8 +424,8 @@ fn entity_at(html: &str, at: usize) -> Option<(char, usize)> {
         _ => {
             let number = name.strip_prefix('#')?;
             let code = match number.strip_prefix(['x', 'X']) {
-                Some(hex) => qt_to_uint(hex, 16),
-                None => qt_to_uint(number, 10),
+                Some(hex) => brulion_qt::string_to_u32(hex, 16),
+                None => brulion_qt::string_to_u32(number, 10),
             }?;
             if code == 0 {
                 return None;
@@ -792,7 +756,7 @@ impl<'a> Reader<'a> {
                 e.style = raw.to_string();
             } else if bit != 0 {
                 let value = decode_attribute(raw);
-                if html_escaped(&value) != raw {
+                if brulion_qt::to_html_escaped(&value) != raw {
                     self.out.valid = false;
                 }
                 if bit == HREF_ATTRIBUTE {
@@ -1090,12 +1054,12 @@ pub fn runs_to_html(t: &RenderedText) -> String {
         w.out.push_str(e.tag.name());
         if attributes & HREF_ATTRIBUTE != 0 {
             w.out.push_str(" href=\"");
-            w.out.push_str(&html_escaped(&e.href));
+            w.out.push_str(&brulion_qt::to_html_escaped(&e.href));
             w.out.push('"');
         }
         if attributes & NAME_ATTRIBUTE != 0 {
             w.out.push_str(" name=\"");
-            w.out.push_str(&html_escaped(&e.name));
+            w.out.push_str(&brulion_qt::to_html_escaped(&e.name));
             w.out.push('"');
         }
         if attributes & STYLE_ATTRIBUTE != 0 {

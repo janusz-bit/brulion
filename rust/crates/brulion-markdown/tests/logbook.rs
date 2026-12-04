@@ -544,10 +544,7 @@ fn parse_in_cet(content: &str) -> ParsedNote {
         "a.md",
         &Arc::from(content),
         &VaultConfig::default(),
-        &ParseOptions {
-            time_zone: Some(cet()),
-            ..ParseOptions::default()
-        },
+        &ParseOptions::in_zone(cet()),
         None,
     )
 }
@@ -584,10 +581,7 @@ fn parse_measures_in_the_given_zone() {
         "a.md",
         &Arc::from(content),
         &VaultConfig::default(),
-        &ParseOptions {
-            time_zone: Some(TimeZone::UTC),
-            ..ParseOptions::default()
-        },
+        &ParseOptions::in_zone(TimeZone::UTC),
         None,
     );
     assert_eq!(utc.tasks[0].clocked_seconds, 2 * 3600);

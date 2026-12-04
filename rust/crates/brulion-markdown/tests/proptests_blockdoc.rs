@@ -8,6 +8,7 @@
 use std::collections::HashSet;
 
 use brulion_markdown::*;
+use jiff::tz::TimeZone;
 use proptest::prelude::*;
 
 const PIECES: &[&str] = &[
@@ -265,7 +266,7 @@ proptest! {
         let _ = blocks_plain_text(&doc, &tops, &PlainTextOptions::default());
         let _ = without_block_ids(&text, &|_: &str| true);
         let _ = block_ids_of(&text);
-        let note = parse_note("a.md", &text, &VaultConfig::default());
+        let note = parse_note("a.md", &text, &VaultConfig::default(), &TimeZone::UTC);
         let loc = Locator::new(&text, &note);
         for line in 0..text.len() + 3 {
             let e = loc.entry_at_line(line);
