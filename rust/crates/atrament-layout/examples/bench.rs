@@ -94,6 +94,20 @@ fn main() {
     let window: Size = size(800.0, 600.0);
     e.compute(root, window);
     let last = e.layout(*rows.last().expect("rows")).rect;
+    // `build` or `compute` and a count: that part alone, for perf stat's counts.
+    let args: Vec<String> = std::env::args().collect();
+    if args.len() == 3 {
+        let n: usize = args[2].parse().expect("a count");
+        for _ in 0..n {
+            if args[1].starts_with('b') {
+                root = build(&mut e, &mut rows);
+            } else {
+                e.compute(root, window);
+            }
+        }
+        std::hint::black_box(e.layout(root));
+        return;
+    }
     let compute = fastest_ms(10, || e.compute(root, window));
     let build_only = fastest_ms(10, || {
         root = build(&mut e, &mut rows);
