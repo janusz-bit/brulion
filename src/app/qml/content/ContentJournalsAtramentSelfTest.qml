@@ -85,13 +85,15 @@ Item {
     function fileHas(path: string, text: string): bool {
         return Js.indexOf(Workspace.readFile(path), text) >= 0
     }
+    /// Whether day `row`'s blocks hold `needle` — in a block's whole text: plainText is a summary
+    /// cut at 80 characters, and today's text is typed at the end of the demo's last, long block.
     function dayShows(row: int, needle: string): bool {
         const c = test.day(row)
         if (c === null)
             return false
         for (let i = 0; i < c.blocks.count; ++i) {
             block.read(c.blocks.get(i))
-            if (Js.indexOf(block.plainText, needle) >= 0)
+            if (Js.indexOf(block.editText, needle) >= 0)
                 return true
         }
         return false
