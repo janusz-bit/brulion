@@ -3,8 +3,8 @@
 // writes one line of result each. The crates' tests/oracle/*.py scripts drive it and write their
 // fixtures; build it inside the dev shell (nix develop) with:
 //
-//   clang++ -std=c++20 -O1 -fPIC $(pkg-config --cflags Qt6Core) qt_oracle.cpp -o qt_oracle \
-//       $(pkg-config --libs Qt6Core) -Wl,-rpath,$(pkg-config --variable=libdir Qt6Core)
+//   clang++ -std=c++20 -O1 -fPIC $(pkg-config --cflags Qt6Core Qt6Network) qt_oracle.cpp -o qt_oracle \
+//       $(pkg-config --libs Qt6Core Qt6Network) -Wl,-rpath,$(pkg-config --variable=libdir Qt6Core)
 //
 // Modes:
 //   json <bytes>     QJsonDocument::fromJson: "ERR <QJsonParseError::ParseError>" or
@@ -16,6 +16,13 @@
 //   upper <utf8>     QString::toUpper(), as hex UTF-8
 //   utf8stateless <bytes>  QStringDecoder(Utf8, Stateless): "ERR" or "OK <the text as hex UTF-8>"
 //   bytelower <bytes>      QByteArray::toLower(), as hex
+//   hostaddress <utf8>     QHostAddress(text): "NULL", or "<4|6> <toString()> <isLoopback 0|1>
+//                          <toIPv4Address ok 0|1> <toIPv4Address>"
+//   urlquery <utf8>        QUrlQuery with addQueryItem("addr", text): toString(QUrl::FullyEncoded)
+//   bytetoll <bytes>       QByteArray::toLongLong(&ok): "OK <n>" or "ERR"
+//   strtoll <utf8>         QString::toLongLong(&ok): "OK <n>" or "ERR"
+//   icase <utf8 a\nb>      QString::compare(a, b, Qt::CaseInsensitive) == 0: "1" or "0"
+//   simplified <utf8>      QString::simplified(), as hex UTF-8
 //   double <ascii>   QByteArray::toDouble: "OK|ERR <QByteArray::number(d, 'g', shortest) as hex>"
 #include <QByteArray>
 #include <QCoreApplication>
@@ -23,11 +30,16 @@
 #include <QJsonObject>
 #include <QJsonParseError>
 #include <QLocale>
+#include <QHostAddress>
 #include <QString>
+#include <QStringList>
+#include <QUrlQuery>
 #include <QStringDecoder>
 
 #include <iostream>
 #include <string>
+
+using namespace Qt::StringLiterals;
 
 static std::string hex(const QByteArray &b)
 {
@@ -69,6 +81,33 @@ int main(int argc, char **argv)
             std::cout << (decoder.hasError() ? std::string("ERR") : "OK " + hex(text.toUtf8())) << "\n";
         } else if (mode == "bytelower") {
             std::cout << hex(input.toLower()) << "\n";
+        } else if (mode == "hostaddress") {
+            const QHostAddress a(QString::fromUtf8(input));
+            if (a.isNull()) {
+                std::cout << "NULL\n";
+            } else {
+                bool ok = false;
+                const quint32 v4 = a.toIPv4Address(&ok);
+                std::cout << (a.protocol() == QAbstractSocket::IPv4Protocol ? "4 " : "6 ") << a.toString().toStdString()
+                          << " " << int(a.isLoopback()) << " " << int(ok) << " " << v4 << "\n";
+            }
+        } else if (mode == "urlquery") {
+            QUrlQuery query;
+            query.addQueryItem(u"addr"_s, QString::fromUtf8(input));
+            std::cout << hex(query.toString(QUrl::FullyEncoded).toUtf8()) << "\n";
+        } else if (mode == "bytetoll") {
+            bool ok = false;
+            const qlonglong n = input.toLongLong(&ok);
+            std::cout << (ok ? "OK " + std::to_string(n) : std::string("ERR")) << "\n";
+        } else if (mode == "strtoll") {
+            bool ok = false;
+            const qlonglong n = QString::fromUtf8(input).toLongLong(&ok);
+            std::cout << (ok ? "OK " + std::to_string(n) : std::string("ERR")) << "\n";
+        } else if (mode == "icase") {
+            const QStringList parts = QString::fromUtf8(input).split(u'\n');
+            std::cout << int(parts.value(0).compare(parts.value(1), Qt::CaseInsensitive) == 0) << "\n";
+        } else if (mode == "simplified") {
+            std::cout << hex(QString::fromUtf8(input).simplified().toUtf8()) << "\n";
         } else if (mode == "double") {
             bool ok = false;
             const double d = input.toDouble(&ok);

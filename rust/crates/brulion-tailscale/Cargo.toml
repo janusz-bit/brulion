@@ -1,0 +1,17 @@
+[package]
+name = "brulion-tailscale"
+description = "This computer in its tailnet: tailscaled's status and whois, the trust decisions, the LocalAPI client over lent I/O (src/core/tailscale)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+brulion-qtjson = { path = "../brulion-qtjson" }
+
+[dev-dependencies]
+proptest = { workspace = true }
+
+[lints]
+workspace = true

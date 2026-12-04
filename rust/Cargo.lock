@@ -170,6 +170,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "brulion-tailscale"
+version = "0.36.8"
+dependencies = [
+ "brulion-qtjson",
+ "proptest",
+]
+
+[[package]]
 name = "brulion-text-offsets"
 version = "0.36.8"
 
