@@ -6,12 +6,12 @@ use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::Arc;
 
-use brulion_qtjson::{Object, Value};
+use brulion_qtjson::Object;
 use brulion_util::paths;
 
 use crate::config::{
-    ParsedVaultConfig, VAULT_CONFIG_PATH, VaultConfig, is_notebook_settings_file, parse_vault_config,
-    same_vault_config, serialize_vault_config,
+    ParsedVaultConfig, VAULT_CONFIG_PATH, VaultConfig, parse_vault_config, same_vault_config,
+    serialize_vault_config,
 };
 use crate::contentcache::ContentCache;
 use crate::fs::{VaultClock, VaultFs, VaultWatcher, local_time};
@@ -24,7 +24,7 @@ use crate::obsidian::{
 use crate::scan::{DiskListing, ScanScope};
 use crate::settingsnote;
 use crate::types::{ChangeSource, ChangeType, FileStat, VaultChange, VaultPath, change_source_name, qstring_cmp};
-use crate::util::{self, ContentRead, ReadMark, StampedSave, UTF8_BOM};
+use crate::util::{self, ContentRead, ReadMark, UTF8_BOM};
 use crate::writes::WriteJob;
 
 /// ".trash" — the folder that receives deleted files.
@@ -2341,16 +2341,4 @@ impl Drop for Vault {
         self.stop_watching();
         self.store.flush();
     }
-}
-
-/// `Value::String` of a `&str`.
-pub(crate) fn json_str(s: &str) -> Value {
-    Value::from(s)
-}
-
-pub(crate) fn _unused(_: &StampedSave) {}
-
-#[allow(dead_code)]
-fn _settings_file(path: &str) -> bool {
-    is_notebook_settings_file(path)
 }

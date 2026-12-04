@@ -987,6 +987,7 @@ dependencies = [
  "brulion-util",
  "brulion-vault",
  "fancy-regex",
+ "flate2",
  "jiff",
  "proptest",
  "rand 0.9.5",
