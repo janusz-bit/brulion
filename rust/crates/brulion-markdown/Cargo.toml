@@ -15,6 +15,7 @@ fancy-regex.workspace = true
 jiff.workspace = true
 unicode-normalization.workspace = true
 unicode-properties.workspace = true
+unicode-segmentation.workspace = true
 
 [dev-dependencies]
 brulion-text-offsets = { path = "../brulion-text-offsets" }

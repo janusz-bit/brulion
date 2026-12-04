@@ -22,6 +22,9 @@
 //! | [`macros`] (`macros.h`) | [`find_macros`], [`macro_arguments`], [`is_macro_name`], [`MacroView`], [`parse_view_block`], [`find_macros_in_note`], [`replace_macros`], [`macro_markdown`] |
 //! | [`templates`] (`templates.h`) | [`apply_template`] with [`TemplateVars`], [`format_date_time`] (Qt's date-time formats) |
 //! | [`renderedtext`] (`renderedtext.h`) | [`RenderedText`], [`rendered_text_from_html`], [`runs_to_html`], [`TracedHtml`] |
+//! | [`inlines`] (`inline.h`, `inline_p.h`) | [`extract_inline`], [`find_tags`], [`tag_syntax`], [`unique_tags`], [`markdown_destination`], [`link_path_parts`]; the lexer [`inlines::lex_inline`] |
+//! | [`tagstyle`] (`tagstyle.h`) | [`TagStyle`], [`tag_style_of`] |
+//! | [`pagelook`] (`pagelook.h`) | [`PageIcon`], [`PageCover`], [`page_look`], [`parse_page_icon`], [`parse_page_cover`], [`parse_cover_position`] and the values written |
 //!
 //! # Differences from the C++ (pinned by tests)
 //!
@@ -41,6 +44,7 @@ pub mod encrypted;
 pub mod frontmatter;
 pub mod highlight;
 pub mod inlineexpr;
+pub mod inlines;
 pub mod journal;
 pub mod lines;
 pub mod lines;
@@ -48,7 +52,9 @@ pub mod macros;
 pub mod math;
 pub mod math;
 pub mod mathrender;
+pub mod pagelook;
 pub mod properties;
+pub mod tagstyle;
 pub mod tasks;
 pub mod tokens;
 pub mod types;
@@ -70,14 +76,27 @@ pub use frontmatter::{
 pub use inlineexpr::{
     InlineExpression, escaped_markdown_text, find_inline_expressions, replace_inline_expressions,
 };
+pub use inlines::{
+    InlineScan, LinkPartTarget, LinkPartTargetKind, LinkPathPart, MAX_LINK_PATH_PARTS,
+    MarkdownDestination, TagSpan, extract_inline, find_tags, link_path_parts, markdown_destination,
+    tag_syntax, unique_tags,
+};
 pub use journal::{journal_date_from_link_target, journal_date_from_path, journal_path_for_date};
+pub use lines::mask_inline_code;
+pub use math::{MathSpan, find_math_spans};
 pub use math::{MathSpan, find_math_spans};
 pub use math::{MathSpan, find_math_spans};
 pub use mathrender::render_math;
+pub use pagelook::{
+    PageCover, PageCoverKind, PageIcon, PageIconKind, PageLook, cover_position_value,
+    page_cover_value, page_icon_value, page_look, parse_cover_position, parse_page_cover,
+    parse_page_icon,
+};
 pub use properties::{
     PropertyLine, frontmatter_get, frontmatter_properties, match_property_line, names_from,
     parse_property_value, unique_case_insensitive,
 };
+pub use tagstyle::{TagStyle, TagStyles, tag_style_of};
 pub use tasks::*;
 pub use tokens::{
     BlockIdMatch, LogseqTimestamp, Token, TokenKind, block_id_at_end, find_tokens,

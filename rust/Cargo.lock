@@ -124,6 +124,7 @@ dependencies = [
  "proptest",
  "unicode-normalization",
  "unicode-properties",
+ "unicode-segmentation",
 ]
 
 [[package]]
