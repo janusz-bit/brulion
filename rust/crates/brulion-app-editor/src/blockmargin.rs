@@ -39,20 +39,24 @@ use brulion_util::strings::utf16_len;
 
 use crate::blocktext::{BlockShape, BlockView};
 
-/// What a tick says.
+/// What a tick says; most urgent first (the order of a block's ticks).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub enum MarginTickKind {
-    /// Most urgent first (the order of a block's ticks).
+    /// An open task past its due date.
     Overdue,
+    /// A sync conflict in the block (no source yet).
     Conflict,
+    /// An agent changed the block since you last saw it (no source yet).
     Agent,
     #[default]
+    /// A reminder or an alarm not done.
     Reminder,
 }
 
 /// One tick of the margin (the C++'s `MarginTick`).
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct MarginTick {
+    /// What the tick says.
     pub kind: MarginTickKind,
     /// The desktop's meta label beside the tick ("17:30", "−1 d").
     pub label: String,

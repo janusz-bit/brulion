@@ -29,6 +29,9 @@
 //! * Pasting a picture from the clipboard (`pasteImage`, `clipboardHasImage`) belongs to the
 //!   attachments' port.
 
+// (Items the streams porting the rest of the controller use: dead until their merge.)
+#![allow(dead_code)]
+
 use std::cell::RefCell;
 use std::collections::HashSet;
 use std::rc::Rc;
@@ -297,11 +300,10 @@ impl PageController {
             freed.retain(|id| !self.has_block_id(id));
         } else if let Some(host) = &self.host
             && !cut.path.is_empty()
+            && let Some(saved) = host.read(&cut.path)
         {
-            if let Some(saved) = host.read(&cut.path) {
-                for id in brulion_markdown::block_ids_of(&saved) {
-                    freed.remove(&id);
-                }
+            for id in brulion_markdown::block_ids_of(&saved) {
+                freed.remove(&id);
             }
         }
         freed
