@@ -292,6 +292,13 @@ the codec) is parked on the branch `t3/atrament-e5-pictures`.
   "All files access" (shown as available, opening it asks) and the rows' × as touch targets; in
   the browser build, the one notebook without the folder field.
 
+* **A block property removed beside a lone "\r" joins two lines** — `setBlockProperty` (C++
+  `markdown/blockprops.cpp`, Rust `brulion-markdown`) removing a property line that sits between a
+  line ending in a lone "\r" (old Mac line endings) and an empty line ending in "\n" writes
+  "\r\n", so the two lines read back as one. Found by brulion-markdown's proptest
+  `set_block_property_keeps_other_bytes` (which leaves the case out until both change; pinned by
+  `removed_line_between_cr_and_empty_line_joins_them`).
+
 ### Views and data
 
 * **Database views: what remains** — dragging cards on a board and a calendar (the QML view's and,

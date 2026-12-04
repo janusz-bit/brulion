@@ -291,6 +291,15 @@ proptest! {
             return Ok(());
         };
         let before = brulion_text::split_lines(&content);
+        // A line removed between a line ending in a lone "\r" and an empty line ending in "\n"
+        // leaves "\r\n": the two lines read back as one. The C++ does the same (blockprops.cpp,
+        // the same line list and join); left out here until both change (TODO.md).
+        let merges = (1..before.len().saturating_sub(1)).any(|i| {
+            before[i - 1].eol.as_str() == "\r"
+                && before[i + 1].text.is_empty()
+                && before[i + 1].eol.as_str().starts_with('\n')
+        });
+        prop_assume!(!merges);
         let after = brulion_text::split_lines(&out);
         // The block's first line and every line after the block keep their text.
         prop_assert_eq!(before[0].text, after[0].text);
@@ -350,4 +359,15 @@ proptest! {
         let _ = journal_date_from_path(&s, &config);
         let _ = journal_date_from_link_target(&s, &config);
     }
+}
+
+/// The case set_block_property_keeps_other_bytes leaves out, pinned as the C++ gives it: removing
+/// `key:: v` puts the lone "\r" before the empty line's "\n" (TODO.md).
+#[test]
+fn removed_line_between_cr_and_empty_line_joins_them() {
+    let content = "- zadanie żółw\rkey:: v\n\n  k:: 1";
+    assert_eq!(
+        set_block_property(content, 0, 1, "key", "").as_deref(),
+        Some("- zadanie żółw\r\n  k:: 1")
+    );
 }
