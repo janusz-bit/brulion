@@ -39,6 +39,9 @@
 //! * `sourceTextWanted` is an event only: a source view hands its edits over as they happen
 //!   ([`PageController::edit_source_text`]).
 
+// (Items the streams porting the rest of the controller use: dead until their merge.)
+#![allow(dead_code)]
+
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
@@ -81,11 +84,19 @@ pub struct CaretResult {
 
 impl CaretResult {
     fn at(row: isize, cursor: isize) -> Self {
-        CaretResult { row, cursor, reason: "" }
+        CaretResult {
+            row,
+            cursor,
+            reason: "",
+        }
     }
 
     fn read_only() -> Self {
-        CaretResult { row: -1, cursor: -1, reason: "readingMode" }
+        CaretResult {
+            row: -1,
+            cursor: -1,
+            reason: "readingMode",
+        }
     }
 
     /// `ok` of the C++'s read-only map (only that map has it): false for a refusal.
@@ -138,12 +149,22 @@ pub enum ControllerEvent {
     LookChanged,
     NoteOptionsChanged,
     AttachmentFailed(String),
-    CsvTableInserted { row: isize, truncated: bool },
+    CsvTableInserted {
+        row: isize,
+        truncated: bool,
+    },
     CsvTableFailed(String),
-    WebPicturesDownloaded { stored: usize, failed: Vec<String> },
+    WebPicturesDownloaded {
+        stored: usize,
+        failed: Vec<String>,
+    },
     /// The edit text of the row being edited changed by something other than typing: the view's
     /// text field follows (`editTextReset(row, text, cursor)`).
-    EditTextReset { row: isize, text: String, cursor: isize },
+    EditTextReset {
+        row: isize,
+        text: String,
+        cursor: isize,
+    },
     Saved,
     SaveFailed,
     SaveStarted,
@@ -167,7 +188,14 @@ impl Focus {
     pub const KEEP_ZOOM: isize = -2;
 
     pub fn at(row: isize, cursor: isize) -> Self {
-        Focus { row, cursor, selection_anchor: -1, selection_focus: -1, selection_picks: Vec::new(), zoom: Self::KEEP_ZOOM }
+        Focus {
+            row,
+            cursor,
+            selection_anchor: -1,
+            selection_focus: -1,
+            selection_picks: Vec::new(),
+            zoom: Self::KEEP_ZOOM,
+        }
     }
 }
 
@@ -198,7 +226,12 @@ pub(crate) struct EditCommand {
 }
 
 impl EditCommand {
-    pub(crate) fn new(delta: Delta, focus_before: Focus, focus_after: Focus, typing_uid: Uid) -> Self {
+    pub(crate) fn new(
+        delta: Delta,
+        focus_before: Focus,
+        focus_after: Focus,
+        typing_uid: Uid,
+    ) -> Self {
         EditCommand {
             serial: SERIALS.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1,
             delta,
@@ -240,7 +273,9 @@ impl UndoCommand<PageController> for EditCommand {
         if self.typing_uid == 0 || o.typing_uid != self.typing_uid || !o.mergeable {
             return false;
         }
-        let Some(merged) = c.model.document().composed(&self.delta, &o.delta, true) else { return false };
+        let Some(merged) = c.model.document().composed(&self.delta, &o.delta, true) else {
+            return false;
+        };
         self.delta = merged;
         self.focus_after = o.focus_after.clone();
         true
@@ -252,7 +287,7 @@ struct TypingSave {
     uid: Uid,
     saved: String,
     clean_possible: bool,
-    clean_own: String,
+    clean_own: Vec<u8>,
 }
 
 /// One page in the block editor (see the module docs).
@@ -292,6 +327,9 @@ pub struct PageController {
     pub(crate) source_edited: bool,
     pub(crate) editing_uid: Uid,
     pub(crate) cursor: isize,
+    /// The edit text `cursor` was given against (the C++ keeps a number of UTF-16 units and
+    /// applies it to whatever the row holds later: [`carry_caret`]).
+    pub(crate) cursor_text: String,
     pub(crate) selected_uid: Uid,
     pub(crate) anchor_uid: Uid,
     pub(crate) selection_count: usize,
@@ -344,7 +382,10 @@ pub struct PageController {
 
 impl std::fmt::Debug for PageController {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("PageController").field("path", &self.path).field("dirty", &self.dirty).finish()
+        f.debug_struct("PageController")
+            .field("path", &self.path)
+            .field("dirty", &self.dirty)
+            .finish()
     }
 }
 
@@ -470,6 +511,7 @@ impl PageController {
             source_edited: false,
             editing_uid: 0,
             cursor: -1,
+            cursor_text: String::new(),
             selected_uid: 0,
             anchor_uid: 0,
             selection_count: 0,
@@ -703,11 +745,19 @@ impl PageController {
     }
 
     pub(crate) fn uid_at(&self, row: isize) -> Uid {
-        if row < 0 { 0 } else { self.model.uid_at(row as usize) }
+        if row < 0 {
+            0
+        } else {
+            self.model.uid_at(row as usize)
+        }
     }
 
     pub(crate) fn edit_text_at(&self, row: isize) -> String {
-        if row < 0 { String::new() } else { self.model.edit_text_at(row as usize) }
+        if row < 0 {
+            String::new()
+        } else {
+            self.model.edit_text_at(row as usize)
+        }
     }
 
     pub(crate) fn is_visible(&self, row: isize) -> bool {
@@ -722,12 +772,19 @@ impl PageController {
         if row < 0 {
             return -1;
         }
-        self.model.document().parent(row as usize).map_or(-1, |p| p as isize)
+        self.model
+            .document()
+            .parent(row as usize)
+            .map_or(-1, |p| p as isize)
     }
 
     /// Row of the zoomed block (-1: whole page).
     pub fn zoom_block(&self) -> isize {
-        if self.model.zoom_uid() != 0 { self.row_of(self.model.zoom_uid()) } else { -1 }
+        if self.model.zoom_uid() != 0 {
+            self.row_of(self.model.zoom_uid())
+        } else {
+            -1
+        }
     }
 
     /// Zoom path: (row, title) from the outermost ancestor to the zoomed block.
@@ -748,7 +805,11 @@ impl PageController {
     }
 
     pub fn editing_row(&self) -> isize {
-        if self.editing_uid != 0 { self.row_of(self.editing_uid) } else { -1 }
+        if self.editing_uid != 0 {
+            self.row_of(self.editing_uid)
+        } else {
+            -1
+        }
     }
 
     pub fn set_editing_row(&mut self, row: isize) {
@@ -759,8 +820,18 @@ impl PageController {
         }
     }
 
+    /// The caret in the edited row's text now (bytes; -1 none).
     pub fn cursor_position(&self) -> isize {
-        self.cursor
+        self.cursor_in_current()
+    }
+
+    /// The caret as the C++ counts it: UTF-16 units of the text it was given against (a facade's
+    /// `cursorPosition`; it may lie past a shorter text the row holds now, as the C++'s does).
+    pub fn cursor_position_utf16(&self) -> isize {
+        if self.cursor < 0 {
+            return self.cursor;
+        }
+        utf16_units_before(&self.cursor_text, self.cursor as usize) as isize
     }
 
     pub fn set_cursor_position(&mut self, cursor: isize) {
@@ -768,15 +839,24 @@ impl PageController {
             return;
         }
         self.cursor = cursor;
+        self.cursor_text = self.edit_text_at(self.editing_row());
         self.emit(ControllerEvent::CursorPositionChanged);
     }
 
     pub fn selected_row(&self) -> isize {
-        if self.selected_uid != 0 { self.row_of(self.selected_uid) } else { -1 }
+        if self.selected_uid != 0 {
+            self.row_of(self.selected_uid)
+        } else {
+            -1
+        }
     }
 
     pub fn set_selected_row(&mut self, row: isize) {
-        let uid = if self.valid_row(row) { self.uid_at(row) } else { 0 };
+        let uid = if self.valid_row(row) {
+            self.uid_at(row)
+        } else {
+            0
+        };
         if uid == self.selected_uid && uid == self.anchor_uid && self.picked_uids.is_empty() {
             return;
         }
@@ -787,7 +867,11 @@ impl PageController {
     }
 
     pub fn selection_anchor_row(&self) -> isize {
-        if self.anchor_uid != 0 { self.row_of(self.anchor_uid) } else { -1 }
+        if self.anchor_uid != 0 {
+            self.row_of(self.anchor_uid)
+        } else {
+            -1
+        }
     }
 
     pub fn selection_count(&self) -> usize {
@@ -825,7 +909,10 @@ impl PageController {
     /// Bytes held by the undo history.
     pub fn undo_history_size(&self) -> usize {
         let Some(u) = &self.undo else { return 0 };
-        (0..u.count()).filter_map(|i| u.command(i)).map(EditCommand::size).sum()
+        (0..u.count())
+            .filter_map(|i| u.command(i))
+            .map(EditCommand::size)
+            .sum()
     }
 
     pub fn conflict(&self) -> bool {
@@ -851,7 +938,8 @@ impl PageController {
     }
 
     fn rebuild_palette(&mut self) {
-        self.model.set_palette(crate::model::renderer_palette(&self.palette));
+        self.model
+            .set_palette(crate::model::renderer_palette(&self.palette));
     }
 
     /// "pl" | "en" | "de".
@@ -892,7 +980,10 @@ impl PageController {
 
     /// "YYYY-MM-DD" of the day rendered dates are relative to.
     pub fn today_date(&self) -> String {
-        self.model.today().map(brulion_dates::iso_date).unwrap_or_default()
+        self.model
+            .today()
+            .map(brulion_dates::iso_date)
+            .unwrap_or_default()
     }
 
     /// The day changed (midnight): dates render again for the new day.
@@ -911,9 +1002,13 @@ impl PageController {
         if !self.fixed_now.is_empty()
             && let Some(spec) = brulion_dates::parse_date_spec(&self.fixed_now)
         {
-            return spec.date.to_datetime(spec.time.unwrap_or(jiff::civil::Time::midnight()));
+            return spec
+                .date
+                .to_datetime(spec.time.unwrap_or(jiff::civil::Time::midnight()));
         }
-        self.host.as_ref().map_or(DateTime::constant(2000, 1, 1, 0, 0, 0, 0), |h| h.now())
+        self.host
+            .as_ref()
+            .map_or(DateTime::constant(2000, 1, 1, 0, 0, 0, 0), |h| h.now())
     }
 
     pub(crate) fn today(&self) -> Date {
@@ -960,7 +1055,11 @@ impl PageController {
 
     /// The retry timer fired.
     pub fn fire_retry_timer(&mut self) {
-        if self.retry_timer.take().is_some() && self.dirty && !self.conflict && !self.write_in_flight {
+        if self.retry_timer.take().is_some()
+            && self.dirty
+            && !self.conflict
+            && !self.write_in_flight
+        {
             self.save_in_background();
             self.sync_model();
         }
@@ -1176,6 +1275,21 @@ impl PageController {
         self.show_file();
     }
 
+    /// The app left the front (the C++: `AppActivity`'s state changed to anything but active;
+    /// Android may then kill the process without running destructors): unsaved edits are written
+    /// now, an unresolved conflict's local text to its conflict copy.
+    pub fn suspend(&mut self) {
+        self.flush();
+        self.sync_model();
+    }
+
+    /// The application quits (`QCoreApplication::aboutToQuit`): as [`Self::suspend`], before the
+    /// view tears the page down.
+    pub fn quit(&mut self) {
+        self.flush();
+        self.sync_model();
+    }
+
     /// Reads `path` through the host and takes in the results of own writes the host completed
     /// meanwhile (the C++'s callbacks ran inside the host's `read`).
     fn host_read(&mut self, path: &str) -> Option<String> {
@@ -1262,7 +1376,12 @@ impl PageController {
     /// The autosave: like [`Self::save`], the host's write maybe finishing later.
     pub fn save_in_background(&mut self) {
         self.stop_save_timer();
-        if self.host.is_none() || self.path.is_empty() || !self.loaded || self.saving || self.write_in_flight {
+        if self.host.is_none()
+            || self.path.is_empty()
+            || !self.loaded
+            || self.saving
+            || self.write_in_flight
+        {
             return;
         }
         if self.edits_discarded {
@@ -1278,7 +1397,11 @@ impl PageController {
                 return;
             }
         }
-        let content = if self.source_mode { self.source_text.clone() } else { self.text_to_save() };
+        let content = if self.source_mode {
+            self.source_text.clone()
+        } else {
+            self.text_to_save()
+        };
         if !self.exists && is_blank_page(&content) {
             self.set_dirty(false);
             return;
@@ -1301,7 +1424,9 @@ impl PageController {
 
     /// Takes in the result of the write in flight when the host has it.
     pub fn poll_writes(&mut self) {
-        let (Some(ticket), Some(host)) = (self.write_ticket, self.host.clone()) else { return };
+        let (Some(ticket), Some(host)) = (self.write_ticket, self.host.clone()) else {
+            return;
+        };
         if let Some(result) = host.take_write_result(ticket) {
             self.write_ticket = None;
             let content = self.in_flight_text.clone();
@@ -1329,7 +1454,11 @@ impl PageController {
                 if self.edits_discarded || !self.edited_since_sent {
                     self.set_dirty(false);
                 } else {
-                    let now = if self.source_mode { self.source_text.clone() } else { self.text_to_save() };
+                    let now = if self.source_mode {
+                        self.source_text.clone()
+                    } else {
+                        self.text_to_save()
+                    };
                     self.set_dirty(now != self.saved_text);
                 }
                 self.emit(ControllerEvent::Saved);
@@ -1416,7 +1545,11 @@ impl PageController {
         let mut content;
         let mut attempt = 0;
         loop {
-            content = if self.source_mode { self.source_text.clone() } else { self.text_to_save() };
+            content = if self.source_mode {
+                self.source_text.clone()
+            } else {
+                self.text_to_save()
+            };
             if !self.exists && is_blank_page(&content) {
                 self.set_dirty(false);
                 return true;
@@ -1461,7 +1594,11 @@ impl PageController {
     /// The file was renamed or moved: the page follows to `new_path` keeping edits, undo and the
     /// caret.
     pub fn follow_rename(&mut self, old_path: &str, new_path: &str) {
-        if old_path.is_empty() || old_path != self.path || new_path.is_empty() || new_path == self.path {
+        if old_path.is_empty()
+            || old_path != self.path
+            || new_path.is_empty()
+            || new_path == self.path
+        {
             return;
         }
         self.path = new_path.to_owned();
@@ -1508,7 +1645,11 @@ impl PageController {
                 set_body(&mut closed, i, &body);
             }
         }
-        let spaced = if self.editor_space_uid != 0 { self.row_of(self.editor_space_uid) } else { -1 };
+        let spaced = if self.editor_space_uid != 0 {
+            self.row_of(self.editor_space_uid)
+        } else {
+            -1
+        };
         if self.valid_row(spaced) {
             let body = self.body_without_editor_space(doc.at(spaced as usize));
             if !body.is_empty() {
@@ -1523,7 +1664,9 @@ impl PageController {
     }
 
     fn body_without_editor_space(&self, entry: &brulion_markdown::BlockEntry) -> String {
-        if self.editor_space_uid == 0 || entry.uid != self.editor_space_uid || !entry.body.ends_with(&self.editor_space_tail)
+        if self.editor_space_uid == 0
+            || entry.uid != self.editor_space_uid
+            || !entry.body.ends_with(&self.editor_space_tail)
         {
             return String::new();
         }
@@ -1544,8 +1687,11 @@ impl PageController {
             return;
         }
         let row = self.row_of(uid);
-        let body =
-            if self.valid_row(row) { self.body_without_editor_space(self.model.document().at(row as usize)) } else { String::new() };
+        let body = if self.valid_row(row) {
+            self.body_without_editor_space(self.model.document().at(row as usize))
+        } else {
+            String::new()
+        };
         self.editor_space_uid = 0;
         self.editor_space_tail.clear();
         if body.is_empty() || self.undoing || self.source_mode {
@@ -1608,15 +1754,23 @@ impl PageController {
             self.apply_op(|d| d.set_body(r, &body));
             return;
         }
-        let continue_typing =
-            self.typing_open && self.typing_uid == uid && self.typing_cell.1 == -2 && self.can_undo() && !self.can_redo();
+        let continue_typing = self.typing_open
+            && self.typing_uid == uid
+            && self.typing_cell.1 == -2
+            && self.can_undo()
+            && !self.can_redo();
         let before = self.model.document().version();
         let focus_before = self.current_focus();
         let res = self.apply_op(|d| d.set_body(r, &body));
         if !res.changed() {
             return;
         }
-        let mut cmd = EditCommand::new(self.model.document().diff_from(&before), focus_before, Focus::at(-1, -1), uid);
+        let mut cmd = EditCommand::new(
+            self.model.document().diff_from(&before),
+            focus_before,
+            Focus::at(-1, -1),
+            uid,
+        );
         cmd.mergeable = continue_typing;
         self.push_step(cmd);
         self.typing_open = false;
@@ -1630,7 +1784,11 @@ impl PageController {
         if known {
             self.set_dirty(true);
         } else {
-            let typed_row = if typed_uid != 0 { self.model.row_of_uid(typed_uid) } else { None };
+            let typed_row = if typed_uid != 0 {
+                self.model.row_of_uid(typed_uid)
+            } else {
+                None
+            };
             let (text, line) = if self.source_mode {
                 (self.source_text.clone(), None)
             } else {
@@ -1670,10 +1828,12 @@ impl PageController {
         }
         let doc = self.model.document();
         let entry = doc.at(row as usize);
-        if !blocktext::lone_fence_closed(entry).is_empty() || !self.body_without_editor_space(entry).is_empty() {
+        if !blocktext::lone_fence_closed(entry).is_empty()
+            || !self.body_without_editor_space(entry).is_empty()
+        {
             return false;
         }
-        !t.clean_possible || doc.block_source(row as usize) != t.clean_own
+        !t.clean_possible || doc.block_source(row as usize).as_bytes() != t.clean_own.as_slice()
     }
 
     fn remember_typing_save(&mut self, uid: Uid, current: &str, line: Option<usize>) {
@@ -1685,7 +1845,9 @@ impl PageController {
         }
         let doc = self.model.document();
         let entry = doc.at(row as usize);
-        if !blocktext::lone_fence_closed(entry).is_empty() || !self.body_without_editor_space(entry).is_empty() {
+        if !blocktext::lone_fence_closed(entry).is_empty()
+            || !self.body_without_editor_space(entry).is_empty()
+        {
             return;
         }
         let all = current.as_bytes();
@@ -1714,7 +1876,7 @@ impl PageController {
             }
         }
         let own = doc.block_source(row as usize);
-        if !found || at + own.len() > all.len() || &current[at..at + own.len()] != own {
+        if !found || at + own.len() > all.len() || &all[at..at + own.len()] != own.as_bytes() {
             return;
         }
         let after = all.len() - at - own.len();
@@ -1726,8 +1888,7 @@ impl PageController {
         self.typing_save.saved = self.saved_text.clone();
         self.typing_save.clean_possible = clean_possible;
         if clean_possible {
-            self.typing_save.clean_own =
-                String::from_utf8_lossy(&saved[at..saved.len() - after]).into_owned();
+            self.typing_save.clean_own = saved[at..saved.len() - after].to_vec();
         }
     }
 
@@ -1754,11 +1915,17 @@ impl PageController {
     }
 
     fn write_conflict_copy(&mut self) {
-        let Some(host) = self.host.clone() else { return };
+        let Some(host) = self.host.clone() else {
+            return;
+        };
         if self.path.is_empty() || !self.conflict {
             return;
         }
-        let local = if self.source_mode { self.source_text.clone() } else { self.text_to_save() };
+        let local = if self.source_mode {
+            self.source_text.clone()
+        } else {
+            self.text_to_save()
+        };
         if !self.conflict_copy_path.is_empty() && local == self.conflict_copy_text {
             return;
         }
@@ -1774,7 +1941,11 @@ impl PageController {
                 now.hour(),
                 now.minute(),
                 now.second(),
-                if ext.is_empty() { ".md".to_owned() } else { ext }
+                if ext.is_empty() {
+                    ".md".to_owned()
+                } else {
+                    ext
+                }
             );
         }
         if host.write(&self.conflict_copy_path, &local) {
@@ -1820,7 +1991,8 @@ impl PageController {
 
     pub(crate) fn on_file_changed(&mut self, path: &str) {
         if path != self.path
-            && (!brulion_util::paths::is_markdown(path) || self.host.as_ref().is_some_and(|h| h.is_drawing(path)))
+            && (!brulion_util::paths::is_markdown(path)
+                || self.host.as_ref().is_some_and(|h| h.is_drawing(path)))
         {
             self.model.attachment_changed(path);
         }
@@ -1828,7 +2000,11 @@ impl PageController {
             return;
         }
         let host = self.host.clone().unwrap();
-        if self.exists && !self.conflict && !self.write_in_flight && host.holds_text(path, &self.saved_text) {
+        if self.exists
+            && !self.conflict
+            && !self.write_in_flight
+            && host.holds_text(path, &self.saved_text)
+        {
             return;
         }
         let remote = self.host_read(path);
@@ -1849,7 +2025,11 @@ impl PageController {
             self.exists = true;
             self.emit(ControllerEvent::ExistsChanged);
         }
-        let local = if self.source_mode { self.source_text.clone() } else { self.text_to_save() };
+        let local = if self.source_mode {
+            self.source_text.clone()
+        } else {
+            self.text_to_save()
+        };
         if remote == self.saved_text {
             if self.conflict {
                 self.set_conflict(false, "");
@@ -1939,7 +2119,11 @@ impl PageController {
     }
 
     pub fn keep_local(&mut self) {
-        let local = if self.source_mode { self.source_text.clone() } else { self.text_to_save() };
+        let local = if self.source_mode {
+            self.source_text.clone()
+        } else {
+            self.text_to_save()
+        };
         self.resolve_conflict(&local);
     }
 
@@ -1953,12 +2137,27 @@ impl PageController {
     pub(crate) fn current_focus(&self) -> Focus {
         Focus {
             row: self.editing_row(),
-            cursor: self.cursor,
+            cursor: self.cursor_in_current(),
             selection_anchor: self.selection_anchor_row(),
             selection_focus: self.selected_row(),
             selection_picks: self.picked_uids.iter().map(|u| self.row_of(*u)).collect(),
             zoom: Focus::KEEP_ZOOM,
         }
+    }
+
+    /// The caret as an offset of the edited row's text now (carried from the text it was given
+    /// against, as the C++'s number of UTF-16 units is).
+    pub(crate) fn cursor_in_current(&self) -> isize {
+        let row = self.editing_row();
+        if self.cursor < 0 || row < 0 {
+            return self.cursor;
+        }
+        let edit = self.edit_text_at(row);
+        if edit == self.cursor_text {
+            return self.cursor;
+        }
+        // (Unsnapped: the C++ snaps only where it applies the number.)
+        carry_units(&self.cursor_text, self.cursor as usize, &edit)
     }
 
     pub(crate) fn in_command(&self) -> bool {
@@ -1998,7 +2197,10 @@ impl PageController {
         }
     }
 
-    pub(crate) fn apply_op(&mut self, op: impl FnOnce(&mut BlockDocument) -> EditResult) -> EditResult {
+    pub(crate) fn apply_op(
+        &mut self,
+        op: impl FnOnce(&mut BlockDocument) -> EditResult,
+    ) -> EditResult {
         let r = self.model.apply(op);
         self.sync_model();
         if self.selected_uid != 0 || self.anchor_uid != 0 {
@@ -2031,11 +2233,17 @@ impl PageController {
         }
         self.drop_stale_uids();
         if focus.zoom != Focus::KEEP_ZOOM {
-            let uid = if self.valid_row(focus.zoom) && !self.document_mode() { self.uid_at(focus.zoom) } else { 0 };
+            let uid = if self.valid_row(focus.zoom) && !self.document_mode() {
+                self.uid_at(focus.zoom)
+            } else {
+                0
+            };
             self.model.set_zoom_uid(uid);
             self.sync_model();
         }
-        let selects = focus.row < 0 && self.valid_row(focus.selection_anchor) && self.valid_row(focus.selection_focus);
+        let selects = focus.row < 0
+            && self.valid_row(focus.selection_anchor)
+            && self.valid_row(focus.selection_focus);
         if self.valid_row(focus.row) {
             self.reveal(focus.row);
         } else if selects {
@@ -2079,7 +2287,13 @@ impl PageController {
     }
 
     fn drop_stale_uids(&mut self) {
-        let present = |c: &Self, uid: Uid| if uid != 0 && c.row_of(uid) >= 0 { uid } else { 0 };
+        let present = |c: &Self, uid: Uid| {
+            if uid != 0 && c.row_of(uid) >= 0 {
+                uid
+            } else {
+                0
+            }
+        };
         self.editing_uid = present(self, self.editing_uid);
         self.selected_uid = present(self, self.selected_uid);
         self.anchor_uid = present(self, self.anchor_uid);
@@ -2129,6 +2343,7 @@ impl PageController {
         } else {
             blocktext::snap_to_character(&edit, focus.cursor as usize) as isize
         };
+        self.cursor_text = edit;
         self.model.set_editing_uid(uid);
         self.sync_model();
         if self.selected_uid != 0 || self.anchor_uid != 0 {
@@ -2151,16 +2366,26 @@ impl PageController {
         self.cursor = if self.cursor < 0 {
             edit.len() as isize
         } else {
-            blocktext::snap_to_character(&edit, self.cursor as usize) as isize
+            carry_caret(&self.cursor_text, self.cursor as usize, &edit) as isize
         };
+        self.cursor_text = edit.clone();
         let cursor = self.cursor;
-        self.emit(ControllerEvent::EditTextReset { row, text: edit, cursor });
+        self.emit(ControllerEvent::EditTextReset {
+            row,
+            text: edit,
+            cursor,
+        });
     }
 
     pub(crate) fn to_body_cursor(&self, row: isize, edit_cursor: isize) -> usize {
         let s = self.model.shape_at(row as usize);
         let len = s.edit_text.len();
-        s.edit_offset + if edit_cursor < 0 { len } else { (edit_cursor as usize).min(len) }
+        s.edit_offset
+            + if edit_cursor < 0 {
+                len
+            } else {
+                (edit_cursor as usize).min(len)
+            }
     }
 
     pub(crate) fn to_edit_cursor(&self, row: isize, body_cursor: isize) -> isize {
@@ -2181,8 +2406,10 @@ impl PageController {
             let new_len = self.edit_text_at(row).len() as isize;
             if focus_cursor >= -1 {
                 self.cursor = focus_cursor;
+                self.cursor_text = self.edit_text_at(row);
             } else if self.cursor >= old_len {
                 self.cursor = new_len;
+                self.cursor_text = self.edit_text_at(row);
             }
         }
         let focus = self.current_focus();
@@ -2196,12 +2423,20 @@ impl PageController {
         if new_text == self.text() {
             return;
         }
+        // (The caret is a number of UTF-16 units in the C++: applied to whatever row `after.row`
+        // is in the new text.)
+        let before_edit = self.edit_text_at(after.row);
         self.begin_command();
         self.replace_text_in_command(new_text);
         self.update_selection();
-        self.end_command(after.clone());
+        let mut f = after.clone();
+        if f.cursor >= 0 && self.valid_row(f.row) {
+            f.cursor =
+                carry_caret(&before_edit, f.cursor as usize, &self.edit_text_at(f.row)) as isize;
+        }
+        self.end_command(f.clone());
         if after.row >= 0 {
-            self.set_focus(after, true);
+            self.set_focus(&f, true);
         } else {
             self.emit(ControllerEvent::EditingRowChanged);
         }
@@ -2257,8 +2492,8 @@ impl PageController {
         }
         if self.keyless_source < 0 {
             let config = self.host_vault_config();
-            let journal =
-                !self.path.is_empty() && brulion_markdown::journal_date_from_path(&self.path, &config).is_some();
+            let journal = !self.path.is_empty()
+                && brulion_markdown::journal_date_from_path(&self.path, &config).is_some();
             let resolved = brulion_markdown::resolve_note_mode(&content, journal, &config);
             self.keyless_mode = resolved.mode;
             self.keyless_source = resolved.source as i32;
@@ -2269,7 +2504,11 @@ impl PageController {
 
     pub(crate) fn host_vault_config(&self) -> brulion_markdown::VaultConfig {
         blocktext::markdown_vault_config(&blocktext::vault_config_from_map(
-            &self.host.as_ref().map(|h| h.vault_config()).unwrap_or_default(),
+            &self
+                .host
+                .as_ref()
+                .map(|h| h.vault_config())
+                .unwrap_or_default(),
         ))
     }
 
@@ -2301,12 +2540,17 @@ impl PageController {
             return;
         }
         let source = self.keyless_source;
-        if source != NoteModeSource::JournalDefault as i32 && source != NoteModeSource::PageDefault as i32 {
+        if source != NoteModeSource::JournalDefault as i32
+            && source != NoteModeSource::PageDefault as i32
+        {
             return;
         }
         let config = self.host_vault_config();
-        self.keyless_mode =
-            if source == NoteModeSource::JournalDefault as i32 { config.journal_mode } else { config.page_mode };
+        self.keyless_mode = if source == NoteModeSource::JournalDefault as i32 {
+            config.journal_mode
+        } else {
+            config.page_mode
+        };
         if self.mode_key.is_none() {
             self.apply_mode(self.keyless_mode, self.keyless_source);
         }
@@ -2318,13 +2562,19 @@ impl PageController {
         if self.refuses_edit() {
             return false;
         }
-        let Some(mode) = brulion_markdown::parse_note_mode(name) else { return false };
+        let Some(mode) = brulion_markdown::parse_note_mode(name) else {
+            return false;
+        };
         if !self.loaded {
             return false;
         }
         let editing = self.editing_uid;
         self.close_lone_fence(editing);
-        let current = if self.source_mode { self.source_text.clone() } else { self.text() };
+        let current = if self.source_mode {
+            self.source_text.clone()
+        } else {
+            self.text()
+        };
         let updated = brulion_markdown::set_note_mode_key(&current, Some(mode));
         if brulion_markdown::frontmatter_note_mode(&updated) != Some(mode) {
             return false;
@@ -2347,7 +2597,11 @@ impl PageController {
 
     /// [`Self::set_mode`] with the other mode.
     pub fn toggle_mode(&mut self) -> bool {
-        let other = if self.document_mode() { NoteMode::Outline } else { NoteMode::Document };
+        let other = if self.document_mode() {
+            NoteMode::Outline
+        } else {
+            NoteMode::Document
+        };
         self.set_mode(brulion_markdown::note_mode_name(other))
     }
 
@@ -2394,6 +2648,7 @@ impl PageController {
         }
         if cursor >= 0 && self.editing_row() == row {
             self.cursor = cursor;
+            self.cursor_text = edit.to_owned();
         }
         let previous = self.edit_text_at(row);
         if edit == previous {
@@ -2405,13 +2660,21 @@ impl PageController {
         let body = blocktext::body_with_edit_text(entry, edit);
         let before = self.model.document().version();
         let focus_before = self.current_focus();
-        let continue_typing =
-            self.typing_open && self.typing_uid == uid && self.typing_cell.1 == -2 && self.can_undo() && !self.can_redo();
+        let continue_typing = self.typing_open
+            && self.typing_uid == uid
+            && self.typing_cell.1 == -2
+            && self.can_undo()
+            && !self.can_redo();
         let res = self.apply_op(|d| d.set_body(r, &body));
         if !res.changed() {
             return;
         }
-        let mut cmd = EditCommand::new(self.model.document().diff_from(&before), focus_before, Focus::at(row, cursor), uid);
+        let mut cmd = EditCommand::new(
+            self.model.document().diff_from(&before),
+            focus_before,
+            Focus::at(row, cursor),
+            uid,
+        );
         cmd.mergeable = continue_typing;
         self.push_step(cmd);
         self.typing_open = true;
@@ -2421,15 +2684,32 @@ impl PageController {
             && res.changes[0].kind == BlockChangeType::Changed
             && res.changes[0].first == r
             && res.changes[0].count == 1;
-        self.mark_dirty(if own_text_only { uid } else { 0 }, !own_text_only || row == 0);
+        self.mark_dirty(
+            if own_text_only { uid } else { 0 },
+            !own_text_only || row == 0,
+        );
         let now = self.edit_text_at(row);
         if now != edit && self.editing_row() == row {
-            let at = (if cursor >= 0 { cursor as usize } else { edit.len() }).min(edit.len());
+            let at = (if cursor >= 0 {
+                cursor as usize
+            } else {
+                edit.len()
+            })
+            .min(edit.len());
             let same = common_prefix(edit, &now, at);
             let delta = edit.len() as isize - now.len() as isize;
-            self.cursor = if same == at { at as isize } else { (at as isize - delta).clamp(0, now.len() as isize) };
+            self.cursor = if same == at {
+                at as isize
+            } else {
+                (at as isize - delta).clamp(0, now.len() as isize)
+            };
+            self.cursor_text = now.clone();
             let cursor = self.cursor;
-            self.emit(ControllerEvent::EditTextReset { row, text: now, cursor });
+            self.emit(ControllerEvent::EditTextReset {
+                row,
+                text: now,
+                cursor,
+            });
             self.sync_model();
             return;
         }
@@ -2438,7 +2718,9 @@ impl PageController {
     }
 
     fn apply_input_rule(&mut self, row: isize, previous: &str, edit: &str, cursor: isize) {
-        let Some(host) = self.host.clone() else { return };
+        let Some(host) = self.host.clone() else {
+            return;
+        };
         if cursor < 0 || self.editing_row() != row {
             return;
         }
@@ -2457,7 +2739,9 @@ impl PageController {
         if typed < 1 || cursor != same as isize + typed {
             return;
         }
-        let Some(hit) = crate::inputrules::input_rule_hit(edit, cursor as usize, typed as usize, &rules) else {
+        let Some(hit) =
+            crate::inputrules::input_rule_hit(edit, cursor as usize, typed as usize, &rules)
+        else {
             return;
         };
         let replaced = format!("{}{}{}", &edit[..hit.from], hit.replace, &edit[hit.to..]);
@@ -2482,11 +2766,19 @@ impl PageController {
             && res.changes[0].kind == BlockChangeType::Changed
             && res.changes[0].first == r
             && res.changes[0].count == 1;
-        self.mark_dirty(if own_text_only { uid } else { 0 }, !own_text_only || row == 0);
+        self.mark_dirty(
+            if own_text_only { uid } else { 0 },
+            !own_text_only || row == 0,
+        );
         let now = self.edit_text_at(row);
         self.cursor = caret.clamp(0, now.len() as isize);
+        self.cursor_text = now.clone();
         let cursor = self.cursor;
-        self.emit(ControllerEvent::EditTextReset { row, text: now, cursor });
+        self.emit(ControllerEvent::EditTextReset {
+            row,
+            text: now,
+            cursor,
+        });
     }
 
     /// Enter at `cursor` of `row`.
@@ -2503,7 +2795,11 @@ impl PageController {
             return CaretResult::at(row, cursor);
         }
         let len = shape.edit_text.len() as isize;
-        let cursor = if cursor < 0 { len } else { blocktext::snap_to_character(&shape.edit_text, cursor as usize) as isize };
+        let cursor = if cursor < 0 {
+            len
+        } else {
+            blocktext::snap_to_character(&shape.edit_text, cursor as usize) as isize
+        };
         let zoom = self.zoom_block();
         let opening = shape.edit_text.trim();
         if cursor == len
@@ -2513,7 +2809,10 @@ impl PageController {
             && !fence.closed
         {
             let closing: String = std::iter::repeat_n(fence.marker, fence.length).collect();
-            let body = blocktext::body_with_edit_text(self.model.document().at(r), &format!("{opening}\n\n{closing}"));
+            let body = blocktext::body_with_edit_text(
+                self.model.document().at(r),
+                &format!("{opening}\n\n{closing}"),
+            );
             self.begin_command();
             self.apply_op(|d| d.set_body(r, &body));
             let f = self.finish_split(zoom, Focus::at(row, 0));
@@ -2541,7 +2840,11 @@ impl PageController {
                 return left;
             }
         }
-        if len == 0 && shape.task.is_none() && kind == BlockKind::ListItem && depth > 0 && (zoom < 0 || parent != zoom)
+        if len == 0
+            && shape.task.is_none()
+            && kind == BlockKind::ListItem
+            && depth > 0
+            && (zoom < 0 || parent != zoom)
             && self.outdent(row)
         {
             return CaretResult::at(self.editing_row(), 0);
@@ -2566,7 +2869,11 @@ impl PageController {
                 res.focus = self.model.row_of_uid(uid);
             }
         }
-        let f = if res.changed() { self.focus_from_result(&res, row) } else { Focus::at(row, cursor) };
+        let f = if res.changed() {
+            self.focus_from_result(&res, row)
+        } else {
+            Focus::at(row, cursor)
+        };
         if zoom >= 0 && self.valid_row(f.row) && !self.is_visible(f.row) {
             self.reveal(f.row);
         }
@@ -2595,7 +2902,9 @@ impl PageController {
         if !self.valid_row(row) || row == self.zoom_block() {
             return CaretResult::at(-1, -1);
         }
-        let Some(prev) = self.model.previous_visible_row(row as usize) else { return CaretResult::at(-1, -1) };
+        let Some(prev) = self.model.previous_visible_row(row as usize) else {
+            return CaretResult::at(-1, -1);
+        };
         if prev as isize != row - 1 {
             let mut p = self.parent_of(row - 1);
             while p >= 0 {
@@ -2655,7 +2964,11 @@ impl PageController {
         self.begin_command();
         let n = next as usize;
         let res = self.apply_op(|d| d.merge_with_previous(n));
-        let mut f = if res.changed() { self.focus_from_result(&res, row) } else { Focus::at(row, cursor) };
+        let mut f = if res.changed() {
+            self.focus_from_result(&res, row)
+        } else {
+            Focus::at(row, cursor)
+        };
         if res.changed()
             && let Some(j) = &joined
         {
@@ -2689,13 +3002,28 @@ impl PageController {
             if !self.outdent(row) {
                 return CaretResult::at(-1, -1);
             }
-            return CaretResult::at(self.row_of(uid), if editing_this { self.cursor } else { 0 });
+            return CaretResult::at(
+                self.row_of(uid),
+                if editing_this {
+                    self.cursor_in_current()
+                } else {
+                    0
+                },
+            );
         }
         self.begin_command();
         let r = row as usize;
         let res = self.apply_op(|d| d.convert_to_paragraph(r));
-        let f = if res.changed() { self.focus_from_result(&res, row) } else { Focus::at(row, 0) };
-        let after = if editing_this { f.clone() } else { self.current_focus() };
+        let f = if res.changed() {
+            self.focus_from_result(&res, row)
+        } else {
+            Focus::at(row, 0)
+        };
+        let after = if editing_this {
+            f.clone()
+        } else {
+            self.current_focus()
+        };
         self.end_command(after);
         if !res.changed() {
             return CaretResult::at(-1, -1);
@@ -2726,8 +3054,19 @@ impl PageController {
         self.begin_command();
         let r = row as usize;
         let res = self.apply_op(|d| d.convert_to_list(r));
-        let f = Focus::at(row, if editing_this { self.cursor } else { 0 });
-        let after = if editing_this { f.clone() } else { self.current_focus() };
+        let f = Focus::at(
+            row,
+            if editing_this {
+                self.cursor_in_current()
+            } else {
+                0
+            },
+        );
+        let after = if editing_this {
+            f.clone()
+        } else {
+            self.current_focus()
+        };
         self.end_command(after);
         if !res.changed() {
             return CaretResult::at(-1, -1);
@@ -2743,7 +3082,9 @@ impl PageController {
         if self.refuses_edit() || !self.valid_row(row) || row == self.zoom_block() {
             return false;
         }
-        if self.document_mode() && self.model.document().at(row as usize).kind != BlockKind::ListItem {
+        if self.document_mode()
+            && self.model.document().at(row as usize).kind != BlockKind::ListItem
+        {
             return false;
         }
         self.begin_command();
@@ -2897,12 +3238,20 @@ impl PageController {
         }
         let uid = self.uid_at(row);
         let editing_this = self.editing_uid == uid;
-        let edit_before = if editing_this { self.edit_text_at(row) } else { String::new() };
+        let edit_before = if editing_this {
+            self.edit_text_at(row)
+        } else {
+            String::new()
+        };
         self.begin_command();
         self.apply_task_status(row, status);
         let r = self.row_of(uid);
         if editing_this && r >= 0 && self.cursor >= 0 {
-            self.cursor = caret_through_edit(&edit_before, &self.edit_text_at(r), self.cursor);
+            let before =
+                carry_caret(&self.cursor_text, self.cursor as usize, &edit_before) as isize;
+            let after = self.edit_text_at(r);
+            self.cursor = caret_through_edit(&edit_before, &after, before);
+            self.cursor_text = after;
         }
         let focus = self.current_focus();
         self.end_command(focus);
@@ -2912,7 +3261,10 @@ impl PageController {
     }
 
     pub fn remove_task_marker(&mut self, row: isize) {
-        if !self.refuses_edit() && self.valid_row(row) && self.model.shape_at(row as usize).task.is_some() {
+        if !self.refuses_edit()
+            && self.valid_row(row)
+            && self.model.shape_at(row as usize).task.is_some()
+        {
             self.set_task_status(row, "");
         }
     }
@@ -2949,9 +3301,15 @@ impl PageController {
 
     /// The history's generation, the position in it and the step there.
     pub fn undo_token(&self) -> String {
-        let Some(stack) = &self.undo else { return String::new() };
+        let Some(stack) = &self.undo else {
+            return String::new();
+        };
         let index = stack.index();
-        let serial = if index > 0 { stack.command(index - 1).map_or(0, |c| c.serial) } else { 0 };
+        let serial = if index > 0 {
+            stack.command(index - 1).map_or(0, |c| c.serial)
+        } else {
+            0
+        };
         format!("{}:{}:{}", self.undo_generation, index, serial)
     }
 
@@ -2964,7 +3322,9 @@ impl PageController {
         if parts.len() != 3 || parts[0].parse::<u64>().ok() != Some(self.undo_generation) {
             return false;
         }
-        let Ok(start) = parts[1].parse::<usize>() else { return false };
+        let Ok(start) = parts[1].parse::<usize>() else {
+            return false;
+        };
         let serial: u64 = parts[2].parse().unwrap_or(0);
         let stack = self.undo.as_ref().unwrap();
         let end = stack.index();
@@ -2973,7 +3333,11 @@ impl PageController {
         }
         self.typing_open = false;
         let stack = self.undo.as_ref().unwrap();
-        let before = if start > 0 { stack.command(start - 1).map_or(0, |c| c.serial) } else { 0 };
+        let before = if start > 0 {
+            stack.command(start - 1).map_or(0, |c| c.serial)
+        } else {
+            0
+        };
         if before != serial {
             return false;
         }
@@ -2983,7 +3347,11 @@ impl PageController {
         let mut joined = Some(stack.command(end - 1).unwrap().delta.clone());
         let mut i = end as isize - 2;
         while i >= start as isize && joined.is_some() {
-            joined = self.model.document().composed(&stack.command(i as usize).unwrap().delta, joined.as_ref().unwrap(), false);
+            joined = self.model.document().composed(
+                &stack.command(i as usize).unwrap().delta,
+                joined.as_ref().unwrap(),
+                false,
+            );
             i -= 1;
         }
         let Some(joined) = joined else { return false };
@@ -3007,7 +3375,12 @@ impl PageController {
 
     /// Undo the step `token` names while it is the last one.
     pub fn undo_step(&mut self, token: &str) -> bool {
-        if self.refuses_edit() || self.source_mode || token.is_empty() || token != self.undo_token() || !self.can_undo() {
+        if self.refuses_edit()
+            || self.source_mode
+            || token.is_empty()
+            || token != self.undo_token()
+            || !self.can_undo()
+        {
             return false;
         }
         self.undo();
@@ -3018,14 +3391,22 @@ impl PageController {
 
     /// The whole file (source mode edits it; outside source mode the text as it is saved).
     pub fn source_text(&self) -> String {
-        if self.source_mode { self.source_text.clone() } else { self.text_to_save() }
+        if self.source_mode {
+            self.source_text.clone()
+        } else {
+            self.text_to_save()
+        }
     }
 
     pub fn set_source_text(&mut self, edited: &str) {
         if self.refuses_edit() {
             return;
         }
-        let current = if self.source_mode { self.source_text.clone() } else { self.text() };
+        let current = if self.source_mode {
+            self.source_text.clone()
+        } else {
+            self.text()
+        };
         let source_text = if edited.contains('\r') {
             edited.to_owned()
         } else {
@@ -3050,7 +3431,12 @@ impl PageController {
 
     /// Source mode: `removed` bytes at `from` of the text the source editor shows (every line
     /// break "\n") replaced by `inserted`.
-    pub fn edit_source_text(&mut self, from: usize, removed: usize, inserted: &str) -> SourceEditResult {
+    pub fn edit_source_text(
+        &mut self,
+        from: usize,
+        removed: usize,
+        inserted: &str,
+    ) -> SourceEditResult {
         if !self.source_mode {
             return SourceEditResult::Unfit;
         }
@@ -3058,13 +3444,15 @@ impl PageController {
             return SourceEditResult::Refused;
         }
         let eol = self.model.document().eol().as_str();
-        let Some(edit) = blocktext::source_edit_of(&self.source_text, from, removed, inserted, eol) else {
+        let Some(edit) = blocktext::source_edit_of(&self.source_text, from, removed, inserted, eol)
+        else {
             return SourceEditResult::Unfit;
         };
         if self.source_text[edit.from..edit.from + edit.removed] == edit.inserted {
             return SourceEditResult::Unchanged;
         }
-        self.source_text.replace_range(edit.from..edit.from + edit.removed, &edit.inserted);
+        self.source_text
+            .replace_range(edit.from..edit.from + edit.removed, &edit.inserted);
         self.source_edited = true;
         self.mark_dirty(0, true);
         self.emit(ControllerEvent::SourceTextChanged);
@@ -3124,7 +3512,9 @@ impl PageController {
 
 /// `^[\s\-*+]*$`: nothing but white space and list markers (a new page's empty content).
 fn is_blank_page(content: &str) -> bool {
-    content.chars().all(|c| c.is_whitespace() || c == '-' || c == '*' || c == '+')
+    content
+        .chars()
+        .all(|c| c.is_whitespace() || c == '-' || c == '*' || c == '+')
 }
 
 /// Logseq's `collapsed:: true` line (`(^|\n)\s*collapsed::\s*true\s*($|\n)`, case-insensitive).
@@ -3132,7 +3522,9 @@ fn collapsed_property(body: &str) -> bool {
     body.split('\n').any(|line| {
         let t = line.trim_matches(|c: char| c.is_whitespace());
         let lower = t.to_lowercase();
-        let Some(rest) = lower.strip_prefix("collapsed::") else { return false };
+        let Some(rest) = lower.strip_prefix("collapsed::") else {
+            return false;
+        };
         rest.trim() == "true"
     })
 }
@@ -3148,4 +3540,38 @@ pub(crate) fn common_suffix(a: &str, b: &str, limit: usize) -> usize {
         same += ca.len_utf8();
     }
     same
+}
+
+/// A caret given against `old` (bytes) applied to `new` as the C++ applies its number of UTF-16
+/// units: clamped to the text, a position inside a character (the middle of a surrogate pair in
+/// the C++) moved after it (`snapToCharacter`).
+pub(crate) fn carry_caret(old: &str, cursor: usize, new: &str) -> usize {
+    let units = utf16_units_before(old, cursor);
+    let mut acc = 0usize;
+    for (i, c) in new.char_indices() {
+        if acc >= units {
+            return i;
+        }
+        acc += c.len_utf16();
+        if acc > units {
+            return i + c.len_utf8();
+        }
+    }
+    new.len()
+}
+
+/// [`carry_caret`] without the snap: a position inside a character stays a position of `new`'s
+/// UTF-16 count past it, expressed as the character's end (bytes cannot stand inside it). For a
+/// caret the C++ records unsnapped (an undo step's focus): it is snapped where applied.
+fn carry_units(old: &str, cursor: usize, new: &str) -> isize {
+    carry_caret(old, cursor, new) as isize
+}
+
+/// UTF-16 units of `text` before byte `at` (clamped; inside a character: up to its start).
+fn utf16_units_before(text: &str, at: usize) -> usize {
+    let mut at = at.min(text.len());
+    while !text.is_char_boundary(at) {
+        at -= 1;
+    }
+    brulion_util::strings::utf16_len(&text[..at])
 }
