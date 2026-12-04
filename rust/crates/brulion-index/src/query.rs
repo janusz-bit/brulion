@@ -927,6 +927,12 @@ fn is_line_break(c: char) -> bool {
 /// Splits the source into tokens; `None` on an unclosed quote.
 fn tokenize(src: &str) -> Option<Vec<Token<'_>>> {
     let mut out = Vec::new();
+    tokenize_into(src, &mut out).then_some(out)
+}
+
+/// [`tokenize`] into `out`; false on an unclosed quote, with the tokens before it in `out` (as
+/// the C++ leaves them).
+fn tokenize_into<'a>(src: &'a str, out: &mut Vec<Token<'a>>) -> bool {
     let n = src.len();
     let mut i = 0;
     let mut line_start = true;
@@ -950,7 +956,10 @@ fn tokenize(src: &str) -> Option<Vec<Token<'_>>> {
         while i < n && !is_space(ch(i)) {
             let c = ch(i);
             if opens_quote(c) {
-                i = quote_end(src, i)?;
+                match quote_end(src, i) {
+                    Some(end) => i = end,
+                    None => return false,
+                }
             } else if src[i..].starts_with("[[") {
                 let close = if brackets_close {
                     src[i + 2..].find("]]").map(|c| i + 2 + c)
@@ -968,7 +977,7 @@ fn tokenize(src: &str) -> Option<Vec<Token<'_>>> {
             from: start,
         });
     }
-    Some(out)
+    true
 }
 
 /// One level of surrounding quotes removed (and the blanks around).
@@ -2047,10 +2056,13 @@ pub fn find_query_names(content: &str, parsed: Option<&ParsedNote>) -> Vec<Query
     let mut out = Vec::new();
     for (from, to) in query_bodies(content, parsed) {
         let body = &content[from..to];
-        let tokens = tokenize(body).unwrap_or_else(|| {
-            // An unclosed quote: the query does not run; the tokens before it are still names.
-            tokenize(&body[..first_unclosed_quote(body)]).unwrap_or_default()
-        });
+        let mut tokens = Vec::new();
+        if !tokenize_into(body, &mut tokens) {
+            // An unclosed quote: the query does not run; the tokens before it are still names
+            // (those of the cut text before its own unclosed quote too, as the C++ keeps them).
+            tokens.clear();
+            tokenize_into(&body[..first_unclosed_quote(body)], &mut tokens);
+        }
         for t in tokens {
             token_names(t.raw, from + t.from, &mut out);
         }
