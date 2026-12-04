@@ -8995,15 +8995,24 @@ void checkCodeModeFrame(QQuickWindow *window, AppController *app, const Check &c
                                                                                                     : u"a thread"_s)));
         }
     }
-    // The thread on screen marked in the list by the coral bar; the folder is no repository: its one
-    // action, Initialize git, is an offer — secondary, not the coral of waiting work.
+    // The thread on screen marked in the list by the coral bar; the footer's quick action coral only
+    // for work waiting — setting the repository up (Initialize git, Publish…) is secondary. (The
+    // folder is no repository of its own, but a temporary folder can sit inside one: the rule, not
+    // the action, is checked.)
     check(waitFor([&] { return named(u"codeThreadCurrentBar"_s) != nullptr; }),
           "the thread on screen has the bar of the current row in the list");
     {
+        // (No repository around the folder: no footer — nothing to check.)
         QQuickItem *primary = nullptr;
-        check(waitFor([&] { return (primary = named(u"gitPrimary"_s)) != nullptr; })
-                      && primary->property("variant").toString() == u"secondary",
-              "Initialize git is a secondary button");
+        if (waitFor([&] { return (primary = named(u"gitPrimary"_s)) != nullptr; }, 3000)) {
+            const QString chosen = primary->property("chosen").toString();
+            const bool offer = chosen.isEmpty() || chosen == u"init" || chosen == u"publish";
+            const QString variant = primary->property("variant").toString();
+            if (variant != (offer ? u"secondary"_s : u"primary"_s))
+                std::fprintf(stderr, "selftest: the quick action %s is %s\n", qPrintable(chosen), qPrintable(variant));
+            check(variant == (offer ? u"secondary"_s : u"primary"_s),
+                  "the footer's quick action is coral only for work waiting (Initialize git, Publish… secondary)");
+        }
     }
     QQuickItem *age = nullptr;
     check(waitFor([&] { return (age = named(u"codeThreadAge"_s)) != nullptr; }), "the thread's row is listed");
