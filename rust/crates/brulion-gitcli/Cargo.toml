@@ -1,0 +1,19 @@
+[package]
+name = "brulion-gitcli"
+description = "git's and the GitHub CLI's machine-readable output read, patches cut, clone addresses checked, the rules shared with the app (src/core/gitcli's parsers)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+brulion-qtjson = { path = "../brulion-qtjson" }
+regex = { workspace = true }
+
+[dev-dependencies]
+brulion-crypto = { path = "../brulion-crypto" }
+proptest = { workspace = true }
+
+[lints]
+workspace = true
