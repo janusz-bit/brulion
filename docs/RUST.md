@@ -120,8 +120,8 @@ and `QCoreApplication::translate` 139 times.
 | Qt's JNI (`QJniObject`, `RegisterNatives`) | [`jni`](https://docs.rs/jni) + `ndk`; the Kotlin stays | |
 | Emscripten (`EM_JS`, IDBFS, Qt for WebAssembly single-threaded) | `wasm32-unknown-emscripten` while Qt stays; `wasm32-unknown-unknown` + `wasm-bindgen`/`web-sys` (IndexedDB, Notification, BroadcastChannel) at the end | |
 | `QLocalServer` (single instance, remote control) | Unix sockets with `SO_PEERCRED` (`rustix`), named pipes with the SID check (`windows`) | |
-| Atrament: own flexbox | [`taffy`](https://github.com/DioxusLabs/taffy) or `layout/flexbox.cpp` ported | D9 rejected Taffy for being Rust; that reason is gone. Decided by `browser_scenes.html` and the layout benchmarks |
-| Atrament: HarfBuzz, own UAX #14/#29, no bidi | [`harfrust`](https://github.com/harfbuzz/harfrust) + `skrifa`, or [`parley`](https://github.com/linebender/parley) as a whole (with bidi) | decided against Atrament's text benchmarks; D3 (UTF-16) is reversed by R5 |
+| Atrament: own flexbox | `layout/flexbox.cpp` ported (`atrament-layout`) | D9 rejected Taffy for being Rust; that reason is gone, and Taffy lost on `browser_scenes.html` and the layout benchmark (Phase 8, "measured") |
+| Atrament: HarfBuzz, own UAX #14/#29, no bidi | [`harfrust`](https://github.com/harfbuzz/harfrust) + `skrifa` under the own paragraph layout, ported (`atrament-text`); bidi later through `unicode-bidi` | parley as a whole was slower by a third on Atrament's text benchmark (Phase 8, "measured"); D3 (UTF-16) is reversed by R5 |
 | Atrament: its own Wayland, X11, Win32, Android and web platforms | [`winit`](https://github.com/rust-windowing/winit) (+ `android-activity`) where it covers what Atrament needs; Atrament's own code ported where it does not (Wayland text-input-v3, Android's `InputConnection`, the web's hidden textarea, the touch gestures) | |
 | Atrament: renderers (wgpu-native, Dawn, WebGL2, QRhi, CPU) | [`wgpu`](https://wgpu.rs) (Vulkan, DX12, Metal, GL, WebGPU, WebGL2) and the CPU reference renderer ported | `atrament.wgsl` already is WGSL |
 | Atrament: accessibility bridges (Qt, AT-SPI, UIA, Android, web) | [`accesskit`](https://github.com/AccessKit/accesskit) | D13 named AccessKit already |
@@ -237,8 +237,8 @@ screen is reachable from Rust, so Phase 9 only draws.
 
 Atrament's Qt-free parts become crates (`atrament-base`, `-layout`, `-text`, `-scene`, `-raster`,
 `-gpu`, `-ui`); the GPU path moves onto `wgpu`, the platforms onto `winit` and Atrament's own code
-where `winit` falls short, accessibility onto AccessKit, text onto harfrust or parley (each choice
-recorded here with its measurements). Atrament's tests and goldens are the oracle: the gallery's
+where `winit` falls short, accessibility onto AccessKit, text onto harfrust (each choice recorded
+below with its measurements). Atrament's tests and goldens are the oracle: the gallery's
 pixels within the existing tolerance (2 levels per channel), `bench_atrament_*` no slower.
 
 Atrament was paused on 2026-12-03 and **resumed for this port on 2026-12-04** (the user's choice of
@@ -247,6 +247,71 @@ pure Cargo workspace member until Phase 9 links it.
 
 **Gate:** the gallery from Rust on Wayland, X11, Windows, Android and the web, with input methods
 (Polish diacritics, Gboard's composition), touch and a screen reader on each.
+
+#### Phase 8's choices, measured
+
+Each crate is a port checked against the C++ as the oracle: a small C++ program in the crate's
+`oracle/` (built by its `run.sh` from `src/atrament`'s own sources, outside CMake) writes the C++
+engine's results and times, and the Rust tests and examples read them. Times are the best of five
+rounds on one P-core (`taskset`) at `-O2` / `--release`; where the machine was loaded, user-space
+instructions and cycles counted by `perf stat` stand in for time.
+
+**The frame arena** (`atrament-base`'s `FrameArena`) is [`bumpalo`](https://docs.rs/bumpalo):
+a pointer bump per allocation, reset at the frame's end into one chunk of the frame's high-water
+size, as `base/arena.h` does. What the C++ arena keeps in a destructor list Rust drops through
+ownership (`ArenaBox`, `ArenaVec`).
+
+**The CPU renderer** (`atrament-raster`) is a port operation for operation — the same `f32`
+arithmetic (no fused multiply-add; `std::max`/`std::min`'s NaN rules kept in `fmax`/`fmin`), the
+8-bit blending exact, the vector paths' SIMD through [`wide`](https://docs.rs/wide) (safe) — so the
+tolerance is 0, not 2: the 34 scenes the GPU renderers are checked with (`gpucases.h`), whole and
+within a damage rectangle, are the C++ renderer's bytes, and so is the synthetic UI frame of
+`tst_atrament_raster` (1280×800, 7013 primitives, 6124 drawn): 4.19–4.22 ms against the C++'s
+3.93–3.99 ms (+6 %). The four SVG goldens in `tests/atrament/raster/goldens` are within 2 levels.
+
+**Layout: a port of `layout/flexbox.cpp`, not Taffy.** D9 kept Taffy out for being Rust; that
+reason is gone, so Taffy 0.15 was tried first behind the C++ engine's API (commit `54d48a8c3`):
+
+| | Chromium's 54 browser scenes | 33 unit tests | a frame of 10 001 nodes | measure calls |
+|---|---|---|---|---|
+| C++ engine | 54 | 33 | 1.92 ms (1.35 compute) | 5 000 |
+| Taffy 0.15 | 50 | 23 | 13.6 ms (11.5 compute) | 25 000 |
+| port | 54 | 33 | 2.26 ms (1.62 compute) | 5 000 |
+
+Taffy differs where Chromium and the C++ engine agree: an auto-sized root over `flex-basis: 0`
+texts (Taffy sizes it by CSS 9.9.1, Chromium by the sum of max-content contributions), a
+percentage basis in an auto row, text stretched to a max-width, a `display: none` root, a
+fit-content row in a column, a wrapping column under a max-height, margins in the content size,
+huge flex factors; and its cache lives across computes while Atrament's tree is rebuilt every
+frame, so a keyed root's memo across frames (`memo.cpp`) has no place in it. The port keeps all
+of it; the five memo tests pass. Its 18 % over the C++ is in building the nodes (the fingerprint,
+copies of `FlexItem`) and is left for later.
+
+**Text: HarfRust and skrifa under Atrament's own paragraph layout, not parley.** The oracle lays
+out 1000 paragraphs of Polish text with numbers, URLs and emoji (Inter, Brulion Emoji and Math as
+fallbacks, 15 px) at 320 px and rewraps them at 180; per round of 1000 (user-space, `perf stat`):
+
+| | instructions | cycles |
+|---|---|---|
+| C++ `layoutParagraph` (itemize, shape, break) | 447 M | 120 M |
+| C++ `rewrapParagraph` | 79 M | 23 M |
+| HarfBuzz alone on the same runs | 304 M | 86 M |
+| [parley](https://github.com/linebender/parley) 0.14 layout | 551 M | 161 M (+34 %) |
+| parley re-break | 36 M | 9 M |
+| [HarfRust](https://github.com/harfbuzz/harfrust) 0.16 alone on the same runs | 238 M | 74 M (−14 %) |
+
+parley breaks all 400 layouts (200 paragraphs at both widths) into the C++ engine's lines, and
+HarfRust gives HarfBuzz's 176 002 glyphs with the same advances. parley is the slower layout by a
+third, and as a whole it takes the paragraph model too: its styles, its font context
+(fontique) and its cursor; Atrament's tests pin what it does not have in the same shape — the caret
+x of every offset with ligatures shared out by grapheme, invisible controls, tabs as four spaces,
+inline boxes, baseline shifts, `maxLines` with an ellipsis, min- and max-content widths. So
+`atrament-text` ports `text/` onto HarfRust (shaping, a plan cached per face and script —
+HarfRust's default builds one per call, twice the time), skrifa (fonts, metrics, outlines for the
+coverage rasterizer, as `hb-draw` gave them) and the own UAX #14 / #29 subset (D8). Positions are
+UTF-8 byte offsets (R5). parley's re-break, 2.5 times faster than `rewrapParagraph`, shows what
+the rewrap can still gain; bidirectional text comes later through
+[`unicode-bidi`](https://docs.rs/unicode-bidi), not through a different engine.
 
 ### Phase 9 — the interface on `atrament-rs`, Qt out
 
