@@ -137,13 +137,15 @@ pub struct TemplateInfo {
     pub title: String,
 }
 
-/// A macro the extensions offer for `{{` (`{title, subtitle, insertText, hint}`).
+/// A macro the extensions offer for `{{` (`{title, subtitle, insertText, hint, icon?}`).
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct MacroSuggestion {
     pub title: String,
     pub subtitle: String,
     pub insert_text: String,
     pub hint: String,
+    /// Lucide icon name; "": the puzzle.
+    pub icon: String,
 }
 
 /// A view of an extension a ```` ```view ```` block can show (`{source, title, icon}`).
