@@ -26,9 +26,10 @@ rand = { workspace = true }
 sha1 = { workspace = true }
 
 [dev-dependencies]
-unicode-normalization = { workspace = true }
 brulion-qt = { workspace = true }
 proptest = { workspace = true }
+unicode-normalization = { workspace = true }
+sha2 = { workspace = true }
 brulion-vault = { path = ".", features = ["std-fs"] }
 
 [lints]
