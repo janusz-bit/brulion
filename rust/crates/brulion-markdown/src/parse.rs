@@ -21,9 +21,12 @@
 //!   change, `Task::clocked_seconds`) is [`ParseOptions::time_zone`], by default the system's
 //!   (looked up only when a block has a closed clock), where the C++ reads the process's local
 //!   time.
-//! * A position the C++ computes inside a `%%comment%%` that holds multi-byte characters (a
-//!   column count into a masked run) is moved to the next character boundary; the comment is
-//!   removed from the text either way.
+//! * Text read from a masked line keeps one space per byte of a masked multi-byte character (the
+//!   crate-wide masking difference): a 🔁 rule the parser cannot read, kept as written, that runs
+//!   over a formula or code span with such characters has more spaces than the C++'s
+//!   (`known_difference_masked_width_in_rule_text`).
+//! * Positions are moved to character boundaries where the C++ could end inside a masked astral
+//!   character (see [`crate::structure`]); the comment is removed from the text either way.
 
 use std::collections::HashSet;
 use std::sync::Arc;

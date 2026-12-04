@@ -1843,3 +1843,23 @@ fn known_difference_masked_width_in_rule_text() {
     let n = parse("a.md", "x 🔁 every $ż$ day ⏰ 2026-10-15");
     assert_eq!(n.reminders[0].recurrence, "every day");
 }
+
+/// HTML tag names match as PCRE2 matches them caselessly in UTF mode (checked against the C++):
+/// 'ſ' (U+017F) is an "s", the Kelvin sign (U+212A) a "k".
+#[test]
+fn html_tag_names_caseless_as_pcre() {
+    assert_eq!(outline("<ſcript>\n#nie\n\n#tak"), "html@0-3:d0");
+    assert_eq!(
+        outline("<bloc\u{212A}quote>\n#x\n\n#y"),
+        "html@0-1:d0, paragraph@3-3:d0"
+    );
+    assert_eq!(
+        outline("<SCRIPT>\n#a\n</ſcript>\n#b\n\n#c"),
+        "html@0-2:d0, paragraph@3-3:d0, paragraph@5-5:d0"
+    );
+    // Type 7 (a tag alone on its line) does not interrupt a paragraph.
+    assert_eq!(
+        outline("para\n<x-y a=b c='d'/>\n\n<x a=\"1\">\ntext"),
+        "paragraph@0-1:d0, html@3-4:d0"
+    );
+}

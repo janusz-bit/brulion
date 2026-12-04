@@ -15,9 +15,14 @@
 //! columns); a GFM table ends at the first line without `|`, or before a row that would give it
 //! more body cells than both 65 536 and its characters (calc's size rule, SYNTAX §4 "Tables").
 //!
-//! The C++'s nine `QRegularExpression`s are hand-written scanners here. Positions are byte
-//! offsets; a byte order mark (blanked in [`Structure::masked`] as three spaces, where the C++
-//! writes one) still counts as one column and one blank of indentation, as in the C++.
+//! The C++'s nine `QRegularExpression`s are hand-written scanners here (with PCRE2's caseless
+//! matching of the HTML tag names: 'ſ' matches "s", the Kelvin sign "k"). Positions are byte
+//! offsets. A masked character — of a `%%comment%%`, a byte order mark — is as many spaces in
+//! [`Structure::masked`] as it has bytes (the C++ writes one per UTF-16 unit), but the scanners
+//! count it as many columns and blanks of indentation as it has UTF-16 units, so the structure is
+//! the C++'s. Known difference: where the C++ stops a column count or the blank after `>` in the
+//! middle of a masked astral character (a surrogate pair inside a comment), the Rust takes the
+//! character whole.
 
 use std::borrow::Cow;
 
