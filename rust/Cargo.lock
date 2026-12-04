@@ -955,6 +955,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "brulion-spell"
+version = "0.36.8"
+dependencies = [
+ "brulion-markdown",
+ "brulion-qt",
+ "brulion-util",
+ "flate2",
+ "proptest",
+ "regex",
+ "sha2",
+ "unicode-general-category",
+]
+
+[[package]]
 name = "brulion-syntax"
 version = "0.36.8"
 dependencies = [
