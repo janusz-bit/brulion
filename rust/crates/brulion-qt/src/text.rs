@@ -3,6 +3,24 @@
 
 use brulion_util::unicode::case_fold_char;
 
+/// `QString::toHtmlEscaped()`: `<`, `>`, `&` and `"` as entities (the apostrophe stays).
+pub fn to_html_escaped(text: &str) -> std::borrow::Cow<'_, str> {
+    if !text.contains(['&', '<', '>', '"']) {
+        return std::borrow::Cow::Borrowed(text);
+    }
+    let mut out = String::with_capacity(text.len() + 8);
+    for c in text.chars() {
+        match c {
+            '&' => out.push_str("&amp;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            '"' => out.push_str("&quot;"),
+            c => out.push(c),
+        }
+    }
+    std::borrow::Cow::Owned(out)
+}
+
 /// `QString::fromUtf8()`: a leading byte order mark dropped, and every byte that is no part of a
 /// whole, valid character one U+FFFD (Qt's decoder gives up on one byte at a time: "\xe2\x82" cut
 /// short is two, where `String::from_utf8_lossy` writes one).

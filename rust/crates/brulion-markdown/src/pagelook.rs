@@ -16,15 +16,14 @@
 //!   The full UTS #46 mapping table and the bidi / CONTEXTJ rules are not applied: a host only
 //!   they refuse is a web cover here. A differential run against the C++ (a million generated
 //!   values) found no other difference.
-//! * Graphemes (an emoji is at most two) come from `unicode-segmentation` (`QTextBoundaryFinder`
-//!   in the C++), with Qt's quirk reproduced: a regional indicator right after an
+//! * Graphemes (an emoji is at most two) are `brulion_qt::graphemes` (`QTextBoundaryFinder` in the
+//!   C++), with Qt's quirk reproduced: a regional indicator right after an
 //!   Extended_Pictographic character starts no flag ("😀🇵🇱" is three clusters, no icon).
 //!   The Unicode versions of the two may differ for the newest emoji.
 //! * A lone surrogate (the C++: never an icon) cannot occur in a Rust string.
 
 use brulion_util::strings::utf16_len;
 use brulion_util::unicode::{is_letter, is_mark};
-use unicode_segmentation::UnicodeSegmentation;
 
 use crate::inlines::{markdown_destination, parse_wiki_inner, starts_with_ignore_case};
 use crate::types::Properties;
@@ -100,50 +99,10 @@ fn emoji(v: &str) -> Option<&str> {
             wide = true;
         }
     }
-    if !wide || qt_grapheme_count(v) > 2 {
+    if !wide || brulion_qt::graphemes(v).count() > 2 {
         return None;
     }
     Some(v)
-}
-
-fn is_regional_indicator(c: char) -> bool {
-    ('\u{1F1E6}'..='\u{1F1FF}').contains(&c)
-}
-
-/// Extended_Pictographic (UAX #29), read off the grapheme rules: only such a character joins
-/// itself across a ZWJ (GB11) without being one that joins what precedes it (Extend,
-/// SpacingMark).
-fn is_extended_pictographic(c: char) -> bool {
-    let mut buf = [0u8; 4];
-    let c = c.encode_utf8(&mut buf);
-    format!("{c}\u{200D}{c}").graphemes(true).count() == 1
-        && format!("a{c}").graphemes(true).count() == 2
-}
-
-/// The grapheme clusters of `v` as `QTextBoundaryFinder` counts them: UAX #29, except that a
-/// regional indicator right after an Extended_Pictographic character starts no flag in Qt (its
-/// state machine leaves GB12/13 out there), so "😀🇵🇱" is three clusters.
-fn qt_grapheme_count(v: &str) -> usize {
-    let mut count = v.graphemes(true).count();
-    let mut prev: Option<char> = None;
-    let mut run = 0;
-    let mut run_after_pictograph = false;
-    for c in v.chars().chain(std::iter::once('\0')) {
-        if is_regional_indicator(c) {
-            if run == 0 {
-                run_after_pictograph = prev.is_some_and(is_extended_pictographic);
-            }
-            run += 1;
-        } else {
-            // An even run pairs differently after a pictograph: one cluster more.
-            if run > 0 && run % 2 == 0 && run_after_pictograph {
-                count += 1;
-            }
-            run = 0;
-        }
-        prev = Some(c);
-    }
-    count
 }
 
 /// `LiBookOpen` → "book-open"; `None` when it is no Iconize Lucide name.
@@ -374,71 +333,6 @@ fn valid_reg_name(host: &str) -> bool {
     })
 }
 
-/// `strtoull` with base 0 at `p` as Qt's `qstrntoull` reads a part of an IPv4 address: blanks
-/// skipped, an optional '+', "0x" for hex, a leading '0' for octal. The value and where it ends.
-fn ip4_part(b: &[u8], mut p: usize) -> Option<(u64, usize)> {
-    while p < b.len() && matches!(b[p], b' ' | b'\t' | b'\n' | 0x0b | 0x0c | b'\r') {
-        p += 1;
-    }
-    if b.get(p) == Some(&b'+') {
-        p += 1;
-    }
-    let mut radix = 10;
-    if b.get(p) == Some(&b'0') {
-        if matches!(b.get(p + 1), Some(b'x' | b'X'))
-            && b.get(p + 2).is_some_and(u8::is_ascii_hexdigit)
-        {
-            radix = 16;
-            p += 2;
-        } else {
-            radix = 8;
-        }
-    }
-    let start = p;
-    let mut value: u64 = 0;
-    while let Some(d) = b.get(p).and_then(|&c| (c as char).to_digit(radix)) {
-        value = value
-            .checked_mul(u64::from(radix))?
-            .checked_add(u64::from(d))?;
-        p += 1;
-    }
-    (p > start).then_some((value, p))
-}
-
-/// An IPv4 address as Qt reads one in a host (`QIPAddressUtils::parseIp4`): one to four parts
-/// separated by '.', each as [`ip4_part`] reads it, the last filling the remaining bytes
-/// ("1.2" is 1.0.0.2, " 2026" and "0x1f" are addresses too).
-fn is_qt_ip4(host: &str) -> bool {
-    let b = host.as_bytes();
-    if b.is_empty() || !host.is_ascii() {
-        return false;
-    }
-    let mut p = 0;
-    for dots in 0..4 {
-        let Some((value, end)) = ip4_part(b, p) else {
-            return false;
-        };
-        let at = b.get(end).copied();
-        let limit: u64 = match (at, dots) {
-            (Some(b'.'), _) | (_, 3) => 0xff,
-            (_, 2) => 0xffff,
-            (_, 1) => 0xff_ffff,
-            _ => 0xffff_ffff,
-        };
-        if value > limit {
-            return false;
-        }
-        if dots == 3 || at.is_none() {
-            return at.is_none();
-        }
-        if at != Some(b'.') {
-            return false;
-        }
-        p = end + 1;
-    }
-    false
-}
-
 /// The inside of `[…]`: an IPv6 address (hex digits, ':' and '.') or an IPvFuture (`v1.x`).
 fn valid_ip_literal(inner: &str) -> bool {
     if let Some(rest) = inner.strip_prefix(['v', 'V']) {
@@ -493,7 +387,7 @@ pub fn is_web_url(text: &str) -> bool {
         }
     } else {
         let (host, port) = host_port.rsplit_once(':').unwrap_or((host_port, ""));
-        if !is_qt_ip4(host) && !valid_reg_name(host) {
+        if !brulion_qt::host_address::parse_ip4(host).is_some() && !valid_reg_name(host) {
             return false;
         }
         port
@@ -513,31 +407,6 @@ fn has_scheme(target: &str) -> bool {
         i += 1;
     }
     i >= 2 && i < b.len() && b[i] == b':'
-}
-
-/// `QUrl::fromPercentEncoding`: every `%XX` decoded, the bytes read as UTF-8 (an invalid
-/// sequence becomes U+FFFD).
-fn from_percent_encoding(s: &str) -> String {
-    if !s.contains('%') {
-        return s.to_string();
-    }
-    let b = s.as_bytes();
-    let hex = |c: u8| (c as char).to_digit(16);
-    let mut bytes = Vec::with_capacity(b.len());
-    let mut i = 0;
-    while i < b.len() {
-        if b[i] == b'%'
-            && i + 2 < b.len()
-            && let (Some(h), Some(l)) = (hex(b[i + 1]), hex(b[i + 2]))
-        {
-            bytes.push((h * 16 + l) as u8);
-            i += 3;
-            continue;
-        }
-        bytes.push(b[i]);
-        i += 1;
-    }
-    String::from_utf8_lossy(&bytes).into_owned()
 }
 
 /// The kind of a [`PageCover`].
@@ -678,35 +547,12 @@ pub fn parse_page_cover(value: &Value) -> PageCover {
         if is_web_url(target) {
             return cover_of(target);
         }
-        return cover_of(&from_percent_encoding(target));
+        return cover_of(&brulion_qt::percent_decoded(target));
     }
     if text.starts_with('!') {
         return PageCover::default();
     }
     cover_of(text)
-}
-
-/// `QString::toDouble`: white space around it allowed; `None` when it is no number, overflows
-/// or underflows from non-zero digits (Qt says not ok for both).
-fn to_double(text: &str) -> Option<f64> {
-    let t = text.trim();
-    if t.is_empty()
-        || t.bytes()
-            .any(|b| b.is_ascii_alphabetic() && b != b'e' && b != b'E')
-    {
-        return None;
-    }
-    let value: f64 = t.parse().ok()?;
-    if !value.is_finite() {
-        return None;
-    }
-    if value == 0.0 {
-        let mantissa = t.split(['e', 'E']).next().unwrap_or("");
-        if mantissa.bytes().any(|b| (b'1'..=b'9').contains(&b)) {
-            return None;
-        }
-    }
-    Some(value)
 }
 
 /// A `banner_y` value as a position: a number 0 … 1 (also as text, a decimal comma allowed);
@@ -715,7 +561,7 @@ pub fn parse_cover_position(value: &Value) -> f64 {
     let v = match value {
         Value::Double(d) => Some(*d),
         Value::Int(i) => Some(*i as f64),
-        Value::String(s) => to_double(&unquoted(s).replace(',', ".")),
+        Value::String(s) => brulion_qt::to_double(&unquoted(s).replace(',', ".")),
         _ => None,
     };
     match v {

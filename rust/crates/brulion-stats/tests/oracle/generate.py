@@ -14,7 +14,7 @@ tasks with tokens, quotes, callouts, rules, tables, fences (backticks, tildes, i
 quotes, unclosed), display formulas, comments over lines, HTML, links, embeds, references,
 footnotes, escapes — with Polish prose, numbers with grouping spaces, emoji sequences, combining
 marks, control characters, CRLF; and plain texts of the same characters. Qt 6.12's grapheme finder
-cuts characters next to Devanagari and flags after emoji (the crate's docs): the corpus has none.
+cuts characters next to Devanagari (the crate's docs): the corpus has none.
 """
 import gzip
 import hashlib
@@ -39,7 +39,7 @@ WORDS = ["Ala", "ma", "kota.", "Zażółć", "gęślą", "jaźń", "biało-czerw
          "<b>pogrubiony</b>", "<span style=\"x\">", "a < b", "2 > 1", "\\*nie\\*", "2\\*3", "📅 2026-10-15",
          "⏰ 2026-10-15 09:00", "🔁 every week", "✅ 2026-10-14", "[#A]", "^abc123", "#tag", "#[[Wiele słów]]",
          "%%", "<!--", "-->", "$$", "$x$", "`", "|", "\\|", "ŁÓDŹ", "á", " ", " ", " ", "\t",
-         "x²", "٣", "Ⅻ", "ǅ", "\U0001D7CE", "1 \U0001D7CE"]
+         "x²", "٣", "Ⅻ", "ǅ", "🇵🇱", "☕🇵🇱🇩🇪", "😀🇺", "\U0001D7CE", "1 \U0001D7CE"]
 LINES = ["---", "tags: [praca, dom]", "tytuł: Zażółć", "...", "tags:: praca", "alias:: Zadania", "  id:: 650c1b2a",
          "priorytet:: wysoki", "# Jeden", "## Dwa trzy", "###### Sześć", "####### Siedem", "#tag zostaje", "=====",
          "-", "- ", "* dwa", "+ trzy", "1. cztery", "12) pięć", "-5 stopni", "1234567890. nie lista",

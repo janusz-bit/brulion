@@ -867,6 +867,7 @@ name = "brulion-markdown"
 version = "0.36.8"
 dependencies = [
  "brulion-dates",
+ "brulion-qt",
  "brulion-text",
  "brulion-text-offsets",
  "brulion-util",
@@ -875,7 +876,6 @@ dependencies = [
  "proptest",
  "unicode-normalization",
  "unicode-properties",
- "unicode-segmentation",
 ]
 
 [[package]]
@@ -907,6 +907,7 @@ name = "brulion-qr"
 version = "0.36.8"
 dependencies = [
  "brulion-markdown",
+ "brulion-qt",
  "flate2",
  "proptest",
  "qrcodegen",
@@ -920,6 +921,7 @@ version = "0.36.8"
 dependencies = [
  "brulion-util",
  "proptest",
+ "unicode-segmentation",
 ]
 
 [[package]]
@@ -988,12 +990,12 @@ name = "brulion-stats"
 version = "0.36.8"
 dependencies = [
  "brulion-markdown",
+ "brulion-qt",
  "flate2",
  "proptest",
  "regex",
  "sha2",
  "unicode-general-category",
- "unicode-segmentation",
 ]
 
 [[package]]

@@ -13,7 +13,8 @@
 //!   version for error correction L, the correction raised as far as it allows, the mask of the
 //!   lowest penalty).
 //! * Texts are cut between grapheme clusters as `QTextBoundaryFinder::Grapheme` finds them
-//!   (`unicode-segmentation`'s extended grapheme clusters), else between code points.
+//!   (`brulion_qt::graphemes`: UAX #29 with Qt's pairing of regional indicators after an emoji —
+//!   "☕🇵🇱" is three clusters), else between code points.
 //!
 //! # Differences from the C++
 //!
@@ -22,15 +23,11 @@
 //! * No code is `None` (the C++'s null `Code`); [`split_text`]'s parts are `String`s cut at byte
 //!   offsets.
 //! * Plain text's `blockText` callback is an `Option<&dyn Fn>`.
-//! * Grapheme clusters come from `unicode-segmentation`'s Unicode tables, Qt's from its own: a
-//!   script whose clusters changed between the two versions could be cut elsewhere.
-//! * Found while porting, not copied (Qt bugs that cut a character in half, so the C++'s
-//!   `splitText` can leave a part with half a surrogate pair, larger than the bound): Qt 6.12's
-//!   `QTextBoundaryFinder::Grapheme` breaks inside surrogate pairs in a text with a Devanagari
-//!   consonant ("😀क": boundaries 1, 2, 3 — the emoji cut), between CR and LF there ("द\r\n": 1, 2,
-//!   3), and pairs regional indicators wrongly after an emoji ("☕🇵🇱": 1, 3, 5 — the flag cut).
-//!   Here clusters are UAX #29's: an emoji, a flag and a CR LF stay whole (`tests/qr.rs`
-//!   `qt_grapheme_bugs_not_copied`); the oracle's texts leave out Devanagari and flags.
+//! * Found while porting, not copied (a Qt bug a `&str` cannot show: the C++'s `splitText` can
+//!   leave a part with half a surrogate pair, larger than the bound): in a text with a Devanagari
+//!   consonant Qt 6.12's `QTextBoundaryFinder::Grapheme` breaks inside surrogate pairs ("😀क":
+//!   1, 2, 3) and between CR and LF ("द\r\n": 1, 2, 3). Here such a text has UAX #29's clusters
+//!   (`tests/qr.rs` `qt_grapheme_bugs_not_copied`); the oracle's cut texts have no Devanagari.
 
 #![forbid(unsafe_code)]
 

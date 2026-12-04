@@ -9,6 +9,7 @@ publish.workspace = true
 
 [dependencies]
 brulion-util = { workspace = true }
+unicode-segmentation = { workspace = true }
 
 [dev-dependencies]
 proptest = { workspace = true }

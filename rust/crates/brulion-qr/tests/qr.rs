@@ -452,16 +452,9 @@ fn note_in_codes() {
 
 #[test]
 fn qt_grapheme_bugs_not_copied() {
-    // (Rust only) where Qt 6.12's grapheme finder cuts a character (the crate's docs), the parts
-    // here keep it whole: the emoji before a Devanagari consonant, the CR LF after one, the flag
-    // after an emoji.
-    for (text, max) in [
-        ("☕😀क", 4),
-        ("😀 क😀क्ष", 9),
-        ("द\r\nद\r\n", 4),
-        ("☕🇵🇱☕🇵🇱", 11),
-        ("☕🇵🇱🇵🇱", 11),
-    ] {
+    // (Rust only) where Qt 6.12's grapheme finder cuts a character next to a Devanagari consonant
+    // (the crate's docs), the parts here keep it whole: the emoji, the CR LF.
+    for (text, max) in [("☕😀क", 4), ("😀 क😀क्ष", 9), ("द\r\nद\r\n", 4)] {
         let parts = split_text(text, max);
         assert_eq!(parts.concat(), text);
         let boundaries = grapheme_boundaries(text);
@@ -474,4 +467,14 @@ fn qt_grapheme_bugs_not_copied() {
     }
     // A Devanagari conjunct is one cluster (UAX #29's GB9c, as Qt has it).
     assert_eq!(split_text("क्षक्ष", 9), ["क्ष", "क्ष"]);
+}
+
+#[test]
+fn flags_after_an_emoji_pair_as_qt_pairs_them() {
+    // Qt's finder pairs regional indicators after an emoji from the second one ("☕🇵🇱" is ☕, 🇵,
+    // 🇱): a part may end between a flag's indicators there, as in the C++.
+    assert_eq!(brulion_qt::graphemes("☕🇵🇱").count(), 3);
+    assert_eq!(split_text("☕🇵🇱", 7), ["☕🇵", "🇱"]);
+    // Elsewhere a flag stays whole.
+    assert_eq!(split_text("a🇵🇱b", 9), ["a", "🇵🇱b"]);
 }

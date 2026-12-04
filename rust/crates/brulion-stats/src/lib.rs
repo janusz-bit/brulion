@@ -30,10 +30,10 @@
 //! # Differences from the C++
 //!
 //! * Text is UTF-8: a lone surrogate cannot reach Rust.
-//! * Grapheme clusters are UAX #29's (`unicode-segmentation`). Found while porting, not copied:
-//!   Qt 6.12's `QTextBoundaryFinder::Grapheme` cuts an emoji in two next to a Devanagari
-//!   consonant, a CR LF there, and a flag after an emoji (see `brulion-qr`), so the C++ counts
-//!   more characters in such text; the oracle's texts leave out Devanagari and flags.
+//! * Grapheme clusters are `brulion_qt::graphemes` (`QTextBoundaryFinder`'s, Qt's pairing of
+//!   regional indicators after an emoji included). Found while porting, not copied: in a text
+//!   with a Devanagari consonant Qt 6.12's finder cuts an emoji in two and a CR LF too (see
+//!   `brulion-qr`), so the C++ counts more characters there; the oracle's texts have none.
 //! * Counts are `usize`.
 
 #![forbid(unsafe_code)]
@@ -45,7 +45,6 @@ use brulion_markdown::{
 };
 use regex::Regex;
 use unicode_general_category::{GeneralCategory as G, get_general_category};
-use unicode_segmentation::UnicodeSegmentation;
 
 /// Reading speed for [`reading_minutes`]: words per minute.
 pub const WORDS_PER_MINUTE: usize = 200;
@@ -376,7 +375,7 @@ pub fn count_plain_text(text: &str) -> TextStats {
         words: count_words(text),
         ..TextStats::default()
     };
-    for g in text.graphemes(true) {
+    for g in brulion_qt::graphemes(text) {
         if matches!(g, "\n" | "\r\n" | "\r") {
             continue;
         }

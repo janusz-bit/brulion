@@ -76,7 +76,6 @@ use brulion_util::strings::utf16_len;
 use brulion_util::unicode::{is_letter_or_number, is_punct, to_lower, to_upper};
 use jiff::civil::DateTime;
 use unicode_properties::{GeneralCategory, GeneralCategoryGroup, UnicodeGeneralCategory};
-use unicode_segmentation::UnicodeSegmentation;
 
 use crate::blockclipboard::strip_inline_markup;
 use crate::cloze::find_clozes;
@@ -309,76 +308,13 @@ const MAX_UNBREAKABLE_CHIP: usize = 32;
 
 // --- Qt helpers -------------------------------------------------------------------------------
 
-/// `QString::toHtmlEscaped`: & < > " escaped.
+/// `QString::toHtmlEscaped` (`brulion-qt`'s).
 fn esc(s: &str) -> String {
-    let mut out = String::with_capacity(s.len() + 8);
-    push_esc(&mut out, s);
-    out
+    brulion_qt::to_html_escaped(s).into_owned()
 }
 
 fn push_esc(out: &mut String, s: &str) {
-    let mut last = 0;
-    for (i, b) in s.bytes().enumerate() {
-        let rep = match b {
-            b'&' => "&amp;",
-            b'<' => "&lt;",
-            b'>' => "&gt;",
-            b'"' => "&quot;",
-            _ => continue,
-        };
-        out.push_str(&s[last..i]);
-        out.push_str(rep);
-        last = i + 1;
-    }
-    out.push_str(&s[last..]);
-}
-
-/// `QString::simplified`: trimmed, every run of white space one space.
-fn simplified(text: &str) -> String {
-    let mut out = String::with_capacity(text.len());
-    for word in text.split_whitespace() {
-        if !out.is_empty() {
-            out.push(' ');
-        }
-        out.push_str(word);
-    }
-    out
-}
-
-/// `QUrl::toPercentEncoding`: UTF-8, everything but ALPHA DIGIT `-._~` as `%XX`.
-fn percent_encoded(s: &str) -> String {
-    const HEX: &[u8; 16] = b"0123456789ABCDEF";
-    let mut out = String::with_capacity(s.len());
-    for b in s.bytes() {
-        if b.is_ascii_alphanumeric() || matches!(b, b'-' | b'.' | b'_' | b'~') {
-            out.push(b as char);
-        } else {
-            out.push('%');
-            out.push(HEX[usize::from(b >> 4)] as char);
-            out.push(HEX[usize::from(b & 15)] as char);
-        }
-    }
-    out
-}
-
-/// `QUrl::fromPercentEncoding`: a `%` and the two bytes after it are one byte, then UTF-8 (lossy).
-fn percent_decoded(s: &str) -> String {
-    let b = s.as_bytes();
-    let mut out = Vec::with_capacity(b.len());
-    // (An invalid digit counts as −1, as Qt's does: such an escape is a byte ≥ 0xF0 that UTF-8
-    // rejects.)
-    let hex = |c: u8| (c as char).to_digit(16).map_or(-1, |d| d as i32);
-    let mut i = 0;
-    while i < b.len() {
-        if b[i] == b'%' && i + 2 < b.len() {
-            out.push(((hex(b[i + 1]) << 4) | hex(b[i + 2])) as u8);
-            i += 3;
-            continue;
-        }
-        out.push(b[i]);
-        i += 1;
-    }
-    String::from_utf8_lossy(&out).into_owned()
+    out.push_str(&brulion_qt::to_html_escaped(s));
 }
 
 /// A character as one QChar sees it: an astral character is a surrogate pair in the C++, whose
@@ -431,7 +367,7 @@ fn elided(text: &str, max: usize) -> String {
     let mut cut = 0;
     let mut units = 0;
     let mut last = 0;
-    for b in qt_grapheme_boundaries(text) {
+    for b in brulion_qt::grapheme_boundaries(text) {
         units += utf16_len(&text[last..b]);
         last = b;
         if units > target {
@@ -441,61 +377,6 @@ fn elided(text: &str, max: usize) -> String {
     }
     let mut out = text[..cut].trim().to_string();
     out.push('…');
-    out
-}
-
-fn is_regional_indicator(c: char) -> bool {
-    ('\u{1F1E6}'..='\u{1F1FF}').contains(&c)
-}
-
-/// Extended_Pictographic (UAX #29), read off the grapheme rules (as `crate::pagelook` does).
-fn is_extended_pictographic(c: char) -> bool {
-    let mut buf = [0u8; 4];
-    let c = c.encode_utf8(&mut buf);
-    format!("{c}\u{200D}{c}").graphemes(true).count() == 1
-        && format!("a{c}").graphemes(true).count() == 2
-}
-
-/// The grapheme boundaries of `text` as `QTextBoundaryFinder` finds them (byte offsets, the end
-/// included): UAX #29, except that a run of regional indicators right after an
-/// Extended_Pictographic character pairs from its second one — Qt's state machine leaves GB12/13
-/// out there: "😀🇵🇱🇩🇪" is 😀, 🇵, 🇱🇩, 🇪.
-fn qt_grapheme_boundaries(text: &str) -> Vec<usize> {
-    let mut out: Vec<usize> = text
-        .grapheme_indices(true)
-        .map(|(i, _)| i)
-        .skip(1)
-        .collect();
-    out.push(text.len());
-    if !text.chars().any(is_regional_indicator) {
-        return out;
-    }
-    // The runs of regional indicators after a pictograph: [start, end).
-    let mut runs = Vec::new();
-    let mut prev: Option<char> = None;
-    let mut run: Option<(usize, bool)> = None;
-    for (i, c) in text
-        .char_indices()
-        .chain(std::iter::once((text.len(), '\0')))
-    {
-        if is_regional_indicator(c) {
-            if run.is_none() {
-                run = Some((i, prev.is_some_and(is_extended_pictographic)));
-            }
-        } else if let Some((start, after_pictograph)) = run.take()
-            && after_pictograph
-        {
-            runs.push((start, i));
-        }
-        prev = Some(c);
-    }
-    for &(start, end) in &runs {
-        // (A regional indicator is four bytes.)
-        out.retain(|&b| b <= start || b >= end);
-        out.extend((start + 4..end).step_by(8));
-    }
-    out.sort_unstable();
-    out.dedup();
     out
 }
 
@@ -648,9 +529,9 @@ fn external_href(url: &str) -> String {
 
 fn fragment(heading: &str, block_id: &str) -> String {
     if !heading.is_empty() {
-        format!("#{}", percent_encoded(heading))
+        format!("#{}", brulion_qt::percent_encoded(heading))
     } else if !block_id.is_empty() {
-        format!("#^{}", percent_encoded(block_id))
+        format!("#^{}", brulion_qt::percent_encoded(block_id))
     } else {
         String::new()
     }
@@ -659,13 +540,13 @@ fn fragment(heading: &str, block_id: &str) -> String {
 fn page_href(target: &str, heading: &str, block_id: &str) -> String {
     format!(
         "page:{}{}",
-        percent_encoded(target),
+        brulion_qt::percent_encoded(target),
         fragment(heading, block_id)
     )
 }
 
 fn tag_href(name: &str) -> String {
-    format!("tag:{}", percent_encoded(name))
+    format!("tag:{}", brulion_qt::percent_encoded(name))
 }
 
 /// What a page link without an alias shows of its target ([`RenderContext::link_title`]).
@@ -729,7 +610,10 @@ fn macro_html(
         MacroViewState::Error => {
             return placeholder(
                 &pal.overdue,
-                &format!("{name}: {}", elided(&simplified(&view.message), 60)),
+                &format!(
+                    "{name}: {}",
+                    elided(&brulion_qt::simplified(&view.message), 60)
+                ),
             );
         }
         MacroViewState::TooMany => {
@@ -758,7 +642,7 @@ fn macro_html(
                 let resolved =
                     p.page.is_empty() || resolve_page.as_ref().is_none_or(|r| r(&p.page).is_some());
                 link(
-                    &format!("page:{}", percent_encoded(&p.page)),
+                    &format!("page:{}", brulion_qt::percent_encoded(&p.page)),
                     if resolved { &pal.link } else { &pal.unresolved },
                     &esc(if p.text.is_empty() { &p.page } else { &p.text }),
                 )
@@ -1400,7 +1284,7 @@ pub fn journal_link_title<'a>(
 
 /// The `part:` URL of part `part` (1-based, a parent part) of the page-link target `target`.
 pub fn link_part_url(target: &str, part: usize) -> String {
-    format!("part:{part}:{}", percent_encoded(target))
+    format!("part:{part}:{}", brulion_qt::percent_encoded(target))
 }
 
 /// A `part:` URL taken apart ([`parse_link_part_url`]).
@@ -1428,7 +1312,7 @@ pub fn parse_link_part_url(url: &str) -> Option<LinkPartUrl> {
         return None;
     }
     let part: usize = digits.parse().ok()?;
-    let target = percent_decoded(&rest[colon + 1..]);
+    let target = brulion_qt::percent_decoded(&rest[colon + 1..]);
     let parts = link_path_parts(&target);
     if part >= parts.len() {
         return None;
@@ -1539,30 +1423,12 @@ fn entity_at(html: &str, at: usize) -> Option<(char, usize)> {
         Some(hex) => (hex, 16),
         None => (number, 10),
     };
-    let code = qt_to_uint(digits, radix)?;
+    let code = brulion_qt::string_to_u32(digits, radix)?;
     if code == 0 || code > 0x10FFFF {
         return None;
     }
     // (A lone surrogate cannot be a Rust char: such an entity stays text.)
     char::from_u32(code).map(|c| (c, end))
-}
-
-/// `QStringView::toUInt(&ok, radix)`: white space around allowed, an optional '+', digits of
-/// the radix (and an optional "0x" with radix 16).
-fn qt_to_uint(s: &str, radix: u32) -> Option<u32> {
-    let s = s.trim();
-    let s = s.strip_prefix('+').unwrap_or(s);
-    let s = if radix == 16 {
-        s.strip_prefix("0x")
-            .or_else(|| s.strip_prefix("0X"))
-            .unwrap_or(s)
-    } else {
-        s
-    };
-    if s.is_empty() || !s.chars().all(|c| c.is_digit(radix)) {
-        return None;
-    }
-    u32::from_str_radix(s, radix).ok()
 }
 
 // --- the renderer -----------------------------------------------------------------------------
@@ -2562,7 +2428,7 @@ impl<'a> InlineRenderer<'a> {
                 && let Some(linked) = &ctx.linked_block_text
                 && let Some(block_text) = linked(&w.target, &w.block_id)
             {
-                let shown = simplified(&strip_inline_markup(&block_text));
+                let shown = brulion_qt::simplified(&strip_inline_markup(&block_text));
                 if !shown.is_empty() {
                     frag_label = elided(&shown, MAX_BLOCK_LINK_TEXT);
                 }
@@ -2896,7 +2762,7 @@ fn dependency_chips(
             chips.push(link_chip(&href, &colors, &format!("⛔ {id}?")));
             continue;
         };
-        let label = simplified(&dep.text);
+        let label = brulion_qt::simplified(&dep.text);
         let shown = if label.is_empty() {
             id.to_string()
         } else {

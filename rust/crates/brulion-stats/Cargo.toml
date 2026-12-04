@@ -9,9 +9,9 @@ publish.workspace = true
 
 [dependencies]
 brulion-markdown = { workspace = true }
+brulion-qt = { workspace = true }
 regex = { workspace = true }
 unicode-general-category = { workspace = true }
-unicode-segmentation = { workspace = true }
 
 [dev-dependencies]
 flate2 = { workspace = true }

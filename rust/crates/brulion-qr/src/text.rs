@@ -3,7 +3,6 @@
 //! the title first — and that text cut into as many codes as it needs when one cannot hold it.
 
 use brulion_markdown::{BlockDocument, BlockKind, PlainTextOptions, blocks_plain_text, top_rows};
-use unicode_segmentation::UnicodeSegmentation;
 
 /// The most codes one text is cut into: a longer text is too long for QR codes.
 pub const MAX_CODES: usize = 20;
@@ -176,7 +175,8 @@ struct Cut {
 /// Every place `text` may be cut, ascending; its end is one, its start is not.
 fn cuts_of(text: &str) -> Vec<Cut> {
     let mut cuts = Vec::new();
-    for (start, cluster) in text.grapheme_indices(true) {
+    let mut start = 0;
+    for cluster in brulion_qt::graphemes(text) {
         // The code points inside the cluster: places of the last resort.
         for (i, _) in cluster.char_indices().skip(1) {
             cuts.push(Cut {
@@ -193,6 +193,7 @@ fn cuts_of(text: &str) -> Vec<Cut> {
             at: start + cluster.len(),
             rank,
         });
+        start += cluster.len();
     }
     cuts
 }

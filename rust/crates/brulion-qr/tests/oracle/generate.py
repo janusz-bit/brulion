@@ -32,10 +32,10 @@ PIECES = ["a", "x", "Ala ma kota. ", "ż", "ą", "zażółć ", "🛒", "☕", "
 
 # Qt 6.12's QTextBoundaryFinder (Grapheme) goes wrong in a text with a Devanagari consonant: it
 # breaks inside surrogate pairs ("😀क": boundaries 1, 2, 3) and between CR and LF ("द\r\n": 1, 2,
-# 3), so the C++ cuts an emoji or a line break in half there; and it pairs regional indicators
-# wrongly after an emoji ("☕🇵🇱": 1, 3, 5 — a flag cut in half). Qt bugs the Rust does not copy
-# (the crate's docs): the texts cut into codes have no Devanagari and no flags.
-INDIC = {"क्ष", "न्‍द", "क्षि", "🇵🇱"}
+# 3), so the C++ cuts an emoji or a line break in half there — a Qt bug the Rust does not copy
+# (the crate's docs): the texts cut into codes have no Devanagari. (Qt's pairing of regional
+# indicators after an emoji, "☕🇵🇱": 1, 3, 5, is copied: brulion_qt::graphemes.)
+INDIC = {"क्ष", "न्‍द", "क्षि"}
 
 
 def text(n, pieces=PIECES):

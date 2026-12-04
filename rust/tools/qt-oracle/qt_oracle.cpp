@@ -37,6 +37,9 @@
 //   strtouint <"base utf8">    QString::toUInt(&ok, base): "OK <n>" or "ERR"
 //   arg <utf8 template\x1fa1[\x1fa2[\x1fa3]]>  template.arg(a1) / .arg(a1, a2) / .arg(a1, a2, a3),
 //                          as hex
+//   htmlescape <utf8>      QString::toHtmlEscaped(), as hex
+//   graphemes <utf8>       QTextBoundaryFinder(Grapheme): the boundaries after the start, UTF-16
+//                          positions joined by spaces
 //   icasestarts|icaseends|icasecontains <utf8 a\nb>  a.startsWith/endsWith/contains(b,
 //                          Qt::CaseInsensitive): "1" or "0"
 #include <QByteArray>
@@ -50,6 +53,7 @@
 #include <QStringList>
 #include <QUrlQuery>
 #include <QStringDecoder>
+#include <QTextBoundaryFinder>
 
 #include <cstdio>
 #include <iostream>
@@ -170,6 +174,15 @@ int main(int argc, char **argv)
                     : mode == "icaseends"        ? a.endsWith(b, Qt::CaseInsensitive)
                                                  : a.contains(b, Qt::CaseInsensitive);
             std::cout << int(r) << "\n";
+        } else if (mode == "htmlescape") {
+            std::cout << hex(QString::fromUtf8(input).toHtmlEscaped().toUtf8()) << "\n";
+        } else if (mode == "graphemes") {
+            const QString t = QString::fromUtf8(input);
+            QTextBoundaryFinder finder(QTextBoundaryFinder::Grapheme, t);
+            std::string out;
+            for (qsizetype at = finder.toNextBoundary(); at > 0; at = finder.toNextBoundary())
+                out += (out.empty() ? "" : " ") + std::to_string(at);
+            std::cout << out << "\n";
         } else if (mode == "arg") {
             const QStringList f = QString::fromUtf8(input).split(QChar(0x1f));
             const QString &t = f.at(0);

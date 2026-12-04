@@ -9,10 +9,11 @@ publish.workspace = true
 
 [dependencies]
 brulion-markdown = { workspace = true }
+brulion-qt = { workspace = true }
 qrcodegen = { workspace = true }
-unicode-segmentation = { workspace = true }
 
 [dev-dependencies]
+unicode-segmentation = { workspace = true }
 flate2 = { workspace = true }
 proptest = { workspace = true }
 sha2 = { workspace = true }
