@@ -568,13 +568,6 @@ FocusScope {
                 onMenuClicked: drawer.open()
                 onPaletteRequested: shell.openPalette("")
                 onSwitcherRequested: shell.openSwitcher("")
-                // On a phone a block still edited with the keyboard hidden (its toolbar docked on
-                // the bottom navigation) is ended first, as a tab's view change ends it.
-                onCaptureRequested: {
-                    if (Theme.narrow)
-                        shell.routeView.endEditing()
-                    shell.openCapture()
-                }
                 onNewPageRequested: shell.openNewPage("")
                 onRenameRequested: (path) => shell.openRename(path, false)
                 onDeleteRequested: (path) => shell.confirmDelete(path)
@@ -675,15 +668,6 @@ FocusScope {
                 Behavior on opacity { NumberAnimation { duration: Theme.durationFast; easing.type: Theme.easing } }
                 Layout.fillWidth: true
                 bottomInset: shell.navigationBar
-                // The new look's capture button (its end): as the top bar's +, in Code mode a new
-                // conversation (the palette's "New thread"; no project yet: the projects to add one).
-                onCaptureRequested: {
-                    shell.routeView.endEditing()
-                    if (AppSettings.appMode !== "code")
-                        shell.openCapture()
-                    else if (!CommandModel.run("code.newThread"))
-                        AppController.navigate({ view: "code" })
-                }
             }
         }
 

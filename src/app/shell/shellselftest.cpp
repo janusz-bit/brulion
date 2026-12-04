@@ -10914,15 +10914,13 @@ void checkTrayCalendar(QQuickWindow *window, AppController *app, const Check &ch
 ///     navigation makes way while it is up, the view ends at its top, toasts and a bottom sheet
 ///     (quick capture) sit above it. Editing without the keyboard (none came up: a hardware one):
 ///     the bottom navigation is back and the editing toolbar docks right on it (also with a system
-///     navigation bar under it), toasts show at the top, away from the line being written, the
-///     navigation's "+ Note" stays under the toolbar; the keyboard sliding in leaves the navigation under it until it
+///     navigation bar under it), toasts show at the top, away from the line being written; the keyboard sliding in leaves the navigation under it until it
 ///     covers it (the toolbar never drops first), sliding away uncovers it again, the toolbar
 ///     following the keyboard's top down to the navigation, and once it is gone the toolbar goes
 ///     with it while the editing goes on; a keyboard shorter than the navigation
 ///     takes its place but leaves the toolbar where it was; a browser's keyboard (the page resized
 ///     for it: no overlap, still settling) takes the navigation away at once; a tap on a navigation
-///     tab while editing opens that view and the editing ends, a tap on "+ Note" ends the
-///     editing and opens quick capture. A settings field that gets the
+///     tab while editing opens that view and the editing ends. A settings field that gets the
 ///     focus is scrolled above the keyboard; on a wide touch window a page in the side panel docks
 ///     its toolbar on the keyboard too.
 void checkKeyboard(QQmlApplicationEngine *engine, QQuickWindow *window, AppController *app, const Check &check)
@@ -11015,13 +11013,6 @@ void checkKeyboard(QQmlApplicationEngine *engine, QQuickWindow *window, AppContr
     // navigation is back, the toolbar docks right on it.
     const QString guide = u"Witaj w Brulionie.md"_s;
     QQuickItem *shellItem = appShell(window);
-    // Quick capture's + on the top bar (it was the bottom navigation's "+ Note" up to 0.13).
-    QQuickItem *captureButton = window->findChild<QQuickItem *>(u"shellCaptureButton"_s);
-    const auto captureOnTop = [&] {
-        return captureButton && captureButton->isVisible()
-               && captureButton->mapToScene(QPointF(0, captureButton->height())).y()
-                          < nav->mapToScene(QPointF(0, 0)).y() / 4;
-    };
     const auto navTop = [&] { return nav->mapToScene(QPointF(0, 0)).y(); };
     const auto navAtBottom = [&] { return nav->isVisible() && near(navTop() + nav->height(), window->height()); };
     QQuickItem *editor = nullptr;
@@ -11047,8 +11038,7 @@ void checkKeyboard(QQmlApplicationEngine *engine, QQuickWindow *window, AppContr
         // (Laid out with the shell's next polish.)
         check(waitFor([&] { return slot && near(slotBottom(), navTop()); }),
               "the docked toolbar sits right on the bottom navigation");
-        check(waitFor([&] { return !room->isVisible(); }) && captureOnTop(),
-              "no keyboard's room under the navigation; + is on the top bar");
+        check(waitFor([&] { return !room->isVisible(); }), "no keyboard's room under the navigation");
         auto *theme = engine->singletonInstance<QObject *>("Brulion", "Theme");
         check(theme
                       && near(shellItem->property("toastClearance").toReal(),
@@ -11191,29 +11181,8 @@ void checkKeyboard(QQmlApplicationEngine *engine, QQuickWindow *window, AppContr
         insets->setProperty("simulated", 0);
 
         QMetaObject::invokeMethod(page, "stopEditing");
-        check(waitFor([&] { return !editor->property("toolbarVisible").toBool() && navAtBottom(); })
-                      && captureOnTop(),
-              "editing stops: the toolbar goes, the bottom navigation stays, + on the top bar");
-
-        // The top bar's + while editing without the keyboard: the editing ends (nothing
-        // written), quick capture opens.
-        {
-            const QString unchanged = app->workspace()->readFile(guide);
-            editLastRow();
-            check(waitFor([&] { return editor->property("toolbarVisible").toBool() && navAtBottom() && captureOnTop(); }),
-                  "editing again, the keyboard hidden: + is on the top bar");
-            if (captureButton)
-                tapOrClick(window, pointIn(captureButton), touchRun());
-            check(waitFor([&] {
-                      return capture->property("opened").toBool() && !editor->property("toolbarVisible").toBool()
-                             && page->property("editingRow").toInt() < 0;
-                  }),
-                  "a tap on + while editing ends the editing and opens quick capture");
-            sendKey(window, Qt::Key_Escape);
-            check(waitFor([&] { return !capture->property("visible").toBool(); })
-                          && app->workspace()->readFile(guide) == unchanged,
-                  "quick capture closes, the guide is left as it was");
-        }
+        check(waitFor([&] { return !editor->property("toolbarVisible").toBool() && navAtBottom(); }),
+              "editing stops: the toolbar goes, the bottom navigation stays");
 
         // A tap on a navigation tab while editing without the keyboard: that view opens, the
         // editing ends with the page (nothing written).
@@ -11883,23 +11852,11 @@ void checkAppearance(QQmlApplicationEngine *engine, QQuickWindow *window, AppCon
     }
     closeMenus(window);
 
-    // The quick note button.
-    check(activate(shownItem(u"captureButtonSetting"_s)) && waitFor([&] { return !settings->captureButtonShown(); }),
-          "the quick note button can be switched off");
     if (narrow) {
         app->navigate({{u"view"_s, u"journals"_s}});
-        auto *capture = window->findChild<QQuickItem *>(u"shellCaptureButton"_s);
-        check(capture && waitFor([&] { return app->currentView() == u"journals"; }) && !capture->isVisible(),
-              "switched off, the quick note button is not shown");
-        settings->setCaptureButtonShown(true);
-        QQuickItem *topBar = window->findChild<QQuickItem *>(u"shellTopBar"_s);
-        // (Laid out with the bar's next polish.)
-        check(capture && topBar && waitFor([&] {
-                  return capture->isVisible() && capture->width() > 0
-                         && capture->mapToScene(QPointF(0, capture->height())).y()
-                                    <= topBar->mapToScene(QPointF(0, topBar->height())).y() + 1;
-              }),
-              "switched on again, it is back on the top bar");
+        check(waitFor([&] { return app->currentView() == u"journals"; })
+                      && !window->findChild<QQuickItem *>(u"shellCaptureButton"_s),
+              "no quick capture + on the top bar (the palette and Ctrl+Shift+N have it)");
         // Larger text (Appearance → Text size: Larger): the current view's name in its pill stays
         // whole (the other items are icons; the pill takes the room they leave).
         QQuickItem *bar = window->findChild<QQuickItem *>(u"shellBottomNav"_s);
@@ -11928,33 +11885,19 @@ void checkAppearance(QQmlApplicationEngine *engine, QQuickWindow *window, AppCon
         settings->setFontScale(scale);
 
         // The new look's nav pill (docs/ATRAMENT.md "The shell in the new look", steps 2 and 3):
-        // the person's own tabs keep their first four (Graph picked above); the capture button at
-        // the pill's end, not on the top bar, opens quick capture. Never chosen: Dziennik, Zadania,
-        // Szukaj, Agenci; Agenci opens Code mode and is current there, where the capture button
-        // starts a new conversation; a view of the notebook leaves Code mode.
+        // the person's own tabs keep their first four (Graph picked above). Never chosen: Dziennik,
+        // Zadania, Szukaj, Agenci; Agenci opens Code mode and is current there; a view of the
+        // notebook leaves Code mode.
         {
             const QStringList tabs = settings->bottomNavTabs();
             settings->setNewLook(true);
             app->navigate({{u"view"_s, u"journals"_s}});
-            QQuickItem *pillCapture = nullptr;
             check(waitFor([&] {
-                      pillCapture = shownItem(u"bottomNavCapture"_s);
-                      return pillCapture && app->currentView() == u"journals" && !capture->isVisible();
+                      return app->currentView() == u"journals" && shownItem(u"bottomNav_graph"_s)
+                             && !findShownNamed(window->contentItem(), u"bottomNav_calendar"_s)
+                             && !findShownNamed(window->contentItem(), u"bottomNav_code"_s);
                   }),
-                  "the new look: the capture button at the pill's end, none on the top bar");
-            check(shownItem(u"bottomNav_graph"_s) && !findShownNamed(window->contentItem(), u"bottomNav_calendar"_s)
-                          && !findShownNamed(window->contentItem(), u"bottomNav_code"_s),
                   "a person's own tabs: their first four");
-            QObject *quickCapture = nullptr;
-            check(pillCapture && activate(pillCapture) && waitFor([&] {
-                      quickCapture = window->findChild<QObject *>(u"shellCapture"_s);
-                      return quickCapture && quickCapture->property("opened").toBool();
-                  }),
-                  "the capture button opens quick capture");
-            if (quickCapture && quickCapture->property("visible").toBool()) {
-                QMetaObject::invokeMethod(quickCapture, "close");
-                waitFor([&] { return !quickCapture->property("visible").toBool(); });
-            }
             settings->setBottomNavTabs(AppSettings::defaultBottomNavTabs());
             QQuickItem *agents = nullptr;
             check(waitFor([&] {
@@ -11979,14 +11922,6 @@ void checkAppearance(QQmlApplicationEngine *engine, QQuickWindow *window, AppCon
                   "Settings opened in Code mode: Agenci is not the pill's current tab");
             app->navigate({{u"view"_s, u"code"_s}});
             waitFor([&] { return app->currentView() == u"code"_s; });
-            const QString newConversation = QCoreApplication::translate("ShellBottomNav", "New conversation");
-            pillCapture = shownItem(u"bottomNavCapture"_s);
-            check(bar && bar->property("captureLabel").toString() == newConversation && pillCapture
-                          && activate(pillCapture) && waitFor([&] {
-                                 return app->currentView() == u"code"_s && settings->appMode() == u"code"_s;
-                             })
-                          && !(quickCapture && quickCapture->property("visible").toBool()),
-                  "in Code mode the capture button is a new conversation");
             // One bar: a thread's composer (a new one's too) takes the bottom, the pill hides.
             const QVariantMap codeRoute = app->currentRoute();
             const bool threadOpen =
@@ -11999,10 +11934,6 @@ void checkAppearance(QQmlApplicationEngine *engine, QQuickWindow *window, AppCon
                   "a view of the notebook in the pill leaves Code mode");
             settings->setNewLook(false);
             settings->setBottomNavTabs(tabs);
-            check(waitFor([&] {
-                      return capture->isVisible() && !findShownNamed(window->contentItem(), u"bottomNavCapture"_s);
-                  }),
-                  "the old look: the + on the top bar again, none in the bar");
         }
         app->navigate({{u"view"_s, u"settings"_s}, {u"section"_s, u"appearance"_s}});
     }
@@ -12123,7 +12054,6 @@ void checkAppearance(QQmlApplicationEngine *engine, QQuickWindow *window, AppCon
 
     settings->setSidebarHidden({});
     settings->setBottomNavTabs({});
-    settings->setCaptureButtonShown(true);
     settings->setCustomAccent(QString());
     closeMenus(window);
     app->goHome();

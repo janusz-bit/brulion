@@ -271,7 +271,7 @@ components — no Material/Fusion look, so all targets look identical.
     page “…”", and last "Search the notes for “…”" (the search view with the query); a query starting
     with ">" turns to the command palette with the rest typed), the AI assistant's ✨ (while it is
     on: "Extensions" → "AI" below), Reading mode (the eye, on pages and
-    the journal: "Reading mode" below), Quick capture, side panel toggle
+    the journal: "Reading mode" below), side panel toggle
     and **More** (⋯; ⋮ on phones). More: a row of the page's actions as icons with short
     names (Favorite — the star tinted when the page is one —, Rename, Move, History; a daily
     note has no Rename nor Move); **Mode**, a segmented switch Document | Outline | Source
@@ -327,10 +327,10 @@ components — no Material/Fusion look, so all targets look identical.
   UI mode (`Theme.touchUi`), not the pointer: a mouse or touchpad in a touch UI (a narrow window
   on a laptop with a touch screen, Android with a mouse) gets the 24 px strip too, outside a
   touch UI it is Qt's default (the start-drag distance); the top bar keeps ☰, back, title,
-  **+** (quick capture; off in Settings → Appearance → Layout, capture stays in the palette and
-  under Ctrl+Shift+N), Search only while the bottom navigation has no Search tab, and More (⋮, a
+  Search only while the bottom navigation has no Search tab, and More (⋮, a
   sheet: its "Reading mode" and "Show side panel" items are the narrow window's — the bar stays
-  to the notebook, the title, + and ⋮).
+  to the notebook, the title and ⋮). Quick capture has no button (it was the top bar's + up to
+  0.36): the palette, Ctrl+Shift+N, the launcher's shortcuts and tiles, the tray.
   The drawer's button (`topBarMenu`, "Menu") is the notebook's round mark (`BAvatar`, its first
   letter), as an account's picture in a chat app; it always comes first, in the same place whatever
   the view, the history or the keyboard;
@@ -357,8 +357,7 @@ components — no Material/Fusion look, so all targets look identical.
   navigation makes way while the on-screen
   keyboard is up — when the keyboard goes while the editing goes on, it comes back (the editing
   toolbar goes with the keyboard); a tap on one of its tabs then opens that view, the editing
-  ends as when leaving the page, and the top bar's + ends the editing (the view's
-  `endEditing()`, as the toolbar's "Hide keyboard") before quick capture opens —, and for the drawing editor's
+  ends as when leaving the page —, and for the drawing editor's
   tool bar, which takes its place ("On-screen keyboard"). The Android back key /
   gesture walks back
   through the history; the app closes only from the home view. Before that it peels what the
@@ -795,8 +794,7 @@ everything near the bottom, the same way on Android, in the browser and with a s
   `tst_shell_qml` (the bottom navigation, the view's end, quick capture at the top staying put
   while the keyboard changes and goes, a toast; editing with the
   keyboard never up (a hardware one): the bottom navigation shown and the docked toolbar right on it, also over a
-  system navigation bar — the shell's `SafeArea.additionalMargins` —, + on the top bar, a
-  tap on it ending the editing and opening quick capture;
+  system navigation bar — the shell's `SafeArea.additionalMargins` —;
   the keyboard sliding in frame by frame leaving the navigation under it until covered, sliding
   away uncovering it and taking the toolbar with it once gone, a keyboard shorter than the navigation leaving the toolbar where it was,
   a browser's keyboard — viewport samples, the page resized — taking it at

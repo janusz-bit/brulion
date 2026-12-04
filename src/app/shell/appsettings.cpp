@@ -63,7 +63,6 @@ constexpr auto kRailOrder = "ui/rail/order"_L1;
 constexpr auto kLayoutFollowsNotebook = "ui/layout/followNotebook"_L1;
 constexpr auto kTabBar = "ui/tabs/bar"_L1;
 constexpr auto kMoreHidden = "ui/more/hidden"_L1;
-constexpr auto kCaptureButton = "ui/captureButton"_L1;
 constexpr auto kRailExpands = "ui/rail/expands"_L1;
 constexpr auto kNewLook = "ui/newLook"_L1;
 constexpr auto kOutlineStyle = "ui/outlineStyle"_L1;
@@ -1599,17 +1598,6 @@ QString AppSettings::aiKey() const
     const QString key = in.open(QIODevice::ReadOnly) ? QString::fromUtf8(in.readAll()).trimmed() : QString();
     m_aiKeySecret.reset(key);
     return key;
-}
-
-bool AppSettings::captureButtonShown() const
-{
-    return m_settings->value(kCaptureButton, true).toBool();
-}
-
-void AppSettings::setCaptureButtonShown(bool on)
-{
-    if (store(kCaptureButton, on, captureButtonShown()))
-        Q_EMIT captureButtonShownChanged();
 }
 
 bool AppSettings::railExpands() const

@@ -66,8 +66,8 @@ below 720 px wide the phone's pill replaces the rail.
   one or two actions, ⋮. No search field: search is a destination.
 * **Pill** (floating, 12 px above the gesture inset): four destinations with icons **and** names —
   Dziennik, Zadania, Szukaj, Agenci by default (each slot chosen in Settings → Appearance → Layout
-  from Dziennik, Kalendarz, Zadania, Szukaj, Agenci, Nawyki, Strony, Tagi, Graf) — and the coral
-  **capture button** attached at its end. The current destination a Layer 4 capsule. An agent
+  from Dziennik, Kalendarz, Zadania, Szukaj, Agenci, Nawyki, Strony, Tagi, Graf). No capture
+  button at its end (the author dropped it on 2026-12-04, with the top bar's +). The current destination a Layer 4 capsule. An agent
   waiting puts a violet dot on Agenci.
 * **One bar at the bottom:** the pill, or — with the keyboard up — the editing toolbar docked on the
   keyboard, or a sheet's own row of actions; never two of them, never under the gesture bar. A
@@ -90,7 +90,7 @@ critique.md`, its P-tags).
 * Older days quieter: their headings in ink muted, their bodies unchanged.
 * **The margin** beside every day: its ticks for that day's blocks (DESIGN.md "The margin").
 * Bottom of the stream: "Przejdź do dnia…" and the count of days with notes (as today).
-* Phone: the pill's capture button writes into today; today's head line as above.
+* Phone: today's head line as above.
 
 ### Page
 
@@ -211,7 +211,7 @@ mode" → "Notes in Agenci".)
 
 ### Quick capture (phone)
 
-* The capture button opens a **bottom sheet** with the keyboard: the field (multi-line), and on
+* Quick capture (the palette, the launcher's "Quick note" shortcut or tile) opens a **bottom sheet** with the keyboard: the field (multi-line), and on
   the keyboard's edge **one row**: "Kiedy?" (Dziś, Jutro, Wybierz…), "Przypomnij", "#", the target
   page as a chip, and "Zapisz" (coral) at its right in thumb reach (P1). Natural dates still work in
   the text; the chips write the syntax so nobody has to learn it.
@@ -227,8 +227,8 @@ mode" → "Notes in Agenci".)
 
 Each flow names its taps; the target is fewer than today, with no dead end.
 
-1. **Quick note from the phone** (today 4–5 taps with the "+" at the top right): the pill's capture
-   → type → "Zapisz" (2 taps). With a time: capture → type → "Jutro" chip → "Zapisz" (3). The note
+1. **Quick note from the phone**: the launcher's "Quick note" shortcut or Quick Settings tile
+   → type → "Zapisz". With a time: capture → type → "Jutro" chip → "Zapisz". The note
    lands in today's journal; a toast offers "Otwórz" and "Cofnij".
 2. **Writing the journal:** the journal opens on today with the caret ready on the desktop (Enter
    on the last block), the margin's coral dot follows the edited block; on the phone a tap on the
@@ -305,12 +305,12 @@ detailed mockups in `design/remake/detail/`, and adds the view's goldens in both
 | Code mode files and diff | file viewer, diff, terminal | the paper and night code palettes, the diff's green and crimson, the terminal docked under the thread |
 | The chat | AI chat, Code threads' transcript and composer | one thread layout for both, the work-log line, approval and change cards, selectable messages, the composer above the gesture inset with one row of chips, the model chooser |
 | Settings | Settings | two columns, the menu-sheet rows, Wygląd's new rows |
-| The shell | rail, page tree, tabs, inspector, status bar, pill, drawers, palette, toasts | Agenci as a destination, counters and the Agenci section in the tree, the inspector's segments, the status bar's items, the phone's pill with names and the capture button, one bar at the bottom |
+| The shell | rail, page tree, tabs, inspector, status bar, pill, drawers, palette, toasts | Agenci as a destination, counters and the Agenci section in the tree, the inspector's segments, the status bar's items, the phone's pill with names, one bar at the bottom |
 | Stream 7 views | All pages, Tags, Graph, media, Bases, canvas, drawings, file viewers | the system folders' names, one-row filters, the graph's labels inside the view |
 | Extension views (stream 8) | `brulion.view` / `brulion.ui` pages | the elements in the new tokens (they read the same looks), the gym, flashcards and habits as their pages move |
 
 The shell is Atrament's last stream; until it lands, the shell's structural changes that the
-phone needs most (the pill with names and the capture button, one bar at the bottom, Agenci as a
+phone needs most (the pill with names, one bar at the bottom, Agenci as a
 destination) change the QML shell in place behind "Nowy wygląd", the smallest edits that give the
 behaviour, and move with the shell stream later.
 
@@ -318,12 +318,13 @@ behaviour, and move with the shell stream later.
 
 * **Agenci is one destination** for the AI chat and Code mode, on the desktop's rail as on the
   phone's pill: Code mode no longer swaps the rail.
-* **The pill's default four:** Dziennik, Zadania, Szukaj, Agenci, then the capture button;
+* **The pill's default four:** Dziennik, Zadania, Szukaj, Agenci;
   Kalendarz leaves the default set (reached from the journal's day heading and the drawer); the
   slots stay configurable.
-* **Swiping a task row** (Jutro / Usuń) is new; on the phone the pill's "+" replaces the Tasks
-  view's "Add a task" field.
-* **On the Agenci tab the "+" becomes "Nowa rozmowa"**: one primary action, not two.
+* **Swiping a task row** (Jutro / Usuń) is new; the Tasks view keeps its "Add a task" field on
+  the phone too (the pill's "+", which was to replace it, was dropped on 2026-12-04).
+* **No capture "+" at all** (2026-12-04): neither the top bar's nor the pill's; on the Agenci tab
+  "Nowa rozmowa" is the sidebar's.
 * **"Linie" is an option** (Styl konspektu: Kropki | Linie); dots stay the default.
 
 ## Open questions

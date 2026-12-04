@@ -218,10 +218,10 @@ Item {
         if (test.at() && DevTools.newLook !== true)
             test.check(Theme.newLook === false, "the new look switched on and off while the view lives")
         // A phone in the new look (docs/REDESIGN.md "Tasks", the remake's phone-capture/tasks mockup):
-        // no add field (the pill's "+" adds), one row of chips fading at its edge, the text filter
+        // the add field above the list, one row of chips fading at its edge, the text filter
         // behind a magnifier that opens it.
         if (test.phoneLook && test.at()) {
-            test.check(test.hiddenNamed("tasksQuickAdd"), "no add field above the list: the pill's + adds")
+            test.check(test.shownNamed("tasksQuickAdd"), "the add field above the list")
             test.check(test.hiddenNamed("tasksFilterField"), "the text filter closed")
             test.check(test.shownNamed("tasksChipsFade"), "the row of chips fades at its edge")
             test.tapNamed("tasksSearchButton")

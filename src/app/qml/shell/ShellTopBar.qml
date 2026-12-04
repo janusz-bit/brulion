@@ -7,12 +7,12 @@ import Brulion
 // ShellTopBar — the bar above the current view: the drawer button (narrow; wide windows leave room
 // for the page panel's button of AppShell, which never moves), back/forward, the title
 // (a breadcrumb for pages in folders and for All pages in a folder), search, command palette,
-// reading mode, quick capture, side panel toggle and the "more" menu with page actions (Move to…, Show in
+// reading mode, side panel toggle and the "more" menu with page actions (Move to…, Show in
 // tree among them). On narrow windows it keeps only what fits a phone: the drawer button ☰,
 // always first (the same place whatever the view, the keyboard or the history), back (with
 // history, and not on Android, whose back key / gesture walks the same history: `systemBack`),
 // the title, the AI assistant's ✨ (while it is on: AppSettings.assistantEnabled), the reading
-// mode's book (pages and the journal), quick capture + (AppSettings.captureButtonShown), search
+// mode's book (pages and the journal), search
 // only while the bottom navigation has no Search tab (so the two bars never repeat a button), and
 // the menu. The ✨'s menu talks to the assistant (src/core/extensions/builtin/asystent.luau) in the
 // AI chat (ChatView, route "chat"): a new conversation about the page on screen (in the journal's
@@ -64,7 +64,6 @@ Rectangle {
     signal paletteRequested()
     /// The search field: the page switcher (pages, "> " for the commands, the notes' text).
     signal switcherRequested()
-    signal captureRequested()
     signal newPageRequested()
     signal renameRequested(string path)
     signal deleteRequested(string path)
@@ -397,17 +396,6 @@ Rectangle {
             Accessible.checkable: true
             Accessible.checked: checked
             onClicked: AppSettings.readingMode = !AppSettings.readingMode
-        }
-        // Quick capture (a note into today's journal): always on wide windows; on phones unless
-        // switched off (Settings → Appearance → Layout; capture stays in the palette and under
-        // Ctrl+Shift+N) — the new look's phone has it at the pill's end instead (ShellBottomNav).
-        BIconButton {
-            objectName: "shellCaptureButton"
-            visible: !Theme.narrow || (AppSettings.captureButtonShown && !Theme.newLook)
-            iconName: "plus"
-            label: qsTr("Quick capture")
-            shortcut: ShortcutMap.sequences["capture"] || ""
-            onClicked: bar.captureRequested()
         }
         BIconButton {
             visible: !Theme.narrow

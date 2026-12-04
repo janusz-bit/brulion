@@ -1525,21 +1525,16 @@ Item {
         return out
     }
     /// The Layout group's rows (appearanceSection's second group).
-    /// The bottom navigation's and the quick note button's places, by the look (the new look's phone:
-    /// the pill's first four, its end — docs/ATRAMENT.md "The shell in the new look").
+    /// The bottom navigation's places, by the look (the new look's phone: the pill's first four —
+    /// docs/ATRAMENT.md "The shell in the new look").
     function bottomNavText(): string {
         return Theme.newLook ? qsTr("The views at the bottom of narrow windows and phones: the first four chosen here; never chosen, Journal, Tasks, Search and Agents.")
                              : qsTr("The five views at the bottom of narrow windows and phones.")
-    }
-    function captureButtonText(): string {
-        return Theme.newLook ? qsTr("The + button at the end of the bar at the bottom of narrow windows and phones. Quick capture stays in the command palette and under Ctrl+Shift+N.")
-                             : qsTr("The + button in the top bar of narrow windows and phones. Quick capture stays in the command palette and under Ctrl+Shift+N.")
     }
     function layoutRows(): list<var> {
         const sections = root.sectionItems()
         const slots = root.navSlotItems()
         const bottomNavText = root.bottomNavText()
-        const captureText = root.captureButtonText()
         const followWords = Workspace.notebookLayout !== ""
                             ? qsTr("The layout written in the notebook's settings note (a brulion-layout block) is used here, also when it changes.")
                             : qsTr("When the notebook's settings note has a layout (a brulion-layout block), it is used here, also when it changes.")
@@ -1565,9 +1560,6 @@ Item {
             rows = Js.appended(rows, { key: "railExpands", kind: "switch", title: qsTr("Names beside the views' icons"),
                                        description: qsTr("The rail of views at the window's edge widens with their names when the pointer rests on it. Off: the names show in tooltips."),
                                        on: AppSettings.railExpands })
-        rows = Js.appended(rows, { key: "captureButtonShown", kind: "switch", title: qsTr("Quick note button"),
-                                   description: captureText,
-                                   on: AppSettings.captureButtonShown })
         return rows
     }
     function appearanceRows(): list<var> {
@@ -2774,13 +2766,6 @@ Item {
                     description: qsTr("The rail of views at the window's edge widens with their names when the pointer rests on it. Off: the names show in tooltips.")
                     checked: AppSettings.railExpands
                     onToggled: AppSettings.railExpands = checked
-                }
-                SettingSwitch {
-                    objectName: "captureButtonSetting"
-                    text: qsTr("Quick note button")
-                    description: root.captureButtonText()
-                    checked: AppSettings.captureButtonShown
-                    onToggled: AppSettings.captureButtonShown = checked
                 }
             }
         }

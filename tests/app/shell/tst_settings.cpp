@@ -3,7 +3,7 @@
 // folder of each notebook: keyed by the notebook folder's id, the folder proposed for a notebook,
 // folders another notebook syncs with, switching sync off everywhere, and the settings of 0.3.0
 // and older going to the notebook they belong to; the appearance settings (accent, backgrounds,
-// font families, line spacing, density, sidebar entries, bottom navigation, capture button).
+// font families, line spacing, density, sidebar entries, bottom navigation).
 #include "appsettings.h"
 #include "workspacesync.h"
 
@@ -164,7 +164,6 @@ private Q_SLOTS:
         QCOMPARE(s.sidebarSections(), (QStringList{u"pages"_s, u"favorites"_s, u"recent"_s}));
         QCOMPARE(s.bottomNavTabs(),
                  (QStringList{u"journals"_s, u"allPages"_s, u"search"_s, u"tasks"_s, u"calendar"_s}));
-        QVERIFY(s.captureButtonShown());
         QVERIFY(s.railExpands()); // the rail's names under the pointer (docs/UI.md "Sidebar")
         QVERIFY(!s.taskStatusHistory()); // docs/SYNTAX.md §5: off by default
         QVERIFY(!s.followsOutsideLinks()); // a planted link to ~/Documents is no notebook folder
@@ -533,7 +532,6 @@ private Q_SLOTS:
             s.setDensity(u"compact"_s);
             s.setSidebarHidden({u"graph"_s});
             s.setBottomNavTabs({u"tags"_s, u"journals"_s, u"graph"_s, u"allPages"_s});
-            s.setCaptureButtonShown(false);
             QSignalSpy rail(&s, &AppSettings::railExpandsChanged);
             s.setRailExpands(false);
             s.setRailExpands(false); // unchanged: no second signal
@@ -573,7 +571,6 @@ private Q_SLOTS:
         QCOMPARE(s.sidebarHidden(), QStringList{u"graph"_s}); // one entry: a plain string in the file
         // Four views (as the four slots of 0.13 stored them): the fifth from the default order.
         QCOMPARE(s.bottomNavTabs(), (QStringList{u"tags"_s, u"journals"_s, u"graph"_s, u"allPages"_s, u"search"_s}));
-        QVERIFY(!s.captureButtonShown());
         QVERIFY(!s.railExpands());
     }
 
@@ -932,7 +929,7 @@ private Q_SLOTS:
         s.setBottomNavTab(5, u"tags"_s);  // no such slot
         s.setBottomNavTab(-1, u"tags"_s);
         s.setBottomNavTab(1, u"menu"_s);  // the drawer is the top bar's ☰, not a view
-        s.setBottomNavTab(1, u"capture"_s); // quick capture is the top bar's +, not a view
+        s.setBottomNavTab(1, u"capture"_s); // quick capture is not a view
         s.setBottomNavTab(1, u"kalendarz"_s);
         s.setBottomNavTab(2, u"search"_s); // there already
         QCOMPARE(s.bottomNavTabs(),
@@ -953,7 +950,6 @@ private Q_SLOTS:
         s.setInterfaceScale(1.5);
         s.setEditorFont(u"serif"_s);
         s.setEditorFontSize(20);
-        s.setCaptureButtonShown(false);
         s.setRailExpands(false);
         s.setOutlineStyle(u"lines"_s);
         QSignalSpy accent(&s, &AppSettings::accentChanged);
@@ -972,7 +968,6 @@ private Q_SLOTS:
         QCOMPARE(s.interfaceScale(), 0.0); // "Automatic"
         QCOMPARE(s.editorFont(), u"sans"_s);
         QCOMPARE(s.editorFontSize(), 16);
-        QVERIFY(!s.captureButtonShown());
         QVERIFY(!s.railExpands()); // the layout stays
         QCOMPARE(s.outlineStyle(), u"dots"_s);
         QCOMPARE(s.sidebarHidden(), QStringList{u"recent"_s});
