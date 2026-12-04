@@ -786,6 +786,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "brulion-encryption"
+version = "0.36.8"
+dependencies = [
+ "brulion-crypto",
+ "brulion-markdown",
+ "brulion-qtjson",
+ "brulion-util",
+ "flate2",
+ "proptest",
+ "sha2",
+ "zeroize",
+]
+
+[[package]]
 name = "brulion-fsrsfit"
 version = "0.36.8"
 dependencies = [
