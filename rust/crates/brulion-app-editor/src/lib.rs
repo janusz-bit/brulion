@@ -8,6 +8,7 @@
 
 #![forbid(unsafe_code)]
 
+pub mod blockmove;
 pub mod inputrules;
 pub mod sourceinputrules;
 pub mod undostack;
