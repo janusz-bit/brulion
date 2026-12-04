@@ -118,7 +118,7 @@ QStringList diskFiles(const QString &root)
     while (it.hasNext()) {
         const QString abs = it.next();
         QFile file(abs);
-        file.open(QIODevice::ReadOnly);
+        (void)file.open(QIODevice::ReadOnly);
         out.append(abs.sliced(root.size() + 1) + u'=' + hashOf(file.readAll()));
     }
     out.sort();
