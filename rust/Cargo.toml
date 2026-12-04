@@ -33,6 +33,22 @@ serde_json = "1"
 unicode-normalization = "0.1.26"
 unicode-segmentation = "1.13"
 unicode-properties = { version = "0.1.5", default-features = false, features = ["general-category"] }
+# Cryptography (brulion-crypto): RustCrypto, constant-time, no C.
+aes = { version = "0.8.4", features = ["zeroize"] }
+aes-siv = { version = "0.7.0", default-features = false, features = ["alloc"] }
+cmac = { version = "0.7.2", features = ["zeroize"] }
+getrandom = "0.3.4"
+ghash = { version = "0.5.1", features = ["zeroize"] }
+hkdf = "0.12.4"
+hmac = "0.12.1"
+pbkdf2 = { version = "0.12.2", default-features = false, features = ["hmac"] }
+sha2 = "0.10.9"
+subtle = "2.6.1"
+zeroize = "1.8.1"
+# Text
+unicode-general-category = "1.0.0"
+# Tests
+quick-xml = "0.37.5"
 
 [workspace.lints.rust]
 unsafe_code = "forbid"
@@ -52,5 +68,12 @@ panic = "abort"
 # The calc evaluator bounds its recursion by depth, sized (like the C++, calc/calc.h) for optimised
 # frames: about 1 MiB at the limits. Unoptimised frames are several times larger and overflow a
 # test thread's 2 MiB stack, so debug builds optimise brulion-calc a little too.
-[profile.dev.package.brulion-calc]
-opt-level = 1
+# The ciphers and hashes optimised in debug builds too: the tests run PBKDF2 with 210 000 rounds.
+[profile.dev.package]
+brulion-calc = { opt-level = 1 }
+aes = { opt-level = 3 }
+ghash = { opt-level = 3 }
+polyval = { opt-level = 3 }
+sha2 = { opt-level = 3 }
+hmac = { opt-level = 3 }
+pbkdf2 = { opt-level = 3 }

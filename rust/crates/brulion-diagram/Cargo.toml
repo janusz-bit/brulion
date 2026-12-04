@@ -1,0 +1,20 @@
+[package]
+name = "brulion-diagram"
+description = "Mermaid diagrams drawn by Brulion's own parser and layout: flowcharts, sequence diagrams, pie charts, their SVG (src/core/diagram)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+regex = { workspace = true }
+unicode-general-category = { workspace = true }
+
+[dev-dependencies]
+brulion-crypto = { path = "../brulion-crypto" }
+proptest = { workspace = true }
+quick-xml = { workspace = true }
+
+[lints]
+workspace = true

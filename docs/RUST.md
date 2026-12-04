@@ -339,6 +339,23 @@ The terminal's throughput, C++ -O2 against Rust's release profile on the same wo
 | coloured Polish output | 10.0 | 152.6 | 89.3 | 66 | 112 | 0.59 |
 | full-screen redraws | 10.0 | 113.6 | 78.1 | 88 | 128 | 0.69 |
 | plain ASCII log | 10.0 | 149.0 | 76.9 | 67 | 130 | 0.52 |
+Ported before the bridge (tests: the C++ test functions and `_data()` rows ported, of all; every
+crate's documentation lists where it matches Qt's behaviour on purpose and how it differs):
+
+| Crate | Tests ported | Known differences |
+|---|---|---|
+| `brulion-crypto` | 25 of 26 functions, 84 of 84 rows, + property tests | RustCrypto instead of BearSSL (GCM composed from `aes` + `ghash` for IVs of any length); text is UTF-8, so a lone surrogate is the facade's U+FFFD; SHA-2/HMAC states inside RustCrypto are not wiped; `wipe(QString &)`/`wipe(QByteArray &)` and their test have no counterpart |
+| `brulion-applock` | 13 of 13 functions, 14 of 14 rows, + property tests | none |
+| `brulion-fsrsfit` | 19 of 19 functions, 14 of 14 rows, + property tests (the simulations use the same mt19937 streams) | none; PCRE2's ASCII `\s`/`\d`, its `$` before a final newline and `QDate`'s Julian days matched and pinned |
+| `brulion-syntax` | 6 of 6 functions, 41 of 41 rows, + property tests | positions are UTF-8 byte offsets (R5); a lone surrogate is the facade's U+FFFD |
+| `brulion-uilayout` | 6 of 6 functions, 8 of 8 rows, + property tests | none (`QString::trimmed()` = `str::trim()`, pinned) |
+| `brulion-qtjson` (shared: `QJsonDocument`'s reader and writer) | 1236 documents read and written byte for byte as Qt 6.12 does (a fixture from `rust/tools/qt-oracle`), + API and property tests | `QJsonParseError::offset` not kept; `QString::fromUtf8()` drops a string's leading U+FEFF, matched |
+| `brulion-appupdate` | 7 of 7 functions, 35 of 35 rows (the checker's three as its I/O-free state machine fed the server's replies, R7), + property tests | the check is a state machine (request out, reply in) instead of a `QNetworkAccessManager` |
+| `brulion-webhook` | 11 of 11 functions, 39 of 39 rows, + Qt-specific and property tests | none: the JSON body indented by `brulion-qtjson`, `QStringDecoder`'s skipped byte order mark and `QString::fromUtf8()`'s matched (checked against the Qt oracle) |
+| `brulion-tailscale` | 18 of 19 functions, 49 of 49 rows (the LocalAPI client over a fake tailscaled behind the lent socket and a fake program), + 372 addresses read as `QHostAddress` reads them (Qt oracle fixture), + property tests | the LocalAPI client is blocking over lent `LocalSocket`/`Spawner`/`Environment` traits (R7) instead of `QLocalSocket`/`QProcess`; `deletedMidQuestion` has no counterpart (the host owns the thread); `QHostAddress` ported with its `inet_aton` IPv4 and IPv6 form; a cut that would split a surrogate pair drops it |
+| `brulion-docscan` | 18 of 18 functions, 18 of 18 rows, + property tests; the C++ module run on the same 21 synthetic photos gave the same corners (to 17 digits), straightened pages and looks (pixel hashes), and the same PDF bytes (`tests/qt_scan.pdf`) | none; `QByteArray::number(v, 'f', 2)`'s ties away from zero matched; `order_corners` sorts stably (differs only for a corner given twice) |
+| `brulion-diagram` | 30 of 30 functions (21 + 9 of `tst_diagram_layout`), 191 of 191 rows (175 + 16; the 14 shapes of `outlines`), + property tests; kind, error and SVG (both palettes) of 2880 sources (every string of the C++ tests, alone and after each header, and seeded generated diagrams) are the C++ module's to the byte (`tests/qt_oracle.txt`, hashes of the C++ output) | none known; PCRE2's ASCII classes, UTF-16 counts and cuts, `QChar`'s one-unit tests, `QString::number`/`toDouble`/`toInt` matched and pinned; categories from Unicode 16 (Qt's tables may differ for characters assigned since); the layout test's random charts come from another generator |
+| `brulion-gitcli` (the parsers of `gitcli.h`; the `QProcess` client, checkpoints and `tst_gitcli_repo` not yet) | 50 of 50 functions, 270 of 270 rows of `tst_gitcli`, + property tests; 5049 inputs (the C++ tests' and mutations of them, garbage included) answered as the C++ module answers them (`tests/qt_oracle.txt`, hashes of the C++ answers) | messages for the user are the English source text (the bridge translates); local clone sources read as on Linux (`QDir`, `QUrl::toLocalFile()`), a file: URL's IPv6/IDN host not normalised as QUrl does; hunk numbers wrap as the C++ ints do; `QString::fromUtf8()`'s one U+FFFD per bad byte, PCRE2's ASCII `\s` and `$` before a final newline matched |
 
 ## Rules while the move runs
 
