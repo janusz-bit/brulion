@@ -4,6 +4,8 @@
 { lib }:
 let
   crates = builtins.attrNames (builtins.readDir ../rust/crates);
-  atrament = map (name: ../rust/crates + "/${name}") (builtins.filter (lib.hasPrefix "atrament-") crates);
+  atrament = map (name: ../rust/crates + "/${name}") (
+    builtins.filter (lib.hasPrefix "atrament-") crates
+  );
 in
 lib.fileset.difference ../rust (lib.fileset.unions ([ ../rust/atrament ] ++ atrament))
