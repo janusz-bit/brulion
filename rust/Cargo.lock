@@ -281,6 +281,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "brulion-secretdrop"
+version = "0.36.8"
+dependencies = [
+ "brulion-log",
+ "brulion-util",
+]
+
+[[package]]
 name = "brulion-syntax"
 version = "0.36.8"
 dependencies = [
