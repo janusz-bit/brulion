@@ -179,10 +179,13 @@ Rectangle {
         }
     }
     readonly property list<var> atramentItems: nav.usesAtrament ? nav.viewItems(0) : nav.noRows
-    // (Agenci's route is Code mode's: the route switches the mode, AppController.)
+    // (Agenci's route is Code mode's: the route switches the mode, AppController — where Agenci was
+    // left, as the rail's Agents: AppController.agentsHome().)
     function openView(id: string, current: bool): void {
         if (id === "journals" && current)
             AppController.openToday()
+        else if (id === "code" && !current)
+            AppController.navigate(AppController.agentsHome())
         else
             AppController.navigate({ view: id })
     }

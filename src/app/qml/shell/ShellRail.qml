@@ -362,6 +362,9 @@ Item {
                         selected: rail.routeView === "code"
                         onClicked: {
                             AppSettings.appMode = "code"
+                            // (Already Code mode — Settings opened from it —: where Agenci was left too.)
+                            if (AppController.currentView !== "code")
+                                AppController.navigate(AppController.agentsHome())
                             rail.navigated()
                         }
                     }

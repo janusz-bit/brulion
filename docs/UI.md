@@ -1481,7 +1481,7 @@ mode (`AppSettings.appMode`: "notes" | "code") switches on the rail's first butt
 `code` icon in Notes mode, `notebook-pen` in Code mode; "Code mode" / "Notes mode", in the drawer
 "Code" / "Notes"; in the new look none: Agenci, `railAgents`, after the views opens Code mode and
 is selected there, the views staying in both modes — one clicked in Code mode goes back to Notes
-mode; Agenci opens where it was left — the thread shown there last, `code/lastThread`, while its page
+mode; Agenci (the rail's, the phone's pill's) opens where it was left — the thread shown there last, `code/lastThread`, while its page
 is there, else a new thread of the last project used or the first project (`AppController.agentsHome()`;
 a notes conversation only when there is no project or it was the last thread) —; its panel is named
 Agents, its one main action "New thread in <project>" — "New conversation" in Notes —,
