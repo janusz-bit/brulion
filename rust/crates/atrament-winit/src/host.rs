@@ -39,6 +39,14 @@ use winit::window::{CursorIcon, ResizeDirection, Window as OsWindow, WindowId};
 
 use crate::clipboard::Clipboards;
 
+/// AccessKit's adapter for a window: accesskit_winit's (AT-SPI, UIA, NSAccessibility, the web's
+/// none), on Android AccessKit's own on AtramentActivity's view (accesskit_winit's needs
+/// GameActivity's).
+#[cfg(not(target_os = "android"))]
+type A11yAdapter = accesskit_winit::Adapter;
+#[cfg(target_os = "android")]
+type A11yAdapter = accesskit_android::InjectingAdapter;
+
 use crate::ime;
 use crate::keys;
 
@@ -88,6 +96,8 @@ pub enum UserEvent {
     Wake,
     AccessKit(accesskit_winit::Event),
     Desktop(Appearance, TitleBarButtons),
+    /// A file picker's answer from its thread (the portal's): its request's id, the paths.
+    Picked(u64, Vec<String>),
 }
 
 /// The desktop's look and title-bar layout (the portal's on Linux), shared by the windows.
@@ -110,6 +120,26 @@ struct WinitPlatform {
     timers: RefCell<BTreeMap<(Instant, TaskId), ()>>,
     clipboards: Clipboards,
     proxy: EventLoopProxy<UserEvent>,
+    /// AtramentActivity (none on a plain NativeActivity: the app's memory for a clipboard).
+    #[cfg(target_os = "android")]
+    android: Option<Rc<crate::android::Jni>>,
+    /// The file pickers asked for, by their request's id.
+    #[cfg_attr(
+        not(any(freedesktop, target_os = "android", target_arch = "wasm32")),
+        allow(dead_code)
+    )]
+    picks: RefCell<std::collections::HashMap<u64, atrament_ui::platform::Answer<Vec<String>>>>,
+    #[cfg_attr(
+        not(any(freedesktop, target_os = "android", target_arch = "wasm32")),
+        allow(dead_code)
+    )]
+    next_pick: Cell<u64>,
+    /// The page's event queue (the textarea's: a picker's answer joins it), once there is a page.
+    #[cfg(target_arch = "wasm32")]
+    web_push: RefCell<Option<crate::web::WebPush>>,
+    /// Itself (an answer that comes later posts its task through it).
+    #[cfg(target_arch = "wasm32")]
+    me: RefCell<std::rc::Weak<WinitPlatform>>,
 }
 
 impl Platform for WinitPlatform {
@@ -131,9 +161,17 @@ impl Platform for WinitPlatform {
         self.start.elapsed()
     }
     fn write_clipboard(&self, text: &str) {
+        #[cfg(target_os = "android")]
+        if let Some(j) = &self.android {
+            return j.write_clipboard(text);
+        }
         self.clipboards.write(text, false);
     }
     fn read_clipboard(&self) -> Option<String> {
+        #[cfg(target_os = "android")]
+        if let Some(j) = &self.android {
+            return j.read_clipboard();
+        }
         self.clipboards.read(false)
     }
     fn write_primary_selection(&self, text: &str) {
@@ -147,11 +185,96 @@ impl Platform for WinitPlatform {
         return crate::desktop::open_url(url);
         #[cfg(windows)]
         return crate::windows::open_url(url);
-        #[cfg(not(any(freedesktop, windows)))]
+        #[cfg(target_os = "android")]
+        return self.android.as_ref().is_some_and(|j| j.open_url(url));
+        #[cfg(not(any(freedesktop, windows, target_os = "android")))]
         {
             let _ = url;
             false
         }
+    }
+    #[cfg(target_os = "android")]
+    fn share(&self, request: &atrament_ui::platform::ShareRequest) -> bool {
+        self.android.as_ref().is_some_and(|j| {
+            j.share(
+                &request.title,
+                &request.text,
+                &request.mime_type,
+                &request.files,
+            )
+        })
+    }
+    #[cfg(target_os = "android")]
+    fn pick_files(
+        &self,
+        request: &atrament_ui::platform::FilePickRequest,
+        answer: atrament_ui::platform::Answer<Vec<String>>,
+    ) -> bool {
+        use atrament_ui::platform::FilePickKind;
+        let Some(j) = &self.android else {
+            return false;
+        };
+        let id = self.next_pick.get();
+        self.next_pick.set(id + 1);
+        let kind = match request.kind {
+            FilePickKind::OpenFile => 0,
+            FilePickKind::OpenFiles => 1,
+            FilePickKind::OpenFolder => 2,
+            FilePickKind::SaveFile => 3,
+        };
+        if !j.pick_files(id, kind, &request.mime_types, &request.suggested_name) {
+            return false;
+        }
+        self.picks.borrow_mut().insert(id, answer);
+        true
+    }
+    /// The portal's FileChooser, on a thread of its own (the call lasts as long as the dialog).
+    #[cfg(freedesktop)]
+    fn pick_files(
+        &self,
+        request: &atrament_ui::platform::FilePickRequest,
+        answer: atrament_ui::platform::Answer<Vec<String>>,
+    ) -> bool {
+        if !atrament_freedesktop::portal_available("") {
+            return false;
+        }
+        let id = self.next_pick.get();
+        self.next_pick.set(id + 1);
+        let (request, proxy) = (request.clone(), self.proxy.clone());
+        let token = format!("atrament{}_{id}", std::process::id());
+        let spawned = std::thread::Builder::new()
+            .name("atrament-file-chooser".into())
+            .spawn(move || {
+                let chosen = atrament_freedesktop::pick_files_portal("", "", &request, &token);
+                let _ = proxy.send_event(UserEvent::Picked(id, chosen.unwrap_or_default()));
+            });
+        if spawned.is_err() {
+            return false;
+        }
+        self.picks.borrow_mut().insert(id, answer);
+        true
+    }
+    /// Windows' file dialog, on a thread of its own (modal: it runs its own message loop).
+    #[cfg(windows)]
+    fn pick_files(
+        &self,
+        request: &atrament_ui::platform::FilePickRequest,
+        answer: atrament_ui::platform::Answer<Vec<String>>,
+    ) -> bool {
+        let id = self.next_pick.get();
+        self.next_pick.set(id + 1);
+        let (request, proxy) = (request.clone(), self.proxy.clone());
+        let spawned = std::thread::Builder::new()
+            .name("atrament-file-dialog".into())
+            .spawn(move || {
+                let chosen = crate::windows::pick_files(&request).unwrap_or_default();
+                let _ = proxy.send_event(UserEvent::Picked(id, chosen));
+            });
+        if spawned.is_err() {
+            return false;
+        }
+        self.picks.borrow_mut().insert(id, answer);
+        true
     }
     #[cfg(windows)]
     fn double_click_interval(&self) -> Duration {
@@ -159,6 +282,54 @@ impl Platform for WinitPlatform {
     }
     fn image_decoder(&self) -> Option<Arc<dyn ImageDecoder>> {
         Some(Arc::new(atrament_image::Decoder))
+    }
+    /// The browser decodes (createImageBitmap: GIF, AVIF, BMP besides PNG, JPEG and WebP), the
+    /// own decoder where it cannot.
+    #[cfg(target_arch = "wasm32")]
+    fn decodes_image_format(&self, format: &str) -> bool {
+        matches!(
+            format,
+            "png" | "jpg" | "jpeg" | "webp" | "gif" | "avif" | "bmp" | "ico" | "svg"
+        )
+    }
+    #[cfg(target_arch = "wasm32")]
+    fn decode_image_async(
+        &self,
+        bytes: &[u8],
+        max_side: i32,
+        answer: atrament_ui::platform::Answer<Option<atrament_ui::platform::DecodedImage>>,
+    ) {
+        let bytes = bytes.to_vec();
+        let me = self.me.borrow().clone();
+        wasm_bindgen_futures::spawn_local(async move {
+            let decoded = match crate::web::decode_image(&bytes, max_side).await {
+                Some(d) => Some(d),
+                None => atrament_image::Decoder.decode(&bytes, max_side),
+            };
+            if let Some(p) = me.upgrade() {
+                answer.send(decoded, &*p);
+            }
+        });
+    }
+    #[cfg(target_arch = "wasm32")]
+    fn pick_files(
+        &self,
+        request: &atrament_ui::platform::FilePickRequest,
+        answer: atrament_ui::platform::Answer<Vec<String>>,
+    ) -> bool {
+        let Some(options) = crate::webinput::file_input_options(request) else {
+            return false;
+        };
+        let Some(push) = self.web_push.borrow().clone() else {
+            return false;
+        };
+        let id = self.next_pick.get();
+        self.next_pick.set(id + 1);
+        if !crate::web::pick_files(&options, id, push) {
+            return false;
+        }
+        self.picks.borrow_mut().insert(id, answer);
+        true
     }
 }
 
@@ -171,6 +342,49 @@ struct Gpu {
     paths: Atlas,
 }
 
+/// The window drawn by the CPU renderer (atrament-raster, byte for byte the C++'s) and presented
+/// through softbuffer: where no GPU adapter exists (a VM, a remote X session, a broken driver) or
+/// when asked (`ATRAMENT_RENDERER=cpu`).
+#[cfg(not(target_arch = "wasm32"))]
+struct Cpu {
+    surface: softbuffer::Surface<Arc<OsWindow>, Arc<OsWindow>>,
+    raster: RasterRenderer,
+    target: RasterTarget,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn make_cpu(os: Arc<OsWindow>) -> Option<Cpu> {
+    let context = softbuffer::Context::new(os.clone()).ok()?;
+    let surface = softbuffer::Surface::new(&context, os).ok()?;
+    Some(Cpu {
+        surface,
+        raster: RasterRenderer::new(),
+        target: RasterTarget::new(1, 1),
+    })
+}
+
+/// Whether the GPU is skipped (`ATRAMENT_RENDERER=cpu`).
+#[cfg(not(target_arch = "wasm32"))]
+fn cpu_asked() -> bool {
+    std::env::var("ATRAMENT_RENDERER").is_ok_and(|v| v == "cpu")
+}
+
+/// The window's GPU, else its CPU presenter (natively).
+#[cfg(not(target_arch = "wasm32"))]
+fn make_presenter(os: &Arc<OsWindow>) -> (Option<Gpu>, Option<Cpu>) {
+    let gpu = if cpu_asked() {
+        None
+    } else {
+        pollster::block_on(make_gpu(os.clone()))
+    };
+    let cpu = if gpu.is_none() {
+        make_cpu(os.clone())
+    } else {
+        None
+    };
+    (gpu, cpu)
+}
+
 type Report = Rc<RefCell<Option<Result<String, String>>>>;
 
 /// A winit window as Atrament's platform window.
@@ -180,11 +394,17 @@ struct HostWindow {
     title: String,
     /// None until the device is ready (at once natively; the web's adapter answers later).
     gpu: Rc<RefCell<Option<Gpu>>>,
-    adapter: Rc<RefCell<Option<accesskit_winit::Adapter>>>,
+    /// The CPU presenter where there is no GPU.
+    #[cfg(not(target_arch = "wasm32"))]
+    cpu: Rc<RefCell<Option<Cpu>>>,
+    adapter: Rc<RefCell<Option<A11yAdapter>>>,
     check: Option<Report>,
     cursor: CursorStyle,
     decorations: Decorations,
     desktop: Rc<RefCell<DesktopSettings>>,
+    /// The page's hidden DOM of the semantic tree (no AccessKit adapter for the browser).
+    #[cfg(target_arch = "wasm32")]
+    web_a11y: Option<(Rc<crate::web::WebA11y>, web_sys::Element)>,
 }
 
 fn cursor_icon(c: CursorStyle) -> CursorIcon {
@@ -201,6 +421,67 @@ fn cursor_icon(c: CursorStyle) -> CursorIcon {
         CursorStyle::ResizeRow => CursorIcon::RowResize,
         CursorStyle::NotAllowed => CursorIcon::NotAllowed,
         CursorStyle::Wait => CursorIcon::Wait,
+    }
+}
+
+impl HostWindow {
+    /// The frame drawn by the CPU into softbuffer's buffer (0RGB words). The check reads the
+    /// window back where softbuffer can (X11) and compares it with what was drawn.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn present_cpu(&self, cpu: &mut Cpu, scene: &Scene, atlas: &mut Atlas) {
+        use std::num::NonZeroU32;
+        let size = self.os.inner_size();
+        let (w, h) = (size.width.max(1), size.height.max(1));
+        let (Some(nw), Some(nh)) = (NonZeroU32::new(w), NonZeroU32::new(h)) else {
+            return;
+        };
+        if cpu.surface.resize(nw, nh).is_err() {
+            return;
+        }
+        if cpu.target.width != w as i32 || cpu.target.height != h as i32 {
+            cpu.target.resize(w as i32, h as i32);
+        }
+        cpu.raster
+            .render_target(scene, atlas, &mut cpu.target, WHITE, None);
+        let Ok(mut buffer) = cpu.surface.buffer_mut() else {
+            return;
+        };
+        for (out, p) in buffer.iter_mut().zip(&cpu.target.pixels) {
+            *out = u32::from(p.r) << 16 | u32::from(p.g) << 8 | u32::from(p.b);
+        }
+        self.os.pre_present_notify();
+        if buffer.present().is_err() {
+            return;
+        }
+        if let Some(report) = &self.check
+            && report.borrow().is_none()
+        {
+            let back = match cpu.surface.fetch() {
+                Ok(words) => {
+                    let largest = words
+                        .iter()
+                        .zip(&cpu.target.pixels)
+                        .flat_map(|(&wd, p)| {
+                            let (r, g, b) = ((wd >> 16) as u8, (wd >> 8) as u8, wd as u8);
+                            [(r, p.r), (g, p.g), (b, p.b)].map(|(x, y)| x.abs_diff(y))
+                        })
+                        .max()
+                        .unwrap_or(0);
+                    (
+                        largest,
+                        format!("read back from the window: largest difference {largest}"),
+                    )
+                }
+                Err(_) => (0, "presented (no read-back here)".to_string()),
+            };
+            let line = format!(
+                "{w}×{h} at scale {} on the CPU (softbuffer): {} primitives; {}",
+                self.os.scale_factor(),
+                scene.len(),
+                back.1
+            );
+            *report.borrow_mut() = Some(if back.0 == 0 { Ok(line) } else { Err(line) });
+        }
     }
 }
 
@@ -226,6 +507,10 @@ impl PlatformWindow for HostWindow {
         let size = self.os.inner_size();
         let mut slot = self.gpu.borrow_mut();
         let Some(gpu) = slot.as_mut() else {
+            #[cfg(not(target_arch = "wasm32"))]
+            if let Some(cpu) = self.cpu.borrow_mut().as_mut() {
+                self.present_cpu(cpu, scene, atlas);
+            }
             // (The device comes later: it asks for a frame then.)
             return;
         };
@@ -349,6 +634,17 @@ impl PlatformWindow for HostWindow {
         self.desktop.borrow().buttons.clone()
     }
     fn accessibility_changed(&mut self, _events: &[AccessibilityEvent], tree: &AccessibilityTree) {
+        #[cfg(target_arch = "wasm32")]
+        if let Some((a, area)) = &self.web_a11y {
+            use winit::platform::web::WindowExtWebSys;
+            let canvas = self.os.canvas().map(web_sys::Element::from);
+            a.update(
+                &crate::webaccessibility::dom_rows(tree),
+                canvas.as_ref(),
+                Some(area),
+            );
+            return;
+        }
         let scale = self.os.scale_factor() as f32;
         let title = &self.title;
         if let Some(adapter) = self.adapter.borrow_mut().as_mut() {
@@ -365,13 +661,24 @@ struct Shared {
     os: Arc<OsWindow>,
     /// The window's GPU (dropped while the app is suspended: Android takes the surface away).
     gpu: Rc<RefCell<Option<Gpu>>>,
-    adapter: Rc<RefCell<Option<accesskit_winit::Adapter>>>,
+    #[cfg(not(target_arch = "wasm32"))]
+    cpu: Rc<RefCell<Option<Cpu>>>,
+    /// (Android's adapter sees no window events: only the window's half uses it there.)
+    #[cfg_attr(target_os = "android", allow(dead_code))]
+    adapter: Rc<RefCell<Option<A11yAdapter>>>,
     mouse: Point,
     pressed: Option<AButton>,
     modifiers: ModifiersState,
     last_click: Option<(Instant, Point, AButton, u32)>,
     touch: Option<u64>,
     ime: ime::ImeState,
+    /// Files another app drags over the window (winit's file drops: X11's XDND, Windows' OLE),
+    /// and those dropped, given to the app at the turn's end (winit tells them one by one).
+    hovered_files: Vec<String>,
+    dropped_files: Vec<String>,
+    /// Wayland's text input of the host's own (winit's lacks the surrounding text).
+    #[cfg(freedesktop)]
+    text_input: Option<crate::textinput::WaylandTextInput>,
 }
 
 type Build = Box<dyn FnOnce(&mut App) -> AnyView>;
@@ -391,6 +698,22 @@ struct Host {
     /// The page's hidden textarea (the web's keyboard and input method while a field has focus).
     #[cfg(target_arch = "wasm32")]
     web_text: Option<crate::web::WebText>,
+    #[cfg(target_arch = "wasm32")]
+    web_a11y: Option<Rc<crate::web::WebA11y>>,
+    /// Android's input method: what AtramentView's editable holds, the last of its edits seen,
+    /// the editor told (inputType, imeOptions; none: no field).
+    #[cfg(target_os = "android")]
+    android_ime: AndroidIme,
+}
+
+#[cfg(target_os = "android")]
+#[derive(Default)]
+struct AndroidIme {
+    told: Option<crate::androidime::ImeMirror>,
+    serial: i32,
+    /// The version of the last text sent (a restart's).
+    version: i32,
+    editor: Option<(i32, i32)>,
 }
 
 fn button(b: MouseButton) -> Option<AButton> {
@@ -452,10 +775,16 @@ impl Host {
             self.web_text = crate::web::WebText::new(canvas, move || {
                 let _ = proxy.send_event(UserEvent::Wake);
             });
+            *self.platform.web_push.borrow_mut() = self.web_text.as_ref().map(|t| t.pusher());
+            self.web_a11y = self
+                .web_text
+                .as_ref()
+                .and_then(|t| crate::web::WebA11y::new(t.pusher()))
+                .map(Rc::new);
         }
         self.platform.clipboards.attach(&os);
-        // AccessKit's adapter before the window is shown (accesskit_winit's rule). (On Android it
-        // needs GameActivity's view; the NativeActivity build has none.)
+        // AccessKit's adapter before the window is shown (accesskit_winit's rule). (On Android
+        // AccessKit's delegate on AtramentActivity's view.)
         #[cfg(not(target_os = "android"))]
         let adapter = Some(accesskit_winit::Adapter::with_event_loop_proxy(
             event_loop,
@@ -463,18 +792,33 @@ impl Host {
             self.proxy.clone(),
         ));
         #[cfg(target_os = "android")]
-        let adapter: Option<accesskit_winit::Adapter> = None;
+        let adapter = self.platform.android.as_ref().and_then(|j| {
+            let handler = AndroidA11y {
+                proxy: self.proxy.clone(),
+                window: os.id(),
+            };
+            j.with_view(|env, view| {
+                accesskit_android::InjectingAdapter::new(env, view, handler.clone(), handler)
+            })
+        });
         let adapter = Rc::new(RefCell::new(adapter));
         os.set_visible(true);
         let gpu: Rc<RefCell<Option<Gpu>>> = Rc::default();
-        let ready = make_gpu(os.clone());
+        #[cfg(not(target_arch = "wasm32"))]
+        let cpu: Rc<RefCell<Option<Cpu>>> = Rc::default();
         #[cfg(not(target_arch = "wasm32"))]
         {
-            *gpu.borrow_mut() =
-                Some(pollster::block_on(ready).expect("a GPU device for the window"));
+            let (g, c) = make_presenter(&os);
+            assert!(
+                g.is_some() || c.is_some(),
+                "neither a GPU device nor a CPU presenter for the window"
+            );
+            *gpu.borrow_mut() = g;
+            *cpu.borrow_mut() = c;
         }
         #[cfg(target_arch = "wasm32")]
         {
+            let ready = make_gpu(os.clone());
             let (slot, os) = (gpu.clone(), os.clone());
             wasm_bindgen_futures::spawn_local(async move {
                 let made = ready.await;
@@ -490,16 +834,26 @@ impl Host {
             });
         }
         let window_gpu = gpu.clone();
+        #[cfg(not(target_arch = "wasm32"))]
+        let window_cpu = cpu.clone();
         let window = HostWindow {
             os: os.clone(),
             title: self.options.title.clone(),
             gpu,
+            #[cfg(not(target_arch = "wasm32"))]
+            cpu,
             adapter: adapter.clone(),
             check: (self.options.check || self.options.report_to.is_some())
                 .then(|| self.report.clone()),
             cursor: CursorStyle::Arrow,
             decorations,
             desktop: self.desktop.clone(),
+            #[cfg(target_arch = "wasm32")]
+            web_a11y: self.web_a11y.clone().zip(
+                self.web_text
+                    .as_ref()
+                    .map(|t| web_sys::Element::from(t.area().clone())),
+            ),
         };
         let id = self.app.open_window(Box::new(window), root);
         self.windows.push((
@@ -508,16 +862,26 @@ impl Host {
                 id,
                 os: os.clone(),
                 gpu: window_gpu,
+                #[cfg(not(target_arch = "wasm32"))]
+                cpu: window_cpu,
                 adapter,
                 mouse: pt(-1e9, -1e9),
                 pressed: None,
                 modifiers: ModifiersState::empty(),
                 last_click: None,
                 touch: None,
+                hovered_files: Vec::new(),
+                dropped_files: Vec::new(),
                 ime: ime::ImeState {
                     allowed: false,
                     purpose: atrament_ui::platform::InputPurpose::Text,
                     cursor_area: None,
+                },
+                #[cfg(freedesktop)]
+                text_input: if std::env::var_os("ATRAMENT_WINIT_IME").is_some() {
+                    None
+                } else {
+                    crate::textinput::WaylandTextInput::new(&os)
                 },
             },
         ));
@@ -565,6 +929,16 @@ impl Host {
         #[cfg(target_arch = "wasm32")]
         {
             self.sync_web_text(id);
+            return;
+        }
+        #[cfg(target_os = "android")]
+        {
+            self.sync_android_ime(id, false);
+            return;
+        }
+        #[cfg(freedesktop)]
+        if self.shared(id).is_some_and(|s| s.text_input.is_some()) {
+            self.sync_text_input(id);
             return;
         }
         #[allow(unreachable_code)]
@@ -727,9 +1101,259 @@ impl Host {
                         atrament_ui::Keystroke::parse("ctrl-v").unwrap_or_default(),
                     );
                 }
+                WebEvent::Picked { id: pick, urls } => {
+                    let answer = self.platform.picks.borrow_mut().remove(&pick);
+                    if let Some(answer) = answer {
+                        answer.send(urls, &*self.platform);
+                    }
+                }
+                WebEvent::A11yEnable => {
+                    self.app.update_window(aid, |w, _| {
+                        w.set_accessibility_enabled(true);
+                        w.refresh();
+                    });
+                }
+                WebEvent::A11yAction { id: node, focus } => {
+                    let Some(node) = crate::webaccessibility::node_id_from_dom(&node) else {
+                        continue;
+                    };
+                    let action = if focus {
+                        atrament_ui::AccessibilityAction::Focus
+                    } else {
+                        atrament_ui::AccessibilityAction::Click
+                    };
+                    self.app.update_window(aid, |w, cx| {
+                        w.perform_accessibility_action(
+                            node,
+                            &atrament_ui::AccessibilityActionRequest::new(action),
+                            cx,
+                        )
+                    });
+                }
             }
         }
         self.update_ime(id);
+    }
+
+    /// AtramentView's editable told the focused field (what differs from what it holds), the
+    /// editor turned on or off; `show`: the keyboard shown again (a tap on the field).
+    #[cfg(target_os = "android")]
+    fn sync_android_ime(&mut self, id: WindowId, show: bool) {
+        use crate::androidime::{self, ImeSync};
+        use crate::webinput::byte_to_utf16;
+        let Some(j) = self.platform.android.clone() else {
+            return;
+        };
+        let Some(aid) = self.shared(id).map(|s| s.id) else {
+            return;
+        };
+        let state = ime::ime_state(&mut self.app, aid);
+        let told = self.android_ime.told.clone();
+        let now = if state.allowed {
+            self.app
+                .update_window(aid, |w, cx| {
+                    androidime::take_mirror(w, cx, told.as_ref(), 4096)
+                })
+                .flatten()
+        } else {
+            None
+        };
+        let serial = self.android_ime.serial;
+        let mut version = self.android_ime.version;
+        let mut send = |m: &androidime::ImeMirror, restart: bool| {
+            let u = |b: usize| byte_to_utf16(&m.text, b) as i32;
+            let c = m.composing.map_or((-1, -1), |(a, b)| (u(a), u(b)));
+            if restart {
+                version = version.wrapping_add(1);
+            }
+            let sel = (u(m.selection.0), u(m.selection.1));
+            j.set_text_state(&m.text, sel, c, restart, serial, version);
+        };
+        match androidime::sync(told.as_ref(), now.as_ref()) {
+            ImeSync::None => {}
+            ImeSync::Selection(m) => send(&m, false),
+            ImeSync::Restart(m) => send(&m, true),
+            ImeSync::Off => {}
+        }
+        self.android_ime.version = version;
+        self.android_ime.told = now;
+        let editor = state
+            .allowed
+            .then(|| androidime::editor_info(state.purpose));
+        if editor != self.android_ime.editor || (show && editor.is_some()) {
+            let (t, o) = editor.unwrap_or((0, 0));
+            j.set_editor(t, o);
+            self.android_ime.editor = editor;
+        }
+    }
+
+    /// What AtramentActivity sent: the input method's edits, the pickers' answers.
+    #[cfg(target_os = "android")]
+    fn android_events(&mut self) {
+        use crate::android::AndroidEvent;
+        use crate::webinput::utf16_to_byte;
+        let Some((id, aid)) = self.windows.clone_ids().first().copied() else {
+            return;
+        };
+        for e in crate::android::take_events() {
+            match e {
+                AndroidEvent::Edited {
+                    text,
+                    selection,
+                    composing,
+                    serial,
+                    version,
+                } => {
+                    self.android_ime.serial = serial;
+                    let Some(before) = self.android_ime.told.clone() else {
+                        continue;
+                    };
+                    if version != self.android_ime.version {
+                        // Made on text the app has changed since (its restart crossed the edit):
+                        // the field's text wins, the editable is told it again.
+                        self.android_ime.told = None;
+                        continue;
+                    }
+                    let b = |u: i32| utf16_to_byte(&text, u.max(0) as usize);
+                    let comp = (composing.0 >= 0 && composing.1 >= 0)
+                        .then(|| (b(composing.0), b(composing.1)));
+                    let after = before.edited(&text, (b(selection.0), b(selection.1)), comp);
+                    let a = after.clone();
+                    self.app.update_window(aid, move |w, cx| {
+                        crate::androidime::apply_edit(w, cx, &before, &a)
+                    });
+                    self.android_ime.told = Some(after);
+                }
+                AndroidEvent::Key(k) => {
+                    if let Some(k) = atrament_ui::Keystroke::parse(&k) {
+                        self.dispatch(
+                            id,
+                            PlatformInput::KeyDown(atrament_ui::KeyDownEvent {
+                                keystroke: k.clone(),
+                                is_repeat: false,
+                            }),
+                        );
+                        self.dispatch(
+                            id,
+                            PlatformInput::KeyUp(atrament_ui::KeyUpEvent { keystroke: k }),
+                        );
+                    }
+                }
+                AndroidEvent::Picked { id: pick, uris } => {
+                    let answer = self.platform.picks.borrow_mut().remove(&pick);
+                    if let Some(answer) = answer {
+                        answer.send(uris, &*self.platform);
+                    }
+                }
+            }
+        }
+        self.update_ime(id);
+    }
+
+    /// The host's Wayland text input told the focused element's state (`textinput.rs`).
+    #[cfg(freedesktop)]
+    fn sync_text_input(&mut self, id: WindowId) {
+        let Some(aid) = self.shared(id).map(|s| s.id) else {
+            return;
+        };
+        let ime = ime::ime_state(&mut self.app, aid);
+        let surrounding = if ime.allowed {
+            self.app
+                .update_window(aid, |w, cx| crate::imeedit::surrounding_of(w, cx, 4000))
+                .flatten()
+        } else {
+            None
+        };
+        let state = surrounding.map(|surrounding| {
+            let r = ime.cursor_area.unwrap_or_default();
+            crate::textinput::TextInputState {
+                surrounding,
+                cursor: (
+                    r.left().round() as i32,
+                    r.top().round() as i32,
+                    r.width().max(1.0).round() as i32,
+                    r.height().round() as i32,
+                ),
+                content: crate::imeedit::content_type_of(ime.purpose),
+            }
+        });
+        if let Some(t) = self.shared(id).and_then(|s| s.text_input.as_mut()) {
+            t.update(state);
+        }
+    }
+
+    /// The Wayland text inputs' events since the last turn: each done's edits applied to the
+    /// focused element (an empty done only ends a preedit shown: no reply otherwise, or the input
+    /// method and the field would answer each other forever), the reply sent from the frame
+    /// after (the caret's rectangle laid out).
+    #[cfg(freedesktop)]
+    fn text_input_turns(&mut self) {
+        for (id, aid) in self.windows.clone_ids() {
+            let Some(turn) = self
+                .shared(id)
+                .and_then(|s| s.text_input.as_mut())
+                .map(|t| t.turn())
+            else {
+                continue;
+            };
+            let mut applied = false;
+            for e in turn.done {
+                let edited = self
+                    .app
+                    .update_window(aid, |w, cx| {
+                        let marked = w
+                            .input_handler()
+                            .is_some_and(|h| h.borrow_mut().marked_range(cx).is_some());
+                        (!e.is_empty() || marked) && crate::imeedit::apply_ime_events(w, cx, &e)
+                    })
+                    .unwrap_or(false);
+                applied |= edited;
+            }
+            if let Some(s) = self.shared(id) {
+                if applied && let Some(t) = s.text_input.as_mut() {
+                    t.applied();
+                }
+                if applied {
+                    s.os.request_redraw();
+                }
+            }
+            if turn.focus_changed {
+                self.update_ime(id);
+            }
+        }
+    }
+
+    /// Where a drag from another app is (winit tells no place: the pointer's last, else the
+    /// window's centre).
+    fn drop_point(&mut self, id: WindowId) -> Point {
+        let Some(s) = self.shared(id) else {
+            return pt(0.0, 0.0);
+        };
+        if s.mouse.x > -1e8 {
+            return s.mouse;
+        }
+        let size = s.os.inner_size();
+        let k = s.os.scale_factor() as f32;
+        pt(size.width as f32 / k / 2.0, size.height as f32 / k / 2.0)
+    }
+
+    /// The files dropped this turn, to the app as one drop.
+    fn drop_files(&mut self) {
+        for (id, aid) in self.windows.clone_ids() {
+            let files = match self.shared(id) {
+                Some(s) if !s.dropped_files.is_empty() => {
+                    s.hovered_files.clear();
+                    std::mem::take(&mut s.dropped_files)
+                }
+                _ => continue,
+            };
+            let at = self.drop_point(id);
+            let data = crate::drops::file_data(&files);
+            self.app.update_window(aid, |w, cx| {
+                w.drag_moved(at, cx);
+                w.dropped(at, &data, atrament_ui::platform::DropAction::Copy, cx)
+            });
+        }
     }
 
     fn dispatch(&mut self, id: WindowId, input: PlatformInput) -> bool {
@@ -749,14 +1373,16 @@ impl ApplicationHandler<UserEvent> for Host {
         if let Some(build) = self.build.take() {
             let root = build(&mut self.app);
             self.open(event_loop, root);
-            return;
-        }
-        // Back from the background (Android): a new surface for each window.
-        #[cfg(not(target_arch = "wasm32"))]
-        for (_, s) in &self.windows {
-            if s.gpu.borrow().is_none() {
-                *s.gpu.borrow_mut() = pollster::block_on(make_gpu(s.os.clone()));
-                s.os.request_redraw();
+        } else {
+            // Back from the background (Android): a new surface for each window.
+            #[cfg(not(target_arch = "wasm32"))]
+            for (_, s) in &self.windows {
+                if s.gpu.borrow().is_none() && s.cpu.borrow().is_none() {
+                    let (g, c) = make_presenter(&s.os);
+                    *s.gpu.borrow_mut() = g;
+                    *s.cpu.borrow_mut() = c;
+                    s.os.request_redraw();
+                }
             }
         }
     }
@@ -766,6 +1392,8 @@ impl ApplicationHandler<UserEvent> for Host {
         if cfg!(target_os = "android") {
             for (_, s) in &self.windows {
                 s.gpu.borrow_mut().take();
+                #[cfg(not(target_arch = "wasm32"))]
+                s.cpu.borrow_mut().take();
             }
         }
     }
@@ -790,9 +1418,18 @@ impl ApplicationHandler<UserEvent> for Host {
                 }
                 return;
             }
+            UserEvent::Picked(id, paths) => {
+                let answer = self.platform.picks.borrow_mut().remove(&id);
+                if let Some(answer) = answer {
+                    answer.send(paths, &*self.platform);
+                }
+                return;
+            }
             UserEvent::Wake => {
                 #[cfg(target_arch = "wasm32")]
                 self.web_events();
+                #[cfg(target_os = "android")]
+                self.android_events();
                 return;
             }
         };
@@ -827,6 +1464,7 @@ impl ApplicationHandler<UserEvent> for Host {
     }
 
     fn window_event(&mut self, event_loop: &ActiveEventLoop, id: WindowId, event: WindowEvent) {
+        #[cfg(not(target_os = "android"))]
         if let Some(s) = self.shared(id) {
             let os = s.os.clone();
             if let Some(a) = s.adapter.borrow_mut().as_mut() {
@@ -907,6 +1545,38 @@ impl ApplicationHandler<UserEvent> for Host {
             WindowEvent::Ime(e) => {
                 ime::apply_ime(&mut self.app, aid, &e);
                 self.update_ime(id);
+            }
+            WindowEvent::HoveredFile(path) => {
+                let first = self.shared(id).is_some_and(|s| s.hovered_files.is_empty());
+                let at = self.drop_point(id);
+                if let Some(s) = self.shared(id) {
+                    s.hovered_files.push(path.to_string_lossy().into_owned());
+                }
+                if first {
+                    self.app.update_window(aid, |w, cx| {
+                        w.drag_entered(at, crate::drops::file_offer(), cx)
+                    });
+                }
+            }
+            WindowEvent::HoveredFileCancelled => {
+                if let Some(s) = self.shared(id) {
+                    s.hovered_files.clear();
+                }
+                self.app.update_window(aid, |w, _| w.drag_left());
+            }
+            WindowEvent::DroppedFile(path) => {
+                let entered = self.shared(id).is_some_and(|s| !s.hovered_files.is_empty());
+                if !entered {
+                    // (Windows tells no hover before a drop of files from some sources.)
+                    let at = self.drop_point(id);
+                    self.app.update_window(aid, |w, cx| {
+                        w.drag_entered(at, crate::drops::file_offer(), cx)
+                    });
+                }
+                if let Some(s) = self.shared(id) {
+                    s.hovered_files.push(String::new());
+                    s.dropped_files.push(path.to_string_lossy().into_owned());
+                }
             }
             WindowEvent::CursorMoved { position, .. } => {
                 let p = logical(position.x, position.y);
@@ -1062,6 +1732,11 @@ impl ApplicationHandler<UserEvent> for Host {
                                 ..Default::default()
                             }),
                         );
+                        // A tap on a field brings the keyboard back (hidden by Back).
+                        #[cfg(target_os = "android")]
+                        if t.phase == TouchPhase::Ended {
+                            self.sync_android_ime(id, true);
+                        }
                     }
                     _ => {}
                 }
@@ -1091,6 +1766,9 @@ impl ApplicationHandler<UserEvent> for Host {
     }
 
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
+        #[cfg(freedesktop)]
+        self.text_input_turns();
+        self.drop_files();
         let next = self.run_due();
         for (id, _) in self.windows.clone_ids() {
             self.update_ime(id);
@@ -1113,6 +1791,42 @@ impl ApplicationHandler<UserEvent> for Host {
             Some(at) => ControlFlow::WaitUntil(at),
             None => ControlFlow::Wait,
         });
+    }
+}
+
+/// AccessKit's requests on Android (the UI thread's) to the loop, as accesskit_winit's are.
+#[cfg(target_os = "android")]
+#[derive(Clone)]
+struct AndroidA11y {
+    proxy: EventLoopProxy<UserEvent>,
+    window: WindowId,
+}
+
+#[cfg(target_os = "android")]
+impl AndroidA11y {
+    fn send(&self, window_event: accesskit_winit::WindowEvent) {
+        let _ = self
+            .proxy
+            .send_event(UserEvent::AccessKit(accesskit_winit::Event {
+                window_id: self.window,
+                window_event,
+            }));
+    }
+}
+
+#[cfg(target_os = "android")]
+impl accesskit::ActivationHandler for AndroidA11y {
+    fn request_initial_tree(&mut self) -> Option<accesskit::TreeUpdate> {
+        // (The tree comes from the loop: the next frame's update, a full one.)
+        self.send(accesskit_winit::WindowEvent::InitialTreeRequested);
+        None
+    }
+}
+
+#[cfg(target_os = "android")]
+impl accesskit::ActionHandler for AndroidA11y {
+    fn do_action(&mut self, request: accesskit::ActionRequest) {
+        self.send(accesskit_winit::WindowEvent::ActionRequested(request));
     }
 }
 
@@ -1206,13 +1920,40 @@ pub fn run(
         .build()
         .expect("an event loop (a Wayland or X11 session)");
     let proxy = event_loop.create_proxy();
+    #[cfg(target_os = "android")]
+    let android = options
+        .android_app
+        .as_ref()
+        .and_then(crate::android::Jni::new)
+        .map(Rc::new);
+    #[cfg(target_os = "android")]
+    {
+        let proxy = std::sync::Mutex::new(proxy.clone());
+        crate::android::set_wake(move || {
+            if let Ok(p) = proxy.lock() {
+                let _ = p.send_event(UserEvent::Wake);
+            }
+        });
+    }
     let platform = Rc::new(WinitPlatform {
         start: Instant::now(),
         tasks: RefCell::new(VecDeque::new()),
         timers: RefCell::new(BTreeMap::new()),
         clipboards: Clipboards::default(),
         proxy: proxy.clone(),
+        #[cfg(target_os = "android")]
+        android,
+        picks: RefCell::default(),
+        next_pick: Cell::new(1),
+        #[cfg(target_arch = "wasm32")]
+        web_push: RefCell::new(None),
+        #[cfg(target_arch = "wasm32")]
+        me: RefCell::new(std::rc::Weak::new()),
     });
+    #[cfg(target_arch = "wasm32")]
+    {
+        *platform.me.borrow_mut() = Rc::downgrade(&platform);
+    }
     // The desktop's settings on a thread of their own (a portal answers within a second; the
     // window does not wait for it).
     #[cfg(freedesktop)]
@@ -1240,6 +1981,10 @@ pub fn run(
         desktop: Rc::default(),
         #[cfg(target_arch = "wasm32")]
         web_text: None,
+        #[cfg(target_arch = "wasm32")]
+        web_a11y: None,
+        #[cfg(target_os = "android")]
+        android_ime: AndroidIme::default(),
     };
     #[cfg(target_arch = "wasm32")]
     {

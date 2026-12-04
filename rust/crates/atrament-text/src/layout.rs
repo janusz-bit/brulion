@@ -1438,8 +1438,7 @@ fn apply_bidi(layout: &mut TextLayout, advances: &[f32]) {
         let origin = x[line.start] - line.x;
         let first = line.first_glyph as usize;
         let last = (first + line.glyph_count as usize).min(layout.glyphs.len());
-        for gi in first..last {
-            let g = &mut layout.glyphs[gi];
+        for (gi, g) in layout.glyphs[..last].iter_mut().enumerate().skip(first) {
             let Some(r) = visual
                 .iter()
                 .find(|r| r.start <= g.cluster && g.cluster < r.end)

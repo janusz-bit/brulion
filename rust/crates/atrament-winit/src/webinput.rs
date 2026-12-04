@@ -320,3 +320,78 @@ pub fn commit(window: &mut Window, cx: &mut App, text: &str) -> bool {
     h.replace_text(None, text, window, cx);
     true
 }
+
+/// What the page's `<input type=file>` is made with for a pick request (`fileInputOptions`).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct FileInputOptions {
+    /// The `accept` attribute: the MIME types, comma-separated (empty: any).
+    pub accept: String,
+    pub multiple: bool,
+    /// `webkitdirectory`: a folder's files.
+    pub directory: bool,
+}
+
+/// None for saving: the browser has no file input for it (it saves by downloading).
+pub fn file_input_options(
+    request: &atrament_ui::platform::FilePickRequest,
+) -> Option<FileInputOptions> {
+    use atrament_ui::platform::FilePickKind;
+    let accept = request.mime_types.join(",");
+    Some(match request.kind {
+        FilePickKind::OpenFile => FileInputOptions {
+            accept,
+            ..Default::default()
+        },
+        FilePickKind::OpenFiles => FileInputOptions {
+            accept,
+            multiple: true,
+            directory: false,
+        },
+        FilePickKind::OpenFolder => FileInputOptions {
+            accept,
+            multiple: true,
+            directory: true,
+        },
+        FilePickKind::SaveFile => return None,
+    })
+}
+
+/// A picked file as the picker's answer: the page's `blob:` URL for it (the browser has no
+/// paths) with its name (its folder's path for a folder's file) as the fragment, percent-encoded.
+pub fn picked_file_url(blob_url: &str, name: &str) -> String {
+    let mut out = String::with_capacity(blob_url.len() + name.len() + 1);
+    out.push_str(blob_url);
+    out.push('#');
+    for b in name.bytes() {
+        if b.is_ascii_alphanumeric() || b"-._~/".contains(&b) {
+            out.push(b as char);
+        } else {
+            out.push_str(&format!("%{b:02X}"));
+        }
+    }
+    out
+}
+
+/// The picture's size decoded within `max_side` (`fitWithin`): the longer side at most
+/// `max_side`, both scaled alike, never enlarged; 0: as it is. A sliver keeps a pixel.
+pub fn fit_within(width: i32, height: i32, max_side: i32) -> (i32, i32) {
+    let longer = width.max(height);
+    if max_side <= 0 || longer <= max_side {
+        return (width, height);
+    }
+    let k = f64::from(max_side) / f64::from(longer);
+    (
+        ((f64::from(width) * k).round() as i32).max(1),
+        ((f64::from(height) * k).round() as i32).max(1),
+    )
+}
+
+/// ImageData's straight RGBA premultiplied in place (the decoders' contract).
+pub fn premultiply(rgba: &mut [u8]) {
+    for px in rgba.as_chunks_mut::<4>().0 {
+        let a = u32::from(px[3]);
+        for c in &mut px[..3] {
+            *c = ((u32::from(*c) * a + 127) / 255) as u8;
+        }
+    }
+}

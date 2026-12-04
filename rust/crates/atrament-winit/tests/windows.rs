@@ -50,3 +50,29 @@ fn file_urls_as_paths() {
     assert_eq!(file_url_path("file:///C:/%ff"), None);
     assert_eq!(file_url_path("https://example.org"), None);
 }
+
+#[test]
+fn file_dialog_filters_from_mime_types() {
+    let f = file_dialog_filters(&[
+        "image/*".into(),
+        "application/pdf".into(),
+        "image/png".into(),
+    ]);
+    assert_eq!(
+        f,
+        [
+            (
+                "image/*, application/pdf, image/png".to_string(),
+                "*.png;*.jpg;*.jpeg;*.gif;*.webp;*.bmp;*.svg;*.pdf".to_string()
+            ),
+            ("*.*".to_string(), "*.*".to_string())
+        ]
+    );
+    assert_eq!(
+        file_dialog_filters(&["TEXT/MARKDOWN".into()])[0].1,
+        "*.md;*.markdown"
+    );
+    // Nothing known (or nothing asked): all files, no filter.
+    assert!(file_dialog_filters(&["application/x-brulion".into()]).is_empty());
+    assert!(file_dialog_filters(&[]).is_empty());
+}
