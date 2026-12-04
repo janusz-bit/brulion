@@ -521,7 +521,9 @@ impl FakeEditorHost {
 
     /// What `html_to_markdown(html)` answers (QTextDocument's Markdown of it in the C++ fake).
     pub fn set_html_to_markdown(&self, html: &str, markdown: &str) {
-        self.html_conversions.borrow_mut().insert(html.to_owned(), markdown.to_owned());
+        self.html_conversions
+            .borrow_mut()
+            .insert(html.to_owned(), markdown.to_owned());
     }
 
     pub fn render_calls(&self) -> usize {
@@ -1242,7 +1244,11 @@ impl EditorHost for FakeEditorHost {
     }
 
     fn html_to_markdown(&self, html: &str) -> String {
-        self.html_conversions.borrow().get(html).cloned().unwrap_or_default()
+        self.html_conversions
+            .borrow()
+            .get(html)
+            .cloned()
+            .unwrap_or_default()
     }
 
     fn renders_macros(&self) -> bool {

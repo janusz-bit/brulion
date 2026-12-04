@@ -2,53 +2,19 @@
 //! `pastingCodeBlocksMidText` and `pasteIsASmallUndoStep` of `tst_editor_controller.cpp`, and
 //! `pasteAndEdit`. Positions are byte offsets (the C++ rows' UTF-16 ones converted).
 
-use std::rc::Rc;
+mod common;
 
 use brulion_app_editor::controller::PageController;
-use brulion_app_editor::fake_host::FakeEditorHost;
-use brulion_app_editor::host::EditorHost;
 use brulion_app_editor::model::ModelEvent;
 use brulion_text_offsets::utf8_offset;
+use common::Fixture;
 
-const PAGE: &str = "Notatki/Strona.md";
-
-struct Fixture {
-    _host: Rc<FakeEditorHost>,
-    page: PageController,
+/// The row's `view` role.
+trait View {
+    fn view(&self, row: usize) -> &'static str;
 }
 
-impl Fixture {
-    fn new(content: &str) -> Self {
-        Self::with_delay(content, 0)
-    }
-
-    fn with_delay(content: &str, save_delay: u32) -> Self {
-        let host = Rc::new(FakeEditorHost::new());
-        host.set_file(PAGE, content);
-        host.set_file(
-            "Inna.md",
-            "- Blok z innej strony #inne ^inny1\n- Drugi blok\n",
-        );
-        let mut page = PageController::new();
-        page.set_now("2026-10-15 10:00");
-        page.set_save_delay(save_delay);
-        page.set_host(Some(host.clone() as Rc<dyn EditorHost>));
-        page.set_path(PAGE);
-        Fixture { _host: host, page }
-    }
-
-    fn text(&self) -> String {
-        self.page.text()
-    }
-
-    fn count(&self) -> usize {
-        self.page.blocks().count()
-    }
-
-    fn edit(&self, row: usize) -> String {
-        self.page.blocks().edit_text_at(row)
-    }
-
+impl View for Fixture {
     fn view(&self, row: usize) -> &'static str {
         self.page.blocks().view_at(row)
     }
