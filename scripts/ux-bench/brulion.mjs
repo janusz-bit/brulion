@@ -1,0 +1,424 @@
+#!/usr/bin/env node
+// brulion.mjs — the Brulion half of the UX benchmark (docs/UX-BENCHMARK.md): every scenario of
+// lib/scenarios.mjs played on the real app, offscreen, driven through its remote control with real
+// input, each in a fresh private home with a fresh copy of the sample notebook (and the sample
+// repository for the agent scenarios). Run by run-round.sh inside `nix develop`:
+//
+//   node scripts/ux-bench/brulion.mjs --work <work> --out <round>/runs --variant desktop-dark-new \
+//     [--only id,id] --bin build-clang/src/app/brulion --cli build-clang/src/cli/brulion-cli \
+//     --node <node> [--keep]
+//
+// Variants: desktop-{dark,light}-{new,old} (1440×900) and phone-{dark,light}-{new,old} (412×915,
+// touch). Writes <out>/brulion/<variant>/<scenario>/{NN-*.png,result.json}. --keep leaves the app of
+// the last scenario running (for exploring; its environment is printed).
+import { cpSync, existsSync, mkdirSync, rmSync } from 'node:fs';
+import { join, resolve } from 'node:path';
+import { BrulionApp, writeSettings } from './lib/brulion-app.mjs';
+import { Recorder } from './lib/record.mjs';
+import { NOW, PROMPT, PROMPT2, SCENARIOS } from './lib/scenarios.mjs';
+import { sleep } from './lib/cdp.mjs';
+
+const here = new URL('.', import.meta.url).pathname;
+
+function parseArgs(argv) {
+  const a = { variant: 'desktop-dark-new', only: null, keep: false };
+  for (let i = 0; i < argv.length; ++i) {
+    const k = argv[i].replace(/^--/, '');
+    if (k === 'keep') a.keep = true;
+    else if (k === 'only') a.only = argv[++i].split(',').filter(Boolean);
+    else a[k] = argv[++i];
+  }
+  for (const k of ['work', 'out', 'bin', 'cli', 'node']) if (!a[k]) throw new Error(`--${k} is required`);
+  return a;
+}
+
+const args = parseArgs(process.argv.slice(2));
+const [form, theme, look] = args.variant.split('-');
+const phone = form === 'phone';
+const size = phone ? '412x915' : '1440x900';
+const work = resolve(args.work);
+
+// ---- One run --------------------------------------------------------------------------------------
+
+async function withApp(scenario, { firstRun = false, route = 'journals', agents = false, extra = [] } = {}, body) {
+  const home = join(work, 'homes', `brulion-${args.variant}-${scenario.id}`);
+  rmSync(home, { recursive: true, force: true });
+  mkdirSync(home, { recursive: true });
+  const vault = join(home, 'Sample');
+  if (!firstRun) cpSync(join(work, 'notebook-pristine', 'Sample'), vault, { recursive: true });
+  const repo = join(home, 'pantry');
+  const ini = { updates: { check: false } };
+  if (agents) {
+    cpSync(join(work, 'repo-pristine', 'pantry'), repo, { recursive: true });
+    ini.ai = { agents: JSON.stringify([{ id: 'bench', name: 'Bench Agent', command: `"${args.node}" "${join(here, 'fake-agent.mjs')}"`, tools: false }]) };
+    ini.code = { projects: JSON.stringify({ projects: [{ id: 'pantry', name: 'pantry', path: repo }] }) };
+  }
+  writeSettings(home, ini);
+  const app = new BrulionApp({ bin: args.bin, cli: args.cli, home, extraPath: process.env.UXB_TOOL_PATH ?? '',
+    agentEnv: { UXB_AGENT_DELAY_MS: process.env.UXB_AGENT_DELAY_MS ?? '220' } });
+  const appArgs = ['--size', size, '--theme', theme, '--locale', 'en', '--now', NOW, ...(phone ? ['--touch'] : []),
+    ...(look === 'new' ? ['--new-look'] : []), ...extra];
+  if (!firstRun) appArgs.push('--vault', vault, '--route', route);
+  const rec = new Recorder({ out: args.out, app: 'brulion', variant: args.variant, scenario: scenario.id, title: scenario.title });
+  let status = 'ok', error = null;
+  try {
+    const t = await app.start(appArgs, { ready: !firstRun });
+    rec.timing('controlMs', t.controlMs);
+    rec.timing('firstReadyMs', t.readyMs);
+    rec.timing('idleMs', t.idleMs);
+    // The app's start-up is over before the user's first key: something takes the keyboard focus
+    // about 4–5 s after the window shows (a palette opened before then loses it; docs/UX-BENCHMARK.md
+    // "Round 1" gaps), so the scenarios start once that has passed.
+    await sleep(Number(process.env.UXB_BRULION_SETTLE_MS ?? 6000));
+    app.idle();
+    await body(app, rec, { vault, repo, home });
+  } catch (e) {
+    status = 'failed';
+    error = e;
+    try { app.screenshot(rec.shotFile('error')); } catch { /* the app is gone */ }
+    console.error(`brulion ${args.variant} ${scenario.id}: ${e.message}`);
+  } finally {
+    rec.finish(status, error);
+    if (args.keep && scenario.id === lastId) {
+      console.log(`kept: XDG_RUNTIME_DIR=${app.runtime} HOME=${home} (pid ${app.child?.pid})`);
+    } else {
+      await app.stop();
+    }
+  }
+}
+
+// The pointer off the rail (a pointer resting on it expands it over the sidebar, as a real user's
+// mouse would move on): a click on the status bar's empty middle. Not a user step.
+function park(app) {
+  if (phone) return;
+  app.click({ x: 720, y: 886 });
+  app.idle();
+}
+
+// Recorded user actions on an app.
+function user(app, rec) {
+  const pointer = phone ? 'tap' : 'click';
+  return {
+    click(what, t, o) { rec?.step(pointer, what); return app.click(t, o); },
+    longPress(what, t, ms) { rec?.step('tap', `${what} (long press)`); return app.longPress(t, ms); },
+    key(seq, n = 1) { for (let i = 0; i < n; ++i) { rec?.step('key', seq); app.key(seq); } },
+    type(text) { rec?.step('type', text, { chars: [...text].length }); return app.type(text); },
+    shot(name) { app.screenshot(rec.shotFile(name)); },
+    idle(ms) { app.idle(ms); },
+  };
+}
+
+// ---- Scenarios ------------------------------------------------------------------------------------
+
+const S = {};
+
+S['first-run'] = (sc) => withApp(sc, { firstRun: true }, async (app, rec) => {
+  const u = user(app, rec);
+  u.shot('intro-language');
+  u.click('Continue (language)', { text: 'Continue', type: 'BButton' });
+  u.shot('intro-look');
+  u.click('Continue (look)', { text: 'Continue', type: 'BButton' });
+  u.click('Continue (permissions)', { text: 'Continue', type: 'BButton' });
+  u.shot('intro-notes');
+  u.click('Choose a notebook', { text: 'Choose a notebook', type: 'BButton' });
+  u.shot('start-screen');
+  u.click('Open notebook (the suggested folder)', { text: 'Open notebook', exact: true, type: 'BButton' });
+  app.waitRoute('journals', 20000);
+  u.shot('empty-journal');
+  u.click('"What\'s on today? Click to start writing."', { text: "What's on today" });
+  u.type('My first note');
+  u.shot('typing');
+});
+
+S['open-edit'] = (sc) => withApp(sc, {}, async (app, rec) => {
+  const u = user(app, rec);
+  u.shot('start');
+  u.click('the folder Projects in the sidebar', { text: 'Projects', exact: true, type: 'BListItem' });
+  u.click('the note Home renovation in the sidebar', { text: 'Home renovation', exact: true, type: 'BListItem' });
+  app.waitRoute({ view: 'page', path: 'Projects/Home renovation.md' });
+  u.shot('note-open');
+  u.click('the first item, "The total budget…"', { text: 'The total budget' });
+  u.key('End');
+  u.type(' Paint is ordered.');
+  u.shot('editing');
+  u.key('Escape');
+  u.shot('done');
+});
+
+S.outline = (sc) => withApp(sc, {}, async (app, rec) => {
+  const u = user(app, rec);
+  u.shot('journal');
+  u.click('the sub-item "or tomato soup…"', { text: 'or tomato soup' });
+  u.key('End');
+  u.key('Return');
+  u.type('or a salad');
+  u.shot('new-sub-item');
+  u.key('Alt+Up');
+  u.shot('moved-up');
+  u.key('Escape');
+  // Collapsing: the fold arrow beside "Dinner idea" (shown on hover), else the block's fold key.
+  const arrow = app.find({ objectName: 'foldArrow' }).filter((i) => i.onScreen);
+  if (arrow.length) {
+    u.click('the fold arrow of "Dinner idea"', { handle: arrow[0].handle });
+  } else {
+    u.click('the item "Dinner idea"', { text: 'Dinner idea' });
+    u.key('Ctrl+.');
+    u.key('Escape');
+  }
+  u.shot('collapsed');
+});
+
+S['link-backlinks'] = (sc) => withApp(sc, {}, async (app, rec) => {
+  const u = user(app, rec);
+  u.click('the last item, "Quick notes…"', { text: 'Quick notes (Ctrl+Shift+N' });
+  u.key('End');
+  u.key('Return');
+  u.type('Shopping for [[Rec');
+  u.shot('link-suggestions');
+  u.key('Return');
+  u.shot('link-inserted');
+  // Following the link: the caret into it, then the editor's "follow the link at the caret" key
+  // (the same keys in Obsidian: Alt+Enter).
+  u.key('Left');
+  u.key('Alt+Return');
+  app.idle();
+  u.shot('after-click');
+  if (app.state().currentRoute?.path !== 'Recipes.md') throw new Error('the link did not open Recipes');
+  u.key('Ctrl+\\'); // the side panel: outline, links, …
+  u.shot('backlinks');
+});
+
+S.daily = (sc) => withApp(sc, { route: JSON.stringify({ view: 'page', path: 'Recipes.md' }) }, async (app, rec) => {
+  const u = user(app, rec);
+  u.shot('start-recipes');
+  u.key('Ctrl+J');
+  app.waitRoute('journal');
+  u.shot('journal');
+  u.click('the last item of today', { text: 'Quick notes (Ctrl+Shift+N' });
+  u.key('End');
+  u.key('Return');
+  u.type('Call the plumber at 5 pm');
+  u.shot('typed');
+});
+
+S.switcher = (sc) => withApp(sc, {}, async (app, rec) => {
+  const u = user(app, rec);
+  u.key('Ctrl+O');
+  u.type('span');
+  u.shot('switcher');
+  app.idle();
+  u.key('Return');
+  app.waitRoute({ view: 'page', path: 'Learning/Spanish.md' });
+  u.shot('spanish');
+});
+
+S.search = (sc) => withApp(sc, {}, async (app, rec) => {
+  const u = user(app, rec);
+  u.key('Ctrl+Shift+F');
+  u.type('paint');
+  app.idle();
+  u.shot('results');
+  u.click('the first result (Home renovation)', { text: 'Paint (gallon)' });
+  app.idle();
+  u.shot('opened');
+});
+
+S.palette = (sc) => withApp(sc, {}, async (app, rec) => {
+  const u = user(app, rec);
+  u.key('Ctrl+K');
+  u.shot('palette');
+  u.type('new page');
+  u.shot('filtered');
+  u.key('Return');
+  u.shot('new-page-dialog');
+  u.type('Ideas');
+  u.key('Return');
+  app.idle();
+  u.shot('created');
+});
+
+S.tasks = (sc) => withApp(sc, {}, async (app, rec) => {
+  const u = user(app, rec);
+  u.click('Tasks in the rail', { objectName: 'sidebarNav_tasks' });
+  app.waitRoute('tasks');
+  park(app);
+  u.shot('tasks');
+  u.click('Calendar in the rail', { objectName: 'sidebarNav_calendar' });
+  app.waitRoute('calendar');
+  park(app);
+  u.shot('calendar');
+});
+
+S.settings = (sc) => withApp(sc, {}, async (app, rec) => {
+  const u = user(app, rec);
+  u.key('Ctrl+,');
+  app.waitRoute('settings');
+  u.shot('settings');
+  u.click('Appearance', { text: 'Appearance', exact: true });
+  u.shot('appearance');
+  u.click('Text size: Large', { text: 'Large', exact: true });
+  u.shot('larger');
+});
+
+S.theme = (sc) => withApp(sc, {}, async (app, rec) => {
+  const u = user(app, rec);
+  u.shot('dark');
+  u.key('Ctrl+K');
+  u.type('theme');
+  u.shot('palette-theme');
+  // A user who finds no theme command under "theme" tries "dark".
+  if (!app.find({ text: 'dark mode' }).some((i) => i.onScreen)) {
+    rec.note('the palette shows no theme command for "theme"; the user tries "dark"');
+    u.key('Ctrl+A');
+    u.type('dark');
+    u.shot('palette-dark');
+  }
+  u.key('Return');
+  app.idle();
+  u.shot('light');
+});
+
+S.keyboard = (sc) => withApp(sc, {}, async (app, rec) => {
+  const u = user(app, rec);
+  // Where Tab goes first, and whether its focus ring shows.
+  u.key('Tab');
+  u.key('Tab');
+  u.key('Tab');
+  u.shot('focus-ring');
+  u.key('Escape');
+  u.key('Ctrl+N');
+  u.shot('new-page');
+  u.type('Groceries');
+  u.key('Return');
+  app.idle();
+  startWriting(app, rec, u, 'the new page', () => u.key('Return'), { text: 'Start writing', exact: true });
+  u.type('Milk');
+  u.key('Return');
+  u.type('Bread');
+  u.shot('groceries');
+  u.key('Ctrl+J');
+  app.waitRoute('journal');
+  u.shot('journal-focus');
+  startWriting(app, rec, u, "today's journal", () => u.key('Return'), { text: 'Quick notes (Ctrl+Shift+N' }, true);
+  u.type('See [[Groc');
+  u.key('Return');
+  u.shot('linked');
+  u.key('Left');
+  u.key('Alt+Return');
+  app.idle();
+  u.shot('followed');
+});
+
+// Starts typing with the keyboard (`tryKeys`), else — a keyboard dead end, noted — with the one click
+// a user would need on `fallback` (then End and Return when `newLine`: a new block after it).
+function startWriting(app, rec, u, where, tryKeys, fallback, newLine = false) {
+  tryKeys();
+  app.idle();
+  if (app.state().editing) return;
+  rec.note(`keyboard dead end: no key starts writing in ${where}; one click instead`);
+  u.click(`${fallback.text} (mouse: no keyboard way)`, fallback);
+  if (newLine) { u.key('End'); u.key('Return'); }
+}
+
+// The agent scenarios are one session: each scenario's recorder takes its part of the flow.
+async function agents(scenarios) {
+  const sc = scenarios[0];
+  await withApp(sc, { agents: true }, async (app, rec0, { repo }) => {
+    // Setup (not counted): a second thread to switch to, answered already.
+    const second = app.chat(['start', PROMPT2, '--project', 'pantry', '--partner', 'acp:bench', '--wait', '--timeout', '60000']);
+    if (!second.ok) throw new Error(`the second thread: ${JSON.stringify(second).slice(0, 600)}`);
+    const recs = { [sc.id]: rec0 };
+    for (const other of scenarios.slice(1))
+      recs[other.id] = new Recorder({ out: args.out, app: 'brulion', variant: args.variant, scenario: other.id, title: other.title });
+    const R = (id) => recs[id] ?? null;
+    try {
+      let u = user(app, R('agent-start'));
+      u.shot('start');
+      u.click('Agents in the rail', { objectName: 'railAgents' });
+      park(app);
+      u.shot('agents');
+      u.click('"+" (new thread) of the project pantry', { objectName: 'codeNewThread_pantry' });
+      park(app);
+      u.shot('new-thread');
+      u.type(PROMPT);
+      u.shot('composer');
+      u.key('Return');
+      await sleep(900);
+      u = user(app, R('agent-stream'));
+      u.shot('working');
+      app.waitFor({ text: 'Allow once', exact: true, type: 'BButton' }, 30000);
+      u = user(app, R('agent-approve'));
+      u.shot('approval');
+      u.click('Allow once', { text: 'Allow once', exact: true, type: 'BButton' });
+      await sleep(1600);
+      u = user(app, R('agent-stream'));
+      u.shot('answer-streaming');
+      app.waitFor({ text: 'All tests pass' }, 40000);
+      await sleep(800);
+      u.shot('answer-done');
+      u = user(app, R('agent-diff'));
+      u.shot('changes-panel');
+      u.click('the changed file units.py in the Changes panel', { text: 'units.py', exact: true });
+      park(app);
+      u.shot('diff');
+      u = user(app, R('agent-terminal'));
+      u.key('Ctrl+J');
+      await sleep(1500);
+      u.shot('terminal');
+      u.type('git status');
+      u.key('Return');
+      await sleep(1500);
+      u.shot('git-status');
+      u.key('Ctrl+J');
+      u = user(app, R('agent-switch'));
+      u.click('the thread "Explain the converter" in the sidebar', { text: 'Explain the converter' });
+      park(app);
+      u.shot('other-thread');
+      u.click('the thread "Add tablespoons…" in the sidebar', { text: 'Add tablespoons' });
+      park(app);
+      u.shot('back');
+    } finally {
+      for (const other of scenarios.slice(1)) {
+        const r = recs[other.id];
+        if (r.data.status === 'running') r.finish(r.data.steps.length || r.data.shots.length ? 'ok' : 'failed');
+      }
+    }
+  });
+}
+
+S.phone = (sc) => withApp(sc, {}, async (app, rec) => {
+  const u = user(app, rec);
+  u.shot('home');
+  u.click('the menu (drawer)', { objectName: 'drawerButton' });
+  u.shot('drawer');
+  u.click('Projects', { text: 'Projects', exact: true, type: 'BListItem' });
+  u.click('Home renovation', { text: 'Home renovation', exact: true, type: 'BListItem' });
+  app.idle();
+  u.shot('note');
+  u.click('the first item', { text: 'The total budget' });
+  u.type(' Paint is ordered.');
+  u.shot('editing');
+  u.key('Escape');
+  u.click('Search in the bottom bar', { text: 'Search', exact: true });
+  u.type('paint');
+  app.idle();
+  u.shot('search');
+});
+
+// ---- Main -----------------------------------------------------------------------------------------
+
+const wanted = SCENARIOS.filter((s) => s.apps.includes('brulion') && (!args.only || args.only.includes(s.id)))
+  .filter((s) => phone ? s.id === 'phone' || s.id === 'first-run' : s.id !== 'phone');
+const lastId = wanted.at(-1)?.id;
+const agentScenarios = wanted.filter((s) => s.group === 'agents');
+for (const sc of wanted) {
+  if (sc.group === 'agents') {
+    if (sc === agentScenarios[0]) await agents(agentScenarios);
+    continue;
+  }
+  if (!S[sc.id]) continue;
+  const t = Date.now();
+  await S[sc.id](sc);
+  console.log(`brulion ${args.variant} ${sc.id}: ${Math.round((Date.now() - t) / 1000)} s`);
+}
+if (!existsSync(args.out)) mkdirSync(args.out, { recursive: true });
