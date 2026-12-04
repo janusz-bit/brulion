@@ -55,8 +55,11 @@ use crate::model::{BlockListModel, ModelEvent, Uid};
 use crate::undostack::{UndoCommand, UndoStack};
 
 pub mod blocks;
+pub mod completion;
+pub mod links;
 pub mod properties;
 pub mod selection;
+pub mod tokens;
 
 /// A three-way merge's result (`MergeOutcome`).
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -323,6 +326,7 @@ pub struct PageController {
     index_stale: bool,
     macros_stale: bool,
     pub(crate) props: properties::PropertiesState,
+    pub(crate) tokens: tokens::TokensState,
     pub(crate) command_depth: u32,
     command_before: Version,
     pub(crate) command_focus_before: Focus,
@@ -500,6 +504,7 @@ impl PageController {
             index_stale: false,
             macros_stale: false,
             props: properties::PropertiesState::default(),
+            tokens: tokens::TokensState::default(),
             command_depth: 0,
             command_before: Version::default(),
             command_focus_before: Focus::default(),
