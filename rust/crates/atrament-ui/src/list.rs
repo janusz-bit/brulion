@@ -62,7 +62,9 @@ fn paint_list_rows(list: ListRowsPaint, window: &mut Window, cx: &mut App) -> Op
         style.border_color,
         style.corner_radii,
     );
-    let inner = bounds.inset(&style.layout.padding).inset(&style.layout.border);
+    let inner = bounds
+        .inset(&style.layout.padding)
+        .inset(&style.layout.border);
     let node = if window.accessibility_enabled() {
         window.begin_accessibility_node(Role::List, bounds, 0)
     } else {
@@ -82,7 +84,8 @@ fn paint_list_rows(list: ListRowsPaint, window: &mut Window, cx: &mut App) -> Op
             node.scroll_content = st.content;
             node.scroll_viewport = inner;
             if st.max_offset().y > 0.0 {
-                node.actions |= AccessibilityAction::ScrollForward.bit() | AccessibilityAction::ScrollBackward.bit();
+                node.actions |= AccessibilityAction::ScrollForward.bit()
+                    | AccessibilityAction::ScrollBackward.bit();
             }
         }
     }
@@ -134,7 +137,13 @@ fn paint_list_rows(list: ListRowsPaint, window: &mut Window, cx: &mut App) -> Op
             let track = inner.height() - 4.0;
             let h = (track * st.viewport.height / st.content.height).max(24.0);
             let max = st.max_offset().y;
-            let y = inner.top() + 2.0 + if max > 0.0 { (track - h) * st.offset.y / max } else { 0.0 };
+            let y = inner.top()
+                + 2.0
+                + if max > 0.0 {
+                    (track - h) * st.offset.y / max
+                } else {
+                    0.0
+                };
             window.paint_quad(
                 Rect::from_xywh(inner.right() - 8.0, y, 6.0, h),
                 Some(Background::solid(rgba(0x8080808c))),
@@ -464,7 +473,7 @@ impl RowHeights {
         let mut i = row + 1;
         while i < self.tree.len() {
             self.tree[i] += delta;
-            i += i & i.wrapping_neg();
+            i += i.isolate_lowest_one();
         }
     }
     fn rebuild(&mut self) {
@@ -472,7 +481,7 @@ impl RowHeights {
         self.tree = vec![0; n + 1];
         for i in 1..=n {
             self.tree[i] += self.heights[i - 1];
-            let j = i + (i & i.wrapping_neg());
+            let j = i + i.isolate_lowest_one();
             if j <= n {
                 self.tree[j] += self.tree[i];
             }
@@ -522,7 +531,8 @@ impl RowHeights {
         let row = row.min(self.heights.len());
         let h = to_fixed(estimate);
         self.heights.splice(row..row, std::iter::repeat_n(h, n));
-        self.measured.splice(row..row, std::iter::repeat_n(false, n));
+        self.measured
+            .splice(row..row, std::iter::repeat_n(false, n));
         self.rebuild();
     }
     pub fn remove(&mut self, row: usize, n: usize) {
@@ -545,7 +555,9 @@ impl RowExtents for RowHeights {
         (self.prefix(row) as f64 / SCALE) as f32
     }
     fn height_of(&self, row: usize) -> f32 {
-        self.heights.get(row).map_or(0.0, |&h| (h as f64 / SCALE) as f32)
+        self.heights
+            .get(row)
+            .map_or(0.0, |&h| (h as f64 / SCALE) as f32)
     }
     fn is_measured(&self, row: usize) -> bool {
         self.measured.get(row).copied().unwrap_or(false)
@@ -685,7 +697,14 @@ impl ListHandle {
         s.scroll_to_below = 0.0;
     }
     /// The next frame shows a part of `row` there, with `above` / `below` px of air.
-    pub fn scroll_to_row_part(&self, row: usize, part: RowPartResolver, position: ListPosition, above: f32, below: f32) {
+    pub fn scroll_to_row_part(
+        &self,
+        row: usize,
+        part: RowPartResolver,
+        position: ListPosition,
+        above: f32,
+        below: f32,
+    ) {
         let mut s = self.0.borrow_mut();
         s.scroll_to = Some(row);
         s.scroll_to_position = position;
@@ -729,7 +748,11 @@ impl ListHandle {
     }
     /// Scrolls by `dy` px (clamped as the last frame measured); the list takes it next frame.
     pub fn scroll_by(&self, dy: f32) -> bool {
-        self.0.borrow().scroll.borrow_mut().scroll_by(Point { x: 0.0, y: dy })
+        self.0
+            .borrow()
+            .scroll
+            .borrow_mut()
+            .scroll_by(Point { x: 0.0, y: dy })
     }
     /// How far the list was scrolled since its last frame.
     pub fn scrolled_since_frame(&self) -> f32 {
@@ -803,7 +826,9 @@ pub struct MeasuredList {
 
 impl std::fmt::Debug for MeasuredList {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("MeasuredList").field("id", &self.id).finish()
+        f.debug_struct("MeasuredList")
+            .field("id", &self.id)
+            .finish()
     }
 }
 
@@ -859,12 +884,18 @@ impl MeasuredList {
         self
     }
     /// Above the first row, scrolling with the rows.
-    pub fn header(mut self, render: impl Fn(&mut Window, &mut App) -> AnyElement + 'static) -> Self {
+    pub fn header(
+        mut self,
+        render: impl Fn(&mut Window, &mut App) -> AnyElement + 'static,
+    ) -> Self {
         self.render_header = Some(Rc::new(render));
         self
     }
     /// Below the last row, scrolling with the rows.
-    pub fn footer(mut self, render: impl Fn(&mut Window, &mut App) -> AnyElement + 'static) -> Self {
+    pub fn footer(
+        mut self,
+        render: impl Fn(&mut Window, &mut App) -> AnyElement + 'static,
+    ) -> Self {
         self.render_footer = Some(Rc::new(render));
         self
     }
@@ -884,7 +915,12 @@ impl MeasuredList {
     fn measure_row(&self, row: usize, width: f32, window: &mut Window, cx: &mut App) -> AnyElement {
         let mut e = (self.render)(row, window, cx);
         e.set_sibling_index(row as u32);
-        let size = e.layout_as_root_in(AvailableSpace::Definite(width), AvailableSpace::MaxContent, window, cx);
+        let size = e.layout_as_root_in(
+            AvailableSpace::Definite(width),
+            AvailableSpace::MaxContent,
+            window,
+            cx,
+        );
         let h = size.height.max(MIN_ROW_HEIGHT);
         let mut ex = self.extents.borrow_mut();
         if !ex.is_measured(row) || (ex.height_of(row) - h).abs() > 0.01 {
@@ -893,7 +929,14 @@ impl MeasuredList {
         e
     }
 
-    fn layout_rows(&mut self, y: f32, viewport: f32, inner: Rect, window: &mut Window, cx: &mut App) {
+    fn layout_rows(
+        &mut self,
+        y: f32,
+        viewport: f32,
+        inner: Rect,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
         let lead = self.st().leading;
         self.items.clear();
         self.indices.clear();
@@ -921,20 +964,45 @@ impl MeasuredList {
         }
     }
 
-    fn measure_edge(render: &Option<RenderEdge>, sibling: u32, width: f32, window: &mut Window, cx: &mut App) -> (Option<AnyElement>, f32) {
+    fn measure_edge(
+        render: &Option<RenderEdge>,
+        sibling: u32,
+        width: f32,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> (Option<AnyElement>, f32) {
         let Some(render) = render else {
             return (None, 0.0);
         };
         let mut e = render(window, cx);
         e.set_sibling_index(sibling);
-        let size = e.layout_as_root_in(AvailableSpace::Definite(width), AvailableSpace::MaxContent, window, cx);
+        let size = e.layout_as_root_in(
+            AvailableSpace::Definite(width),
+            AvailableSpace::MaxContent,
+            window,
+            cx,
+        );
         (Some(e), size.height.max(0.0))
     }
 
-    fn place_edges(&mut self, f: Frame, y: f32, rows_height: f32, window: &mut Window, cx: &mut App) {
+    fn place_edges(
+        &mut self,
+        f: Frame,
+        y: f32,
+        rows_height: f32,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
         let lead = self.st().leading;
         if let Some(h) = &mut self.header {
-            h.prepaint_at(Point { x: f.inner.left(), y: f.inner.top() - y }, window, cx);
+            h.prepaint_at(
+                Point {
+                    x: f.inner.left(),
+                    y: f.inner.top() - y,
+                },
+                window,
+                cx,
+            );
         }
         if let Some(ft) = &mut self.footer {
             ft.prepaint_at(
@@ -961,7 +1029,15 @@ impl MeasuredList {
         (st.leading + ex.offset_of(st.anchor_row) + st.anchor_into).clamp(0.0, max_y)
     }
 
-    fn anchor_on(&self, f: Frame, row: usize, mut position: ListPosition, into: f32, h: f32, y: f32) {
+    fn anchor_on(
+        &self,
+        f: Frame,
+        row: usize,
+        mut position: ListPosition,
+        into: f32,
+        h: f32,
+        y: f32,
+    ) {
         let ex = self.extents.borrow();
         let mut st = self.st();
         let top = st.leading + ex.offset_of(row) + into;
@@ -986,7 +1062,13 @@ impl MeasuredList {
         let (row, position, part, above, below) = {
             let mut st = self.st();
             let row = st.scroll_to.take().expect("asked").min(f.n - 1);
-            let r = (row, st.scroll_to_position, st.scroll_to_part.take(), st.scroll_to_above, st.scroll_to_below);
+            let r = (
+                row,
+                st.scroll_to_position,
+                st.scroll_to_part.take(),
+                st.scroll_to_above,
+                st.scroll_to_below,
+            );
             st.scroll_to_above = 0.0;
             st.scroll_to_below = 0.0;
             st.at_end = false;
@@ -998,7 +1080,11 @@ impl MeasuredList {
         if !hidden {
             self.measure_row(row, f.inner.width(), window, cx);
         }
-        let mut h = if hidden { 0.0 } else { self.extents.borrow().height_of(row) };
+        let mut h = if hidden {
+            0.0
+        } else {
+            self.extents.borrow().height_of(row)
+        };
         let mut into = 0.0;
         if !hidden
             && let Some(part) = part
@@ -1010,7 +1096,13 @@ impl MeasuredList {
         self.anchor_on(f, row, position, into - above, h + above + below, y);
     }
 
-    fn anchor_on_part(&mut self, scrolled: f32, width: f32, window: &mut Window, cx: &mut App) -> bool {
+    fn anchor_on_part(
+        &mut self,
+        scrolled: f32,
+        width: f32,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> bool {
         let (part, row) = {
             let mut st = self.st();
             let part = st.part.take();
@@ -1022,7 +1114,12 @@ impl MeasuredList {
         {
             let st = self.state.as_ref().expect("prepaint").borrow();
             let ex = self.extents.borrow();
-            if st.scroll_to.is_some() || st.at_end || st.at_top || row >= ex.count() || ex.is_hidden(row) {
+            if st.scroll_to.is_some()
+                || st.at_end
+                || st.at_top
+                || row >= ex.count()
+                || ex.is_hidden(row)
+            {
                 return false;
             }
         }
@@ -1097,8 +1194,9 @@ impl MeasuredList {
         // The focused row out of view stays in the frame: measured first.
         let kept = {
             let st = self.state.as_ref().expect("prepaint").borrow();
-            st.focused_row
-                .filter(|&r| window.focused_id() != 0 && r < f.n && !self.extents.borrow().is_hidden(r))
+            st.focused_row.filter(|&r| {
+                window.focused_id() != 0 && r < f.n && !self.extents.borrow().is_hidden(r)
+            })
         };
         let kept_row = kept.map(|k| self.measure_row(k, f.inner.width(), window, cx));
         if self.st().at_end {
@@ -1205,8 +1303,20 @@ impl Element for MeasuredList {
             window.push_text_style(&self.style.text);
         }
         let old_lead = self.st().leading;
-        let (header, leading) = Self::measure_edge(&self.render_header, HEADER_SIBLING, inner.width(), window, cx);
-        let (footer, trailing) = Self::measure_edge(&self.render_footer, FOOTER_SIBLING, inner.width(), window, cx);
+        let (header, leading) = Self::measure_edge(
+            &self.render_header,
+            HEADER_SIBLING,
+            inner.width(),
+            window,
+            cx,
+        );
+        let (footer, trailing) = Self::measure_edge(
+            &self.render_footer,
+            FOOTER_SIBLING,
+            inner.width(),
+            window,
+            cx,
+        );
         self.header = header;
         self.footer = footer;
         {

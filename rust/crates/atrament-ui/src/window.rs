@@ -39,7 +39,7 @@ use crate::accessibility::{
 };
 use crate::app::{AnyView, App, EntityId, FocusHandle, WindowId};
 use crate::div::ScrollState;
-use crate::element::{ElementId, IntoElement};
+use crate::element::{AnyElement, ElementId, IntoElement};
 use crate::events::{DispatchPhase, Keystroke, MouseExitEvent, PlatformInput};
 use crate::keymap::KeyMatch;
 use crate::platform::{
@@ -161,6 +161,15 @@ struct AccessibilityBox {
     nodes: usize,
 }
 
+/// An overlay drawn after the root (`Window::defer_draw`).
+struct Deferred {
+    element: AnyElement,
+    origin: Point,
+    priority: usize,
+    parent_id: u64,
+    text_style: TextStyle,
+}
+
 /// Scene statistics of the last frame, for tests.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct FrameStats {
@@ -198,6 +207,7 @@ pub struct Window {
     scroll_frames: Vec<ScrollFrame>,
     reveal_frames: Vec<ScrollFrame>,
     reveal: Option<Rect>,
+    deferred: Vec<Deferred>,
     pub(crate) touch: TouchGesture,
     pub(crate) touch_scrolled: bool,
     pub(crate) fling: Fling,
@@ -307,6 +317,7 @@ impl Window {
             scroll_frames: Vec::new(),
             reveal_frames: Vec::new(),
             reveal: None,
+            deferred: Vec::new(),
             touch: TouchGesture::default(),
             touch_scrolled: false,
             fling: Fling::default(),
@@ -501,6 +512,21 @@ impl Window {
         let mut root = self.root.into_any();
         root.layout_as_root(self.viewport, self, cx);
         root.prepaint_at(Point::default(), self, cx);
+        // Overlays (anchored(), tooltips) after everything: their hitboxes on top. One may defer
+        // another (a menu's submenu): until none is left.
+        let mut deferred = Vec::new();
+        while !self.deferred.is_empty() {
+            let mut batch = std::mem::take(&mut self.deferred);
+            batch.sort_by_key(|d| d.priority);
+            for mut d in batch {
+                self.id_stack.push(d.parent_id);
+                self.text_styles.push(d.text_style.clone());
+                d.element.prepaint_at(d.origin, self, cx);
+                self.text_styles.pop();
+                self.id_stack.pop();
+                deferred.push(d);
+            }
+        }
         let mouse = self.mouse;
         let hits = Self::hits_at(&self.frames[build], mouse, cx.platform().minimum_hit_size());
         self.frames[build].hit_test = hits;
@@ -509,6 +535,14 @@ impl Window {
             self.begin_accessibility_node(Role::Window, whole, 0x7769_6e64_6f77);
         }
         root.paint(self, cx);
+        for d in &mut deferred {
+            self.id_stack.push(d.parent_id);
+            self.text_styles.push(d.text_style.clone());
+            d.element.paint(self, cx);
+            self.text_styles.pop();
+            self.id_stack.pop();
+        }
+        drop(deferred);
         self.access_stack.clear();
         self.frames[build].accessibility.finish();
         self.frames[build].views.sort_unstable();
@@ -988,6 +1022,21 @@ impl Window {
     pub fn pop_scroll_frame(&mut self) {
         self.scroll_frames.pop();
     }
+    /// During prepaint: `element` (laid out as a root already, `AnyElement::layout_as_root`) is
+    /// prepainted at `origin` (window coordinates) after the whole tree and painted over it — an
+    /// overlay: a popup, a menu, a tooltip (GPUI's `deferred`). Higher priorities go on top.
+    pub fn defer_draw(&mut self, element: AnyElement, origin: Point, priority: usize) {
+        let parent_id = self.current_element_id();
+        let text_style = self.text_style().clone();
+        self.deferred.push(Deferred {
+            element,
+            origin,
+            priority,
+            parent_id,
+            text_style,
+        });
+    }
+
     /// During prepaint: after this frame the scroll containers around the current element scroll
     /// the least that shows `rect` (window coordinates; the last request of a frame wins).
     pub fn reveal_rect(&mut self, rect: Rect) {

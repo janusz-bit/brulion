@@ -120,11 +120,16 @@ impl Render for Nested {
             .track_scroll(&self.page)
             .child(div().h(100.0).flex_shrink_0().bg(RED))
             .child(
-                uniform_list("inner", 50, |i, _, _| div().h(20.0).bg(if i % 2 == 1 { BLUE } else { RED }).into_any())
-                    .item_height(20.0)
-                    .h(200.0)
-                    .flex_shrink_0()
-                    .track_scroll(&self.list),
+                uniform_list("inner", 50, |i, _, _| {
+                    div()
+                        .h(20.0)
+                        .bg(if i % 2 == 1 { BLUE } else { RED })
+                        .into_any()
+                })
+                .item_height(20.0)
+                .h(200.0)
+                .flex_shrink_0()
+                .track_scroll(&self.list),
             )
             .child(div().h(400.0).flex_shrink_0().bg(BLUE))
     }
@@ -154,7 +159,11 @@ fn velocity_tracker() {
         slowing.add(t, pt((1000.0 * t - 2000.0 * t * t) as f32, 0.0));
     }
     let expected = 1000.0 - 4000.0 * 0.080;
-    assert!((slowing.velocity().x - expected).abs() < 2.0, "{}", slowing.velocity().x);
+    assert!(
+        (slowing.velocity().x - expected).abs() < 2.0,
+        "{}",
+        slowing.velocity().x
+    );
     let mut paused = VelocityTracker::default();
     paused.add(0.000, pt(0.0, 0.0));
     paused.add(0.010, pt(0.0, 500.0));
@@ -187,7 +196,10 @@ fn fling_curve() {
     assert!(FlingCurve::new(5000.0, d).distance() > 2.5 * c.distance());
     assert_eq!(FlingCurve::new(-2500.0, d).distance(), -c.distance());
     assert!(FlingCurve::new(30.0, d).is_empty());
-    assert_eq!(FlingCurve::new(20000.0, d).distance(), FlingCurve::new(8000.0, d).distance());
+    assert_eq!(
+        FlingCurve::new(20000.0, d).distance(),
+        FlingCurve::new(8000.0, d).distance()
+    );
     let narrow = FlingLimits {
         min_velocity: 1000.0,
         max_velocity: 2000.0,
@@ -195,10 +207,25 @@ fn fling_curve() {
     assert!(FlingCurve::new(999.0, narrow).is_empty());
     assert!(!FlingCurve::new(1000.0, narrow).is_empty());
     assert!(!FlingCurve::new(-1000.0, narrow).is_empty());
-    assert_eq!(FlingCurve::new(1500.0, narrow).distance(), FlingCurve::new(1500.0, d).distance());
-    assert_eq!(FlingCurve::new(2500.0, narrow).distance(), FlingCurve::new(2000.0, d).distance());
+    assert_eq!(
+        FlingCurve::new(1500.0, narrow).distance(),
+        FlingCurve::new(1500.0, d).distance()
+    );
+    assert_eq!(
+        FlingCurve::new(2500.0, narrow).distance(),
+        FlingCurve::new(2000.0, d).distance()
+    );
     assert_eq!(FlingCurve::new(-2500.0, narrow).velocity_at(0.0), -2000.0);
-    assert!(!FlingCurve::new(30.0, FlingLimits { min_velocity: 20.0, max_velocity: 8000.0 }).is_empty());
+    assert!(
+        !FlingCurve::new(
+            30.0,
+            FlingLimits {
+                min_velocity: 20.0,
+                max_velocity: 8000.0
+            }
+        )
+        .is_empty()
+    );
 }
 
 #[test]
@@ -241,7 +268,9 @@ fn fling_distance_and_deceleration() {
     let scroll = rows.read(&h.app).scroll.clone();
     let traces = Rc::new(RefCell::new(Vec::new()));
     let t = traces.clone();
-    h.app.update_window(tw.id, move |w, _| w.set_touch_trace(move |x| t.borrow_mut().push(*x)));
+    h.app.update_window(tw.id, move |w, _| {
+        w.set_touch_trace(move |x| t.borrow_mut().push(*x))
+    });
     let app = &mut h.app;
     tw.simulate_touch_drag(app, pt(100.0, 280.0), pt(100.0, 80.0), ms(80), 8, true);
     assert!(app.window(tw.id).unwrap().flinging());
@@ -263,7 +292,11 @@ fn fling_distance_and_deceleration() {
     assert!(!tw.animation_frame_requested());
     assert!(((scroll.offset().y - released) - curve.distance()).abs() < 2.0);
     let frames = curve.duration() / 0.016;
-    assert!((steps.len() as f64 - frames).abs() <= 2.0, "{}", steps.len());
+    assert!(
+        (steps.len() as f64 - frames).abs() <= 2.0,
+        "{}",
+        steps.len()
+    );
     assert!((steps[0] - 40.0).abs() < 3.0, "{}", steps[0]);
     for i in 1..steps.len() {
         assert!(steps[i] <= steps[i - 1] + 0.01, "{i}");
@@ -354,7 +387,11 @@ fn reduced_motion_ends_the_fling() {
     tw.simulate_touch_drag(app, pt(100.0, 280.0), pt(100.0, 80.0), ms(80), 8, true);
     assert!(!app.window(tw.id).unwrap().flinging());
     assert!(!tw.animation_frame_requested());
-    assert!(((scroll.offset().y - 192.0) - d).abs() < 2.0, "{}", scroll.offset().y);
+    assert!(
+        ((scroll.offset().y - 192.0) - d).abs() < 2.0,
+        "{}",
+        scroll.offset().y
+    );
     let landed = scroll.offset().y;
     tw.advance(app, ms(1000));
     assert_eq!(scroll.offset().y, landed);
@@ -364,7 +401,11 @@ fn reduced_motion_ends_the_fling() {
     assert!(app.window(tw.id).unwrap().flinging());
     tw.set_appearance(app, reduced);
     assert!(!app.window(tw.id).unwrap().flinging());
-    assert!((scroll.offset().y - (landed + 192.0 + d)).abs() < 2.0, "{}", scroll.offset().y);
+    assert!(
+        (scroll.offset().y - (landed + 192.0 + d)).abs() < 2.0,
+        "{}",
+        scroll.offset().y
+    );
 }
 
 #[test]
@@ -495,7 +536,10 @@ fn nested_containers() {
     let mut h = Harness::new();
     let view = h.app.new_entity(|_| Nested::default());
     let tw = h.open(&view, 200.0, 300.0);
-    let (page, list) = (view.read(&h.app).page.clone(), view.read(&h.app).list.clone());
+    let (page, list) = (
+        view.read(&h.app).page.clone(),
+        view.read(&h.app).list.clone(),
+    );
     let drag = |h: &mut Harness, from: Point, to: Point| {
         tw.simulate_touch_drag(&mut h.app, from, to, ms(100), 5, false);
         tw.advance(&mut h.app, ms(100));
@@ -600,8 +644,15 @@ fn pinch_reaches_the_element_and_ends_a_fling() {
                 .flex_col()
                 .overflow_y_scroll()
                 .track_scroll(&self.scroll)
-                .on_pinch(cx.listener(|p: &mut Pinchable, e: &PinchEvent, _, _| p.scales.push(e.scale)))
-                .children((0..100).map(|i| div().h(50.0).flex_shrink_0().bg(if i % 2 == 1 { RED } else { BLUE })))
+                .on_pinch(
+                    cx.listener(|p: &mut Pinchable, e: &PinchEvent, _, _| p.scales.push(e.scale)),
+                )
+                .children((0..100).map(|i| {
+                    div()
+                        .h(50.0)
+                        .flex_shrink_0()
+                        .bg(if i % 2 == 1 { RED } else { BLUE })
+                }))
         }
     }
     let mut h = Harness::new();
@@ -610,7 +661,13 @@ fn pinch_reaches_the_element_and_ends_a_fling() {
     let app = &mut h.app;
     tw.simulate_touch_drag(app, pt(100.0, 280.0), pt(100.0, 80.0), ms(80), 8, true);
     assert!(app.window(tw.id).unwrap().flinging());
-    tw.simulate_pinch(app, pt(100.0, 150.0), 1.25, TouchPhase::Started, PointerKind::Touch);
+    tw.simulate_pinch(
+        app,
+        pt(100.0, 150.0),
+        1.25,
+        TouchPhase::Started,
+        PointerKind::Touch,
+    );
     assert!(!app.window(tw.id).unwrap().flinging());
     assert_eq!(v.read(app).scales, [1.25]);
 }

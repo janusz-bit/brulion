@@ -282,6 +282,16 @@ fn thumb_on(axis: usize, inner: Rect, st: &ScrollState) -> Option<Thumb> {
     })
 }
 
+/// How long the pointer rests on an element before its tooltip shows.
+pub const TOOLTIP_DELAY: std::time::Duration = std::time::Duration::from_millis(500);
+
+/// A tooltip's state, kept across frames: shown where (none: hidden), its timer.
+#[derive(Default)]
+struct TooltipState {
+    shown_at: Option<Point>,
+    timer: Option<crate::app::Subscription>,
+}
+
 /// A mouse press on a draggable element: down where, and whether its drag began.
 #[derive(Clone, Copy, Debug, Default)]
 struct DragPress {
@@ -427,6 +437,8 @@ pub struct Div {
     access: Option<Box<AccessibilityProps>>,
     block_mouse: bool,
     hide_scrollbar: bool,
+    tooltip: Option<String>,
+    tooltip_state: Option<Rc<RefCell<TooltipState>>>,
     // Set during the phases.
     layout: NodeId,
     hitbox: HitboxId,
@@ -476,6 +488,8 @@ pub fn div() -> Div {
         access: None,
         block_mouse: false,
         hide_scrollbar: false,
+        tooltip: None,
+        tooltip_state: None,
         layout: atrament_layout::NO_NODE,
         hitbox: 0,
         state: None,
@@ -552,7 +566,8 @@ impl Div {
         self
     }
     pub fn on_hover(mut self, f: impl Fn(&bool, &mut Window, &mut App) + 'static) -> Self {
-        self.hover_listeners.push(Rc::new(move |b, w, cx| f(&b, w, cx)));
+        self.hover_listeners
+            .push(Rc::new(move |b, w, cx| f(&b, w, cx)));
         self
     }
     /// A finger or a pen held still on it for the long-press time: its press is cancelled, no
@@ -649,6 +664,12 @@ impl Div {
     /// Shares the scroll position with a handle (and keeps it without an id).
     pub fn track_scroll(mut self, handle: &ScrollHandle) -> Self {
         self.scroll_handle = Some(handle.shared());
+        self
+    }
+    /// A tooltip: shown by the pointer after it rests on the element (`TOOLTIP_DELAY`), gone when it
+    /// leaves or presses; a screen reader hears it as the element's description.
+    pub fn tooltip(mut self, text: &str) -> Self {
+        self.tooltip = Some(text.to_string());
         self
     }
     /// No scroll bar is drawn for overflow scroll.
@@ -784,7 +805,8 @@ impl Div {
         self.style.cursor.is_some() || self.hover_style.is_some() || self.active_style.is_some()
     }
     fn needs_hitbox(&self) -> bool {
-        self.block_mouse
+        self.tooltip.is_some()
+            || self.block_mouse
             || self.focus.is_some()
             || self.is_scrollable()
             || self.styled_by_pointer()
@@ -946,6 +968,11 @@ impl Div {
                 n.range = a.range;
             }
         }
+        if n.description.is_empty()
+            && let Some(t) = &self.tooltip
+        {
+            n.description.clone_from(t);
+        }
         for (a, _) in &handlers.access_actions {
             n.actions |= a.bit();
         }
@@ -989,6 +1016,33 @@ impl Div {
         }
         if self.claim_touch_drag {
             window.claim_touch_drag(hitbox);
+        }
+        if let Some(st) = self.tooltip_state.clone() {
+            window.on_mouse_event(move |input, phase, w, cx| {
+                if phase != DispatchPhase::Capture {
+                    return;
+                }
+                let hovered = w.is_hovered(hitbox) && matches!(input, PlatformInput::MouseMove(m) if m.pointer == PointerKind::Mouse);
+                let pressed = matches!(input, PlatformInput::MouseDown(_) | PlatformInput::ScrollWheel(_));
+                let mut s = st.borrow_mut();
+                if hovered && !pressed {
+                    if s.shown_at.is_none() && s.timer.is_none() {
+                        let (state, window, at) = (st.clone(), w.id(), input.position());
+                        s.timer = Some(cx.set_timeout(TOOLTIP_DELAY, move |app| {
+                            let mut s = state.borrow_mut();
+                            s.timer = None;
+                            s.shown_at = Some(at);
+                            drop(s);
+                            app.update_window(window, |w, _| w.refresh());
+                        }));
+                    }
+                    return;
+                }
+                s.timer = None;
+                if s.shown_at.take().is_some() {
+                    w.refresh();
+                }
+            });
         }
         let has_hover_listeners = !self.hover_listeners.is_empty();
         let has_down = !self.mouse_down.is_empty();
@@ -1358,6 +1412,32 @@ impl Element for Div {
             && focus.is_focused(window)
         {
             f(&mut self.style);
+        }
+        if let Some(t) = &self.tooltip {
+            let st = window.element_state::<TooltipState>();
+            let at = st.borrow().shown_at;
+            if let Some(at) = at {
+                let bubble = crate::overlay::anchored()
+                    .position(at + Point { x: 0.0, y: 20.0 })
+                    .margin(4.0)
+                    .priority(usize::MAX)
+                    .child(
+                        div()
+                            .px(8.0)
+                            .py(4.0)
+                            .rounded(6.0)
+                            .bg(rgba(0x1d2433f0))
+                            .text_color(atrament_base::WHITE)
+                            .text_size(12.0)
+                            .max_w(320.0)
+                            .aria_hidden(true)
+                            .child(t.clone()),
+                    );
+                let mut e = bubble.into_any();
+                e.set_sibling_index(self.children.len() as u32);
+                self.children.push(e);
+            }
+            self.tooltip_state = Some(st);
         }
         let push_text = !self.style.text.is_empty();
         if push_text {

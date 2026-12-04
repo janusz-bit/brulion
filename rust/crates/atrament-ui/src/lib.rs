@@ -14,10 +14,12 @@
 pub mod accessibility;
 mod app;
 mod div;
+pub mod edgescroll;
 mod element;
 mod events;
 mod keymap;
 pub mod list;
+pub mod overlay;
 pub mod platform;
 mod style;
 pub mod testplatform;
@@ -34,7 +36,7 @@ pub use app::{
     AnyView, App, Context, Entity, EntityId, FocusHandle, NO_ENTITY, Render, Subscription,
     WeakEntity, WindowId,
 };
-pub use div::{Canvas, Div, ScrollHandle, ScrollState, canvas, div};
+pub use div::{Canvas, Div, ScrollHandle, ScrollState, TOOLTIP_DELAY, canvas, div};
 pub use element::{AnyElement, Element, ElementId, IntoElement, empty};
 pub use events::{
     ClickEvent, DispatchPhase, EventTime, KeyDownEvent, KeyUpEvent, Keystroke, Modifiers,
@@ -42,6 +44,7 @@ pub use events::{
     MouseUpEvent, PinchEvent, PlatformInput, PointerKind, ScrollWheelEvent, TouchPhase,
 };
 pub use keymap::{KeyBinding, KeyMatch, Keymap};
+pub use overlay::{Anchored, Corner, Fit, anchored};
 pub use platform::{CursorStyle, InputHandler, InputPurpose, Selection};
 pub use style::{
     BoxShadow, Style, Styled, TextBackground, TextBackgroundExtent, TextPaintStyle, TextStyle,

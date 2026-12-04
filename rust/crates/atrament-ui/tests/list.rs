@@ -27,7 +27,17 @@ fn row_heights() {
     assert_eq!(rows.offset_of(3), 50.5);
     assert_eq!(rows.offset_of(5), 70.5);
     assert_eq!(rows.offset_of(99), 70.5);
-    for (y, row) in [(-5.0, 0), (0.0, 0), (9.9, 0), (10.0, 1), (20.0, 2), (50.4, 2), (50.5, 3), (70.5, 4), (1e9, 4)] {
+    for (y, row) in [
+        (-5.0, 0),
+        (0.0, 0),
+        (9.9, 0),
+        (10.0, 1),
+        (20.0, 2),
+        (50.4, 2),
+        (50.5, 3),
+        (70.5, 4),
+        (1e9, 4),
+    ] {
         assert_eq!(rows.row_at(y), row, "{y}");
     }
     // Fractions sum exactly (1/64 px): no drift after many updates.
@@ -121,7 +131,10 @@ impl Render for Blocks {
     }
 }
 
-fn open_blocks(h: &mut Harness, b: Blocks) -> (Entity<Blocks>, atrament_ui::testplatform::TestWindow) {
+fn open_blocks(
+    h: &mut Harness,
+    b: Blocks,
+) -> (Entity<Blocks>, atrament_ui::testplatform::TestWindow) {
     let blocks = h.app.new_entity(move |_| b);
     let tw = h.open(&blocks, 100.0, 200.0);
     (blocks, tw)
@@ -147,7 +160,12 @@ fn measures_only_what_it_shows() {
     assert!(is(&tw, 50, 130, BLUE));
     let (r, heights, handle) = (b.rendered.clone(), b.heights.clone(), b.handle.clone());
     let before = *r.borrow();
-    tw.simulate_scroll(&mut h.app, pt(50.0, 50.0), pt(0.0, 30.0 * 50000.0), Modifiers::NONE);
+    tw.simulate_scroll(
+        &mut h.app,
+        pt(50.0, 50.0),
+        pt(0.0, 30.0 * 50000.0),
+        Modifiers::NONE,
+    );
     assert!(*r.borrow() - before <= 20);
     assert!(heights.borrow().measured_count() <= 20);
     tw.simulate_scroll(&mut h.app, pt(50.0, 50.0), pt(0.0, 1e9), Modifiers::NONE);
@@ -217,7 +235,12 @@ fn end_of_the_list() {
     let (_few, tw) = open_blocks(&mut small, few);
     assert_eq!(heights.borrow().total(), 60.0);
     assert_eq!(handle.scroll().offset.y, 0.0);
-    tw.simulate_scroll(&mut small.app, pt(50.0, 50.0), pt(0.0, 100.0), Modifiers::NONE);
+    tw.simulate_scroll(
+        &mut small.app,
+        pt(50.0, 50.0),
+        pt(0.0, 100.0),
+        Modifiers::NONE,
+    );
     assert_eq!(handle.scroll().offset.y, 0.0);
     assert!(is(&tw, 50, 10, GREEN));
 }
@@ -265,7 +288,10 @@ impl Render for Paragraphs {
                 div()
                     .text_size(16.0)
                     .font_family("Brulion Inter")
-                    .child(format!("Akapit {}: zażółć gęślą jaźń, pchnąć w tę łódź jeża", i % 10))
+                    .child(format!(
+                        "Akapit {}: zażółć gęślą jaźń, pchnąć w tę łódź jeża",
+                        i % 10
+                    ))
                     .into_any()
             })
             .w(self.width)
@@ -280,7 +306,10 @@ fn new_width_measures_again() {
     let heights = Rc::new(RefCell::new(RowHeights::new(50, 24.0)));
     let p = h.app.new_entity({
         let heights = heights.clone();
-        move |_| Paragraphs { heights, width: 400.0 }
+        move |_| Paragraphs {
+            heights,
+            width: 400.0,
+        }
     });
     let tw = h.open(&p, 600.0, 300.0);
     let wide = heights.borrow().height_of(0);
@@ -291,7 +320,11 @@ fn new_width_measures_again() {
     });
     tw.settle(&mut h.app);
     let rows = heights.borrow();
-    assert!(rows.height_of(0) > wide * 2.0, "{wide} → {}", rows.height_of(0));
+    assert!(
+        rows.height_of(0) > wide * 2.0,
+        "{wide} → {}",
+        rows.height_of(0)
+    );
     assert!(rows.is_measured(0));
     assert!(!rows.is_measured(10));
     assert_eq!(rows.height_of(10), wide);
@@ -373,7 +406,14 @@ fn finger_drag() {
     let handle = b.handle.clone();
     let (_blocks, tw) = open_blocks(&mut h, b);
     // A slow drag of 120 px (no fling): the content follows the finger.
-    tw.simulate_touch_drag(&mut h.app, pt(50.0, 180.0), pt(50.0, 60.0), ms(600), 12, true);
+    tw.simulate_touch_drag(
+        &mut h.app,
+        pt(50.0, 180.0),
+        pt(50.0, 60.0),
+        ms(600),
+        12,
+        true,
+    );
     tw.advance(&mut h.app, ms(500));
     let y = handle.scroll().offset.y;
     assert!(y > 100.0 && y < 140.0, "{y}");
@@ -393,7 +433,11 @@ fn accessibility() {
     let (_blocks, tw) = open_blocks(&mut h, b);
     h.with_window(&tw, |w, _| w.set_accessibility_enabled(true));
     let tree = h.window(&tw).accessibility_tree();
-    let list = tree.nodes().iter().find(|n| n.role == Role::List).expect("a list");
+    let list = tree
+        .nodes()
+        .iter()
+        .find(|n| n.role == Role::List)
+        .expect("a list");
     assert_eq!(list.name, "Bloki");
     assert_eq!(list.row_count, 500);
     assert!(list.scrolls);
@@ -418,7 +462,10 @@ impl Render for Edged {
         let (header, footer) = (self.header, self.footer);
         div().size_full().flex_col().child(
             list("edged", self.heights.clone(), |i, _, _| {
-                div().h(20.0).bg(if i % 2 == 1 { BLUE } else { NAVY }).into_any()
+                div()
+                    .h(20.0)
+                    .bg(if i % 2 == 1 { BLUE } else { NAVY })
+                    .into_any()
             })
             .header(move |_, _| div().h(header).bg(RED).into_any())
             .footer(move |_, _| div().h(footer).bg(GREEN).into_any())
@@ -500,7 +547,10 @@ impl Render for BigList {
         div().size_full().flex_col().child(
             uniform_list("rows", 100000, move |i, _, _| {
                 *rendered.borrow_mut() += 1;
-                div().h(20.0).bg(if i % 2 == 1 { RED } else { GREEN }).into_any()
+                div()
+                    .h(20.0)
+                    .bg(if i % 2 == 1 { RED } else { GREEN })
+                    .into_any()
             })
             .item_height(20.0)
             .flex_1(),
@@ -521,9 +571,19 @@ fn uniform_list_is_virtual() {
     assert!(first > 0 && first <= 12, "{first}");
     assert!(is(&tw, 50, 5, GREEN));
     assert!(is(&tw, 50, 25, RED));
-    tw.simulate_scroll(&mut h.app, pt(50.0, 50.0), pt(0.0, 20.0 * 50000.0), Modifiers::NONE);
+    tw.simulate_scroll(
+        &mut h.app,
+        pt(50.0, 50.0),
+        pt(0.0, 20.0 * 50000.0),
+        Modifiers::NONE,
+    );
     assert!(is(&tw, 50, 5, GREEN));
     assert!(*rendered.borrow() - first <= 24);
-    tw.simulate_scroll(&mut h.app, pt(50.0, 50.0), pt(0.0, 20.0 * 1e6), Modifiers::NONE);
+    tw.simulate_scroll(
+        &mut h.app,
+        pt(50.0, 50.0),
+        pt(0.0, 20.0 * 1e6),
+        Modifiers::NONE,
+    );
     assert!(is(&tw, 50, 195, RED));
 }
