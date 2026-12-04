@@ -1,0 +1,25 @@
+[package]
+name = "atrament-ui"
+description = "Atrament's elements, window, events, focus and semantic tree (docs/ATRAMENT.md D4, D10, D13): GPUI's model over atrament-layout, -text and -scene"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+atrament-base = { path = "../atrament-base" }
+atrament-scene = { path = "../atrament-scene" }
+atrament-layout = { path = "../atrament-layout" }
+atrament-text = { path = "../atrament-text" }
+accesskit.workspace = true
+
+[dev-dependencies]
+png.workspace = true
+atrament-raster = { path = "../atrament-raster" }
+atrament-gpu = { path = "../atrament-gpu" }
+wgpu.workspace = true
+pollster.workspace = true
+
+[lints]
+workspace = true

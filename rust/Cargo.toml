@@ -27,6 +27,8 @@ read-fonts = "0.47"
 unicode-general-category = "1.1"
 wgpu = "30"
 pollster = "0.4"
+accesskit = "0.24"
+winit = "0.30"
 
 [workspace.lints.rust]
 unsafe_code = "forbid"
