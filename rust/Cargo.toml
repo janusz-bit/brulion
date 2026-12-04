@@ -17,7 +17,21 @@ publish = false
 
 # Versions shared by the crates: a crate names `foo = { workspace = true }`.
 [workspace.dependencies]
-proptest = { version = "1.12", default-features = false, features = ["std"] }
+brulion-util = { path = "crates/brulion-util" }
+brulion-text = { path = "crates/brulion-text" }
+brulion-calc = { path = "crates/brulion-calc" }
+brulion-dates = { path = "crates/brulion-dates" }
+brulion-periodic = { path = "crates/brulion-periodic" }
+brulion-schedule = { path = "crates/brulion-schedule" }
+flate2 = "1"
+fancy-regex = "0.21"
+jiff = { version = "1.1", default-features = false, features = ["std", "alloc", "tz-system", "tzdb-zoneinfo", "tzdb-bundle-platform"] }
+proptest = "1.12"
+rand = "0.9"
+regex = "1.13"
+serde_json = "1"
+unicode-normalization = "0.1.26"
+unicode-segmentation = "1.13"
 unicode-properties = { version = "0.1.5", default-features = false, features = ["general-category"] }
 
 [workspace.lints.rust]
@@ -34,3 +48,9 @@ panic = "abort"
 
 [profile.dev]
 panic = "abort"
+
+# The calc evaluator bounds its recursion by depth, sized (like the C++, calc/calc.h) for optimised
+# frames: about 1 MiB at the limits. Unoptimised frames are several times larger and overflow a
+# test thread's 2 MiB stack, so debug builds optimise brulion-calc a little too.
+[profile.dev.package.brulion-calc]
+opt-level = 1

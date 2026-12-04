@@ -1,0 +1,20 @@
+[package]
+name = "brulion-util"
+description = "Brulion's small shared helpers (src/core/util): vault paths, Unicode, strings, colours, picture headers, pixels"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+flate2.workspace = true
+rand.workspace = true
+unicode-normalization.workspace = true
+unicode-properties.workspace = true
+
+[dev-dependencies]
+proptest.workspace = true
+
+[lints]
+workspace = true

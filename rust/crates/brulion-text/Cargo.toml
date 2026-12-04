@@ -1,0 +1,22 @@
+[package]
+name = "brulion-text"
+description = "Brulion's text helpers (src/core/text): diacritic folding with offset maps, Unicode words, lossless lines, Polish name order, hashing, find and replace, decoding files"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+brulion-util.workspace = true
+fancy-regex.workspace = true
+unicode-normalization.workspace = true
+
+[dev-dependencies]
+brulion-text-offsets = { path = "../brulion-text-offsets" }
+unicode-normalization.workspace = true
+proptest.workspace = true
+rand.workspace = true
+
+[lints]
+workspace = true
