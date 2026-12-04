@@ -76,13 +76,13 @@ QString shownValue(const T &value)
 /// warning names the first input (`show`), both outputs and how many inputs disagreed — call it
 /// as QVERIFY(agree(…)).
 template<typename Input, typename Cxx, typename Rust, typename Show>
-bool agree(const char *what, const QList<Input> &inputs, Cxx cxx, Rust rust, Show show)
+bool agree(const char *what, const QList<Input> &inputs, Cxx cppImplementation, Rust rustImplementation, Show show)
 {
     qsizetype disagreements = 0;
     QString first;
     for (const Input &input : inputs) {
-        const auto expected = cxx(input);
-        const auto actual = rust(input);
+        const auto expected = cppImplementation(input);
+        const auto actual = rustImplementation(input);
         if (expected == actual)
             continue;
         if (disagreements++ == 0)
