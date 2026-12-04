@@ -204,6 +204,18 @@ fn is_text_object_key(c: char) -> bool {
 }
 
 /// Where text ends that starts at `at`: on the same line, or on the line its last break starts.
+/// The C++'s `len - 1` of line `s` (its last UTF-16 unit) as a byte column: the last character's
+/// start, or a byte inside it when it is outside the BMP (the C++ column stands on the pair's
+/// second unit there) — clamp_normal() then walks back over the whole character and the ZWJ
+/// sequence it ends, as the C++ clampNormal() does (j onto "👨‍👩‍👧" lands on its start, not on 👧).
+pub(crate) fn last_unit_column(s: &str) -> usize {
+    let last = floor_boundary(s, s.len().saturating_sub(1));
+    match s[last..].chars().next() {
+        Some(c) if c.len_utf16() == 2 => last + 1,
+        _ => last,
+    }
+}
+
 pub(crate) fn end_of_text(at: Position, text: &str) -> Position {
     match text.rfind('\n') {
         None => Position::new(at.line, at.column + text.len()),
@@ -1931,10 +1943,10 @@ impl Ctx<'_> {
                 self.sync_want(cur);
                 let s = self.line_text(to.line);
                 to.column = if self.want_end {
-                    floor_boundary(&s, s.len().saturating_sub(1))
+                    last_unit_column(&s)
                 } else {
                     self.column_of_want(to.line, self.want)
-                        .min(floor_boundary(&s, s.len().saturating_sub(1)))
+                        .min(last_unit_column(&s))
                 };
                 self.move_to(to, true);
                 return;
@@ -2241,7 +2253,7 @@ impl Ctx<'_> {
                     s.len()
                 } else {
                     self.column_of_want(to.line, self.want)
-                        .min(floor_boundary(&s, s.len().saturating_sub(1)))
+                        .min(last_unit_column(&s))
                 };
                 if self.want_end {
                     let (anchor, shape) = (self.visual_anchor, self.visual_shape());
