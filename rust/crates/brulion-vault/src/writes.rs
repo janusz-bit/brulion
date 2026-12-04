@@ -9,16 +9,18 @@ use std::sync::{Arc, Condvar, Mutex};
 
 use brulion_util::paths;
 
+use crate::contentcache::ContentCache;
 use crate::fs::VaultFs;
 use crate::history::History;
-use crate::types::{ChangeSource, ChangeType, FileStat, VaultChange, VaultPath, change_source_name};
+use crate::scan::ScanScope;
+use crate::types::{
+    ChangeSource, ChangeType, FileStat, VaultChange, VaultPath, change_source_name,
+};
 use crate::util::{self, ContentRead, StampedSave, UTF8_BOM};
 use crate::vault::{
-    BeforeRenameHook, MAX_READ_BYTES, OwnText, Vault, VaultEvent, WriteExecutor, WriteOutcome, WriteWaker, same_stat,
-    stat_of, tr,
+    BeforeRenameHook, MAX_READ_BYTES, OwnText, Vault, VaultEvent, WriteExecutor, WriteOutcome,
+    WriteWaker, same_stat, stat_of, tr,
 };
-use crate::contentcache::ContentCache;
-use crate::scan::ScanScope;
 
 /// A compare-and-swap write whose work runs away from the vault's thread.
 pub struct AsyncTextWrite {
@@ -151,13 +153,14 @@ impl WriteJob {
         let mut mark = util::mark_before_read(fs, &self.absolute);
         let meta = fs.metadata(&self.absolute);
         let plain = !mark.absent
-            && meta
-                .as_ref()
-                .is_some_and(|m| !m.is_symlink && m.is_file() && same_stat(&stat_of(m, &self.path), &self.known));
+            && meta.as_ref().is_some_and(|m| {
+                !m.is_symlink && m.is_file() && same_stat(&stat_of(m, &self.path), &self.known)
+            });
         if !plain {
             return out;
         }
-        let ContentRead::Ok(bytes) = util::read_content(fs, &self.absolute, MAX_READ_BYTES as u64) else {
+        let ContentRead::Ok(bytes) = util::read_content(fs, &self.absolute, MAX_READ_BYTES as u64)
+        else {
             return out;
         };
         mark.bytes = bytes.clone();
@@ -193,7 +196,14 @@ impl WriteJob {
                 hook(&path);
             }
         };
-        out.save = util::save_atomically_stamped(fs, &self.absolute, &data, &mut before_rename, Some(&mark), self.probe_clock);
+        out.save = util::save_atomically_stamped(
+            fs,
+            &self.absolute,
+            &data,
+            &mut before_rename,
+            Some(&mark),
+            self.probe_clock,
+        );
         if out.save.changed {
             out.result = JobResult::Changed;
             return out;
@@ -251,20 +261,28 @@ impl Vault {
             && (dir.is_empty() || self.dirs.contains_key(&dir))
             && self.require_storage();
         if !plain {
-            let outcome = self.write_text_if_unchanged(&path, &write.content, &write.expected, write.source);
+            let outcome =
+                self.write_text_if_unchanged(&path, &write.content, &write.expected, write.source);
             let error = if outcome == WriteOutcome::Failed {
                 self.error.clone()
             } else {
                 String::new()
             };
-            self.emit(VaultEvent::WriteDone { ticket, outcome, error });
+            self.emit(VaultEvent::WriteDone {
+                ticket,
+                outcome,
+                error,
+            });
             return ticket;
         }
         let job = Arc::new(WriteJob {
             ticket,
             generation: self.generation,
             absolute: self.abs_path(&path),
-            ancestors_absolute: util::ancestors(&path).iter().map(|f| self.abs_path(f)).collect(),
+            ancestors_absolute: util::ancestors(&path)
+                .iter()
+                .map(|f| self.abs_path(f))
+                .collect(),
             content: write.content,
             expected: write.expected,
             source: write.source,
@@ -374,7 +392,11 @@ impl Vault {
                     self.note_own_write(&job.dir, &output.save, job.pending_before);
                 }
                 self.watch_file(&path);
-                changes.push(VaultChange::new(ChangeType::Modified, path.clone(), job.source));
+                changes.push(VaultChange::new(
+                    ChangeType::Modified,
+                    path.clone(),
+                    job.source,
+                ));
                 if !job.content.starts_with('\u{feff}') {
                     self.own_texts.retain(|own| own.path != path);
                     self.own_texts.push_back(OwnText {
@@ -402,7 +424,8 @@ impl Vault {
                 outcome = WriteOutcome::Changed;
             }
             JobResult::Fallback => {
-                outcome = self.write_text_if_unchanged(&path, &job.content, &job.expected, job.source);
+                outcome =
+                    self.write_text_if_unchanged(&path, &job.content, &job.expected, job.source);
             }
             JobResult::Failed => {
                 failure = tr("Cannot write %1: %2", &[&path, &output.error]);
@@ -418,11 +441,17 @@ impl Vault {
         self.emit(VaultEvent::WriteDone {
             ticket,
             outcome,
-            error: if outcome == WriteOutcome::Failed { failure } else { String::new() },
+            error: if outcome == WriteOutcome::Failed {
+                failure
+            } else {
+                String::new()
+            },
         });
         self.finish(changes, ticket);
         // A watcher batch that waited for the write goes on.
-        if self.writes.is_empty() && (!self.pending_dirs.is_empty() || !self.pending_files.is_empty()) {
+        if self.writes.is_empty()
+            && (!self.pending_dirs.is_empty() || !self.pending_files.is_empty())
+        {
             self.start_batch_timer();
         }
     }
@@ -439,7 +468,11 @@ impl Vault {
 
     /// Where the async writes run their work (one at a time, in order); `None` (the default):
     /// at once, on this thread. `waker` is told when a job finished (on the writer's thread).
-    pub fn set_write_executor(&mut self, executor: Option<WriteExecutor>, waker: Option<WriteWaker>) {
+    pub fn set_write_executor(
+        &mut self,
+        executor: Option<WriteExecutor>,
+        waker: Option<WriteWaker>,
+    ) {
         self.wait_for_writes();
         self.write_executor = executor;
         self.write_waker = waker;
@@ -474,12 +507,15 @@ impl Vault {
         if self.writes.iter().any(|job| job.path == path) {
             return false;
         }
-        self.own_texts.iter().find(|o| o.path == path).is_some_and(|own| {
-            Arc::ptr_eq(&own.text, text)
-                && self.files.contains_key(&path)
-                && self.hashes.get(&path) == Some(&own.hash)
-                && !self.stale_content.contains(&path)
-        })
+        self.own_texts
+            .iter()
+            .find(|o| o.path == path)
+            .is_some_and(|own| {
+                Arc::ptr_eq(&own.text, text)
+                    && self.files.contains_key(&path)
+                    && self.hashes.get(&path) == Some(&own.hash)
+                    && !self.stale_content.contains(&path)
+            })
     }
 
     /// Tests: runs on the writing thread of every write between syncing its temporary file and

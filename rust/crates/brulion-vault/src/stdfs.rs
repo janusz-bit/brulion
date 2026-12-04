@@ -31,7 +31,9 @@ impl Default for StdFs {
 
 impl StdFs {
     pub fn new() -> Self {
-        Self { start: Instant::now() }
+        Self {
+            start: Instant::now(),
+        }
     }
 }
 
@@ -49,13 +51,20 @@ fn fine_of(time: SystemTime) -> Option<i64> {
         Err(e) => {
             let d = e.duration();
             let total = -(d.as_nanos() as i128);
-            (total.div_euclid(1_000_000_000) as i64, total.rem_euclid(1_000_000_000) as i64)
+            (
+                total.div_euclid(1_000_000_000) as i64,
+                total.rem_euclid(1_000_000_000) as i64,
+            )
         }
     };
     if nanos % 1_000_000 == 0 {
         return None;
     }
-    Some((secs as u64).wrapping_mul(1_000_000_000).wrapping_add(nanos as u64) as i64)
+    Some(
+        (secs as u64)
+            .wrapping_mul(1_000_000_000)
+            .wrapping_add(nanos as u64) as i64,
+    )
 }
 
 #[cfg(unix)]
@@ -196,7 +205,10 @@ impl VaultFs for StdFs {
     }
 
     fn sync_file(&self, path: &str) -> Result<(), String> {
-        let file = OpenOptions::new().write(true).open(path).map_err(|e| e.to_string())?;
+        let file = OpenOptions::new()
+            .write(true)
+            .open(path)
+            .map_err(|e| e.to_string())?;
         file.sync_data().map_err(|e| e.to_string())
     }
 
@@ -209,7 +221,10 @@ impl VaultFs for StdFs {
     fn rename(&self, from: &str, to: &str) -> bool {
         // Refused over an existing entry, as QFile::rename() — but a case-only rename of the
         // source itself, which a case-insensitive file system shows at both names.
-        if fs::symlink_metadata(to).is_ok() && !from.eq_ignore_ascii_case(to) && from.to_lowercase() != to.to_lowercase() {
+        if fs::symlink_metadata(to).is_ok()
+            && !from.eq_ignore_ascii_case(to)
+            && from.to_lowercase() != to.to_lowercase()
+        {
             return false;
         }
         fs::rename(from, to).is_ok()
@@ -218,7 +233,10 @@ impl VaultFs for StdFs {
     fn replace(&self, from: &str, to: &str) -> Replaced {
         match fs::rename(from, to) {
             Ok(()) => Replaced::Done,
-            Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied || e.kind() == std::io::ErrorKind::ResourceBusy => {
+            Err(e)
+                if e.kind() == std::io::ErrorKind::PermissionDenied
+                    || e.kind() == std::io::ErrorKind::ResourceBusy =>
+            {
                 Replaced::Busy(e.to_string())
             }
             Err(e) => Replaced::Failed(e.to_string()),
@@ -249,7 +267,9 @@ impl VaultFs for StdFs {
     #[cfg(unix)]
     fn storage_id(&self, path: &str) -> String {
         use std::os::unix::fs::MetadataExt;
-        fs::metadata(path).map(|m| m.dev().to_string()).unwrap_or_default()
+        fs::metadata(path)
+            .map(|m| m.dev().to_string())
+            .unwrap_or_default()
     }
 
     #[cfg(not(unix))]

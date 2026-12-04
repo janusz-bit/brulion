@@ -121,12 +121,28 @@ impl Vault {
         self.watch_file(&to.path);
     }
 
-    pub(crate) fn relocate(&mut self, from: &str, to: &str, is_dir: bool, source: ChangeSource) -> Vec<VaultChange> {
+    pub(crate) fn relocate(
+        &mut self,
+        from: &str,
+        to: &str,
+        is_dir: bool,
+        source: ChangeSource,
+    ) -> Vec<VaultChange> {
         let mut moved_files: Vec<FileStat> = Vec::new();
         let mut moved_dirs: Vec<FileStat> = Vec::new();
         if is_dir {
-            moved_files.extend(self.files.values().filter(|s| util::is_strictly_within(&s.path, from)).cloned());
-            moved_dirs.extend(self.dirs.values().filter(|s| util::is_within(&s.path, from)).cloned());
+            moved_files.extend(
+                self.files
+                    .values()
+                    .filter(|s| util::is_strictly_within(&s.path, from))
+                    .cloned(),
+            );
+            moved_dirs.extend(
+                self.dirs
+                    .values()
+                    .filter(|s| util::is_within(&s.path, from))
+                    .cloned(),
+            );
         } else if let Some(st) = self.files.get(from) {
             moved_files.push(st.clone());
         }
@@ -159,7 +175,11 @@ impl Vault {
             if self.files.contains_key(&moved.path) {
                 out.push(VaultChange::renamed(moved.path, old.path.clone(), source));
             } else {
-                out.push(VaultChange::new(ChangeType::Deleted, old.path.clone(), source));
+                out.push(VaultChange::new(
+                    ChangeType::Deleted,
+                    old.path.clone(),
+                    source,
+                ));
             }
         }
         if util::is_tracked(to) {
@@ -177,7 +197,11 @@ impl Vault {
     pub(crate) fn trash_target(&self, path: &str, is_dir: bool) -> VaultPath {
         let stamp = format!(" ({})", util::trash_stamp(self.now_local()));
         let base = self.avoid_file_ancestors(&paths::join(TRASH_FOLDER, path), 1, &|n| {
-            if n == 1 { stamp.clone() } else { format!("{stamp} {n}") }
+            if n == 1 {
+                stamp.clone()
+            } else {
+                format!("{stamp} {n}")
+            }
         });
         if !self.exists_on_disk(&base) {
             return base;
@@ -189,7 +213,12 @@ impl Vault {
         )
     }
 
-    pub(crate) fn avoid_file_ancestors(&self, path: &str, keep: usize, suffix: &dyn Fn(i32) -> String) -> VaultPath {
+    pub(crate) fn avoid_file_ancestors(
+        &self,
+        path: &str,
+        keep: usize,
+        suffix: &dyn Fn(i32) -> String,
+    ) -> VaultPath {
         let mut segments: Vec<String> = path.split('/').map(str::to_string).collect();
         let mut i = keep;
         while i + 1 < segments.len() {
@@ -197,7 +226,10 @@ impl Vault {
             let prefix = |segments: &[String]| segments[..=i].join("/");
             let mut meta = self.fs.metadata(&self.abs_path(&prefix(&segments)));
             let mut n = 1;
-            while meta.as_ref().is_some_and(|m| (m.exists() || m.is_symlink) && !m.is_dir()) {
+            while meta
+                .as_ref()
+                .is_some_and(|m| (m.exists() || m.is_symlink) && !m.is_dir())
+            {
                 segments[i] = format!("{name}{}", suffix(n));
                 meta = self.fs.metadata(&self.abs_path(&prefix(&segments)));
                 n += 1;
@@ -221,7 +253,11 @@ impl Vault {
     /// Trash operations never move or delete files through a symlinked folder inside the trash.
     pub(crate) fn through_trash_link(&self, path: &str) -> bool {
         util::ancestors(path).iter().any(|dir| {
-            util::is_within(dir, TRASH_FOLDER) && self.fs.metadata(&self.abs_path(dir)).is_some_and(|m| m.is_symlink)
+            util::is_within(dir, TRASH_FOLDER)
+                && self
+                    .fs
+                    .metadata(&self.abs_path(dir))
+                    .is_some_and(|m| m.is_symlink)
         })
     }
 
@@ -334,7 +370,8 @@ impl Vault {
             let mut meta = Object::new();
             meta.insert("original", Value::from(p.as_str()));
             meta.insert("deletedAt", Value::from(self.now_ms()));
-            self.store.set(&Self::trash_key(&target), Value::Object(meta));
+            self.store
+                .set(&Self::trash_key(&target), Value::Object(meta));
             changes.extend(self.forget_tree(&p, source));
         }
         self.finish(changes, 0);
@@ -353,7 +390,10 @@ impl Vault {
         }
         self.resolve_spelling(&p);
         if self.through_trash_link(&p) {
-            return self.fail(tr("Cannot delete %1: it lies behind a link in the trash", &[&p]));
+            return self.fail(tr(
+                "Cannot delete %1: it lies behind a link in the trash",
+                &[&p],
+            ));
         }
         if self.behind_unfollowed_link(&p) {
             return self.fail(tr("Cannot delete %1", &[&p]));
@@ -402,7 +442,11 @@ impl Vault {
             };
             for name in names {
                 let abs = format!("{dir}/{name}");
-                let child_rel = if rel.is_empty() { name.clone() } else { format!("{rel}/{name}") };
+                let child_rel = if rel.is_empty() {
+                    name.clone()
+                } else {
+                    format!("{rel}/{name}")
+                };
                 let Some(meta) = self.fs.metadata(&abs) else {
                     continue;
                 };
@@ -468,7 +512,10 @@ impl Vault {
         }
         self.resolve_spelling(&t);
         if self.through_trash_link(&t) {
-            self.fail(tr("Cannot restore %1: it lies behind a link in the trash", &[&t]));
+            self.fail(tr(
+                "Cannot restore %1: it lies behind a link in the trash",
+                &[&t],
+            ));
             return String::new();
         }
         if !self.exists_on_disk(&t) {

@@ -12,7 +12,8 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicI64, Ordering};
 
 use brulion_vault::{
-    ChangeSource, ChangeType, StdFs, Vault, VaultChange, VaultClock, VaultEvent, WriteOutcome, change_source_name,
+    ChangeSource, ChangeType, StdFs, Vault, VaultChange, VaultClock, VaultEvent, WriteOutcome,
+    change_source_name,
 };
 use sha2::Digest;
 
@@ -91,7 +92,11 @@ fn disk_files(root: &str) -> Vec<String> {
         for entry in entries.flatten() {
             let name = entry.file_name().to_string_lossy().into_owned();
             let abs = format!("{dir}/{name}");
-            let child = if rel.is_empty() { name } else { format!("{rel}/{name}") };
+            let child = if rel.is_empty() {
+                name
+            } else {
+                format!("{rel}/{name}")
+            };
             let Ok(meta) = std::fs::symlink_metadata(&abs) else {
                 continue;
             };
@@ -131,18 +136,34 @@ fn run(script: &str) -> String {
     std::fs::create_dir_all(&tmp.0).unwrap();
     let root = format!("{}/Notatki", tmp.0);
     let clock = Arc::new(Clock(AtomicI64::new(1_791_972_672_000)));
-    let mut vault = Vault::new(&root, &format!("{}/state", tmp.0), Arc::new(StdFs::new()), clock.clone());
+    let mut vault = Vault::new(
+        &root,
+        &format!("{}/state", tmp.0),
+        Arc::new(StdFs::new()),
+        clock.clone(),
+    );
     let mut out: Vec<String> = Vec::new();
     for op_text in script.split('\u{1e}') {
         let a: Vec<&str> = op_text.split('\u{1f}').collect();
         let arg = |i: usize| a.get(i).copied().unwrap_or("");
-        let ok = |b: bool| if b { "ok".to_string() } else { "fail".to_string() };
+        let ok = |b: bool| {
+            if b {
+                "ok".to_string()
+            } else {
+                "fail".to_string()
+            }
+        };
         let op = arg(0);
         vault.take_events();
         let result = match op {
             "o" => ok(vault.open().is_ok()),
             "w" => {
-                write_behind(&root, arg(1), arg(2).as_bytes(), arg(3).parse().unwrap_or(0));
+                write_behind(
+                    &root,
+                    arg(1),
+                    arg(2).as_bytes(),
+                    arg(3).parse().unwrap_or(0),
+                );
                 String::new()
             }
             "x" => {
@@ -162,16 +183,25 @@ fn run(script: &str) -> String {
                 // QDir::rename(): rename(2), or a refusal when the target exists (Qt checks first
                 // for files: QFile::rename semantics via QFileSystemEngine::renameFile).
                 let source = format!("{root}/{}", arg(1));
-                ok(std::fs::symlink_metadata(&target).is_err() && std::fs::rename(&source, &target).is_ok())
+                ok(std::fs::symlink_metadata(&target).is_err()
+                    && std::fs::rename(&source, &target).is_ok())
             }
             "d" => ok(std::fs::create_dir_all(format!("{root}/{}", arg(1))).is_ok()),
             "k" => {
-                clock.0.store(arg(1).parse().unwrap_or(0), Ordering::Relaxed);
+                clock
+                    .0
+                    .store(arg(1).parse().unwrap_or(0), Ordering::Relaxed);
                 String::new()
             }
             "T" => ok(vault.write_text(arg(1), arg(2), source_of(arg(3)))),
             "B" => ok(vault.write_binary(arg(1), arg(2).as_bytes(), source_of(arg(3)))),
-            "U" => outcome_name(vault.write_text_if_unchanged(arg(1), arg(2), arg(3), source_of(arg(4)))).to_string(),
+            "U" => outcome_name(vault.write_text_if_unchanged(
+                arg(1),
+                arg(2),
+                arg(3),
+                source_of(arg(4)),
+            ))
+            .to_string(),
             "C" => format!("={}", vault.create(arg(1), arg(2), source_of(arg(3)))),
             "F" => ok(vault.create_folder(arg(1))),
             "N" => ok(vault.rename(arg(1), arg(2), source_of(arg(3)))),
@@ -196,7 +226,9 @@ fn run(script: &str) -> String {
             "e" => format!("={}", vault.existing_case(arg(1))),
             "i" => {
                 let info = vault.trash_info(arg(1));
-                let at = info.deleted_at_ms.map_or("-".to_string(), |ms| ms.to_string());
+                let at = info
+                    .deleted_at_ms
+                    .map_or("-".to_string(), |ms| ms.to_string());
                 format!("={} {at}", info.original)
             }
             "h" => {
@@ -217,7 +249,11 @@ fn run(script: &str) -> String {
             .collect();
         out.push(format!("{op} {result} | {}", reported.join(", ")));
     }
-    let files: Vec<String> = vault.files().iter().map(|s| format!("{} {}", s.path, s.size)).collect();
+    let files: Vec<String> = vault
+        .files()
+        .iter()
+        .map(|s| format!("{} {}", s.path, s.size))
+        .collect();
     let folders: Vec<String> = vault.folders().iter().map(|s| s.path.clone()).collect();
     let trash: Vec<String> = vault.trash().iter().map(|s| s.path.clone()).collect();
     out.push(format!("files: {}", files.join(", ")));
@@ -252,7 +288,14 @@ fn run(script: &str) -> String {
             meta.value("deletedAt").to_integer()
         ));
     }
-    out.push(format!("error: {}", if vault.error_string().is_empty() { "-" } else { "set" }));
+    out.push(format!(
+        "error: {}",
+        if vault.error_string().is_empty() {
+            "-"
+        } else {
+            "set"
+        }
+    ));
     drop(vault);
     out.join("\n")
 }
@@ -267,7 +310,10 @@ fn unhex(s: &str) -> String {
 
 #[test]
 fn scenarios_as_the_cpp_vault_runs_them() {
-    let path = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/qt_vault_scenarios.txt.gz");
+    let path = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/qt_vault_scenarios.txt.gz"
+    );
     let file = std::fs::File::open(path).expect("the oracle's answers");
     let reader = BufReader::new(flate2::read::GzDecoder::new(file));
     let mut total = 0;
@@ -288,14 +334,21 @@ fn scenarios_as_the_cpp_vault_runs_them() {
     assert!(total > 0);
     if !failures.is_empty() {
         for (script, expected, got) in failures.iter().take(3) {
-            eprintln!("--- scenario: {}", script.replace('\u{1e}', " ⏎ ").replace('\u{1f}', " · "));
+            eprintln!(
+                "--- scenario: {}",
+                script.replace('\u{1e}', " ⏎ ").replace('\u{1f}', " · ")
+            );
             for (e, g) in expected.lines().zip(got.lines()) {
                 if e != g {
                     eprintln!("  C++:  {e}\n  Rust: {g}");
                 }
             }
             if expected.lines().count() != got.lines().count() {
-                eprintln!("  (lines: C++ {}, Rust {})", expected.lines().count(), got.lines().count());
+                eprintln!(
+                    "  (lines: C++ {}, Rust {})",
+                    expected.lines().count(),
+                    got.lines().count()
+                );
             }
         }
         panic!("{} of {total} scenarios differ", failures.len());

@@ -5,20 +5,29 @@
 
 mod common;
 
-use brulion_vault::config::{VAULT_CONFIG_PATH, VaultConfig, parse_vault_config, same_vault_config};
+use brulion_vault::config::{
+    VAULT_CONFIG_PATH, VaultConfig, parse_vault_config, same_vault_config,
+};
 use brulion_vault::{ChangeSource, VaultEvent};
 use common::*;
 
 fn fields(c: &VaultConfig) -> String {
     format!(
         "journals={}|format={}|template={}|templates={}|attachments={}",
-        c.journals_folder, c.journal_file_format, c.journal_template, c.templates_folder, c.attachments_folder
+        c.journals_folder,
+        c.journal_file_format,
+        c.journal_template,
+        c.templates_folder,
+        c.attachments_folder
     )
 }
 
 fn config_changes(f: &mut Fixture) -> usize {
     f.pump();
-    f.events.iter().filter(|e| matches!(e, VaultEvent::ConfigChanged)).count()
+    f.events
+        .iter()
+        .filter(|e| matches!(e, VaultEvent::ConfigChanged))
+        .count()
 }
 
 // ---- tst_vault.cpp: config ---------------------------------------------------------------------
@@ -34,7 +43,10 @@ fn default_config_when_missing() {
 #[test]
 fn config_merged_over_defaults() {
     let mut f = Fixture::new();
-    f.write(VAULT_CONFIG_PATH, r#"{"journalsFolder":"Dziennik","weekStartsOn":0,"future":true}"#);
+    f.write(
+        VAULT_CONFIG_PATH,
+        r#"{"journalsFolder":"Dziennik","weekStartsOn":0,"future":true}"#,
+    );
     assert!(f.open());
     let expected = VaultConfig {
         journals_folder: "Dziennik".into(),
@@ -100,15 +112,24 @@ fn save_config_creates_the_file() {
 #[test]
 fn settings_note_over_config_json() {
     let mut f = Fixture::new();
-    f.write(VAULT_CONFIG_PATH, r#"{"journalsFolder":"Dziennik","weekStartsOn":1}"#);
-    f.write("Ustawienia notatnika.md", "---\nbrulion: settings\nweekStartsOn: 0\n---\n# Ustawienia\n");
+    f.write(
+        VAULT_CONFIG_PATH,
+        r#"{"journalsFolder":"Dziennik","weekStartsOn":1}"#,
+    );
+    f.write(
+        "Ustawienia notatnika.md",
+        "---\nbrulion: settings\nweekStartsOn: 0\n---\n# Ustawienia\n",
+    );
     assert!(f.open());
     assert_eq!(f.v().config().journals_folder, "Dziennik");
     assert_eq!(f.v().config().week_starts_on, 7);
     assert_eq!(f.v().settings_note(), "Ustawienia notatnika.md");
     // The note changed by another program: the settings follow.
     f.clock.advance_ms(1000);
-    f.write("Ustawienia notatnika.md", "---\nbrulion: settings\nweekStartsOn: 6\n---\n# Ustawienia\n");
+    f.write(
+        "Ustawienia notatnika.md",
+        "---\nbrulion: settings\nweekStartsOn: 6\n---\n# Ustawienia\n",
+    );
     f.v().rescan();
     assert_eq!(f.v().config().week_starts_on, 6);
     assert!(config_changes(&mut f) >= 1);
@@ -159,7 +180,10 @@ fn settings_note_written_with_config_json() {
     let mut other = g.v().config().clone();
     other.week_starts_on = 5;
     assert!(g.v().save_config(&other));
-    assert_eq!(g.text("Notebook settings.md"), "---\nweekStartsOn: 0\n---\n");
+    assert_eq!(
+        g.text("Notebook settings.md"),
+        "---\nweekStartsOn: 0\n---\n"
+    );
 }
 
 #[test]
@@ -194,7 +218,12 @@ fn vault_adopts_without_config_json() {
     );
     assert_eq!(
         f.v().config_adopted_from_obsidian(),
-        strings(&["journalsFolder", "journalFileFormat", "journalTemplate", "attachmentsFolder"])
+        strings(&[
+            "journalsFolder",
+            "journalFileFormat",
+            "journalTemplate",
+            "attachmentsFolder"
+        ])
     );
     assert!(f.v().config_warnings().is_empty());
     // Nothing written: no config.json, Obsidian's files untouched and not listed.
@@ -238,7 +267,10 @@ fn no_obsidian_folder_no_adoption() {
 #[test]
 fn brulion_vault_keeps_its_folders() {
     let mut f = Fixture::new();
-    f.write(".obsidian/daily-notes.json", r#"{"folder":"Dziennik","format":"DD.MM.YYYY"}"#);
+    f.write(
+        ".obsidian/daily-notes.json",
+        r#"{"folder":"Dziennik","format":"DD.MM.YYYY"}"#,
+    );
     f.write(".obsidian/app.json", r#"{"attachmentFolderPath":"/"}"#);
     f.write("journals/2026-10-26.md", "- wczoraj");
     f.write("assets/zdjęcie.png", "PNG");
@@ -277,8 +309,14 @@ fn warnings_logged_once_per_change() {
 #[test]
 fn save_config_stores_the_adopted_values() {
     let mut f = Fixture::new();
-    f.write(".obsidian/daily-notes.json", r#"{"folder":"Dziennik","format":"DD.MM.YYYY"}"#);
-    f.write(".obsidian/app.json", r#"{"attachmentFolderPath":"Załączniki"}"#);
+    f.write(
+        ".obsidian/daily-notes.json",
+        r#"{"folder":"Dziennik","format":"DD.MM.YYYY"}"#,
+    );
+    f.write(
+        ".obsidian/app.json",
+        r#"{"attachmentFolderPath":"Załączniki"}"#,
+    );
     assert!(f.open());
     let config = f.v().config().clone();
     assert!(f.v().save_config(&config));
@@ -306,7 +344,10 @@ fn deleting_config_json_adopts_again() {
     f.write(VAULT_CONFIG_PATH, r#"{"journalsFolder":"Notatnik"}"#);
     assert!(f.open());
     assert_eq!(f.v().config().journals_folder, "Notatnik");
-    assert!(f.v().remove_permanently(VAULT_CONFIG_PATH, ChangeSource::User));
+    assert!(
+        f.v()
+            .remove_permanently(VAULT_CONFIG_PATH, ChangeSource::User)
+    );
     assert_eq!(f.v().config().journals_folder, "Dziennik");
     assert_eq!(
         f.v().config_adopted_from_obsidian(),
@@ -319,20 +360,34 @@ fn deleting_config_json_adopts_again() {
 fn arriving_files_check_the_guard_again() {
     // A new device: .obsidian/ synced before Brulion's journals/.
     let mut f = Fixture::new();
-    f.write(".obsidian/daily-notes.json", r#"{"folder":"Dziennik","format":"DD.MM.YYYY"}"#);
+    f.write(
+        ".obsidian/daily-notes.json",
+        r#"{"folder":"Dziennik","format":"DD.MM.YYYY"}"#,
+    );
     assert!(f.open());
     assert_eq!(f.v().config().journals_folder, "Dziennik");
     // A file elsewhere: nothing to check.
-    assert!(!f.v().create("Projekty/Dom.md", "- ściana", ChangeSource::Sync).is_empty());
+    assert!(
+        !f.v()
+            .create("Projekty/Dom.md", "- ściana", ChangeSource::Sync)
+            .is_empty()
+    );
     assert_eq!(config_changes(&mut f), 0);
     assert_eq!(f.v().config().journals_folder, "Dziennik");
     // Brulion's day arrives: the guard, at once (no rescan).
-    assert!(!f.v().create("journals/2026-10-26.md", "- wczoraj", ChangeSource::Sync).is_empty());
+    assert!(
+        !f.v()
+            .create("journals/2026-10-26.md", "- wczoraj", ChangeSource::Sync)
+            .is_empty()
+    );
     assert_eq!(config_changes(&mut f), 1);
     assert!(same_vault_config(f.v().config(), &VaultConfig::default()));
     assert!(f.v().config_adopted_from_obsidian().is_empty());
     // And goes: Obsidian's settings again.
-    assert!(f.v().remove_permanently("journals/2026-10-26.md", ChangeSource::Sync));
+    assert!(
+        f.v()
+            .remove_permanently("journals/2026-10-26.md", ChangeSource::Sync)
+    );
     assert_eq!(config_changes(&mut f), 2);
     assert_eq!(f.v().config().journals_folder, "Dziennik");
     assert_eq!(f.v().config().journal_file_format, "dd.MM.yyyy");
@@ -341,11 +396,17 @@ fn arriving_files_check_the_guard_again() {
 #[test]
 fn warning_only_change_is_signalled() {
     let mut f = Fixture::new();
-    f.write(".obsidian/daily-notes.json", r#"{"folder":"Dziennik","format":"YYYY-MM-DD"}"#);
+    f.write(
+        ".obsidian/daily-notes.json",
+        r#"{"folder":"Dziennik","format":"YYYY-MM-DD"}"#,
+    );
     assert!(f.open());
     assert!(f.v().config_warnings().is_empty());
     // The same config (the format falls back to yyyy-MM-dd), only a new warning.
-    f.write(".obsidian/daily-notes.json", r#"{"folder":"Dziennik","format":"Do MMMM YYYY"}"#);
+    f.write(
+        ".obsidian/daily-notes.json",
+        r#"{"folder":"Dziennik","format":"Do MMMM YYYY"}"#,
+    );
     assert!(f.v().rescan().is_empty());
     assert_eq!(config_changes(&mut f), 1);
     assert_eq!(f.v().config().journal_file_format, "yyyy-MM-dd");
@@ -362,7 +423,10 @@ fn rescan_takes_in_obsidian_changes() {
     assert!(f.open());
     assert!(f.v().rescan().is_empty());
     assert_eq!(config_changes(&mut f), 0); // nothing changed
-    f.write(".obsidian/daily-notes.json", r#"{"folder":"Życie/Dni","format":"DD.MM.YYYY"}"#);
+    f.write(
+        ".obsidian/daily-notes.json",
+        r#"{"folder":"Życie/Dni","format":"DD.MM.YYYY"}"#,
+    );
     assert!(f.v().rescan().is_empty()); // .obsidian/ is ignored: no change reported
     assert_eq!(config_changes(&mut f), 1);
     assert_eq!(f.v().config().journals_folder, "Życie/Dni");

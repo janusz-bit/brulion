@@ -446,7 +446,10 @@ impl CommentFiles for brulion_vault::Vault {
         // `QDir::Files`: files and links to files (followed), no folders.
         names
             .into_iter()
-            .filter(|name| fs.metadata(&format!("{folder}/{name}")).is_some_and(|m| m.is_file()))
+            .filter(|name| {
+                fs.metadata(&format!("{folder}/{name}"))
+                    .is_some_and(|m| m.is_file())
+            })
             .collect()
     }
     fn read_text(&mut self, path: &str) -> Option<String> {

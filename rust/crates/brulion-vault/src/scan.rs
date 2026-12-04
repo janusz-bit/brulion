@@ -14,9 +14,13 @@ use brulion_util::paths;
 use crate::config::NOTEBOOK_SETTINGS_FILES;
 use crate::contentcache::ContentCache;
 use crate::fs::RecordingWatcher;
-use crate::types::{ChangeSource, ChangeType, FileStat, VaultChange, VaultPath, change_source_name, qstring_cmp};
+use crate::types::{
+    ChangeSource, ChangeType, FileStat, VaultChange, VaultPath, change_source_name, qstring_cmp,
+};
 use crate::util::{self, ContentRead, FolderClock, StampedSave};
-use crate::vault::{ScanState, Timer, Vault, VaultEvent, VaultScanStatus, lower, same_stat, stat_of, tr};
+use crate::vault::{
+    ScanState, Timer, Vault, VaultEvent, VaultScanStatus, lower, same_stat, stat_of, tr,
+};
 
 /// An entry found on disk while listing the vault.
 #[derive(Debug, Clone)]
@@ -117,7 +121,9 @@ impl DiskListing {
     }
 
     pub fn covers_dir(&self, dir: &str) -> bool {
-        !dir.is_empty() && !self.within_unreadable(dir) && self.covers_children_of(paths::dirname(dir))
+        !dir.is_empty()
+            && !self.within_unreadable(dir)
+            && self.covers_children_of(paths::dirname(dir))
     }
 }
 
@@ -142,7 +148,12 @@ pub(crate) struct RenamePair {
 fn rename_score(from: &str, to: &str) -> i32 {
     let a: Vec<&str> = from.split('/').collect();
     let b: Vec<&str> = to.split('/').collect();
-    let common = a.iter().rev().zip(b.iter().rev()).take_while(|(x, y)| x == y).count();
+    let common = a
+        .iter()
+        .rev()
+        .zip(b.iter().rev())
+        .take_while(|(x, y)| x == y)
+        .count();
     2 * common as i32 + i32::from(paths::dirname(from) == paths::dirname(to))
 }
 
@@ -153,7 +164,13 @@ fn by_entry_path(a: &DiskEntry, b: &DiskEntry) -> std::cmp::Ordering {
 impl Vault {
     // --- listing -----------------------------------------------------------------------------
 
-    pub(crate) fn list_children(&self, dir: &str, dir_rel: &str, recursive: bool, out: &mut DiskListing) {
+    pub(crate) fn list_children(
+        &self,
+        dir: &str,
+        dir_rel: &str,
+        recursive: bool,
+        out: &mut DiskListing,
+    ) {
         struct Folder {
             path: VaultPath,
             rel: String,
@@ -184,7 +201,8 @@ impl Vault {
                 }
             };
             out.listed_dirs.insert(folder.path.clone());
-            self.listed_folder_count.set(self.listed_folder_count.get() + 1);
+            self.listed_folder_count
+                .set(self.listed_folder_count.get() + 1);
             if let Some(stamp) = stamp {
                 out.stamps.insert(folder.path.clone(), stamp);
             }
@@ -208,7 +226,8 @@ impl Vault {
                 if meta.is_dir() {
                     if meta.is_symlink && !self.follows_link(&abs, &folder.rel) {
                         out.outside_link_skipped = out.outside_link_skipped
-                            || (!self.follow_outside_links && self.leads_outside(&abs, &folder.rel));
+                            || (!self.follow_outside_links
+                                && self.leads_outside(&abs, &folder.rel));
                         continue;
                     }
                     if path == util::CONFIG_FOLDER {
@@ -325,7 +344,8 @@ impl Vault {
         for dir in &listing.listed_dirs {
             match listing.stamps.get(dir) {
                 Some(&stamp)
-                    if !listing.within_unreadable(dir) && (dir.is_empty() || self.dirs.contains_key(dir)) =>
+                    if !listing.within_unreadable(dir)
+                        && (dir.is_empty() || self.dirs.contains_key(dir)) =>
                 {
                     self.folder_stamps.insert(dir.clone(), stamp);
                 }
@@ -338,9 +358,15 @@ impl Vault {
 
     // --- diffing -----------------------------------------------------------------------------
 
-    pub(crate) fn cover_candidates(&self, listing: &DiskListing) -> (Vec<VaultPath>, Vec<VaultPath>) {
+    pub(crate) fn cover_candidates(
+        &self,
+        listing: &DiskListing,
+    ) -> (Vec<VaultPath>, Vec<VaultPath>) {
         if listing.trees.contains("") {
-            return (self.files.keys().cloned().collect(), self.dirs.keys().cloned().collect());
+            return (
+                self.files.keys().cloned().collect(),
+                self.dirs.keys().cloned().collect(),
+            );
         }
         let mut out_files: Vec<VaultPath> = listing
             .checked_files
@@ -357,7 +383,12 @@ impl Vault {
                 continue;
             }
             if let Some(children) = self.child_files.get(&dir) {
-                out_files.extend(children.iter().filter(|f| !listing.checked_files.contains(*f)).cloned());
+                out_files.extend(
+                    children
+                        .iter()
+                        .filter(|f| !listing.checked_files.contains(*f))
+                        .cloned(),
+                );
             }
             if let Some(children) = self.child_dirs.get(&dir) {
                 for child in children {
@@ -414,10 +445,16 @@ impl Vault {
             let file_set: HashSet<&VaultPath> = candidate_files.iter().collect();
             let dir_set: HashSet<&VaultPath> = candidate_dirs.iter().collect();
             for path in self.files.keys() {
-                debug_assert!(file_set.contains(path) || !listing.covers_file(path), "diff: {path}");
+                debug_assert!(
+                    file_set.contains(path) || !listing.covers_file(path),
+                    "diff: {path}"
+                );
             }
             for path in self.dirs.keys() {
-                debug_assert!(dir_set.contains(path) || !listing.covers_dir(path), "diff: {path}");
+                debug_assert!(
+                    dir_set.contains(path) || !listing.covers_dir(path),
+                    "diff: {path}"
+                );
             }
         }
         crate::types::sort_by_path(&mut out.vanished_files);
@@ -440,7 +477,11 @@ impl Vault {
         read.into_bytes()
     }
 
-    pub(crate) fn entry_hash(&self, entry: &DiskEntry, hash_cache: &mut HashMap<VaultPath, String>) -> Option<String> {
+    pub(crate) fn entry_hash(
+        &self,
+        entry: &DiskEntry,
+        hash_cache: &mut HashMap<VaultPath, String>,
+    ) -> Option<String> {
         if let Some(hash) = hash_cache.get(&entry.stat.path) {
             return Some(hash.clone());
         }
@@ -471,7 +512,11 @@ impl Vault {
         hash.as_deref() == Some(known.as_str())
     }
 
-    pub(crate) fn pair_renames(&self, found: &ScanDiff, hash_cache: &mut HashMap<VaultPath, String>) -> Vec<RenamePair> {
+    pub(crate) fn pair_renames(
+        &self,
+        found: &ScanDiff,
+        hash_cache: &mut HashMap<VaultPath, String>,
+    ) -> Vec<RenamePair> {
         let mut pairs = Vec::new();
         let gone = &found.vanished_files;
         if gone.is_empty() || found.appeared_files.is_empty() {
@@ -485,7 +530,10 @@ impl Vault {
         for appeared in &found.appeared_files {
             let mut best: Option<usize> = None;
             let mut best_score = -1;
-            let candidates = by_size.get(&appeared.stat.size).cloned().unwrap_or_default();
+            let candidates = by_size
+                .get(&appeared.stat.size)
+                .cloned()
+                .unwrap_or_default();
             for i in candidates {
                 let old = &gone[i];
                 if used[i] || !self.same_content(old, appeared, hash_cache) {
@@ -494,7 +542,9 @@ impl Vault {
                 let score = rename_score(&old.path, &appeared.stat.path);
                 let better = score > best_score
                     || (score == best_score
-                        && best.is_some_and(|b| qstring_cmp(&old.path, &gone[b].path) == std::cmp::Ordering::Less));
+                        && best.is_some_and(|b| {
+                            qstring_cmp(&old.path, &gone[b].path) == std::cmp::Ordering::Less
+                        }));
                 if better {
                     best = Some(i);
                     best_score = score;
@@ -513,7 +563,11 @@ impl Vault {
 
     // --- applying a diff ----------------------------------------------------------------------
 
-    pub(crate) fn apply_modified(&mut self, entry: &DiskEntry, source: ChangeSource) -> Option<VaultChange> {
+    pub(crate) fn apply_modified(
+        &mut self,
+        entry: &DiskEntry,
+        source: ChangeSource,
+    ) -> Option<VaultChange> {
         let path = entry.stat.path.clone();
         self.stale_content.remove(&path);
         let mut by_stat = !self.compares_content(&entry.stat);
@@ -557,9 +611,14 @@ impl Vault {
         Some(VaultChange::new(ChangeType::Modified, path, source))
     }
 
-    pub(crate) fn adopt_file(&mut self, entry: &DiskEntry, hash_cache: &HashMap<VaultPath, String>) -> bool {
+    pub(crate) fn adopt_file(
+        &mut self,
+        entry: &DiskEntry,
+        hash_cache: &HashMap<VaultPath, String>,
+    ) -> bool {
         let path = entry.stat.path.clone();
-        let mut by_stat = !util::is_text_path(&path) || entry.stat.size > ContentCache::MAX_ITEM_BYTES;
+        let mut by_stat =
+            !util::is_text_path(&path) || entry.stat.size > ContentCache::MAX_ITEM_BYTES;
         let bytes = if by_stat {
             None
         } else {
@@ -601,10 +660,19 @@ impl Vault {
             self.snapshot_cached(&gone.path, reason);
             self.unwatch(&gone.path);
             self.untrack_file(&gone.path);
-            deleted.push(VaultChange::new(ChangeType::Deleted, gone.path.clone(), source));
+            deleted.push(VaultChange::new(
+                ChangeType::Deleted,
+                gone.path.clone(),
+                source,
+            ));
         }
         for dir in &found.vanished_dirs {
-            let doomed: Vec<VaultPath> = self.dirs.keys().filter(|k| util::is_within(k, dir)).cloned().collect();
+            let doomed: Vec<VaultPath> = self
+                .dirs
+                .keys()
+                .filter(|k| util::is_within(k, dir))
+                .cloned()
+                .collect();
             for folder in doomed {
                 self.unwatch(&folder);
                 self.untrack_dir(&folder);
@@ -635,10 +703,15 @@ impl Vault {
             }
         }
         for entry in &found.appeared_files {
-            if renamed_to.contains(entry.stat.path.as_str()) || !self.adopt_file(entry, hash_cache) {
+            if renamed_to.contains(entry.stat.path.as_str()) || !self.adopt_file(entry, hash_cache)
+            {
                 continue;
             }
-            created.push(VaultChange::new(ChangeType::Created, entry.stat.path.clone(), source));
+            created.push(VaultChange::new(
+                ChangeType::Created,
+                entry.stat.path.clone(),
+                source,
+            ));
         }
         deleted.extend(renamed);
         deleted.extend(modified);
@@ -646,7 +719,11 @@ impl Vault {
         deleted
     }
 
-    pub(crate) fn reconcile(&mut self, scope: &ScanScope, source: ChangeSource) -> Vec<VaultChange> {
+    pub(crate) fn reconcile(
+        &mut self,
+        scope: &ScanScope,
+        source: ChangeSource,
+    ) -> Vec<VaultChange> {
         if scope.is_empty() || !self.is_open {
             return Vec::new();
         }
@@ -720,7 +797,10 @@ impl Vault {
         if let Some(problem) = self.root_problem(true) {
             self.storage_checked = None;
             let message = if problem.state == ScanState::RootMissing {
-                tr("The vault folder is missing (unmounted?): %1", &[&self.root])
+                tr(
+                    "The vault folder is missing (unmounted?): %1",
+                    &[&self.root],
+                )
             } else {
                 tr(
                     "The vault folder is on another storage than when it was opened (unmounted?): %1",
@@ -737,7 +817,12 @@ impl Vault {
         let mut listed_lower: Option<HashSet<String>> = None;
         let mut case_variant_listed = |listing: &DiskListing, path: &str| {
             let set = listed_lower.get_or_insert_with(|| {
-                listing.files.keys().chain(listing.dirs.keys()).map(|k| lower(k)).collect()
+                listing
+                    .files
+                    .keys()
+                    .chain(listing.dirs.keys())
+                    .map(|k| lower(k))
+                    .collect()
             });
             set.contains(&lower(path))
         };
@@ -748,7 +833,9 @@ impl Vault {
             }
             let abs = self.abs_path(dir);
             let meta = self.fs.metadata(&abs);
-            if self.follow_outside_links && meta.as_ref().is_some_and(|m| m.is_symlink && !m.exists()) {
+            if self.follow_outside_links
+                && meta.as_ref().is_some_and(|m| m.is_symlink && !m.exists())
+            {
                 listing.unreadable.insert(dir.clone());
             } else if self.is_dir_on_disk(dir) && !case_variant_listed(listing, dir) {
                 listing.unreadable.insert(paths::dirname(dir).to_string());
@@ -758,7 +845,9 @@ impl Vault {
             if listing.files.contains_key(path) || !listing.covers_file(path) {
                 continue;
             }
-            if self.disk_stat(path).is_some_and(|st| !st.is_dir) && !case_variant_listed(listing, path) {
+            if self.disk_stat(path).is_some_and(|st| !st.is_dir)
+                && !case_variant_listed(listing, path)
+            {
                 listing.unreadable.insert(paths::dirname(path).to_string());
             }
         }
@@ -784,7 +873,13 @@ impl Vault {
             let shown: Vec<String> = status
                 .unreadable_folders
                 .iter()
-                .map(|f| if f.is_empty() { "(vault folder)".to_string() } else { f.clone() })
+                .map(|f| {
+                    if f.is_empty() {
+                        "(vault folder)".to_string()
+                    } else {
+                        f.clone()
+                    }
+                })
                 .collect();
             status.message = format!(
                 "{} folder(s) could not be read; their content is kept as it was: {}",
@@ -819,7 +914,9 @@ impl Vault {
     pub(crate) fn stop_batch_timer(&mut self) {
         if self.batch_active {
             self.batch_active = false;
-            self.emit(VaultEvent::StopTimer { timer: Timer::Batch });
+            self.emit(VaultEvent::StopTimer {
+                timer: Timer::Batch,
+            });
         }
     }
 
@@ -857,7 +954,8 @@ impl Vault {
     }
 
     pub(crate) fn watches_file(&self, path: &str) -> bool {
-        crate::config::is_notebook_settings_file(path) || self.file_watches.iter().any(|f| f == path)
+        crate::config::is_notebook_settings_file(path)
+            || self.file_watches.iter().any(|f| f == path)
     }
 
     /// (Re-)arms the watch on `path` when it is watched itself.
@@ -965,7 +1063,9 @@ impl Vault {
     }
 
     pub(crate) fn probes_folder_clock(&self, dir: &str) -> bool {
-        self.watcher.is_some() && !self.coarse_folder_times && !self.fine_clock_folders.contains(dir)
+        self.watcher.is_some()
+            && !self.coarse_folder_times
+            && !self.fine_clock_folders.contains(dir)
     }
 
     fn echo_now_ms(&mut self) -> i64 {
@@ -983,7 +1083,9 @@ impl Vault {
             Some(FolderClock::Fine) => {
                 self.fine_clock_folders.insert(dir.to_string());
             }
-            Some(FolderClock::Coarse) | Some(FolderClock::Unknown) => self.coarse_folder_times = true,
+            Some(FolderClock::Coarse) | Some(FolderClock::Unknown) => {
+                self.coarse_folder_times = true
+            }
             None => {}
         }
         if (save.before.is_some() && save.before == save.after_temp)
@@ -1008,7 +1110,8 @@ impl Vault {
             return;
         }
         let now = self.echo_now_ms();
-        self.folder_stamps.insert(dir.to_string(), save.after.unwrap_or_default());
+        self.folder_stamps
+            .insert(dir.to_string(), save.after.unwrap_or_default());
         let wait = 2000.max(2 * i64::from(self.batch_interval_ms));
         self.own_echoes.insert(dir.to_string(), now + wait);
     }
@@ -1044,11 +1147,17 @@ impl Vault {
         let mut scope = ScanScope {
             trees: BTreeSet::new(),
             dirs: std::mem::take(&mut self.pending_dirs).into_iter().collect(),
-            files: std::mem::take(&mut self.pending_files).into_iter().collect(),
+            files: std::mem::take(&mut self.pending_files)
+                .into_iter()
+                .collect(),
         };
         if !self.own_echoes.is_empty() {
             let now = self.echo_now_ms();
-            let echoes: Vec<(VaultPath, i64)> = self.own_echoes.iter().map(|(d, t)| (d.clone(), *t)).collect();
+            let echoes: Vec<(VaultPath, i64)> = self
+                .own_echoes
+                .iter()
+                .map(|(d, t)| (d.clone(), *t))
+                .collect();
             for (dir, until) in echoes {
                 let expected = until >= now;
                 if !scope.dirs.contains(&dir) {
@@ -1157,7 +1266,9 @@ impl Vault {
                 ms: msec,
             });
         } else {
-            self.emit(VaultEvent::StopTimer { timer: Timer::Rescan });
+            self.emit(VaultEvent::StopTimer {
+                timer: Timer::Rescan,
+            });
         }
     }
 
