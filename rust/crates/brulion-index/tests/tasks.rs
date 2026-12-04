@@ -2,6 +2,8 @@
 //! ids, cycles), running clocks; the `is:` query filter and the time summaries wait for the query
 //! and tasktime ports (`#[cfg(any())]` below: remove it after the merge).
 
+#![allow(clippy::type_complexity, clippy::needless_late_init)]
+
 mod common;
 
 use brulion_index::*;

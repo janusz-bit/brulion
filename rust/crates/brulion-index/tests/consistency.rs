@@ -7,6 +7,8 @@
 //! The random sequences come from `common::compare::Rng` (the C++'s `QRandomGenerator(seed)` gives
 //! other ones): the same properties over other edits.
 
+#![allow(clippy::type_complexity, clippy::needless_late_init)]
+
 mod common;
 
 use std::collections::{BTreeMap, HashMap, HashSet};

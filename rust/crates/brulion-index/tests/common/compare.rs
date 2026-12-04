@@ -240,6 +240,6 @@ impl Rng {
     }
     /// A number in `0..n`.
     pub fn bounded(&mut self, n: usize) -> usize {
-        ((self.next() >> 32) * n as u64 >> 32) as usize
+        (((self.next() >> 32) * n as u64) >> 32) as usize
     }
 }

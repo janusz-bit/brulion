@@ -2,6 +2,8 @@
 //! parent part of [[A/B/C]] opens — and the index's folders with notes (`note_folder`), kept
 //! through adds, removals and renames. (`foldersSurviveTheCache` waits for the index cache port.)
 
+#![allow(clippy::type_complexity, clippy::needless_late_init)]
+
 use brulion_index::*;
 use brulion_markdown::{LinkPartTarget, LinkPartTargetKind};
 use brulion_util::paths;

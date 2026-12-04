@@ -1,6 +1,8 @@
 //! `tst_index_vault.cpp`: notes, backlinks, unlinked references, block ids, tags, tasks,
 //! reminders, journals, graph, change notification and configuration.
 
+#![allow(clippy::type_complexity, clippy::needless_late_init)]
+
 mod common;
 
 use brulion_index::*;

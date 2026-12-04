@@ -8,6 +8,8 @@
 //! The generated notebooks come from `common::compare::Rng` (the C++'s `QRandomGenerator` gives
 //! others): the same properties over other notebooks.
 
+#![allow(clippy::type_complexity, clippy::needless_late_init)]
+
 mod common;
 
 use std::collections::{HashMap, HashSet};

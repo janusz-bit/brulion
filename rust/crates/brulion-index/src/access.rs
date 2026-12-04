@@ -70,6 +70,15 @@ pub fn link_plans(index: &VaultIndex) -> Vec<LinkPlans> {
     out
 }
 
+/// The keys a note's path-based links are filed under, in order (the index keeps one string per
+/// distinct key: tests compare them with `Arc::ptr_eq`).
+pub fn link_keys(index: &VaultIndex, path: &str) -> Vec<Arc<str>> {
+    index
+        .slot(path)
+        .map(|s| s.links.iter().map(|l| l.key.clone()).collect())
+        .unwrap_or_default()
+}
+
 /// Everything the index keeps about its notes but the change log, the full-text index and the
 /// derived lists, as sorted lines (tests: two indexes hold the same state). The lines are the
 /// C++'s `describeState()`.
