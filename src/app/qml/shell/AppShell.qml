@@ -48,6 +48,9 @@ FocusScope {
     Behavior on sidebarReveal { NumberAnimation { duration: Theme.duration; easing.type: Theme.easing } }
     /// The panel's width while it slides: the one the user's split handle left it, taken as it hides.
     property real sidebarFullWidth: Theme.sidebarWidth
+    /// The desktop's Agenci with its thread list shown: the rail folds into the list's header (one
+    /// navigation column, DESIGN.md "Layout" → "Agents"; UX benchmark round 3).
+    readonly property bool railFolded: Theme.newLook && !Theme.narrow && AppSettings.appMode === "code" && shell.sidebarVisible
 
     readonly property var safe: SafeArea.margins
     /// The system's navigation bar under the window's bottom edge (the SafeArea margin), without
@@ -506,13 +509,16 @@ FocusScope {
     // it stays when the sidebar's page panel is hidden, not in focus mode. Above the split: expanded
     // (the names under the pointer) it lies over the page panel — as wide as it shows itself
     // (faceWidth, so its wider part takes the pointer), the split beside its narrow place.
+    // In the desktop's Agenci (the new look's Code mode) it folds into the thread list while that
+    // shows: the list's header opens the rail's places (CodeViewsMenu) — one navigation column
+    // (DESIGN.md "Layout" → "Agents"); hiding the list brings it back.
     Loader {
         id: rail
         /// Its place in the layout: the narrow rail's width.
         readonly property real layoutWidth: visible && rail.item ? (rail.item as Item).implicitWidth : 0
         z: 1
         active: !Theme.narrow
-        visible: active && !shell.focusMode
+        visible: active && !shell.focusMode && !shell.railFolded
         anchors.left: parent.left
         anchors.top: parent.top
         anchors.bottom: statusBar.top
@@ -596,6 +602,7 @@ FocusScope {
                 Component {
                     id: codeSidebarWide
                     CodeSidebar {
+                        railFolded: shell.railFolded
                         leadingRoom: sidebarToggle.x + sidebarToggle.width + Theme.space2 - rail.layoutWidth
                         topInset: shell.SafeArea.margins.top
                         bottomInset: Math.max(0, shell.navigationBar - shell.keyboardRoom)

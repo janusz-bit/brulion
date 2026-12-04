@@ -8,8 +8,8 @@ import Brulion
 // CodeView — route "code", Code mode's main view (docs/CODE.md, docs/UI.md "Code mode"), as T3 Code:
 // an AI agent's thread of a project — the conversation (ChatView as a thread: routeView "code", no
 // list; CodeSidebar lists the threads) with, beside it, the Changes panel (GitChangesPanel: the
-// project's working tree against git, a turn's changes, commit / push / pull request) and under it
-// the Terminal panel (TerminalPanel: the thread's terminals — TerminalRegistry keeps them, running,
+// project's working tree against git, a turn's changes, commit / push / pull request; a diff open in
+// it widens it, `diffWide`) and under both the Terminal panel (TerminalPanel: the thread's terminals — TerminalRegistry keeps them, running,
 // while another thread is shown —; the project's script buttons run there).
 //
 //   {view: "code"}                                   a new thread of the last project used (or the first)
@@ -104,6 +104,10 @@ FocusScope {
     /// toggles (the scripts in their menu, no title — the top bar has it); the right panel, when
     /// shown, takes the thread's place (its toggle goes back).
     readonly property bool narrow: root.width < 640
+    /// A file's diff shows in the Changes panel on a wide window: the panel widens to 45 % of the room
+    /// (at least 560 px, the thread keeping 480 — DESIGN.md "Layout" → "Agents").
+    readonly property bool diffWide: root.wide && root.rightTab === "changes" && changes.showDiff
+    readonly property real diffPanelWidth: Math.max(420, Math.min(Math.max(560, Math.round(split.width * 0.45)), split.width - 480))
     /// Agenci in the new look: T3 Code's layout (see the header).
     readonly property bool newLook: Theme.newLook
     /// The strip's environment button (Ctrl+Shift+X opens its menu there).
@@ -890,93 +894,88 @@ FocusScope {
             }
         }
 
-        // ---- The thread, its terminal under it, its changes beside it --------------------------
+        // ---- The thread, its changes beside it, the terminal under both ---------------------------
+        // (The terminal spans the thread and the Changes panel: under the thread alone it squeezed the
+        // chat column to a strip — UX benchmark round 3; DESIGN.md "Layout" → "Agents".)
         C.SplitView {
-            id: split
+            id: rows
             Layout.fillWidth: true
             Layout.fillHeight: true
-            orientation: Qt.Horizontal
+            orientation: Qt.Vertical
             handle: BSplitHandle {}
 
             C.SplitView {
-                id: column
-                visible: !(root.narrow && rightPanel.visible)
-                C.SplitView.fillWidth: true
-                C.SplitView.minimumWidth: 320
-                orientation: Qt.Vertical
+                id: split
+                C.SplitView.fillHeight: true
+                C.SplitView.minimumHeight: 200
+                orientation: Qt.Horizontal
                 handle: BSplitHandle {}
 
-                ChatView {
-                    id: chat
-                    objectName: "codeChat"
-                    C.SplitView.fillHeight: true
-                    C.SplitView.minimumHeight: 200
-                    // (Notes: the route as it is — the page that goes along, a prompt, a link's draft —,
-                    // naming Notes: ChatView reads where a new one goes from it.)
-                    route: root.path !== "" ? root.route
-                           : root.notes ? AppController.routeWith(root.route, { new: true, project: root.project }, root.newKeys)
-                           : { view: "code", new: true, project: root.project }
-                    routeView: "code"
-                    notes: root.notes
-                    showList: false
-                    project: root.project
-                    // (Agenci: where the thread works, under the composer — Notes: nowhere.)
-                    contextStrip: root.newLook && !root.notes ? contextStrip : null
-                    // (A thread's @-mentions are the folder's files; its file links open the viewer.)
-                    filesFolder: root.folder
-                    onFileLinkActivated: (path, line) => root.openFileInViewer(path, line)
-                    wantsWorktree: root.envMode === "worktree" && !root.notes
-                    onWorktreeWanted: (text) => {
-                        // (While it is made or set up the message waits; made already — its setup
-                        // failed and was not sent —: it goes there now.)
-                        if (root.makingWorktree || root.settingUp !== "")
-                            return
-                        if (root.madeWorktree !== "") {
-                            root.sendNow()
-                            return
+                C.SplitView {
+                    id: column
+                    visible: !(root.narrow && rightPanel.visible)
+                    C.SplitView.fillWidth: true
+                    C.SplitView.minimumWidth: 320
+                    orientation: Qt.Vertical
+                    handle: BSplitHandle {}
+
+                    ChatView {
+                        id: chat
+                        objectName: "codeChat"
+                        C.SplitView.fillHeight: true
+                        C.SplitView.minimumHeight: 200
+                        // (Notes: the route as it is — the page that goes along, a prompt, a link's draft —,
+                        // naming Notes: ChatView reads where a new one goes from it.)
+                        route: root.path !== "" ? root.route
+                               : root.notes ? AppController.routeWith(root.route, { new: true, project: root.project }, root.newKeys)
+                               : { view: "code", new: true, project: root.project }
+                        routeView: "code"
+                        notes: root.notes
+                        showList: false
+                        project: root.project
+                        // (Agenci: where the thread works, under the composer — Notes: nowhere.)
+                        contextStrip: root.newLook && !root.notes ? contextStrip : null
+                        // (A thread's @-mentions are the folder's files; its file links open the viewer.)
+                        filesFolder: root.folder
+                        onFileLinkActivated: (path, line) => root.openFileInViewer(path, line)
+                        wantsWorktree: root.envMode === "worktree" && !root.notes
+                        onWorktreeWanted: (text) => {
+                            // (While it is made or set up the message waits; made already — its setup
+                            // failed and was not sent —: it goes there now.)
+                            if (root.makingWorktree || root.settingUp !== "")
+                                return
+                            if (root.madeWorktree !== "") {
+                                root.sendNow()
+                                return
+                            }
+                            root.makingWorktree = Workspace.projects.createWorktree(root.project, text, root.baseBranch)
+                            if (!root.makingWorktree)
+                                AppController.toast(qsTr("No git here: the thread works in the project's folder."), "warning")
                         }
-                        root.makingWorktree = Workspace.projects.createWorktree(root.project, text, root.baseBranch)
-                        if (!root.makingWorktree)
-                            AppController.toast(qsTr("No git here: the thread works in the project's folder."), "warning")
+                    }
+                    // Another computer's project, narrow: its changes under the thread.
+                    Loader {
+                        id: remoteNarrow
+                        visible: active
+                        active: root.remote && !root.wide && root.remoteChangesShown && root.project !== ""
+                        C.SplitView.preferredHeight: 320
+                        C.SplitView.minimumHeight: 160
+                        sourceComponent: CodeRemoteChanges {
+                            project: root.project
+                            worktree: AppController.routeText(root.place, "worktree")
+                            checkpoint: root.path !== "" ? Workspace.chats.lastCheckpoint(root.path, Workspace.chats.checkpointSerial) : ""
+                            host: root.host
+                            working: chat.busyHere
+                        }
                     }
                 }
-                // The thread's terminals (TerminalRegistry's: kept while another thread is shown),
-                // the panel made once first shown.
+                // … wide: beside it, as the Changes panel.
                 Loader {
-                    id: terminalLoader
-                    visible: root.terminalOpen && root.folder !== ""
-                    active: root.terminalWanted
-                    C.SplitView.preferredHeight: 260
-                    C.SplitView.minimumHeight: 120
-                    onLoaded: {
-                        root.runPending()
-                        root.runTerminalAction()
-                    }
-                    sourceComponent: TerminalPanel {
-                        objectName: "codeTerminal"
-                        threadKey: root.terminalKey
-                        folder: root.folder
-                        shown: root.terminalOpen && root.folder !== ""
-                        dark: Theme.dark
-                        // (A link a program printed, Ctrl+click: opened as a note's link would be.)
-                        onLinkActivated: (url) => pageTools.openLink(url, "")
-                        // (A file path: the thread's own in the file viewer, another one in the editor.)
-                        onFileActivated: (path, line, column) => {
-                            if (CodeFiles.relativePath(root.folder, path) !== "")
-                                root.openFileInViewer(path, line)
-                            else if (!Workspace.projects.openInEditor(path, line))
-                                AppController.toast(qsTr("The editor could not be started: set its command in Settings → AI → Code mode."), "error")
-                        }
-                        onAddToChat: (text) => chat.addToComposer(text)
-                    }
-                }
-                // Another computer's project, narrow: its changes under the thread.
-                Loader {
-                    id: remoteNarrow
+                    id: remoteWide
                     visible: active
-                    active: root.remote && !root.wide && root.remoteChangesShown && root.project !== ""
-                    C.SplitView.preferredHeight: 320
-                    C.SplitView.minimumHeight: 160
+                    active: root.remote && root.wide && root.changesOpen && root.project !== ""
+                    C.SplitView.preferredWidth: 420
+                    C.SplitView.minimumWidth: 260
                     sourceComponent: CodeRemoteChanges {
                         project: root.project
                         worktree: AppController.routeText(root.place, "worktree")
@@ -985,102 +984,119 @@ FocusScope {
                         working: chat.busyHere
                     }
                 }
-            }
-            // … wide: beside it, as the Changes panel.
-            Loader {
-                id: remoteWide
-                visible: active
-                active: root.remote && root.wide && root.changesOpen && root.project !== ""
-                C.SplitView.preferredWidth: 420
-                C.SplitView.minimumWidth: 260
-                sourceComponent: CodeRemoteChanges {
-                    project: root.project
-                    worktree: AppController.routeText(root.place, "worktree")
-                    checkpoint: root.path !== "" ? Workspace.chats.lastCheckpoint(root.path, Workspace.chats.checkpointSerial) : ""
-                    host: root.host
-                    working: chat.busyHere
-                }
-            }
-            // The right panel: Changes | Files | Search.
-            ColumnLayout {
-                id: rightPanel
-                objectName: "codeRightPanel"
-                visible: (root.narrow ? root.remoteChangesShown : root.changesShown) && root.folder !== "" && !root.remote
-                C.SplitView.preferredWidth: root.narrow ? root.width : root.wide ? 420 : 320
-                C.SplitView.minimumWidth: root.narrow ? 0 : 260
-                spacing: 0
-                CodePanelTabs {
-                    objectName: "codePanelTabs"
-                    Layout.fillWidth: true
-                    current: root.rightTab
-                    onChosen: (tab) => root.showRightTab(tab)
-                }
-                Rectangle {
-                    Layout.fillWidth: true
-                    implicitHeight: 1
-                    color: Theme.borderSubtle
-                }
-                Item {
-                    Layout.fillWidth: true
-                    Layout.fillHeight: true
-                    GitChangesPanel {
-                        id: changes
-                        objectName: "codeChanges"
-                        anchors.fill: parent
-                        visible: root.rightTab === "changes"
-                        folder: root.folder
-                        // The thread's turns' snapshots (WorkspaceChats.checkpoints): "Latest turn" / "Turn N"
-                        // and their reverts.
-                        checkpoints: root.path !== "" ? Workspace.chats.checkpoints(root.path, Workspace.chats.checkpointSerial)
-                                                      : changes.noRows
-                        // (While the agent works: its changes as they come — at each tool call that
-                        // ended too, `toolsSeen` —, the latest turn "in progress" until then.)
-                        pollInterval: chat.busyHere ? 2000 : 0
-                        turnRunning: chat.busyHere
-                        // (The thread's messages for the AI's pull request text: why it was done.)
-                        onConversationWanted: changes.conversation = root.path !== "" ? Workspace.chats.threadContext(root.path) : ""
-                        onActionFinished: (action, ok, message, url) => {
-                            if (message !== "")
-                                AppController.toast(url !== "" ? message + "\n" + url : message, ok ? "success" : "error")
-                        }
-                        onOpenFile: (path, line) => Workspace.projects.openInEditor(path, line)
-                        onAddToChat: (text) => chat.addReview(text)
-                        onCopyText: (text) => {
-                            if (pageTools.copyText(text))
-                                AppController.toast(qsTr("Copied: %1").arg(text), "success")
-                        }
-                        onOpenUrl: (url) => Workspace.openUrl(url)
-                        // (T3 Code's AI-written commit message and pull request: the AI of the user's settings.)
-                        aiAvailable: commitWriter.available
-                        onWriteWithAi: (system, prompt) => {
-                            if (!commitWriter.ask(system, prompt))
-                                changes.aiWritten(false, qsTr("Set up the AI first (Settings → AI)."))
-                        }
+                // The right panel: Changes | Files | Search.
+                ColumnLayout {
+                    id: rightPanel
+                    objectName: "codeRightPanel"
+                    visible: (root.narrow ? root.remoteChangesShown : root.changesShown) && root.folder !== "" && !root.remote
+                    // (A diff open in it widens it: UX benchmark round 3, "the diff panel is narrow while half its
+                // height is blank".)
+                C.SplitView.preferredWidth: root.narrow ? root.width : root.diffWide ? root.diffPanelWidth : root.wide ? 420 : 320
+                    C.SplitView.minimumWidth: root.narrow ? 0 : 260
+                    spacing: 0
+                    CodePanelTabs {
+                        objectName: "codePanelTabs"
+                        Layout.fillWidth: true
+                        current: root.rightTab
+                        onChosen: (tab) => root.showRightTab(tab)
                     }
-                    Loader {
-                        id: filesLoader
-                        anchors.fill: parent
-                        visible: root.rightTab === "files"
-                        active: root.filesWanted
-                        onLoaded: root.applyPendingFile()
-                        sourceComponent: CodeFilesPanel {
-                            objectName: "codeFiles"
+                    Rectangle {
+                        Layout.fillWidth: true
+                        implicitHeight: 1
+                        color: Theme.borderSubtle
+                    }
+                    Item {
+                        Layout.fillWidth: true
+                        Layout.fillHeight: true
+                        GitChangesPanel {
+                            id: changes
+                            objectName: "codeChanges"
+                            anchors.fill: parent
+                            visible: root.rightTab === "changes"
                             folder: root.folder
+                            // The thread's turns' snapshots (WorkspaceChats.checkpoints): "Latest turn" / "Turn N"
+                            // and their reverts.
+                            checkpoints: root.path !== "" ? Workspace.chats.checkpoints(root.path, Workspace.chats.checkpointSerial)
+                                                          : changes.noRows
+                            // (While the agent works: its changes as they come — at each tool call that
+                            // ended too, `toolsSeen` —, the latest turn "in progress" until then.)
+                            pollInterval: chat.busyHere ? 2000 : 0
+                            turnRunning: chat.busyHere
+                            // (The thread's messages for the AI's pull request text: why it was done.)
+                            onConversationWanted: changes.conversation = root.path !== "" ? Workspace.chats.threadContext(root.path) : ""
+                            onActionFinished: (action, ok, message, url) => {
+                                if (message !== "")
+                                    AppController.toast(url !== "" ? message + "\n" + url : message, ok ? "success" : "error")
+                            }
+                            onOpenFile: (path, line) => Workspace.projects.openInEditor(path, line)
                             onAddToChat: (text) => chat.addReview(text)
-                            onPickRequested: (query) => root.openFilePicker(query)
+                            onCopyText: (text) => {
+                                if (pageTools.copyText(text))
+                                    AppController.toast(qsTr("Copied: %1").arg(text), "success")
+                            }
+                            onOpenUrl: (url) => Workspace.openUrl(url)
+                            // (T3 Code's AI-written commit message and pull request: the AI of the user's settings.)
+                            aiAvailable: commitWriter.available
+                            onWriteWithAi: (system, prompt) => {
+                                if (!commitWriter.ask(system, prompt))
+                                    changes.aiWritten(false, qsTr("Set up the AI first (Settings → AI)."))
+                            }
+                        }
+                        Loader {
+                            id: filesLoader
+                            anchors.fill: parent
+                            visible: root.rightTab === "files"
+                            active: root.filesWanted
+                            onLoaded: root.applyPendingFile()
+                            sourceComponent: CodeFilesPanel {
+                                objectName: "codeFiles"
+                                folder: root.folder
+                                onAddToChat: (text) => chat.addReview(text)
+                                onPickRequested: (query) => root.openFilePicker(query)
+                            }
+                        }
+                        Loader {
+                            id: searchLoader
+                            anchors.fill: parent
+                            visible: root.rightTab === "search"
+                            active: root.searchWanted
+                            sourceComponent: CodeSearchPanel {
+                                objectName: "codeSearchPanel"
+                                folder: root.folder
+                                onOpenFile: (path, line) => root.openFileInViewer(path, line)
+                            }
                         }
                     }
-                    Loader {
-                        id: searchLoader
-                        anchors.fill: parent
-                        visible: root.rightTab === "search"
-                        active: root.searchWanted
-                        sourceComponent: CodeSearchPanel {
-                            objectName: "codeSearchPanel"
-                            folder: root.folder
-                            onOpenFile: (path, line) => root.openFileInViewer(path, line)
-                        }
+                }
+            }
+            // The thread's terminals (TerminalRegistry's: kept while another thread is shown), under
+            // the thread and the Changes panel; the panel made once first shown.
+            Loader {
+                id: terminalLoader
+                visible: root.terminalOpen && root.folder !== ""
+                active: root.terminalWanted
+                C.SplitView.preferredHeight: 260
+                C.SplitView.minimumHeight: 120
+                onLoaded: {
+                    root.runPending()
+                    root.runTerminalAction()
+                }
+                sourceComponent: TerminalPanel {
+                    objectName: "codeTerminal"
+                    threadKey: root.terminalKey
+                    folder: root.folder
+                    shown: root.terminalOpen && root.folder !== ""
+                    dark: Theme.dark
+                    // (A link a program printed, Ctrl+click: opened as a note's link would be.)
+                    onLinkActivated: (url) => pageTools.openLink(url, "")
+                    // (A file path: the thread's own in the file viewer, another one in the editor.)
+                    onFileActivated: (path, line, column) => {
+                        if (CodeFiles.relativePath(root.folder, path) !== "")
+                            root.openFileInViewer(path, line)
+                        else if (!Workspace.projects.openInEditor(path, line))
+                            AppController.toast(qsTr("The editor could not be started: set its command in Settings → AI → Code mode."), "error")
                     }
+                    onAddToChat: (text) => chat.addToComposer(text)
                 }
             }
         }

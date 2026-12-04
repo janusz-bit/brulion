@@ -1549,6 +1549,17 @@ docs/CODE-TERMINAL.md "Drawn by Atrament"); shown where agents run).
   open the sidebar's threads instead of the tabs (Ctrl+PgUp / PgDown still switch tabs), and Code mode's
   commands have shortcuts of their own (docs/CODE.md "Shortcuts": ShortcutMap's scope `code`; AppShell's
   Shortcut of a command that is everywhere is off in Code mode while a Code mode command has its key).
+* **One navigation column** (the new look, wide windows; DESIGN.md "Layout" → "Agents", UX benchmark
+  round 3): while CodeSidebar shows in Code mode the rail is hidden (`AppShell.railFolded`) and the
+  sidebar's name is the views button (`codeViewsButton`: "Agents ▾", Tab and Enter / Down or a click)
+  opening `CodeViewsMenu` (`codeViewsMenu`): the rail's views as AppSettings.railViews lists them
+  (`codeViews_<view>`, the ones hidden in Settings left out, each with its icon and `go.<view>` key,
+  the flashcards' count), Agents (`codeViews_agents`, checked on a thread, `mode.code`'s key
+  Ctrl+Shift+L), the extensions' rail entries (`codeViews_ext_<id>`), Sync (`codeViews_sync`), the
+  theme (`codeViews_theme`), Settings (`codeViews_settings`) and the notebooks
+  (`codeViews_notebooks`: the recent ones, the documentation, "Open another notebook…"). Hiding the
+  sidebar (Ctrl+B, `shellSidebarToggle`) brings the rail back; a view of the notebook leaves Code mode
+  and the rail comes back with it. The rail's Agents (`railAgents`) names its key in its tooltip.
 * **CodeSidebar** (`qml/code/CodeSidebar.qml`): "Projects" with the threads' order (`codeThreadSort`,
   `codeThreadSortMenu`: Last activity first `codeSortActivity` / Newest first `codeSortCreated`;
   CodeProjects.threadSort, this device's) and "Add a project…" (`codeAddProject`, a menu
@@ -1567,7 +1578,10 @@ docs/CODE-TERMINAL.md "Drawn by Atrament"); shown where agents run).
   Show the folder, Copy path, Pin / Unpin `codeProjectPin`, Move up / Move down, Project settings…
   `codeProjectSettings`, Remove from the list `codeProjectRemove` — confirmed: its folder and threads
   stay), a draft of a new thread when one was written and not sent (`codeDraft_<id>`, ChatView's draft
-  "code:<id>"), its threads (`CodeThreadRow`, `codeThread`, `ChatListModel { project: id }` with the
+  "code:<id>"), the new thread on screen as a selected row first in its project
+  (`codeNewThreadRow_<id>`: "New thread" — "New conversation" in Notes — or what is written so far, the
+  current thread's coral fill and bar; also for Agenci's plain route, whose project
+  `CommandModel.newThreadProject()` names; UX benchmark round 3), its threads (`CodeThreadRow`, `codeThread`, `ChatListModel { project: id }` with the
   filter and the order) and "No threads yet" / "No thread matches" — Notes and "No project" with
   nothing in them (no thread, draft or filter, not on screen: `CodeProjectSection.emptyFixed`) are left
   out of the list (UX benchmark round 2: two "… yet" groups took the threads' room; "New thread in …"
@@ -1578,9 +1592,11 @@ docs/CODE-TERMINAL.md "Drawn by Atrament"); shown where agents run).
   while a program runs in its terminal (`codeThreadTerminalBusy`: TerminalRegistry.isBusy, T3 Code's
   "Terminal process running"), `git-branch` for a worktree of its own (its branch in a tooltip), how
 long ago it changed, short and muted at the row's end (`codeThreadAge`: ChatListModel's `ageLabel` —
-"now", "5 min", "3 h", "2 d", "Nov 27"; the title keeps the room, the whole of it in a tooltip when
-cut); the current one selected — its fill and a 3-px coral bar at its left edge
-(`codeThreadCurrentBar`; DESIGN.md "Rows": the fill alone was too faint, UX benchmark round 2); "⋯"
+"now", "5 min", "3 h", "2 d", "Nov 27"; the title keeps the room and takes a second line when one
+would cut it — the row 48 px then —, the whole of it in a tooltip when two lines still cut it); the
+current one selected — a coral-tinted fill (`codeThreadFill`, `Theme.accentBg`) and a 3-px coral bar
+at its left edge (`codeThreadCurrentBar`; DESIGN.md "Rows": the fill alone, then the bar on a faint
+fill, were too faint, UX benchmark rounds 2 and 3); "⋯"
   `codeThreadMore` on hover, a right click / long press: Rename… (`codeThreadRename`: a dialog
   `codeRenameThreadDialog` / `codeRenameThreadField`), Regenerate title (`codeThreadRegenerateTitle`,
   while the AI of Settings → AI is set up: T3 Code's — WorkspaceChats.regenerateTitle, the
@@ -1645,14 +1661,19 @@ cut); the current one selected — its fill and a 3-px coral bar at its left edg
   `showList: false`, `project`, `wantsWorktree` / `worktreeWanted()`, `newWorktree` / `newBranch` /
   `newPullRequest`; only agents among the partners (`chatNewPartner` shown with one agent too; the
   project's default agent chosen); its empty state "What should the agent do?" with suggestions
-  (`codeSuggestions`) — over the terminal (`codeTerminal`, `TerminalPanel` — the thread's terminals, `TerminalRegistry.thread(path or the new
+  (`codeSuggestions`) — over the terminal, which spans the thread and the Changes panel (a vertical
+  SplitView `rows` under them; under the thread alone it squeezed the chat to a strip, UX benchmark
+  round 3) (`codeTerminal`, `TerminalPanel` — the thread's terminals, `TerminalRegistry.thread(path or the new
   thread's folder)`: tabs, splits, the find bar, the context menu with Add to chat into the thread's
   field, Ctrl+click on a file path opens it in the Files tab (another folder's in the editor); its commands `terminal.*` — Ctrl+J shows
   or hides it — are uiActions `terminal:…` CodeView carries out, docs/CODE-TERMINAL.md "Keys"), and the Changes panel
   beside them (`codeChanges`, `GitChangesPanel`:
   docs/CODE-GIT.md "The panel" — the diff sources Latest turn / Turn N / Uncommitted / Branch /
   Commits, `GitDiffView` with hunks, find and review comments, the file menu, the quick action, the
-  merge / rebase banner). CodeView gives it the thread's `checkpoints` and turns its signals into the
+  merge / rebase banner; a turn that changed one file shows its diff at once — `openOnlyChange()`,
+  not again for a turn whose diff the user closed, `dismissDiff()` —; a diff open widens the panel on
+  a wide window — `CodeView.diffWide`: 45 % of the room, at least 560 px, the thread keeping 480 —,
+  its code at 13 px and its box as tall as its rows, `gitDiffBox`). CodeView gives it the thread's `checkpoints` and turns its signals into the
   editor (`openFile`), the composer (`addToChat` → `chat.addToComposer`), the clipboard (`copyText`)
   and the browser (`openUrl`).
 * **The right panel's tabs** (`codeRightPanel`, `CodePanelTabs`: `codeTabChanges`, `codeTabFiles`,

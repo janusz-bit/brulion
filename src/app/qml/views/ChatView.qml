@@ -2697,9 +2697,9 @@ FocusScope {
                                                 text: root.liveShown ? root.turn.thoughts : ""
                                                 mutabilityGroup: Item.DynamicMutabilityGroup
                                                 textFormat: Text.PlainText
-                                                variant: "muted"
-                                                font.italic: true
-                                                font.pixelSize: Theme.textSm
+                                                // (Upright fgMuted at textSm — DESIGN.md "The State Label
+                                                // Rule"; UX benchmark round 3: "small italic grey".)
+                                                variant: "caption"
                                                 elide: Text.ElideLeft
                                                 maximumLineCount: 1
                                             }
@@ -2717,8 +2717,6 @@ FocusScope {
                                         mutabilityGroup: Item.DynamicMutabilityGroup
                                         textFormat: Text.PlainText
                                         variant: "muted"
-                                        font.italic: true
-                                        font.pixelSize: Theme.textSm
                                         wrapMode: Text.Wrap
                                     }
 
@@ -3096,34 +3094,13 @@ FocusScope {
                                             elide: Text.ElideRight
                                         }
                                     }
-                                    Flow {
+                                    // The options, each with its key cap inside (ChatQuestionOptions).
+                                    ChatQuestionOptions {
                                         Layout.fillWidth: true
                                         Layout.topMargin: 2
-                                        spacing: Theme.space2
-                                        Repeater {
-                                            model: root.questionOptions
-                                            delegate: Row {
-                                                id: option
-                                                required property int index
-                                                required property string modelData
-                                                spacing: Theme.space1
-                                                BButton {
-                                                    objectName: "chatQuestionOption"
-                                                    anchors.verticalCenter: parent.verticalCenter
-                                                    text: option.modelData
-                                                    variant: option.index === 0 ? "primary" : option.index === 1 ? "secondary" : "ghost"
-                                                    onClicked: root.answerQuestion(option.index)
-                                                }
-                                                // Its key: the card's own digit when it has the focus, Alt+digit from the field.
-                                                BKbd {
-                                                    objectName: "chatQuestionKey"
-                                                    anchors.verticalCenter: parent.verticalCenter
-                                                    visible: option.index < 9 && !Theme.touchUi
-                                                    small: true
-                                                    sequence: questionCard.activeFocus ? "" + (option.index + 1) : "Alt+" + (option.index + 1)
-                                                }
-                                            }
-                                        }
+                                        options: root.questionOptions
+                                        cardFocused: questionCard.activeFocus
+                                        onAnswered: (index) => root.answerQuestion(index)
                                     }
                                 }
                             }
@@ -3845,8 +3822,10 @@ FocusScope {
                                                          : root.chats.recognizing && root.dictating ? qsTr("Making what you said into text…")
                                                          : root.queuedHere ? qsTr("Waiting for the model on this device…")
                                                          // (No Ctrl+Enter on a touch screen: not named there.)
-                                                         : root.busyHere && Theme.touchUi ? qsTr("Write on: it waits for the answer")
-                                                         : root.busyHere ? qsTr("Write on: it waits for the answer (Ctrl+Enter: now)")
+                                                         // (UX benchmark round 3: "Write on: … (Ctrl+Enter: now)" read
+                                                         // as cryptic — what happens to the message, in words.)
+                                                         : root.busyHere && Theme.touchUi ? qsTr("Your next message: sent when the agent finishes")
+                                                         : root.busyHere ? qsTr("Your next message: sent when the agent finishes (Ctrl+Enter sends it now)")
                                                          : qsTr("Ask, or ask to do something…")
                                         accessibleName: qsTr("Message to the AI")
                                         onCursorRectangleChanged: inputFlick.keepCaret()
@@ -4041,6 +4020,8 @@ FocusScope {
                                         anchors.verticalCenter: parent.verticalCenter
                                         visible: root.chats.isAgent(modelButton.agent)
                                         size: "small"
+                                        // (A state at Label size — DESIGN.md "The State Label Rule".)
+                                        font.pixelSize: Theme.textSm
                                         iconName: "shield-check"
                                         text: root.approvalsLabel(root.approvalsHere)
                                         interactive: true

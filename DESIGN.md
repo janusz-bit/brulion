@@ -386,6 +386,13 @@ and paths.
 **The Sentence Case Rule.** No uppercase tracked labels and no eyebrows above headings; a section
 is named in sentence case at Label size.
 
+**The State Label Rule.** A label that carries state — where a branch stands ("no remote", "not
+pushed"), a turn's date, what the model thinks, where a thread works (Local, main), its approvals
+(Ask first) — is at least `textSm` (12 px desktop, 13 px touch) in `fgMuted`, upright: never
+`textXs`, never `fgFaint`, never italic. Faint ink and the 11-px size are for what only decorates
+(a separator, a key cap's letter). (UX benchmark round 3: the agents' accessibility fell on "small
+italic grey" thoughts and "no remote" in faint 12 px.)
+
 ## Layout
 
 A 4-px grid (`Theme.space*`); groups tight (4–8), separations generous (16–24), more room above
@@ -419,6 +426,18 @@ a heading than below it.
   away with Ctrl+D): the transcript, the composer card and the strip under it are
   `min(measure, the room left of the panel)` wide, centred in that room, and the panel's actions wrap
   inside the panel (the UX benchmark's round 1: the panel lay over the send button and the branch).
+  **One navigation column** (UX benchmark round 3, `agent-switch`: "two navigation columns — the
+  icon rail and the thread list — crowd the screen"): while Agenci's thread list shows on the
+  desktop the rail folds into the list's header — its name becomes the views button ("Agents ▾",
+  `codeViewsButton`), whose menu holds every place of the rail with its icon, name and shortcut
+  (the views, the extensions' entries, Sync, the theme, Settings, another notebook) — and the list
+  takes the rail's 56 px. Hiding the list (Ctrl+B, the panel button) brings the rail back, so a
+  column of places is always there; leaving Agenci for a view of the notebook brings it back too.
+  The **terminal** spans the whole width under the thread and the Changes panel (a terminal under
+  the thread alone squeezed the chat column to a strip, round 3); a **diff** open in the panel
+  widens it (45 % of the room, at least 560 px, the thread keeping 480) and sets its code at 13 px.
+  A turn that changed one file opens that file's diff at once (the list is one click away, "‹").
+  The new-thread draft is a selected row "New thread" under its project while it is on screen.
 
 ## Elevation & Depth
 
@@ -489,8 +508,9 @@ where it applies selected, error (Crimson text + icon under the field), empty.
 - **Rows (menu-sheet style):** a 18-px line icon in ink faint, the title, a trailing count or
   chevron; thin dividers only between groups; no cards and no coloured icon tiles. Tree rows 32 px
   (44 px touch) with counters in meta; the selected row Layer 3 with ink text. **The current thread**
-  of a list of threads (Agenci's) adds a 3-px coral bar, inset and rounded, at its left edge: there the
-  selection is where you are, and the fill alone was too faint to find it (UX benchmark round 2,
+  of a list of threads (Agenci's) adds a 3-px coral bar, inset and rounded, at its left edge, on a
+  coral-tinted fill (`accentBg`) in place of Layer 3: there the selection is where you are, and the
+  fill alone, then the bar on a faint fill, were too faint to find it (UX benchmark rounds 2 and 3,
   `agent-switch`) — the one row with a side mark, and it marks place, not state. A group with nothing
   in it that the user did not make (Notes, "No project") is left out of the list, not shown with "…
   yet".
@@ -553,15 +573,20 @@ where it applies selected, error (Crimson text + icon under the field), empty.
   the keyboard); a line icon of the action and the request as a sentence (Inter 600: "Agent wants
   to run a command"), its reason in ink muted, the command on one Layer 1 line in mono after "$ ",
   other values as name (ink muted) – value (mono) rows, "Details" (a chevron) over the raw input;
-  the options as buttons — the first filled coral, the second secondary, the rest ghost — each
-  with its key cap (1…, Alt+1… from the field).
+  the options as buttons — the first filled coral, the others outlined (secondary), a refusal
+  ("Reject", "Deny") outlined too and tinted crimson on hover and focus (`dangerBg`, crimson text and
+  border) — each with its **key cap inside the button**, after its name (1…; Alt+1… from the field),
+  drawn in the button's own ink: three equal buttons, the destructive one found by its tint, no
+  badge beside a button that reads as a counter (UX benchmark round 3).
 - **Agent row** (tree's Agenci, Code mode's threads): spinner or state icon in violet, title, project
   · state · files changed; waiting for you shows a violet "Czeka na Ciebie" chip. **A project's
-  thread row** (one line, 32 px): its state mark in a 16-px slot before the title (spinner working,
+  thread row** (32 px; two lines for a long title): its state mark in a 16-px slot before the title (spinner working,
   `circle-help` asking, `list-checks` a plan, `circle-alert` failed, a coral dot unread; nothing when
-  done and read), the title taking every pixel it can, and at the end how long ago in label size, ink
-  faint — "teraz", "5 min", "3 godz.", "2 dni", "27 lis" — or the word that needs the user ("Zgoda?",
-  "Plan", "Błąd") in its state's colour; the whole title in a tooltip when cut. A thread is listed
+  done and read), the title taking every pixel it can — a second line when one would cut it (the row
+  grows to 48 px; round 3: "Add tablespoons to th…" though the panel had room) —, and at the end of
+  its first line how long ago in label size, ink faint — "teraz", "5 min", "3 godz.", "2 dni",
+  "27 lis" — or the word that needs the user ("Zgoda?", "Plan", "Błąd") in its state's colour; the
+  whole title in a tooltip when two lines still cut it. A thread is listed
   once: this device's threads never repeat under "Pracują". (2026-12-04, the UX benchmark's round 1:
   "today 11:28" and a dated duplicate cut the titles to "Explain the con…".)
 - **Menus and sheets:** Layer 3 (menus) / Layer 2 (sheets) with Float, rows as above; bottom sheets
