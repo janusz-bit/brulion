@@ -818,6 +818,7 @@ dependencies = [
  "jiff",
  "proptest",
  "regex",
+ "unicode-normalization",
 ]
 
 [[package]]

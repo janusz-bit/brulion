@@ -20,6 +20,7 @@ regex.workspace = true
 brulion-text-offsets = { path = "../brulion-text-offsets" }
 jiff = { workspace = true, features = ["tzdb-bundle-always"] }
 proptest.workspace = true
+unicode-normalization.workspace = true
 
 [lints]
 workspace = true

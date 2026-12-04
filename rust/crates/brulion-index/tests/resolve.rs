@@ -36,14 +36,44 @@ fn fixture_targets() {
     let rows: &[(&str, &str, &str, &str)] = &[
         // 1) exact path, with or without .md, case-insensitive
         ("exact path", "Projekty/Dom", "", "Projekty/Dom.md"),
-        ("exact path with .md", "Projekty/Dom.md", "", "Projekty/Dom.md"),
-        ("exact path, other case", "projekty/DOM", "", "Projekty/Dom.md"),
+        (
+            "exact path with .md",
+            "Projekty/Dom.md",
+            "",
+            "Projekty/Dom.md",
+        ),
+        (
+            "exact path, other case",
+            "projekty/DOM",
+            "",
+            "Projekty/Dom.md",
+        ),
         ("root anchored", "/Zakupy", "Projekty/Dom.md", "Zakupy.md"),
-        ("attachment path", "assets/salon.png", "", "assets/salon.png"),
-        ("attachment path, case", "ASSETS/Salon.PNG", "", "assets/salon.png"),
+        (
+            "attachment path",
+            "assets/salon.png",
+            "",
+            "assets/salon.png",
+        ),
+        (
+            "attachment path, case",
+            "ASSETS/Salon.PNG",
+            "",
+            "assets/salon.png",
+        ),
         // 2) relative to the linking file's folder
-        ("explicit relative", "../Zakupy.md", "Projekty/Budżet.md", "Zakupy.md"),
-        ("dot relative", "./Budżet", "Projekty/Dom.md", "Projekty/Budżet.md"),
+        (
+            "explicit relative",
+            "../Zakupy.md",
+            "Projekty/Budżet.md",
+            "Zakupy.md",
+        ),
+        (
+            "dot relative",
+            "./Budżet",
+            "Projekty/Dom.md",
+            "Projekty/Budżet.md",
+        ),
         (
             "bare name in source folder",
             "Dom",
@@ -59,18 +89,43 @@ fn fixture_targets() {
         // 3) base name: shortest path, then alphabetical
         ("unique base name", "Budżet", "", "Projekty/Budżet.md"),
         ("duplicate name -> shortest", "Dom", "", "Projekty/Dom.md"),
-        ("duplicate name, lower case", "dom", "Notatki.md", "Projekty/Dom.md"),
-        ("base name with .md", "Jan Kowalski.md", "", "Ludzie/Jan Kowalski.md"),
+        (
+            "duplicate name, lower case",
+            "dom",
+            "Notatki.md",
+            "Projekty/Dom.md",
+        ),
+        (
+            "base name with .md",
+            "Jan Kowalski.md",
+            "",
+            "Ludzie/Jan Kowalski.md",
+        ),
         ("path suffix", "Stare/Dom", "", "Archiwum/Stare/Dom.md"),
-        ("attachment by name", "salon.png", "Projekty/Dom.md", "assets/salon.png"),
+        (
+            "attachment by name",
+            "salon.png",
+            "Projekty/Dom.md",
+            "assets/salon.png",
+        ),
         ("attachment at root", "plan.pdf", "", "plan.pdf"),
         // 4) aliases (frontmatter and Logseq alias::)
         ("frontmatter alias", "Remont", "", "Projekty/Dom.md"),
         ("multi-word alias, case", "dom jana", "", "Projekty/Dom.md"),
         ("logseq alias", "Janek", "", "Ludzie/Jan Kowalski.md"),
         // fragments and decoration are ignored
-        ("block fragment", "Projekty/Dom#^plan01", "", "Projekty/Dom.md"),
-        ("heading fragment", "Budżet#Koszty", "", "Projekty/Budżet.md"),
+        (
+            "block fragment",
+            "Projekty/Dom#^plan01",
+            "",
+            "Projekty/Dom.md",
+        ),
+        (
+            "heading fragment",
+            "Budżet#Koszty",
+            "",
+            "Projekty/Budżet.md",
+        ),
         ("display part", "Remont|remoncie", "", "Projekty/Dom.md"),
         ("brackets", "[[Zakupy]]", "", "Zakupy.md"),
         ("surrounding spaces", "  Zakupy  ", "", "Zakupy.md"),
@@ -82,7 +137,12 @@ fn fixture_targets() {
         ("missing page", "Nieistniejąca strona", "", none),
         ("missing attachment", "brak.png", "", none),
         ("empty without source", "", "", none),
-        ("only a fragment", "#^plan01", "Projekty/Dom.md", "Projekty/Dom.md"),
+        (
+            "only a fragment",
+            "#^plan01",
+            "Projekty/Dom.md",
+            "Projekty/Dom.md",
+        ),
         ("diacritics matter", "Budzet", "", none),
     ];
     let index = fixture::built();
@@ -173,7 +233,11 @@ fn dotted_page_names() {
         "A.md",
         "[[Spotkanie 14.10.2026]] [[v1.2]] [[zdjęcie.png]] [[Dr. Who]]",
     );
-    let mut names: Vec<String> = index.missing_pages().iter().map(|m| m.name.clone()).collect();
+    let mut names: Vec<String> = index
+        .missing_pages()
+        .iter()
+        .map(|m| m.name.clone())
+        .collect();
     names.sort();
     assert_eq!(names, ["Dr. Who", "Spotkanie 14.10.2026", "v1.2"]);
     let g = index.graph(false, true);
@@ -270,7 +334,10 @@ fn link_moves_to_better_target() {
     let mut index = VaultIndex::default();
     index.update("src.md", "[[Note]]");
     index.update("deep/er/Note.md", "x");
-    assert_eq!(target(&index, "src.md", 0).as_deref(), Some("deep/er/Note.md"));
+    assert_eq!(
+        target(&index, "src.md", 0).as_deref(),
+        Some("deep/er/Note.md")
+    );
     index.update("a/Note.md", "x"); // shorter path appears later
     assert_eq!(target(&index, "src.md", 0).as_deref(), Some("a/Note.md"));
     assert_eq!(backlink_sources(&index, "a/Note.md"), ["src.md"]);
