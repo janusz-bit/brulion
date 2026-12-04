@@ -2,6 +2,9 @@
 //! docs/UI.md "Page properties"): the `pageProperties` description for the properties panel and
 //! the page header, the page's look (icon and cover), the note's options and the title row.
 
+// (Items the streams porting the rest of the controller use: dead until their merge.)
+#![allow(dead_code)]
+
 use std::collections::{HashMap, HashSet};
 
 use brulion_markdown::{
@@ -114,15 +117,24 @@ impl PageController {
 
     /// -1 the device's setting, 0 off, 1 on.
     pub fn code_line_numbers(&self) -> i32 {
-        self.props.note_options_typed.line_numbers.map_or(-1, i32::from)
+        self.props
+            .note_options_typed
+            .line_numbers
+            .map_or(-1, i32::from)
     }
 
     pub fn picture_frames(&self) -> i32 {
-        self.props.note_options_typed.picture_frames.map_or(-1, i32::from)
+        self.props
+            .note_options_typed
+            .picture_frames
+            .map_or(-1, i32::from)
     }
 
     pub fn picture_backing(&self) -> i32 {
-        self.props.note_options_typed.picture_backing.map_or(-1, i32::from)
+        self.props
+            .note_options_typed
+            .picture_backing
+            .map_or(-1, i32::from)
     }
 
     /// The width the note's text keeps within in pixels (0: full), -1: the device's setting.
@@ -175,13 +187,19 @@ impl PageController {
     }
 
     pub(crate) fn update_page_properties(&mut self) {
-        let mut property_text = if self.source_mode { self.source_text.clone() } else { String::new() };
+        let mut property_text = if self.source_mode {
+            self.source_text.clone()
+        } else {
+            String::new()
+        };
         let mut rows = 0usize;
         let mut yaml_row: isize = -1;
         let mut logseq_row: isize = -1;
         {
             let doc = self.model.document();
-            while !self.source_mode && rows < doc.count() && doc.at(rows).kind == brulion_markdown::BlockKind::Frontmatter
+            while !self.source_mode
+                && rows < doc.count()
+                && doc.at(rows).kind == brulion_markdown::BlockKind::Frontmatter
             {
                 let yaml = brulion_markdown::find_frontmatter(&doc.at(rows).body).is_some();
                 if if yaml { rows > 0 } else { logseq_row >= 0 } {
@@ -211,11 +229,16 @@ impl PageController {
             for p in &props.items {
                 items.push(blocktext::page_property_map(p));
                 let key = p.key.to_lowercase();
-                if !self.props.look_properties.contains_key(&key) {
-                    let v = if p.kind == PropertyType::List { Value::StringList(p.items.clone()) } else { p.value.clone() };
-                    self.props.look_properties.insert(key, v);
-                }
-                let Some(fixed) = brulion_markdown::fixed_property_type(&p.key) else { continue };
+                self.props.look_properties.entry(key).or_insert_with(|| {
+                    if p.kind == PropertyType::List {
+                        Value::StringList(p.items.clone())
+                    } else {
+                        p.value.clone()
+                    }
+                });
+                let Some(fixed) = brulion_markdown::fixed_property_type(&p.key) else {
+                    continue;
+                };
                 if p.kind != fixed {
                     continue;
                 }
@@ -257,8 +280,16 @@ impl PageController {
             shown += 1;
         }
         map.visible_row = if shown < rows { shown as isize } else { -1 };
-        let add_row = if map.add_target == "logseq" { logseq_row } else { yaml_row };
-        map.add_row = if add_row >= 0 && self.model.is_row_visible(add_row as usize) { add_row } else { -1 };
+        let add_row = if map.add_target == "logseq" {
+            logseq_row
+        } else {
+            yaml_row
+        };
+        map.add_row = if add_row >= 0 && self.model.is_row_visible(add_row as usize) {
+            add_row
+        } else {
+            -1
+        };
         if map == self.props.page_properties {
             return;
         }
@@ -269,10 +300,18 @@ impl PageController {
     pub(crate) fn update_look(&mut self) {
         let look = brulion_markdown::page_look(&self.props.look_properties);
         let c = &look.cover;
-        let mut cover = CoverView { target: c.target.clone(), position: c.position, ..CoverView::default() };
+        let mut cover = CoverView {
+            target: c.target.clone(),
+            position: c.position,
+            ..CoverView::default()
+        };
         match c.kind {
             PageCoverKind::File => {
-                let path = self.host.as_ref().map(|h| h.resolve_link(&c.target, &self.path)).unwrap_or_default();
+                let path = self
+                    .host
+                    .as_ref()
+                    .map(|h| h.resolve_link(&c.target, &self.path))
+                    .unwrap_or_default();
                 let host = self.host.as_ref();
                 let ready = !path.is_empty()
                     && brulion_util::paths::is_picture_path(&path)
@@ -286,12 +325,23 @@ impl PageController {
             PageCoverKind::Web => {
                 cover.kind = "web";
                 let picture = self.host.as_ref().map(|h| h.web_picture(&c.target));
-                cover.state = picture.as_ref().map_or_else(|| "ask".to_owned(), |p| {
-                    if p.state.is_empty() { "ask".to_owned() } else { p.state.clone() }
-                });
+                cover.state = picture.as_ref().map_or_else(
+                    || "ask".to_owned(),
+                    |p| {
+                        if p.state.is_empty() {
+                            "ask".to_owned()
+                        } else {
+                            p.state.clone()
+                        }
+                    },
+                );
                 cover.url = picture.as_ref().map(|p| p.url.clone()).unwrap_or_default();
-                cover.error = picture.as_ref().map(|p| p.error.clone()).unwrap_or_default();
-                cover.host = brulion_qurl::Url::parse(&c.target, brulion_qurl::ParsingMode::Tolerant).host();
+                cover.error = picture
+                    .as_ref()
+                    .map(|p| p.error.clone())
+                    .unwrap_or_default();
+                cover.host =
+                    brulion_qurl::Url::parse(&c.target, brulion_qurl::ParsingMode::Tolerant).host();
             }
             PageCoverKind::None => {}
         }
@@ -302,7 +352,11 @@ impl PageController {
                 PageIconKind::App => "app",
                 PageIconKind::None => "",
             },
-            icon_name: if icon.kind == PageIconKind::None { String::new() } else { icon.name },
+            icon_name: if icon.kind == PageIconKind::None {
+                String::new()
+            } else {
+                icon.name
+            },
             cover,
         };
         if view == self.props.look {
@@ -314,7 +368,12 @@ impl PageController {
 
     /// `availablePageIcon`: an app icon only when the host's build has it.
     fn available_page_icon(&self, icon: brulion_markdown::PageIcon) -> brulion_markdown::PageIcon {
-        if icon.kind == PageIconKind::App && !self.host.as_ref().is_some_and(|h| h.has_app_icon(&icon.name)) {
+        if icon.kind == PageIconKind::App
+            && !self
+                .host
+                .as_ref()
+                .is_some_and(|h| h.has_app_icon(&icon.name))
+        {
             return brulion_markdown::PageIcon::default();
         }
         icon
@@ -326,7 +385,9 @@ impl PageController {
             line_numbers: flag(o.line_numbers),
             picture_frames: flag(o.picture_frames),
             picture_backing: flag(o.picture_backing),
-            text_width: o.text_width.map_or("", brulion_markdown::note_text_width_name),
+            text_width: o
+                .text_width
+                .map_or("", brulion_markdown::note_text_width_name),
             tasks: if o.tasks_ignored { "ignore" } else { "" },
         };
         self.props.note_options_typed = o;
@@ -339,14 +400,24 @@ impl PageController {
 
     /// The source a property edit names (`sourceFor`): `source` when it names one, else where
     /// `key` is, else where new properties go.
-    pub(crate) fn property_source_for(props: &PageProperties, source: &str, key: &str) -> PropertySource {
+    pub(crate) fn property_source_for(
+        props: &PageProperties,
+        source: &str,
+        key: &str,
+    ) -> PropertySource {
         if let Some(named) = brulion_markdown::parse_property_source(source) {
             return named;
         }
         props
             .items
             .iter()
-            .find(|p| if p.source == PropertySource::Yaml { p.key == key } else { nfc_lower(&p.key) == nfc_lower(key) })
+            .find(|p| {
+                if p.source == PropertySource::Yaml {
+                    p.key == key
+                } else {
+                    nfc_lower(&p.key) == nfc_lower(key)
+                }
+            })
             .map_or_else(|| props.add_target(), |p| p.source)
     }
 }

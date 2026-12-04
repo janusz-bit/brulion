@@ -37,6 +37,7 @@ pub mod inputrules;
 pub mod model;
 pub mod picture;
 pub mod sourceinputrules;
+pub mod sourcetextsync;
 pub mod tableio;
 pub mod taskhelpers;
 pub mod undostack;
