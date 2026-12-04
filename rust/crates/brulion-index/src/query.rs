@@ -25,6 +25,14 @@
 //!   wins (the C++'s `std::ranges::sort` leaves it to the standard library).
 //! * A group's label ([`QueryGroup::label`]) is a [`QueryLabel`]: a translatable message or a
 //!   value as written, where the C++ keeps a translated `QString`.
+//!
+//! # Found while porting (kept as the C++ has it)
+//!
+//! * `firstUnclosedQuote` looks for an opening quote from the position of the last closer of its
+//!   kind on, so for `"` it finds that last `"` itself — a closing one too. A ```query body with an
+//!   unclosed `„` is then cut at its last `"`, which may open a quote of the cut text; the names
+//!   are those of the tokens before that one (the C++'s tokenizer leaves them in its list when it
+//!   gives up), so names between the last `"` and the unclosed quote are not found.
 
 use brulion_dates::expr::{DateExpr, resolve_date_expr};
 use brulion_markdown::{BlockKind, ParsedNote, Priority, Reminder, Task, TaskStatus, VaultConfig};

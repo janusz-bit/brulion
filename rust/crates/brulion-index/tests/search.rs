@@ -331,3 +331,56 @@ fn encrypted_fragments_make_no_words() {
     assert!(terms.contains(&"jawne") && terms.contains(&"slowo"));
     assert!(!terms.iter().any(|t| t.contains("rlnsq")));
 }
+
+#[test]
+fn stepped_codec_equals_the_whole() {
+    use brulion_index::search::{SearchDecoder, SearchEncoder};
+    use std::sync::Arc;
+    let mut s = SearchIndex::new();
+    for i in 0..30 {
+        s.set(
+            &format!("Notatki/{i}.md"),
+            "Żółw",
+            &["Ćma"],
+            &format!("spotkanie {i} kawa łódź {}", "x".repeat(i)),
+        );
+    }
+    s.remove("Notatki/3.md");
+    let whole = encode_search(&s);
+    // One term per step.
+    let snapshot = s.snapshot();
+    let mut enc = SearchEncoder::new(&snapshot);
+    let mut body = Vec::new();
+    let mut steps = 0;
+    while !enc.step(&mut body, &mut || true) {
+        steps += 1;
+    }
+    assert!(steps > 10);
+    assert_eq!(body, whole);
+    let data: Arc<[u8]> = Arc::from(whole.as_slice());
+    let mut dec = SearchDecoder::new(data.clone(), 0..data.len());
+    let mut steps = 0;
+    while !dec.step(&mut || true) {
+        steps += 1;
+    }
+    assert!(steps > 10 && !dec.failed());
+    assert_eq!(encode_search(&dec.take()), whole);
+    // A section inside a larger file; a range outside it fails at once.
+    let mut file = b"head".to_vec();
+    file.extend_from_slice(&whole);
+    file.extend_from_slice(b"tail");
+    let file: Arc<[u8]> = Arc::from(file);
+    let mut dec = SearchDecoder::new(file.clone(), 4..4 + whole.len());
+    while !dec.step(&mut || false) {}
+    assert_eq!(encode_search(&dec.take()), whole);
+    let mut bad = SearchDecoder::new(file.clone(), 4..file.len() + 1);
+    assert!(bad.step(&mut || false) && bad.failed());
+    assert!(SearchDecoder::failing().failed());
+    // A trailing byte fails; so does every truncation.
+    let mut longer = whole.clone();
+    longer.push(0);
+    assert!(decode_search(&longer).is_none());
+    for cut in 0..whole.len() {
+        assert!(decode_search(&whole[..cut]).is_none(), "{cut}");
+    }
+}
