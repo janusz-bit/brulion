@@ -551,14 +551,14 @@ impl Div {
         self.pinch.push(Rc::new(f));
         self
     }
-    pub fn on_hover(mut self, f: impl Fn(bool, &mut Window, &mut App) + 'static) -> Self {
-        self.hover_listeners.push(Rc::new(f));
+    pub fn on_hover(mut self, f: impl Fn(&bool, &mut Window, &mut App) + 'static) -> Self {
+        self.hover_listeners.push(Rc::new(move |b, w, cx| f(&b, w, cx)));
         self
     }
     /// A finger or a pen held still on it for the long-press time: its press is cancelled, no
     /// click follows.
-    pub fn on_long_press(mut self, f: impl Fn(Point, &mut Window, &mut App) + 'static) -> Self {
-        self.long_press.push(Rc::new(f));
+    pub fn on_long_press(mut self, f: impl Fn(&Point, &mut Window, &mut App) + 'static) -> Self {
+        self.long_press.push(Rc::new(move |p, w, cx| f(&p, w, cx)));
         self
     }
     /// What a drop here would do, from the offer's MIME types alone (DropAction::None: refused).

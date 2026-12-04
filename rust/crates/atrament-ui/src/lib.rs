@@ -17,6 +17,7 @@ mod div;
 mod element;
 mod events;
 mod keymap;
+pub mod list;
 pub mod platform;
 mod style;
 pub mod testplatform;
