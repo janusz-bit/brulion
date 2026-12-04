@@ -28,6 +28,11 @@ smithay-clipboard.workspace = true
 x11-clipboard.workspace = true
 wayland-client.workspace = true
 
+[target.'cfg(all(unix, not(any(target_os = "android", target_os = "macos", target_os = "ios"))))'.dev-dependencies]
+wayland-client.workspace = true
+wayland-protocols-misc.workspace = true
+wayland-protocols-wlr.workspace = true
+
 # The workspace's lints, but `unsafe` denied rather than forbidden: a platform layer (R11) allows it
 # where a system handle crosses (each with a SAFETY comment).
 [lints.rust]
