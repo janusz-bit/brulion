@@ -184,7 +184,7 @@ fn worker_matches_a_synchronous_build(pool: bool) {
     index.update("Duży.md", &big);
     // Background work: the pool's jobs (taken now, delivered later) or event-loop steps.
     let mut out: Vec<SearchJob> = Vec::new();
-    let mut background = |index: &mut VaultIndex, rng: &mut Rng, out: &mut Vec<SearchJob>| {
+    let background = |index: &mut VaultIndex, rng: &mut Rng, out: &mut Vec<SearchJob>| {
         if pool {
             if let Some(job) = index.take_search_job(&mut || false) {
                 out.push(job);
