@@ -11,6 +11,7 @@
 pub mod fonts;
 pub mod layout;
 pub mod segmentation;
+pub mod system;
 pub mod unicode;
 
 pub use fonts::{
@@ -25,3 +26,4 @@ pub use segmentation::{
     BreakKind, is_grapheme_boundary, line_breaks, next_grapheme_boundary, next_word_end,
     previous_grapheme_boundary, previous_word_start, read_char, word_at,
 };
+pub use system::{GlyphBitmap, GlyphImage, TextSystem, rasterize_glyph};

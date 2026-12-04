@@ -9,6 +9,7 @@ publish.workspace = true
 
 [dependencies]
 atrament-base = { path = "../atrament-base" }
+atrament-scene = { path = "../atrament-scene" }
 harfrust.workspace = true
 read-fonts.workspace = true
 unicode-general-category.workspace = true

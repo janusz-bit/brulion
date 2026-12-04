@@ -46,6 +46,7 @@ name = "atrament-text"
 version = "0.36.8"
 dependencies = [
  "atrament-base",
+ "atrament-scene",
  "harfrust",
  "parley",
  "read-fonts",
