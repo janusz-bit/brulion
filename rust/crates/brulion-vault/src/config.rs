@@ -30,3 +30,30 @@ pub fn is_comment_path(path: &str) -> bool {
 
 #[allow(dead_code)]
 fn _vault_path(_: &VaultPath) {}
+
+// ---- STUB (replaced by fork A's port) ----
+use brulion_qtjson::Object;
+
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct VaultConfig {
+    pub journals_folder: String,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct ParsedVaultConfig {
+    pub config: VaultConfig,
+    pub raw: Object,
+    pub warnings: Vec<String>,
+}
+
+pub fn parse_vault_config(_json: &[u8]) -> ParsedVaultConfig {
+    ParsedVaultConfig::default()
+}
+
+pub fn serialize_vault_config(_config: &VaultConfig, _raw: &Object) -> Vec<u8> {
+    b"{\n}\n".to_vec()
+}
+
+pub fn same_vault_config(a: &VaultConfig, b: &VaultConfig) -> bool {
+    a == b
+}
