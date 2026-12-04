@@ -2905,10 +2905,11 @@ void checkFolders(QQuickWindow *window, AppController *app, const Check &check)
     check(ws->exists(remont), "the renamed page gets its name back");
     closeDrawer();
 
-    // ---- A new page (Ctrl+N) from a page at the notebook root is offered the root, as a chip.
+    // ---- "New page in a folder…" from a page at the notebook root is offered the
+    // root, as a chip.
     app->openPage(recipes);
     settle(200);
-    app->requestUiAction(u"newPage"_s);
+    app->requestUiAction(u"newPageDialog"_s);
     QObject *newPageDialog = window->findChild<QObject *>(u"shellNewPage"_s);
     check(newPageDialog && waitFor([&] { return newPageDialog->property("opened").toBool(); })
                   && newPageDialog->property("folderChosen").toBool()
@@ -2917,6 +2918,24 @@ void checkFolders(QQuickWindow *window, AppController *app, const Check &check)
     if (newPageDialog) {
         QMetaObject::invokeMethod(newPageDialog, "close");
         waitFor([&] { return !newPageDialog->property("visible").toBool(); });
+    }
+    // ---- Ctrl+N makes the page at once (docs/REDESIGN.md "A new page"): "Untitled" in the folder
+    // of the page shown, opened with its title being named — no dialog.
+    app->openPage(remont);
+    settle(200);
+    app->requestUiAction(u"newPage"_s);
+    const QString untitledFolder = paths::dirname(remont);
+    QString untitled;
+    check(waitFor([&] {
+              untitled = app->currentRoute().value(u"path"_s).toString();
+              return untitled != remont && untitled.startsWith(untitledFolder + u'/') && ws->exists(untitled);
+          }) && !(newPageDialog && newPageDialog->property("visible").toBool()),
+          "Ctrl+N makes “Untitled” in the folder of the page shown and opens it, no dialog");
+    check(app->currentRoute().value(u"open"_s).toString() == u"rename", "the new page opens with its title to name");
+    if (!untitled.isEmpty() && untitled != remont) {
+        app->openPage(recipes);
+        settle(200);
+        ws->deleteForever(ws->deletePage(untitled));
     }
 
     // ---- All pages as a folder browser; the breadcrumb goes back.

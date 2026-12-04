@@ -11,6 +11,7 @@
 #include "workspacechats.h"
 
 #include "notebook/tasktools.h"
+#include "text/text.h"
 #include "util/paths.h"
 
 #include <QCoreApplication>
@@ -177,6 +178,7 @@ struct UiAction {
 };
 constexpr UiAction kUiActions[] = {
         {u"page.new", u"newPage"},
+        {u"page.newIn", u"newPageDialog"},
         {u"page.switch", u"switcher"},
         {u"page.find", u"findInNote"},
         {u"page.replace", u"replaceInNote"},
@@ -370,6 +372,10 @@ static QList<Command> buildCommands(const AppController *app)
              ready},
             {u"page.new"_s, CommandModel::tr("New page"), CommandModel::tr("Shift+Enter: choose its folder and mode"),
              u"square-pen"_s, u"Ctrl+N"_s, ready},
+            // Ctrl+N makes the page at once (docs/REDESIGN.md "A new page"); this one asks first (no
+            // default key: Ctrl+Alt+N is AltGr+N, "ń" on a Polish keyboard; one can be set).
+            {u"page.newIn"_s, CommandModel::tr("New page in a folder…"), CommandModel::tr("Choose its folder and note mode"),
+             u"folder-plus"_s, {}, ready},
             {u"page.switch"_s, CommandModel::tr("Go to page…"), {}, u"file-text"_s, u"Ctrl+O"_s, ready},
             {u"capture"_s, CommandModel::tr("Quick capture"), CommandModel::tr("Add a note to today's journal"),
              u"plus"_s, u"Ctrl+Shift+N"_s, ready},
@@ -1179,6 +1185,38 @@ QString CommandModel::newThreadProject(const QVariantMap &route) const
         && m_app->workspace()->chats()->threadPlace(shown).isEmpty())
         project = CodeProjects::NotesId.toString();
     return project;
+}
+
+QVariantList CommandModel::argumentRows(const QString &query) const
+{
+    const QList<Command> all = allCommands(m_app);
+    const auto it = std::ranges::find(all, u"page.new"_s, &Command::id);
+    if (it == all.cend() || !it->enabled)
+        return {};
+    // The command's name in the languages Brulion speaks (data, as the parser's keywords), and in
+    // the interface's own one when that is another.
+    QStringList names{u"new page"_s, u"nowa strona"_s, u"neue seite"_s};
+    names.append(tr("New page"));
+    for (const QString &name : std::as_const(names)) {
+        const qsizetype n = name.size();
+        if (query.size() <= n + 1 || text::foldKey(QStringView(query).left(n)) != text::foldKey(name))
+            continue;
+        QStringView rest = QStringView(query).sliced(n);
+        if (rest.startsWith(u':'))
+            rest = rest.sliced(1);
+        if (rest.isEmpty() || !rest.front().isSpace())
+            continue;
+        const QString argument = rest.trimmed().toString();
+        if (argument.isEmpty())
+            continue;
+        return {QVariantMap{{u"id"_s, it->id},
+                            //: The command palette's row for "new page <name>" typed: Enter makes the page.
+                            {u"title"_s, tr("New page “%1”").arg(argument)},
+                            {u"subtitle"_s, tr("Create it and start writing")},
+                            {u"icon"_s, it->icon},
+                            {u"argument"_s, argument}}};
+    }
+    return {};
 }
 
 bool CommandModel::run(const QString &id)

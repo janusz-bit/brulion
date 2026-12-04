@@ -17,8 +17,13 @@ import Brulion
 //   4. Notes — the first notebook's settings (journal and page mode, journal file names, first
 //      day of the week, default reminder time): AppSettings.newNotebookConfig, written to the
 //      next new notebook (AppController::applyIntroNotebookConfig).
-// "Skip" ends the intro with the defaults; the last step's "Choose a notebook" ends it too
-// (AppController.finishIntro()). Back: the button, Android's back gesture (Main.qml calls
+// "Skip" ends the intro with the defaults (the start screen, OnboardingView, follows); the last
+// step ends it too: on the desktop its "Start writing" opens the suggested notebook folder — the
+// last notebook's, else AppController.defaultVaultPath, named on the step with "Choose another…"
+// for the start screen — straight into today's journal, the caret ready (one welcome, then the
+// work: the judges of round 2 read the start screen after the intro as a second "Welcome",
+// docs/REDESIGN.md "First start"); elsewhere (Android's folders and permissions, the browser)
+// "Choose a notebook" leads to the start screen (AppController.finishIntro()). Back: the button, Android's back gesture (Main.qml calls
 // backStep()), Alt+Left; Continue: the button, Ctrl+Enter.
 Rectangle {
     id: root
@@ -47,12 +52,27 @@ Rectangle {
         return true
     }
     function nextStep(): void {
-        if (lastStep)
+        if (lastStep && startsHere)
+            startWriting()
+        else if (lastStep)
             finish()
         else
             ++step
     }
     function finish(): void {
+        AppController.finishIntro()
+    }
+    /// The last step's primary action opens the notebook at once (the desktop: a folder of its own).
+    readonly property bool startsHere: AppController.isDesktop
+    /// The folder "Start writing" opens.
+    readonly property string startFolder: AppSettings.currentVault !== "" ? AppSettings.currentVault
+                                                                           : AppController.defaultVaultPath
+    /// "Start writing": the notebook opened (made when new, with step 4's settings), today's
+    /// journal with the caret ready (AppController.openToday() waits for the notebook), the intro
+    /// done.
+    function startWriting(): void {
+        AppController.openVault(root.startFolder)
+        AppController.openToday()
         AppController.finishIntro()
     }
 
@@ -816,6 +836,24 @@ Rectangle {
                             }
                         }
                     }
+                    // Where "Start writing" puts the notes, and the way to another folder (the
+                    // start screen: an Obsidian vault, a synced folder, an import, the sample).
+                    Group {
+                        visible: root.startsHere
+                        ShellSettingRow {
+                            objectName: "introNotebookFolder"
+                            title: qsTr("Your notebook folder")
+                            description: root.startFolder
+                            BButton {
+                                objectName: "introChooseNotebook"
+                                size: "small"
+                                variant: "ghost"
+                                text: qsTr("Choose another…")
+                                iconName: "folder-open"
+                                onClicked: root.finish()
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -858,7 +896,7 @@ Rectangle {
             BButton {
                 objectName: "introContinue"
                 variant: "primary"
-                text: root.lastStep ? qsTr("Choose a notebook") : qsTr("Continue")
+                text: root.lastStep ? (root.startsHere ? qsTr("Start writing") : qsTr("Choose a notebook")) : qsTr("Continue")
                 iconName: "arrow-right"
                 iconRight: true
                 onClicked: root.nextStep()

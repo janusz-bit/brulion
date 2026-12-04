@@ -8,8 +8,8 @@ import Brulion
 // caret (above it when there is no room). It never takes the keyboard: the inline editor keeps
 // typing and BlockEditor forwards Up/Down/Enter/Tab/Esc (move, move, accept, accept, close).
 // Mouse/touch: a click on an item accepts it. The highlighted row starts at the model's
-// defaultIndex: after `[[` the "Create page" row leads the list (always in view) while the first
-// existing page is highlighted, so Enter links it and Up reaches "Create page".
+// defaultIndex: after `[[` the best existing page leads the list, highlighted, so Enter links it;
+// the "Create page" row ends the list (Up from the first row wraps to it).
 T.Popup {
     id: popup
 

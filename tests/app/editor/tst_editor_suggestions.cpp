@@ -93,13 +93,13 @@ private Q_SLOTS:
         m.setHost(&m_host);
         m.setMode(u"pages"_s);
         m.setFilter(u"remont"_s);
-        // "Create page" first (always in view), the best existing match highlighted.
-        QCOMPARE(titles(m), QStringList({u"remont"_s, u"Remont kuchni"_s, u"Remont łazienki"_s}));
-        QCOMPARE(m.get(0).value(u"kind"_s).toString(), u"create"_s);
-        QCOMPARE(m.defaultIndex(), 1);
-        QCOMPARE(m.get(1).value(u"subtitle"_s).toString(), u"Projekty"_s);
-        QCOMPARE(m.get(2).value(u"insertText"_s).toString(), u"Remont łazienki"_s);
-        QCOMPARE(m.get(2).value(u"path"_s).toString(), u"Projekty/Remont łazienki.md"_s);
+        // The best existing match first and highlighted, "Create page" last.
+        QCOMPARE(titles(m), QStringList({u"Remont kuchni"_s, u"Remont łazienki"_s, u"remont"_s}));
+        QCOMPARE(m.get(2).value(u"kind"_s).toString(), u"create"_s);
+        QCOMPARE(m.defaultIndex(), 0);
+        QCOMPARE(m.get(0).value(u"subtitle"_s).toString(), u"Projekty"_s);
+        QCOMPARE(m.get(1).value(u"insertText"_s).toString(), u"Remont łazienki"_s);
+        QCOMPARE(m.get(1).value(u"path"_s).toString(), u"Projekty/Remont łazienki.md"_s);
         // Without diacritics, any case.
         m.setFilter(u"LAZIENKI"_s);
         QCOMPARE(titles(m).at(m.defaultIndex()), u"Remont łazienki"_s);
@@ -121,8 +121,9 @@ private Q_SLOTS:
         QCOMPARE(m.count(), 2);
     }
 
-    // `[[`: "Create page" is the first row whenever the typed name is no page or alias yet (so a
-    // long list never hides it), but Enter keeps taking the best existing match (defaultIndex).
+    // `[[`: "Create page" is the last row whenever the typed name is no page or alias yet (on top of
+    // `limit` matches, so a long list never drops it); an exact or prefix match ranks above it and
+    // Enter takes the first row (defaultIndex), docs/UX-BENCHMARK.md "Round 2".
     void createPageItem_data()
     {
         QTest::addColumn<QString>("filter");
@@ -130,21 +131,21 @@ private Q_SLOTS:
         QTest::addColumn<QStringList>("expectedKinds");
         QTest::addColumn<int>("expectedDefault");
 
-        QTest::newRow("prefix of a page") << u"Proj"_s << QStringList{u"Proj"_s, u"Projekty"_s}
-                                          << QStringList{u"create"_s, u"page"_s} << 1;
-        QTest::newRow("trimmed") << u"  Proj "_s << QStringList{u"Proj"_s, u"Projekty"_s}
-                                 << QStringList{u"create"_s, u"page"_s} << 1;
+        QTest::newRow("prefix of a page") << u"Proj"_s << QStringList{u"Projekty"_s, u"Proj"_s}
+                                          << QStringList{u"page"_s, u"create"_s} << 0;
+        QTest::newRow("trimmed") << u"  Proj "_s << QStringList{u"Projekty"_s, u"Proj"_s}
+                                 << QStringList{u"page"_s, u"create"_s} << 0;
         QTest::newRow("no match") << u"Nowa strona ąę"_s << QStringList{u"Nowa strona ąę"_s} << QStringList{u"create"_s}
                                   << 0;
         QTest::newRow("exact, other case") << u"zakupy"_s << QStringList{u"Zakupy"_s} << QStringList{u"page"_s} << 0;
         QTest::newRow("exact, upper case") << u"ZAKUPY"_s << QStringList{u"Zakupy"_s} << QStringList{u"page"_s} << 0;
         QTest::newRow("exact, diacritics") << u"Łódź"_s << QStringList{u"Łódź"_s} << QStringList{u"page"_s} << 0;
         QTest::newRow("exact, without diacritics") << u"lodz"_s << QStringList{u"Łódź"_s} << QStringList{u"page"_s} << 0;
-        QTest::newRow("prefix, without diacritics") << u"lod"_s << QStringList{u"lod"_s, u"Łódź"_s}
-                                                    << QStringList{u"create"_s, u"page"_s} << 1;
+        QTest::newRow("prefix, without diacritics") << u"lod"_s << QStringList{u"Łódź"_s, u"lod"_s}
+                                                    << QStringList{u"page"_s, u"create"_s} << 0;
         QTest::newRow("exact alias") << u"telefony"_s << QStringList{u"Telefony"_s} << QStringList{u"alias"_s} << 0;
-        QTest::newRow("alias prefix") << u"Tele"_s << QStringList{u"Tele"_s, u"Telefony"_s}
-                                      << QStringList{u"create"_s, u"alias"_s} << 1;
+        QTest::newRow("alias prefix") << u"Tele"_s << QStringList{u"Telefony"_s, u"Tele"_s}
+                                      << QStringList{u"alias"_s, u"create"_s} << 0;
         QTest::newRow("nothing typed") << QString() << QStringList{u"Kontakty"_s, u"Projekty"_s, u"Zakupy"_s, u"Łódź"_s}
                                        << QStringList{u"page"_s, u"page"_s, u"page"_s, u"page"_s} << 0;
     }
@@ -168,11 +169,11 @@ private Q_SLOTS:
         QCOMPARE(titles(m), expectedTitles);
         QCOMPARE(values(m, u"kind"_s), expectedKinds);
         QCOMPARE(m.defaultIndex(), expectedDefault);
-        if (expectedKinds.first() == u"create")
-            QCOMPARE(m.get(0).value(u"insertText"_s).toString(), filter.trimmed());
+        if (expectedKinds.last() == u"create")
+            QCOMPARE(m.get(m.count() - 1).value(u"insertText"_s).toString(), filter.trimmed());
     }
 
-    // Many matching pages: the create row is still there (first), on top of `limit` pages; the
+    // Many matching pages: the create row is still there (last), on top of `limit` pages; the
     // default index follows the model (defaultIndexChanged before the QML popup reads it).
     void createPageItemWithManyMatches()
     {
@@ -188,17 +189,18 @@ private Q_SLOTS:
         connect(&m, &QAbstractItemModel::modelReset, this, [&] { defaultAtReset = m.defaultIndex(); });
         m.setFilter(u"Projekt"_s);
         QCOMPARE(m.count(), 13);
-        QCOMPARE(m.get(0).value(u"kind"_s).toString(), u"create"_s);
-        QCOMPARE(m.get(0).value(u"title"_s).toString(), u"Projekt"_s);
-        QCOMPARE(m.get(1).value(u"title"_s).toString(), u"Projekt 01"_s);
-        QCOMPARE(m.defaultIndex(), 1);
-        QCOMPARE(defaultAtReset, 1);
-        QCOMPARE(defaultSpy.count(), 1);
+        QCOMPARE(m.get(12).value(u"kind"_s).toString(), u"create"_s);
+        QCOMPARE(m.get(12).value(u"title"_s).toString(), u"Projekt"_s);
+        QCOMPARE(m.get(0).value(u"title"_s).toString(), u"Projekt 01"_s);
+        QCOMPARE(m.get(11).value(u"title"_s).toString(), u"Projekt 12"_s);
+        QCOMPARE(m.defaultIndex(), 0);
+        QCOMPARE(defaultAtReset, 0);
+        QCOMPARE(defaultSpy.count(), 0);
         // An exact name: no create row, the page first.
         m.setFilter(u"projekt 07"_s);
         QCOMPARE(titles(m), QStringList({u"Projekt 07"_s}));
         QCOMPARE(m.defaultIndex(), 0);
-        QCOMPARE(defaultSpy.count(), 2);
+        QCOMPARE(defaultSpy.count(), 0);
         // Other modes never offer creation: the first row is the default.
         m.setMode(u"blocks"_s);
         QCOMPARE(m.defaultIndex(), 0);
@@ -231,16 +233,16 @@ private Q_SLOTS:
                                                  << QStringList{u"page"_s} << 0;
         QTest::newRow("folder path, without diacritics") << u"Miasta/Lodz"_s << QStringList{u"Łódź"_s}
                                                          << QStringList{u"page"_s} << 0;
-        QTest::newRow("folder path prefix") << u"Projekty/Remont"_s << QStringList{u"Projekty/Remont"_s, u"Remont kuchni"_s}
-                                            << QStringList{u"create"_s, u"page"_s} << 1;
+        QTest::newRow("folder path prefix") << u"Projekty/Remont"_s << QStringList{u"Remont kuchni"_s, u"Projekty/Remont"_s}
+                                            << QStringList{u"page"_s, u"create"_s} << 0;
         QTest::newRow("folder path, no page") << u"Projekty/Ogród"_s << QStringList{u"Projekty/Ogród"_s}
                                               << QStringList{u"create"_s} << 0;
         QTest::newRow("doubled space") << u"Remont  kuchni"_s << QStringList{u"Remont kuchni"_s} << QStringList{u"page"_s}
                                        << 0;
         QTest::newRow("tab and spaces") << u" remont \t kuchni "_s << QStringList{u"Remont kuchni"_s}
                                         << QStringList{u"page"_s} << 0;
-        QTest::newRow("doubled space, prefix") << u"Remont  kuch"_s << QStringList{u"Remont  kuch"_s, u"Remont kuchni"_s}
-                                               << QStringList{u"create"_s, u"page"_s} << 1;
+        QTest::newRow("doubled space, prefix") << u"Remont  kuch"_s << QStringList{u"Remont kuchni"_s, u"Remont  kuch"_s}
+                                               << QStringList{u"page"_s, u"create"_s} << 0;
     }
 
     void createPageItemForExistingSpellings()

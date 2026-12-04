@@ -79,7 +79,7 @@ struct TasksLook {
     bool newLook = false;
     bool touch = false;                               // Theme.touchUi: the box's target, the swipe
     atrament::Color ink = atrament::rgb(0x1f2430);    // the priority's chip, "Tomorrow" (Theme.fg)
-    atrament::Color reminder = atrament::rgb(0x8f5c00);         // a reminder's chip (Theme.chipReminderFg)
+    atrament::Color reminder = atrament::rgb(0x8a5900);         // a reminder's chip (Theme.chipReminderFg)
     atrament::Color reminderChip = atrament::rgba(0xf2b33d38);  // (Theme.chipReminderBg)
     atrament::Color dangerFill = atrament::rgb(0xc01f43);       // "Delete" (Theme.danger)
     atrament::Color onDanger = atrament::rgb(0xffffff);         // its word (Theme.dangerFg)
