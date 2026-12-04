@@ -6392,7 +6392,7 @@ void checkHabits(QQuickWindow *window, AppController *app, const Check &check)
     check(app->commands() && app->commands()->run(u"go.habits"_s), "the palette's command opens Habits");
     check(waitFor([&] { return app->currentView() == u"habits"; }, 3000), "the Habits view shows");
     QQuickItem *add = nullptr;
-    // (The view's own header: b.ui.header's button, a run of "add".)
+    // (The view's own header: brulion.ui.header's button, a run of "add".)
     check(waitFor([&] { return (add = named(u"extensionHeaderButton"_s)) != nullptr; }, 3000), "it has “Add habit”");
     settle(400); // the view fades in
     QQuickItem *habitsView = enclosingOfType(add, "HabitsView");
@@ -6587,7 +6587,7 @@ void checkGym(QQuickWindow *window, AppController *app, const Check &check)
     check(waitFor([&] { return app->currentView() == u"gym"; }, 3000), "the Gym view shows");
     QQuickItem *start = nullptr;
     check(waitFor([&] { return (start = named(u"extensionHeaderButton"_s)) != nullptr; }, 3000),
-          "it has “Start a workout” (the view's header: b.ui.header)");
+          "it has “Start a workout” (the view's header: brulion.ui.header)");
     settle(400);
     if (start && touch)
         tapOrClick(window, pointIn(start), touch);
@@ -6615,7 +6615,7 @@ void checkGym(QQuickWindow *window, AppController *app, const Check &check)
     check(waitFor([&] { return line() == u"- [ ] [[Przysiad samotestu]] 4×5"_s; }, 3000), "“+ set” adds a set to that line");
     check(waitFor([&] { return ws->extensions()->restRemaining() > 0; }, 2000), "and starts the rest timer");
     check(waitFor([&] { return named(u"extensionTimerStop"_s) != nullptr; }, 2000),
-          "the timer shows in the view (b.ui.timer)");
+          "the timer shows in the view (brulion.ui.timer)");
 
     // Numbers typed into the steppers (the card's lines: check, link, sets | weight, reps |
     // "+ set", "− set").
@@ -6817,8 +6817,8 @@ void checkExtensionPages(QQuickWindow *window, AppController *app, const Check &
     // Written into the vault as a sync would: it waits. (The waits below are upper bounds: a page
     // goes through the index and the extensions' deferred reading — seconds on a loaded machine.)
     check(ws->vault()->writeText(path,
-                                 page(u"b.command(\"pierwsze\", function() return \"jeden\" end, { label = \"Samotest: pierwsze\" })\n"
-                                      "b.view(\"widok\", function() return b.ui.heading(\"Widok samotestu\") end, nil, "
+                                 page(u"brulion.command(\"pierwsze\", function() return \"jeden\" end, { label = \"Samotest: pierwsze\" })\n"
+                                      "brulion.view(\"widok\", function() return brulion.ui.heading(\"Widok samotestu\") end, nil, "
                                       "{ label = \"Samotest: widok\" })"_s),
                                  ChangeSource::Sync),
           "the extension page is written as a sync would");
@@ -6842,12 +6842,12 @@ void checkExtensionPages(QQuickWindow *window, AppController *app, const Check &
           "which shows the code before it runs");
     const QString samotest = page(
             u"-- z innego urządzenia\n"
-            "b.command(\"pierwsze\", function() return \"jeden\" end, { label = \"Samotest: pierwsze\", key = "
+            "brulion.command(\"pierwsze\", function() return \"jeden\" end, { label = \"Samotest: pierwsze\", key = "
             "\"Ctrl+Alt+F9\" })\n"
-            "b.view(\"widok\", function() return b.ui.heading(\"Widok samotestu\") end, nil, { label = \"Samotest: "
+            "brulion.view(\"widok\", function() return brulion.ui.heading(\"Widok samotestu\") end, nil, { label = \"Samotest: "
             "widok\" })\n"
-            "b.settings({ { key = \"minuty\", label = \"Minuty samotestu\", value = 5, step = 1, unit = \"min\" } })\n"
-            "b.command(\"czas\", function() b.timer(600, { label = \"Samotest\", message = \"Koniec samotestu\" }) "
+            "brulion.settings({ { key = \"minuty\", label = \"Minuty samotestu\", value = 5, step = 1, unit = \"min\" } })\n"
+            "brulion.command(\"czas\", function() brulion.timer(600, { label = \"Samotest\", message = \"Koniec samotestu\" }) "
             "end, "
             "{ label = \"Samotest: czas\" })"_s);
     check(ws->vault()->writeText(path, samotest, ChangeSource::Sync), "a sync changes the code meanwhile");
@@ -6892,7 +6892,7 @@ void checkExtensionPages(QQuickWindow *window, AppController *app, const Check &
     // Its own settings: the dialog of Settings → Extensions, a + tapped, the value kept here.
     app->requestUiAction(u"extensionSettings:rozszerzenie-samotestu"_s);
     check(waitFor([&] { return named(u"extensionSetting"_s) != nullptr; }, 10000), "its settings show");
-    const QString moreText = QCoreApplication::translate("ShellExtensionSettings", "More");
+    const QString moreText = QCoreApplication::translate("ShellExtensionSettingRow", "More");
     QQuickItem *more = steadyItem(
             window,
             [&] {
@@ -6951,14 +6951,14 @@ void checkExtensionPages(QQuickWindow *window, AppController *app, const Check &
     const auto editorSaves = [&](const QString &text) {
         return ws->writeIfUnchanged(path, text, ws->read(path, nullptr)) == EditorHost::WriteResult::Written;
     };
-    check(editorSaves(page(u"b.command(\"drugie\", function() return \"dwa\" end, { label = \"Samotest: drugie\" })"_s)),
+    check(editorSaves(page(u"brulion.command(\"drugie\", function() return \"dwa\" end, { label = \"Samotest: drugie\" })"_s)),
           "the editor saves a change of the code");
     check(waitFor([&] { return app->commands()->ids().contains(u"ext.rozszerzenie-samotestu.drugie"_s); }, 10000),
           "the new code runs at once");
     check(ext->pageState(path) == u"running" && !app->commands()->ids().contains(u"ext.rozszerzenie-samotestu.pierwsze"_s),
           "approved still, the old command gone");
     // A save that breaks it: the error with its line, the previous version still runs.
-    check(editorSaves(page(u"b.command(\"drugie\", function() return \"dwa\" end)\nlocal x = = 1"_s)), "a broken save");
+    check(editorSaves(page(u"brulion.command(\"drugie\", function() return \"dwa\" end)\nlocal x = = 1"_s)), "a broken save");
     check(waitFor([&] { return ext->pageState(path) == u"error"; }, 10000), "the page shows an error");
     check(ext->pageErrorLine(path) == 8, "on the line of the page that has it");
     check(app->commands()->ids().contains(u"ext.rozszerzenie-samotestu.drugie"_s), "the version before the error still runs");
@@ -6974,7 +6974,7 @@ void checkExtensionPages(QQuickWindow *window, AppController *app, const Check &
         if (touch)
             tapOrClick(window, pointIn(input), touch);
         input->forceActiveFocus();
-        input->setProperty("text", u"#b.pages({ tag = \"rozszerzenie\" }) + 40"_s);
+        input->setProperty("text", u"#brulion.pages({ tag = \"rozszerzenie\" }) + 40"_s);
         sendKey(window, Qt::Key_Return);
     }
     check(waitFor([&] { return ext->console()->count() >= 2 && ext->console()->text().endsWith(u"\n41"_s); }, 10000),
@@ -6994,7 +6994,7 @@ void checkExtensionPages(QQuickWindow *window, AppController *app, const Check &
 
 void clearToasts(QQuickWindow *window);
 
-/// Extension items in the UI (b.app.contribute, docs/UI.md "Extension items in the UI"): an
+/// Extension items in the UI (brulion.app.contribute, docs/UI.md "Extension items in the UI"): an
 /// extension page with the permission `app`, arrived as a sync would and approved, puts a button
 /// into the top bar (on phones the first item of More) and a text into the status bar (wide
 /// windows); each, tapped with real input, runs its command; the page saved without the button takes
@@ -7012,12 +7012,12 @@ void checkContributions(QQuickWindow *window, AppController *app, const Check &c
         // (Pieces joined with +, each with its own prefix: MSVC refused this literal's
         // concatenation of a u"…" piece with a plain "…"_s one.)
         return u"---\ntags: [rozszerzenie]\nuprawnienia: [aplikacja]\n---\n```luau\n"_s
-               + u"b.command(\"klik\", function(ctx) b.log(\"klik samotestu\") end, { label = \"Samotest: klik\" })\n"_s
+               + u"brulion.command(\"klik\", function(ctx) brulion.log(\"klik samotestu\") end, { label = \"Samotest: klik\" })\n"_s
                + items + u"```\n"_s;
     };
-    const QString statusItem = u"b.app.contribute(\"statusbar\", { id = \"licznik\", label = \"Licznik samotestu\", "_s
+    const QString statusItem = u"brulion.app.contribute(\"statusbar\", { id = \"licznik\", label = \"Licznik samotestu\", "_s
                                + u"icon = \"flame\", tone = \"success\", command = \"klik\" })\n"_s;
-    const QString toolbarItem = u"b.app.contribute(\"toolbar\", { id = \"przycisk\", label = \"Przycisk samotestu\", "_s
+    const QString toolbarItem = u"brulion.app.contribute(\"toolbar\", { id = \"przycisk\", label = \"Przycisk samotestu\", "_s
                                 + u"icon = \"dumbbell\", command = \"klik\" })\n"_s;
     const auto clicks = [&] { return int(ext->console()->text().count(u"klik samotestu"_s)); };
     // (The keyboard focus handed back at the end: a tapped top bar button takes it, and goes.)
@@ -7089,7 +7089,7 @@ void checkContributions(QQuickWindow *window, AppController *app, const Check &c
         focused->forceActiveFocus();
 }
 
-/// The slots of 0.29 (b.app.contribute: tabMenu, folderMenu, bottomNav, keyboardToolbar, share;
+/// The slots of 0.29 (brulion.app.contribute: tabMenu, folderMenu, bottomNav, keyboardToolbar, share;
 /// docs/UI.md "Extension items in the UI"): an extension page with an item in each, arrived as a
 /// sync would and approved. With real input each place shows its item and a tap runs its Luau
 /// command once, with what the place gives it — a tab's menu (wide windows: ctx.page), a folder's
@@ -7113,23 +7113,23 @@ void checkContributionSlots(QQuickWindow *window, AppController *app, const Chec
         // (Pieces joined with +, each with its own prefix, as checkContributions' page.)
         return u"---\ntags: [rozszerzenie]\nuprawnienia: [aplikacja]\n---\n```luau\n"_s
                + u"local function say(name, ctx)\n"_s + u"    local s = ctx.shared\n"_s
-               + u"    b.log(`slot {name}: {ctx.page}|{ctx.folder or \"\"}|{if ctx.block then ctx.block.text else \"\"}|"_s
+               + u"    brulion.log(`slot {name}: {ctx.page}|{ctx.folder or \"\"}|{if ctx.block then ctx.block.text else \"\"}|"_s
                + u"{if s then s.text else \"\"}` .. (if name == \"klawiatura\" then \"|\" .. ctx.selection else \"\"))\n"_s
                + u"end\n"_s
                + u"for _, name in { \"karta\", \"folder\", \"nawigacja\", \"klawiatura\", \"udostepnij\" } do\n"_s
-               + u"    b.command(name, function(ctx) say(name, ctx) end, { palette = false })\n"_s + u"end\n"_s + items
+               + u"    brulion.command(name, function(ctx) say(name, ctx) end, { palette = false })\n"_s + u"end\n"_s + items
                + u"```\n"_s;
     };
     const QString menus =
-            u"b.app.contribute(\"tabMenu\", { id = \"karta\", label = \"Karta samotestu\", command = \"karta\" })\n"_s
-            + u"b.app.contribute(\"folderMenu\", { id = \"folder\", label = \"Folder samotestu\", "_s
+            u"brulion.app.contribute(\"tabMenu\", { id = \"karta\", label = \"Karta samotestu\", command = \"karta\" })\n"_s
+            + u"brulion.app.contribute(\"folderMenu\", { id = \"folder\", label = \"Folder samotestu\", "_s
             + u"icon = \"folder\", command = \"folder\" })\n"_s
-            + u"b.app.contribute(\"share\", { id = \"udostepnij\", label = \"Udostępnij samotestowi\", "_s
+            + u"brulion.app.contribute(\"share\", { id = \"udostepnij\", label = \"Udostępnij samotestowi\", "_s
             + u"icon = \"share\", command = \"udostepnij\" })\n"_s;
     const QString buttons =
-            u"b.app.contribute(\"bottomNav\", { id = \"nawigacja\", label = \"Nawigacja samotestu\", "_s
+            u"brulion.app.contribute(\"bottomNav\", { id = \"nawigacja\", label = \"Nawigacja samotestu\", "_s
             + u"icon = \"flame\", command = \"nawigacja\" })\n"_s
-            + u"b.app.contribute(\"keyboardToolbar\", { id = \"klawiatura\", label = \"Klawiatura samotestu\", "_s
+            + u"brulion.app.contribute(\"keyboardToolbar\", { id = \"klawiatura\", label = \"Klawiatura samotestu\", "_s
             + u"icon = \"sparkles\", command = \"klawiatura\" })\n"_s;
     const auto said = [&](const QString &line) { return int(ext->console()->text().count(u"slot "_s + line)); };
     const QPointer<QQuickItem> focused = window->activeFocusItem();
@@ -7386,14 +7386,14 @@ void checkExtensionMacros(QQuickWindow *window, AppController *app, const Check 
     check(!ws->exists(path) && !ws->exists(note), "the self-test's macro pages are new");
     const QString code =
             u"---\ntags: [rozszerzenie]\nuprawnienia: [zapis]\n---\n```luau\n"
-            "b.macro(\"wpisy\", function(ctx)\n"
+            "brulion.macro(\"wpisy\", function(ctx)\n"
             "    local n = 0\n"
-            "    for _ in (b.read(\"Licznik samotestu\") or \"\"):gmatch(\"%- \") do n += 1 end\n"
-            "    return b.ui.heading(`{n} wpisów`)\n"
+            "    for _ in (brulion.read(\"Licznik samotestu\") or \"\"):gmatch(\"%- \") do n += 1 end\n"
+            "    return brulion.ui.heading(`{n} wpisów`)\n"
             "end)\n"
-            "b.view(\"wpis\", function(params)\n"
-            "    return b.ui.input({ placeholder = \"Nowy wpis\", action = \"dodaj\", submit = \"Dodaj\" })\n"
-            "end, { dodaj = function(args) b.appendToPage(\"Licznik samotestu\", \"- \" .. args.value) end })\n"
+            "brulion.view(\"wpis\", function(params)\n"
+            "    return brulion.ui.input({ placeholder = \"Nowy wpis\", action = \"dodaj\", submit = \"Dodaj\" })\n"
+            "end, { dodaj = function(args) brulion.appendToPage(\"Licznik samotestu\", \"- \" .. args.value) end })\n"
             "```\n"_s;
     check(ws->write(counted, u"- pierwszy\n"_s), "the counted page is written");
     check(ws->write(note, u"- Wpisy: {{ext:makra-samotestu/wpisy}}\n- ```view\n  makra-samotestu/wpis\n  ```\n"_s),
@@ -7521,7 +7521,7 @@ void checkAgentUsage(QQuickWindow *window, AppController *app, const Check &chec
     });
     const QString partner = u"acp:"_s + id;
     check(usage->applies(partner), "its usage applies (a command of this computer)");
-    app->navigate({{u"view"_s, u"settings"_s}, {u"section"_s, u"extensions"_s}});
+    app->navigate({{u"view"_s, u"settings"_s}, {u"section"_s, u"ai"_s}});
     const auto button = [&]() -> QQuickItem * {
         for (QQuickItem *item : uidriver::allItems(window->contentItem())) {
             if (item->objectName() == u"acpAgentUsage" && item->isVisible()
@@ -7532,7 +7532,7 @@ void checkAgentUsage(QQuickWindow *window, AppController *app, const Check &chec
     };
     QQuickItem *usageButton = nullptr;
     check(waitFor([&] { return (usageButton = button()) != nullptr; }, 10000),
-          "the agent's row in Settings → Extensions has Usage…");
+          "the agent's row in Settings → AI has Usage…");
     QString summary;
     check(waitFor(
                   [&] {
@@ -8282,9 +8282,9 @@ void checkAiButton(QQuickWindow *window, AppController *app, const Check &check)
         tapOrClick(window, pointIn(more), touch);
     check(waitFor([&] {
               return app->currentView() == u"settings"
-                     && app->currentRoute().value(u"section"_s).toString() == u"extensions";
+                     && app->currentRoute().value(u"section"_s).toString() == u"ai";
           }),
-          "“AI settings…” opens Settings → Extensions");
+          "“AI settings…” opens Settings → AI");
     settings->setAssistantEnabled(was);
     closeMenus(window);
     app->goHome();
@@ -13716,7 +13716,7 @@ int runChecks(QQmlApplicationEngine *engine, AppController *app)
     // 3h-canvas. A canvas: made, opened, moved, zoomed, a card added and typed, connected, undone, saved.
     checkCanvas(window, app, check);
     closeMenus(window);
-    // 3h-app. Extension items in the UI (b.app.contribute): a top bar button and a status bar text,
+    // 3h-app. Extension items in the UI (brulion.app.contribute): a top bar button and a status bar text,
     // tapped.
     checkContributions(window, app, check);
     closeMenus(window);

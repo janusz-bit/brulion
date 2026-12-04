@@ -35,7 +35,7 @@
 -- foldersAsDecks (false), reviewTags ("review"; the notes reviewed as a whole).
 --
 -- Time is local wall-clock time counted in minutes since 1970-01-01 00:00 (a day is 1440 minutes,
--- no time zones, no DST); only the formats other apps read are UTC (b.toUtc / b.fromUtc).
+-- no time zones, no DST); only the formats other apps read are UTC (brulion.toUtc / brulion.fromUtc).
 
 type Node = { type: string, [string]: any }
 type Memory = {
@@ -116,7 +116,7 @@ type Card = {
 
 -- ---- words ------------------------------------------------------------------------------------
 
--- Written into notes: the notebook's language (b.lang). Both languages are always read.
+-- Written into notes: the notebook's language (brulion.lang). Both languages are always read.
 local WRITTEN = {
     pl = {
         logFolder = "Fiszki",
@@ -141,7 +141,7 @@ local STATE_WORDS: { [string]: number } = {
     ponowna = 3,
 }
 
--- The interface's words: the app's language (b.uiLang).
+-- The interface's words: the app's language (brulion.uiLang).
 local INTERFACE = {
     pl = {
         tabDecks = "Talie",
@@ -432,11 +432,11 @@ local INTERFACE = {
 }
 
 local function written()
-    return if b.lang() == "pl" then WRITTEN.pl else WRITTEN.en
+    return if brulion.lang() == "pl" then WRITTEN.pl else WRITTEN.en
 end
 
 local function ui()
-    local lang = b.uiLang()
+    local lang = brulion.uiLang()
     return if lang == "pl" then INTERFACE.pl elseif lang == "de" then INTERFACE.de else INTERFACE.en
 end
 
@@ -828,7 +828,7 @@ local function fromIso(text: string?): number?
     if text == nil or text == "" or text == "-" or text == "nil" then
         return nil
     end
-    local ok, value = pcall(b.fromUtc, text)
+    local ok, value = pcall(brulion.fromUtc, text)
     if not ok or type(value) ~= "string" then
         return nil
     end
@@ -836,7 +836,7 @@ local function fromIso(text: string?): number?
 end
 
 local function toIso(minutes: number): string
-    return b.toUtc(stampOf(minutes))
+    return brulion.toUtc(stampOf(minutes))
 end
 
 -- A number as the state writes it: at most four decimals, no trailing zeros ("3.1704", "2").
@@ -1015,7 +1015,7 @@ end
 
 -- ---- cards in notes ---------------------------------------------------------------------------
 
--- A line of a note: its text as written and its ref (b.lines).
+-- A line of a note: its text as written and its ref (brulion.lines).
 type Line = { text: string, ref: string }
 -- A card as the parser finds it: its kind, its lines (1-based, inclusive).
 type Found = { kind: string, first: number, last: number, sep: string? }
@@ -1279,7 +1279,7 @@ local function tagsOf(line: string): { string }
     local out = {}
     for start, tag in string.gmatch(" " .. line, "[%s%(%[,;]()#([^%s#%[%]%(%),;!?\"']+)") do
         if not inCode(line, (start :: number) - 1) then
-            local t = b.lower(((tag :: string):gsub("[%.:/]+$", "")))
+            local t = brulion.lower(((tag :: string):gsub("[%.:/]+$", "")))
             if t ~= "" and not t:find("^%d+$") then
                 table.insert(out, t)
             end
@@ -1351,7 +1351,7 @@ local function cleanSide(st: Settings, texts: { string }): string
         end
         if string.find(line, "#", 1, true) then
             line = line:gsub("(%s?)#([^%s#%[%]%(%),;!?\"']+)", function(space: string, tag: string)
-                local t2 = b.lower(tag)
+                local t2 = brulion.lower(tag)
                 if isCardTag(st, t2) or t2 == "card" then
                     return ""
                 end
@@ -1418,7 +1418,7 @@ local function contextOf(page: string, headings: { { level: number, text: string
     end
     local parts = { page }
     for k, h in stack do
-        if not (k == 1 and b.fold(h.text) == b.fold(page)) then
+        if not (k == 1 and brulion.fold(h.text) == brulion.fold(page)) then
             table.insert(parts, h.text)
         end
     end
@@ -1482,9 +1482,9 @@ local function cardsOfFound(st: Settings, page: string, path: string, lines: { L
         -- A tag at the start of the card is the deck of this card alone.
         local q = line:sub(1, at - 1)
         local lead = string.match(trim(q), "^#([^%s#]+)")
-        if lead and isCardTag(st, b.lower(lead :: string)) then
+        if lead and isCardTag(st, brulion.lower(lead :: string)) then
             if not folderDeck then
-                decks = { b.lower(lead :: string) }
+                decks = { brulion.lower(lead :: string) }
             end
             q = trim(q):gsub("^#[^%s#]+%s*", "")
         end
@@ -1593,8 +1593,8 @@ end
 -- of a card, else the last line of flashcard tags above it, else the frontmatter's, else the
 -- note's first).
 local function pageCards(st: Settings, name: string, skip: { [number]: boolean }, out: { Card })
-    local info = b.page(name)
-    local lines = b.lines(name)
+    local info = brulion.page(name)
+    local lines = brulion.lines(name)
     if info == nil or lines == nil then
         return
     end
@@ -1611,8 +1611,8 @@ local function pageCards(st: Settings, name: string, skip: { [number]: boolean }
     end
     local frontDecks = {}
     for _, t in info.tags or {} do
-        if isCardTag(st, b.lower(t)) then
-            table.insert(frontDecks, b.lower(t))
+        if isCardTag(st, brulion.lower(t)) then
+            table.insert(frontDecks, brulion.lower(t))
         end
     end
     local found = findCards(st, lines, from, skip)
@@ -1674,7 +1674,7 @@ local function pageCards(st: Settings, name: string, skip: { [number]: boolean }
         -- deck, whatever its tags say (notes outside any folder keep the tags').
         local folderDeck = st.foldersAsDecks and folderOf(path) ~= ""
         if folderDeck then
-            decks = { b.lower(folderOf(path)) }
+            decks = { brulion.lower(folderOf(path)) }
         end
         cardsOfFound(st, info.name, path, lines, f, decks, folderDeck, contextOf(info.name, headings, f.first), out)
     end
@@ -1710,14 +1710,14 @@ end
 
 local function logseqCards(st: Settings, out: { Card }, skipByPage: { [string]: { [number]: boolean } })
     local linesOf: { [string]: { Line }? } = {}
-    for _, block in b.blocks({ tag = "card" }) do
+    for _, block in brulion.blocks({ tag = "card" }) do
         if #out >= MAX_CARDS then
             return
         end
         local path: string = block.path
         local lines = linesOf[path]
         if lines == nil then
-            lines = b.lines(block.page) or {}
+            lines = brulion.lines(block.page) or {}
             linesOf[path] = lines
         end
         local ls = lines :: { Line }
@@ -1816,7 +1816,7 @@ local function logseqCards(st: Settings, out: { Card }, skipByPage: { [string]: 
 end
 
 -- Every card of the notebook, in the order of their pages (by path) and lines; kept while
--- b.revision() and the tags are the same.
+-- brulion.revision() and the tags are the same.
 local cache = { revision = -1, tags = "", cards = {} :: { Card }, byId = {} :: { [string]: Card } }
 -- Each deck page's cards as its text was when they were read: a page whose text is the same is not
 -- parsed again (a note changed elsewhere changes the revision, not this page's cards).
@@ -1835,7 +1835,7 @@ end
 
 -- Is `tag` (a page's) one of `tags` or under one ("szkic/plan" under "szkic")?
 local function tagIn(tags: { string }, tag: string): boolean
-    local t = b.lower((tag:gsub("^#", "")))
+    local t = brulion.lower((tag:gsub("^#", "")))
     for _, x in tags do
         if t == x or t:sub(1, #x + 1) == x .. "/" then
             return true
@@ -1878,7 +1878,7 @@ local function ignoredPage(st: Settings, info: { path: string, tags: { string }?
     if #tags == 0 then
         return false
     end
-    for _, line in b.lines(info.path) or {} do
+    for _, line in brulion.lines(info.path) or {} do
         if string.find(line.text, "#", 1, true) then
             for _, t in tagsOf(line.text) do
                 if tagIn(tags, t) then
@@ -1892,7 +1892,7 @@ end
 
 local function collect(st: Settings): { Card }
     local tagsKey = st.parseKey
-    if cache.revision == b.revision() and cache.tags == tagsKey then
+    if cache.revision == brulion.revision() and cache.tags == tagsKey then
         return cache.cards
     end
     local out: { Card } = {}
@@ -1904,7 +1904,7 @@ local function collect(st: Settings): { Card }
     for _, tag in st.tags do
         local offset = 0
         repeat
-            local result = b.query(`type:pages tag:"{tag}"`, 1000, offset)
+            local result = brulion.query(`type:pages tag:"{tag}"`, 1000, offset)
             for _, item in result.items do
                 if not names[item.page] and #list < MAX_PAGES then
                     names[item.page] = true
@@ -1919,10 +1919,10 @@ local function collect(st: Settings): { Card }
     if st.foldersAsDecks then
         local offset = 0
         repeat
-            local result = b.query("type:pages", 1000, offset)
+            local result = brulion.query("type:pages", 1000, offset)
             for _, item in result.items do
                 if not names[item.page] and #list < MAX_PAGES then
-                    local info = b.page(item.page)
+                    local info = brulion.page(item.page)
                     local path: string = if info then info.path else ""
                     if folderOf(path) ~= "" and not isLogPage(path) then
                         names[item.page] = true
@@ -1935,7 +1935,7 @@ local function collect(st: Settings): { Card }
     end
     local byPath: { { path: string, name: string } } = {}
     for _, name in list do
-        local info = b.page(name)
+        local info = brulion.page(name)
         if info and not ignoredPage(st, info, st.tagsToIgnore) then
             table.insert(byPath, { path = info.path, name = name })
         end
@@ -1950,7 +1950,7 @@ local function collect(st: Settings): { Card }
             break
         end
         local skipped = skip[p.path]
-        local text = b.read(p.name)
+        local text = brulion.read(p.name)
         local hit = pageCache[p.path]
         local cardsOfPage: { Card }
         if skipped == nil and text ~= nil and hit ~= nil and hit.text == text and hit.tags == tagsKey then
@@ -1992,7 +1992,7 @@ local function collect(st: Settings): { Card }
         c.id = id
         byId[id] = c
     end
-    cache = { revision = b.revision(), tags = tagsKey, cards = pageCardsOut, byId = byId }
+    cache = { revision = brulion.revision(), tags = tagsKey, cards = pageCardsOut, byId = byId }
     return pageCardsOut
 end
 
@@ -2014,7 +2014,7 @@ local logCache = { revision = -1, months = "", entries = {} :: { Entry } }
 -- The entries of the months `months` (both languages' pages), oldest first.
 local function logEntries(months: { string }): { Entry }
     local key = table.concat(months, ",")
-    if logCache.revision == b.revision() and logCache.months == key then
+    if logCache.revision == brulion.revision() and logCache.months == key then
         return logCache.entries
     end
     local out: { Entry } = {}
@@ -2026,12 +2026,12 @@ local function logEntries(months: { string }): { Entry }
                 continue
             end
             seen[name] = true
-            for _, line in b.lines(name) or {} do
+            for _, line in brulion.lines(name) or {} do
                 local date, time, grade, state = string.match(line.text, "^%s*[%-%*]%s+(%d%d%d%d%-%d%d%-%d%d) (%d%d?:%d%d) ([^%s·]+)%s*·%s*([^·]-)%s*·")
                 if date then
                     local at = minutesOf(date .. " " .. time)
-                    local g = GRADE_WORDS[b.lower(grade :: string)]
-                    local stt = STATE_WORDS[b.lower(trim(state :: string))]
+                    local g = GRADE_WORDS[brulion.lower(grade :: string)]
+                    local stt = STATE_WORDS[brulion.lower(trim(state :: string))]
                     if at and g and stt then
                         table.insert(out, { at = at :: number, grade = g :: number, state = stt :: number })
                     end
@@ -2042,7 +2042,7 @@ local function logEntries(months: { string }): { Entry }
     table.sort(out, function(x, y)
         return x.at < y.at
     end)
-    logCache = { revision = b.revision(), months = key, entries = out }
+    logCache = { revision = brulion.revision(), months = key, entries = out }
     return out
 end
 
@@ -2107,7 +2107,7 @@ end
 local function tagList(given: any): { string }
     local out: { string } = {}
     for _, t in wordList(given, "[^,%s]+") do
-        local tag = b.lower(trim((t:gsub("^#", ""))))
+        local tag = brulion.lower(trim((t:gsub("^#", ""))))
         if tag ~= "" and not table.find(out, tag) then
             table.insert(out, tag)
         end
@@ -2132,7 +2132,7 @@ local function settingsOf(args: { [string]: any }?): Settings
     end
     local clean = {}
     for _, t in tags do
-        local tag = b.lower(trim((t:gsub("^#", ""))))
+        local tag = brulion.lower(trim((t:gsub("^#", ""))))
         if tag ~= "" and not table.find(clean, tag) then
             table.insert(clean, tag)
         end
@@ -2236,7 +2236,7 @@ local function settingsOf(args: { [string]: any }?): Settings
 end
 
 local function nowMinutes(): number
-    return minutesOf(b.now()) :: number
+    return minutesOf(brulion.now()) :: number
 end
 
 -- A deck: "" or "all" every card, "tag:flashcards/geografia" (sub-decks too), "page:Geografia",
@@ -2247,7 +2247,7 @@ local function inDeck(c: Card, deck: string): boolean
     end
     local kind, value = string.match(deck, "^(%a+):(.*)$")
     if kind == "tag" then
-        local v = b.lower(value :: string)
+        local v = brulion.lower(value :: string)
         for _, d in c.decks do
             if d == v or d:sub(1, #v + 1) == v .. "/" then
                 return true
@@ -2255,7 +2255,7 @@ local function inDeck(c: Card, deck: string): boolean
         end
         return false
     elseif kind == "page" then
-        return c.page == value or b.fold(c.page) == b.fold(value :: string)
+        return c.page == value or brulion.fold(c.page) == brulion.fold(value :: string)
     elseif kind == "folder" then
         local v = value :: string
         return c.folder == v or c.folder:sub(1, #v + 1) == v .. "/"
@@ -2396,7 +2396,7 @@ local function writeState(c: Card, m: Memory?, g: number, now: number): { Step }
         for _, p in pairs_ do
             table.insert(before, { p[1], props[p[1]] or "" })
         end
-        local ref = b.setProperties(c.blockRef :: string, pairs_)
+        local ref = brulion.setProperties(c.blockRef :: string, pairs_)
         return { { op = "props", ref = ref, props = before } }
     end
     local segments = table.clone(c.segments)
@@ -2415,15 +2415,15 @@ local function writeState(c: Card, m: Memory?, g: number, now: number): { Step }
     local comment = "<!--SR:!" .. table.concat(segments, "!") .. "-->"
     if allNew and not c.stateOwn then
         -- Nothing reviewed any more: the comment goes (one on a line of its own stays, all new).
-        local ref = b.replaceLine(c.stateRef, withoutComment(line))
+        local ref = brulion.replaceLine(c.stateRef, withoutComment(line))
         return { { op = "line", ref = ref, text = line } }
     end
     -- A card ending with a code fence keeps its comment on the next line (as the plugin does).
     if not commentOf(line) and isFence(trim(line)) and c.lastLine > c.line then
-        local ref = b.insertLine(c.stateRef, comment, "after")
+        local ref = brulion.insertLine(c.stateRef, comment, "after")
         return { { op = "remove", ref = ref } }
     end
-    local ref = b.replaceLine(c.stateRef, withComment(line, comment))
+    local ref = brulion.replaceLine(c.stateRef, withComment(line, comment))
     return { { op = "line", ref = ref, text = line } }
 end
 
@@ -2438,12 +2438,12 @@ local function writeLog(c: Card, g: number, state: number, now: number): Step?
     end
     -- (The card's id at the end, hidden: what fitting FSRS to one's reviews groups them by.)
     local text = string.format("- %s %s · %s · %s <!--%s-->", stampOf(now), w.grades[g], w.states[state], words, c.id)
-    if b.page(page) == nil then
-        b.write(page, string.format(w.logTitle, monthOf(day)) .. "\n\n" .. text .. "\n")
+    if brulion.page(page) == nil then
+        brulion.write(page, string.format(w.logTitle, monthOf(day)) .. "\n\n" .. text .. "\n")
     else
-        b.appendToPage(page, text)
+        brulion.appendToPage(page, text)
     end
-    local lines = b.lines(page) or {}
+    local lines = brulion.lines(page) or {}
     for i = #lines, 1, -1 do
         if lines[i].text == text then
             return { op = "remove", ref = lines[i].ref }
@@ -2456,13 +2456,13 @@ local function undoSteps(steps: { Step })
     for i = #steps, 1, -1 do
         local s = steps[i]
         if s.op == "line" then
-            b.replaceLine(s.ref, s.text :: string)
+            brulion.replaceLine(s.ref, s.text :: string)
         elseif s.op == "remove" then
-            b.removeLine(s.ref)
+            brulion.removeLine(s.ref)
         elseif s.op == "props" then
-            b.setProperties(s.ref, s.props :: { { string } })
+            brulion.setProperties(s.ref, s.props :: { { string } })
         elseif s.op == "write" then
-            b.write(s.ref, s.text :: string)
+            brulion.write(s.ref, s.text :: string)
         end
     end
 end
@@ -2496,11 +2496,11 @@ local function intervalText(minutes: number): string
         return string.format(pluralForm(days, u.days), days)
     elseif days < 365 then
         local months = math.floor(days / 30 * 10 + 0.5) / 10
-        local shown = b.formatNumber(months, 1)
+        local shown = brulion.formatNumber(months, 1)
         return string.format(pluralForm(if months == math.floor(months) then months else 5, u.months), shown)
     end
     local years = math.floor(days / 365 * 10 + 0.5) / 10
-    local shown = b.formatNumber(years, 1)
+    local shown = brulion.formatNumber(years, 1)
     return string.format(pluralForm(if years == math.floor(years) then years else 2, u.years), shown)
 end
 
@@ -2573,7 +2573,7 @@ local GRADE_TONES = { "danger", "warning", "success", "info" }
 -- An answer's words as a typed one is compared with them: its plain text, letter case and
 -- diacritics aside, spaces single.
 local function answerWords(text: string): string
-    return b.fold(trim((b.plain(text):gsub("%s+", " "))))
+    return brulion.fold(trim((brulion.plain(text):gsub("%s+", " "))))
 end
 
 -- What was typed, with the answer: right (its words) or wrong.
@@ -2592,7 +2592,7 @@ end
 
 local function typedNode(i: any, typed: string, answer: string): Node
     local right = answerWords(typed) ~= "" and answerWords(typed) == answerWords(answer)
-    return b.ui.text(string.format(i.typed, trim(typed)),
+    return brulion.ui.text(string.format(i.typed, trim(typed)),
         { tone = if right then "success" else "danger", icon = if right then "check" else "x" })
 end
 
@@ -2626,17 +2626,17 @@ local function reviewView(params: { [string]: any }): Node
             end
         end
         if not any then
-            table.insert(nodes, b.ui.empty(i.noneInDeck, i.noCardsText, "layers"))
+            table.insert(nodes, brulion.ui.empty(i.noneInDeck, i.noCardsText, "layers"))
         else
-            table.insert(nodes, b.ui.empty(i.doneTitle,
+            table.insert(nodes, brulion.ui.empty(i.doneTitle,
                 if s.done > 0 then string.format(i.doneText, s.done, when) else string.format(i.doneNothing, when),
                 "circle-check"))
         end
         local row: { Node } = {}
         if #s.undo > 0 then
-            table.insert(row, b.ui.button(i.undo, "undo", { deck = deck }, { key = "u", icon = "undo-2" }))
+            table.insert(row, brulion.ui.button(i.undo, "undo", { deck = deck }, { key = "u", icon = "undo-2" }))
         end
-        table.insert(row, b.ui.open(i.studyAhead, "review", { deck = deck, ahead = ahead + 1, more = more, group = params.group }, { icon = "fast-forward" }))
+        table.insert(row, brulion.ui.open(i.studyAhead, "review", { deck = deck, ahead = ahead + 1, more = more, group = params.group }, { icon = "fast-forward" }))
         local newWaiting = 0
         for _, c in cards do
             if inDeck(c, deck) and c.memory.state == 0 then
@@ -2645,36 +2645,36 @@ local function reviewView(params: { [string]: any }): Node
         end
         if newWaiting > #q.new then
             local extra = math.min(10, newWaiting - #q.new)
-            table.insert(row, b.ui.open(string.format(i.moreNew, extra), "review", { deck = deck, ahead = ahead, more = more + extra, group = params.group }, { icon = "plus" }))
+            table.insert(row, brulion.ui.open(string.format(i.moreNew, extra), "review", { deck = deck, ahead = ahead, more = more + extra, group = params.group }, { icon = "plus" }))
         end
-        table.insert(nodes, b.ui.row(row))
-        table.insert(nodes, b.ui.open(i.backToDecks, "decks", { group = params.group }))
-        return b.ui.column(nodes)
+        table.insert(nodes, brulion.ui.row(row))
+        table.insert(nodes, brulion.ui.open(i.backToDecks, "decks", { group = params.group }))
+        return brulion.ui.column(nodes)
     end
     local c = card :: Card
-    table.insert(nodes, b.ui.progress(s.done, math.max(1, s.total),
+    table.insert(nodes, brulion.ui.progress(s.done, math.max(1, s.total),
         string.format(i.session, s.done, #q.review, #q.new, #q.learning + #q.soon)))
     local revealed = s.revealed == c.id
     local face: { Node } = {
-        b.ui.text(c.context, { muted = true, icon = if c.logseq then "list" else "file-text" }),
-        b.ui.markdown(c.question, { size = "large" }),
+        brulion.ui.text(c.context, { muted = true, icon = if c.logseq then "list" else "file-text" }),
+        brulion.ui.markdown(c.question, { size = "large" }),
     }
     if revealed then
-        table.insert(face, b.ui.divider())
-        table.insert(face, b.ui.markdown(c.answer))
+        table.insert(face, brulion.ui.divider())
+        table.insert(face, brulion.ui.markdown(c.answer))
         if s.typed ~= nil then
             table.insert(face, typedNode(i, s.typed :: string, expectedAnswer(c)))
         end
     end
-    table.insert(nodes, b.ui.card(face))
+    table.insert(nodes, brulion.ui.card(face))
     local args = { id = c.id, ref = c.stateRef, text = c.stateText, deck = deck }
     if not revealed then
         local typing = st.typeAnswer or (st.clozesAsInputs and c.kind == "cloze")
         if typing then
-            table.insert(nodes, b.ui.input({ placeholder = i.typeHint, action = "typed", args = args, submit = i.check }))
+            table.insert(nodes, brulion.ui.input({ placeholder = i.typeHint, action = "typed", args = args, submit = i.check }))
         end
-        table.insert(nodes, b.ui.row({
-            b.ui.button(i.showAnswer, "reveal", args, { key = "space", primary = not typing, icon = "eye" }),
+        table.insert(nodes, brulion.ui.row({
+            brulion.ui.button(i.showAnswer, "reveal", args, { key = "space", primary = not typing, icon = "eye" }),
         }))
     else
         local row: { Node } = {}
@@ -2683,25 +2683,25 @@ local function reviewView(params: { [string]: any }): Node
             local minutes = after.due - now
             local a = table.clone(args)
             a.grade = g
-            table.insert(row, b.ui.button(i.grades[g], "grade", a, {
+            table.insert(row, brulion.ui.button(i.grades[g], "grade", a, {
                 key = tostring(g), tone = GRADE_TONES[g], hint = intervalText(minutes),
             }))
         end
-        table.insert(nodes, b.ui.row(row))
+        table.insert(nodes, brulion.ui.row(row))
     end
     local tools: { Node } = {}
     if #s.undo > 0 then
-        table.insert(tools, b.ui.button(i.undo, "undo", { deck = deck }, { key = "u", icon = "undo-2" }))
+        table.insert(tools, brulion.ui.button(i.undo, "undo", { deck = deck }, { key = "u", icon = "undo-2" }))
     end
-    table.insert(tools, b.ui.link(c.page, i.edit, c.line))
-    table.insert(tools, b.ui.text(i.stateNames[c.memory.state] .. (if c.memory.state ~= 0 then " · " .. dueText(c.memory, now) else ""), true))
-    table.insert(tools, b.ui.menu({
+    table.insert(tools, brulion.ui.link(c.page, i.edit, c.line))
+    table.insert(tools, brulion.ui.text(i.stateNames[c.memory.state] .. (if c.memory.state ~= 0 then " · " .. dueText(c.memory, now) else ""), true))
+    table.insert(tools, brulion.ui.menu({
         { label = i.reset, action = "reset", args = args, icon = "rotate-ccw" },
         { label = i.openPage, page = c.page, line = c.line },
         { label = i.backToDecks, view = "decks", params = { group = params.group } },
     }, i.more))
-    table.insert(nodes, b.ui.row(tools))
-    return b.ui.column(nodes)
+    table.insert(nodes, brulion.ui.row(tools))
+    return brulion.ui.column(nodes)
 end
 
 -- The card an action names, as it is now: nil (and a message) when its line changed meanwhile.
@@ -2740,7 +2740,7 @@ local reviewActions = {
         end
         local ok, result, steps = pcall(grade, st, c :: Card, g, nowMinutes())
         if not ok then
-            b.log(tostring(result))
+            brulion.log(tostring(result))
             return { message = string.format(ui().notSaved, tostring(result)), tone = "error" }
         end
         table.insert(session.undo, { steps = steps, id = (c :: Card).id })
@@ -2760,7 +2760,7 @@ local reviewActions = {
         end
         local ok, err = pcall(undoSteps, last.steps)
         if not ok then
-            b.log(tostring(err))
+            brulion.log(tostring(err))
             return { message = string.format(ui().notSaved, tostring(err)), tone = "error" }
         end
         session.done = math.max(0, session.done - 1)
@@ -2869,7 +2869,7 @@ local function noteDay(text: string): number?
     end
     local mon, d2, y2 = string.match(text, "^%a+ (%a%a%a) (%d%d?) (%d%d%d%d)")
     if mon then
-        return validDay(tonumber(y2), MONTH_NAMES[b.lower(mon :: string)], tonumber(d2))
+        return validDay(tonumber(y2), MONTH_NAMES[brulion.lower(mon :: string)], tonumber(d2))
     end
     return nil
 end
@@ -2880,7 +2880,7 @@ local function floatOf(text: string): number?
     return if n then tonumber(n) else nil
 end
 
--- A note's state from its lines (as b.lines gives them), and the text of the lines it stands on
+-- A note's state from its lines (as brulion.lines gives them), and the text of the lines it stands on
 -- (what a write checks again). A state needs all three keys: the due day, an interval and an ease
 -- that are numbers and not 0 (the plugin's truthiness test); else the note is new.
 local function stateOf(texts: { string }): (NoteState?, string)
@@ -2979,7 +2979,7 @@ local notesCache = { revision = -1, key = "", rows = {} :: { NoteRow } }
 local function collectNotes(st: Settings): { NoteRow }
     local key = table.concat(st.reviewTags, ",") .. "\n" .. table.concat(st.noteTagsToIgnore, ",") .. "\n"
         .. table.concat(st.foldersToIgnore, ",")
-    if notesCache.revision == b.revision() and notesCache.key == key then
+    if notesCache.revision == brulion.revision() and notesCache.key == key then
         return notesCache.rows
     end
     local names: { [string]: boolean } = {}
@@ -2987,7 +2987,7 @@ local function collectNotes(st: Settings): { NoteRow }
     for _, tag in st.reviewTags do
         local offset = 0
         repeat
-            local result = b.query(`type:pages tag:"{tag}"`, 1000, offset)
+            local result = brulion.query(`type:pages tag:"{tag}"`, 1000, offset)
             for _, item in result.items do
                 if not names[item.page] and #list < MAX_PAGES then
                     names[item.page] = true
@@ -2999,10 +2999,10 @@ local function collectNotes(st: Settings): { NoteRow }
     end
     local rows: { NoteRow } = {}
     for _, name in list do
-        local info = b.page(name)
+        local info = brulion.page(name)
         if info and not isLogPage(info.path) and not ignoredPage(st, info, st.noteTagsToIgnore) then
             local texts: { string } = {}
-            for _, line in b.lines(info.path) or {} do
+            for _, line in brulion.lines(info.path) or {} do
                 table.insert(texts, line.text)
                 if #texts >= 1000 then
                     break -- a frontmatter is never this long
@@ -3015,7 +3015,7 @@ local function collectNotes(st: Settings): { NoteRow }
     table.sort(rows, function(x, y)
         return x.path < y.path
     end)
-    notesCache = { revision = b.revision(), key = key, rows = rows }
+    notesCache = { revision = brulion.revision(), key = key, rows = rows }
     return rows
 end
 
@@ -3082,7 +3082,7 @@ local function writeNoteState(path: string, state: NoteState): { Step }
     }
     local steps: { Step } = {}
     local function read(): ({ any }, { string })
-        local lines = b.lines(path) or {}
+        local lines = brulion.lines(path) or {}
         local texts: { string } = {}
         for _, l in lines do
             table.insert(texts, l.text)
@@ -3095,13 +3095,13 @@ local function writeNoteState(path: string, state: NoteState): { Step }
         local header = { "---", "sr-due: " .. values["sr-due"], "sr-interval: " .. values["sr-interval"],
             "sr-ease: " .. values["sr-ease"], "---" }
         if #lines == 0 then
-            b.write(path, table.concat(header, "\n") .. "\n")
+            brulion.write(path, table.concat(header, "\n") .. "\n")
             return { { op = "write", ref = path, text = "" } }
         end
-        local ref = b.insertLine(lines[1].ref, header[1], "before")
+        local ref = brulion.insertLine(lines[1].ref, header[1], "before")
         table.insert(steps, { op = "remove", ref = ref })
         for k = 2, #header do
-            ref = b.insertLine(ref, header[k], "after")
+            ref = brulion.insertLine(ref, header[k], "after")
             table.insert(steps, { op = "remove", ref = ref })
         end
         return steps
@@ -3126,12 +3126,12 @@ local function writeNoteState(path: string, state: NoteState): { Step }
             local p = partsOf(old, key) :: Part
             local new = p.head .. p.quote .. values[key] .. p.quote .. p.tail
             if new ~= old then
-                local ref = b.replaceLine(lines[at :: number].ref, new)
+                local ref = brulion.replaceLine(lines[at :: number].ref, new)
                 table.insert(steps, { op = "line", ref = ref, text = old })
             end
         else
             local before = if lastKey > 0 then lastKey + 1 else last :: number
-            local ref = b.insertLine(lines[before].ref, key .. ": " .. values[key], "before")
+            local ref = brulion.insertLine(lines[before].ref, key .. ": " .. values[key], "before")
             table.insert(steps, { op = "remove", ref = ref })
         end
     end
@@ -3142,7 +3142,7 @@ end
 -- blank lines outside code fences; the last flag says that the rest of a long note was left out.
 local function noteBody(path: string): ({ string }, boolean)
     local texts: { string } = {}
-    for _, l in b.lines(path) or {} do
+    for _, l in brulion.lines(path) or {} do
         table.insert(texts, l.text)
     end
     local _, last = frontOf(texts)
@@ -3229,61 +3229,61 @@ local function notesView(params: { [string]: any }): Node
     s.total = math.max(s.total, s.done + #q.due + #q.new)
     if row == nil then
         if #rows == 0 then
-            table.insert(nodes, b.ui.empty(i.noNotes, string.format(i.noNotesText, st.reviewTags[1]), "file-text"))
+            table.insert(nodes, brulion.ui.empty(i.noNotes, string.format(i.noNotesText, st.reviewTags[1]), "file-text"))
         else
-            table.insert(nodes, b.ui.empty(i.notesDoneTitle,
+            table.insert(nodes, brulion.ui.empty(i.notesDoneTitle,
                 if s.done > 0 then string.format(i.doneText, s.done, i.noNext) else i.noNext, "circle-check"))
         end
         local tools: { Node } = {}
         if #s.undo > 0 then
-            table.insert(tools, b.ui.button(i.undo, "undo", {}, { key = "u", icon = "undo-2" }))
+            table.insert(tools, brulion.ui.button(i.undo, "undo", {}, { key = "u", icon = "undo-2" }))
         end
         if s.skips > 0 then
-            table.insert(tools, b.ui.button(i.showSkipped, "unskip", {}, { icon = "rotate-ccw" }))
+            table.insert(tools, brulion.ui.button(i.showSkipped, "unskip", {}, { icon = "rotate-ccw" }))
         end
         if #tools > 0 then
-            table.insert(nodes, b.ui.row(tools))
+            table.insert(nodes, brulion.ui.row(tools))
         end
-        table.insert(nodes, b.ui.open(i.backToDecks, "decks", { group = group }))
-        return b.ui.column(nodes)
+        table.insert(nodes, brulion.ui.open(i.backToDecks, "decks", { group = group }))
+        return brulion.ui.column(nodes)
     end
     local r = row :: NoteRow
-    table.insert(nodes, b.ui.progress(s.done, math.max(1, s.total), string.format(i.noteSession, s.done, #q.due, #q.new)))
-    local face: { Node } = { b.ui.text(r.name, { muted = true, icon = "file-text" }) }
+    table.insert(nodes, brulion.ui.progress(s.done, math.max(1, s.total), string.format(i.noteSession, s.done, #q.due, #q.new)))
+    local face: { Node } = { brulion.ui.text(r.name, { muted = true, icon = "file-text" }) }
     local chunks, cut = noteBody(r.path)
     for _, chunk in chunks do
-        table.insert(face, b.ui.markdown(chunk))
+        table.insert(face, brulion.ui.markdown(chunk))
     end
     if cut then
-        table.insert(face, b.ui.text(i.noteCut, true))
+        table.insert(face, brulion.ui.text(i.noteCut, true))
     end
-    table.insert(nodes, b.ui.card(face))
+    table.insert(nodes, brulion.ui.card(face))
     local args = { path = r.path, sig = r.sig }
     local buttons: { Node } = {}
     for g = 2, 4 do
         local after = noteReview(st, r, g, today, q.histogram)
         local a = table.clone(args)
         a.grade = g
-        table.insert(buttons, b.ui.button(i.grades[g], "grade", a, {
+        table.insert(buttons, brulion.ui.button(i.grades[g], "grade", a, {
             key = tostring(g - 1), tone = NOTE_GRADE_TONES[g], hint = daysText(today, after.due),
         }))
     end
-    table.insert(nodes, b.ui.row(buttons))
+    table.insert(nodes, brulion.ui.row(buttons))
     local tools: { Node } = {}
-    table.insert(tools, b.ui.button(i.skip, "skip", args, { key = "s", icon = "skip-forward" }))
+    table.insert(tools, brulion.ui.button(i.skip, "skip", args, { key = "s", icon = "skip-forward" }))
     if #s.undo > 0 then
-        table.insert(tools, b.ui.button(i.undo, "undo", {}, { key = "u", icon = "undo-2" }))
+        table.insert(tools, brulion.ui.button(i.undo, "undo", {}, { key = "u", icon = "undo-2" }))
     end
-    table.insert(tools, b.ui.link(r.name, i.edit, 1))
+    table.insert(tools, brulion.ui.link(r.name, i.edit, 1))
     local label = if r.state then i.stateNames[2] .. " · " .. dueText({ state = 2, due = (r.state :: NoteState).due * 1440 } :: any, now)
         else i.noteNew
-    table.insert(tools, b.ui.text(label, true))
-    table.insert(tools, b.ui.menu({
+    table.insert(tools, brulion.ui.text(label, true))
+    table.insert(tools, brulion.ui.menu({
         { label = i.openNote, page = r.name },
         { label = i.backToDecks, view = "decks", params = { group = group } },
     }, i.more))
-    table.insert(nodes, b.ui.row(tools))
-    return b.ui.column(nodes)
+    table.insert(nodes, brulion.ui.row(tools))
+    return brulion.ui.column(nodes)
 end
 
 local noteActions = {
@@ -3308,7 +3308,7 @@ local noteActions = {
         local q = noteQueue(collectNotes(st), today, nil)
         local ok, steps = pcall(writeNoteState, r.path, noteReview(st, r, g, today, q.histogram))
         if not ok then
-            b.log(tostring(steps))
+            brulion.log(tostring(steps))
             return { message = string.format(ui().notSaved, tostring(steps)), tone = "error" }
         end
         local s = noteSessionFor(today)
@@ -3339,7 +3339,7 @@ local noteActions = {
         end
         local ok, err = pcall(undoSteps, last.steps)
         if not ok then
-            b.log(tostring(err))
+            brulion.log(tostring(err))
             return { message = string.format(ui().notSaved, tostring(err)), tone = "error" }
         end
         s.done = math.max(0, s.done - 1)
@@ -3393,7 +3393,7 @@ local function decksOf(cards: { Card }, group: string): { { deck: string, title:
             end
         end
     end
-    -- In alphabetical order of their paths (b.sorted: Polish letters in their places).
+    -- In alphabetical order of their paths (brulion.sorted: Polish letters in their places).
     local keys = {}
     local byKey = {}
     for _, d in out do
@@ -3401,7 +3401,7 @@ local function decksOf(cards: { Card }, group: string): { { deck: string, title:
         byKey[d.deck] = d
     end
     local sorted = {}
-    for _, key in b.sorted(keys) do
+    for _, key in brulion.sorted(keys) do
         table.insert(sorted, byKey[key])
     end
     return sorted
@@ -3478,19 +3478,19 @@ local function decksView(params: { [string]: any }): Node
     local i = ui()
     local noteRows = collectNotes(st)
     if #cards == 0 and #noteRows == 0 then
-        return b.ui.empty(i.noCards, i.noCardsText, "layers")
+        return brulion.ui.empty(i.noCards, i.noCardsText, "layers")
     end
     if #cards == 0 then
         -- Only notes to review: their entry alone.
         local n = noteCounts(noteRows, now // 1440)
-        return b.ui.column({
-            b.ui.card({
-                b.ui.row({ b.ui.open(i.notesTitle, "notes", { group = group }, { primary = true, icon = "file-text", key = "enter" }) }),
-                b.ui.text(string.format(i.deckCounts, n.due, n.new, n.total), {
+        return brulion.ui.column({
+            brulion.ui.card({
+                brulion.ui.row({ brulion.ui.open(i.notesTitle, "notes", { group = group }, { primary = true, icon = "file-text", key = "enter" }) }),
+                brulion.ui.text(string.format(i.deckCounts, n.due, n.new, n.total), {
                     muted = n.due == 0, tone = if n.due > 0 then "accent" else nil, icon = "file-text",
                 }),
             }),
-            b.ui.text(i.noCardsText, true),
+            brulion.ui.text(i.noCardsText, true),
         })
     end
     local all = countsOf(st, cards, "", now)
@@ -3502,28 +3502,28 @@ local function decksView(params: { [string]: any }): Node
         end
     end
     local nodes: { Node } = {
-        b.ui.stats({
+        brulion.ui.stats({
             { label = i.due, value = all.due, tone = if all.due > 0 then "accent" else nil },
             { label = i.new, value = all.new, tone = if all.new > 0 then "success" else nil },
             { label = i.learning, value = all.learning },
             { label = i.reviewedToday, value = reviewed },
         }),
-        b.ui.row({
-            b.ui.open(i.studyAll, "review", { deck = "", group = group }, { primary = true, icon = "play", key = "enter" }),
-            b.ui.open(i.statistics, "stats", { deck = "", group = group }, { icon = "chart-column" }),
+        brulion.ui.row({
+            brulion.ui.open(i.studyAll, "review", { deck = "", group = group }, { primary = true, icon = "play", key = "enter" }),
+            brulion.ui.open(i.statistics, "stats", { deck = "", group = group }, { icon = "chart-column" }),
         }),
     }
     if #noteRows > 0 then
         -- Notes to review as a whole (the plugin's #review): one entry with its counts.
         local n = noteCounts(noteRows, now // 1440)
-        table.insert(nodes, b.ui.card({
-            b.ui.row({ b.ui.open(i.notesTitle, "notes", { group = group }, { icon = "file-text" }) }),
-            b.ui.text(string.format(i.deckCounts, n.due, n.new, n.total), {
+        table.insert(nodes, brulion.ui.card({
+            brulion.ui.row({ brulion.ui.open(i.notesTitle, "notes", { group = group }, { icon = "file-text" }) }),
+            brulion.ui.text(string.format(i.deckCounts, n.due, n.new, n.total), {
                 muted = n.due == 0, tone = if n.due > 0 then "accent" else nil, icon = "file-text",
             }),
         }))
     end
-    table.insert(nodes, b.ui.heading(if group == "page" then i.byPage elseif group == "folder" then i.byFolder else i.byTag))
+    table.insert(nodes, brulion.ui.heading(if group == "page" then i.byPage elseif group == "folder" then i.byFolder else i.byTag))
     local counts = deckCounts(st, cards, group, now)
     for _, d in decksOf(cards, group) do
         local n = counts[d.deck] or { due = 0, new = 0, total = 0 }
@@ -3537,14 +3537,14 @@ local function decksView(params: { [string]: any }): Node
             table.insert(items, { label = i.openPage, page = d.title })
         end
         -- A card per deck: its name (a tap studies it) with its menu, its counts under them.
-        table.insert(nodes, b.ui.card({
-            b.ui.row({ b.ui.open(title, "review", { deck = d.deck, group = group }), b.ui.menu(items, i.more) }),
-            b.ui.text(string.format(i.deckCounts, n.due, n.new, n.total), {
+        table.insert(nodes, brulion.ui.card({
+            brulion.ui.row({ brulion.ui.open(title, "review", { deck = d.deck, group = group }), brulion.ui.menu(items, i.more) }),
+            brulion.ui.text(string.format(i.deckCounts, n.due, n.new, n.total), {
                 muted = n.due == 0, tone = if n.due > 0 then "accent" else nil, icon = "layers",
             }),
         }))
     end
-    return b.ui.column(nodes)
+    return brulion.ui.column(nodes)
 end
 
 -- ---- statistics -------------------------------------------------------------------------------
@@ -3620,7 +3620,7 @@ local function statsOf(st: Settings, cards: { Card }, deck: string, now: number)
 end
 
 local function percent(x: number): string
-    return b.formatNumber(x * 100, 1) .. " %"
+    return brulion.formatNumber(x * 100, 1) .. " %"
 end
 
 local function statsView(params: { [string]: any }): Node
@@ -3631,15 +3631,15 @@ local function statsView(params: { [string]: any }): Node
     local i = ui()
     local x = statsOf(st, cards, deck, now)
     local nodes: { Node } = {
-        b.ui.heading(string.format(i.deckOf, deckTitle(deck))),
-        b.ui.stats({
+        brulion.ui.heading(string.format(i.deckOf, deckTitle(deck))),
+        brulion.ui.stats({
             { label = i.due, value = x.due, tone = if x.due > 0 then "accent" else nil },
             { label = i.reviewedToday, value = x.reviewedToday },
             { label = i.retention, value = if x.retention then percent(x.retention :: number) else "—",
               tone = if x.retention and (x.retention :: number) >= st.retention - 0.05 then "success" else nil },
             { label = i.total, value = x.total },
         }),
-        b.ui.stats({
+        brulion.ui.stats({
             { label = i.new, value = x.new },
             { label = i.learning, value = x.learning },
             { label = i.young, value = x.young },
@@ -3653,26 +3653,26 @@ local function statsView(params: { [string]: any }): Node
         table.insert(again, d.again)
     end
     if x.reviews > 0 then
-        table.insert(nodes, b.ui.chart({
+        table.insert(nodes, brulion.ui.chart({
             kind = "bar", title = i.reviewsPerDay, labels = labels,
             series = { { name = i.correct, values = correct }, { name = i.forgotten, values = again } },
         }))
     else
-        table.insert(nodes, b.ui.text(i.noReviews .. " — " .. i.noReviewsText, true))
+        table.insert(nodes, brulion.ui.text(i.noReviews .. " — " .. i.noReviewsText, true))
     end
     local flabels, fvalues = {}, {}
     for _, d in x.forecast do
         table.insert(flabels, d.date:sub(9, 10) .. "." .. d.date:sub(6, 7))
         table.insert(fvalues, d.count)
     end
-    table.insert(nodes, b.ui.chart({
+    table.insert(nodes, brulion.ui.chart({
         kind = "bar", title = i.forecast, labels = flabels, series = { { name = i.cards, values = fvalues } },
     }))
-    table.insert(nodes, b.ui.row({
-        b.ui.open(i.study, "review", { deck = deck, group = params.group }, { primary = true, icon = "play" }),
-        b.ui.open(i.backToDecks, "decks", { group = params.group }, { icon = "layers" }),
+    table.insert(nodes, brulion.ui.row({
+        brulion.ui.open(i.study, "review", { deck = deck, group = params.group }, { primary = true, icon = "play" }),
+        brulion.ui.open(i.backToDecks, "decks", { group = params.group }, { icon = "layers" }),
     }))
-    return b.ui.column(nodes)
+    return brulion.ui.column(nodes)
 end
 
 -- The deck a page is about, as its header says it: "#tag", a page's name, a folder (the top one's
@@ -3708,39 +3708,39 @@ local function page(tab: string, render: (params: { [string]: any }) -> any)
         local deck = if type(params.deck) == "string" then params.deck else ""
         local group = if params.group == "page" or params.group == "folder" then params.group else "tag"
         local nodes = {
-            b.ui.header(i.title, {
+            brulion.ui.header(i.title, {
                 text = if toStudy > 0 then string.format(pluralForm(toStudy, i.toStudyNow), toStudy) else i.pageSummary,
                 button = if tab == "review" then nil
-                    else b.ui.open(i.study, "review", { deck = if tab == "stats" then deck else "", group = group },
+                    else brulion.ui.open(i.study, "review", { deck = if tab == "stats" then deck else "", group = group },
                         { icon = "play", primary = true }),
             }),
-            b.ui.tabs({
+            brulion.ui.tabs({
                 { label = i.tabDecks, view = "decks", params = { group = group }, icon = "layers" },
                 { label = i.tabReview, view = "review", params = { deck = deck, group = group }, icon = "play" },
                 { label = i.tabStats, view = "stats", params = { deck = deck, group = group }, icon = "chart-column" },
             }, { selected = if tab == "notes" then "decks" else tab, label = i.pageTabs }),
         }
         if tab == "decks" then
-            table.insert(nodes, b.ui.tabs({
+            table.insert(nodes, brulion.ui.tabs({
                 { label = i.groupTags, view = "decks", params = { group = "tag" }, icon = "tags", selected = group == "tag" },
                 { label = i.groupPages, view = "decks", params = { group = "page" }, icon = "file-text", selected = group == "page" },
                 { label = i.groupFolders, view = "decks", params = { group = "folder" }, icon = "folder", selected = group == "folder" },
             }, { label = i.decksBy }))
         elseif deck ~= "" then
-            table.insert(nodes, b.ui.row({
-                b.ui.text(deckLabel(deck), { icon = "layers" }),
-                b.ui.open(i.allCards, tab, { group = group }),
+            table.insert(nodes, brulion.ui.row({
+                brulion.ui.text(deckLabel(deck), { icon = "layers" }),
+                brulion.ui.open(i.allCards, tab, { group = group }),
             }))
         end
         table.insert(nodes, view)
-        return b.ui.column(nodes)
+        return brulion.ui.column(nodes)
     end
 end
 
-b.view("decks", page("decks", decksView), nil, { icon = "layers" })
-b.view("review", page("review", reviewView), reviewActions, { icon = "layers" })
-b.view("stats", page("stats", statsView), nil, { icon = "chart-column" })
-b.view("notes", page("notes", notesView), noteActions, { icon = "file-text" })
+brulion.view("decks", page("decks", decksView), nil, { icon = "layers" })
+brulion.view("review", page("review", reviewView), reviewActions, { icon = "layers" })
+brulion.view("stats", page("stats", statsView), nil, { icon = "chart-column" })
+brulion.view("notes", page("notes", notesView), noteActions, { icon = "file-text" })
 
 -- ---- commands (the app's badge, brulion-cli card …, tests) ------------------------------------
 
@@ -3783,7 +3783,7 @@ local function gradeOf(word: any): number?
     if type(word) ~= "string" then
         return nil
     end
-    return GRADE_WORDS[b.lower(trim(word))]
+    return GRADE_WORDS[brulion.lower(trim(word))]
 end
 
 -- When the caller sets the time (brulion-cli card grade --at, tests): its minutes, else now.
@@ -3792,7 +3792,7 @@ local function atOf(args: { [string]: any }): number
 end
 
 -- The due count the app shows by "Flashcards": cards due now and new ones left today.
-b.command("count", function(ctx)
+brulion.command("count", function(ctx)
     local args = argsOf(ctx)
     local st = settingsOf(args)
     local now = atOf(args)
@@ -3806,7 +3806,7 @@ b.command("count", function(ctx)
 end, { palette = false })
 
 -- `brulion-cli card list`: { deck?, due? (only what is to study now), limit? } → cards and counts.
-b.command("list", function(ctx)
+brulion.command("list", function(ctx)
     local args = argsOf(ctx)
     local st = settingsOf(args)
     local now = atOf(args)
@@ -3833,7 +3833,7 @@ b.command("list", function(ctx)
     return { cards = out, counts = countsOf(st, cards, deck, now), now = stampOf(now) }
 end, { palette = false })
 
-b.command("show", function(ctx)
+brulion.command("show", function(ctx)
     local args = argsOf(ctx)
     local st = settingsOf(args)
     collect(st)
@@ -3854,7 +3854,7 @@ b.command("show", function(ctx)
 end, { palette = false })
 
 -- `brulion-cli card grade <id> <grade>`: { id, grade (1–4 or again, hard, good, easy), at? }.
-b.command("grade", function(ctx)
+brulion.command("grade", function(ctx)
     local args = argsOf(ctx)
     local st = settingsOf(args)
     local g = gradeOf(args.grade)
@@ -3900,7 +3900,7 @@ end
 
 -- `brulion-cli card notes`: { due? (only what is to review now), limit? } → the notes with a review
 -- tag, what each grade would schedule, and the counts.
-b.command("notes", function(ctx)
+brulion.command("notes", function(ctx)
     local args = argsOf(ctx)
     local st = settingsOf(args)
     local today = atOf(args) // 1440
@@ -3932,7 +3932,7 @@ end, { palette = false })
 
 -- `brulion-cli card review-note <page> <grade>`: { page (a name or a path), grade (hard, good, easy,
 -- 2–4), at? } → the state before and after; the note's frontmatter written.
-b.command("review-note", function(ctx)
+brulion.command("review-note", function(ctx)
     local args = argsOf(ctx)
     local st = settingsOf(args)
     local g = gradeOf(args.grade)
@@ -3944,13 +3944,13 @@ b.command("review-note", function(ctx)
     local rows = collectNotes(st)
     local found: NoteRow? = nil
     for _, r in rows do
-        if r.path == word or r.path == word .. ".md" or b.fold(r.name) == b.fold(word) then
+        if r.path == word or r.path == word .. ".md" or brulion.fold(r.name) == brulion.fold(word) then
             found = r
             break
         end
     end
     if found == nil then
-        local info = b.page(word)
+        local info = brulion.page(word)
         if info then
             return { error = "not_review_note", message = string.format(ui().notReviewNote, word, st.reviewTags[1]) }
         end
@@ -3971,7 +3971,7 @@ end, { palette = false })
 -- The plugin's scheduling alone (tests, the documentation): { grade, interval?, ease?, late?
 -- (days), histogram? ({ ["5"] = 2 }: notes due in that many days from today), loadBalance? } →
 -- { interval, ease }.
-b.command("schedule-note", function(ctx)
+brulion.command("schedule-note", function(ctx)
     local args = argsOf(ctx)
     local st = settingsOf(args)
     local g = gradeOf(args.grade)
@@ -3990,7 +3990,7 @@ b.command("schedule-note", function(ctx)
     return { interval = interval, ease = ease, text = daysText(0, jsRound(interval)) }
 end, { palette = false })
 
-b.command("stats", function(ctx)
+brulion.command("stats", function(ctx)
     local args = argsOf(ctx)
     local st = settingsOf(args)
     local now = atOf(args)
@@ -4008,7 +4008,7 @@ end, { palette = false })
 -- the memory after each grade, with `r`, the retrievability at its next due. Also { sm2 = { ease,
 -- interval } } → the stability and difficulty an SM-2 card stands for, { draw = "text" } → the
 -- fuzz's first number for that seed, { fuzzRange = days } → the fuzz's { low, high }.
-b.command("schedule", function(ctx)
+brulion.command("schedule", function(ctx)
     local args = argsOf(ctx)
     local st = settingsOf(args)
     if type(args.sm2) == "table" then

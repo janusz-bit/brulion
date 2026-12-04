@@ -801,7 +801,7 @@ private Q_SLOTS:
 
     void androidTimerPayload()
     {
-        // The end of an extension's timer (b.timer): a reminder item marked `timer` — no "Done",
+        // The end of an extension's timer (brulion.timer): a reminder item marked `timer` — no "Done",
         // no alarm —, its moment to the millisecond (a rest of 90 s ends at 18:01:30.250).
         ScheduledNotification rest;
         rest.id = u"brulion-timer:/home/ewa/Notatki-źródła:silownia"_s;

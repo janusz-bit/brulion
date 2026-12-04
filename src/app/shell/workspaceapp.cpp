@@ -1,4 +1,4 @@
-// WorkspaceExtensions' part of b.app (docs/EXTENSIONS.md "The app (`b.app`)", "Live code"): the
+// WorkspaceExtensions' part of brulion.app (docs/EXTENSIONS.md "The app (`brulion.app`)", "Live code"): the
 // items the extensions put into the UI and their themes as the shell shows them, the "route"
 // hooks, and live code — extensions a live client (an AI agent over the remote control) loads for
 // this run only, and its evaluations in the console's environment.
@@ -28,7 +28,7 @@ const QString kConsoleId = u"*console*"_s; // workspaceextensions.cpp's kConsole
 
 void WorkspaceExtensions::scheduleAppChanged()
 {
-    // Inside a call (b.app.contribute in a hook): the shell redraws after it, never within it.
+    // Inside a call (brulion.app.contribute in a hook): the shell redraws after it, never within it.
     if (m_appChangePending)
         return;
     m_appChangePending = true;
@@ -330,7 +330,7 @@ QVariantMap WorkspaceExtensions::evaluateFor(const QString &code, const QString 
             out.insert(u"line"_s, line + 1);
         m_console->append(u"error"_s, message.section(u'\n', 0, 0));
     }
-    // It may have registered commands, views, hooks or UI items (b.command in the code).
+    // It may have registered commands, views, hooks or UI items (brulion.command in the code).
     refreshList();
     Q_EMIT commandsChanged();
     Q_EMIT changed();

@@ -6,7 +6,7 @@ import android.content.Context
 import android.content.SharedPreferences
 
 /**
- * The ends of extensions' timers (`b.timer`: the gym's rest between sets, a focus timer), armed
+ * The ends of extensions' timers (`brulion.timer`: the gym's rest between sets, a focus timer), armed
  * with AlarmManager apart from the reminders — so that the notification comes when Brulion is
  * closed or its process is gone: [AlarmScheduler.replaceAll] never touches them (the app's
  * reminder set and the background check's replace only reminders). One alarm per timer id (the

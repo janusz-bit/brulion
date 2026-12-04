@@ -870,8 +870,8 @@ private Q_SLOTS:
         agent.setIdentity(QString(), u"Agent testowy"_s);
         QVERIFY(agent.connect());
         const QString source =
-                u"b.command(\"hej\", function() return \"Hej z żywego kodu\" end, { label = \"Powitanie\" })\n"
-                u"b.app.contribute(\"toolbar\", { id = \"hej\", label = \"Powitanie\", icon = \"sparkles\", "
+                u"brulion.command(\"hej\", function() return \"Hej z żywego kodu\" end, { label = \"Powitanie\" })\n"
+                u"brulion.app.contribute(\"toolbar\", { id = \"hej\", label = \"Powitanie\", icon = \"sparkles\", "
                 u"command = \"hej\" })\n"_s;
         brulion::ipc::ControlClient::Response response = agent.call(
                 u"load"_s,
@@ -1144,7 +1144,7 @@ private Q_SLOTS:
                          &r),
                  qPrintable(r.describe()));
         // Check starts the agent: a session with Brulion's tools, the live ones with a grant.
-        QCOMPARE(app({u"navigate"_s, uR"({"view":"settings","section":"extensions"})"_s}).code, 0);
+        QCOMPARE(app({u"navigate"_s, uR"({"view":"settings","section":"ai"})"_s}).code, 0);
         QCOMPARE(app({u"wait"_s, u"--object-name"_s, u"acpAgentCheck"_s}).code, 0);
         r = app({u"click"_s, u"--object-name"_s, u"acpAgentCheck"_s});
         QVERIFY2(r.code == 0, qPrintable(r.describe()));
@@ -1292,7 +1292,7 @@ private Q_SLOTS:
         QVERIFY(r.result().value(u"path"_s).toString().startsWith(u"AI/"_s));
         r = app({u"chat"_s, u"schedule"_s, u"list"_s});
         QCOMPARE(r.result().value(u"schedules"_s).toArray().size(), 1);
-        QCOMPARE(app({u"navigate"_s, uR"({"view":"settings","section":"extensions"})"_s}).code, 0);
+        QCOMPARE(app({u"navigate"_s, uR"({"view":"settings","section":"ai"})"_s}).code, 0);
         r = app({u"wait"_s, u"--object-name"_s, u"chatScheduleRow"_s, u"--timeout"_s, QString::number(20000 * kSlowdown)});
         QVERIFY2(r.code == 0, qPrintable(r.describe()));
     }

@@ -10,7 +10,7 @@ import Brulion
 // Collapse / Expand (outline), Copy link ▸ (Block reference ((…)), Link to block [[…#^…]],
 // on headings Link to heading [[…#…]], Embed — what `BlockEditor.copyLink` puts on the
 // clipboard, docs/SYNTAX.md §2 "Copied links"), Insert picture…, Indent / Outdent,
-// Move up / down, Delete block — and before the moves the extensions' items (b.app.contribute
+// Move up / down, Delete block — and before the moves the extensions' items (brulion.app.contribute
 // "blockMenu": ShellContributionItems; docs/UI.md "Extension items in the UI"). A block that is
 // part of a selection over several days of
 // the journal stream (BlockEditor.inSpan): Copy and Copy as plain text copy the whole span (its
@@ -642,7 +642,7 @@ BMenu {
                 QmlCall.call2(menu.editor.dialogsNow(), "pickDrawingBackdrop", r, -1)
         }
     }
-    // The extensions' items (b.app.contribute("blockMenu", …): their commands get ctx.block), not
+    // The extensions' items (brulion.app.contribute("blockMenu", …): their commands get ctx.block), not
     // in reading mode (they may change the note).
     OptionalSeparator {
         id: extensionsAt

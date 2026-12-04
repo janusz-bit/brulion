@@ -1,6 +1,6 @@
 #pragma once
 // ExtensionViewModel — an extension's view as a list for QML (QML type `ExtensionView`, docs/UI.md
-// "Extension views"): the node tree of b.view's render function (b.ui: column, row, card, heading,
+// "Extension views"): the node tree of brulion.view's render function (brulion.ui: column, row, card, heading,
 // text, markdown, link, button, check, stepper, input, select, slider, date, toggle, progress,
 // stats, divider, menu, month, chart, table, heatmap, pictures, empty, open, run) parsed into typed lines by
 // extensions::ui::parseView (extensions/viewtree.h: the tree Atrament's drawer reads too), a row's controls in a model
@@ -70,7 +70,7 @@ class ExtensionViewModel;
 /// submit); a select's controlText (the chosen option's label: menuLabels() lists them); a slider's
 /// controlValue, controlMin, controlMax, controlStep; a date's controlText ("YYYY-MM-DD", "" none);
 /// a toggle's controlChecked; a progress bar's controlValue (within 0 … controlMax), controlMax (1
-/// when it has none), controlLabel, controlTone — b.ui.progress in a row, or on a line of its own).
+/// when it has none), controlLabel, controlTone — brulion.ui.progress in a row, or on a line of its own).
 class ExtensionControlsModel : public QAbstractListModel {
     Q_OBJECT
 public:
@@ -148,20 +148,20 @@ class ExtensionViewModel : public QAbstractListModel {
     Q_PROPERTY(bool live READ live WRITE setLive NOTIFY liveChanged FINAL)
     /// The lines drawn (0: nothing to show — a panel whose view shows nothing is left out).
     Q_PROPERTY(int count READ count NOTIFY renderedChanged FINAL)
-    /// The view begins with its own header (b.ui.header): a route over it shows no title of its own.
+    /// The view begins with its own header (brulion.ui.header): a route over it shows no title of its own.
     Q_PROPERTY(bool hasHeader READ hasHeader NOTIFY renderedChanged FINAL)
     /// The view's extension does not run: "approval" | "off" | "error" | "unknown"; "" it runs.
     Q_PROPERTY(QString extensionState READ extensionState NOTIFY renderedChanged FINAL)
     /// The view could not be drawn: the first line of the extension's error ("" = fine).
     Q_PROPERTY(QString error READ error NOTIFY renderedChanged FINAL)
     Q_PROPERTY(int revision READ revision NOTIFY renderedChanged FINAL)
-    /// The view's extension's running timer — what a timer line (b.ui.timer) shows: the seconds
+    /// The view's extension's running timer — what a timer line (brulion.ui.timer) shows: the seconds
     /// left (0: none runs), its length, its label, the time left as "1:47"; every second while it runs.
     Q_PROPERTY(int timerRemaining READ timerRemaining NOTIFY timerChanged FINAL)
     Q_PROPERTY(int timerTotal READ timerTotal NOTIFY timerChanged FINAL)
     Q_PROPERTY(QString timerLabel READ timerLabel NOTIFY timerChanged FINAL)
     Q_PROPERTY(QString timerText READ timerText NOTIFY timerChanged FINAL)
-    /// The colours of rendered Markdown (b.ui.markdown; BlockEditor.rendererPalette's keys).
+    /// The colours of rendered Markdown (brulion.ui.markdown; BlockEditor.rendererPalette's keys).
     Q_PROPERTY(QVariantMap palette READ palette WRITE setPalette NOTIFY paletteChanged FINAL)
 
 public:
@@ -236,7 +236,7 @@ public:
     {
         return row >= 0 && row < m_lines.size() ? &m_lines[row].view : nullptr;
     }
-    /// A block of a Markdown line (b.ui.markdown) as both drawers show it: words — InlineRenderer's
+    /// A block of a Markdown line (brulion.ui.markdown) as both drawers show it: words — InlineRenderer's
     /// escaped rich text, a heading in bold, a list item after its bullet or number —, text shown as
     /// it is (code without its fences, a table), or a rule; indented by its depth, room after it
     /// (none after the last).

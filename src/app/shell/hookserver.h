@@ -1,6 +1,6 @@
 #pragma once
 // HookServer — the webhooks of scheduled conversations (docs/UI.md "Scheduled conversations" →
-// "Webhooks"; Settings → Extensions → Scheduled conversations → Webhooks; QML:
+// "Webhooks"; Settings → AI → Scheduled conversations → Webhooks; QML:
 // Workspace.chats.hooks): a request from elsewhere — a GitHub webhook, Home Assistant, a cron job on
 // another machine, iOS Shortcuts — to a schedule's own address `<address>/hooks/<token>` starts a run
 // of it (ChatSchedules::runHook()).

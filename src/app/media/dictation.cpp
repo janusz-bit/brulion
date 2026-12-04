@@ -99,7 +99,7 @@ bool Dictation::start(const QString &language)
         return false;
     }
     if (!ready()) {
-        Q_EMIT failed(tr("No speech model is on this device: download one in Settings → Extensions → Speech."));
+        Q_EMIT failed(tr("No speech model is on this device: download one in Settings → AI → Speech."));
         return false;
     }
     removeLeftovers();

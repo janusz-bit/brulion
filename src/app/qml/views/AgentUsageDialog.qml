@@ -9,7 +9,7 @@ import Brulion
 // (today's in the accent colour; a day's use on hover and for screen readers), this notebook only
 // or all projects, the totals, a row per model (its cost, its tokens by kind, its requests), when
 // the logs were read with Refresh, and the sentence that the cost is the API's price of the same
-// tokens — a subscription pays nothing more. Opened from the agent's row in Settings → Extensions →
+// tokens — a subscription pays nothing more. Opened from the agent's row in Settings → AI →
 // AI agents (AgentUsageButton.qml).
 BDialog {
     id: dialog

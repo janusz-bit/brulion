@@ -417,30 +417,30 @@ Palette: „Brulion-Dokumentation“), fertige Stücke zum Kopieren unter „Rez
 Ein Befehl in der Palette (Ctrl+K): „Hallo“.
 
 ```luau
-b.command("hallo", function(ctx)
-    return "Hallo! Heute ist " .. b.today()
+brulion.command("hallo", function(ctx)
+    return "Hallo! Heute ist " .. brulion.today()
 end, { label = "Hallo" })
 ```
 
 Eine Ansicht: die Seiten mit dem Tag #projekt (in der Palette: „Projekte“).
 
 ```luau
-b.view("projekte", function(params)
+brulion.view("projekte", function(params)
     local links = {}
-    for _, name in b.pages({ tag = "projekt" }) do
-        table.insert(links, b.ui.link(name))
+    for _, name in brulion.pages({ tag = "projekt" }) do
+        table.insert(links, brulion.ui.link(name))
     end
     if #links == 0 then
-        return b.ui.empty("Keine Projekte", "Gib einer Seite den Tag #projekt.")
+        return brulion.ui.empty("Keine Projekte", "Gib einer Seite den Tag #projekt.")
     end
-    return b.ui.column({ b.ui.heading("Projekte"), b.ui.column(links) })
+    return brulion.ui.column({ brulion.ui.heading("Projekte"), brulion.ui.column(links) })
 end, nil, { label = "Projekte" })
 ```
 
 Ein Hook: jede hier gespeicherte Seite, in der Luau-Konsole (in der Palette: „Luau-Konsole“).
 
 ```luau
-b.on("save", function(event)
+brulion.on("save", function(event)
     print("Gespeichert: " .. event.page)
 end)
 ```
@@ -459,30 +459,30 @@ ready pieces to copy on "Extension recipes".
 A command in the palette (Ctrl+K): "Hello".
 
 ```luau
-b.command("hello", function(ctx)
-    return "Hello! Today is " .. b.today()
+brulion.command("hello", function(ctx)
+    return "Hello! Today is " .. brulion.today()
 end, { label = "Hello" })
 ```
 
 A view: the pages tagged #project (the palette: "Projects").
 
 ```luau
-b.view("projects", function(params)
+brulion.view("projects", function(params)
     local links = {}
-    for _, name in b.pages({ tag = "project" }) do
-        table.insert(links, b.ui.link(name))
+    for _, name in brulion.pages({ tag = "project" }) do
+        table.insert(links, brulion.ui.link(name))
     end
     if #links == 0 then
-        return b.ui.empty("No projects", "Tag a page #project.")
+        return brulion.ui.empty("No projects", "Tag a page #project.")
     end
-    return b.ui.column({ b.ui.heading("Projects"), b.ui.column(links) })
+    return brulion.ui.column({ brulion.ui.heading("Projects"), brulion.ui.column(links) })
 end, nil, { label = "Projects" })
 ```
 
 A hook: every page saved here, in the Luau console (the palette: "Luau console").
 
 ```luau
-b.on("save", function(event)
+brulion.on("save", function(event)
     print("Saved: " .. event.page)
 end)
 ```
@@ -500,30 +500,30 @@ a gotowe kawałki do skopiowania — „Przepisy na rozszerzenia”.
 Polecenie w palecie (Ctrl+K): „Powitanie”.
 
 ```luau
-b.command("powitanie", function(ctx)
-    return "Dzień dobry! Dziś jest " .. b.today()
+brulion.command("powitanie", function(ctx)
+    return "Dzień dobry! Dziś jest " .. brulion.today()
 end, { label = "Powitanie" })
 ```
 
 Widok: strony z tagiem #projekt (w palecie: „Projekty”).
 
 ```luau
-b.view("projekty", function(params)
+brulion.view("projekty", function(params)
     local linki = {}
-    for _, nazwa in b.pages({ tag = "projekt" }) do
-        table.insert(linki, b.ui.link(nazwa))
+    for _, nazwa in brulion.pages({ tag = "projekt" }) do
+        table.insert(linki, brulion.ui.link(nazwa))
     end
     if #linki == 0 then
-        return b.ui.empty("Brak projektów", "Dodaj do strony tag #projekt.")
+        return brulion.ui.empty("Brak projektów", "Dodaj do strony tag #projekt.")
     end
-    return b.ui.column({ b.ui.heading("Projekty"), b.ui.column(linki) })
+    return brulion.ui.column({ brulion.ui.heading("Projekty"), brulion.ui.column(linki) })
 end, nil, { label = "Projekty" })
 ```
 
 Reakcja na zapis: każda zapisana tu strona w konsoli Luau (w palecie: „Konsola Luau”).
 
 ```luau
-b.on("save", function(zdarzenie)
+brulion.on("save", function(zdarzenie)
     print("Zapisano: " .. zdarzenie.page)
 end)
 ```

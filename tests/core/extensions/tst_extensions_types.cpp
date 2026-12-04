@@ -1,7 +1,7 @@
 // Luau's type checker over extensions (src/core/extensions/typecheck.h): the mistakes it finds with
-// the page's lines — a function of `b` that is not there, an unknown global, a type that does not
+// the page's lines — a function of `brulion` that is not there, an unknown global, a type that does not
 // fit in strict code, a lint —, none in code that works (every built-in, every sample, every example
-// of the documentation), the declarations of `b` naming every function of it, and hostile code that
+// of the documentation), the declarations of `brulion` naming every function of it, and hostile code that
 // leaves the checker in time.
 
 #include "extensions/builtin.h"
@@ -74,7 +74,7 @@ QStringList examplesIn(const QString &relativePath)
     return out;
 }
 
-/// A host for an engine that only lists what `b` has.
+/// A host for an engine that only lists what `brulion` has.
 class NoHost : public Host {
 public:
     QStringList pages(const QString &) override { return {}; }
@@ -115,16 +115,16 @@ private Q_SLOTS:
         QTest::addColumn<int>("line");
         QTest::addColumn<QString>("message");
         QTest::newRow("a function of b that is not there")
-                << u"\n\nb.command(\"x\", function(ctx)\n    return b.raed(\"Dom\")\nend)"_s << 4 << u"raed"_s;
-        QTest::newRow("a node of b.ui that is not there")
-                << u"b.view(\"v\", function() return b.ui.colum({}) end)"_s << 1 << u"colum"_s;
+                << u"\n\nbrulion.command(\"x\", function(ctx)\n    return brulion.raed(\"Dom\")\nend)"_s << 4 << u"raed"_s;
+        QTest::newRow("a node of brulion.ui that is not there")
+                << u"brulion.view(\"v\", function() return brulion.ui.colum({}) end)"_s << 1 << u"colum"_s;
         QTest::newRow("an unknown global") << u"local x = 1\nprnt(\"żółw\")"_s << 2 << u"prnt"_s;
-        QTest::newRow("too few arguments") << u"local ok = b.write(\"Dom\")"_s << 1 << u"rgument"_s;
-        QTest::newRow("a colon for a dot") << u"local d = b:today()"_s << 1 << u"dot instead of a colon"_s;
+        QTest::newRow("too few arguments") << u"local ok = brulion.write(\"Dom\")"_s << 1 << u"rgument"_s;
+        QTest::newRow("a colon for a dot") << u"local d = brulion:today()"_s << 1 << u"dot instead of a colon"_s;
         QTest::newRow("strict: a text where a number is")
-                << u"--!strict\nlocal n: number = b.today()"_s << 2 << u"number"_s;
+                << u"--!strict\nlocal n: number = brulion.today()"_s << 2 << u"number"_s;
         QTest::newRow("strict: a nil that may be")
-                << u"--!strict\nlocal p = b.page(\"Dom\")\nlocal x = p.name"_s << 3 << u"nil"_s;
+                << u"--!strict\nlocal p = brulion.page(\"Dom\")\nlocal x = p.name"_s << 3 << u"nil"_s;
         QTest::newRow("unreachable code")
                 << u"local function f(x)\n    if x then return 1 else return 2 end\n    print(\"nigdy\")\nend"_s << 3
                 << u"nreachable"_s;
@@ -154,7 +154,7 @@ private Q_SLOTS:
     void strictAsksMore()
     {
         // The same code: nothing nonstrict, the optional value with --!strict.
-        const QString code = u"local p = b.page(\"Dom\")\nlocal name = p.name"_s;
+        const QString code = u"local p = brulion.page(\"Dom\")\nlocal name = p.name"_s;
         QVERIFY(typeErrors(typeCheck(code)).isEmpty());
         QVERIFY(!typeErrors(typeCheck(u"--!strict\n"_s + code)).isEmpty());
         QVERIFY(typeCheck(u"--!nocheck\nb.raed()"_s).isEmpty());
@@ -207,7 +207,7 @@ private Q_SLOTS:
     }
     void codeThatWorksHasNoTypeErrors()
     {
-        // A warning points at a mistake, never at working code: the declarations of `b` are loose
+        // A warning points at a mistake, never at working code: the declarations of `brulion` are loose
         // where the API is.
         QFETCH(QString, code);
         const QList<TypeProblem> errors = typeErrors(typeCheck(code, test::kRoomyMs));
@@ -216,7 +216,7 @@ private Q_SLOTS:
 
     void declarationsNameEveryFunction()
     {
-        // A function added to `b` fails here until builtin/b.d.luau declares it.
+        // A function added to `brulion` fails here until builtin/brulion.d.luau declares it.
         NoHost host;
         Engine engine;
         QVERIFY(engine.start(&host, Limits{}));
@@ -225,7 +225,7 @@ private Q_SLOTS:
         QVERIFY(engine.load(x).ok());
         const Result names = engine.evaluate(u"t"_s, uR"lua(
             local names = {}
-            for name, value in b do
+            for name, value in brulion do
                 if type(value) == "table" then
                     for inner in value do table.insert(names, name .. "." .. inner) end
                 else
@@ -237,7 +237,7 @@ private Q_SLOTS:
                                              u"names"_s);
         QVERIFY2(names.ok(), qPrintable(names.error));
         const QString defs = apiDefinitions();
-        QVERIFY(defs.contains(u"declare b"_s));
+        QVERIFY(defs.contains(u"declare brulion"_s));
         QStringList missing;
         for (const QString &name : names.value.toStringList()) {
             const QString member = name.section(u'.', -1);
@@ -254,7 +254,7 @@ private Q_SLOTS:
         const QStringList hostile{
                 QString(2000, u'(') + u"1"_s + QString(2000, u')'),
                 u"local t = "_s + QString(500, u'{') + QString(500, u'}'),
-                QString(u"local a = b.today()\n"_s).repeated(50000),
+                QString(u"local a = brulion.today()\n"_s).repeated(50000),
                 u"local t = {"_s + QString(u"x = 1, "_s).repeated(100000) + u"}"_s,
                 u"type T<A> = { a: T<{A}> }\nlocal x: T<number> = nil :: any"_s,
         };
@@ -266,7 +266,7 @@ private Q_SLOTS:
             QVERIFY(problems.size() <= kMaxTypeProblems);
         }
         // And works afterwards.
-        QVERIFY(typeCheck(u"b.raed()"_s).first().message.contains(u"raed"_s));
+        QVERIFY(typeCheck(u"brulion.raed()"_s).first().message.contains(u"raed"_s));
     }
 };
 

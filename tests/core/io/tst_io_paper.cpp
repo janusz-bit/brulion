@@ -339,7 +339,7 @@ private Q_SLOTS:
 
     void tagTintsOnPaper()
     {
-        // Extensions' styles of blocks by tag (b.app.tagStyle): the paper documents (PDF, DOCX) keep
+        // Extensions' styles of blocks by tag (brulion.app.tagStyle): the paper documents (PDF, DOCX) keep
         // the background — light, the tint over the paper (QTextDocument draws no left bar).
         ExportInput in;
         in.files = {iotest::text(u"Zadania.md"_s, u"- Zapłacić czynsz #pilne\n- Zwykły blok\n\nAkapit #pilne\n"_s)};

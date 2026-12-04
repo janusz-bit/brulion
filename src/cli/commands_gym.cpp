@@ -58,7 +58,7 @@ bool startGym(Call &call, Gym &g)
     }
     // The device's unit (Settings → Extensions → Gym) is the app's; here --unit says it.
     if (const QString unit = call.str(u"unit"_s); unit == u"kg" || unit == u"lb")
-        g.engine.evaluate(kGym, u"b.setSetting(\"unit\", \"%1\")"_s.arg(unit), u"unit"_s);
+        g.engine.evaluate(kGym, u"brulion.setSetting(\"unit\", \"%1\")"_s.arg(unit), u"unit"_s);
     return true;
 }
 

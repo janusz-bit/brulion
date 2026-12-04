@@ -23,7 +23,7 @@ QList<TypeProblem> typeCheck(const QString &source, int timeLimitMs)
 
 QString apiDefinitions()
 {
-    QFile f(u":/extensions/b.d.luau"_s);
+    QFile f(u":/extensions/brulion.d.luau"_s);
     return f.open(QIODevice::ReadOnly) ? QString::fromUtf8(f.readAll()) : QString();
 }
 

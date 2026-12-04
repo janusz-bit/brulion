@@ -40,9 +40,9 @@ const QSet<QString> &keywords()
 
 const QSet<QString> &builtins()
 {
-    // Luau's globals in Brulion's sandbox (docs/EXTENSIONS.md "Luau in Brulion"), and `b`.
+    // Luau's globals in Brulion's sandbox (docs/EXTENSIONS.md "Luau in Brulion"), and `brulion`.
     static const QSet<QString> set{
-            u"b"_s,      u"string"_s, u"table"_s,        u"math"_s,         u"utf8"_s,   u"bit32"_s,
+            u"brulion"_s, u"b"_s, u"string"_s, u"table"_s,        u"math"_s,         u"utf8"_s,   u"bit32"_s,
             u"buffer"_s, u"vector"_s, u"coroutine"_s,    u"os"_s,           u"debug"_s,  u"print"_s,
             u"assert"_s, u"error"_s,  u"getmetatable"_s, u"setmetatable"_s, u"ipairs"_s, u"pairs"_s,
             u"next"_s,   u"pcall"_s,  u"xpcall"_s,       u"rawequal"_s,     u"rawget"_s, u"rawset"_s,
@@ -244,7 +244,7 @@ private:
     {
         int braces = 0;
         bool afterFunction = false; // the name a `function` statement defines comes next
-        bool afterB = false;        // a field of `b` comes next (after its `.`)
+        bool afterB = false;        // a field of `brulion` comes next (after its `.`)
         qsizetype i = pos;
         while (i < m_s.size()) {
             const QChar c = m_s[i];
@@ -335,14 +335,14 @@ private:
                 } else if (builtins().contains(word)) {
                     add(i, j, LuauToken::Builtin);
                 }
-                // `b.ui.text`: every field of the chain after `b` is the API's.
-                afterB = (word == u"b" && !field) || (field && afterB);
+                // `brulion.ui.text`: every field of the chain after `brulion` is the API's.
+                afterB = ((word == u"brulion" || word == u"b") && !field) || (field && afterB);
                 afterFunction = false;
                 i = j;
                 continue;
             }
             if (c == u'.' || c == u':') {
-                // b.command: the dot keeps `afterB`; `..` (concatenation) ends it.
+                // brulion.command: the dot keeps `afterB`; `..` (concatenation) ends it.
                 if (at(i + 1) == u'.') {
                     afterB = false;
                     i += 2;

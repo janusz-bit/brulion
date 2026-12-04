@@ -10,7 +10,7 @@ today's note as a line tagged `#pomodoro`; "Pomodoro: focus on this line" does t
 or line under the cursor. The timer counts down under the top bar in every view; when it ends, its
 notification says what to do next and the `"timer"` hook notes the end of the session in the
 journal (`✓ 09:30`). The view "Pomodoro" counts today's sessions and charts the last seven days. The
-length of a session is a setting of this device (`b.settings`); the text of a line without its
+length of a session is a setting of this device (`brulion.settings`); the text of a line without its
 dates comes from [[Wspólne funkcje]].
 
 ```markdown
@@ -22,15 +22,15 @@ dates comes from [[Wspólne funkcje]].
 ```luau
 local BREAK_MINUTES = 5
 local TAG = "pomodoro"
-local withoutDates = b.require("Wspólne funkcje").withoutDates
+local withoutDates = brulion.require("Wspólne funkcje").withoutDates
 
-b.settings({
+brulion.settings({
     { key = "focus", label = "A session", value = 25, step = 5, unit = "min",
       description = "How long the timer of a focus session runs." },
 })
 
 local function focusMinutes(): number
-    return math.clamp(math.floor(tonumber(b.setting("focus")) or 25), 1, 240)
+    return math.clamp(math.floor(tonumber(brulion.setting("focus")) or 25), 1, 240)
 end
 
 -- A line's text as a session's name: without task dates and tags, one line, not too long.
@@ -53,8 +53,8 @@ end
 
 local function start(what: string, page: string?): string
     local link = if page and page ~= "" then ` ([[{page}]])` else ""
-    b.appendToJournal(b.today(), `- 🍅 {os.date("%H:%M")} {what}{link} #{TAG}`)
-    b.timer(focusMinutes() * 60, { label = what, message = "The session is over: take a break." })
+    brulion.appendToJournal(brulion.today(), `- 🍅 {os.date("%H:%M")} {what}{link} #{TAG}`)
+    brulion.timer(focusMinutes() * 60, { label = what, message = "The session is over: take a break." })
     return `Focus for {focusMinutes()} minutes: {what}`
 end
 
@@ -67,15 +67,15 @@ end
 ## Commands
 
 ```luau
-b.command("start", function(ctx)
-    local what = b.ask("What will you focus on?")
+brulion.command("start", function(ctx)
+    local what = brulion.ask("What will you focus on?")
     if what == "" then
         return nil
     end
     return start(subject(what), ctx.page)
 end, { label = "Pomodoro: start" })
 
-b.command("start-here", function(ctx)
+brulion.command("start-here", function(ctx)
     local block = ctx.block
     if not block or subject(block.text) == "" then
         return "Put the cursor in a task or a line with text."
@@ -83,51 +83,51 @@ b.command("start-here", function(ctx)
     return start(subject(block.text), block.page)
 end, { label = "Pomodoro: focus on this line", block = true })
 
-b.command("break", function(ctx)
-    b.timer(BREAK_MINUTES * 60, { label = "Break", message = "The break is over: back to work." })
+brulion.command("break", function(ctx)
+    brulion.timer(BREAK_MINUTES * 60, { label = "Break", message = "The break is over: back to work." })
     return `A break of {BREAK_MINUTES} minutes`
 end, { label = "Pomodoro: take a break" })
 
 -- The session's end in the journal, under its line: when the timer of a session ran out.
-b.on("timer", function(e)
+brulion.on("timer", function(e)
     if e.label ~= "Break" then
-        b.appendToJournal(b.today(), `- ✓ {os.date("%H:%M")} {e.label} #{TAG}-end`)
+        brulion.appendToJournal(brulion.today(), `- ✓ {os.date("%H:%M")} {e.label} #{TAG}-end`)
     end
 end)
 ```
 
 ## The view
 
-A piece that is not always there is written as `condition and node or nil`: `b.ui.column` and
-`b.ui.row` leave a `nil` out.
+A piece that is not always there is written as `condition and node or nil`: `brulion.ui.column` and
+`brulion.ui.row` leave a `nil` out.
 
 ```luau
-b.view("today", function(params)
-    local today = b.today()
+brulion.view("today", function(params)
+    local today = brulion.today()
     local perDay, sessions = {}, {}
-    for _, block in b.blocks({ tag = TAG, from = b.addDays(today, -6), to = today }) do
+    for _, block in brulion.blocks({ tag = TAG, from = brulion.addDays(today, -6), to = today }) do
         perDay[block.date] = (perDay[block.date] or 0) + 1
         if block.date == today then
             local time = block.text:match("^🍅%s*(%d%d?:%d%d)") or ""
-            table.insert(sessions, b.ui.row({ b.ui.text(time, true), b.ui.text(logged(block.text)) }))
+            table.insert(sessions, brulion.ui.row({ brulion.ui.text(time, true), brulion.ui.text(logged(block.text)) }))
         end
     end
     local labels, counts = {}, {}
     for i = -6, 0 do
-        local date = b.addDays(today, i)
+        local date = brulion.addDays(today, i)
         table.insert(labels, date:sub(6))
         table.insert(counts, perDay[date] or 0)
     end
     local done = #sessions
-    return b.ui.column({
-        b.ui.heading(`Pomodoro: {done} today`),
+    return brulion.ui.column({
+        brulion.ui.heading(`Pomodoro: {done} today`),
         if done == 0
-            then b.ui.empty("No session yet", `Start one: the timer runs for {focusMinutes()} minutes.`)
-            else b.ui.text(`Focused for {duration(done)}.`),
-        done > 0 and done % 4 == 0 and b.ui.text("Four in a row: time for a longer break.", true) or nil,
-        b.ui.column(sessions),
-        b.ui.row({ b.ui.run("Start", "start"), b.ui.run("Break", "break") }),
-        b.ui.chart({
+            then brulion.ui.empty("No session yet", `Start one: the timer runs for {focusMinutes()} minutes.`)
+            else brulion.ui.text(`Focused for {duration(done)}.`),
+        done > 0 and done % 4 == 0 and brulion.ui.text("Four in a row: time for a longer break.", true) or nil,
+        brulion.ui.column(sessions),
+        brulion.ui.row({ brulion.ui.run("Start", "start"), brulion.ui.run("Break", "break") }),
+        brulion.ui.chart({
             kind = "bar",
             title = "Sessions, the last seven days",
             labels = labels,

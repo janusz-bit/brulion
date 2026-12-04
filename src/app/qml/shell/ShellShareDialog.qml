@@ -12,7 +12,7 @@ import Brulion
 // first lines and why one cannot be saved. Text goes to the journal by default, a single file to
 // a new page (its title from the file name). Nothing is written before "Save"
 // (AppController.saveShare); "Cancel" drops the share and its copies (AppController.dismissShare).
-// Below, the extensions' share actions (ShellShareActions, b.app.contribute("share", …)): one takes
+// Below, the extensions' share actions (ShellShareActions, brulion.app.contribute("share", …)): one takes
 // the share instead — its command gets the text as edited here, or the readable files, as
 // ctx.shared —, Brulion saves nothing and the dialog closes.
 // Shared content is shown as plain text only.

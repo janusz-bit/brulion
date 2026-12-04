@@ -39,33 +39,33 @@ const QString kJournal = u"journals/2026-11-20.md"_s;
 const QString kExtension =
         u"---\ntags: [rozszerzenie]\nuprawnienia: [zapis]\n---\n```luau\n"
         "local got = {}\n"
-        "b.macro(\"waga\", function(ctx)\n"
-        "    local text = b.read(\"Waga\") or \"\"\n"
+        "brulion.macro(\"waga\", function(ctx)\n"
+        "    local text = brulion.read(\"Waga\") or \"\"\n"
         "    local last = text:match(\"(%d+[,.]?%d*) kg%s*$\") or \"?\"\n"
-        "    return { b.ui.heading(last .. \" kg\"), \" \", b.ui.link(\"Waga\") }\n"
+        "    return { brulion.ui.heading(last .. \" kg\"), \" \", brulion.ui.link(\"Waga\") }\n"
         "end, { description = \"Ostatni pomiar wagi\", example = \"\" })\n"
-        "b.macro(\"zadania\", function(ctx)\n"
-        "    return b.ui.text(`{b.query(\"type:tasks status:open\", 1).total} otwartych`, { tone = \"danger\" })\n"
+        "brulion.macro(\"zadania\", function(ctx)\n"
+        "    return brulion.ui.text(`{brulion.query(\"type:tasks status:open\", 1).total} otwartych`, { tone = \"danger\" })\n"
         "end, { description = \"Otwarte zadania\" })\n"
-        "b.macro(\"petla\", function(ctx) while true do end end)\n"
-        "b.macro(\"echo\", function(ctx) return `{ctx.page}|{ctx.date or \"-\"}|{table.concat(ctx.args, \";\")}` end)\n"
-        "b.settings({ { key = \"jednostka\", label = \"Jednostka\", options = { \"kg\", \"lb\" } } })\n"
-        "b.macro(\"jednostka\", function(ctx) return b.setting(\"jednostka\") end)\n"
-        "b.variable(\"dzien\", function(ctx) return `- Pomiar z {ctx.date}\\n- {ctx.page}` end)\n"
-        "b.view(\"kontrolki\", function(params)\n"
-        "    return b.ui.column({\n"
-        "        b.ui.text(`{params.page or \"-\"} {params.date or \"-\"} {params.kolor or \"-\"}`),\n"
-        "        b.ui.input({ placeholder = \"Pomiar\", action = \"zapisz\", label = \"Waga\", submit = \"Zapisz\" "
+        "brulion.macro(\"petla\", function(ctx) while true do end end)\n"
+        "brulion.macro(\"echo\", function(ctx) return `{ctx.page}|{ctx.date or \"-\"}|{table.concat(ctx.args, \";\")}` end)\n"
+        "brulion.settings({ { key = \"jednostka\", label = \"Jednostka\", options = { \"kg\", \"lb\" } } })\n"
+        "brulion.macro(\"jednostka\", function(ctx) return brulion.setting(\"jednostka\") end)\n"
+        "brulion.variable(\"dzien\", function(ctx) return `- Pomiar z {ctx.date}\\n- {ctx.page}` end)\n"
+        "brulion.view(\"kontrolki\", function(params)\n"
+        "    return brulion.ui.column({\n"
+        "        brulion.ui.text(`{params.page or \"-\"} {params.date or \"-\"} {params.kolor or \"-\"}`),\n"
+        "        brulion.ui.input({ placeholder = \"Pomiar\", action = \"zapisz\", label = \"Waga\", submit = \"Zapisz\" "
         "}),\n"
-        "        b.ui.row({\n"
-        "            b.ui.select({ options = { \"mały\", { label = \"Duży\", value = \"d\" } }, value = \"d\", action "
+        "        brulion.ui.row({\n"
+        "            brulion.ui.select({ options = { \"mały\", { label = \"Duży\", value = \"d\" } }, value = \"d\", action "
         "= \"wybierz\" }),\n"
-        "            b.ui.date({ value = \"2026-11-21\", action = \"dzien\" }),\n"
-        "            b.ui.toggle(true, \"wlacz\", { id = 7 }, { label = \"Włączone\" }),\n"
+        "            brulion.ui.date({ value = \"2026-11-21\", action = \"dzien\" }),\n"
+        "            brulion.ui.toggle(true, \"wlacz\", { id = 7 }, { label = \"Włączone\" }),\n"
         "        }),\n"
-        "        b.ui.slider({ value = 3, min = 1, max = 5, step = 0.5, unit = \"pkt\", action = \"ocena\" }),\n"
-        "        b.ui.progress({ value = 3, max = 4, label = \"3 z 4\", tone = \"success\" }),\n"
-        "        b.ui.text(table.concat(got, \"|\")),\n"
+        "        brulion.ui.slider({ value = 3, min = 1, max = 5, step = 0.5, unit = \"pkt\", action = \"ocena\" }),\n"
+        "        brulion.ui.progress({ value = 3, max = 4, label = \"3 z 4\", tone = \"success\" }),\n"
+        "        brulion.ui.text(table.concat(got, \"|\")),\n"
         "    })\n"
         "end, {\n"
         "    zapisz = function(args) table.insert(got, \"zapisz=\" .. args.value) end,\n"
@@ -74,8 +74,8 @@ const QString kExtension =
         "    wlacz = function(args) table.insert(got, `wlacz={args.value}/{args.id}`) end,\n"
         "    ocena = function(args) table.insert(got, \"ocena=\" .. args.value) end,\n"
         "}, { label = \"Kontrolki\", icon = \"sliders-horizontal\", panel = \"journal\" })\n"
-        "b.view(\"bok\", function(params) return b.ui.text(params.path or \"-\") end, nil, { panel = true })\n"
-        "b.view(\"lewy\", function(params) return b.ui.text(\"po lewej\") end, nil, { panel = \"sidebar\" })\n"
+        "brulion.view(\"bok\", function(params) return brulion.ui.text(params.path or \"-\") end, nil, { panel = true })\n"
+        "brulion.view(\"lewy\", function(params) return brulion.ui.text(\"po lewej\") end, nil, { panel = \"sidebar\" })\n"
         "```\n"_s;
 
 QString readFile(const QString &path)
@@ -219,7 +219,7 @@ private Q_SLOTS:
 
     void computedAgainWhenASettingChanges()
     {
-        // A macro that reads its extension's setting follows it (the settings dialog, b.setSetting).
+        // A macro that reads its extension's setting follows it (the settings dialog, brulion.setSetting).
         m_ext->approve(kPage);
         QCOMPARE(markdown::macroViewText(settled(span(u"jednostka"_s))), u"kg"_s);
         QVERIFY(m_ext->setSetting(u"pomiary"_s, u"jednostka"_s, u"lb"_s));

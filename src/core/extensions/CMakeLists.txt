@@ -39,7 +39,7 @@ qt_add_resources(brulion_core_extensions brulion_builtin_extensions
     BASE ${CMAKE_CURRENT_SOURCE_DIR}/builtin
     FILES ${_brulion_builtin_extensions})
 # The reference for writing extensions, for those who write them without the app's documentation
-# at hand: the AI assistant (b.data("reference")) and `brulion-cli extension docs`.
+# at hand: the AI assistant (brulion.data("reference")) and `brulion-cli extension docs`.
 qt_add_resources(brulion_core_extensions brulion_extensions_reference
     PREFIX /extensions
     BASE ${PROJECT_SOURCE_DIR}/docs

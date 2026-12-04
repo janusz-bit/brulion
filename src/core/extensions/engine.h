@@ -1,13 +1,13 @@
 #pragma once
 // The Luau engine of Brulion's extensions (docs/EXTENSIONS.md): one VM, every extension in an
-// environment of its own with its own read-only `b` table, compiled from source by the host
+// environment of its own with its own read-only `brulion` table, compiled from source by the host
 // (scripts never see a compiler or a bytecode loader), every call in a thread of its own.
 //
 //   Engine engine;
 //   engine.start(&host, Limits{});
 //   engine.load({u"silownia"_s, source, {u"read"_s, u"write"_s}, data});
 //   Result r = engine.runCommand(u"silownia"_s, u"start"_s, ctx);
-//   while (r.status == Status::Suspended)        // b.ask / b.choose / b.form: r.value = question
+//   while (r.status == Status::Suspended)        // brulion.ask / brulion.choose / brulion.form: r.value = question
 //       r = engine.resume(answerOf(r.value));     // QVariant() = cancelled (choose/form give nil)
 //   engine.render(u"silownia"_s, u"today"_s, params)          // a view: r.value = its node tree
 //   engine.act(u"silownia"_s, u"today"_s, u"addSet"_s, args)  // one of the view's actions
@@ -63,7 +63,7 @@ struct Limits
     qint64 memoryBytes = 64ll << 20; ///< the VM's heap; <= 0: no limit
 };
 
-/// A value of Extension::data that is a file (a resource): read when b.data() first asks for it —
+/// A value of Extension::data that is a file (a resource): read when brulion.data() first asks for it —
 /// a ".json" file parsed, any other as its text — and kept by the engine until dropData(). A
 /// catalog nobody opens (the gym's 880 exercises with their instructions: 5 MB once parsed) then
 /// costs nothing.
@@ -78,7 +78,7 @@ struct Extension
     QString id; ///< "silownia"
     QString source; ///< Luau source
     QStringList permissions; ///< "write" lets it change notes (reading is always allowed)
-    QVariantMap data;        ///< b.data(name): read-only data bundled with it (parsed JSON, or a DataFile)
+    QVariantMap data;        ///< brulion.data(name): read-only data bundled with it (parsed JSON, or a DataFile)
     QString name; ///< the name in error messages ("Licznik słów:14: …"); "" = the id
     /// Or, instead of `source`, the resource that holds it (UTF-8: a built-in's), read when it is
     /// loaded and let go — no text of it kept meanwhile ("": `source`). sourceBytes(), sourceText().
@@ -115,7 +115,7 @@ struct CommandInfo
 {
     QString extension;
     QString name; ///< the stable id within the extension ("start")
-    QString label; ///< the palette's label (b.command's meta.label), else the name
+    QString label; ///< the palette's label (brulion.command's meta.label), else the name
     bool needsBlock = false; ///< meta.block: it works on the block under the caret (ctx.block)
     bool palette = true; ///< meta.palette ~= false: the palette offers it (else only the app or a view runs it)
     /// meta.key: the keyboard shortcut it suggests ("Ctrl+Alt+W"; the app takes it only while no
@@ -131,14 +131,14 @@ struct ViewInfo
     QString extension;
     QString name;
     QStringList actions;
-    QString label; ///< b.view's meta.label: a view the palette offers; "" = none
+    QString label; ///< brulion.view's meta.label: a view the palette offers; "" = none
     QString icon; ///< meta.icon, an icon name of the app ("" = the extensions' own)
     /// meta.panel: a section of the side panel beside "page"s, "journal" days or "all" of them, or
     /// of the pages panel ("sidebar"); "" = none (docs/EXTENSIONS.md "View blocks and panels").
     QString panel;
 };
 
-/// A macro an extension offers (b.macro, docs/EXTENSIONS.md "Macros"): `{{ext:<extension>/<name> …}}`
+/// A macro an extension offers (brulion.macro, docs/EXTENSIONS.md "Macros"): `{{ext:<extension>/<name> …}}`
 /// in a note shows what it returns.
 struct MacroInfo {
     QString extension;
@@ -148,7 +148,7 @@ struct MacroInfo {
     QString example;       ///< meta.example: arguments to suggest ("Przysiad")
 };
 
-/// A variable an extension offers to templates (b.variable, docs/TEMPLATES.md "Variables of
+/// A variable an extension offers to templates (brulion.variable, docs/TEMPLATES.md "Variables of
 /// extensions"): `{{<extension>/<name> …}}` in a template is filled with what it returns.
 struct VariableInfo {
     QString extension;
@@ -157,7 +157,7 @@ struct VariableInfo {
     QStringList arguments;
 };
 
-/// One extension's overrides of the theme (b.app.theme), in the order the extensions set them.
+/// One extension's overrides of the theme (brulion.app.theme), in the order the extensions set them.
 struct ThemeInfo {
     QString extension;
     ThemeLayer layer;
@@ -166,12 +166,12 @@ struct ThemeInfo {
 /// What calls read of the notebook while a recording is on (Engine::startRecording): a macro is
 /// computed again when one of these changes.
 struct Reads {
-    QSet<QString> paths;     ///< the notes it read by name (b.read, b.page, b.lines, b.blocks({page}))
-    QSet<QString> names;     ///< names it read that are no note (b.read gave nil), folded (text::foldKey)
+    QSet<QString> paths;     ///< the notes it read by name (brulion.read, brulion.page, brulion.lines, brulion.blocks({page}))
+    QSet<QString> names;     ///< names it read that are no note (brulion.read gave nil), folded (text::foldKey)
     bool everything = false; ///< a query, a search, a list of pages or blocks, the revision: any note
 };
 
-/// A function an extension registered with b.on(event, fn) (docs/EXTENSIONS.md "Hooks").
+/// A function an extension registered with brulion.on(event, fn) (docs/EXTENSIONS.md "Hooks").
 struct HookInfo
 {
     int id = 0; ///< in the order of registration
@@ -186,18 +186,18 @@ struct QuestionLimits {
     static constexpr int title = 300;        ///< characters of a prompt's first line (the dialog's title)
     static constexpr int text = 10000;       ///< characters of the lines under it …
     static constexpr int lines = 200;        ///< … and lines
-    static constexpr int options = 500;      ///< b.choose: options
+    static constexpr int options = 500;      ///< brulion.choose: options
     static constexpr int option = 500;       ///< characters of one option
-    static constexpr int fields = 50;        ///< b.form: fields
+    static constexpr int fields = 50;        ///< brulion.form: fields
     static constexpr int label = 200;        ///< characters of a field's label, a setting's label
     static constexpr int value = 10000;      ///< characters of a text field's value
-    static constexpr int timerLabel = 100;   ///< b.timer's label
-    static constexpr int timerMessage = 300; ///< b.timer's message
-    static constexpr int notifyTitle = 80;   ///< b.notify's title
-    static constexpr int notifyText = 1000;  ///< b.notify's text
-    static constexpr int settings = 32;      ///< b.settings: fields
+    static constexpr int timerLabel = 100;   ///< brulion.timer's label
+    static constexpr int timerMessage = 300; ///< brulion.timer's message
+    static constexpr int notifyTitle = 80;   ///< brulion.notify's title
+    static constexpr int notifyText = 1000;  ///< brulion.notify's text
+    static constexpr int settings = 32;      ///< brulion.settings: fields
     static constexpr int settingText = 4000; ///< characters of a setting's text
-    static constexpr int requireDepth = 16;  ///< b.require inside b.require
+    static constexpr int requireDepth = 16;  ///< brulion.require inside brulion.require
 };
 
 class Engine
@@ -220,7 +220,7 @@ public:
     Result load(const Extension &extension);
     void unload(const QString &id);
     QStringList extensions() const;
-    /// Forgets the data files b.data() read (Extension::data's DataFile values): read again when
+    /// Forgets the data files brulion.data() read (Extension::data's DataFile values): read again when
     /// asked for next. The app calls it while it is away.
     void dropData() { m_dataFiles.clear(); }
     /// The data files held now (tests).
@@ -229,19 +229,20 @@ public:
     QList<CommandInfo> commands() const; ///< sorted by extension, then name
     QList<ViewInfo> views() const;
     bool isLoaded(const QString &id) const { return m_loaded.contains(id); }
-    /// The events b.on accepts.
+    /// The events brulion.on accepts.
     static QStringList hookEvents();
     /// The extension whose call executes now ("" when none): a host function knows whose call
     /// asks (the app: whose write a note's change is).
     QString runningExtension() const { return m_running ? m_runningExtension : QString(); }
-    /// The settings `extension` declared with b.settings, normalized: [{key, label, kind ("number" |
-    /// "text" | "toggle" | "choice"), value (the default), step, unit, options, placeholder,
-    /// description}]; [] when none.
+    /// The settings `extension` declared with brulion.settings, normalized: [{key, label, kind ("number" |
+    /// "text" | "toggle" | "choice" | "button" | "heading"), value (the default), step, unit, min?,
+    /// max?, options, placeholder, multiline, secret, command, button, icon, tone, description}]; []
+    /// when none. A button (it runs `command`) and a heading have no value.
     QVariantList settingsOf(const QString &extension) const;
-    /// Its settings as b.setting reads them: each declared one's stored value when it fits its
+    /// Its settings as brulion.setting reads them: each declared one's stored value when it fits its
     /// kind, else its default; values stored without a declaration as they are.
     QVariantMap settingValues(const QString &extension) const;
-    /// The extension pages b.require loaded for `extension` (their paths), in the order first
+    /// The extension pages brulion.require loaded for `extension` (their paths), in the order first
     /// required: when one of them changes, the extension has to load again.
     QStringList modulesOf(const QString &extension) const;
     /// The hooks of `event` ("" = all), in the order of registration.
@@ -256,7 +257,7 @@ public:
     Result resume(int call, const QVariant &answer);
     /// resume() of the newest call waiting on a question (ask / choose / form).
     Result resume(const QVariant &answer);
-    /// Runs `code` in the environment of the loaded extension `extension` (its globals, its `b`,
+    /// Runs `code` in the environment of the loaded extension `extension` (its globals, its `brulion`,
     /// its permissions): an expression gives its value ("1 + 1" → 2), statements run as written.
     /// `name` names the code in errors ("console:1: …"). The console and "Run Luau block".
     Result evaluate(const QString &extension, const QString &code, const QString &name);
@@ -268,18 +269,18 @@ public:
     void cancel(int call); ///< drops a waiting call
     void cancel(); ///< drops the newest call waiting on a question, if any
 
-    // ---- The app (b.app; docs/EXTENSIONS.md "The app (`b.app`)") -------------------------------
-    /// The UI items extensions contributed (b.app.contribute) to `slot` ("" = every slot), by
+    // ---- The app (brulion.app; docs/EXTENSIONS.md "The app (`brulion.app`)") -------------------------------
+    /// The UI items extensions contributed (brulion.app.contribute) to `slot` ("" = every slot), by
     /// their `order`, then in the order contributed. Dropped with their extension.
     QList<Contribution> contributions(const QString &slot = QString()) const;
     /// The extensions' overrides of the theme, the first set first (a later one wins per token).
     QList<ThemeInfo> themes() const;
-    /// The input rules extensions declared (b.app.inputRule), the first declared first.
+    /// The input rules extensions declared (brulion.app.inputRule), the first declared first.
     QList<InputRule> inputRules() const { return m_inputRules; }
-    /// The styles of blocks by tag extensions declared (b.app.tagStyle), the first declared first
+    /// The styles of blocks by tag extensions declared (brulion.app.tagStyle), the first declared first
     /// (a later one wins a tag).
     QList<TagStyle> tagStyles() const { return m_tagStyles; }
-    /// The built-in views extensions replaced (b.app.replaceView), the first declared first.
+    /// The built-in views extensions replaced (brulion.app.replaceView), the first declared first.
     QList<ViewReplacement> viewReplacements() const { return m_viewReplacements; }
     /// What the app shows for the built-in view `builtin`: the last replacement declared for it
     /// whose extension has its view; none — the built-in view — otherwise.
@@ -296,7 +297,7 @@ public:
     QList<VariableInfo> variables() const;
     /// Runs the macro `extension`/`name` with `ctx` ({args, text, page, path, date?}) within
     /// `timeoutMs` (≤ the engine's own limit): its value as returned (extensions/macros.h shapes
-    /// it). It cannot wait (a question or b.ai is an error) nor write (b.write … are refused).
+    /// it). It cannot wait (a question or brulion.ai is an error) nor write (brulion.write … are refused).
     Result runMacro(const QString &extension, const QString &name, const QVariantMap &ctx, int timeoutMs);
     /// The same for a template variable ({args, text, page, path, date, template}).
     Result runVariable(const QString &extension, const QString &name, const QVariantMap &ctx, int timeoutMs);
@@ -318,7 +319,7 @@ private:
         QString key;   // a command's meta.key
         bool chat = false;
     };
-    /// A macro or a template variable (b.macro, b.variable).
+    /// A macro or a template variable (brulion.macro, brulion.variable).
     struct MacroEntry {
         QString extension;
         int ref = 0;
@@ -338,8 +339,8 @@ private:
         QStringList permissions;
         QVariantMap data;
         QString name; // as errors name it: Extension::name, else the id
-        QVariantList settings;          // declared with b.settings (settingsOf())
-        QStringList modules;            // the pages b.require loaded, by path, in order
+        QVariantList settings;          // declared with brulion.settings (settingsOf())
+        QStringList modules;            // the pages brulion.require loaded, by path, in order
         QHash<QString, int> moduleRefs; // path → registry ref of the module's value
         QStringList requiring;          // the modules whose code runs now (a cycle is an error)
     };
@@ -348,7 +349,7 @@ private:
     static void interrupt(lua_State *L, int gc);
     static Engine *self(lua_State *L);
 
-    // The `b` API: each is a thin lua_CFunction around an implementation returning the number of
+    // The `brulion` API: each is a thin lua_CFunction around an implementation returning the number of
     // results or -1 after pushing an error message (errors are longjmp: no C++ object may be
     // alive when the error is raised, so the wrappers raise it after the implementation returned).
     static int apiCommand(lua_State *L);
@@ -416,7 +417,7 @@ private:
     static int apiSetSetting(lua_State *L);
     static int apiStopTimer(lua_State *L);
     static int apiNotify(lua_State *L);
-    static int apiApp(lua_State *L); // b.app.state … b.app.toast: upvalues (extension, operation)
+    static int apiApp(lua_State *L); // brulion.app.state … brulion.app.toast: upvalues (extension, operation)
     static int apiAppTheme(lua_State *L);
     static int apiAppContribute(lua_State *L);
     static int apiAppRemove(lua_State *L);
@@ -474,13 +475,13 @@ private:
     int replaceLineImpl(lua_State *L);
     int insertLineImpl(lua_State *L);
     int removeLineImpl(lua_State *L);
-    /// b.macro / b.variable (`variable`): registers fn with its meta.
+    /// brulion.macro / brulion.variable (`variable`): registers fn with its meta.
     int contributionImpl(lua_State *L, bool variable);
     /// A macro's or a variable's call: no waiting, no writes, `timeoutMs` at most.
     Result runContribution(bool variable, const QString &extension, const QString &name, const QVariantMap &ctx,
                            int timeoutMs);
     void dropContributions(const QString &extension);
-    /// While recording: a note read by its name (b.read, b.page, b.lines, b.blocks({page})).
+    /// While recording: a note read by its name (brulion.read, brulion.page, brulion.lines, brulion.blocks({page})).
     void noteRead(const QString &page);
     /// While recording: a read that any note may change (a query, a search, the list of pages).
     void noteReadAll()
@@ -503,7 +504,7 @@ private:
     int appInputRuleImpl(lua_State *L);
     int appTagStyleImpl(lua_State *L);
     int appReplaceViewImpl(lua_State *L);
-    /// b.app.remove("inputRule" | "tagStyle" | "replaceView", key?): the extension's rules, styles
+    /// brulion.app.remove("inputRule" | "tagStyle" | "replaceView", key?): the extension's rules, styles
     /// or replaced views taken away.
     int appRemoveDeclarationImpl(lua_State *L, const QString &extension, const QString &kind, const QString &key);
     /// False, its error raised, when `extension` may not change the app now: no permission "app",
@@ -559,13 +560,13 @@ private:
     QString m_askingKind;
     QMap<int, Waiting> m_waiting; // by call id
     int m_nextCall = 1;
-    int m_aiFactoryRef = 0; // the b.ai wrapper's factory (a prelude)
+    int m_aiFactoryRef = 0; // the brulion.ai wrapper's factory (a prelude)
     QHash<QString, MacroEntry> m_macros; // "extension/name"
     QHash<QString, MacroEntry> m_variables;
     Reads *m_reads = nullptr; // a recording is on (startRecording)
     Reads m_recorded;
     bool m_noWrites = false;                 // a macro's or a variable's call runs: writes are refused
-    int m_requireFactoryRef = 0;             // the b.require wrapper's factory (a prelude)
+    int m_requireFactoryRef = 0;             // the brulion.require wrapper's factory (a prelude)
     bool m_loading = false;                  // load(): what the top level returns is no result (a library's table)
     QHash<QString, QByteArray> m_moduleCode; // a module's bytecode by its hash (compiled once)
     QList<Contribution> m_contributions;     // in the order contributed

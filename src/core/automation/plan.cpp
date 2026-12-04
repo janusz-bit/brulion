@@ -406,7 +406,7 @@ Plan plan(const Request &request, Vault &vault, const VaultIndex &index, const C
         if (url.isEmpty())
             return failed(out, u"missing_parameter"_s, u"url"_s);
         out.route = {{u"view"_s, u"settings"_s},
-                     {u"section"_s, u"extensions"_s},
+                     {u"section"_s, u"ai"_s},
                      {u"pairUrl"_s, url.left(2000)},
                      {u"pairCode"_s, request.value({u"code"}).trimmed().left(64)}};
         return out;

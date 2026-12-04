@@ -47,7 +47,7 @@ Brulion aktualisiert die Dokumentation zusammen mit der App: Neue Seiten kommen 
 - [[Erweiterungen|Erweiterungen]] — eigene Befehle, Ansichten und Reaktionen in Luau, im Notizbuch geschrieben; die Luau-Konsole.
 - [[Erweiterungs-API|Erweiterungs-API]] — jede Funktion, die dein Code aufrufen kann: Notizen lesen und ändern, Ansichten, Fragen, Grenzen und Fehlermeldungen.
 - [[Rezepte für Erweiterungen|Rezepte für Erweiterungen]] — fertige Befehle, Ansichten und Reaktionen zum Kopieren.
-- [[KI|KI]] — der KI-Assistent und `b.ai`: Claude, OpenAI-kompatible APIs oder dein eigener Server, auch auf dem Telefon.
+- [[KI|KI]] — der KI-Assistent und `brulion.ai`: Claude, OpenAI-kompatible APIs oder dein eigener Server, auch auf dem Telefon.
 - [[Code-Modus|Code-Modus]] — Projekte und Threads von KI-Agenten, wie in T3 Code: Worktrees, Änderungen, ein Terminal, Pull Requests.
 
 ## Praktisches

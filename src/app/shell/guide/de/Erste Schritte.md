@@ -87,7 +87,7 @@ dark:
 ```
 ````
 
-Bearbeite die Seite, und das Design folgt sofort. Eine Zeile, die Brulion nicht verwenden kann — ein falsch geschriebener Name, eine Farbe, die keine ist, eine Schrift, die dieses Gerät nicht hat —, wird weggelassen, und der Rest gilt; ein dezenter Hinweis unten auf der Seite sagt, welche Zeile und warum. **Aussehen als Designseite speichern** schreibt dein aktuelles Aussehen in eine neue Seite: Um ein Design zu teilen, kopiere die Datei seiner Seite in ein anderes Notizbuch oder verschicke sie. Die Namen der Farben sind die von [[Erweiterungs-API#Die App|b.app.theme]].
+Bearbeite die Seite, und das Design folgt sofort. Eine Zeile, die Brulion nicht verwenden kann — ein falsch geschriebener Name, eine Farbe, die keine ist, eine Schrift, die dieses Gerät nicht hat —, wird weggelassen, und der Rest gilt; ein dezenter Hinweis unten auf der Seite sagt, welche Zeile und warum. **Aussehen als Designseite speichern** schreibt dein aktuelles Aussehen in eine neue Seite: Um ein Design zu teilen, kopiere die Datei seiner Seite in ein anderes Notizbuch oder verschicke sie. Die Namen der Farben sind die von [[Erweiterungs-API#Die App|brulion.app.theme]].
 
 Auf einem Computer verläuft unten im Fenster eine dünne **Statusleiste**: links der Synchronisierungsstatus (grünes „synchronisiert“; ein Klick öffnet die Synchronisierungszentrale), rechts der bearbeitete Block („Block 3 von 12“), die Wortanzahl und die Taste der Befehlspalette.
 

@@ -8,7 +8,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/** The ends of extensions' timers (b.timer) armed apart from the reminders: what stays armed. */
+/** The ends of extensions' timers (brulion.timer) armed apart from the reminders: what stays armed. */
 class TimerAlarmsTest {
   private val now = 1_792_000_000_000L
 

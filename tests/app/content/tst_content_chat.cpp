@@ -611,7 +611,7 @@ private Q_SLOTS:
         QVERIFY(ext->chatQuestion(a).value(u"title"_s).toString().contains(u"- mleko"_s));
         // A command's question meanwhile is shown first; the turns' wait.
         const int before = ext->chatQuestionSerial();
-        ext->evaluate(u"b.ask(\"Imię?\")"_s);
+        ext->evaluate(u"brulion.ask(\"Imię?\")"_s);
         QCOMPARE(ext->questionKind(), u"ask"_s);
         QCOMPARE(ext->questionChat(), QString());
         QVERIFY(ext->chatQuestionSerial() > before);
@@ -1025,17 +1025,17 @@ private Q_SLOTS:
         shell::WorkspaceExtensions *ext = ws->extensions();
         const QString page = u"Rozszerzenia/Echo.md"_s;
         QVERIFY(ws->write(
-                page, u"---\ntags: [extension]\npermissions: [write]\n---\n```luau\nb.command(\"echo\", function(ctx)\n"
+                page, u"---\ntags: [extension]\npermissions: [write]\n---\n```luau\nbrulion.command(\"echo\", function(ctx)\n"
                       "    local last = ctx.messages[#ctx.messages]\n"
-                      "    b.appendToPage(\"Echo dziennik\", \"- \" .. last.content)\n"
+                      "    brulion.appendToPage(\"Echo dziennik\", \"- \" .. last.content)\n"
                       "    return `Echo: {last.content} ({#ctx.messages}, {ctx.omitted})`\n"
                       "end, { label = \"Echo\", chat = true })\n```\n"_s));
         // Another extension hears what the partner writes, with its name (docs/EXTENSIONS.md "Hooks").
         const QString listener = u"Rozszerzenia/Słuchacz.md"_s;
         QVERIFY(ws->write(listener, u"---\ntags: [extension]\npermissions: [write]\n---\n```luau\n"
-                                    "b.on(\"change\", function(e)\n"
+                                    "brulion.on(\"change\", function(e)\n"
                                     "    if table.find(e.pages, \"Echo dziennik\") then\n"
-                                    "        b.appendToPage(\"Słyszane\", \"- \" .. table.concat(e.by, \",\"))\n"
+                                    "        brulion.appendToPage(\"Słyszane\", \"- \" .. table.concat(e.by, \",\"))\n"
                                     "    end\n"
                                     "end)\n```\n"_s));
         QTRY_COMPARE(ext->pageState(page), u"approval"_s);

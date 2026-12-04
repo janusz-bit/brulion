@@ -452,7 +452,7 @@ int main(int argc, char *argv[])
             u"file"_s);
     const QCommandLineOption asAppOpt(
             u"as-app"_s,
-            u"Tell the assistant the model as the app does (b.aiModel()): a small model on the device that was not "
+            u"Tell the assistant the model as the app does (brulion.aiModel()): a small model on the device that was not "
             "trained on the assistant gets fewer tools and shorter results. Without it every model gets the tools "
             "and instructions of a provider on the network (what the training data are written with)."_s);
     parser.addOptions({tasksOpt,       notebooksOpt, filterOpt,  solutionOpt, modelOpt,     serverOpt,

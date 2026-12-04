@@ -55,13 +55,13 @@ const QString kJournal = u"journals/2026-11-14.md"_s;
 /// has a command that writes another page.
 const QString kCounter = u"---\ntags: [extension]\npermissions: [write]\n---\n```luau\n"
                          "local n = 0\n"
-                         "b.on(\"change\", function(e)\n"
+                         "brulion.on(\"change\", function(e)\n"
                          "    n += 1\n"
-                         "    b.write(\"Licznik\", `zmiany: {n} ({table.concat(e.pages, \", \")})\\n`)\n"
+                         "    brulion.write(\"Licznik\", `zmiany: {n} ({table.concat(e.pages, \", \")})\\n`)\n"
                          "end)\n"
-                         "b.command(\"pisz\", function(ctx)\n"
-                         "    b.write(\"Z polecenia\", \"pisze polecenie\\n\")\n"
-                         "    b.appendToJournal(b.today(), \"- wpis polecenia\")\n"
+                         "brulion.command(\"pisz\", function(ctx)\n"
+                         "    brulion.write(\"Z polecenia\", \"pisze polecenie\\n\")\n"
+                         "    brulion.appendToJournal(brulion.today(), \"- wpis polecenia\")\n"
                          "    return \"napisane\"\n"
                          "end)\n```\n"_s;
 
@@ -73,19 +73,19 @@ const QString kCounter = u"---\ntags: [extension]\npermissions: [write]\n---\n``
 // is written in its last line.
 const QString kFields = u"---\ntags: [extension]\n---\n```luau\n"
                         "local state = { note = \"\", day = \"\", level = 0, grade = \"\" }\n"
-                        "b.view(\"pola\", function(params)\n"
-                        "    return b.ui.column({\n"
-                        "        b.ui.markdown(\"**duże**\", { size = \"large\", align = \"center\" }),\n"
-                        "        b.ui.chart({ kind = \"bar\", title = \"Waga\", labels = { \"pn\", \"wt\" }, series = { { name = \"kg\", values = { 80, nil } } } }),\n"
-                        "        b.ui.row({\n"
-                        "            b.ui.button(\"Dobrze\", \"grade\", { g = \"good\" }, { key = \"G\" }),\n"
-                        "            b.ui.open(\"Lista\", \"lista\", { tag = \"a\" }, { key = \"l\" }),\n"
+                        "brulion.view(\"pola\", function(params)\n"
+                        "    return brulion.ui.column({\n"
+                        "        brulion.ui.markdown(\"**duże**\", { size = \"large\", align = \"center\" }),\n"
+                        "        brulion.ui.chart({ kind = \"bar\", title = \"Waga\", labels = { \"pn\", \"wt\" }, series = { { name = \"kg\", values = { 80, nil } } } }),\n"
+                        "        brulion.ui.row({\n"
+                        "            brulion.ui.button(\"Dobrze\", \"grade\", { g = \"good\" }, { key = \"G\" }),\n"
+                        "            brulion.ui.open(\"Lista\", \"lista\", { tag = \"a\" }, { key = \"l\" }),\n"
                         "        }),\n"
-                        "        b.ui.button(\"Znowu\", \"grade\", { g = \"again\" }, { key = \"1\" }),\n"
-                        "        b.ui.input({ placeholder = \"Notatka\", action = \"note\" }),\n"
-                        "        b.ui.date({ value = state.day, action = \"day\" }),\n"
-                        "        b.ui.slider({ value = state.level, min = 0, max = 10, step = 2.5, action = \"level\" }),\n"
-                        "        b.ui.text(`{state.grade}|{utf8.len(state.note)}|{state.day}|{state.level}`),\n"
+                        "        brulion.ui.button(\"Znowu\", \"grade\", { g = \"again\" }, { key = \"1\" }),\n"
+                        "        brulion.ui.input({ placeholder = \"Notatka\", action = \"note\" }),\n"
+                        "        brulion.ui.date({ value = state.day, action = \"day\" }),\n"
+                        "        brulion.ui.slider({ value = state.level, min = 0, max = 10, step = 2.5, action = \"level\" }),\n"
+                        "        brulion.ui.text(`{state.grade}|{utf8.len(state.note)}|{state.day}|{state.level}`),\n"
                         "    })\n"
                         "end, {\n"
                         "    grade = function(a) state.grade = a.g end,\n"
@@ -95,42 +95,42 @@ const QString kFields = u"---\ntags: [extension]\n---\n```luau\n"
                         "})\n"
                         "```\n"_s;
 
-// A page's own parts (b.ui.header, tabs, timer) as the model gives them.
+// A page's own parts (brulion.ui.header, tabs, timer) as the model gives them.
 const QString kParts =
         u"---\ntags: [extension]\n---\n```luau\n"
-        "b.view(\"czesci\", function(params)\n"
-        "    return b.ui.column({\n"
-        "        b.ui.header(\"Siłownia\", { text = \"Treningi\", button = b.ui.run(\"Zacznij\", \"przerwa\", { icon = "
+        "brulion.view(\"czesci\", function(params)\n"
+        "    return brulion.ui.column({\n"
+        "        brulion.ui.header(\"Siłownia\", { text = \"Treningi\", button = brulion.ui.run(\"Zacznij\", \"przerwa\", { icon = "
         "\"timer\" }) }),\n"
-        "        b.ui.tabs({ { label = \"Dziś\", view = \"czesci\", icon = \"dumbbell\" }, { label = \"Postęp\", view "
+        "        brulion.ui.tabs({ { label = \"Dziś\", view = \"czesci\", icon = \"dumbbell\" }, { label = \"Postęp\", view "
         "= \"postep\", params = { weeks = 12 } } }, { label = \"Widoki\" }),\n"
-        "        b.ui.tabs({ { label = \"Tagi\", view = \"czesci\", params = { group = \"tag\" } }, { label = "
+        "        brulion.ui.tabs({ { label = \"Tagi\", view = \"czesci\", params = { group = \"tag\" } }, { label = "
         "\"Strony\", view = \"czesci\", params = { group = \"page\" }, selected = true } }),\n"
-        "        b.ui.timer({ stop = \"Pomiń\" }),\n"
-        "        b.ui.pager(\"listopad 2026\", { previous = { label = \"Poprzedni miesiąc\", params = { month = "
+        "        brulion.ui.timer({ stop = \"Pomiń\" }),\n"
+        "        brulion.ui.pager(\"listopad 2026\", { previous = { label = \"Poprzedni miesiąc\", params = { month = "
         "\"2026-10\" } },\n"
         "                                     next = { label = \"Następny miesiąc\", params = { month = \"2026-12\" } "
         "} }),\n"
         "    })\n"
         "end)\n"
-        "b.command(\"przerwa\", function(ctx) b.timer(90, { label = \"Przerwa\" }) end)\n"
+        "brulion.command(\"przerwa\", function(ctx) brulion.timer(90, { label = \"Przerwa\" }) end)\n"
         "```\n"_s;
 
 const QString kNodes = u"---\ntags: [extension]\n---\n```luau\n"
                        "local marks = { [\"dziś\"] = \"skipped\" }\n"
-                       "b.command(\"echo\", function(ctx)\n"
+                       "brulion.command(\"echo\", function(ctx)\n"
                        "    local n = 0\n"
                        "    for _ in ctx.args do n += 1 end\n"
                        "    return { message = `słowo: {ctx.args.word or \"-\"} ({n})`, tone = \"success\",\n"
                        "             button = { label = \"Jeszcze\", command = \"echo\", args = { word = \"żółw\" } } }\n"
                        "end)\n"
-                       "b.command(\"strona\", function(ctx)\n"
+                       "brulion.command(\"strona\", function(ctx)\n"
                        "    return { message = \"Gotowe\", tone = \"info\", button = { label = \"Otwórz\", page = \"Żółwie\" } }\n"
                        "end)\n"
-                       "b.command(\"blad\", function(ctx) return { message = \"Źle\", tone = \"error\" } end)\n"
-                       "b.command(\"cisza\", function(ctx) return { tone = \"error\" } end)\n"
-                       "b.command(\"formularz\", function(ctx)\n"
-                       "    local a = b.form(\"Nowy nawyk\", {\n"
+                       "brulion.command(\"blad\", function(ctx) return { message = \"Źle\", tone = \"error\" } end)\n"
+                       "brulion.command(\"cisza\", function(ctx) return { tone = \"error\" } end)\n"
+                       "brulion.command(\"formularz\", function(ctx)\n"
+                       "    local a = brulion.form(\"Nowy nawyk\", {\n"
                        "        { key = \"ile\", label = \"Ile\", value = 2 },\n"
                        "        { key = \"nazwa\", label = \"Nazwa\", kind = \"text\", value = \"Żółć\", placeholder = \"np. Czytanie\" },\n"
                        "    })\n"
@@ -146,21 +146,21 @@ const QString kNodes = u"---\ntags: [extension]\n---\n```luau\n"
                        "        { label = \"Definicja\", page = \"Nawyki\", line = 3 },\n"
                        "    }\n"
                        "end\n"
-                       "b.view(\"widok\", function(params)\n"
-                       "    if params.pusto then return b.ui.empty(\"Pusto\", \"Nic tu nie ma\", \"flame\") end\n"
+                       "brulion.view(\"widok\", function(params)\n"
+                       "    if params.pusto then return brulion.ui.empty(\"Pusto\", \"Nic tu nie ma\", \"flame\") end\n"
                        "    local state = marks[\"dziś\"]\n"
                        "    local checked = if state == \"done\" then true elseif state == \"skipped\" then \"skipped\" else false\n"
-                       "    return b.ui.column({\n"
-                       "        b.ui.text(\"Seria: 3 dni\", { icon = \"flame\", tone = \"success\" }),\n"
-                       "        b.ui.card({\n"
-                       "            b.ui.row({\n"
-                       "                b.ui.check(checked, \"ustaw\", { day = \"dziś\", state = \"done\" }, { menu = menu(\"dziś\"), label = \"Medytacja\" }),\n"
-                       "                b.ui.text(\"Medytacja\"),\n"
-                       "                b.ui.text(\"źle\", { tone = \"danger\" }),\n"
-                       "                b.ui.menu(menu(\"dziś\"), \"Więcej\"),\n"
+                       "    return brulion.ui.column({\n"
+                       "        brulion.ui.text(\"Seria: 3 dni\", { icon = \"flame\", tone = \"success\" }),\n"
+                       "        brulion.ui.card({\n"
+                       "            brulion.ui.row({\n"
+                       "                brulion.ui.check(checked, \"ustaw\", { day = \"dziś\", state = \"done\" }, { menu = menu(\"dziś\"), label = \"Medytacja\" }),\n"
+                       "                brulion.ui.text(\"Medytacja\"),\n"
+                       "                brulion.ui.text(\"źle\", { tone = \"danger\" }),\n"
+                       "                brulion.ui.menu(menu(\"dziś\"), \"Więcej\"),\n"
                        "            }),\n"
-                       "            b.ui.link(\"Nawyki\", \"Definicja\", 3),\n"
-                       "            b.ui.month({ month = \"2026-11\", label = \"listopad 2026\", days = {\n"
+                       "            brulion.ui.link(\"Nawyki\", \"Definicja\", 3),\n"
+                       "            brulion.ui.month({ month = \"2026-11\", label = \"listopad 2026\", days = {\n"
                        "                [\"2026-11-02\"] = { state = marks[\"2026-11-02\"] or \"missed\", action = \"ustaw\",\n"
                        "                                     args = { day = \"2026-11-02\", state = \"done\" }, menu = menu(\"2026-11-02\") },\n"
                        "                [\"2026-11-14\"] = { state = \"due\", action = \"ustaw\", args = { day = \"2026-11-14\", state = \"done\" } },\n"
@@ -168,9 +168,9 @@ const QString kNodes = u"---\ntags: [extension]\n---\n```luau\n"
                        "                [\"2026-11-21\"] = { state = \"cokolwiek\" },\n"
                        "            } }),\n"
                        "        }),\n"
-                       "        b.ui.card({ b.ui.text(\"sama\") }),\n"
-                       "        b.ui.month({ month = \"bzdura\", days = {} }),\n"
-                       "        b.ui.menu(menu(\"dziś\")),\n"
+                       "        brulion.ui.card({ brulion.ui.text(\"sama\") }),\n"
+                       "        brulion.ui.month({ month = \"bzdura\", days = {} }),\n"
+                       "        brulion.ui.menu(menu(\"dziś\")),\n"
                        "    })\n"
                        "end, {\n"
                        "    ustaw = function(args)\n"
@@ -246,7 +246,7 @@ QString controlRole(const ExtensionControlsModel *controls, int i, int role)
     return controls ? controls->data(controls->index(i), role).toString() : QString();
 }
 
-/// What shows a view's pictures (b.ui.pictures) in place of the Workspace: the notebook's files
+/// What shows a view's pictures (brulion.ui.pictures) in place of the Workspace: the notebook's files
 /// under `dir`, the pictures from the internet as `web` says (an address it has not: "ask"); a
 /// "Show" (loadWebPicture) is remembered in `asked` and makes it "loading".
 class PictureHost : public brulion::EditorHost {
@@ -404,7 +404,7 @@ class TestShellExtensions : public QObject {
             m_ext->approve(kFolder + u'/' + file);
     }
 
-    /// The code the samples share (b.require("Wspólne funkcje")): approved first, as their user
+    /// The code the samples share (brulion.require("Wspólne funkcje")): approved first, as their user
     /// would, else they wait with it.
     void approveShared() { m_ext->approve(page(u"Wspólne funkcje"_s)); }
 
@@ -463,7 +463,7 @@ private Q_SLOTS:
             QCOMPARE(m_ext->pageState(kFolder + u'/' + file), u"approval"_s);
         QVERIFY(m_ext->commands().isEmpty());
         QVERIFY(m_ext->views().isEmpty());
-        // One approved: it waits still, for the code it shares (b.require) — approved too, it runs;
+        // One approved: it waits still, for the code it shares (brulion.require) — approved too, it runs;
         // the others still wait.
         m_ext->approve(page(u"Licznik słów"_s));
         QCOMPARE(m_ext->pageState(page(u"Licznik słów"_s)), u"error"_s);
@@ -547,7 +547,7 @@ private Q_SLOTS:
 
     void aModelOnTheDeviceAndPictures()
     {
-        // b.ai with the provider "local": the request goes to the app's model on the device, a
+        // brulion.ai with the provider "local": the request goes to the app's model on the device, a
         // picture it names is loaded by the app first.
         struct Device : ai::LocalBackend {
             QList<ai::Request> requests;
@@ -578,7 +578,7 @@ private Q_SLOTS:
         m_ext->setAi(local);
         m_ext->setLocalAi(&device);
 
-        m_ext->evaluate(u"return b.ai({ prompt = \"Co to?\", images = { \"paragon.jpg\" } })"_s);
+        m_ext->evaluate(u"return brulion.ai({ prompt = \"Co to?\", images = { \"paragon.jpg\" } })"_s);
         QTRY_COMPARE(consoleLines(u"Na zdjęciu jest paragon."_s), 1);
         QCOMPARE(m_ext->aiPending(), 0);
         QCOMPARE(asked, QStringList{u"paragon.jpg"_s});
@@ -588,7 +588,7 @@ private Q_SLOTS:
         QCOMPARE(device.requests[0].messages[0].content, u"Co to?"_s);
         QCOMPARE(device.requests[0].messages[0].images, (QList<ai::Image>{{"JPEG of the receipt", u"image/jpeg"_s}}));
         // A picture the notebook does not have: the script gets the error, nothing is asked.
-        m_ext->evaluate(u"return b.ai({ prompt = \"A to?\", images = { \"brak.png\" } })"_s);
+        m_ext->evaluate(u"return brulion.ai({ prompt = \"A to?\", images = { \"brak.png\" } })"_s);
         QTRY_COMPARE(consoleLines(u"the picture \"brak.png\": no such picture in the notebook"_s), 1);
         QCOMPARE(device.requests.size(), 1);
         // "Check" in the settings asks the same model.
@@ -602,7 +602,7 @@ private Q_SLOTS:
         QCOMPARE(device.requests[1].effort, u"low"_s); // no thinking over "Say OK."
         // Without a model runner in the app (a build without one): the request is refused.
         m_ext->setLocalAi(nullptr);
-        m_ext->evaluate(u"return b.ai(\"x\")"_s);
+        m_ext->evaluate(u"return brulion.ai(\"x\")"_s);
         QTRY_COMPARE(consoleLines(u"runs no model on the device"_s), 1);
     }
 
@@ -630,7 +630,7 @@ private Q_SLOTS:
                  qPrintable(m_messages[0]));
         tree = m_ext->render(u"przeglad-zadan"_s, u"przeglad"_s, {}, &error);
         QCOMPARE(textsOf(tree, u"heading"_s).first(), u"Zaległe (1)"_s);
-        // A view with params, as a b.ui.open node gives them.
+        // A view with params, as a brulion.ui.open node gives them.
         tree = m_ext->render(u"wydatki"_s, u"miesiac"_s, {{u"month"_s, u"2026-10"_s}}, &error);
         QVERIFY2(error.isEmpty(), qPrintable(error));
         QCOMPARE(textsOf(tree, u"heading"_s), QStringList{u"Wydatki: październik 2026"_s});
@@ -702,7 +702,7 @@ private Q_SLOTS:
         QString typed = approved; // what somebody is typing here: the page's text, not its code
         typed.replace(u"It only reads: no permissions."_s, u"Tylko czyta: żadnych uprawnień."_s);
         QString arrived = approved; // what arrives: other code
-        arrived.replace(u"b.ui.heading(`Broken links: "_s, u"b.ui.heading(`Stolen: "_s);
+        arrived.replace(u"brulion.ui.heading(`Broken links: "_s, u"brulion.ui.heading(`Stolen: "_s);
         QString merged = arrived;
         merged.replace(u"It only reads: no permissions."_s, u"Tylko czyta: żadnych uprawnień."_s);
         QVERIFY(typed != approved && arrived != approved && merged != arrived);
@@ -738,7 +738,7 @@ private Q_SLOTS:
         QCOMPARE(m_ext->pageState(path), u"running"_s);
         // (Saved again before the first save was looked at: one edit after the other, both here.)
         QString code = text;
-        code.replace(u"b.ui.heading(`Broken links: "_s, u"b.ui.heading(`Zerwane: "_s);
+        code.replace(u"brulion.ui.heading(`Broken links: "_s, u"brulion.ui.heading(`Zerwane: "_s);
         QVERIFY(editorSaves(path, code));
         QTRY_COMPARE(textsOf(m_ext->render(u"link-check"_s, u"broken"_s, {}, &error), u"heading"_s),
                      QStringList{u"Zerwane: 4"_s});
@@ -749,12 +749,12 @@ private Q_SLOTS:
         QVERIFY(editorSaves(path, text));
         QTest::qWait(20);
         code = text;
-        code.replace(u"b.ui.heading(`Zerwane: "_s, u"b.ui.heading(`Urwane: "_s);
+        code.replace(u"brulion.ui.heading(`Zerwane: "_s, u"brulion.ui.heading(`Urwane: "_s);
         QVERIFY(editorSaves(path, code));
         QTRY_COMPARE(textsOf(m_ext->render(u"link-check"_s, u"broken"_s, {}, &error), u"heading"_s),
                      QStringList{u"Urwane: 4"_s});
         QCOMPARE(m_ext->pageState(path), u"running"_s);
-        code.replace(u"b.ui.heading(`Urwane: "_s, u"b.ui.heading(`Zerwane: "_s);
+        code.replace(u"brulion.ui.heading(`Urwane: "_s, u"brulion.ui.heading(`Zerwane: "_s);
         text = code;
         text.replace(u"Tylko czyta: nie ma uprawnień."_s, u"Tylko czyta: żadnych uprawnień."_s);
         QVERIFY(editorSaves(path, text));
@@ -769,14 +769,14 @@ private Q_SLOTS:
         QCOMPARE(m_ext->pageState(path), u"running"_s);
         // (Saved before the text that arrived was looked at, as a save that finds it does.)
         QString again = synced;
-        again.replace(u"b.ui.heading(`Zerwane: "_s, u"b.ui.heading(`Brak stron: "_s);
+        again.replace(u"brulion.ui.heading(`Zerwane: "_s, u"brulion.ui.heading(`Brak stron: "_s);
         QVERIFY(editorSaves(path, again));
         QTRY_COMPARE(textsOf(m_ext->render(u"link-check"_s, u"broken"_s, {}, &error), u"heading"_s),
                      QStringList{u"Brak stron: 4"_s});
         // A save that does not say over which text it was made (Workspace::write: a task ticked
         // in the agenda) changes no code; when it does, it waits.
         QString blind = again;
-        blind.replace(u"b.ui.heading(`Brak stron: "_s, u"b.ui.heading(`Na ślepo: "_s);
+        blind.replace(u"brulion.ui.heading(`Brak stron: "_s, u"brulion.ui.heading(`Na ślepo: "_s);
         m_ext->savedByEditor(path, blind);
         QVERIFY(m_vault->writeText(path, blind, ChangeSource::User));
         QTRY_COMPARE(m_ext->pageState(path), u"approval"_s);
@@ -816,8 +816,8 @@ private Q_SLOTS:
                  QStringList{u"Broken links: 4"_s});
         // This device's editor changes the code: it stays approved and runs at once.
         QString code = disk(path);
-        QVERIFY(code.contains(u"b.ui.heading(`Broken links: "_s));
-        code.replace(u"b.ui.heading(`Broken links: "_s, u"b.ui.heading(`Missing pages: "_s);
+        QVERIFY(code.contains(u"brulion.ui.heading(`Broken links: "_s));
+        code.replace(u"brulion.ui.heading(`Broken links: "_s, u"brulion.ui.heading(`Missing pages: "_s);
         QVERIFY(editorSaves(path, code));
         QTRY_COMPARE(textsOf(m_ext->render(u"link-check"_s, u"broken"_s, {}, &error), u"heading"_s),
                      QStringList{u"Missing pages: 4"_s});
@@ -970,7 +970,7 @@ private Q_SLOTS:
         QTRY_COMPARE(lineResets.count(), 1);
         QVERIFY(!lineKinds(model).contains(u"row"_s));
 
-        // The add-set form (b.form) takes the same numbers and steps onto the grid as well.
+        // The add-set form (brulion.form) takes the same numbers and steps onto the grid as well.
         m_ext->runCommand(u"silownia"_s, u"add-set"_s, kJournal, lineOf(kJournal, u"[[Przysiad]]"_s));
         QCOMPARE(m_ext->questionKind(), u"form"_s);
         ExtensionFormModel *fields = m_ext->questionFields();
@@ -1049,7 +1049,7 @@ private Q_SLOTS:
 
     void formTextFields()
     {
-        // b.form's text fields: their text (the value given first), a placeholder; the answer is
+        // brulion.form's text fields: their text (the value given first), a placeholder; the answer is
         // the text typed; numbers as before.
         addNodesExtension();
         m_ext->runCommand(u"wezly"_s, u"formularz"_s);
@@ -1324,12 +1324,12 @@ private Q_SLOTS:
 
     void codeInMarkdown()
     {
-        // b.ui.markdown's code blocks: their lines without the fences (a longer fence keeps the
+        // brulion.ui.markdown's code blocks: their lines without the fences (a longer fence keeps the
         // ``` inside), escaped, wrapped at the view's width like a prompt's long line — not one
         // line running out of its card.
         addExtension(u"Kod"_s,
-                     u"b.view(\"kod\", function(params)\n"
-                     "    return b.ui.markdown(\"Prompt:\\n\\n```text\\nChciałbym, żebyś przejrzał kod — <b>bez</b> "
+                     u"brulion.view(\"kod\", function(params)\n"
+                     "    return brulion.ui.markdown(\"Prompt:\\n\\n```text\\nChciałbym, żebyś przejrzał kod — <b>bez</b> "
                      "skrótów.\\n```\\n\\n````\\n```luau\\n````\\n\\n~~~\\nfalą\\n~~~\\n\")\n"
                      "end)"_s);
         ExtensionViewModel model;
@@ -1358,7 +1358,7 @@ private Q_SLOTS:
 
     void picturesInTheViewModel()
     {
-        // b.ui.pictures as the app draws it: a picture of the notebook from its file, one from the
+        // brulion.ui.pictures as the app draws it: a picture of the notebook from its file, one from the
         // internet waiting for "Show" (then loading, then from the cache), and what is no picture
         // of the notebook — a missing file, a note, a path out of it, another scheme — said so;
         // nothing for an empty one, at most eight.
@@ -1369,18 +1369,18 @@ private Q_SLOTS:
         png.close();
         m_index->update(u"assets/kot.png"_s, QString());
         addExtension(u"Obrazki"_s,
-                     u"b.view(\"obrazki\", function(params)\n"
+                     u"brulion.view(\"obrazki\", function(params)\n"
                      "    if params.wiele then\n"
                      "        local many = {}\n"
                      "        for i = 1, 12 do table.insert(many, `https://example.com/{i}.jpg`) end\n"
-                     "        return b.ui.pictures(many)\n"
+                     "        return brulion.ui.pictures(many)\n"
                      "    end\n"
-                     "    return b.ui.column({\n"
-                     "        b.ui.pictures({ \"assets/kot.png\",\n"
+                     "    return brulion.ui.column({\n"
+                     "        brulion.ui.pictures({ \"assets/kot.png\",\n"
                      "            { src = \"https://example.com/pies.jpg\", alt = \"Pies na łące\", caption = \"Burek\" },\n"
                      "            \"assets/brak.png\", \"Nawyki.md\", \"../poza.png\", \"ftp://example.com/ż.png\", \"\" },\n"
                      "            { label = \"Zwierzęta\" }),\n"
-                     "        b.ui.pictures({}),\n"
+                     "        brulion.ui.pictures({}),\n"
                      "    })\n"
                      "end)"_s);
         PictureHost host;
@@ -1490,23 +1490,23 @@ private Q_SLOTS:
 
     void lineWritesAreHeardAsTheExtensions()
     {
-        // The flashcards' line functions and b.setProperties write as the extension that called
+        // The flashcards' line functions and brulion.setProperties write as the extension that called
         // them: another extension's hooks hear them with its name, its own hooks never do.
         addExtension(u"Linie"_s,
-                     u"b.on(\"change\", function(e)\n"
-                     "    if table.find(e.pages, \"Zakupy\") then b.appendToPage(\"Echo linii\", \"- echo\") end\n"
+                     u"brulion.on(\"change\", function(e)\n"
+                     "    if table.find(e.pages, \"Zakupy\") then brulion.appendToPage(\"Echo linii\", \"- echo\") end\n"
                      "end)\n"
-                     "b.command(\"pisz\", function()\n"
-                     "    local lines = b.lines(\"Zakupy\")\n"
-                     "    local ref = b.insertLine(lines[#lines].ref, \"- [ ] masło\")\n"
-                     "    ref = b.replaceLine(ref, \"- [x] masło\")\n"
-                     "    ref = b.setProperties(ref, { { \"sklep\", \"Żabka\" }, { \"ile\", 2 } })\n"
-                     "    local extra = b.insertLine(ref, \"- do usunięcia\")\n"
-                     "    b.removeLine(extra)\n"
+                     "brulion.command(\"pisz\", function()\n"
+                     "    local lines = brulion.lines(\"Zakupy\")\n"
+                     "    local ref = brulion.insertLine(lines[#lines].ref, \"- [ ] masło\")\n"
+                     "    ref = brulion.replaceLine(ref, \"- [x] masło\")\n"
+                     "    ref = brulion.setProperties(ref, { { \"sklep\", \"Żabka\" }, { \"ile\", 2 } })\n"
+                     "    local extra = brulion.insertLine(ref, \"- do usunięcia\")\n"
+                     "    brulion.removeLine(extra)\n"
                      "end)"_s);
-        addExtension(u"Słuchacz linii"_s, u"b.on(\"change\", function(e)\n"
+        addExtension(u"Słuchacz linii"_s, u"brulion.on(\"change\", function(e)\n"
                                           "    if table.find(e.pages, \"Zakupy\") then\n"
-                                          "        b.appendToPage(\"Słyszane linie\", `- change {table.concat(e.by, "
+                                          "        brulion.appendToPage(\"Słyszane linie\", `- change {table.concat(e.by, "
                                           "\",\")} {table.concat(e.sources, \",\")}`)\n"
                                           "    end\n"
                                           "end)"_s);
@@ -1530,10 +1530,10 @@ private Q_SLOTS:
         // (ChangeBatch::kMaxDepth) and the console says so.
         addExtension(
                 u"Ping"_s,
-                u"local n = 0\nb.on(\"change\", function(e)\n    n += 1\n    b.write(\"Ping wynik\", \"ping \" .. n .. \"\\n\")\nend)"_s);
+                u"local n = 0\nbrulion.on(\"change\", function(e)\n    n += 1\n    brulion.write(\"Ping wynik\", \"ping \" .. n .. \"\\n\")\nend)"_s);
         addExtension(
                 u"Pong"_s,
-                u"local n = 0\nb.on(\"change\", function(e)\n    n += 1\n    b.write(\"Pong wynik\", \"pong \" .. n .. \"\\n\")\nend)"_s);
+                u"local n = 0\nbrulion.on(\"change\", function(e)\n    n += 1\n    brulion.write(\"Pong wynik\", \"pong \" .. n .. \"\\n\")\nend)"_s);
         QVERIFY(editorSaves(u"Zakupy.md"_s, disk(u"Zakupy.md"_s) + u"- [ ] chleb\n"_s));
         QTRY_VERIFY_WITH_TIMEOUT(consoleLines(u"stopped after"_s) == 1, 20000);
         const QString ping = disk(u"Ping wynik.md"_s), pong = disk(u"Pong wynik.md"_s);
@@ -1549,15 +1549,15 @@ private Q_SLOTS:
     {
         addExtension(
                 u"Zdarzenia"_s,
-                u"b.on(\"task\", function(e) b.appendToPage(\"Dziennik zdarzeń\", `- task {e.plain} "
+                u"brulion.on(\"task\", function(e) brulion.appendToPage(\"Dziennik zdarzeń\", `- task {e.plain} "
                 u"[{e.previous}]→[{e.task}] {e.source} {e.by}`) end)\n"
-                "b.on(\"journal\", function(e) b.appendToPage(\"Dziennik zdarzeń\", `- journal {e.date} {e.source}`) "
+                "brulion.on(\"journal\", function(e) brulion.appendToPage(\"Dziennik zdarzeń\", `- journal {e.date} {e.source}`) "
                 "end)\n"
-                "b.on(\"day\", function(e) b.appendToPage(\"Dziennik zdarzeń\", `- day {e.previous}→{e.date}`) end)\n"
-                "b.on(\"timer\", function(e) b.appendToPage(\"Dziennik zdarzeń\", `- timer {e.label} {e.seconds}`) "
+                "brulion.on(\"day\", function(e) brulion.appendToPage(\"Dziennik zdarzeń\", `- day {e.previous}→{e.date}`) end)\n"
+                "brulion.on(\"timer\", function(e) brulion.appendToPage(\"Dziennik zdarzeń\", `- timer {e.label} {e.seconds}`) "
                 "end)\n"
-                "b.on(\"open\", function(e) b.appendToPage(\"Dziennik zdarzeń\", `- open {e.date}`) end)\n"
-                "b.command(\"herbata\", function() b.timer(1, { label = \"Herbata\", message = \"Herbata gotowa.\" }) end)"_s);
+                "brulion.on(\"open\", function(e) brulion.appendToPage(\"Dziennik zdarzeń\", `- open {e.date}`) end)\n"
+                "brulion.command(\"herbata\", function() brulion.timer(1, { label = \"Herbata\", message = \"Herbata gotowa.\" }) end)"_s);
         // The editor ticks a task: one "task" event with its statuses.
         QString dom = disk(u"Dom.md"_s);
         dom.replace(u"- [ ] Wymienić żarówkę w łazience"_s, u"- [x] Wymienić żarówkę w łazience"_s);
@@ -1602,15 +1602,15 @@ private Q_SLOTS:
 
     void timerEndsArmedOnThePlatform()
     {
-        // b.timer's end is armed on the platform when it starts (Android: an alarm that rings with
+        // brulion.timer's end is armed on the platform when it starts (Android: an alarm that rings with
         // the app closed — notify::Notifier::armTimer), moved by a new timer of the extension,
         // cancelled when it stops; the timer is kept in the notebook's device state, so the app
         // started again counts on; one that ended meanwhile runs its "timer" hooks late.
-        addExtension(u"Minutnik"_s, u"b.on(\"timer\", function(e) b.appendToPage(\"Minutnik log\", `- {e.label} "
+        addExtension(u"Minutnik"_s, u"brulion.on(\"timer\", function(e) brulion.appendToPage(\"Minutnik log\", `- {e.label} "
                                     u"{e.seconds} {e.late}`) end)\n"
-                                    "b.command(\"start\", function(ctx) b.timer((ctx.args or {}).seconds or 300, "
+                                    "brulion.command(\"start\", function(ctx) brulion.timer((ctx.args or {}).seconds or 300, "
                                     "{ label = \"Zielona herbata\", message = \"Gotowa — zażółć.\" }) end)\n"
-                                    "b.command(\"stop\", function() b.stopTimer() end)"_s);
+                                    "brulion.command(\"stop\", function() brulion.stopTimer() end)"_s);
         QList<ScheduledNotification> armed;
         QStringList cancelled;
         bool native = true;
@@ -1719,13 +1719,13 @@ private Q_SLOTS:
     {
         addExtension(
                 u"Waluta"_s,
-                u"b.settings({\n"
+                u"brulion.settings({\n"
                 "    { key = \"waluta\", label = \"Waluta\", value = \"zł\" },\n"
                 "    { key = \"limit\", label = \"Limit miesięczny\", value = 1000, step = 50, unit = \"zł\" },\n"
                 "    { key = \"grosze\", label = \"Z groszami\", value = false },\n"
                 "    { key = \"widok\", label = \"Widok\", options = { \"lista\", \"tabela\" } },\n"
                 "})\n"
-                "b.command(\"pokaz\", function() return `{b.setting(\"limit\")} {b.setting(\"waluta\")} {tostring(b.setting(\"grosze\"))} {b.setting(\"widok\")}` end)"_s);
+                "brulion.command(\"pokaz\", function() return `{brulion.setting(\"limit\")} {brulion.setting(\"waluta\")} {tostring(brulion.setting(\"grosze\"))} {brulion.setting(\"widok\")}` end)"_s);
         const QVariantList fields = m_ext->settingsOf(u"waluta"_s);
         QCOMPARE(fields.size(), 4);
         QCOMPARE(m_ext->settingsCount(u"waluta"_s), 4);
@@ -1820,7 +1820,7 @@ private Q_SLOTS:
         addExtension(u"Wspólne"_s, library, QString());
         addExtension(
                 u"Powitanie"_s,
-                u"local w = b.require(\"Wspólne\")\nb.command(\"witaj\", function() return w.powitanie(\"Żaneta\") end)"_s,
+                u"local w = brulion.require(\"Wspólne\")\nbrulion.command(\"witaj\", function() return w.powitanie(\"Żaneta\") end)"_s,
                 QString());
         m_messages.clear();
         m_ext->runCommand(u"powitanie"_s, u"witaj"_s);
@@ -1848,7 +1848,7 @@ private Q_SLOTS:
 
     void selectionOfTheEditor()
     {
-        addExtension(u"Zaznaczenie"_s, u"b.command(\"pokaz\", function(ctx) return `[{ctx.selection}]` end)"_s,
+        addExtension(u"Zaznaczenie"_s, u"brulion.command(\"pokaz\", function(ctx) return `[{ctx.selection}]` end)"_s,
                      QString());
         m_messages.clear();
         m_ext->offerSelection(u"Dom.md"_s, u"Zapłacić czynsz"_s);
@@ -1877,7 +1877,7 @@ private Q_SLOTS:
         // The word count and the library it requires go to another notebook, approved there.
         addExtension(u"Wspólne"_s, u"return { zero = 0 }"_s, QString());
         QString counter = disk(page(u"Licznik słów"_s));
-        counter.replace(u"```luau\n"_s, u"```luau\nlocal wspolne = b.require(\"Wspólne\")\n"_s);
+        counter.replace(u"```luau\n"_s, u"```luau\nlocal wspolne = brulion.require(\"Wspólne\")\n"_s);
         QVERIFY(m_vault->writeText(page(u"Licznik słów"_s), counter, ChangeSource::User));
         QTRY_VERIFY(m_ext->approvalReview(page(u"Licznik słów"_s)).value(u"code"_s).toString().contains(u"wspolne"_s));
         approveSample(u"Licznik słów"_s);

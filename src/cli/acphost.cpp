@@ -3972,7 +3972,7 @@ Result acpPair(Call &call)
     if (!url.isEmpty())
         text += QCoreApplication::translate("brulion::cli", "Address: %1").arg(url) + u'\n';
     text += QCoreApplication::translate("brulion::cli",
-                                        "In Brulion on the device: Settings → Extensions → AI agents → Add → "
+                                        "In Brulion on the device: Settings → AI → AI agents → Add → "
                                         "An agent on another computer.")
             + u'\n';
     return call.ok(QJsonObject{{u"stateFile"_s, file},

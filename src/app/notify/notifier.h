@@ -86,7 +86,7 @@ public:
     /// alone, nothing to snooze or arm again).
     virtual void showMessage(const ScheduledNotification &notification) { showNow(notification); }
 
-    // ---- Timers (an extension's b.timer: WorkspaceExtensions, docs/EXTENSIONS.md "Timers") -----
+    // ---- Timers (an extension's brulion.timer: WorkspaceExtensions, docs/EXTENSIONS.md "Timers") -----
 
     /// Arms a notification at `notification.at` (with its seconds: a moment, not a reminder's
     /// minute), the end of a timer, apart from the reminders: schedule() never drops it; the same

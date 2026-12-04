@@ -45,7 +45,7 @@ type Node = { [string]: any }
 local MAX_INTERVAL = 999
 local MAX_COUNTED_DAYS = 3660
 local MAX_GRID_DAYS = 400
-local MAX_BLOCKS = 20000 -- b.blocks gives at most this many
+local MAX_BLOCKS = 20000 -- brulion.blocks gives at most this many
 local CHECK_TAGS = { "nawyk", "habit" }
 local DEFINING = { "habit", "nawyk" }
 local RANK: { [string]: number } = { open = 0, skipped = 1, done = 2 }
@@ -53,13 +53,13 @@ local STATUS_CHAR: { [string]: string } = { done = "x", skipped = "-", open = " 
 
 -- ---- words ------------------------------------------------------------------------------------
 
--- Written into notes: the notebook's language (b.lang).
+-- Written into notes: the notebook's language (brulion.lang).
 local WRITTEN = {
     pl = { tag = "nawyk", page = "Nawyki", listPage = "Lista nawyków", everyDay = "codziennie" },
     en = { tag = "habit", page = "Habits", listPage = "Habit list", everyDay = "every day" },
 }
 
--- The interface's words: the app's language (b.uiLang).
+-- The interface's words: the app's language (brulion.uiLang).
 local INTERFACE = {
     pl = {
         title = "Nawyki",
@@ -271,12 +271,12 @@ local INTERFACE = {
 }
 
 local function written()
-    return if b.lang() == "pl" then WRITTEN.pl else WRITTEN.en
+    return if brulion.lang() == "pl" then WRITTEN.pl else WRITTEN.en
 end
 
 -- The interface's language: "pl", "de" or "en" (any other).
 local function uiLanguage(): string
-    local lang = b.uiLang()
+    local lang = brulion.uiLang()
     return if lang == "pl" or lang == "de" then lang else "en"
 end
 
@@ -299,14 +299,14 @@ local function plural(n: number, forms: { string }): string
     return string.format(form, n)
 end
 
--- White space trimmed and single (ASCII white space: names come single-spaced from b.plain).
+-- White space trimmed and single (ASCII white space: names come single-spaced from brulion.plain).
 local function simplify(s: string): string
     return (s:gsub("%s+", " "):gsub("^ ", ""):gsub(" $", ""))
 end
 
 -- What habit names are compared by: NFC, case folded, white space single.
 local function keyOf(name: string): string
-    return simplify(b.lower(name))
+    return simplify(brulion.lower(name))
 end
 
 -- ---- day numbers ------------------------------------------------------------------------------
@@ -524,7 +524,7 @@ local function parseTimes(folded: string): Schedule?
     return nil
 end
 
--- A recurrence rule (b.parseRecurrence) as a habit's schedule.
+-- A recurrence rule (brulion.parseRecurrence) as a habit's schedule.
 local function fromRule(rule: { [string]: any }): Schedule?
     local interval = rule.interval or 1
     if interval < 1 or interval > MAX_INTERVAL then
@@ -558,7 +558,7 @@ end
 -- A habit's schedule, the value of its `habit::` property (docs/SYNTAX.md §5 "Habits"); nil when
 -- not understood.
 local function parseSchedule(text: string): Schedule?
-    local folded = b.fold(text)
+    local folded = brulion.fold(text)
     -- A sentence's full stop is no part of a count or a weekday list ("co miesiąc 15." keeps its
     -- own: the recurrence parser reads the text as written).
     folded = simplify((folded:gsub("%.+$", "")))
@@ -569,11 +569,11 @@ local function parseSchedule(text: string): Schedule?
     if times then
         return times
     end
-    local weekdays = b.parseWeekdays(folded)
+    local weekdays = brulion.parseWeekdays(folded)
     if weekdays and #weekdays > 0 then
         return newSchedule({ kind = "weekdays", weekdays = weekdays })
     end
-    local rule = b.parseRecurrence(text)
+    local rule = brulion.parseRecurrence(text)
     if rule then
         return fromRule(rule)
     end
@@ -626,7 +626,7 @@ end
 local function formatSchedule(s: Schedule): string
     local lang = uiLanguage()
     if s.kind == "days" then
-        return b.formatRecurrence({ every = "day", interval = s.interval }, lang)
+        return brulion.formatRecurrence({ every = "day", interval = s.interval }, lang)
     elseif s.kind == "weekdays" then
         if s.interval == 1 and sameList(s.weekdays, { 1, 2, 3, 4, 5 }) then
             return if lang == "pl" then "w dni robocze" elseif lang == "de" then "werktags" else "every weekday"
@@ -634,19 +634,19 @@ local function formatSchedule(s: Schedule): string
         if s.interval == 1 then
             local names = {}
             for _, d in s.weekdays do
-                table.insert(names, b.weekdayName(d, "short"))
+                table.insert(names, brulion.weekdayName(d, "short"))
             end
             return table.concat(names, ", ")
         end
-        return b.formatRecurrence({ every = "week", interval = s.interval, weekdays = s.weekdays }, lang)
+        return brulion.formatRecurrence({ every = "week", interval = s.interval, weekdays = s.weekdays }, lang)
     elseif s.kind == "monthDay" then
         if s.monthDay == 0 then
-            return b.formatRecurrence({ every = "month", interval = s.interval, lastDay = true }, lang)
+            return brulion.formatRecurrence({ every = "month", interval = s.interval, lastDay = true }, lang)
         end
-        return b.formatRecurrence({ every = "month", interval = s.interval, monthDay = s.monthDay }, lang)
+        return brulion.formatRecurrence({ every = "month", interval = s.interval, monthDay = s.monthDay }, lang)
     end
     if s.times == 1 and s.interval > 1 then
-        return b.formatRecurrence({ every = s.period, interval = s.interval }, lang)
+        return brulion.formatRecurrence({ every = s.period, interval = s.interval }, lang)
     end
     return formatTimes(s, lang)
 end
@@ -949,13 +949,13 @@ local function makeHabit(name: string, props: { [string]: string }, path: string
     }
 end
 
--- Every block of daily notes carrying `tag` itself, also past b.blocks' 20 000 (read again from
+-- Every block of daily notes carrying `tag` itself, also past brulion.blocks' 20 000 (read again from
 -- the last day read, oldest first).
 local function taggedBlocks(tag: string, visit: ({ [string]: any }) -> ())
     local from: string? = nil
     local seen: { [string]: boolean } = {}
     while true do
-        local blocks = b.blocks({ tag = tag, journal = true, from = from })
+        local blocks = brulion.blocks({ tag = tag, journal = true, from = from })
         for _, block in blocks do
             if not seen[block.ref] then
                 seen[block.ref] = true
@@ -966,7 +966,7 @@ local function taggedBlocks(tag: string, visit: ({ [string]: any }) -> ())
             return
         end
         local last = blocks[#blocks].date :: string
-        from = if last == from then b.addDays(last, 1) else last
+        from = if last == from then brulion.addDays(last, 1) else last
     end
 end
 
@@ -990,7 +990,7 @@ local function byPlace(a: { path: string, line: number }, c: { path: string, lin
     return a.line < c.line
 end
 
--- What the notebook holds, read again only when its notes changed (b.revision).
+-- What the notebook holds, read again only when its notes changed (brulion.revision).
 local cache: {
     revision: number,
     habits: { Habit },
@@ -999,13 +999,13 @@ local cache: {
 }? = nil
 
 local function notebook()
-    local revision = b.revision()
+    local revision = brulion.revision()
     if cache and cache.revision == revision then
         return cache
     end
     local habits: { Habit } = {}
-    for _, title in b.pages({ prop = DEFINING }) do
-        local page = b.page(title)
+    for _, title in brulion.pages({ prop = DEFINING }) do
+        local page = brulion.page(title)
         local name = if page then simplify(page.name) else ""
         if page and name ~= "" and definesHabit(page.props) then
             local h = makeHabit(name, page.props, page.path, 0, page.path, true)
@@ -1014,7 +1014,7 @@ local function notebook()
             end
         end
     end
-    for _, block in b.blocks({ prop = DEFINING }) do
+    for _, block in brulion.blocks({ prop = DEFINING }) do
         local name = block.plain :: string
         if name ~= "" then -- leading `habit::` lines of a page: the page is the habit
             table.insert(habits, makeHabit(name, block.props, block.path, block.line - 1, block.ref, false))
@@ -1079,7 +1079,7 @@ local function checksOn(date: string): { Check }
     local out: { Check } = {}
     local seen: { [string]: boolean } = {}
     for _, tag in CHECK_TAGS do
-        for _, block in b.blocks({ tag = tag, from = date, to = date }) do
+        for _, block in brulion.blocks({ tag = tag, from = date, to = date }) do
             if not seen[block.ref] then
                 seen[block.ref] = true
                 local c = checkOf(block)
@@ -1099,7 +1099,7 @@ end
 -- day's done and skipped checks back to [ ] and writes nothing without one. `isPage`: the new line
 -- links to the habit's page. { changed, before (nil: no check), line? (0-based) } or nil + "refused".
 local function setCheck(name: string, isPage: boolean, date: string, state: string)
-    local key = keyOf(b.plain(name))
+    local key = keyOf(brulion.plain(name))
     if key == "" or dayOf(date) == nil or STATUS_CHAR[state] == nil then
         return nil, "refused"
     end
@@ -1116,7 +1116,7 @@ local function setCheck(name: string, isPage: boolean, date: string, state: stri
     if state == "open" then
         for _, c in mine do
             if c.mark ~= "open" then
-                b.setTask(c.ref, " ")
+                brulion.setTask(c.ref, " ")
                 result.changed = true
             end
         end
@@ -1129,7 +1129,7 @@ local function setCheck(name: string, isPage: boolean, date: string, state: stri
         end
     end
     if #mine > 0 then
-        b.setTask(mine[1].ref, STATUS_CHAR[state])
+        brulion.setTask(mine[1].ref, STATUS_CHAR[state])
         result.changed = true
         return result
     end
@@ -1138,11 +1138,11 @@ local function setCheck(name: string, isPage: boolean, date: string, state: stri
     local shown = if isPage then `[[{clean}]]` else clean
     local tag = written().tag
     -- It must read back as this habit's check (a name with a link's alias reads as its label).
-    if keyOf(b.plain(`{shown} #{tag}`)) ~= key then
+    if keyOf(brulion.plain(`{shown} #{tag}`)) ~= key then
         return nil, "refused"
     end
     local mark = if state == "done" then "✅" else "❌"
-    local line = `- [{STATUS_CHAR[state]}] {shown} #{tag} {mark} {b.today()}`
+    local line = `- [{STATUS_CHAR[state]}] {shown} #{tag} {mark} {brulion.today()}`
     local others: { Check } = {}
     for _, c in all do
         if c.path == all[1].path then
@@ -1150,11 +1150,11 @@ local function setCheck(name: string, isPage: boolean, date: string, state: stri
         end
     end
     if #others > 0 then
-        local ref = b.insertBlock(others[#others].ref, line, "after")
+        local ref = brulion.insertBlock(others[#others].ref, line, "after")
         local n = string.match(ref, "#L(%d+)@")
         result.line = if n then tonumber(n) :: number - 1 else nil
     else
-        b.appendToJournal(date, line)
+        brulion.appendToJournal(date, line)
         result.line = nil
         -- (the index, when it follows writes, has the new line)
         for _, c in checksOn(date) do
@@ -1182,7 +1182,7 @@ local function stateOf(word: any): string?
     if type(word) ~= "string" then
         return nil
     end
-    return STATE_WORDS[(b.lower(word):gsub("^%s+", ""):gsub("%s+$", ""))]
+    return STATE_WORDS[(brulion.lower(word):gsub("^%s+", ""):gsub("%s+$", ""))]
 end
 
 -- A view action's or a command's message about a check written, with its undo.
@@ -1190,7 +1190,7 @@ local function checkMessage(name: string, isPage: boolean, date: string, state: 
     local T = ui()
     local message
     if state == "done" then
-        message = string.format(if date == b.today() then T.markedToday else T.marked, name)
+        message = string.format(if date == brulion.today() then T.markedToday else T.marked, name)
     elseif state == "skipped" then
         message = string.format(T.daySkipped, name)
     else
@@ -1264,10 +1264,10 @@ end
 local function problemCard(h: Habit): Node
     local T = ui()
     local problem = if h.duplicate then T.duplicate else string.format(T.notUnderstood, h.scheduleText)
-    return b.ui.card({
-        b.ui.text(h.name),
-        b.ui.text(problem, { tone = "danger" }),
-        b.ui.link(h.path, T.openDefinition, h.line + 1),
+    return brulion.ui.card({
+        brulion.ui.text(h.name),
+        brulion.ui.text(problem, { tone = "danger" }),
+        brulion.ui.link(h.path, T.openDefinition, h.line + 1),
     })
 end
 
@@ -1287,15 +1287,15 @@ local function habitCard(nb, h: Habit, st, today: number, first: number, last: n
         end
     end
     local y, mo = civil(first)
-    return b.ui.card({
-        b.ui.row({
-            b.ui.check(checked, "set", setArgs(h, todayDate, nextState(mark)), { menu = habitMenu(h, todayDate), label = h.name }),
-            b.ui.text(h.name),
-            b.ui.text(formatSchedule(h.schedule :: Schedule), true),
-            b.ui.menu(habitMenu(h, todayDate), ui().more),
+    return brulion.ui.card({
+        brulion.ui.row({
+            brulion.ui.check(checked, "set", setArgs(h, todayDate, nextState(mark)), { menu = habitMenu(h, todayDate), label = h.name }),
+            brulion.ui.text(h.name),
+            brulion.ui.text(formatSchedule(h.schedule :: Schedule), true),
+            brulion.ui.menu(habitMenu(h, todayDate), ui().more),
         }),
-        b.ui.text(streakLine(h, st), { icon = "flame", muted = true }),
-        b.ui.month({ month = string.format("%04d-%02d", y, mo), days = days }),
+        brulion.ui.text(streakLine(h, st), { icon = "flame", muted = true }),
+        brulion.ui.month({ month = string.format("%04d-%02d", y, mo), days = days }),
     })
 end
 
@@ -1315,7 +1315,7 @@ end
 -- a ```view block or a panel the view is its lines alone.
 local function onItsPage(params: { [string]: any }, y: number, m: number, now: { number }, lines: { Node }): Node
     if params.shown ~= "page" then
-        return b.ui.column(lines)
+        return brulion.ui.column(lines)
     end
     local T = ui()
     local function monthFrom(k: number): string
@@ -1323,8 +1323,8 @@ local function onItsPage(params: { [string]: any }, y: number, m: number, now: {
         return string.format("%04d-%02d", n // 12, n % 12 + 1)
     end
     local nodes: { Node } = {
-        b.ui.header(T.title, { text = T.pageSummary, button = b.ui.run(T.addHabit, "add", { icon = "plus" }) }),
-        b.ui.pager(`{b.monthName(m)} {y}`, {
+        brulion.ui.header(T.title, { text = T.pageSummary, button = brulion.ui.run(T.addHabit, "add", { icon = "plus" }) }),
+        brulion.ui.pager(`{brulion.monthName(m)} {y}`, {
             previous = { label = T.previousMonth, params = { month = monthFrom(-1) } },
             next = { label = T.nextMonth, params = { month = monthFrom(1) } },
             reset = if y ~= now[1] or m ~= now[2] then { label = T.thisMonth, params = {} } else nil,
@@ -1333,19 +1333,19 @@ local function onItsPage(params: { [string]: any }, y: number, m: number, now: {
     for _, line in lines do
         table.insert(nodes, line)
     end
-    return b.ui.column(nodes)
+    return brulion.ui.column(nodes)
 end
 
 local function monthView(params: { [string]: any }): Node
     local T = ui()
     local nb = notebook()
-    local today = dayOf(b.today()) :: number
+    local today = dayOf(brulion.today()) :: number
     local ty, tm = civil(today)
     local y, m = shownMonth(params, ty, tm)
     if #nb.habits == 0 then
-        return onItsPage(params, y, m, { ty, tm }, { b.ui.empty(T.noHabits, T.noHabitsText, "flame"), b.ui.run(T.addHabit, "add") })
+        return onItsPage(params, y, m, { ty, tm }, { brulion.ui.empty(T.noHabits, T.noHabitsText, "flame"), brulion.ui.run(T.addHabit, "add") })
     end
-    local weekStart = b.weekStart()
+    local weekStart = brulion.weekStart()
     local first = fromCivil(y, m, 1)
     local last = first + daysInMonth(y, m) - 1
     local done, due, problems = 0, 0, 0
@@ -1368,7 +1368,7 @@ local function monthView(params: { [string]: any }): Node
     if problems > 0 then
         summary ..= " · " .. plural(problems, T.withProblem)
     end
-    local nodes: { Node } = { b.ui.text(summary, true) }
+    local nodes: { Node } = { brulion.ui.text(summary, true) }
     for _, card in cards do
         table.insert(nodes, card)
     end
@@ -1376,28 +1376,28 @@ local function monthView(params: { [string]: any }): Node
 end
 
 -- Macros (docs/EXTENSIONS.md "Macros"): {{ext:nawyki/seria Czytanie}} — a habit's streak in any note.
-b.macro("seria", function(ctx)
+brulion.macro("seria", function(ctx)
     local T = ui()
     local name = simplify(ctx.args[1] or "")
     local nb = notebook()
     local h = nb.byKey[keyOf(name)]
     if h == nil or not valid(h) then
-        return b.ui.text(string.format(T.macroUnknown, name), { muted = true })
+        return brulion.ui.text(string.format(T.macroUnknown, name), { muted = true })
     end
-    local st = statsOf(h, marksOf(nb, h), dayOf(b.today()) :: number, b.weekStart())
-    return b.ui.text(streakLine(h, st), { tone = if st.current > 0 then "success" else nil })
+    local st = statsOf(h, marksOf(nb, h), dayOf(brulion.today()) :: number, brulion.weekStart())
+    return brulion.ui.text(streakLine(h, st), { tone = if st.current > 0 then "success" else nil })
 end, { description = ui().macroStreak, args = { ui().macroHabit }, example = ui().macroExample })
 
 -- A tap on a check or a day: that day's check written (and its toast with Undo).
 local function setAction(args)
     local name = if type(args.name) == "string" then args.name else ""
-    local date = if type(args.date) == "string" then args.date else b.today()
+    local date = if type(args.date) == "string" then args.date else brulion.today()
     local state = stateOf(args.state) or "done"
     local isPage = args.page == true
     local ok, result, problem = pcall(setCheck, name, isPage, date, state)
     if not ok or result == nil then
         if not ok then
-            b.log(tostring(result))
+            brulion.log(tostring(result))
         end
         return { message = ui().notSaved, tone = "error" }
     end
@@ -1407,16 +1407,16 @@ local function setAction(args)
     return checkMessage(name, isPage, date, state, result.before)
 end
 
-b.view("month", monthView, { set = setAction }, { icon = "flame" })
+brulion.view("month", monthView, { set = setAction }, { icon = "flame" })
 
 -- The side panel beside a day of the journal (docs/EXTENSIONS.md "Panels"): that day's checks.
 local function dayPanel(params: { [string]: any }): Node
     local T = ui()
     local nb = notebook()
-    local date = if type(params.date) == "string" and dayOf(params.date) then params.date else b.today()
+    local date = if type(params.date) == "string" and dayOf(params.date) then params.date else brulion.today()
     local day = dayOf(date) :: number
-    local today = dayOf(b.today()) :: number
-    local weekStart = b.weekStart()
+    local today = dayOf(brulion.today()) :: number
+    local weekStart = brulion.weekStart()
     local rows: { Node } = {}
     for _, h in nb.habits do
         if valid(h) then
@@ -1424,18 +1424,18 @@ local function dayPanel(params: { [string]: any }): Node
             local mark = m.days[day] or "open"
             local checked: any = if mark == "done" then true elseif mark == "skipped" then "skipped" else false
             local st = statsOf(h, m, today, weekStart)
-            table.insert(rows, b.ui.row({
-                b.ui.check(checked, "set", setArgs(h, date, nextState(mark)), { menu = dayMenu(h, date), label = h.name }),
-                b.ui.text(h.name),
-                b.ui.text(plural(st.current, T.units[st.unit]), { icon = "flame", muted = true }),
+            table.insert(rows, brulion.ui.row({
+                brulion.ui.check(checked, "set", setArgs(h, date, nextState(mark)), { menu = dayMenu(h, date), label = h.name }),
+                brulion.ui.text(h.name),
+                brulion.ui.text(plural(st.current, T.units[st.unit]), { icon = "flame", muted = true }),
             }))
         end
     end
     -- No habits: nothing to show, and the side panel leaves the section out.
-    return b.ui.column(rows)
+    return brulion.ui.column(rows)
 end
 
-b.view("dzien", dayPanel, { set = setAction }, { label = ui().panelToday, icon = "flame", panel = "journal" })
+brulion.view("dzien", dayPanel, { set = setAction }, { label = ui().panelToday, icon = "flame", panel = "journal" })
 
 -- ---- commands ---------------------------------------------------------------------------------
 
@@ -1494,16 +1494,16 @@ local function habitJson(nb, h: Habit, today: number, days: number, weekStart: n
     return o
 end
 
-b.command("list", function(ctx)
+brulion.command("list", function(ctx)
     local args = argsOf(ctx)
-    local date = if args.date == nil or args.date == "" then b.today() else args.date
+    local date = if args.date == nil or args.date == "" then brulion.today() else args.date
     local today = dayOf(date)
     if today == nil then
         return { error = "bad_argument", message = string.format(ui().badDate, tostring(date)) }
     end
     local days = math.clamp(math.floor(tonumber(args.days) or 7), 0, MAX_GRID_DAYS)
     local nb = notebook()
-    local weekStart = b.weekStart()
+    local weekStart = brulion.weekStart()
     local list = {}
     for _, h in nb.habits do
         table.insert(list, habitJson(nb, h, today :: number, days, weekStart))
@@ -1514,11 +1514,11 @@ b.command("list", function(ctx)
             table.insert(undefined, key)
         end
     end
-    return { date = dateOf(today :: number), habits = list, undefined = b.sorted(undefined) }
+    return { date = dateOf(today :: number), habits = list, undefined = brulion.sorted(undefined) }
 end, { palette = false })
 
 -- `brulion-cli habit set`: { name, state, date? } → what was written, or { error, message, … }.
-b.command("set", function(ctx)
+brulion.command("set", function(ctx)
     local T = ui()
     local args = argsOf(ctx)
     local state = stateOf(args.state)
@@ -1528,7 +1528,7 @@ b.command("set", function(ctx)
     local nb = notebook()
     local raw = if type(args.name) == "string" then args.name else ""
     local name = simplify(raw)
-    local h = nb.byKey[keyOf(b.plain(raw))] -- (the name's first line, as a block's)
+    local h = nb.byKey[keyOf(brulion.plain(raw))] -- (the name's first line, as a block's)
     if h == nil then
         local names = {}
         for _, other in nb.habits do
@@ -1538,7 +1538,7 @@ b.command("set", function(ctx)
         end
         return { error = "habit_not_found", message = string.format(T.noSuchHabit, name), name = name, habits = names }
     end
-    local date = if args.date == nil or args.date == "" then b.today() else args.date
+    local date = if args.date == nil or args.date == "" then brulion.today() else args.date
     if dayOf(date) == nil then
         return { error = "bad_argument", message = string.format(T.badDate, tostring(date)) }
     end
@@ -1553,7 +1553,7 @@ b.command("set", function(ctx)
 end, { palette = false })
 
 -- What a habit's schedule reads as: { kind, interval, weekdays, monthDay, times, period, words }.
-b.command("schedule", function(ctx)
+brulion.command("schedule", function(ctx)
     local text = argsOf(ctx).text
     local s = parseSchedule(if type(text) == "string" then text else "")
     if s == nil then
@@ -1562,11 +1562,11 @@ b.command("schedule", function(ctx)
     return scheduleJson(s)
 end, { palette = false })
 
-b.command("tick", function(ctx)
+brulion.command("tick", function(ctx)
     local T = ui()
     local nb = notebook()
-    local today = dayOf(b.today()) :: number
-    local weekStart = b.weekStart()
+    local today = dayOf(brulion.today()) :: number
+    local weekStart = brulion.weekStart()
     local names: { string } = {}
     local byName: { [string]: Habit } = {}
     for _, h in nb.habits do
@@ -1584,12 +1584,12 @@ b.command("tick", function(ctx)
     if #names == 0 then
         return T.allDone
     end
-    local chosen = b.choose(T.whichHabit, names)
+    local chosen = brulion.choose(T.whichHabit, names)
     if chosen == nil or byName[chosen] == nil then
         return nil
     end
     local h = byName[chosen]
-    local date = b.today()
+    local date = brulion.today()
     local result = setCheck(h.name, h.isPage, date, "done")
     if result == nil then
         return { message = T.notSaved, tone = "error" }
@@ -1600,13 +1600,13 @@ b.command("tick", function(ctx)
     return checkMessage(h.name, h.isPage, date, "done", result.before)
 end, { label = ui().tickLabel })
 
-b.command("add", function(ctx)
+brulion.command("add", function(ctx)
     local T = ui()
     local W = written()
     local name, schedule, why = "", "", nil
     while true do
         local title = if why then `{T.newHabit}\n{why}` else T.newHabit
-        local answer = b.form(title, {
+        local answer = brulion.form(title, {
             { key = "name", label = T.name, kind = "text", value = name, placeholder = T.namePlaceholder },
             { key = "schedule", label = T.howOften, kind = "text", value = schedule, placeholder = T.schedulePlaceholder },
         })
@@ -1615,7 +1615,7 @@ b.command("add", function(ctx)
         end
         name = if type(answer.name) == "string" then answer.name else tostring(answer.name or "")
         schedule = if type(answer.schedule) == "string" then answer.schedule else tostring(answer.schedule or "")
-        local clean = b.plain(name)
+        local clean = brulion.plain(name)
         local words = simplify(schedule)
         local nb = notebook()
         if clean == "" then
@@ -1629,7 +1629,7 @@ b.command("add", function(ctx)
             local page, title2 = W.page, W.page
             -- "Nawyki" may name this extension's own code ("Edit the code": Rozszerzenia/Nawyki.md):
             -- habits never go into an extension page.
-            local named = b.page(page)
+            local named = brulion.page(page)
             if named then
                 for _, tag in named.tags do
                     if tag == "extension" or tag == "rozszerzenie" then
@@ -1641,14 +1641,14 @@ b.command("add", function(ctx)
             for _, h in nb.habits do
                 if not h.isPage then
                     page = (h.path:gsub("%.md$", ""))
-                    title2 = b.page(page) and b.page(page).name or page
+                    title2 = brulion.page(page) and brulion.page(page).name or page
                     break
                 end
             end
             if words == "" then
                 words = W.everyDay
             end
-            b.appendToPage(page, `- {clean}\n  habit:: {words}`)
+            brulion.appendToPage(page, `- {clean}\n  habit:: {words}`)
             return { message = string.format(T.added, title2), tone = "success", button = { label = T.open, page = page } }
         end
     end

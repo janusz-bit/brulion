@@ -49,7 +49,7 @@ linked from the journal ("changed the week to start on Sunday, see [[Notebook se
   config.json's (a warning names the note and the key), never to the default: a typo in the note
   cannot reset the notebook. Unknown keys are kept in both (a newer Brulion's keys survive an older
   one's save).
-* **Writing** (Settings → Notebook, `b.app.set`, the CLI): while the note exists, a changed key is
+* **Writing** (Settings → Notebook, `brulion.app.set`, the CLI): while the note exists, a changed key is
   written into its frontmatter in place (`setFrontmatterValue()`: the other keys, comments and text
   untouched, its line endings kept) **and** into config.json, so a Brulion older than this design —
   which reads only config.json — keeps seeing the same settings. Without the note: config.json only,
@@ -67,7 +67,7 @@ linked from the journal ("changed the week to start on Sunday, see [[Notebook se
   device or about trust — the theme and fonts, the editor's switches, the layout's own choice of
   following the notebook (below), sync accounts and folders, AI keys and providers, the app lock,
   backups, notifications, the remote control, links out of the notebook, Code mode's projects (paths
-  of this device). The rule of `b.app.settings()` (docs/EXTENSIONS.md): `scope = "notebook"` keys
+  of this device). The rule of `brulion.app.settings()` (docs/EXTENSIONS.md): `scope = "notebook"` keys
   only.
 * **Safety**: the note comes from anywhere (sync, imports): its values are data, checked as
   config.json's are; a folder key never leaves the notebook; an unknown key is never executed or

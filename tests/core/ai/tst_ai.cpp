@@ -1,4 +1,4 @@
-// AI for extensions (src/core/ai/ai.h): b.ai's requests, the HTTP requests to Anthropic's
+// AI for extensions (src/core/ai/ai.h): brulion.ai's requests, the HTTP requests to Anthropic's
 // Messages API and to OpenAI-compatible chat APIs, the answers, refusals and errors, pictures in a
 // request, and the client over a fake transport and a fake model on the device.
 
@@ -365,7 +365,7 @@ private Q_SLOTS:
 
     void thoughtsInReplies()
     {
-        // b.ai's thoughts = true.
+        // brulion.ai's thoughts = true.
         QString error;
         std::optional<ai::Request> r = ai::requestFrom({{u"prompt"_s, u"x"_s}, {u"thoughts"_s, true}}, &error);
         QVERIFY2(r, qPrintable(error));
@@ -392,7 +392,7 @@ private Q_SLOTS:
                 ai::readReply(s, json(200, R"({"model":"qwen","choices":[{"index":0,"finish_reason":"stop",
                     "message":{"role":"assistant","content":"Tak.","reasoning_content":"Sprawdzam."}}]})"));
         QCOMPARE(serverReply.thoughts, u"Sprawdzam."_s);
-        // None: no key in b.ai's answer.
+        // None: no key in brulion.ai's answer.
         const ai::Reply plain = ai::readReply(
                 claude(),
                 json(200, R"({"model":"m","stop_reason":"end_turn","content":[{"type":"text","text":"x"}]})"));
@@ -639,7 +639,7 @@ private Q_SLOTS:
         QVERIFY(reply.ok);
         QCOMPARE(reply.toolCalls.size(), 1);
         QVERIFY(reply.toolCalls[0].input.isEmpty());
-        // A plain answer has no toolCalls in b.ai's table.
+        // A plain answer has no toolCalls in brulion.ai's table.
         reply = ai::readReply(claude(),
                               json(200, R"({"stop_reason":"end_turn","content":[{"type":"text","text":"Gad."}]})"));
         QVERIFY(!reply.toVariant().contains(u"toolCalls"_s));
@@ -879,7 +879,7 @@ private Q_SLOTS:
         QVERIFY(compatible);
         QCOMPARE(bodyOf(*compatible).value(u"stream"_s).toBool(), true);
         QCOMPARE(bodyOf(*compatible).value(u"stream_options"_s).toObject().value(u"include_usage"_s).toBool(), true);
-        // Not asked: neither (b.ai's requests stay as they were).
+        // Not asked: neither (brulion.ai's requests stay as they were).
         const auto plain = ai::httpRequest(openai, ask(u"Hej"_s), &error);
         QVERIFY(!bodyOf(*plain).contains(u"stream"_s));
         QVERIFY(!bodyOf(*plain).contains(u"stream_options"_s));
@@ -1072,7 +1072,7 @@ private Q_SLOTS:
         pending.stop(); // (again: nothing)
         QCOMPARE(calls, 1);
 
-        // Without a partial nothing streams (b.ai's requests).
+        // Without a partial nothing streams (brulion.ai's requests).
         client.send(claude(), ask(u"x"_s), [&](const ai::Reply &) { ++calls; });
         QVERIFY(!bodyOf(transport.sent.last()).contains(u"stream"_s));
         QTRY_COMPARE(calls, 2);

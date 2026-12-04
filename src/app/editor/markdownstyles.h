@@ -179,7 +179,7 @@ enum class ColorRole : quint8 {
     Priority,
     Keyword,  ///< Luau keywords and the braces of an interpolation
     Constant, ///< Luau's nil, true, false
-    Builtin,  ///< Luau's standard library and `b`, the fields of `b`
+    Builtin,  ///< Luau's standard library and `brulion`, the fields of `brulion`
     Function, ///< the name a Luau `function` statement defines
     Number,
     String,

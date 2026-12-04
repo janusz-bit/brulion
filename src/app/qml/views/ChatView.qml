@@ -1210,7 +1210,7 @@ FocusScope {
         enabled: root.dictationBusy && root.visible
         onActivated: root.cancelDictation()
     }
-    // Dictation needs a speech model first: the voice notes' (Settings → Extensions → Speech),
+    // Dictation needs a speech model first: the voice notes' (Settings → AI → Speech),
     // downloaded from here.
     BDialog {
         id: dictationSetup
@@ -1272,7 +1272,7 @@ FocusScope {
                 text: qsTr("Speech settings")
                 onClicked: {
                     dictationSetup.close()
-                    AppController.navigate({ view: "settings", section: "extensions" })
+                    AppController.navigate({ view: "settings", section: "ai" })
                 }
             }
         }

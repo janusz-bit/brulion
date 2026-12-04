@@ -1,5 +1,5 @@
 // Input rules — text the block editor replaces as it is typed (`->` → `→`; docs/EXTENSIONS.md
-// "Input rules", docs/UI.md "Input rules"). Extensions declare them (b.app.inputRule, core
+// "Input rules", docs/UI.md "Input rules"). Extensions declare them (brulion.app.inputRule, core
 // extensions/appapi.h); the shell hands them to the editor through EditorHost::inputRules(), and
 // PageController::setEditText() asks inputRuleHit() after each keystroke — no Luau runs while
 // typing. Pure functions, GUI-free.

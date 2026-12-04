@@ -6,7 +6,7 @@
 //   slash  `/`  — the slash commands (Polish + English names, diacritic-insensitive filter), all
 //          of them in their menu order (blocktext.cpp slashCommands()) — `limit` caps the others —,
 //          the extensions' views ("View: …") and the extensions' slash items (`extensionItems`,
-//          b.app.contribute("slash", …): command "ext:<extension>/<id>", `extension`, `itemId`,
+//          brulion.app.contribute("slash", …): command "ext:<extension>/<id>", `extension`, `itemId`,
 //          the Markdown to insert as insertText)
 //   date   after `📅 ⏳ 🛫 ⏰ ⏰!` or `@` — natural-language dates (dates::parseNaturalDate,
 //          Polish + English) offered as canonical "YYYY-MM-DD[ HH:mm]" values; `@` also offers

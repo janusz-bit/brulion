@@ -15,7 +15,7 @@ import Brulion
 //   a journal day Day plan (its timed reminders and dates, Workspace.dayPlan), Tasks (open tasks
 //                 due by that day, overdue in red), A year ago (that day's journal a year before),
 //                 Backlinks, Calendar (folded: the month with its journal days);
-//   both          the extensions' panels (b.view with meta.panel, docs/EXTENSIONS.md "Panels"):
+//   both          the extensions' panels (brulion.view with meta.panel, docs/EXTENSIONS.md "Panels"):
 //                 each a section with the view drawn by ShellExtensionView for the note on screen
 //                 (its `page`, `path`, `date` among the view's params), after the app's own.
 //
@@ -211,7 +211,7 @@ Item {
                 count: contentItem ? (contentItem as ContentLocalGraph).count : -1
                 content: Component { ContentLocalGraph { path: panel.path } }
             }
-            // ---- The extensions' panels (b.view's meta.panel) ---------------------------------------
+            // ---- The extensions' panels (brulion.view's meta.panel) ---------------------------------------
             Repeater {
                 model: panel.extensionPanels
                 delegate: ContentPanelSection {

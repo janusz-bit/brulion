@@ -19,8 +19,8 @@ QList<BuiltinExtension> builtinExtensions()
         gym.extension.sourceFile = u":/extensions/silownia.luau"_s;
         gym.extension.permissions = {u"write"_s};
         // The catalog (scripts/gym-catalog.py): the exercises, and their instructions by id —
-        // b.data("instructions", id) gives one exercise's (English; free-exercise-db's), and
-        // b.data("instructions-pl", id) its Polish translation, written for the common ones only.
+        // brulion.data("instructions", id) gives one exercise's (English; free-exercise-db's), and
+        // brulion.data("instructions-pl", id) its Polish translation, written for the common ones only.
         // Files (DataFile): read and parsed when the gym first asks for them, not with the app.
         gym.extension.data.insert(u"exercises"_s, QVariant::fromValue(DataFile{u":/extensions/exercises.json"_s}));
         gym.extension.data.insert(u"instructions"_s,

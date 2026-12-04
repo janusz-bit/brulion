@@ -72,7 +72,7 @@ math(EXPR _acp_host_timeout "300 * ${BRULION_TEST_SLOWDOWN}")
 set_tests_properties(tst_cli_acp_host PROPERTIES TIMEOUT ${_acp_host_timeout})
 
 # `acp agent` (src/cli/acpagent.h): the AI assistant as an ACP agent, talked to by core acp/acp.h's
-# client as an editor would, its b.ai answered by tests/app/fakeaiserver.h — in process (a
+# client as an editor would, its brulion.ai answered by tests/app/fakeaiserver.h — in process (a
 # conversation, tool calls, thoughts, a change allowed, declined or allowed for the whole question,
 # a turn cancelled, no key, no notebook, the prompt's links and files) and as a process reading the
 # app's settings and key from a private home.

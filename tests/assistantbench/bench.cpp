@@ -513,7 +513,7 @@ QStringList Outcome::changed() const
     return paths;
 }
 
-/// The pictures of a run's notebook for b.ai (ai::requestFrom), found as the app finds them — a path
+/// The pictures of a run's notebook for brulion.ai (ai::requestFrom), found as the app finds them — a path
 /// in the notebook, else a file of that name anywhere in it (![[kot.png]]) — and sent as they are:
 /// the bench's model on llama-server reads none (server.cpp), as a model without its picture part
 /// in the app, and a look at one is then the tool's error, not the run's.
@@ -653,7 +653,7 @@ Outcome run(const Task &task, const QString &notebooksDir, const QString &workDi
             break;
         }
     }
-    // The model's failure in its loop first: the script then fails with it (b.ai raises the error).
+    // The model's failure in its loop first: the script then fails with it (brulion.ai raises the error).
     // A request of the assistant's own that failed (a look at a picture) is a tool's error the model
     // went on from, as in the app.
     for (const Round &round : std::as_const(outcome.rounds)) {

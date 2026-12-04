@@ -114,7 +114,7 @@ components — no Material/Fusion look, so all targets look identical.
   text in the light and the dark mode as two small swatches over the settings in force, a button
   that opens the page and a check mark on the one in force (`themePage_none`, `themePage_<n>`,
   `themePageOpen_<n>`). A click applies it at once, in both modes: its tokens are the theme's bottom
-  layer (`AppScripting::setPageTheme`), under an extension's `b.app.theme` and an agent's live
+  layer (`AppScripting::setPageTheme`), under an extension's `brulion.app.theme` and an agent's live
   theme, over the palette of the appearance settings (an `accent` brings its readable shades, as a
   custom accent does). The choice is the **notebook's** — `themePage` in `.brulion/config.json`, so
   every device that follows the notebook shows it after a sync — unless **Only on this device**
@@ -915,8 +915,8 @@ and their month grids need the width.
   own. It is on by default (`AppSettings.habitsEnabled`, `extensions/nawyki`; Settings →
   Extensions). Off, the view is an empty state, "Habits are off", with **Switch on**.
 * **Header** (the view's own, on its page: `params.shown == "page"`, docs/EXTENSIONS.md "Pages of
-  their own"): `b.ui.header` — the title, "Recurring points of the day, ticked in the journal",
-  **Add habit** (a run of `add` with "plus"; an icon alone on a phone) — and `b.ui.pager` — ‹ the
+  their own"): `brulion.ui.header` — the title, "Recurring points of the day, ticked in the journal",
+  **Add habit** (a run of `add` with "plus"; an icon alone on a phone) — and `brulion.ui.pager` — ‹ the
   month's name › and, while another month is shown, **This month**; each the view drawn with
   another `month` (HabitsView keeps it: `onViewRequested`). The view's error, when its `render`
   fails, is HabitsView's line above it. Keys: N adds a habit (HabitsView), ← / → and PgUp / PgDn
@@ -940,7 +940,7 @@ and their month grids need the width.
   **Undo** runs `set` again with the state before. A tick in the journal editor counts the same:
   the view is drawn again when the index changes.
 * **Add habit** (the header's button, N, the palette's "Habits: add a habit"): `nawyki`'s command
-  `add`, a `b.form` of two text fields (ShellExtensionQuestion, "Questions" below) — the name ("e.g.
+  `add`, a `brulion.form` of two text fields (ShellExtensionQuestion, "Questions" below) — the name ("e.g.
   Meditation") and how often ("every day, Mon Wed Fri, 3 times a week…"). A name in use, none, or a
   schedule not understood is asked again with the reason under the title and the text typed kept;
   an empty schedule is every day. It appends `- Name` + `  habit:: schedule` to the page of the
@@ -958,17 +958,17 @@ built-in gym extension (docs/EXTENSIONS.md, docs/SYNTAX.md §5 "Gym") through it
 `ShellExtensionView`; the route's other keys are the view's params (`ExtensionView.setRouteParams`),
 and a view the extension opens is a route of the gym (`tabRoute`). Its views draw on this page
 (`ExtensionView.place` "page": their params' `shown`) the gym's own header — the title, **Start a
-workout** — (`b.ui.header`), the tabs **Today · Progress · Volume · Weight** (`b.ui.tabs`: on a
-phone they keep their labels, their icons go first) and the rest timer (`b.ui.timer`); the same
+workout** — (`brulion.ui.header`), the tabs **Today · Progress · Volume · Weight** (`brulion.ui.tabs`: on a
+phone they keep their labels, their icons go first) and the rest timer (`brulion.ui.timer`); the same
 views in a ```` ```view ```` block or a panel are themselves only.
 
 * **Today** (view `today`): every exercise line of today's `#trening` blocks as a card
-  (`b.ui.card`) of the same three lines in every card, however long its texts — the tasks'
+  (`brulion.ui.card`) of the same three lines in every card, however long its texts — the tasks'
   checkbox (done / open), the exercise's link (opens its page, made when missing), its sets; the
   last set's weight and reps as steppers (− value +, the value typed in as well: "Extension views"
   below; a line with no weight written takes the weight for every set; a bodyweight line: reps
   only); **+ set** / **− set**.
-  Each control rewrites that one line of the note (`b.replaceBlock`); a line changed elsewhere
+  Each control rewrites that one line of the note (`brulion.replaceBlock`); a line changed elsewhere
   meanwhile is not overwritten (a toast says so and the view shows it again). Adding a set starts
   the **rest timer**: a banner with the time left, a bar and **Skip**; at the end a notification —
   armed on the platform when it starts, so on Android it comes with the app closed too
@@ -984,7 +984,7 @@ views in a ```` ```view ```` block or a panel are themselves only.
   secondary half, bodyweight sets with the logged body weight). The period (4, 8, 12, 26, 52 weeks:
   a select); tiles of this week's volume, the average of the weeks before it (from the first week
   with a workout), this week's sets and the difference in per cent (success when above); a bar
-  chart of every week's volume; a **heat map** (`b.ui.heatmap`) — a row per muscle, the busiest
+  chart of every week's volume; a **heat map** (`brulion.ui.heatmap`) — a row per muscle, the busiest
   first, a column per week, each cell tinted against the row's own largest week, this week's volume
   at the row's end (its sets for a muscle trained only with timed sets), a cell's words ("czworogłowe
   uda, tydzień od 16.11: 2500 kg, 5 serii") on hover or a tap —; a table of sets, muscle, this
@@ -1006,7 +1006,7 @@ views in a ```` ```view ```` block or a panel are themselves only.
 * **Exercise** (view `exercise`, `id`): its name in the notes' language and the other one, its
   primary and secondary muscles, equipment, kind and level; its two pictures from free-exercise-db
   side by side — "Start" and "Finish" under them, "Pictures from free-exercise-db" above —
-  (`b.ui.pictures`: from the device's cache; until they may be fetched "Picture from
+  (`brulion.ui.pictures`: from the device's cache; until they may be fetched "Picture from
   raw.githubusercontent.com" in each box and **Show the pictures** under them, as a note's picture
   from the internet waits for "Show"; docs/SYNTAX.md §2, §5 "Gym"); **To today's workout** (an open line
   under today's workout, else a new one: `- [ ] [[Wiosłowanie sztangą]] 3×10`, cardio `20 min`,
@@ -1053,8 +1053,8 @@ page; the icon `layers`): cards written in notes and scheduled with FSRS (docs/S
   Decks · Review · Statistics (`BSegmented`), on Decks the grouping By tag · By page · By folder, on
   Review and Statistics the deck as an accent chip with an × back to every card; the view's error
   under it. Escape goes back to the decks.
-* **Decks**: four tiles (`b.ui.stats`: due, new left today, learning, reviewed today), **Study all**
-  (Enter) and **Statistics** (`b.ui.open` drawn as buttons), then a row per deck — sub-decks of a tag
+* **Decks**: four tiles (`brulion.ui.stats`: due, new left today, learning, reviewed today), **Study all**
+  (Enter) and **Statistics** (`brulion.ui.open` drawn as buttons), then a row per deck — sub-decks of a tag
   indented under it — with its counts (accent while something is due) and a "⋯" menu (Study, Study
   ahead, Statistics, Open the page); a tap on a deck's name starts its review. No cards: an empty
   state explaining the syntax. Above the decks, while any note has a review tag, a card **Notes to
@@ -1063,7 +1063,7 @@ page; the icon `layers`): cards written in notes and scheduled with FSRS (docs/S
 * **Notes to review** (tab `notes`, the extension's view `notes`; Escape goes back to the decks, whose
   tab stays marked): the Spaced Repetition plugin's whole-note reviews (docs/SYNTAX.md §15 "Notes to
   review"). A progress bar ("1 reviewed · left: 3 due, 2 new"), the note as a card — its page name
-  muted, the note after its frontmatter as `b.ui.markdown` lines of about 3000 characters cut at blank
+  muted, the note after its frontmatter as `brulion.ui.markdown` lines of about 3000 characters cut at blank
   lines outside code fences (a very long note stops at 100 000 characters with "The rest of the note
   is in the editor.": the view scrolls like any other, no inner scroll area) —, then the three
   grades, Hard (warning) · Good (success) · Easy (info), each with the days it would schedule under
@@ -1075,7 +1075,7 @@ page; the icon `layers`): cards written in notes and scheduled with FSRS (docs/S
   line, no daily limit, and the sidebar's badge keeps counting cards only (`count` also returns
   `notesDue`, `notesNew`, `notesTotal`).
 * **Review**: a progress bar ("3 reviewed · left: 12 due, 5 new, 1 learning"), the card as a card —
-  its page and headings muted, the question as Markdown in a large size (`b.ui.markdown`: rich text
+  its page and headings muted, the question as Markdown in a large size (`brulion.ui.markdown`: rich text
   through `InlineRenderer`, links open their pages), after **Show answer** (Space; a primary button
   that takes the row) a line and the answer — with **Type the answer** on (Settings → Extensions →
   Flashcards, a device setting: `typeAnswer`) a field comes first ("Check", Enter), and the answer
@@ -1090,7 +1090,7 @@ page; the icon `layers`): cards written in notes and scheduled with FSRS (docs/S
 * **Statistics**: tiles (due, reviewed today, retention of the last 30 days — success when within 5
   points of the desired one —, all; new, learning, young, mature), a bar chart of the grades per day
   (recalled, forgotten) and one of the cards due in the next 30 days, Study and Decks.
-* **Keys** are the view's buttons' own (`b.ui.button`'s `key`): `ShellExtensionView` turns a key
+* **Keys** are the view's buttons' own (`brulion.ui.button`'s `key`): `ShellExtensionView` turns a key
   press into a name ("space", "enter", "1", "u", "ctrl+z") and `ExtensionView.activateKey` taps the
   first button that has it, unless a field took the key; the keys show as captions beside the
   labels where there is a keyboard.
@@ -1157,7 +1157,7 @@ action once a drag ends or a key moved it — `ExtensionView.snapped()` puts the
 grid); a date (`date`: a button with the day as `DatesHelper.formatShort` writes it, else "No
 date", that opens one `BDialog` with a `BDatePicker`, "No date" and "Choose"); a switch (`toggle`:
 `BSwitch` with `checkable: false` — a tap asks for the other state and the next drawing shows what
-the script says); a progress bar (`progress`, both forms of `b.ui.progress`: `BProgressBar` 6 px thick under its
+the script says); a progress bar (`progress`, both forms of `brulion.ui.progress`: `BProgressBar` 6 px thick under its
 caption, in the accent or the node's tone; on a line of its own — the flashcards' session — just
 the caption and the bar across the line, in a row 200 px wide and as tall as its controls). Keyboard: Tab reaches every one; Space toggles and opens; arrows, Page Up / Page Down,
 Home / End move a slider; touch targets are `Theme.touchTarget` high on touch UIs.
@@ -1182,8 +1182,8 @@ release on touch screens, before that control's click, which then acts on the li
 (the view is in place by then). A field that loses the focus because its delegate goes while the
 lines change writes nothing (`enterValue` is refused during the update).
 
-**Questions** (`ShellExtensionQuestion.qml`, in AppShell): `b.ask` a text field, `b.choose` the
-options as rows (one tap answers), `b.form` labelled fields — numbers with − / + and typing (`82,5`,
+**Questions** (`ShellExtensionQuestion.qml`, in AppShell): `brulion.ask` a text field, `brulion.choose` the
+options as rows (one tap answers), `brulion.form` labelled fields — numbers with − / + and typing (`82,5`,
 `82.5`, `82,5 kg`; − / + from a number between two steps go to the next step's value) and text
 fields (`kind: "text"`: the label above a `BTextField` with the field's `value` and its
 `placeholder`; the first one has the focus, Enter answers — `ExtensionFormModel.firstTextField`,
@@ -1201,7 +1201,7 @@ those on the block under the caret (`meta.block`) are enabled in an editor and r
 `extension:<id>/<name>` → `BlockEditor.runExtensionCommand`: `PageController.savedLineAt(row)` saves
 first, so the extension reads the line as shown).
 
-### Extension items in the UI (`b.app.contribute`)
+### Extension items in the UI (`brulion.app.contribute`)
 
 An extension with the permission `app` — and live code an AI agent loads (docs/EXTENSIONS.md "Live
 code") — puts items into the app's own places (docs/EXTENSIONS.md "Items of the UI"). Every place
@@ -1281,7 +1281,7 @@ Menus keep BMenu's rules: the items are plain `BMenuItem`s inserted after a mark
 deletes stays the app's own last item, after its separator).
 
 **Live changes.** While a live client — an AI agent over MCP or ACP, `brulion-cli app …`, an
-extension's `b.app.set` — has changed the running app and not been undone
+extension's `brulion.app.set` — has changed the running app and not been undone
 (`AppScripting.liveClients`: [{who, name, changes}]), the top bar shows a **Live** chip
 (`ShellLiveIndicator.qml`, `topBarLive`) after the title, on phones too: an accent pill (`accentBg`,
 an `accent` hairline) with a bolt (`zap`) and "Live" — on narrow windows the bolt alone —, its
@@ -1334,17 +1334,19 @@ hook — approved on this device, opened), "Console", and a row per extension pa
 on line 14: …", "New or changed elsewhere: read the code, then run it on this device.", "Off on
 this device."), what it may do, the pages of shared code it uses ("Uses the code of: …"), the type
 checker's warnings ("Type check: 2 warnings, line 14: …") and its description; "Code" (or "Line
-14") opens the page (at the line of the error), "Read and run" opens the approval (below),
-"Settings" (`extensionSettingsButton`, when it declares some) its settings, the copy button
-(`extensionCopyButton`) "Copy to another notebook", "Switch off" / "Switch on". Live code an agent
+14") opens the page (at the line of the error), "Read and run" opens the approval (below), the
+copy button (`extensionCopyButton`) "Copy to another notebook", "Switch off" / "Switch on"; under
+the row, set in (`extensionOwnSettings`), the settings and buttons it declares while it runs
+(`brulion.settings`: a `ShellExtensionSettingRow` each, below). Live code an agent
 loaded for this run (`extKind` "live", docs/EXTENSIONS.md "Live code") is a row too
 (`extensionLiveRow`): a **Live** badge (`extensionLiveBadge`), its state, "From Claude Code — for
 this run of the app only" (its description is who sent it) and **Remove**
 (`extensionLiveRemove`: `Workspace.extensions.unloadLive(id)`); no Code, copy or switch. A page (or
 built-in) a live version shadows says "A live version runs instead (sent by an agent)." (state
 `live`). The built-ins' code
-rows have "Settings" too (`builtinSettings`: the gym's rest between sets), and the AI group has
-**The assistant's code** (`assistantSourceSetting`).
+rows have their declared settings as the rows after them (the gym's rest between sets and weight
+unit; `SettingsView.extensionSettingRows`), and Settings → AI's "Assistant and model" group has
+**The assistant's code** (`assistantSourceSetting`) with the assistant's own settings after it.
 
 An extension page shows its state in its bottom-left corner (`pageExtensionState` in
 `PageView.qml`): "Extension: runs" (with the type checker's first warning and a button to its line,
@@ -1363,9 +1365,15 @@ changed while you read it … Nothing was approved") with "Show the new version"
 version" stays disabled until it is shown: only the version on screen is ever approved
 (`approveVersion(path, hash)`).
 
-**An extension's settings** (`ShellExtensionSettings.qml`, uiAction `extensionSettings:<id>`): a
-row per declared setting (`extensionSetting`) — a number with − / + and a field taking `82,5`, a
-text field, a switch, chips of a choice —, each kept at once; "Defaults" puts them back. **Copy to
+**An extension's settings** (`ShellExtensionSettingRow.qml`, one row per declared setting,
+`extensionSetting`; in Settings → Extensions and in `ShellExtensionSettings.qml`, the dialog of
+uiAction `extensionSettings:<id>` that the page's state line opens): a switch; a number with − / +
+and a field taking `82,5` (− / + disabled at its `min` / `max`); a text field — hidden as typed for
+a `secret`, a text area saved when left for `multiline`; chips of a choice; a button
+(`extensionSettingButton`: its text, icon, `tone` accent → primary, danger → danger) that runs the
+extension's command (`Workspace.extensions.runCommand`); a heading (`extensionSettingHeading`,
+caption, upper case) over the rows after it. Each value is kept at once; the dialog's "Defaults"
+puts them back. **Copy to
 another notebook** (`ShellExtensionCopy.qml`, uiAction `copyExtension:<path>`): the recent notebooks
 but this one and the documentation (`extensionCopyTarget`); a page there with other text asks
 "Replace" (danger) first.
@@ -1377,20 +1385,21 @@ mode; in the Gym view the gym's own rest stays in the Gym's banner and this one 
 
 **Luau console** (`qml/views/ConsoleView.qml`, route `console`, the palette's "Luau console", icon
 `terminal`): a line of Luau and "Run" (Enter); Up / Down recall what was typed; the lines above —
-the input (`> …`), values, `print()` and `b.log` of extensions with the extension's name, errors in
+the input (`> …`), values, `print()` and `brulion.log` of extensions with the extension's name, errors in
 red — "Copy everything", "Clear". **Run Luau block** (the palette, in an editor): the
 ```` ```luau ```` block under the caret runs in the console; its value or error shows as a toast.
 
 **An extension's view** (`qml/views/ExtensionRouteView.qml`, route `extension` {extension, name,
-title, …params}): a view registered with a label (`b.view(name, render, actions, {label, icon})`)
+title, …params}): a view registered with a label (`brulion.view(name, render, actions, {label, icon})`)
 is a palette command ("extview.<extension>.<name>"); the view is drawn by `ShellExtensionView` like
 the gym's, its label is the title (kept in the route for tabs); its "open" nodes navigate to
 another view of the extension with their params. A view that begins with its own header
-(`b.ui.header` on its page — `ExtensionView.hasHeader`: the gym's, the flashcards', the habits')
+(`brulion.ui.header` on its page — `ExtensionView.hasHeader`: the gym's, the flashcards', the habits')
 shows no title and "Extension: …" of the route over it; "Nothing to show" goes by the model's
 `count` (the lines drawn by Atrament are no delegates).
 
-**AI** (Settings → Extensions, group "AI", `objectName` `aiSettings`; docs/EXTENSIONS.md "AI"):
+**AI** (Settings → AI — a section of its own —, group "Assistant and model", `objectName` `aiSettings`;
+docs/EXTENSIONS.md "AI"):
 the AI assistant's switch (`AppSettings.assistantEnabled`), the provider (Claude / OpenAI-compatible
 / On this device: `aiProvider`; the third only where `AppController.localAi.available`, a build
 with the model runner), the API key (a password field; saved when editing finishes, then emptied:
@@ -1475,7 +1484,7 @@ mode (`AppSettings.appMode`: "notes" | "code") switches on the rail's first butt
 "Code" / "Notes"; in the new look none: Agenci, `railAgents`, after the views opens Code mode and
 is selected there, the views staying in both modes — one clicked in Code mode goes back to Notes
 mode; its panel is named Agents, its one main action New conversation, `codeNewConversation`: the
-palette's New thread, with no project yet the menu to add one), the palette's `mode.code` / `mode.notes` and Settings → Extensions → Code mode
+palette's New thread, with no project yet the menu to add one), the palette's `mode.code` / `mode.notes` and Settings → AI → Code mode
 (`codeSettings`: the mode `appModeSetting`, "Open in" `codePreferredEditorSetting` — the editors found,
 the custom command, the file manager —, the custom command `codeEditorSetting`, "New threads work"
 `codeNewThreadEnvSetting` (As t3.json says / Local / New worktree), the branch prefix
@@ -1517,7 +1526,7 @@ docs/CODE-TERMINAL.md "Drawn by Atrament"); shown where agents run).
   "Terminal process running"), `git-branch` for a worktree of its own (its branch in a tooltip), when; the current one selected; "⋯"
   `codeThreadMore` on hover, a right click / long press: Rename… (`codeThreadRename`: a dialog
   `codeRenameThreadDialog` / `codeRenameThreadField`), Regenerate title (`codeThreadRegenerateTitle`,
-  while the AI of Settings → Extensions → AI is set up: T3 Code's — WorkspaceChats.regenerateTitle, the
+  while the AI of Settings → AI is set up: T3 Code's — WorkspaceChats.regenerateTitle, the
   AI names the thread anew from its messages; "Regenerating…" meanwhile; the thread shown follows its
   new name, "Title kept" and a failure are toasts), Pin / Unpin, Mark unread, New thread in this
   worktree (or in the project's folder) `codeThreadNewHere`, Open in editor, Copy path / Copy branch /
@@ -1680,7 +1689,7 @@ What the app told the user is kept, per notebook and on this device (`shell/noti
 QML `Workspace.notifications`, its device state `notify/log` — never in the notebook, it syncs
 nothing): a reminder or a calendar event's alarm that rang (`WorkspaceReminders::fired`), the AI
 chat's answers, failures and questions it notified of (`WorkspaceChats::notifyUser`), an extension's
-timer that ended, and the notifications AI agents (`chatNotify`), extensions (`b.notify`) and the
+timer that ended, and the notifications AI agents (`chatNotify`), extensions (`brulion.notify`) and the
 user's scripts (`brulion-cli app chat notify`) send. Newest first, at most 200 and none older than 30
 days; one that came while the app was in front counts as read, the others are **unread** until
 opened from the list, until what they point to is opened another way (`markOpened`: a system
@@ -1692,7 +1701,7 @@ or "Mark all as read".
   windows only then — **More → Notifications (3)** (`menuNotifications`) and the palette's
   "Notifications" (`go.notifications`) always lead there. Route `notifications` (views table).
 * **Posted ones** (`NotificationCenter::post`) — an agent's, an extension's, a script's — are checked
-  against the user's settings (Settings → Extensions → AI → "Let AI agents send notifications",
+  against the user's settings (Settings → AI → "Let AI agents send notifications",
   `AppSettings.aiAgentNotify`; Settings → Extensions → "Let extensions send notifications",
   `extensionsNotifySetting`, `AppSettings.extensionsNotify`, key `extensions/notify`; a script of the
   user's always), at most **10 an hour from one source** (a conversation, an extension, the scripts:
@@ -1743,7 +1752,7 @@ conversation (docs/EXTENSIONS.md "Chat partners"), or an AI agent of the user's 
   "Archived 12" (`chatArchived`, the list's footer, `archivedCount`): a click unfolds them
   (`showArchived`) under their own header, which folds them again. Archived wins over pinned. Side chats
   (below) are never rows — nor matches of the search —, unless the conversation they name is gone.
-* **Archived by themselves** (T3 Code's auto-settle): **Settings → Extensions → AI → Archive conversations
+* **Archived by themselves** (T3 Code's auto-settle): **Settings → AI → Archive conversations
   untouched for** (`aiChatAutoArchiveSetting`, `AppSettings.aiChatAutoArchive`, key `ai/chatAutoArchive`:
   **Never** — the default —, **1 day**, **3 days**, **A week**, **30 days**; a device setting) — when the
   notebook is ready and then every hour (`WorkspaceChats.setAutoArchiveDays()` / `archiveUntouched()`, the
@@ -1792,12 +1801,12 @@ conversation (docs/EXTENSIONS.md "Chat partners"), or an AI agent of the user's 
   one replaces it; the desktop's has **Open** and OK, no Snooze; Android shows it as a timer's
   end, "OK" alone; the browser's while the page is open); a click opens the conversation
   (`AppController::openNotification`: a conversation goes to the chat, not the editor). **Settings →
-  Extensions → AI → Notify when the AI answers** (`aiChatNotifySetting`, `AppSettings.aiChatNotify`,
+  AI → Notify when the AI answers** (`aiChatNotifySetting`, `AppSettings.aiChatNotify`,
   key `ai/chatNotify`): **Always** (also while the app is in front, when no chat view shows the
   conversation), **In the background** (only while the app is not active, the default) or
   **Never**; never for a conversation shown in an active window. The app lock's "Hide the note's
   text in notifications" makes it "AI chat" — "Something new in a conversation". The toast for a
-  question nobody sees stays as it was. **Settings → Extensions → AI → Ring like an alarm when the
+  question nobody sees stays as it was. **Settings → AI → Ring like an alarm when the
   AI asks** (`aiQuestionAlarmSetting`, `AppSettings.aiQuestionAlarm`, key `ai/questionAlarm`, off by
   default): a question's notification (`WorkspaceChats::notificationWanted`'s `question`) rings as
   an alarm for the alarms' ring time (Settings → Reminders) instead of one sound — Android's alarm
@@ -1812,10 +1821,10 @@ conversation (docs/EXTENSIONS.md "Chat partners"), or an AI agent of the user's 
   sends it ("Claude Code: Build", the conversation's partner; a script's its client name): a note an
   agent read cannot make it pass for another app's. A click opens the agent's conversation, or the
   page it named (`page`). At most **10 of a conversation an hour**: the next is refused with
-  `retryAfterMs`. **Settings → Extensions → AI → Let AI agents send notifications**
+  `retryAfterMs`. **Settings → AI → Let AI agents send notifications**
   (`aiAgentNotifySetting`, `AppSettings.aiAgentNotify`, key `ai/agentNotify`, on by default): off,
   every one is refused (`reason: off`) and the agent says it in its answer instead.
-* **Who answers a new one**: **Settings → Extensions → AI → New conversations answered by**
+* **Who answers a new one**: **Settings → AI → New conversations answered by**
   (`aiDefaultPartnerRow`, its button `aiDefaultPartnerSetting` and menu `aiDefaultPartnerMenu` of the
   chat's partners; shown with more than one partner or a choice made; `AppSettings.aiDefaultPartner`,
   key `ai/defaultPartner`, this device's — agents are set up per device): the built-in assistant (the
@@ -2009,7 +2018,7 @@ conversation (docs/EXTENSIONS.md "Chat partners"), or an AI agent of the user's 
   thoughts. The written answer's message takes the card's place in one frame
   (`WorkspaceChats.written` comes before the turn ends; the view refreshes its model at once).
   Under it, while no words come or a tool runs, a spinner and what the AI does (`chatWorking`,
-  `chatStatus`: `ChatTurn.status` from `b.status` — "Czytam „Dom”…" —, else "The AI is
+  `chatStatus`: `ChatTurn.status` from `brulion.status` — "Czytam „Dom”…" —, else "The AI is
   answering…"); while the words come there is no spinner: its frames would take a fast core from a
   model on the device (docs/PERFORMANCE.md "The model on the device"). The send button becomes
   **Stop** (`chatStop`: `Workspace.chats.stop(path)`: nothing is written for that turn, the question
@@ -2129,7 +2138,7 @@ conversation (docs/EXTENSIONS.md "Chat partners"), or an AI agent of the user's 
   attachments folder) and shown as a thumbnail above the field (`chatAttached`,
   `chatAttachedPicture`) with × (`chatDetachPicture`: deleted again — `dropPicture`; pictures not
   sent stay with the conversation's draft, above); sent, they are embeds in the user's message (`![[…]]`,
-  docs/SYNTAX.md §14), and the model gets them as pictures (b.ai's `images`; the newest eight of the
+  docs/SYNTAX.md §14), and the model gets them as pictures (brulion.ai's `images`; the newest eight of the
   conversation). A model on the device that reads text only gets their names, and the field says so
   (`WorkspaceChats.seesPictures`).
 * **Dictation** (`chatDictate`, the microphone, shown while `WorkspaceChats.dictationAvailable`):
@@ -2218,7 +2227,7 @@ agent's files, terminals and Brulion's tools are that computer's. Tried with Cla
 Codex 2.8 and OpenCode 1.19 (the opt-in test `tst_shell_agents realAgent`,
 `BRULION_REAL_ACP_AGENT="<command>"`).
 
-* **Settings → Extensions → AI agents** (`acpAgentsSettings`, shown where agents run): a row per
+* **Settings → AI → AI agents** (`acpAgentsSettings`, shown where agents run): a row per
   agent (`acpAgentRow`: its name, its command — the middle of a long one left out — and whether it
   gets Brulion's tools) with **Check** (`acpAgentCheck`: the agent started in the notebook's folder,
   a session made without a question — a toast says "Claude Code works (Claude Agent 0.109.0). Model:
@@ -2301,7 +2310,7 @@ Codex 2.8 and OpenCode 1.19 (the opt-in test `tst_shell_agents realAgent`,
 * **Who answers**: an agent is offered among the partners (`acp:<id>`, its name, "AI agent") and the
   conversation's page keeps it (`partner: acp:claude`, docs/SYNTAX.md §14); an agent not set up on
   this device fails the turn with what to do. It may answer every new conversation: Settings →
-  Extensions → AI → New conversations answered by ("AI chat" → "Who answers a new one").
+  AI → New conversations answered by ("AI chat" → "Who answers a new one").
 * **Its options** (`chatAgentOptions` under the conversation's row, `chatNewAgentOptions` before a
   new one's first message; `ChatAgentOptions.qml`): a chip per option of the session — its model,
   mode, effort … (`configOptions`; an agent's older `modes` and `models` as options of their own) —
@@ -2409,7 +2418,7 @@ Codex 2.8 and OpenCode 1.19 (the opt-in test `tst_shell_agents realAgent`,
   approval review, whose rollouts name `codex-auto-review` with a ChatGPT sign-in, as `gpt-5.6-luna`,
   what Codex asks for with an API key: `codex-rs/model-provider/src/provider.rs`; the history keeps
   the log's name). Per day in local time, per model, per
-  project folder (the session's `cwd`). Shown on the agent's row in Settings → Extensions → AI
+  project folder (the session's `cwd`). Shown on the agent's row in Settings → AI
   agents — its line under the command, "Today 1.2 M tokens · ≈ 4.10 USD · 30 days ≈ 61 USD" ("Today
   nothing · 30 days ≈ 61 USD", "No usage yet" without logs), and **Usage…** (`acpAgentUsage`,
   `AgentUsageButton.qml`) opening `agentUsageDialog` (`AgentUsageDialog.qml`): "Usage of Claude
@@ -2571,7 +2580,7 @@ Codex 2.8 and OpenCode 1.19 (the opt-in test `tst_shell_agents realAgent`,
   a change's texts while they are 40 000 characters at most (`workLogEntry()`). A command's output
   that is one fenced block (Claude Code's "```console") shows without the fence
   (`WorkspaceAgents::plainOutput()`). "Hide all" hides the line too.
-* **Tool calls in chat** (Settings → Extensions → AI agents, `chatToolCallsRow` /
+* **Tool calls in chat** (Settings → AI → AI agents, `chatToolCallsRow` /
   `chatToolCallsSetting`; `AppSettings.chatToolCalls`, key `ai/chatToolCalls`, this device's — T3
   Code's setting): **Show all** (`all`, the default: the list open), **Hide finished**
   (`hideFinished`: the list closed — a call shows while it runs and stays only if it failed; the
@@ -2715,7 +2724,7 @@ socket than the app's. The built-in assistant's tools do not change (docs/FINETU
 
 ### Scheduled conversations
 
-**Settings → Extensions → Scheduled conversations** (`ShellChatSchedules.qml`, shown with a notebook of
+**Settings → AI → Scheduled conversations** (`ShellChatSchedules.qml`, shown with a notebook of
 the user's open; `chatSchedulesSettings`): a message sent to a partner of the chat when a rule
 written in words says — "codziennie o 7:30", "w poniedziałki o 9:00", "w dni robocze o 8", "co 3
 godziny", "jutro o 8" (once), "every day at 7:30", with a German UI "täglich um 7:30", "montags um
@@ -2776,7 +2785,7 @@ one conversation (T3 Code's scheduled tasks).
   log; only the user sets one up, in Settings — the remote control's schedules say `webhook: true`
   and never give or take a token, so agents managing schedules through the CLI cannot read or make
   one.
-* **Settings → Extensions → Scheduled conversations → Webhooks** (`chatHooksSettings`, desktop):
+* **Settings → AI → Scheduled conversations → Webhooks** (`chatHooksSettings`, desktop):
   **Webhooks** (`chatHooksSwitch`, `AppSettings.chatHooks`, key `ai/hooks`, off by default; its line
   what the server does: "On at http://127.0.0.1:8791 · this computer only: put your own reverse proxy
   or Tailscale Funnel in front…", "Starting…", "Stopped: …"), **Where it listens**
@@ -2801,7 +2810,7 @@ reading mode): what the user points at — the selected text of the block being 
 selected: its whole text; a continuation: the text up to the caret), else the selected blocks, else
 the selected block; in source mode its selection, else the paragraph at the caret — **rewritten**
 after a preset or the user's own words, **continued**, or **summed up**, by the model of Settings →
-Extensions → AI (the model on the device too). Nothing is sent but on the user's action, and nothing
+AI (the model on the device too). Nothing is sent but on the user's action, and nothing
 changes in the note but on Replace / Insert.
 
 * **Where**: the palette — **AI: Rewrite…** (`ai.rewrite`, **Ctrl+Shift+A**), **AI: Continue
@@ -2841,7 +2850,7 @@ changes in the note but on Replace / Insert.
   "writing" → "done" | "stopped" | "failed"), `result` (cleaned for the note as it comes),
   `change()` — the request and the answer are core `writing/writing.h` (pure: `request()`,
   `clean()`, `edit()`, `apply()`, `diff()`, tests in `tests/core/writing`), sent through
-  `WorkspaceExtensions::sendAi()` (the settings and client of b.ai, counted in `aiPending`: the top
+  `WorkspaceExtensions::sendAi()` (the settings and client of brulion.ai, counted in `aiPending`: the top
   bar's ✨ spins).
 
 ## Statistics and focus mode
@@ -3287,11 +3296,11 @@ first properties — its route, and of the pane what it takes: `inSidePanel`, `p
 `covered` —, `Binding`s afterwards): `ShellRouteView` names none of them as a type, since a QML
 file named in another one is loaded with it (docs/PERFORMANCE.md "Memory: only what is in use").
 
-A built-in view an extension replaced (`b.app.replaceView`, docs/EXTENSIONS.md "Built-in views
+A built-in view an extension replaced (`brulion.app.replaceView`, docs/EXTENSIONS.md "Built-in views
 replaced") shows the extension's view for its route: `ShellRouteView.showRoute()` shows
 `Workspace.extensions.shownRoute(route)` — core's `replacedRoute()`, `{view: "extension",
 extension, name, replaces, …params}` — while the route itself stays (the history, tabs, the
-bottom navigation's highlight and `b.app.state()` keep `"tasks"`), and shows the route again on
+bottom navigation's highlight and `brulion.app.state()` keep `"tasks"`), and shows the route again on
 `viewReplacementsChanged` (an extension loaded, switched off, live code unloaded), so a replaced
 view on screen changes at once. A replaced kept view is not built ahead. `ExtensionRouteView`'s
 header then has **Built-in view** (`extensionRouteBuiltin`): the route with `builtin = true`,
@@ -3397,7 +3406,7 @@ Tests: `tst_memory_policy` (`notUsedForAWhile`), `tst_processmemory` (`programPa
 | `notifications` | `NotificationsView` ("Notifications" below): what the app told the user in this notebook, newest first under a heading per day (`section`: Today, Yesterday, the date); All / Unread (`notificationsFilter`), "Mark all as read" (`notificationsMarkRead`), "Clear" (`notificationsClear`, confirmed); a row (`notificationRow`: the kind's icon, its title — semibold while unread —, three lines of its text, its time, an accent dot `notificationUnread`, × `notificationRemove`) is marked read and opens what it points to on a click or Enter (`AppController.openNotification`), Delete removes it | — |
 | `trash` | `TrashView` — a row shows "Restore" (its icon on compact windows) and a "⋯" whose menu, also from a right-click or a long press on the row, has Restore and, after a separator in the danger colour, "Delete for good…" (asked first; no bare red × — the app's dismiss glyph — that deletes); the header's "Empty trash" is a secondary button with danger text, only the confirmations are solid red, and both say "This cannot be undone." | — |
 | `cleanup` | `CleanupView` — notes and attachments nothing refers to ("Cleaning up" below) | `kind?`, `selected?` (written when a row opens a file, so Back returns to the same choice) |
-| `settings` | `SettingsView` — one section at a time: on wide windows the list of sections on the left, choosing one replaces the route's section (no history entry); on narrow ones (under 900 px, phones) a route without a section shows the **list of sections** (`settingsHome`), drawn as the page's menu sheet (`BMenu.sheet`'s `BMenuItem`s: no cards, no coloured tiles): the Notebook row first (`settingsHomeRow-vault`, the notebook's name muted beside it), then the sections in groups set apart by a thin line, without headings — Appearance, Editor | Reminders, Search, Extensions | Sync, Backups, Privacy | General, Keyboard shortcuts (not on touch UIs), Automation, Application — each a row with its line icon in the muted colour, its title and an arrow (`settingsHomeRow-<key>`); a row opens its section as a step of the history (Back returns to the list), a route with a section shows it at once. General, Appearance (`appearance`), Editor, Notebook (also this device's "Follow links to folders outside the notebook", `AppSettings.followsOutsideLinks`, default off, never in `.brulion/config.json` — a sync peer must not switch it on —, pushed into `Workspace.setFollowsOutsideLinks` → `Vault::setFollowsOutsideLinks`, and read by brulion-cli and the background check: a toggle rescans, the linked files come or go as changes; off, a file opened from such a folder is offered as a copy, and neither its pictures nor its PDFs are shown. Devices that followed such links before it was a setting keep them: while the setting was never chosen, each notebook's first open checks once (`AppSettings::checkOutsideLinksOnce`, "vaults/outsideLinksChecked/<id>") and switches it on — before the index and sync see the notebook — only when this device knew the notebook before (state in its device folder, or a recent notebook) and it has such a link; a new device, or a link planted after the check, never does), Reminders, Sync, Backups (`backups`, "Backups" below), Automation (`automation`: brulion:// links and the notebook's key, "Automation (brulion:// links)" above), Application (on Android and Windows "Check for new versions" — `AppController.updates.enabled`, "Window layout"; on the desktop "Keep running in the system tray" and "Click on the tray icon" Window | Calendar — `AppSettings.trayClick`, the tray calendar above, disabled without a tray; on Windows "Start when you sign in" — `AppController.startAtLogin`, the Run key, shown disabled with a separate `BRULION_PROFILE`, docs/WINDOWS.md "Autostart"; on the desktop "Browser extension (Web Clipper)": each browser's row with its state — Connected (the user's or the system's host manifest naming a program that is there), Not connected, Not installed for you, a broken one with the program it misses — and "Connect browsers" / "Connect again", "Disconnect" (only the user's own manifests), "How to install the extension" — `WebClipperSetup` (`src/app/shell/webclippersetup.h`, the same code as `brulion-cli clip install`: `clipper/hostinstall.h`), docs/CLIPPER.md; on the desktop with "For developers": the switch that lets AI agents drive the running app, docs/CLI.md "Remote control"). Reminders → sounds: on Windows the "Ringtone" menu lists Windows' notification sounds (Notification, Alarm 1–10, Call 1–10…) and "Sound file…" is disabled. Each group is a heading, a note and its rows divided by hairlines: in a card from 600 px up; below 600 px the card is flat (`BCard.flat`: no surface, border or padding), so heading, note and rows share the page's 16-px edge and the headings and the 32-px gap set the groups apart (the sync section's status rows too). The custom accent's empty "+" swatch is `bgElevated2` in the dark (`bgSunken` in the light) | `section?` |
+| `settings` | `SettingsView` — one section at a time: on wide windows the list of sections on the left, choosing one replaces the route's section (no history entry); on narrow ones (under 900 px, phones) a route without a section shows the **list of sections** (`settingsHome`), drawn as the page's menu sheet (`BMenu.sheet`'s `BMenuItem`s: no cards, no coloured tiles): the Notebook row first (`settingsHomeRow-vault`, the notebook's name muted beside it), then the sections in groups set apart by a thin line, without headings — Appearance, Editor | Reminders, Search, Extensions, AI | Sync, Backups, Privacy | General, Keyboard shortcuts (not on touch UIs), Automation, Application — each a row with its line icon in the muted colour, its title and an arrow (`settingsHomeRow-<key>`); a row opens its section as a step of the history (Back returns to the list), a route with a section shows it at once. General, Appearance (`appearance`), Editor, Notebook (also this device's "Follow links to folders outside the notebook", `AppSettings.followsOutsideLinks`, default off, never in `.brulion/config.json` — a sync peer must not switch it on —, pushed into `Workspace.setFollowsOutsideLinks` → `Vault::setFollowsOutsideLinks`, and read by brulion-cli and the background check: a toggle rescans, the linked files come or go as changes; off, a file opened from such a folder is offered as a copy, and neither its pictures nor its PDFs are shown. Devices that followed such links before it was a setting keep them: while the setting was never chosen, each notebook's first open checks once (`AppSettings::checkOutsideLinksOnce`, "vaults/outsideLinksChecked/<id>") and switches it on — before the index and sync see the notebook — only when this device knew the notebook before (state in its device folder, or a recent notebook) and it has such a link; a new device, or a link planted after the check, never does), Reminders, Extensions (the built-in extensions and the notebook's, each with its own settings and buttons), AI (`ai`: the assistant and the model for extensions, AI agents, Devices, Code mode, scheduled conversations, the remote MCP server for claude.ai and ChatGPT, speech recognition), Sync, Backups (`backups`, "Backups" below), Automation (`automation`: brulion:// links and the notebook's key, "Automation (brulion:// links)" above), Application (on Android and Windows "Check for new versions" — `AppController.updates.enabled`, "Window layout"; on the desktop "Keep running in the system tray" and "Click on the tray icon" Window | Calendar — `AppSettings.trayClick`, the tray calendar above, disabled without a tray; on Windows "Start when you sign in" — `AppController.startAtLogin`, the Run key, shown disabled with a separate `BRULION_PROFILE`, docs/WINDOWS.md "Autostart"; on the desktop "Browser extension (Web Clipper)": each browser's row with its state — Connected (the user's or the system's host manifest naming a program that is there), Not connected, Not installed for you, a broken one with the program it misses — and "Connect browsers" / "Connect again", "Disconnect" (only the user's own manifests), "How to install the extension" — `WebClipperSetup` (`src/app/shell/webclippersetup.h`, the same code as `brulion-cli clip install`: `clipper/hostinstall.h`), docs/CLIPPER.md; on the desktop with "For developers": the switch that lets AI agents drive the running app, docs/CLI.md "Remote control"). Reminders → sounds: on Windows the "Ringtone" menu lists Windows' notification sounds (Notification, Alarm 1–10, Call 1–10…) and "Sound file…" is disabled. Each group is a heading, a note and its rows divided by hairlines: in a card from 600 px up; below 600 px the card is flat (`BCard.flat`: no surface, border or padding), so heading, note and rows share the page's 16-px edge and the headings and the 32-px gap set the groups apart (the sync section's status rows too). The custom accent's empty "+" swatch is `bgElevated2` in the dark (`bgSunken` in the light) | `section?` |
 | `logs` | `LogsView` — "Event log" (see below) | `group?`, `level?`, `fromMs?`, `toMs?`, `run?` |
 | `chat` | `ChatView` — the AI chat ("AI chat" above): the conversations, one conversation, a new one | `path?`, `new?`, `page?`, `prompt?` |
 | `drawing` | `DrawingView` (`qml/drawing`) — the drawing editor on a drawing file ("Drawing editor" below); title: the file's name without `.svg`, `.excalidraw`, `.excalidraw.md` | `path`, `open?` (screenshots: `style`, `more`, `paper`, `theme`, `shape`, `select`, `backdrop` — the page picker of the backdrop's PDF) |
@@ -3554,7 +3563,7 @@ brulion://<action>[/<page path>]?<parameter>=<value>&…
 | `search` | `query` (also `q`, `text`) | the search view with the query |
 | `view` | `name` (journals, calendar, tasks, habits, graph, search, allPages / pages, tags, sync, importExport, trash, cleanup, settings, logs, chat) and its parameters: `date` (journals, calendar), `mode` (calendar), `query` (tasks, search), `folder` (search, allPages), `tab` (sync, importExport), `section` (settings) | shows the view |
 | `run` (`command`) | `extension`, `command` (or `extension=silownia/rekord`), `args` (a JSON object: the command's `ctx.args`), `page` (its `ctx` page) | runs the command of an extension **approved on this device** (docs/EXTENSIONS.md); an extension waiting for approval, off or without that command is an error (`not_approved`) — an address never approves code |
-| `pair` | `url` (also `address`: a computer that runs `brulion-cli acp serve`), `code` (its `acp pair` code) | Settings → Extensions → AI agents with the pairing dialog filled in ("AI agents (ACP)"); the user pairs — a link never pairs by itself. `acp pair` shows it as a QR code the phone's camera opens |
+| `pair` | `url` (also `address`: a computer that runs `brulion-cli acp serve`), `code` (its `acp pair` code) | Settings → AI → AI agents with the pairing dialog filled in ("AI agents (ACP)"); the user pairs — a link never pairs by itself. `acp pair` shows it as a QR code the phone's camera opens |
 | `chat` | `prompt` (at most 8 000 characters once what nobody sees is taken out; the rest left out), `partner` (who answers: `acp:<id>`, an extension's `id/command`, or the name the chat shows — only one set up on this device, else the default with a note), `page` (the page it is about, when the notebook has it) | a **prompt link**: a new conversation of the AI chat with the prompt in its field — **never sent**, the user reads it and presses Send ("AI chat": `fromLink`, `draft`). Zero-width characters, bidirectional marks and controls, Unicode tag characters, variation selectors that hide bytes and every other format character are taken out first (core `automation/chatlink.h`: `cleanPrompt()`; an emoji's own joiners and presentation selector stay), and the view warns that they can hide instructions. Made by "Copy prompt link" and `brulion-cli uri build chat` |
 
 Common parameters: `vault` (also `notebook`: a notebook of this device by its name or its folder's,
@@ -5061,12 +5070,12 @@ A page is edited as a list of **blocks** (Logseq model), backed by `BlockDocumen
 * **Luau code** (```` ```luau ````, ```` ```lua ````: an extension page's code) is shown in Luau's
   colours, read and edited — `CodeBlockView` gives its `InlineEditor` the block's language
   (`highlightLanguage`), whose `MarkdownHighlighter` (`language`) colours keywords, constants, the
-  library and `b`, function names, numbers, strings and comments (core `syntax/luau.h`; a long
+  library and `brulion`, function names, numbers, strings and comments (core `syntax/luau.h`; a long
   string or comment carried across lines in the block's state); the source mode colours such a
   fence's lines the same way. The colours are the editor palette's `keyword`, `constant`,
   `builtin`, `function`, `number`, `string` (`BlockEditor.highlighterPalette`), light and dark.
 * **Line numbers in code blocks:** Settings → Editor → "Line numbers in code blocks"
-  (`AppSettings.codeLineNumbers`, device-local, off; `b.app.settings()` key `codeLineNumbers`)
+  (`AppSettings.codeLineNumbers`, device-local, off; `brulion.app.settings()` key `codeLineNumbers`)
   numbers each line of a code block's text from 1 in a column on its left (`CodeBlockView`: the
   code font and line height, `fgFaint`, right-aligned, as wide as the longest number), read and
   edited alike. A wrapped line has its number once, on its first visual line
@@ -5228,7 +5237,7 @@ A page is edited as a list of **blocks** (Logseq model), backed by `BlockDocumen
   pictures: `paths::pictureExtensions()`, docs/SYNTAX.md §2). In a note (`EmbedView`) a picture
   sits on the page's own colour (`Theme.bg`: a transparent PNG's background is the page's, as
   beside it), without a frame; Settings → Editor → "Frame around pictures"
-  (`AppSettings.pictureFrames`, device-local, off; `b.app.settings()` key `pictureFrames`) draws
+  (`AppSettings.pictureFrames`, device-local, off; `brulion.app.settings()` key `pictureFrames`) draws
   the hairline `borderSubtle` frame around each. A picture not shown yet (loading, from the
   internet waiting for "Show", a format the device cannot decode) has its frame either way: it
   marks the picture's place. A note's own `picture-frames` option wins over the setting ("Note
@@ -5236,7 +5245,7 @@ A page is edited as a list of **blocks** (Logseq model), backed by `BlockDocumen
   paper) under its painted area — in the note, in `ContentPictureView` and in `WebPictureViewer` —
   so a transparent PNG or SVG with dark lines (a diagram, a scan) stays readable; an opaque photo
   covers it. Settings → Editor → "Light background under pictures in a dark theme"
-  (`AppSettings.lightPictureBacking`, device-local, on; `b.app.settings()` key
+  (`AppSettings.lightPictureBacking`, device-local, on; `brulion.app.settings()` key
   `lightPictureBacking`) turns it off; a note's own `picture-backing` option wins over it in the
   note and its `WebPictureViewer` ("Note options"). A drawing never gets it (its picture has a dark
   version).
@@ -5418,7 +5427,7 @@ several lines, or one cutting a highlight's marker, is refused with a toast. Tes
 
 ### Input rules
 
-Text an extension replaces as it is typed (`b.app.inputRule`, docs/EXTENSIONS.md "Input rules":
+Text an extension replaces as it is typed (`brulion.app.inputRule`, docs/EXTENSIONS.md "Input rules":
 `->` → `→`). The shell's `Workspace` keeps the rules of the extensions running as a plain list
 (`EditorHost::inputRules()`, made again when they change the app), so a keystroke never waits for
 Luau. `PageController::setEditText()` — the inline editor's every keystroke — pushes the typing
@@ -5446,7 +5455,7 @@ step of its own. Tests: `tst_editor_inputrules`, `tst_editor_sourceinputrules`, 
 
 ### Styles of blocks by tag
 
-A block carrying a tag an extension styled (`b.app.tagStyle`, docs/EXTENSIONS.md "Styles of
+A block carrying a tag an extension styled (`brulion.app.tagStyle`, docs/EXTENSIONS.md "Styles of
 blocks by tag") is drawn on a tinted band from its own level to the text column's end with a 3 px
 bar at its left edge (`BlockDelegate`'s `tagTint` Loader, under the selection band and the
 flash; made only for such blocks). `EditorHost::tagStyles()` holds the styles by the tag in lower
@@ -7333,7 +7342,7 @@ code) a day that is not being edited is drawn by one C++ item instead
 * **A day it does not draw shows its editor's rows, the whole day** (`drawable` false): a table,
   code, a calculation, a query, a formula, a diagram, a chart, a picture or an embedded page, the
   page properties, a callout, raw HTML, text it cannot draw (`RenderedText::drawable`), a block
-  tinted by a styled tag (`b.app.tagStyle`: "Styles of blocks by tag"). Hosting such
+  tinted by a styled tag (`brulion.app.tagStyle`: "Styles of blocks by tag"). Hosting such
   blocks as QML delegates placed by the item would need the delegates anyway: every block view reads
   its `BlockDelegate` and the editor through it (`block.editor.*`). That is stage C's work (one item
   per page with a height sum tree, rich blocks hosted); for a journal the whole day is the simpler
@@ -8625,7 +8634,7 @@ pickers (Android, Windows, GTK / KDE, the portal, the browser's) speak the syste
   `Binding { target: Theme; property: "windowWidth"; value: window.width }` (same for
   `windowHeight`) — `narrow` (< 900 px), `compact` (< 600 px) and `touchUi` derive from it.
   **Overrides** (docs/EXTENSIONS.md "Theme": a theme page picked in Settings → Appearance →
-  Themes, an extension's `b.app.theme`, an AI agent's live theme): every token of the catalog (core
+  Themes, an extension's `brulion.app.theme`, an AI agent's live theme): every token of the catalog (core
   `extensions/appapi.cpp` `themeTokens()` — the colours, `radiusXs` … `radiusXl`, `focusRingWidth`,
   the spacing unit `space` — `Theme.spaceUnit`, 4 px: `space1` … `space16` are its multiples —,
   `fontUi` / `fontSans` / `fontSerif` / `fontMono`) can be replaced. `AppScripting` merges the layers into `ui::ThemeOverrides` (one per process, a map per
@@ -9274,7 +9283,7 @@ load the scripts and self-tests from their files only when asked, and find none)
 | `--accent <name\|#rrggbb>`, `--surface paper\|white\|ink\|slate\|black`, `--density compact\|comfortable` | the appearance settings for this run (screenshots; the settings themselves stay): accent preset or custom colour, light or dark background, density |
 | `--keyboard <px>` | a simulated on-screen keyboard of that height (`KeyboardInsets.simulated`; 0 = none, and a real one is ignored), drawn as a grey block of keys |
 | `--journey <dir>` (`--journey-theme`, `--journey-empty`) | walk the real app like a first-time user with real input events, a screenshot per step (`src/app/shell/shelljourney.h`; desktop builds) |
-| `--selftest-shell` | key routing and focus checks of the real shell, the command palette's and quick switcher's rows (one line high while floating, a subtitle beside the title; two lines on a phone), and rows with context menus with real input — taps and long presses (`--touch`: the drawer, All pages, tasks, bullets — a bullet's tap zooms in and Back zooms out a level at a time before it leaves the page; a nested block of today's journal at home zoomed out one level per Back before Back is the system's again) or left and right clicks, and on the desktop the keys (a tree row's menu from the Menu key: ↓ highlights its first item, Esc gives the row the focus back, ↓ ↓ Enter on "Open in side panel" opens the page there; the block menu walked with ↓ over the items shown to "Zoom in", Enter zooming in); the drawer's edge swipe (`--touch`: a finger from the left edge opens it, to the left closes it, with a simulated gesture-navigation zone (`GestureInsets.simulate`) from beyond it; a vertical scroll and a swipe farther in leave it closed, a tap in the strip reaches the button under it, no strip while blocks are selected or the keyboard is up, so the selection's start grip at the left edge keeps its drag — the drawer opened by its button still closes with a swipe —, nor on the calendar's week and month grids, whose swipe from the left edge — not a fast flick — shows the previous period, and the drawer opened over them closes with a swipe); the task status menu on the checkboxes of Tasks (and its Menu key: the status highlighted, Up to "Open", Enter), a page's linked references, the calendar's agenda (a day's header selecting the day — the panel or a phone's sheet following, the list staying where it is; Down and Enter on a desktop), its day panel (on a phone a bottom sheet, left open) and a journal day, and a "/" status command typed into the journal; links to blocks and headings (a link to a block moved to another page opens that page with the block selected, a missing heading is said — from the text and as a route; a heading named with tags quoted as plain text —, the palette's "Copy block reference" copies the edited block's `((id))`, read back from the clipboard, a right-click on a paragraph opens the block menu, the side panel's outline copies a heading's link — the last two on the desktop); tags as page links (a tap / click on a `#tag` in the journal opens its page — not created by looking at it — with the tagged blocks among its references and the tag overview's "#" in its header — the page menu's "Tasks with this tag" opening Tasks filtered by the tag, no row of buttons under the title, a tag's sub-tags as chips there —, back returns; in Tasks a click filters, Ctrl+click opens the tag's page, a long press its menu — "Filter by tag", its "Open tag page" opens the page; a row of the tag list opens the page, its button the overview); in Tasks a due date's chip has the date menu, whose "A day later" writes the task's note, and a tap / click on it the date dialog with "+", whose "Add" writes a reminder right after the date (only that), and an undated task's "Add date" chip a quick date menu, whose "Tomorrow" writes the 📅 on the task's line only; a picture attachment (its view, its bar on a phone and in a narrow view beside the side panel, no live tooltip outliving its hidden button, the text view read-only and scrolled by a finger or the wheel, its byte limit cutting before a character, a change on disk shown at once, Ctrl+E both ways, its references, a small picture, a name with markup, a format without a decoder, the top bar's More menu there, the same picture embedded in a note); PDFs ("PDF viewer": a note's thumbnail drawn on a white page, a tap / click opens the viewer without loading the PDF into the editor, "Page 1 of 3", Ctrl+G and "3" typed with real keys over the page shown, selected — "7" said past the PDF's 3 pages, the subtitle "3 pages" — then Enter, Home, PageDown, Ctrl++ zooming with sideways panning, Ctrl+0, a pinch — `--touch` — or Ctrl+wheel, a double tap both ways, Ctrl+F "gesla" finding "gęślą" with a highlight, a PDF without text saying so — on the phone run on the line under the search row, ‹ › hidden, × on the screen —, Esc closing the search and then the viewer, the note's link with `#page=3`, "Draw on this page" on page 2 — the drawing's backdrop is page 2, embedded right after the PDF's block, Back returns to the viewer on page 2, the second time the drawing is offered and opened, no second file —, More → "Open in another app" through a recording hook, a locked PDF from `tests/data/pdf` — `BRULION_SELFTEST_PDF_DIR` —, a ZIP read-only; a build without a renderer: the chip, its click hands the file over, the viewer's message); a drawing (a tap / click on its embed opens the drawing editor, a stroke drawn with a finger — `--touch` — or the mouse is saved by itself with its undo kept, Undo / Ctrl+Z is saved too, the page's embed shows the drawing saved again; a text being written low on the paper stays on it when the window shrinks — a browser's keyboard); the Markdown source scrolled by a finger, a tap and a long press in it (`--touch`); the default reminder time set on the clock in the settings; a page's tasks ignored from its menu (`zadania: ignoruj` written, the task out of `type:tasks`) and shown again; the AI assistant's ✨ on the top bar (none while the assistant is off, nor the palette's AI chat; its menu on a page — "Summarise this page" enabled, the conversations —, "New conversation" opening the AI chat about the page — its chip, the field, the suggestions, the field above a keyboard over half the window, nothing to send yet, no conversation started —, Back to the page, "Conversations" opening the list, "AI settings…" opening Settings → Extensions); the settings' sections as tabs on a phone (the route's one checked and in view, the bar scrolling sideways, a tap showing another section without a history entry, a route from elsewhere moving the tabs along); the event log page (a logged line arrives without its secret, the search ignores diacritics, an area chip filters, the detailed switch) and a sync run's details from the history ("Show in the event log"); the sync center's conflicts (a copy reached by the overview's "Merge": on a phone opened through the route, Back returning to the list, "Keep mine" too; on a desktop the list beside it); folders (the page opened revealed and highlighted in the tree, a row's "⋯" (`--touch`) or right-click menu, "Move to…" moving a page with the dialog, a root folder from the "Pages" header's "+" typed with real keys (a folder that exists, typed in another case, said at the field first, Create disabled), an empty folder deleted leaving the tree, with the mouse a page dragged onto a folder and onto the header, a closed folder opening under a held drag and Escape cancelling it, All pages' folder rows and the breadcrumb back); Settings → Appearance (the logo's colours by default, a tap on an accent swatch recolours the app and is saved, a colour typed in the accent dialog, a sidebar entry unticked leaves the sidebar — the drawer on phones — and stays in the palette, a bottom navigation slot takes a view from its menu and the phone's bar shows it — the view it already has, picked again, stays checked —, the quick note button switched off and on, "Restore the default look…" at the Appearance card's end, asked first and confirmed; Editor → Font → "Other…" cancelled leaves the selection where it was and opens the picker again, a missing family names the serif or sans-serif font used instead); the share dialog ("Share → Brulion": shared text saved to today's journal by a real tap / click on "Save" without a reminder, a shared `.md` saved as a new page titled after it byte for byte and its copy removed, a file opened with Brulion from outside the notebook — the "to save in the notebook" subtitle and the copy hint, saved as a page byte for byte, the file itself left unchanged —, Escape dropping a share); tabs ("Tabs, split view and windows": Ctrl+T, Ctrl+Tab, Ctrl+Shift+Tab, Ctrl+1 / Ctrl+9 and Ctrl+W with real keys, each tab's own history, a middle click and a Ctrl+click on a sidebar page, a middle click on a link and the link menu's "Open in new tab", a tab dragged in the bar, a tab back where its page was scrolled, no editor for a tab not shown, the split view — a click focuses a pane, Ctrl+W closes it —, a page window seeing the main window's edit, the event log's tab titled "Event log" with the log's icon; `--touch`: no bar, the top bar's tab switcher with the shown tab checked, the back key in a tab); find over the journal stream's days (the count over every day with "· 2 days", Enter going on to another day with a match — scrolled to and written in, the keyboard kept in the field —, Shift+Enter back, nothing written); weekly and monthly notes (this week's note opened by `AppController.openPeriodicNote` without writing it, its period under the title, the next week's arrow, a week number of the calendar's month grid and the month's title opening those notes); a page's icon and cover (the page menu's "Add icon…", an emoji picked in the icon dialog written as `icon` — that line only — and shown before the title and, on a desktop, in the sidebar's tree; "Add cover…" taking a picture of the notebook, written as `banner` and shown as the band at the top; both removed from their dialogs, the file as it was); a page named with markup (`<b>Ważne <i>notatki.md`) quoted as written — plain text — by the Move dialog's title and, in its frame, the trash confirmation; the tree's daily notes relabelled in the language switched to at run time, and back (desktop); Vim keys ("Vim mode": the setting on, real keys typed into a page — `w`, `cw` with Polish letters, `dd`, `u`, a visual line selection over two blocks, `:%s` — and into its source mode, the mode shown in the status bar or the view's corner, typing again with the setting off); the views a route left deleted with their editors — rounds of pages and views leave no more `PageController`s than the first, give or take a journal day loaded later (`PageController::liveCount()`), once the self-test has run the deferred deletions its nested event processing holds back (ctest `tst_shell_qml`, `tst_shell_qml_capture`; desktop builds) |
+| `--selftest-shell` | key routing and focus checks of the real shell, the command palette's and quick switcher's rows (one line high while floating, a subtitle beside the title; two lines on a phone), and rows with context menus with real input — taps and long presses (`--touch`: the drawer, All pages, tasks, bullets — a bullet's tap zooms in and Back zooms out a level at a time before it leaves the page; a nested block of today's journal at home zoomed out one level per Back before Back is the system's again) or left and right clicks, and on the desktop the keys (a tree row's menu from the Menu key: ↓ highlights its first item, Esc gives the row the focus back, ↓ ↓ Enter on "Open in side panel" opens the page there; the block menu walked with ↓ over the items shown to "Zoom in", Enter zooming in); the drawer's edge swipe (`--touch`: a finger from the left edge opens it, to the left closes it, with a simulated gesture-navigation zone (`GestureInsets.simulate`) from beyond it; a vertical scroll and a swipe farther in leave it closed, a tap in the strip reaches the button under it, no strip while blocks are selected or the keyboard is up, so the selection's start grip at the left edge keeps its drag — the drawer opened by its button still closes with a swipe —, nor on the calendar's week and month grids, whose swipe from the left edge — not a fast flick — shows the previous period, and the drawer opened over them closes with a swipe); the task status menu on the checkboxes of Tasks (and its Menu key: the status highlighted, Up to "Open", Enter), a page's linked references, the calendar's agenda (a day's header selecting the day — the panel or a phone's sheet following, the list staying where it is; Down and Enter on a desktop), its day panel (on a phone a bottom sheet, left open) and a journal day, and a "/" status command typed into the journal; links to blocks and headings (a link to a block moved to another page opens that page with the block selected, a missing heading is said — from the text and as a route; a heading named with tags quoted as plain text —, the palette's "Copy block reference" copies the edited block's `((id))`, read back from the clipboard, a right-click on a paragraph opens the block menu, the side panel's outline copies a heading's link — the last two on the desktop); tags as page links (a tap / click on a `#tag` in the journal opens its page — not created by looking at it — with the tagged blocks among its references and the tag overview's "#" in its header — the page menu's "Tasks with this tag" opening Tasks filtered by the tag, no row of buttons under the title, a tag's sub-tags as chips there —, back returns; in Tasks a click filters, Ctrl+click opens the tag's page, a long press its menu — "Filter by tag", its "Open tag page" opens the page; a row of the tag list opens the page, its button the overview); in Tasks a due date's chip has the date menu, whose "A day later" writes the task's note, and a tap / click on it the date dialog with "+", whose "Add" writes a reminder right after the date (only that), and an undated task's "Add date" chip a quick date menu, whose "Tomorrow" writes the 📅 on the task's line only; a picture attachment (its view, its bar on a phone and in a narrow view beside the side panel, no live tooltip outliving its hidden button, the text view read-only and scrolled by a finger or the wheel, its byte limit cutting before a character, a change on disk shown at once, Ctrl+E both ways, its references, a small picture, a name with markup, a format without a decoder, the top bar's More menu there, the same picture embedded in a note); PDFs ("PDF viewer": a note's thumbnail drawn on a white page, a tap / click opens the viewer without loading the PDF into the editor, "Page 1 of 3", Ctrl+G and "3" typed with real keys over the page shown, selected — "7" said past the PDF's 3 pages, the subtitle "3 pages" — then Enter, Home, PageDown, Ctrl++ zooming with sideways panning, Ctrl+0, a pinch — `--touch` — or Ctrl+wheel, a double tap both ways, Ctrl+F "gesla" finding "gęślą" with a highlight, a PDF without text saying so — on the phone run on the line under the search row, ‹ › hidden, × on the screen —, Esc closing the search and then the viewer, the note's link with `#page=3`, "Draw on this page" on page 2 — the drawing's backdrop is page 2, embedded right after the PDF's block, Back returns to the viewer on page 2, the second time the drawing is offered and opened, no second file —, More → "Open in another app" through a recording hook, a locked PDF from `tests/data/pdf` — `BRULION_SELFTEST_PDF_DIR` —, a ZIP read-only; a build without a renderer: the chip, its click hands the file over, the viewer's message); a drawing (a tap / click on its embed opens the drawing editor, a stroke drawn with a finger — `--touch` — or the mouse is saved by itself with its undo kept, Undo / Ctrl+Z is saved too, the page's embed shows the drawing saved again; a text being written low on the paper stays on it when the window shrinks — a browser's keyboard); the Markdown source scrolled by a finger, a tap and a long press in it (`--touch`); the default reminder time set on the clock in the settings; a page's tasks ignored from its menu (`zadania: ignoruj` written, the task out of `type:tasks`) and shown again; the AI assistant's ✨ on the top bar (none while the assistant is off, nor the palette's AI chat; its menu on a page — "Summarise this page" enabled, the conversations —, "New conversation" opening the AI chat about the page — its chip, the field, the suggestions, the field above a keyboard over half the window, nothing to send yet, no conversation started —, Back to the page, "Conversations" opening the list, "AI settings…" opening Settings → AI); the settings' sections as tabs on a phone (the route's one checked and in view, the bar scrolling sideways, a tap showing another section without a history entry, a route from elsewhere moving the tabs along); the event log page (a logged line arrives without its secret, the search ignores diacritics, an area chip filters, the detailed switch) and a sync run's details from the history ("Show in the event log"); the sync center's conflicts (a copy reached by the overview's "Merge": on a phone opened through the route, Back returning to the list, "Keep mine" too; on a desktop the list beside it); folders (the page opened revealed and highlighted in the tree, a row's "⋯" (`--touch`) or right-click menu, "Move to…" moving a page with the dialog, a root folder from the "Pages" header's "+" typed with real keys (a folder that exists, typed in another case, said at the field first, Create disabled), an empty folder deleted leaving the tree, with the mouse a page dragged onto a folder and onto the header, a closed folder opening under a held drag and Escape cancelling it, All pages' folder rows and the breadcrumb back); Settings → Appearance (the logo's colours by default, a tap on an accent swatch recolours the app and is saved, a colour typed in the accent dialog, a sidebar entry unticked leaves the sidebar — the drawer on phones — and stays in the palette, a bottom navigation slot takes a view from its menu and the phone's bar shows it — the view it already has, picked again, stays checked —, the quick note button switched off and on, "Restore the default look…" at the Appearance card's end, asked first and confirmed; Editor → Font → "Other…" cancelled leaves the selection where it was and opens the picker again, a missing family names the serif or sans-serif font used instead); the share dialog ("Share → Brulion": shared text saved to today's journal by a real tap / click on "Save" without a reminder, a shared `.md` saved as a new page titled after it byte for byte and its copy removed, a file opened with Brulion from outside the notebook — the "to save in the notebook" subtitle and the copy hint, saved as a page byte for byte, the file itself left unchanged —, Escape dropping a share); tabs ("Tabs, split view and windows": Ctrl+T, Ctrl+Tab, Ctrl+Shift+Tab, Ctrl+1 / Ctrl+9 and Ctrl+W with real keys, each tab's own history, a middle click and a Ctrl+click on a sidebar page, a middle click on a link and the link menu's "Open in new tab", a tab dragged in the bar, a tab back where its page was scrolled, no editor for a tab not shown, the split view — a click focuses a pane, Ctrl+W closes it —, a page window seeing the main window's edit, the event log's tab titled "Event log" with the log's icon; `--touch`: no bar, the top bar's tab switcher with the shown tab checked, the back key in a tab); find over the journal stream's days (the count over every day with "· 2 days", Enter going on to another day with a match — scrolled to and written in, the keyboard kept in the field —, Shift+Enter back, nothing written); weekly and monthly notes (this week's note opened by `AppController.openPeriodicNote` without writing it, its period under the title, the next week's arrow, a week number of the calendar's month grid and the month's title opening those notes); a page's icon and cover (the page menu's "Add icon…", an emoji picked in the icon dialog written as `icon` — that line only — and shown before the title and, on a desktop, in the sidebar's tree; "Add cover…" taking a picture of the notebook, written as `banner` and shown as the band at the top; both removed from their dialogs, the file as it was); a page named with markup (`<b>Ważne <i>notatki.md`) quoted as written — plain text — by the Move dialog's title and, in its frame, the trash confirmation; the tree's daily notes relabelled in the language switched to at run time, and back (desktop); Vim keys ("Vim mode": the setting on, real keys typed into a page — `w`, `cw` with Polish letters, `dd`, `u`, a visual line selection over two blocks, `:%s` — and into its source mode, the mode shown in the status bar or the view's corner, typing again with the setting off); the views a route left deleted with their editors — rounds of pages and views leave no more `PageController`s than the first, give or take a journal day loaded later (`PageController::liveCount()`), once the self-test has run the deferred deletions its nested event processing holds back (ctest `tst_shell_qml`, `tst_shell_qml_capture`; desktop builds) |
 | `--selftest-onboarding` (with `--onboarding`) | the start screen ("The start screen" above): recent notebooks — a missing one marked, clicked (a warning, nothing created) and removed from the list, a vanished temporary one dropped, "Show all" on phones —, the layout (two columns without scrolling at 1280×800, one column on a phone), the one primary button creating and opening a typed folder, back on the start screen first with the keyboard on it (Down, Delete) (`src/app/shell/onboardingselftest.h`, ctest `tst_shell_onboarding_qml*`; desktop builds) |
 | `--selftest-import` (with `--onboarding`) | the ways to the import screen (onboarding, empty journal, drawer, More) and an import from a typed path, the exports' save dialogs, printing a page and publishing a page (a new folder target, the dry run, "Publish"), with real taps / clicks (`src/app/io/ioselftest.h`, ctest `tst_appio_import_qml*`; desktop builds) |
 | `--selftest-sounds` (with `--demo`) | Settings → Reminders: the sounds of reminders and alarms (Silent, Ringtone without one → the sound menu, a theme sound, the ringtone back, Play sample), with real taps / clicks (`src/app/notify/notifyselftest.h`, ctest `tst_notify_sounds_qml*`; desktop builds) |

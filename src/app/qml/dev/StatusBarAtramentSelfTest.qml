@@ -21,8 +21,8 @@ Item {
 
     readonly property string extensionPage: "Pasek samotestu.md"
     readonly property string extensionText: "---\ntags: [rozszerzenie]\nuprawnienia: [aplikacja]\n---\n```luau\n"
-                                            + "b.command(\"klik\", function(ctx) b.log(\"klik paska samotestu\") end, { label = \"Samotest: klik\" })\n"
-                                            + "b.app.contribute(\"statusbar\", { id = \"licznik\", label = \"Licznik samotestu\", "
+                                            + "brulion.command(\"klik\", function(ctx) brulion.log(\"klik paska samotestu\") end, { label = \"Samotest: klik\" })\n"
+                                            + "brulion.app.contribute(\"statusbar\", { id = \"licznik\", label = \"Licznik samotestu\", "
                                             + "icon = \"flame\", tone = \"success\", command = \"klik\" })\n```\n"
 
     property int failures: 0

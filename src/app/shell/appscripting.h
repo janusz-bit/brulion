@@ -1,17 +1,17 @@
 #pragma once
 // AppScripting — the running app as extensions and AI agents change it (docs/EXTENSIONS.md "The
-// app (`b.app`)", docs/CLI.md "Live changes"; QML: AppController.scripting). One object per app,
+// app (`brulion.app`)", docs/CLI.md "Live changes"; QML: AppController.scripting). One object per app,
 // made by AppController:
 //
-// * b.app's operations (core extensions/appapi.h appOperations(), Host::app): the app's state, its
+// * brulion.app's operations (core extensions/appapi.h appOperations(), Host::app): the app's state, its
 //   palette commands, the device's and the notebook's settings an extension may read and change
 //   (registries: settingSpecs(), notebookSettingSpecs()), navigation, a command run, a message. What moves the UI (navigate, open, back,
 //   run, toast) runs after the extension's call returns, from the event loop: never inside a Luau
 //   call (a palette command may run an extension's command).
 // * The theme's overrides: the theme page picked in Settings → Appearance (ThemePages) at the
-//   bottom, the extensions' layers (b.app.theme, Engine::themes(), in their order) over it and those of live clients (the remote control's `theme`, an agent's), merged and handed to
+//   bottom, the extensions' layers (brulion.app.theme, Engine::themes(), in their order) over it and those of live clients (the remote control's `theme`, an agent's), merged and handed to
 //   ui::ThemeOverrides, which Theme.qml's tokens read — a live layer over the extensions'.
-// * The items extensions put into the UI (b.app.contribute): activate() does what one does when
+// * The items extensions put into the UI (brulion.app.contribute): activate() does what one does when
 //   it is clicked.
 // * Live changes: every setting a live client or an extension changes and every theme a live
 //   client sets is in a journal (changes()) with its value before, so revert() puts the app back
@@ -44,7 +44,7 @@ class AppController;
 
 /// A device setting extensions and agents may read and change (AppScripting::settingSpecs()).
 struct SettingSpec {
-    QString key;             ///< b.app.get's name ("density")
+    QString key;             ///< brulion.app.get's name ("density")
     QString group;           ///< "appearance" | "layout" | "editor" | "extensions" | "reminders" | "app"
     QString kind;            ///< "toggle" | "choice" | "number" | "text" | "color" | "list"
     QString property;        ///< the Q_PROPERTY of AppSettings (or of AppController: `onApp`)
@@ -108,13 +108,13 @@ public:
     /// The theme page in force (ThemePages: `path`, "" none) — the bottom layer, under the
     /// extensions' and the live ones: a look the user picked, which code may still change.
     void setPageTheme(const QString &path, const extensions::ThemeLayer &layer);
-    /// The theme page's checker of b.app.set("themePage", path): true for "" and a theme page.
+    /// The theme page's checker of brulion.app.set("themePage", path): true for "" and a theme page.
     void setThemePageCheck(std::function<bool(const QString &path)> check) { m_themePageCheck = std::move(check); }
     /// {page?: {path, tokens}, extensions: [{extension, tokens}], live: [{who, tokens}], light: {…},
     /// dark: {…}} — the layers and the tokens in force in each mode.
     QVariantMap theme() const;
 
-    // ---- the items of the UI (b.app.contribute) --------------------------------------------------
+    // ---- the items of the UI (brulion.app.contribute) --------------------------------------------------
     /// Does what the item `id` of `extension` in `slot` does — its command (on the block at
     /// `line` of `path` in a block's menu, the slash menu and the keyboard's toolbar: ctx.block;
     /// else `path` is ctx.page), view, page or palette command; for `insert` nothing here (the

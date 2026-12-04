@@ -46,7 +46,7 @@ AtramentView {
         hover: Theme.bgHover,
         pressed: Theme.bgPressed,
         sunken: Theme.bgSunken,
-        // (b.ui.tabs: BSegmented's thumb and frames.)
+        // (brulion.ui.tabs: BSegmented's thumb and frames.)
         segment: Theme.dark ? Theme.bgElevated2.tint(Theme.fg.alpha(0.12)) : Theme.bgElevated,
         segmentBorder: Theme.dark ? Theme.borderControl : Theme.border,
         segmentTrack: Theme.dark ? Theme.borderSubtle.alpha(0) : Theme.borderSubtle,

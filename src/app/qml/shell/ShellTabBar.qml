@@ -16,7 +16,7 @@ import Brulion
 // middle click or its × closes it, a drag along the bar moves it (AppController.moveTab), a
 // right-click (or a long press) opens its menu: Close tab, Close other tabs, Show in split view /
 // Close split view, Move to new window (desktop), then the extensions' items
-// (b.app.contribute("tabMenu", …): a command gets the tab's page as ctx.page; docs/UI.md "Extension
+// (brulion.app.contribute("tabMenu", …): a command gets the tab's page as ctx.page; docs/UI.md "Extension
 // items in the UI"). The + at the end opens a new tab (Ctrl+T).
 Rectangle {
     id: bar
@@ -395,7 +395,7 @@ Rectangle {
                 iconName: "app-window"
                 onTriggered: AppController.detachTab(tabMenu.tabId)
             }
-            // The extensions' items (b.app.contribute("tabMenu", …)): their commands get the
+            // The extensions' items (brulion.app.contribute("tabMenu", …)): their commands get the
             // tab's page (ctx.page; "" for a view that is no page).
             BMenuSeparator {
                 id: tabExtensionsAt

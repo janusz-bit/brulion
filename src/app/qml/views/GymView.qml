@@ -6,7 +6,7 @@ import Brulion
 // GymView — route "gym" ({tab?, exercise?, id?, weeks?, range?}, docs/UI.md "Gym"): the built-in
 // gym extension (src/core/extensions/builtin/silownia.luau, docs/SYNTAX.md §5 "Gym") through its
 // views, drawn by ShellExtensionView — each, on this page, with the gym's header ("Start a
-// workout"), its tabs and its rest timer (b.ui.header, tabs, timer): "Today" — today's workout (the #trening block of today's daily
+// workout"), its tabs and its rest timer (brulion.ui.header, tabs, timer): "Today" — today's workout (the #trening block of today's daily
 // note) with a check, the last set's weight and reps as steppers, "+ set" / "− set" for each
 // exercise, each change one line of the note; "Progress" — every exercise with its record, one
 // exercise's chart of the estimated one-rep max and its sessions; "Volume" — sets × reps × weight

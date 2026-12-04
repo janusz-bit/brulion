@@ -975,7 +975,7 @@ void TestGitCliRepo::restoreCheckpoint()
     repo.write(u"new/deep/nowy plik ś.txt"_s, "new\n");
     repo.write(u"untracked before.txt"_s, "changed by the turn\n");
     repo.write(u"keep.txt"_s, "the turn's\n");
-    repo.write(u"b.log"_s, "ignored, new\n");
+    repo.write(u"brulion.log"_s, "ignored, new\n");
     repo.write(u"ignored/y"_s, "ignored, new\n");
     repo.write(u"a.log"_s, "ignored, changed\n");
     QVERIFY(QDir(repo.path(u"x"_s)).removeRecursively());
@@ -1004,7 +1004,7 @@ void TestGitCliRepo::restoreCheckpoint()
     QCOMPARE(repo.read(u"y"_s), QByteArray("y was a file\n"));
     QVERIFY(QFileInfo(repo.path(u"y"_s)).isFile());
     // Ignored files are not the checkpoint's: left as they are.
-    QCOMPARE(repo.read(u"b.log"_s), QByteArray("ignored, new\n"));
+    QCOMPARE(repo.read(u"brulion.log"_s), QByteArray("ignored, new\n"));
     QCOMPARE(repo.read(u"ignored/y"_s), QByteArray("ignored, new\n"));
     QCOMPARE(repo.read(u"ignored/x"_s), QByteArray("ignored before\n"));
     QCOMPARE(repo.read(u"a.log"_s), QByteArray("ignored, changed\n"));

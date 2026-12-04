@@ -302,7 +302,7 @@ location, SMS, call log, accessibility services, `MANAGE_EXTERNAL_STORAGE`, `USE
     notification with Stop.";
   * deferred: "The answer the user is waiting for does not arrive until the app is opened again";
     interrupted: "The answer stops in the middle; the user has to ask again";
-  * video (unlisted on YouTube, about 30 s, on a phone): Settings → Extensions → AI agents → connect
+  * video (unlisted on YouTube, about 30 s, on a phone): Settings → AI → AI agents → connect
     an agent on a computer; AI chat → ask; the notification appears; lock the screen; unlock — the
     answer has arrived.
 
@@ -323,7 +323,7 @@ location, SMS, call log, accessibility services, `MANAGE_EXTERNAL_STORAGE`, `USE
   leaves the device."). Suggested:
   * deferred: "The answer the user asked for is not written until the app is opened again";
     interrupted: "The answer stops in the middle; the user has to ask again";
-  * video (about 30 s, on a phone): Settings → Extensions → AI → On this device → Download; AI
+  * video (about 30 s, on a phone): Settings → AI → On this device → Download; AI
     chat → ask; the notification "The model on this device is answering…" appears; lock the
     screen; unlock — the answer is there.
 
@@ -370,7 +370,7 @@ location, SMS, call log, accessibility services, `MANAGE_EXTERNAL_STORAGE`, `USE
   downloading executable code (dex, JAR, `.so`) from outside Play, and allows code that runs in an
   interpreter or virtual machine without direct access to Android APIs, as long as it does not
   break Play's policies. Brulion's extensions are Luau scripts in the user's own notebook, run by
-  the embedded Luau interpreter in a sandbox that reaches only the `b` API (docs/EXTENSIONS.md;
+  the embedded Luau interpreter in a sandbox that reaches only the `brulion` API (docs/EXTENSIONS.md;
   network and AI only with the user's approval); the app never downloads native code — model files
   are data (GGUF weights), checked by SHA-256.
 

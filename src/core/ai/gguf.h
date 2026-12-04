@@ -1,5 +1,5 @@
 #pragma once
-// What a GGUF file says of itself (a model of the user's own: Settings → Extensions → AI → Add a
+// What a GGUF file says of itself (a model of the user's own: Settings → AI → Add a
 // model file…, ai/ownmodels.h): its architecture, name, size, quantization, context length, chat
 // template and the tags of its vocabulary — read from its header with bounds checks, nothing
 // trusted. A file may come from anywhere: a length or a count larger than what is left of the file

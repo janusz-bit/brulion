@@ -302,7 +302,7 @@ QByteArray Workspace::webPictureData(const QString &url, QString *format) const
     return data;
 }
 
-// ---- A picture for a model (b.ai's `images`) -----------------------------------------------------
+// ---- A picture for a model (brulion.ai's `images`) -----------------------------------------------------
 
 std::optional<ai::Image> Workspace::aiPicture(const QString &name, QString *why)
 {

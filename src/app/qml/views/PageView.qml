@@ -1654,7 +1654,7 @@ FocusScope {
             unavailable: page.readOnly ? editor.readOnlyReason : ""
             onTriggered: editor.toggleSourceMode()
         }
-        // The extensions' items (b.app.contribute("pageMenu", …): their commands get ctx.page).
+        // The extensions' items (brulion.app.contribute("pageMenu", …): their commands get ctx.page).
         BMenuSeparator {
             id: pageMenuExtensionsAt
             visible: pageMenuExtensions.count > 0

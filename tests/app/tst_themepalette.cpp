@@ -574,7 +574,7 @@ void TestThemePalette::themeColorsFollowInputs()
 
 void TestThemePalette::themeColorsTakeOverrides()
 {
-    // The theme's overrides (b.app.theme, an agent's live theme: ThemeOverrides, one per process)
+    // The theme's overrides (brulion.app.theme, an agent's live theme: ThemeOverrides, one per process)
     // over the palette's tokens; the others reach Theme.qml through `overrides`.
     ThemeOverrides *overrides = ThemeOverrides::instance();
     brulion::ui::ThemeColors c;

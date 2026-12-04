@@ -20,8 +20,8 @@ Read before changing code:
 * `docs/RUST.md` — the plan to move Brulion to Rust (incrementally, the interface on Atrament in
   Rust at the end); a plan only, nothing of it started.
 * `docs/SYNC-ENCRYPTION.md` — end-to-end encrypted sync: formats, keys, decisions.
-* `docs/EXTENSIONS.md` — Luau extensions (scripting): the `b` API, extension pages, the sandbox.
-  A change to `b` goes into its reference there and into the documentation notebook's "Extension
+* `docs/EXTENSIONS.md` — Luau extensions (scripting): the `brulion` API, extension pages, the sandbox.
+  A change to `brulion` goes into its reference there and into the documentation notebook's "Extension
   API" page in every language (en, pl, de); `tst_extensions_docs` runs every ```` ```luau ```` example of the
   documentation and fails for a function no reference names.
 * `docs/NOTEBOOK-SETTINGS.md` — the notebook's settings in a note and the interface layout as text

@@ -1,7 +1,7 @@
-// LocalAi — the model on the device (`AppController.localAi`; Settings → Extensions → AI, the
+// LocalAi — the model on the device (`AppController.localAi`; Settings → AI, the
 // provider "On this device"; docs/EXTENSIONS.md "AI"): which of the models the app knows are
 // downloaded, downloading and removing them (ai::LocalModelFiles: <app data>/models), and
-// answering b.ai's requests with one (ai::LocalBackend: WorkspaceExtensions' ai::Client hands them
+// answering brulion.ai's requests with one (ai::LocalBackend: WorkspaceExtensions' ai::Client hands them
 // here).
 //
 // A request is answered on a worker thread by the model runner (ai::LocalRunner): llama.cpp in a
@@ -62,7 +62,7 @@ class LocalAi : public QObject, public ai::LocalBackend {
     Q_PROPERTY(QString modelMaker READ modelMaker NOTIFY modelChanged FINAL)
     /// Its files' size, as a text ("1.2 GB").
     Q_PROPERTY(QString modelSize READ modelSize NOTIFY modelChanged FINAL)
-    /// It sees pictures (b.ai's `images`).
+    /// It sees pictures (brulion.ai's `images`).
     Q_PROPERTY(bool modelSees READ modelSees NOTIFY modelChanged FINAL)
     /// Of a model that does not see: the model that looks at pictures in its place, by name
     /// ("LFM3-VL 2B"; "": the chosen one sees, or no model does) — a request with a picture goes to
@@ -258,7 +258,7 @@ public:
     /// downloaded: refused, with the name of the one to download.
     void send(const ai::Settings &settings, const ai::Request &request, std::function<void(const ai::Reply &)> done,
               ai::PartialCallback partial = {}, std::shared_ptr<std::atomic<bool>> stopped = {}) override;
-    /// The model `id` answers with — the app's or the user's own (b.aiModel()).
+    /// The model `id` answers with — the app's or the user's own (brulion.aiModel()).
     std::optional<ai::LocalModel> model(const QString &id) const override;
     /// The tokens `model` holds at once on this device: ContextTokens, a model of the user's own
     /// never more than it was trained to hold (at least 2 048).

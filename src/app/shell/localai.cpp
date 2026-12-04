@@ -703,7 +703,7 @@ void LocalAi::send(const ai::Settings &settings, const ai::Request &request, std
     };
     const ai::LocalModel *m = find(settings.model);
     if (!m)
-        return refuse(u"no such model on this device: \"%1\" (Settings → Extensions → AI)"_s.arg(settings.model));
+        return refuse(u"no such model on this device: \"%1\" (Settings → AI)"_s.arg(settings.model));
     if (!m_available)
         return refuse(u"this build of Brulion runs no model on the device"_s);
     if (ai::local::hasImages(request) && !m->sees()) {
@@ -712,18 +712,17 @@ void LocalAi::send(const ai::Settings &settings, const ai::Request &request, std
         if (!other) {
             const ai::LocalModel *any = seer(false);
             return refuse(any ? u"the model on this device (%1) does not see pictures: download %2 too in Settings → "
-                                u"Extensions → AI, and it looks at them in its place"_s.arg(m->name, any->name)
+                                u"AI, and it looks at them in its place"_s.arg(m->name, any->name)
                               : u"the model on this device (%1) does not see pictures"_s.arg(m->name));
         }
         qCInfo(lcLocalAi).noquote() << u"%1 does not see pictures: %2 looks at them"_s.arg(m->id, other->id);
         m = other;
     }
     if (m->own && !has(m->id))
-        return refuse(u"the file of the model %1 is not there any more (%2): add it again in Settings → Extensions → "
-                      u"AI"_s.arg(m->name, m->file.path));
+        return refuse(u"the file of the model %1 is not there any more (%2): add it again in Settings → AI"_s.arg(m->name, m->file.path));
     if (!has(m->id))
         return refuse(
-                u"the model %1 is not on this device yet: download it in Settings → Extensions → AI"_s.arg(m->name));
+                u"the model %1 is not on this device yet: download it in Settings → AI"_s.arg(m->name));
 
     LocalAiWorker::Job job;
     job.model = *m;

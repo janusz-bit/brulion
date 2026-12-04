@@ -88,7 +88,7 @@ QVariantMap checkExtension(Vault &vault, VaultIndex &index, const Extension &ext
         out.insert(u"hooks"_s, hooks);
         out.insert(u"macros"_s, macros);
         out.insert(u"variables"_s, variables);
-        // What it puts into the app's UI and its theme (b.app.contribute, b.app.theme).
+        // What it puts into the app's UI and its theme (brulion.app.contribute, brulion.app.theme).
         QVariantList contributions;
         for (const Contribution &c : engine.contributions())
             if (c.extension == extension.id)
@@ -98,7 +98,7 @@ QVariantMap checkExtension(Vault &vault, VaultIndex &index, const Extension &ext
         for (const ThemeInfo &t : engine.themes())
             if (t.extension == extension.id)
                 out.insert(u"theme"_s, themeLayerTable(t.layer));
-        // Its input rules and styles of blocks by tag (b.app.inputRule, b.app.tagStyle).
+        // Its input rules and styles of blocks by tag (brulion.app.inputRule, brulion.app.tagStyle).
         QVariantList rules, styles;
         for (const InputRule &rule : engine.inputRules())
             if (rule.extension == extension.id)

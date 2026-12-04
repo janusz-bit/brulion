@@ -2228,7 +2228,7 @@ private Q_SLOTS:
         // and never approved: the app's approval stays the user's.
         Run r = cli({u"extension"_s, u"docs"_s});
         QCOMPARE(r.code, 0);
-        QVERIFY(r.result().value(u"text"_s).toString().contains(u"## The API (`b`)"_s));
+        QVERIFY(r.result().value(u"text"_s).toString().contains(u"## The API (`brulion`)"_s));
         QVERIFY(r.result().value(u"sections"_s).toArray().contains(u"Hooks"_s));
         QVERIFY(r.result().value(u"sections"_s).toArray().contains(u"Troubleshooting"_s)); // after "```` ```luau ````"
         r = cli({u"extension"_s, u"docs"_s, u"hooks"_s});
@@ -2240,19 +2240,19 @@ private Q_SLOTS:
 
         const QByteArray counter = "---\ntags: [rozszerzenie]\nopis: Liczy zakupy.\nuprawnienia: [zapis]\n---\n"
                                    "Liczy otwarte zakupy.\n\n```luau\n"
-                                   "b.command(\"policz\", function(ctx)\n"
-                                   "    local n = b.query(\"type:tasks status:open\").total\n"
-                                   "    b.appendToJournal(b.today(), `- Zakupy: {n}`)\n"
+                                   "brulion.command(\"policz\", function(ctx)\n"
+                                   "    local n = brulion.query(\"type:tasks status:open\").total\n"
+                                   "    brulion.appendToJournal(brulion.today(), `- Zakupy: {n}`)\n"
                                    "    print(\"policzone\")\n"
                                    "    return `{ctx.page}: {n}`\n"
                                    "end, { label = \"Policz zakupy\" })\n"
-                                   "b.command(\"pytaj\", function()\n"
-                                   "    return \"Odpowiedź: \" .. b.ask(\"Co?\")\n"
+                                   "brulion.command(\"pytaj\", function()\n"
+                                   "    return \"Odpowiedź: \" .. brulion.ask(\"Co?\")\n"
                                    "end)\n"
-                                   "b.view(\"lista\", function(p)\n"
-                                   "    return b.ui.column({ b.ui.heading(p.tytul or \"Lista\") })\n"
+                                   "brulion.view(\"lista\", function(p)\n"
+                                   "    return brulion.ui.column({ brulion.ui.heading(p.tytul or \"Lista\") })\n"
                                    "end)\n"
-                                   "b.on(\"save\", function(e) return \"zapisano \" .. e.page end)\n"
+                                   "brulion.on(\"save\", function(e) return \"zapisano \" .. e.page end)\n"
                                    "```\n";
         const QString dir = vault({{u"Rozszerzenia/Licznik.md"_s, counter},
                                    {u"Zakupy.md"_s, "- [ ] mleko\n- [ ] chleb\n"}});
@@ -2330,10 +2330,10 @@ private Q_SLOTS:
         r = run(dir, {u"extension"_s, u"run"_s, u"Licznik"_s});
         QCOMPARE(r.code, 2);
         // The console.
-        r = run(dir, {u"extension"_s, u"eval"_s, u"b.today()"_s});
+        r = run(dir, {u"extension"_s, u"eval"_s, u"brulion.today()"_s});
         QCOMPARE(r.code, 0);
         QCOMPARE(r.result().value(u"value"_s).toString(), u"2026-10-14"_s);
-        r = run(dir, {u"extension"_s, u"eval"_s, u"--stdin"_s}, "b.write(\"Zakupy\", \"- [x] mleko\\n\")\n");
+        r = run(dir, {u"extension"_s, u"eval"_s, u"--stdin"_s}, "brulion.write(\"Zakupy\", \"- [x] mleko\\n\")\n");
         QCOMPARE(r.code, 0);
         QCOMPARE(r.result().value(u"writes"_s).toArray().size(), 1);
         QCOMPARE(readFile(dir + u"/Zakupy.md"_s), "- [ ] mleko\n- [ ] chleb\n"_ba);
@@ -2345,11 +2345,11 @@ private Q_SLOTS:
         // A built-in's source and the page that would replace it.
         r = run(dir, {u"extension"_s, u"show"_s, u"silownia"_s});
         QCOMPARE(r.code, 0);
-        QVERIFY(r.result().value(u"code"_s).toString().contains(u"b.command"_s));
+        QVERIFY(r.result().value(u"code"_s).toString().contains(u"brulion.command"_s));
         QVERIFY(r.result().value(u"overridePage"_s).toString().contains(u"silownia"_s));
 
         // Writing: a new page around the code, in the notebook language's folder; checked first.
-        const QString code = u"b.command(\"hej\", function() return \"Cześć\" end, { label = \"Hej\" })"_s;
+        const QString code = u"brulion.command(\"hej\", function() return \"Cześć\" end, { label = \"Hej\" })"_s;
         r = run(dir, {u"--lang"_s, u"pl"_s, u"extension"_s, u"write"_s, u"Powitanie"_s, u"--code"_s, code,
                       u"--description"_s, u"Mówi: cześć"_s, u"--permissions"_s, u"zapis"_s});
         QCOMPARE(r.code, 0);
@@ -2368,12 +2368,12 @@ private Q_SLOTS:
         r = run(dir, {u"extension"_s, u"write"_s, u"Powitanie"_s, u"--code"_s, u"return 1"_s});
         QCOMPARE(r.code, 4);
         QCOMPARE(r.errorCode(), u"hash_required"_s);
-        r = run(dir, {u"extension"_s, u"write"_s, u"Powitanie"_s, u"--code"_s, u"b.command(("_s, u"--expect-hash"_s,
+        r = run(dir, {u"extension"_s, u"write"_s, u"Powitanie"_s, u"--code"_s, u"brulion.command(("_s, u"--expect-hash"_s,
                       hash});
         QCOMPARE(r.code, 6);
         QCOMPARE(readFile(dir + u"/Rozszerzenia/Powitanie.md"_s), written);
         r = run(dir, {u"--lang"_s, u"pl"_s, u"extension"_s, u"write"_s, u"powitanie"_s, u"--code"_s,
-                      u"b.command(\"hej\", function() return \"Hej!\" end)"_s, u"--expect-hash"_s, hash});
+                      u"brulion.command(\"hej\", function() return \"Hej!\" end)"_s, u"--expect-hash"_s, hash});
         QCOMPARE(r.code, 0);
         QVERIFY(r.warnings().contains(u"page_replaced"_s));
         QVERIFY(readFile(dir + u"/Rozszerzenia/Powitanie.md"_s).contains("opis: ")); // kept from the page
@@ -2396,11 +2396,11 @@ private Q_SLOTS:
         // check names them, a run gives the value and what a note would show.
         const QByteArray page =
                 "---\ntags: [rozszerzenie]\n---\n```luau\n"
-                "b.macro(\"otwarte\", function(ctx)\n"
-                "    local n = b.query(\"type:tasks status:open\").total\n"
-                "    return { b.ui.heading(tostring(n)), ` na {ctx.page} ({table.concat(ctx.args, \"/\")})` }\n"
+                "brulion.macro(\"otwarte\", function(ctx)\n"
+                "    local n = brulion.query(\"type:tasks status:open\").total\n"
+                "    return { brulion.ui.heading(tostring(n)), ` na {ctx.page} ({table.concat(ctx.args, \"/\")})` }\n"
                 "end, { description = \"Otwarte zadania\", args = { \"x\" }, example = \"a\" })\n"
-                "b.variable(\"plan\", function(ctx) return `- plan {ctx.date or \"-\"}` end)\n"
+                "brulion.variable(\"plan\", function(ctx) return `- plan {ctx.date or \"-\"}` end)\n"
                 "```\n";
         const QString dir = vault({{u"Rozszerzenia/Makra.md"_s, page},
                                    {u"Zakupy.md"_s, "- [ ] mleko\n- [ ] chleb\n"},
@@ -2430,11 +2430,11 @@ private Q_SLOTS:
         const QByteArray shared =
                 "---\ntags: [rozszerzenie]\n---\n```luau\nreturn { dwa = function(s) return s .. s end }\n```\n";
         const QByteArray counter = "---\ntags: [rozszerzenie]\n---\n```luau\n"
-                                   "local w = b.require(\"Wspólne\")\n"
-                                   "b.settings({ { key = \"ile\", label = \"Ile\", value = 3, step = 1 }, "
+                                   "local w = brulion.require(\"Wspólne\")\n"
+                                   "brulion.settings({ { key = \"ile\", label = \"Ile\", value = 3, step = 1 }, "
                                    "{ key = \"tryb\", label = \"Tryb\", options = { \"krótko\", \"długo\" } } })\n"
-                                   "b.command(\"x\", function() return w.dwa(\"ż\") end)\n"
-                                   "b.on(\"task\", function(e) return e.task .. e.previous end)\n"
+                                   "brulion.command(\"x\", function() return w.dwa(\"ż\") end)\n"
+                                   "brulion.on(\"task\", function(e) return e.task .. e.previous end)\n"
                                    "```\n";
         const QString dir = vault({{u"Rozszerzenia/Licznik.md"_s, counter},
                                    {u"Rozszerzenia/Wspólne.md"_s, shared},
@@ -3087,9 +3087,9 @@ private Q_SLOTS:
             }
             return true;
         };
-        r = cliLive({u"app"_s, u"eval"_s, u"return #b.pages()"_s, u"--extension"_s, u"nawyki"_s});
+        r = cliLive({u"app"_s, u"eval"_s, u"return #brulion.pages()"_s, u"--extension"_s, u"nawyki"_s});
         QCOMPARE(r.code, 0);
-        QVERIFY(asked(u"eval"_s, {{u"code"_s, u"return #b.pages()"_s}, {u"extension"_s, u"nawyki"_s}}));
+        QVERIFY(asked(u"eval"_s, {{u"code"_s, u"return #brulion.pages()"_s}, {u"extension"_s, u"nawyki"_s}}));
         r = cliLive({u"--stdin"_s, u"app"_s, u"eval"_s}, "return \"zażółć\"\n");
         QCOMPARE(r.code, 0);
         QVERIFY(asked(u"eval"_s, {{u"code"_s, u"return \"zażółć\"\n"_s}}));
@@ -3099,12 +3099,12 @@ private Q_SLOTS:
         QCOMPARE(r.json.value(u"error"_s).toObject().value(u"details"_s).toObject().value(u"line"_s).toInt(), 1);
         const qsizetype before = requests.size();
         QCOMPARE(cliLive({u"app"_s, u"eval"_s, u"  "_s}).code, 2);
-        writeFile(m_tmp.filePath(u"żywy.luau"_s), "b.command(\"hej\", function() return \"Cześć\" end)\n");
+        writeFile(m_tmp.filePath(u"żywy.luau"_s), "brulion.command(\"hej\", function() return \"Cześć\" end)\n");
         r = cliLive({u"app"_s, u"load"_s, u"zywy"_s, u"--file"_s, m_tmp.filePath(u"żywy.luau"_s), u"--title"_s,
                      u"Żywy"_s, u"--permissions"_s, u"write, app"_s});
         QCOMPARE(r.code, 0);
         QVERIFY(asked(u"load"_s, {{u"id"_s, u"zywy"_s},
-                                  {u"source"_s, u"b.command(\"hej\", function() return \"Cześć\" end)\n"_s},
+                                  {u"source"_s, u"brulion.command(\"hej\", function() return \"Cześć\" end)\n"_s},
                                   {u"title"_s, u"Żywy"_s},
                                   {u"permissions"_s, u"write, app"_s}}));
         r = cliLive({u"app"_s, u"load"_s, u"zywy"_s, u"--code"_s, u"x = 1"_s});

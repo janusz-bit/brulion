@@ -37,7 +37,7 @@ QStringList presets();
 /// What the model is told for a preset; "" for an unknown one.
 QString presetInstruction(QStringView preset);
 
-/// The most characters of a selection sent (a script's b.ai may send more; the editor keeps a
+/// The most characters of a selection sent (a script's brulion.ai may send more; the editor keeps a
 /// request a model on the device can still read).
 inline constexpr int MaxText = 20000;
 /// The text around it sent along, at most this much on each side (cut at a word).

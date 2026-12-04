@@ -259,7 +259,7 @@ Item {
     readonly property real bandRight: contentRight + Theme.space2
     readonly property real bandTop: bandStart ? 1 : 0
     readonly property real bandBottom: bandEnd ? height - 1 : height
-    // ---- Style by tag (an extension's b.app.tagStyle: docs/UI.md "Styles of blocks by tag") -------
+    // ---- Style by tag (an extension's brulion.app.tagStyle: docs/UI.md "Styles of blocks by tag") -------
     /// The tint of the block's styled tag ("" none): a colour of the theme by name, or "#rrggbb".
     readonly property string tagTint: shown ? rowData.tagTint : ""
     // Made only for blocks with a styled tag (none unless an extension declared a style).

@@ -397,7 +397,7 @@ QVariantMap NotebookHost::queryPage(const QString &source, int limit, int offset
         }
         // (Depth 64: the block without its subtree.)
         QVariantMap block = blockMap(item.path, *note, lines, item.blockIndex, 64);
-        // As docs/EXTENSIONS.md "Blocks" says: children, path and line are b.blocks' and ctx.block's.
+        // As docs/EXTENSIONS.md "Blocks" says: children, path and line are brulion.blocks' and ctx.block's.
         block.remove(u"children"_s);
         block.remove(u"path"_s);
         block.remove(u"line"_s);
@@ -943,7 +943,7 @@ QVariant NotebookHost::app(const QString &extension, const QString &operation, c
         if (const NotebookSetting *setting = notebookSetting(key))
             return notebookSettingValue(*setting, notebook::vaultConfigJson(m_vault.config()).toVariantMap());
         *error = u"no setting “%1” here: brulion-cli runs extensions without the app, so only the notebook's own "
-                 u"settings are there (b.app.settings())"_s.arg(key);
+                 u"settings are there (brulion.app.settings())"_s.arg(key);
         return {};
     }
     QVariantMap asked = args;

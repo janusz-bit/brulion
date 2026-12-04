@@ -1,4 +1,4 @@
-// Pure edits of one block line for b.replaceBlock (src/core/extensions/blockedit.h).
+// Pure edits of one block line for brulion.replaceBlock (src/core/extensions/blockedit.h).
 
 #include "extensions/blockedit.h"
 

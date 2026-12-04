@@ -64,7 +64,7 @@ An agent running on another computer (e.g. on a Raspberry Pi) works on a copy of
 ## Your notes in claude.ai and ChatGPT
 The AI apps themselves — claude.ai, the Claude app on your phone, ChatGPT — can use your notes too, through a **remote MCP server**: `brulion-cli mcp serve` on a computer of yours that holds the notes (e.g. a home server with the folder synced by Syncthing). You add it once in the app as a custom connector and sign in with a password of your own; on the sign-in page you decide whether the app may only read your notes or also write in them.
 
-**On this computer, Brulion runs it for you** while it is open: **Settings → Extensions → claude.ai and ChatGPT**.
+**On this computer, Brulion runs it for you** while it is open: **Settings → AI → claude.ai and ChatGPT**.
 
 1. Type a **Password** (at least 8 characters; it stays on this device) and switch on **Connector server**.
 2. Make the port reachable over HTTPS — e.g. `tailscale funnel --bg 8780` — and enter that address as the **Public address**.
@@ -83,16 +83,16 @@ On a server without the app:
 Details, and how to set up a proxy or a tunnel: “Remote MCP server” in `docs/CLI.md` in the repository; the NixOS service in `docs/NIXOS.md`.
 
 ## Your agent for the phone
-`brulion-cli acp serve` runs an AI agent of this computer — Claude Code, Codex, OpenCode — for Brulion on your phone, which cannot start one itself ([[AI#An agent on another computer]]). The agent works here, in this computer's copy of the notebook: its files, its commands and Brulion's tools are this computer's, and it signs in here (your subscription). The desktop app runs it by itself: **Settings → Extensions → AI agents → Share agents with the phone**; on a computer without the app:
+`brulion-cli acp serve` runs an AI agent of this computer — Claude Code, Codex, OpenCode — for Brulion on your phone, which cannot start one itself ([[AI#An agent on another computer]]). The agent works here, in this computer's copy of the notebook: its files, its commands and Brulion's tools are this computer's, and it signs in here (your subscription). The desktop app runs it by itself: **Settings → AI → AI agents → Share agents with the phone**; on a computer without the app:
 
 1. Start it: `brulion-cli --vault ~/Notatki acp serve --agent claude --tailscale` — in your tailnet: it listens on this computer's tailnet address, names itself by its tailnet name, and your own devices there pair **without a code** (Tailscale vouches for them); on NixOS the service `services.brulion-acp` with `tailscale = true`. Without a tailnet: `--public-url https://agent.example.com`, listening on `127.0.0.1:8790` for a reverse proxy that adds HTTPS **in your own network only** (a VPN): a paired phone drives an agent that runs commands here.
-2. `brulion-cli --format text acp pair` shows a QR code for the phone's camera (it opens the pairing in Brulion, filled in) and the code — 10 minutes, one device, five wrong tries; or in Brulion on the phone: **Settings → Extensions → AI agents → Add → An agent on another computer…**.
+2. `brulion-cli --format text acp pair` shows a QR code for the phone's camera (it opens the pairing in Brulion, filled in) and the code — 10 minutes, one device, five wrong tries; or in Brulion on the phone: **Settings → AI → AI agents → Add → An agent on another computer…**.
 3. `brulion-cli acp clients` lists the paired devices, `brulion-cli acp revoke <dev_…>` (or `--all`) unpairs one at once, its agents stop.
 
 With `--nextcloud https://cloud.example.com --nextcloud-user jan --nextcloud-folder Brulion --nextcloud-password-file F` (an app password) the computer keeps its copy of the notebook in sync with your Nextcloud, before every turn — the turn waits for it, so the notes you just wrote on the phone are there — and after it. A turn goes on when the phone is gone, and the computer keeps its answer for the phone for a day; a question of the agent waits for the phone too, an hour by default (`--question-wait` in seconds; `0`: declined at once). Brulion in a browser may use the agents too when `acp serve` names its site: `--allowed-origin https://janusz-bit.github.io`. Details: `docs/CLI.md` "AI agents for other devices" in the repository.
 
 ## Brulion's assistant in your editor
-Editors that talk to AI agents — **Zed** and the **JetBrains** IDEs — can have Brulion's [[AI#The AI assistant|AI assistant]] as one of them: `brulion-cli acp agent`. It answers about your notes and changes them as in the AI chat, asking in the editor before each change (**Allow**, **Allow every change of this question**, **No**). It asks the model of **Settings → Extensions → AI** with its key — Claude or an OpenAI-compatible server; the model on the device runs only in the app.
+Editors that talk to AI agents — **Zed** and the **JetBrains** IDEs — can have Brulion's [[AI#The AI assistant|AI assistant]] as one of them: `brulion-cli acp agent`. It answers about your notes and changes them as in the AI chat, asking in the editor before each change (**Allow**, **Allow every change of this question**, **No**). It asks the model of **Settings → AI** with its key — Claude or an OpenAI-compatible server; the model on the device runs only in the app.
 
 In Zed, add it to `settings.json`:
 
@@ -115,7 +115,7 @@ An agent can also write [[Extensions|extensions]] — commands, views and reacti
 
 ```sh
 brulion-cli extension docs views                     # the API reference, or a part of it
-brulion-cli extension eval 'b.query("type:tasks status:open").total'
+brulion-cli extension eval 'brulion.query("type:tasks status:open").total'
 brulion-cli extension write "Word count" --code "$(cat wc.luau)" --description "Counts words"
 brulion-cli extension run "Word count" count --page Home    # changes come back as a diff, nothing is written
 brulion-cli extension list                           # "approval": waiting for you

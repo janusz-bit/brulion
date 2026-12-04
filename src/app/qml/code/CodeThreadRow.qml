@@ -274,7 +274,7 @@ Item {
             iconName: "code"
             onTriggered: {
                 if (!Workspace.projects.openInEditor(thread.folder, -1))
-                    AppController.toast(qsTr("The editor could not be started: choose one in Settings → Extensions → Code mode."), "error")
+                    AppController.toast(qsTr("The editor could not be started: choose one in Settings → AI → Code mode."), "error")
             }
         }
         BMenuItem {

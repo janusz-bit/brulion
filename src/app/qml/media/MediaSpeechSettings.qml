@@ -3,7 +3,7 @@ import QtQuick
 import QtQuick.Layouts
 import Brulion
 
-// MediaSpeechSettings — Settings → Extensions → Speech (SettingsView, after AI; docs/UI.md "Voice
+// MediaSpeechSettings — Settings → AI → Speech (SettingsView, after AI; docs/UI.md "Voice
 // notes"): speech recognition on this device (AppController.speech): which Whisper model (Small,
 // Base, Large Turbo — their sizes and what they are good at), its file (Download / Stop / Remove,
 // with the progress), the language it listens for (Automatic, Polish, English), whether a voice

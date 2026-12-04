@@ -54,7 +54,7 @@ QString shortOf(const QVariantMap &c)
             .arg(c.value(u"question"_s).toString(), c.value(u"answer"_s).toString());
 }
 
-/// "2026-11-20 18:30" local → the UTC text the extension writes (b.toUtc).
+/// "2026-11-20 18:30" local → the UTC text the extension writes (brulion.toUtc).
 QString utc(const QString &local)
 {
     const QDateTime t(QDate::fromString(local.left(10), Qt::ISODate), QTime::fromString(local.mid(11), u"HH:mm"_s),

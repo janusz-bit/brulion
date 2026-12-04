@@ -1,5 +1,5 @@
 #pragma once
-// Models of the user's own on the device (Settings → Extensions → AI → Add a model file…,
+// Models of the user's own on the device (Settings → AI → Add a model file…,
 // docs/EXTENSIONS.md "AI"): a GGUF file the user picked — on a computer used where it is, on
 // Android copied into the app's models folder — and optionally its vision projector
 // (mmproj-*.gguf). What the app keeps of one (the list in the models folder, own-models.json:

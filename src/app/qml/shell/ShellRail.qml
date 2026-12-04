@@ -10,7 +10,7 @@ import Brulion
 // day: Journal, Calendar, Tasks; practice: Habits, Gym, Flashcards with the count of cards to study
 // now; the notes: All pages, Tags, Graph; Search), without the ones hidden in Settings →
 // Appearance → Layout (on phones also Import notes), then the extensions' entries
-// (b.app.contribute("sidebar", …), docs/UI.md "Extension items in the UI"). They scroll when the
+// (brulion.app.contribute("sidebar", …), docs/UI.md "Extension items in the UI"). They scroll when the
 // window is too low for all. At the bottom the sync status (ShellSyncFooter, compact; a click
 // syncs now, a right click or long press opens the sync center) and Settings. The selected view:
 // tinted in the accent, a pill at the rail's edge (a short one under the pointer).
@@ -375,7 +375,7 @@ Item {
                         selected: rail.routeView === "importExport"
                         onClicked: rail.go({ view: "importExport", tab: "import" })
                     }
-                    // The extensions' entries (b.app.contribute("sidebar", …)) after the app's own,
+                    // The extensions' entries (brulion.app.contribute("sidebar", …)) after the app's own,
                     // a group of their own; one that opens a view is selected while that view shows.
                     Repeater {
                         model: rail.itemsKey !== "" ? Workspace.extensions.contributions("sidebar", rail.itemsKey.length) : rail.noRows

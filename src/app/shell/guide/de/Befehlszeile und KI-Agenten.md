@@ -64,7 +64,7 @@ Ein Agent auf einem anderen Computer (z. B. auf einem Raspberry Pi) arbeitet mit
 ## Deine Notizen in claude.ai und ChatGPT
 Auch die KI-Apps selbst — claude.ai, die Claude-App auf deinem Telefon, ChatGPT — können deine Notizen nutzen, über einen **entfernten MCP-Server**: `brulion-cli mcp serve` auf einem deiner Computer, der die Notizen hat (z. B. ein Heimserver mit dem per Syncthing synchronisierten Ordner). Du fügst ihn einmal in der App als benutzerdefinierten Konnektor hinzu und meldest dich mit einem eigenen Passwort an; auf der Anmeldeseite entscheidest du, ob die App deine Notizen nur lesen oder auch darin schreiben darf.
 
-**Auf diesem Computer startet Brulion ihn für dich**, solange es geöffnet ist: **Einstellungen → Erweiterungen → claude.ai und ChatGPT**.
+**Auf diesem Computer startet Brulion ihn für dich**, solange es geöffnet ist: **Einstellungen → KI → claude.ai und ChatGPT**.
 
 1. Gib ein **Passwort** ein (mindestens 8 Zeichen; es bleibt auf diesem Gerät) und schalte **Konnektor-Server** ein.
 2. Mach den Port über HTTPS erreichbar — z. B. `tailscale funnel --bg 8780` — und trag diese Adresse als **Öffentliche Adresse** ein.
@@ -83,16 +83,16 @@ Auf einem Server ohne die App:
 Details und wie du einen Proxy oder einen Tunnel einrichtest: „Remote MCP server“ in `docs/CLI.md` im Repository; den NixOS-Dienst in `docs/NIXOS.md`.
 
 ## Dein Agent für das Telefon
-`brulion-cli acp serve` führt einen KI-Agenten dieses Computers — Claude Code, Codex, OpenCode — für Brulion auf deinem Telefon aus, das selbst keinen starten kann ([[KI#Ein Agent auf einem anderen Computer]]). Der Agent arbeitet hier, in der Kopie des Notizbuchs auf diesem Computer: Seine Dateien, seine Befehle und Brulions Werkzeuge sind die dieses Computers, und er meldet sich hier an (dein Abo). Die Desktop-App startet ihn von selbst: **Einstellungen → Erweiterungen → KI-Agenten → Agenten mit dem Telefon teilen**; auf einem Computer ohne die App:
+`brulion-cli acp serve` führt einen KI-Agenten dieses Computers — Claude Code, Codex, OpenCode — für Brulion auf deinem Telefon aus, das selbst keinen starten kann ([[KI#Ein Agent auf einem anderen Computer]]). Der Agent arbeitet hier, in der Kopie des Notizbuchs auf diesem Computer: Seine Dateien, seine Befehle und Brulions Werkzeuge sind die dieses Computers, und er meldet sich hier an (dein Abo). Die Desktop-App startet ihn von selbst: **Einstellungen → KI → KI-Agenten → Agenten mit dem Telefon teilen**; auf einem Computer ohne die App:
 
 1. Starte ihn: `brulion-cli --vault ~/Notatki acp serve --agent claude --tailscale` — in deinem Tailnet: Er lauscht auf der Tailnet-Adresse dieses Computers, nennt sich nach dessen Tailnet-Namen, und deine eigenen Geräte dort koppeln sich **ohne Code** (Tailscale bürgt für sie); unter NixOS der Dienst `services.brulion-acp` mit `tailscale = true`. Ohne Tailnet: `--public-url https://agent.example.com`, lauschend auf `127.0.0.1:8790`, für einen Reverse Proxy, der HTTPS hinzufügt, **nur in deinem eigenen Netz** (einem VPN): Ein gekoppeltes Telefon steuert einen Agenten, der hier Befehle ausführt.
-2. `brulion-cli --format text acp pair` zeigt einen QR-Code für die Kamera des Telefons (er öffnet die Kopplung in Brulion, schon ausgefüllt) und den Code — 10 Minuten, ein Gerät, fünf Fehlversuche; oder in Brulion auf dem Telefon: **Einstellungen → Erweiterungen → KI-Agenten → Hinzufügen → Ein Agent auf einem anderen Computer…**.
+2. `brulion-cli --format text acp pair` zeigt einen QR-Code für die Kamera des Telefons (er öffnet die Kopplung in Brulion, schon ausgefüllt) und den Code — 10 Minuten, ein Gerät, fünf Fehlversuche; oder in Brulion auf dem Telefon: **Einstellungen → KI → KI-Agenten → Hinzufügen → Ein Agent auf einem anderen Computer…**.
 3. `brulion-cli acp clients` listet die gekoppelten Geräte auf, `brulion-cli acp revoke <dev_…>` (oder `--all`) entkoppelt eines sofort, seine Agenten halten an.
 
 Mit `--nextcloud https://cloud.example.com --nextcloud-user jan --nextcloud-folder Brulion --nextcloud-password-file F` (ein App-Passwort) hält der Computer seine Kopie des Notizbuchs mit deiner Nextcloud synchron, vor jeder Runde — die Runde wartet darauf, sodass die Notizen, die du gerade auf dem Telefon geschrieben hast, schon da sind — und danach. Eine Runde läuft weiter, wenn das Telefon weg ist, und der Computer hebt ihre Antwort einen Tag lang für das Telefon auf; eine Frage des Agenten wartet ebenfalls auf das Telefon, standardmäßig eine Stunde (`--question-wait` in Sekunden; `0`: sofort abgelehnt). Auch Brulion im Browser darf die Agenten nutzen, wenn `acp serve` seine Website nennt: `--allowed-origin https://janusz-bit.github.io`. Details: „AI agents for other devices“ in `docs/CLI.md` im Repository.
 
 ## Brulions Assistent in deinem Editor
-Editoren, die mit KI-Agenten sprechen — **Zed** und die IDEs von **JetBrains** —, können Brulions [[KI#Der KI-Assistent|KI-Assistenten]] als einen davon haben: `brulion-cli acp agent`. Er antwortet über deine Notizen und ändert sie wie im KI-Chat und fragt im Editor vor jeder Änderung (**Erlauben**, **Jede Änderung dieser Frage erlauben**, **Nein**). Er fragt das Modell aus **Einstellungen → Erweiterungen → KI** mit dessen Schlüssel — Claude oder einen OpenAI-kompatiblen Server; das Modell auf dem Gerät läuft nur in der App.
+Editoren, die mit KI-Agenten sprechen — **Zed** und die IDEs von **JetBrains** —, können Brulions [[KI#Der KI-Assistent|KI-Assistenten]] als einen davon haben: `brulion-cli acp agent`. Er antwortet über deine Notizen und ändert sie wie im KI-Chat und fragt im Editor vor jeder Änderung (**Erlauben**, **Jede Änderung dieser Frage erlauben**, **Nein**). Er fragt das Modell aus **Einstellungen → KI** mit dessen Schlüssel — Claude oder einen OpenAI-kompatiblen Server; das Modell auf dem Gerät läuft nur in der App.
 
 In Zed fügst du ihn in `settings.json` hinzu:
 
@@ -115,7 +115,7 @@ Ein Agent kann auch [[Erweiterungen|Erweiterungen]] schreiben — Befehle, Ansic
 
 ```sh
 brulion-cli extension docs views                     # die API-Referenz (auf Englisch) oder ein Teil davon
-brulion-cli extension eval 'b.query("type:tasks status:open").total'
+brulion-cli extension eval 'brulion.query("type:tasks status:open").total'
 brulion-cli extension write "Wortzähler" --code "$(cat wc.luau)" --description "Zählt Wörter"
 brulion-cli extension run "Wortzähler" count --page Zuhause    # Änderungen kommen als Diff zurück, nichts wird geschrieben
 brulion-cli extension list                           # „approval“: wartet auf dich

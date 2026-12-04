@@ -34,7 +34,7 @@ public:
     QStringList ids() const;
     /// The actions ShortcutMap offers: the palette, then every command with its default shortcut —
     /// the extensions' commands too ("ext.<extension>.<name>", the shortcut a command suggests,
-    /// b.command's meta.key, only while no command of the app has it).
+    /// brulion.command's meta.key, only while no command of the app has it).
     QList<ShortcutMap::Action> shortcutActions() const;
 
 Q_SIGNALS:

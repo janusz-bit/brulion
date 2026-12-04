@@ -6,7 +6,7 @@ import Brulion
 
 // ShellBottomNav — the phone's bottom navigation: five views (AppSettings.bottomNavTabs, by
 // default Journal, Pages, Search, Tasks, Calendar; Settings → Appearance → Layout), then at most
-// two buttons of extensions (b.app.contribute("bottomNav", …), docs/UI.md "Extension items in the
+// two buttons of extensions (brulion.app.contribute("bottomNav", …), docs/UI.md "Extension items in the
 // UI"): their icon, their label as the name; one that opens a view of its extension shows as
 // current while that view does. They come after the views and only while every item still gets
 // its 48 px (a narrow phone shows fewer of them: never one view less). Every item switches the
@@ -373,7 +373,7 @@ Rectangle {
                 }
             }
             Repeater {
-                // The extensions' buttons (b.app.contribute("bottomNav", …)): a command gets the
+                // The extensions' buttons (brulion.app.contribute("bottomNav", …)): a command gets the
                 // page on screen (ctx.page).
                 model: nav.extensionItems
                 delegate: NavTab {

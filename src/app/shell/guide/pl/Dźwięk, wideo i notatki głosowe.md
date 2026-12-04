@@ -38,7 +38,7 @@ Nagranie to zwykły plik w folderze załączników, nazwany godziną nagrania: `
 ## Zamiana mowy na tekst
 Brulion potrafi spisać, co zostało powiedziane — po polsku, angielsku i w wielu innych językach — **na urządzeniu**: żaden dźwięk go nie opuszcza, a po pobraniu modelu nie trzeba konta ani internetu. Korzysta z modelu Whisper od OpenAI (licencja MIT).
 
-1. Otwórz *Ustawienia → Rozszerzenia → Mowa* i wybierz model:
+1. Otwórz *Ustawienia → AI → Mowa* i wybierz model:
    - **Small** (252 MB) — polski rozpoznany na tyle dobrze, że wystarczy poprawić; minuta mowy w kilka sekund na komputerze; domyślny;
    - **Base** (78 MB) — szybki na każdym urządzeniu, ale po polsku niedokładny;
    - **Large Turbo** (547 MB) — najdokładniejszy, także z nazwami i liczbami; wolniejszy, w telefonie minuta mowy zajmuje chwilę.

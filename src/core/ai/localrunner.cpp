@@ -69,7 +69,7 @@ Reply answerLocally(LocalRunner *runner, const LocalModel &model, Request reques
     }
     if (local::hasImages(request) && !runner->sees()) {
         failed.error = u"the model on this device (%1) does not see pictures: choose one that does "
-                       "(Settings → Extensions → AI)"_s.arg(model.name);
+                       "(Settings → AI)"_s.arg(model.name);
         return failed;
     }
 

@@ -30,8 +30,8 @@ class NullHost : public Host
 {
 public:
     QStringList logs;
-    QMap<QString, QString> texts; // pages b.read finds
-    QStringList appended; // b.appendToJournal's markdown
+    QMap<QString, QString> texts; // pages brulion.read finds
+    QStringList appended; // brulion.appendToJournal's markdown
     QString lang = u"pl"_s;
     QStringList pages(const QString &) override { return {}; }
     std::optional<QString> read(const QString &page) override
@@ -83,7 +83,7 @@ private Q_SLOTS:
         for (const BuiltinExtension &b : builtinExtensions()) {
             QVERIFY2(b.extension.source.isEmpty(), qPrintable(b.extension.id));
             QVERIFY2(b.extension.sourceFile.startsWith(u":/extensions/"_s), qPrintable(b.extension.id));
-            QVERIFY2(sourceText(b.extension).contains(u"b.command"_s) || sourceText(b.extension).contains(u"b.view"_s),
+            QVERIFY2(sourceText(b.extension).contains(u"brulion.command"_s) || sourceText(b.extension).contains(u"brulion.view"_s),
                      qPrintable(b.extension.id));
             QCOMPARE(sourceBytes(b.extension), sourceText(b.extension).toUtf8());
             NullHost host;
@@ -258,7 +258,7 @@ private Q_SLOTS:
 
         const PageExtension pl = pageOf(u"Rozszerzenia/Licznik słów.md"_s,
                                         u"---\ntags: [rozszerzenie]\nuprawnienia: [zapis, sieć]\nopis: Liczy słowa.\n---\n"
-                                        "```luau\nb.command(\"x\", function() end)\n```\n"_s);
+                                        "```luau\nbrulion.command(\"x\", function() end)\n```\n"_s);
         QCOMPARE(pl.id, u"licznik-slow"_s);
         QCOMPARE(pl.title, u"Licznik słów"_s);
         QCOMPARE(pl.permissions, QStringList{u"write"_s});
@@ -294,7 +294,7 @@ private Q_SLOTS:
         Engine engine;
         QVERIFY(engine.start(&host, kRoomy));
         const PageExtension e = pageOf(u"Licznik słów.md"_s, u"---\ntags: [rozszerzenie]\n---\nOpis.\n\n```luau\n"
-                                                             "b.command(\"policz\", function()\n"
+                                                             "brulion.command(\"policz\", function()\n"
                                                              "    local t = nil\n"
                                                              "    return t.pole\n"
                                                              "end)\n```\n"_s);
@@ -353,7 +353,7 @@ private Q_SLOTS:
 
     void assistantAnswersAChatTurn()
     {
-        // The built-in AI assistant: a turn of a conversation goes to b.ai with the text of the page
+        // The built-in AI assistant: a turn of a conversation goes to brulion.ai with the text of the page
         // it is about and the agent's tools (tst_extensions_assistant: the tools on a notebook); the
         // answer is the command's value, as the model wrote it (the app writes it into the
         // conversation), and nothing is written by the command itself.
@@ -386,7 +386,7 @@ private Q_SLOTS:
         QCOMPARE(r.status, Status::Suspended);
         r = engine.resume(r.call, QVariantMap{{u"error"_s, u"the API key was refused (HTTP 401)"_s}});
         QCOMPARE(r.status, Status::Error);
-        QVERIFY2(r.error.contains(u"b.ai: the API key was refused"_s), qPrintable(r.error));
+        QVERIFY2(r.error.contains(u"brulion.ai: the API key was refused"_s), qPrintable(r.error));
         QVERIFY(host.appended.isEmpty());
     }
 
@@ -397,7 +397,7 @@ private Q_SLOTS:
         QTest::addColumn<QStringList>("permissions");
         QTest::addColumn<QString>("code");
         QTest::addColumn<QString>("expected");
-        const QString hello = u"b.command(\"hej\", function() return \"Cześć\" end)"_s;
+        const QString hello = u"brulion.command(\"hej\", function() return \"Cześć\" end)"_s;
         QTest::newRow("pl") << u"pl"_s << u"Liczy słowa"_s << QStringList{u"zapis"_s, u"ai"_s} << hello
                             << u"---\ntags:\n  - rozszerzenie\nopis: Liczy słowa\nuprawnienia:\n  - ai\n  - zapis\n---\n"
                                "```luau\n"_s + hello + u"\n```\n"_s;
@@ -406,7 +406,7 @@ private Q_SLOTS:
         // A colon, a hash and quotes in the description survive as YAML; a fence in the code
         // (a Markdown string) gets a longer fence around it.
         QTest::newRow("tricky") << u"en"_s << u"Sums: #tags \"quoted\""_s << QStringList{u"write"_s}
-                                << u"local md = [[\n```\ncode\n```\n]]\nb.command(\"x\", function() return md end)"_s
+                                << u"local md = [[\n```\ncode\n```\n]]\nbrulion.command(\"x\", function() return md end)"_s
                                 << QString();
     }
     void pageFromCode()
@@ -468,7 +468,7 @@ private Q_SLOTS:
     }
     void assistantsSourceKeepsItsPermissions()
     {
-        // The assistant changes the app too (its tools over b.app): its source as a page asks for
+        // The assistant changes the app too (its tools over brulion.app): its source as a page asks for
         // `app` as well, in the page's language, and reads back as the built-in's.
         QFETCH(QString, language);
         QFETCH(QString, line);

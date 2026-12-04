@@ -38,7 +38,7 @@ Die Aufnahme ist eine gewöhnliche Datei im Anhangsordner, benannt nach ihrer Uh
 ## Sprache in Text umwandeln
 Brulion kann aufschreiben, was gesagt wurde — auf Deutsch, Englisch, Polnisch und in vielen anderen Sprachen — **auf dem Gerät**: Kein Ton verlässt es, und sobald das Modell heruntergeladen ist, brauchst du weder ein Konto noch Internet. Dafür verwendet es Whisper von OpenAI (MIT-Lizenz).
 
-1. Öffne *Einstellungen → Erweiterungen → Sprache* und wähle ein Modell:
+1. Öffne *Einstellungen → KI → Sprache* und wähle ein Modell:
    - **Small** (252 MB) — erkennt Polnisch gut genug zum Nachbearbeiten, eine Minute Sprache in Sekunden auf einem Computer; die Voreinstellung;
    - **Base** (78 MB) — schnell auf jedem Gerät, aber ungenau auf Polnisch;
    - **Large Turbo** (547 MB) — am genauesten, auch bei Namen und Zahlen; langsamer, auf einem Telefon dauert eine Minute Sprache eine Weile.

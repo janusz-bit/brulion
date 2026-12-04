@@ -359,7 +359,7 @@ if(TARGET brulion AND BRULION_DEV_QML_ENABLED AND NOT ANDROID AND NOT EMSCRIPTEN
     # Settings' AI group drawn by Atrament (qml/dev/SettingsAiAtramentSelfTest.qml): the provider, a
     # model's name typed, the chat's notifications.
     brulion_atrament_selftest(tst_views_qml_atrament_ai_settings PHONE
-        ARGS --demo --route "{\"view\":\"settings\",\"section\":\"extensions\"}"
+        ARGS --demo --route "{\"view\":\"settings\",\"section\":\"ai\"}"
             --editor-script ai-settings-atrament-selftest --atrament-views --size 1200x900
             --now "2026-10-14 10:00")
     # The Calendar's month drawn by Atrament (qml/dev/MonthAtramentSelfTest.qml): a day selected by

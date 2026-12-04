@@ -5,7 +5,7 @@ Brulion is scripted in [Luau](https://luau.org), a small, fast Lua with optional
 own, inside a page (a ```` ```view ```` block) or in the side panel —, macros that show a value in
 the text of any note (`{{ext:silownia/rekord Przysiad}}`), variables for templates and reactions
 to saves and changes, and that reads and writes the open notebook — and changes the running app
-itself: its theme, settings, toolbar, menus and status bar (`b.app`) — through one API, the table `b`.
+itself: its theme, settings, toolbar, menus and status bar (`brulion.app`) — through one API, the table `brulion`.
 Extensions come from two places:
 
 * **the notebook itself** — pages tagged `#extension` (`#rozszerzenie`) whose ```` ```luau ````
@@ -32,18 +32,18 @@ the documentation notebook's pages **Extensions**, **Extension API** and **Exten
 (`src/app/shell/guide/en/`, in Polish `guide/pl/`: **Rozszerzenia**, **API rozszerzeń**, **Przepisy
 na rozszerzenia**). Every ```` ```luau ```` example here and there is run by
 `tests/core/extensions/tst_extensions_docs.cpp`, which also checks that this document and the
-pages name every function of `b`.
+pages name every function of `brulion`.
 
 | To … | read |
 |---|---|
 | write a first extension | [Quick start](#quick-start), [How the code runs](#how-the-code-runs) |
-| look a function up | [The API (`b`)](#the-api-b), [Commands](#commands), [Views](#views), [Macros](#macros), [Hooks](#hooks), [Questions](#questions), [Settings](#settings), [Timers](#timers), [Notifications](#notifications), [Shared code](#shared-code), [AI](#ai-bai) |
+| look a function up | [The API (`brulion`)](#the-api-brulion), [Commands](#commands), [Views](#views), [Macros](#macros), [Hooks](#hooks), [Questions](#questions), [Settings](#settings), [Timers](#timers), [Notifications](#notifications), [Shared code](#shared-code), [AI](#ai-brulionai) |
 | show a value in a note, a view in a page or the side panel | [Macros](#macros), [Template variables](#template-variables), [View blocks and panels](#view-blocks-and-panels) |
 | copy something that works | [Recipes](#recipes) |
 | find out why it does not work | [Errors](#errors), [Troubleshooting](#troubleshooting), [The Luau console](#the-luau-console) |
 | know what a page may do and when it runs | [Extensions in the notebook](#extensions-in-the-notebook), [Sandbox and limits](#sandbox-and-limits) |
 | use an extension in another notebook | [Sharing between notebooks](#sharing-between-notebooks) |
-| change the app itself — its theme, settings, toolbar, menus, what it shows | [The app (`b.app`)](#the-app-bapp) |
+| change the app itself — its theme, settings, toolbar, menus, what it shows | [The app (`brulion.app`)](#the-app-brulionapp) |
 | write one as an AI agent, from the command line | [Written by an AI agent](#written-by-an-ai-agent) |
 | let an AI agent change the running app, at once | [Live code](#live-code) |
 
@@ -60,8 +60,8 @@ pages name every function of `b`.
    description: My first extension.
    ---
    ```luau
-   b.command("hello", function(ctx)
-       return "Hello! Today is " .. b.today()
+   brulion.command("hello", function(ctx)
+       return "Hello! Today is " .. brulion.today()
    end, { label = "Hello" })
    ```
    ````
@@ -69,8 +69,8 @@ pages name every function of `b`.
 3. Run **Hello** from the palette (Ctrl+K): the text the function returns shows as a message.
 4. Change the code. When the page is saved (the editor saves by itself), Brulion loads it again
    **at once**; an error names the page's line, and the version before it keeps running.
-5. Try the API in the **Luau console** (the palette): `b.today()`, `#b.pages()`,
-   `b.query("type:tasks status:open").total`. **Run Luau block** (the palette, the caret in a
+5. Try the API in the **Luau console** (the palette): `brulion.today()`, `#brulion.pages()`,
+   `brulion.query("type:tasks status:open").total`. **Run Luau block** (the palette, the caret in a
    ```` ```luau ```` block of any page) evaluates that block there.
 
 What the page may do beyond reading is written in its properties: `permissions: [write]` to change
@@ -81,9 +81,9 @@ notes, `ai` to ask a model ("Extensions in the notebook" below).
 * **Loading.** The page's code — every ```` ```luau ```` block, in order, as one script — runs once
   from top to bottom whenever it is loaded: when the notebook opens, when the page is approved or
   changed, after "Reload extensions". This is where it defines its functions and **registers**
-  them: `b.command`, `b.view`, `b.on`. Code at the top level runs on every load (every save of the
-  page), so it should only set things up; it cannot ask a question or a model (`b.ask`, `b.choose`,
-  `b.form`, `b.ai` are errors while loading).
+  them: `brulion.command`, `brulion.view`, `brulion.on`. Code at the top level runs on every load (every save of the
+  page), so it should only set things up; it cannot ask a question or a model (`brulion.ask`, `brulion.choose`,
+  `brulion.form`, `brulion.ai` are errors while loading).
 * **Calls.** Afterwards Brulion calls what was registered: a command when it is chosen, a view's
   function whenever the view is drawn, an action when its control is tapped, a hook when its
   event happens. Every call has its own time limit (2 s, not counting the time it waits for an
@@ -91,19 +91,19 @@ notes, `ai` to ask a model ("Extensions in the notebook" below).
 * **State.** The script's variables stay in memory between calls — until its code is loaded again
   (the page changed, the extension was switched off and on, "Reload extensions", another
   interface language), the notebook is closed or the app quits. Nothing else is kept: what has to
-  survive belongs in the notebook (`b.write`, `b.appendToJournal`).
+  survive belongs in the notebook (`brulion.write`, `brulion.appendToJournal`).
 * **One at a time.** One call executes at a time; a call that waits for an answer (a question, a
   model) lets others run meanwhile, and a hook never interrupts a call.
-* **Apart.** Every extension has its own global variables and its own `b`; one extension cannot
-  see or change another's, the standard library or `b` itself. Code shared between extensions
+* **Apart.** Every extension has its own global variables and its own `brulion`; one extension cannot
+  see or change another's, the standard library or `brulion` itself. Code shared between extensions
   ("Shared code") runs in each of them as a copy of its own.
 * **What the top level returns** is no result: a page of shared code returns its table there,
-  which its own load ignores and `b.require` gives the extensions that use it.
+  which its own load ignores and `brulion.require` gives the extensions that use it.
 
 ```luau
 local runs = 0                          -- kept until this code is loaded again
 
-b.command("count", function(ctx)
+brulion.command("count", function(ctx)
     runs += 1
     return `Run {runs} since the code was loaded`
 end, { label = "Count the runs" })
@@ -112,17 +112,17 @@ end, { label = "Count the runs" })
 ## Luau in Brulion
 
 Luau 0.743 (`3rdparty/luau`). It is Lua 5.1 plus: `continue`, `+=` and `..=`, `if … then … else …`
-as an expression, string interpolation `` `Today: {b.today()}` `` (a literal brace is `\{`),
+as an expression, string interpolation `` `Today: {brulion.today()}` `` (a literal brace is `\{`),
 `for i, v in list do` without `ipairs` / `pairs`, `//` (floor division) and optional type
 annotations (`local n: number = 0`).
 
-* **Types are checked on save** (desktop and Android: "Types" below): a function of `b` that is
+* **Types are checked on save** (desktop and Android: "Types" below): a function of `brulion` that is
   not there, an unknown global, a wrong count of arguments show as warnings with their line before
   the code runs; `--!strict` checks the annotations too. The code runs whatever they say; in the
   browser nothing checks them.
 * **Colours.** A ```` ```luau ```` (or ```` ```lua ````) block of any page — an extension page's
   code — is shown in Luau's colours, as edited and as read, and so is such a fence in the source
-  mode: keywords, `nil` / `true` / `false`, the library's globals and `b` with its fields, the name
+  mode: keywords, `nil` / `true` / `false`, the library's globals and `brulion` with its fields, the name
   a `function` statement defines, numbers, strings (an interpolation's braces apart) and comments
   (the core module `syntax`, `syntax/luau.h`: a lexer of one line that carries long strings and
   comments to the next).
@@ -134,13 +134,13 @@ annotations (`local n: number = 0`).
   memory in use), the rest of `debug`. `print(…)` writes to the Luau console.
 * **Text is UTF-8 bytes.** `#s` counts bytes (`#"żółw"` is 7), `string.upper` and the pattern
   classes `%a`, `%w`, `%l`, `%u` know ASCII only, `<` compares bytes. For people's text use
-  `utf8.len(s)` (characters), `b.fold(s)` (to compare and search whatever the case and the
-  diacritics) and `b.sorted(list)` (alphabetical order, Polish letters in their places).
+  `utf8.len(s)` (characters), `brulion.fold(s)` (to compare and search whatever the case and the
+  diacritics) and `brulion.sorted(list)` (alphabetical order, Polish letters in their places).
 * **Numbers** are written with `.` whatever the device's language (`82.5`, `tonumber("82.5")`,
   `string.format("%.1f", x)`). A number from a note may have a comma:
-  `tonumber((s:gsub(",", ".")))`. Show numbers with `b.formatNumber`.
-* **Dates** are text: `b.today()` gives `"2026-11-13"`, and such dates compare with `<` as they
-  should. `b.now()` is the local date and time, `b.addDays` / `b.addMonths` move a date
+  `tonumber((s:gsub(",", ".")))`. Show numbers with `brulion.formatNumber`.
+* **Dates** are text: `brulion.today()` gives `"2026-11-13"`, and such dates compare with `<` as they
+  should. `brulion.now()` is the local date and time, `brulion.addDays` / `brulion.addMonths` move a date
   ("Helpers"); `os.date` and `os.time` follow the system's clock, not the app's.
 * **Patterns backtrack**: `^(%d+[,.]?%d*)%s*(%a+)` on a line of 20 000 digits is quadratic
   (seconds, then the time limit). Read long input in anchored steps (`silownia.luau`,
@@ -149,20 +149,20 @@ annotations (`local n: number = 0`).
 ## Types
 
 Every time an extension page's code changes, Luau's own type checker (its Analysis library,
-`3rdparty/luau/Analysis`) reads it against the declarations of `b` (`src/core/extensions/builtin/b.d.luau`, the API of this
+`3rdparty/luau/Analysis`) reads it against the declarations of `brulion` (`src/core/extensions/builtin/brulion.d.luau`, the API of this
 document as Luau types) and says what is wrong before the code runs: a **warning** with the page's line, in the page's state line ("runs ·
 2 type warnings, line 14: Unknown global 'prnt'", with a button to that line), in Settings →
 Extensions and in the console. The code loads and runs whatever the warnings say — they point at
 mistakes, they never stop a page.
 
 * **Nonstrict** by default, as Luau checks code without annotations: unknown globals and
-  functions (`b.raed`, `b.ui.colum`), a call with a wrong count of arguments, a `nil` called.
-  `--!strict` as the first line checks every annotation too (`local n: number = b.today()` is a
+  functions (`brulion.raed`, `brulion.ui.colum`), a call with a wrong count of arguments, a `nil` called.
+  `--!strict` as the first line checks every annotation too (`local n: number = brulion.today()` is a
   warning there); `--!nocheck` turns it off for a page.
 * **Lints** that point at mistakes: code that cannot be reached, a local used before it has a
   value, a duplicate key of a table, a format string that does not fit its values, `a and b or c`
   that can mislead … (not the ones about style: unused locals, shadowing).
-* `b.checkExtension` and `brulion-cli extension check` give them too (`types`: `[{line, column,
+* `brulion.checkExtension` and `brulion-cli extension check` give them too (`types`: `[{line, column,
   message, kind}]`; `kind` "type" or the lint's name), so an AI writing an extension sees them.
 * **Bounded**: 2 s per check (then "ran out of time: the rest is not checked"), on a worker thread
   of its own — never the GUI's —, at most 50 warnings; hostile code (nested thousands of times,
@@ -188,13 +188,15 @@ mistakes, they never stop a page.
   so `BRULION_LUAU_CHECK` is off there (`typecheck_none.cpp`: no warnings, the code runs as
   everywhere).
 
-## The API (`b`)
+## The API (`brulion`)
 
-Everything an extension can do with the notebook and the app is a function of `b`. Conventions:
+Everything an extension can do with the notebook and the app is a function of `brulion`. (`b` is its old,
+short name — the same table: pages written with it keep working, the type checker knows it, new code
+writes `brulion`.) Conventions:
 
 * A **page** is named as in a `[[link]]`: its title, an alias or a path (`Projects/Home`). A daily
   note is named by its file (`2026-11-13`, unless the notebook's journal files are named
-  otherwise; `b.page(name).date` is its day).
+  otherwise; `brulion.page(name).date` is its day).
 * A **date** is `"YYYY-MM-DD"` (a local day), a date with a time `"YYYY-MM-DD HH:MM"`.
 * "Not there" is `nil` (a page that does not exist); a wrong argument, a missing permission or a
   refused write is an **error** ("Errors").
@@ -206,22 +208,22 @@ Everything an extension can do with the notebook and the app is a function of `b
 
 ### Blocks
 
-`b.blocks`, `b.search`, `b.query` and a command's `ctx.block` describe a block — a list item, a
+`brulion.blocks`, `brulion.search`, `brulion.query` and a command's `ctx.block` describe a block — a list item, a
 paragraph, a heading … — the same way:
 
 | Field | |
 |---|---|
-| `ref` | where the block is: `"Journal/2026-11-11.md#L3@1a2b3c4d"` (the file, the line, a hash of the line's text). Give it to `b.replaceBlock`, `b.insertBlock`, `b.removeBlock`, `b.setTask`, `b.setProperty`; do not take it apart. It goes **stale** when the line changes |
+| `ref` | where the block is: `"Journal/2026-11-11.md#L3@1a2b3c4d"` (the file, the line, a hash of the line's text). Give it to `brulion.replaceBlock`, `brulion.insertBlock`, `brulion.removeBlock`, `brulion.setTask`, `brulion.setProperty`; do not take it apart. It goes **stale** when the line changes |
 | `page` | the page's name |
-| `path` | the page's file in the notebook, `"journals/2026-11-11.md"` (`b.blocks` and `ctx.block` only) |
-| `line` | the block's first line in that file, counted from 1 — what `b.ui.link`'s `line` takes (`b.blocks` and `ctx.block` only) |
+| `path` | the page's file in the notebook, `"journals/2026-11-11.md"` (`brulion.blocks` and `ctx.block` only) |
+| `line` | the block's first line in that file, counted from 1 — what `brulion.ui.link`'s `line` takes (`brulion.blocks` and `ctx.block` only) |
 | `date` | `"2026-11-11"` when the page is a daily note, else absent |
 | `text` | the block's first line as written, without its indentation, list marker and checkbox: `"Pay the rent 📅 2026-11-13 #home"` — tags, dates and links are still in it |
-| `plain` | its words as a reader takes them: the text without a task's fields (dates, priority, ids …), tags left out, `[[links]]` as their labels (the alias, else the target's last part), white space single — `"Pay the rent"`. What `b.plain` gives of a line, without the task's fields |
+| `plain` | its words as a reader takes them: the text without a task's fields (dates, priority, ids …), tags left out, `[[links]]` as their labels (the alias, else the target's last part), white space single — `"Pay the rent"`. What `brulion.plain` gives of a line, without the task's fields |
 | `task` | the checkbox's character when the block is a task: `" "` open, `"x"` done, `"/"` in progress, `"-"` cancelled, `">"` deferred (a Logseq keyword — `TODO`, `DONE` … — as its character); absent otherwise |
 | `tags` | the block's own tags, lower case, without `#` |
 | `props` | its properties (`key:: value` lines under it) as `{ key = "value" }`, keys in lower case, a list joined with `, ` |
-| `children` | the blocks indented under it, each the same way (`b.blocks` and `ctx.block` only) |
+| `children` | the blocks indented under it, each the same way (`brulion.blocks` and `ctx.block` only) |
 
 ### Reading
 
@@ -229,30 +231,30 @@ Reading needs no permission.
 
 | Function | Gives |
 |---|---|
-| `b.pages()`, `b.pages({ tag = "project" })` | the names of all pages (daily notes too), sorted as `b.sorted` sorts; with `tag` only the pages whose own tags — the frontmatter's `tags:` or a `tags::` line — have it (with or without `#`, any case). The filter is a table: `b.pages("project")` is an error, not every page |
-| `b.pages({ prop = "habit" })`, `b.pages({ prop = { "habit", "nawyk" }, tag = … })` | the pages whose page properties (the frontmatter, or `key:: value` lines at the page's top) have one of the keys (any case); with `tag` the pages that have both |
-| `b.pages({ paths = true })`, `b.pages({ tag = "project", paths = true })` | the same pages as their paths in the notebook (`"Projects/Home.md"`), sorted: two pages of one name in different folders are one name in the list of names, two paths here. Every function that takes a page takes such a path (`b.read`, `b.page`, `b.blocks({ page = … })`, `b.write` …). `paths` that is no boolean is an error |
-| `b.page(name)` | `{ name, path, tags, props, date? }` — its file in the notebook (`"Projects/Home.md"`), the page's own tags and properties (as a block's `props`) — or `nil` |
-| `b.read(name)` | the page's whole Markdown text, or `nil` |
-| `b.blocks({ page = name })` | the page's top-level blocks in order, each with its `children`: list items, but also headings (`text` is `# Home`, with its hashes), paragraphs, code blocks (the fence line) and the frontmatter (`---`, its `props` the page's). `{}` for a page that does not exist |
-| `b.blocks({ tag = "workout", journal = true, from = "2026-11-01", to = "2026-11-30" })` | every block that carries the tag itself (not through its parent or its page), each with its `children`: first those of ordinary pages (by path), then those of daily notes, oldest day first. `journal = true` — or a `from` / `to` day, both optional and inclusive — keeps daily notes only; a `from` or `to` that is no day (`"2026-11-31"`) is an error. At most 20 000 blocks |
-| `b.blocks({ prop = "habit" })`, `b.blocks({ prop = { "habit", "nawyk" }, tag = …, journal = …, from = …, to = … })` | every block that has one of the properties among its own (`habit:: …` under it; the frontmatter never — a page's properties are `b.pages`'), in the same order and with the same `journal` / `from` / `to`. With `tag` the blocks that have both. With `page` (`{ page = …, prop = … }`, and `{ page = …, tag = … }` too) only that page's matching blocks, at any depth — not its top level |
-| `b.search(text, limit?)` | full-text search as the search view does it (words in any form, diacritics optional, the best first): one hit per page, at most `limit` (20 by default, 200 at most), each `{ page, date?, excerpt, line?, ref?, text?, task? }` — `line` the line that matches best (the most of the query's words; the first of those lines), counted from 1 (none when only the title matched), `ref` / `text` / `task` of the block holding that line |
-| `b.query(source, limit?, offset?)` | a query of the query language (docs/SYNTAX.md §10): `{ total, items }` with at most `limit` items (50 by default, 1000 at most; a smaller `limit:` in the query wins) from item `offset` on (0, the first, by default): `total` counts them all, so a script pages through any number 1000 at a time. Items are blocks without `children`, `path` and `line`, plus a task's `due`, `scheduled`, `start` and a reminder's `reminder` (`"2026-11-12 09:00"`); for `type:pages` they are `{ page, date? }`. Weeks (`due:this-week` …) start on the notebook's first day of the week (`b.weekStart()`). A query that is none is an error with the reason |
-| `b.lines(name)` | the page's lines as written — indentation, markers, comments and all, without line endings (a BOM is no part of the first) —, each `{ text, ref }`: `ref` names that line as a block's `ref` names its first, for `b.replaceLine`, `b.insertLine` and `b.removeLine` (and the block functions when the line is a block's first). `nil` for a page that does not exist. What the flashcards write their scheduling comments with: a card's lines are no blocks of their own |
-| `b.attachments()` | the notebook's files that are no notes — pictures, PDFs, any other file —, as paths in the notebook (`"assets/receipt.jpg"`), sorted; nothing of the hidden and ignored folders |
-| `b.revision()` | a number that changes whenever a note changes — the editor, a sync, any extension's write: what a script computed from the notebook stays true while it is the same (the habits keep their statistics so) |
-| `b.checkExtension(name, text)` | loads `text` as the extension page `name` would load (a new page: where new pages go), in an engine of its own — its top-level code runs with 1 s and 32 MB, writes only computed, nothing stays registered, no approval needed: `{ ok, id, title, path, permissions, problems, commands = { { name, label, block } }, views = { { name, label, icon, actions } }, hooks = { events… }, macros = { { name, description, args, example } }, variables = { { name, description } }, printed, writes?, types }` — `types` what the type checker finds (`{ { line, column, message, kind } }`, "Types"; empty where there is none), or `ok = false` with `error`, `line` (the page's line, from 1) and `status` (`"timeout"` …). Text that is no extension page (no tag, no code) has `ok = false` too. Inside such a check it reports an error instead of checking again |
+| `brulion.pages()`, `brulion.pages({ tag = "project" })` | the names of all pages (daily notes too), sorted as `brulion.sorted` sorts; with `tag` only the pages whose own tags — the frontmatter's `tags:` or a `tags::` line — have it (with or without `#`, any case). The filter is a table: `brulion.pages("project")` is an error, not every page |
+| `brulion.pages({ prop = "habit" })`, `brulion.pages({ prop = { "habit", "nawyk" }, tag = … })` | the pages whose page properties (the frontmatter, or `key:: value` lines at the page's top) have one of the keys (any case); with `tag` the pages that have both |
+| `brulion.pages({ paths = true })`, `brulion.pages({ tag = "project", paths = true })` | the same pages as their paths in the notebook (`"Projects/Home.md"`), sorted: two pages of one name in different folders are one name in the list of names, two paths here. Every function that takes a page takes such a path (`brulion.read`, `brulion.page`, `brulion.blocks({ page = … })`, `brulion.write` …). `paths` that is no boolean is an error |
+| `brulion.page(name)` | `{ name, path, tags, props, date? }` — its file in the notebook (`"Projects/Home.md"`), the page's own tags and properties (as a block's `props`) — or `nil` |
+| `brulion.read(name)` | the page's whole Markdown text, or `nil` |
+| `brulion.blocks({ page = name })` | the page's top-level blocks in order, each with its `children`: list items, but also headings (`text` is `# Home`, with its hashes), paragraphs, code blocks (the fence line) and the frontmatter (`---`, its `props` the page's). `{}` for a page that does not exist |
+| `brulion.blocks({ tag = "workout", journal = true, from = "2026-11-01", to = "2026-11-30" })` | every block that carries the tag itself (not through its parent or its page), each with its `children`: first those of ordinary pages (by path), then those of daily notes, oldest day first. `journal = true` — or a `from` / `to` day, both optional and inclusive — keeps daily notes only; a `from` or `to` that is no day (`"2026-11-31"`) is an error. At most 20 000 blocks |
+| `brulion.blocks({ prop = "habit" })`, `brulion.blocks({ prop = { "habit", "nawyk" }, tag = …, journal = …, from = …, to = … })` | every block that has one of the properties among its own (`habit:: …` under it; the frontmatter never — a page's properties are `brulion.pages`'), in the same order and with the same `journal` / `from` / `to`. With `tag` the blocks that have both. With `page` (`{ page = …, prop = … }`, and `{ page = …, tag = … }` too) only that page's matching blocks, at any depth — not its top level |
+| `brulion.search(text, limit?)` | full-text search as the search view does it (words in any form, diacritics optional, the best first): one hit per page, at most `limit` (20 by default, 200 at most), each `{ page, date?, excerpt, line?, ref?, text?, task? }` — `line` the line that matches best (the most of the query's words; the first of those lines), counted from 1 (none when only the title matched), `ref` / `text` / `task` of the block holding that line |
+| `brulion.query(source, limit?, offset?)` | a query of the query language (docs/SYNTAX.md §10): `{ total, items }` with at most `limit` items (50 by default, 1000 at most; a smaller `limit:` in the query wins) from item `offset` on (0, the first, by default): `total` counts them all, so a script pages through any number 1000 at a time. Items are blocks without `children`, `path` and `line`, plus a task's `due`, `scheduled`, `start` and a reminder's `reminder` (`"2026-11-12 09:00"`); for `type:pages` they are `{ page, date? }`. Weeks (`due:this-week` …) start on the notebook's first day of the week (`brulion.weekStart()`). A query that is none is an error with the reason |
+| `brulion.lines(name)` | the page's lines as written — indentation, markers, comments and all, without line endings (a BOM is no part of the first) —, each `{ text, ref }`: `ref` names that line as a block's `ref` names its first, for `brulion.replaceLine`, `brulion.insertLine` and `brulion.removeLine` (and the block functions when the line is a block's first). `nil` for a page that does not exist. What the flashcards write their scheduling comments with: a card's lines are no blocks of their own |
+| `brulion.attachments()` | the notebook's files that are no notes — pictures, PDFs, any other file —, as paths in the notebook (`"assets/receipt.jpg"`), sorted; nothing of the hidden and ignored folders |
+| `brulion.revision()` | a number that changes whenever a note changes — the editor, a sync, any extension's write: what a script computed from the notebook stays true while it is the same (the habits keep their statistics so) |
+| `brulion.checkExtension(name, text)` | loads `text` as the extension page `name` would load (a new page: where new pages go), in an engine of its own — its top-level code runs with 1 s and 32 MB, writes only computed, nothing stays registered, no approval needed: `{ ok, id, title, path, permissions, problems, commands = { { name, label, block } }, views = { { name, label, icon, actions } }, hooks = { events… }, macros = { { name, description, args, example } }, variables = { { name, description } }, printed, writes?, types }` — `types` what the type checker finds (`{ { line, column, message, kind } }`, "Types"; empty where there is none), or `ok = false` with `error`, `line` (the page's line, from 1) and `status` (`"timeout"` …). Text that is no extension page (no tag, no code) has `ok = false` too. Inside such a check it reports an error instead of checking again |
 
-`b.blocks({ tag = … })` and `tag:` in `b.query` differ: the first finds the blocks that carry the
+`brulion.blocks({ tag = … })` and `tag:` in `brulion.query` differ: the first finds the blocks that carry the
 tag themselves, the query also those under a tagged block or on a tagged page, and `tag:project`
 matches `#project/home` too. `page:this` and `ref:this` mean nothing in a script (there is no
 "page of the query").
 
 ```luau
 -- An extension that writes extensions checks them first (the AI assistant's write_extension).
-local page = "---\ntags: [extension]\n---\n```luau\nb.command(\"hi\", function() return \"Hi\" end)\n```\n"
-local report = b.checkExtension("Greeting", page)
+local page = "---\ntags: [extension]\n---\n```luau\nbrulion.command(\"hi\", function() return \"Hi\" end)\n```\n"
+local report = brulion.checkExtension("Greeting", page)
 if not report.ok then
     return `Line {report.line}: {report.error}`
 end
@@ -260,22 +262,22 @@ return `{#report.commands} command(s): {report.commands[1].name}`
 ```
 
 ```luau
-b.command("numbers", function(ctx)
-    local projects = b.pages({ tag = "project" })
-    local open = b.query("type:tasks status:open", 1)
-    local overdue = b.query("type:tasks due:overdue", 1)
+brulion.command("numbers", function(ctx)
+    local projects = brulion.pages({ tag = "project" })
+    local open = brulion.query("type:tasks status:open", 1)
+    local overdue = brulion.query("type:tasks due:overdue", 1)
     local tasks = `{open.total} open tasks ({overdue.total} overdue)`
-    return `{#b.pages()} pages, {#projects} projects, {tasks}`
+    return `{#brulion.pages()} pages, {#projects} projects, {tasks}`
 end, { label = "The notebook in numbers" })
 ```
 
 ```luau
 -- Pages of one name in different folders ("Projects/Home", "Archive/Home") are told apart by path.
 local lines = {}
-for _, path in b.pages({ tag = "project", paths = true }) do
-    local page = b.page(path)
+for _, path in brulion.pages({ tag = "project", paths = true }) do
+    local page = brulion.page(path)
     local open = 0
-    for _, block in b.blocks({ page = path }) do
+    for _, block in brulion.blocks({ page = path }) do
         open += if block.task == " " then 1 else 0
     end
     table.insert(lines, `{page.path}: {open} open`)
@@ -293,12 +295,12 @@ local function walk(blocks, visit, depth)
     end
 end
 
-b.command("outline", function(ctx)
+brulion.command("outline", function(ctx)
     if ctx.page == "" then
         return "Open a page first."
     end
     local lines = {}
-    walk(b.blocks({ page = ctx.page }), function(block, depth)
+    walk(brulion.blocks({ page = ctx.page }), function(block, depth)
         table.insert(lines, string.rep("  ", depth) .. block.text)
     end)
     print(table.concat(lines, "\n"))
@@ -310,14 +312,14 @@ end, { label = "Print this page's outline" })
 -- Every open task, 100 at a time, and the blocks that define a habit, with their files' lines.
 local words, offset = {}, 0
 repeat
-    local found = b.query("type:tasks status:open sort:due", 100, offset)
+    local found = brulion.query("type:tasks status:open sort:due", 100, offset)
     for _, task in found.items do
         table.insert(words, task.plain)
     end
     offset += #found.items
 until #found.items == 0 or offset >= found.total
 local habits = {}
-for _, block in b.blocks({ prop = { "habit", "nawyk" } }) do
+for _, block in brulion.blocks({ prop = { "habit", "nawyk" } }) do
     table.insert(habits, `{block.plain} ({block.path}:{block.line})`)
 end
 return `{#words} open tasks; habits: {table.concat(habits, ", ")}`
@@ -331,18 +333,18 @@ line stays byte for byte, the index, the views and a sync follow.
 
 | Function | Does |
 |---|---|
-| `b.write(name, content)` | replaces the page's whole text, or creates the page where new pages go (`"Meetings/Budget"` makes the folder). Returns `true`. Read first what you do not want to lose |
-| `b.appendToJournal(date, markdown)` | adds `markdown` as written — start an item with `- ` — at the end of that day's note. A missing note is created from the journal template; a template's empty last bullet is filled instead of left above |
-| `b.appendToPage(name, markdown)` | the same at the end of any page — `markdown` its last block, an empty last bullet filled —, without reading and writing the whole page; a page that does not exist is made where new pages go |
-| `b.replaceBlock(ref, text, task?)` | gives the block's first line the new `text` (one line): its indentation and list marker stay, and so do the Obsidian Tasks dates (`✅ ❌ ➕ 📅 ⏳ 🛫`, a date's time too) wherever they stand — before a tag as well, not in code — and the block id at its end, unless `text` brings its own: they go after the new text, in their order. `task` — one character, as a block's `task` — sets the checkbox as the editor does (`"x"` adds `✅` with today's date; a plain line becomes a task). Returns the block's new `ref` |
-| `b.insertBlock(ref, markdown, where?)` | puts the lines of `markdown` `"after"` the block and its children (the default), `"before"` it, or under it as its last `"child"`: every line gets the block's indentation, a child also its first child's indentation beyond it (else one level: a tab where the block is indented with tabs, two spaces otherwise), and new lines end as the note's do (a note without a final line break keeps having none). Returns the `ref` of the first new line |
-| `b.removeBlock(ref)` | removes the block with its children; the lines around it stay as they are |
-| `b.setTask(ref, status)` | the checkbox alone, as a click sets it: `status` one character (`"x"`, `" "`, `"/"`, `"-"`, `">"`); done adds `✅` today, cancelled `❌` today, leaving them takes those away, a Logseq keyword stays a keyword (`DONE`, `CANCELED`), a recurring task gets its next occurrence (docs/SYNTAX.md §5), a plain line becomes a task. The same status again writes nothing. Returns the block's `ref` |
-| `b.setProperty(ref, key, value)` | the block's property `key` (letters, digits, `-`, `_`): an existing `key:: …` line (any letter case) gets `value`, else a line `key:: value` goes after the block's last property line — or right under its first line —, indented as its other properties, else under its text. `value` is one line of text or a number; `nil` or `""` removes the property's lines. Returns the block's `ref` |
-| `b.setProperties(ref, { { key, value }, … })` | several properties of the block at once, in one write, each as `b.setProperty` sets it — new ones in the list's order (Logseq's six `card-*` properties of a flashcard). At most 64. Returns the block's `ref` |
-| `b.replaceLine(ref, text)` | the whole line `ref` names (of `b.lines`, or a block's) becomes `text`, as written — nothing of the old line is kept, not its indentation; its line ending stays. One line. Returns the line's new `ref` |
-| `b.insertLine(ref, text, where?)` | the lines of `text`, as written, `"after"` the line `ref` names (the default) or `"before"` it — an empty line stays one; new lines end as the note's do. Returns the first new line's `ref` |
-| `b.removeLine(ref)` | that line alone (not the block's other lines, not its children) |
+| `brulion.write(name, content)` | replaces the page's whole text, or creates the page where new pages go (`"Meetings/Budget"` makes the folder). Returns `true`. Read first what you do not want to lose |
+| `brulion.appendToJournal(date, markdown)` | adds `markdown` as written — start an item with `- ` — at the end of that day's note. A missing note is created from the journal template; a template's empty last bullet is filled instead of left above |
+| `brulion.appendToPage(name, markdown)` | the same at the end of any page — `markdown` its last block, an empty last bullet filled —, without reading and writing the whole page; a page that does not exist is made where new pages go |
+| `brulion.replaceBlock(ref, text, task?)` | gives the block's first line the new `text` (one line): its indentation and list marker stay, and so do the Obsidian Tasks dates (`✅ ❌ ➕ 📅 ⏳ 🛫`, a date's time too) wherever they stand — before a tag as well, not in code — and the block id at its end, unless `text` brings its own: they go after the new text, in their order. `task` — one character, as a block's `task` — sets the checkbox as the editor does (`"x"` adds `✅` with today's date; a plain line becomes a task). Returns the block's new `ref` |
+| `brulion.insertBlock(ref, markdown, where?)` | puts the lines of `markdown` `"after"` the block and its children (the default), `"before"` it, or under it as its last `"child"`: every line gets the block's indentation, a child also its first child's indentation beyond it (else one level: a tab where the block is indented with tabs, two spaces otherwise), and new lines end as the note's do (a note without a final line break keeps having none). Returns the `ref` of the first new line |
+| `brulion.removeBlock(ref)` | removes the block with its children; the lines around it stay as they are |
+| `brulion.setTask(ref, status)` | the checkbox alone, as a click sets it: `status` one character (`"x"`, `" "`, `"/"`, `"-"`, `">"`); done adds `✅` today, cancelled `❌` today, leaving them takes those away, a Logseq keyword stays a keyword (`DONE`, `CANCELED`), a recurring task gets its next occurrence (docs/SYNTAX.md §5), a plain line becomes a task. The same status again writes nothing. Returns the block's `ref` |
+| `brulion.setProperty(ref, key, value)` | the block's property `key` (letters, digits, `-`, `_`): an existing `key:: …` line (any letter case) gets `value`, else a line `key:: value` goes after the block's last property line — or right under its first line —, indented as its other properties, else under its text. `value` is one line of text or a number; `nil` or `""` removes the property's lines. Returns the block's `ref` |
+| `brulion.setProperties(ref, { { key, value }, … })` | several properties of the block at once, in one write, each as `brulion.setProperty` sets it — new ones in the list's order (Logseq's six `card-*` properties of a flashcard). At most 64. Returns the block's `ref` |
+| `brulion.replaceLine(ref, text)` | the whole line `ref` names (of `brulion.lines`, or a block's) becomes `text`, as written — nothing of the old line is kept, not its indentation; its line ending stays. One line. Returns the line's new `ref` |
+| `brulion.insertLine(ref, text, where?)` | the lines of `text`, as written, `"after"` the line `ref` names (the default) or `"before"` it — an empty line stays one; new lines end as the note's do. Returns the first new line's `ref` |
+| `brulion.removeLine(ref)` | that line alone (not the block's other lines, not its children) |
 
 These calls never write over what they did not see: when the line changed since `ref` was read —
 a sync arrived, another pane edited it — the call is an error with `stale:` in it and nothing is
@@ -351,27 +353,27 @@ matter, so the refs of a page's other blocks still work after an insert or a rem
 block again and decide again. A `ref` is taken as a block had it — a note of the notebook, a line,
 the hash of the line's text: one without its hash, or with the path of a file that is no note
 (`.git/config`, a file among the attachments), is `not a block reference`. A ref that comes back
-(`b.replaceBlock`, `b.setTask`, `b.setProperty`: the block's; `b.insertBlock`: the new line's) is
+(`brulion.replaceBlock`, `brulion.setTask`, `brulion.setProperty`: the block's; `brulion.insertBlock`: the new line's) is
 the one to use next.
 
 ```luau
-b.command("note", function(ctx)
-    local text = b.ask("What to note?")
+brulion.command("note", function(ctx)
+    local text = brulion.ask("What to note?")
     if text == "" then
         return nil                              -- cancelled: nothing to say
     end
-    b.appendToJournal(b.today(), `- {os.date("%H:%M")} {text}`)
+    brulion.appendToJournal(brulion.today(), `- {os.date("%H:%M")} {text}`)
     return "Noted in today's journal"
 end, { label = "Note with the time" })
 ```
 
 ```luau
-b.command("done", function(ctx)
+brulion.command("done", function(ctx)
     local block = ctx.block
     if not block or not block.task then
         return "Put the cursor in a task."
     end
-    local ok, err = pcall(b.replaceBlock, block.ref, block.text, "x")
+    local ok, err = pcall(brulion.replaceBlock, block.ref, block.text, "x")
     if not ok then
         return "Nothing changed: " .. tostring(err)
     end
@@ -381,27 +383,27 @@ end, { label = "Mark the task done", block = true })
 
 ```luau
 -- The task under the caret gets a first step under it and a property; its step is in progress.
-b.command("split", function(ctx)
+brulion.command("split", function(ctx)
     local block = ctx.block
     if not block or not block.task then
         return "Put the cursor in a task."
     end
-    local step = b.insertBlock(block.ref, "- [ ] The first step", "child")
-    b.setTask(step, "/")
-    b.setProperty(block.ref, "split", b.today())    -- block.ref still names it: its line is the same
+    local step = brulion.insertBlock(block.ref, "- [ ] The first step", "child")
+    brulion.setTask(step, "/")
+    brulion.setProperty(block.ref, "split", brulion.today())    -- block.ref still names it: its line is the same
     return `A first step under “{block.plain}”`
 end, { label = "Split the task", block = true })
 
 -- The page's done tasks without children move to the page "Archive" (made when missing).
-b.command("archive", function(ctx)
+brulion.command("archive", function(ctx)
     if ctx.page == "" then
         return "Open a page first."
     end
     local moved = 0
-    for _, block in b.blocks({ page = ctx.page }) do
+    for _, block in brulion.blocks({ page = ctx.page }) do
         if block.task == "x" and #block.children == 0 then
-            b.appendToPage("Archive", `- [x] {block.text} (from [[{ctx.page}]])`)
-            b.removeBlock(block.ref)                -- the refs after it still work
+            brulion.appendToPage("Archive", `- [x] {block.text} (from [[{ctx.page}]])`)
+            brulion.removeBlock(block.ref)                -- the refs after it still work
             moved += 1
         end
     end
@@ -412,14 +414,14 @@ end, { label = "Archive the done tasks" })
 ```luau
 -- Lines as written: the first "TODO" line of the page on screen gets a comment, every other byte
 -- stays — a line that is no block's first (a paragraph's second line) too.
-b.command("seen", function(ctx)
+brulion.command("seen", function(ctx)
     if ctx.page == "" then
         return "Open a page first."
     end
-    for _, line in b.lines(ctx.page) or {} do
+    for _, line in brulion.lines(ctx.page) or {} do
         if line.text:find("TODO", 1, true) and not line.text:find("<!-- seen -->", 1, true) then
-            local ref = b.replaceLine(line.ref, line.text .. " <!-- seen -->")
-            b.insertLine(ref, "<!-- seen on " .. b.now() .. " -->", "after")
+            local ref = brulion.replaceLine(line.ref, line.text .. " <!-- seen -->")
+            brulion.insertLine(ref, "<!-- seen on " .. brulion.now() .. " -->", "after")
             return "Marked: " .. line.text
         end
     end
@@ -431,49 +433,49 @@ end, { label = "Mark the first TODO as seen" })
 
 | Function | Gives |
 |---|---|
-| `b.today()` | today as `"2026-11-13"` (the device's local day) |
-| `b.now()` | the local date and time, `"2026-11-13 09:05"` — the app's clock, as `b.today()` (`brulion-cli --now` sets both; `os.date` and `os.time` are the system's) |
-| `b.daysBetween(a, b)` | the days from date `a` to date `b` (negative when `b` is earlier); an invalid date is an error |
-| `b.addDays(date, n)` | the date `n` days later (`n` < 0: earlier): `b.addDays("2026-12-31", 1)` → `"2027-01-01"`. `n` a whole number; an invalid date is an error |
-| `b.addMonths(date, n)` | `n` months later or earlier, a day that the month lacks its last: `b.addMonths("2026-01-31", 1)` → `"2026-02-28"` |
-| `b.weekday(date)` | the date's day of the week, 1 (Monday) … 7 (Sunday) |
-| `b.weekStart()` | the notebook's first day of the week (its setting, `weekStartsOn`), 1 … 7 as `b.weekday` |
-| `b.weekdayName(n, form?)`, `b.monthName(n, form?)` | the name of weekday `n` (1 … 7, Monday first) or month `n` (1 … 12) in the interface's language: `form` `"full"` (the default: `"środa"`, `"listopad"`), `"short"` (`"pn"`, `"Mon"`) or `"of"` — the Polish genitive, as in a date (`"listopada"`) |
-| `b.sorted(list)` | a new list of the same texts in alphabetical order as Brulion sorts names: Polish letters in their places, any case, numbers by value (`"Chapter 2"` before `"Chapter 10"`). Texts only, at most 100 000 |
-| `b.fold(text)` | the text in lower case without diacritics, spaces trimmed and single: `"  Leżąc  NA ławce "` → `"lezac na lawce"`. For comparing and searching |
-| `b.lower(text)` | the text in lower case, every alphabet's letters (`string.lower` knows ASCII only), diacritics kept: `"ŻÓŁW Łódź"` → `"żółw łódź"` |
-| `b.plain(text)` | the words of a line, as a block's `plain`: its first line, tags left out, `[[links]]` as their labels, white space single — `"Czytać [[Książki/Diuna]] #wieczór"` → `"Czytać Diuna"` (a task's dates stay: they are words of a text, fields only of a block) |
-| `b.parseRecurrence(text)` | a recurrence as Brulion reads one (docs/SYNTAX.md §7, Polish, English or German): `{ every = "day" \| "week" \| "month" \| "year", interval, weekdays?, monthDay?, lastDay?, workdays?, whenDone? }` — `"co 2 tygodnie w poniedziałek i piątek"` → `{ every = "week", interval = 2, weekdays = { 1, 5 } }` —, or `nil` |
-| `b.parseWeekdays(text)` | a list of weekdays as people write it — `"pn, śr i pt"` → `{ 1, 3, 5 }`, `"mondays and fridays"` → `{ 1, 5 }`, `"Mo, Mi und Fr"` → `{ 1, 3, 5 }` —, or `nil` when any of them is no weekday |
-| `b.formatRecurrence(rule, lang?)` | such a rule in words, in `lang` (one of the app's languages, `"en"` or `"pl"`; the interface's by default): `"every week on Monday, Friday"`. A rule that is none is an error |
-| `b.formatNumber(n, decimals?)` | the number as text with at most `decimals` decimals (2 by default, 10 at most), trailing zeros dropped, with a decimal comma in a Polish notebook: `82,5`, `100`. Not a number: `—` |
-| `b.toUtc(datetime)` | a local date and time (`"2026-11-20 18:30"`, a date alone at midnight) as the moment in UTC that other apps write — `"2026-11-20T17:30:00.000Z"` in Warsaw in November — by the device's time zone (its daylight saving time on that day). For other apps' formats only (Logseq's `card-next-schedule::`, the Spaced Repetition plugin's FSRS dates): Brulion's own dates are local. Not a date: an error |
-| `b.fromUtc(iso)` | such a moment (`"…Z"`, `"…+01:00"`, with or without milliseconds) as the local `"2026-11-20 18:30"`; `nil` for anything else, a time without its zone too |
-| `b.lang()` | the language to write notes in: one of the app's, `"en"`, `"pl"` or `"de"` (the built-in extensions write English for any but Polish) |
-| `b.uiLang()` | the interface's language (labels, messages): `"en"`, `"pl"` or `"de"`. The app gives both the interface's language today; ask each for what it means |
-| `b.log(text)`, `print(…)` | a line in the Luau console and in the event log, under the extension's name (at most 4000 characters). `print` joins its values with tabs and writes a table as `table`: build the text yourself |
-| `b.status(text?)` | what the running command is doing now, for the user to see while it waits (a question, a model): "Reading “Home”…". The AI chat shows it under the AI's dots (the assistant says what each tool does); elsewhere nothing shows it yet. Whitespace made single, at most 300 characters; `""` or nothing clears it. Not a text: an error |
-| `b.timer(seconds, label?)`, `b.timer(seconds, { label, message })` | starts the extension's own timer (1 … 86 400 s): its countdown shows in a banner under the top bar in every view; at the end a notification "`label` is over" with `message` (else the app's words), the message as a toast, and the extension's `"timer"` hooks ("Timers") |
-| `b.stopTimer()` | ends the extension's timer without a word |
-| `b.notify(text)`, `b.notify(text, { title, page })` | shows the user a notification from the extension ("Notifications"): `true` when the app showed it, else `false` and why not in a few English words (`"turned off"`, `"too many: at most 10 an hour"`, `"empty"`, `"not available here"` on the command line) — never an error for those. Text trimmed, at most 1000 characters; `title` one line of at most 80 (what it is about: the app titles it with the extension's name); `page` a page a tap on it opens. Text, title or page that is no text, options that are no table: an error |
-| `b.data(name)`, `b.data(name, key)` | read-only data bundled with a built-in extension (the gym's catalog `b.data("exercises")`, the AI assistant's `b.data("reference")` — this document's text); with `key` one entry of a record without the rest crossing into the script (the gym's `b.data("instructions", "back-squat")`: one exercise's of 600 KB); `nil` for extension pages — unless the page overrides a built-in, which keeps the built-in's data. A `key` that is no text is an error. The bundled files are read and parsed when first asked for (`extensions::DataFile`), kept by the engine, and dropped while the app is away (`Engine::dropData()`: the next `b.data` reads them again) |
+| `brulion.today()` | today as `"2026-11-13"` (the device's local day) |
+| `brulion.now()` | the local date and time, `"2026-11-13 09:05"` — the app's clock, as `brulion.today()` (`brulion-cli --now` sets both; `os.date` and `os.time` are the system's) |
+| `brulion.daysBetween(a, b)` | the days from date `a` to date `b` (negative when `b` is earlier); an invalid date is an error |
+| `brulion.addDays(date, n)` | the date `n` days later (`n` < 0: earlier): `brulion.addDays("2026-12-31", 1)` → `"2027-01-01"`. `n` a whole number; an invalid date is an error |
+| `brulion.addMonths(date, n)` | `n` months later or earlier, a day that the month lacks its last: `brulion.addMonths("2026-01-31", 1)` → `"2026-02-28"` |
+| `brulion.weekday(date)` | the date's day of the week, 1 (Monday) … 7 (Sunday) |
+| `brulion.weekStart()` | the notebook's first day of the week (its setting, `weekStartsOn`), 1 … 7 as `brulion.weekday` |
+| `brulion.weekdayName(n, form?)`, `brulion.monthName(n, form?)` | the name of weekday `n` (1 … 7, Monday first) or month `n` (1 … 12) in the interface's language: `form` `"full"` (the default: `"środa"`, `"listopad"`), `"short"` (`"pn"`, `"Mon"`) or `"of"` — the Polish genitive, as in a date (`"listopada"`) |
+| `brulion.sorted(list)` | a new list of the same texts in alphabetical order as Brulion sorts names: Polish letters in their places, any case, numbers by value (`"Chapter 2"` before `"Chapter 10"`). Texts only, at most 100 000 |
+| `brulion.fold(text)` | the text in lower case without diacritics, spaces trimmed and single: `"  Leżąc  NA ławce "` → `"lezac na lawce"`. For comparing and searching |
+| `brulion.lower(text)` | the text in lower case, every alphabet's letters (`string.lower` knows ASCII only), diacritics kept: `"ŻÓŁW Łódź"` → `"żółw łódź"` |
+| `brulion.plain(text)` | the words of a line, as a block's `plain`: its first line, tags left out, `[[links]]` as their labels, white space single — `"Czytać [[Książki/Diuna]] #wieczór"` → `"Czytać Diuna"` (a task's dates stay: they are words of a text, fields only of a block) |
+| `brulion.parseRecurrence(text)` | a recurrence as Brulion reads one (docs/SYNTAX.md §7, Polish, English or German): `{ every = "day" \| "week" \| "month" \| "year", interval, weekdays?, monthDay?, lastDay?, workdays?, whenDone? }` — `"co 2 tygodnie w poniedziałek i piątek"` → `{ every = "week", interval = 2, weekdays = { 1, 5 } }` —, or `nil` |
+| `brulion.parseWeekdays(text)` | a list of weekdays as people write it — `"pn, śr i pt"` → `{ 1, 3, 5 }`, `"mondays and fridays"` → `{ 1, 5 }`, `"Mo, Mi und Fr"` → `{ 1, 3, 5 }` —, or `nil` when any of them is no weekday |
+| `brulion.formatRecurrence(rule, lang?)` | such a rule in words, in `lang` (one of the app's languages, `"en"` or `"pl"`; the interface's by default): `"every week on Monday, Friday"`. A rule that is none is an error |
+| `brulion.formatNumber(n, decimals?)` | the number as text with at most `decimals` decimals (2 by default, 10 at most), trailing zeros dropped, with a decimal comma in a Polish notebook: `82,5`, `100`. Not a number: `—` |
+| `brulion.toUtc(datetime)` | a local date and time (`"2026-11-20 18:30"`, a date alone at midnight) as the moment in UTC that other apps write — `"2026-11-20T17:30:00.000Z"` in Warsaw in November — by the device's time zone (its daylight saving time on that day). For other apps' formats only (Logseq's `card-next-schedule::`, the Spaced Repetition plugin's FSRS dates): Brulion's own dates are local. Not a date: an error |
+| `brulion.fromUtc(iso)` | such a moment (`"…Z"`, `"…+01:00"`, with or without milliseconds) as the local `"2026-11-20 18:30"`; `nil` for anything else, a time without its zone too |
+| `brulion.lang()` | the language to write notes in: one of the app's, `"en"`, `"pl"` or `"de"` (the built-in extensions write English for any but Polish) |
+| `brulion.uiLang()` | the interface's language (labels, messages): `"en"`, `"pl"` or `"de"`. The app gives both the interface's language today; ask each for what it means |
+| `brulion.log(text)`, `print(…)` | a line in the Luau console and in the event log, under the extension's name (at most 4000 characters). `print` joins its values with tabs and writes a table as `table`: build the text yourself |
+| `brulion.status(text?)` | what the running command is doing now, for the user to see while it waits (a question, a model): "Reading “Home”…". The AI chat shows it under the AI's dots (the assistant says what each tool does); elsewhere nothing shows it yet. Whitespace made single, at most 300 characters; `""` or nothing clears it. Not a text: an error |
+| `brulion.timer(seconds, label?)`, `brulion.timer(seconds, { label, message })` | starts the extension's own timer (1 … 86 400 s): its countdown shows in a banner under the top bar in every view; at the end a notification "`label` is over" with `message` (else the app's words), the message as a toast, and the extension's `"timer"` hooks ("Timers") |
+| `brulion.stopTimer()` | ends the extension's timer without a word |
+| `brulion.notify(text)`, `brulion.notify(text, { title, page })` | shows the user a notification from the extension ("Notifications"): `true` when the app showed it, else `false` and why not in a few English words (`"turned off"`, `"too many: at most 10 an hour"`, `"empty"`, `"not available here"` on the command line) — never an error for those. Text trimmed, at most 1000 characters; `title` one line of at most 80 (what it is about: the app titles it with the extension's name); `page` a page a tap on it opens. Text, title or page that is no text, options that are no table: an error |
+| `brulion.data(name)`, `brulion.data(name, key)` | read-only data bundled with a built-in extension (the gym's catalog `brulion.data("exercises")`, the AI assistant's `brulion.data("reference")` — this document's text); with `key` one entry of a record without the rest crossing into the script (the gym's `brulion.data("instructions", "back-squat")`: one exercise's of 600 KB); `nil` for extension pages — unless the page overrides a built-in, which keeps the built-in's data. A `key` that is no text is an error. The bundled files are read and parsed when first asked for (`extensions::DataFile`), kept by the engine, and dropped while the app is away (`Engine::dropData()`: the next `brulion.data` reads them again) |
 
 ```luau
 -- This week from the notebook's first day of the week, and a schedule in words.
-local today = b.today()
-local first = b.addDays(today, -((b.weekday(today) - b.weekStart() + 7) % 7))
+local today = brulion.today()
+local first = brulion.addDays(today, -((brulion.weekday(today) - brulion.weekStart() + 7) % 7))
 local days = {}
 for i = 0, 6 do
-    local day = b.addDays(first, i)
-    table.insert(days, `{b.weekdayName(b.weekday(day), "short")} {tonumber(day:sub(9))}`)
+    local day = brulion.addDays(first, i)
+    table.insert(days, `{brulion.weekdayName(brulion.weekday(day), "short")} {tonumber(day:sub(9))}`)
 end
-local rule = b.parseRecurrence("co 2 tygodnie w poniedziałek i piątek")
-return `{table.concat(days, ", ")}; {b.formatRecurrence(rule, "en")}; {b.lower("ŻÓŁW")}`
+local rule = brulion.parseRecurrence("co 2 tygodnie w poniedziałek i piątek")
+return `{table.concat(days, ", ")}; {brulion.formatRecurrence(rule, "en")}; {brulion.lower("ŻÓŁW")}`
 ```
 
 ## Commands
 
-`b.command(name, fn, { label = …, block = …, palette = …, key = …, chat = … })` adds a command to
+`brulion.command(name, fn, { label = …, block = …, palette = …, key = …, chat = … })` adds a command to
 the palette. `name` is its id within the extension (the palette's id is `ext.<extension>.<name>`);
 `label` is what the palette shows (else the name), with the extension's title under it.
 Registering a name again replaces it. Every command of the palette is in **Settings → Keyboard
@@ -481,7 +483,7 @@ shortcuts** too (as "<extension>: <label>", listed once the extension has loaded
 chord can be given to it; **`key = "Ctrl+Alt+W"`** suggests one — taken only while no command of
 the app has it by default, it types no text and the editor does not use it (ShortcutMap's rules),
 and no command of an extension listed before took it. A shortcut given in the settings stays while
-the extension is off. With **`palette = false`** the palette does not offer it: a view's `b.ui.run` button,
+the extension is off. With **`palette = false`** the palette does not offer it: a view's `brulion.ui.run` button,
 `brulion-cli extension run` or the app runs it — the AI chat runs the AI assistant's `chat` so
 ("AI"), `brulion-cli habit …` the habits' `list` and `set`; any other value of `palette` changes
 nothing. With **`chat = true`** the command is a **chat partner** ("Chat partners" below): the AI
@@ -494,10 +496,10 @@ The function gets one table, `ctx`:
 | `ctx.page` | the name of the page on screen, `""` when the view on screen is no page (the journal's stream, Tasks, a view of an extension) |
 | `ctx.block` | with `block = true`: the block under the caret (above, "Blocks") |
 | `ctx.args` | what the caller passes the command, a record: a toast's button (below), `brulion-cli extension run … --args '{"name": "Reading"}'`, the app's own callers (`brulion-cli habit set` runs the habits' `set` with `{ name, state, date }`); `{}` when nothing is passed. A turn of the AI chat has none: `ctx.args or {}` |
-| `ctx.folder`, `ctx.path` | only from an item of the folder tree's menu (`b.app.contribute("folderMenu", …)`, "Items of the UI"): the row's path from the notebook's root, and the same path as `ctx.folder` when the row is a folder |
-| `ctx.shared` | only from a share action (`b.app.contribute("share", …)`): what is shared, `{ text, title, incoming, files? }` ("Items of the UI") |
+| `ctx.folder`, `ctx.path` | only from an item of the folder tree's menu (`brulion.app.contribute("folderMenu", …)`, "Items of the UI"): the row's path from the notebook's root, and the same path as `ctx.folder` when the row is a folder |
+| `ctx.shared` | only from a share action (`brulion.app.contribute("share", …)`): what is shared, `{ text, title, incoming, files? }` ("Items of the UI") |
 | `ctx.selection` | what is selected in the editor on screen when the command runs — what the editor's AI assistant works on too: the text selected in the block being edited (its Markdown as typed) or in the Markdown source, else the blocks selected, as Markdown with their children; `""` when nothing is (or no editor is on screen). At most 200 000 characters |
-| `ctx.messages` | only in a turn of the AI chat (the AI assistant's `chat`, a chat partner's command, "AI"): the conversation's messages `{ role = "user" \| "assistant", content, images? }`, the user's last — `images` the pictures sent with a user's message, named as `b.ai`'s `images` takes them |
+| `ctx.messages` | only in a turn of the AI chat (the AI assistant's `chat`, a chat partner's command, "AI"): the conversation's messages `{ role = "user" \| "assistant", content, images? }`, the user's last — `images` the pictures sent with a user's message, named as `brulion.ai`'s `images` takes them |
 | `ctx.conversation` | only in a turn of the AI chat: the name of the conversation's own page (`"AI/2026-11-16 Co mam jutro"`) |
 | `ctx.omitted` | only in a turn of the AI chat: how many of the conversation's first messages are not in `ctx.messages` (it was too long for the model: whole turns from the oldest left out), 0 none |
 
@@ -519,13 +521,13 @@ model ("AI").
 
 ```luau
 -- A note for a page the caller names (ctx.args.page), else for the page on screen.
-b.command("remark", function(ctx)
+brulion.command("remark", function(ctx)
     local args = ctx.args or {}
     local page = args.page or ctx.page
     if page == "" then
         return { message = "Open a page first.", tone = "warning" }
     end
-    b.appendToPage(page, `- {b.now()} checked`)
+    brulion.appendToPage(page, `- {brulion.now()} checked`)
     return {
         message = `Noted on {page}`,
         tone = "success",
@@ -536,20 +538,20 @@ end, { label = "Note that the page was checked" })
 
 ```luau
 -- The selection as a quote in today's journal, with the page it came from.
-b.command("quote", function(ctx)
+brulion.command("quote", function(ctx)
     if ctx.selection == "" then
         return { message = "Select some text first.", tone = "warning" }
     end
     local from = if ctx.page ~= "" then ` ([[{ctx.page}]])` else ""
-    b.appendToJournal(b.today(), `- > {ctx.selection:gsub("%s+", " ")}{from}`)
+    brulion.appendToJournal(brulion.today(), `- > {ctx.selection:gsub("%s+", " ")}{from}`)
     return "Quoted in today's journal"
 end, { label = "Quote the selection in the journal", key = "Ctrl+Alt+Q" })
 ```
 
 ## Views
 
-`b.view(name, render, actions?, { label = …, icon = … })` registers a view: `render(params)`
-returns what to show as nodes made with `b.ui`, and Brulion draws them with its own components
+`brulion.view(name, render, actions?, { label = …, icon = … })` registers a view: `render(params)`
+returns what to show as nodes made with `brulion.ui`, and Brulion draws them with its own components
 (nothing of the extension is QML or HTML). With a `label` the palette offers the view (id
 `extview.<extension>.<name>`, route `extension` `{extension, name, …params}`); `icon` is the name
 of one of the app's icons (`assets/icons/`: `folder`, `calendar-check`, `chart-column`,
@@ -557,41 +559,41 @@ of one of the app's icons (`assets/icons/`: `folder`, `calendar-check`, `chart-c
 
 | Node | Shows |
 |---|---|
-| `b.ui.column(children)` | its children one under another. The usual root; columns inside columns just continue the list |
-| `b.ui.card(children)` | its children — lines, rows, a month — as one card: they stay lines of the view, each drawn as its part of the card (a card in a card goes on as the outer one) |
-| `b.ui.heading(text)` | a heading |
-| `b.ui.text(text, muted?)`, `b.ui.text(text, { muted?, icon?, tone? })` | a paragraph that wraps; `muted = true` in the secondary colour; `icon` one of the app's icons before it (`"flame"`); `tone` `"success"`, `"danger"` or `"accent"` its colour |
-| `b.ui.link(page, label?, line?)` | a link that opens the page (and makes it when it does not exist) — at its `line`, counted from 1 as a block's `line` |
-| `b.ui.button(label, action, args?, { key?, primary?, tone?, hint?, icon? })` | a button that calls the view's action `action` with `args`. `key` is its keyboard shortcut while the view has the focus — `"space"`, `"enter"`, `"escape"`, `"backspace"`, a digit, a letter, `"ctrl+z"`, shown beside its label where there is a keyboard (the flashcards' Space and 1–4); `primary = true` fills it with the accent (the one thing to do — alone in a row it takes the row); `tone` (`"success"`, `"danger"`, `"warning"`, `"info"`, `"accent"`) tints it; `hint` is a second line under its label (a grade's next interval: buttons with one share their row, four to a line); `icon` one of the app's icons |
-| `b.ui.markdown(text, { size?, align?, muted? })` | Markdown as a note shows it — emphasis, links that open their pages, tags, highlights and clozes, lists, code blocks (without their fences, wrapped at the view's width) —, rendered by the app (escaped: never the text's own HTML). `size` `"large"` (a flashcard's question) or `"small"`, `align = "center"`, `muted = true` |
-| `b.ui.stats({ { label, value, tone? }, … })` | numbers side by side, each a tile with its label under it (at most 8; four to a line, two on a phone) |
-| `b.ui.divider()` | a thin line across (between a card's question and its answer) |
-| `b.ui.menu(items, label?)` | a "⋯" button whose menu lists `items` (below); `label` is its name for a screen reader and its tooltip ("More" without one). On a line of its own or in a row |
-| `b.ui.row(children)` | a card whose controls sit side by side and wrap: `check`, `stepper`, `text`, `link`, `button`, `menu`, `open`, `run` (at most 24) |
-| `b.ui.check(checked, action, args?, { menu?, label? })` | the tasks' checkbox; a tap calls the action. `checked` is `true` (done), `false` (open) or `"skipped"` (a cancelled task's look); `menu` — items, below — opens on a right-click or a long press; `label` names it for a screen reader ("Reading: done"). **Only inside a row** |
-| `b.ui.stepper({ value, step, unit?, action, args? })` | `− value +`: a tap calls the action with `args` and the new `value` (never below 0; `step` 1 by default; shown with at most two decimals and the unit). The number can be typed in as well (`82,5` or `82.5`, the unit may follow; Enter or leaving the field): the action gets it the same way, only a number of at least 0 that differs from the one shown. − / + from a number between two steps go to the next step's value (`31` with a step of 2,5: 30 or 32,5). **Only inside a row** |
-| `b.ui.table(columns, rows)` | a table: `columns` a list of headings, `rows` a list of lists of cells (text; format numbers yourself). Made for up to four columns: the second is the widest, from the third on they are right-aligned |
-| `b.ui.chart({ kind, title?, labels, series })` | a chart drawn like the notes' charts: `kind` `"line"` (the default) or `"bar"`, `labels` a list of texts, `series = { { name = …, values = { … } } }` with a value per label (`nil` leaves a gap) |
-| `b.ui.heatmap({ columns, rows, scale?, label? })` | a grid of tinted cells, a row per thing and a column per period (the gym's volume per muscle and week): `columns` the periods' names, `rows = { { label, values, texts?, note? } }` — `values` a number per column (`nil` or 0: an empty cell), each cell in one of four strengths of the accent by its value against its row's largest (`scale = "all"`: the whole grid's); `texts` what each cell says (a tooltip on hover or a tap, its name for a screen reader; else its number), `note` a short text after the row (this week's value). A row's label column, the cells as wide as the line allows (22 px at most, 26 on touch screens), the columns' names every so many when they are narrow, the last always. At most 104 columns |
-| `b.ui.month({ month, days, label? })` | a month as a grid, a cell per day under the weekdays' heads (from the notebook's first day of the week), today ringed: `month` `"2026-11"`, `days = { ["2026-11-03"] = { state, action?, args?, menu? } }` — `state` `"done"` (the success tint), `"missed"` (the danger tint), `"skipped"` (struck out), `"due"` (a thin ring), `"rest"` (nothing due: the default), `"future"` or `"outside"` (faint); a day with an `action` is a button that calls it with its `args`, its `menu` opens on a right-click or a long press. `label` is a title above it |
-| `b.ui.pictures(items, { label? })` | pictures side by side (at most 8; two to a line on a phone, up to four on a wider one, each in a 3:2 box it fits in), `label` a caption above them: `items` are texts or `{ src, alt?, caption? }` — `src` a picture of the notebook by its path as `b.attachments()` names it (`"assets/kot.jpg"`; anything else of the notebook, a path out of it or a note says "No picture … in the notebook") or the `http:` / `https:` address of one on the internet, `alt` its words for a screen reader, `caption` a line under it. Pictures from the internet show as a note's do (docs/SYNTAX.md §2): from the device's cache, fetched only once the user allows it — **Show the pictures** under them, or the device setting "Show pictures from the internet without asking" —; the gym's exercise view shows free-exercise-db's so |
-| `b.ui.empty(title, text, icon?)` | an empty state: an icon (`icon`, one of the app's; else the gym's dumbbell), a title and a sentence |
-| `b.ui.open(label, view, params?, options?)` | opens another view of the extension (`""`: this one) with `params` — a link in a row, a "back"-like button on its own; with `options` as `b.ui.button`'s (`{ primary = true, icon = "play", key = "enter" }`) a button |
-| `b.ui.run(label, command, { icon? })` | a button that runs one of the extension's commands (`ctx.page` is `""` there), `icon` one of the app's beside its label (none by default: "play" reads as playing media) |
-| `b.ui.input({ value?, placeholder?, label?, action, args?, multiline?, submit?, keep? })` | a text field and its button (`submit`: its label, "Add" by default): Enter — Ctrl+Enter when `multiline` —, the touch keyboard's Done or the button give the action `args` with `value`, the text (at most 20 000 characters; nothing for blank text); the field is emptied then, unless `keep`. `value` is what it holds at first: drawn again while being typed into, the field keeps what is typed |
-| `b.ui.select({ options, value?, label?, action, args? })` | the chosen option on a button whose menu lists `options` — texts, or `{ label, value }` —, the chosen one ticked; a choice gives the action `args` with `value`, the option's value |
-| `b.ui.slider({ value, min?, max?, step?, unit?, label?, action, args? })` | a number on a line (0 … 10, step 1 by default), shown beside it with its unit; arrows step, Page Up / Page Down ten steps, Home / End the ends; the action gets `value` once the change is over (the finger lifted, the key pressed), on the step's grid and within min and max |
-| `b.ui.date({ value?, label?, action, args? })` | a day on a button (`"2026-11-21"`, shown as "Sat, Nov 21"; none: "No date") whose calendar picks another — or "No date": `value` is `""` then |
-| `b.ui.toggle(on, action, args?, { label? })` | a switch with its label; a tap gives the action `value`, the state asked for (`true` / `false`) — it shows what the next drawing says, not what was tapped |
-| `b.ui.progress(value, max?, label?)`, `b.ui.progress({ value, max?, label?, tone? })` | a progress bar filled to `value` of `max` (1 by default; a value beyond either end is drawn at it), its label above it — muted, or in the colour of `tone` (`"success"`, `"danger"`, `"warning"`, `"accent"`, `"info"`); the bar is the accent's, or the tone's for success, danger and warning. Both forms make the same node: the flashcards' session writes `b.ui.progress(done, total, "3 reviewed …")` |
-| `b.ui.header(title, { text?, button? })` | a page's header: its title, `text` a muted line under it, `button` a `b.ui.button`, `b.ui.run` or `b.ui.open` node at its end (on a phone its icon alone; a run without an icon gets "play") |
-| `b.ui.tabs(items, { selected?, label? })` | views of the extension as tabs: `items = { { label, view, params?, icon? } }` (at most 8; one without a label or a view is left out), the one whose `view` is `selected` raised — none given: the view drawn; a tab with `selected = true` is the raised one whatever view it opens (tabs of one view with other params); a tab opens its view as `b.ui.open` does (in the gym's, the flashcards' or the habits' page: the page's tab). `label` names them for a screen reader |
-| `b.ui.timer({ stop? })` | the extension's running timer (`b.timer`, "Timers" below): its label, the time left and a bar on the accent's tint, a button that stops it (`stop`: its words, "Skip" by default); nothing while none runs. The app counts it down every second without drawing the view again |
-| `b.ui.pager(title, { previous?, next?, reset? })` | a period's pager, as the habits' month: `title` (`"listopad 2026"`) between ‹ and ›, `reset` a quiet button at the line's end (back to the present: give it only while another period shows). Each way is `{ label, params, view? }` — the view (`""` or none: this one) drawn again with `params`, as `b.ui.open` does; `label` names an arrow for a screen reader and is the button's words —; a way without `params` is left out (its arrow's room stays empty). ← and Page Up take `previous`, → and Page Down `next` while no field is typed into |
+| `brulion.ui.column(children)` | its children one under another. The usual root; columns inside columns just continue the list |
+| `brulion.ui.card(children)` | its children — lines, rows, a month — as one card: they stay lines of the view, each drawn as its part of the card (a card in a card goes on as the outer one) |
+| `brulion.ui.heading(text)` | a heading |
+| `brulion.ui.text(text, muted?)`, `brulion.ui.text(text, { muted?, icon?, tone? })` | a paragraph that wraps; `muted = true` in the secondary colour; `icon` one of the app's icons before it (`"flame"`); `tone` `"success"`, `"danger"` or `"accent"` its colour |
+| `brulion.ui.link(page, label?, line?)` | a link that opens the page (and makes it when it does not exist) — at its `line`, counted from 1 as a block's `line` |
+| `brulion.ui.button(label, action, args?, { key?, primary?, tone?, hint?, icon? })` | a button that calls the view's action `action` with `args`. `key` is its keyboard shortcut while the view has the focus — `"space"`, `"enter"`, `"escape"`, `"backspace"`, a digit, a letter, `"ctrl+z"`, shown beside its label where there is a keyboard (the flashcards' Space and 1–4); `primary = true` fills it with the accent (the one thing to do — alone in a row it takes the row); `tone` (`"success"`, `"danger"`, `"warning"`, `"info"`, `"accent"`) tints it; `hint` is a second line under its label (a grade's next interval: buttons with one share their row, four to a line); `icon` one of the app's icons |
+| `brulion.ui.markdown(text, { size?, align?, muted? })` | Markdown as a note shows it — emphasis, links that open their pages, tags, highlights and clozes, lists, code blocks (without their fences, wrapped at the view's width) —, rendered by the app (escaped: never the text's own HTML). `size` `"large"` (a flashcard's question) or `"small"`, `align = "center"`, `muted = true` |
+| `brulion.ui.stats({ { label, value, tone? }, … })` | numbers side by side, each a tile with its label under it (at most 8; four to a line, two on a phone) |
+| `brulion.ui.divider()` | a thin line across (between a card's question and its answer) |
+| `brulion.ui.menu(items, label?)` | a "⋯" button whose menu lists `items` (below); `label` is its name for a screen reader and its tooltip ("More" without one). On a line of its own or in a row |
+| `brulion.ui.row(children)` | a card whose controls sit side by side and wrap: `check`, `stepper`, `text`, `link`, `button`, `menu`, `open`, `run` (at most 24) |
+| `brulion.ui.check(checked, action, args?, { menu?, label? })` | the tasks' checkbox; a tap calls the action. `checked` is `true` (done), `false` (open) or `"skipped"` (a cancelled task's look); `menu` — items, below — opens on a right-click or a long press; `label` names it for a screen reader ("Reading: done"). **Only inside a row** |
+| `brulion.ui.stepper({ value, step, unit?, action, args? })` | `− value +`: a tap calls the action with `args` and the new `value` (never below 0; `step` 1 by default; shown with at most two decimals and the unit). The number can be typed in as well (`82,5` or `82.5`, the unit may follow; Enter or leaving the field): the action gets it the same way, only a number of at least 0 that differs from the one shown. − / + from a number between two steps go to the next step's value (`31` with a step of 2,5: 30 or 32,5). **Only inside a row** |
+| `brulion.ui.table(columns, rows)` | a table: `columns` a list of headings, `rows` a list of lists of cells (text; format numbers yourself). Made for up to four columns: the second is the widest, from the third on they are right-aligned |
+| `brulion.ui.chart({ kind, title?, labels, series })` | a chart drawn like the notes' charts: `kind` `"line"` (the default) or `"bar"`, `labels` a list of texts, `series = { { name = …, values = { … } } }` with a value per label (`nil` leaves a gap) |
+| `brulion.ui.heatmap({ columns, rows, scale?, label? })` | a grid of tinted cells, a row per thing and a column per period (the gym's volume per muscle and week): `columns` the periods' names, `rows = { { label, values, texts?, note? } }` — `values` a number per column (`nil` or 0: an empty cell), each cell in one of four strengths of the accent by its value against its row's largest (`scale = "all"`: the whole grid's); `texts` what each cell says (a tooltip on hover or a tap, its name for a screen reader; else its number), `note` a short text after the row (this week's value). A row's label column, the cells as wide as the line allows (22 px at most, 26 on touch screens), the columns' names every so many when they are narrow, the last always. At most 104 columns |
+| `brulion.ui.month({ month, days, label? })` | a month as a grid, a cell per day under the weekdays' heads (from the notebook's first day of the week), today ringed: `month` `"2026-11"`, `days = { ["2026-11-03"] = { state, action?, args?, menu? } }` — `state` `"done"` (the success tint), `"missed"` (the danger tint), `"skipped"` (struck out), `"due"` (a thin ring), `"rest"` (nothing due: the default), `"future"` or `"outside"` (faint); a day with an `action` is a button that calls it with its `args`, its `menu` opens on a right-click or a long press. `label` is a title above it |
+| `brulion.ui.pictures(items, { label? })` | pictures side by side (at most 8; two to a line on a phone, up to four on a wider one, each in a 3:2 box it fits in), `label` a caption above them: `items` are texts or `{ src, alt?, caption? }` — `src` a picture of the notebook by its path as `brulion.attachments()` names it (`"assets/kot.jpg"`; anything else of the notebook, a path out of it or a note says "No picture … in the notebook") or the `http:` / `https:` address of one on the internet, `alt` its words for a screen reader, `caption` a line under it. Pictures from the internet show as a note's do (docs/SYNTAX.md §2): from the device's cache, fetched only once the user allows it — **Show the pictures** under them, or the device setting "Show pictures from the internet without asking" —; the gym's exercise view shows free-exercise-db's so |
+| `brulion.ui.empty(title, text, icon?)` | an empty state: an icon (`icon`, one of the app's; else the gym's dumbbell), a title and a sentence |
+| `brulion.ui.open(label, view, params?, options?)` | opens another view of the extension (`""`: this one) with `params` — a link in a row, a "back"-like button on its own; with `options` as `brulion.ui.button`'s (`{ primary = true, icon = "play", key = "enter" }`) a button |
+| `brulion.ui.run(label, command, { icon? })` | a button that runs one of the extension's commands (`ctx.page` is `""` there), `icon` one of the app's beside its label (none by default: "play" reads as playing media) |
+| `brulion.ui.input({ value?, placeholder?, label?, action, args?, multiline?, submit?, keep? })` | a text field and its button (`submit`: its label, "Add" by default): Enter — Ctrl+Enter when `multiline` —, the touch keyboard's Done or the button give the action `args` with `value`, the text (at most 20 000 characters; nothing for blank text); the field is emptied then, unless `keep`. `value` is what it holds at first: drawn again while being typed into, the field keeps what is typed |
+| `brulion.ui.select({ options, value?, label?, action, args? })` | the chosen option on a button whose menu lists `options` — texts, or `{ label, value }` —, the chosen one ticked; a choice gives the action `args` with `value`, the option's value |
+| `brulion.ui.slider({ value, min?, max?, step?, unit?, label?, action, args? })` | a number on a line (0 … 10, step 1 by default), shown beside it with its unit; arrows step, Page Up / Page Down ten steps, Home / End the ends; the action gets `value` once the change is over (the finger lifted, the key pressed), on the step's grid and within min and max |
+| `brulion.ui.date({ value?, label?, action, args? })` | a day on a button (`"2026-11-21"`, shown as "Sat, Nov 21"; none: "No date") whose calendar picks another — or "No date": `value` is `""` then |
+| `brulion.ui.toggle(on, action, args?, { label? })` | a switch with its label; a tap gives the action `value`, the state asked for (`true` / `false`) — it shows what the next drawing says, not what was tapped |
+| `brulion.ui.progress(value, max?, label?)`, `brulion.ui.progress({ value, max?, label?, tone? })` | a progress bar filled to `value` of `max` (1 by default; a value beyond either end is drawn at it), its label above it — muted, or in the colour of `tone` (`"success"`, `"danger"`, `"warning"`, `"accent"`, `"info"`); the bar is the accent's, or the tone's for success, danger and warning. Both forms make the same node: the flashcards' session writes `brulion.ui.progress(done, total, "3 reviewed …")` |
+| `brulion.ui.header(title, { text?, button? })` | a page's header: its title, `text` a muted line under it, `button` a `brulion.ui.button`, `brulion.ui.run` or `brulion.ui.open` node at its end (on a phone its icon alone; a run without an icon gets "play") |
+| `brulion.ui.tabs(items, { selected?, label? })` | views of the extension as tabs: `items = { { label, view, params?, icon? } }` (at most 8; one without a label or a view is left out), the one whose `view` is `selected` raised — none given: the view drawn; a tab with `selected = true` is the raised one whatever view it opens (tabs of one view with other params); a tab opens its view as `brulion.ui.open` does (in the gym's, the flashcards' or the habits' page: the page's tab). `label` names them for a screen reader |
+| `brulion.ui.timer({ stop? })` | the extension's running timer (`brulion.timer`, "Timers" below): its label, the time left and a bar on the accent's tint, a button that stops it (`stop`: its words, "Skip" by default); nothing while none runs. The app counts it down every second without drawing the view again |
+| `brulion.ui.pager(title, { previous?, next?, reset? })` | a period's pager, as the habits' month: `title` (`"listopad 2026"`) between ‹ and ›, `reset` a quiet button at the line's end (back to the present: give it only while another period shows). Each way is `{ label, params, view? }` — the view (`""` or none: this one) drawn again with `params`, as `brulion.ui.open` does; `label` names an arrow for a screen reader and is the button's words —; a way without `params` is left out (its arrow's room stays empty). ← and Page Up take `previous`, → and Page Down `next` while no field is typed into |
 
-**Menus** — of `b.ui.menu`, of a check, of a month's day — are lists of items, each `{ label,
+**Menus** — of `brulion.ui.menu`, of a check, of a month's day — are lists of items, each `{ label,
 action, args?, icon? }` (the view's action), `{ label, page, line? }` (opens the page, at its line
-counted from 1), `{ label, view, params? }` (another view of the extension, as `b.ui.open`) or `{
+counted from 1), `{ label, view, params? }` (another view of the extension, as `brulion.ui.open`) or `{
 label, journal = "2026-11-03" }` (that day's daily note); an item without a label or without any of
 those is left out, and the app gives a page and a journal item its icon when it has none.
 
@@ -606,8 +608,8 @@ which they then fill, without a row's card.
 A view shows at most 2000 lines; nodes it does not know are left out. `params` are the route's
 other keys — what an `open` node passed, `{}` from the palette —, and `params.shown` says where the
 view is drawn: `"page"` (its own page: its route, or a built-in's page), `"block"` (a
-```` ```view ```` block), `"panel"` or `"sidebar"` — a view can begin its page with `b.ui.header`
-and `b.ui.tabs` there only (the gym's do); `view`, `extension`, `name` and
+```` ```view ```` block), `"panel"` or `"sidebar"` — a view can begin its page with `brulion.ui.header`
+and `brulion.ui.tabs` there only (the gym's do); `view`, `extension`, `name` and
 `title` are the route's own and never reach `render`. A view drawn beside a note or in it (a
 panel, a ```` ```view ```` block: below) gets that note's `page`, `path` and `date` (a daily
 note's) too.
@@ -615,7 +617,7 @@ note's) too.
 `render` returns one node; a list of nodes is taken as a column of them, and anything else —
 nothing, a text — is an error ("The view could not be drawn: … returned nothing"), never an empty
 view. A `nil` among the children of a column or a row is left out, so a piece that is not always
-there is written `show and b.ui.text(…) or nil`; a table's `nil` cell shows empty.
+there is written `show and brulion.ui.text(…) or nil`; a table's `nil` cell shows empty.
 
 **Actions** are the functions of the third argument, by name. A control's `args` are stored with
 the drawn view and given back to the action when it is tapped, so they must be plain data and
@@ -630,30 +632,30 @@ pages panel at the left ("View blocks and panels").
 **When it is drawn.** `render` runs when the view opens, after every command and action — at
 once after an action of its controls —, and whenever a note changes anywhere (the editor, a sync).
 It should be quick, read what it shows from the notebook each time, and neither write nor wait:
-`b.ask` and `b.ai` there end the drawing with "A view cannot wait for a question or for AI". Drawn
+`brulion.ask` and `brulion.ai` there end the drawing with "A view cannot wait for a question or for AI". Drawn
 again with nodes of the same kinds in the same order, the view changes in place: a number being
 typed into a stepper keeps its field. What takes long to compute may be kept in a variable while
-`b.revision()` is the number it was computed at — the habits read their thousands of checks again
+`brulion.revision()` is the number it was computed at — the habits read their thousands of checks again
 only then.
 
 ```luau
-b.view("week", function(params)
-    local result = b.query("type:tasks status:open due:<=+7d sort:due", 100)
+brulion.view("week", function(params)
+    local result = brulion.query("type:tasks status:open due:<=+7d sort:due", 100)
     if #result.items == 0 then
-        return b.ui.empty("Nothing due", "No open task is due within a week.")
+        return brulion.ui.empty("Nothing due", "No open task is due within a week.")
     end
-    local lines = { b.ui.heading(`Due within a week: {result.total}`) }
+    local lines = { brulion.ui.heading(`Due within a week: {result.total}`) }
     for _, task in result.items do
-        table.insert(lines, b.ui.row({
-            b.ui.check(false, "done", { ref = task.ref, text = task.text }),
-            b.ui.text(task.text),
-            b.ui.link(task.page),
+        table.insert(lines, brulion.ui.row({
+            brulion.ui.check(false, "done", { ref = task.ref, text = task.text }),
+            brulion.ui.text(task.text),
+            brulion.ui.link(task.page),
         }))
     end
-    return b.ui.column(lines)
+    return brulion.ui.column(lines)
 end, {
     done = function(args)
-        b.replaceBlock(args.ref, args.text, "x")
+        brulion.replaceBlock(args.ref, args.text, "x")
     end,
 }, { label = "Due this week", icon = "calendar-check" })
 ```
@@ -664,49 +666,49 @@ end, {
 local cached = { revision = -1, month = "", days = {}, written = 0 }
 
 local function monthDays(month)
-    if cached.revision == b.revision() and cached.month == month then
+    if cached.revision == brulion.revision() and cached.month == month then
         return cached.days, cached.written                     -- no note changed since
     end
     local days, written, day = {}, 0, month .. "-01"
     while day:sub(1, 7) == month do
-        local state = if day > b.today() then "future" elseif b.page(day) then "done" else "missed"
+        local state = if day > brulion.today() then "future" elseif brulion.page(day) then "done" else "missed"
         written += if state == "done" then 1 else 0
         days[day] = { state = state, menu = { { label = "Open the journal", journal = day } } }
-        day = b.addDays(day, 1)
+        day = brulion.addDays(day, 1)
     end
-    cached = { revision = b.revision(), month = month, days = days, written = written }
+    cached = { revision = brulion.revision(), month = month, days = days, written = written }
     return days, written
 end
 
-b.view("journal-month", function(params)
-    local month = params.month or b.today():sub(1, 7)
+brulion.view("journal-month", function(params)
+    local month = params.month or brulion.today():sub(1, 7)
     local days, written = monthDays(month)
     local lines = {
-        b.ui.heading(`{b.monthName(tonumber(month:sub(6, 7)))} {month:sub(1, 4)}`),
-        b.ui.card({
-            b.ui.text(`{written} days written`, { icon = "book-open", tone = "accent" }),
-            b.ui.month({ month = month, days = days }),
+        brulion.ui.heading(`{brulion.monthName(tonumber(month:sub(6, 7)))} {month:sub(1, 4)}`),
+        brulion.ui.card({
+            brulion.ui.text(`{written} days written`, { icon = "book-open", tone = "accent" }),
+            brulion.ui.month({ month = month, days = days }),
         }),
     }
-    local last = b.addDays(b.addMonths(month .. "-01", 1), -1)
-    for _, task in b.query(`type:tasks status:open due:{month}-01..{last} sort:due`, 20).items do
-        local late = task.due < b.today()
-        table.insert(lines, b.ui.row({
-            b.ui.check(false, "set", { ref = task.ref, status = "x" }, {
+    local last = brulion.addDays(brulion.addMonths(month .. "-01", 1), -1)
+    for _, task in brulion.query(`type:tasks status:open due:{month}-01..{last} sort:due`, 20).items do
+        local late = task.due < brulion.today()
+        table.insert(lines, brulion.ui.row({
+            brulion.ui.check(false, "set", { ref = task.ref, status = "x" }, {
                 label = task.plain,
                 menu = { { label = "Cancel it", action = "set", args = { ref = task.ref, status = "-" } } },
             }),
-            b.ui.text(task.plain),
-            b.ui.text(task.due, { muted = not late, tone = if late then "danger" else nil }),
-            b.ui.menu({ { label = "Open its page", page = task.page }, { label = "Tasks", page = "Tasks", line = 5 } }),
+            brulion.ui.text(task.plain),
+            brulion.ui.text(task.due, { muted = not late, tone = if late then "danger" else nil }),
+            brulion.ui.menu({ { label = "Open its page", page = task.page }, { label = "Tasks", page = "Tasks", line = 5 } }),
         }))
     end
-    local previous = b.addMonths(month .. "-01", -1):sub(1, 7)
-    table.insert(lines, b.ui.open("Previous month", "", { month = previous }))
-    return b.ui.column(lines)
+    local previous = brulion.addMonths(month .. "-01", -1):sub(1, 7)
+    table.insert(lines, brulion.ui.open("Previous month", "", { month = previous }))
+    return brulion.ui.column(lines)
 end, {
     set = function(args)
-        local ref = b.setTask(args.ref, args.status)
+        local ref = brulion.setTask(args.ref, args.status)
         return {
             message = if args.status == "x" then "Done" else "Cancelled",
             tone = "success",
@@ -718,30 +720,30 @@ end, {
 
 ```luau
 -- Numbers, a progress bar, Markdown and a button with a keyboard shortcut (R).
-b.view("reading", function(params)
+brulion.view("reading", function(params)
     local read, listed = 0, 0
-    for _, task in b.query("type:tasks tag:book", 1000).items do
+    for _, task in brulion.query("type:tasks tag:book", 1000).items do
         listed += 1
         if task.task == "x" then
             read += 1
         end
     end
-    return b.ui.column({
-        b.ui.stats({
+    return brulion.ui.column({
+        brulion.ui.stats({
             { label = "Read", value = read, tone = "success" },
             { label = "On the list", value = listed },
         }),
-        b.ui.progress(read, math.max(listed, 1), `{read} of {listed} books`),
-        b.ui.divider(),
-        b.ui.markdown("**Next:** pick one from [[Books]] — or write one down ==today==."),
-        b.ui.row({
-            b.ui.button("Pick for me", "pick", {}, { key = "r", primary = true, icon = "play" }),
-            b.ui.open("All views", "", {}, { icon = "layers" }),
+        brulion.ui.progress(read, math.max(listed, 1), `{read} of {listed} books`),
+        brulion.ui.divider(),
+        brulion.ui.markdown("**Next:** pick one from [[Books]] — or write one down ==today==."),
+        brulion.ui.row({
+            brulion.ui.button("Pick for me", "pick", {}, { key = "r", primary = true, icon = "play" }),
+            brulion.ui.open("All views", "", {}, { icon = "layers" }),
         }),
     })
 end, {
     pick = function(args)
-        local open = b.query("type:tasks tag:book status:open", 1)
+        local open = brulion.query("type:tasks tag:book status:open", 1)
         return if open.total > 0 then open.items[1].plain else "Nothing left to read"
     end,
 }, { label = "Reading", icon = "book-open" })
@@ -752,20 +754,20 @@ end, {
 -- journal in the side panel too (panel = "journal").
 local mood = { level = 3, weather = "sun", walked = false }
 
-b.view("mood", function(params)
-    return b.ui.column({
-        b.ui.heading(`How is {params.date or b.today()}?`),
-        b.ui.slider({ value = mood.level, min = 1, max = 5, step = 1, label = "Mood", action = "level" }),
-        b.ui.select({
+brulion.view("mood", function(params)
+    return brulion.ui.column({
+        brulion.ui.heading(`How is {params.date or brulion.today()}?`),
+        brulion.ui.slider({ value = mood.level, min = 1, max = 5, step = 1, label = "Mood", action = "level" }),
+        brulion.ui.select({
             options = { { label = "Sun", value = "sun" }, { label = "Rain", value = "rain" }, "Snow" },
             value = mood.weather, label = "Weather", action = "weather",
         }),
-        b.ui.input({ placeholder = "What made it so?", action = "note", submit = "Write it down" }),
-        b.ui.row({
-            b.ui.date({ value = params.date or b.today(), label = "Day", action = "day" }),
-            b.ui.toggle(mood.walked, "walked", nil, { label = "A walk" }),
+        brulion.ui.input({ placeholder = "What made it so?", action = "note", submit = "Write it down" }),
+        brulion.ui.row({
+            brulion.ui.date({ value = params.date or brulion.today(), label = "Day", action = "day" }),
+            brulion.ui.toggle(mood.walked, "walked", nil, { label = "A walk" }),
         }),
-        b.ui.progress({ value = mood.level, max = 5, label = `{mood.level} of 5`, tone = "accent" }),
+        brulion.ui.progress({ value = mood.level, max = 5, label = `{mood.level} of 5`, tone = "accent" }),
     })
 end, {
     level = function(args) mood.level = args.value end,
@@ -774,7 +776,7 @@ end, {
     day = function(args) mood.day = args.value end,
     note = function(args)
         local walk = if mood.walked then ", a walk" else ""
-        b.appendToJournal(mood.day or b.today(), `- Mood {mood.level}/5, {mood.weather}{walk}: {args.value}`)
+        brulion.appendToJournal(mood.day or brulion.today(), `- Mood {mood.level}/5, {mood.weather}{walk}: {args.value}`)
         return "Noted"
     end,
 }, { label = "Mood", icon = "heart", panel = "journal" })
@@ -822,11 +824,11 @@ fold kept per device), drawn for the page or day on screen.
 
 The design of moving extension views from QML to Atrament, Brulion's own UI framework
 (docs/ATRAMENT.md, "Extension views (stream 8)" there for the steps and their state). Luau
-extensions get a typed element API instead of any scripting of the UI: `b.ui` is that API — a view
+extensions get a typed element API instead of any scripting of the UI: `brulion.ui` is that API — a view
 returns data, the app draws it — and it stays what it is; what changes is what reads it and what
 draws it.
 
-**The elements.** A view describes a page as a tree of `b.ui` nodes, the kinds of "Views" above:
+**The elements.** A view describes a page as a tree of `brulion.ui` nodes, the kinds of "Views" above:
 
 * **Layout.** `column` is the page's list: its children one under another, as lines (a column in a
   column goes on as the outer one). Atrament draws them as a measured, virtualized list, so only
@@ -843,7 +845,7 @@ draws it.
 * **A page's own parts** (new: "Pages of their own" below): `header`, `tabs`, `timer`, `pager`.
 
 **State and events.** A view's state is the extension's: its variables (a module's locals, as the
-"Mood" view's `mood`) and the notebook, read again each time the view is drawn (`b.revision()`
+"Mood" view's `mood`) and the notebook, read again each time the view is drawn (`brulion.revision()`
 keeps what is costly to compute). An event is a control's **action**: its name among the view's
 actions and its `args`, plain data stored with the drawn view and given back with what the user
 chose (`value`: a stepper's number, an input's text, a select's option, a slider's value, a date,
@@ -882,17 +884,17 @@ today (`GymView.qml`, `FlashcardsView.qml`, `HabitsView.qml`): a title with a li
 button, tabs between the views, the gym's rest timer. They become nodes, so any extension's page
 can have them and the built-ins need no QML of their own:
 
-* `b.ui.header(title, { text?, button? })` — the page's title, `text` a muted line under it,
-  `button` a `b.ui.button`, `b.ui.run` or `b.ui.open` node at its end (on a phone its icon alone).
-* `b.ui.tabs(items, { selected?, label? })` — views of the extension as tabs: `items = { { label,
+* `brulion.ui.header(title, { text?, button? })` — the page's title, `text` a muted line under it,
+  `button` a `brulion.ui.button`, `brulion.ui.run` or `brulion.ui.open` node at its end (on a phone its icon alone).
+* `brulion.ui.tabs(items, { selected?, label? })` — views of the extension as tabs: `items = { { label,
   view, params?, icon? } }`, the one whose `view` is `selected` raised; a tab opens its view as
-  `b.ui.open` does (in a built-in's route: the route's tab). `label` names them for a screen
+  `brulion.ui.open` does (in a built-in's route: the route's tab). `label` names them for a screen
   reader.
-* `b.ui.timer({ stop? })` — the extension's running timer (`b.timer`) on the page: its label, the
+* `brulion.ui.timer({ stop? })` — the extension's running timer (`brulion.timer`) on the page: its label, the
   time left, a bar and a button that stops it (`stop`: its label, "Skip" by default); nothing while
   none runs. The app counts it down (the view is not drawn again each second), and the banner
   under the top bar leaves out a timer that a view on screen shows.
-* `b.ui.pager(title, { previous?, next?, reset? })` — a period's pager (the habits' month row):
+* `brulion.ui.pager(title, { previous?, next?, reset? })` — a period's pager (the habits' month row):
   the title between ‹ and ›, a way back to the present at the line's end; each way the view drawn
   again with its params, ← / Page Up and → / Page Down the arrows'.
 
@@ -903,8 +905,8 @@ drew a page's title with `heading` and `text` and tabs with `open`s keep working
 habits put their header, tabs and timer into their own views, their routes become the generic one
 (`ExtensionRouteView.qml`), drawn by Atrament with the setting.
 
-**Types.** `b.d.luau` declares every node's function with its arguments: a node of `b.ui` that is
-not there (`b.ui.colum`) or a call with too few arguments is a warning when the page is saved, as
+**Types.** `brulion.d.luau` declares every node's function with its arguments: a node of `brulion.ui` that is
+not there (`brulion.ui.colum`) or a call with too few arguments is a warning when the page is saved, as
 an unknown function is ("Types" above); working code — every example of this document — stays
 without warnings (`tst_extensions_types`, `tst_extensions_docs`). The options are loose tables
 there: what the typed tree does not know is left out where the tree is parsed (a misspelt option
@@ -914,7 +916,7 @@ in `--!strict` code — nonstrict code reports no mismatch of a table — and ar
 
 ## Macros
 
-`b.macro(name, fn, { description, args, example })` offers a **macro**: a note's
+`brulion.macro(name, fn, { description, args, example })` offers a **macro**: a note's
 `{{ext:<extension>/<name> arguments}}` shows what `fn(ctx)` returns, in the text where it stands —
 the note keeps the macro as written (docs/SYNTAX.md §13 "Macros"). `name` is letters (of any
 script), digits, `-`, `_` and `.`, the first a letter or a digit; the extension is named by its id
@@ -929,28 +931,28 @@ offers the extensions' macros with their `description`, the names of their `args
 | `ctx.page`, `ctx.path` | the note the macro is in: its name and its file |
 | `ctx.date` | its day, when the note is a daily note |
 
-It returns a text or a number (shown as `b.formatNumber` writes it), `b.ui.text` (muted, a
-tone), `b.ui.link` (a link to a page), `b.ui.heading` (bold) — or a list or `b.ui.row` of those,
+It returns a text or a number (shown as `brulion.formatNumber` writes it), `brulion.ui.text` (muted, a
+tone), `brulion.ui.link` (a link to a page), `brulion.ui.heading` (bold) — or a list or `brulion.ui.row` of those,
 side by side; `nil` shows a dash. Anything else is an error. What it shows is always text of
 Brulion's own rendering, escaped — never HTML —, at most 32 pieces and 400 characters (more is cut
 with "…"), line breaks as blanks.
 
 ```luau
 -- {{ext:docs/words Dom}}: the words of a page; {{ext:docs/open projekt}}: open tasks of a tag.
-b.macro("words", function(ctx)
+brulion.macro("words", function(ctx)
     local name = ctx.args[1] or ctx.page
     local n = 0
-    for _ in (b.read(name) or ""):gmatch("%S+") do
+    for _ in (brulion.read(name) or ""):gmatch("%S+") do
         n += 1
     end
-    return { b.ui.heading(tostring(n)), " words in ", b.ui.link(name) }
+    return { brulion.ui.heading(tostring(n)), " words in ", brulion.ui.link(name) }
 end, { description = "How many words a page has", args = { "page" }, example = "Dom" })
 
-b.macro("open", function(ctx)
+brulion.macro("open", function(ctx)
     local tag = ctx.args[1]
     local query = if tag then `type:tasks status:open tag:{tag}` else "type:tasks status:open"
-    local total = b.query(query, 1).total
-    return b.ui.text(`{total} open`, { tone = if total == 0 then "success" else "danger" })
+    local total = brulion.query(query, 1).total
+    return brulion.ui.text(`{total} open`, { tone = if total == 0 then "success" else "danger" })
 end, { description = "Open tasks, of a tag or all of them", args = { "tag" }, example = "projekt" })
 ```
 
@@ -958,20 +960,20 @@ end, { description = "Open tasks, of a tag or all of them", args = { "tag" }, ex
   (`extensions/macros.h`, `MacroCache`) and shows it — "…" until the first one is there — while it
   computes the macros asked for after the frame that asked, a slice of 25 ms at a time.
 * **Kept current.** A call is recorded with what it read of the notebook (`Reads`: the notes it
-  read by name with `b.read`, `b.page`, `b.lines`, `b.blocks({ page = … })`, a page `b.require`
-  ran; a query, a search, a list of pages (`b.pages`, with paths too) or blocks, `b.revision()`
+  read by name with `brulion.read`, `brulion.page`, `brulion.lines`, `brulion.blocks({ page = … })`, a page `brulion.require`
+  ran; a query, a search, a list of pages (`brulion.pages`, with paths too) or blocks, `brulion.revision()`
   read everything): when one of those notes changes (or a note of a name it looked for is made),
   its extension loads again, is approved, switched on or off, or one of its settings changes (its
-  dialog, `b.setSetting`), the macro is computed again and the text shows its new value — the old
+  dialog, `brulion.setSetting`), the macro is computed again and the text shows its new value — the old
   one meanwhile. Only the rows whose
   macro shows something else are drawn again.
 * **Bounded.** A call has 250 ms (a command's 2 s); one that runs out twice in a row is not run
   again until its extension loads again. The macros of one note have 2 s together in a round of
   changes (the rest show "the page's macros took too long" until the next change) and at most 200
-  of them are computed ("more than 200 macros on this page"). A macro cannot ask (`b.ask`,
-  `b.choose`, `b.form`, `b.ai` are errors) nor change anything (`b.write` … are refused, so are
-  `b.setSetting`, `b.settings` with fields, `b.timer` and `b.stopTimer`: what it shows must not
-  change what it is drawn from; `b.notify` gives `false, "not from a macro or a template variable"`).
+  of them are computed ("more than 200 macros on this page"). A macro cannot ask (`brulion.ask`,
+  `brulion.choose`, `brulion.form`, `brulion.ai` are errors) nor change anything (`brulion.write` … are refused, so are
+  `brulion.setSetting`, `brulion.settings` with fields, `brulion.timer` and `brulion.stopTimer`: what it shows must not
+  change what it is drawn from; `brulion.notify` gives `false, "not from a macro or a template variable"`).
 * **Placeholders.** A macro of an extension that waits for approval on this device shows
   `🔒 extension/name · run?`; off, unknown or failed, a chip saying so. Clicking one shows the
   extension's code to approve, as "Read and run" on its page does (ShellExtensionApproval: "Run
@@ -996,7 +998,7 @@ end, { description = "Open tasks, of a tag or all of them", args = { "tag" }, ex
 
 ## Template variables
 
-`b.variable(name, fn, { description, args })` offers templates a **variable**: a template's
+`brulion.variable(name, fn, { description, args })` offers templates a **variable**: a template's
 `{{<extension>/<name> arguments}}` is filled with what `fn(ctx)` returns — Markdown, any number of
 lines — when the editor inserts the template or starts a page or a day from it (docs/TEMPLATES.md
 "Variables of extensions"). `ctx` is a macro's (`args`, `text`, `page` and `path` of the note being
@@ -1008,10 +1010,10 @@ should show a value that stays current holds a macro, `{{ext:…}}`, which a tem
 
 ```luau
 -- {{docs/agenda}} in a journal template: the open tasks due by that day.
-b.variable("agenda", function(ctx)
-    local day = ctx.date or b.today()
+brulion.variable("agenda", function(ctx)
+    local day = ctx.date or brulion.today()
     local lines = {}
-    for _, task in b.query("type:tasks status:open sort:due", 50).items do
+    for _, task in brulion.query("type:tasks status:open sort:due", 50).items do
         if task.due and task.due <= day then
             table.insert(lines, `- [ ] {task.plain} ([[{task.page}]])`)
         end
@@ -1022,25 +1024,25 @@ end, { description = "Open tasks due by the note's day" })
 
 ## Hooks
 
-`b.on(event, fn)` calls `fn` with one table when something happens (Emacs' `add-hook`):
+`brulion.on(event, fn)` calls `fn` with one table when something happens (Emacs' `add-hook`):
 
 | Event | When | `e` |
 |---|---|---|
-| `b.on("save", fn)` | this device's editor saved a page (right after the save) | `{ page, path }`: the page's name and its file in the notebook |
-| `b.on("change", fn)` | notes changed — the editor, a sync, another program, an import, **another extension**; once a burst of changes is over (0.6 s) | `{ pages, paths, by, sources }`: the names and the paths changed (a deleted page too: `b.read` gives `nil`; two pages of one name are one name, two paths), `by` the other extensions among the writers (their ids), `sources` where the changes came from: `"app"` (this device's app: the editor, a capture, a daily note opened), `"extension"`, `"sync"`, `"other"` (another program, an import) |
-| `b.on("task", fn)` | a task's status changed — ticked, opened again, cancelled, in progress — anywhere, as `"change"` | the task as a block (`ref`, `page`, `path`, `line`, `text`, `plain`, `task`, `date?`) with `previous` (its status before), `source` and `by` (the extension that wrote it, else `""`). A task found again by its text without the status and the done date (a recurring task completed: the done one); a task added, removed or rewritten is none. At most 200 of a burst |
-| `b.on("journal", fn)` | a daily note was made — by this device (opening the day, a capture, an extension) or by a sync | `{ date, page, path, source, by }` |
-| `b.on("open", fn)` | the notebook was opened: once, after every extension that runs there loaded (not for one approved later) | `{ date }` |
-| `b.on("day", fn)` | a new day began while the app runs (midnight passed, the device woke up on a later day) | `{ date, previous }` |
-| `b.on("timer", fn)` | the extension's own timer ended ("Timers"); only its own hooks hear it — one that ended while the app was closed when the notebook opens next (`late`) | `{ label, seconds, late }` |
-| `b.on("route", fn)` | the main view shows something else — a page, a day, the calendar, a view of an extension — once it settled (150 ms; a burst is one event) | `{ view, page?, path?, date?, previous, extension?, name? }`: the view's name (docs/UI.md "Navigation"), the page or day on screen, the view before; an extension's view by its `extension` and `name` |
+| `brulion.on("save", fn)` | this device's editor saved a page (right after the save) | `{ page, path }`: the page's name and its file in the notebook |
+| `brulion.on("change", fn)` | notes changed — the editor, a sync, another program, an import, **another extension**; once a burst of changes is over (0.6 s) | `{ pages, paths, by, sources }`: the names and the paths changed (a deleted page too: `brulion.read` gives `nil`; two pages of one name are one name, two paths), `by` the other extensions among the writers (their ids), `sources` where the changes came from: `"app"` (this device's app: the editor, a capture, a daily note opened), `"extension"`, `"sync"`, `"other"` (another program, an import) |
+| `brulion.on("task", fn)` | a task's status changed — ticked, opened again, cancelled, in progress — anywhere, as `"change"` | the task as a block (`ref`, `page`, `path`, `line`, `text`, `plain`, `task`, `date?`) with `previous` (its status before), `source` and `by` (the extension that wrote it, else `""`). A task found again by its text without the status and the done date (a recurring task completed: the done one); a task added, removed or rewritten is none. At most 200 of a burst |
+| `brulion.on("journal", fn)` | a daily note was made — by this device (opening the day, a capture, an extension) or by a sync | `{ date, page, path, source, by }` |
+| `brulion.on("open", fn)` | the notebook was opened: once, after every extension that runs there loaded (not for one approved later) | `{ date }` |
+| `brulion.on("day", fn)` | a new day began while the app runs (midnight passed, the device woke up on a later day) | `{ date, previous }` |
+| `brulion.on("timer", fn)` | the extension's own timer ended ("Timers"); only its own hooks hear it — one that ended while the app was closed when the notebook opens next (`late`) | `{ label, seconds, late }` |
+| `brulion.on("route", fn)` | the main view shows something else — a page, a day, the calendar, a view of an extension — once it settled (150 ms; a burst is one event) | `{ view, page?, path?, date?, previous, extension?, name? }`: the view's name (docs/UI.md "Navigation"), the page or day on screen, the view before; an extension's view by its `extension` and `name` |
 
 **Who hears what.** A hook never hears what its own extension wrote — no echoes, no loop of one
 extension —, and every other change it hears: one extension's tick in its view reaches the page
 another one keeps. Extensions answering each other end: a write made by a hook that ran for a
 change is one step deeper than that change (the editor, a sync, a command, an action, the console:
 the first step), and a change deeper than four steps reaches no hook — the console says so ("…
-stopped after 4 rounds"). Write only what differs (compare with `b.read`), and a chain never starts.
+stopped after 4 rounds"). Write only what differs (compare with `brulion.read`), and a chain never starts.
 
 **Twice in a synced notebook.** A sync brings what another device's extensions wrote, and its
 hooks ran there: `"change"`, `"task"` and `"journal"` say `source = "sync"` then (`sources`
@@ -1048,8 +1050,8 @@ contains it). A hook that writes something for each event — a line in the jour
 done — should answer this device's events only (`if e.source == "sync" then return end`), or
 the notebook gets the line once per device.
 
-A hook may write, may ask a model and may notify (`b.notify`: the app's limit of 10 an hour keeps a
-`"save"` hook from flooding the user), but never asks a question (`b.ask` there is an error); it
+A hook may write, may ask a model and may notify (`brulion.notify`: the app's limit of 10 an hour keeps a
+`"save"` hook from flooding the user), but never asks a question (`brulion.ask` there is an error); it
 runs under the same limits; what it returns is written to the console; and one that fails three
 times in a row is taken off until its extension loads again (Emacs does the same to a failing
 `post-command-hook` function), its errors in the console and the event log. At most 256 hooks in
@@ -1061,17 +1063,17 @@ variables a hook fills.
 -- extension ticked a task off on one of them.
 local function rebuild()
     local lines = { "Written by the extension; changes here are replaced.", "" }
-    for _, name in b.pages({ tag = "project" }) do
-        local open = b.query(`type:tasks status:open page:"{name}"`, 1).total
+    for _, name in brulion.pages({ tag = "project" }) do
+        local open = brulion.query(`type:tasks status:open page:"{name}"`, 1).total
         table.insert(lines, `- [[{name}]] — open tasks: {open}`)
     end
     local text = table.concat(lines, "\n") .. "\n"
-    if b.read("Project index") ~= text then     -- only a difference: nothing to sync otherwise
-        b.write("Project index", text)
+    if brulion.read("Project index") ~= text then     -- only a difference: nothing to sync otherwise
+        brulion.write("Project index", text)
     end
 end
 
-b.on("change", function(e)
+brulion.on("change", function(e)
     rebuild()
 end)
 ```
@@ -1079,23 +1081,23 @@ end)
 ```luau
 -- Every task done on this device gets a line in the day's journal; a new daily note a line to
 -- start from; and the first opening of a day says so in the console.
-b.on("task", function(e)
+brulion.on("task", function(e)
     if e.task == "x" and e.source ~= "sync" then
-        b.appendToJournal(b.today(), `- Done: {e.plain} ([[{e.page}]])`)
+        brulion.appendToJournal(brulion.today(), `- Done: {e.plain} ([[{e.page}]])`)
     end
 end)
 
-b.on("journal", function(e)
+brulion.on("journal", function(e)
     if e.source ~= "sync" then
-        b.appendToPage(e.path, "- Three things for today:")
+        brulion.appendToPage(e.path, "- Three things for today:")
     end
 end)
 
-b.on("open", function(e)
-    print(`Opened on {e.date}: {#b.query("type:tasks due:today", 1).items} task due today`)
+brulion.on("open", function(e)
+    print(`Opened on {e.date}: {#brulion.query("type:tasks due:today", 1).items} task due today`)
 end)
 
-b.on("day", function(e)
+brulion.on("day", function(e)
     print(`A new day: {e.date} (yesterday was {e.previous})`)
 end)
 ```
@@ -1104,9 +1106,9 @@ end)
 
 | Function | Asks | Answer |
 |---|---|---|
-| `b.ask(prompt)` | for a line of text | the text; `""` when cancelled (the dialog takes no empty answer) |
-| `b.choose(prompt, options)` | to pick one of a list of texts (one tap) | the option; `nil` when cancelled |
-| `b.form(title, fields)` | for numbers, each with − / + and typing (`82,5` too), and for lines of text | `{ key = number or text }`; `nil` when cancelled |
+| `brulion.ask(prompt)` | for a line of text | the text; `""` when cancelled (the dialog takes no empty answer) |
+| `brulion.choose(prompt, options)` | to pick one of a list of texts (one tap) | the option; `nil` when cancelled |
+| `brulion.form(title, fields)` | for numbers, each with − / + and typing (`82,5` too), and for lines of text | `{ key = number or text }`; `nil` when cancelled |
 
 A form's field is a number, `{ key, label, value, step?, unit? }` (`step` 1 by default), or a text
 field, `{ key, label, kind = "text", value?, placeholder? }`: `value` is what it holds at first,
@@ -1116,8 +1118,8 @@ under it as plain text (the AI assistant shows there what a change would write; 
 habit** asks again with what was wrong, "Not understood — try …", and with what was typed kept).
 
 What a question shows has a limit: a prompt's first line is cut to 300 characters, the lines under
-it to 200 lines and 10 000 characters ("…" where it was cut); `b.choose` takes at most 500
-options of at most 500 characters each and `b.form` 50 fields (more is an error: a choice cut
+it to 200 lines and 10 000 characters ("…" where it was cut); `brulion.choose` takes at most 500
+options of at most 500 characters each and `brulion.form` 50 fields (more is an error: a choice cut
 would give back what the script cannot recognize), a field's label 200 characters, a text field's
 value 10 000.
 
@@ -1129,23 +1131,23 @@ wait at once (questions, AI answers) while others run; the app shows one questio
 new one answers the older "cancelled". A view never waits; a hook never asks.
 
 ```luau
-b.command("water", function(ctx)
-    local answer = b.form("Water", {
+brulion.command("water", function(ctx)
+    local answer = brulion.form("Water", {
         { key = "glasses", label = "Glasses", value = 1, step = 1 },
         { key = "size", label = "A glass", value = 250, step = 50, unit = "ml" },
     })
     if answer == nil then
         return nil
     end
-    local total = b.formatNumber(answer.glasses * answer.size)
-    b.appendToJournal(b.today(), `- Water: {total} ml`)
+    local total = brulion.formatNumber(answer.glasses * answer.size)
+    brulion.appendToJournal(brulion.today(), `- Water: {total} ml`)
     return `Logged {total} ml`
 end, { label = "Log water" })
 ```
 
 ```luau
-b.command("book", function(ctx)
-    local answer = b.form("A book read", {
+brulion.command("book", function(ctx)
+    local answer = brulion.form("A book read", {
         { key = "title", label = "Title", kind = "text", value = "", placeholder = "e.g. Solaris" },
         { key = "author", label = "Author", kind = "text", placeholder = "e.g. Stanisław Lem" },
         { key = "stars", label = "Stars", value = 4, step = 1 },
@@ -1154,17 +1156,18 @@ b.command("book", function(ctx)
         return nil
     end
     local by = if answer.author ~= "" then ` by {answer.author}` else ""   -- an empty field is ""
-    b.appendToPage("Books", `- [[{answer.title}]]{by} {string.rep("★", answer.stars)}`)
+    brulion.appendToPage("Books", `- [[{answer.title}]]{by} {string.rep("★", answer.stars)}`)
     return { message = `{answer.title} is in Books`, tone = "success", button = { label = "Open", page = "Books" } }
 end, { label = "Note a book" })
 ```
 
 ## Settings
 
-`b.settings(fields)` declares the extension's settings: **Settings → Extensions** (and the state
-line of its page) then has **Settings** for it, a dialog of these fields with their values on this
-device. `b.setting(key)` reads one, `b.settings()` (without fields) all of them as a table;
-`b.setSetting(key, value)` changes one from the code (a text, a number, `true` / `false`; `nil`
+`brulion.settings(fields)` declares the extension's settings — and buttons of its own beside them:
+**Settings → Extensions** shows them under the extension's row (a built-in one's under its code's
+row; the assistant's in **Settings → AI**), with their values on this device, and the state line of
+its page has **Settings**, a dialog of the same rows. `brulion.setting(key)` reads one, `brulion.settings()` (without fields) all of them as a table;
+`brulion.setSetting(key, value)` changes one from the code (a text, a number, `true` / `false`; `nil`
 puts it back to its default) — no permission needed: they are the extension's own.
 
 | Field | |
@@ -1173,16 +1176,24 @@ puts it back to its default) — no permission needed: they are the extension's 
 | `{ key, label, value = "", placeholder? }` | a line of text: `kind = "text"` |
 | `{ key, label, value = true }` | a switch: `kind = "toggle"` |
 | `{ key, label, options = { "kg", "lb" }, value? }` | one of the options (the first by default): `kind = "choice"` |
+| `{ key, label, value = 5, min = 1, max = 10 }` | a number that stays from `min` to `max` (either alone too): − / + stop there, a number typed past one is that bound |
+| `{ key, label, value = "", multiline = true }` | several lines of text (a list, a prompt): saved when the field is left |
+| `{ key, label, value = "", secret = true }` | a line of text hidden as it is typed (a token): kept as the others, on this device only |
+| `{ key, kind = "button", label, command = "sync", button = "Sync now", icon?, tone? }` | a **button** that runs one of the extension's commands, as from the palette (its message shows as a command's does); `button` is its text ("Run" without it), `icon` one of the app's icons, `tone` `"accent"` (the solid button) or `"danger"` |
+| `{ key, kind = "heading", label, description? }` | a **heading** over the settings after it |
 
-`kind` may be written out; `value` is the default; `description` a sentence under the label. A key is
+`kind` may be written out; `value` is the default; `description` a sentence under the label. A
+button and a heading have no value (`brulion.setting` gives `nil`, `brulion.setSetting` is an error); a
+button's `command` that the extension does not have is an error after its top level (at the top
+level the command may come further down). A key is
 letters, digits, `-` and `_`. At most 32 settings; a text of at most 4000 characters; 64 KB for all
-of an extension's values. Calling `b.settings` again (the page saved) declares them anew; the
+of an extension's values. Calling `brulion.settings` again (the page saved) declares them anew; the
 values stay.
 
 * **Kept on this device**, in the notebook's device state (`LocalStore` `extensions/settings/<id>`),
   never synced — as the AI's provider and an extension's switch are: a phone and a computer may want
   another rest between sets, and a notebook that arrives cannot change them. What every device of
-  the notebook should share belongs on the extension's page (its properties, `b.page(…).props`) or
+  the notebook should share belongs on the extension's page (its properties, `brulion.page(…).props`) or
   on a page of its own.
 * A stored value that does not fit its setting (another kind, an option no longer there, a hand
   edit) reads as the default.
@@ -1191,43 +1202,71 @@ values stay.
 * `brulion-cli extension settings <extension>` lists them, `--set key=value` changes one.
 
 ```luau
-local settings = b.settings({
+local settings = brulion.settings({
     { key = "currency", label = "Currency", value = "zł", placeholder = "e.g. €" },
     { key = "budget", label = "Monthly budget", value = 2000, step = 100, unit = "zł" },
     { key = "cents", label = "Show the cents", value = false },
     { key = "period", label = "Period", options = { "month", "week" } },
 })
 
-b.command("spent", function(ctx)
+brulion.command("spent", function(ctx)
     local total = 0
-    for _, block in b.blocks({ tag = "expense", from = b.addDays(b.today(), -30) }) do
+    for _, block in brulion.blocks({ tag = "expense", from = brulion.addDays(brulion.today(), -30) }) do
         total += tonumber((block.text:match("^(%d+[,.]?%d*)") or "0"):gsub(",", ".")) or 0
     end
-    local decimals = if b.setting("cents") then 2 else 0
-    local left = b.setting("budget") - total
-    return `{b.formatNumber(total, decimals)} {b.setting("currency")} this {b.setting("period")}, `
-        .. `{b.formatNumber(left, decimals)} left`
+    local decimals = if brulion.setting("cents") then 2 else 0
+    local left = brulion.setting("budget") - total
+    return `{brulion.formatNumber(total, decimals)} {brulion.setting("currency")} this {brulion.setting("period")}, `
+        .. `{brulion.formatNumber(left, decimals)} left`
 end, { label = "Money spent" })
 
-b.command("last-currency", function(ctx)
-    b.setSetting("currency", if settings.currency == "zł" then "€" else "zł")
-    return `Now in {b.setting("currency")}`
+brulion.command("last-currency", function(ctx)
+    brulion.setSetting("currency", if settings.currency == "zł" then "€" else "zł")
+    return `Now in {brulion.setting("currency")}`
 end, { label = "Switch the currency" })
+```
+
+```luau
+-- A reading list's own settings: a heading, a goal kept from 1 to 50, the tags of books one a
+-- line, a token hidden as typed, and two buttons — one that counts, one that resets the goal.
+brulion.settings({
+    { key = "about", kind = "heading", label = "Reading", description = "What the list counts" },
+    { key = "goal", label = "Books a year", value = 12, min = 1, max = 50 },
+    { key = "tags", label = "Tags of books", value = "book\nksiazka", multiline = true },
+    { key = "token", label = "Library token", value = "", secret = true },
+    { key = "count", kind = "button", label = "Books read so far", command = "count", button = "Count", icon = "book-open" },
+    { key = "reset", kind = "button", label = "The goal back to 12", command = "reset", button = "Reset", tone = "danger" },
+})
+
+brulion.command("count", function(ctx)
+    local read = 0
+    for _, tag in string.split(brulion.setting("tags"), "\n") do
+        if tag ~= "" then
+            read += #brulion.blocks({ tag = tag })
+        end
+    end
+    return `{read} of {brulion.setting("goal")} books`
+end, { label = "Count the books" })
+
+brulion.command("reset", function(ctx)
+    brulion.setSetting("goal", nil)
+    return "The goal is back to 12"
+end, { palette = false })
 ```
 
 ## Timers
 
-`b.timer(seconds, { label = …, message = … })` starts the extension's own timer — one per
+`brulion.timer(seconds, { label = …, message = … })` starts the extension's own timer — one per
 extension, a new one replaces it; any number of extensions may time something at once. Its
 countdown shows in a banner under the top bar in every view (the gym's rest in the Gym view's own
-banner instead), with × to stop it; `b.stopTimer()` stops it from the code. When it ends: a
+banner instead), with × to stop it; `brulion.stopTimer()` stops it from the code. When it ends: a
 notification "`label` is over" with `message` (without one: "The timer of … has ended"), the
-message as a toast, and the extension's `b.on("timer", fn)` hooks with `{ label, seconds }` — to
-write the session into the journal, to start the next one. `b.timer(seconds, label)` is the short
+message as a toast, and the extension's `brulion.on("timer", fn)` hooks with `{ label, seconds }` — to
+write the session into the journal, to start the next one. `brulion.timer(seconds, label)` is the short
 form. A label is cut to 100 characters, a message to 300, both one line.
 
 **With the app closed.** The end is armed on the platform when the timer starts — moved when a new
-timer replaces it, cancelled when it stops (× or `b.stopTimer()`) — through the reminders' notifier
+timer replaces it, cancelled when it stops (× or `brulion.stopTimer()`) — through the reminders' notifier
 (`notify::Notifier::armTimer`, `WorkspaceExtensions::setTimerAlarms`):
 
 * **Android** sets an exact alarm (`TimerAlarms.kt`: apart from the reminders, so their refreshes
@@ -1248,26 +1287,26 @@ with `late = true` — the focus session below is written into the journal even 
 ```luau
 local SESSION = 25 * 60
 
-b.command("focus", function(ctx)
-    b.timer(SESSION, { label = "Focus", message = "Time for a break — the session is in the journal." })
+brulion.command("focus", function(ctx)
+    brulion.timer(SESSION, { label = "Focus", message = "Time for a break — the session is in the journal." })
     return "25 minutes of focus"
 end, { label = "Focus for 25 minutes" })
 
-b.on("timer", function(e)
+brulion.on("timer", function(e)
     if e.label == "Focus" then
-        b.appendToJournal(b.today(), `- 🍅 {os.date("%H:%M")} {e.seconds // 60} min of focus`)
+        brulion.appendToJournal(brulion.today(), `- 🍅 {os.date("%H:%M")} {e.seconds // 60} min of focus`)
     end
 end)
 
-b.command("stop-focus", function(ctx)
-    b.stopTimer()
+brulion.command("stop-focus", function(ctx)
+    brulion.stopTimer()
     return "Stopped"
 end, { label = "Stop the focus timer" })
 ```
 
 ## Notifications
 
-`b.notify(text, { title = …, page = … })` shows the user a notification from the extension: the
+`brulion.notify(text, { title = …, page = … })` shows the user a notification from the extension: the
 app shows it as a system notification, or a message in the app while it is in front, titled with
 the extension's name (`title`, when given, says what it is about); `page` is a page a tap on it
 opens, named as a link names it. No permission is needed: a notification changes no note. It
@@ -1289,27 +1328,27 @@ of notifications (docs/UI.md "Notifications"). The built-in AI assistant
 notifies through it too (`notify_user`, "AI").
 
 ```luau
-b.command("due-soon", function(ctx)
-    local due = b.query("type:tasks status:open due:today..+3d", 20)
+brulion.command("due-soon", function(ctx)
+    local due = brulion.query("type:tasks status:open due:today..+3d", 20)
     if due.total == 0 then
         return "Nothing due in the next three days"
     end
-    local shown, why = b.notify(`{due.total} tasks due in the next three days`, { title = "Due soon", page = due.items[1].page })
+    local shown, why = brulion.notify(`{due.total} tasks due in the next three days`, { title = "Due soon", page = due.items[1].page })
     return if shown then "Notified" else `Not notified: {why}`
 end, { label = "Notify me of what is due soon" })
 ```
 
 ## Shared code
 
-`b.require(name)` runs the code of another extension page — `name` as a link names it — and gives
+`brulion.require(name)` runs the code of another extension page — `name` as a link names it — and gives
 what its code returns: a table of functions shared by many extensions, written once (Lua's
 `require`). The page is an extension page like any other (tagged `extension`, its code in
 ```` ```luau ```` blocks, ending with `return`), and it runs on this device only once approved here,
-as any code: `b.require` of a page that waits for approval (or is switched off) is an error
+as any code: `brulion.require` of a page that waits for approval (or is switched off) is an error
 ("“Shared helpers” waits for approval on this device").
 
 * **A copy each.** Every extension that requires a page runs its code in an environment of its
-  own, with **its own `b`**: what the shared code does it does with the permissions of the
+  own, with **its own `brulion`**: what the shared code does it does with the permissions of the
   extension that uses it, never with those of its page — a library cannot give anyone more than
   they have. Its variables are that extension's: two extensions never share a counter.
 * **Once per load.** A page required again in the same extension gives the same table (until the
@@ -1320,30 +1359,30 @@ as any code: `b.require` of a page that waits for approval (or is switched off) 
 * A cycle (A requires B requires A) is an error naming it; at most 16 pages deep. Its errors name
   its own lines ("Shared helpers:12: …").
 * `brulion-cli extension copy` and "Copy to another notebook" take the pages an extension
-  requires along (those whose names it writes out: `b.require("Shared helpers")`).
+  requires along (those whose names it writes out: `brulion.require("Shared helpers")`).
 
 ```luau
 -- The page "Shared helpers" (tags: [extension]) ends with `return M`: a table of functions.
-local shared = b.require("Shared helpers")
+local shared = brulion.require("Shared helpers")
 
-b.command("open-tasks", function(ctx)
-    local open = b.query("type:tasks status:open", 1).total
+brulion.command("open-tasks", function(ctx)
+    local open = brulion.query("type:tasks status:open", 1).total
     return shared.count(open, "open task", "open tasks")
 end, { label = "How many open tasks" })
 
-b.command("projects-list", function(ctx)
-    return shared.bullets(b.pages({ tag = "project" }))
+brulion.command("projects-list", function(ctx)
+    return shared.bullets(brulion.pages({ tag = "project" }))
 end, { label = "The projects as a list" })
 ```
 
-## AI (`b.ai`)
+## AI (`brulion.ai`)
 
-`b.ai(prompt)` or `b.ai({prompt = …, system = …, model = …, maxTokens = …, effort = …, thoughts = …})`
+`brulion.ai(prompt)` or `brulion.ai({prompt = …, system = …, model = …, maxTokens = …, effort = …, thoughts = …})`
 (or `messages = {{role = "user" | "assistant", content}, …}` for a conversation, the last message
 the user's) asks the model the user chose on this device and returns its text and the whole reply
 (`{text, model, stopReason, inputTokens, outputTokens, raw, thoughts?}`); a failure is an error at the
-script's line ("b.ai: the API key was refused (HTTP 401): …", "b.ai: no connection: …", "b.ai: the
-model declined to answer") that `pcall(b.ai, …)` catches. It needs the permission `ai`
+script's line ("brulion.ai: the API key was refused (HTTP 401): …", "brulion.ai: no connection: …", "brulion.ai: the
+model declined to answer") that `pcall(brulion.ai, …)` catches. It needs the permission `ai`
 (`permissions: [ai]`, approved with the page like `write`; the console has it). `maxTokens` is a
 whole number from 1 to 128000 (Claude gets 16000 without one); `effort` is `"low"`, `"medium"`,
 `"high"`, `"xhigh"` or `"max"`: Claude's effort, and for a model on the device `"low"` means an
@@ -1356,7 +1395,7 @@ and the model on the device's thoughts come without asking. The reply's `thought
 when there are some); the AI chat shows them, collapsed, while the answer is written
 (`ai::showsThinking`).
 
-`b.ai` returns once the answer is written. The app's own AI chat shows it while it is written
+`brulion.ai` returns once the answer is written. The app's own AI chat shows it while it is written
 (docs/UI.md "AI chat"): its requests go out with a watcher (`ai::Client::send`'s `partial`) — a
 provider on the network then streams the answer as server-sent events (`"stream": true`;
 `ai::StreamReader` reads Anthropic's events and an OpenAI-compatible API's chunks, with their
@@ -1364,7 +1403,7 @@ thoughts, into the same reply an answer at once gives, a server-side fallback's 
 included), the model on the device hands on its tokens — and a stopped turn stops its request
 (`ai::Pending::stop`: the connection closed, the model's writing ended).
 
-**`b.aiModel()`** says which model answers `b.ai` on this device, so that a script can ask a small
+**`brulion.aiModel()`** says which model answers `brulion.ai` on this device, so that a script can ask a small
 one less (the built-in assistant does: below): `{provider, model, name, onDevice, small, trained,
 sees?, own?, contextTokens?}` — the provider of the settings (`"anthropic"`, `"openai"`, `"local"`),
 the model's id (the settings' or the provider's default), its name, whether it runs on this device,
@@ -1373,10 +1412,10 @@ known, a file of at most 3 GB: `ai::isSmall`), whether it was trained on the ass
 and instructions (Brulion Assistant 1.7B: docs/FINETUNE.md), and of a model on the device whether it
 sees pictures, whether it is a file of the user's own (below) and the tokens it holds at once —
 nothing secret: no key, no address. `nil` where no model is set up (`brulion-cli`, which reads no
-app settings). It needs the permission `ai`, as `b.ai` does; it asks nothing and returns at once.
+app settings). It needs the permission `ai`, as `brulion.ai` does; it asks nothing and returns at once.
 
 ```luau
-local model = b.aiModel()
+local model = brulion.aiModel()
 local limit = if model and model.onDevice then 4000 else 12000   -- characters of a note sent along
 ```
 
@@ -1386,27 +1425,27 @@ local limit = if model and model.onDevice then 4000 else 12000   -- characters o
 each one in the notebook, decodes it, scales it down to 1568 pixels on its longer side and sends
 it as a JPEG, before the message's text. A model that sees is needed: Claude, an
 OpenAI-compatible model with vision, or LFM3-VL on the device; a picture the notebook does not
-have is an error ("b.ai: the picture "brak.jpg": no such picture in the notebook").
+have is an error ("brulion.ai: the picture "brak.jpg": no such picture in the notebook").
 
 ```luau
-b.command("opisz-zdjecie", function(ctx)
-    local name = b.ask("Which picture? (as in ![[…]])")
+brulion.command("opisz-zdjecie", function(ctx)
+    local name = brulion.ask("Which picture? (as in ![[…]])")
     if name == "" then
         return nil
     end
-    local seen = b.ai({
+    local seen = brulion.ai({
         prompt = "Describe this picture in two sentences and write out the text on it.",
         images = { name },
         maxTokens = 600,
     })
-    b.appendToJournal(b.today(), `- ![[{name}]]: {seen:gsub("%s+", " ")}`)
+    brulion.appendToJournal(brulion.today(), `- ![[{name}]]: {seen:gsub("%s+", " ")}`)
     return seen
 end, { label = "Describe a picture into the journal" })
 ```
 
 ```luau
-b.command("tldr", function(ctx)
-    local text = ctx.page ~= "" and b.read(ctx.page) or nil
+brulion.command("tldr", function(ctx)
+    local text = ctx.page ~= "" and brulion.read(ctx.page) or nil
     if not text or text == "" then
         return "Open a page with some text first."
     end
@@ -1414,13 +1453,13 @@ b.command("tldr", function(ctx)
     if stop then
         text = text:sub(1, stop - 1)
     end
-    local summary = b.ai({
+    local summary = brulion.ai({
         system = "You sum a note up in at most three short sentences, in the note's language.",
         prompt = text,
         maxTokens = 400,
     })
     local line = summary:gsub("%s+", " ")
-    b.appendToJournal(b.today(), `- Summary of [[{ctx.page}]]: {line}`)
+    brulion.appendToJournal(brulion.today(), `- Summary of [[{ctx.page}]]: {line}`)
     return summary
 end, { label = "Sum this page up into the journal" })
 ```
@@ -1456,7 +1495,7 @@ local tools = {
 local function runTool(call)
     if call.name == "search_notes" then
         local lines = {}
-        for _, hit in b.search(tostring(call.input.query), 10) do
+        for _, hit in brulion.search(tostring(call.input.query), 10) do
             table.insert(lines, `[[{hit.page}]]: {hit.excerpt}`)
         end
         return #lines > 0 and table.concat(lines, "\n") or "Nothing found."
@@ -1464,14 +1503,14 @@ local function runTool(call)
     return "No such tool.", true
 end
 
-b.command("ask-notes", function(ctx)
-    local question = b.ask("Ask your notes")
+brulion.command("ask-notes", function(ctx)
+    local question = brulion.ask("Ask your notes")
     if question == "" then
         return nil
     end
     local messages = { { role = "user", content = question } }
     for turn = 1, 6 do
-        local text, reply = b.ai({ messages = messages, tools = tools, maxTokens = 2000 })
+        local text, reply = brulion.ai({ messages = messages, tools = tools, maxTokens = 2000 })
         if not reply.toolCalls then
             return text                                         -- the answer
         end
@@ -1487,7 +1526,7 @@ b.command("ask-notes", function(ctx)
 end, { label = "Ask my notes (AI)" })
 ```
 
-* **Settings → Extensions → AI**, per device: the provider — **Claude** (Anthropic's Messages API;
+* **Settings → AI**, per device: the provider — **Claude** (Anthropic's Messages API;
   `claude-opus-5-5` unless a model is named; `anthropic-version: 2026-10-21`; a request one model's
   safeguards decline is answered by the model Anthropic recommends, `fallbacks: "default"`, for the
   models that have it), **OpenAI-compatible** (OpenAI, OpenRouter, or a server of one's own —
@@ -1534,7 +1573,7 @@ end, { label = "Ask my notes (AI)" })
     (`modelLeft`). A model trained to answer at once (`LocalModel::thinks` false: Brulion
     Assistant 1.7B) never thinks: every request it gets is taken as one of `effort = "low"`.
   * A picture for a model that reads text only (the assistant's `look_at_picture` with Brulion
-    Assistant 1.7B or LFM3 1.7B, an extension's `b.ai` with `images`) goes, the whole request, to
+    Assistant 1.7B or LFM3 1.7B, an extension's `brulion.ai` with `images`) goes, the whole request, to
     the first model that sees and is downloaded — LFM3-VL 2B (`LocalAi::send`; the log says
     `brulion-assistant-1.7b does not see pictures: lfm3-vl-2b looks at them`, the reply's `model`
     is its id). One model is in memory at a time, so it takes the chosen one's place for that
@@ -1650,7 +1689,7 @@ end, { label = "Ask my notes (AI)" })
 * **Limits**: at most 200 000 characters and 8 pictures per request (a script cannot send the
   notebook by accident), 5 minutes per answer; only extensions approved with `ai` send anything,
   and what they send goes to the chosen provider — or, on the device, nowhere.
-* `src/core/ai`: `ai.h` — the request from b.ai's table, the HTTP request of each API and reading
+* `src/core/ai`: `ai.h` — the request from brulion.ai's table, the HTTP request of each API and reading
   the answer are pure functions; `ai::Client` sends through `sync::HttpTransport` and hands the
   provider "local" to an `ai::LocalBackend`. `local.h` — the models the app knows, a request
   written as a model's prompt and its answer read back (LFM3's chat format, compared in
@@ -1660,8 +1699,7 @@ end, { label = "Ask my notes (AI)" })
   convention and the grammars. `localrunner.h` / `llamarunner.h` — what runs a model:
   llama.cpp, in a plugin the app loads on first use (`src/app/shell/localai.h`).
 
-**The AI assistant** (built in, `src/core/extensions/builtin/asystent.luau`; Settings → Extensions →
-AI, off by default) is an agent that the **AI chat** talks to (docs/UI.md "AI chat"): a
+**The AI assistant** (built in, `src/core/extensions/builtin/asystent.luau`; Settings → AI, off by default) is an agent that the **AI chat** talks to (docs/UI.md "AI chat"): a
 conversation is a page in `AI/` (docs/SYNTAX.md §14), and every message sent there runs one turn,
 its command `chat` (`palette = false, chat = true`: the palette does not offer it; run by hand it
 says to use the chat). The app gives it the conversation's messages (`ctx.messages`, the user's
@@ -1679,7 +1717,7 @@ the AI's message, which the app writes into the conversation. The conversation's
 pages, nor the day's line that only links to it, and reading it is refused: it holds the question
 word for word, and a small model read it instead of the notes (on a phone that cost minutes).
 Twelve tools —
-`search_notes` (`b.search`, which gives one line of a page, its best — on a person's page the line
+`search_notes` (`brulion.search`, which gives one line of a page, its best — on a person's page the line
 "Vet", not the phone under it, and a small model made a number up: so under each of the first five
 hits more of its page, as long as it fits in 3 000 bytes for all of them — a short page, at most
 600 bytes and 12 lines with text, whole without its frontmatter and title (a person's page, a day
@@ -1691,7 +1729,7 @@ page are looked through. Tasks there are words, as in a query's result ("- done 
 that links to the conversation is never shown, and a hit on one — today's journal links to the
 conversation, whose name holds the question's words — becomes the day's best other line with the
 search's words), `query_notes`
-(`b.query`, the query language described in the tool's description, which starts with the queries
+(`brulion.query`, the query language described in the tool's description, which starts with the queries
 of the usual questions — overdue, due this week, in progress, unfinished, done this week or in the
 last 7 days, with a tag — and says that `open` is unfinished; its result repeats the query and gives
 a task's status as a word, "open task", "task in progress", so that a small model trusts what it
@@ -1723,7 +1761,7 @@ to one of them when the user meant it, otherwise to ask which page (not a new pa
 a small model then made a page of a task it was to move); so are a day, which is
 `append_to_journal`'s, and a conversation with the AI),
 `write_page`, `update_block`
-(`b.replaceBlock`: a task's status too — without a text only the status changes, and a text written
+(`brulion.replaceBlock`: a task's status too — without a text only the status changes, and a text written
 with its marker and checkbox, `- [x] …`, sets the status; a change that changes nothing — a task
 ticked off again, its own words again, its dates left out — is refused before the user is asked,
 with what the call left out: "Not changed: the line already reads "[x] …" (done task), the status
@@ -1739,11 +1777,11 @@ call above (…): it reads "[x] …" now. Do not change it again: tell the user 
 status or text again — a small model ticked a task off, called it again on its new ref, was told
 "it is so already" and told the user nothing needed changing), `look_at_picture` (a picture
 of the notebook — a photo, a scan, a screenshot — with a question about it: a request of its own
-with the picture, `b.ai`'s `images`, whose answer is the tool's result as text; a model that sees
+with the picture, `brulion.ai`'s `images`, whose answer is the tool's result as text; a model that sees
 is needed), and for writing an extension
-`extension_reference` (this document, `b.data("reference")`: the list of its sections, or the
-sections whose heading has the words asked for), `check_extension` (`b.checkExtension`, with the
-type checker's first five warnings: a misspelt function of `b` is fixed before the user sees it) and
+`extension_reference` (this document, `brulion.data("reference")`: the list of its sections, or the
+sections whose heading has the words asked for), `check_extension` (`brulion.checkExtension`, with the
+type checker's first five warnings: a misspelt function of `brulion` is fixed before the user sees it) and
 `write_extension` (checked first and refused while it does not load or when the page is no
 extension; a new page goes to `Rozszerzenia/` / `Extensions/`). A reminder asked for and written as a
 due date with a time goes in as the reminder (docs/SYNTAX.md §6; a due date rings nothing, and a
@@ -1760,26 +1798,26 @@ nor the bench), and the rules get two more lines on when to use them; a model on
 gets them — Brulion Assistant 1.7B keeps exactly the twelve tools and the system text it was
 trained on (docs/FINETUNE.md), another model on the device what "What each model is given" below
 says. Six tools over
-`b.app` (the assistant has the permission `app`): `app_settings` (`b.app.settings()`, a line per
+`brulion.app` (the assistant has the permission `app`): `app_settings` (`brulion.app.settings()`, a line per
 setting — `key = value — label (group, kind)`, its options or range, the notebook's marked —, those
 with every word asked for), `change_setting` (an option as the model wrote it, letter case aside; a
 toggle from true / on / tak …; a number checked against its range and a value that is none of the
 setting's refused before the user is asked; one it has already "Not changed: … already"; then
-`b.choose` — "The AI wants to change the setting “Theme” from "system" to "dark"" — and
-`b.app.set`, the app's refusal as the result), `app_commands` (the palette's commands with the
-words, the assistant's own left out, at most 40) and `run_app_command` (asked first; `b.app.run`
+`brulion.choose` — "The AI wants to change the setting “Theme” from "system" to "dark"" — and
+`brulion.app.set`, the app's refusal as the result), `app_commands` (the palette's commands with the
+words, the assistant's own left out, at most 40) and `run_app_command` (asked first; `brulion.app.run`
 runs it once the turn's answer is written), `set_theme` (the tokens for both modes and `light` /
-`dark`, checked as `b.app.theme` checks them — an unknown token, a value of the wrong kind or out
+`dark`, checked as `brulion.app.theme` checks them — an unknown token, a value of the wrong kind or out
 of range is the result, nothing written — and taken back at once; then, asked first, a theme page
 `Motywy/<name>.md` / `Themes/<name>.md` tagged `motyw` / `theme` with the tokens as a
 ```` ```theme ```` block, docs/SYNTAX.md §13, never over a page that is no theme, picked for the
-notebook with `b.app.set("themePage", …)`) and `add_button` (a button in `toolbar`, `sidebar`,
+notebook with `brulion.app.set("themePage", …)`) and `add_button` (a button in `toolbar`, `sidebar`,
 `statusbar`, `pageMenu`, `tabMenu` or `bottomNav` that runs a command of the app — one
 `app_commands` knows — or opens a page: written, checked and asked first, as an extension page
 `Rozszerzenia/Przycisk – <label>.md` / `Extensions/Button – <label>.md` with `permissions: [app]`
-and one `b.app.contribute`, which shows once the user presses Run on it, as any code the AI wrote).
+and one `brulion.app.contribute`, which shows once the user presses Run on it, as any code the AI wrote).
 A seventh, `notify_user` (`text`, `title?`, `page?`), shows the user a notification through
-`b.notify` ("Notifications") — only when the user asked to be told of something or, in a scheduled
+`brulion.notify` ("Notifications") — only when the user asked to be told of something or, in a scheduled
 conversation, when something needs them (the answer itself already notifies them, so never to say
 it is ready): asked of nobody and no app change (no `⚙️` line), its result `Notified.` or `Not
 notified: <why>.` — the app's refusal no failure, for the model to tell the user —, the same
@@ -1815,13 +1853,13 @@ answer, and the message it answered (the turn's last result, else the user's mes
 it now with its tool; otherwise answer without saying that you changed anything.)", as a late
 turn's result says to answer soon (a small model found the task to tick off, then said
 "Odhaczyłam …" and called nothing). Before each
-tool `b.status` says what it does ("Searching the notes: “rent”…", "Reading “Home”…"), before each
-request to the model `b.status("")`. **Every change waits for the user**: `b.choose` with what
+tool `brulion.status` says what it does ("Searching the notes: “rent”…", "Reading “Home”…"), before each
+request to the model `brulion.status("")`. **Every change waits for the user**: `brulion.choose` with what
 would be written — the chat shows it in the conversation as a card with the options (the dialog
 asks it only while no chat view shows the conversation; it shows the lines after the first under
 its title, as plain text) — Allow, Allow every change of this question, No; a no (or the dialog
 closed) goes back to the model as a declined change. An extension it wrote is code "changed
-elsewhere" like any `b.write` of a page: it runs once the user approves it on the page. The AI's
+elsewhere" like any `brulion.write` of a page: it runs once the user approves it on the page. The AI's
 message is its answer as the model wrote it, then `✏️ Changed: [[…]]` with the pages changed (and,
 after the first answer, a note when the page it is about went cut); sixteen turns without an
 answer end with a word about it, in the notebook's language. The top bar's ✨ button opens the chat
@@ -1830,16 +1868,16 @@ the journal's stream today's note —, one beside it in the side panel, the conv
 of the page as a new conversation; a spinner while `aiPending`, none while a chat view shows the turn — `WorkspaceChats.runningShown`). Like the gym, its source can run
 from a page of the notebook and be changed there: a page tagged as an extension, with
 `permissions: [ai, app, write]`, that holds the source and is titled "Asystent AI" / "AI assistant" (or
-has `overrides: asystent`) — Settings → Extensions → AI → **The assistant's code → Edit the code**
+has `overrides: asystent`) — Settings → AI → **The assistant's code → Edit the code**
 writes it, as for the gym, the habits and the flashcards. An editor that talks to agents (Zed, a
 JetBrains IDE) runs the same `chat` through `brulion-cli acp agent` (docs/CLI.md "The assistant in
-Zed and JetBrains"): its `b.ai` asks the app's model, its `b.choose` of a change is the editor's
-question (`session/request_permission`), its `b.status` a tool call; the built-in code, no page's. How
+Zed and JetBrains"): its `brulion.ai` asks the app's model, its `brulion.choose` of a change is the editor's
+question (`session/request_permission`), its `brulion.status` a tool call; the built-in code, no page's. How
 well a model does its work is measured by the assistant's bench (docs/FINETUNE.md): tasks with a
 known outcome on notebooks of their own, run by this script — a change of its tools or instructions
 shows there.
 
-**What each model is given** (`b.aiModel()`, the script's `serving()`): a provider on the network —
+**What each model is given** (`brulion.aiModel()`, the script's `serving()`): a provider on the network —
 or no model set up, as in `brulion-cli` — and the model trained on this very script (`trained`:
 Brulion Assistant 1.7B, docs/FINETUNE.md) get the tools, the system text and the results' 12 000
 characters described above, exactly as before: their requests are the same, byte for byte
@@ -1880,27 +1918,27 @@ keeps the choice in its frontmatter, `partner: <extension>/<command>` (docs/SYNT
 conversations keep theirs. A turn runs the command like the assistant's `chat`: `ctx.messages` (the
 conversation, the user's last; pictures as `images`), `ctx.page` (the page it is about, "" none),
 `ctx.conversation`, `ctx.omitted` and `ctx.appTools` (true where the app runs the turn and the
-model of the settings is on the network: a partner may then offer the model tools over `b.app`, as
+model of the settings is on the network: a partner may then offer the model tools over `brulion.app`, as
 the assistant does — a model on the device is left the tools it knows); what it returns — a text — is the AI's message, written into
 the conversation with its time; an error is the turn's failure, shown with Try again. It may ask
-(`b.choose`: the chat shows the question in the conversation), say what it does (`b.status`) and ask
-a model (`b.ai`, with the permission `ai`) — or answer without any: a partner needs no model. Turns
+(`brulion.choose`: the chat shows the question in the conversation), say what it does (`brulion.status`) and ask
+a model (`brulion.ai`, with the permission `ai`) — or answer without any: a partner needs no model. Turns
 of several conversations run side by side, each its own call. A partner is an extension like any
 other: its page runs on this device only as the version approved here ("Extensions in the
 notebook"), and what a turn writes is its extension's write — other extensions' hooks hear it with
 its name (`by`), its own hooks do not ("Hooks"). A partner that is not running (its extension off,
 its page not approved) fails the turn with "The chat partner “…” is not running". Besides the
 extensions, an AI agent the user runs on the computer (Claude Code, Codex, Gemini CLI …) can be a
-partner — `partner: acp:<id>`, set up in Settings → Extensions → AI agents, no extension involved
+partner — `partner: acp:<id>`, set up in Settings → AI → AI agents, no extension involved
 (docs/UI.md "AI agents (ACP)").
 
 ```luau
 -- A partner of one's own in the AI chat: it answers as a pirate, with the model of the settings.
-b.command("pirat", function(ctx)
+brulion.command("pirat", function(ctx)
     if type(ctx.messages) ~= "table" or #ctx.messages == 0 then
         return "Talk to me in the AI chat: choose “Pirate” as who answers."
     end
-    local text = b.ai({
+    local text = brulion.ai({
         system = "You are a cheerful pirate. Answer in two sentences at most, in the user's language.",
         messages = ctx.messages,
         maxTokens = 400,
@@ -1909,9 +1947,9 @@ b.command("pirat", function(ctx)
 end, { label = "Pirate", chat = true })
 ```
 
-## The app (`b.app`)
+## The app (`brulion.app`)
 
-`b.app` is the running app itself: what it shows, its commands, the device's settings and the
+`brulion.app` is the running app itself: what it shows, its commands, the device's settings and the
 notebook's, its theme and its UI — the Emacs idea taken to the app's window. An extension reads all of it; changing it
 needs the permission **`app`** (`permissions: [app]`, Polish `aplikacja`), which the approval shows
 as "change the app". The Luau console has it (what is typed there is the user's own), and so has
@@ -1919,35 +1957,35 @@ live code an agent sends ("Live code" below).
 
 | Function | |
 |---|---|
-| `b.app.state()` | `{ view, route, page?, path?, date?, sidePanel, platform, touch, narrow, dark, width, height, language, version }`: the main view (`"journals"`, `"page"`, `"calendar"` … — docs/UI.md "Navigation"), its whole route, the page or day on screen, whether the side panel shows, `"linux"` / `"android"` / `"windows"` / `"wasm"`, a touch UI, a narrow window (< 900 px), the dark theme in force, the window's size, the interface language and the app's version |
-| `b.app.commands()` | the command palette's commands `{ id, title, subtitle, shortcut, enabled }` — the app's own (`go.calendar`, `theme.toggle`, `page.source` …) and the extensions' (`ext.<extension>.<name>`) |
-| `b.app.run(id)` | runs one of them, as the palette does, once the call has returned (an unknown id is an error with the nearest one) |
-| `b.app.settings()` | the device settings an extension may read and change: `{ key, group, kind, label, value, options?, min?, max? }` — the theme (`theme`, `accent`, `customAccent`, `lightSurface`, `darkSurface`, `density`, `fontScale`, `uiFont`, `reducedMotion`), the layout (`sidebarHidden`, `sidebarSections`, `bottomNav`, `captureButton`, `railExpands`, `statusBar`, `sidePanel`), the editor (`editorFont`, `editorFontFamily`, `monoFont`, `editorFontSize`, `editorWidth`, `lineSpacing`, `sourceMode`, `pictureFrames`, `lightPictureBacking`, `codeLineNumbers`, `focusMode`, `readingMode`, `typewriter`, `vim`, `spellCheck`, `wordCount` …), the built-in extensions (`gym`, `habits`, `flashcards`, `assistant`), reminders and the tray. Not there: anything secret or about trust — AI keys and providers, sync accounts, the remote control, the app lock, links out of the notebook. After them, while a notebook is open, **the notebook's own** (`scope = "notebook"`, the device's `scope = "device"`): the keys of `.brulion/config.json` (docs/SYNTAX.md §1) — `journalsFolder`, `journalFileFormat`, `journalTemplate`, `templatesFolder`, `newPagesFolder`, `attachmentsFolder`, `weeklyFolder`, `weeklyFileFormat`, `weeklyTemplate`, `monthlyFolder`, `monthlyFileFormat`, `monthlyTemplate`, `journalMode`, `pageMode`, `defaultReminderTime` (`"HH:mm"`), `weekStartsOn` (`"monday"` … `"sunday"`), the flashcards' card settings `flashcards.tags`, `flashcards.singleLineSeparator`, `flashcards.singleLineReversedSeparator`, `flashcards.multilineSeparator`, `flashcards.multilineReversedSeparator`, `flashcards.multilineEndMarker`, `flashcards.clozeHighlights`, `flashcards.clozeBold`, `flashcards.clozeCurly`, `flashcards.foldersAsDecks`, `flashcards.reviewTags`, and `themePage` (the notebook's theme page, "Theme" below) |
-| `b.app.get(key)`, `b.app.set(key, value)` | one setting's value; a new one, checked against its kind (`"choice"` one of its `options`, `"number"` within `min` … `max`, `"toggle"` true / false, `"color"` `"#rrggbb"`, `"list"` of its options, `"text"` one line, `"path"` a folder or a page from the notebook's root, `""` the root) and applied at once — the setting the user would change in Settings: a device's kept on this device, the notebook's written to `.brulion/config.json`, so every device of the notebook gets it with the next sync. The notebook checks its own as Settings → Notebook does (a file name format that names one file for every day, a time that is none, a separator of two lines are errors; `themePage` is `""` or a theme page). Switching a built-in extension happens after the call |
-| `b.app.navigate(route)` | shows a view: its name (`"calendar"`, `"tasks"`, `"graph"`) or a route (`{ view = "tasks", query = "status:open" }`, `{ view = "extension", extension = "silownia", name = "today" }`); a route that lacks what it needs is an error |
-| `b.app.open(page, { line?, side? })` | opens a page (made when missing, as a link), at its line counted from 1, in the side panel with `side = true` |
-| `b.app.back()` | back, as the Back button |
-| `b.app.toast(text, { tone?, button? })` | a message: `tone` `"success"`, `"danger"`, `"warning"`, `"info"`; `button = { label = "Undo", command = "undo" }` runs one of the extension's commands when pressed |
-| `b.app.theme(tokens)` | overrides tokens of the theme ("Theme" below); `nil` takes them away |
-| `b.app.contribute(slot, item)`, `b.app.remove(slot, id?)`, `b.app.contributions(slot?)` | puts an item into the app's UI, takes one (or all of a slot) away, lists those of every extension ("Items of the UI" below) |
-| `b.app.inputRule(rule)`, `b.app.inputRules()` | text the editor replaces as it is typed (`->` → `→`), every extension's rules ("Input rules" below); `b.app.remove("inputRule", match?)` takes one (or all) away |
-| `b.app.tagStyle(style)`, `b.app.tagStyles()` | blocks carrying a tag drawn tinted (`#pilne` on red), every extension's styles ("Styles of blocks by tag" below); `b.app.remove("tagStyle", tag?)` takes one (or all) away |
-| `b.app.replaceView(builtin, view, params?)`, `b.app.replacedViews()` | one of the extension's views shown where a built-in view was (the journal, Tasks …), every extension's replacements ("Built-in views replaced" below); `b.app.remove("replaceView", builtin?)` takes one (or all) away |
+| `brulion.app.state()` | `{ view, route, page?, path?, date?, sidePanel, platform, touch, narrow, dark, width, height, language, version }`: the main view (`"journals"`, `"page"`, `"calendar"` … — docs/UI.md "Navigation"), its whole route, the page or day on screen, whether the side panel shows, `"linux"` / `"android"` / `"windows"` / `"wasm"`, a touch UI, a narrow window (< 900 px), the dark theme in force, the window's size, the interface language and the app's version |
+| `brulion.app.commands()` | the command palette's commands `{ id, title, subtitle, shortcut, enabled }` — the app's own (`go.calendar`, `theme.toggle`, `page.source` …) and the extensions' (`ext.<extension>.<name>`) |
+| `brulion.app.run(id)` | runs one of them, as the palette does, once the call has returned (an unknown id is an error with the nearest one) |
+| `brulion.app.settings()` | the device settings an extension may read and change: `{ key, group, kind, label, value, options?, min?, max? }` — the theme (`theme`, `accent`, `customAccent`, `lightSurface`, `darkSurface`, `density`, `fontScale`, `uiFont`, `reducedMotion`), the layout (`sidebarHidden`, `sidebarSections`, `bottomNav`, `captureButton`, `railExpands`, `statusBar`, `sidePanel`), the editor (`editorFont`, `editorFontFamily`, `monoFont`, `editorFontSize`, `editorWidth`, `lineSpacing`, `sourceMode`, `pictureFrames`, `lightPictureBacking`, `codeLineNumbers`, `focusMode`, `readingMode`, `typewriter`, `vim`, `spellCheck`, `wordCount` …), the built-in extensions (`gym`, `habits`, `flashcards`, `assistant`), reminders and the tray. Not there: anything secret or about trust — AI keys and providers, sync accounts, the remote control, the app lock, links out of the notebook. After them, while a notebook is open, **the notebook's own** (`scope = "notebook"`, the device's `scope = "device"`): the keys of `.brulion/config.json` (docs/SYNTAX.md §1) — `journalsFolder`, `journalFileFormat`, `journalTemplate`, `templatesFolder`, `newPagesFolder`, `attachmentsFolder`, `weeklyFolder`, `weeklyFileFormat`, `weeklyTemplate`, `monthlyFolder`, `monthlyFileFormat`, `monthlyTemplate`, `journalMode`, `pageMode`, `defaultReminderTime` (`"HH:mm"`), `weekStartsOn` (`"monday"` … `"sunday"`), the flashcards' card settings `flashcards.tags`, `flashcards.singleLineSeparator`, `flashcards.singleLineReversedSeparator`, `flashcards.multilineSeparator`, `flashcards.multilineReversedSeparator`, `flashcards.multilineEndMarker`, `flashcards.clozeHighlights`, `flashcards.clozeBold`, `flashcards.clozeCurly`, `flashcards.foldersAsDecks`, `flashcards.reviewTags`, and `themePage` (the notebook's theme page, "Theme" below) |
+| `brulion.app.get(key)`, `brulion.app.set(key, value)` | one setting's value; a new one, checked against its kind (`"choice"` one of its `options`, `"number"` within `min` … `max`, `"toggle"` true / false, `"color"` `"#rrggbb"`, `"list"` of its options, `"text"` one line, `"path"` a folder or a page from the notebook's root, `""` the root) and applied at once — the setting the user would change in Settings: a device's kept on this device, the notebook's written to `.brulion/config.json`, so every device of the notebook gets it with the next sync. The notebook checks its own as Settings → Notebook does (a file name format that names one file for every day, a time that is none, a separator of two lines are errors; `themePage` is `""` or a theme page). Switching a built-in extension happens after the call |
+| `brulion.app.navigate(route)` | shows a view: its name (`"calendar"`, `"tasks"`, `"graph"`) or a route (`{ view = "tasks", query = "status:open" }`, `{ view = "extension", extension = "silownia", name = "today" }`); a route that lacks what it needs is an error |
+| `brulion.app.open(page, { line?, side? })` | opens a page (made when missing, as a link), at its line counted from 1, in the side panel with `side = true` |
+| `brulion.app.back()` | back, as the Back button |
+| `brulion.app.toast(text, { tone?, button? })` | a message: `tone` `"success"`, `"danger"`, `"warning"`, `"info"`; `button = { label = "Undo", command = "undo" }` runs one of the extension's commands when pressed |
+| `brulion.app.theme(tokens)` | overrides tokens of the theme ("Theme" below); `nil` takes them away |
+| `brulion.app.contribute(slot, item)`, `brulion.app.remove(slot, id?)`, `brulion.app.contributions(slot?)` | puts an item into the app's UI, takes one (or all of a slot) away, lists those of every extension ("Items of the UI" below) |
+| `brulion.app.inputRule(rule)`, `brulion.app.inputRules()` | text the editor replaces as it is typed (`->` → `→`), every extension's rules ("Input rules" below); `brulion.app.remove("inputRule", match?)` takes one (or all) away |
+| `brulion.app.tagStyle(style)`, `brulion.app.tagStyles()` | blocks carrying a tag drawn tinted (`#pilne` on red), every extension's styles ("Styles of blocks by tag" below); `brulion.app.remove("tagStyle", tag?)` takes one (or all) away |
+| `brulion.app.replaceView(builtin, view, params?)`, `brulion.app.replacedViews()` | one of the extension's views shown where a built-in view was (the journal, Tasks …), every extension's replacements ("Built-in views replaced" below); `brulion.app.remove("replaceView", builtin?)` takes one (or all) away |
 
 What moves the UI — `navigate`, `open`, `back`, `run`, `toast` — happens after the call returns,
 never inside it, and is refused at an extension's top level (it would run on every save of the
 page: call it from a command, an action or a hook). `theme`, `contribute`, `inputRule`,
 `tagStyle` and `replaceView` are declarations:
 they work at the top level, and what an extension set goes away when it is loaded again, switched
-off or removed. A macro or a template variable only reads (`b.app.state()` works there; a change
-is an error). In `brulion-cli extension run` there is no app: `b.app.state()` says
-`platform = "cli"`, `b.app.settings()` and `b.app.get` give the notebook's own settings, read from
+off or removed. A macro or a template variable only reads (`brulion.app.state()` works there; a change
+is an error). In `brulion-cli extension run` there is no app: `brulion.app.state()` says
+`platform = "cli"`, `brulion.app.settings()` and `brulion.app.get` give the notebook's own settings, read from
 its `.brulion/config.json` (a device's setting is an error there), and the changes are listed in
 the result's `app` instead of being made.
 
 ### Theme
 
-`b.app.theme({ … })` replaces tokens of the app's design system (`src/app/qml/theme/Theme.qml`)
+`brulion.app.theme({ … })` replaces tokens of the app's design system (`src/app/qml/theme/Theme.qml`)
 while the extension runs — Obsidian's CSS snippets, typed and checked. A token is a colour
 (`"#rgb"`, `"#rrggbb"`, `"#aarrggbb"` with alpha first), a size in pixels or a font family:
 
@@ -1973,14 +2011,14 @@ mode. An unknown token is an error with the nearest name ("unknown token “bgg�
 “bg”?)"), and so is a value of the wrong kind or out of range; nothing is kept then. Several
 extensions' themes add up in the order they were set (the last one set wins a token), over the
 theme page picked in Settings → Appearance → Themes (a page tagged `#theme` whose ```` ```theme ````
-block declares the same tokens as data — docs/SYNTAX.md §13 "Theme pages"; `b.app.set("themePage",
+block declares the same tokens as data — docs/SYNTAX.md §13 "Theme pages"; `brulion.app.set("themePage",
 path)` picks one for the notebook), and an agent's live theme is over all of them. The app checks no contrast here: a theme that makes text
 unreadable is the extension's choice — switch it off in Settings → Extensions, or undo an agent's
 in the top bar's **Live** menu.
 
 ```luau
 -- "Sepia": paper-like surfaces in the light mode, a teal accent in both, rounder corners.
-b.app.theme({
+brulion.app.theme({
     accent = "#1f8a80",
     radius = 9,
     radiusLg = 14,
@@ -1991,7 +2029,7 @@ b.app.theme({
 
 ### Items of the UI
 
-`b.app.contribute(slot, item)` puts an item into one of the app's places (docs/UI.md "Extension
+`brulion.app.contribute(slot, item)` puts an item into one of the app's places (docs/UI.md "Extension
 items in the UI"). An item is `{ id, label, icon?, tooltip?, tone?, order?, <what it does> }`:
 `id` is the extension's own name for it — contributing the same id again replaces the item in its
 place, so a status bar text that counts something is the same call with a new label —, `label`
@@ -2028,23 +2066,23 @@ text as edited in the dialog — or, for files, their texts one after another, a
 them — the share's title (a web page's, the first file's name) and the readable `.md` / `.txt` files
 `{ name, title, text }`; a page shared from Brulion (`incoming = false`) its Markdown as stored and
 its name (also `ctx.page`). An item's label is the extension's own text: an extension that speaks
-two languages picks one by `b.app.state().language`.
+two languages picks one by `brulion.app.state().language`.
 
 A misspelt field (`comand`) is an error, not an item that does nothing; a `command` or `view` the
 extension does not have is an error after its top level (at the top level the command may come
 further down). Each extension has at most 16 items in a slot, all of them together 64 — except
 where there is less room: the bottom navigation takes 2 buttons of all extensions, the keyboard's
 toolbar 4 of one extension and 8 in all, the share dialogs 4 actions of one extension and 8 in all.
-`b.app.remove(slot, id)` takes one away (`true` when there was one), `b.app.remove(slot)` all of the
-extension's in that slot; `b.app.contributions(slot?)` lists every extension's items with their
+`brulion.app.remove(slot, id)` takes one away (`true` when there was one), `brulion.app.remove(slot)` all of the
+extension's in that slot; `brulion.app.contributions(slot?)` lists every extension's items with their
 `extension`.
 
 ```luau
 -- The open tasks due today in the status bar, kept up to date; a top bar button and a page
 -- menu item for the week ahead; a slash entry that writes a meeting's skeleton.
 local function dueToday()
-    local due = b.query("type:tasks status:open due:<=today", 1).total
-    b.app.contribute("statusbar", {
+    local due = brulion.query("type:tasks status:open due:<=today", 1).total
+    brulion.app.contribute("statusbar", {
         id = "due",
         label = if due == 0 then "Nothing due" else `{due} due today`,
         icon = "calendar-check",
@@ -2053,35 +2091,35 @@ local function dueToday()
     })
 end
 
-b.view("week", function(params)
-    local result = b.query("type:tasks status:open due:<=+7d sort:due", 50)
-    local lines = { b.ui.heading(`The week ahead: {result.total}`) }
+brulion.view("week", function(params)
+    local result = brulion.query("type:tasks status:open due:<=+7d sort:due", 50)
+    local lines = { brulion.ui.heading(`The week ahead: {result.total}`) }
     for _, task in result.items do
-        table.insert(lines, b.ui.text(`{task.due} · {task.plain}`))
+        table.insert(lines, brulion.ui.text(`{task.due} · {task.plain}`))
     end
-    return b.ui.column(lines)
+    return brulion.ui.column(lines)
 end)
 
-b.command("copy-week", function(ctx)
-    local result = b.query("type:tasks status:open due:<=+7d sort:due", 50)
+brulion.command("copy-week", function(ctx)
+    local result = brulion.query("type:tasks status:open due:<=+7d sort:due", 50)
     local lines = { "- The week ahead:" }
     for _, task in result.items do
         table.insert(lines, `  - [[{task.page}]]: {task.plain} ({task.due})`)
     end
-    b.appendToJournal(b.today(), table.concat(lines, "\n"))
+    brulion.appendToJournal(brulion.today(), table.concat(lines, "\n"))
     return `{result.total} tasks copied to today's journal`
 end, { label = "Copy the week ahead to the journal" })
 
-b.app.contribute("toolbar", { id = "week", label = "The week ahead", icon = "calendar-range", view = "week" })
-b.app.contribute("pageMenu", { id = "copy-week", label = "Copy the week ahead", command = "copy-week" })
-b.app.contribute("slash", {
+brulion.app.contribute("toolbar", { id = "week", label = "The week ahead", icon = "calendar-range", view = "week" })
+brulion.app.contribute("pageMenu", { id = "copy-week", label = "Copy the week ahead", command = "copy-week" })
+brulion.app.contribute("slash", {
     id = "meeting",
     label = "Meeting notes",
     insert = "## Meeting\n- Who:\n- Decisions:\n- [ ] Next step",
 })
 
 dueToday()
-b.on("change", function(e)
+brulion.on("change", function(e)
     dueToday()
 end)
 ```
@@ -2091,53 +2129,53 @@ end)
 -- dialog —, the pages of a folder from the tree's menu, a tab's page noted in the journal, a
 -- button on the phone's keyboard that marks the edited block, and the bookmarks on the bottom
 -- navigation.
-b.command("bookmark", function(ctx)
+brulion.command("bookmark", function(ctx)
     local shared = ctx.shared
     if not shared then
         return "Share something with Brulion first"
     end
     local from = if shared.incoming then "shared" else `from [[{ctx.page}]]`
     local text = shared.text:gsub("%s+", " "):sub(1, 200)
-    b.appendToPage("Bookmarks", `- {shared.title} ({from}): {text}`)
+    brulion.appendToPage("Bookmarks", `- {shared.title} ({from}): {text}`)
     return `Bookmarked “{shared.title}”`
 end, { palette = false })
 
-b.command("list-folder", function(ctx)
+brulion.command("list-folder", function(ctx)
     -- A folder's row, or the folder of a page's row.
     local folder = ctx.folder or (ctx.path or ""):match("^(.*)/") or ""
     local lines = {}
-    for _, path in b.pages({ paths = true }) do
+    for _, path in brulion.pages({ paths = true }) do
         if folder == "" or path:sub(1, #folder + 1) == folder .. "/" then
             table.insert(lines, `- [[{path:gsub("%.md$", "")}]]`)
         end
     end
-    b.appendToJournal(b.today(), `- Pages in {if folder == "" then "the notebook" else folder}:\n  ` .. table.concat(lines, "\n  "))
+    brulion.appendToJournal(brulion.today(), `- Pages in {if folder == "" then "the notebook" else folder}:\n  ` .. table.concat(lines, "\n  "))
     return `{#lines} pages listed in today's journal`
 end, { palette = false })
 
-b.command("note-tab", function(ctx)
+brulion.command("note-tab", function(ctx)
     if ctx.page ~= "" then
-        b.appendToJournal(b.today(), `- Worked on [[{ctx.page}]]`)
+        brulion.appendToJournal(brulion.today(), `- Worked on [[{ctx.page}]]`)
     end
 end, { palette = false })
 
-b.command("mark", function(ctx)
+brulion.command("mark", function(ctx)
     if not ctx.block then
         return
     end
-    b.setProperty(ctx.block.ref, "marked", b.today())
+    brulion.setProperty(ctx.block.ref, "marked", brulion.today())
 end, { palette = false })
 
-b.app.contribute("share", { id = "bookmark", label = "Bookmark", icon = "bookmark", command = "bookmark" })
-b.app.contribute("folderMenu", { id = "list", label = "List the pages here", icon = "list", command = "list-folder" })
-b.app.contribute("tabMenu", { id = "note", label = "Note in today's journal", command = "note-tab" })
-b.app.contribute("keyboardToolbar", { id = "mark", label = "Mark the block", icon = "flag", command = "mark" })
-b.app.contribute("bottomNav", { id = "bookmarks", label = "Bookmarks", icon = "bookmark", page = "Bookmarks" })
+brulion.app.contribute("share", { id = "bookmark", label = "Bookmark", icon = "bookmark", command = "bookmark" })
+brulion.app.contribute("folderMenu", { id = "list", label = "List the pages here", icon = "list", command = "list-folder" })
+brulion.app.contribute("tabMenu", { id = "note", label = "Note in today's journal", command = "note-tab" })
+brulion.app.contribute("keyboardToolbar", { id = "mark", label = "Mark the block", icon = "flag", command = "mark" })
+brulion.app.contribute("bottomNav", { id = "bookmarks", label = "Bookmarks", icon = "bookmark", page = "Bookmarks" })
 ```
 
 ### Input rules
 
-`b.app.inputRule({ match, replace, word? })` replaces text as it is typed in the block editor and in source mode —
+`brulion.app.inputRule({ match, replace, word? })` replaces text as it is typed in the block editor and in source mode —
 `->` becomes `→` the moment `>` is typed, as a word processor's autocorrect. The rule is a
 declaration the app keeps: typing never waits for Luau, and no code of the extension runs while
 the user writes.
@@ -2167,16 +2205,16 @@ local rules = {
     { "--", "–" }, { "...", "…" }, { "(c)", "©" }, { "+-", "±" }, { "!=", "≠" },
 }
 for _, r in rules do
-    b.app.inputRule({ match = r[1], replace = r[2] })
+    brulion.app.inputRule({ match = r[1], replace = r[2] })
 end
-b.app.inputRule({ match = "teh", replace = "the", word = true })
-b.app.inputRule({ match = "zolw", replace = "żółw", word = true })
-print(`{#b.app.inputRules()} rules`)
+brulion.app.inputRule({ match = "teh", replace = "the", word = true })
+brulion.app.inputRule({ match = "zolw", replace = "żółw", word = true })
+print(`{#brulion.app.inputRules()} rules`)
 ```
 
 ### Styles of blocks by tag
 
-`b.app.tagStyle({ tag, tint, fill?, bar? })` draws every block carrying the tag tinted — in the
+`brulion.app.tagStyle({ tag, tint, fill?, bar? })` draws every block carrying the tag tinted — in the
 editor, being edited or not, and in reading mode: a background and a bar down the block's left
 edge — and so do the exports to HTML (both kinds), PDF and DOCX (the paper documents keep the
 background; Word's is the tint over white).
@@ -2196,17 +2234,17 @@ background; Word's is the tint over white).
 
 ```luau
 -- Urgent blocks on red, waiting ones with an amber bar, ideas on a soft violet.
-b.app.tagStyle({ tag = "pilne", tint = "danger" })
-b.app.tagStyle({ tag = "czeka", tint = "warning", fill = false })
-b.app.tagStyle({ tag = "pomysł", tint = "#8e6cd8" })
-for _, s in b.app.tagStyles() do
+brulion.app.tagStyle({ tag = "pilne", tint = "danger" })
+brulion.app.tagStyle({ tag = "czeka", tint = "warning", fill = false })
+brulion.app.tagStyle({ tag = "pomysł", tint = "#8e6cd8" })
+for _, s in brulion.app.tagStyles() do
     print(`#{s.tag}: {s.tint}`)
 end
 ```
 
 ### Built-in views replaced
 
-`b.app.replaceView(builtin, view, params?)` shows one of the extension's views (`b.view`) where a
+`brulion.app.replaceView(builtin, view, params?)` shows one of the extension's views (`brulion.view`) where a
 built-in view of the app was — TiddlyWiki's shadow tiddlers, for the app's screens: a board for
 Tasks, a journal of one's own. `builtin` is one of `"journals"` (the journal; a day opened by
 itself stays the app's), `"tasks"`, `"calendar"`, `"habits"`, `"graph"`, `"allPages"`, `"tags"`,
@@ -2214,11 +2252,11 @@ itself stays the app's), `"tasks"`, `"calendar"`, `"habits"`, `"graph"`, `"allPa
 switch an extension off stays the app's.
 
 * The route stays the built-in's: the bottom navigation, the icon bar, links, tabs, the history
-  and `b.app.state().view` still say `"tasks"`, and a tab saved with it shows the built-in again
+  and `brulion.app.state().view` still say `"tasks"`, and a tab saved with it shows the built-in again
   once the extension is gone. The view gets `params` with the route's own parameters over them
   (`query` of a Tasks link, `date` of the journal's) and `replaces` = the built-in's name.
 * Its header has **Built-in view**, which shows the app's own (the route with `builtin = true`;
-  `b.app.navigate({ view = "tasks", builtin = true })` does the same).
+  `brulion.app.navigate({ view = "tasks", builtin = true })` does the same).
 * Declared at the top level, the view may come later in the file; later on, a view the extension
   lacks is an error. Declaring the same built-in again replaces the extension's entry and puts it
   last; of several extensions', the one declared last is shown, as long as its view exists. At
@@ -2226,16 +2264,16 @@ switch an extension off stays the app's.
 
 ```luau
 -- Tasks as a board: open tasks in three columns by their priority.
-b.view("board", function(params)
+brulion.view("board", function(params)
     local columns = {}
     for _, p in { "high", "medium", "low" } do
-        local tasks = b.query(`type:tasks status:open priority:{p}`)
-        table.insert(columns, b.ui.heading(`{p}: {tasks.total}`))
+        local tasks = brulion.query(`type:tasks status:open priority:{p}`)
+        table.insert(columns, brulion.ui.heading(`{p}: {tasks.total}`))
     end
-    return b.ui.column(columns)
+    return brulion.ui.column(columns)
 end, nil, { label = "Board" })
-b.app.replaceView("tasks", "board")
-print(#b.app.replacedViews())
+brulion.app.replaceView("tasks", "board")
+print(#brulion.app.replacedViews())
 ```
 
 ### Settings and navigation
@@ -2247,21 +2285,21 @@ local writing = false
 
 local function setWriting(on)
     writing = on
-    b.app.set("focusMode", on)
-    b.app.set("editorFont", if on then "serif" else "sans")
-    b.app.set("editorWidth", if on then 760 else 680)
+    brulion.app.set("focusMode", on)
+    brulion.app.set("editorFont", if on then "serif" else "sans")
+    brulion.app.set("editorWidth", if on then 760 else 680)
 end
 
-b.command("writing", function(ctx)
+brulion.command("writing", function(ctx)
     setWriting(not writing)
-    b.app.toast(if writing then "Writing mode" else "Back to normal", {
+    brulion.app.toast(if writing then "Writing mode" else "Back to normal", {
         tone = "info",
         button = { label = "Undo", command = "writing" },
     })
 end, { label = "Writing mode", key = "Ctrl+Alt+W" })
 
-b.on("route", function(e)
-    local page = e.page and b.page(e.page)
+brulion.on("route", function(e)
+    local page = e.page and brulion.page(e.page)
     local draft = page ~= nil and table.find(page.tags, "draft") ~= nil
     if draft ~= writing then
         setWriting(draft)
@@ -2272,12 +2310,12 @@ end)
 ```luau
 -- The notebook's own settings (.brulion/config.json, synced): daily notes in "Dziennik", named
 -- like "23.11.2026", weeks from Monday — on every device of the notebook.
-b.command("journal-pl", function(ctx)
-    b.app.set("journalsFolder", "Dziennik")
-    b.app.set("journalFileFormat", "dd.MM.yyyy")
-    b.app.set("weekStartsOn", "monday")
+brulion.command("journal-pl", function(ctx)
+    brulion.app.set("journalsFolder", "Dziennik")
+    brulion.app.set("journalFileFormat", "dd.MM.yyyy")
+    brulion.app.set("weekStartsOn", "monday")
     local notebook = {}
-    for _, s in b.app.settings() do
+    for _, s in brulion.app.settings() do
         if s.scope == "notebook" then
             table.insert(notebook, `{s.key} = {s.value}`)
         end
@@ -2286,36 +2324,36 @@ b.command("journal-pl", function(ctx)
 end, { label = "Daily notes in Dziennik" })
 ```
 
-`b.on("route", fn)` runs when the main view shows something else (a burst — a route replaced
+`brulion.on("route", fn)` runs when the main view shows something else (a burst — a route replaced
 while a view settles — is one event): `e` is `{ view, page?, path?, date?, previous, extension?,
 name? }` ("Hooks").
 
 ```luau
--- What is on screen and what the app can do: in the console, `b.app.state()` and
--- `b.app.settings()` show it all.
-local state = b.app.state()
+-- What is on screen and what the app can do: in the console, `brulion.app.state()` and
+-- `brulion.app.settings()` show it all.
+local state = brulion.app.state()
 print(`{state.view} on {state.platform}, {state.width}×{state.height}, dark: {state.dark}`)
-for _, c in b.app.commands() do
+for _, c in brulion.app.commands() do
     if c.id:sub(1, 3) == "go." then
         print(c.id, c.title)
     end
 end
-return b.app.get("density")
+return brulion.app.get("density")
 ```
 
 ## Errors
 
 An error ends the call. It names the extension — a page by its title — and the line of the page,
-with a traceback in the console; the errors of `b`'s functions name the function too, at the
+with a traceback in the console; the errors of `brulion`'s functions name the function too, at the
 caller's line:
 
 ```text
 Word count:14: attempt to index nil with 'text'
-Word count:9: b.replaceBlock: stale: the block changed since it was read (Home.md#L7@1a2b3c4d)
+Word count:9: brulion.replaceBlock: stale: the block changed since it was read (Home.md#L7@1a2b3c4d)
 ```
 
-* `pcall(f, …)` catches an error: `local ok, err = pcall(b.write, name, text)`. It may wrap a
-  question or `b.ai` too (the call waits inside it as usual). What cannot be caught: the time
+* `pcall(f, …)` catches an error: `local ok, err = pcall(brulion.write, name, text)`. It may wrap a
+  question or `brulion.ai` too (the call waits inside it as usual). What cannot be caught: the time
   limit and the memory limit.
 * `error("No plan pages yet", 0)` raises one of your own (`0`: without the line).
 * Where it shows: a command's or an action's as a message ("The extension failed: …"), a view's in
@@ -2325,40 +2363,40 @@ Word count:9: b.replaceBlock: stale: the block changed since it was read (Home.m
 
 | Message | Means |
 |---|---|
-| `b.write: permission denied: write` | the page has no `permissions: [write]` |
-| `b.ai: permission denied: ai` | the same for `ai` |
-| `b.replaceBlock: stale: …` (also `b.insertBlock`, `b.removeBlock`, `b.setTask`, `b.setProperty`, `b.setProperties`, `b.replaceLine`, `b.insertLine`, `b.removeLine`) | the line changed since its `ref` was read, or its page is gone: read again |
-| `b.replaceBlock: not a block reference: …` (and the same four) | the `ref` is not one a block had: made by hand, without its hash, or naming a file that is no note |
-| `b.replaceBlock: the text must be one line`, `b.setProperty: the value must be one line` | no line breaks in a block's first line, nor in a property's value |
-| `b.replaceBlock: the task status must be one character`, `b.setTask: …` | `task` / `status` is `"x"`, `" "`, `"/"` …, not `"done"` |
-| `b.setProperty: cannot set the property "…"` | the key is no property name (letters, digits, `-`, `_`: not `"my key"`) |
-| `b.insertBlock: argument 3 is "after", "before" or "child"`, `b.insertBlock: nothing to insert` | the place is none of the three; `markdown` is empty or blank lines only |
-| `b.replaceLine: the text must be one line`, `b.insertLine: argument 3 is "after" or "before"` | a line break in a line; another place |
-| `b.setProperties: argument 2 must be a list of { key, value } pairs`, `b.setProperties: a value must be a text or a number` | `{ key = value }` instead of `{ { "key", "value" } }`; a table as a value |
-| `b.toUtc: not a date and time: …` | not `YYYY-MM-DD HH:MM` (or a date alone) |
-| `b.appendToPage: the page's name is empty`, `b.appendToPage: nothing to append` | a name of spaces; nothing but white space to add |
-| `b.blocks: the query needs a page, a tag or a prop` | `b.blocks({})` |
-| `b.blocks: prop must be a text or a list of texts`, `b.pages: …` | `prop = 3`: a key, or a list of keys |
-| `b.blocks: invalid date: …` | `from` or `to` is not `YYYY-MM-DD`, or no such day |
-| `b.pages: argument 1 must be a table …` | `b.pages("project")`: the filter is `{ tag = "project" }` |
-| `…: the view "…" returned nothing` | `render` must return a node of `b.ui` (or a list of them) |
-| `b.query: …` | the query language's own message (an unknown filter, a wrong date) |
-| `b.appendToJournal: invalid date: …`, `b.daysBetween: invalid date: …`, `b.addDays: invalid date: …` (`b.addMonths`, `b.weekday`) | not `YYYY-MM-DD`, or no such day |
-| `b.addDays: the count must be a whole number`, `b.addDays: the date is out of range` | `1.5` days; a date before year 1 or after 9999 |
-| `b.weekdayName: argument 1 must be a whole number from 1 to 7` (`b.monthName`: 12), `…: the form is "full", "short" or "of"` | a day or month that is none, another form |
-| `b.formatRecurrence: every must be "day", "week", "month" or "year"` (and `interval`, `weekdays`, `monthDay`, `the language is one of the app's: "en", "pl"`) | the rule is none `b.parseRecurrence` gives |
-| `b.read: argument 1 must be a string, not nil` | a wrong argument, by its position |
-| `b.ask: cannot wait for an answer here (inside a coroutine or a library callback)` | a question or `b.ai` where the call cannot be suspended |
-| `…: an extension cannot ask a question while it loads` | `b.ask`, `b.choose`, `b.form` or `b.ai` at the top level |
-| `b.ai: …` | the model's or the provider's: no key, no connection, HTTP errors in words, "the request is too long", a picture the notebook does not have; on the device: "the model … is not on this device yet: download it in Settings → Extensions → AI", "… does not see pictures" (with the model that sees to download too, when there is one), "this device's processor is too old to run a model" |
+| `brulion.write: permission denied: write` | the page has no `permissions: [write]` |
+| `brulion.ai: permission denied: ai` | the same for `ai` |
+| `brulion.replaceBlock: stale: …` (also `brulion.insertBlock`, `brulion.removeBlock`, `brulion.setTask`, `brulion.setProperty`, `brulion.setProperties`, `brulion.replaceLine`, `brulion.insertLine`, `brulion.removeLine`) | the line changed since its `ref` was read, or its page is gone: read again |
+| `brulion.replaceBlock: not a block reference: …` (and the same four) | the `ref` is not one a block had: made by hand, without its hash, or naming a file that is no note |
+| `brulion.replaceBlock: the text must be one line`, `brulion.setProperty: the value must be one line` | no line breaks in a block's first line, nor in a property's value |
+| `brulion.replaceBlock: the task status must be one character`, `brulion.setTask: …` | `task` / `status` is `"x"`, `" "`, `"/"` …, not `"done"` |
+| `brulion.setProperty: cannot set the property "…"` | the key is no property name (letters, digits, `-`, `_`: not `"my key"`) |
+| `brulion.insertBlock: argument 3 is "after", "before" or "child"`, `brulion.insertBlock: nothing to insert` | the place is none of the three; `markdown` is empty or blank lines only |
+| `brulion.replaceLine: the text must be one line`, `brulion.insertLine: argument 3 is "after" or "before"` | a line break in a line; another place |
+| `brulion.setProperties: argument 2 must be a list of { key, value } pairs`, `brulion.setProperties: a value must be a text or a number` | `{ key = value }` instead of `{ { "key", "value" } }`; a table as a value |
+| `brulion.toUtc: not a date and time: …` | not `YYYY-MM-DD HH:MM` (or a date alone) |
+| `brulion.appendToPage: the page's name is empty`, `brulion.appendToPage: nothing to append` | a name of spaces; nothing but white space to add |
+| `brulion.blocks: the query needs a page, a tag or a prop` | `brulion.blocks({})` |
+| `brulion.blocks: prop must be a text or a list of texts`, `brulion.pages: …` | `prop = 3`: a key, or a list of keys |
+| `brulion.blocks: invalid date: …` | `from` or `to` is not `YYYY-MM-DD`, or no such day |
+| `brulion.pages: argument 1 must be a table …` | `brulion.pages("project")`: the filter is `{ tag = "project" }` |
+| `…: the view "…" returned nothing` | `render` must return a node of `brulion.ui` (or a list of them) |
+| `brulion.query: …` | the query language's own message (an unknown filter, a wrong date) |
+| `brulion.appendToJournal: invalid date: …`, `brulion.daysBetween: invalid date: …`, `brulion.addDays: invalid date: …` (`brulion.addMonths`, `brulion.weekday`) | not `YYYY-MM-DD`, or no such day |
+| `brulion.addDays: the count must be a whole number`, `brulion.addDays: the date is out of range` | `1.5` days; a date before year 1 or after 9999 |
+| `brulion.weekdayName: argument 1 must be a whole number from 1 to 7` (`brulion.monthName`: 12), `…: the form is "full", "short" or "of"` | a day or month that is none, another form |
+| `brulion.formatRecurrence: every must be "day", "week", "month" or "year"` (and `interval`, `weekdays`, `monthDay`, `the language is one of the app's: "en", "pl"`) | the rule is none `brulion.parseRecurrence` gives |
+| `brulion.read: argument 1 must be a string, not nil` | a wrong argument, by its position |
+| `brulion.ask: cannot wait for an answer here (inside a coroutine or a library callback)` | a question or `brulion.ai` where the call cannot be suspended |
+| `…: an extension cannot ask a question while it loads` | `brulion.ask`, `brulion.choose`, `brulion.form` or `brulion.ai` at the top level |
+| `brulion.ai: …` | the model's or the provider's: no key, no connection, HTTP errors in words, "the request is too long", a picture the notebook does not have; on the device: "the model … is not on this device yet: download it in Settings → AI", "… does not see pictures" (with the model that sees to download too, when there is one), "this device's processor is too old to run a model" |
 | `value nested too deeply (a cycle?)`, `cannot pass a value of type function` | a table that cannot cross to the app (a control's `args`, a returned value) |
-| `b.require: no page named “…”`, `… is no extension page`, `… has no ```luau block`, `… is the extension's own page` | the page to require is not there, not tagged `extension`, without code, or the extension's own |
-| `b.require: “…” waits for approval on this device`, `… is switched off on this device` | the shared code runs here only as any code does: approve its page, switch it on |
-| `b.require: a cycle: A → B → A`, `b.require: modules nested more than 16 deep` | pages that require each other |
-| `b.settings: setting 2 needs a key …`, `… kind is "number", "text", "toggle" or "choice"`, `… its value must be …`, `… at most 32 settings` | a declaration that is none |
-| `b.setSetting: "rest" is a number`, `b.setSetting: the extension's settings are full (64 KB)` | a value of another kind than its setting; too much kept |
-| `b.choose: at most 500 options`, `b.choose: option 3 is longer than 500 characters`, `b.form: at most 50 fields` | a question a dialog cannot show: page through, ask in steps |
-| `b.timer: label must be a text` | `b.timer(60, { label = 5 })` |
+| `brulion.require: no page named “…”`, `… is no extension page`, `… has no ```luau block`, `… is the extension's own page` | the page to require is not there, not tagged `extension`, without code, or the extension's own |
+| `brulion.require: “…” waits for approval on this device`, `… is switched off on this device` | the shared code runs here only as any code does: approve its page, switch it on |
+| `brulion.require: a cycle: A → B → A`, `brulion.require: modules nested more than 16 deep` | pages that require each other |
+| `brulion.settings: setting 2 needs a key …`, `… kind is "number", "text", "toggle" or "choice"`, `… its value must be …`, `… at most 32 settings` | a declaration that is none |
+| `brulion.setSetting: "rest" is a number`, `brulion.setSetting: the extension's settings are full (64 KB)` | a value of another kind than its setting; too much kept |
+| `brulion.choose: at most 500 options`, `brulion.choose: option 3 is longer than 500 characters`, `brulion.form: at most 50 fields` | a question a dialog cannot show: page through, ask in steps |
+| `brulion.timer: label must be a text` | `brulion.timer(60, { label = 5 })` |
 | `timeout: the extension ran too long` | more than 2 s in one call |
 | `not enough memory` | more than 64 MB |
 
@@ -2367,51 +2405,51 @@ Word count:9: b.replaceBlock: stale: the block changed since it was read (Home.m
 Complete pieces to start from; the documentation notebook's "Extension recipes" page has more.
 The ones that write need `permissions: [write]`.
 
-**A day more or less.** Dates are text, and `b.addDays` moves one (the end of a month and of a
+**A day more or less.** Dates are text, and `brulion.addDays` moves one (the end of a month and of a
 year included; local calendar days, so daylight saving never moves a day). Here: the task under the
 caret, due a day later.
 
 ```luau
-b.command("postpone", function(ctx)
+brulion.command("postpone", function(ctx)
     local block = ctx.block
     local due = block and block.text:match("📅 (%d%d%d%d%-%d%d%-%d%d)")
     if not due then
         return "Put the cursor in a task with a due date (📅)."
     end
-    local later = b.addDays(due, 1)                 -- "2026-11-13" → "2026-11-14"
+    local later = brulion.addDays(due, 1)                 -- "2026-11-13" → "2026-11-14"
     local text = block.text:gsub("📅 %d%d%d%d%-%d%d%-%d%d", "📅 " .. later, 1)
-    b.replaceBlock(block.ref, text, block.task)
+    brulion.replaceBlock(block.ref, text, block.task)
     return `Due {later}`
 end, { label = "Postpone the task by a day", block = true })
 ```
 
-**A note from a few questions.** `b.choose`, `b.ask`, a new page in a folder and a link to it in
+**A note from a few questions.** `brulion.choose`, `brulion.ask`, a new page in a folder and a link to it in
 today's journal.
 
 ```luau
-b.command("new-note", function(ctx)
-    local kind = b.choose("What kind of note?", { "Meeting", "Book", "Idea" })
+brulion.command("new-note", function(ctx)
+    local kind = brulion.choose("What kind of note?", { "Meeting", "Book", "Idea" })
     if kind == nil then
         return nil
     end
-    local title = b.ask(`{kind}: its title?`)
+    local title = brulion.ask(`{kind}: its title?`)
     if title == "" then
         return nil
     end
     local name = `{kind}s/{title}`                  -- "Meetings/Budget": the folder is made
-    if b.read(name) ~= nil then
+    if brulion.read(name) ~= nil then
         return `{name} is there already`
     end
-    b.write(name, table.concat({
+    brulion.write(name, table.concat({
         "---",
         `tags: [{kind:lower()}]`,
-        `created: {b.today()}`,
+        `created: {brulion.today()}`,
         "---",
         `# {title}`,
         "",
         "- ",
     }, "\n") .. "\n")
-    b.appendToJournal(b.today(), `- New {kind:lower()}: [[{name}]]`)
+    brulion.appendToJournal(brulion.today(), `- New {kind:lower()}: [[{name}]]`)
     return `Created {name}`
 end, { label = "New note from a kind" })
 ```
@@ -2428,19 +2466,19 @@ local function words(text)
     return n
 end
 
-b.view("writing", function(params)
-    local days = b.query("type:pages date:-13d..today sort:date", 14)
+brulion.view("writing", function(params)
+    local days = brulion.query("type:pages date:-13d..today sort:date", 14)
     local labels, counts = {}, {}
     for _, day in days.items do
         table.insert(labels, day.date:sub(6))               -- "11-13"
-        table.insert(counts, words(b.read(day.page) or ""))
+        table.insert(counts, words(brulion.read(day.page) or ""))
     end
     if #labels == 0 then
-        return b.ui.empty("No daily notes", "Nothing was written in the last two weeks.")
+        return brulion.ui.empty("No daily notes", "Nothing was written in the last two weeks.")
     end
-    return b.ui.column({
-        b.ui.heading("Words per day"),
-        b.ui.chart({
+    return brulion.ui.column({
+        brulion.ui.heading("Words per day"),
+        brulion.ui.chart({
             kind = "bar",
             labels = labels,
             series = { { name = "Words", values = counts } },
@@ -2452,12 +2490,12 @@ end, nil, { label = "Words per day", icon = "chart-column" })
 **An error of your own, and one caught.**
 
 ```luau
-b.command("careful", function(ctx)
-    local ok, err = pcall(b.appendToJournal, "2026-02-30", "- never written")
+brulion.command("careful", function(ctx)
+    local ok, err = pcall(brulion.appendToJournal, "2026-02-30", "- never written")
     if not ok then
-        print(err)                          -- "b.appendToJournal: invalid date: 2026-02-30"
+        print(err)                          -- "brulion.appendToJournal: invalid date: 2026-02-30"
     end
-    local projects = b.pages({ tag = "project" })
+    local projects = brulion.pages({ tag = "project" })
     if #projects == 0 then
         error("Tag a page #project first", 0)   -- "The extension failed: Tag a page #project first"
     end
@@ -2476,7 +2514,7 @@ Emacs `config.org`). The page's properties (docs/SYNTAX.md §13), in English or 
 | Property | |
 |---|---|
 | `tags: [extension]` (`rozszerzenie`) | makes the page an extension |
-| `permissions: [write, ai, app]` (`uprawnienia: [zapis, ai, aplikacja]`) | what it may do beyond reading: `write` (`zapis`) changes notes, `ai` asks a model, `app` (`aplikacja`) changes the app — its settings, theme, UI items, what it shows ("The app (`b.app`)"). An unknown word is reported and grants nothing |
+| `permissions: [write, ai, app]` (`uprawnienia: [zapis, ai, aplikacja]`) | what it may do beyond reading: `write` (`zapis`) changes notes, `ai` asks a model, `app` (`aplikacja`) changes the app — its settings, theme, UI items, what it shows ("The app (`brulion.app`)"). An unknown word is reported and grants nothing |
 | `description: …` (`opis:`) | shown in Settings → Extensions |
 | `overrides: silownia` (`zastępuje:`) | the built-in extension the page replaces |
 
@@ -2506,7 +2544,7 @@ Emacs `config.org`). The page's properties (docs/SYNTAX.md §13), in English or 
   the text the editor writes over, `EditorHost::writeIfUnchanged`'s `expected`). A change that
   reached the file a moment before the save is merged into it by the editor: code that was merged
   in is not code somebody typed here, so such a save waits like any code from elsewhere. Code that
-  changes any other way (a sync, another program, an extension's `b.write`)
+  changes any other way (a sync, another program, an extension's `brulion.write`)
   waits again, and until it is approved the extension does not run at all — neither the new code
   nor the one before it (a page that overrides a built-in leaves the built-in code running
   meanwhile). "New extension" and "Edit the code" of a built-in write pages that are approved at
@@ -2524,12 +2562,12 @@ Emacs `config.org`). The page's properties (docs/SYNTAX.md §13), in English or 
   ```` ```luau ```` block yet.
 * **Switched off** on this device in Settings → Extensions (`extensions/off`).
 * **Built-ins as pages.** "Edit the code" of the gym, the habits, the flashcards or the AI assistant
-  (Settings → Extensions, the assistant's under AI) writes its source into `Rozszerzenia/Siłownia.md` /
+  (Settings → Extensions; the assistant's in Settings → AI) writes its source into `Rozszerzenia/Siłownia.md` /
   `Rozszerzenia/Nawyki.md` / `Rozszerzenia/Fiszki.md` / `Rozszerzenia/Asystent AI.md` (`Extensions/Gym.md`,
   `Extensions/Habits.md`, `Extensions/Flashcards.md`, `Extensions/AI assistant.md` in an English notebook):
   `zastępuje: silownia` (`nawyki`, `fiszki`, `asystent`), one
   ```` ```luau ```` block per section of the source under its heading. While that page exists and
-  is approved, the built-in runs from it — with its bundled data (`b.data`) — and a change there
+  is approved, the built-in runs from it — with its bundled data (`brulion.data`) — and a change there
   works at once; "Restore" puts the page in the trash and the built-in code runs again. An
   extension page titled like a built-in ("Siłownia", "Gym", "Nawyki", "Habits", "Fiszki",
   "Flashcards", "Asystent AI", "AI assistant") overrides it too, as TiddlyWiki's shadow tiddlers. The built-in's switch still
@@ -2543,7 +2581,7 @@ to use it in another notebook, it is copied there.
 * **Copy to another notebook** (Settings → Extensions, the row's copy button) lists the notebooks
   this device knows (the recent ones of "Switch notebook", not the documentation) and writes the
   page into the chosen one at the same path (`Rozszerzenia/Licznik słów.md`), with the extension
-  pages its code requires (`b.require` with the name written out, and theirs). The copy is
+  pages its code requires (`brulion.require` with the name written out, and theirs). The copy is
   **approved there on this device** (the user chose to run that code; the hashes and the code go
   into that notebook's device state, `extensions::approveInStore`): it runs as soon as that
   notebook is opened here. Other devices of that notebook approve it as code from elsewhere.
@@ -2566,7 +2604,7 @@ tools (docs/CLI.md "Extensions"), without the app:
 |---|---|
 | read this reference, or a part of it | `extension docs`, `extension docs views` |
 | see what there is, learn from a built-in | `extension list`, `extension show silownia` |
-| try code over the notebook | `extension eval 'b.query("type:tasks status:open").total'` |
+| try code over the notebook | `extension eval 'brulion.query("type:tasks status:open").total'` |
 | check a page text before writing it | `extension check "Word count" --stdin` — the error with the page's `line` |
 | write the page | `extension write "Word count" --code … --description … --permissions write` (or `--content`, the whole page); replacing one needs `--expect-hash` |
 | see what changed since it was approved here | `extension diff "Word count"` — the code against the version approved on this device |
@@ -2576,7 +2614,7 @@ tools (docs/CLI.md "Extensions"), without the app:
 
 Every check and run is a fresh engine with the limits below, over the notebook as it is, and
 **writes nothing**: `NotebookHost`'s dry run (`Options::dryRun`) computes each write with the same
-edits and returns it as a diff; `b.ai` gets an error; `print` comes back as `printed`. The page
+edits and returns it as a diff; `brulion.ai` gets an error; `print` comes back as `printed`. The page
 `extension write` makes is code "changed elsewhere": it runs in the app only once the user approves
 it there, like code from a sync — the command line never approves anything.
 
@@ -2592,7 +2630,7 @@ result in a screenshot, and go on. It reaches the app through the remote control
 
 | To … | `brulion-cli` (MCP tool `brulion_app_…`) |
 |---|---|
-| run Luau in the app's engine, as the console does | `app eval 'b.app.state().view'`, `--extension <id>` in an extension's environment |
+| run Luau in the app's engine, as the console does | `app eval 'brulion.app.state().view'`, `--extension <id>` in an extension's environment |
 | load an extension for this run of the app | `app load word-count --file wc.luau --title "Word count" --permissions write,app` |
 | take it out again (its page or built-in runs again) | `app unload word-count` |
 | see every extension, its state and errors | `app extensions` |
@@ -2614,7 +2652,7 @@ result in a screenshot, and go on. It reaches the app through the remote control
   as any code from elsewhere.
 * **Evaluations** (`eval`) run in the console's environment (its globals stay for the next one),
   with the console's permissions; what the code prints comes back with its value, and the line in
-  the console shows the user what the agent ran. They cannot wait: a question or `b.ai` there is an
+  the console shows the user what the agent ran. They cannot wait: a question or `brulion.ai` there is an
   error.
 * **Visible and reversible.** Every live change — a setting, a theme, live code, a property — is in
   a journal with what was there before. While there is one, the top bar shows **Live** with the
@@ -2624,25 +2662,25 @@ result in a screenshot, and go on. It reaches the app through the remote control
 ## The Luau console
 
 The palette's "Luau console" (route `console`): a line of Luau runs in an environment of its own
-with the notebook's `b` and the permissions to write and to use AI (what is typed there is the
-user's own). An expression shows its value (`b.today()`, `#b.pages({})`; tables as Luau literals),
+with the notebook's `brulion` and the permissions to write and to use AI (what is typed there is the
+user's own). An expression shows its value (`brulion.today()`, `#brulion.pages({})`; tables as Luau literals),
 statements run, globals stay for the next line (Emacs' `ielm`); Up / Down go through the history.
-Below, as in Emacs' `*Messages*`: what extensions `print()` and `b.log`, their errors with lines,
+Below, as in Emacs' `*Messages*`: what extensions `print()` and `brulion.log`, their errors with lines,
 "loaded again". "Run Luau block" (the palette, in the editor) evaluates the ```` ```luau ```` block
 under the caret there — a block of any page, with the page's line numbers in errors — and shows the
 result as a message too (Emacs' `C-x C-e`). Code typed in the console may register commands and
-views (`b.command` …) until the extensions are reloaded; it cannot see an extension's variables.
+views (`brulion.command` …) until the extensions are reloaded; it cannot see an extension's variables.
 
 ```text
-> b.today()
+> brulion.today()
 2026-11-13
-> #b.pages()
+> #brulion.pages()
 214
-> b.page("Home").tags
+> brulion.page("Home").tags
 {"project"}
-> for _, t in b.query("type:tasks status:open due:today").items do print(t.page, t.text) end
+> for _, t in brulion.query("type:tasks status:open due:today").items do print(t.page, t.text) end
 Home	Pay the rent 📅 2026-11-13
-> rent = b.search("rent")[1]
+> rent = brulion.search("rent")[1]
 > rent.page .. ":" .. rent.line
 Home:7
 ```
@@ -2655,16 +2693,16 @@ Home:7
 | "new or changed elsewhere" after every sync | The code was changed on another device: each device approves what it runs. Text around the code never asks again |
 | It asks for approval after I added `permissions` | More permissions are a new approval, also on the device that wrote them |
 | `permission denied: write` | `permissions: [write]` is missing in the page's properties (frontmatter or a `permissions::` line), or misspelt: Settings → Extensions shows "May: change notes" when it is understood |
-| `attempt to index nil with …` | Something was not there: `b.read`, `b.page` and `ctx.block` are `nil` for what does not exist, a block has no `task` when it is no task, `ctx.page` is `""` outside a page |
+| `attempt to index nil with …` | Something was not there: `brulion.read`, `brulion.page` and `ctx.block` are `nil` for what does not exist, a block has no `task` when it is no task, `ctx.page` is `""` outside a page |
 | `stale:` | The line changed after it was read. In a view, pass `ref` and `text` in the control's `args`; in a command, read the block again |
-| A check or a stepper does not show | They are drawn inside `b.ui.row` only |
-| "The view could not be drawn: … returned nothing" | `render` ended without `return`, or returned a text: return `b.ui.column({ … })` |
+| A check or a stepper does not show | They are drawn inside `brulion.ui.row` only |
+| "The view could not be drawn: … returned nothing" | `render` ended without `return`, or returned a text: return `brulion.ui.column({ … })` |
 | The view shows old numbers | `render` reads variables a hook or a command filled: read the notebook in `render` instead |
-| Polish letters sort or match wrongly | `table.sort`, `%a` and `string.lower` are ASCII: `b.sorted`, `b.fold`, `utf8.len` |
-| "The extension took too long" | One call has 2 s. Ask the index for less (`b.query` with filters and a limit instead of reading every page), do not read long text with backtracking patterns |
+| Polish letters sort or match wrongly | `table.sort`, `%a` and `string.lower` are ASCII: `brulion.sorted`, `brulion.fold`, `utf8.len` |
+| "The extension took too long" | One call has 2 s. Ask the index for less (`brulion.query` with filters and a limit instead of reading every page), do not read long text with backtracking patterns |
 | Nothing is printed | `print` writes to the Luau console (the palette), not to a message; a command's message is the text it returns |
-| A variable is gone | Variables live until the code is loaded again — every save of the page. Keep what must stay in a note (or in a setting: `b.setSetting`) |
-| "waits for approval" from `b.require` | The page of shared code changed on another device (or is new): read it and run it (Settings → Extensions); the extensions using it load again by themselves |
+| A variable is gone | Variables live until the code is loaded again — every save of the page. Keep what must stay in a note (or in a setting: `brulion.setSetting`) |
+| "waits for approval" from `brulion.require` | The page of shared code changed on another device (or is new): read it and run it (Settings → Extensions); the extensions using it load again by themselves |
 | A hook writes the same line twice | Both devices' hooks answered: the second heard the first one's write through the sync. Skip `e.source == "sync"` |
 | The command's shortcut does nothing | Settings → Keyboard shortcuts shows whose it is: the app's own commands and earlier ones win; give it another there |
 
@@ -2677,35 +2715,35 @@ Home:7
 | A view | 2000 lines, 24 controls in a row, 32 levels of columns |
 | A macro | 250 ms a call (two timeouts in a row: not run again until the extension loads again), 32 pieces and 400 characters; 200 macros and 2 s of calls per note and round of changes; 256 macros (and as many template variables) per extension |
 | A template variable | 1 s a call, 20 000 characters |
-| `b.blocks` | 20 000 blocks |
-| `b.search` / `b.query` | 200 hits / 1000 items |
-| `b.sorted` | 100 000 texts |
-| `b.log`, `print` | 4000 characters a line |
-| `b.timer` | 1 … 86 400 s; a label of 100 characters, a message of 300 (cut, one line); one timer per extension |
-| `b.notify` | a text of 1000 characters, a title of 80 (cut, one line); the app's 10 an hour from one extension |
-| Questions | a prompt's first line 300 characters, under it 200 lines and 10 000 characters (cut, "…"); `b.choose` 500 options of 500 characters, `b.form` 50 fields (more: an error); a label 200 characters, a text field's value 10 000 |
-| `b.settings` | 32 settings, a text of 4000 characters, 64 KB of values per extension (on this device) |
-| `b.require` | 16 pages deep; only extension pages approved and on here; a cycle is an error |
+| `brulion.blocks` | 20 000 blocks |
+| `brulion.search` / `brulion.query` | 200 hits / 1000 items |
+| `brulion.sorted` | 100 000 texts |
+| `brulion.log`, `print` | 4000 characters a line |
+| `brulion.timer` | 1 … 86 400 s; a label of 100 characters, a message of 300 (cut, one line); one timer per extension |
+| `brulion.notify` | a text of 1000 characters, a title of 80 (cut, one line); the app's 10 an hour from one extension |
+| Questions | a prompt's first line 300 characters, under it 200 lines and 10 000 characters (cut, "…"); `brulion.choose` 500 options of 500 characters, `brulion.form` 50 fields (more: an error); a label 200 characters, a text field's value 10 000 |
+| `brulion.settings` | 32 settings, a text of 4000 characters, 64 KB of values per extension (on this device) |
+| `brulion.require` | 16 pages deep; only extension pages approved and on here; a cycle is an error |
 | `ctx.selection` | 200 000 characters |
-| `b.ai` | 200 000 characters and 8 pictures a request, 64 tools, 5 minutes an answer; on the device also the model's context (a longer request is cut) and 2 048 tokens an answer |
+| `brulion.ai` | 200 000 characters and 8 pictures a request, 64 tools, 5 minutes an answer; on the device also the model's context (a longer request is cut) and 2 048 tokens an answer |
 | Hooks | 256 in all; three failures in a row take one off; hooks answering hooks end after four rounds; 200 `"task"` events of one burst |
 | Values crossing | 64 levels of nesting |
-| `b.app` | an item's label 100 characters (one line), tooltip 300, `insert` 20 000; 16 items of one extension in a slot, 64 in all (the bottom navigation 2 in all, the keyboard's toolbar and the share dialogs 4 of one extension, 8 in all); 200 theme tokens per extension; a toast's text 300 characters (cut) |
+| `brulion.app` | an item's label 100 characters (one line), tooltip 300, `insert` 20 000; 16 items of one extension in a slot, 64 in all (the bottom navigation 2 in all, the keyboard's toolbar and the share dialogs 4 of one extension, 8 in all); 200 theme tokens per extension; a toast's text 300 characters (cut) |
 
 * One VM per notebook (made again when the language changes or on "Reload extensions"; an extension
   page that changes is loaded again alone). Every extension has an environment of its own (its
-  globals) whose reads fall through to the frozen standard library, and its own read-only `b`; the
+  globals) whose reads fall through to the frozen standard library, and its own read-only `brulion`; the
   library tables, the string metatable and the globals are read-only (`luaL_sandbox`). Nothing
-  reaches files, the network, processes or the environment (`b.ai` goes to the model the device's
-  settings name; a view's `b.ui.pictures` from the internet are fetched by the app as a note's
+  reaches files, the network, processes or the environment (`brulion.ai` goes to the model the device's
+  settings name; a view's `brulion.ui.pictures` from the internet are fetched by the app as a note's
   pictures are — once the user allows it, never from this device's or its private network's
   hosts without "Show", and the script never sees their bytes): Luau's library has no `io`,
   `os.execute`, `require`, `load`, `string.dump`; `print` goes to the event log. Brulion compiles
   the source itself — scripts never see a compiler or a bytecode loader.
-* **Notes only**: `b.write` and `b.appendToPage` make and change pages (`.md` files; a name's
-  leading dots and `..` are taken out), `b.appendToJournal` writes daily notes, and `b.replaceBlock`,
-  `b.insertBlock`, `b.removeBlock`, `b.setTask` and `b.setProperty` take only the ref of a line of a
-  note the index knows. `b.attachments` lists the other files' paths and reads none of them. No function reads or writes another file of the
+* **Notes only**: `brulion.write` and `brulion.appendToPage` make and change pages (`.md` files; a name's
+  leading dots and `..` are taken out), `brulion.appendToJournal` writes daily notes, and `brulion.replaceBlock`,
+  `brulion.insertBlock`, `brulion.removeBlock`, `brulion.setTask` and `brulion.setProperty` take only the ref of a line of a
+  note the index knows. `brulion.attachments` lists the other files' paths and reads none of them. No function reads or writes another file of the
   notebook's folder — `.git/config`, `.brulion/config.json`, `.obsidian/`, the attachments —
   whatever text a script passes as a name or a ref (`tst_extensions_host`: `refsNameNotesOnly`).
 * **Time**: 2 s per call (and per resume and load). The VM's interrupt callback runs on the
@@ -2716,12 +2754,12 @@ Home:7
 * **Memory**: 64 MB through the allocator; a refused allocation ends the call (sticky, not
   catchable either). After either limit the VM stays usable.
 * **Errors** name the extension and the line (`silownia:412: …`, a traceback); errors of the host's
-  functions too (`b.replaceBlock: stale: …`).
+  functions too (`brulion.replaceBlock: stale: …`).
 * **The browser too.** The same hostile extensions — loops for ever, in `pcall`, in an error
   handler, a coroutine or a sort's comparator, backtracking patterns, a plain search for ever,
   memory eaten, endless recursion, a module that never ends, modules in a cycle, a megabyte of
   question, thousands of options or fields, a long timer label, a look for a way out, writes to the
-  library and to `b` — end as these limits say, in time, the engine working afterwards, on the
+  library and to `brulion` — end as these limits say, in time, the engine working afterwards, on the
   desktop (`tst_extensions_hostile`) and in the browser build, single-threaded with JavaScript's
   clock (CI's smoke test in Chrome: `scripts/wasm-smoke.mjs --extensions`, `?selftest=extensions`,
   `extensions::hostileSelfTest`), and in real browser windows: Chromium 158 (`--headed`) and
@@ -2741,26 +2779,26 @@ Home:7
 | Where | What |
 |---|---|
 | `3rdparty/luau` | Luau 0.743: the VM and the compiler, and the type checker (Analysis, Config: `brulion_luau_analysis`, with `BRULION_LUAU_CHECK`); patched (see its CMakeLists.txt): the plain `string.find` honours the time limit; numbers are read and written with `.` whatever the C locale (Qt sets it from the environment — with a Polish locale Luau's own `strtod` rejected `82.5`) |
-| `src/core/extensions/engine.h` | `Engine`: one VM; extensions, their commands and views; calls, questions, limits; the UI items and themes of `b.app` (`contributions()`, `themes()`, `appRevision()`) |
-| `src/core/extensions/appapi.h` | `b.app`'s checks: the theme's tokens (`themeTokens()`, `themeLayerFrom()`, `mergedTheme()`), the slots and their items (`contributionSlots()`, `contributionLimits()`, `contributionFrom()`), the operations the host answers (`appOperations()`, `isAppChange()`) |
+| `src/core/extensions/engine.h` | `Engine`: one VM; extensions, their commands and views; calls, questions, limits; the UI items and themes of `brulion.app` (`contributions()`, `themes()`, `appRevision()`) |
+| `src/core/extensions/appapi.h` | `brulion.app`'s checks: the theme's tokens (`themeTokens()`, `themeLayerFrom()`, `mergedTheme()`), the slots and their items (`contributionSlots()`, `contributionLimits()`, `contributionFrom()`), the operations the host answers (`appOperations()`, `isAppChange()`) |
 | `src/core/extensions/host.h` | `Host`: what an extension may ask of the app (blocks and pages by tag and property, a query from an offset, attachments, the revision, writes — a page, a journal, a block's line, status and property, blocks inserted and removed —, today and now, the week's first day, languages, the timer, notifications (`NotifySpec`), the log) |
 | `src/core/extensions/notebookhost.h` | `NotebookHost`: the Host over a `Vault` and its `VaultIndex` — blocks from the index, content-preserving writes (`blockedit.h`, `notebook/journals.h`, `notebook/pages.h`, `markdown::setTaskStatus`), every ref resolved the same way (`resolveRef`: a note's line, stale when changed); a dry run that only computes them (`brulion-cli extension …`, `brulion-cli habit …`) |
-| `src/core/extensions/blockedit.h` | the pure edits behind the writes: a block's line replaced, lines inserted around a block or under it, a block removed, a property set, a line replaced, inserted or removed as written (`b.replaceLine` …); `plainWords` (a block's `plain`, `b.plain`) |
-| `src/core/extensions/sandbox.h` | `checkExtension()`, `checkExtensionPage()`: an extension loaded in an engine of its own over a dry-run `NotebookHost` — `b.checkExtension`, `brulion-cli extension check / write` |
-| `src/core/extensions/typecheck.h` | Luau's type checker over an extension's code against `builtin/b.d.luau` (`typeCheck`: warnings with the page's lines; `typecheck_none.cpp` in a build without it) |
+| `src/core/extensions/blockedit.h` | the pure edits behind the writes: a block's line replaced, lines inserted around a block or under it, a block removed, a property set, a line replaced, inserted or removed as written (`brulion.replaceLine` …); `plainWords` (a block's `plain`, `brulion.plain`) |
+| `src/core/extensions/sandbox.h` | `checkExtension()`, `checkExtensionPage()`: an extension loaded in an engine of its own over a dry-run `NotebookHost` — `brulion.checkExtension`, `brulion-cli extension check / write` |
+| `src/core/extensions/typecheck.h` | Luau's type checker over an extension's code against `builtin/brulion.d.luau` (`typeCheck`: warnings with the page's lines; `typecheck_none.cpp` in a build without it) |
 | `src/core/extensions/selftest.h` | hostile extensions against the engine where it runs (`hostileSelfTest`: the tests and the browser's `?selftest=extensions`) |
 | `src/core/extensions/events.h` | what the hooks hear of a burst of changes: `ChangeBatch` (each extension's `"change"`, `"task"` and `"journal"` events — never its own writes, a chain of hooks cut after `kMaxDepth` rounds), a note's tasks and the tasks whose status changed (`taskStates`, `changedTasks`), where a change came from (`Origin`) |
 | `src/core/extensions/share.h` | an extension copied into another notebook with the pages it requires (`copyExtension`, `requiredNames`), an approval written into a notebook's device state (`approveInStore`, `approvedCode`) |
-| `src/core/extensions/builtin.h` | the built-in extensions (resources `:/extensions/…`: `silownia.luau` with `exercises.json`, `nawyki.luau`, `fiszki.luau`, `asystent.luau`), `builtinFor()`: which one a page overrides; their data are `DataFile`s (`engine.h`): named, read when `b.data` first asks |
+| `src/core/extensions/builtin.h` | the built-in extensions (resources `:/extensions/…`: `silownia.luau` with `exercises.json`, `nawyki.luau`, `fiszki.luau`, `asystent.luau`), `builtinFor()`: which one a page overrides; their data are `DataFile`s (`engine.h`): named, read when `brulion.data` first asks |
 | `src/cli/commands_habits.cpp` | `brulion-cli habit list / set / tick / skip`: `nawyki`'s commands `list` and `set` over a dry-run `NotebookHost`, the write it computed applied through the command line's own edit (its lock, `--dry-run`, `--diff`, hashes, exit codes) |
 | `src/cli/commands_cards.cpp` | `brulion-cli card list / due / show / review / stats`: `fiszki`'s commands the same way — a grade's writes (the card's note, the review log) each through the command line's edit |
-| `src/core/ai/ai.h` | AI for `b.ai`: the request from a script's table (pictures through an `ai::ImageLoader`), the HTTP requests of Anthropic's Messages API and of OpenAI-compatible chat APIs, reading their answers and errors; `ai::Client` over `sync::HttpTransport`, the provider "local" handed to an `ai::LocalBackend` |
+| `src/core/ai/ai.h` | AI for `brulion.ai`: the request from a script's table (pictures through an `ai::ImageLoader`), the HTTP requests of Anthropic's Messages API and of OpenAI-compatible chat APIs, reading their answers and errors; `ai::Client` over `sync::HttpTransport`, the provider "local" handed to an `ai::LocalBackend` |
 | `src/core/ai/local.h`, `localfiles.h`, `localrunner.h` | the model on the device: the models the app knows, LFM3's chat format (a request as pieces of text and control tokens, the answer read back, a long request cut), the models' files (downloads), what runs a model and the plugin with it (`llamarunner.h`: llama.cpp, only in builds with `BRULION_LOCAL_AI`) |
 | `src/app/shell/localai.h` | `AppController.localAi`: the chosen model, its download and removal, requests answered on a worker thread |
 | `src/core/extensions/pageextension.h` | extension pages: which pages are extensions, their id, their code with the page's line numbers, permissions, the hash an approval covers, the diff an approval shows (`codeDiff`, over `sync::diffLines`); the new-extension page and a built-in's source as a page |
-| `src/app/shell/appscripting.h` | `AppScripting` (QML `AppScripting`): `b.app`'s operations over the app (`call()`: the state, the palette, navigation, toasts), the registry of the device settings an extension may change (`settingSpecs()`), the extensions' and live clients' themes merged into `ui::ThemeOverrides` (Theme.qml reads them through `ThemeColors.overrides`: `pickText()`, `pickNumber()`), `activate()` of a UI item, the journal of live changes and `revert()` |
+| `src/app/shell/appscripting.h` | `AppScripting` (QML `AppScripting`): `brulion.app`'s operations over the app (`call()`: the state, the palette, navigation, toasts), the registry of the device settings an extension may change (`settingSpecs()`), the extensions' and live clients' themes merged into `ui::ThemeOverrides` (Theme.qml reads them through `ThemeColors.overrides`: `pickText()`, `pickNumber()`), `activate()` of a UI item, the journal of live changes and `revert()` |
 | `src/app/shell/workspaceapp.cpp` | `WorkspaceExtensions`' part of it: the items of a slot as the shell shows them (`contributions()`), the "route" hooks, live code (`loadLive()`, `unloadLive()`, `evaluateFor()`) |
-| `src/app/shell/workspaceextensions.h` | `WorkspaceExtensions` (QML `Workspace.extensions`): the engine for the open notebook, the built-ins the settings switch on, the extension pages and their approval on this device (the version read: `approvalReview`, `approveVersion`), reloading a page's code when it or a page it requires changes, hooks and their events (`notesChanging` / `notesChanged` → `ChangeBatch`, "open", "day", "timer"), the console, questions, messages, the extensions' timers, settings, the editor's selection (`offerSelection`), copies to other notebooks; a turn of the AI chat (`runChat`: the conversation's partner — the assistant's `chat` or an extension's chat command —, its answer, failure and `b.status` as signals, its question named by `questionChat`, several turns at once), the app's own requests to the model (`sendAi`: the writing assistant) |
+| `src/app/shell/workspaceextensions.h` | `WorkspaceExtensions` (QML `Workspace.extensions`): the engine for the open notebook, the built-ins the settings switch on, the extension pages and their approval on this device (the version read: `approvalReview`, `approveVersion`), reloading a page's code when it or a page it requires changes, hooks and their events (`notesChanging` / `notesChanged` → `ChangeBatch`, "open", "day", "timer"), the console, questions, messages, the extensions' timers, settings, the editor's selection (`offerSelection`), copies to other notebooks; a turn of the AI chat (`runChat`: the conversation's partner — the assistant's `chat` or an extension's chat command —, its answer, failure and `brulion.status` as signals, its question named by `questionChat`, several turns at once), the app's own requests to the model (`sendAi`: the writing assistant) |
 | `src/app/shell/workspacechats.h` | `WorkspaceChats` (QML `Workspace.chats`): the AI chat's conversations as pages (core `chat`), a turn per conversation (`ChatTurn`; the model on the device's line), the partner of each, pictures, the camera and dictation, rename and delete, Stop, Try again (docs/UI.md "AI chat") |
 | `src/app/shell/writingsession.h` | `WritingSession`: the editor's AI assistant — a rewrite, a continuation or a summary through `WorkspaceExtensions::sendAi` (core `writing`; docs/UI.md "AI in the editor") |
 | `src/cli/commands_extensions.cpp` | `brulion-cli extension …` (docs/CLI.md "Extensions"): this reference (bundled), the extension pages and their state on the device, a sandbox for checks and runs, writing a page |
@@ -2773,14 +2811,14 @@ Home:7
 | `qml/shell/ShellMacroDialog.qml` | what a macro's (or a view block's) placeholder offers: run, switch on, the code, why |
 | `qml/views/ConsoleView.qml`, `qml/views/ExtensionRouteView.qml` | the Luau console (route `console`), an extension page's view (route `extension`) |
 | `qml/views/GymView.qml`, `qml/views/HabitsView.qml`, `qml/views/FlashcardsView.qml` | the built-ins' own views (routes `gym`, `habits`, `flashcards`): a header of QML — tabs, a month row, buttons — over `ShellExtensionView` |
-| `qml/shell/ShellExtensionQuestion.qml` | the dialog of `b.ask` / `b.choose` / `b.form` (number and text fields) |
+| `qml/shell/ShellExtensionQuestion.qml` | the dialog of `brulion.ask` / `brulion.choose` / `brulion.form` (number and text fields) |
 | `qml/shell/ShellExtensionApproval.qml` | "Read and run": the code against the version approved before (`BDiffView`), the permissions, the version shown approved (`approvalReview`, `approveVersion`) |
 | `qml/shell/ShellExtensionSettings.qml`, `ShellExtensionCopy.qml`, `ShellTimerBanner.qml` | an extension's settings (`settingsOf`, `setSetting`), "Copy to another notebook" (`copyToNotebook`), the extensions' timers under the top bar (`timers`) |
 
-A call is **recorded** while `Engine::startRecording()` is on: the read functions of `b` note
+A call is **recorded** while `Engine::startRecording()` is on: the read functions of `brulion` note
 what they read (`noteRead`, `noteReadAll`) into `Reads` — what makes a macro computed again.
 
-A new function of `b`: its implementation in `engine.cpp` (a thin `api…` wrapper around an `…Impl`
+A new function of `brulion`: its implementation in `engine.cpp` (a thin `api…` wrapper around an `…Impl`
 that returns before anything is raised), what it needs of the app in `Host` (`host.h`,
 `notebookhost.cpp`, the tests' fake hosts), a test in `tests/core/extensions`, and its line in the
 three references — this document and the documentation notebook's "Extension API" page in both
@@ -2794,14 +2832,14 @@ browser build — and the fastest; its type checker (Analysis, vendored for the 
 
 ## Tests
 
-`tests/core/extensions/tst_extensions_app.cpp`: `b.app` — the theme's tokens and their checks
+`tests/core/extensions/tst_extensions_app.cpp`: `brulion.app` — the theme's tokens and their checks
 (colours, sizes, fonts, both modes, the nearest name in an error, too many), layers merged in their
 order and dropped with their extension, every slot's items and their fields (a misspelt one, two
 actions, an `insert` outside the slash menu, labels made one line, the limits per extension and
 slot — the bottom navigation's, the keyboard toolbar's and the share dialogs' own —, an icon the
 bottom navigation and the keyboard's toolbar need, a share action that only runs a command, the
 same id replaced in its place, the order), the app's operations as the host gets them,
-the permission `app`, what is refused at the top level and in macros, `b.app` read-only, the
+the permission `app`, what is refused at the top level and in macros, `brulion.app` read-only, the
 "route" event, a dry run's notes and a check's report, megabytes and loops of items.
 
 `tests/core/extensions/tst_extensions_flashcards.cpp`: the flashcards (`fiszki.luau`) on a real
@@ -2815,7 +2853,7 @@ review log; `tst_sync_cardmerge` the merge of two devices' reviews (`sync/cardme
 `tests/core/extensions/tst_extensions_macros.cpp`: macros and template variables on a real
 notebook — their meta, the context, what a value shows (escaped, bounded), the time limit, writes
 and questions refused, what a call read, the cache going stale with a note read, a name made, the
-extension loaded again, giving up after timeouts, the per-page bound —, the new nodes of `b.ui`,
+extension loaded again, giving up after timeouts, the per-page bound —, the new nodes of `brulion.ui`,
 panels, hostile extensions; `tests/core/markdown/tst_markdown_macros.cpp` the syntax (what is a
 macro and what stays text: Logseq's macros, template variables, code, comments, escapes, hostile
 input), the renderer's pieces and placeholders, view blocks, macros in a whole note and as
@@ -2832,10 +2870,10 @@ is no extension or not approved, a module that fails or never ends, settings dec
 and refused, timers with their words, what a question may show, the diff of an approval), the type
 checker (`tst_extensions_types`: the mistakes it finds with the page's lines, none in code that works
 — every built-in, sample and documentation example —, the declarations naming every function of
-`b`, hostile code that ends the check in time), hostile extensions (`tst_extensions_hostile`, the
+`brulion`, hostile code that ends the check in time), hostile extensions (`tst_extensions_hostile`, the
 same checks the browser runs: `selftest.h`), block edits, the API added for the habits on a real notebook
 (`tst_extensions_api`: blocks and pages by property, `plain`, `path`, a query's pages, attachments,
-the revision after a write, the date, name and recurrence helpers, `b.appendToPage`, inserting and
+the revision after a write, the date, name and recurrence helpers, `brulion.appendToPage`, inserting and
 removing blocks — the note's line endings and a last line without a break kept —, a task's status
 and a block's properties, stale and forged refs, the permission), extension pages (ids, code with the page's
 lines, fences in lists and in other fences, permissions, the hash, the new-extension page and the
@@ -2852,7 +2890,7 @@ is about, what it says it does), the documentation (`tst_extensions_docs`: every
 ```` ```luau ```` example of this document, of docs/SYNTAX.md and of the documentation notebook's
 pages in every language (English, Polish, German) loads and runs on a real notebook — its commands
 with their questions and the model answered, its views and their actions, its hooks —, every
-language has the same examples, and the references name every function of `b`, of `b.ui` and every hook event), and
+language has the same examples, and the references name every function of `brulion`, of `brulion.ui` and every hook event), and
 **ten sample extensions** (`tests/core/extensions/samples/extensions`: pages as people write them,
 Polish and English — a word count, a task review, a mood log, expenses, a project index kept by
 hooks, a pomodoro timer, an extension that writes extensions, flashcards, a link check, action

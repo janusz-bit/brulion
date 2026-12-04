@@ -1,4 +1,4 @@
-// b.app (docs/EXTENSIONS.md "The app (`b.app`)"): the theme's tokens and their checks, the items an
+// brulion.app (docs/EXTENSIONS.md "The app (`brulion.app`)"): the theme's tokens and their checks, the items an
 // extension puts into the UI (slots, fields, limits, replacing, removing, dropped with the
 // extension), the app's operations as the host sees them (arguments, the permission "app", refused
 // while loading and in macros), the "route" hook, a dry run's notes, hostile input.
@@ -229,7 +229,7 @@ private Q_SLOTS:
     void themeFromLuau()
     {
         QVERIFY(m_engine.load(ext(u"motyw"_s, uR"lua(
-            b.app.theme({ accent = string.char(35) .. "3A7", radius = 10, dark = { bg = string.char(35) .. "0b0d10" } })
+            brulion.app.theme({ accent = string.char(35) .. "3A7", radius = 10, dark = { bg = string.char(35) .. "0b0d10" } })
         )lua"_s))
                         .ok());
         QCOMPARE(m_engine.themes().size(), 1);
@@ -241,34 +241,34 @@ private Q_SLOTS:
         QVERIFY(m_host.changed.contains(u"motyw"_s));
         const int revision = m_engine.appRevision();
         // The same layer again changes nothing; nil takes it away.
-        QVERIFY(eval(u"b.app.theme({ accent = \"#33aa77\", radius = 10, dark = { bg = \"#0b0d10\" } })"_s, u"motyw"_s)
+        QVERIFY(eval(u"brulion.app.theme({ accent = \"#33aa77\", radius = 10, dark = { bg = \"#0b0d10\" } })"_s, u"motyw"_s)
                         .ok());
         QCOMPARE(m_engine.appRevision(), revision);
-        QVERIFY(eval(u"b.app.theme(nil)"_s, u"motyw"_s).ok());
+        QVERIFY(eval(u"brulion.app.theme(nil)"_s, u"motyw"_s).ok());
         QVERIFY(m_engine.themes().isEmpty());
         QVERIFY(m_engine.appRevision() > revision);
     }
 
     void themeErrorsNameTheToken()
     {
-        const Result r = m_engine.load(ext(u"zly"_s, u"b.app.theme({ bgg = \"#000\" })"_s));
+        const Result r = m_engine.load(ext(u"zly"_s, u"brulion.app.theme({ bgg = \"#000\" })"_s));
         QVERIFY(!r.ok());
-        QVERIFY2(r.error.contains(u"b.app.theme: unknown token “bgg” (did you mean “bg”?)"_s), qPrintable(r.error));
+        QVERIFY2(r.error.contains(u"brulion.app.theme: unknown token “bgg” (did you mean “bg”?)"_s), qPrintable(r.error));
         QVERIFY2(r.error.contains(u"zly:1:"_s), qPrintable(r.error));
         QVERIFY(m_engine.themes().isEmpty());
-        const Result notTable = m_engine.load(ext(u"zly"_s, u"b.app.theme(\"dark\")"_s));
+        const Result notTable = m_engine.load(ext(u"zly"_s, u"brulion.app.theme(\"dark\")"_s));
         QVERIFY(!notTable.ok());
         QVERIFY2(notTable.error.contains(u"table of tokens"_s), qPrintable(notTable.error));
     }
 
     void laterThemeWins()
     {
-        QVERIFY(m_engine.load(ext(u"a"_s, u"b.app.theme({ accent = \"#111111\" })"_s)).ok());
-        QVERIFY(m_engine.load(ext(u"b"_s, u"b.app.theme({ accent = \"#222222\" })"_s)).ok());
+        QVERIFY(m_engine.load(ext(u"a"_s, u"brulion.app.theme({ accent = \"#111111\" })"_s)).ok());
+        QVERIFY(m_engine.load(ext(u"b"_s, u"brulion.app.theme({ accent = \"#222222\" })"_s)).ok());
         QCOMPARE(m_engine.themes().size(), 2);
         QCOMPARE(m_engine.themes().last().extension, u"b"_s);
         // Setting again moves it last: whoever set it last wins.
-        QVERIFY(eval(u"b.app.theme({ accent = \"#333333\" })"_s, u"a"_s).ok());
+        QVERIFY(eval(u"brulion.app.theme({ accent = \"#333333\" })"_s, u"a"_s).ok());
         QCOMPARE(m_engine.themes().last().extension, u"a"_s);
         QList<ThemeLayer> layers;
         for (const ThemeInfo &t : m_engine.themes())
@@ -451,11 +451,11 @@ private Q_SLOTS:
     void contributeFromLuau()
     {
         QVERIFY(m_engine.load(ext(u"gym"_s, uR"lua(
-            b.command("start", function(ctx) return "go" end, { label = "Start" })
-            b.view("today", function(params) return b.ui.text("Dziś") end)
-            b.app.contribute("toolbar", { id = "gym", icon = "dumbbell", label = "Siłownia", view = "today" })
-            b.app.contribute("statusbar", { id = "sets", label = "3 serie", tone = "success", command = "start" })
-            b.app.contribute("slash", { id = "set", label = "Seria", insert = "- Przysiad 3×5 100 kg" })
+            brulion.command("start", function(ctx) return "go" end, { label = "Start" })
+            brulion.view("today", function(params) return brulion.ui.text("Dziś") end)
+            brulion.app.contribute("toolbar", { id = "gym", icon = "dumbbell", label = "Siłownia", view = "today" })
+            brulion.app.contribute("statusbar", { id = "sets", label = "3 serie", tone = "success", command = "start" })
+            brulion.app.contribute("slash", { id = "set", label = "Seria", insert = "- Przysiad 3×5 100 kg" })
         )lua"_s))
                         .ok());
         QCOMPARE(m_engine.contributions().size(), 3);
@@ -465,22 +465,22 @@ private Q_SLOTS:
         QCOMPARE(c.label, u"Siłownia"_s);
         QCOMPARE(c.view, u"today"_s);
         // The same id replaces the item in its place (a status bar's counter).
-        QVERIFY(eval(u"b.app.contribute(\"statusbar\", { id = \"sets\", label = \"4 serie\", command = \"start\" })"_s,
+        QVERIFY(eval(u"brulion.app.contribute(\"statusbar\", { id = \"sets\", label = \"4 serie\", command = \"start\" })"_s,
                      u"gym"_s)
                         .ok());
         QCOMPARE(m_engine.contributions(u"statusbar"_s).size(), 1);
         QCOMPARE(m_engine.contributions(u"statusbar"_s).first().label, u"4 serie"_s);
         // Read back as tables.
-        const Result list = eval(u"return b.app.contributions(\"statusbar\")"_s, u"gym"_s);
+        const Result list = eval(u"return brulion.app.contributions(\"statusbar\")"_s, u"gym"_s);
         QVERIFY2(list.ok(), qPrintable(list.error));
         QCOMPARE(list.value.toList().first().toMap().value(u"label"_s).toString(), u"4 serie"_s);
         QCOMPARE(list.value.toList().first().toMap().value(u"extension"_s).toString(), u"gym"_s);
         // Removed one by one, or a whole slot.
-        const Result removed = eval(u"return b.app.remove(\"toolbar\", \"gym\")"_s, u"gym"_s);
+        const Result removed = eval(u"return brulion.app.remove(\"toolbar\", \"gym\")"_s, u"gym"_s);
         QVERIFY(removed.ok() && removed.value.toBool());
-        const Result again = eval(u"return b.app.remove(\"toolbar\", \"gym\")"_s, u"gym"_s);
+        const Result again = eval(u"return brulion.app.remove(\"toolbar\", \"gym\")"_s, u"gym"_s);
         QVERIFY(again.ok() && !again.value.toBool());
-        QVERIFY(eval(u"b.app.remove(\"slash\")"_s, u"gym"_s).ok());
+        QVERIFY(eval(u"brulion.app.remove(\"slash\")"_s, u"gym"_s).ok());
         QCOMPARE(m_engine.contributions().size(), 1);
         // The extension goes: so do its items.
         m_engine.unload(u"gym"_s);
@@ -491,16 +491,16 @@ private Q_SLOTS:
     {
         // At the top level a command may come later; afterwards it must exist.
         QVERIFY(m_engine.load(ext(u"x"_s, uR"lua(
-            b.app.contribute("toolbar", { id = "a", label = "A", command = "later" })
-            b.command("later", function() end)
+            brulion.app.contribute("toolbar", { id = "a", label = "A", command = "later" })
+            brulion.command("later", function() end)
         )lua"_s))
                         .ok());
         const Result r =
-                eval(u"b.app.contribute(\"toolbar\", { id = \"b\", label = \"B\", command = \"missing\" })"_s, u"x"_s);
+                eval(u"brulion.app.contribute(\"toolbar\", { id = \"b\", label = \"B\", command = \"missing\" })"_s, u"x"_s);
         QVERIFY(!r.ok());
         QVERIFY2(r.error.contains(u"has no command “missing”"_s), qPrintable(r.error));
         const Result v =
-                eval(u"b.app.contribute(\"toolbar\", { id = \"b\", label = \"B\", view = \"missing\" })"_s, u"x"_s);
+                eval(u"brulion.app.contribute(\"toolbar\", { id = \"b\", label = \"B\", view = \"missing\" })"_s, u"x"_s);
         QVERIFY(!v.ok());
         QVERIFY2(v.error.contains(u"has no view “missing”"_s), qPrintable(v.error));
     }
@@ -508,9 +508,9 @@ private Q_SLOTS:
     void itemsAreOrdered()
     {
         QVERIFY(m_engine.load(ext(u"x"_s, uR"lua(
-            b.app.contribute("sidebar", { id = "c", label = "C", page = "C" })
-            b.app.contribute("sidebar", { id = "a", label = "A", page = "A", order = -1 })
-            b.app.contribute("sidebar", { id = "b", label = "B", page = "B" })
+            brulion.app.contribute("sidebar", { id = "c", label = "C", page = "C" })
+            brulion.app.contribute("sidebar", { id = "a", label = "A", page = "A", order = -1 })
+            brulion.app.contribute("sidebar", { id = "b", label = "B", page = "B" })
         )lua"_s))
                         .ok());
         QStringList ids;
@@ -523,7 +523,7 @@ private Q_SLOTS:
     {
         const Result r = m_engine.load(ext(u"x"_s, uR"lua(
             for i = 1, 17 do
-                b.app.contribute("toolbar", { id = "b" .. i, label = "B" .. i, run = "go.calendar" })
+                brulion.app.contribute("toolbar", { id = "b" .. i, label = "B" .. i, run = "go.calendar" })
             end
         )lua"_s));
         QVERIFY(!r.ok());
@@ -532,11 +532,11 @@ private Q_SLOTS:
         // Four extensions of 16 fill a slot.
         for (int e = 0; e < 4; ++e)
             QVERIFY(m_engine.load(ext(u"e%1"_s.arg(e), uR"lua(
-                for i = 1, 16 do b.app.contribute("statusbar", { id = "s" .. i, label = "S" }) end
+                for i = 1, 16 do brulion.app.contribute("statusbar", { id = "s" .. i, label = "S" }) end
             )lua"_s))
                             .ok());
         const Result full =
-                m_engine.load(ext(u"e4"_s, u"b.app.contribute(\"statusbar\", { id = \"s\", label = \"S\" })"_s));
+                m_engine.load(ext(u"e4"_s, u"brulion.app.contribute(\"statusbar\", { id = \"s\", label = \"S\" })"_s));
         QVERIFY(!full.ok());
         QVERIFY2(full.error.contains(u"is full"_s), qPrintable(full.error));
     }
@@ -560,10 +560,10 @@ private Q_SLOTS:
         QCOMPARE(contributionLimits(slot).perExtension, perExtension);
         QCOMPARE(contributionLimits(slot).all, all);
         QVERIFY(isContributionSlot(slot));
-        const QString item = u"b.app.contribute(\"%1\", { id = \"p\" .. i, label = \"Przycisk \" .. i, "
+        const QString item = u"brulion.app.contribute(\"%1\", { id = \"p\" .. i, label = \"Przycisk \" .. i, "
                              "icon = \"flame\", command = \"klik\" })"_s.arg(slot);
         const auto code = [&](int count) {
-            return u"b.command(\"klik\", function(ctx) end)\nfor i = 1, %1 do %2 end\n"_s.arg(count).arg(item);
+            return u"brulion.command(\"klik\", function(ctx) end)\nfor i = 1, %1 do %2 end\n"_s.arg(count).arg(item);
         };
         // One more than an extension may have: the load fails, nothing is kept.
         const Result over = m_engine.load(ext(u"x"_s, code(perExtension + 1)));
@@ -580,14 +580,14 @@ private Q_SLOTS:
         QVERIFY(!full.ok());
         QVERIFY2(full.error.contains(u"“%1” is full (%2 items"_s.arg(slot).arg(all)), qPrintable(full.error));
         // The same id again replaces its item, also in a full slot.
-        QVERIFY(eval(u"b.app.contribute(\"%1\", { id = \"p1\", label = \"Nowa etykieta\", icon = \"flame\", "
+        QVERIFY(eval(u"brulion.app.contribute(\"%1\", { id = \"p1\", label = \"Nowa etykieta\", icon = \"flame\", "
                      "command = \"klik\" })"_s.arg(slot),
                      u"e0"_s)
                         .ok());
         QCOMPARE(m_engine.contributions(slot).size(), all);
         QCOMPARE(m_engine.contributions(slot).first().label, u"Nowa etykieta"_s);
         // Removed, there is room again; an extension unloaded takes its items along.
-        const Result removed = eval(u"return b.app.remove(\"%1\")"_s.arg(slot), u"e0"_s);
+        const Result removed = eval(u"return brulion.app.remove(\"%1\")"_s.arg(slot), u"e0"_s);
         QVERIFY(removed.ok() && removed.value.toBool());
         QCOMPARE(m_engine.contributions(slot).size(), all - perExtension);
         QVERIFY(m_engine.load(ext(u"pelny"_s, code(1))).ok());
@@ -600,23 +600,23 @@ private Q_SLOTS:
     void newSlotsFromLuau()
     {
         QVERIFY(m_engine.load(ext(u"zakladki"_s, uR"lua(
-            b.command("zapisz", function(ctx) return ctx.shared and ctx.shared.text or "" end, { label = "Zapisz" })
-            b.view("spis", function(params) return b.ui.text("Spis") end)
-            b.app.contribute("tabMenu", { id = "karta", label = "Kopiuj nazwę karty", command = "zapisz" })
-            b.app.contribute("folderMenu", { id = "spis", label = "Spis folderu", icon = "list", view = "spis" })
-            b.app.contribute("bottomNav", { id = "spis", label = "Spis", icon = "list", view = "spis" })
-            b.app.contribute("keyboardToolbar", { id = "zapisz", label = "Zapisz blok", icon = "bookmark", command = "zapisz" })
-            b.app.contribute("share", { id = "zapisz", label = "Zapisz jako zakładkę", icon = "bookmark", command = "zapisz" })
+            brulion.command("zapisz", function(ctx) return ctx.shared and ctx.shared.text or "" end, { label = "Zapisz" })
+            brulion.view("spis", function(params) return brulion.ui.text("Spis") end)
+            brulion.app.contribute("tabMenu", { id = "karta", label = "Kopiuj nazwę karty", command = "zapisz" })
+            brulion.app.contribute("folderMenu", { id = "spis", label = "Spis folderu", icon = "list", view = "spis" })
+            brulion.app.contribute("bottomNav", { id = "spis", label = "Spis", icon = "list", view = "spis" })
+            brulion.app.contribute("keyboardToolbar", { id = "zapisz", label = "Zapisz blok", icon = "bookmark", command = "zapisz" })
+            brulion.app.contribute("share", { id = "zapisz", label = "Zapisz jako zakładkę", icon = "bookmark", command = "zapisz" })
         )lua"_s))
                         .ok());
         for (const QString &slot : {u"tabMenu"_s, u"folderMenu"_s, u"bottomNav"_s, u"keyboardToolbar"_s, u"share"_s}) {
             QCOMPARE(m_engine.contributions(slot).size(), 1);
             QCOMPARE(m_engine.contributions(slot).first().extension, u"zakladki"_s);
         }
-        const Result all = eval(u"return #b.app.contributions()"_s, u"zakladki"_s);
+        const Result all = eval(u"return #brulion.app.contributions()"_s, u"zakladki"_s);
         QVERIFY(all.ok());
         QCOMPARE(all.value.toInt(), 5);
-        const Result one = eval(u"return b.app.contributions(\"share\")[1].label"_s, u"zakladki"_s);
+        const Result one = eval(u"return brulion.app.contributions(\"share\")[1].label"_s, u"zakladki"_s);
         QVERIFY(one.ok());
         QCOMPARE(one.value.toString(), u"Zapisz jako zakładkę"_s);
         // A command gets what the app passes (here as a caller would: ctx.shared).
@@ -629,15 +629,15 @@ private Q_SLOTS:
         QVERIFY2(shared.ok(), qPrintable(shared.error));
         QCOMPARE(shared.value.toString(), u"Zupa z ąćęłńóśźż"_s);
         // A misspelt slot names the right ones; removing from an unknown one is an error too.
-        const Result typo = eval(u"b.app.contribute(\"bottomnav\", { id = \"a\", label = \"A\", icon = \"x\", "
+        const Result typo = eval(u"brulion.app.contribute(\"bottomnav\", { id = \"a\", label = \"A\", icon = \"x\", "
                                  "view = \"spis\" })"_s,
                                  u"zakladki"_s);
         QVERIFY(!typo.ok());
         QVERIFY2(typo.error.contains(u"unknown slot “bottomnav”"_s) && typo.error.contains(u"bottomNav"_s),
                  qPrintable(typo.error));
-        QVERIFY(!eval(u"b.app.remove(\"udostępnij\")"_s, u"zakladki"_s).ok());
+        QVERIFY(!eval(u"brulion.app.remove(\"udostępnij\")"_s, u"zakladki"_s).ok());
         // A share action names its own command: after the top level, a missing one is an error.
-        const Result missing = eval(u"b.app.contribute(\"share\", { id = \"b\", label = \"B\", "
+        const Result missing = eval(u"brulion.app.contribute(\"share\", { id = \"b\", label = \"B\", "
                                     "command = \"brak\" })"_s,
                                     u"zakladki"_s);
         QVERIFY(!missing.ok());
@@ -648,13 +648,13 @@ private Q_SLOTS:
 
     void contributionsOfOthersAreSeen()
     {
-        QVERIFY(m_engine.load(ext(u"a"_s, u"b.app.contribute(\"statusbar\", { id = \"x\", label = \"X\" })"_s)).ok());
-        QVERIFY(m_engine.load(ext(u"b"_s, u"seen = #b.app.contributions()"_s, {})).ok());
+        QVERIFY(m_engine.load(ext(u"a"_s, u"brulion.app.contribute(\"statusbar\", { id = \"x\", label = \"X\" })"_s)).ok());
+        QVERIFY(m_engine.load(ext(u"b"_s, u"seen = #brulion.app.contributions()"_s, {})).ok());
         const Result r = eval(u"return seen"_s, u"b"_s);
         QVERIFY(r.ok());
         QCOMPARE(r.value.toInt(), 1);
         // … but one cannot remove another's.
-        QVERIFY(m_engine.load(ext(u"c"_s, u"gone = b.app.remove(\"statusbar\", \"x\")"_s)).ok());
+        QVERIFY(m_engine.load(ext(u"c"_s, u"gone = brulion.app.remove(\"statusbar\", \"x\")"_s)).ok());
         QCOMPARE(m_engine.contributions().size(), 1);
     }
 
@@ -706,9 +706,9 @@ private Q_SLOTS:
     void inputRulesFromLuau()
     {
         QVERIFY(m_engine.load(ext(u"strzalki"_s, uR"lua(
-            b.app.inputRule({ match = "->", replace = "→" })
-            b.app.inputRule({ match = "<-", replace = "←" })
-            b.app.inputRule({ match = "zolw", replace = "żółw", word = true })
+            brulion.app.inputRule({ match = "->", replace = "→" })
+            brulion.app.inputRule({ match = "<-", replace = "←" })
+            brulion.app.inputRule({ match = "zolw", replace = "żółw", word = true })
         )lua"_s))
                         .ok());
         QCOMPARE(m_engine.inputRules().size(), 3);
@@ -718,39 +718,39 @@ private Q_SLOTS:
         QVERIFY(m_host.changed.contains(u"strzalki"_s));
         const int revision = m_engine.appRevision();
         // The same rule again changes nothing; the same match replaces the rule in its place.
-        QVERIFY(eval(u"b.app.inputRule({ match = \"->\", replace = \"→\" })"_s, u"strzalki"_s).ok());
+        QVERIFY(eval(u"brulion.app.inputRule({ match = \"->\", replace = \"→\" })"_s, u"strzalki"_s).ok());
         QCOMPARE(m_engine.appRevision(), revision);
-        QVERIFY(eval(u"b.app.inputRule({ match = \"->\", replace = \"⇒\" })"_s, u"strzalki"_s).ok());
+        QVERIFY(eval(u"brulion.app.inputRule({ match = \"->\", replace = \"⇒\" })"_s, u"strzalki"_s).ok());
         QCOMPARE(m_engine.inputRules().size(), 3);
         QCOMPARE(m_engine.inputRules().first().replace, u"⇒"_s);
         QVERIFY(m_engine.appRevision() > revision);
         // Listed as tables, with their extension.
         const Result list = eval(
-                u"local r = b.app.inputRules() return r[3].match .. r[3].replace .. tostring(r[3].word) .. r[1].extension"_s,
+                u"local r = brulion.app.inputRules() return r[3].match .. r[3].replace .. tostring(r[3].word) .. r[1].extension"_s,
                 u"strzalki"_s);
         QVERIFY2(list.ok(), qPrintable(list.error));
         QCOMPARE(list.value.toString(), u"zolwżółwtruestrzalki"_s);
         // Taken away one by one, or all of them.
-        const Result removed = eval(u"return b.app.remove(\"inputRule\", \"<-\")"_s, u"strzalki"_s);
+        const Result removed = eval(u"return brulion.app.remove(\"inputRule\", \"<-\")"_s, u"strzalki"_s);
         QVERIFY(removed.ok() && removed.value.toBool());
         QCOMPARE(m_engine.inputRules().size(), 2);
-        const Result again = eval(u"return b.app.remove(\"inputRule\", \"<-\")"_s, u"strzalki"_s);
+        const Result again = eval(u"return brulion.app.remove(\"inputRule\", \"<-\")"_s, u"strzalki"_s);
         QVERIFY(again.ok() && !again.value.toBool());
         // An error names the function and keeps nothing.
-        const Result bad = eval(u"b.app.inputRule({ match = \"\", replace = \"x\" })"_s, u"strzalki"_s);
+        const Result bad = eval(u"brulion.app.inputRule({ match = \"\", replace = \"x\" })"_s, u"strzalki"_s);
         QVERIFY(!bad.ok());
-        QVERIFY2(bad.error.contains(u"b.app.inputRule: an input rule needs “match”"_s), qPrintable(bad.error));
-        const Result notTable = eval(u"b.app.inputRule(\"->\")"_s, u"strzalki"_s);
+        QVERIFY2(bad.error.contains(u"brulion.app.inputRule: an input rule needs “match”"_s), qPrintable(bad.error));
+        const Result notTable = eval(u"brulion.app.inputRule(\"->\")"_s, u"strzalki"_s);
         QVERIFY(!notTable.ok());
         QVERIFY2(notTable.error.contains(u"argument 1 is the rule"_s), qPrintable(notTable.error));
         QCOMPARE(m_engine.inputRules().size(), 2);
         // Loaded again, the old version's rules go first; unloaded, all of them.
-        QVERIFY(m_engine.load(ext(u"strzalki"_s, u"b.app.inputRule({ match = \"(c)\", replace = \"©\" })"_s)).ok());
+        QVERIFY(m_engine.load(ext(u"strzalki"_s, u"brulion.app.inputRule({ match = \"(c)\", replace = \"©\" })"_s)).ok());
         QCOMPARE(m_engine.inputRules().size(), 1);
         QCOMPARE(m_engine.inputRules().first().match, u"(c)"_s);
-        QVERIFY(eval(u"b.app.remove(\"inputRule\")"_s, u"strzalki"_s).ok());
+        QVERIFY(eval(u"brulion.app.remove(\"inputRule\")"_s, u"strzalki"_s).ok());
         QVERIFY(m_engine.inputRules().isEmpty());
-        QVERIFY(eval(u"b.app.inputRule({ match = \"(c)\", replace = \"©\" })"_s, u"strzalki"_s).ok());
+        QVERIFY(eval(u"brulion.app.inputRule({ match = \"(c)\", replace = \"©\" })"_s, u"strzalki"_s).ok());
         m_engine.unload(u"strzalki"_s);
         QVERIFY(m_engine.inputRules().isEmpty());
     }
@@ -758,17 +758,17 @@ private Q_SLOTS:
     void inputRulesHaveLimits()
     {
         const Result r = m_engine.load(ext(u"x"_s, uR"lua(
-            for i = 1, 65 do b.app.inputRule({ match = "r" .. i, replace = "R" }) end
+            for i = 1, 65 do brulion.app.inputRule({ match = "r" .. i, replace = "R" }) end
         )lua"_s));
         QVERIFY(!r.ok());
         QVERIFY2(r.error.contains(u"at most 64 rules of one extension"_s), qPrintable(r.error));
         QVERIFY(m_engine.inputRules().isEmpty());
         for (int e = 0; e < 4; ++e)
             QVERIFY(m_engine.load(ext(u"e%1"_s.arg(e), uR"lua(
-                for i = 1, 64 do b.app.inputRule({ match = "r" .. i, replace = "R" }) end
+                for i = 1, 64 do brulion.app.inputRule({ match = "r" .. i, replace = "R" }) end
             )lua"_s))
                             .ok());
-        const Result full = m_engine.load(ext(u"e4"_s, u"b.app.inputRule({ match = \"q\", replace = \"Q\" })"_s));
+        const Result full = m_engine.load(ext(u"e4"_s, u"brulion.app.inputRule({ match = \"q\", replace = \"Q\" })"_s));
         QVERIFY(!full.ok());
         QVERIFY2(full.error.contains(u"of all extensions"_s), qPrintable(full.error));
     }
@@ -778,15 +778,15 @@ private Q_SLOTS:
         // Thousands of calls with the same match or tag: one rule, one style, the engine fine.
         const Result loop = m_engine.load(ext(u"h"_s, uR"lua(
             for i = 1, 100000 do
-                b.app.inputRule({ match = "->", replace = "→" .. (i % 3) })
-                b.app.tagStyle({ tag = "t", tint = if i % 2 == 0 then "info" else "danger" })
+                brulion.app.inputRule({ match = "->", replace = "→" .. (i % 3) })
+                brulion.app.tagStyle({ tag = "t", tint = if i % 2 == 0 then "info" else "danger" })
             end
         )lua"_s));
         QVERIFY2(loop.ok() || loop.status == Status::Timeout, qPrintable(loop.error));
         QVERIFY(m_engine.inputRules().size() <= 1);
         QVERIFY(m_engine.tagStyles().size() <= 1);
         const Result big =
-                m_engine.load(ext(u"h"_s, u"b.app.inputRule({ match = \"x\", replace = string.rep(\"ą\", 1e6) })"_s));
+                m_engine.load(ext(u"h"_s, u"brulion.app.inputRule({ match = \"x\", replace = string.rep(\"ą\", 1e6) })"_s));
         QVERIFY(!big.ok());
         QVERIFY2(big.error.contains(u"at most 200"_s), qPrintable(big.error));
     }
@@ -860,8 +860,8 @@ private Q_SLOTS:
     void tagStylesFromLuau()
     {
         QVERIFY(m_engine.load(ext(u"kolory"_s, uR"lua(
-            b.app.tagStyle({ tag = "pilne", tint = "danger" })
-            b.app.tagStyle({ tag = "projekt", tint = string.char(35) .. "1f8a80", fill = false })
+            brulion.app.tagStyle({ tag = "pilne", tint = "danger" })
+            brulion.app.tagStyle({ tag = "projekt", tint = string.char(35) .. "1f8a80", fill = false })
         )lua"_s))
                         .ok());
         QCOMPARE(m_engine.tagStyles().size(), 2);
@@ -869,39 +869,39 @@ private Q_SLOTS:
         QCOMPARE(m_engine.tagStyles().last().tint, u"#1f8a80"_s);
         QVERIFY(!m_engine.tagStyles().last().fill);
         // The same tag (any case, with its '#'): replaced, and last now.
-        QVERIFY(eval(u"b.app.tagStyle({ tag = \"#PILNE\", tint = \"warning\" })"_s, u"kolory"_s).ok());
+        QVERIFY(eval(u"brulion.app.tagStyle({ tag = \"#PILNE\", tint = \"warning\" })"_s, u"kolory"_s).ok());
         QCOMPARE(m_engine.tagStyles().size(), 2);
         QCOMPARE(m_engine.tagStyles().last().tint, u"warning"_s);
         QCOMPARE(m_engine.tagStyles().last().tag, u"PILNE"_s);
         // Another extension's style of the tag is declared after it: it wins.
-        QVERIFY(m_engine.load(ext(u"inne"_s, u"b.app.tagStyle({ tag = \"pilne\", tint = \"info\" })"_s)).ok());
+        QVERIFY(m_engine.load(ext(u"inne"_s, u"brulion.app.tagStyle({ tag = \"pilne\", tint = \"info\" })"_s)).ok());
         QCOMPARE(m_engine.tagStyles().last().extension, u"inne"_s);
         const Result list = eval(
-                u"local s = b.app.tagStyles() return #s .. s[1].tag .. s[1].tint .. tostring(s[1].fill)"_s, u"inne"_s);
+                u"local s = brulion.app.tagStyles() return #s .. s[1].tag .. s[1].tint .. tostring(s[1].fill)"_s, u"inne"_s);
         QVERIFY2(list.ok(), qPrintable(list.error));
         QCOMPARE(list.value.toString(), u"3projekt#1f8a80false"_s);
         // Removed by its tag (one cannot remove another's), then by the extension going.
-        const Result removed = eval(u"return b.app.remove(\"tagStyle\", \"#Pilne\")"_s, u"kolory"_s);
+        const Result removed = eval(u"return brulion.app.remove(\"tagStyle\", \"#Pilne\")"_s, u"kolory"_s);
         QVERIFY(removed.ok() && removed.value.toBool());
         QCOMPARE(m_engine.tagStyles().size(), 2);
         m_engine.unload(u"kolory"_s);
         QCOMPARE(m_engine.tagStyles().size(), 1);
         QCOMPARE(m_engine.tagStyles().first().extension, u"inne"_s);
-        const Result bad = eval(u"b.app.tagStyle({ tag = \"pilne\", tint = \"red\" })"_s, u"inne"_s);
+        const Result bad = eval(u"brulion.app.tagStyle({ tag = \"pilne\", tint = \"red\" })"_s, u"inne"_s);
         QVERIFY(!bad.ok());
-        QVERIFY2(bad.error.contains(u"b.app.tagStyle: “tint” is one of"_s), qPrintable(bad.error));
+        QVERIFY2(bad.error.contains(u"brulion.app.tagStyle: “tint” is one of"_s), qPrintable(bad.error));
         QCOMPARE(m_engine.tagStyles().first().tint, u"info"_s);
     }
 
-    // ---- built-in views replaced (b.app.replaceView) -----------------------------------------------
+    // ---- built-in views replaced (brulion.app.replaceView) -----------------------------------------------
 
     void viewsReplaced()
     {
         // Declared at the top level, before its view or after it; a view it lacks is kept, not shown.
         QVERIFY(m_engine.load(ext(u"zadania"_s, uR"lua(
-            b.app.replaceView("tasks", "tablica", { kolumny = 3, nazwa = "Zażółć" })
-            b.view("tablica", function() return b.ui.text("tablica") end)
-            b.app.replaceView("journals", "brak")
+            brulion.app.replaceView("tasks", "tablica", { kolumny = 3, nazwa = "Zażółć" })
+            brulion.view("tablica", function() return brulion.ui.text("tablica") end)
+            brulion.app.replaceView("journals", "brak")
         )lua"_s))
                         .ok());
         QCOMPARE(m_engine.viewReplacements().size(), 2);
@@ -914,37 +914,37 @@ private Q_SLOTS:
         QVERIFY(!m_engine.viewReplacement(u"journals"_s)); // no view "brak": the built-in shows
         QVERIFY(!m_engine.viewReplacement(u"calendar"_s));
         const Result list = eval(
-                u"local r = b.app.replacedViews() return #r .. r[1].extension .. r[1].builtin .. r[1].view .. r[1].params.kolumny"_s,
+                u"local r = brulion.app.replacedViews() return #r .. r[1].extension .. r[1].builtin .. r[1].view .. r[1].params.kolumny"_s,
                 u"zadania"_s);
         QVERIFY2(list.ok(), qPrintable(list.error));
         QCOMPARE(list.value.toString(), u"2zadaniataskstablica3"_s);
         // Declared again: the same entry, its params new.
         const int revision = m_engine.appRevision();
-        QVERIFY(eval(u"b.app.replaceView(\"tasks\", \"tablica\")"_s, u"zadania"_s).ok());
+        QVERIFY(eval(u"brulion.app.replaceView(\"tasks\", \"tablica\")"_s, u"zadania"_s).ok());
         QCOMPARE(m_engine.viewReplacements().size(), 2);
         QVERIFY(m_engine.viewReplacement(u"tasks"_s)->params.isEmpty());
         QVERIFY(m_engine.appRevision() > revision);
         // Once loaded, a view it does not have is an error; so is a view that cannot be replaced.
-        const Result missing = eval(u"b.app.replaceView(\"calendar\", \"nic\")"_s, u"zadania"_s);
+        const Result missing = eval(u"brulion.app.replaceView(\"calendar\", \"nic\")"_s, u"zadania"_s);
         QVERIFY(!missing.ok());
-        QVERIFY2(missing.error.contains(u"b.app.replaceView: the extension has no view “nic”"_s),
+        QVERIFY2(missing.error.contains(u"brulion.app.replaceView: the extension has no view “nic”"_s),
                  qPrintable(missing.error));
-        const Result settings = eval(u"b.app.replaceView(\"settings\", \"tablica\")"_s, u"zadania"_s);
+        const Result settings = eval(u"brulion.app.replaceView(\"settings\", \"tablica\")"_s, u"zadania"_s);
         QVERIFY(!settings.ok());
         QVERIFY2(settings.error.contains(u"“settings” cannot be replaced (one of journals, tasks"_s),
                  qPrintable(settings.error));
-        const Result badParams = eval(u"b.app.replaceView(\"tasks\", \"tablica\", 7)"_s, u"zadania"_s);
+        const Result badParams = eval(u"brulion.app.replaceView(\"tasks\", \"tablica\", 7)"_s, u"zadania"_s);
         QVERIFY(!badParams.ok());
         QVERIFY2(badParams.error.contains(u"argument 3 is the view's params"_s), qPrintable(badParams.error));
         // Another extension's, declared later, wins the view.
         QVERIFY(m_engine.load(ext(u"inne"_s, uR"lua(
-            b.view("lista", function() return b.ui.text("lista") end)
-            b.app.replaceView("tasks", "lista")
+            brulion.view("lista", function() return brulion.ui.text("lista") end)
+            brulion.app.replaceView("tasks", "lista")
         )lua"_s))
                         .ok());
         QCOMPARE(m_engine.viewReplacement(u"tasks"_s)->extension, u"inne"_s);
         // Taken away by the built-in view's name (only one's own), then with its extension.
-        const Result removed = eval(u"return b.app.remove(\"replaceView\", \"tasks\")"_s, u"inne"_s);
+        const Result removed = eval(u"return brulion.app.remove(\"replaceView\", \"tasks\")"_s, u"inne"_s);
         QVERIFY2(removed.ok() && removed.value.toBool(), qPrintable(removed.error));
         QCOMPARE(m_engine.viewReplacement(u"tasks"_s)->extension, u"zadania"_s);
         m_engine.unload(u"zadania"_s);
@@ -952,11 +952,11 @@ private Q_SLOTS:
         QVERIFY(m_engine.viewReplacements().isEmpty());
         // It changes the app: the permission "app".
         const Result denied = m_engine.load(ext(u"bez"_s,
-                                                u"b.view(\"v\", function() return b.ui.text(\"v\") end)\n"
-                                                u"b.app.replaceView(\"tasks\", \"v\")"_s,
+                                                u"brulion.view(\"v\", function() return brulion.ui.text(\"v\") end)\n"
+                                                u"brulion.app.replaceView(\"tasks\", \"v\")"_s,
                                                 {}));
         QVERIFY(!denied.ok());
-        QVERIFY2(denied.error.contains(u"b.app.replaceView"_s), qPrintable(denied.error));
+        QVERIFY2(denied.error.contains(u"brulion.app.replaceView"_s), qPrintable(denied.error));
     }
 
     void viewReplacementsAreChecked_data()
@@ -1012,20 +1012,20 @@ private Q_SLOTS:
     void viewReplacementsTellTheApp()
     {
         // A declaration tells the app; the same one again changes nothing and gives nothing back.
-        QVERIFY(m_engine.load(ext(u"t"_s, u"b.view(\"v\", function() return b.ui.text(\"v\") end)"_s)).ok());
+        QVERIFY(m_engine.load(ext(u"t"_s, u"brulion.view(\"v\", function() return brulion.ui.text(\"v\") end)"_s)).ok());
         m_host.changed.clear();
-        const Result first = eval(u"return b.app.replaceView(\"tasks\", \"v\", { a = 1 })"_s, u"t"_s);
+        const Result first = eval(u"return brulion.app.replaceView(\"tasks\", \"v\", { a = 1 })"_s, u"t"_s);
         QVERIFY2(first.ok(), qPrintable(first.error));
         QVERIFY(!first.value.isValid() || first.value.isNull());
         QCOMPARE(m_host.changed, QStringList{u"t"_s});
         const int revision = m_engine.appRevision();
-        const Result again = eval(u"return b.app.replaceView(\"tasks\", \"v\", { a = 1 })"_s, u"t"_s);
+        const Result again = eval(u"return brulion.app.replaceView(\"tasks\", \"v\", { a = 1 })"_s, u"t"_s);
         QVERIFY2(again.ok(), qPrintable(again.error));
         QVERIFY(!again.value.isValid() || again.value.isNull());
         QCOMPARE(m_engine.appRevision(), revision);
         QCOMPARE(m_host.changed.size(), 1);
         // An item and a replaced view: the extension's unloading drops both and tells the app.
-        QVERIFY(eval(u"b.app.contribute(\"statusbar\", { id = \"s\", label = \"S\" })"_s, u"t"_s).ok());
+        QVERIFY(eval(u"brulion.app.contribute(\"statusbar\", { id = \"s\", label = \"S\" })"_s, u"t"_s).ok());
         const int before = m_engine.appRevision();
         m_engine.unload(u"t"_s);
         QVERIFY(m_engine.appRevision() > before);
@@ -1037,16 +1037,16 @@ private Q_SLOTS:
         // Eight extensions replace the eight views: 64; one more is refused, the 64 stay.
         for (int i = 0; i < 8; ++i)
             QVERIFY(m_engine.load(ext(u"z%1"_s.arg(i), uR"lua(
-                b.view("v", function() return b.ui.text("v") end)
+                brulion.view("v", function() return brulion.ui.text("v") end)
                 for _, name in { "journals", "tasks", "calendar", "habits", "graph", "allPages", "tags", "search" } do
-                    b.app.replaceView(name, "v")
+                    brulion.app.replaceView(name, "v")
                 end
             )lua"_s))
                             .ok());
         QCOMPARE(m_engine.viewReplacements().size(), 64);
         const Result more = m_engine.load(ext(u"jeszcze"_s, uR"lua(
-            b.view("v", function() return b.ui.text("v") end)
-            b.app.replaceView("tasks", "v")
+            brulion.view("v", function() return brulion.ui.text("v") end)
+            brulion.app.replaceView("tasks", "v")
         )lua"_s));
         QVERIFY(!more.ok());
         QVERIFY2(more.error.contains(u"at most 64 views replaced"_s), qPrintable(more.error));
@@ -1056,14 +1056,14 @@ private Q_SLOTS:
     void unloadTellsTheAppWhatItHad_data()
     {
         QTest::addColumn<QString>("code");
-        const QString view = u"b.view(\"v\", function() return b.ui.text(\"v\") end)\n"_s;
-        QTest::newRow("a replaced view alone") << view + u"b.app.replaceView(\"tasks\", \"v\")"_s;
+        const QString view = u"brulion.view(\"v\", function() return brulion.ui.text(\"v\") end)\n"_s;
+        QTest::newRow("a replaced view alone") << view + u"brulion.app.replaceView(\"tasks\", \"v\")"_s;
         QTest::newRow("a theme and a style")
-                << u"b.app.theme({ radius = 9 })\nb.app.tagStyle({ tag = \"a\", tint = \"info\" })"_s;
+                << u"brulion.app.theme({ radius = 9 })\nbrulion.app.tagStyle({ tag = \"a\", tint = \"info\" })"_s;
         QTest::newRow("a rule and a replaced view")
-                << view + u"b.app.inputRule({ match = \"->\", replace = \"→\" })\nb.app.replaceView(\"tasks\", \"v\")"_s;
+                << view + u"brulion.app.inputRule({ match = \"->\", replace = \"→\" })\nbrulion.app.replaceView(\"tasks\", \"v\")"_s;
         QTest::newRow("a style and a replaced view")
-                << view + u"b.app.tagStyle({ tag = \"a\", tint = \"info\" })\nb.app.replaceView(\"tasks\", \"v\")"_s;
+                << view + u"brulion.app.tagStyle({ tag = \"a\", tint = \"info\" })\nbrulion.app.replaceView(\"tasks\", \"v\")"_s;
     }
     void unloadTellsTheAppWhatItHad()
     {
@@ -1104,12 +1104,12 @@ private Q_SLOTS:
     void stopTellsTheAppOnlyWhatItHad_data()
     {
         QTest::addColumn<QString>("code");
-        QTest::newRow("an item") << u"b.app.contribute(\"statusbar\", { id = \"a\", label = \"A\" })"_s;
-        QTest::newRow("a theme") << u"b.app.theme({ radius = 9 })"_s;
-        QTest::newRow("an input rule") << u"b.app.inputRule({ match = \"->\", replace = \"→\" })"_s;
-        QTest::newRow("a tag style") << u"b.app.tagStyle({ tag = \"pilne\", tint = \"danger\" })"_s;
+        QTest::newRow("an item") << u"brulion.app.contribute(\"statusbar\", { id = \"a\", label = \"A\" })"_s;
+        QTest::newRow("a theme") << u"brulion.app.theme({ radius = 9 })"_s;
+        QTest::newRow("an input rule") << u"brulion.app.inputRule({ match = \"->\", replace = \"→\" })"_s;
+        QTest::newRow("a tag style") << u"brulion.app.tagStyle({ tag = \"pilne\", tint = \"danger\" })"_s;
         QTest::newRow("a replaced view")
-                << u"b.view(\"v\", function() return b.ui.text(\"v\") end)\nb.app.replaceView(\"tasks\", \"v\")"_s;
+                << u"brulion.view(\"v\", function() return brulion.ui.text(\"v\") end)\nbrulion.app.replaceView(\"tasks\", \"v\")"_s;
     }
     void stopTellsTheAppOnlyWhatItHad()
     {
@@ -1129,10 +1129,10 @@ private Q_SLOTS:
     void readingNeedsNoPermission()
     {
         QVERIFY(m_engine.load(ext(u"r"_s, uR"lua(
-            state = b.app.state()
-            commands = b.app.commands()
-            settings = b.app.settings()
-            density = b.app.get("density")
+            state = brulion.app.state()
+            commands = brulion.app.commands()
+            settings = brulion.app.settings()
+            density = brulion.app.get("density")
         )lua"_s,
                                   {}))
                         .ok());
@@ -1145,23 +1145,23 @@ private Q_SLOTS:
     void changesNeedThePermission_data()
     {
         QTest::addColumn<QString>("code");
-        QTest::newRow("set") << u"b.app.set(\"density\", \"compact\")"_s;
-        QTest::newRow("navigate") << u"b.app.navigate(\"calendar\")"_s;
-        QTest::newRow("open") << u"b.app.open(\"Dom\")"_s;
-        QTest::newRow("back") << u"b.app.back()"_s;
-        QTest::newRow("run") << u"b.app.run(\"go.calendar\")"_s;
-        QTest::newRow("toast") << u"b.app.toast(\"Cześć\")"_s;
-        QTest::newRow("theme") << u"b.app.theme({ accent = \"#000\" })"_s;
-        QTest::newRow("contribute") << u"b.app.contribute(\"statusbar\", { id = \"a\", label = \"A\" })"_s;
-        QTest::newRow("remove") << u"b.app.remove(\"statusbar\")"_s;
-        QTest::newRow("inputRule") << u"b.app.inputRule({ match = \"->\", replace = \"→\" })"_s;
-        QTest::newRow("tagStyle") << u"b.app.tagStyle({ tag = \"pilne\", tint = \"danger\" })"_s;
-        QTest::newRow("remove inputRule") << u"b.app.remove(\"inputRule\")"_s;
+        QTest::newRow("set") << u"brulion.app.set(\"density\", \"compact\")"_s;
+        QTest::newRow("navigate") << u"brulion.app.navigate(\"calendar\")"_s;
+        QTest::newRow("open") << u"brulion.app.open(\"Dom\")"_s;
+        QTest::newRow("back") << u"brulion.app.back()"_s;
+        QTest::newRow("run") << u"brulion.app.run(\"go.calendar\")"_s;
+        QTest::newRow("toast") << u"brulion.app.toast(\"Cześć\")"_s;
+        QTest::newRow("theme") << u"brulion.app.theme({ accent = \"#000\" })"_s;
+        QTest::newRow("contribute") << u"brulion.app.contribute(\"statusbar\", { id = \"a\", label = \"A\" })"_s;
+        QTest::newRow("remove") << u"brulion.app.remove(\"statusbar\")"_s;
+        QTest::newRow("inputRule") << u"brulion.app.inputRule({ match = \"->\", replace = \"→\" })"_s;
+        QTest::newRow("tagStyle") << u"brulion.app.tagStyle({ tag = \"pilne\", tint = \"danger\" })"_s;
+        QTest::newRow("remove inputRule") << u"brulion.app.remove(\"inputRule\")"_s;
     }
     void changesNeedThePermission()
     {
         QFETCH(QString, code);
-        QVERIFY(m_engine.load(ext(u"p"_s, u"b.command(\"go\", function() "_s + code + u" end)"_s, {u"write"_s})).ok());
+        QVERIFY(m_engine.load(ext(u"p"_s, u"brulion.command(\"go\", function() "_s + code + u" end)"_s, {u"write"_s})).ok());
         const Result r = m_engine.runCommand(u"p"_s, u"go"_s, {});
         QVERIFY(!r.ok());
         QVERIFY2(r.error.contains(u"permission denied: app"_s), qPrintable(r.error));
@@ -1172,15 +1172,15 @@ private Q_SLOTS:
     void changesReachTheHost()
     {
         QVERIFY(m_engine.load(ext(u"c"_s, uR"lua(
-            b.command("go", function(ctx)
-                b.app.set("density", "compact")
-                b.app.navigate({ view = "page", path = "Dom.md" })
-                b.app.navigate("calendar")
-                b.app.open("Projekty/Dom", { line = 3, side = true })
-                b.app.back()
-                b.app.run("go.calendar")
-                b.app.toast("Gotowe — zażółć gęślą jaźń", { tone = "success", button = { label = "Cofnij", command = "go" } })
-                return b.app.get("density")
+            brulion.command("go", function(ctx)
+                brulion.app.set("density", "compact")
+                brulion.app.navigate({ view = "page", path = "Dom.md" })
+                brulion.app.navigate("calendar")
+                brulion.app.open("Projekty/Dom", { line = 3, side = true })
+                brulion.app.back()
+                brulion.app.run("go.calendar")
+                brulion.app.toast("Gotowe — zażółć gęślą jaźń", { tone = "success", button = { label = "Cofnij", command = "go" } })
+                return brulion.app.get("density")
             end)
         )lua"_s))
                         .ok());
@@ -1204,42 +1204,42 @@ private Q_SLOTS:
 
     void hostErrorsAreScriptErrors()
     {
-        QVERIFY(m_engine.load(ext(u"e"_s, u"b.command(\"go\", function() b.app.run(\"nope\") end)"_s)).ok());
+        QVERIFY(m_engine.load(ext(u"e"_s, u"brulion.command(\"go\", function() brulion.app.run(\"nope\") end)"_s)).ok());
         const Result r = m_engine.runCommand(u"e"_s, u"go"_s, {});
         QVERIFY(!r.ok());
-        QVERIFY2(r.error.contains(u"b.app.run: no command “nope”"_s), qPrintable(r.error));
-        const Result g = eval(u"return b.app.get(\"nothing\")"_s, u"e"_s);
+        QVERIFY2(r.error.contains(u"brulion.app.run: no command “nope”"_s), qPrintable(r.error));
+        const Result g = eval(u"return brulion.app.get(\"nothing\")"_s, u"e"_s);
         QVERIFY(!g.ok());
-        QVERIFY2(g.error.contains(u"b.app.get: no setting “nothing”"_s), qPrintable(g.error));
+        QVERIFY2(g.error.contains(u"brulion.app.get: no setting “nothing”"_s), qPrintable(g.error));
     }
 
     void argumentsAreChecked_data()
     {
         QTest::addColumn<QString>("code");
         QTest::addColumn<QString>("error");
-        QTest::newRow("get no key") << u"b.app.get()"_s << u"argument 1 must be a string"_s;
-        QTest::newRow("set no value") << u"b.app.set(\"vim\")"_s << u"argument 2 is the setting's new value"_s;
-        QTest::newRow("set a function") << u"b.app.set(\"vim\", print)"_s << u"cannot pass a value of type function"_s;
-        QTest::newRow("navigate number") << u"b.app.navigate(3)"_s << u"a view's name"_s;
-        QTest::newRow("open empty") << u"b.app.open(\"  \")"_s << u"the page's name is empty"_s;
-        QTest::newRow("open bad option") << u"b.app.open(\"Dom\", { lien = 3 })"_s << u"no option “lien”"_s;
-        QTest::newRow("open line zero") << u"b.app.open(\"Dom\", { line = 0 })"_s << u"counted from 1"_s;
-        QTest::newRow("open options text") << u"b.app.open(\"Dom\", \"side\")"_s << u"argument 2 is a table"_s;
-        QTest::newRow("toast empty") << u"b.app.toast(\"\")"_s << u"the text is empty"_s;
-        QTest::newRow("toast tone") << u"b.app.toast(\"x\", { tone = \"pink\" })"_s << u"“tone” is success"_s;
-        QTest::newRow("toast button") << u"b.app.toast(\"x\", { button = { label = \"x\" } })"_s << u"a button is"_s;
-        QTest::newRow("toast option") << u"b.app.toast(\"x\", { colour = \"red\" })"_s << u"no option “colour”"_s;
-        QTest::newRow("run number") << u"b.app.run(1)"_s << u"argument 1 must be a string"_s;
-        QTest::newRow("remove slot") << u"b.app.remove(\"nowhere\")"_s << u"unknown slot “nowhere”"_s;
+        QTest::newRow("get no key") << u"brulion.app.get()"_s << u"argument 1 must be a string"_s;
+        QTest::newRow("set no value") << u"brulion.app.set(\"vim\")"_s << u"argument 2 is the setting's new value"_s;
+        QTest::newRow("set a function") << u"brulion.app.set(\"vim\", print)"_s << u"cannot pass a value of type function"_s;
+        QTest::newRow("navigate number") << u"brulion.app.navigate(3)"_s << u"a view's name"_s;
+        QTest::newRow("open empty") << u"brulion.app.open(\"  \")"_s << u"the page's name is empty"_s;
+        QTest::newRow("open bad option") << u"brulion.app.open(\"Dom\", { lien = 3 })"_s << u"no option “lien”"_s;
+        QTest::newRow("open line zero") << u"brulion.app.open(\"Dom\", { line = 0 })"_s << u"counted from 1"_s;
+        QTest::newRow("open options text") << u"brulion.app.open(\"Dom\", \"side\")"_s << u"argument 2 is a table"_s;
+        QTest::newRow("toast empty") << u"brulion.app.toast(\"\")"_s << u"the text is empty"_s;
+        QTest::newRow("toast tone") << u"brulion.app.toast(\"x\", { tone = \"pink\" })"_s << u"“tone” is success"_s;
+        QTest::newRow("toast button") << u"brulion.app.toast(\"x\", { button = { label = \"x\" } })"_s << u"a button is"_s;
+        QTest::newRow("toast option") << u"brulion.app.toast(\"x\", { colour = \"red\" })"_s << u"no option “colour”"_s;
+        QTest::newRow("run number") << u"brulion.app.run(1)"_s << u"argument 1 must be a string"_s;
+        QTest::newRow("remove slot") << u"brulion.app.remove(\"nowhere\")"_s << u"unknown slot “nowhere”"_s;
         QTest::newRow("contribute no table")
-                << u"b.app.contribute(\"toolbar\", \"x\")"_s << u"argument 2 is the item"_s;
-        QTest::newRow("contributions slot") << u"b.app.contributions(\"x\")"_s << u"unknown slot “x”"_s;
+                << u"brulion.app.contribute(\"toolbar\", \"x\")"_s << u"argument 2 is the item"_s;
+        QTest::newRow("contributions slot") << u"brulion.app.contributions(\"x\")"_s << u"unknown slot “x”"_s;
     }
     void argumentsAreChecked()
     {
         QFETCH(QString, code);
         QFETCH(QString, error);
-        QVERIFY(m_engine.load(ext(u"a"_s, u"b.command(\"go\", function() "_s + code + u" end)"_s)).ok());
+        QVERIFY(m_engine.load(ext(u"a"_s, u"brulion.command(\"go\", function() "_s + code + u" end)"_s)).ok());
         const Result r = m_engine.runCommand(u"a"_s, u"go"_s, {});
         QVERIFY(!r.ok());
         QVERIFY2(r.error.contains(error), qPrintable(r.error));
@@ -1248,10 +1248,10 @@ private Q_SLOTS:
     void notWhileLoading_data()
     {
         QTest::addColumn<QString>("code");
-        QTest::newRow("set") << u"b.app.set(\"vim\", true)"_s;
-        QTest::newRow("navigate") << u"b.app.navigate(\"calendar\")"_s;
-        QTest::newRow("run") << u"b.app.run(\"go.calendar\")"_s;
-        QTest::newRow("toast") << u"b.app.toast(\"x\")"_s;
+        QTest::newRow("set") << u"brulion.app.set(\"vim\", true)"_s;
+        QTest::newRow("navigate") << u"brulion.app.navigate(\"calendar\")"_s;
+        QTest::newRow("run") << u"brulion.app.run(\"go.calendar\")"_s;
+        QTest::newRow("toast") << u"brulion.app.toast(\"x\")"_s;
     }
     void notWhileLoading()
     {
@@ -1266,10 +1266,10 @@ private Q_SLOTS:
     void macrosCannotChangeTheApp()
     {
         QVERIFY(m_engine.load(ext(u"m"_s, uR"lua(
-            b.macro("theme", function(ctx) b.app.theme({ accent = string.char(35) .. "000" }) return "x" end)
-            b.macro("set", function(ctx) b.app.set("vim", true) return "x" end)
-            b.macro("item", function(ctx) b.app.contribute("statusbar", { id = "a", label = "A" }) return "x" end)
-            b.macro("state", function(ctx) return b.app.state().view end)
+            brulion.macro("theme", function(ctx) brulion.app.theme({ accent = string.char(35) .. "000" }) return "x" end)
+            brulion.macro("set", function(ctx) brulion.app.set("vim", true) return "x" end)
+            brulion.macro("item", function(ctx) brulion.app.contribute("statusbar", { id = "a", label = "A" }) return "x" end)
+            brulion.macro("state", function(ctx) return brulion.app.state().view end)
         )lua"_s))
                         .ok());
         for (const QString &name : {u"theme"_s, u"set"_s, u"item"_s}) {
@@ -1285,7 +1285,7 @@ private Q_SLOTS:
 
     void appIsReadOnly()
     {
-        QVERIFY(m_engine.load(ext(u"h"_s, u"b.command(\"go\", function() b.app.state = nil end)"_s)).ok());
+        QVERIFY(m_engine.load(ext(u"h"_s, u"brulion.command(\"go\", function() brulion.app.state = nil end)"_s)).ok());
         const Result r = m_engine.runCommand(u"h"_s, u"go"_s, {});
         QVERIFY(!r.ok());
         QVERIFY2(r.error.contains(u"readonly"_s) || r.error.contains(u"read-only"_s), qPrintable(r.error));
@@ -1296,7 +1296,7 @@ private Q_SLOTS:
         QVERIFY(Engine::hookEvents().contains(u"route"_s));
         QVERIFY(m_engine.load(ext(u"r"_s, uR"lua(
             seen = {}
-            b.on("route", function(e) table.insert(seen, e.view .. ":" .. (e.page or "")) end)
+            brulion.on("route", function(e) table.insert(seen, e.view .. ":" .. (e.page or "")) end)
         )lua"_s,
                                   {}))
                         .ok());
@@ -1311,12 +1311,12 @@ private Q_SLOTS:
     {
         // Megabytes of label, thousands of calls, nesting: refused or bounded, the engine fine.
         const Result big = m_engine.load(
-                ext(u"h"_s, u"b.app.contribute(\"statusbar\", { id = \"a\", label = string.rep(\"ą\", 1e6) })"_s));
+                ext(u"h"_s, u"brulion.app.contribute(\"statusbar\", { id = \"a\", label = string.rep(\"ą\", 1e6) })"_s));
         QVERIFY(!big.ok());
         QVERIFY2(big.error.contains(u"at most 100"_s), qPrintable(big.error));
         const Result loop = m_engine.load(ext(u"h"_s, uR"lua(
             for i = 1, 100000 do
-                b.app.contribute("statusbar", { id = "a", label = "n" .. (i % 7) })
+                brulion.app.contribute("statusbar", { id = "a", label = "n" .. (i % 7) })
             end
         )lua"_s));
         QVERIFY2(loop.ok() || loop.status == Status::Timeout, qPrintable(loop.error));
@@ -1339,10 +1339,10 @@ private Q_SLOTS:
         Engine engine;
         QVERIFY(engine.start(&host, kRoomy));
         QVERIFY(engine.load(ext(u"d"_s, uR"lua(
-            b.command("go", function()
-                b.app.set("density", "compact")
-                b.app.navigate("calendar")
-                return b.app.state().platform
+            brulion.command("go", function()
+                brulion.app.set("density", "compact")
+                brulion.app.navigate("calendar")
+                return brulion.app.state().platform
             end)
         )lua"_s))
                         .ok());
@@ -1356,13 +1356,13 @@ private Q_SLOTS:
         QCOMPARE(app[1].toMap().value(u"route"_s).toString(), u"calendar"_s);
         // A check reports the items and the theme a page's top level sets.
         Extension e = ext(u"k"_s, uR"lua(
-            b.command("go", function() end)
-            b.app.contribute("toolbar", { id = "go", label = "Go", icon = "play", command = "go" })
-            b.app.theme({ accent = string.char(35) .. "123456" })
-            b.app.inputRule({ match = "->", replace = "→" })
-            b.app.tagStyle({ tag = "pilne", tint = "danger", bar = false })
-            b.view("tablica", function() return b.ui.text("t") end)
-            b.app.replaceView("tasks", "tablica")
+            brulion.command("go", function() end)
+            brulion.app.contribute("toolbar", { id = "go", label = "Go", icon = "play", command = "go" })
+            brulion.app.theme({ accent = string.char(35) .. "123456" })
+            brulion.app.inputRule({ match = "->", replace = "→" })
+            brulion.app.tagStyle({ tag = "pilne", tint = "danger", bar = false })
+            brulion.view("tablica", function() return brulion.ui.text("t") end)
+            brulion.app.replaceView("tasks", "tablica")
         )lua"_s);
         const QVariantMap report = checkExtension(vault, index, e, options);
         QVERIFY2(report.value(u"ok"_s).toBool(), qPrintable(report.value(u"error"_s).toString()));
@@ -1376,8 +1376,8 @@ private Q_SLOTS:
 
     void dryRunReadsTheNotebooksSettings()
     {
-        // brulion-cli has no app, but the notebook's own settings are in its config: b.app.get and
-        // b.app.settings() read them; a device's setting is an error that says why.
+        // brulion-cli has no app, but the notebook's own settings are in its config: brulion.app.get and
+        // brulion.app.settings() read them; a device's setting is an error that says why.
         QTemporaryDir dir;
         QDir().mkpath(dir.filePath(u"v"_s));
         Vault vault(dir.filePath(u"v"_s), dir.filePath(u"s"_s));
@@ -1395,16 +1395,16 @@ private Q_SLOTS:
         Engine engine;
         QVERIFY(engine.start(&host, kRoomy));
         QVERIFY(engine.load(ext(u"n"_s, uR"lua(
-            b.command("go", function()
+            brulion.command("go", function()
                 local rows = {}
-                for _, s in b.app.settings() do
+                for _, s in brulion.app.settings() do
                     rows[s.key] = s
                 end
                 return {
-                    folder = b.app.get("journalsFolder"),
-                    week = b.app.get("weekStartsOn"),
-                    tags = b.app.get("flashcards.tags"),
-                    bold = b.app.get("flashcards.clozeBold"),
+                    folder = brulion.app.get("journalsFolder"),
+                    week = brulion.app.get("weekStartsOn"),
+                    tags = brulion.app.get("flashcards.tags"),
+                    bold = brulion.app.get("flashcards.clozeBold"),
                     mode = rows.journalMode.value,
                     modes = #rows.journalMode.options,
                     scope = rows.journalsFolder.scope,
@@ -1429,7 +1429,7 @@ private Q_SLOTS:
         QVERIFY(v.value(u"density"_s).toBool()); // (a device's setting is not listed)
         // A device's setting, and one there is not at all: errors that say what is there.
         QVERIFY(engine.load(ext(u"m"_s, uR"lua(
-            b.command("device", function() return b.app.get("density") end)
+            brulion.command("device", function() return brulion.app.get("density") end)
         )lua"_s))
                         .ok());
         const Result device = engine.runCommand(u"m"_s, u"device"_s, {});
@@ -1449,7 +1449,7 @@ private Q_SLOTS:
         NotebookHost host(vault, index, {});
         Engine engine;
         QVERIFY(engine.start(&host, kRoomy));
-        QVERIFY(engine.load(ext(u"n"_s, u"b.command(\"go\", function() return b.app.state() end)"_s)).ok());
+        QVERIFY(engine.load(ext(u"n"_s, u"brulion.command(\"go\", function() return brulion.app.state() end)"_s)).ok());
         const Result r = engine.runCommand(u"n"_s, u"go"_s, {});
         QVERIFY(!r.ok());
         QVERIFY2(r.error.contains(u"the app is not running here"_s), qPrintable(r.error));

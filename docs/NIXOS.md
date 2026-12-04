@@ -421,7 +421,7 @@ The app's AI chat can be answered by an AI agent of your own — Claude Code, Co
 (docs/UI.md "AI agents (ACP)") — with the subscription its own program signs in to. A phone starts
 no programs, so `brulion-cli acp serve` ([CLI.md](CLI.md#ai-agents-for-other-devices)) runs the agent
 on a machine of yours instead, in that machine's copy of the notebook, and the app on the phone
-talks to it: *Settings → Extensions → AI agents → Add → An agent on another computer*. The agent's
+talks to it: *Settings → AI → AI agents → Add → An agent on another computer*. The agent's
 files, commands and Brulion's MCP tools are that machine's; the phone may sleep while it works.
 
 **Reach it only in your own network.** A paired phone drives an agent that runs commands on the
@@ -484,7 +484,7 @@ nothing typed — tailscaled vouches for it (plain HTTP: the tailnet encrypts it
 }
 ```
 
-On a desktop the app does the same without a service: Settings → Extensions → AI agents → **Share
+On a desktop the app does the same without a service: Settings → AI → AI agents → **Share
 agents with the phone** (docs/UI.md "AI agents (ACP)").
 
 Then, once:

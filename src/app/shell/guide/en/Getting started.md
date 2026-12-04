@@ -87,7 +87,7 @@ dark:
 ```
 ````
 
-Edit the page and the theme follows at once. A line Brulion cannot use — a misspelt name, a colour that is none, a font this device does not have — is left out and the rest applies; a muted note at the bottom of the page says which line and why. **Save the look as a theme page** writes the look you have now into a new page: to share a theme, copy its page's file into another notebook or send it. The names of the colours are those of [[Extension API#The app|b.app.theme]].
+Edit the page and the theme follows at once. A line Brulion cannot use — a misspelt name, a colour that is none, a font this device does not have — is left out and the rest applies; a muted note at the bottom of the page says which line and why. **Save the look as a theme page** writes the look you have now into a new page: to share a theme, copy its page's file into another notebook or send it. The names of the colours are those of [[Extension API#The app|brulion.app.theme]].
 
 On a computer a thin **status bar** runs along the bottom of the window: the sync status on the left (green “synced”; a click opens the Sync center), on the right the edited block (“Block 3 of 12”), the word count and the command palette's key.
 

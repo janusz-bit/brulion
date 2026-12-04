@@ -439,7 +439,7 @@ private Q_SLOTS:
 
     void aLookAtAPictureTheModelCannotTakeIsTheToolsError()
     {
-        // The assistant asks for a look at a picture on its own (look_at_picture's b.ai, in a pcall):
+        // The assistant asks for a look at a picture on its own (look_at_picture's brulion.ai, in a pcall):
         // a model that cannot see it answers the tool with an error and the model goes on — the
         // attempt is not failed by that request, as in the app.
         QTemporaryDir books;

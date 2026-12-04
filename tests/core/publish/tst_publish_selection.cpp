@@ -48,7 +48,7 @@ void writeEverything(Notebook &nb)
     nb.write(u"Przepisy/Pierogi.md"_s, u"---\npublikuj: tak\n---\nPierogi ruskie #przepisy\n"_s);
     nb.write(u"Przepisy/Sekret babci.md"_s, u"---\npublikuj: nie\ntags: przepisy\n---\nTajny składnik.\n"_s);
     nb.write(u"templates/journal.md"_s, u"## {{date}}\n- \n"_s);
-    nb.write(u"Rozszerzenia/Licznik.md"_s, u"tags:: rozszerzenie\n\n```luau\nb.log(1)\n```\n"_s);
+    nb.write(u"Rozszerzenia/Licznik.md"_s, u"tags:: rozszerzenie\n\n```luau\nbrulion.log(1)\n```\n"_s);
     nb.write(u"AI/2026-11-15 Rozmowa o pogodzie.md"_s, u"- 🙂 Jaka pogoda?\n"_s);
     nb.write(u".prywatne/Pamiętnik.md"_s, u"Ukryte.\n"_s);
     nb.write(u"Sejf.md"_s, u"---\nencrypted: true\n---\nU2FsdGVkX1+abc\n"_s);

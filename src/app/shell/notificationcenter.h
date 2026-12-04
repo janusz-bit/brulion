@@ -8,7 +8,7 @@
 // opens them, opens what they point to, or marks them all read.
 //
 // It is also the one way in for notifications the app does not make itself (post()): an AI agent's
-// (ChatControl's chatNotify through WorkspaceChats::notify), an extension's (b.notify) and a
+// (ChatControl's chatNotify through WorkspaceChats::notify), an extension's (brulion.notify) and a
 // script's — checked against the user's settings (setAllowed()) and MaxPerHour of one source, titled
 // with who sends them (a note an agent read must not make it pass for another app), cleaned and
 // cut, then shown (shown(): a system notification, or a toast while the app is in front —

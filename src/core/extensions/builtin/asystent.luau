@@ -1,23 +1,23 @@
 --!strict
--- Asystent AI (AI assistant): asks the model the user chose in Settings → Extensions → AI.
+-- Asystent AI (AI assistant): asks the model the user chose in Settings → AI.
 --
 -- "chat" is one turn of a conversation in the app's chat view (docs/EXTENSIONS.md "AI"): the app
 -- keeps the conversation as a page of the notebook (AI/…) and calls this command with its messages
 -- (ctx.messages, the user's last) and the page it is about (ctx.page); what the command returns is
 -- the AI's message, which the app writes into the conversation. It is an agent: the model has tools
--- to search and read the whole notebook (b.search, b.query, b.pages, b.read) and to change it
+-- to search and read the whole notebook (brulion.search, brulion.query, brulion.pages, brulion.read) and to change it
 -- (append to a page or a day, write a page, change a block). It calls them as it needs, a turn at
--- a time (b.ai with tools), until it answers, and says what it is doing meanwhile (b.status); every
--- change waits for the user's yes (b.choose: yes, yes to every change of this question, no — the
+-- a time (brulion.ai with tools), until it answers, and says what it is doing meanwhile (brulion.status); every
+-- change waits for the user's yes (brulion.choose: yes, yes to every change of this question, no — the
 -- chat shows the question in the conversation). It looks at the notebook's pictures — a photo, a
--- scan, a screenshot — with a request of their own (b.ai with `images`: its answer, as text, is
+-- scan, a screenshot — with a request of their own (brulion.ai with `images`: its answer, as text, is
 -- the tool's result; a model that sees is needed). It can also write extensions: it reads the
--- extensions' reference (b.data("reference"): docs/EXTENSIONS.md), checks a page in a sandbox
--- (b.checkExtension) and writes it; the app runs that code only once the user approves it on the
+-- extensions' reference (brulion.data("reference"): docs/EXTENSIONS.md), checks a page in a sandbox
+-- (brulion.checkExtension) and writes it; the app runs that code only once the user approves it on the
 -- page, like code from a sync. The palette does not offer the command (palette = false): only the
 -- chat has a conversation to give it.
 --
--- The model that answers (b.aiModel()) decides what it is given: a provider on the network and the
+-- The model that answers (brulion.aiModel()) decides what it is given: a provider on the network and the
 -- model trained on this very script (Brulion Assistant: docs/FINETUNE.md) get the tools and the
 -- instructions below as they are; another model on the device gets shorter tool results (4 000
 -- characters, read_page reading on from where one stopped), and a small one fewer tools and
@@ -150,8 +150,8 @@ local INTERFACE = {
     },
 }
 
-local W = if b.lang() == "pl" then WRITTEN.pl else WRITTEN.en
-local T = if b.uiLang() == "pl" then INTERFACE.pl elseif b.uiLang() == "de" then INTERFACE.de else INTERFACE.en
+local W = if brulion.lang() == "pl" then WRITTEN.pl else WRITTEN.en
+local T = if brulion.uiLang() == "pl" then INTERFACE.pl elseif brulion.uiLang() == "de" then INTERFACE.de else INTERFACE.en
 
 -- The app's own tools (ctx.appTools: the app runs the assistant and its model is on the network —
 -- never the model on the device, whose tools are what it was trained on: docs/FINETUNE.md).
@@ -209,10 +209,10 @@ local APP_INTERFACE = {
         notifying = "Sende eine Benachrichtigung…",
     },
 }
-local WA = if b.lang() == "pl" then APP_WRITTEN.pl else APP_WRITTEN.en
-local TA = if b.uiLang() == "pl" then APP_INTERFACE.pl elseif b.uiLang() == "de" then APP_INTERFACE.de else APP_INTERFACE.en
+local WA = if brulion.lang() == "pl" then APP_WRITTEN.pl else APP_WRITTEN.en
+local TA = if brulion.uiLang() == "pl" then APP_INTERFACE.pl elseif brulion.uiLang() == "de" then APP_INTERFACE.de else APP_INTERFACE.en
 
-b.settings({
+brulion.settings({
     { key = "fewerTools", label = T.fewerTools, value = false, description = T.fewerToolsAbout },
 })
 
@@ -311,7 +311,7 @@ local function questionHits(lines: { string }, stems: { string }, keep: { boolea
     local has = {} -- line → { stem → true }
     local count = {} -- stem → how many lines have it
     for k, line in lines do
-        local folded = b.fold(line)
+        local folded = brulion.fold(line)
         for _, stem in stems do
             if folded:find("%f[%w]" .. stem) then
                 has[k] = has[k] or {}
@@ -444,7 +444,7 @@ local function pageText(page: string, max: number): (string, boolean)
     if page == "" then
         return "", false
     end
-    local text = b.read(page) or ""
+    local text = brulion.read(page) or ""
     if #text > max then
         return cut(text, max), true
     end
@@ -464,7 +464,7 @@ end
 -- it: a small model took those dates for what the user said — "Put it where it usually goes." went
 -- into the journal as the calendar's first line — and asked back no more.)
 local function todayLine(): string
-    local today = b.today()
+    local today = brulion.today()
     local _, weekday = dayAfter(today, 0)
     return string.format(W.today, W.weekdays[weekday], today)
 end
@@ -740,7 +740,7 @@ local function withPaging(tools: { any }): { any }
 end
 local PAGED_TOOLS = withPaging(TOOLS)
 
--- … and a small one (b.aiModel().small, with the setting "fewerTools", off by default: LFM3 1.7B did
+-- … and a small one (brulion.aiModel().small, with the setting "fewerTools", off by default: LFM3 1.7B did
 -- fewer tasks of the bench so, docs/PERFORMANCE.md) fewer of them, described in
 -- fewer words: what its first question reads (some 2 500 tokens with all of them) before its
 -- state is kept on disk, and what it has to choose from. No list of pages (a search finds them),
@@ -839,14 +839,14 @@ local COMPACT_TOOLS = {
     },
 }
 
--- What the model that answers gets (b.aiModel(): nil where none is set up — the command line;
+-- What the model that answers gets (brulion.aiModel(): nil where none is set up — the command line;
 -- `appTools`: ctx.appTools):
 -- its tools, its instructions, how long a tool's result may be, and whether a result cut short
 -- says how to read on.
 type Serving = { tools: { any }, system: string, result: number, reference: number, paged: boolean, kind: string }
 
 local function serving(appTools: boolean): Serving
-    local model: any = b.aiModel()
+    local model: any = brulion.aiModel()
     if model == nil or not model.onDevice or model.trained then
         -- A provider on the network, or the model trained on exactly this: as it always was — and
         -- the app's own tools after the notes' where the app runs this and the model is on the
@@ -858,7 +858,7 @@ local function serving(appTools: boolean): Serving
         return { tools = TOOLS, system = W.system, result = MAX_RESULT, reference = MAX_REFERENCE, paged = false,
             kind = if model ~= nil and model.trained then "trained" else "network" }
     end
-    if model.small and b.setting("fewerTools") == true then
+    if model.small and brulion.setting("fewerTools") == true then
         return { tools = COMPACT_TOOLS, system = W.systemShort, result = MAX_DEVICE_RESULT,
             reference = MAX_DEVICE_RESULT, paged = true, kind = "compact" }
     end
@@ -912,7 +912,7 @@ local function pageOfRef(ref: string): string
 end
 
 -- The Obsidian Tasks dates (a time after a due, scheduled or start date too) and the block id that
--- b.replaceBlock keeps when the new text leaves them out.
+-- brulion.replaceBlock keeps when the new text leaves them out.
 local FIELDS = { "📅", "⏳", "🛫", "✅", "❌", "➕" }
 
 local function hasFields(s: string): boolean
@@ -935,7 +935,7 @@ local function squashed(s: string): string
     return trim((s:gsub("%s+", " ")))
 end
 
--- Would a block whose line reads `old` read the same with the new text `new` (b.replaceBlock
+-- Would a block whose line reads `old` read the same with the new text `new` (brulion.replaceBlock
 -- keeping its dates and id when `new` has none)?
 local function sameLine(new: string, old: string): boolean
     local wanted = squashed(new)
@@ -948,7 +948,7 @@ end
 local function lineWords(s: string): string
     local text = withoutFields((s:gsub("^%s*[-*+]%s+", ""):gsub("^%[.%]%s*", "")))
     local words = {}
-    for word in b.fold(text):gsub("#%S+", " "):gmatch("%w+") do
+    for word in brulion.fold(text):gsub("#%S+", " "):gmatch("%w+") do
         table.insert(words, word)
     end
     return table.concat(words, " ")
@@ -973,13 +973,13 @@ type Session = { all: boolean, changed: { string }, conversation: string, calls:
     refused: { [string]: boolean }, appTools: boolean, app: { string } }
 
 -- Is `name` the session's conversation: its path ("AI/2026-11-16 Co mam jutro", ".md" or not, a
--- ref's "#L…" after it) or, without a folder, its title (b.search names pages by their titles)?
+-- ref's "#L…" after it) or, without a folder, its title (brulion.search names pages by their titles)?
 local function isConversation(session: Session, name: string): boolean
     if session.conversation == "" or name == "" then
         return false
     end
-    local own = b.fold(session.conversation)
-    local page = b.fold((name:gsub("#.*$", ""):gsub("%.md$", "")))
+    local own = brulion.fold(session.conversation)
+    local page = brulion.fold((name:gsub("#.*$", ""):gsub("%.md$", "")))
     if page:find("/", 1, true) then
         return page == own
     end
@@ -989,11 +989,11 @@ end
 -- Does an item's line link to the conversation (the day's "🤖 [[AI/…]]", which holds the
 -- question's words)?
 local function linksToConversation(session: Session, item: any): boolean
-    return session.conversation ~= "" and b.fold(str(item.text) .. " " .. str(item.excerpt))
-        :find("[[" .. b.fold(session.conversation) .. "]]", 1, true) ~= nil
+    return session.conversation ~= "" and brulion.fold(str(item.text) .. " " .. str(item.excerpt))
+        :find("[[" .. brulion.fold(session.conversation) .. "]]", 1, true) ~= nil
 end
 
--- `items` (b.query's) without the conversation's own, nor a line that only links to it.
+-- `items` (brulion.query's) without the conversation's own, nor a line that only links to it.
 local function withoutConversation(session: Session, items: { any }): { any }
     local kept = {}
     for _, item in items do
@@ -1005,7 +1005,7 @@ local function withoutConversation(session: Session, items: { any }): { any }
     return kept
 end
 
--- The first of `blocks` (b.blocks's), their children too, for which `wanted` is true.
+-- The first of `blocks` (brulion.blocks's), their children too, for which `wanted` is true.
 local function findBlock(blocks: { any }, wanted: (any) -> boolean): any?
     for _, block in blocks do
         if wanted(block) then
@@ -1019,7 +1019,7 @@ local function findBlock(blocks: { any }, wanted: (any) -> boolean): any?
     return nil
 end
 
--- The block `ref` names, as the page has it now (b.blocks's: its `text` the first line after the
+-- The block `ref` names, as the page has it now (brulion.blocks's: its `text` the first line after the
 -- marker and the checkbox, dates and tags in it, its `task`); nil when no block has that ref any
 -- more (its line changed).
 local function blockOf(ref: string): any?
@@ -1027,7 +1027,7 @@ local function blockOf(ref: string): any?
     if path == nil then
         return nil
     end
-    return findBlock(b.blocks({ page = (path:gsub("%.md$", "")) }), function(block)
+    return findBlock(brulion.blocks({ page = (path:gsub("%.md$", "")) }), function(block)
         return block.ref == ref
     end)
 end
@@ -1048,10 +1048,10 @@ end
 -- neither pages to offer nor pages to add to.
 local function conversationTitles(): { [string]: boolean }
     local titles = {}
-    local ok, result = pcall(b.query, "type:pages path:AI/", 1000)
+    local ok, result = pcall(brulion.query, "type:pages path:AI/", 1000)
     if ok then
         for _, item in result.items do
-            titles[b.fold(str(item.page))] = true
+            titles[brulion.fold(str(item.page))] = true
         end
     end
     return titles
@@ -1060,11 +1060,11 @@ end
 -- Is the page `name` names (a title, a path) a conversation with the AI?
 local function isAConversation(session: Session, name: string): boolean
     local page = pageName(name)
-    if isConversation(session, page) or b.fold(page):sub(1, 3) == "ai/" then
+    if isConversation(session, page) or brulion.fold(page):sub(1, 3) == "ai/" then
         return true
     end
-    local info = b.page(page)
-    return info ~= nil and conversationTitles()[b.fold(str(info.name))] == true
+    local info = brulion.page(page)
+    return info ~= nil and conversationTitles()[brulion.fold(str(info.name))] == true
 end
 
 -- Do two folded names share a word's beginning ("listy", "lista lektur")? Not by digits: "2026"
@@ -1087,11 +1087,11 @@ end
 -- append_to_journal's with its date) nor a conversation with the AI; "" no pages.
 local function pagesFor(session: Session, name: string): string
     local conversations = conversationTitles()
-    local wanted = b.fold(name)
+    local wanted = brulion.fold(name)
     local close, some = {}, {}
     local more = false
-    for _, page in b.pages() do
-        local folded = b.fold(page)
+    for _, page in brulion.pages() do
+        local folded = brulion.fold(page)
         if not isDay(page) and not conversations[folded] and not isConversation(session, page) then
             if wanted ~= "" and #close < 5 and ((#folded >= 3 and wanted:find(folded, 1, true))
                 or folded:find(wanted, 1, true) or shareAWord(folded, wanted)) then
@@ -1128,7 +1128,7 @@ local THIS_PAGE = { this = true, current = true, ta = true, ten = true, biezaca 
 local TAG_KEYS = { tag = true, tags = true, tagi = true }
 
 local function tagInUse(tag: string): boolean
-    local ok, result = pcall(b.query, "tag:" .. tag, 1)
+    local ok, result = pcall(brulion.query, "tag:" .. tag, 1)
     return ok and (tonumber(result.total) or 0) > 0
 end
 
@@ -1191,10 +1191,10 @@ local function readQuery(query: string): (string, { string }, { string })
             table.insert(notes, written .. " read as tag:" .. tag .. ", a tag")
             return neg .. "tag:" .. tag
         end
-        if name == "" or name:find("*", 1, true) or THIS_PAGE[b.fold(name)] or b.page(name) ~= nil then
+        if name == "" or name:find("*", 1, true) or THIS_PAGE[brulion.fold(name)] or brulion.page(name) ~= nil then
             return nil
         end
-        if bare ~= "" and bare ~= name and b.page(bare) ~= nil then
+        if bare ~= "" and bare ~= name and brulion.page(bare) ~= nil then
             table.insert(notes, written .. " read as " .. key .. ":\"" .. bare .. "\"")
             return neg .. key .. ":\"" .. bare .. "\""
         end
@@ -1252,7 +1252,7 @@ local function looseQuery(query: string): (string?, { string })
     end
     local hasType = false
     for _, token in tokens do
-        if b.fold(token):match("^typ?e?:") then
+        if brulion.fold(token):match("^typ?e?:") then
             hasType = true
         end
     end
@@ -1262,7 +1262,7 @@ local function looseQuery(query: string): (string?, { string })
         if token:find("[\":#]") == nil and token:sub(1, 1) ~= "-" then
             continue
         end
-        if k < #tokens and token:match("^[^\":#%-][^\":]*:$") and not WORD_KEYS[b.fold(token:sub(1, -2))] then
+        if k < #tokens and token:match("^[^\":#%-][^\":]*:$") and not WORD_KEYS[brulion.fold(token:sub(1, -2))] then
             local label = table.concat(tokens, " ", 1, k)
             note(label .. " left out, a label")
             first = k + 1
@@ -1283,8 +1283,8 @@ local function looseQuery(query: string): (string?, { string })
             end
         end
         local neg, key, value = token:match("^(%-?)([^%s:\"]+):(.*)$")
-        local folded = if key ~= nil then b.fold(key) else ""
-        if JOINS[b.fold(token)] and k > first and k < #tokens then
+        local folded = if key ~= nil then brulion.fold(key) else ""
+        if JOINS[brulion.fold(token)] and k > first and k < #tokens then
             note(token .. " left out: every filter and word must hold")
             token = ""
         elseif key ~= nil and WORD_KEYS[folded] then
@@ -1292,7 +1292,7 @@ local function looseQuery(query: string): (string?, { string })
             if words == "" then
                 note(token .. " left out")
                 token = ""
-            elseif neg == "" and (b.fold(words) == "tasks" or b.fold(words) == "task" or b.fold(words) == "zadania") then
+            elseif neg == "" and (brulion.fold(words) == "tasks" or brulion.fold(words) == "task" or brulion.fold(words) == "zadania") then
                 token = if hasType then "" else "type:tasks"
                 note(tokens[k] .. (if hasType then " left out" else " read as type:tasks"))
                 hasType = true
@@ -1302,10 +1302,10 @@ local function looseQuery(query: string): (string?, { string })
             end
         elseif key ~= nil and TAG_KEYS[folded] and neg == "" then
             local tag = trim((value:gsub("^\"", ""):gsub("\"$", ""):gsub("^#", "")))
-            if b.fold(tag) == "name" and not tagInUse(tag) then
+            if brulion.fold(tag) == "name" and not tagInUse(tag) then
                 note(tokens[k] .. " left out: no tag has that name")
                 token = ""
-            elseif b.fold(tag):find("%w[-_]+%w") and not tagInUse(tag) then
+            elseif brulion.fold(tag):find("%w[-_]+%w") and not tagInUse(tag) then
                 local words = trim((tag:gsub("[-_]+", " ")))
                 token = "\"" .. words .. "\""
                 note(tokens[k] .. " read as " .. token .. ": no tag has that name")
@@ -1344,7 +1344,7 @@ end
 
 local function stems(query: string): { Stem }
     local out = {}
-    for word in b.fold(query):gmatch("%w+") do
+    for word in brulion.fold(query):gmatch("%w+") do
         if #word <= 2 or STOP_WORDS[word] then
             continue
         elseif #word > 4 then
@@ -1359,7 +1359,7 @@ end
 -- How many of the search's words a line has.
 local function wordsIn(line: string, words: { Stem }): number
     local tokens = {}
-    for token in b.fold(line):gmatch("%w+") do
+    for token in brulion.fold(line):gmatch("%w+") do
         table.insert(tokens, token)
     end
     local n = 0
@@ -1422,7 +1422,7 @@ end
 -- The text of a search hit's page, and its file ("journals/2026-11-11.md") when the hit has a ref.
 local function hitPage(item: any): (string?, string?)
     local file = str(item.ref):match("^(.-)#L%d+")
-    local text = (if file then b.read((file:gsub("%.md$", ""))) else nil) or b.read(str(item.page))
+    local text = (if file then brulion.read((file:gsub("%.md$", ""))) else nil) or brulion.read(str(item.page))
     return text, file
 end
 
@@ -1433,11 +1433,11 @@ local function worthShowing(session: Session, line: string, title: string): bool
         return false
     end
     local heading = line:match("^#%s+(.-)%s*$")
-    if heading ~= nil and b.fold(heading) == title then
+    if heading ~= nil and brulion.fold(heading) == title then
         return false
     end
     return session.conversation == "" or not line:find("[[", 1, true)
-        or not b.fold(line):find("[[" .. b.fold(session.conversation) .. "]]", 1, true)
+        or not brulion.fold(line):find("[[" .. brulion.fold(session.conversation) .. "]]", 1, true)
 end
 
 -- A search hit whose line links to the conversation (today's "🤖 [[AI/…]]" holds the question's
@@ -1449,7 +1449,7 @@ local function otherHit(session: Session, item: any, words: { Stem }): any?
         return nil
     end
     local lines = someLines(text, 1, MAX_SCANNED)
-    local title = b.fold(str(item.page))
+    local title = brulion.fold(str(item.page))
     local best, most = nil, 0
     for k = frontmatterEnd(lines) + 1, #lines do
         if worthShowing(session, lines[k], title) then
@@ -1465,7 +1465,7 @@ local function otherHit(session: Session, item: any, words: { Stem }): any?
     local found: any = { page = item.page, date = item.date, line = best, excerpt = trim(lines[best]) }
     if file ~= nil then
         local prefix = file .. "#L" .. best .. "@"
-        local block = findBlock(b.blocks({ page = (file:gsub("%.md$", "")) }), function(block)
+        local block = findBlock(brulion.blocks({ page = (file:gsub("%.md$", "")) }), function(block)
             return str(block.ref):sub(1, #prefix) == prefix
         end)
         if block ~= nil then
@@ -1475,7 +1475,7 @@ local function otherHit(session: Session, item: any, words: { Stem }): any?
     return found
 end
 
--- More of a search hit's page (b.search gives one line of a page, its best): a short page whole —
+-- More of a search hit's page (brulion.search gives one line of a page, its best): a short page whole —
 -- a person's page with the phone under "Vet", a day with both of its runs —, without its
 -- frontmatter and title; of a longer one the lines after the hit's up to a blank line or a heading
 -- (a heading's: the first of its section), and its other lines with the search's `words`, a child
@@ -1485,7 +1485,7 @@ local function hitContext(session: Session, item: any, words: { Stem }): string?
     if text == nil then
         return nil
     end
-    local title = b.fold(str(item.page))
+    local title = brulion.fold(str(item.page))
     if #text <= SHORT_PAGE_BYTES then
         local lines = someLines(text, 1, SHORT_PAGE_BYTES)
         local out = {}
@@ -1575,7 +1575,7 @@ local function confirm(session: Session, what: string): boolean
     if session.all then
         return true
     end
-    local choice = b.choose(what, { T.yes, T.yesAll, T.no })
+    local choice = brulion.choose(what, { T.yes, T.yesAll, T.no })
     if choice == T.yesAll then
         session.all = true
     end
@@ -1677,7 +1677,7 @@ end
 local REFERENCE: string? = nil
 local function referenceText(): string
     if REFERENCE == nil then
-        REFERENCE = str(b.data("reference"))
+        REFERENCE = str(brulion.data("reference"))
     end
     return REFERENCE :: string
 end
@@ -1713,7 +1713,7 @@ local function reference(section: string): (string, boolean)
             end
         end
     end
-    local wanted = b.fold(section)
+    local wanted = brulion.fold(section)
     if wanted == "" then
         local names = {}
         for _, h in heads do
@@ -1725,7 +1725,7 @@ local function reference(section: string): (string, boolean)
     local k = 1
     while k <= #heads do
         local h = heads[k]
-        if b.fold(h.title):find(wanted, 1, true) then
+        if brulion.fold(h.title):find(wanted, 1, true) then
             local n = k + 1
             while n <= #heads and heads[n].level > h.level do
                 n += 1
@@ -1743,7 +1743,7 @@ local function reference(section: string): (string, boolean)
     return table.concat(parts, "\n\n"), false
 end
 
--- b.checkExtension's report for the model; whether the extension does not load.
+-- brulion.checkExtension's report for the model; whether the extension does not load.
 local function checkReport(r: any): (string, boolean)
     if not r.ok then
         local where = if r.line then " (line " .. str(r.line) .. " of the page)" else ""
@@ -1789,7 +1789,7 @@ end
 
 -- Is the page named `page` tagged as an extension?
 local function isExtensionPage(page: string): boolean
-    local info = b.page(page)
+    local info = brulion.page(page)
     for _, tag in if info then info.tags else {} do
         if tag == "extension" or tag == "rozszerzenie" then
             return true
@@ -1878,13 +1878,13 @@ local function changeKey(name: string, input: any): string
     input = if type(input) == "table" then input else {}
     local function page(): string
         local named = pageName(str(input.name))
-        local info = b.page(named)
-        return b.fold(if info ~= nil then str(info.name) else named)
+        local info = brulion.page(named)
+        return brulion.fold(if info ~= nil then str(info.name) else named)
     end
     local parts = { name }
     if name == "append_to_journal" then
         local date = trim(str(input.date))
-        parts = { name, if date == "" then b.today() else date, sameTimes(plain(str(input.markdown))) }
+        parts = { name, if date == "" then brulion.today() else date, sameTimes(plain(str(input.markdown))) }
     elseif name == "append_to_page" then
         parts = { name, page(), sameTimes(plain(str(input.markdown))) }
     elseif name == "write_page" or name == "write_extension" then
@@ -1914,7 +1914,7 @@ local function valueText(v: any): string
     return str(v)
 end
 
--- One setting of b.app.settings() as a line: key = value — label (group, kind), what it takes.
+-- One setting of brulion.app.settings() as a line: key = value — label (group, kind), what it takes.
 local function settingLine(s: any): string
     local line = str(s.key) .. " = " .. valueText(s.value) .. " — " .. str(s.label) .. " (" .. str(s.group) .. ", "
         .. str(s.kind) .. (if s.scope == "notebook" then ", the notebook's: every device of it" else "") .. ")"
@@ -1933,8 +1933,8 @@ end
 
 -- Do the folded words of `words` (all of them) appear in `text`?
 local function hasWords(text: string, words: string): boolean
-    local hay = b.fold(text)
-    for word in b.fold(words):gmatch("%S+") do
+    local hay = brulion.fold(text)
+    for word in brulion.fold(words):gmatch("%S+") do
         if not hay:find(word, 1, true) then
             return false
         end
@@ -1950,7 +1950,7 @@ local function settingValue(s: any, given: any): any
         if type(given) == "boolean" then
             return given
         end
-        local word = b.fold(trim(str(given)))
+        local word = brulion.fold(trim(str(given)))
         if word == "true" or word == "on" or word == "yes" or word == "tak" or word == "1" then
             return true
         elseif word == "false" or word == "off" or word == "no" or word == "nie" or word == "0" then
@@ -1972,9 +1972,9 @@ local function settingValue(s: any, given: any): any
         return items
     elseif kind == "choice" and type(s.options) == "table" then
         -- (An option as the model wrote it, letter case aside.)
-        local wanted = b.fold(trim(str(given)))
+        local wanted = brulion.fold(trim(str(given)))
         for _, o in s.options do
-            if b.fold(str(o)) == wanted then
+            if brulion.fold(str(o)) == wanted then
                 return str(o)
             end
         end
@@ -2018,7 +2018,7 @@ end
 
 -- Is the page named `page` a theme page (tagged theme or motyw)?
 local function isThemePage(page: string): boolean
-    local info = b.page(page)
+    local info = brulion.page(page)
     for _, tag in if info then info.tags else {} do
         if tag == "theme" or tag == "motyw" then
             return true
@@ -2027,7 +2027,7 @@ local function isThemePage(page: string): boolean
     return false
 end
 
--- b.app.settings() or b.app.commands(), or the reason it has none ("" when it has).
+-- brulion.app.settings() or brulion.app.commands(), or the reason it has none ("" when it has).
 local function appList(list: () -> { any }): ({ any }, string)
     local ok, result = pcall(list)
     if not ok then
@@ -2048,9 +2048,9 @@ local BUTTON_PLACES = { toolbar = true, sidebar = true, statusbar = true, pageMe
 -- Runs one of the app's tools (only offered with ctx.appTools): its result and whether it failed.
 local function runAppTool(session: Session, name: string, input: any): (string, boolean)
     if name == "app_settings" then
-        b.status(TA.settings)
+        brulion.status(TA.settings)
         local words = trim(str(input.words))
-        local settings, why = appList(b.app.settings)
+        local settings, why = appList(brulion.app.settings)
         if why ~= "" then
             return why, true
         end
@@ -2066,7 +2066,7 @@ local function runAppTool(session: Session, name: string, input: any): (string, 
         return table.concat(lines, "\n"), false
     elseif name == "change_setting" then
         local key = trim(str(input.key))
-        local settings, why = appList(b.app.settings)
+        local settings, why = appList(brulion.app.settings)
         if why ~= "" then
             return why, true
         end
@@ -2095,16 +2095,16 @@ local function runAppTool(session: Session, name: string, input: any): (string, 
             valueText(value))) then
             return DECLINED, true
         end
-        local ok, err = pcall(b.app.set, key, value)
+        local ok, err = pcall(brulion.app.set, key, value)
         if not ok then
             return "Not changed: " .. tostring(err), true
         end
         appChanged(session, key .. " → " .. valueText(value))
         return "Changed " .. key .. " (" .. str(setting.label) .. ") to " .. valueText(value) .. ".", false
     elseif name == "app_commands" then
-        b.status(TA.commands)
+        brulion.status(TA.commands)
         local words = trim(str(input.words))
-        local commands, why = appList(b.app.commands)
+        local commands, why = appList(brulion.app.commands)
         if why ~= "" then
             return why, true
         end
@@ -2132,7 +2132,7 @@ local function runAppTool(session: Session, name: string, input: any): (string, 
         return table.concat(lines, "\n"), false
     elseif name == "run_app_command" then
         local id = trim(str(input.id))
-        local commands, why = appList(b.app.commands)
+        local commands, why = appList(brulion.app.commands)
         if why ~= "" then
             return why, true
         end
@@ -2151,7 +2151,7 @@ local function runAppTool(session: Session, name: string, input: any): (string, 
         if not confirm(session, string.format(TA.runCommand, str(command.title))) then
             return DECLINED, true
         end
-        local ok, err = pcall(b.app.run, id)
+        local ok, err = pcall(brulion.app.run, id)
         if not ok then
             return tostring(err), true
         end
@@ -2176,15 +2176,15 @@ local function runAppTool(session: Session, name: string, input: any): (string, 
         if next(tokens) == nil then
             return "No tokens given: give the colours, radii or fonts to set (tokens, light, dark).", true
         end
-        -- Checked as b.app.theme checks a theme (an unknown token, a wrong kind of value, one out of
+        -- Checked as brulion.app.theme checks a theme (an unknown token, a wrong kind of value, one out of
         -- range), then taken back at once: the theme is the page's, picked for the notebook.
-        local fine, err = pcall(b.app.theme, tokens)
-        pcall(b.app.theme, nil)
+        local fine, err = pcall(brulion.app.theme, tokens)
+        pcall(brulion.app.theme, nil)
         if not fine then
-            return "Not written: " .. tostring(err):gsub("^.-b%.app%.theme: ", "") .. ". Fix the tokens and call it again.", true
+            return "Not written: " .. tostring(err):gsub("^.-brulion%.app%.theme: ", "") .. ". Fix the tokens and call it again.", true
         end
         local page = if title:find("/", 1, true) then title else WA.themeFolder .. title
-        local before = b.read(page)
+        local before = brulion.read(page)
         if before ~= nil and not isThemePage(page) then
             return "[[" .. page .. "]] is a page that is no theme: choose another name.", true
         end
@@ -2194,13 +2194,13 @@ local function runAppTool(session: Session, name: string, input: any): (string, 
         if not confirm(session, what) then
             return DECLINED, true
         end
-        local ok, written = pcall(b.write, page, content)
+        local ok, written = pcall(brulion.write, page, content)
         if not ok then
             return tostring(written), true
         end
         noteChanged(session, page)
         local path = (page:gsub("%.md$", "")) .. ".md"
-        local picked, why = pcall(b.app.set, "themePage", path)
+        local picked, why = pcall(brulion.app.set, "themePage", path)
         if not picked then
             return "Wrote the theme page [[" .. page .. "]], but it could not be picked (" .. tostring(why)
                 .. "): tell the user to pick it in Settings → Appearance → Themes.", false
@@ -2226,7 +2226,7 @@ local function runAppTool(session: Session, name: string, input: any): (string, 
             return "Give either the command it runs (an id from app_commands) or the page it opens.", true
         end
         if command ~= "" then
-            local commands, why = appList(b.app.commands)
+            local commands, why = appList(brulion.app.commands)
             if why ~= "" then
                 return why, true
             end
@@ -2243,23 +2243,23 @@ local function runAppTool(session: Session, name: string, input: any): (string, 
         end
         label = whole(label, 100)
         local what = if command ~= "" then string.format("run = %q", command) else string.format("page = %q", page)
-        local code = string.format("b.app.contribute(%q, { id = \"button\", label = %q, icon = %q, %s })", place, label, icon, what)
+        local code = string.format("brulion.app.contribute(%q, { id = \"button\", label = %q, icon = %q, %s })", place, label, icon, what)
         local about = string.format(WA.buttonAbout, label)
         local content = table.concat({ "---", "tags: [extension]", "permissions: [app]",
             "description: " .. (about:gsub("[\r\n]", " ")), "---", "", about, "", "```luau", code, "```", "" }, "\n")
         local pageName = WA.buttonFolder .. WA.buttonPrefix .. (label:gsub("[/\\#%[%]|^:]", " "))
-        local before = b.read(pageName)
+        local before = brulion.read(pageName)
         if before ~= nil and not isExtensionPage(pageName) then
             return "[[" .. pageName .. "]] is a page that is no extension: give the button another label.", true
         end
-        local report, failed = checkReport(b.checkExtension(pageName, content))
+        local report, failed = checkReport(brulion.checkExtension(pageName, content))
         if failed then
             return "Not written. " .. report, true
         end
         if not confirm(session, string.format(TA.createButton, label, pageName, preview(content))) then
             return DECLINED, true
         end
-        local ok, err = pcall(b.write, pageName, content)
+        local ok, err = pcall(brulion.write, pageName, content)
         if not ok then
             return tostring(err), true
         end
@@ -2270,7 +2270,7 @@ local function runAppTool(session: Session, name: string, input: any): (string, 
         if text == "" then
             return "A notification's text is needed.", true
         end
-        b.status(TA.notifying)
+        brulion.status(TA.notifying)
         local options: { [string]: string } = {}
         if trim(str(input.title)) ~= "" then
             options.title = trim(str(input.title))
@@ -2278,7 +2278,7 @@ local function runAppTool(session: Session, name: string, input: any): (string, 
         if pageName(str(input.page)) ~= "" then
             options.page = pageName(str(input.page))
         end
-        local shown, why = b.notify(text, options)
+        local shown, why = brulion.notify(text, options)
         if not shown then
             -- (The app's no is no failure of the model's: it says so to the user.)
             return "Not notified: " .. str(why) .. ".", false
@@ -2297,10 +2297,10 @@ local function runTool(session: Session, name: string, input: any): (string, boo
             return "No query given.", true
         end
         local limit = math.clamp(tonumber(input.limit) or 15, 1, 50)
-        b.status(string.format(T.searching, query))
+        brulion.status(string.format(T.searching, query))
         local words = stems(query)
         local hits = {}
-        for _, hit in b.search(query, limit + 2) do
+        for _, hit in brulion.search(query, limit + 2) do
             if #hits >= limit then
                 break
             elseif isConversation(session, str(hit.ref)) or (hit.ref == nil and isConversation(session, str(hit.page))) then
@@ -2337,13 +2337,13 @@ local function runTool(session: Session, name: string, input: any): (string, boo
         return table.concat(shown, "\n"), false
     elseif name == "query_notes" then
         local asked, notes, missing = readQuery(trim(str(input.query)))
-        b.status(string.format(T.querying, asked))
-        local ok, result = pcall(b.query, asked, 60)
+        brulion.status(string.format(T.querying, asked))
+        local ok, result = pcall(brulion.query, asked, 60)
         if not ok or #withoutConversation(session, result.items) == 0 then
             -- Read once more as a small model meant it; only what then matches is said so.
             local loose, read = looseQuery(asked)
             if loose ~= nil then
-                local found, other = pcall(b.query, loose, 60)
+                local found, other = pcall(brulion.query, loose, 60)
                 if found and #withoutConversation(session, other.items) > 0 then
                     asked, ok, result = loose, found, other
                     for _, said in read do
@@ -2368,9 +2368,9 @@ local function runTool(session: Session, name: string, input: any): (string, boo
             .. (if total > #items then ", the first " .. #items else "") .. ":\n" .. itemLines(items), false
     elseif name == "list_pages" then
         local tag = trim(str(input.tag))
-        b.status(T.listing)
+        brulion.status(T.listing)
         local pages = {}
-        for _, page in b.pages(if tag ~= "" then { tag = tag } else {}) do
+        for _, page in brulion.pages(if tag ~= "" then { tag = tag } else {}) do
             if not isConversation(session, page) then
                 table.insert(pages, page)
             end
@@ -2388,8 +2388,8 @@ local function runTool(session: Session, name: string, input: any): (string, boo
         if isConversation(session, trim(str(input.name))) then
             return "That page is this conversation itself: its messages are the ones above. Look in the other notes.", true
         end
-        b.status(string.format(T.reading, trim(str(input.name))))
-        local text = b.read(str(input.name))
+        brulion.status(string.format(T.reading, trim(str(input.name))))
+        local text = brulion.read(str(input.name))
         if text == nil then
             return "No page named \"" .. str(input.name) .. "\".", true
         end
@@ -2407,7 +2407,7 @@ local function runTool(session: Session, name: string, input: any): (string, boo
         local markdown = trim(str(input.markdown))
         local date = trim(str(input.date))
         if date == "" then
-            date = b.today()
+            date = brulion.today()
         end
         if markdown == "" then
             return "Nothing to add.", true
@@ -2422,7 +2422,7 @@ local function runTool(session: Session, name: string, input: any): (string, boo
         if not confirm(session, string.format(T.appendDay, date, preview(markdown))) then
             return DECLINED, true
         end
-        local ok, err = pcall(b.appendToJournal, date, markdown)
+        local ok, err = pcall(brulion.appendToJournal, date, markdown)
         if not ok then
             return tostring(err), true
         end
@@ -2438,12 +2438,12 @@ local function runTool(session: Session, name: string, input: any): (string, boo
         -- model's guess at a list's name (the book's title for "add it to my reading list"). A
         -- day is append_to_journal's; a conversation with the AI is the chat's.
         if isDay(page) then
-            local said = if b.page(page) == nil then noPage(session, page) .. " " else ""
+            local said = if brulion.page(page) == nil then noPage(session, page) .. " " else ""
             return said .. "A day's journal is append_to_journal's, with its date.", true
         elseif isAConversation(session, page) then
             return "[[" .. page .. "]] is a conversation with the AI, not a page to add to"
                 .. pagesFor(session, page) .. ".", true
-        elseif b.page(page) == nil then
+        elseif brulion.page(page) == nil then
             return noPage(session, page) .. " append_to_page adds to a page that exists: when the user meant one of them, add to it; otherwise ask the user which page.", true
         end
         local reminders
@@ -2451,9 +2451,9 @@ local function runTool(session: Session, name: string, input: any): (string, boo
         if not confirm(session, string.format(T.appendPage, page, preview(markdown))) then
             return DECLINED, true
         end
-        local before = b.read(page) or "" -- (read after the yes: what came meanwhile stays)
+        local before = brulion.read(page) or "" -- (read after the yes: what came meanwhile stays)
         local separator = if before == "" or before:sub(-1) == "\n" then "" else "\n"
-        local ok, err = pcall(b.write, page, before .. separator .. markdown .. "\n")
+        local ok, err = pcall(brulion.write, page, before .. separator .. markdown .. "\n")
         if not ok then
             return tostring(err), true
         end
@@ -2465,13 +2465,13 @@ local function runTool(session: Session, name: string, input: any): (string, boo
         if page == "" then
             return "A page's name is needed.", true
         end
-        local before = b.read(page)
+        local before = brulion.read(page)
         local what = if before == nil then string.format(T.createPage, page, preview(content))
             else string.format(T.replacePage, page, utf8.len(before) or #before, preview(content))
         if not confirm(session, what) then
             return DECLINED, true
         end
-        local ok, err = pcall(b.write, page, content)
+        local ok, err = pcall(brulion.write, page, content)
         if not ok then
             return tostring(err), true
         end
@@ -2537,7 +2537,7 @@ local function runTool(session: Session, name: string, input: any): (string, boo
         if not confirm(session, string.format(T.changeBlock, page, preview(shown))) then
             return DECLINED, true
         end
-        local ok, result = pcall(b.replaceBlock, ref, text, status)
+        local ok, result = pcall(brulion.replaceBlock, ref, text, status)
         if not ok then
             return tostring(result), true
         end
@@ -2566,38 +2566,38 @@ local function runTool(session: Session, name: string, input: any): (string, boo
         if question == "" then
             question = W.lookAsk
         end
-        b.status(string.format(T.looking, picture))
+        brulion.status(string.format(T.looking, picture))
         -- A request of its own, without the tools: the model's answer about the picture is the
         -- result (text, for any provider). "low": no long thinking over a picture.
-        local ok, seen = pcall(b.ai, { prompt = question, images = { picture }, maxTokens = 1500, effort = "low" })
+        local ok, seen = pcall(brulion.ai, { prompt = question, images = { picture }, maxTokens = 1500, effort = "low" })
         if not ok then
             return tostring(seen), true
         end
         seen = trim(str(seen))
         return if seen == "" then "(The model said nothing about the picture.)" else seen, false
     elseif name == "extension_reference" then
-        b.status(T.referencing)
+        brulion.status(T.referencing)
         return reference(trim(str(input.section)))
     elseif name == "check_extension" then
         local page = trim(str(input.name))
         if page == "" then
             return "A page's name is needed.", true
         end
-        b.status(string.format(T.checking, page))
-        return checkReport(b.checkExtension(page, str(input.content)))
+        brulion.status(string.format(T.checking, page))
+        return checkReport(brulion.checkExtension(page, str(input.content)))
     elseif name == "write_extension" then
         local page = trim(str(input.name))
         local content = str(input.content)
         if page == "" or trim(content) == "" then
             return "A page's name and its whole text are needed.", true
         end
-        local before = b.read(page)
+        local before = brulion.read(page)
         if before == nil and not page:find("/", 1, true) then
-            page = (if b.lang() == "pl" then "Rozszerzenia/" else "Extensions/") .. page
+            page = (if brulion.lang() == "pl" then "Rozszerzenia/" else "Extensions/") .. page
         elseif before ~= nil and not isExtensionPage(page) then
             return "[[" .. page .. "]] is a page that is no extension: choose another name.", true
         end
-        local report, failed = checkReport(b.checkExtension(page, content))
+        local report, failed = checkReport(brulion.checkExtension(page, content))
         if failed then
             return "Not written. " .. report .. " Fix it and check again.", true
         end
@@ -2605,7 +2605,7 @@ local function runTool(session: Session, name: string, input: any): (string, boo
         if not confirm(session, what) then
             return DECLINED, true
         end
-        local ok, err = pcall(b.write, page, content)
+        local ok, err = pcall(brulion.write, page, content)
         if not ok then
             return tostring(err), true
         end
@@ -2662,7 +2662,7 @@ local function claimsAChange(answer: string): boolean
         return false -- (a quote, a list's item, a number: nothing the answer says it did)
     end
     local words = {}
-    for word in b.fold(whole(s, 200)):gmatch("%w+") do
+    for word in brulion.fold(whole(s, 200)):gmatch("%w+") do
         table.insert(words, word)
         if #words >= 6 then
             break
@@ -2728,7 +2728,7 @@ end
 -- each turn), ctx.conversation (the conversation's own page, which its tools do not find),
 -- ctx.omitted (the earlier messages left out: they do not fit the model). Returns the AI's message:
 -- its answer, the pages it changed, a note on a page cut short.
-b.command("chat", function(ctx)
+brulion.command("chat", function(ctx)
     local history = ctx.messages
     if type(history) ~= "table" or #history == 0 then
         return T.chatOnly -- (run by hand: there is no conversation to answer)
@@ -2756,7 +2756,7 @@ b.command("chat", function(ctx)
         table.insert(messages, message)
     end
     local session: Session = { all = false, changed = {}, conversation = str(ctx.conversation), calls = {},
-        writes = 0, lastPage = "", made = {}, tasks = {}, asked = b.fold(str(history[#history].content)),
+        writes = 0, lastPage = "", made = {}, tasks = {}, asked = brulion.fold(str(history[#history].content)),
         lines = {}, again = false, declined = false, already = false, nudged = false, refused = {},
         appTools = ctx.appTools == true, app = {} }
     -- The app's own tools only where the app runs this and the model is on the network (ctx.appTools):
@@ -2766,8 +2766,8 @@ b.command("chat", function(ctx)
     local answer: string? = nil
     local idle = 0 -- turns in a row, after a change, whose every call only repeated what was done
     for round = 1, MAX_ROUNDS do
-        b.status("") -- (the model thinks: the chat's dots alone)
-        local said, reply = b.ai({ system = system, messages = messages, tools = served.tools, maxTokens = 8000,
+        brulion.status("") -- (the model thinks: the chat's dots alone)
+        local said, reply = brulion.ai({ system = system, messages = messages, tools = served.tools, maxTokens = 8000,
             thoughts = true })
         table.insert(messages, { role = "assistant", raw = reply.raw })
         if not reply.toolCalls then
@@ -2825,8 +2825,8 @@ b.command("chat", function(ctx)
                     if change ~= nil then
                         -- What was made on that page before may be undone now: made again, it
                         -- is a change again.
-                        local info = b.page(session.lastPage)
-                        local page = b.fold(if info ~= nil then str(info.name) else session.lastPage)
+                        local info = brulion.page(session.lastPage)
+                        local page = brulion.fold(if info ~= nil then str(info.name) else session.lastPage)
                         for made, was in session.made do
                             if was.page == page then
                                 session.made[made] = nil
@@ -2856,7 +2856,7 @@ b.command("chat", function(ctx)
         end
         table.insert(messages, { role = "user", results = results })
     end
-    b.status("")
+    brulion.status("")
     local said = if answer == nil then string.format(W.tooLong, MAX_ROUNDS) else trim(answer)
     local parts = { if said == "" then "…" else said }
     if #session.changed > 0 then

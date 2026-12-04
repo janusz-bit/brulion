@@ -67,7 +67,7 @@ app, offline, on Linux, Android and the web, with no account and no server of it
 - Rendering moves from Qt Quick (QML) to Atrament view by view (8 streams, `docs/ATRAMENT.md`);
   a new look reaches the views through the theme tokens both read (`ThemePalette`, `Theme`, the
   Atrament looks), not through a second QML layer.
-- Theme pages and extensions (`b.app.theme`) may override tokens: the token set is a public
+- Theme pages and extensions (`brulion.app.theme`) may override tokens: the token set is a public
   surface of the product.
 - Performance budgets: smooth scrolling of long journals on a phone, a cold start measured in
   `docs/PERFORMANCE.md`; the browser build has only its bundled fonts.

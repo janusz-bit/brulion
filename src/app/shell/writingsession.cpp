@@ -233,7 +233,7 @@ bool WritingSession::send()
     WorkspaceExtensions *extensions = m_workspace->extensions();
     QString why;
     if (!extensions->aiSettings().usable(&why)) {
-        setState(u"failed"_s, tr("Set up the AI first (Settings → Extensions → AI): %1").arg(why));
+        setState(u"failed"_s, tr("Set up the AI first (Settings → AI): %1").arg(why));
         return false;
     }
     const quint64 request = ++m_request;

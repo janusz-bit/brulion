@@ -49,9 +49,9 @@ public:
         if (name == u"Pętla")
             m.source = u"while true do end\nreturn {}"_s;
         else if (name == u"Ping")
-            m.source = u"return b.require(\"Pong\")"_s;
+            m.source = u"return brulion.require(\"Pong\")"_s;
         else if (name == u"Pong")
-            m.source = u"return b.require(\"Ping\")"_s;
+            m.source = u"return brulion.require(\"Ping\")"_s;
         else
             m.error = u"no page named “%1”"_s.arg(name);
         return m;
@@ -105,22 +105,22 @@ QVariantMap hostileSelfTest(int limitMs)
             {"memory in pcall", "while true do pcall(function() local s = 'x' while true do s = s .. s end end) end",
              Status::OutOfMemory},
             {"endless recursion", "local function f(n) return 1 + f(n + 1) end return f(1)", Status::StackOverflow},
-            {"a module that never ends", "return b.require('Pętla')", Status::Timeout},
-            {"modules in a cycle", "return b.require('Ping')", Status::Error, "a cycle"},
-            {"a megabyte of question", "return b.ask('Tytuł\\n' .. string.rep('ż', 1000000))", Status::Suspended},
+            {"a module that never ends", "return brulion.require('Pętla')", Status::Timeout},
+            {"modules in a cycle", "return brulion.require('Ping')", Status::Error, "a cycle"},
+            {"a megabyte of question", "return brulion.ask('Tytuł\\n' .. string.rep('ż', 1000000))", Status::Suspended},
             {"thousands of options",
-             "local o = {} for i = 1, 5000 do o[i] = tostring(i) end return b.choose('Które?', o)", Status::Error,
+             "local o = {} for i = 1, 5000 do o[i] = tostring(i) end return brulion.choose('Które?', o)", Status::Error,
              "at most 500 options"},
             {"a form of thousands of fields",
-             "local f = {} for i = 1, 5000 do f[i] = { key = 'k' .. i, value = i } end return b.form('F', f)",
+             "local f = {} for i = 1, 5000 do f[i] = { key = 'k' .. i, value = i } end return brulion.form('F', f)",
              Status::Error, "at most 50 fields"},
-            {"a timer's long label", "b.timer(60, string.rep('ą', 100000)) return 'ok'", Status::Ok},
+            {"a timer's long label", "brulion.timer(60, string.rep('ą', 100000)) return 'ok'", Status::Ok},
             {"no way out",
              "return tostring(loadstring == nil and load == nil and require == nil and io == nil and os.execute == nil "
              "and string.dump == nil and os.getenv == nil and os.remove == nil)",
              Status::Ok, "true"},
             {"the library is read-only", "string.rep = nil", Status::Error, "readonly"},
-            {"b is read-only", "b.write = function() end", Status::Error, "readonly"},
+            {"brulion is read-only", "brulion.write = function() end", Status::Error, "readonly"},
     };
 
     QVariantList results;
@@ -141,7 +141,7 @@ QVariantMap hostileSelfTest(int limitMs)
         Extension x;
         x.id = u"hostile"_s;
         x.name = u"Wrogie"_s;
-        x.source = u"b.command(\"run\", function(ctx)\n"_s + QString::fromUtf8(c.code) + u"\nend)\n"_s;
+        x.source = u"brulion.command(\"run\", function(ctx)\n"_s + QString::fromUtf8(c.code) + u"\nend)\n"_s;
         bool ok = true;
         QString detail;
         Result r = engine.load(x);

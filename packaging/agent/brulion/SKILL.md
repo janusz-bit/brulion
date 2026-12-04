@@ -97,12 +97,12 @@ MCP: `brulion-cli mcp --vault <folder>` serves the same commands as tools (`brul
 ## Writing extensions
 
 Brulion runs extensions in Luau: pages tagged `#extension` whose ```` ```luau ```` blocks add
-palette commands, views and hooks through the API table `b`. You can write one for the user:
+palette commands, views and hooks through the API table `brulion`. You can write one for the user:
 
 1. **Read the API first**: `extension docs` (the whole reference) or `extension docs <section>`
    (`views`, `hooks`, `questions`, `recipes`, `errors`). Don't guess function names.
    `extension show silownia` is a large real extension; `extension list` shows what exists.
-2. **Try pieces**: `extension eval '<luau>'` runs code with the notebook's `b` (an expression
+2. **Try pieces**: `extension eval '<luau>'` runs code with the notebook's `brulion` (an expression
    returns its value). Nothing is ever written by eval, check or run: writes come back as diffs
    in `writes`.
 3. **Write the page**: `extension write "<Title>" --code '<luau>' --description '…' --permissions
@@ -112,8 +112,8 @@ palette commands, views and hooks through the API table `b`. You can write one f
    with `--expect-hash <hash>` (the page is replaced; the old one stays in `history`).
 4. **Test what you wrote**: `extension run "<Title>" <command> --page <page>`, `--view <name>
    --args '{…}'`, `--view <name> --action <name> --args '{…}'`, `--hook save --page <page>`;
-   questions (`b.ask`, `b.choose`, `b.form`) take `--answers '["text", {"field": 1}, null]'`.
-   `b.ai` is not run from the command line (it gets an error).
+   questions (`brulion.ask`, `brulion.choose`, `brulion.form`) take `--answers '["text", {"field": 1}, null]'`.
+   `brulion.ai` is not run from the command line (it gets an error).
 5. **Tell the user to approve it**: the app runs code it did not write itself only after the user
    presses **Run** on the page (or Settings → Extensions) on that device; `extension list` shows
    `state: approval` until then, and every change you make needs approving again. Never try to
@@ -122,13 +122,13 @@ palette commands, views and hooks through the API table `b`. You can write one f
 ## Changing the running app (live)
 
 The app itself is scriptable: its theme, device settings, toolbar, status bar, sidebar, menus and
-`/` menu (`b.app`, `extension docs "The app"`). With the running app reachable (remote control on,
+`/` menu (`brulion.app`, `extension docs "The app"`). With the running app reachable (remote control on,
 or you are an AI agent of Brulion's chat the user let "change the app"), change it **live** — no
 page, no approval wait — look at the result, and go on:
 
 | To … | Command (MCP `brulion_app_…`) |
 |---|---|
-| run Luau in the app's own engine | `app eval 'b.app.state()'`, `app eval 'b.app.set("density", "compact")'` |
+| run Luau in the app's own engine | `app eval 'brulion.app.state()'`, `app eval 'brulion.app.set("density", "compact")'` |
 | load an extension for this run (it shadows a page of the same id) | `app load my-tool --file tool.luau --title "My tool" --permissions app,write` |
 | unload it | `app unload my-tool` |
 | see extensions, their errors, what they print | `app extensions`, `app console --since N` |
@@ -143,8 +143,8 @@ page, no approval wait — look at the result, and go on:
   that one waits for the user's approval as always.
 - `app screenshot` after a change shows it; `app events --wait 10000` follows what the user does.
 
-Luau notes: strings are UTF-8 bytes (`utf8.len`, `b.fold`, `b.sorted` for Polish text); dates are
-`"YYYY-MM-DD"` text; a command returns its message; a view returns `b.ui` nodes; each call has 2 s.
+Luau notes: strings are UTF-8 bytes (`utf8.len`, `brulion.fold`, `brulion.sorted` for Polish text); dates are
+`"YYYY-MM-DD"` text; a command returns its message; a view returns `brulion.ui` nodes; each call has 2 s.
 
 ## Refs and dates
 

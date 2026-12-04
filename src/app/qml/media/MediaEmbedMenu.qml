@@ -31,11 +31,11 @@ BMenu {
         visible: !menu.inPlayer && AppController.speech.available
         text: qsTr("Transcribe")
         iconName: "captions"
-        unavailable: !AppController.speech.ready ? qsTr("Download a speech model first: Settings → Extensions → Speech.")
+        unavailable: !AppController.speech.ready ? qsTr("Download a speech model first: Settings → AI → Speech.")
                      : AppController.speech.queue.includes(menu.path) ? qsTr("It is being transcribed.") : ""
         onTriggered: {
             if (!AppController.speech.ready)
-                AppController.navigate({ view: "settings", section: "extensions" })
+                AppController.navigate({ view: "settings", section: "ai" })
             else if (unavailable === "")
                 menu.transcribeRequested()
         }

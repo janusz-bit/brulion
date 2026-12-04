@@ -158,7 +158,7 @@ Item {
         if (abs === "")
             return
         if (!Workspace.projects.openInEditor(abs))
-            AppController.toast(qsTr("The editor could not be started: set its command in Settings → Extensions → Code mode."), "error")
+            AppController.toast(qsTr("The editor could not be started: set its command in Settings → AI → Code mode."), "error")
     }
     function startComment(from: int, to: int): void {
         panel.commentFrom = from

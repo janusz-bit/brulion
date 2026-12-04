@@ -1,6 +1,6 @@
 #pragma once
 // The typed tree of an extension's view (docs/EXTENSIONS.md "Views drawn by Atrament"): what a
-// view's render function returned — b.ui's nodes, as the engine hands them over (QVariantMaps from
+// view's render function returned — brulion.ui's nodes, as the engine hands them over (QVariantMaps from
 // Luau tables) — parsed once, where it comes in, into the lines a view shows. Each line is one kind
 // with its own fields, each control of a row one kind, each tap a typed target; whatever is none
 // of them is left out here and only here (a node of a kind no one knows, a menu item without a
@@ -87,7 +87,7 @@ using Menu = QList<MenuItem>;
 /// The icon an item is shown with: its own, else a day's journal's "book-open", a page's "file-text".
 QString menuIcon(const MenuItem &item);
 
-/// How a button is drawn (b.ui.button's options, b.ui.open's).
+/// How a button is drawn (brulion.ui.button's options, brulion.ui.open's).
 struct ButtonLook {
     QString icon;
     QString key;  ///< its keyboard shortcut, lower case ("space", "1", "ctrl+z"); "" none
@@ -130,26 +130,26 @@ struct Link {
     QString label; ///< the node's own ("": the page's name is shown)
     OpenPage target;
 };
-/// b.ui.button: one of the view's actions (an action without a name does nothing).
+/// brulion.ui.button: one of the view's actions (an action without a name does nothing).
 struct Button {
     QString label;
     ViewAction action;
     ButtonLook look;
 };
-/// b.ui.open: another view; with options (`styled`) drawn as a button.
+/// brulion.ui.open: another view; with options (`styled`) drawn as a button.
 struct Open {
     QString label;
     OpenView target;
     ButtonLook look;
     bool styled = false;
 };
-/// b.ui.run: one of the extension's commands.
+/// brulion.ui.run: one of the extension's commands.
 struct Run {
     QString label;
     RunCommand target;
     QString icon; ///< beside its label ("": none — a page's header gives it "play")
 };
-/// b.ui.menu: a "⋯" whose menu lists `items`; `label` names it.
+/// brulion.ui.menu: a "⋯" whose menu lists `items`; `label` names it.
 struct MenuButton {
     QString label;
     Menu items;
@@ -298,7 +298,7 @@ struct Tabs {
     QList<Tab> items; ///< 1 … kMaxTabs
     QString selected, label;
 };
-/// The extension's running timer (b.timer), with a button that stops it (`stop`: its words).
+/// The extension's running timer (brulion.timer), with a button that stops it (`stop`: its words).
 struct Timer {
     QString stop;
 };

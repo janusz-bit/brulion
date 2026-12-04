@@ -47,7 +47,7 @@ Brulion updates the documentation together with the app: new pages are added, an
 - [[Extensions|Extensions]] — your own commands, views and reactions in Luau, written in the notebook; the Luau console.
 - [[Extension API|Extension API]] — every function your code can call: reading and changing notes, views, questions, limits and error messages.
 - [[Extension recipes|Extension recipes]] — ready commands, views and reactions to copy.
-- [[AI|AI]] — the AI assistant and `b.ai`: Claude, OpenAI-compatible APIs or your own server, also on the phone.
+- [[AI|AI]] — the AI assistant and `brulion.ai`: Claude, OpenAI-compatible APIs or your own server, also on the phone.
 - [[Code mode|Code mode]] — projects and AI agents' threads, as in T3 Code: worktrees, changes, a terminal, pull requests.
 
 ## Handy

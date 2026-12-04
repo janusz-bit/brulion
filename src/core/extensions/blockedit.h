@@ -1,5 +1,5 @@
 #pragma once
-// Pure edits of one block line for b.replaceBlock (content in → content out; the other lines, the
+// Pure edits of one block line for brulion.replaceBlock (content in → content out; the other lines, the
 // line endings and the line's indentation, list marker and trailing fields stay byte for byte).
 //
 //   blockLineText(u"  - [x] [[Przysiad]] 100 kg 5×5 ✅ 2026-11-04") == u"[[Przysiad]] 100 kg 5×5 ✅ 2026-11-04"
@@ -34,7 +34,7 @@ std::optional<QString> taskCharacter(QStringView line);
 std::optional<QString> replaceBlockText(const QString &content, int line, const QString &text,
                                         const std::optional<QString> &task, QDate today);
 
-/// The words of a line as a reader takes them (b.plain, a block's `plain`): `[[links]]` as their
+/// The words of a line as a reader takes them (brulion.plain, a block's `plain`): `[[links]]` as their
 /// labels (the alias, else the target's last part without its heading or ".md"), tags left out,
 /// white space single; only the first line of `text`.
 QString plainWords(QStringView text);
@@ -67,7 +67,7 @@ std::optional<QString> removeBlockLines(const QString &content, int line, int en
 std::optional<QString> setBlockProperty(const QString &content, int line, int ownEndLine, const QString &key,
                                         const QString &value);
 
-// Lines as written (b.replaceLine, b.insertLine, b.removeLine): no indentation, marker or field is
+// Lines as written (brulion.replaceLine, brulion.insertLine, brulion.removeLine): no indentation, marker or field is
 // added or kept — the script gives each whole line; every other line and every line ending stays.
 
 /// `content` with line `line` (0-based) replaced by `text`, its line ending kept; nullopt when the

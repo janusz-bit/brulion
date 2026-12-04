@@ -1,4 +1,4 @@
-// ExtensionPageView — an extension's view (b.view, b.ui) drawn by Atrament (docs/EXTENSIONS.md "Views
+// ExtensionPageView — an extension's view (brulion.view, brulion.ui) drawn by Atrament (docs/EXTENSIONS.md "Views
 // drawn by Atrament", docs/ATRAMENT.md "Extension views (stream 8)"), in place of
 // ShellExtensionView.qml's ListView: the typed lines of an ExtensionViewModel
 // (extensions/viewtree.h, read through ExtensionViewModel::typedLine) in a measured list — headings,
@@ -71,7 +71,7 @@ struct ExtensionPageLook {
     atrament::Color hover = atrament::rgba(0x8c959f1f);          // Theme.bgHover
     atrament::Color pressed = atrament::rgba(0x8c959f33);        // Theme.bgPressed
     atrament::Color sunken = atrament::rgb(0xf0f2f4);            // Theme.bgSunken
-    // b.ui.tabs as BSegmented: the selected tab (dark: Theme.bgElevated2 lightened by 12 % of the
+    // brulion.ui.tabs as BSegmented: the selected tab (dark: Theme.bgElevated2 lightened by 12 % of the
     // text), its frame (dark: Theme.borderControl), the band's frame (none at night).
     atrament::Color segment = atrament::rgb(0xffffff);       // Theme.bgElevated
     atrament::Color segmentBorder = atrament::rgb(0xd0d7de); // Theme.border

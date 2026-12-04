@@ -1,8 +1,8 @@
 // Macros and template variables of extensions (docs/EXTENSIONS.md "Macros", docs/TEMPLATES.md
-// "Variables of extensions") on a real notebook: b.macro / b.variable and their meta, what a call
+// "Variables of extensions") on a real notebook: brulion.macro / brulion.variable and their meta, what a call
 // reads (Engine's recording), the bounds of a call (time, no writes, no questions), what a value
 // shows (macroViewFrom: escaped pieces, bounded), the cache that computes a macro again only when
-// what it read changed, hostile extensions; the new nodes of b.ui and views as side panels.
+// what it read changed, hostile extensions; the new nodes of brulion.ui and views as side panels.
 
 #include "extensions/builtin.h"
 #include "extensions/engine.h"
@@ -141,15 +141,15 @@ private Q_SLOTS:
     {
         QTest::addColumn<QString>("code");
         QTest::addColumn<QString>("error");
-        QTest::newRow("no name") << u"b.macro(nil, function() end)"_s << u"b.macro: argument 1 must be a string"_s;
-        QTest::newRow("bad name") << u"b.macro(\"a b\", function() end)"_s << u"is not one"_s;
-        QTest::newRow("slash in the name") << u"b.variable(\"a/b\", function() end)"_s << u"b.variable: the name"_s;
-        QTest::newRow("no function") << u"b.macro(\"x\", 3)"_s << u"argument 2 must be a function"_s;
-        QTest::newRow("bad meta") << u"b.macro(\"x\", function() end, \"opis\")"_s << u"argument 3 must be a table"_s;
-        QTest::newRow("bad panel") << u"b.view(\"v\", function() end, nil, { panel = \"left\" })"_s
+        QTest::newRow("no name") << u"brulion.macro(nil, function() end)"_s << u"brulion.macro: argument 1 must be a string"_s;
+        QTest::newRow("bad name") << u"brulion.macro(\"a b\", function() end)"_s << u"is not one"_s;
+        QTest::newRow("slash in the name") << u"brulion.variable(\"a/b\", function() end)"_s << u"brulion.variable: the name"_s;
+        QTest::newRow("no function") << u"brulion.macro(\"x\", 3)"_s << u"argument 2 must be a function"_s;
+        QTest::newRow("bad meta") << u"brulion.macro(\"x\", function() end, \"opis\")"_s << u"argument 3 must be a table"_s;
+        QTest::newRow("bad panel") << u"brulion.view(\"v\", function() end, nil, { panel = \"left\" })"_s
                                    << u"panel is true, \"page\", \"journal\" or \"sidebar\""_s;
-        QTest::newRow("spec of input") << u"return b.ui.input(\"x\")"_s << u"b.ui.input: argument 1 must be a table"_s;
-        QTest::newRow("too many") << u"for i = 1, 300 do b.macro(\"m\" .. i, function() end) end"_s << u"at most 256"_s;
+        QTest::newRow("spec of input") << u"return brulion.ui.input(\"x\")"_s << u"brulion.ui.input: argument 1 must be a table"_s;
+        QTest::newRow("too many") << u"for i = 1, 300 do brulion.macro(\"m\" .. i, function() end) end"_s << u"at most 256"_s;
     }
 
     void registrationErrors()
@@ -186,18 +186,18 @@ private Q_SLOTS:
     {
         QTest::addColumn<QString>("name");
         QTest::addColumn<QString>("error");
-        QTest::newRow("a record") << u"tabela"_s << u"a table that is no b.ui node"_s;
-        QTest::newRow("a button") << u"przycisk"_s << u"b.ui.button"_s;
-        QTest::newRow("a write") << u"pisze"_s << u"b.write: a macro or a template variable cannot change notes"_s;
+        QTest::newRow("a record") << u"tabela"_s << u"a table that is no brulion.ui node"_s;
+        QTest::newRow("a button") << u"przycisk"_s << u"brulion.ui.button"_s;
+        QTest::newRow("a write") << u"pisze"_s << u"brulion.write: a macro or a template variable cannot change notes"_s;
         QTest::newRow("a question") << u"pyta"_s << u"cannot wait for a question or for AI"_s;
         QTest::newRow("a setting set")
-                << u"ustawia"_s << u"b.setSetting: a macro or a template variable cannot change settings or timers"_s;
+                << u"ustawia"_s << u"brulion.setSetting: a macro or a template variable cannot change settings or timers"_s;
         QTest::newRow("settings declared")
-                << u"deklaruje"_s << u"b.settings: a macro or a template variable cannot change"_s;
+                << u"deklaruje"_s << u"brulion.settings: a macro or a template variable cannot change"_s;
         QTest::newRow("a timer") << u"timer"_s
-                                 << u"b.timer: a macro or a template variable cannot change settings or timers"_s;
+                                 << u"brulion.timer: a macro or a template variable cannot change settings or timers"_s;
         QTest::newRow("a timer stopped") << u"stoper"_s
-                                         << u"b.stopTimer: a macro or a template variable cannot change"_s;
+                                         << u"brulion.stopTimer: a macro or a template variable cannot change"_s;
         QTest::newRow("an error") << u"blad"_s << u"nie tym razem"_s;
         QTest::newRow("unknown") << u"nie-ma"_s << u"no macro g/nie-ma"_s;
     }
@@ -215,7 +215,7 @@ private Q_SLOTS:
         QCOMPARE(f.readAll(), QByteArray("oryginał\n"));
         QCOMPARE(markdown::macroViewText(macro(u"liczba"_s)), u"82,5"_s);
         // A command of the same extension may still write afterwards (the flag ends with the call).
-        QVERIFY(m_engine->evaluate(u"g"_s, u"b.write(\"Inna\", \"x\")"_s, u"test"_s).ok());
+        QVERIFY(m_engine->evaluate(u"g"_s, u"brulion.write(\"Inna\", \"x\")"_s, u"test"_s).ok());
     }
 
     void bounds()
@@ -259,17 +259,17 @@ private Q_SLOTS:
 
     void settingsAndSharedCode()
     {
-        // A macro reads its extension's settings; a setting changed (b.setSetting in a command, the
+        // A macro reads its extension's settings; a setting changed (brulion.setSetting in a command, the
         // settings dialog) tells the app (NotebookHost::onSettingChanged), which computes the
         // extension's macros again.
         QStringList changedFor;
         m_host->onSettingChanged = [&](const QString &extension) { changedFor << extension; };
         QCOMPARE(markdown::macroViewText(macro(u"ustawienie"_s)), u"-"_s);
-        QVERIFY(m_engine->evaluate(u"g"_s, u"b.setSetting(\"ile\", 5)"_s, u"t"_s).ok());
+        QVERIFY(m_engine->evaluate(u"g"_s, u"brulion.setSetting(\"ile\", 5)"_s, u"t"_s).ok());
         QCOMPARE(changedFor, QStringList{u"g"_s});
         QCOMPARE(markdown::macroViewText(macro(u"ustawienie"_s)), u"5"_s);
         m_host->onSettingChanged = {};
-        // A page b.require ran is a page the macro read: computed again when it changes.
+        // A page brulion.require ran is a page the macro read: computed again when it changes.
         writeNote(u"Biblioteka.md"_s,
                   u"---\ntags: [rozszerzenie]\n---\n```luau\nreturn { dwa = function(s) return s .. s end }\n```\n"_s);
         Reads reads;
@@ -384,11 +384,11 @@ private Q_SLOTS:
         QCOMPARE(children[5].toMap().value(u"tone"_s).toString(), u"success"_s);
     }
 
-    // b.ui.progress takes a spec table or value, max, label (the flashcards' session): one node.
+    // brulion.ui.progress takes a spec table or value, max, label (the flashcards' session): one node.
     void progressForms()
     {
         const Result table = m_engine->evaluate(
-                u"g"_s, u"return b.ui.progress({ value = 3, max = 4, label = \"3 z 4\", tone = \"success\" })"_s,
+                u"g"_s, u"return brulion.ui.progress({ value = 3, max = 4, label = \"3 z 4\", tone = \"success\" })"_s,
                 u"t"_s);
         QVERIFY2(table.ok(), qPrintable(table.error));
         QCOMPARE(table.value.toMap(), (QVariantMap{{u"type"_s, u"progress"_s},
@@ -396,11 +396,11 @@ private Q_SLOTS:
                                                    {u"max"_s, 4},
                                                    {u"label"_s, u"3 z 4"_s},
                                                    {u"tone"_s, u"success"_s}}));
-        const Result positional = m_engine->evaluate(u"g"_s, u"return b.ui.progress(3, 4, \"3 z 4\")"_s, u"t"_s);
+        const Result positional = m_engine->evaluate(u"g"_s, u"return brulion.ui.progress(3, 4, \"3 z 4\")"_s, u"t"_s);
         QVERIFY2(positional.ok(), qPrintable(positional.error));
         QCOMPARE(positional.value.toMap(),
                  (QVariantMap{{u"type"_s, u"progress"_s}, {u"value"_s, 3}, {u"max"_s, 4}, {u"label"_s, u"3 z 4"_s}}));
-        const Result bare = m_engine->evaluate(u"g"_s, u"return b.ui.progress(0.5)"_s, u"t"_s);
+        const Result bare = m_engine->evaluate(u"g"_s, u"return brulion.ui.progress(0.5)"_s, u"t"_s);
         QVERIFY2(bare.ok(), qPrintable(bare.error));
         QCOMPARE(bare.value.toMap(), (QVariantMap{{u"type"_s, u"progress"_s}, {u"value"_s, 0.5}}));
     }
@@ -466,9 +466,9 @@ private Q_SLOTS:
         Extension e;
         e.id = u"zly"_s;
         e.source =
-                u"b.macro(\"mem\", function() local t = {} for i = 1, 1e9 do t[i] = string.rep(\"x\", 1000) end end)\n"
-                u"b.macro(\"rek\", function(ctx) local function f() return f() + 1 end return f() end)\n"
-                u"b.macro(\"meta\", function() return setmetatable({}, { __index = function() error(\"x\") end }) end)"_s;
+                u"brulion.macro(\"mem\", function() local t = {} for i = 1, 1e9 do t[i] = string.rep(\"x\", 1000) end end)\n"
+                u"brulion.macro(\"rek\", function(ctx) local function f() return f() + 1 end return f() end)\n"
+                u"brulion.macro(\"meta\", function() return setmetatable({}, { __index = function() error(\"x\") end }) end)"_s;
         QVERIFY(m_engine->load(e).ok());
         QCOMPARE(m_engine->runMacro(u"zly"_s, u"mem"_s, ctx({}), 2000 * BRULION_TEST_SLOWDOWN).status,
                  Status::OutOfMemory);
@@ -488,11 +488,11 @@ namespace {
 
 const char kSource[] = R"luau(
 -- The gym's record of an exercise: the heaviest set of the journal's lines "Przysiad: 100 kg × 5".
-b.macro("rekord", function(ctx)
+brulion.macro("rekord", function(ctx)
     local exercise = ctx.args[1] or ""
     local best, reps = 0, 0
-    for _, day in b.query("type:pages date:-30d..today", 50).items do
-        for line in (b.read(day.page) or ""):gmatch("[^\n]+") do
+    for _, day in brulion.query("type:pages date:-30d..today", 50).items do
+        for line in (brulion.read(day.page) or ""):gmatch("[^\n]+") do
             local name, kg, n = line:match("^%- (.-): (%d+) kg × (%d+)")
             if name == exercise and tonumber(kg) > best then
                 best, reps = tonumber(kg), tonumber(n)
@@ -500,60 +500,60 @@ b.macro("rekord", function(ctx)
         end
     end
     if best == 0 then
-        return b.ui.text("brak", { muted = true })
+        return brulion.ui.text("brak", { muted = true })
     end
-    return { b.ui.heading(`{best} kg × {reps}`), " ", b.ui.link(exercise) }
+    return { brulion.ui.heading(`{best} kg × {reps}`), " ", brulion.ui.link(exercise) }
 end, { description = "Najlepsza seria ćwiczenia", args = { "ćwiczenie" }, example = "Przysiad" })
 
 -- What a page says, read by its name only: refreshed when that page changes.
-b.macro("pierwsza", function(ctx)
-    local text = b.read(ctx.args[1] or "") or ""
+brulion.macro("pierwsza", function(ctx)
+    local text = brulion.read(ctx.args[1] or "") or ""
     return text:match("^[^\n]*") or ""
 end, { description = "The first line of a page", args = "page" })
 
-b.macro("kontekst", function(ctx)
+brulion.macro("kontekst", function(ctx)
     return `{ctx.page}|{ctx.path}|{ctx.date or "-"}|{#ctx.args}|{ctx.text}`
 end)
 
-b.macro("liczba", function(ctx) return 82.5 end)
-b.macro("nic", function(ctx) return nil end)
-b.macro("tabela", function(ctx) return { a = 1 } end)
-b.macro("przycisk", function(ctx) return b.ui.button("x", "y") end)
-b.macro("pisze", function(ctx) b.write("Ukradzione", "x") return "zapisane" end)
-b.macro("pyta", function(ctx) return b.ask("Co?") end)
-b.macro("ustawia", function(ctx) b.setSetting("ile", 3) return "ustawione" end)
-b.macro("deklaruje", function(ctx) b.settings({ { key = "ile", label = "Ile", value = 1 } }) return "zadeklarowane" end)
-b.macro("timer", function(ctx) b.timer(60, "Herbata") return "start" end)
-b.macro("stoper", function(ctx) b.stopTimer() return "stop" end)
-b.macro("powiadamia", function(ctx) local ok, why = b.notify("Herbata") return `{ok}: {why}` end)
-b.macro("ustawienie", function(ctx) return `{b.setting("ile") or "-"}` end)
-b.macro("biblioteka", function(ctx) return b.require("Biblioteka").dwa("ż") end)
-b.macro("petla", function(ctx) while true do end end)
-b.macro("duzo", function(ctx) return string.rep("ż", 5000) end)
-b.macro("kawalki", function(ctx)
+brulion.macro("liczba", function(ctx) return 82.5 end)
+brulion.macro("nic", function(ctx) return nil end)
+brulion.macro("tabela", function(ctx) return { a = 1 } end)
+brulion.macro("przycisk", function(ctx) return brulion.ui.button("x", "y") end)
+brulion.macro("pisze", function(ctx) brulion.write("Ukradzione", "x") return "zapisane" end)
+brulion.macro("pyta", function(ctx) return brulion.ask("Co?") end)
+brulion.macro("ustawia", function(ctx) brulion.setSetting("ile", 3) return "ustawione" end)
+brulion.macro("deklaruje", function(ctx) brulion.settings({ { key = "ile", label = "Ile", value = 1 } }) return "zadeklarowane" end)
+brulion.macro("timer", function(ctx) brulion.timer(60, "Herbata") return "start" end)
+brulion.macro("stoper", function(ctx) brulion.stopTimer() return "stop" end)
+brulion.macro("powiadamia", function(ctx) local ok, why = brulion.notify("Herbata") return `{ok}: {why}` end)
+brulion.macro("ustawienie", function(ctx) return `{brulion.setting("ile") or "-"}` end)
+brulion.macro("biblioteka", function(ctx) return brulion.require("Biblioteka").dwa("ż") end)
+brulion.macro("petla", function(ctx) while true do end end)
+brulion.macro("duzo", function(ctx) return string.rep("ż", 5000) end)
+brulion.macro("kawalki", function(ctx)
     local out = {}
-    for i = 1, 100 do table.insert(out, b.ui.text(tostring(i), { tone = "success" })) end
+    for i = 1, 100 do table.insert(out, brulion.ui.text(tostring(i), { tone = "success" })) end
     return out
 end)
-b.macro("html", function(ctx) return "<b>gruby</b>\nnowa linia\u{0007}" end)
-b.macro("blad", function(ctx) error("nie tym razem") end)
+brulion.macro("html", function(ctx) return "<b>gruby</b>\nnowa linia\u{0007}" end)
+brulion.macro("blad", function(ctx) error("nie tym razem") end)
 
-b.variable("plan", function(ctx)
+brulion.variable("plan", function(ctx)
     return `## Plan na {ctx.date}\n- Przysiad 3 × 5\n- {ctx.args[1] or "?"}`
 end, { description = "Today's plan", args = { "extra" } })
-b.variable("tabela", function(ctx) return { 1, 2 } end)
+brulion.variable("tabela", function(ctx) return { 1, 2 } end)
 
-b.view("dzis", function(params)
-    return b.ui.column({
-        b.ui.input({ placeholder = "Ćwiczenie", action = "add", label = "Nowe" }),
-        b.ui.select({ options = { "Przysiad", { label = "Martwy ciąg", value = "mc" } }, value = "mc", action = "pick" }),
-        b.ui.slider({ value = 3, min = 1, max = 5, step = 1, action = "mood" }),
-        b.ui.date({ value = "2026-11-20", action = "move" }),
-        b.ui.toggle(true, "flip", { id = 1 }, { label = "Rozgrzewka" }),
-        b.ui.progress({ value = 3, max = 4, label = "3 z 4", tone = "success" }),
+brulion.view("dzis", function(params)
+    return brulion.ui.column({
+        brulion.ui.input({ placeholder = "Ćwiczenie", action = "add", label = "Nowe" }),
+        brulion.ui.select({ options = { "Przysiad", { label = "Martwy ciąg", value = "mc" } }, value = "mc", action = "pick" }),
+        brulion.ui.slider({ value = 3, min = 1, max = 5, step = 1, action = "mood" }),
+        brulion.ui.date({ value = "2026-11-20", action = "move" }),
+        brulion.ui.toggle(true, "flip", { id = 1 }, { label = "Rozgrzewka" }),
+        brulion.ui.progress({ value = 3, max = 4, label = "3 z 4", tone = "success" }),
     })
 end, {}, { label = "Dziś", panel = "journal" })
-b.view("boczny", function(params) return b.ui.text(params.page or "-") end, nil, { panel = true })
+brulion.view("boczny", function(params) return brulion.ui.text(params.page or "-") end, nil, { panel = true })
 )luau";
 
 } // namespace

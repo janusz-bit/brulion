@@ -50,11 +50,12 @@ void TestSyntaxLuau::line_data()
             << u"keyword:local | number:1 | keyword:if | keyword:then | keyword:return | keyword:end"_s;
     QTest::newRow("constants") << u"x = nil or true and false"_s
                                << u"constant:nil | keyword:or | constant:true | keyword:and | constant:false"_s;
-    QTest::newRow("b and its fields") << u"b.command(\"hi\", fn)"_s << u"builtin:b | api:command | string:\"hi\""_s;
-    QTest::newRow("b.ui chain") << u"return b.ui.text(\"Żółw\")"_s
-                                << u"keyword:return | builtin:b | api:ui | api:text | string:\"Żółw\""_s;
+    QTest::newRow("brulion and its fields") << u"brulion.command(\"hi\", fn)"_s << u"builtin:brulion | api:command | string:\"hi\""_s;
+    QTest::newRow("brulion.ui chain") << u"return brulion.ui.text(\"Żółw\")"_s
+                                << u"keyword:return | builtin:brulion | api:ui | api:text | string:\"Żółw\""_s;
     QTest::newRow("a field named b is no b") << u"t.b.command()"_s << QString();
-    QTest::newRow("b after concatenation") << u"x = a .. b.today()"_s << u"builtin:b | api:today"_s;
+    QTest::newRow("brulion after concatenation") << u"x = a .. brulion.today()"_s << u"builtin:brulion | api:today"_s;
+    QTest::newRow("the old name b") << u"b.today()"_s << u"builtin:b | api:today"_s;
     QTest::newRow("library") << u"local n = string.len(s) + math.floor(2.5)"_s
                              << u"keyword:local | builtin:string | builtin:math | number:2.5"_s;
     QTest::newRow("library field is not coloured")
@@ -78,8 +79,8 @@ void TestSyntaxLuau::line_data()
                              << u"number:1 | comment:-- to jest komentarz: local"_s;
     QTest::newRow("long comment on one line") << u"--[[ a ]] local y"_s << u"comment:--[[ a ]] | keyword:local"_s;
     QTest::newRow("comment in a string") << u"s = \"-- no\""_s << u"string:\"-- no\""_s;
-    QTest::newRow("interpolation") << u"return `Dziś: {b.today()} ({n + 1})`"_s
-                                   << u"keyword:return | string:`Dziś:  | interpolation:{ | builtin:b | api:today "
+    QTest::newRow("interpolation") << u"return `Dziś: {brulion.today()} ({n + 1})`"_s
+                                   << u"keyword:return | string:`Dziś:  | interpolation:{ | builtin:brulion | api:today "
                                       u"| interpolation:} | string: ( | interpolation:{ | number:1 | interpolation:} "
                                       u"| string:)`"_s;
     QTest::newRow("escaped brace in backticks") << u"s = `a \\{b} c`"_s << u"string:`a \\{b} c`"_s;

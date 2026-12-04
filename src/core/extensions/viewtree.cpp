@@ -173,7 +173,7 @@ Open openNode(const QVariantMap &node)
 
 CheckState checkStateOf(const QVariantMap &node)
 {
-    // b.ui.check writes its state; a node without one is done when it is checked.
+    // brulion.ui.check writes its state; a node without one is done when it is checked.
     const CheckState fallback = node.value(u"checked"_s).toBool() ? CheckState::Done : CheckState::Open;
     return namedIn(textAt(node, u"state"_s), kCheckStates, fallback);
 }

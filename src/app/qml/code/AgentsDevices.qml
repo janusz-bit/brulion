@@ -35,7 +35,7 @@ ColumnLayout {
     function pairOffer(id: string): void {
         const at = Js.indexOf(id, "#")
         devices.pairing = at > 0 ? Js.substring(id, 0, at) : id
-        AppController.navigate({ view: "settings", section: "extensions", pairUrl: devices.pairing })
+        AppController.navigate({ view: "settings", section: "ai", pairUrl: devices.pairing })
     }
 
     function isExpanded(id: string): bool {
@@ -86,7 +86,7 @@ ColumnLayout {
         text: qsTr("Devices")
         // (A phone's drawer has room for the verb alone beside the heading's words.)
         action: Theme.compact ? qsTr("Manage") : qsTr("Manage devices")
-        onActionTriggered: AppController.navigate({ view: "settings", section: "extensions", group: "devices" })
+        onActionTriggered: AppController.navigate({ view: "settings", section: "ai", group: "devices" })
     }
     Repeater {
         model: Workspace.deviceThreads

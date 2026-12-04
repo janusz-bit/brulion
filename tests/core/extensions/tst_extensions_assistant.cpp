@@ -1,12 +1,12 @@
 // The built-in AI assistant (src/core/extensions/builtin/asystent.luau) as an agent on a real
 // notebook: a vault, its index and the NotebookHost, the model played by the test, a turn of a
 // conversation ("chat": ctx.messages, ctx.page; its answer the command's value). The host's
-// full-text search and queries (b.search, b.query), the tools' requests (valid for ai::requestFrom
+// full-text search and queries (brulion.search, brulion.query), the tools' requests (valid for ai::requestFrom
 // and both providers), a question answered from a query's results, a conversation that goes on
 // (its history in the request, the page it is about before the first message), the day with its
 // weekday (no calendar of the days after it), more of a search hit's page than its line, a query
 // as a small model writes it (a tag as a page, a full stop, a page that is not there), what it
-// says it does (b.status), a change made with the user's yes, one declined, "yes to every change"
+// says it does (brulion.status), a change made with the user's yes, one declined, "yes to every change"
 // asked once, an append to a page that is not there refused, a change made not made again (on the
 // line's new ref too), one that changes nothing refused, turns that only repeat a change made
 // ending the question, a reminder asked for and written as a due date written as a reminder, an
@@ -96,7 +96,7 @@ class TestExtensionsAssistant : public QObject {
     std::unique_ptr<VaultIndex> m_index;
     std::unique_ptr<NotebookHost> m_host;
     std::unique_ptr<Engine> m_engine;
-    QStringList m_statuses; // b.status, in order
+    QStringList m_statuses; // brulion.status, in order
 
     bool open(const QHash<QString, QString> &files, QDate today = QDate(2026, 11, 11), const QString &language = u"pl"_s)
     {
@@ -325,7 +325,7 @@ private Q_SLOTS:
 
     void whatEachModelIsGiven_data()
     {
-        // b.aiModel() as the app tells it: a provider on the network and the model trained on
+        // brulion.aiModel() as the app tells it: a provider on the network and the model trained on
         // this script get its tools and instructions as they were; another model on the device
         // read_page's `from` (its results are shorter); a small one fewer tools and words.
         QTest::addColumn<QVariantMap>("model");
@@ -367,7 +367,7 @@ private Q_SLOTS:
         QFETCH(int, tools);
         QFETCH(bool, compact);
         QFETCH(bool, paging);
-        // What a provider on the network was given before b.aiModel(): the same request.
+        // What a provider on the network was given before brulion.aiModel(): the same request.
         QVERIFY(open(sampleNotes()));
         const Result before = ask(u"Co mam w domu?"_s);
         const QVariantMap network = before.value.toMap().value(u"request"_s).toMap();
@@ -571,7 +571,7 @@ private Q_SLOTS:
 
     void aHitShowsMoreOfItsPage()
     {
-        // b.search gives one line of a page, its best: a person's page found by "weterynarz" is
+        // brulion.search gives one line of a page, its best: a person's page found by "weterynarz" is
         // the line "Weterynarz", not the phone under it — a small model then made a number up.
         QHash<QString, QString> notes = sampleNotes();
         notes.insert(u"Ludzie/Anna Kowalska.md"_s, u"# Anna Kowalska\n\n- Weterynarz\n- Telefon: 601 234 567\n- Dzwonić po 16\n"_s);
@@ -790,7 +790,7 @@ private Q_SLOTS:
         QTest::newRow("brackets") << u"type:tasks (#pilne)"_s
                                   << u"((#pilne) read as #pilne.)\n1 match of \"type:tasks #pilne\":"_s;
         // Read otherwise and still nothing: what the query gave as written.
-        QTest::newRow("still nothing") << u"type:tasks task:\"rower\""_s << u"b.query: Unknown filter “task:”"_s;
+        QTest::newRow("still nothing") << u"type:tasks task:\"rower\""_s << u"brulion.query: Unknown filter “task:”"_s;
         QTest::newRow("still nothing, a tag") << u"type:tasks tag:rower-miejski"_s
                                               << u"Nothing matches \"type:tasks tag:rower-miejski\"."_s;
         // A right query that finds nothing stays so, whatever its words.
@@ -809,7 +809,7 @@ private Q_SLOTS:
         r = m_engine->resume(r.call, calling({call(u"c1"_s, u"query_notes"_s, {{u"query"_s, query}})}));
         const QVariantMap found = lastResults(r).value(0).toMap();
         QVERIFY2(found.value(u"content"_s).toString().startsWith(result), qPrintable(found.value(u"content"_s).toString()));
-        QCOMPARE(found.value(u"isError"_s).toBool(), result.startsWith(u"b.query:"_s));
+        QCOMPARE(found.value(u"isError"_s).toBool(), result.startsWith(u"brulion.query:"_s));
         m_engine->cancel(r.call);
     }
 
@@ -1839,7 +1839,7 @@ private Q_SLOTS:
         // Also those after a line that starts with code in prose (```` ```luau ````): no fence.
         QVERIFY2(sections.contains(u"\n- Troubleshooting\n"_s) && sections.contains(u"\n- Tests"_s), qPrintable(sections));
         const QString hooks = results[1].toMap().value(u"content"_s).toString();
-        QVERIFY2(hooks.startsWith(u"## Hooks\n"_s) && hooks.contains(u"b.on(\"change\""_s), qPrintable(hooks.left(200)));
+        QVERIFY2(hooks.startsWith(u"## Hooks\n"_s) && hooks.contains(u"brulion.on(\"change\""_s), qPrintable(hooks.left(200)));
         QVERIFY(!hooks.contains(u"## Questions"_s));
         QVERIFY(!results[1].toMap().value(u"isError"_s).toBool());
         QVERIFY(results[2].toMap().value(u"isError"_s).toBool());
@@ -1864,8 +1864,8 @@ private Q_SLOTS:
         QVERIFY(!QFile::exists(m_vault->absolutePath(u"Rozszerzenia/Licznik zadań.md"_s)));
         // Working code: checked, then written into Rozszerzenia/ with the user's yes.
         const QString page = u"---\ntags: [rozszerzenie]\nopis: Liczy otwarte zadania.\n---\nLiczy zadania.\n\n```luau\n"
-                             "b.command(\"policz\", function()\n"
-                             "    return `Otwarte: {b.query(\"type:tasks status:open\").total}`\n"
+                             "brulion.command(\"policz\", function()\n"
+                             "    return `Otwarte: {brulion.query(\"type:tasks status:open\").total}`\n"
                              "end, { label = \"Policz zadania\" })\n```\n"_s;
         r = m_engine->resume(r.call, calling({call(u"c7"_s, u"write_extension"_s,
                                                    {{u"name"_s, u"Licznik zadań"_s}, {u"content"_s, page}})}));
@@ -1887,7 +1887,7 @@ private Q_SLOTS:
 
     // The app's tools never reach a model on the device, whatever ctx.appTools says (the app sets it
     // only for a provider on the network): the trained one gets its twelve, a small one its twelve
-    // too (eight only with its setting); a provider on the network that b.aiModel() names gets them
+    // too (eight only with its setting); a provider on the network that brulion.aiModel() names gets them
     // with the notes' tools.
     void theAppsToolsNeverOnTheDevice_data()
     {
@@ -2167,7 +2167,7 @@ private Q_SLOTS:
         const QString page = file(u"Rozszerzenia/Przycisk – Kalendarz „na teraz”.md"_s);
         QVERIFY2(page.startsWith(u"---\ntags: [extension]\npermissions: [app]\n"_s), qPrintable(page));
         QVERIFY2(page.contains(
-                         u"```luau\nb.app.contribute(\"toolbar\", { id = \"button\", label = \"Kalendarz „na teraz”\", "
+                         u"```luau\nbrulion.app.contribute(\"toolbar\", { id = \"button\", label = \"Kalendarz „na teraz”\", "
                          "icon = \"calendar\", run = \"go.calendar\" })\n```"_s),
                  qPrintable(page));
         // The page it wrote is an extension that loads and contributes the button (once approved).
@@ -2179,7 +2179,7 @@ private Q_SLOTS:
         QVERIFY2(r.ok(), qPrintable(r.error));
     }
 
-    // notify_user: b.notify, asked of nobody (it changes nothing) and no "In the app" line; the app's
+    // notify_user: brulion.notify, asked of nobody (it changes nothing) and no "In the app" line; the app's
     // no is the result the model tells the user of, no failure; the same notification again is the
     // same call. Without the app (onNotify unset) it is "not available here".
     void notifiesTheUser()

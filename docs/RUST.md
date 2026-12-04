@@ -103,7 +103,7 @@ and `QCoreApplication::translate` 139 times.
 | miniz, zstd | `flate2` (miniz_oxide), `zip`, `zstd` | |
 | qrcodegen | [`qrcodegen`](https://docs.rs/qrcodegen) (the same author's Rust port) | |
 | io's own SQLite reader | ported as it is (read-only, no C) | imports of Apple Notes, Trilium |
-| Luau | [`mlua`](https://docs.rs/mlua) with its `luau` feature | Luau's **Analysis** (type checking against `b.d.luau`) has no Rust binding: a small C++ shim behind `cxx` |
+| Luau | [`mlua`](https://docs.rs/mlua) with its `luau` feature | Luau's **Analysis** (type checking against `brulion.d.luau`) has no Rust binding: a small C++ shim behind `cxx` |
 | llama.cpp, whisper.cpp | `llama-cpp-2`, `whisper-rs`, or the existing wrappers behind `cxx` | `3rdparty/*/pin.json` stays the pin |
 | Hunspell | [`spellbook`](https://github.com/helix-editor/spellbook) (reads Hunspell's dictionaries) or the C library | Android keeps its system spell checker through Kotlin |
 | Tesseract (loaded at run time) | `libloading` | |

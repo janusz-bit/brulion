@@ -18,13 +18,13 @@ item that gets done in the repository simply disappears from the list.
   multi-repository projects and custom worktree layouts (T3 Code 0.1.10 has no t3.json fields for them
   yet: docs/CODE.md "Not done").
 
-* **AI: what is still missing** — extensions can ask a model (`b.ai` with tools and pictures,
+* **AI: what is still missing** — extensions can ask a model (`brulion.ai` with tools and pictures,
   Claude, any OpenAI-compatible API, a server of one's own, or a model on the device itself) and
   the built-in AI assistant is an agent over the whole notebook — full-text search, queries,
   reading, pictures, changes the user confirms (docs/EXTENSIONS.md "AI"); missing: a try of the
   remote MCP server (`brulion-cli mcp serve`, docs/CLI.md "Remote MCP server") from claude.ai and
   ChatGPT themselves (it passes the official MCP Python SDK and reads their published client
-  documents) — also as the desktop app runs it (Settings → Extensions → claude.ai and ChatGPT) —.
+  documents) — also as the desktop app runs it (Settings → AI → claude.ai and ChatGPT) —.
 * **T3 Code's features in the AI chat: what is still missing** — the queue and Send now, Edit from
   here, forks, quotes, @-named pages, drafts, approvals, plans to approve, a turn's changed files
   with Undo, delegation between partners, scheduled conversations and their webhooks, a secret the
@@ -171,13 +171,13 @@ the codec) is parked on the branch `t3/atrament-e5-pictures`.
   real devices — a view block in a page drawn by `PageItem` (`BRULION_PAGE_ITEM=1`) and the new
   view controls (date dialog, slider, text area) on a phone,
   the type checker on an Android phone (built in, measured; run on the emulator —
-  `scripts/android-emulator-test.sh --remote-agent`: `b.checkExtension` through an agent's
+  `scripts/android-emulator-test.sh --remote-agent`: `brulion.checkExtension` through an agent's
   `brulion_app_eval` —, not on a real phone yet), the browser's
   hostile-extension self-test in Safari itself, on macOS or an iPhone (Chromium's and Firefox's
   windows and WebKit's Playwright build pass it: docs/WEB.md).
-* **The app as code (`b.app`, live code): what is next** — the app's settings, theme tokens and
+* **The app as code (`brulion.app`, live code): what is next** — the app's settings, theme tokens and
   eleven slots of the UI are scriptable, its built-in views replaceable, and agents change the running app live (docs/EXTENSIONS.md
-  "The app (`b.app`)", "Live code"). Still open: the bottom navigation's and the keyboard toolbar's
+  "The app (`brulion.app`)", "Live code"). Still open: the bottom navigation's and the keyboard toolbar's
   extension buttons tapped on a real phone (the self-test's phone run has them, and the emulator taps
   them: `scripts/android-emulator-test.sh --remote-agent`, a live extension an agent loaded).
 * **Gym: next steps** — the exercises' pictures checked on a real phone; the rest timer's notification with the

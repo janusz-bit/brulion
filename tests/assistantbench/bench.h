@@ -3,7 +3,7 @@
 // (src/core/extensions/builtin/asystent.luau) at work on tasks whose outcome is known — a notebook
 // of its own (finetune/notebooks/<name>/), the user's messages, what the notes and the answer must
 // be afterwards (finetune/tasks/<name>.json). A task runs on a copy of its notebook, with the
-// notebook's index and the extensions' host as in the app; every b.ai request of the assistant
+// notebook's index and the extensions' host as in the app; every brulion.ai request of the assistant
 // goes to a Responder — a model, or the task's own solution played back — and every change it
 // asks for is approved (or declined, as the task says). check() then compares the notes and the
 // answer with the task's expectations.
@@ -74,7 +74,7 @@ struct Step {
 struct Task {
     QString id;       ///< unique: "dom-pl/zakupy-mleko"
     QString notebook; ///< the folder under the notebooks' folder
-    QString language; ///< "pl" | "en": the notebook's language (b.lang) and the app's (b.uiLang)
+    QString language; ///< "pl" | "en": the notebook's language (brulion.lang) and the app's (brulion.uiLang)
     QString category; ///< "search", "query", "append", "journal", "update", "write", "no_tool", "decline"…
     QDateTime now;    ///< the clock of the run: local wall-clock time
     QString page;     ///< the page the conversation is about (ctx.page; "": none)
@@ -120,11 +120,11 @@ public:
     virtual ~Responder() = default;
     /// A task starts (its first request follows).
     virtual void begin(const Task &task) { (void)task; }
-    /// The answer to `request` (b.ai's, as ai::requestFrom made it); `round` gets the counts and
+    /// The answer to `request` (brulion.ai's, as ai::requestFrom made it); `round` gets the counts and
     /// times there are (a model's).
     virtual ai::Reply answer(const ai::Request &request, Round *round) = 0;
-    /// What b.aiModel() tells the assistant of the model that answers ({}: nil — the tools and
-    /// instructions of a provider on the network, as before b.aiModel(): what every run that writes
+    /// What brulion.aiModel() tells the assistant of the model that answers ({}: nil — the tools and
+    /// instructions of a provider on the network, as before brulion.aiModel(): what every run that writes
     /// training data gets).
     virtual QVariantMap aiModel() const { return {}; }
 };
@@ -163,7 +163,7 @@ struct Outcome {
     int confirmations = 0;   ///< changes the assistant asked to make
     QHash<QString, QString> before; ///< the notebook's notes before (path → text)
     QHash<QString, QString> after;  ///< and after
-    QVariantMap lastRequest; ///< the last b.ai request (b.ai's table), with the conversation so far
+    QVariantMap lastRequest; ///< the last brulion.ai request (brulion.ai's table), with the conversation so far
     QByteArray lastRaw;      ///< the reply to it (raw)
     qint64 ms = 0;           ///< the whole run
     /// The assistant stepped in: it ended the model's loop itself (`said` is then its message, not

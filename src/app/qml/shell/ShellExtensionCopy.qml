@@ -6,7 +6,7 @@ import Brulion
 // ShellExtensionCopy — "Copy to another notebook" of an extension page (docs/EXTENSIONS.md
 // "Sharing between notebooks"): the other notebooks this device knows (AppSettings.recentVaults,
 // not the documentation); the page goes there at the same path, with the extension pages its code
-// requires (b.require), approved there on this device (Workspace.extensions.copyToNotebook). A page
+// requires (brulion.require), approved there on this device (Workspace.extensions.copyToNotebook). A page
 // there with other text is replaced only after a yes. The shell makes it
 // (AppShell.openExtensionCopy(path)).
 BDialog {

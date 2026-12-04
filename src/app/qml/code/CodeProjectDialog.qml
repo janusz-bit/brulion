@@ -123,7 +123,7 @@ BDialog {
     }
     BText {
         Layout.fillWidth: true
-        text: dialog.env === "" ? qsTr("Default: Settings → Extensions → Code mode, else the project's t3.json, else Local.")
+        text: dialog.env === "" ? qsTr("Default: Settings → AI → Code mode, else the project's t3.json, else Local.")
                                 : qsTr("Each new thread can still choose in its header.")
         variant: "small"
         color: Theme.fgMuted

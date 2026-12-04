@@ -131,7 +131,7 @@ class AppSettings : public QObject {
     Q_PROPERTY(QString flashcardsTags READ flashcardsTags WRITE setFlashcardsTags NOTIFY flashcardsSettingsChanged FINAL)
     /// The built-in AI assistant extension (asks about a page, summarises it). Off by default.
     Q_PROPERTY(bool assistantEnabled READ assistantEnabled WRITE setAssistantEnabled NOTIFY assistantEnabledChanged FINAL)
-    /// AI for extensions (b.ai, docs/EXTENSIONS.md "AI") on this device: "anthropic" | "openai"
+    /// AI for extensions (brulion.ai, docs/EXTENSIONS.md "AI") on this device: "anthropic" | "openai"
     /// (any OpenAI-compatible API), the model ("" = the provider's default), the API's address
     /// ("" = the provider's own; a server of one's own: "http://192.168.1.10:11434/v1"). The key
     /// lives in `<app data>/secrets/ai-key` (owner-only, like the Nextcloud password).
@@ -169,7 +169,7 @@ class AppSettings : public QObject {
     Q_PROPERTY(bool acpShare READ acpShare WRITE setAcpShare NOTIFY acpShareChanged FINAL)
     Q_PROPERTY(QString acpShareAddress READ acpShareAddress WRITE setAcpShareAddress NOTIFY acpShareChanged FINAL)
     Q_PROPERTY(bool acpShareTrust READ acpShareTrust WRITE setAcpShareTrust NOTIFY acpShareChanged FINAL)
-    /// The webhooks of scheduled conversations (hookserver.h; Settings → Extensions → Scheduled conversations →
+    /// The webhooks of scheduled conversations (hookserver.h; Settings → AI → Scheduled conversations →
     /// Webhooks): the switch (`ai/hooks`, off by default), where it listens ("" this computer only,
     /// "tailnet": its tailnet address; `ai/hooksAddress`), its port (`ai/hooksPort`, 8791) and the
     /// address callers reach it at — the user's own reverse proxy or Tailscale Funnel ("" none;
@@ -197,7 +197,7 @@ class AppSettings : public QObject {
     /// "code": projects and AI agents' threads, as in T3 Code. A device setting.
     Q_PROPERTY(QString appMode READ appMode WRITE setAppMode NOTIFY appModeChanged FINAL)
     /// "Let extensions send notifications" (key `extensions/notify`, on by default;
-    /// NotificationCenter::setAllowed: b.notify).
+    /// NotificationCenter::setAllowed: brulion.notify).
     Q_PROPERTY(
             bool extensionsNotify READ extensionsNotify WRITE setExtensionsNotify NOTIFY extensionsNotifyChanged FINAL)
     /// "Archive conversations untouched for" (key `ai/chatAutoArchive`; WorkspaceChats::

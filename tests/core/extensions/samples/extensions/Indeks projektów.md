@@ -7,10 +7,10 @@ opis: Utrzymuje stronę „Projekty” — strony z tagiem #projekt według stat
 
 Rozszerzenie utrzymuje stronę [[Projekty]]: listę stron z tagiem `#projekt`, pogrupowaną według
 właściwości `status`, z liczbą otwartych zadań i najbliższym terminem. Strona powstaje od nowa po
-każdej zmianie notatek (`b.on("change")`), także tej, którą zapisało inne rozszerzenie — ale jest
+każdej zmianie notatek (`brulion.on("change")`), także tej, którą zapisało inne rozszerzenie — ale jest
 zapisywana tylko wtedy, gdy jej treść naprawdę się zmieniła, więc synchronizacja nie ma czego
 wysyłać bez potrzeby. Dwa projekty o tej samej nazwie w różnych folderach to dwa wiersze, każdy z
-linkiem przez swoją ścieżkę (`b.pages({ paths = true })`); funkcje pomocnicze daje strona [[Wspólne
+linkiem przez swoją ścieżkę (`brulion.pages({ paths = true })`); funkcje pomocnicze daje strona [[Wspólne
 funkcje]]. Polecenie „Odśwież indeks projektów” robi to samo na żądanie.
 
 ## Treść strony
@@ -21,17 +21,17 @@ local TAG = "projekt"
 local STATUSES = { "aktywny", "wstrzymany", "zakończony" } -- in this order on the page; others follow
 local NO_STATUS = "bez statusu"
 
-local w = b.require("Wspólne funkcje")
+local w = brulion.require("Wspólne funkcje")
 local quoted, capitalized = w.quoted, w.capitalized
 
 -- One project's line: its link, its open tasks and the nearest due date.
 local function line(name: string): string
     local page = quoted(name)
-    local open = b.query(`type:tasks status:open page:{page}`, 1).total
+    local open = brulion.query(`type:tasks status:open page:{page}`, 1).total
     if open == 0 then
         return `- [[{name}]] — bez otwartych zadań`
     end
-    local nearest = b.query(`type:tasks status:open page:{page} due:any sort:due`, 1).items[1]
+    local nearest = brulion.query(`type:tasks status:open page:{page} due:any sort:due`, 1).items[1]
     if nearest and nearest.due then
         return `- [[{name}]] — otwarte zadania: {open}, najbliższy termin: {nearest.due}`
     end
@@ -40,11 +40,11 @@ end
 
 -- The whole page, and how many projects it lists.
 local function content(): (string, number)
-    -- A group per status. b.fold makes "Zakończony" and "zakonczony" one status — it is the key,
+    -- A group per status. brulion.fold makes "Zakończony" and "zakonczony" one status — it is the key,
     -- never what the page shows: that is the spelling of STATUSES, or the first one met.
     local groups, order, titles = {}, {}, {}
     for _, status in STATUSES do
-        local key = b.fold(status)
+        local key = brulion.fold(status)
         groups[key] = { title = status, lines = {} }
         table.insert(order, key)
     end
@@ -52,18 +52,18 @@ local function content(): (string, number)
     local count = 0
     -- By path: two projects of one name in different folders are two lines, each linked and
     -- queried by its path (a name alone would find one of them, and a query both).
-    local paths = b.pages({ tag = TAG, paths = true })
+    local paths = brulion.pages({ tag = TAG, paths = true })
     local named = {}
     for _, path in paths do
-        local title = b.page(path).name
+        local title = brulion.page(path).name
         named[title] = (named[title] or 0) + 1
     end
     for _, path in paths do
-        local page = b.page(path)
+        local page = brulion.page(path)
         local name = if named[page.name] > 1 then path else page.name
         if name ~= INDEX then
             local status = (page and page.props.status or ""):match("^%s*(.-)%s*$")
-            local key = b.fold(status)
+            local key = brulion.fold(status)
             local group = if key == "" then unsorted else groups[key]
             if not group then
                 group = { title = status, lines = {} }
@@ -75,8 +75,8 @@ local function content(): (string, number)
         end
     end
     -- The known statuses first, then the others in alphabetical order, the pages without one last.
-    for _, title in b.sorted(titles) do
-        table.insert(order, b.fold(title))
+    for _, title in brulion.sorted(titles) do
+        table.insert(order, brulion.fold(title))
     end
 
     local lines = {
@@ -110,10 +110,10 @@ end
 -- Writes the page when it differs; true when it was written.
 local function rebuild(): (boolean, number)
     local text, count = content()
-    if b.read(INDEX) == text then
+    if brulion.read(INDEX) == text then
         return false, count
     end
-    b.write(INDEX, text)
+    brulion.write(INDEX, text)
     return true, count
 end
 ```
@@ -125,7 +125,7 @@ wywołuje kolejnego. To, co zapisze inne rozszerzenie — zadanie odhaczone w wi
 zadań]] —, wraca jak każda zmiana (`e.by` mówi, które to było), więc strona nadąża i za nim. Reakcja na „save” tylko odnotowuje w konsoli zapis strony projektu.
 
 ```luau
-b.on("change", function(e)
+brulion.on("change", function(e)
     local written, count = rebuild()
     if written then
         return `Indeks projektów przepisany ({count})`
@@ -133,14 +133,14 @@ b.on("change", function(e)
     return nil
 end)
 
-b.on("save", function(e)
-    local page = b.page(e.page)
+brulion.on("save", function(e)
+    local page = brulion.page(e.page)
     if page and table.find(page.tags, TAG) then
         print(`Zapisano projekt: {e.page} ({e.path})`)
     end
 end)
 
-b.command("odswiez", function(ctx)
+brulion.command("odswiez", function(ctx)
     local written, count = rebuild()
     if written then
         return `Strona „{INDEX}” przepisana, projektów: {count}`

@@ -5,7 +5,7 @@ import Brulion
 
 // WritingDialog — the editor's AI assistant (docs/UI.md "AI in the editor"): the selection, or the
 // block or paragraph at the caret, rewritten after a preset or the user's own words ("Rewrite"),
-// continued ("Continue writing") or summed up ("Summarize") by the model of Settings → Extensions
+// continued ("Continue writing") or summed up ("Summarize") by the model of Settings → AI
 // → AI (WritingSession: core writing/writing.h), shown as it is written — the text that would go
 // into the note, or (a rewrite) the change word by word — with Replace / Insert (one undo step:
 // PageController.pasteText, replaceSelection or insertAfterBlock; in source mode one step of the

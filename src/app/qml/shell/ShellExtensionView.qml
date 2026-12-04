@@ -21,7 +21,7 @@ import Brulion
 // Space and 1–4), be the primary one, have a tone and a second line (`hint`: a grade's next
 // interval). The lines
 // of a card stay lines of the list: each draws its part of the card (LineFrame). Nothing of the
-// extension is QML: it returns data (b.ui nodes), this file draws it. The model changes lines in
+// extension is QML: it returns data (brulion.ui nodes), this file draws it. The model changes lines in
 // place when the view is drawn again with lines of the same kinds, so a field keeps its focus (and
 // the touch keyboard) across a write.
 //
@@ -181,7 +181,7 @@ ListView {
     }
 
     // Links of rendered Markdown open their pages (and journals) as the notes' do; its colours are
-    // the theme's (b.ui.markdown in every extension's view).
+    // the theme's (brulion.ui.markdown in every extension's view).
     PageTools {
         id: linkTools
         workspace: Workspace
@@ -372,7 +372,7 @@ ListView {
         }
     }
 
-    /// A button of the view (b.ui.button): framed, `primary` in the accent's ink; with a `hint` two
+    /// A button of the view (brulion.ui.button): framed, `primary` in the accent's ink; with a `hint` two
     /// lines — the label and the hint under it, tinted by its tone (a grade: Again, Hard, Good,
     /// Easy and the next interval); its keyboard shortcut beside the label where there is a
     /// keyboard.
@@ -642,7 +642,7 @@ ListView {
                     iconName: "chevron-left"
                     onClicked: list.lines.activate(openLine.index)
                 }
-                // With b.ui.open's options: a button like b.ui.button's (the flashcards' "Study").
+                // With brulion.ui.open's options: a button like brulion.ui.button's (the flashcards' "Study").
                 ViewButton {
                     id: openStyled
                     objectName: "extensionOpenButton"
@@ -1129,7 +1129,7 @@ ListView {
         }
         DelegateChoice {
             roleValue: "header"
-            // A page's header (b.ui.header): its title, a muted line under it, its button at its
+            // A page's header (brulion.ui.header): its title, a muted line under it, its button at its
             // end — on a narrow screen its icon alone.
             LineFrame {
                 id: headerLine
@@ -1185,7 +1185,7 @@ ListView {
         }
         DelegateChoice {
             roleValue: "tabs"
-            // Views of the extension as tabs (b.ui.tabs): the raised one the view drawn.
+            // Views of the extension as tabs (brulion.ui.tabs): the raised one the view drawn.
             LineFrame {
                 id: tabsLine
                 objectName: "extensionTabs"
@@ -1206,7 +1206,7 @@ ListView {
         }
         DelegateChoice {
             roleValue: "timer"
-            // The extension's running timer (b.timer, b.ui.timer): its label and the time left, a
+            // The extension's running timer (brulion.timer, brulion.ui.timer): its label and the time left, a
             // bar, its button that stops it; nothing while none runs.
             LineFrame {
                 id: timerLine
@@ -1269,7 +1269,7 @@ ListView {
         }
         DelegateChoice {
             roleValue: "pager"
-            // A period's pager (b.ui.pager): ‹ its title ›, a button back to the present at the
+            // A period's pager (brulion.ui.pager): ‹ its title ›, a button back to the present at the
             // line's end — each its view drawn again with its params (the habits' month row).
             LineFrame {
                 id: pagerLine
@@ -1878,7 +1878,7 @@ ListView {
                             }
                             DelegateChoice {
                                 roleValue: "progress"
-                                // b.ui.progress: its label above a bar in the accent (or its tone's
+                                // brulion.ui.progress: its label above a bar in the accent (or its tone's
                                 // colour). In a row as tall as the controls beside it; on a line of
                                 // its own (a review session's progress) just the label and the bar.
                                 Item {
@@ -2025,7 +2025,7 @@ ListView {
             color: Theme.borderSubtle
         }
     }
-    /// A heat map's line (b.ui.heatmap: the model's heatmapHead and heatmapRow): the label column,
+    /// A heat map's line (brulion.ui.heatmap: the model's heatmapHead and heatmapRow): the label column,
     /// a cell per column tinted by its level (0 nothing … 4 the most: the accent ever stronger), the
     /// note column when the rows have notes. The head writes the columns' names — every so many
     /// when the cells are narrow, the last (this week) always. A cell's text shows as a tooltip on

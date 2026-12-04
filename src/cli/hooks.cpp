@@ -207,7 +207,7 @@ int serveAppHooks(Context &context, const Command &command, const QJsonObject &a
         return fail(ExitUnavailable, u"no_grant"_s,
                     QCoreApplication::translate(
                             "brulion::cli", "The app starts this server itself, with a grant of its own: Settings → "
-                                            "Extensions → Scheduled conversations → Webhooks"));
+                                            "AI → Scheduled conversations → Webhooks"));
     const QString listen = args.value(u"listen"_s).toString(u"127.0.0.1"_s).trimmed();
     const QHostAddress address(listen == u"localhost" ? u"127.0.0.1"_s : listen);
     if (address.isNull())

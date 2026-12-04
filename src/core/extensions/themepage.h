@@ -1,7 +1,7 @@
 #pragma once
 // Theme pages (docs/SYNTAX.md §13 "Theme pages", docs/UI.md "Look & feel"): a page tagged `motyw`
 // (`theme`) whose ```theme blocks declare tokens of the app's theme — the same tokens as
-// b.app.theme (appapi.h themeTokens()), as data: no code runs. Settings → Appearance lists the
+// brulion.app.theme (appapi.h themeTokens()), as data: no code runs. Settings → Appearance lists the
 // notebook's theme pages and applies the one picked (the app's ThemePages, src/app/shell). A theme
 // travels as the page's file: copy it into another notebook and it is there. Pure functions over a
 // page's text.

@@ -367,12 +367,12 @@ private Q_SLOTS:
         row("code: // comment", u"code"_s, code, 2, u"też"_s, u"comment"_s);
         row("code: no markdown", u"code"_s, u"**a** #tag"_s, 0, u"a"_s, QString());
         const QString luauCode =
-                u"local n = 0 -- licznik\n--[[ długi\nkomentarz ]] b.command(\"x\", f)\n# not a comment"_s;
+                u"local n = 0 -- licznik\n--[[ długi\nkomentarz ]] brulion.command(\"x\", f)\n# not a comment"_s;
         row("luau: keyword", u"luau"_s, luauCode, 0, u"local"_s, u"luau.keyword"_s);
         row("luau: number", u"luau"_s, luauCode, 0, u"0"_s, u"luau.number"_s);
         row("luau: comment", u"luau"_s, luauCode, 0, u"licznik"_s, u"luau.comment"_s);
         row("luau: long comment", u"luau"_s, luauCode, 2, u"komentarz"_s, u"luau.comment"_s);
-        row("luau: b", u"luau"_s, luauCode, 2, u"b.command"_s, u"luau.builtin"_s);
+        row("luau: b", u"luau"_s, luauCode, 2, u"brulion.command"_s, u"luau.builtin"_s);
         row("luau: b's field", u"luau"_s, luauCode, 2, u"command"_s, u"luau.api"_s);
         row("luau: string", u"luau"_s, luauCode, 2, u"\"x\""_s, u"luau.string"_s);
         row("luau: # is no comment", u"luau"_s, luauCode, 3, u"#"_s, QString());
@@ -871,7 +871,7 @@ private Q_SLOTS:
                               << u"a = 1 # nie komentarz\n# komentarz\n// też\n  # wcięty\nb = a * 2\n**a** #tag"_s;
         QTest::newRow("luau")
                 << u"code"_s << u"luau"_s
-                << u"local n = 0 -- licznik\n--[[ długi\nkomentarz ]] b.command(\"x\", f)\nlocal s = `a{n}b`\n"
+                << u"local n = 0 -- licznik\n--[[ długi\nkomentarz ]] brulion.command(\"x\", f)\nlocal s = `a{n}b`\n"
                    "function M.go() return nil end\n# not a comment\nlocal t = [==[\n]] ]==] 0x1F 2.5e-3 true"_s;
         QTest::newRow("empty") << u"source"_s << QString() << QString();
     }

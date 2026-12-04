@@ -41,7 +41,7 @@ end
 -- The entries since `from`, by day: the day's last one counts.
 local function entries(from: string)
     local byDay = {}
-    for _, block in b.blocks({ tag = TAG, from = from, to = b.today() }) do
+    for _, block in brulion.blocks({ tag = TAG, from = from, to = brulion.today() }) do
         local mood = number(block.props.nastroj)
         if mood then
             byDay[block.date] = { mood = scale(mood), energy = scale(number(block.props.energia) or mood) }
@@ -53,12 +53,12 @@ end
 
 ## Polecenie
 
-`b.form` pyta o liczby, `b.ask` o tekst. Okno pytania nie przyjmuje pustej odpowiedzi, więc notatkę
-pomija się przyciskiem „Anuluj” (`b.ask` zwraca wtedy `""`).
+`brulion.form` pyta o liczby, `brulion.ask` o tekst. Okno pytania nie przyjmuje pustej odpowiedzi, więc notatkę
+pomija się przyciskiem „Anuluj” (`brulion.ask` zwraca wtedy `""`).
 
 ```luau
-b.command("zapisz", function(ctx)
-    local answer = b.form("Jak się dziś czujesz?", {
+brulion.command("zapisz", function(ctx)
+    local answer = brulion.form("Jak się dziś czujesz?", {
         { key = "nastroj", label = "Nastrój (1–5)", value = 3, step = 1 },
         { key = "energia", label = "Energia (1–5)", value = 3, step = 1 },
     })
@@ -66,9 +66,9 @@ b.command("zapisz", function(ctx)
         return nil
     end
     local mood, energy = scale(answer.nastroj), scale(answer.energia)
-    local note = b.ask("Co na to wpłynęło? (Anuluj: bez notatki)")
+    local note = brulion.ask("Co na to wpłynęło? (Anuluj: bez notatki)")
     local text = if note == "" then "Samopoczucie" else `Samopoczucie: {note}`
-    b.appendToJournal(b.today(), `- {text} #{TAG}\n  nastroj:: {mood}\n  energia:: {energy}`)
+    brulion.appendToJournal(brulion.today(), `- {text} #{TAG}\n  nastroj:: {mood}\n  energia:: {energy}`)
     return `Zapisano: nastrój {mood}/5, energia {energy}/5`
 end, { label = "Zapisz nastrój" })
 ```
@@ -78,13 +78,13 @@ end, { label = "Zapisz nastrój" })
 Dzień bez wpisu to `nil` w serii: wykres zostawia w tym miejscu przerwę.
 
 ```luau
-b.view("wykres", function(params)
-    local today = b.today()
-    local byDay = entries(b.addDays(today, 1 - WEEKS * 7))
+brulion.view("wykres", function(params)
+    local today = brulion.today()
+    local byDay = entries(brulion.addDays(today, 1 - WEEKS * 7))
     local labels, mood, energy = {}, {}, {}
     local days, moodSum, energySum = 0, 0, 0
     for i = 1, DAYS do
-        local date = b.addDays(today, i - DAYS)
+        local date = brulion.addDays(today, i - DAYS)
         local entry = byDay[date]
         labels[i] = date:sub(6)
         if entry then
@@ -95,16 +95,16 @@ b.view("wykres", function(params)
         end
     end
     if next(byDay) == nil then
-        return b.ui.column({
-            b.ui.empty("Brak wpisów", "Polecenie „Zapisz nastrój” dopisze pierwszy do dzisiejszej notatki."),
-            b.ui.run("Zapisz nastrój", "zapisz"),
+        return brulion.ui.column({
+            brulion.ui.empty("Brak wpisów", "Polecenie „Zapisz nastrój” dopisze pierwszy do dzisiejszej notatki."),
+            brulion.ui.run("Zapisz nastrój", "zapisz"),
         })
     end
 
     -- Averages by weekday, Monday first.
     local sums = {}
     for date, entry in byDay do
-        local day = b.weekday(date) -- 1 = Monday … 7 = Sunday
+        local day = brulion.weekday(date) -- 1 = Monday … 7 = Sunday
         local sum = sums[day] or { mood = 0, energy = 0, n = 0 }
         sum.mood += entry.mood
         sum.energy += entry.energy
@@ -117,30 +117,30 @@ b.view("wykres", function(params)
         if sum then
             table.insert(rows, {
                 tostring(sum.n),
-                b.weekdayName(day),
-                b.formatNumber(sum.mood / sum.n, 1),
-                b.formatNumber(sum.energy / sum.n, 1),
+                brulion.weekdayName(day),
+                brulion.formatNumber(sum.mood / sum.n, 1),
+                brulion.formatNumber(sum.energy / sum.n, 1),
             })
         end
     end
 
-    local nodes = { b.ui.heading("Nastrój") }
+    local nodes = { brulion.ui.heading("Nastrój") }
     if days > 0 then
-        local averageMood = b.formatNumber(moodSum / days, 1)
-        local averageEnergy = b.formatNumber(energySum / days, 1)
-        table.insert(nodes, b.ui.text(`Ostatnie {DAYS} dni: nastrój {averageMood}, energia {averageEnergy} (dni z wpisem: {days}).`))
+        local averageMood = brulion.formatNumber(moodSum / days, 1)
+        local averageEnergy = brulion.formatNumber(energySum / days, 1)
+        table.insert(nodes, brulion.ui.text(`Ostatnie {DAYS} dni: nastrój {averageMood}, energia {averageEnergy} (dni z wpisem: {days}).`))
     else
-        table.insert(nodes, b.ui.text(`W ostatnich {DAYS} dniach nie ma wpisu.`, true))
+        table.insert(nodes, brulion.ui.text(`W ostatnich {DAYS} dniach nie ma wpisu.`, true))
     end
-    table.insert(nodes, b.ui.chart({
+    table.insert(nodes, brulion.ui.chart({
         kind = "line",
         title = `Ostatnie {DAYS} dni`,
         labels = labels,
         series = { { name = "Nastrój", values = mood }, { name = "Energia", values = energy } },
     }))
-    table.insert(nodes, b.ui.heading(`Dni tygodnia (ostatnie {WEEKS} tygodni)`))
-    table.insert(nodes, b.ui.table({ "Wpisy", "Dzień", "Nastrój", "Energia" }, rows))
-    table.insert(nodes, b.ui.run("Zapisz nastrój", "zapisz"))
-    return b.ui.column(nodes)
+    table.insert(nodes, brulion.ui.heading(`Dni tygodnia (ostatnie {WEEKS} tygodni)`))
+    table.insert(nodes, brulion.ui.table({ "Wpisy", "Dzień", "Nastrój", "Energia" }, rows))
+    table.insert(nodes, brulion.ui.run("Zapisz nastrój", "zapisz"))
+    return brulion.ui.column(nodes)
 end, nil, { label = "Nastrój", icon = "heart" })
 ```

@@ -55,7 +55,7 @@ void wireReminders(AppController *app)
     reminders->setBackendInfo([guard] { return guard ? guard->backend() : QString(); },
                               [guard] { return guard && guard->canShow(); });
     reminders->setSink(notifier, notifier);
-    // The extensions' timers (b.timer: the gym's rest): their ends armed on the platform when they
+    // The extensions' timers (brulion.timer: the gym's rest): their ends armed on the platform when they
     // start, cancelled when they stop — Android rings them while Brulion is closed (TimerAlarms.kt).
     ws->extensions()->setTimerAlarms([guard](const ScheduledNotification &n) { return guard && guard->armTimer(n); },
                                      [guard](const QString &id) {

@@ -435,7 +435,7 @@ private Q_SLOTS:
 
     void slashExtensionItems()
     {
-        // The extensions' items of the `/` menu (b.app.contribute("slash", …)): after the commands
+        // The extensions' items of the `/` menu (brulion.app.contribute("slash", …)): after the commands
         // and views, by their labels (diacritics folded) or the extension's title, the title as the
         // subtitle; a command "ext:<extension>/<id>", the Markdown as insertText.
         SuggestionModel m;

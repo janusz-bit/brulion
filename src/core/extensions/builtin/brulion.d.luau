@@ -1,9 +1,9 @@
--- The extension API `b` for Luau's type checker (src/core/extensions/typecheck.h, docs/EXTENSIONS.md
+-- The extension API `brulion` for Luau's type checker (src/core/extensions/typecheck.h, docs/EXTENSIONS.md
 -- "Types"): what an extension page is checked against when it is saved. Loose where the API is
--- loose (a node of b.ui, a block's properties) and where working code is loose: a number argument
+-- loose (a node of brulion.ui, a block's properties) and where working code is loose: a number argument
 -- takes `number?` — what `tonumber` gives —, as the engine checks it when the line runs. A warning
 -- must point at a mistake, never at working code. Keep it in step with engine.cpp — tst_extensions_types fails for a function of
--- `b` this file does not declare.
+-- `brulion` this file does not declare.
 
 type Block = {
     ref: string,
@@ -46,7 +46,7 @@ type Hit = {
     task: string?,
 }
 
--- What a share action gets (b.app.contribute("share", …), docs/EXTENSIONS.md "Items of the UI").
+-- What a share action gets (brulion.app.contribute("share", …), docs/EXTENSIONS.md "Items of the UI").
 type SharedFile = {
     name: string,
     title: string,
@@ -75,7 +75,7 @@ type Context = {
 
 type Node = { [string]: any }
 
--- b.command's meta (docs/EXTENSIONS.md "Commands"): the palette's label, a command on the block
+-- brulion.command's meta (docs/EXTENSIONS.md "Commands"): the palette's label, a command on the block
 -- under the caret, offered by the palette or not, a suggested keyboard shortcut, a chat partner.
 type CommandMeta = {
     label: string?,
@@ -179,7 +179,7 @@ type AiReply = {
     thoughts: string?,
 }
 
-declare b: {
+type Brulion = {
     -- registering
     command: (name: string, fn: (ctx: Context) -> ...any, meta: CommandMeta?) -> (),
     view: (name: string, render: (params: { [string]: any }) -> any, actions: { [string]: (args: { [string]: any }) -> ...any }?, meta: { [string]: any }?) -> (),
@@ -287,7 +287,7 @@ declare b: {
         link: (page: string, label: string?, line: number?) -> Node,
         button: (label: string, action: string, args: { [string]: any }?, options: { [string]: any }?) -> Node,
         markdown: (text: string, options: { [string]: any }?) -> Node,
-        -- b.ui.progress(3, 10, "3 of 10") or b.ui.progress({ value = 3, max = 10, label = …, tone = … })
+        -- brulion.ui.progress(3, 10, "3 of 10") or brulion.ui.progress({ value = 3, max = 10, label = …, tone = … })
         progress: (value: (number | { [string]: any })?, max: number?, label: string?) -> Node,
         stats: (items: { any }) -> Node,
         divider: () -> Node,
@@ -301,13 +301,13 @@ declare b: {
         -- texts (a picture of the notebook, an address on the internet) or { src, alt?, caption? }
         pictures: (items: { any }, options: { [string]: any }?) -> Node,
         empty: (title: string, text: string, icon: string?) -> Node,
-        -- a page's own parts: b.ui.header("Gym", { text = …, button = b.ui.run(…) }),
-        -- b.ui.tabs({ { label = "Today", view = "today", icon = "dumbbell" } }, { selected = "today" }),
-        -- b.ui.timer({ stop = "Skip" })
+        -- a page's own parts: brulion.ui.header("Gym", { text = …, button = brulion.ui.run(…) }),
+        -- brulion.ui.tabs({ { label = "Today", view = "today", icon = "dumbbell" } }, { selected = "today" }),
+        -- brulion.ui.timer({ stop = "Skip" })
         header: (title: string, options: { [string]: any }?) -> Node,
         tabs: (items: { any }, options: { [string]: any }?) -> Node,
         timer: (options: { [string]: any }?) -> Node,
-        -- b.ui.pager("November 2026", { previous = { label = …, params = { month = "2026-10" } }, next = …, reset = … })
+        -- brulion.ui.pager("November 2026", { previous = { label = …, params = { month = "2026-10" } }, next = …, reset = … })
         pager: (title: string, options: { [string]: any }?) -> Node,
         open: (label: string, view: string, params: { [string]: any }?, options: { [string]: any }?) -> Node,
         run: (label: string, command: string, options: { icon: string? }?) -> Node,
@@ -318,3 +318,7 @@ declare b: {
         toggle: (on: any, action: string, args: { [string]: any }?, options: { [string]: any }?) -> Node,
     },
 }
+
+declare brulion: Brulion
+-- The old, short name of the same table: pages written before it was `brulion` keep working.
+declare b: Brulion

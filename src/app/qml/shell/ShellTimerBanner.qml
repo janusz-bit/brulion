@@ -3,7 +3,7 @@ import QtQuick
 import QtQuick.Layouts
 import Brulion
 
-// ShellTimerBanner — the extensions' timers running (b.timer, Workspace.extensions.timers;
+// ShellTimerBanner — the extensions' timers running (brulion.timer, Workspace.extensions.timers;
 // docs/EXTENSIONS.md "Timers"): each one's label, the time left and a bar, and × to stop it. Under
 // the top bar, in every view; the gym's rest timer shows in the Gym view's own banner instead while
 // that view is on screen (`hiddenExtension`).

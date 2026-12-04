@@ -17,8 +17,9 @@ namespace brulion::extensions {
 
 QStringList requiredNames(const QString &code)
 {
-    // b.require("…"), b.require('…'), b.require "…" — a name written out, on one line.
-    static const QRegularExpression call(uR"re(\bb\s*\.\s*require\s*\(?\s*(?:"([^"\n]+)"|'([^'\n]+)'))re"_s);
+    // brulion.require("…"), brulion.require('…'), brulion.require "…" (or the old b.require) — a name
+    // written out, on one line.
+    static const QRegularExpression call(uR"re(\b(?:brulion|b)\s*\.\s*require\s*\(?\s*(?:"([^"\n]+)"|'([^'\n]+)'))re"_s);
     QStringList out;
     for (auto it = call.globalMatch(code); it.hasNext();) {
         const QRegularExpressionMatch m = it.next();
@@ -52,7 +53,7 @@ CopyReport copyExtension(const VaultIndex &index, const VaultPath &path, Vault &
                 report.error = u"“%1” is no extension page"_s.arg(paths::pageTitle(current));
                 return report;
             }
-            continue; // (a required page that is no extension: b.require says so where it runs)
+            continue; // (a required page that is no extension: brulion.require says so where it runs)
         }
         const QString content = index.content(current);
         const PageExtension page = readPageExtension(current, *note, content);

@@ -27,7 +27,7 @@ git archive HEAD    | ssh laptop "tar -x -C $W/cur"     # CURRENT
 git archive f61a2a4 | ssh laptop "tar -x -C $W/base"    # BASELINE v0.1.1
 export LAPTOP_LOCK=<lock file>
 # APKs (shared lock)
-tests/bench/mobile/laptop-window.sh shared b.log '$T/android-apk.sh $W/cur cur-rel-x86_64 x86_64 rel && $T/android-apk.sh $W/cur cur-rel-arm64 arm64-v8a rel && $T/android-apk.sh $W/cur cur-dbg-x86_64 x86_64 dbg'
+tests/bench/mobile/laptop-window.sh shared brulion.log '$T/android-apk.sh $W/cur cur-rel-x86_64 x86_64 rel && $T/android-apk.sh $W/cur cur-rel-arm64 arm64-v8a rel && $T/android-apk.sh $W/cur cur-dbg-x86_64 x86_64 dbg'
 # (same for base); vaults
 python3 tests/bench/app/make-bench-vault.py $W/vaults/big5k --notes 5000 --today <emulator date>
 python3 tests/bench/app/make-bench-vault.py $W/vaults/web1k --notes 1000 --days 240 --big-blocks 1000 --today <date>
