@@ -106,8 +106,9 @@ public:
     /// Every action back to its default.
     Q_INVOKABLE void resetAll();
     /// The settings' list: [{ id, action (= id), title, sequence, defaultSequence, custom }] of the
-    /// actions whose title, id or shortcut contains `query` (case and diacritics ignored), in order.
-    Q_INVOKABLE QVariantList entries(const QString &query = QString()) const;
+    /// actions whose title, id or shortcut contains `query` (case and diacritics ignored), in order;
+    /// `assignedOnly`: only those with a shortcut now (the keyboard's sheet, ShellShortcutsDialog).
+    Q_INVOKABLE QVariantList entries(const QString &query = QString(), bool assignedOnly = false) const;
     /// The shortcut of a key press (QML KeyEvent key and modifiers): "" for a modifier alone or a
     /// key Qt does not know.
     Q_INVOKABLE QString sequenceForKey(int key, int modifiers) const;

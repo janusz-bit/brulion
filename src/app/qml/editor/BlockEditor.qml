@@ -2678,8 +2678,20 @@ FocusScope {
         if (ctrl)
             return handleSelectionCtrlKey(key, shift, row, range)
         if (row < 0) {
+            // Nothing selected on an empty note: Enter or Down gives it its first block to write in
+            // — a page opened by keyboard is never a dead end. (Not on a note with blocks: a field
+            // inside it — a table's cell — hands its Enter on after it let go of the keyboard.)
+            // (+ 0: a plain number, not a value the calls below could change — qmlcachegen.)
+            const last = controller.lastVisibleRow() + 0
+            if (!shift && !alt && last < 0 && list.Window.activeFocusItem === list
+                    && (key === Qt.Key_Return || key === Qt.Key_Enter || key === Qt.Key_Down)) {
+                if (readOnly || inSpan)
+                    return false
+                startEditing(controller.appendEmptyBlock() + 0, -1)
+                return true
+            }
             if (key === Qt.Key_Down || key === Qt.Key_Up) {
-                const first = key === Qt.Key_Down ? visualNext(-1) : controller.lastVisibleRow() + 0
+                const first = key === Qt.Key_Down ? visualNext(-1) : last
                 controller.selectedRow = first
                 ensureRowVisible(first)
                 return true

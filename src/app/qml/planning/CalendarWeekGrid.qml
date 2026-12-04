@@ -187,7 +187,6 @@ FocusScope {
                         font.family: Theme.fontUi
                         font.pixelSize: Theme.textXs
                         font.weight: Theme.weightSemiBold
-                        font.capitalization: Font.AllUppercase
                         color: dayHead.isToday ? Theme.accentText : Theme.fgMuted
                     }
                     // Today on a red disc, the selected day on a dark one (Theme.primary, ≥ 3:1;

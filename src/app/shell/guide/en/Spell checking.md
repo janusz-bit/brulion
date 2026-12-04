@@ -4,7 +4,7 @@ brulion: document
 ---
 # Spell checking
 
-Brulion underlines in red the words its dictionary doesn't know — in English and in Polish, also both languages at once. It checks the block you are editing and the Markdown source (Ctrl+E); on a computer the rest of the page too. On phones and tablets the rest of the page stays clean unless you turn on **Underline in the whole page** (see Settings below).
+Brulion underlines in red the words its dictionary doesn't know — in English and in Polish, also both languages at once. It checks the block you are editing and the Markdown source (Ctrl+E); the rest of the page stays clean unless you turn on **Underline in the whole page** (see Settings below). A note written in another language can say so with the property `lang` (e.g. `lang: es`): without a dictionary for that language, Brulion underlines nothing in it.
 
 ## Correcting
 - **On a computer** right-click the underlined word. At the top of the menu are the suggestions — a click inserts the corrected word (Ctrl+Z undoes it). Below them:
@@ -30,7 +30,7 @@ Words with a hyphen (`well-known`) and with an apostrophe (`don't`) are checked 
 ## Settings
 **Settings → Editor**:
 - **Check spelling** — turns underlining on and off.
-- **Underline in the whole page** — underlines also in the blocks you are not editing. On by default on computers, off on phones and tablets (there every word on the screen goes to the system's checker).
+- **Underline in the whole page** — underlines also in the blocks you are not editing. Off by default (on Android every word on the screen would also go to the system's checker).
 - **Spelling languages** — *Automatic* (the app's language, the system's language and English: e.g. with a Polish interface, Polish and English), *English*, *Polish* or *Both*. A word is correct if any of the chosen languages knows it.
 - **Personal dictionary** — the list of added words: add or remove them here.
 

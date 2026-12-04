@@ -35,6 +35,9 @@ Tastenkürzel auf einem Computer — die aus der Tabelle „Allgemein“ kannst 
 | Ctrl+; | Seiteneigenschaft hinzufügen |
 | Delete | im Seitenbaum: Seite, Datei oder Ordner in den Papierkorb verschieben (nach einer Bestätigung; „Rückgängig“ in der Benachrichtigung holt sie zurück) |
 | Ctrl+Enter | in Dialogen: bestätigen |
+| Ctrl+/ | alle Tastenkürzel auf einen Blick (Tippen filtert; „Tastenkürzel ändern…“ öffnet die Einstellungen) |
+
+Die Tastatur bleibt nie hängen: **Ctrl+J** setzt den Cursor ans Ende des heutigen Journals, eine neue Seite öffnet sich mit dem Cursor darin, und auf einer leeren Notiz gibt **Enter** ihr die erste Zeile.
 
 ## Tabs, geteilte Ansicht und Fenster
 Mehrere Seiten können gleichzeitig geöffnet sein, jede in ihrem eigenen Tab. Jeder Tab hat seinen eigenen Verlauf (zurück / vorwärts) und merkt sich, wohin die Seite gescrollt war. Tabs werden für jedes Notizbuch auf diesem Gerät getrennt gespeichert und sind nach einem Neustart wieder da.

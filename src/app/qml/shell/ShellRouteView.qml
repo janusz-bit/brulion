@@ -137,9 +137,13 @@ Item {
     readonly property string viewStatusVim: traits.statusVim
 
     /// Gives the keyboard to the view shown, where its focus was (its editor's block): a hidden
-    /// kept view got it (KeptLoader.hiddenFocused).
+    /// kept view got it (KeptLoader.hiddenFocused). While a popup that takes the keyboard is open
+    /// (the palette, a dialog) it goes back to that popup instead: a view built in the background
+    /// takes the focus as it is made, and the palette opened a moment after the start lost its
+    /// keys and its Escape to it (docs/UX-BENCHMARK.md "Round 1", gap 10).
     function focusShownView(): void {
-        root.shownLoader.forceActiveFocus()
+        if (!DeviceInfo.focusShownPopup(root))
+            root.shownLoader.forceActiveFocus()
     }
 
     /// Ends the editing the view's docked touch toolbar is for (views without one: nothing).

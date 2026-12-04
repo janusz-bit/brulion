@@ -6,6 +6,7 @@
 #include "contentutil.h"
 #include "dates/languages.h"
 #include "index/vaultindex.h"
+#include "markdown/inlinerenderer.h"
 #include "markdown/renderedtext.h"
 #include "semantic/fusion.h"
 #include "semantic/notes.h"
@@ -28,6 +29,66 @@ namespace {
 QVariantList toVariantList(const QList<int> &list)
 {
     return QVariantList(list.cbegin(), list.cend());
+}
+
+/// A table row's line as its cells ("| Paint | 45 | =[Price]*[Qty] |" → "Paint · 45"): a formula
+/// cell (its result is not known here) and empty cells left out; a delimiter row ("|---|:--:|") is
+/// nothing. Other lines as they are.
+QString readableTableLine(const QString &line)
+{
+    const QString trimmed = line.trimmed();
+    if (!trimmed.startsWith(u'|'))
+        return line;
+    QStringList cells;
+    QString cell;
+    bool delimiterOnly = true;
+    const auto flush = [&] {
+        const QString c = cell.trimmed();
+        cell.clear();
+        if (c.isEmpty())
+            return;
+        if (!std::ranges::all_of(c, [](QChar ch) { return ch == u'-' || ch == u':'; }))
+            delimiterOnly = false;
+        if (!c.startsWith(u'='))
+            cells.append(c);
+    };
+    for (qsizetype i = 0; i < trimmed.size(); ++i) {
+        const QChar c = trimmed.at(i);
+        if (c == u'\\' && i + 1 < trimmed.size() && trimmed.at(i + 1) == u'|') {
+            cell += u'|';
+            ++i;
+        } else if (c == u'|') {
+            flush();
+        } else {
+            cell += c;
+        }
+    }
+    flush();
+    return delimiterOnly ? QString() : cells.join(u" · "_s);
+}
+
+/// readableTableLine() for every line of `text`.
+QString readableTables(const QString &text)
+{
+    if (!text.contains(u'|'))
+        return text;
+    QStringList lines = text.split(u'\n');
+    for (QString &line : lines)
+        line = readableTableLine(line);
+    lines.removeAll(QString());
+    return lines.join(u'\n');
+}
+
+/// The lines of `content` besides `line` (0-based) where one of `terms` is found.
+int otherMatchingLines(const QString &content, int line, const QStringList &terms)
+{
+    int count = 0;
+    int at = 0;
+    for (const QStringView l : QStringView(content).split(u'\n')) {
+        if (at++ != line && !matchPositions(l.toString(), terms).isEmpty())
+            ++count;
+    }
+    return count;
 }
 
 // A note's excerpt rendered as the note renders it (its chips, its tags) and its matches (positions
@@ -175,7 +236,7 @@ void SearchResultModel::refresh()
                     continue;
                 const QString title = hit.title.isEmpty() ? paths::pageTitle(hit.path) : hit.title;
                 // Readable text: [[Page|text]] shows as "text" (positions are computed on this).
-                const QString excerpt = oneLine(plainText(hit.excerpt, idx), 260);
+                const QString excerpt = oneLine(plainText(readableTables(hit.excerpt), idx), 260);
                 Hit row;
                 row.path = hit.path;
                 row.title = title;
@@ -185,6 +246,8 @@ void SearchResultModel::refresh()
                 row.journalDate = journal ? isoDate(*note->journalDate) : QString();
                 row.score = hit.score;
                 row.literal = hit.literal;
+                if (hit.line >= 0)
+                    row.moreMatches = otherMatchingLines(idx->content(hit.path), hit.line, terms);
                 found.append(std::move(row));
             }
         }
@@ -291,7 +354,7 @@ void SearchResultModel::refresh()
             hit.titleMatches = toVariantList(matchPositions(hit.title, terms));
             next.append(std::move(hit));
         }
-        renderExcerpts(next, idx);
+        renderExcerpts(next, idx, terms);
     }
     applyRows(m_rows, next, [](const Hit &h) { return h.path; }, [](const Hit &a, const Hit &b) { return a == b; });
 
@@ -318,7 +381,7 @@ void SearchResultModel::refresh()
 
 // The notes' excerpts rendered (excerptHtml): only for a view that draws them, which gives the
 // colours (`palette`).
-void SearchResultModel::renderExcerpts(QList<Hit> &hits, const VaultIndex *index) const
+void SearchResultModel::renderExcerpts(QList<Hit> &hits, const VaultIndex *index, const QStringList &terms) const
 {
     if (m_paletteMap.isEmpty())
         return;
@@ -330,6 +393,13 @@ void SearchResultModel::renderExcerpts(QList<Hit> &hits, const VaultIndex *index
         markdown::RenderContext context = renderContext(index, hit.path, today, dates::uiLocaleOr(m_locale), palette);
         context.taskCheckbox = false;
         std::tie(hit.excerptHtml, hit.excerptHtmlMatches) = renderedExcerpt(hit.excerpt, hit.excerptMatches, context);
+        hit.excerptMarkedHtml = hit.excerptHtml;
+        const QString tint = m_paletteMap.value(u"highlightBackground"_s).toString();
+        for (const QString &term : terms) {
+            if (!hit.excerptMarkedHtml.isEmpty() && !tint.isEmpty())
+                hit.excerptMarkedHtml =
+                        markdown::InlineRenderer::withFindHighlight(hit.excerptMarkedHtml, term, false, false, false, tint);
+        }
     }
 }
 
@@ -357,6 +427,8 @@ QVariant SearchResultModel::data(const QModelIndex &index, int role) const
     case ByMeaningRole: return h.byMeaning;
     case ExcerptHtmlRole: return h.excerptHtml;
     case ExcerptHtmlMatchesRole: return h.excerptHtmlMatches;
+    case MoreMatchesRole: return h.moreMatches;
+    case ExcerptMarkedHtmlRole: return h.excerptMarkedHtml;
     }
     return {};
 }
@@ -378,6 +450,8 @@ QHash<int, QByteArray> SearchResultModel::roleNames() const
                                               {MatchedPagesRole, "matchedPages"},
                                               {OcrRole, "ocr"},
                                               {FindRole, "find"},
+                                              {MoreMatchesRole, "moreMatches"},
+                                              {ExcerptMarkedHtmlRole, "excerptMarkedHtml"},
                                               {ByMeaningRole, "byMeaning"},
                                               {ExcerptHtmlRole, "excerptHtml"},
                                               {ExcerptHtmlMatchesRole, "excerptHtmlMatches"}};

@@ -49,6 +49,9 @@ T.Popup {
     property bool closeOnActivate: true
     property alias query: field.text
     property int currentIndex: 0
+    /// PaletteFilter.strongFirst: strong matches (words, keywords) first, weak guesses only
+    /// without them and not preselected (the command palette).
+    property bool strongFirst: false
     /// The rows shown: the matches, then extraResults.
     readonly property int resultCount: filter.count
     /// The filter (BPaletteAtrament's model).
@@ -100,9 +103,19 @@ T.Popup {
         maxResults: control.maxResults
         markColor: Theme.palette.link
         defaultIcon: control.defaultIcon
-        onRowsChanged: control.currentIndex = 0
+        strongFirst: control.strongFirst
+        // A weak guess is shown, not selected: Enter never runs it (Down picks it).
+        onRowsChanged: control.currentIndex = filter.firstStrong ? 0 : -1
     }
 
+    /// The row was activated with Shift+Enter (its other way, e.g. New page's dialog): read in
+    /// rowActivated / itemActivated.
+    property bool alternate: false
+    function activateAlternate(index: int): void {
+        control.alternate = true
+        control.activate(index)
+        control.alternate = false
+    }
     function activate(index: int): void {
         if (index < 0 || index >= filter.count)
             return
@@ -121,7 +134,11 @@ T.Popup {
         const n = filter.count
         if (n === 0)
             return
-        currentIndex = (currentIndex + delta + n) % n
+        // (Nothing selected: Down starts at the first row, Up at the last.)
+        if (currentIndex < 0)
+            currentIndex = delta > 0 ? 0 : n - 1
+        else
+            currentIndex = (currentIndex + delta + n) % n
         list.positionViewAtIndex(currentIndex, ListView.Contain)
     }
 
@@ -299,6 +316,9 @@ T.Popup {
                             control.move(1)
                         else if (ctrl && (key === Qt.Key_P || key === Qt.Key_K))
                             control.move(-1)
+                        else if ((key === Qt.Key_Return || key === Qt.Key_Enter)
+                                 && (event.modifiers & Qt.ShiftModifier) !== 0)
+                            control.activateAlternate(control.currentIndex)
                         else
                             return
                         event.accepted = true

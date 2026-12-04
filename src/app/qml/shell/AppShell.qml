@@ -278,6 +278,35 @@ FocusScope {
         }
         shell.openNewPageDialog(folder, false, false)
     }
+    /// A command chosen in the palette. New page there makes the page at once — "Untitled" in the
+    /// notebook's default mode, its title selected to type (PageView's route.open "rename") —, its
+    /// dialog (folder, mode) with Shift+Enter; Ctrl+N keeps the dialog (docs/UI.md "Command palette").
+    function runPaletteCommand(id: string, alternate: bool): void {
+        if (id !== "page.new") {
+            CommandModel.run(id)
+            return
+        }
+        if (alternate) {
+            shell.openNewPage("")
+            return
+        }
+        // (Opened once the palette is gone: closing, it hands the keyboard back to what had it
+        // before — the title would lose it, and its selection, under the first letters typed.)
+        shell._paletteOpens = Workspace.createUntitledPage("")
+        if (shell.commandPalette === null || !shell.commandPalette.visible)
+            shell.openFromPalette()
+    }
+    property string _paletteOpens
+    function openFromPalette(): void {
+        const path = shell._paletteOpens
+        shell._paletteOpens = ""
+        if (path !== "")
+            AppController.navigate({ view: "page", path: path, open: "rename" }, false)
+    }
+    Connections {
+        target: shell.commandPalette
+        function onClosed(): void { shell.openFromPalette() }
+    }
     function openNewFolder(parentFolder: string): void { shell.openNewPageDialog(parentFolder, true, false) }
     function openNewPageDialog(folder: string, makeFolder: bool, chosen: bool): void {
         const dialog = shell.newPageNow()
@@ -387,6 +416,7 @@ FocusScope {
         case "revealInTree": shell.revealInTree(shell.currentFile); break
         case "trashPage": if (shell.currentFile !== "") shell.confirmDelete(shell.currentFile); break
         case "about": shell.openAbout(); break
+        case "shortcutsSheet": shell.shortcutsNow().open(); break
         case "toggleSidePanel": AppController.sidePanelVisible = !AppController.sidePanelVisible; break
         case "toggleContextDrawer": contextDrawer.toggle(); break
         case "renamePage": if (shell.currentView === "page") shell.openRename(shell.routePath, false); break
@@ -962,6 +992,10 @@ FocusScope {
             shell.about.destroy()
             shell.about = null
         }
+        if (shell.shortcutsSheet !== null && shell.closedPopup(shell.shortcutsSheet)) {
+            shell.shortcutsSheet.destroy()
+            shell.shortcutsSheet = null
+        }
         if (shell.deleteDialog !== null && shell.closedPopup(shell.deleteDialog)) {
             shell.deleteDialog.destroy()
             shell.deleteDialog = null
@@ -1003,7 +1037,7 @@ FocusScope {
             objectName: "shellPalette"
             commands: CommandModel.commands
             scopeKeys: ShortcutMap.sequences["palette"] || ""
-            onCommandIdActivated: (id) => CommandModel.run(id)
+            onCommandIdActivated: (id, alternate) => shell.runPaletteCommand(id, alternate)
         }
     }
 
@@ -1273,6 +1307,14 @@ FocusScope {
         }
     }
     ShellMoveWords { id: moveWords }
+
+    /// The keyboard's sheet (Ctrl+/): made when first opened.
+    property T.Popup shortcutsSheet: null
+    function shortcutsNow(): T.Popup {
+        if (!shell.shortcutsSheet)
+            shell.shortcutsSheet = shell.makeDialog("ShellShortcutsDialog.qml", "shellShortcuts")
+        return shell.shortcutsSheet
+    }
 
     property T.Popup about: null
     function aboutNow(): T.Popup {

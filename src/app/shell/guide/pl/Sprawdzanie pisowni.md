@@ -4,7 +4,7 @@ brulion: document
 ---
 # Sprawdzanie pisowni
 
-Brulion podkreśla na czerwono słowa, których nie zna słownik — po polsku i po angielsku, także oba języki naraz. Sprawdza blok, który właśnie edytujesz, i źródło Markdown (Ctrl+E); na komputerze także resztę strony. Na telefonie i tablecie reszta strony zostaje czysta, dopóki nie włączysz **Podkreślaj na całej stronie** (zob. Ustawienia niżej).
+Brulion podkreśla na czerwono słowa, których nie zna słownik — po polsku i po angielsku, także oba języki naraz. Sprawdza blok, który właśnie edytujesz, i źródło Markdown (Ctrl+E); reszta strony zostaje czysta, dopóki nie włączysz **Podkreślaj na całej stronie** (zob. Ustawienia niżej). Notatka pisana w innym języku może to powiedzieć właściwością `lang` (np. `lang: es`): bez słownika tego języka Brulion niczego w niej nie podkreśla.
 
 ## Poprawianie
 - **Na komputerze** kliknij podkreślone słowo prawym przyciskiem myszy. Na górze menu są podpowiedzi — kliknięcie wstawia poprawione słowo (Ctrl+Z je cofa). Pod nimi:
@@ -30,7 +30,7 @@ Słowa z łącznikiem (`biało-czerwony`) i z apostrofem (`don't`) są sprawdzan
 ## Ustawienia
 **Ustawienia → Edytor**:
 - **Sprawdzaj pisownię** — włącza i wyłącza podkreślanie.
-- **Podkreślaj na całej stronie** — podkreśla także w blokach, których nie edytujesz. Domyślnie włączone na komputerze, wyłączone na telefonie i tablecie (tam każde słowo z ekranu trafia do systemowego sprawdzania pisowni).
+- **Podkreślaj na całej stronie** — podkreśla także w blokach, których nie edytujesz. Domyślnie wyłączone (na Androidzie każde słowo z ekranu trafiałoby też do systemowego sprawdzania pisowni).
 - **Języki pisowni** — *Automatycznie* (język aplikacji, język systemu i angielski: przy polskim interfejsie polski i angielski), *Polski*, *Angielski* albo *Oba*. Słowo jest poprawne, jeśli zna je którykolwiek z wybranych języków.
 - **Słownik użytkownika** — lista dodanych słów: tu je dopiszesz albo usuniesz.
 

@@ -131,8 +131,10 @@ function user(app, rec) {
       rec?.step(pointer, what);
       const r = app.click(endOf(app, t));
       // The caret must be at the end: a scenario that would type into the middle of a text stops.
+      // (Since round 2 the end of a block with a block id is before its ` ^id`.)
       const e = app.state().editing;
-      if (e && e.cursorPosition !== e.text.length) throw new Error(`the click at the end of ${what} put the caret at ${e.cursorPosition} of ${e.text.length}`);
+      const end = e ? e.text.replace(/\s+\^[A-Za-z0-9-]+\s*$/, '').length : 0;
+      if (e && e.cursorPosition !== e.text.length && e.cursorPosition !== end) throw new Error(`the click at the end of ${what} put the caret at ${e.cursorPosition} of ${e.text.length}`);
       return r;
     },
     longPress(what, t, ms) { rec?.step('tap', `${what} (long press)`); return app.longPress(t, ms); },
@@ -305,8 +307,9 @@ S.theme = (sc) => withApp(sc, {}, async (app, rec) => {
   u.key('Ctrl+K');
   u.type('theme');
   u.shot('palette-theme');
-  // A user who finds no theme command under "theme" tries "dark".
-  if (!app.find({ text: 'dark mode' }).some((i) => i.onScreen)) {
+  // A user who finds no theme command under "theme" tries "dark" (round 1's "Toggle dark mode";
+  // since round 2 "Switch to light theme").
+  if (![{ text: 'dark mode' }, { text: 'light theme' }, { text: 'dark theme' }].some((q) => app.find(q).some((i) => i.onScreen))) {
     rec.note('the palette shows no theme command for "theme"; the user tries "dark"');
     u.key('Ctrl+A');
     u.type('dark');
@@ -351,6 +354,13 @@ S.keyboard = (sc) => withApp(sc, {}, async (app, rec) => {
 // Starts typing with the keyboard (`tryKeys`), else — a keyboard dead end, noted — with the one click
 // a user would need on `fallback` (then End and Return when `newLine`: a new block after it).
 function startWriting(app, rec, u, where, tryKeys, fallback, newLine = false) {
+  // The caret already there (since round 2): a user types at once — after Return for a new line.
+  app.idle();
+  if (app.state().editing) {
+    rec.note(`the caret is ready in ${where}`);
+    if (newLine) u.key('Return');
+    return;
+  }
   tryKeys();
   app.idle();
   if (app.state().editing) return;

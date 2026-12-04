@@ -1177,6 +1177,16 @@ QString Workspace::createCanvas(const QString &folder)
     return created;
 }
 
+QString Workspace::createUntitledPage(const QString &folder)
+{
+    if (!m_vault)
+        return {};
+    const QString base = paths::normalize(folder.isEmpty() ? m_vault->config().newPagesFolder : folder);
+    const QString wanted = paths::join(base, paths::sanitizeFileName(tr("Untitled")) + u".md"_s);
+    const QString path = paths::uniquePath(wanted, [this](const VaultPath &p) { return m_vault->exists(p); });
+    return createPage(paths::pageTitle(path), base);
+}
+
 QString Workspace::journalDate(const QString &path) const
 {
     if (!m_vault)

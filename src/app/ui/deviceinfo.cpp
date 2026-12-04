@@ -11,6 +11,7 @@
 #include <QQuickWindow>
 
 #include <algorithm>
+#include <utility>
 
 using namespace Qt::StringLiterals;
 
@@ -148,26 +149,50 @@ bool DeviceInfo::atrament() const
 #endif
 }
 
-bool DeviceInfo::focusPopupShown(QQuickItem *item) const
+namespace {
+
+/// The item of the topmost popup that takes the keyboard focus shown in `item`'s window, or null.
+QQuickItem *shownFocusPopupItem(QQuickItem *item)
 {
     QQuickWindow *window = item ? item->window() : nullptr;
     if (!window)
-        return false;
+        return nullptr;
     // Shown popups have their items in the window's overlay (QQuickOverlay, a child of the root
-    // item); the popup is the item's QObject parent (a toast host there is no popup).
+    // item); the popup is the item's QObject parent (a toast host there is no popup). The overlay's
+    // children are in stacking order: the last one found is on top.
+    QQuickItem *found = nullptr;
     const QList<QQuickItem *> rootChildren = window->contentItem()->childItems();
     for (QQuickItem *overlay : rootChildren) {
         if (!overlay->inherits("QQuickOverlay"))
             continue;
-        const QList<QQuickItem *> shown = overlay->childItems();
-        for (QQuickItem *popupItem : shown) {
+        QList<QQuickItem *> shown = overlay->childItems();
+        std::ranges::stable_sort(shown, {}, &QQuickItem::z);
+        for (QQuickItem *popupItem : std::as_const(shown)) {
             const QObject *popup = popupItem->parent();
             if (popupItem->isVisible() && popup && popup->inherits("QQuickPopup")
                 && popup->property("focus").toBool())
-                return true;
+                found = popupItem;
         }
     }
-    return false;
+    return found;
+}
+
+} // namespace
+
+bool DeviceInfo::focusPopupShown(QQuickItem *item) const
+{
+    return shownFocusPopupItem(item) != nullptr;
+}
+
+bool DeviceInfo::focusShownPopup(QQuickItem *item) const
+{
+    QQuickItem *popupItem = shownFocusPopupItem(item);
+    if (!popupItem)
+        return false;
+    // (The popup's item is a focus scope: the field that had the focus inside it gets it again.)
+    if (!popupItem->hasActiveFocus())
+        popupItem->forceActiveFocus(Qt::PopupFocusReason);
+    return true;
 }
 
 } // namespace brulion::ui

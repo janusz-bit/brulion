@@ -44,7 +44,6 @@ Item {
             text: qsTr("Wk")
             font.family: Theme.fontUi
             font.pixelSize: Theme.textXs
-            font.capitalization: Font.AllUppercase
             color: Theme.fgFaint
         }
         Text {

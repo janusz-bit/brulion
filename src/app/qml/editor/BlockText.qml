@@ -103,6 +103,8 @@ Item {
     readonly property bool textItem: root.textItemWanted && root.runs.drawable
     /// Misspelled words are underlined in the rendered text too (not by the RenderedTextItem).
     readonly property bool spellMarks: SpellCheck.active && SpellCheck.wholePage && root.live && !root.editing
+                                       && SpellCheck.languages.length >= 0
+                                       && (root.controller === null || SpellCheck.checksLanguage(root.controller.noteLanguage))
                                        && !root.textItem && root.controller !== null
     /// The rendered text with them (SpellCheck.revision: new verdicts).
     readonly property string spelledHtml: root.spellMarks

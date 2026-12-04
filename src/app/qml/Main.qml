@@ -129,6 +129,52 @@ ApplicationWindow {
         // reader or reached with the keyboard while it is locked.
         visible: !AppLock.locked
     }
+    // ---- Light ⇄ dark: a fade, not a jump (docs/UI.md "Theme") -----------------------------------
+    // The new theme shows at once under a veil of the old background that fades out
+    // (Theme.durationSlow; at once with reduced motion), whatever switched it — the palette, the
+    // rail's button, Settings → Appearance, the system. The colours themselves switch at once, so
+    // nothing reads a half-switched theme.
+    property color _settledBg
+    property bool _settledDark
+    function themeChanged(): void {
+        if (Theme.dark !== window._settledDark && Theme.durationSlow > 0 && window.visible && !themeVeilFade.running) {
+            themeVeil.color = window._settledBg
+            themeVeilFade.restart()
+        }
+        settleTheme.restart()
+    }
+    Connections {
+        target: Theme
+        function onDarkChanged(): void { window.themeChanged() }
+        function onBgChanged(): void { window.themeChanged() }
+    }
+    // (One turn later: the change's own notifications may come in any order.)
+    Later {
+        id: settleTheme
+        onTriggered: {
+            window._settledBg = Theme.bg
+            window._settledDark = Theme.dark
+        }
+    }
+    Rectangle {
+        id: themeVeil
+        objectName: "themeVeil"
+        anchors.fill: parent
+        z: 1000
+        visible: opacity > 0
+        opacity: 0
+        Accessible.ignored: true
+    }
+    NumberAnimation {
+        id: themeVeilFade
+        target: themeVeil
+        property: "opacity"
+        from: 1
+        to: 0
+        duration: Theme.durationSlow
+        easing.type: Theme.easing
+    }
+
     /// The file the stage shows ("": a component of this file).
     property url _stageSource
     /// The stage shows what AppController.status asks for. (Imperative: a Loader with both its
@@ -145,7 +191,11 @@ ApplicationWindow {
         default: stage.sourceComponent = splashComponent
         }
     }
-    Component.onCompleted: window.showStage()
+    Component.onCompleted: {
+        window._settledBg = Theme.bg
+        window._settledDark = Theme.dark
+        window.showStage()
+    }
     Connections {
         target: AppController
         function onStatusChanged(): void { window.showStage() }

@@ -66,6 +66,26 @@ QString textOf(const QVariantMap &object, const QString &key)
     return isUndefined(v) || isNull(v) ? QString() : jsString(v);
 }
 
+/// The words of `text`, folded (case and diacritics ignored: text::foldKey), split at everything
+/// that is no letter or digit ("Go to page…" → go, to, page).
+QStringList foldedWords(const QString &text)
+{
+    const QString folded = text::foldKey(text);
+    QStringList words;
+    QString word;
+    for (const QChar c : folded) {
+        if (c.isLetterOrNumber()) {
+            word += c;
+        } else if (!word.isEmpty()) {
+            words.append(word);
+            word.clear();
+        }
+    }
+    if (!word.isEmpty())
+        words.append(word);
+    return words;
+}
+
 /// BBreadcrumb's { title, icon } (strings) of an object row.
 QVariantMap crumbOf(const QVariant &row)
 {
@@ -311,12 +331,16 @@ void PaletteFilter::setItems(const QVariantList &items)
     m_items = items;
     m_titles.clear();
     m_subtitles.clear();
+    m_titleWords.clear();
+    m_otherWords.clear();
     m_titles.reserve(m_items.size());
     m_subtitles.reserve(m_items.size());
     for (const QVariant &item : std::as_const(m_items)) {
         const QVariantMap object = objectOf(item);
         m_titles.append(textOf(object, u"title"_s));
         m_subtitles.append(textOf(object, u"subtitle"_s));
+        m_titleWords.append(foldedWords(m_titles.constLast()));
+        m_otherWords.append(foldedWords(m_subtitles.constLast() + u' ' + textOf(object, u"keywords"_s)));
     }
     Q_EMIT itemsChanged();
     update();
@@ -347,7 +371,11 @@ void PaletteFilter::update()
     };
     m_rows.clear();
     m_sources.clear();
-    const QList<FuzzyRanked> ranked = fuzzyRankList(m_query, m_titles, m_maxResults, m_subtitles);
+    const bool strongRanking = m_strongFirst && !m_query.trimmed().isEmpty();
+    bool anyStrong = true;
+    const QList<FuzzyRanked> ranked = strongRanking ? rankStrongFirst(anyStrong)
+                                                    : fuzzyRankList(m_query, m_titles, m_maxResults, m_subtitles);
+    m_firstStrong = ranked.isEmpty() || anyStrong;
     for (const FuzzyRanked &r : ranked) {
         const QString markup =
                 r.positions.isEmpty() ? QString() : markMatchesHtml(m_titles.at(r.index), r.positions, m_markColor);
@@ -359,6 +387,70 @@ void PaletteFilter::update()
         m_sources.append(-1 - i);
     }
     Q_EMIT rowsChanged();
+}
+
+QList<FuzzyRanked> PaletteFilter::rankStrongFirst(bool &anyStrong) const
+{
+    const QStringList typed = foldedWords(m_query);
+    const QString foldedQuery = text::foldKey(m_query.trimmed());
+    // Every word typed begins a word of `words`.
+    const auto wordsBegin = [&typed](const QStringList &words) {
+        return !typed.isEmpty() && std::ranges::all_of(typed, [&words](const QString &w) {
+            return std::ranges::any_of(words, [&w](const QString &word) { return word.startsWith(w); });
+        });
+    };
+    struct Ranked {
+        FuzzyRanked hit;
+        int tier = 0; // 0 the title, 1 a subtitle or keyword, 2 weak
+        qsizetype length = 0;
+    };
+    QList<Ranked> ranked;
+    for (int i = 0; i < m_titles.size(); ++i) {
+        const QString &title = m_titles.at(i);
+        FuzzyMatch match = fuzzyMatch(m_query, title);
+        // The title's initials ("sdt" for "Switch to dark theme"): matched letters all begin words.
+        const bool initials = match.score > 0 && foldedQuery.size() >= 2
+                              && std::ranges::all_of(match.positions, [&title](int p) {
+                                     return p == 0 || !title.at(p - 1).isLetterOrNumber()
+                                            || (title.at(p - 1).isLower() && title.at(p).isUpper());
+                                 });
+        int tier = 2;
+        if (wordsBegin(m_titleWords.at(i)) || text::foldKey(title).contains(foldedQuery) || initials)
+            tier = 0;
+        else if (wordsBegin(m_titleWords.at(i) + m_otherWords.at(i)))
+            tier = 1;
+        if (tier == 2 && match.score <= 0) {
+            const FuzzyMatch other = fuzzyMatch(m_query, m_subtitles.at(i));
+            if (other.score <= 0)
+                continue;
+            match = {other.score / 2, {}};
+        }
+        // (A keyword hit marks nothing in the title.)
+        if (tier == 1 && match.score <= 0)
+            match = {1, {}};
+        ranked.append({{i, match.score, std::move(match.positions)}, tier, title.size()});
+    }
+    anyStrong = std::ranges::any_of(ranked, [](const Ranked &r) { return r.tier < 2; });
+    if (anyStrong)
+        ranked.removeIf([](const Ranked &r) { return r.tier == 2; });
+    std::ranges::stable_sort(ranked, [](const Ranked &a, const Ranked &b) {
+        if (a.tier != b.tier)
+            return a.tier < b.tier;
+        // Keyword hits keep the items' own order (the list puts the likelier command first:
+        // "theme" → the light/dark switch before the theme's settings, in every language).
+        if (a.tier == 1)
+            return a.hit.index < b.hit.index;
+        if (a.hit.score != b.hit.score)
+            return a.hit.score > b.hit.score;
+        return a.length < b.length;
+    });
+    if (m_maxResults > 0 && ranked.size() > m_maxResults)
+        ranked.resize(m_maxResults);
+    QList<FuzzyRanked> out;
+    out.reserve(ranked.size());
+    for (Ranked &r : ranked)
+        out.append(std::move(r.hit));
+    return out;
 }
 
 int PaletteFilter::sourceIndex(int row) const

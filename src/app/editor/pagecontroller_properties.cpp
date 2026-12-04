@@ -685,4 +685,13 @@ QString PageController::notebookPropertyType(const QString &key) const
     return m_notebookTypes->value(nfcLower(key.trimmed()));
 }
 
+QString PageController::noteLanguage() const
+{
+    QString lang = m_lookProperties.value(u"lang"_s).toString().trimmed();
+    if (lang.isEmpty())
+        lang = m_lookProperties.value(u"language"_s).toString().trimmed();
+    const auto cut = std::ranges::find_if(lang, [](QChar c) { return c == u'-' || c == u'_'; });
+    return lang.left(cut - lang.begin()).toLower();
+}
+
 } // namespace brulion::editor

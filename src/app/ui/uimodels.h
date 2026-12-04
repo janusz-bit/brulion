@@ -25,6 +25,8 @@
 
 namespace brulion::ui {
 
+struct FuzzyRanked;
+
 /// `value` as a map: a QVariantMap, or a JavaScript object (QJSValue) converted; {} otherwise.
 QVariantMap objectOf(const QVariant &value);
 /// JavaScript's `a === b` for values from QML: undefined, null, booleans, numbers (any numeric
@@ -110,6 +112,16 @@ class PaletteFilter : public QObject {
     /// (a list of ints, empty when none: Atrament's palette marks them itself).
     Q_PROPERTY(QVariantList rows READ rows NOTIFY rowsChanged FINAL)
     Q_PROPERTY(int count READ count NOTIFY rowsChanged FINAL)
+    /// Strong matches first, weak ones only without any (the command palette, docs/UI.md "Command
+    /// palette"): a strong match has every word typed starting a word of the title, a subtitle
+    /// or the item's `keywords` (comma-separated other words to find it by), the text typed in
+    /// its title, or the title's initials; a weak one only has the letters in order ("theme" in
+    /// "sTart or stop task tiMEr"). Title hits rank before keyword hits, which keep the items'
+    /// order. Off: one fuzzy order.
+    Q_PROPERTY(bool strongFirst READ strongFirst WRITE setStrongFirst NOTIFY strongFirstChanged FINAL)
+    /// The first row is worth preselecting: a strong match (with `strongFirst`), any row otherwise,
+    /// or nothing typed. False: the palette selects nothing — Enter does not run a guess.
+    Q_PROPERTY(bool firstStrong READ firstStrong NOTIFY rowsChanged FINAL)
 
 public:
     explicit PaletteFilter(QObject *parent = nullptr);
@@ -126,6 +138,9 @@ public:
     void setMarkColor(const QString &color) { setInput(m_markColor, color, &PaletteFilter::markColorChanged); }
     QString defaultIcon() const { return m_defaultIcon; }
     void setDefaultIcon(const QString &icon) { setInput(m_defaultIcon, icon, &PaletteFilter::defaultIconChanged); }
+    bool strongFirst() const { return m_strongFirst; }
+    void setStrongFirst(bool on) { setInput(m_strongFirst, on, &PaletteFilter::strongFirstChanged); }
+    bool firstStrong() const { return m_firstStrong; }
 
     QVariantList rows() const { return m_rows; }
     int count() const { return int(m_rows.size()); }
@@ -150,6 +165,7 @@ Q_SIGNALS:
     void maxResultsChanged();
     void markColorChanged();
     void defaultIconChanged();
+    void strongFirstChanged();
     /// The rows were computed again (any input changed).
     void rowsChanged();
 
@@ -165,6 +181,8 @@ private:
         update();
     }
     void update();
+    /// strongFirst's ranking of the items for `m_query` (not empty).
+    QList<FuzzyRanked> rankStrongFirst(bool &anyStrong) const;
     /// The item (or extra) row `row` shows; invalid out of range.
     QVariant sourceItem(int row) const;
 
@@ -172,7 +190,12 @@ private:
     QVariantList m_extras;
     QStringList m_titles;
     QStringList m_subtitles;
+    /// Per item: the folded words of its title, subtitle and keywords (strongFirst's matching).
+    QList<QStringList> m_titleWords;
+    QList<QStringList> m_otherWords;
     QString m_query;
+    bool m_strongFirst = false;
+    bool m_firstStrong = true;
     int m_maxResults = 60;
     QString m_markColor;
     QString m_defaultIcon;

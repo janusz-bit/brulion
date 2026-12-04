@@ -4,7 +4,7 @@ brulion: document
 ---
 # Rechtschreibprüfung
 
-Brulion unterstreicht die Wörter rot, die sein Wörterbuch nicht kennt — auf Englisch und auf Polnisch, auch in beiden Sprachen zugleich. Es prüft den Block, den du gerade bearbeitest, und den Markdown-Quelltext (Ctrl+E); auf einem Computer auch den Rest der Seite. Auf Telefonen und Tablets bleibt der Rest der Seite ohne Unterstreichungen, solange du nicht **Auf der ganzen Seite unterstreichen** einschaltest (siehe Einstellungen unten).
+Brulion unterstreicht die Wörter rot, die sein Wörterbuch nicht kennt — auf Englisch und auf Polnisch, auch in beiden Sprachen zugleich. Es prüft den Block, den du gerade bearbeitest, und den Markdown-Quelltext (Ctrl+E); der Rest der Seite bleibt ohne Unterstreichungen, solange du nicht **Auf der ganzen Seite unterstreichen** einschaltest (siehe Einstellungen unten). Eine Notiz in einer anderen Sprache kann das mit der Eigenschaft `lang` sagen (z. B. `lang: es`): ohne Wörterbuch für diese Sprache unterstreicht Brulion darin nichts.
 
 ## Korrigieren
 - **Auf einem Computer** klickst du mit der rechten Maustaste auf das unterstrichene Wort. Oben im Menü stehen die Vorschläge — ein Klick setzt das korrigierte Wort ein (Ctrl+Z macht das rückgängig). Darunter:
@@ -30,7 +30,7 @@ Wörter mit Bindestrich (`well-known`) und mit Apostroph (`don't`) werden als Ga
 ## Einstellungen
 **Einstellungen → Editor**:
 - **Rechtschreibung prüfen** — schaltet das Unterstreichen ein und aus.
-- **Auf der ganzen Seite unterstreichen** — unterstreicht auch in den Blöcken, die du nicht bearbeitest. Auf Computern standardmäßig an, auf Telefonen und Tablets aus (dort geht jedes Wort auf dem Bildschirm an die Rechtschreibprüfung des Systems).
+- **Auf der ganzen Seite unterstreichen** — unterstreicht auch in den Blöcken, die du nicht bearbeitest. Standardmäßig aus (unter Android ginge auch jedes Wort auf dem Bildschirm an die Rechtschreibprüfung des Systems).
 - **Sprachen der Rechtschreibprüfung** — *Automatisch* (die Sprache der App, die Sprache des Systems und Englisch: z. B. bei polnischer Oberfläche Polnisch und Englisch), *Englisch*, *Polnisch* oder *Beide*. Ein Wort ist richtig, wenn irgendeine der gewählten Sprachen es kennt.
 - **Persönliches Wörterbuch** — die Liste der hinzugefügten Wörter: Hier fügst du Wörter hinzu oder entfernst sie.
 

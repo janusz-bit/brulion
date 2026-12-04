@@ -258,8 +258,6 @@ FocusScope {
                 text: (headerRow.relative !== "" ? headerRow.relative + " · " : "") + headerRow.weekday
                 variant: "caption"
                 font.weight: Theme.weightSemiBold
-                font.capitalization: Font.AllUppercase
-                font.letterSpacing: 0.6
                 color: day.isToday ? Theme.accentText : Theme.fgMuted
                 elide: Text.ElideRight
             }

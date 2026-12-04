@@ -84,6 +84,11 @@ public:
     /// shown in `item`'s window, also while it plays its exit transition (Main.qml: the keyboard
     /// focus left above the screen goes back to it only once no such popup is there).
     Q_INVOKABLE bool focusPopupShown(QQuickItem *item) const;
+    /// Gives the keyboard back to the topmost such popup shown in `item`'s window (its item, so the
+    /// field focused inside it gets it again); false when none is shown. A view built in the
+    /// background that takes the focus must not take it from an open palette or dialog
+    /// (ShellRouteView.focusShownView(), docs/UX-BENCHMARK.md "Round 1" gap 10).
+    Q_INVOKABLE bool focusShownPopup(QQuickItem *item) const;
 
 Q_SIGNALS:
     void screenReaderChanged();

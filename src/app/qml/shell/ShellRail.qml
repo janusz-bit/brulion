@@ -438,6 +438,16 @@ Item {
                     onTapped: rail.go({ view: "sync" })
                 }
             }
+            // Light ⇄ dark in one click, where every view shows it (docs/UX-BENCHMARK.md "Round 1":
+            // the theme scenario); the palette ("theme", "dark", "light") and Settings → Appearance
+            // do it too.
+            RailButton {
+                objectName: "railTheme"
+                label: Theme.dark ? qsTr("Switch to light theme") : qsTr("Switch to dark theme")
+                shortName: qsTr("Theme")
+                iconName: Theme.dark ? "sun" : "moon"
+                onClicked: AppController.requestUiAction("toggleTheme")
+            }
             RailButton {
                 objectName: "railSettings"
                 label: qsTr("Settings")

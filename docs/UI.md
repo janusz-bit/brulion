@@ -406,7 +406,24 @@ components — no Material/Fusion look, so all targets look identical.
   cell is edited too; a cell left for the palette leaves its table selected), else the selected
   one, the heading that of its section; nothing current: a toast "First select a block or put the caret
   in it"; in Markdown source the three block and heading commands are disabled — the
-  page's views report it as `sourceMode`, AppShell binds `AppController.sourceModeShown`), quick switcher (`BQuickSwitcher`, fuzzy page search), quick capture (one
+  page's views report it as `sourceMode`, AppShell binds `AppController.sourceModeShown`).
+  **Finding a command:** each command can carry `keywords` — the other words people search it by,
+  comma-separated, translated (each language lists its own words, the English ones still find it;
+  `CommandModel` `kCommandKeywords`): "theme", "dark", "light" find the theme commands, "hotkeys"
+  the shortcuts. The palette ranks strong matches first (`PaletteFilter.strongFirst`): every word
+  typed begins a word of the title — title hits first —, of the subtitle or of a keyword, the text
+  typed is in the title, or its initials; a weak match (the letters in order only: "theme" in
+  "sTart or stop task tiMEr") is listed only without any strong one, and then nothing is
+  preselected — Enter never runs a guess, ↓ picks the first. The theme commands say what they give
+  ("Switch to light theme" / "Switch to dark theme", by the theme shown, `effectiveDark`), "Follow the
+  system theme" (while another is chosen) and "Appearance settings" (Settings → Appearance).
+  **New page from the palette** makes the page at once — "Untitled" (numbered when taken,
+  `Workspace.createUntitledPage`) in the notebook's default mode and new-pages folder — and opens it
+  with its title selected to type (route.open "rename"); Enter or ↓ in the title goes on into the
+  body (`ContentPageHeader.bodyRequested`, the caret in its first block). Shift+Enter on the row
+  (`BPalette.alternate`) opens the New page dialog instead (folder, mode), as Ctrl+N does; a page
+  made in the dialog opens with the caret in its first block (route.open "edit").
+  Quick switcher (`BQuickSwitcher`, fuzzy page search), quick capture (one
   line → today's journal; dates in the text become ⏰ / 📅; Android's home-screen widgets have a
   quick add of their own, outside the QML UI — date chips instead of words, docs/ANDROID.md
   "Widgets"), the share dialog
@@ -481,7 +498,7 @@ One component, `ContentSidePanel` (`qml/content/`), the view's `sidePanel`, in t
 beside the text in wide windows (≥ 900 px, `ShellSidePanel` in the window's `SplitView`, the top
 bar's panel button and Ctrl+\ show and hide it) and in a drawer from the right edge of narrow ones
 (`ShellContextDrawer`). It is an **accordion**: a scrolling column of folding sections
-(`ContentPanelSection`) — a header row with a chevron, the title in small letter-spaced capitals
+(`ContentPanelSection`) — a header row with a chevron, the title in sentence case at Label size (DESIGN.md: no capitals)
 (11 px, `fgMuted`) and a count in the mono font —, each section's content made only while it is
 unfolded (the unlinked mentions read every note, the local graph runs a layout). What is folded is
 no setting: every panel starts with the defaults below, a drawer opened again is a new panel.
@@ -844,6 +861,13 @@ everything near the bottom, the same way on Android, in the browser and with a s
 | Ctrl+; | add a page property (the properties panel's add row; "Page properties") |
 | Alt+1 … Alt+9 | (in the AI chat) its list's first nine conversations; ↑ / ↓, Enter and F2 in the list ("AI chat") |
 | Ctrl+Enter | (in dialogs) accept |
+| Ctrl+/ | the keyboard's sheet (`ShellShortcutsDialog`, palette "Show keyboard shortcuts"): every command with its shortcut now, then the block editor's own keys, a field filtering both, "Change shortcuts…" to Settings → Keyboard shortcuts |
+
+**No dead ends for the keyboard.** Ctrl+J opens today's journal with the caret at the end of its
+last block (`AppController.openToday`: route.open "edit", `PageView.startWritingAtEnd`; a touch
+screen waits for a tap, the keyboard would cover the day); a page made by the New page dialog or the
+palette opens writing (above); an empty note whose list has the keyboard gets its first block from
+Enter or ↓ (on a note with blocks ↓ selects the first one, Enter then edits it).
 
 Every key of this table but Delete, Alt+1 … Alt+9 and Ctrl+Enter is a command's shortcut and can be changed
 ("Custom shortcuts" below); the block editor's keys below cannot. With Vim keys on, the editor's keys are Vim's
@@ -872,7 +896,13 @@ passes the focus on the moment anything inside it gets it while hidden — such 
 own `forceActiveFocus()` — to the view shown (`ShellRouteView.focusShownView()`), whose editor gets
 it back where it was. The shell self-test's `checkHiddenViewFocus` reproduces it (a popup gone while
 the journal was edited, the rename dialog closed over a page, the hidden journal's editor given the
-focus outright).
+focus outright). While a popup that takes the keyboard is open (the palette, a dialog), what a
+hidden view took goes back to that popup instead (`DeviceInfo.focusShownPopup`: its item, so the
+field focused in it gets it again): the views built ahead in the background after the start
+(`ShellRouteView.preload()`) took the keyboard from a palette opened in the first seconds — typing
+went nowhere, Escape did not close it (docs/UX-BENCHMARK.md "Round 1", gap 10; the self-test opens
+the palette, gives the hidden Journal's editor the focus, types into the palette and closes it with
+Escape).
 
 Block editor (handled in `qml/editor/BlockEditor.qml`, executed by `PageController`):
 
@@ -897,6 +927,12 @@ Block editor (handled in `qml/editor/BlockEditor.qml`, executed by `PageControll
 | Ctrl+Shift+C | copy the block reference `((id))` (an id is added when missing; the browser may keep the keys for its own tools: the palette's "Copy block reference" then) | same (the focus end); nothing selected: a toast says what to do |
 | Ctrl+Z, Ctrl+Shift+Z / Ctrl+Y | undo, redo (per page) | same (undoing a deletion selects the blocks again) |
 | Esc | close the suggestions, else stop editing and select the block | deselect (also Android's Back in the touch selection mode) |
+
+A block id at the end of a block (` ^budget1`, shown faint while edited) stays its last word: the
+caret never goes after it — End, → and a click at the end stop before it, editing started at the end
+starts there (`InlineEditor.idSnap`, `EditorInput.trailingBlockIdFrom`) —, so text typed at the
+end goes before the id and `((references))` to the block keep working. An id typed at the end stays
+typed; a selection can still take it.
 
 ## Habits
 
@@ -3465,7 +3501,7 @@ Tests: `tst_memory_policy` (`notUsedForAWhile`), `tst_processmemory` (`programPa
 | `tasks` | `TasksView` — quick add, filters, sections (Overdue, Today, Tomorrow, This week, Later, No date, Done), "Show as query"; subtasks under their task (`TaskListModel.nestSubtasks`, docs/SYNTAX.md §5 "Subtasks": indented by their depth in the note's order, done ones too; one more urgent than its task's section — an overdue step of a task for later, an open step of a done task — is listed in its own section; the filters apply to them, the home screen widget lists every task on its own); a task with subtasks under it folds them with its progress chip, a chevron before "3/5" (or "2 subtasks" when none counts), and with Left / Right on its row (`TaskListModel.toggleSubtasks`: view state kept while Tasks is open, nothing written; the fold follows its task when an edit moves it in its note, the section counts keep the folded ones); a click on a task's `#tag` filters the list, Ctrl+click opens the tag's page, a long press or right-click its menu (Filter by tag, Open tag page, Tag overview, Open in side panel, Copy tag); a right-click or long press on a chip: its token's menu ("Token and link menus") | `query?` |
 | `habits` | `HabitsView` — the habits (docs/SYNTAX.md §5 "Habits"; the built-in extension `nawyki`), each a card: today's check, schedule, streaks, completion rate, the month grid ("Habits" below) | `month?` ("YYYY-MM"), `open?` (`add`: Add habit's form) |
 | `graph` | `GraphView` — whole / local graph (depth 1–2), toggles for tags (the "#tag" nodes of tags that name no page; a tag naming a page is an edge to it), missing pages, journals, templates. The layout is computed on a worker thread (in slices between frames in the browser) and unfolds over about a second at the display's frame rate (phones 60 fps): pan, zoom, select and drag work from the first frame, a dragged node follows the finger at once. Reduced motion: the layout is computed without animation and shown once; a fresh one shows a spinner (`graphModel.settling`) instead of a spiral that jumps — also when a filter, the local graph or the index changes before it is shown. Drawn through the scene graph (GPU); with `viewsAtrament` the graph is drawn by Atrament (docs/ATRAMENT.md "Views of the notebook") | `path?`, `depth?`, `select?` |
-| `search` | `SearchView` — notes and the notebook's PDFs and pictures ("Searching attachments"), with search by meaning on also the notes closest in meaning ("Search by meaning"); results in a folder of any depth with `folder` (the tree's "Search in folder"; the route follows its renames and moves). Shown (made, built ahead and shown, or shown again), its field takes the keys with the query selected — not on touch screens (`Theme.touchUi`): tapping the tab must not bring the on-screen keyboard over the recent searches, a tap on the field does (as on every tab of the bottom navigation: none of them gives a field the focus on touch). The filters are one row; on compact windows (< 600 px) two — the scope (All / Pages / Journals / Attachments, without icons) alone across the width, then Replace…, the folder and the result count —, so they never make the view wider than a phone (one row needed ~426 px in Polish) | `query?`, `folder?` |
+| `search` | `SearchView` — notes and the notebook's PDFs and pictures ("Searching attachments"), with search by meaning on also the notes closest in meaning ("Search by meaning"); results in a folder of any depth with `folder` (the tree's "Search in folder"; the route follows its renames and moves). A note's excerpt reads as text: links by their labels, a table row as its cells ("Paint (gallon) · 45 · 6": no pipes, no formula cell, no delimiter row); "+3 more in this note" counts its other lines with the words (`SearchResultModel` `moreMatches`). A note opens at the hit's line with the find bar on the words typed ("1 of 4", Enter to the next; `PageView.showSearchHit`, route.search) — the first one selected in its block, not the block selected and flashed (docs/UX-BENCHMARK.md "Round 1" gap 12). Shown (made, built ahead and shown, or shown again), its field takes the keys with the query selected — not on touch screens (`Theme.touchUi`): tapping the tab must not bring the on-screen keyboard over the recent searches, a tap on the field does (as on every tab of the bottom navigation: none of them gives a field the focus on touch). The filters are one row; on compact windows (< 600 px) two — the scope (All / Pages / Journals / Attachments, without icons) alone across the width, then Replace…, the folder and the result count —, so they never make the view wider than a phone (one row needed ~426 px in Polish) | `query?`, `folder?` |
 | `allPages` | `AllPagesView` — with `path` a folder browser: its subfolders as rows, its pages (with subfolders' or not), a breadcrumb in the top bar; follows the folder's renames and moves; a path part of a link naming a folder opens it (below); with `viewsAtrament` its subfolders and pages are drawn by Atrament (docs/ATRAMENT.md "Views of the notebook") | `path?` (folder), `sort?` |
 | `tags` / `tag` | `TagsView` — every tag (a row opens the tag's page, its trailing button the tag overview) / the tag overview (the pages and blocks carrying the tag, parent and sub-tags, "Open page" or "Create page", "Tasks with this tag"). A tag names a page (docs/SYNTAX.md §3): a click on `#tag` anywhere asks `Workspace::navigate({view: "tag", tag})`, which `resolveRoute()` turns into the page route (`Workspace.tagPage`); routes the shell navigates to itself (`AppController.navigate`, `--route`) and `overview: true` keep the overview; with `viewsAtrament` the list of every tag is drawn by Atrament (docs/ATRAMENT.md "Views of the notebook") | `tag?`, `overview?` |
 | `sync` | `SyncView` — Overview, Syncthing, Nextcloud (live progress, history of runs), GitHub (a notebook kept in a GitHub repository: "Notebooks from GitHub" below; `{tab: "github"}` is where a notebook opened from GitHub lands), Calendars (ICS subscriptions and CalDAV accounts: "Calendars" below; `{tab: "calendars"}`), Conflicts (merge; drawings element by element). Conflicts: the list beside the resolver on wide windows; on narrow ones (< 900 px) one at a time, and a conflict opens through the route (`{tab: "conflicts", copy}`, the entry before it showing the list, also when the tab was chosen here), so the top bar's ← and Android's Back return to the list — the resolver has no ← of its own — and a resolved one goes back to it too. `copy` is read on every route change: a route without one shows the list | `tab?`, `copy?`, `run?` (open a run's details) |
@@ -4519,7 +4555,11 @@ skipped unless `BRULION_SEMANTIC_MODEL` names its GGUF file).
 
 Misspelled words are underlined in red (`Theme.danger`), in Polish and English — both at once by
 default — with corrections in a menu: in the edited block, in source mode and (Settings → Editor →
-"Underline in the whole page") in the rendered blocks. User guide: the page "Spell checking" of the
+"Underline in the whole page", off by default: underlines in text nobody is editing — names, keys,
+quotes — read as noise, docs/UX-BENCHMARK.md "Round 1" gap 13) in the rendered blocks. A note that
+says its language (`lang: es` or `language:` in its properties, `PageController.noteLanguage`) is
+checked only when that language is among the checked ones (`SpellCheck.checksLanguage`): a Spanish
+deck gets no red under every word. User guide: the page "Spell checking" of the
 documentation notebook.
 
 * **Where:** the prose of the edited block (`InlineEditor` of text blocks, headings, quotes,
@@ -8674,6 +8714,12 @@ pickers (Android, Windows, GTK / KDE, the portal, the browser's) speak the syste
 
 ## Design system in code (`src/app/qml/theme`, `src/app/qml/components`, `src/app/ui`)
 
+* **Switching light ⇄ dark** is one step from anywhere: the rail's sun / moon button
+  (`railTheme`, "Switch to light theme"), the palette ("theme", "dark", "light": "Switch to dark
+  theme", "Follow the system theme", "Appearance settings") and Settings → Appearance. The colours
+  switch at once; a veil of the old background fades out over them (`Main.qml` `themeVeil`,
+  `Theme.durationSlow`, none with reduced motion), whatever switched the theme (docs/UX-BENCHMARK.md
+  "Round 1": the theme scenario).
 * **Theme** (`Theme` singleton): every colour, font, size, radius, duration comes from it —
   semantic colours (`bg`, `bgElevated`, `bgSunken`, `fg`, `fgMuted`, `fgFaint`, `border*`,
   `guide` / `guideOnSunken` (indent guides; aliases of the border tokens),
@@ -8695,7 +8741,8 @@ pickers (Android, Windows, GTK / KDE, the portal, the browser's) speak the syste
   preset and custom extremes on every surface (and that the defaults are exactly the old
   literals); `danger*` never follows the accent (`Theme.marginRed` where a red mark is meant).
   Inputs set by the shell (Main.qml binds them to AppSettings; `--accent`, `--surface`,
-  `--density` win): `mode` ("system" | "light" | "dark"), `reducedMotion`, `editorFont`,
+  `--density` win): `mode` ("system" | "light" | "dark"; "system", the default, follows the
+  system's colour scheme and is dark where the system states none), `reducedMotion`, `editorFont`,
   `fontScale`, `editorFontSize`, `accentName` + `customAccent`, `lightSurface`, `darkSurface`,
   `uiFontFamily`, `editorFontFamily`, `monoFontFamily` (checked with `DeviceInfo.hasFontFamily`),
   `lineSpacing` (→ `lineHeightLoose`), `density` (→ `dense`: control and row heights,

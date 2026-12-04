@@ -129,10 +129,18 @@ critique.md`, its P-tags).
 * **Search** (a destination): one field, the results as rows rendered like the note (`BRichText`:
   chips and tags drawn, not raw `📅 2026-10-16`, P3), the kind's icon, the matched words
   highlighted, the folder in meta; "Szukaj w znaczeniu" as a toggle in the field; replace in the
-  ⋯ with its name (P2 unnamed icons).
+  ⋯ with its name (P2 unnamed icons). A table row reads as its cells, never pipes and formulas;
+  "+3 more in this note" under a note with more lines found; a result opens at its line with the
+  words marked by the find bar, not the block selected (UX benchmark round 1, gap 12).
 * **Palette** (Ctrl K) and **switcher** (Ctrl O): floating over a deeper scrim (the page
   falls below 1.5:1), results grouped Strony · Bloki · Polecenia with key caps, the footer with
-  the keys. Phone: full-screen, the field at the bottom above the keyboard.
+  the keys. Phone: full-screen, the field at the bottom above the keyboard. Commands are found by
+  their other words too (keywords: "theme" finds the light/dark switch), strong matches first, a
+  weak guess never preselected; commands are titled by what they give ("Switch to light theme");
+  "New page" makes the page at once with its title ready to type, Shift+Enter the dialog (UX
+  benchmark round 1, gaps 9 and 11).
+* **Keyboard sheet** (Ctrl /): every shortcut at a glance, filtered by typing — the keyboard-only
+  flow had no map of its keys (UX benchmark round 1).
 
 ### All pages, Tags, Graph
 
@@ -248,8 +256,8 @@ Each flow names its taps; the target is fewer than today, with no dead end.
 1. **Quick note from the phone**: the launcher's "Quick note" shortcut or Quick Settings tile
    → type → "Zapisz". With a time: capture → type → "Jutro" chip → "Zapisz". The note
    lands in today's journal; a toast offers "Otwórz" and "Cofnij".
-2. **Writing the journal:** the journal opens on today with the caret ready on the desktop (Enter
-   on the last block), the margin's coral dot follows the edited block; on the phone a tap on the
+2. **Writing the journal:** the journal opens on today with the caret ready on the desktop (Ctrl+J
+   puts it at the end of today's last block; a new page opens with the caret in it — no click before typing, UX benchmark round 1 gap 8), the margin's coral dot follows the edited block; on the phone a tap on the
    page's empty end starts a new block; the keyboard's toolbar is the only bar.
 3. **A task with a reminder:** in a block, "/" → "Zadanie" or the toolbar's box; the toolbar's alarm
    icon (first, never scrolled away) → the reminder sheet → a quick choice → "Ustaw". The amber tick

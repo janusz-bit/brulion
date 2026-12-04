@@ -55,6 +55,16 @@ BDialog {
     initialFocusItem: nameField
     preferredWidth: folderMode ? Theme.dialogWidthSm : Theme.dialogWidth
 
+    /// The page made, opened once the dialog has closed (openCreated()).
+    property string _openAfter
+    function openCreated(): void {
+        const path = dialog._openAfter
+        dialog._openAfter = ""
+        if (path !== "")
+            AppController.navigate({ view: "page", path: path, open: "edit" }, false)
+    }
+    onClosed: dialog.openCreated()
+
     onAboutToShow: {
         nameField.text = ""
         dialog.mode = modeChoice.preferred()
@@ -69,8 +79,11 @@ BDialog {
         }
         modeChoice.remember(dialog.mode)
         const created = Workspace.createPage(name, dialog.folderChosen ? dialog.folder : dialog.newPagesFolder, dialog.mode)
-        if (created !== "")
-            AppController.openPage(created)
+        // Opened writing: the caret in its first block (PageView's route.open "edit") — once the
+        // dialog is gone: closing, it hands the keyboard back to what had it before.
+        dialog._openAfter = created
+        if (!dialog.visible)
+            dialog.openCreated()
     }
 
     BTextField {

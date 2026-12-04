@@ -1349,8 +1349,16 @@ void AppController::openToday()
         m_startToday = true;
         return;
     }
-    if (m_status == u"ready")
-        openJournal(today());
+    // The caret ready at the end of the day (PageView's route.open "edit"; a touch screen waits
+    // for a tap there): Ctrl+J is how a keyboard starts writing today (docs/UX-BENCHMARK.md
+    // "Round 1" gap 8).
+    if (m_status == u"ready") {
+        const QString date = today();
+        navigate({{u"view"_s, u"journal"_s},
+                  {u"date"_s, date},
+                  {u"path"_s, m_workspace->journalFileFor(date)},
+                  {u"open"_s, u"edit"_s}});
+    }
 }
 
 void AppController::openRoute(const QVariantMap &route, const QString &vault)

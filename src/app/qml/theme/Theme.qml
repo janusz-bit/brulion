@@ -42,7 +42,8 @@ import Brulion
 // every token is exactly its own value.
 //
 // Inputs (set by the app shell / settings; the dev tools set them from the command line):
-//   mode           "system" | "light" | "dark"   (system follows Qt.styleHints.colorScheme)
+//   mode           "system" | "light" | "dark"   (system follows Qt.styleHints.colorScheme; dark
+//                  when the system states no preference)
 //   reducedMotion  durations become 0
 //   forceTouch     touch sizes on any device (gallery --touch)
 //   windowWidth/Height  the main window's size (bind it: Binding { target: Theme; ... })
@@ -85,7 +86,8 @@ QtObject {
     property string outlineStyle: DevTools.outlineStyle !== "" ? DevTools.outlineStyle : "dots"
 
     // ---- Derived state -------------------------------------------------------------------
-    readonly property bool dark: mode === "dark" || (mode === "system" && Application.styleHints.colorScheme === Qt.ColorScheme.Dark)
+    // ("system" without a preference stated — Unknown: Brulion's own dark look.)
+    readonly property bool dark: mode === "dark" || (mode === "system" && Application.styleHints.colorScheme !== Qt.ColorScheme.Light)
     readonly property int narrowBreakpoint: 900
     readonly property int compactBreakpoint: 600
     readonly property bool narrow: windowWidth < narrowBreakpoint

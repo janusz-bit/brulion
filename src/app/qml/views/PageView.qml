@@ -4,7 +4,10 @@ import QtQuick.Layouts
 import QtQuick.Templates as T
 import Brulion
 
-// PageView — route "page" ({path, line?, blockId?, heading?, source?, open?}): one note in the
+// PageView — route "page" ({path, line?, blockId?, heading?, source?, open?, search?}; search with a
+// line: the words found marked, showSearchHit(); open "edit": the caret
+// at the end, startWritingAtEnd(); "rename": the title being named, Enter goes on into the body): one
+// note in the
 // block editor (docs/UI.md "The block editor"), with
 //   * the page header (qml/content/ContentPageHeader.qml): folder breadcrumb, the title edited in
 //     place (renaming rewrites links and the tags that name the page everywhere — a confirmation
@@ -599,10 +602,33 @@ FocusScope {
             row = page.rowOfLine(line)
         else if (heading !== "")
             row = page.rowOfHeading(heading)
-        if (row >= 0)
+        const search = "" + AppController.routeText(route, "search")
+        if (row >= 0 && search !== "" && root.noteRoute && !page.sourceMode) {
+            // (One turn later: the page has just loaded, `findable` follows it after this.)
+            searchHitLater.row = row
+            searchHitLater.search = search
+            searchHitLater.restart()
+        } else if (row >= 0)
             editor.laterRevealRow(row)
         else if (blockId !== "" || heading !== "")
             editor.noticeMissing(blockId, blockId !== "" ? "" : heading, false)
+    }
+
+    /// A search result opened (route.search with its line): the words found marked from that block
+    /// on — the find bar on them ("1 of 4", Enter to the next), the first one selected in its
+    /// block —, not the whole block selected and flashed (docs/UX-BENCHMARK.md "Round 1" gap 12).
+    Later {
+        id: searchHitLater
+        property int row: -1
+        property string search
+        onTriggered: if (root.findable) root.showSearchHit(searchHitLater.row, searchHitLater.search)
+    }
+    function showSearchHit(row: int, search: string): void {
+        page.selectedRow = row
+        root.openFind(false)
+        // (A query just changed goes to the nearest match from where the bar was opened.)
+        noteFind.query = ""
+        noteFind.query = search
     }
 
     /// route.open: a dialog or section opened right away (screenshots, smoke tests).
@@ -640,11 +666,36 @@ FocusScope {
         case "menu":
             menuTimer.restart()
             break
+        case "edit":
+            root.startWritingAtEnd()
+            break
         case "unlinked":
             refsSection.unlinkedOpen = true
             scrollToEnd.restart()
             break
         }
+    }
+
+    /// route.open "edit" (a page just made — ShellNewPageDialog, the palette's New page —, today's
+    /// journal by its shortcut): the caret ready at the end of the last block, an empty page given
+    /// its first block — no click needed before typing (docs/REDESIGN.md flow 2, docs/UX-BENCHMARK.md
+    /// "Round 1" gap 8). A day on a touch screen waits for a tap: the keyboard would cover it.
+    function startWritingAtEnd(): void {
+        if (!root.noteRoute || !page.loaded || page.readOnly || page.sourceMode || page.editingRow >= 0
+                || (Theme.touchUi && root.journalDate !== ""))
+            return
+        // (+ 0: plain numbers for the call — qmlcachegen.)
+        let row = page.lastVisibleRow() + 0
+        if (row < 0)
+            row = page.appendEmptyBlock() + 0
+        editor.startEditing(row, -1)
+    }
+
+    // The title committed with Enter (or left with Down): the caret into the body once the rename
+    // has moved the page.
+    Later {
+        id: bodyLater
+        onTriggered: root.startWritingAtEnd()
     }
 
     MapHolder { id: renameImpact }
@@ -953,6 +1004,10 @@ FocusScope {
             if (page.path === oldPath) {
                 page.followRename(oldPath, newPath)
                 root._foldsFor = newPath
+                // (The route follows with the new path: what it opened is not opened again — a
+                // page named by typing its title would start naming it once more.)
+                if (Js.startsWith(root._opened, oldPath + "\n"))
+                    root._opened = newPath + Js.sliceFrom(root._opened, oldPath.length)
             } else if (Js.startsWith(page.path, oldPath + "/")) {
                 const moved = newPath + Js.sliceFrom(page.path, oldPath.length)
                 page.followRename(page.path, moved)
@@ -1020,6 +1075,7 @@ FocusScope {
                 startsWithTitle: root.startsWithTitle
                 inSidePanel: root.inSidePanel
                 onRenameRequested: (newTitle) => root.rename(newTitle)
+                onBodyRequested: bodyLater.restart()
                 onModeToggleRequested: root.toggleNoteMode()
                 onIconRequested: root.openIconDialog()
                 onCoverRequested: root.openCoverDialog()
