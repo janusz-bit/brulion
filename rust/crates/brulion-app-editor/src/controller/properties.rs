@@ -2,6 +2,9 @@
 //! docs/UI.md "Page properties"): the `pageProperties` description for the properties panel and
 //! the page header, the page's look (icon and cover), the note's options and the title row.
 
+// (Items the streams porting the rest of the controller use: dead until their merge.)
+#![allow(dead_code)]
+
 use std::cell::OnceCell;
 use std::collections::{HashMap, HashSet};
 
@@ -234,18 +237,14 @@ impl PageController {
             self.props.look_properties.clear();
             for p in &props.items {
                 items.push(blocktext::page_property_map(p));
-                // The look's properties (keys lower case, as parse_note keeps them): lists by
-                // their items.
-                self.props
-                    .look_properties
-                    .entry(p.key.to_lowercase())
-                    .or_insert_with(|| {
-                        if p.kind == PropertyType::List {
-                            Value::StringList(p.items.clone())
-                        } else {
-                            p.value.clone()
-                        }
-                    });
+                let key = p.key.to_lowercase();
+                self.props.look_properties.entry(key).or_insert_with(|| {
+                    if p.kind == PropertyType::List {
+                        Value::StringList(p.items.clone())
+                    } else {
+                        p.value.clone()
+                    }
+                });
                 let Some(fixed) = brulion_markdown::fixed_property_type(&p.key) else {
                     continue;
                 };

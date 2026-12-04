@@ -16,7 +16,7 @@ use brulion_app_editor::controller::ControllerEvent;
 use brulion_app_editor::controller::properties::PropertyEditResult;
 use brulion_app_editor::model::ModelEvent;
 use brulion_markdown::Value;
-use common::Fixture;
+use common::PageFixture as Fixture;
 
 const PAGE: &str = "Notatki/Remont.md";
 

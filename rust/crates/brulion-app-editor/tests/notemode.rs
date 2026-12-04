@@ -17,7 +17,7 @@ use brulion_app_editor::fake_host::FakeEditorHost;
 use brulion_app_editor::host::EditorHost;
 use brulion_app_editor::model::ModelEvent;
 use brulion_markdown::{BlockDocument, NoteMode};
-use common::Fixture;
+use common::PageFixture as Fixture;
 
 const PAGE: &str = "Notatki/Strona.md";
 const NOW: &str = "2026-10-15 10:00";

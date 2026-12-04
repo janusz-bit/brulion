@@ -1,0 +1,356 @@
+//! The differential test of the editor's logic against the C++ (R6): generated edit scripts
+//! (`tests/oracle/editor.py`) replayed by the real C++ `PageController` + `FakeEditorHost`
+//! (`tests/oracle/editor.cpp`, answers in `tests/qt_editor_scripts.txt.gz`) and by this crate;
+//! every step's dump — the page's and the file's bytes, the caret and the selection, the model's
+//! events, every row's roles — must be the same byte for byte. The C++ prints positions in UTF-16
+//! units; the Rust converts its byte offsets with `brulion-text-offsets` before comparing, so the
+//! mapping between the two is checked at every step.
+
+use std::io::{BufRead, BufReader};
+use std::rc::Rc;
+
+use brulion_app_editor::controller::PageController;
+use brulion_app_editor::fake_host::FakeEditorHost;
+use brulion_app_editor::host::{EditorHost, HostEvent};
+use brulion_app_editor::model::ModelEvent;
+use brulion_text_offsets::utf16_offset;
+
+const PATH: &str = "Notatki/Strona.md";
+const F: char = '\u{1f}';
+const R: char = '\u{1e}';
+const G: char = '\u{1d}';
+
+fn hex_decode(s: &str) -> String {
+    let bytes: Vec<u8> = (0..s.len())
+        .step_by(2)
+        .map(|i| u8::from_str_radix(&s[i..i + 2], 16).unwrap())
+        .collect();
+    String::from_utf8(bytes).expect("UTF-8")
+}
+
+/// The byte offset of the `k`-th character of `text` (clamped; -1 stays -1).
+fn bytes_of(text: &str, k: i64) -> isize {
+    if k < 0 {
+        return -1;
+    }
+    text.char_indices()
+        .nth(k as usize)
+        .map_or(text.len(), |(i, _)| i) as isize
+}
+
+fn b(v: bool) -> &'static str {
+    if v { "1" } else { "0" }
+}
+
+fn event_text(e: &ModelEvent) -> Option<String> {
+    Some(match e {
+        ModelEvent::Reset => "X".to_owned(),
+        ModelEvent::Inserted { first, last } => format!("I{first}-{last}"),
+        ModelEvent::Removed { first, last } => format!("R{first}-{last}"),
+        ModelEvent::Moved {
+            first,
+            last,
+            destination,
+        } => format!("M{first}-{last}>{destination}"),
+        ModelEvent::Changed { first, last, roles } => {
+            let mut names: Vec<&str> = roles.roles().iter().map(|r| r.name()).collect();
+            names.sort_unstable();
+            let names = if roles.is_all() {
+                "*".to_owned()
+            } else {
+                names.join(",")
+            };
+            format!("C{first}-{last}:{names}")
+        }
+        ModelEvent::CountChanged | ModelEvent::VisibleCountChanged => return None,
+    })
+}
+
+fn dump(page: &PageController, host: &FakeEditorHost, events: &[String]) -> String {
+    let m = page.blocks();
+    let editing = page.editing_row();
+    let cursor = if editing >= 0 {
+        page.cursor_position_utf16().to_string()
+    } else {
+        "x".to_owned()
+    };
+    let mut head: Vec<String> = vec![
+        page.text(),
+        host.file(PATH),
+        editing.to_string(),
+        cursor,
+        page.selected_row().to_string(),
+        page.selection_anchor_row().to_string(),
+        page.selection_count().to_string(),
+        page.selection_first_row().to_string(),
+        page.selection_last_row().to_string(),
+        page.zoom_block().to_string(),
+        b(page.can_undo()).into(),
+        b(page.can_redo()).into(),
+        b(page.dirty()).into(),
+        page.mode().into(),
+        page.title_row().to_string(),
+        b(page.source_mode()).into(),
+        page.source_text(),
+        m.visible_count().to_string(),
+    ];
+    head.push(
+        page.fold_state()
+            .iter()
+            .map(|l| l.to_string())
+            .collect::<Vec<_>>()
+            .join(","),
+    );
+    head.push(events.join(";"));
+    let mut rows = vec![head.join(&F.to_string())];
+    for r in 0..m.count() {
+        let d = m.row(r).unwrap();
+        let edit_offset = utf16_offset(&d.body, d.edit_offset.min(d.body.len()));
+        let f: Vec<String> = vec![
+            d.raw.clone(),
+            d.edit_text.clone(),
+            edit_offset.to_string(),
+            d.depth.to_string(),
+            d.doc_depth.to_string(),
+            d.kind.into(),
+            d.view.into(),
+            d.heading_level.to_string(),
+            d.lang.clone(),
+            b(d.has_children).into(),
+            b(d.collapsed).into(),
+            b(d.visible).into(),
+            d.task_status.into(),
+            b(d.task_dated).into(),
+            d.block_id.clone(),
+            b(d.is_editing).into(),
+            b(d.is_selected).into(),
+            b(d.is_zoom_root).into(),
+            d.callout_type.clone(),
+            b(d.callout_folded).into(),
+            d.line.to_string(),
+            d.plain_text.clone(),
+            d.list_marker.clone(),
+            d.prev_kind.into(),
+            b(d.note_mode_only).into(),
+            d.selection_edge.name().into(),
+            d.html.clone(),
+        ];
+        rows.push(f.join(&F.to_string()));
+    }
+    rows.join(&R.to_string())
+}
+
+fn pump(page: &mut PageController, host: &FakeEditorHost) {
+    loop {
+        let events = host.take_events();
+        if events.is_empty() {
+            break;
+        }
+        for e in &events {
+            page.handle_host_event(e);
+        }
+    }
+}
+
+/// Runs one script; every step's dump.
+fn run(ops: &[&str]) -> Vec<String> {
+    let host = Rc::new(FakeEditorHost::new());
+    host.set_file(PATH, ops[0]);
+    host.set_file(
+        "Inna.md",
+        "- Blok z innej strony #inne ^inny1\n- Drugi blok\n",
+    );
+    let mut page = PageController::new();
+    page.set_now("2026-10-15 10:00");
+    page.set_save_delay(0);
+    page.set_host(Some(host.clone() as Rc<dyn EditorHost>));
+    page.set_path(PATH);
+    pump(&mut page, &host);
+    page.take_model_events();
+    let mut steps = vec![dump(&page, &host, &[])];
+    for op in &ops[1..] {
+        let o: Vec<&str> = op.split(F).collect();
+        let n = |i: usize| -> i64 { o.get(i).and_then(|v| v.parse().ok()).unwrap_or(0) };
+        let s = |i: usize| -> &str { o.get(i).copied().unwrap_or("") };
+        let row = |i: usize| -> isize { n(i) as isize };
+        let edit = |page: &PageController, r: isize| -> String {
+            if r < 0 {
+                String::new()
+            } else {
+                page.blocks().edit_text_at(r as usize)
+            }
+        };
+        let mut recorded: Vec<ModelEvent> = Vec::new();
+        match o[0] {
+            "e" => {
+                let t = edit(&page, row(1));
+                page.start_editing(row(1), bytes_of(&t, n(2)));
+            }
+            "s" => page.stop_editing(),
+            "t" => {
+                let t = edit(&page, row(1));
+                let at = bytes_of(&t, n(2)) as usize;
+                let end = bytes_of(&t, n(2) + n(3)) as usize;
+                let updated = format!("{}{}{}", &t[..at], s(4), &t[end..]);
+                page.set_edit_text(row(1), &updated, (at + s(4).len()) as isize);
+            }
+            "S" => {
+                let t = edit(&page, row(1));
+                page.split(row(1), bytes_of(&t, n(2)));
+            }
+            "B" => {
+                page.merge_with_previous(row(1));
+            }
+            "D" => {
+                page.merge_next(row(1));
+            }
+            "L" => {
+                page.leave_list(row(1));
+            }
+            "T" => {
+                page.toggle_list(row(1));
+            }
+            ">" => {
+                page.indent(row(1));
+            }
+            "<" => {
+                page.outdent(row(1));
+            }
+            "^" => {
+                page.move_up(row(1));
+            }
+            "v" => {
+                page.move_down(row(1));
+            }
+            "x" => page.toggle_task(row(1)),
+            "c" => page.cycle_task(row(1)),
+            "X" => page.set_task_status(row(1), s(2)),
+            "d" => {
+                page.delete_block(row(1));
+            }
+            "i" => {
+                page.insert_block_after(row(1), s(2));
+            }
+            "a" => {
+                page.append_empty_block();
+            }
+            "z" => page.zoom_into(row(1)),
+            "Z" => page.zoom_out(),
+            "f" => page.toggle_fold(row(1)),
+            "F" => page.fold_all(n(1) != 0),
+            "u" => page.undo(),
+            "U" => page.redo(),
+            "m" => {
+                page.set_mode(s(1));
+            }
+            "w" => {
+                host.external_write(PATH, s(1));
+                // (The C++ host tells the editor at once: fileChanged is a direct signal.)
+                for e in host.take_events() {
+                    if let HostEvent::FileChanged(_) = e {
+                        page.handle_host_event(&e);
+                    }
+                }
+            }
+            "W" => {
+                page.save();
+            }
+            "o" => page.set_source_mode(n(1) != 0),
+            "O" => page.set_source_text(s(1)),
+            "r" => page.select_range(row(1), row(2)),
+            "C" => page.clear_selection(),
+            "k" => {
+                let t = edit(&page, row(1));
+                page.insert_token(row(1), bytes_of(&t, n(2)), s(3));
+            }
+            "g" => {
+                let t = edit(&page, row(1));
+                page.replace_range(row(1), bytes_of(&t, n(2)), bytes_of(&t, n(3)), s(4));
+            }
+            "M" => {
+                page.insert_markdown(row(1), s(2));
+            }
+            other => panic!("unknown operation {other}"),
+        }
+        recorded.extend(page.take_model_events());
+        // (The host's queued index change: the rows follow it, not recorded.)
+        pump(&mut page, &host);
+        page.take_model_events();
+        let events: Vec<String> = recorded.iter().filter_map(event_text).collect();
+        steps.push(dump(&page, &host, &events));
+    }
+    steps
+}
+
+/// The first difference of two dumps, readable.
+fn difference(rust: &str, cpp: &str) -> String {
+    let (rr, cr): (Vec<&str>, Vec<&str>) = (rust.split(R).collect(), cpp.split(R).collect());
+    for (i, (a, b)) in rr.iter().zip(&cr).enumerate() {
+        if a != b {
+            let (af, bf): (Vec<&str>, Vec<&str>) = (a.split(F).collect(), b.split(F).collect());
+            for (j, (x, y)) in af.iter().zip(&bf).enumerate() {
+                if x != y {
+                    return format!(
+                        "row {} (0 = the page), field {j}:\n  rust: {x:?}\n  c++:  {y:?}",
+                        i as isize - 1
+                    );
+                }
+            }
+            return format!(
+                "row {}: {} fields vs {}",
+                i as isize - 1,
+                af.len(),
+                bf.len()
+            );
+        }
+    }
+    format!("{} rows vs {}", rr.len() - 1, cr.len() - 1)
+}
+
+#[test]
+fn edit_scripts_match_the_cpp() {
+    let file = std::fs::File::open(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/qt_editor_scripts.txt.gz"
+    ))
+    .unwrap();
+    let reader = BufReader::new(flate2::read::GzDecoder::new(file));
+    let mut scripts = 0;
+    let mut steps = 0;
+    let mut failures = Vec::new();
+    for line in reader.lines() {
+        let line = line.unwrap();
+        let (script, answer) = line.split_once('\t').unwrap();
+        let script = hex_decode(script);
+        let answer = hex_decode(answer);
+        let ops: Vec<&str> = script.split(R).collect();
+        let expected: Vec<&str> = answer.split(G).collect();
+        let got = run(&ops);
+        scripts += 1;
+        steps += expected.len();
+        for (k, (g, e)) in got.iter().zip(&expected).enumerate() {
+            if g != e {
+                failures.push(format!(
+                    "script {scripts} step {k} (after {:?}):\n  {}\n  ops: {:?}",
+                    if k == 0 { "load" } else { ops[k] },
+                    difference(g, e),
+                    &ops[..=k.min(ops.len() - 1)]
+                ));
+                break;
+            }
+        }
+    }
+    assert!(scripts >= 2000, "{scripts} scripts");
+    if !failures.is_empty() {
+        let shown: Vec<&String> = failures.iter().take(5).collect();
+        panic!(
+            "{} of {scripts} scripts ({steps} steps) differ; the first:\n{}",
+            failures.len(),
+            shown
+                .iter()
+                .map(|s| s.as_str())
+                .collect::<Vec<_>>()
+                .join("\n\n")
+        );
+    }
+}

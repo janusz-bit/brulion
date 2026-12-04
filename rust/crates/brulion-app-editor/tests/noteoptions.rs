@@ -8,7 +8,7 @@ mod common;
 
 use brulion_app_editor::controller::ControllerEvent;
 use brulion_app_editor::controller::properties::NoteOptionsView;
-use common::Fixture;
+use common::PageFixture as Fixture;
 
 const PAGE: &str = "Notatki/Kod.md";
 

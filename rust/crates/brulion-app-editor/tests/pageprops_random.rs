@@ -8,7 +8,7 @@ mod common;
 
 use brulion_app_editor::controller::properties::PropertyEditResult;
 use brulion_markdown::{BlockDocument, BlockKind, PropertySource, PropertyType, Value};
-use common::Fixture;
+use common::PageFixture as Fixture;
 use proptest::prelude::*;
 
 const KEYS: &[&str] = &[

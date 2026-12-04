@@ -12,7 +12,7 @@ mod common;
 use brulion_app_editor::controller::ControllerEvent;
 use brulion_app_editor::controller::properties::CoverView;
 use brulion_app_editor::host::{EditorHost, HostEvent};
-use common::Fixture;
+use common::PageFixture as Fixture;
 
 const PAGE: &str = "Notatki/Wycieczka.md";
 
