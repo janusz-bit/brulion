@@ -98,9 +98,6 @@ class AppSettings : public QObject {
     Q_PROPERTY(QStringList moreHidden READ moreHidden WRITE setMoreHidden NOTIFY moreHiddenChanged FINAL)
     Q_PROPERTY(bool layoutFollowsNotebook READ layoutFollowsNotebook WRITE setLayoutFollowsNotebook NOTIFY
                        layoutFollowsNotebookChanged FINAL)
-    /// Quick capture's + on the top bar of phones and narrow windows (wide ones always show it).
-    Q_PROPERTY(bool captureButtonShown READ captureButtonShown WRITE setCaptureButtonShown NOTIFY
-                       captureButtonShownChanged FINAL)
     /// The rail of views widens over the page panel with the views' names while the pointer rests
     /// on it (desktop; docs/UI.md "Sidebar"). On by default; off: the names in tooltips.
     Q_PROPERTY(bool railExpands READ railExpands WRITE setRailExpands NOTIFY railExpandsChanged FINAL)
@@ -486,7 +483,6 @@ public:
     /// Put `view` into slot `index` (0 … 4) of the bottom navigation; a view already in another
     /// slot swaps places with the one it replaces.
     Q_INVOKABLE void setBottomNavTab(int index, const QString &view);
-    bool captureButtonShown() const;
     bool railExpands() const;
     void setRailExpands(bool on);
     bool newLook() const;
@@ -606,7 +602,6 @@ public:
     /// The agents a preset offers ({id, name, command}), for the settings' menu (none where no
     /// programs start).
     Q_INVOKABLE QVariantList acpPresets() const;
-    void setCaptureButtonShown(bool on);
     /// Back to the default look: accent, backgrounds, fonts, density, line spacing, sizes, the
     /// outline's style (the visibility of elements stays, as does the new look on or off).
     Q_INVOKABLE void resetAppearance();
@@ -853,7 +848,6 @@ Q_SIGNALS:
     void layoutFollowsNotebookChanged();
     void tabBarChanged();
     void moreHiddenChanged();
-    void captureButtonShownChanged();
     void railExpandsChanged();
     void newLookChanged();
     void outlineStyleChanged();

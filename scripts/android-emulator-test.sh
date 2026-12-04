@@ -48,7 +48,7 @@
 # debuggable APK.
 # With --voice instead: a voice note where Qt's Android backend takes no samples (docs/UI.md "Voice
 # notes" → Text while recording) — the app started with BRULION_TEST_MICROPHONE (a made-up voice
-# fed to the recorder), quick capture's "Voice note" ("Szybka notatka" → "Notatka głosowa"), a few seconds,
+# fed to the recorder), quick capture (started with --capture) and its "Voice note" ("Notatka głosowa"), a few seconds,
 # "Save" ("Zapisz"): the samples written as WAV here, then AudioEncoder.kt (MediaCodec, MediaMuxer)
 # makes them an .m4a in the notebook (an MPEG-4 file, "ftyp"), no WAV left there or in the cache.
 # Screenshots voice-*.png; the same debuggable APK.
@@ -1372,7 +1372,7 @@ voice_mpeg4() { # the first .m4a is an MPEG-4 file of some size
 }
 voice_app_shown() { # a freshly booted emulator's "Pixel Launcher isn't responding": Wait
   if ui_has ".* isn't responding"; then ui_tap 'Wait' first 2 || true; fi
-  ui_has 'Szybka notatka.*'
+  ui_has 'Notatka głosowa.*'
 }
 if ((VOICE)); then
   info "Voice note: $APP_APK on ${SCREEN_W}x$SCREEN_H, density $DENSITY, API $android_api"
@@ -1380,11 +1380,9 @@ if ((VOICE)); then
   adb shell run-as "$PKG" true 2>/dev/null || die "$APP_APK is not debuggable (BRULION_ANDROID_BUILD_TYPE=Debug)"
   adb shell pm clear "$PKG" >/dev/null
   adb shell pm grant "$PKG" android.permission.RECORD_AUDIO 2>/dev/null || true
-  start_app '--demo --locale pl' --es extraenvvars_BRULION_TEST_MICROPHONE 1
+  start_app '--demo --locale pl --capture' --es extraenvvars_BRULION_TEST_MICROPHONE 1
   check "the app is running" running
-  check "Quick note is on screen" wait_for 60 voice_app_shown
-  ui_tap 'Szybka notatka.*' first 2
-  check "Voice note in quick capture" wait_for 15 ui_has 'Notatka głosowa.*'
+  check "Voice note in quick capture" wait_for 60 voice_app_shown
   ui_tap 'Notatka głosowa.*' first 2
   # (No UiAutomator dump while the meter moves: the recorder's log, and Save by its place — the
   # bottom sheet's right button, 74 % across, 93 % down.)

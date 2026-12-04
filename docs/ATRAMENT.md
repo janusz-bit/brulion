@@ -3099,10 +3099,10 @@ the theme's tokens and nothing visual is written into a view as a number:
          `nameSize`, the sizes and colours from the tokens; BottomNavView draws both from one
          layout. The default tabs in the new look Dziennik, Zadania, Szukaj, Agenci (a person's own
          choice of tabs kept).
-      2. *The capture button*: DESIGN.md's `capture-button` (56 px, coral) attached at the pill's
-         end — an item of the look's `items` with `capture` set, asking `capture {}`; the top bar's
-         "+" leaves the phone in the new look (one place for it). On the Agenci tab it is "Nowa
-         rozmowa" (a new conversation).
+      2. *The capture button*: a 56-px coral circle attached at the pill's end — an item of the
+         look's `items` with `capture` set, asking `capture {}`. Dropped by the author on 2026-12-04
+         with the top bar's "+": the shell gives the pill no such item; BottomNavView still draws
+         one it is given.
       3. *Agenci as one destination* (the rail's and the pill's): the AI chat and Code mode under
          one id `agents` (the conversations and projects in the tree's place); a violet dot on it
          while an agent waits (DESIGN.md 428-429), counting every device's (the AI stream's model
@@ -3115,18 +3115,15 @@ the theme's tokens and nothing visual is written into a view as a number:
       Zadania, Szukaj, Agenci (`code`) — unless the person chose their own (then their first
       four); AppSettings keeps its five for the old look. Agenci is current in Code mode and opens
       it; the pill shows in Code mode too, except while a thread is open (its composer takes the
-      bottom: one bar). The capture button sits at the pill's end with an 8-px gap, the capsule
-      narrower by it: BottomNavView draws it apart from the tabs and asks `capture {}`; QML runs
-      the top bar's quick capture, in Code mode a new conversation.
+      bottom: one bar).
       **Built**: step 1 (2026-12-01) — BottomNavLook's `named`, `nameSize`, `current` (Layer 4,
       the new look's `border`: its bgElevated2 is white on paper) and `currentText`;
       ShellBottomNav's capsule 60 px on Layer 2, 12 px from the sides and above the inset, NavTab's
       icon over its name. Step 3 on the desktop: ShellRail's Agenci (`railAgents`) after the views,
       the views kept in Code mode, no mode switch. Steps 2 and 3 on the phone: AppSettings'
       `navPillTabs`; ShellBottomNav's Agenci (`bottomNav_code`, current in Code mode; its route
-      switches the mode) and capture button (`bottomNavCapture`; BottomNavItem's `capture`, the look's
-      `capture`, `onCapture`, `captureSize`, `captureGap`, asking `capture {}`); the top bar's + off
-      the phone in the new look; in Code mode the pill over the list, not while a thread (or a new one) is
+      switches the mode); BottomNavItem's `capture` and the look's `capture`, `onCapture`,
+      `captureSize`, `captureGap` (asking `capture {}`), unused by the shell since 2026-12-04; in Code mode the pill over the list, not while a thread (or a new one) is
       open — its composer takes the bottom (AppShell's `codeThreadOpen`). Step 5, the status bar
       (desktop): 26 px; the next reminder and its countdown in amber after the sync state
       (`statusBarAlarm`, the Atrament bar's item `alarm`), a button to its note. Not yet: the

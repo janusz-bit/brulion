@@ -1111,7 +1111,7 @@ private Q_SLOTS:
                   u"- Przeczytane dziś: 40 stron „Lalki” — [[Książki 2026]]\n"
                   u"- Pomysł na obiad: [[Przepisy#Pierogi ruskie|pierogi ruskie]] #pomysł\n"
                   u"  - albo żurek, jeśli będzie zakwas\n"
-                  u"- Szybkie notatki z telefonu (przycisk „+”) trafiają właśnie tutaj.\n"
+                  u"- Szybkie notatki (Ctrl+Shift+N, na telefonie skrót na ikonie Brulionu) trafiają właśnie tutaj.\n"
                   u"- Plan na wieczór\n  - Nakarmić żółwia Franka\n"_s },
         });
         SearchResultModel model;
