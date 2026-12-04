@@ -24,7 +24,10 @@
 //!   answers at once or later through [`EditorHost::take_write_result`], announced by
 //!   [`HostEvent::WritesCompleted`].
 //! * `taskIndex()` (a `VaultIndex *`) is the questions the editor asks it:
-//!   [`EditorHost::task_dependency`], [`EditorHost::has_task_index`].
+//!   [`EditorHost::task_dependency`], [`EditorHost::has_task_index`], [`EditorHost::has_task_id`],
+//!   [`EditorHost::first_task_with_id`], [`EditorHost::running_clock_paths`],
+//!   [`EditorHost::task_relations`], [`EditorHost::dependency_candidates`] (asked only when
+//!   [`EditorHost::has_task_index`]).
 
 use std::collections::{BTreeMap, HashMap};
 
@@ -79,6 +82,14 @@ pub enum HostEvent {
     /// Writes of [`EditorHost::write_if_unchanged_async`] finished: their results wait in
     /// [`EditorHost::take_write_result`].
     WritesCompleted,
+}
+
+/// Where a task is (`notebook::TaskPlace`'s path and line).
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct TaskPlace {
+    pub path: String,
+    /// The task block's first line.
+    pub line: usize,
 }
 
 /// A page completion for `[[` (`suggestPages`' rows: `{path, title, alias?, folder}`).
@@ -283,6 +294,29 @@ pub trait EditorHost {
     /// The "Log task status changes" setting.
     fn task_status_history(&self) -> bool {
         false
+    }
+    /// The index knows a task carrying `🆔 id` (`VaultIndex::hasTaskId`).
+    fn has_task_id(&self, _id: &str) -> bool {
+        false
+    }
+    /// The first task carrying `🆔 id` (`notebook::firstTaskWithId`): where it is.
+    fn first_task_with_id(&self, _id: &str) -> Option<TaskPlace> {
+        None
+    }
+    /// The notes with a running task clock (`notebook::runningClockPlaces`' paths).
+    fn running_clock_paths(&self) -> Vec<String> {
+        Vec::new()
+    }
+    /// What a task's menu shows of its relations (`notebook::taskRelations(index, path, line)`:
+    /// `{isTask, id, blocked, blocking, cycle, missing, dependsOn, dependents, clockRunning, …}`).
+    fn task_relations(&self, _path: &str, _line: usize) -> ValueMap {
+        ValueMap::new()
+    }
+    /// The dependency picker's tasks (`notebook::dependencyCandidates`): open tasks whose text
+    /// holds every word of `text`, the task at `exclude_path`:`exclude_line` and those it waits
+    /// for left out; `[{path, line, text, title, id, status, open}]`, at most `limit`.
+    fn dependency_candidates(&self, _text: &str, _exclude_path: &str, _exclude_line: Option<usize>, _limit: usize) -> Vec<ValueMap> {
+        Vec::new()
     }
 
     // --- Assets ----------------------------------------------------------------------------
