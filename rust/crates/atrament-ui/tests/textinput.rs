@@ -2,14 +2,16 @@
 //! graphemes and words, selection with keys and the mouse, the clipboard and the primary
 //! selection, a password, undo, the input method's composition (as winit's `Ime::Preedit` and
 //! `Ime::Commit` reach it), Enter, the caret's blink and shapes, the IME's bounds, the caret kept
-//! in view, a finger's drag, a styler, a read-only field.
+//! in view, a finger's drag, a styler, a read-only field, inline objects (one unit for the caret,
+//! taking their own presses).
 
 mod common;
 
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use atrament_base::{Rect, TextRange, pt, rgb, rgba};
+use atrament_base::{Corners, Edges, Point, Rect, TRANSPARENT, TextRange, pt, rgb, rgba};
+use atrament_scene::Background;
 use atrament_ui::platform::{InputPurpose, Platform, Selection};
 use atrament_ui::testplatform::{TestWindow, ms};
 use atrament_ui::textinput::{
@@ -734,4 +736,147 @@ fn accessibility_of_a_text_input() {
     assert!(h.h.with_window(&tw, |w, cx| w.perform_accessibility_action(id, &select, cx)));
     assert_eq!(h.input().selected_text(), "gęślą");
     let _ = Rect::default();
+}
+
+/// What an inline object in a field saw: its paints and presses, its last box.
+#[derive(Default)]
+struct ObjectLog {
+    painted: u32,
+    clicks: u32,
+    right_clicks: u32,
+    long_presses: u32,
+    bounds: Rect,
+}
+
+/// An object over `from..to` (bytes) of a text at least `to` long: 30 × (12 + 4) px, green,
+/// taking clicks and long presses.
+fn object_styler(
+    from: usize,
+    to: usize,
+    log: &Rc<RefCell<ObjectLog>>,
+) -> impl Fn(&str) -> Vec<TextSpan> + 'static {
+    let log = log.clone();
+    move |text: &str| {
+        if text.len() < to {
+            return Vec::new();
+        }
+        let (paint, click, press) = (log.clone(), log.clone(), log.clone());
+        vec![TextSpan {
+            range: TextRange::new(from, to),
+            style: TextStyleRefinement::default(),
+            object: Some(InlineObject {
+                size: InlineObjectSize {
+                    width: 30.0,
+                    ascent: 12.0,
+                    descent: 4.0,
+                    em: false,
+                },
+                paint: Some(Rc::new(
+                    move |p: &InlineObjectPaint, w: &mut Window, _: &mut App| {
+                        let mut log = paint.borrow_mut();
+                        log.painted += 1;
+                        log.bounds = p.bounds;
+                        w.paint_quad(
+                            p.bounds,
+                            Some(Background::solid(rgb(0x00c000))),
+                            Edges::default(),
+                            TRANSPARENT,
+                            Corners::default(),
+                        );
+                    },
+                )),
+                on_click: Some(Rc::new(
+                    move |c: &ClickEvent, _: Rect, _: &mut Window, _: &mut App| {
+                        let mut log = click.borrow_mut();
+                        if c.up.button == MouseButton::Right {
+                            log.right_clicks += 1;
+                        } else {
+                            log.clicks += 1;
+                        }
+                    },
+                )),
+                on_long_press: Some(Rc::new(
+                    move |_: Point, _: Rect, _: &mut Window, _: &mut App| {
+                        press.borrow_mut().long_presses += 1;
+                    },
+                )),
+            }),
+        }]
+    }
+}
+
+// "ab" then an object over "⏰ jutro" (bytes 2..11; 2..9 in the C++'s UTF-16), then "cd".
+const WITH_OBJECT: &str = "ab⏰ jutrocd";
+
+#[test]
+fn inline_objects_are_one_unit() {
+    let mut h = H::new();
+    let log = Rc::new(RefCell::new(ObjectLog::default()));
+    h.typing(WITH_OBJECT);
+    let styler = object_styler(2, 11, &log);
+    h.update(move |t, cx| {
+        t.set_styler(styler, cx);
+        t.set_selection(2, 2, cx);
+    });
+    assert!(log.borrow().painted > 0);
+    assert_eq!(log.borrow().bounds.width(), 30.0);
+    // → over the object at once, ← back.
+    h.keys("right");
+    assert_eq!(h.sel().focus, 11);
+    h.keys("left");
+    assert_eq!(h.sel().focus, 2);
+    // Shift+→ selects it whole.
+    h.keys("shift-right");
+    assert_eq!((h.sel().anchor, h.sel().focus), (2, 11));
+    // Backspace after it removes it whole; Delete before it too.
+    h.keys("right backspace");
+    assert_eq!(h.text(), "abcd");
+    h.update(|t, cx| {
+        t.set_text(WITH_OBJECT, cx);
+        t.set_selection(2, 2, cx);
+    });
+    h.keys("delete");
+    assert_eq!(h.text(), "abcd");
+}
+
+#[test]
+fn inline_objects_take_their_presses() {
+    let mut h = H::new();
+    let log = Rc::new(RefCell::new(ObjectLog::default()));
+    h.typing(WITH_OBJECT);
+    let styler = object_styler(2, 11, &log);
+    h.update(move |t, cx| {
+        t.set_styler(styler, cx);
+        t.set_selection(13, 13, cx);
+    });
+    let b = log.borrow().bounds;
+    let middle = pt(b.left() + b.width() / 2.0, b.top() + b.height() / 2.0);
+    let tw = h.tw.clone();
+    let (none, one) = (Modifiers::NONE, 1);
+    // A click on the object is its own: the caret stays at the end.
+    tw.simulate_click(h.app(), middle);
+    assert_eq!(log.borrow().clicks, 1);
+    assert_eq!(h.sel().focus, 13);
+    tw.simulate_click_with(h.app(), middle, MouseButton::Right, none, one);
+    assert_eq!(log.borrow().right_clicks, 1);
+    assert_eq!(h.sel().focus, 13);
+    // A press on it released elsewhere is no click.
+    tw.simulate_mouse_down(h.app(), middle, MouseButton::Left, none, one);
+    let beside = pt(b.right() + 40.0, middle.y);
+    tw.simulate_mouse_up(h.app(), beside, MouseButton::Left, none, one);
+    assert_eq!(log.borrow().clicks, 1);
+    // Next to it the field's own: the caret goes there.
+    tw.simulate_click(h.app(), pt(b.right() + 1.0, middle.y));
+    assert_eq!(h.sel().focus, 11);
+    // A finger held on it in the focused field: its long press, not the platform's selection.
+    tw.simulate_touch_down(h.app(), middle, PointerKind::Touch);
+    tw.advance(h.app(), ms(600));
+    assert_eq!(log.borrow().long_presses, 1);
+    tw.simulate_touch_up(h.app(), middle, PointerKind::Touch);
+    assert_eq!(log.borrow().clicks, 1);
+    assert_eq!(h.sel().focus, 11);
+    // A tap on it: a click.
+    tw.simulate_tap(h.app(), middle);
+    tw.advance(h.app(), ms(200));
+    assert_eq!(log.borrow().clicks, 2);
 }

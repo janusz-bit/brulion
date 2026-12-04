@@ -59,8 +59,8 @@ pub use style::{
     TextStyleRefinement, UnderlineStyle, WhiteSpace, pct, px,
 };
 pub use text::{
-    InlineObject, InlineObjectPaint, InlineObjectSize, Text, TextLayoutHandle, TextLink, TextSpan,
-    measure_text, resolve_face, text,
+    InlineObject, InlineObjectClick, InlineObjectLongPress, InlineObjectPaint, InlineObjectSize,
+    Text, TextLayoutHandle, TextLink, TextSpan, measure_text, resolve_face, text,
 };
 pub use touch::{FlingCurve, TAP_TIMEOUT, TouchTrace, TouchTraceKind, VelocityTracker};
 pub use window::{FrameStats, HitboxBehavior, HitboxId, PathPainter, Window};

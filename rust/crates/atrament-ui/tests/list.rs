@@ -1,18 +1,24 @@
 //! tst_atrament_list's cases (and tst_atrament_ui's uniformListIsVirtual) in Rust: RowHeights'
 //! sums, a virtual list measuring what it shows, the anchor keeping the screen still, hidden
 //! rows, the end of the list, a new width, scroll_to_row, rows inserted in front of the anchor, a
-//! finger's drag, the accessibility list, a header and a footer.
+//! finger's drag, the accessibility list, a header and a footer, a font that comes later, a part
+//! of a row scrolled to or kept in view, the list's text style when it measures, an aria-hidden
+//! row, the rows' layouts kept across frames.
 
 mod common;
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
-use atrament_base::{Color, pt, rgb};
-use atrament_ui::list::{ListHandle, ListPosition, RowExtents, RowHeights, list, uniform_list};
-use atrament_ui::testplatform::ms;
+use atrament_base::{Color, Size, pt, rgb};
+use atrament_layout::MemoStats;
+use atrament_text::{FontCollection, FontSource};
+use atrament_ui::list::{
+    ListHandle, ListPosition, RowExtents, RowHeights, RowPart, RowPartResolver, list, uniform_list,
+};
+use atrament_ui::testplatform::{TestPlatform, TestWindow, ms};
 use atrament_ui::*;
-use common::{BLUE, GREEN, Harness, RED, near};
+use common::{BLUE, GREEN, Harness, RED, font_dir, near};
 
 #[test]
 fn row_heights() {
@@ -279,14 +285,16 @@ fn scroll_to_end() {
 struct Paragraphs {
     heights: Rc<RefCell<RowHeights>>,
     width: f32,
+    text_size: f32,
 }
 
 impl Render for Paragraphs {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        let size = self.text_size;
         div().size_full().child(
-            list("text", self.heights.clone(), |i, _, _| {
+            list("text", self.heights.clone(), move |i, _, _| {
                 div()
-                    .text_size(16.0)
+                    .text_size(size)
                     .font_family("Brulion Inter")
                     .child(format!(
                         "Akapit {}: zażółć gęślą jaźń, pchnąć w tę łódź jeża",
@@ -309,6 +317,7 @@ fn new_width_measures_again() {
         move |_| Paragraphs {
             heights,
             width: 400.0,
+            text_size: 16.0,
         }
     });
     let tw = h.open(&p, 600.0, 300.0);
@@ -535,6 +544,17 @@ fn header_and_footer() {
             assert!((0..100).contains(&n.row_index));
         }
     }
+    // An empty list shows both.
+    let mut empty = Harness::new();
+    let none = empty.app.new_entity(|_| Edged {
+        heights: Rc::new(RefCell::new(RowHeights::new(0, 20.0))),
+        handle: ListHandle::new(),
+        header: 50.0,
+        footer: 70.0,
+    });
+    let tw = empty.open(&none, 100.0, 200.0);
+    assert!(is(&tw, 50, 10, RED));
+    assert!(is(&tw, 50, 60, GREEN));
 }
 
 struct BigList {
@@ -586,4 +606,457 @@ fn uniform_list_is_virtual() {
         Modifiers::NONE,
     );
     assert!(is(&tw, 50, 195, RED));
+}
+
+fn memo_stats(app: &mut App, tw: &TestWindow) -> atrament_layout::MemoStats {
+    app.update_window(tw.id, |w, _| w.layout_engine().memo_stats())
+        .expect("the window")
+}
+
+/// Lines in Brulion Literata (a later font: Inter draws them until it comes), each its own row.
+struct LaterFontLines {
+    heights: Rc<RefCell<RowHeights>>,
+    handle: ListHandle,
+}
+
+impl Render for LaterFontLines {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div().size_full().child(
+            list("lines", self.heights.clone(), |i, _, _| {
+                div()
+                    .font_family("Brulion Literata")
+                    .text_size(20.0)
+                    .child(format!("Wiersz {}", i % 10))
+                    .into_any()
+            })
+            .track_scroll(&self.handle)
+            .w(300.0)
+            .h_full(),
+        )
+    }
+}
+
+fn inter_only() -> FontCollection {
+    let mut f = FontCollection::new();
+    let inter = font_dir().join("ui/BrulionInter-Regular.ttf");
+    assert_eq!(f.add_font_file(inter).len(), 1);
+    f
+}
+
+/// A window of 400 × 300 with the lines; the heights and the handle shared with the view.
+fn open_lines(fonts: FontCollection) -> (App, TestWindow, Rc<RefCell<RowHeights>>, ListHandle) {
+    let platform = TestPlatform::new();
+    let mut app = App::new(platform.clone(), fonts);
+    let heights = Rc::new(RefCell::new(RowHeights::new(200, 10.0)));
+    let handle = ListHandle::new();
+    let lines = {
+        let (heights, handle) = (heights.clone(), handle.clone());
+        app.new_entity(move |_| LaterFontLines { heights, handle })
+    };
+    let size = Size {
+        width: 400.0,
+        height: 300.0,
+    };
+    let tw = platform.open_window(&mut app, size, 1.0, lines.view());
+    tw.settle(&mut app);
+    (app, tw, heights, handle)
+}
+
+/// A font that comes later lays the rows out anew: the list's measured heights were the
+/// fallback's, so the next frame measures the rows in view again (as the list with the font from
+/// the start does) and the rows below them follow; the rows out of view are estimates until they
+/// are shown.
+#[test]
+fn later_font_measures_again() {
+    let literata = font_dir().join("ui/BrulionLiterata-Regular.ttf");
+    let mut with_literata = inter_only();
+    assert_eq!(with_literata.add_font_file(&literata).len(), 1);
+    let (_ref_app, _ref_window, reference, _) = open_lines(with_literata);
+    let literata_row = reference.borrow().height_of(0);
+
+    let (mut app, tw, rows, handle) = open_lines(inter_only());
+    let inter_row = rows.borrow().height_of(0);
+    assert!(
+        (inter_row - literata_row).abs() >= 1.0,
+        "Inter {inter_row}, Literata {literata_row}"
+    );
+    // Further down: the rows at the top measured with the fallback, out of view.
+    handle.scroll_to_row(100, ListPosition::Start);
+    app.refresh_windows();
+    tw.settle(&mut app);
+    assert!(rows.borrow().is_measured(0));
+    assert_eq!(rows.borrow().height_of(100), inter_row);
+
+    // (The rows' kept layouts were made with the fallback: the fonts' generation is in their key.)
+    let misses_before = memo_stats(&mut app, &tw).misses;
+    app.add_fonts(&[FontSource::File(literata)]);
+    assert_eq!(tw.settle(&mut app), 1);
+    assert!(memo_stats(&mut app, &tw).misses > misses_before);
+    // The rows in view measured with the font, as the list that had it from the start; the view
+    // still on row 100.
+    assert_eq!(handle.anchor_row(), 100);
+    {
+        let rows = rows.borrow();
+        for row in 100..104 {
+            assert!(rows.is_measured(row), "{row}");
+            assert_eq!(rows.height_of(row), literata_row, "{row}");
+            let next = rows.offset_of(row + 1) - rows.offset_of(row);
+            assert_eq!(next, literata_row, "{row}");
+        }
+        // Measured with the fallback and out of view now: an estimate until it is shown again.
+        assert!(!rows.is_measured(0));
+    }
+    handle.scroll_to_top();
+    app.refresh_windows();
+    tw.settle(&mut app);
+    let rows = rows.borrow();
+    assert!(rows.is_measured(0));
+    assert_eq!(rows.height_of(0), literata_row);
+    assert_eq!(rows.offset_of(3), 3.0 * literata_row);
+}
+
+#[test]
+fn scroll_to_row_part() {
+    // Rows of 100 px in a view of 200: a part of row 50 (a block inside a journal day) shown.
+    let mut h = Harness::new();
+    let mut b = Blocks::new(100, 37.0);
+    b.height = |_| 100.0;
+    *b.marked.borrow_mut() = 50;
+    let (handle, rendered) = (b.handle.clone(), b.rendered.clone());
+    let (blocks, tw) = open_blocks(&mut h, b);
+    let asked = Rc::new(RefCell::new(0));
+    let rendered_when_asked = Rc::new(RefCell::new(usize::MAX));
+    let part = |top: f32, height: f32| -> RowPartResolver {
+        let (asked, rendered, when) =
+            (asked.clone(), rendered.clone(), rendered_when_asked.clone());
+        Rc::new(move |_: &mut Window| {
+            *asked.borrow_mut() += 1;
+            *when.borrow_mut() = *rendered.borrow();
+            Some(RowPart { top, height })
+        })
+    };
+    let redraw = |h: &mut Harness| {
+        blocks.update(&mut h.app, |_, cx| cx.notify());
+        tw.settle(&mut h.app);
+    };
+    // Start: the part's top (60 px into the row) at the view's top — asked once the row was laid
+    // out.
+    let rendered_before = *rendered.borrow();
+    handle.scroll_to_row_part(50, part(60.0, 20.0), ListPosition::Start, 0.0, 0.0);
+    redraw(&mut h);
+    assert_eq!(*asked.borrow(), 1);
+    assert!(*rendered_when_asked.borrow() > rendered_before);
+    assert!(is(&tw, 50, 1, RED));
+    assert!(is(&tw, 50, 38, RED));
+    assert!(!is(&tw, 50, 42, RED));
+    // Nearest, the part above the view, 5 px of air above it: the row's top 5 px above the view's.
+    handle.scroll_to_row_part(50, part(10.0, 10.0), ListPosition::Nearest, 5.0, 5.0);
+    redraw(&mut h);
+    assert!(is(&tw, 50, 1, RED));
+    assert!(is(&tw, 50, 93, RED));
+    assert!(!is(&tw, 50, 97, RED));
+    // Nearest, the part below the view: its end and 10 px under it at the view's bottom.
+    handle.scroll_to_row(40, ListPosition::Start);
+    redraw(&mut h);
+    handle.scroll_to_row_part(50, part(80.0, 20.0), ListPosition::Nearest, 0.0, 10.0);
+    redraw(&mut h);
+    assert!(is(&tw, 50, 92, RED));
+    assert!(!is(&tw, 50, 88, RED));
+    // Nearest, the part in view: nothing moves; no part known: the whole row.
+    let y = handle.scroll().offset.y;
+    handle.scroll_to_row_part(50, part(20.0, 20.0), ListPosition::Nearest, 0.0, 0.0);
+    redraw(&mut h);
+    assert_eq!(handle.scroll().offset.y, y);
+    let none: RowPartResolver = Rc::new(|_: &mut Window| None);
+    handle.scroll_to_row_part(50, none, ListPosition::Start, 0.0, 0.0);
+    redraw(&mut h);
+    assert!(is(&tw, 50, 1, RED));
+    assert!(is(&tw, 50, 98, RED));
+    assert!(!is(&tw, 50, 102, RED));
+}
+
+/// Rows of 100 px but row 50: a part of `above` px (blue), a red stripe of 20, 60 px under it —
+/// a journal day whose blocks above the one on screen are laid out anew.
+struct Parted {
+    heights: Rc<RefCell<RowHeights>>,
+    handle: ListHandle,
+    above: Rc<Cell<f32>>,
+}
+
+/// The view kept on the red stripe of `Parted`, `into` px below its top.
+fn keep_on_stripe(handle: &ListHandle, above: &Rc<Cell<f32>>, into: f32) {
+    let above = above.clone();
+    let part: RowPartResolver = Rc::new(move |_: &mut Window| {
+        Some(RowPart {
+            top: above.get(),
+            height: 20.0,
+        })
+    });
+    handle.anchor_on_part(50, part, into);
+}
+
+impl Render for Parted {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        let above = self.above.get();
+        div().size_full().flex_col().child(
+            list("parted", self.heights.clone(), move |i, _, _| {
+                if i != 50 {
+                    return div().h(100.0).bg(GREEN).into_any();
+                }
+                div()
+                    .flex_col()
+                    .child(div().h(above).bg(BLUE))
+                    .child(div().h(20.0).bg(RED))
+                    .child(div().h(60.0).bg(BLUE))
+                    .into_any()
+            })
+            .track_scroll(&self.handle)
+            .flex_1(),
+        )
+    }
+}
+
+#[test]
+fn anchor_on_a_part_of_a_row() {
+    let mut h = Harness::new();
+    let (handle, above) = (ListHandle::new(), Rc::new(Cell::new(40.0)));
+    let parted = h.app.new_entity({
+        let (handle, above) = (handle.clone(), above.clone());
+        move |_| Parted {
+            heights: Rc::new(RefCell::new(RowHeights::new(100, 100.0))),
+            handle,
+            above,
+        }
+    });
+    let tw = h.open(&parted, 100.0, 200.0);
+    let redraw = |h: &mut Harness| {
+        parted.update(&mut h.app, |_, cx| cx.notify());
+        tw.settle(&mut h.app);
+    };
+    handle.scroll_to_anchor(50, 40.0);
+    redraw(&mut h);
+    assert!(is(&tw, 50, 1, RED)); // the stripe at the view's top
+    assert!(is(&tw, 50, 21, BLUE));
+    // The part above it grows by 60 px: anchored on the row, the stripe goes down with it…
+    above.set(100.0);
+    redraw(&mut h);
+    assert!(is(&tw, 50, 61, RED));
+    // …kept on the part, it stays where it is.
+    handle.scroll_to_anchor(50, 100.0);
+    redraw(&mut h);
+    assert!(is(&tw, 50, 1, RED));
+    above.set(30.0);
+    keep_on_stripe(&handle, &above, 0.0);
+    redraw(&mut h);
+    assert!(is(&tw, 50, 1, RED));
+    assert!(is(&tw, 50, 21, BLUE));
+    assert_eq!(handle.anchor_into(), 30.0);
+    // A scroll meanwhile moves it by the scroll only: 10 px up, the part grown again.
+    above.set(90.0);
+    keep_on_stripe(&handle, &above, 0.0);
+    tw.simulate_scroll(&mut h.app, pt(50.0, 50.0), pt(0.0, -10.0), Modifiers::NONE);
+    assert!(is(&tw, 50, 11, RED));
+    assert!(!is(&tw, 50, 9, RED));
+    // For one frame only: the part changes again, nobody keeps the view on it — it goes with the
+    // row.
+    above.set(120.0);
+    redraw(&mut h);
+    assert!(is(&tw, 50, 41, RED));
+    // A jump (scroll_to_row) wins over a part kept.
+    keep_on_stripe(&handle, &above, 0.0);
+    handle.scroll_to_row(10, ListPosition::Start);
+    redraw(&mut h);
+    assert_eq!(handle.anchor_row(), 10);
+}
+
+/// Three rows of "Zażółć" under the list's text size.
+struct Sized {
+    heights: Rc<RefCell<RowHeights>>,
+    size: f32,
+}
+
+impl Render for Sized {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div().size_full().child(
+            list("sized", self.heights.clone(), |_, _, _| {
+                div().child("Zażółć").into_any()
+            })
+            .text_size(self.size)
+            .h_full(),
+        )
+    }
+}
+
+#[test]
+fn text_style_reaches_measured_rows() {
+    // The list's text size applies to its rows when they are measured (the first frame), not
+    // only when they are painted: 32 px text is taller than 12 px text.
+    let height = |size: f32| {
+        let mut h = Harness::new();
+        let heights = Rc::new(RefCell::new(RowHeights::new(3, 10.0)));
+        let sized = h.app.new_entity({
+            let heights = heights.clone();
+            move |_| Sized { heights, size }
+        });
+        let _tw = h.open(&sized, 200.0, 200.0);
+        heights.borrow().height_of(0)
+    };
+    let (small, big) = (height(12.0), height(32.0));
+    assert!(big > small * 2.0, "{small} vs {big}");
+}
+
+/// Rows with text, the root of row 2 aria-hidden.
+struct Hosting {
+    heights: Rc<RefCell<RowHeights>>,
+}
+
+impl Render for Hosting {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div().size_full().child(
+            list("hosting", self.heights.clone(), |i, _, _| {
+                div()
+                    .h(30.0)
+                    .child("Wiersz z tekstem")
+                    .aria_hidden(i == 2)
+                    .into_any()
+            })
+            .h_full(),
+        )
+    }
+}
+
+#[test]
+fn hidden_row_root_has_no_item() {
+    // A row whose root is aria-hidden (a hosted native item has it) is no list item; the others
+    // keep theirs with their indices.
+    let mut h = Harness::new();
+    let hosting = h.app.new_entity(|_| Hosting {
+        heights: Rc::new(RefCell::new(RowHeights::new(10, 30.0))),
+    });
+    let tw = h.open(&hosting, 100.0, 200.0);
+    h.with_window(&tw, |w, _| w.set_accessibility_enabled(true));
+    let items: Vec<i64> = h
+        .window(&tw)
+        .accessibility_tree()
+        .nodes()
+        .iter()
+        .filter(|n| n.role == Role::ListItem)
+        .map(|n| n.row_index)
+        .collect();
+    assert!(items.len() >= 5, "{items:?}");
+    assert_eq!(&items[..3], &[0, 1, 3]);
+}
+
+/// The paragraphs in a window of 600 × 300.
+fn open_paragraphs() -> (Harness, Entity<Paragraphs>, TestWindow) {
+    let mut h = Harness::new();
+    let p = h.app.new_entity(|_| Paragraphs {
+        heights: Rc::new(RefCell::new(RowHeights::new(50, 24.0))),
+        width: 400.0,
+        text_size: 16.0,
+    });
+    let tw = h.open(&p, 600.0, 300.0);
+    (h, p, tw)
+}
+
+/// The rows' layouts kept across frames (layout's memo): a frame with nothing changed lays no
+/// row out again, nor does a scroll over rows like those shown, a new width every row; each
+/// frame's scene is the one a window without the memo draws.
+#[test]
+fn rows_keep_their_layout_across_frames() {
+    let (mut kept, a, kw) = open_paragraphs();
+    let (mut fresh, b, fw) = open_paragraphs();
+    let mut pair = [(&mut kept, &a, &kw), (&mut fresh, &b, &fw)];
+    pair[1]
+        .0
+        .app
+        .update_window(fw.id, |w, _| w.layout_engine().set_memo_enabled(false));
+    // (A kept layout that differs panics.)
+    pair[0]
+        .0
+        .app
+        .update_window(kw.id, |w, _| w.layout_engine().set_memo_check(true));
+    fn same_scenes(pair: &[(&mut Harness, &Entity<Paragraphs>, &TestWindow); 2]) {
+        let k = pair[0].0.window(pair[0].2).scene();
+        let f = pair[1].0.window(pair[1].2).scene();
+        assert!(!k.primitives().is_empty());
+        assert!(k.primitives() == f.primitives());
+    }
+    fn stats(pair: &mut [(&mut Harness, &Entity<Paragraphs>, &TestWindow); 2]) -> MemoStats {
+        let (h, _, tw) = &mut pair[0];
+        memo_stats(&mut h.app, tw)
+    }
+    same_scenes(&pair);
+    let before = stats(&mut pair);
+    for (h, _, tw) in pair.iter_mut() {
+        h.app.refresh_windows();
+        tw.settle(&mut h.app);
+    }
+    let after = stats(&mut pair);
+    assert!(
+        after.hits > before.hits + 5,
+        "{} → {}",
+        before.hits,
+        after.hits
+    );
+    assert_eq!(after.misses, before.misses);
+    same_scenes(&pair);
+    // A scroll: the rows still shown are kept, and so are the ones it brings in — their texts
+    // are those of rows shown before (the paragraphs repeat every ten rows), the same subtree at
+    // the same width.
+    let before = stats(&mut pair);
+    for (h, _, tw) in pair.iter_mut() {
+        tw.simulate_scroll(&mut h.app, pt(50.0, 50.0), pt(0.0, 90.0), Modifiers::NONE);
+    }
+    let after = stats(&mut pair);
+    assert!(after.hits > before.hits);
+    assert_eq!(after.misses, before.misses);
+    same_scenes(&pair);
+    // A new width: every row shown laid out again.
+    let before = stats(&mut pair);
+    for (h, p, tw) in pair.iter_mut() {
+        p.update(&mut h.app, |p, cx| {
+            p.width = 120.0;
+            cx.notify();
+        });
+        tw.settle(&mut h.app);
+    }
+    assert!(stats(&mut pair).misses >= before.misses + 5);
+    same_scenes(&pair);
+    // Another scale: layout is in logical px, so the rows' layouts stay; the scene is the one
+    // without the memo at that scale.
+    for (h, _, tw) in pair.iter_mut() {
+        tw.set_scale_factor(&mut h.app, 2.0);
+        tw.settle(&mut h.app);
+    }
+    same_scenes(&pair);
+    // Another text size (what rem would change): the texts' runs differ, every row laid out
+    // again.
+    let before = stats(&mut pair);
+    for (h, p, tw) in pair.iter_mut() {
+        p.update(&mut h.app, |p, cx| {
+            p.text_size = 20.0;
+            cx.notify();
+        });
+        tw.settle(&mut h.app);
+    }
+    assert!(stats(&mut pair).misses > before.misses);
+    same_scenes(&pair);
+    // Other fallback families: the same runs (their faces chosen by family) may shape with other
+    // fonts now — the fonts' generation is in a text's key, every row laid out again.
+    let before = stats(&mut pair);
+    for (h, _, tw) in pair.iter_mut() {
+        h.app
+            .text_system()
+            .borrow_mut()
+            .fonts_mut()
+            .set_fallback_families(&["Brulion Literata"]);
+        h.app.refresh_windows();
+        tw.settle(&mut h.app);
+    }
+    let after = stats(&mut pair);
+    assert!(after.misses > before.misses);
+    // (Only the window's root, which holds no text.)
+    assert_eq!(after.hits, before.hits + 1);
+    same_scenes(&pair);
 }

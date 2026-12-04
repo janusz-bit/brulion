@@ -478,19 +478,25 @@ impl App {
         &mut self.keymap
     }
 
-    /// Fonts that come after the first frame: when they may change a text (the collection's
-    /// generation), every window draws again with them.
-    pub fn add_font_file(&mut self, path: impl AsRef<std::path::Path>) -> usize {
+    /// Fonts that come after the first frame (`App::addFonts`): when they may change a text (the
+    /// collection's generation), every window draws again with them. A font the collection has
+    /// already, bytes that are no font or no sources ask for nothing. The faces added.
+    pub fn add_fonts(&mut self, sources: &[atrament_text::FontSource]) -> usize {
         let (added, changed) = {
             let mut ts = self.text_system.borrow_mut();
             let before = ts.fonts().generation();
-            let added = ts.fonts_mut().add_font_file(path).len();
+            let added = ts.fonts_mut().add_fonts(sources).len();
             (added, ts.fonts().generation() != before)
         };
         if changed {
             self.refresh_windows();
         }
         added
+    }
+
+    /// One font file that comes after the first frame (`add_fonts`).
+    pub fn add_font_file(&mut self, path: impl AsRef<std::path::Path>) -> usize {
+        self.add_fonts(&[atrament_text::FontSource::File(path.as_ref().to_path_buf())])
     }
 
     // --- entities

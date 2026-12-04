@@ -278,6 +278,7 @@ fn object(range: TextRange, size: InlineObjectSize, c: Color) -> TextSpan {
         object: Some(InlineObject {
             size,
             paint: Some(recorder(c)),
+            ..Default::default()
         }),
     }
 }
@@ -631,6 +632,7 @@ fn inline_object_painted() {
             object: Some(InlineObject {
                 size: size(18.0, 14.0, 4.0),
                 paint: None,
+                ..Default::default()
             }),
         }]
     });
