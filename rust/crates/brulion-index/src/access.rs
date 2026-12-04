@@ -39,6 +39,37 @@ pub fn sorted_entries(index: &VaultIndex) -> Arc<Vec<Arc<Entry>>> {
     index.sorted_entries()
 }
 
+/// One note's link plans: the indices of its path-based links that resolve to nothing, and of
+/// the links whose plans the note keeps (`None`: it keeps no list; the C++'s null pointer), each
+/// with whether the link has a key (tests: the kept plans are exactly the unresolved links').
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LinkPlans {
+    pub path: Arc<str>,
+    pub unresolved: Vec<usize>,
+    pub kept: Option<Vec<(usize, bool)>>,
+}
+
+/// [`LinkPlans`] of every note, by path.
+pub fn link_plans(index: &VaultIndex) -> Vec<LinkPlans> {
+    let mut out: Vec<LinkPlans> = index
+        .entries
+        .values()
+        .map(|slot| LinkPlans {
+            path: slot.entry.path.clone(),
+            unresolved: (0..slot.links.len())
+                .filter(|&i| slot.links[i].target.is_none() && !slot.links[i].key.is_empty())
+                .collect(),
+            kept: slot.unresolved_plans.as_ref().map(|kept| {
+                kept.iter()
+                    .map(|(i, _)| (*i, !slot.links[*i].key.is_empty()))
+                    .collect()
+            }),
+        })
+        .collect();
+    out.sort_by(|a, b| utf16_cmp(&a.path, &b.path));
+    out
+}
+
 /// Everything the index keeps about its notes but the change log, the full-text index and the
 /// derived lists, as sorted lines (tests: two indexes hold the same state). The lines are the
 /// C++'s `describeState()`.

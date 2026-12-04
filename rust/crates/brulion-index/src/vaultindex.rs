@@ -792,7 +792,7 @@ pub(crate) struct Slot {
     pub(crate) entry: Arc<Entry>,
     pub(crate) links: Vec<PathLink>,
     /// The complete plans of the links that resolve to nothing (index into `links`, plan).
-    unresolved_plans: Option<Vec<(usize, ResolvePlan)>>,
+    pub(crate) unresolved_plans: Option<Vec<(usize, ResolvePlan)>>,
     /// The plans of `links` while an `AtEnd` batch holds their resolution back.
     deferred_plans: Option<Vec<ResolvePlan>>,
 }
