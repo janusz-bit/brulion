@@ -148,6 +148,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "brulion-syntax"
+version = "0.36.8"
+dependencies = [
+ "proptest",
+]
+
+[[package]]
 name = "brulion-text-offsets"
 version = "0.36.8"
 
