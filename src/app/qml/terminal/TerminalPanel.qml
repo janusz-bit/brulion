@@ -18,7 +18,8 @@ import Brulion
 //
 // A FocusScope: giving the panel the focus gives it to the focused terminal of the shown tab. A new
 // terminal opened by the user (newTerminal(), run(), split(), "+") takes the focus; the shell opened
-// by itself when a thread without terminals is shown (`openShellOnStart`, while `shown`) does not,
+// by itself when a thread without terminals is shown (`openShellOnStart`, while `shown`) does only
+// when the panel itself has the focus (opened by the user: Ctrl+J, the header's button),
 // and none opens by itself in a thread whose last terminal the user closed. Closing a terminal in
 // which a program runs asks first.
 //
@@ -223,7 +224,9 @@ FocusScope {
     function openShellIfWanted(): void {
         if (root.openShellOnStart && root.shown && root.available && root.thread !== null && root.thread.count === 0
                 && root.thread.autoOpen)
-            root.openTab("", "", false)
+            // (The panel opened by the user — Ctrl+J, the header's button: it has the keyboard —
+            // gives it to the shell: the caret shows where typing goes.)
+            root.openTab("", "", root.activeFocus)
     }
     Later {
         id: openLater

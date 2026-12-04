@@ -407,9 +407,12 @@ existing file's path or a `file:` URL), `contextMenuRequested(x, y)`, `findReque
   dark or light palette (readable on #16171b and #fbf7ee), xterm's 6×6×6 cube and greys for
   16-255, RGB as given. Inverse swaps, dim mixes the foreground 45 % towards the background,
   invisible draws nothing. Bold uses the bold face (no "bold as bright").
-* Cursor: block, underline or bar (DECSCUSR); blinking only while the view has the focus (and the
-  program did not ask for a steady one); a hollow block without the focus; none once the program
-  ended.
+* Cursor: block, underline or bar (DECSCUSR); steady by default, as T3 Code's and VS Code's
+  terminals draw it (`cursorBlink: false`: the UX benchmark's round 1 caught a fresh terminal between
+  two blinks, "pantry $" with nothing saying where typing goes) — with `cursorBlink` it blinks while
+  the view has the focus and the program did not ask for a steady one; a hollow block without the
+  focus; none once the program ended. The shell a panel opens by itself takes the keyboard when the
+  user opened the panel (Ctrl+J, the header's terminal button: the panel had the focus).
 * Keys: everything goes to the program except the terminal's own — Ctrl+Shift+C (copy), Ctrl+Shift+V
   and Shift+Insert (paste), Ctrl+Shift+A (select all the scrollback; Ctrl+A stays the shell's line
   start), Ctrl+Shift+F (`findRequested()`), Ctrl+Shift+Home / End (the start of the scrollback, the
