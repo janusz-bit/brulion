@@ -1013,7 +1013,8 @@ impl VaultIndex {
 
     /// Journals first (newest first), then other notes by path.
     pub(crate) fn entries_by_relevance(&self) -> Arc<Vec<Arc<Entry>>> {
-        if let Some(list) = self.cache.borrow().by_relevance.clone() {
+        let cached = self.cache.borrow().by_relevance.clone();
+        if let Some(list) = cached {
             self.cache.borrow_mut().unread_patches = 0;
             return list;
         }
