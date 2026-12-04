@@ -2,6 +2,19 @@
 //! note"): the page `Notebook settings.md` / `Ustawienia notatnika.md` whose frontmatter says
 //! `brulion: settings` and holds config.json's keys as YAML. Pure: texts in, texts and settings
 //! out.
+//!
+//! # Where it matches Qt on purpose
+//!
+//! The note's YAML is `brulion-markdown`'s frontmatter (the C++'s `parseFrontmatter`,
+//! `setFrontmatterValue`, `removeFrontmatterValue`); its values become JSON as
+//! `QJsonValue::fromVariant()` makes them (a whole `qlonglong` an integer, a double through
+//! `QJsonValue(double)`, a non-finite one null) and JSON values YAML as `QJsonValue::toVariant()`
+//! does; values compare with `QJsonValue`'s `==` ([`value_eq`]). Checked against the C++ module
+//! (`tests/qt_oracle.txt.gz`: notes, merges, migrations, single-key edits).
+//!
+//! # Differences
+//!
+//! None known.
 
 use brulion_markdown::frontmatter::{
     parse_frontmatter, remove_frontmatter_value, set_frontmatter_value,

@@ -20,6 +20,20 @@
 //!   file, the attachments folder while the default one holds a file, the templates folder while
 //!   the default one holds a file — not counting Obsidian's own folder for that setting.
 //! * Invalid JSON, a non-object or a value of the wrong type: a warning, that value skipped.
+//!
+//! # Where it matches Qt on purpose
+//!
+//! * The moment.js format is walked by UTF-16 unit: a letter beyond the BMP is two surrogates to
+//!   `QChar::isLetter()`, so no letter — copied, not refused. Folders match in any letter case
+//!   through `QString::startsWith(…, Qt::CaseInsensitive)` (`brulion-qt`); PCRE2's `$` of the day
+//!   at the top of the notebook (`^\d{4}-\d{2}-\d{2}\.md$`) also matches before a final "\n".
+//! * Checked against the C++ module with config.json's (`tests/qt_oracle.txt.gz`).
+//!
+//! # Differences
+//!
+//! * A `\` escape of a character beyond the BMP takes the whole character as the literal; the C++
+//!   takes one UTF-16 unit (half of it) and copies the other half as a lone surrogate — a broken
+//!   format either way (`tests/obsidian.rs` pins the Rust one; the oracle's corpus leaves it out).
 
 use brulion_qtjson::{Object, Value};
 use brulion_util::paths;

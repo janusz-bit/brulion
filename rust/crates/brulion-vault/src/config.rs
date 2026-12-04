@@ -14,6 +14,31 @@
 //!
 //! The notebook's dictionary (`.brulion/dictionary.txt`): [`parse_dictionary`] /
 //! [`serialize_dictionary`].
+//!
+//! # Where it matches Qt on purpose
+//!
+//! * JSON is read and written by `brulion-qtjson` (`QJsonDocument`): keys in `QString`'s order,
+//!   four spaces, a number's `QJsonValue(double)` storage ([`brulion_qtjson::qt_double`]); a
+//!   warning quotes the value as compact JSON and an invalid document's
+//!   `QJsonParseError::errorString()` and `offset`.
+//! * `QString::trimmed()` trims Unicode white space; PCRE2's `\s` (tags split at `[,\s]+`, a tag
+//!   with white space refused) and `\d` (the reminder time) are ASCII only; a separator's 40 and a
+//!   dictionary word's 100 characters are UTF-16 units; the dictionary sorts by UTF-16 code unit.
+//! * `QString::toLower()` (tags), `QString::compare(…, Qt::CaseInsensitive)` (note modes) and
+//!   `QString::toDouble()` (numbers the settings field types) are `brulion-util`'s and
+//!   `brulion-qt`'s; dates of [`is_usable_journal_format`] are written by `brulion-dates`'
+//!   `QLocale::c()` formats.
+//! * Checked against the C++ module: `tests/qt_oracle.txt.gz` (18 229 generated inputs).
+//!
+//! # Differences
+//!
+//! * `default_reminder_time` is a `jiff` time, always valid: the C++'s invalid `QTime` (written as
+//!   the default) cannot be made. A [`NoteMode`] is always one of two (the C++ falls back from a
+//!   cast integer). `week_starts_on` is `Qt::DayOfWeek`'s number (1 … 7); another is written as
+//!   Monday, as the C++ writes an invalid one.
+//! * `QVariantMap` ([`flashcards_settings`], [`apply_flashcards_config`]) is a map of
+//!   `brulion-markdown`'s [`Variant`]: `Int` stands for `int` and `qlonglong`; the C++'s algorithm
+//!   numbers are `double`s there too.
 
 use std::collections::BTreeMap;
 
@@ -24,8 +49,6 @@ use brulion_qtjson::{JsonFormat, Object, Value, qt_double, to_json};
 use brulion_util::paths;
 use brulion_util::strings::utf16_len;
 use jiff::civil::Time;
-
-use crate::types::VaultPath;
 
 /// ".brulion/config.json" — the vault path of the settings file.
 pub const VAULT_CONFIG_PATH: &str = ".brulion/config.json";
@@ -1104,6 +1127,3 @@ pub fn flashcards_settings(c: &FlashcardsConfig) -> VariantMap {
     }
     m
 }
-
-#[allow(dead_code)]
-fn _vault_path(_: &VaultPath) {}

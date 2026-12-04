@@ -86,6 +86,31 @@ fn lone_surrogates_are_kept_for_writing() {
     assert_eq!(to_json(&doc, JsonFormat::Compact), "[\"a\\ud800b\"]");
 }
 
+/// `QJsonParseError::offset`: where the parser stood (rows Qt 6.12 answered through the vault's
+/// oracle: an unterminated string's offset lies one past the end; a lone value's is 0).
+#[test]
+fn error_offsets() {
+    let rows: [(&[u8], ParseErrorKind, usize); 8] = [
+        (b"{ to nie jest JSON", ParseErrorKind::UnterminatedObject, 3),
+        (b"{\"t", ParseErrorKind::UnterminatedString, 4),
+        (b"{\"a\\u00e9", ParseErrorKind::UnterminatedString, 10),
+        (b"\"journals\"", ParseErrorKind::IllegalValue, 0),
+        (b"", ParseErrorKind::IllegalValue, 0),
+        (b"true", ParseErrorKind::IllegalValue, 0),
+        (b"{} x", ParseErrorKind::GarbageAtEnd, 3),
+        (b"[1 2]", ParseErrorKind::MissingValueSeparator, 4),
+    ];
+    for (json, kind, offset) in rows {
+        let error = parse(json).expect_err("refused");
+        assert_eq!(
+            (error.error, error.offset),
+            (kind, offset),
+            "{:?}",
+            String::from_utf8_lossy(json)
+        );
+    }
+}
+
 #[test]
 fn error_texts() {
     let cases: &[(&[u8], &str)] = &[
