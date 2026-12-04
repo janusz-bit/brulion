@@ -435,6 +435,34 @@ impl<T: CommentFiles + ?Sized> CommentFiles for &mut T {
     }
 }
 
+/// The vault itself: what the C++ `CommentStore` asks of its `Vault *`.
+impl CommentFiles for brulion_vault::Vault {
+    fn comment_folder_files(&self) -> Vec<String> {
+        let fs = self.fs();
+        let folder = self.absolute_path(COMMENTS_FOLDER);
+        let Ok(names) = fs.read_dir(&folder) else {
+            return Vec::new();
+        };
+        // `QDir::Files`: files and links to files (followed), no folders.
+        names
+            .into_iter()
+            .filter(|name| fs.metadata(&format!("{folder}/{name}")).is_some_and(|m| m.is_file()))
+            .collect()
+    }
+    fn read_text(&mut self, path: &str) -> Option<String> {
+        brulion_vault::Vault::read_text(self, path)
+    }
+    fn write_text(&mut self, path: &str, text: &str) -> bool {
+        brulion_vault::Vault::write_text(self, path, text, brulion_vault::ChangeSource::User)
+    }
+    fn exists(&mut self, path: &str) -> bool {
+        brulion_vault::Vault::exists(self, path)
+    }
+    fn remove(&mut self, path: &str) -> bool {
+        brulion_vault::Vault::remove(self, path, brulion_vault::ChangeSource::User)
+    }
+}
+
 /// The comments of a notebook. Reads the folder each time (comments are few and small); writes
 /// through the notebook's files (its history, its watchers, the sync).
 pub struct CommentStore<F: CommentFiles> {
