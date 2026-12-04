@@ -10,6 +10,7 @@ publish.workspace = true
 [dependencies]
 brulion-calc.workspace = true
 brulion-dates.workspace = true
+brulion-drawing.workspace = true
 brulion-markdown.workspace = true
 brulion-media.workspace = true
 brulion-periodic.workspace = true

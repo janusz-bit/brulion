@@ -325,6 +325,47 @@ pub trait EditorHost {
     }
     fn discard_import(&self, _path: &str) {}
 
+    // --- Files of the device (dropped, pasted or picked; a voice note's recording) ---------------
+    /// The bytes of a file of the device: a local path, or an Android `content://` document's
+    /// URL as text (what `QFile` opens: `fileSystemPath`); `None` when it cannot be read or is
+    /// larger than `max_bytes`. Default: none (the crate reads no file, R7).
+    fn read_local_file(&self, _file: &str, _max_bytes: u64) -> Option<Vec<u8>> {
+        None
+    }
+    /// The file of the device exists (`QFileInfo::isFile`). Default: no.
+    fn local_file_exists(&self, _file: &str) -> bool {
+        false
+    }
+    /// Remove a file of the device (a recording once it is stored in the notebook). Default:
+    /// nothing.
+    fn remove_local_file(&self, _file: &str) {}
+    /// `importAttachment(QUrl, maxBytes)`: a picked local file (`file://`) or Android document
+    /// (`content://`) by its URL; a file inside the notebook is used where it is (its vault path,
+    /// no copy), others are read (at most `max_bytes`) and imported as
+    /// [`EditorHost::import_attachment`]. "" when it cannot be read or stored. Default: read
+    /// ([`EditorHost::read_local_file`]) and imported by its name.
+    fn import_attachment_file(&self, url: &str, max_bytes: u64) -> String {
+        let parsed = brulion_qurl::Url::new(url);
+        let fs_path = if parsed.is_local_file() { parsed.to_local_file() } else { url.to_owned() };
+        if fs_path.is_empty() {
+            return String::new();
+        }
+        let Some(data) = self.read_local_file(&fs_path, max_bytes) else { return String::new() };
+        let mut name = brulion_util::paths::basename(&fs_path).to_owned();
+        if name.is_empty() {
+            name = brulion_util::paths::basename(&parsed.path_decoded()).to_owned();
+        }
+        if data.is_empty() { String::new() } else { self.import_attachment(&name, &data) }
+    }
+    /// The browser's file picker (WebAssembly; `platform::wasm::openFiles`): several files at
+    /// once, `name_filters` as a file dialog's ("Pictures (*.png …)"; none: any file), files above
+    /// `max_file_bytes` and those past `max_total_bytes` in all skipped. The host answers later
+    /// with [`crate::controller::PageController::browser_files_picked`]. False where there is no
+    /// such picker (everywhere but the browser). Default: false.
+    fn open_files_in_browser(&self, _name_filters: &[String], _max_file_bytes: u64, _max_total_bytes: u64) -> bool {
+        false
+    }
+
     // --- Pictures from the internet ----------------------------------------------------------
     fn web_picture(&self, _url: &str) -> WebPicture {
         WebPicture { state: "ask".into(), ..WebPicture::default() }
@@ -428,6 +469,15 @@ pub trait EditorHost {
     fn set_task_status(&self, _path: &str, _line: usize, _status: &str) -> bool {
         false
     }
+}
+
+/// The file name, without ".svg", of a new drawing on page `page` of the PDF `name` ("Lecture 3
+/// p. 4"), or on the picture `name` when `page` is 0 ("Plan (drawing)"): the editor's "Drawing on
+/// a picture or PDF…" and the PDF viewer's "Draw on this page" name them alike
+/// (`EditorHost::drawingFileNameOn`; the English source text of its translations).
+pub fn drawing_file_name_on(name: &str, page: i32) -> String {
+    // (Both at once in the C++'s `arg`: a name with "%1" in it keeps it.)
+    if page > 0 { format!("{name} p. {page}") } else { format!("{name} (drawing)") }
 }
 
 /// A string value of a [`ValueMap`] ("" when missing or not text: `QVariant::toString()`).
