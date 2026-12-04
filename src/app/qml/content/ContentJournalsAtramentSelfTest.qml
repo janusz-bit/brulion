@@ -91,7 +91,9 @@ Item {
             return false
         for (let i = 0; i < c.blocks.count; ++i) {
             block.read(c.blocks.get(i))
-            if (Js.indexOf(block.plainText, needle) >= 0)
+            // (The block's whole text: plainText is cut at 80 characters with "…", and the sample
+            // today's last line, which the text is typed after, is longer since dd6b3c42e.)
+            if (Js.indexOf(block.editText, needle) >= 0)
                 return true
         }
         return false
