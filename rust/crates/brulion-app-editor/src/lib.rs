@@ -28,6 +28,7 @@
 pub mod blockmargin;
 pub mod blockmove;
 pub mod blocktext;
+pub mod clipboard;
 pub mod controller;
 pub mod dayclock;
 pub mod fake_host;
