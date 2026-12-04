@@ -1,5 +1,6 @@
 [package]
 name = "atrament-layout"
+workspace = "../../atrament"
 description = "Atrament's layout: the flexbox subset Brulion's UI uses, over a tree rebuilt every frame (docs/ATRAMENT.md D9) (a port of the C++ engine)"
 version.workspace = true
 edition.workspace = true

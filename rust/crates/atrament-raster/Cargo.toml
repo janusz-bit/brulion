@@ -1,5 +1,6 @@
 [package]
 name = "atrament-raster"
+workspace = "../../atrament"
 description = "Atrament's CPU reference renderer: a scene into premultiplied RGBA8 pixels (docs/ATRAMENT.md D6)"
 version.workspace = true
 edition.workspace = true

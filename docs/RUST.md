@@ -163,7 +163,7 @@ sanitizer job green; the build's time and the binaries' sizes recorded in docs/P
 
 ### Phase 0 as built (2026-12-04)
 
-What Phase 0 put in place, and the decisions taken on the way (P1–P15; each changes here first).
+What Phase 0 put in place, and the decisions taken on the way (P1–P18; each changes here first).
 
 * **The toolchain.** `flake.nix` builds the Rust `rust/rust-toolchain.toml` names from rust-overlay
   (pinned in `flake.lock`): the dev shell's and `packages.rust-toolchain` have every target
@@ -190,7 +190,9 @@ What Phase 0 put in place, and the decisions taken on the way (P1–P15; each ch
   `bridge/host.h`), `bridge::installRust()` (`bridge/runtime.h`) and the differential-test
   harness `tests/common/differential.h`. ctest `tst_bridge` checks all of it from C++.
 * **The first function in Rust:** `crypto::digest`, `crypto::digestSize` and `crypto::Hasher`
-  (SHA-256, SHA-512) are a facade over `brulion-crypto` (RustCrypto's `sha2` with `zeroize`);
+  (SHA-256, SHA-512) are a facade over `brulion-crypto` (RustCrypto's `sha2`; the crate ported
+  before the bridge, which keeps `sha2` 0.10 with its `hmac`/`hkdf`/`pbkdf2` 0.12 — 0.10 has no
+  `zeroize`, so a `Hasher`'s state is not wiped, as its documentation says);
   `tst_crypto_differential` ran BearSSL and Rust on tst_crypto's rows and 600 generated inputs
   before the facade replaced BearSSL's hashing, and keeps running them (BearSSL stays for HMAC,
   PBKDF2, HKDF and AES until the module moves). Every binary calls Rust at start:
@@ -213,6 +215,9 @@ What Phase 0 put in place, and the decisions taken on the way (P1–P15; each ch
 | P12 | **Android CI builds the bridge for all three ABIs** (NDK r27c's Clang for cxx's C++); the APK stays arm64-v8a, `nix build .#brulion-android-x86_64` the emulator's. | Every ABI proven without three Qt-for-Android downloads per run. |
 | P13 | **jiff without its time-zone database** for now (`default-features = false`, civil dates). | Reminders are local wall-clock time; zones come with the module that needs them (and their size is measured then). |
 | P14 | **cargo-deny's licenses, bans and sources fail a run; RustSec's advisories warn** (CI's lint job). | A new advisory appears without a change of ours; it must be seen, not block every stream. |
+| P16 | **Two Cargo workspaces** (2026-12-04, Phase 0 merged with the crates ported before the bridge and atrament-rs): `rust/` holds Brulion's crates (`members = ["crates/brulion-*"]`; 174 crates in its lock), `rust/atrament/` atrament-rs's (`members = ["../crates/atrament-*"]`, 353 crates). The atrament crates stay in `rust/crates/atrament-*` and name their root with `package.workspace = "../../atrament"`; Cargo runs for them in `rust/atrament` (their check scripts, CI's `atrament-rs` job, `atrament-rs-windows.yml`). `rust/atrament/deny.toml` is a link to `rust/deny.toml`: one policy. ctest runs Brulion's crates (`rust_<crate>`, clippy, fmt, deny over `rust/`), not atrament-rs; the Nix builds take `rust/` without atrament-rs (`nix/rust-sources.nix`). Phase 9, when a binary links atrament-rs, joins the two again. | Vendored, one lock was 575 MB of sources (77 MB compressed) — wgpu, winit, the `windows*` crates with their import libraries, AccessKit, zbus — for an app that links none of it: every Nix build (`importCargoLock`), the release's `rust-vendor` tarball (Flathub, distributions) and the Nix checks' compile would carry it. Apart: Brulion's 108 MB (18 MB compressed), atrament-rs's 468 MB (59 MB). Moving the crates into `rust/atrament/crates` would break their 30 paths to the repository's fonts, goldens and shaders (and every running stream's patches): `package.workspace` keeps them. |
+| P17 | **jiff is civil-only in `[workspace.dependencies]`** (`std`, `alloc`); the crates that need zones (`brulion-dates`, `-schedule`, `-markdown`, `-log`, `-comments`, `-vault`) name `tz-system`, `tzdb-zoneinfo`, `tzdb-bundle-platform` themselves. | Keeps P13 for the bridge, so for every binary, while the ported crates keep their zones: Cargo unifies features over the packages it builds, and the app builds only `brulion-bridge`'s. |
+| P18 | **clippy's `needless_range_loop` is allowed** in both workspaces (`[workspace.lints.clippy]`); clippy's other lints stay errors (`-D warnings`). | The ports follow their C++ line by line, where the loop's index names the position in a second array or in the result; Rust 1.100's clippy flagged ten such loops in crates ported before CI ran clippy. |
 | P15 | **Linux programs that link Rust lose Intel CET's mark (IBT, SHSTK)**: the linker marks a program only when every object is marked, and stable Rust has no option to mark its code (`-Zcf-protection` is unstable) nor a marked standard library. Windows keeps Control Flow Guard (`-Ccontrol-flow-guard=checks` for Rust's code) and `/CETCOMPAT`; ARM64's branch protection and every other hardening option are unaffected. Back when Rust stabilises `cf-protection` (and ships its standard library with it). | Forcing the mark (`-z force-ibt`) would be a lie the hardware could enforce one day: Rust's code has no `endbr64` at indirect-call targets. (Linux does not enforce user-space IBT today; the loss is the shadow stack glibc could turn on for a fully marked program.) |
 
 ### Phase 1 — the leaves (≈ 26 k lines)
@@ -299,7 +304,7 @@ pixels within the existing tolerance (2 levels per channel), `bench_atrament_*` 
 
 Atrament was paused on 2026-12-03 and **resumed for this port on 2026-12-04** (the user's choice of
 `atrament-rs` for the interface): it needs nothing from Phases 1–7 and runs beside them; it is a
-pure Cargo workspace member until Phase 9 links it.
+Cargo workspace of its own (`rust/atrament`, P16) until Phase 9 links it.
 
 **Gate:** the gallery from Rust on Wayland, X11, Windows, Android and the web, with input methods
 (Polish diacritics, Gboard's composition), touch and a screen reader on each.
@@ -552,8 +557,9 @@ the flake.
 
 ## The workspace
 
-`rust/` is one Cargo workspace (`rust/Cargo.toml`, members `crates/*`), its Rust pinned by
-`rust/rust-toolchain.toml` (the flake reads it through rust-overlay):
+`rust/` is Brulion's Cargo workspace (`rust/Cargo.toml`, members `crates/brulion-*`), its Rust
+pinned by `rust/rust-toolchain.toml` (the flake reads it through rust-overlay); atrament-rs's crates
+sit beside them in `rust/crates/atrament-*` but form a workspace of their own, `rust/atrament` (P16):
 
 | Crate | Holds |
 |---|---|
@@ -563,15 +569,15 @@ the flake.
 | `brulion-tr` | `tr!`: interface texts translated through the host's translator (R12) |
 | `brulion-host` | the traits the host lends the core — `Clock`, `Http`, `Spawner` — and test doubles (R7) |
 | `brulion-bridge` | every `#[cxx::bridge]`; the one static library a binary links (R9) |
-| `atrament-<part>` | `atrament-rs` (Phase 8): `base`, `scene`, `layout`, `text`, `raster`, `gpu`, `ui`, platforms |
+| `atrament-<part>` | `atrament-rs` (Phase 8): `base`, `scene`, `layout`, `text`, `raster`, `gpu`, `ui`, platforms — workspace `rust/atrament` (P16) |
 | `brulion-app-<area>` | the app's logic under the interface (Phase 7) |
 
 A Qt behaviour a second crate needs moves to the shared crate it belongs to (above) instead of
 being copied: copies drift (the 2026-12-04 consolidation found four that had drifted from Qt —
 see `brulion-qt`'s row).
 
-Every crate takes the workspace's package fields and lints (`[lints] workspace = true`); shared
-dependencies are pinned once in `[workspace.dependencies]`. A module's tests port its QtTest rows
+Every crate takes its workspace's package fields and lints (`[lints] workspace = true`); shared
+dependencies are pinned once in its `[workspace.dependencies]`. A module's tests port its QtTest rows
 as tables (the same Polish text, edge cases and malformed input), `insta` for snapshots,
 `proptest` for parsers.
 

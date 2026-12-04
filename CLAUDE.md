@@ -20,8 +20,9 @@ Read before changing code:
 * `docs/ATRAMENT.md` — Atrament, the own GPU-first UI framework replacing Qt Quick view by view
   (`src/atrament/`, no Qt outside its `qt/` host): its decisions, architecture and roadmap.
 * `docs/RUST.md` — the move of Brulion to Rust (incrementally, the interface on Atrament in Rust
-  at the end): decisions R1–R13, Phase 0's (P1–P15), the phases and Progress. The Cargo workspace
-  is `rust/`; its C++ half `src/core/bridge`. Rules below ("Rust while the move runs").
+  at the end): decisions R1–R13, Phase 0's (P1–P18), the phases and Progress. The Cargo workspace
+  is `rust/` (Brulion's crates; atrament-rs's crates are a workspace of their own, `rust/atrament`,
+  P16); its C++ half `src/core/bridge`. Rules below ("Rust while the move runs").
 * `docs/SYNC-ENCRYPTION.md` — end-to-end encrypted sync: formats, keys, decisions.
 * `docs/EXTENSIONS.md` — Luau extensions (scripting): the `brulion` API, extension pages, the sandbox.
   A change to `brulion` goes into its reference there and into the documentation notebook's "Extension
@@ -91,12 +92,15 @@ From docs/RUST.md ("Rules while the move runs"):
   platform crates and Atrament's GPU and platform layers, each block with `// SAFETY:` (R11).
   Interface texts in Rust go through `tr!` (crate `brulion-tr`); run `scripts/rust-tr.py` after
   adding one (R12). Shared dependency versions go into `rust/Cargo.toml`'s
-  `[workspace.dependencies]`; a new crate's license must pass `rust/deny.toml` (R13).
+  `[workspace.dependencies]` (atrament-rs's into `rust/atrament/Cargo.toml`'s); a new crate's
+  license must pass `rust/deny.toml` (R13).
 * Commands: CMake builds the Rust half through Cargo by itself (`cmake/BrulionRust.cmake`); ctest's
   `rust_*` entries run every crate's tests, clippy, rustfmt and cargo-deny
   (`scripts/dev-build.sh -t rust_`), or in `rust/` inside `nix develop`: `cargo test`, `cargo clippy
   --workspace --all-targets -- -D warnings`, `cargo fmt --all`, `cargo deny check licenses bans
-  sources`. Outside Nix, `scripts/rust-setup.sh [targets…]` installs the pinned Rust with rustup.
+  sources`. atrament-rs: the same commands in `rust/atrament` (ctest leaves it out; CI's
+  `atrament-rs` job and its crates' `check-*.sh` scripts run it). Outside Nix,
+  `scripts/rust-setup.sh [targets…]` installs the pinned Rust with rustup.
 
 ## Conventions
 

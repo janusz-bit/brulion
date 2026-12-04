@@ -1,0 +1,76 @@
+# atrament-rs, the interface framework (docs/RUST.md Phase 8; docs/ATRAMENT.md), as a workspace of
+# its own (docs/RUST.md P16): its crates stay in ../crates/atrament-* (their paths to the repository's
+# fonts, goldens and shaders unchanged) and name this root with `package.workspace`. Its lock
+# (wgpu, winit, AccessKit, the platforms' crates: ~400 crates) stays out of Brulion's own
+# (../Cargo.lock), which the Nix builds and the source release vendor, until Phase 9 links it.
+# Run Cargo here (`cd rust/atrament; cargo test`), or with `--manifest-path rust/atrament/Cargo.toml`.
+[workspace]
+resolver = "3"
+members = ["../crates/atrament-*"]
+
+[workspace.package]
+version = "0.36.8"
+edition = "2024"
+rust-version = "1.99"
+license = "AGPL-3.0-or-later"
+repository = "https://github.com/janusz-bit/brulion"
+publish = false
+
+# Versions shared by the crates: a crate names `foo = { workspace = true }`.
+[workspace.dependencies]
+unicode-general-category = "1.1"
+unicode-bidi = "0.3.18"
+bumpalo = { version = "3.19", features = ["collections", "boxed"] }
+png = "0.18"
+zune-jpeg = "0.5"
+zune-core = "0.5"
+image-webp = "0.2"
+bytemuck = { version = "1.24", features = ["derive"] }
+wide = "1.7"
+safe_arch = "1.2"
+harfrust = "0.16"
+read-fonts = "0.47"
+wgpu = "30"
+pollster = "0.4"
+# std's Instant natively, the page's performance.now() on the web (std's has no clock there).
+web-time = "1.1"
+# The web host (wasm32): the page's DOM and its promises.
+wasm-bindgen = "0.2.100"
+wasm-bindgen-futures = "0.4"
+js-sys = "0.3"
+web-sys = "0.3"
+accesskit = "0.25"
+accesskit_winit = "0.34"
+winit = "0.30"
+# The desktop's services over D-Bus (the portal's settings), blocking calls on zbus's async-io
+# executor — the runtime accesskit_unix already brings.
+# The winit host's clipboards: smithay-clipboard 0.7.2 is the last on winit's sctk 0.19 (0.7.3
+# brings sctk 0.20 beside it); x11-clipboard on winit's x11rb.
+smithay-clipboard = "=0.7.2"
+x11-clipboard = "0.9"
+wayland-client = "0.31"
+# The tests' virtual seat on a headless sway: a pointer and an input method.
+wayland-protocols-misc = { version = "0.3", features = ["client"] }
+wayland-protocols-wlr = { version = "0.3", features = ["client"] }
+# The winit host on Windows: the clipboard, ShellExecute, the registry and the system's parameters.
+clipboard-win = "5.4"
+windows-sys = "0.61"
+zbus = { version = "5", default-features = false, features = ["async-io", "blocking-api"] }
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+missing_debug_implementations = "warn"
+
+[workspace.lints.clippy]
+all = { level = "warn", priority = -1 }
+# Index loops stay where a port follows its C++ line by line (the loop's index also names the
+# position in a second array or in the result); Rust 1.100's clippy flags them.
+needless_range_loop = "allow"
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+panic = "abort"
+
+[profile.dev]
+panic = "abort"

@@ -29,7 +29,7 @@ clang=$bin/${target}28-clang
 upper=$(echo "$target" | tr 'a-z-' 'A-Z_')
 export PATH="$toolchain/bin:$PATH" CARGO_TARGET_DIR=$rust/target-cross
 export "CARGO_TARGET_${upper}_LINKER=$clang" "CC_${target//-/_}=$clang" "AR_${target//-/_}=$bin/llvm-ar"
-(cd "$rust" && cargo build -q --release -p atrament-winit --example android_gallery --target "$target")
+(cd "$rust/atrament" && cargo build -q --release -p atrament-winit --example android_gallery --target "$target")
 lib=$rust/target-cross/$target/release/examples/libandroid_gallery.so
 out=$rust/target-cross/apk
 mkdir -p "$out/stage/lib/$abi"

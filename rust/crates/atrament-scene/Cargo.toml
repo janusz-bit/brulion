@@ -1,5 +1,6 @@
 [package]
 name = "atrament-scene"
+workspace = "../../atrament"
 description = "Atrament's scene: a flat list of primitives a frame draws, the glyph atlas, vector paths, SVG icons and documents (docs/ATRAMENT.md D5)"
 version.workspace = true
 edition.workspace = true

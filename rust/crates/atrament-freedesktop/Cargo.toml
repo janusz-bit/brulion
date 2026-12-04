@@ -1,5 +1,6 @@
 [package]
 name = "atrament-freedesktop"
+workspace = "../../atrament"
 description = "Atrament on the Linux desktop (src/atrament/freedesktop, ported): xdg-open for a URL, the portal's appearance and title-bar layout over D-Bus — what the winit host asks of the desktop beside winit"
 version.workspace = true
 edition.workspace = true

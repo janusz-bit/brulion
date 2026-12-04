@@ -94,8 +94,8 @@ stdenv.mkDerivation (finalAttrs: {
         ../assets
         ../packaging
         ../3rdparty
-        # The Rust half (docs/RUST.md): the Cargo workspace CMake builds.
-        ../rust
+        # The Rust half (docs/RUST.md): the Cargo workspace CMake builds, without atrament-rs.
+        (import ./rust-sources.nix { inherit lib; })
         # Built into the core as a resource (src/core/extensions: the extensions reference).
         ../docs/EXTENSIONS.md
       ]

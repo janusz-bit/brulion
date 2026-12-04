@@ -2,8 +2,11 @@
 # crate: rust_<crate>), and the workspace's checks — clippy with warnings as errors, rustfmt,
 # cargo-deny's licenses, bans and sources (R13), the bridge's rules (R10, R11:
 # scripts/rust-bridge-check.py) and tr!'s texts in the catalogs (R12: scripts/rust-tr.py).
-# brulion-bridge has no Rust tests (its C++ half tests it: tst_bridge).
-file(GLOB _brulion_crates LIST_DIRECTORIES true CONFIGURE_DEPENDS "${BRULION_RUST_DIR}/crates/*")
+# brulion-bridge has no Rust tests (its C++ half tests it: tst_bridge). The workspace is Brulion's
+# crates (rust/crates/brulion-*); atrament-rs (rust/atrament, rust/crates/atrament-*) is a workspace of
+# its own that no binary links yet (docs/RUST.md P16): CI's atrament-rs job and its crates' own
+# scripts (the windows, the GPU, the input methods) test it, not ctest.
+file(GLOB _brulion_crates LIST_DIRECTORIES true CONFIGURE_DEPENDS "${BRULION_RUST_DIR}/crates/brulion-*")
 list(SORT _brulion_crates)
 foreach(_dir IN LISTS _brulion_crates)
     get_filename_component(_crate "${_dir}" NAME)

@@ -1,5 +1,6 @@
 [package]
 name = "atrament-base"
+workspace = "../../atrament"
 description = "Atrament's base: geometry, colours, the coverage rasterizer, hashing, the frame arena (docs/ATRAMENT.md, docs/RUST.md Phase 8)"
 version.workspace = true
 edition.workspace = true

@@ -42,3 +42,15 @@ allow-registry = ["https://github.com/rust-lang/crates.io-index"]
 [advisories]
 # RustSec's database (CI's lint job fetches it); a yanked crate is an error there too.
 yanked = "deny"
+# Unmaintained crates with no maintained release to move to, all in atrament-rs's lock (rust/atrament,
+# docs/RUST.md P16), none in Brulion's. Each is looked at again when what brings it moves on.
+ignore = [
+    # ttf-parser: winit 0.30's window decorations on Wayland (sctk-adwaita → ab_glyph). Draws only
+    # the title bar's text from the system's fonts; goes when winit leaves sctk-adwaita 0.10.
+    { id = "RUSTSEC-2026-0192", reason = "winit 0.30 (sctk-adwaita); no maintained release" },
+    # zbus_names, zvariant, zvariant_derive: merged into zbus 6; AccessKit 0.25's AT-SPI and our
+    # portal settings (atrament-freedesktop) are on zbus 5 until AccessKit moves.
+    { id = "RUSTSEC-2026-0370", reason = "zbus 5 under AccessKit's AT-SPI; merged into zbus 6" },
+    { id = "RUSTSEC-2026-0371", reason = "zbus 5 under AccessKit's AT-SPI; merged into zbus 6" },
+    { id = "RUSTSEC-2026-0372", reason = "zbus 5 under AccessKit's AT-SPI; merged into zbus 6" },
+]

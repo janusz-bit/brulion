@@ -742,12 +742,21 @@ pub(super) fn well_formed(svg: &str) -> Option<(Vec<String>, Vec<String>)> {
                 elements.push(String::from_utf8_lossy(e.name().as_ref()).into_owned());
                 for a in e.attributes() {
                     let a = a.ok()?;
-                    a.unescape_value().ok()?;
+                    a.normalized_value(quick_xml::XmlVersion::Implicit1_0)
+                        .ok()?;
                     attributes.push(String::from_utf8_lossy(a.key.as_ref()).into_owned());
                 }
             }
             Ok(Event::Text(t)) => {
-                t.unescape().ok()?;
+                t.decode().ok()?;
+            }
+            // An entity reference: a character's, or one of XML's five.
+            Ok(Event::GeneralRef(r)) => {
+                if !r.is_char_ref() {
+                    quick_xml::escape::resolve_predefined_entity(&r.decode().ok()?)?;
+                } else {
+                    r.resolve_char_ref().ok()??;
+                }
             }
             Ok(Event::Eof) => break,
             Ok(_) => {}

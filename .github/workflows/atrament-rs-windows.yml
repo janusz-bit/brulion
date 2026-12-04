@@ -20,7 +20,7 @@ jobs:
     defaults:
       run:
         shell: pwsh
-        working-directory: rust
+        working-directory: rust/atrament
     env:
       CARGO_TERM_COLOR: always
       CARGO_INCREMENTAL: 0
@@ -39,8 +39,8 @@ jobs:
           path: |
             ~/.cargo/registry
             ~/.cargo/git
-            rust/target
-          key: atrament-rs-windows-${{ hashFiles('rust/Cargo.lock') }}
+            rust/atrament/target
+          key: atrament-rs-windows-${{ hashFiles('rust/atrament/Cargo.lock') }}
           restore-keys: atrament-rs-windows-
       - name: The framework's tests
         run: >

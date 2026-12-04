@@ -42,7 +42,7 @@ trap cleanup EXIT
 pids+=($!)
 for _ in $(seq 1 200); do [ -s "$work/display" ] && break; sleep 0.05; done
 export DISPLAY=:$(cat "$work/display")
-cd "$rust"
+cd "$rust/atrament"  # the atrament-rs workspace (docs/RUST.md P16)
 target=x86_64-pc-windows-gnu
 echo "1. the framework's tests under Wine:"
 cargo test -q --target $target -p atrament-base -p atrament-scene -p atrament-raster -p atrament-layout \

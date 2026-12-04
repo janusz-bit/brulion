@@ -1,5 +1,6 @@
 [package]
 name = "atrament-winit"
+workspace = "../../atrament"
 description = "Atrament on winit (docs/RUST.md Phase 8): the desktop host — an App's windows on winit (Wayland, X11), frames presented through wgpu, input and the input method (winit's Ime) translated, AccessKit's adapter (AT-SPI) fed with the semantic tree"
 version.workspace = true
 edition.workspace = true

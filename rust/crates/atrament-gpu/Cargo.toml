@@ -1,5 +1,6 @@
 [package]
 name = "atrament-gpu"
+workspace = "../../atrament"
 description = "Atrament's GPU renderer on wgpu: a scene as instanced draws of five shader kinds (docs/ATRAMENT.md D5, \"The GPU renderer\"), the shaders atrament.wgsl"
 version.workspace = true
 edition.workspace = true
