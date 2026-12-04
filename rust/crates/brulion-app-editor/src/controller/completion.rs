@@ -119,7 +119,7 @@ impl PageController {
             return CommandResult::read_only();
         }
         let mut out = CommandResult {
-            cursor: self.cursor,
+            cursor: self.cursor_position(),
             row,
             ..CommandResult::default()
         };
@@ -201,6 +201,7 @@ impl PageController {
                 let updated = format!("{}{r}{}", &edit[..from], &edit[to..]);
                 if self.editing_row() == row {
                     self.cursor = cursor_at as isize;
+                    self.cursor_text = updated.clone();
                 }
                 let uid = self.uid_at(row);
                 self.set_edit_of(uid, &updated);
@@ -241,6 +242,7 @@ impl PageController {
         let updated = format!("{}{replacement}{}", &edit[..from], &edit[to..]);
         if self.editing_row() == row {
             self.cursor = cursor_after as isize;
+            self.cursor_text = updated.clone();
         }
         let uid = self.uid_at(row);
         self.set_edit_of(uid, &updated);
@@ -272,7 +274,7 @@ impl PageController {
             return CommandResult::read_only();
         }
         let mut out = CommandResult {
-            cursor: self.cursor,
+            cursor: self.cursor_position(),
             row,
             ..CommandResult::default()
         };
@@ -479,7 +481,7 @@ impl PageController {
         }
         self.sync_model();
         out.row = focus.row;
-        out.cursor = self.cursor;
+        out.cursor = self.cursor_position();
         out.action = action;
         out
     }
@@ -507,7 +509,7 @@ impl PageController {
             return out;
         }
         let mut out = CommandResult {
-            cursor: self.cursor,
+            cursor: self.cursor_position(),
             row,
             ..CommandResult::default()
         };
@@ -534,7 +536,7 @@ impl PageController {
             }
             self.sync_model();
             out.row = focus.row;
-            out.cursor = self.cursor;
+            out.cursor = self.cursor_position();
             return out;
         }
         // Blocks: in place of the block when nothing else is in it, else after it; the caret at
@@ -567,7 +569,7 @@ impl PageController {
         self.set_focus(&focus, true);
         self.sync_model();
         out.row = focus.row;
-        out.cursor = self.cursor;
+        out.cursor = self.cursor_position();
         out
     }
 }

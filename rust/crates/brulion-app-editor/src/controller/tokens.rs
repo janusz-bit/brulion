@@ -601,8 +601,8 @@ impl PageController {
         }
         // The caret at the end of the edited text stays after what was written, with a space
         // after it (not saved while nothing follows it: remember_editor_space()).
-        let caret_at_end =
-            self.editing_row() == row && self.cursor >= self.edit_text_at(row).len() as isize;
+        let caret_at_end = self.editing_row() == row
+            && self.cursor_in_current() >= self.edit_text_at(row).len() as isize;
         let mut tail = String::new();
         for written in [&token, &rule_token] {
             if !caret_at_end || written.is_empty() {
@@ -805,10 +805,11 @@ impl PageController {
             return false;
         }
         let mut caret: isize = -2;
-        if self.editing_row() == row && self.cursor >= 0 {
+        let cursor = self.cursor_in_current();
+        if self.editing_row() == row && cursor >= 0 {
             let offset = self.model.shape_at(row as usize).edit_offset as isize;
             // (Inside the token: after it.) The text after the caret that the edit left as it was.
-            let at = (self.cursor + offset).max(if self.cursor + offset > from { to } else { 0 });
+            let at = (cursor + offset).max(if cursor + offset > from { to } else { 0 });
             let common = super::common_suffix(&body, &edited, usize::MAX) as isize;
             if at >= from {
                 caret = (edited.len() as isize - (body.len() as isize - at).min(common) - offset)

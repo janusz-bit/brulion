@@ -1689,7 +1689,6 @@ fn task_status_keeps_the_caret() {
 fn task_clock_and_dependencies() {
     let content = "- [ ] Rodzic\n  - [x] jeden\n  - [ ] dwa\n- [ ] Czeka\n";
     let mut f = Fixture::new(content);
-    f.host.set_task_index(true); // (the C++ fake always has its index)
     assert!(
         f.html(0).replace("&nbsp;", " ").contains(" 1/2 "),
         "{}",

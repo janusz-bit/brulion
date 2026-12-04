@@ -12,8 +12,7 @@
 //!   else the path without `.md`; "" for a page that is not there) unless a test sets one
 //!   ([`FakeEditorHost::set_link_target`]), link parts are unknown unless set
 //!   ([`FakeEditorHost::set_link_part`]), the task questions of the index are answered from the
-//!   files only after [`FakeEditorHost::set_task_index`] (the C++ fake always has its index;
-//!   `taskRelations` gives `isTask`, `id` and `blocked` only), page icons are read from
+//!   files (`taskRelations` gives `isTask`, `id` and `blocked` only), page icons are read from
 //!   the target note's properties, property keys and values are counted from the files, and the
 //!   host runs no queries ([`EditorHost::queries_available`] is false; task statuses of other
 //!   files are written).
@@ -30,8 +29,8 @@ use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use brulion_markdown::{
-    BlockKind, LinkPartTarget, MacroSpan, MacroView, MacroViewState, PageIcon, StatusLogOptions, TagStyle,
-    TaskDependencyView, TaskStatus, Value,
+    BlockKind, LinkPartTarget, MacroSpan, MacroView, MacroViewState, PageIcon, StatusLogOptions,
+    TagStyle, TaskStatus, Value,
 };
 use jiff::civil::DateTime;
 use jiff::tz::TimeZone;
@@ -98,7 +97,10 @@ pub struct FakeEditorHost {
     render_calls: Cell<usize>,
     time_zone: TimeZone,
     /// The token, link and task stream's controls (navigations counted, the index's answers).
-    index: IndexControls,
+    controls: IndexControls,
+    /// The index the C++ fake keeps (`currentIndex()`): what it indexed, its version and the log
+    /// of what each version changed.
+    index: RefCell<FakeIndex>,
 }
 
 /// What the C++ fake's real `VaultIndex` answers that the tests give as plain data, and the
@@ -106,9 +108,17 @@ pub struct FakeEditorHost {
 #[derive(Debug, Default)]
 struct IndexControls {
     navigations: Cell<usize>,
-    task_index: Cell<bool>,
     link_targets: RefCell<HashMap<String, String>>,
     link_parts: RefCell<HashMap<(String, usize), LinkPartTarget>>,
+}
+
+#[derive(Debug, Default)]
+struct FakeIndex {
+    files: BTreeMap<String, String>,
+    assets: BTreeSet<String>,
+    version: i64,
+    /// (version, notes changed, names changed)
+    log: Vec<(i64, BTreeSet<String>, bool)>,
 }
 
 impl Default for FakeEditorHost {
@@ -190,7 +200,8 @@ impl FakeEditorHost {
             open_editors: RefCell::new(Vec::new()),
             render_calls: Cell::new(0),
             time_zone: TimeZone::UTC,
-            index: IndexControls::default(),
+            controls: IndexControls::default(),
+            index: RefCell::new(FakeIndex::default()),
         }
     }
 
@@ -218,19 +229,25 @@ impl FakeEditorHost {
     // --- Test controls ----------------------------------------------------------------------------
 
     pub fn set_file(&self, path: &str, content: &str) {
-        self.files.borrow_mut().insert(path.to_owned(), content.to_owned());
+        self.files
+            .borrow_mut()
+            .insert(path.to_owned(), content.to_owned());
         self.files_changed(false);
     }
 
     /// A text asset (a drawing's SVG, a CSV) at `path`.
     pub fn set_text_asset(&self, path: &str, content: &str) {
-        self.assets.borrow_mut().insert(path.to_owned(), content.as_bytes().to_vec());
+        self.assets
+            .borrow_mut()
+            .insert(path.to_owned(), content.as_bytes().to_vec());
         self.files_changed(false);
     }
 
     /// An asset rewritten (a drawing saved again): the editors' embeds load it again.
     pub fn overwrite_text_asset(&self, path: &str, content: &str) {
-        self.assets.borrow_mut().insert(path.to_owned(), content.as_bytes().to_vec());
+        self.assets
+            .borrow_mut()
+            .insert(path.to_owned(), content.as_bytes().to_vec());
         self.emit(HostEvent::FileChanged(path.to_owned()));
         self.files_changed(true);
     }
@@ -238,7 +255,9 @@ impl FakeEditorHost {
     /// Another program writes the file (after the host's own writes).
     pub fn external_write(&self, path: &str, content: &str) {
         self.complete_all_writes();
-        self.files.borrow_mut().insert(path.to_owned(), content.to_owned());
+        self.files
+            .borrow_mut()
+            .insert(path.to_owned(), content.to_owned());
         self.emit(HostEvent::FileChanged(path.to_owned()));
         self.files_changed(true);
     }
@@ -292,7 +311,11 @@ impl FakeEditorHost {
     }
 
     pub fn pending_write_text(&self, index: usize) -> String {
-        self.pending_writes.borrow().get(index).map(|w| w.content.clone()).unwrap_or_default()
+        self.pending_writes
+            .borrow()
+            .get(index)
+            .map(|w| w.content.clone())
+            .unwrap_or_default()
     }
 
     /// Complete `count` deferred writes (`None`: all): their results wait for the editors
@@ -302,7 +325,11 @@ impl FakeEditorHost {
         while left > 0 {
             let Some(w) = ({
                 let mut p = self.pending_writes.borrow_mut();
-                if p.is_empty() { None } else { Some(p.remove(0)) }
+                if p.is_empty() {
+                    None
+                } else {
+                    Some(p.remove(0))
+                }
             }) else {
                 break;
             };
@@ -330,7 +357,9 @@ impl FakeEditorHost {
         if self.fail_writes.get() {
             return WriteResult::Failed;
         }
-        self.files.borrow_mut().insert(path.to_owned(), content.to_owned());
+        self.files
+            .borrow_mut()
+            .insert(path.to_owned(), content.to_owned());
         self.write_count.set(self.write_count.get() + 1);
         self.written.borrow_mut().push(path.to_owned());
         self.files_changed(true);
@@ -348,26 +377,26 @@ impl FakeEditorHost {
 
     /// How many times [`EditorHost::navigate`] was called (the `navigated` signal's count).
     pub fn navigation_count(&self) -> usize {
-        self.index.navigations.get()
-    }
-
-    /// The host answers what tasks show of other notes ([`EditorHost::has_task_index`]): the
-    /// task questions are answered from the files (the C++ fake: always, from its index).
-    pub fn set_task_index(&self, on: bool) {
-        self.index.task_index.set(on);
+        self.controls.navigations.get()
     }
 
     /// The index's shortest link target of `path` (`VaultIndex::linkTarget`, which the fake does
     /// not compute: by default the title when it resolves to the page, else the path without
     /// `.md`, and "" for a page that is not there).
     pub fn set_link_target(&self, path: &str, target: &str) {
-        self.index.link_targets.borrow_mut().insert(path.to_owned(), target.to_owned());
+        self.controls
+            .link_targets
+            .borrow_mut()
+            .insert(path.to_owned(), target.to_owned());
     }
 
     /// What part `part` of the link target `target` opens (`VaultIndex::resolveLinkPart`, not
     /// computed by the fake: unknown parts are `None`).
     pub fn set_link_part(&self, target: &str, part: usize, opens: LinkPartTarget) {
-        self.index.link_parts.borrow_mut().insert((target.to_owned(), part), opens);
+        self.controls
+            .link_parts
+            .borrow_mut()
+            .insert((target.to_owned(), part), opens);
     }
 
     /// The tasks of the notebook's notes in path order: (path, block line, task).
@@ -386,7 +415,10 @@ impl FakeEditorHost {
         out
     }
 
-    fn first_task(&self, id: &str) -> Option<(String, usize, std::sync::Arc<brulion_markdown::Task>)> {
+    fn first_task(
+        &self,
+        id: &str,
+    ) -> Option<(String, usize, std::sync::Arc<brulion_markdown::Task>)> {
         if id.is_empty() {
             return None;
         }
@@ -415,7 +447,11 @@ impl FakeEditorHost {
     }
 
     pub fn add_input_rule(&self, from: &str, to: &str, word: bool) {
-        self.input_rules.borrow_mut().push(InputRule { r#match: from.into(), replace: to.into(), word });
+        self.input_rules.borrow_mut().push(InputRule {
+            r#match: from.into(),
+            replace: to.into(),
+            word,
+        });
     }
 
     pub fn clear_input_rules(&self) {
@@ -424,7 +460,14 @@ impl FakeEditorHost {
 
     pub fn set_tag_style(&self, tag: &str, tint: &str, fill: bool, bar: bool) {
         let key = brulion_util::unicode::nfc(tag).to_lowercase();
-        self.tag_styles.borrow_mut().insert(key, TagStyle { tint: tint.into(), fill, bar });
+        self.tag_styles.borrow_mut().insert(
+            key,
+            TagStyle {
+                tint: tint.into(),
+                fill,
+                bar,
+            },
+        );
         self.emit(HostEvent::TagStylesChanged);
     }
 
@@ -436,7 +479,9 @@ impl FakeEditorHost {
     /// and says so (`macrosChanged`).
     pub fn set_macro_view(&self, macro_name: &str, view: MacroView) {
         self.macros_on.set(true);
-        self.macro_views.borrow_mut().insert(macro_name.to_owned(), view);
+        self.macro_views
+            .borrow_mut()
+            .insert(macro_name.to_owned(), view);
         self.emit(HostEvent::MacrosChanged);
     }
 
@@ -449,7 +494,9 @@ impl FakeEditorHost {
     }
 
     pub fn set_template_variable(&self, variable: &str, text: &str) {
-        self.variables.borrow_mut().insert(variable.to_owned(), text.to_owned());
+        self.variables
+            .borrow_mut()
+            .insert(variable.to_owned(), text.to_owned());
     }
 
     pub fn discarded_imports(&self) -> Vec<String> {
@@ -473,7 +520,9 @@ impl FakeEditorHost {
     }
 
     pub fn set_web_picture(&self, url: &str, data: &[u8]) {
-        self.web_sources.borrow_mut().insert(url.to_owned(), data.to_vec());
+        self.web_sources
+            .borrow_mut()
+            .insert(url.to_owned(), data.to_vec());
     }
 
     pub fn set_web_pictures_shown(&self, shown: bool) {
@@ -493,13 +542,24 @@ impl FakeEditorHost {
     pub fn complete_fetches(&self) {
         let fetches = std::mem::take(&mut *self.web_in_flight.borrow_mut());
         for (url, fetch) in fetches {
-            let data = self.web_sources.borrow().get(&url).cloned().unwrap_or_default();
+            let data = self
+                .web_sources
+                .borrow()
+                .get(&url)
+                .cloned()
+                .unwrap_or_default();
             let format = brulion_webpicture::sniff_format(&data);
             if format.is_empty() {
-                self.web_states.borrow_mut().insert(url.clone(), "failed".into());
+                self.web_states
+                    .borrow_mut()
+                    .insert(url.clone(), "failed".into());
             } else {
-                self.web_states.borrow_mut().insert(url.clone(), "ready".into());
-                self.web_files.borrow_mut().insert(url.clone(), format!("webcache:{fetch}.{format}"));
+                self.web_states
+                    .borrow_mut()
+                    .insert(url.clone(), "ready".into());
+                self.web_files
+                    .borrow_mut()
+                    .insert(url.clone(), format!("webcache:{fetch}.{format}"));
             }
             self.emit(HostEvent::WebPictureChanged(url));
         }
@@ -510,7 +570,9 @@ impl FakeEditorHost {
     }
 
     pub fn set_pdf_thumbnail(&self, path: &str, thumbnail: PdfThumbnail) {
-        self.pdf_thumbnails.borrow_mut().insert(path.to_owned(), thumbnail);
+        self.pdf_thumbnails
+            .borrow_mut()
+            .insert(path.to_owned(), thumbnail);
         self.emit(HostEvent::PdfThumbnailChanged(path.to_owned()));
     }
 
@@ -541,13 +603,58 @@ impl FakeEditorHost {
     pub const DOCUMENT_PATH: &'static str = "Podróże/Wyjazd w Tatry.md";
 
     fn parse(&self, path: &str, content: &str) -> brulion_markdown::ParsedNote {
-        brulion_markdown::parse_note(path, content, &brulion_markdown::VaultConfig::default(), &self.time_zone)
+        brulion_markdown::parse_note(
+            path,
+            content,
+            &brulion_markdown::VaultConfig::default(),
+            &self.time_zone,
+        )
+    }
+
+    /// The index brought up to date with the files (`currentIndex()`): one version for what
+    /// changed since the last look.
+    fn update_index(&self) {
+        let files = self.files.borrow();
+        let assets: BTreeSet<String> = self.assets.borrow().keys().cloned().collect();
+        let mut index = self.index.borrow_mut();
+        let mut notes = BTreeSet::new();
+        let mut names = false;
+        for (path, content) in files.iter() {
+            match index.files.get(path) {
+                Some(old) if old == content => {}
+                Some(old) => {
+                    notes.insert(path.clone());
+                    names = names || (is_md(path) && aliases_of(old) != aliases_of(content));
+                }
+                None => {
+                    notes.insert(path.clone());
+                    names = true;
+                }
+            }
+        }
+        for path in index.files.keys() {
+            if !files.contains_key(path) {
+                notes.insert(path.clone());
+                names = true;
+            }
+        }
+        names = names || assets != index.assets;
+        if notes.is_empty() && !names {
+            return;
+        }
+        index.version += 1;
+        let version = index.version;
+        index.log.push((version, notes, names));
+        index.files = files.clone();
+        index.assets = assets;
     }
 
     fn clock(&self) -> DateTime {
         let now = self.now.borrow();
         if let Some(spec) = brulion_dates::parse_date_spec(&now) {
-            return spec.date.to_datetime(spec.time.unwrap_or(jiff::civil::Time::midnight()));
+            return spec
+                .date
+                .to_datetime(spec.time.unwrap_or(jiff::civil::Time::midnight()));
         }
         DateTime::constant(2026, 10, 14, 9, 0, 0, 0)
     }
@@ -564,7 +671,9 @@ impl EditorHost for FakeEditorHost {
         if self.fail_writes.get() {
             return false;
         }
-        self.files.borrow_mut().insert(path.to_owned(), content.to_owned());
+        self.files
+            .borrow_mut()
+            .insert(path.to_owned(), content.to_owned());
         self.write_count.set(self.write_count.get() + 1);
         self.written.borrow_mut().push(path.to_owned());
         self.files_changed(true);
@@ -620,11 +729,27 @@ impl EditorHost for FakeEditorHost {
             }
             let title = brulion_util::paths::page_title(path).to_owned();
             let folder = brulion_util::paths::dirname(path).to_owned();
-            let name = if key.contains('/') { brulion_util::paths::strip_markdown_extension(path) } else { &title };
+            let name = if key.contains('/') {
+                brulion_util::paths::strip_markdown_extension(path)
+            } else {
+                &title
+            };
             let folded = brulion_text::fold_key(name);
-            let rank = if key.is_empty() { 1 } else { match_rank(&folded, &key) };
+            let rank = if key.is_empty() {
+                1
+            } else {
+                match_rank(&folded, &key)
+            };
             if rank >= 0 {
-                hits.push((rank, PageSuggestion { path: path.clone(), title: title.clone(), alias: None, folder: folder.clone() }));
+                hits.push((
+                    rank,
+                    PageSuggestion {
+                        path: path.clone(),
+                        title: title.clone(),
+                        alias: None,
+                        folder: folder.clone(),
+                    },
+                ));
             }
             if key.is_empty() {
                 continue;
@@ -634,7 +759,12 @@ impl EditorHost for FakeEditorHost {
                 if rank >= 0 {
                     hits.push((
                         rank,
-                        PageSuggestion { path: path.clone(), title: title.clone(), alias: Some(alias), folder: folder.clone() },
+                        PageSuggestion {
+                            path: path.clone(),
+                            title: title.clone(),
+                            alias: Some(alias),
+                            folder: folder.clone(),
+                        },
                     ));
                 }
             }
@@ -654,7 +784,10 @@ impl EditorHost for FakeEditorHost {
             let note = self.parse(path, content);
             for b in &note.blocks {
                 let text = b.text.as_str();
-                if b.kind == BlockKind::Frontmatter || text.trim().is_empty() || b.kind == BlockKind::Code {
+                if b.kind == BlockKind::Frontmatter
+                    || text.trim().is_empty()
+                    || b.kind == BlockKind::Code
+                {
                     continue;
                 }
                 if !key.is_empty() && !brulion_text::fold_key(text).contains(&key) {
@@ -709,7 +842,9 @@ impl EditorHost for FakeEditorHost {
         tags.sort_by(|a, b| {
             let pa = brulion_text::fold_key(&a.0).starts_with(&key);
             let pb = brulion_text::fold_key(&b.0).starts_with(&key);
-            pb.cmp(&pa).then(b.1.cmp(&a.1)).then_with(|| brulion_util::strings::utf16_cmp(&a.0, &b.0))
+            pb.cmp(&pa)
+                .then(b.1.cmp(&a.1))
+                .then_with(|| brulion_util::strings::utf16_cmp(&a.0, &b.0))
         });
         let tag_key = |name: &str| brulion_util::unicode::nfc(name).to_lowercase();
         let mut out = Vec::new();
@@ -727,7 +862,12 @@ impl EditorHost for FakeEditorHost {
                 )
             });
             seen.insert(tag_key(&tag));
-            out.push(TagSuggestion { tag, count, kind: "tag".into(), page });
+            out.push(TagSuggestion {
+                tag,
+                count,
+                kind: "tag".into(),
+                page,
+            });
         }
         for p in self.suggest_pages(prefix, limit) {
             if out.len() >= limit {
@@ -739,7 +879,12 @@ impl EditorHost for FakeEditorHost {
                 continue;
             }
             seen.insert(name_key);
-            out.push(TagSuggestion { tag: name, count: 0, kind: "page".into(), page: Some((p.path, p.title, p.folder)) });
+            out.push(TagSuggestion {
+                tag: name,
+                count: 0,
+                kind: "page".into(),
+                page: Some((p.path, p.title, p.folder)),
+            });
         }
         out
     }
@@ -754,7 +899,10 @@ impl EditorHost for FakeEditorHost {
                 let entry = counts.entry(p.key.clone()).or_default();
                 entry.0 += 1;
                 if !p.empty {
-                    *entry.1.entry(brulion_markdown::property_type_name(p.kind).to_owned()).or_insert(0) += 1;
+                    *entry
+                        .1
+                        .entry(brulion_markdown::property_type_name(p.kind).to_owned())
+                        .or_insert(0) += 1;
                 }
             }
         }
@@ -763,10 +911,14 @@ impl EditorHost for FakeEditorHost {
             .map(|(key, (count, types))| PropertyKeyInfo {
                 key,
                 count,
-                type_name: types.into_iter().max_by_key(|t| t.1).map(|t| t.0).unwrap_or_default(),
+                type_name: types
+                    .into_iter()
+                    .max_by_key(|t| t.1)
+                    .map(|t| t.0)
+                    .unwrap_or_default(),
             })
             .collect();
-        out.sort_by(|a, b| b.count.cmp(&a.count));
+        out.sort_by_key(|k| std::cmp::Reverse(k.count));
         out
     }
 
@@ -781,7 +933,11 @@ impl EditorHost for FakeEditorHost {
                 if p.key.to_lowercase() != lower || p.empty {
                     continue;
                 }
-                let values = if p.items.is_empty() { vec![p.text.clone()] } else { p.items.clone() };
+                let values = if p.items.is_empty() {
+                    vec![p.text.clone()]
+                } else {
+                    p.items.clone()
+                };
                 for v in values {
                     *counts.entry(v).or_insert(0) += 1;
                 }
@@ -798,8 +954,8 @@ impl EditorHost for FakeEditorHost {
                 contains.push(PropertyValueCount { value, count });
             }
         }
-        starts.sort_by(|a, b| b.count.cmp(&a.count));
-        contains.sort_by(|a, b| b.count.cmp(&a.count));
+        starts.sort_by_key(|k| std::cmp::Reverse(k.count));
+        contains.sort_by_key(|k| std::cmp::Reverse(k.count));
         starts.into_iter().chain(contains).take(limit).collect()
     }
 
@@ -841,7 +997,7 @@ impl EditorHost for FakeEditorHost {
     }
 
     fn link_target(&self, path: &str, from_path: &str) -> String {
-        if let Some(target) = self.index.link_targets.borrow().get(path) {
+        if let Some(target) = self.controls.link_targets.borrow().get(path) {
             return target.clone();
         }
         if !self.files.borrow().contains_key(path) {
@@ -849,18 +1005,28 @@ impl EditorHost for FakeEditorHost {
         }
         let stem = brulion_util::paths::strip_markdown_extension(path);
         let title = brulion_util::paths::page_title(path);
-        if self.resolve_link(title, from_path) == path { title.to_owned() } else { stem.to_owned() }
+        if self.resolve_link(title, from_path) == path {
+            title.to_owned()
+        } else {
+            stem.to_owned()
+        }
     }
 
     fn link_part(&self, target: &str, part: usize, _from_path: &str) -> Option<LinkPartTarget> {
-        self.index.link_parts.borrow().get(&(target.to_owned(), part)).cloned()
+        self.controls
+            .link_parts
+            .borrow()
+            .get(&(target.to_owned(), part))
+            .cloned()
     }
 
     fn page_icon(&self, path: &str) -> PageIcon {
         if !is_md(path) {
             return PageIcon::default();
         }
-        let Some(content) = self.files.borrow().get(path).cloned() else { return PageIcon::default() };
+        let Some(content) = self.files.borrow().get(path).cloned() else {
+            return PageIcon::default();
+        };
         brulion_markdown::page_look(&self.parse(path, &content).properties).icon
     }
 
@@ -878,7 +1044,9 @@ impl EditorHost for FakeEditorHost {
     }
 
     fn linked_block_text(&self, path: &str, block_id: &str) -> String {
-        let Some(content) = self.files.borrow().get(path).cloned() else { return String::new() };
+        let Some(content) = self.files.borrow().get(path).cloned() else {
+            return String::new();
+        };
         if !is_md(path) {
             return String::new();
         }
@@ -894,13 +1062,18 @@ impl EditorHost for FakeEditorHost {
             return false;
         }
         self.files.borrow().iter().any(|(path, content)| {
-            is_md(path) && content.contains(block_id) && self.parse(path, content).block_ids.contains_key(block_id)
+            is_md(path)
+                && content.contains(block_id)
+                && self.parse(path, content).block_ids.contains_key(block_id)
         })
     }
 
     fn ensure_block_id(&self, path: &str, line: usize) -> String {
-        let Some(content) = self.files.borrow().get(path).cloned() else { return String::new() };
-        let res = brulion_markdown::ensure_block_id_with(&content, line, |id| self.block_id_taken(id));
+        let Some(content) = self.files.borrow().get(path).cloned() else {
+            return String::new();
+        };
+        let res =
+            brulion_markdown::ensure_block_id_with(&content, line, |id| self.block_id_taken(id));
         if !res.id.is_empty() && res.content != content {
             self.files.borrow_mut().insert(path.to_owned(), res.content);
             self.emit(HostEvent::FileChanged(path.to_owned()));
@@ -914,7 +1087,10 @@ impl EditorHost for FakeEditorHost {
             .borrow()
             .keys()
             .filter(|p| p.starts_with("templates/") && is_md(p))
-            .map(|p| TemplateInfo { path: p.clone(), title: brulion_util::paths::page_title(p).to_owned() })
+            .map(|p| TemplateInfo {
+                path: p.clone(),
+                title: brulion_util::paths::page_title(p).to_owned(),
+            })
             .collect()
     }
 
@@ -922,26 +1098,22 @@ impl EditorHost for FakeEditorHost {
         self.task_status_history.get()
     }
 
-    fn has_task_index(&self) -> bool {
-        self.index.task_index.get()
-    }
-
-    fn task_dependency(&self, id: &str) -> Option<TaskDependencyView> {
-        let (_, _, t) = self.first_task(id)?;
-        Some(TaskDependencyView { text: t.text.clone(), open: !closed(t.status) })
-    }
-
     fn has_task_id(&self, id: &str) -> bool {
         self.first_task(id).is_some()
     }
 
     fn first_task_with_id(&self, id: &str) -> Option<TaskPlace> {
-        self.first_task(id).map(|(path, line, _)| TaskPlace { path, line })
+        self.first_task(id)
+            .map(|(path, line, _)| TaskPlace { path, line })
     }
 
     fn running_clock_paths(&self) -> Vec<String> {
-        let mut out: Vec<String> =
-            self.all_tasks().into_iter().filter(|(_, _, t)| t.clock_start.is_some()).map(|(p, _, _)| p).collect();
+        let mut out: Vec<String> = self
+            .all_tasks()
+            .into_iter()
+            .filter(|(_, _, t)| t.clock_start.is_some())
+            .map(|(p, _, _)| p)
+            .collect();
         out.dedup();
         out
     }
@@ -949,13 +1121,20 @@ impl EditorHost for FakeEditorHost {
     /// Only `isTask`, `id` and `blocked` (a task it waits for is open) of the C++'s map.
     fn task_relations(&self, path: &str, line: usize) -> ValueMap {
         let mut m = ValueMap::new();
-        let Some(content) = self.files.borrow().get(path).cloned() else { return m };
+        let Some(content) = self.files.borrow().get(path).cloned() else {
+            return m;
+        };
         let note = self.parse(path, &content);
-        let Some(task) = brulion_markdown::block_at_line(&note, line).and_then(|b| note.blocks[b].task.clone()) else {
+        let Some(task) =
+            brulion_markdown::block_at_line(&note, line).and_then(|b| note.blocks[b].task.clone())
+        else {
             m.insert("isTask".into(), Value::Bool(false));
             return m;
         };
-        let blocked = task.depends_on.iter().any(|id| self.first_task(id).is_some_and(|(_, _, t)| !closed(t.status)));
+        let blocked = task.depends_on.iter().any(|id| {
+            self.first_task(id)
+                .is_some_and(|(_, _, t)| !closed(t.status))
+        });
         m.insert("isTask".into(), Value::Bool(true));
         m.insert("id".into(), Value::String(task.id.clone()));
         m.insert("blocked".into(), Value::Bool(blocked));
@@ -963,7 +1142,13 @@ impl EditorHost for FakeEditorHost {
     }
 
     /// `notebook::dependencyCandidates` over the files (sorted by path, then line).
-    fn dependency_candidates(&self, text: &str, exclude_path: &str, exclude_line: Option<usize>, limit: usize) -> Vec<ValueMap> {
+    fn dependency_candidates(
+        &self,
+        text: &str,
+        exclude_path: &str,
+        exclude_line: Option<usize>,
+        limit: usize,
+    ) -> Vec<ValueMap> {
         let query = brulion_text::fold_key(&brulion_qt::simplified(text));
         let words: Vec<&str> = query.split(' ').filter(|w| !w.is_empty()).collect();
         let tasks = self.all_tasks();
@@ -988,9 +1173,15 @@ impl EditorHost for FakeEditorHost {
             m.insert("path".into(), Value::String(path.clone()));
             m.insert("line".into(), Value::Int(line as i64));
             m.insert("text".into(), Value::String(t.text.clone()));
-            m.insert("title".into(), Value::String(brulion_util::paths::page_title(&path).to_owned()));
+            m.insert(
+                "title".into(),
+                Value::String(brulion_util::paths::page_title(&path).to_owned()),
+            );
             m.insert("id".into(), Value::String(t.id.clone()));
-            m.insert("status".into(), Value::String(blocktext::task_status_name(Some(t.status)).to_owned()));
+            m.insert(
+                "status".into(),
+                Value::String(blocktext::task_status_name(Some(t.status)).to_owned()),
+            );
             m.insert("open".into(), Value::Bool(true));
             found.push((!query.is_empty() && folded.starts_with(&query), m));
         }
@@ -998,20 +1189,89 @@ impl EditorHost for FakeEditorHost {
         found.into_iter().take(limit).map(|f| f.1).collect()
     }
 
+    fn has_task_index(&self) -> bool {
+        true
+    }
+
+    fn task_dependency(&self, id: &str) -> Option<brulion_markdown::TaskDependencyView> {
+        for (path, content) in self.files.borrow().iter() {
+            if !is_md(path) || !content.contains(id) {
+                continue;
+            }
+            let note = self.parse(path, content);
+            if let Some(t) = note.tasks.iter().find(|t| t.id == id) {
+                return Some(brulion_markdown::TaskDependencyView {
+                    text: t.text.clone(),
+                    open: t.status != brulion_markdown::TaskStatus::Done
+                        && t.status != brulion_markdown::TaskStatus::Cancelled,
+                });
+            }
+        }
+        None
+    }
+
+    fn index_state(&self) -> Option<(u64, i64)> {
+        self.update_index();
+        Some((1, self.index.borrow().version))
+    }
+
+    fn index_changes_since(&self, version: i64) -> crate::host::IndexChanges {
+        self.update_index();
+        let index = self.index.borrow();
+        if version > index.version || version < 0 {
+            return crate::host::IndexChanges::default();
+        }
+        let mut notes = BTreeSet::new();
+        let mut names = false;
+        for (v, n, nm) in index.log.iter().rev() {
+            if *v <= version {
+                break;
+            }
+            notes.extend(n.iter().cloned());
+            names = names || *nm;
+        }
+        crate::host::IndexChanges {
+            complete: true,
+            notes: notes.into_iter().collect(),
+            names,
+        }
+    }
+
     fn asset_url(&self, path: &str) -> String {
-        *self.asset_asks.borrow_mut().entry(path.to_owned()).or_insert(0) += 1;
-        if self.assets.borrow().contains_key(path) { format!("asset:{path}") } else { String::new() }
+        *self
+            .asset_asks
+            .borrow_mut()
+            .entry(path.to_owned())
+            .or_insert(0) += 1;
+        if self.assets.borrow().contains_key(path) {
+            format!("asset:{path}")
+        } else {
+            String::new()
+        }
     }
 
     fn can_decode_picture(&self, path: &str) -> bool {
         let format = crate::picture::picture_format_name(path);
-        !self.undecodable.borrow().iter().any(|f| f.eq_ignore_ascii_case(&format)) && self.can_decode_format(path)
+        !self
+            .undecodable
+            .borrow()
+            .iter()
+            .any(|f| f.eq_ignore_ascii_case(&format))
+            && self.can_decode_format(path)
     }
 
     fn save_attachment(&self, file_name: &str, data: &[u8]) -> String {
-        let assets = self.assets.borrow().keys().cloned().collect::<BTreeSet<_>>();
+        let assets = self
+            .assets
+            .borrow()
+            .keys()
+            .cloned()
+            .collect::<BTreeSet<_>>();
         let path = brulion_util::paths::unique_path(
-            &format!("assets/{}", brulion_util::paths::sanitize_file_name(file_name)),
+            &format!(
+                "assets/{}",
+                brulion_util::paths::sanitize_file_name(file_name)
+            ),
             |p| assets.contains(p),
         );
         self.assets.borrow_mut().insert(path.clone(), data.to_vec());
@@ -1024,41 +1284,87 @@ impl EditorHost for FakeEditorHost {
     }
 
     fn web_picture(&self, url: &str) -> WebPicture {
-        let state = self.web_states.borrow().get(url).cloned().unwrap_or_default();
+        let state = self
+            .web_states
+            .borrow()
+            .get(url)
+            .cloned()
+            .unwrap_or_default();
         if state.is_empty() && self.web_shown.get() {
             self.load_web_picture(url, false);
-            return WebPicture { state: "loading".into(), ..WebPicture::default() };
+            return WebPicture {
+                state: "loading".into(),
+                ..WebPicture::default()
+            };
         }
         match state.as_str() {
             "ready" => {
-                let file = self.web_files.borrow().get(url).cloned().unwrap_or_default();
+                let file = self
+                    .web_files
+                    .borrow()
+                    .get(url)
+                    .cloned()
+                    .unwrap_or_default();
                 let format = file.rsplit('.').next().unwrap_or("").to_owned();
-                WebPicture { state, url: file, format, ..WebPicture::default() }
+                WebPicture {
+                    state,
+                    url: file,
+                    format,
+                    ..WebPicture::default()
+                }
             }
-            "failed" => WebPicture { state, error: "Could not load the picture.".into(), ..WebPicture::default() },
-            "" => WebPicture { state: "ask".into(), ..WebPicture::default() },
-            _ => WebPicture { state, ..WebPicture::default() },
+            "failed" => WebPicture {
+                state,
+                error: "Could not load the picture.".into(),
+                ..WebPicture::default()
+            },
+            "" => WebPicture {
+                state: "ask".into(),
+                ..WebPicture::default()
+            },
+            _ => WebPicture {
+                state,
+                ..WebPicture::default()
+            },
         }
     }
 
     fn load_web_picture(&self, url: &str, _for_download: bool) {
-        if self.web_states.borrow().get(url).is_some_and(|s| s == "ready")
+        if self
+            .web_states
+            .borrow()
+            .get(url)
+            .is_some_and(|s| s == "ready")
             || self.web_in_flight.borrow().iter().any(|(u, _)| u == url)
         {
             return;
         }
-        self.web_states.borrow_mut().insert(url.to_owned(), "loading".into());
+        self.web_states
+            .borrow_mut()
+            .insert(url.to_owned(), "loading".into());
         let fetch = self.web_fetches.get() + 1;
         self.web_fetches.set(fetch);
-        self.web_in_flight.borrow_mut().push((url.to_owned(), fetch));
+        self.web_in_flight
+            .borrow_mut()
+            .push((url.to_owned(), fetch));
         self.emit(HostEvent::WebPictureChanged(url.to_owned()));
     }
 
     fn web_picture_data(&self, url: &str) -> Option<(Vec<u8>, String)> {
-        if self.web_states.borrow().get(url).is_none_or(|s| s != "ready") {
+        if self
+            .web_states
+            .borrow()
+            .get(url)
+            .is_none_or(|s| s != "ready")
+        {
             return None;
         }
-        let data = self.web_sources.borrow().get(url).cloned().unwrap_or_default();
+        let data = self
+            .web_sources
+            .borrow()
+            .get(url)
+            .cloned()
+            .unwrap_or_default();
         let format = brulion_webpicture::sniff_format(&data).to_owned();
         Some((data, format))
     }
@@ -1069,7 +1375,10 @@ impl EditorHost for FakeEditorHost {
             .borrow()
             .get(path)
             .cloned()
-            .unwrap_or_else(|| PdfThumbnail { state: "loading".into(), ..PdfThumbnail::default() })
+            .unwrap_or_else(|| PdfThumbnail {
+                state: "loading".into(),
+                ..PdfThumbnail::default()
+            })
     }
 
     fn pdf_viewable(&self) -> bool {
@@ -1088,13 +1397,22 @@ impl EditorHost for FakeEditorHost {
     fn vault_config(&self) -> ValueMap {
         let mut m = ValueMap::new();
         m.insert("journalsFolder".into(), Value::String("journals".into()));
-        m.insert("journalFileFormat".into(), Value::String("yyyy-MM-dd".into()));
+        m.insert(
+            "journalFileFormat".into(),
+            Value::String("yyyy-MM-dd".into()),
+        );
         m.insert("attachmentsFolder".into(), Value::String("assets".into()));
         m.insert("templatesFolder".into(), Value::String("templates".into()));
         m.insert("defaultReminderTime".into(), Value::String("09:00".into()));
         m.insert("weekStartsOn".into(), Value::Int(1));
-        m.insert("journalMode".into(), Value::String(self.journal_mode.borrow().clone()));
-        m.insert("pageMode".into(), Value::String(self.page_mode.borrow().clone()));
+        m.insert(
+            "journalMode".into(),
+            Value::String(self.journal_mode.borrow().clone()),
+        );
+        m.insert(
+            "pageMode".into(),
+            Value::String(self.page_mode.borrow().clone()),
+        );
         m
     }
 
@@ -1117,7 +1435,10 @@ impl EditorHost for FakeEditorHost {
             .borrow()
             .get(&name)
             .cloned()
-            .unwrap_or(MacroView { state: MacroViewState::Pending, ..MacroView::default() })
+            .unwrap_or(MacroView {
+                state: MacroViewState::Pending,
+                ..MacroView::default()
+            })
     }
 
     fn suggest_macros(&self, _prefix: &str, _limit: usize) -> Vec<MacroSuggestion> {
@@ -1129,9 +1450,22 @@ impl EditorHost for FakeEditorHost {
     }
 
     /// The text set for the variable, `{args}` and `{date}` (the context's) filled in.
-    fn template_variable(&self, extension: &str, name: &str, arguments: &str, context: &ValueMap) -> Option<String> {
-        let text = self.variables.borrow().get(&format!("{extension}/{name}")).cloned()?;
-        Some(text.replace("{args}", arguments).replace("{date}", &crate::host::map_str(context, "date")))
+    fn template_variable(
+        &self,
+        extension: &str,
+        name: &str,
+        arguments: &str,
+        context: &ValueMap,
+    ) -> Option<String> {
+        let text = self
+            .variables
+            .borrow()
+            .get(&format!("{extension}/{name}"))
+            .cloned()?;
+        Some(
+            text.replace("{args}", arguments)
+                .replace("{date}", &crate::host::map_str(context, "date")),
+        )
     }
 
     fn input_rules(&self) -> Vec<InputRule> {
@@ -1143,7 +1477,9 @@ impl EditorHost for FakeEditorHost {
     }
 
     fn navigate(&self, route: &ValueMap, new_pane: bool) {
-        self.index.navigations.set(self.index.navigations.get() + 1);
+        self.controls
+            .navigations
+            .set(self.controls.navigations.get() + 1);
         *self.last_route.borrow_mut() = Some((route.clone(), new_pane));
     }
 
@@ -1153,7 +1489,9 @@ impl EditorHost for FakeEditorHost {
 
     fn set_task_status(&self, path: &str, line: usize, status: &str) -> bool {
         let wanted = blocktext::task_status_from_name(status);
-        let Some(content) = self.files.borrow().get(path).cloned() else { return false };
+        let Some(content) = self.files.borrow().get(path).cloned() else {
+            return false;
+        };
         if wanted.is_none() && !status.is_empty() {
             return false;
         }
@@ -1162,7 +1500,10 @@ impl EditorHost for FakeEditorHost {
                 &content,
                 line,
                 s,
-                &StatusLogOptions { history: self.task_status_history.get(), now: self.clock() },
+                &StatusLogOptions {
+                    history: self.task_status_history.get(),
+                    now: self.clock(),
+                },
                 &self.time_zone,
             ),
             None => brulion_markdown::remove_task_marker(&content, line),

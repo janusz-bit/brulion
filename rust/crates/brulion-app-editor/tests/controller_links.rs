@@ -162,7 +162,7 @@ fn link_menu_copy_text() {
 
 #[test]
 fn path_parts_render() {
-    let f = Fixture::with(
+    let f = Fixture::at(
         "- Zapytać się [[Firma/Adam cośtam]] o to\n- [[Projekty/Zażółć gęślą jaźń|Projekt]]\n",
         0,
         PAGE,
@@ -216,7 +216,7 @@ fn path_parts_activate() {
         ("no number", "part:x:Firma%2FAdam", false, ""),
     ];
     for &(name, url, new_pane, route) in rows {
-        let mut f = Fixture::with(
+        let mut f = Fixture::at(
             "- [[Firma/Adam cośtam]] i [[A/B/C]]\n",
             0,
             PAGE,
@@ -300,7 +300,7 @@ fn path_parts_menu() {
         ),
     ];
     for (name, url, target_written, opens, target, unresolved, copy_text, path, folder) in rows {
-        let f = Fixture::with("- strona\n", 0, PAGE, &PART_FILES);
+        let f = Fixture::at("- strona\n", 0, PAGE, &PART_FILES);
         f.host.set_link_part(target_written, 1, opens.clone());
         let m = f.page.link_menu(url, "").unwrap();
         assert_eq!(m.kind, "page", "{name}");
@@ -312,7 +312,7 @@ fn path_parts_menu() {
         assert_eq!(m.folder.as_deref(), Some(*folder), "{name}");
     }
     // A folder whose path is not one token is quoted as a `path:` filter takes it.
-    let f = Fixture::with("- strona\n", 0, PAGE, &PART_FILES);
+    let f = Fixture::at("- strona\n", 0, PAGE, &PART_FILES);
     f.host.set_link_part(
         "Zażółć gęślą/Jaźń",
         1,
@@ -401,7 +401,7 @@ fn link_at_cursor() {
         ("a code block", "```\n[[A/B]]\n```\n", "A/", 0, ""),
     ];
     for &(name, content, needle, offset, url) in rows {
-        let f = Fixture::with(content, 0, PAGE, &PART_FILES);
+        let f = Fixture::at(content, 0, PAGE, &PART_FILES);
         let edit = f.edit(0);
         let at = edit
             .find(needle)
@@ -416,7 +416,7 @@ fn link_at_cursor() {
 
 #[test]
 fn link_in_text() {
-    let f = Fixture::with(
+    let f = Fixture::at(
         "| a |\n| - |\n| [[Firma/Adam cośtam]] x |\n",
         0,
         PAGE,
@@ -691,7 +691,7 @@ fn copied_links_match_the_command_line() {
         ),
     ];
     for &(name, content, path, others, target) in rows {
-        let mut f = Fixture::with(content, 0, path, others);
+        let mut f = Fixture::at(content, 0, path, others);
         let page = f.page.link_target();
         assert_eq!(page, target, "{name}");
         assert_eq!(
