@@ -1360,10 +1360,15 @@ const OLD_MODES: [&str; 5] = ["outline", "number", "lz", "lzd", "color"];
 /// geometry.rs, edit.rs, stroke.rs). The oracle's hashes were made on x86_64, whose glibc takes
 /// FMA variants of those functions; on aarch64 (GitHub's runner, and under qemu, 2026-12-04) 80
 /// of the 7677 rows, all of these modes, came out a last bit apart — as the C++ would there.
-/// Elsewhere than x86_64 they are counted, not compared.
+/// On Linux elsewhere than x86_64 they are counted, not compared. Other systems have another libm
+/// altogether (Windows' UCRT: 229 rows apart, in more modes), so the test is left out there.
 const LIBM_MODES: [&str; 5] = ["geo", "geometry", "scene", "edit", "exmd"];
 
 #[test]
+#[cfg_attr(
+    not(target_os = "linux"),
+    ignore = "the oracle's hashes are glibc's libm (LIBM_MODES)"
+)]
 fn every_input_as_the_cs() {
     let dump = std::env::var("BRULION_DRAWING_DUMP").ok();
     let only = std::env::var("BRULION_DRAWING_MODE").ok();

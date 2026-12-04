@@ -10,7 +10,6 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::{Duration, SystemTime};
 
-use brulion_vault::util::{ContentRead, read_content};
 use brulion_vault::{ChangeSource, StdFs, Vault, VaultEvent, VaultFs, WriteOutcome};
 use common::{TestClock, short_changes, sorted, strings};
 
@@ -375,6 +374,7 @@ fn the_traits_answers() {
 #[cfg(target_os = "linux")]
 #[test]
 fn read_content_of_the_systems_files() {
+    use brulion_vault::util::{ContentRead, read_content};
     // Files that report no size are read to their end, which some never reach.
     let fs = StdFs::new();
     match read_content(&fs, "/proc/self/status", 1 << 20) {

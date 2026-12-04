@@ -274,9 +274,10 @@ endfunction()
 
 # brulion_add_rust_test(<crate>): `cargo test` of one crate of rust/crates as the ctest entry
 # rust_<crate> (the host's target, Cargo's dev profile). The Cargo runs take turns
-# (RESOURCE_LOCK): they share one target folder, which Cargo locks.
+# (RESOURCE_LOCK): they share one target folder, which Cargo locks. --no-fail-fast: every test
+# program of the crate runs, so one run names all that fail.
 function(brulion_add_rust_test crate)
-    set(_args test --package "${crate}" --locked)
+    set(_args test --package "${crate}" --locked --no-fail-fast)
     if(BRULION_RUST_OFFLINE)
         list(APPEND _args --offline)
     endif()

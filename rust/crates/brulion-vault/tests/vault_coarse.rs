@@ -355,15 +355,17 @@ fn fine_stamp_of_any_clock() {
     let x = fine(noon + Duration::from_nanos(123_400)).unwrap(); // NTFS: 123.4 µs
     let y = fine(noon + Duration::from_secs(2) + Duration::from_nanos(567_800)).unwrap();
     assert_eq!(util::fine_stamp_age(y, x), 2_000_444_400);
+    // (Below a millisecond in 100 ns steps: Windows' SystemTime counts 100 ns ticks, so 7 ns
+    // after noon is noon there.)
     assert_eq!(
-        fine(noon + Duration::from_nanos(7)),
-        Some(1_763_467_200 * 1_000_000_000 + 7)
+        fine(noon + Duration::from_nanos(700)),
+        Some(1_763_467_200 * 1_000_000_000 + 700)
     );
     let before_1970 =
-        UNIX_EPOCH - Duration::from_secs(4_674_196_800) + Duration::from_nanos(123_456_789);
+        UNIX_EPOCH - Duration::from_secs(4_674_196_800) + Duration::from_nanos(123_456_700);
     assert_eq!(
         fine(before_1970),
-        Some(-4_674_196_800 * 1_000_000_000 + 123_456_789)
+        Some(-4_674_196_800 * 1_000_000_000 + 123_456_700)
     );
 }
 
