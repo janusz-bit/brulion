@@ -27,7 +27,7 @@
 //! | [`structure`] (`structure_p.h`) | the block structure parser (internal): [`structure::parse_structure`], [`structure::Structure`], [`structure::Node`], [`structure::node_at_line`], [`structure::pre_order`], the line scanners (`match_list_marker`, `is_thematic_break`, `match_atx_heading`, `setext_level`, `quote_marker_length`, `match_callout_header`, `is_table_start`, `is_property_line`) |
 //! | [`parse`] (`parse.h`, `parse_p.h`) | [`parse_note`], [`parse_note_shared`], [`parse_note_with`] with [`ParseOptions`], [`block_at_line`], [`PARSER_VERSION`], [`NoteTag`], [`TagForm`] |
 //! | [`notetags`] (`notetags.cpp`) | [`find_note_tags`]; internal [`notetags::property_tag_items`], [`notetags::frontmatter_tag_items`] |
-//! | [`logbook`] (`logbook.h`) | [`Logbook`], [`ClockEntry`], [`StatusChange`], [`read_logbook`], [`clocked_seconds`], [`clocked_seconds_by_day`], the formats, [`start_task_clock`], [`stop_task_clock`], [`log_status_change`], [`task_logbook`], [`task_block_line`], [`set_task_status_logged`], [`toggle_task_logged`] with [`StatusLogOptions`] |
+//! | [`logbook`] (`logbook.h`) | [`Logbook`], [`ClockEntry`], [`StatusChange`], [`read_logbook_in`], [`clocked_seconds`], [`clocked_seconds_by_day`], the formats, [`start_task_clock`], [`stop_task_clock`], [`log_status_change`], [`task_logbook`], [`task_block_line`], [`set_task_status_logged`], [`toggle_task_logged`] with [`StatusLogOptions`] |
 //! | [`pagelook`] (`pagelook.h`) | [`PageIcon`], [`PageCover`], [`page_look`], [`parse_page_icon`], [`parse_page_cover`], [`parse_cover_position`] and the values written |
 //! | [`linkformat`] (`linkformat.h`) | [`heading_fragment`], [`heading_key`], [`heading_matches`], [`find_heading`], [`unique_heading_fragment`], [`ReferenceKind`], [`format_reference`], [`pdf_fragment_page`] |
 //! | [`noteoptions`] (`noteoptions.h`) | [`NoteOption`], [`NoteTextWidth`], [`NoteOptions`], [`note_options`], [`parse_note_flag`], [`parse_note_text_width`], the option and width names |
@@ -52,9 +52,9 @@
 //! * Maps (`QMap`) are `BTreeMap`s ordered by UTF-8 bytes; `QMap` orders by UTF-16 units, which
 //!   differs only between characters U+E000…U+FFFF and astral ones at the same position.
 //! * Lone surrogates cannot reach Rust (a facade gives U+FFFD).
-//! * Local wall-clock times of `:LOGBOOK:` clocks are measured in a [`jiff::tz::TimeZone`] passed
-//!   in (the system's where none is: [`ParseOptions::time_zone`]), where the C++ reads the
-//!   process's local zone.
+//! * Local wall-clock times of `:LOGBOOK:` clocks are measured in a [`jiff::tz::TimeZone`] the
+//!   caller passes ([`parse_note`]'s, [`ParseOptions::time_zone`], [`read_logbook_in`]'s), where
+//!   the C++ reads the process's local zone: the crate reads nothing of its environment (R7).
 //! * The InlineRenderer's output is the C++'s byte for byte; its `reminder:` / `date:` / `recur:` /
 //!   `prio:` / `day:` / `macro:` / `encrypted:` hrefs keep the C++'s UTF-16 ranges (the HTML is
 //!   the same), which a consumer converts with `brulion-text-offsets`.
@@ -154,7 +154,7 @@ pub use linkformat::{
 pub use logbook::{
     ClockEntry, Logbook, MAX_CLOCK_SECONDS, StatusChange, StatusLogOptions, clocked_seconds,
     clocked_seconds_by_day, format_clock_duration, format_clock_line, format_clock_timestamp,
-    format_spent_time, format_status_change, log_status_change, read_logbook, read_logbook_in,
+    format_spent_time, format_status_change, log_status_change, read_logbook_in,
     set_task_status_logged, start_task_clock, stop_task_clock, task_block_line, task_logbook,
     toggle_task_logged,
 };

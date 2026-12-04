@@ -2,6 +2,7 @@
 //! setId (+ _data), dependencies (+ _data), progress (+ _data). Its `parse` function is in
 //! `taskdeps_parse.rs`.
 
+use jiff::tz::TimeZone;
 use std::collections::HashSet;
 
 use brulion_markdown::{
@@ -175,7 +176,7 @@ fn dependencies() {
         assert_eq!(remove_task_dependency(&a, 0, remove), removed, "{name}");
         // What was written reads back.
         if a != content {
-            let note = parse_note("a.md", &a, &VaultConfig::default());
+            let note = parse_note("a.md", &a, &VaultConfig::default(), &TimeZone::UTC);
             assert!(note.tasks[0].depends_on.iter().any(|d| d == add), "{name}");
         }
     }
@@ -200,7 +201,7 @@ fn progress() {
         ("out of range", "- [ ] a\n", 5, 0, 0),
     ];
     for &(name, content, block, done, total) in rows {
-        let note = parse_note("a.md", content, &VaultConfig::default());
+        let note = parse_note("a.md", content, &VaultConfig::default(), &TimeZone::UTC);
         assert_eq!(
             subtask_progress(&note, block),
             SubtaskProgress { done, total },

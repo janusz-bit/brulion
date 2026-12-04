@@ -6,6 +6,8 @@
 //! flowValueClosingAtColumnZero, indentedRootMapping, neverASecondKey,
 //! nonMappingFrontmatterIsLeftAlone, choiceForNewNote.
 
+use jiff::tz::TimeZone;
+
 use brulion_markdown::{
     BlockKind, NOTE_MODE_KEY, NoteMode, NoteModeSource, ResolvedNoteMode, Value, VariantMap,
     VaultConfig, find_frontmatter, frontmatter_note_mode, heuristic_note_mode, note_mode_name,
@@ -44,7 +46,12 @@ fn crlf(s: &str) -> String {
 
 /// Resolution step 3 computed from parse_note exactly as the spec words it.
 fn spec_heuristic(content: &str) -> Option<NoteMode> {
-    let note = parse_note("Strona.md", content, &VaultConfig::default());
+    let note = parse_note(
+        "Strona.md",
+        content,
+        &VaultConfig::default(),
+        &TimeZone::UTC,
+    );
     let mut blocks = 0;
     let mut lists = 0;
     for b in &note.blocks {

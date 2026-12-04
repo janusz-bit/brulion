@@ -3,6 +3,7 @@
 //! `taskdeps.rs`.
 
 use brulion_markdown::{VaultConfig, parse_note};
+use jiff::tz::TimeZone;
 
 #[test]
 fn parse() {
@@ -43,7 +44,7 @@ fn parse() {
         ("case kept", "- [ ] a 🆔 AbC ⛔ aBc", "AbC", &["aBc"], "a"),
     ];
     for &(name, line, id, depends_on, text) in rows {
-        let note = parse_note("a.md", line, &VaultConfig::default());
+        let note = parse_note("a.md", line, &VaultConfig::default(), &TimeZone::UTC);
         assert_eq!(note.tasks.len(), 1, "{name}");
         assert_eq!(note.tasks[0].id, id, "{name}");
         assert_eq!(note.tasks[0].depends_on, depends_on, "{name}");

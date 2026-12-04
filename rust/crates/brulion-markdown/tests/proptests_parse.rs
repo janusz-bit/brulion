@@ -8,6 +8,7 @@ use std::sync::Arc;
 use brulion_markdown::structure::{StructureOptions, parse_structure, pre_order};
 use brulion_markdown::*;
 use brulion_text::split_lines;
+use jiff::tz::TimeZone;
 use proptest::prelude::*;
 
 /// Text made of the pieces notes are made of, so random input reaches deep into the parser.
@@ -115,7 +116,7 @@ fn noteish() -> impl Strategy<Value = String> {
 
 fn check(content: &str) -> Result<(), TestCaseError> {
     let buf: Arc<str> = Arc::from(content);
-    let note = parse_note_shared("a.md", &buf, &VaultConfig::default());
+    let note = parse_note_shared("a.md", &buf, &VaultConfig::default(), &TimeZone::UTC);
     let lines = split_lines(content).len();
     for (i, b) in note.blocks.iter().enumerate() {
         prop_assert!(b.line <= b.own_end_line, "block {i}");
@@ -176,7 +177,7 @@ fn check(content: &str) -> Result<(), TestCaseError> {
         }
     }
     // Deterministic, and the `&str` entry parses alike.
-    let again = parse_note("a.md", content, &VaultConfig::default());
+    let again = parse_note("a.md", content, &VaultConfig::default(), &TimeZone::UTC);
     prop_assert_eq!(format!("{note:?}"), format!("{again:?}"));
     Ok(())
 }
