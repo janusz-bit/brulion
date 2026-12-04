@@ -783,6 +783,33 @@ FocusScope {
         checkable: true
         checked: shell.sidebarVisible
         onClicked: shell.toggleSidebar()
+        // With the rail folded (Agenci) it is the window's corner, where a pointer rests as the app
+        // starts: its tooltip only once the pointer moved on it (as the rail's notebook mark, which
+        // has none), or for the keyboard.
+        property bool pointerMoved: false
+        showToolTip: !shell.railFolded || sidebarToggle.pointerMoved || sidebarToggle.visualFocus
+        HoverHandler {
+            id: toggleHover
+            property point enteredAt
+            property bool entered: false
+            onHoveredChanged: {
+                if (!toggleHover.hovered) {
+                    toggleHover.entered = false
+                    sidebarToggle.pointerMoved = false
+                }
+            }
+            onPointChanged: {
+                if (!toggleHover.hovered || sidebarToggle.pointerMoved)
+                    return
+                const at = toggleHover.point.position
+                if (!toggleHover.entered) {
+                    toggleHover.enteredAt = at
+                    toggleHover.entered = true
+                } else if (Math.abs(at.x - toggleHover.enteredAt.x) + Math.abs(at.y - toggleHover.enteredAt.y) > 2) {
+                    sidebarToggle.pointerMoved = true
+                }
+            }
+        }
     }
 
     // The keyboard's room (it covers this part of the window); under a docked toolbar when the

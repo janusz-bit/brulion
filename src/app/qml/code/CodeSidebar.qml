@@ -51,9 +51,12 @@ Rectangle {
     /// shows a new one of the last place used).
     readonly property bool routeNew: AppController.currentView === "code"
                                      && (AppController.routeFlag(AppController.currentRoute, "new") || sidebar.routePath === "")
-    /// The new thread's project (CodeView's choice for a route without one).
+    /// The new thread's project (CodeView's choice for a route without one; the new look's Notes
+    /// when no project is chosen — as CodeView's own `project`).
+    readonly property string chosenProject: CommandModel.newThreadProject(AppController.currentRoute)
     readonly property string newProject: sidebar.routeProject !== "" ? sidebar.routeProject
-                                         : CommandModel.newThreadProject(AppController.currentRoute)
+                                         : sidebar.chosenProject !== "" ? sidebar.chosenProject
+                                         : Theme.newLook ? Workspace.projects.notesId : ""
     /// The folded projects' ids (this device's).
     property list<string> collapsed: Js.nonEmptyStrings(Js.split("" + AppSettings.value("code/collapsed", ""), ","))
     /// The filter's words (the threads' titles and branches).
