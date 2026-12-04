@@ -1,0 +1,23 @@
+[package]
+name = "brulion-comments"
+description = "A shared notebook's comments (src/core/comments): one Markdown file each under .brulion/comments, threads, the store over the notebook's files"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+brulion-qt = { workspace = true }
+brulion-text = { workspace = true }
+brulion-util = { workspace = true }
+brulion-vault = { workspace = true }
+jiff = { workspace = true }
+rand = { workspace = true }
+
+[dev-dependencies]
+proptest = { workspace = true }
+sha2 = { workspace = true }
+
+[lints]
+workspace = true
