@@ -22,10 +22,12 @@
 #![forbid(unsafe_code)]
 
 pub mod lines;
+pub mod math;
 pub mod tasks;
 pub mod types;
 pub mod value;
 
+pub use math::{MathSpan, find_math_spans};
 pub use tasks::*;
 pub use types::*;
 pub use value::{Value, qt_number};
