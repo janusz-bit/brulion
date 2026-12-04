@@ -48,6 +48,7 @@ dependencies = [
  "atrament-base",
  "harfrust",
  "parley",
+ "read-fonts",
  "unicode-general-category",
 ]
 

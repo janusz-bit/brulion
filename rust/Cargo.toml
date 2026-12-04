@@ -23,7 +23,7 @@ png = "0.18"
 bytemuck = { version = "1.24", features = ["derive"] }
 wide = "1.7"
 harfrust = "0.16"
-skrifa = "0.50"
+read-fonts = "0.47"
 unicode-general-category = "1.1"
 
 [workspace.lints.rust]
