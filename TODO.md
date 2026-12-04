@@ -1,6 +1,6 @@
 # To do
 
-A list of ideas and known gaps in two parts: **Now** — where the work goes (AI, Atrament — paused,
+A list of ideas and known gaps in two parts: **Now** — where the work goes (AI, Atrament — its Rust port,
 the new look) — and **Later**, everything else, for after them. Within a part the order means nothing. An
 item that gets done in the repository simply disappears from the list.
 
@@ -126,8 +126,9 @@ item that gets done in the repository simply disappears from the list.
 
 ### Atrament
 
-**Paused** (since 2026-12-03, the user: "not needed in my project, and a large expense; maybe
-later"): no work on Atrament until the user resumes it. Qt draws the editor, the views and the
+**Paused in C++** (since 2026-12-03, the user: "not needed in my project, and a large expense; maybe
+later"), **resumed as its Rust port** (2026-12-04: `atrament-rs`, docs/RUST.md Phase 8): the C++
+framework gets no new work, it is the port's oracle. Qt draws the editor, the views and the
 terminals (`AppSettings::atramentPaused`), Settings hides the three switches; the items below wait
 where they stand. The cut-3 work not on main (the picture cache and the editor's picture sizes on
 the codec) is parked on the branch `t3/atrament-e5-pictures`.

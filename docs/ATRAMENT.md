@@ -8,7 +8,10 @@ code editor does, and talks to the operating system directly where Qt sits in be
 This document is the design and the roadmap. It is the reference for anything under
 `src/atrament/`; a change to a decision recorded here changes this document first.
 
-**Paused** (2026-12-03, the user's decision: "not needed in my project, and a large expense; maybe
+**Resumed as `atrament-rs`** (2026-12-04, the user's decision): Atrament's next life is its Rust
+port, Phase 8 of docs/RUST.md, in `rust/crates/atrament-*`; this C++ framework is its oracle (its
+tests, goldens and benchmarks) and is not developed further. Inside the shipping app it stays
+**paused** (2026-12-03, the user's decision: "not needed in my project, and a large expense; maybe
 I will think about it later"). The app draws with Qt again: `AppSettings::atramentPaused()` makes
 `viewsAtrament`, `editorAtrament` and `terminalAtrament` read false whatever a device stored (the
 views had been Atrament's by default since v0.36.0) and Settings hides their switches; the stored

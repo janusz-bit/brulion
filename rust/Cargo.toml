@@ -1,0 +1,34 @@
+# Brulion's Rust workspace (docs/RUST.md). Every crate lives in crates/<name>:
+#   brulion-<module>  a core module (src/core/<module>), UI-free, #![forbid(unsafe_code)] (R11)
+#   brulion-bridge    the only crate with #[cxx::bridge]s; the one static library C++ links (R9)
+#   atrament-<part>   atrament-rs, the interface framework (Phase 8)
+#   brulion-app-*     the app's logic under the interface (Phase 7)
+[workspace]
+resolver = "3"
+members = ["crates/*"]
+
+[workspace.package]
+version = "0.36.8"
+edition = "2024"
+rust-version = "1.99"
+license = "AGPL-3.0-or-later"
+repository = "https://github.com/janusz-bit/brulion"
+publish = false
+
+# Versions shared by the crates: a crate names `foo = { workspace = true }`.
+[workspace.dependencies]
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+missing_debug_implementations = "warn"
+
+[workspace.lints.clippy]
+all = { level = "warn", priority = -1 }
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+panic = "abort"
+
+[profile.dev]
+panic = "abort"

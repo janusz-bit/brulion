@@ -1,0 +1,5 @@
+# The Rust the flake's dev shell, package and checks use (rust-overlay reads this file).
+[toolchain]
+channel = "1.100.0"
+components = ["clippy", "rustfmt"]
+profile = "minimal"

@@ -6,7 +6,9 @@ starting point, what replaces what, the order of the work with each phase's gate
 the rules for anyone changing code while the move runs. A change to a decision recorded here
 changes this document first.
 
-**Status:** a plan; no code yet. Phase 0 starts when the user says so.
+**Status:** started 2026-12-04 (the user: "rewrite the whole project in Rust", and Atrament resumed
+as `atrament-rs`): Phase 0 runs, and Phase 8 and the first modules' ports run beside it as pure
+crates (below, "Before the bridge").
 
 ## Decisions
 
@@ -239,9 +241,9 @@ where `winit` falls short, accessibility onto AccessKit, text onto harfrust or p
 recorded here with its measurements). Atrament's tests and goldens are the oracle: the gallery's
 pixels within the existing tolerance (2 levels per channel), `bench_atrament_*` no slower.
 
-**Atrament has been paused since 2026-12-03** (docs/ATRAMENT.md, TODO.md): this phase starts only
-when the user resumes it. It needs nothing from Phases 1–7 and can run beside them once Phase 0
-is done.
+Atrament was paused on 2026-12-03 and **resumed for this port on 2026-12-04** (the user's choice of
+`atrament-rs` for the interface): it needs nothing from Phases 1–7 and runs beside them; it is a
+pure Cargo workspace member until Phase 9 links it.
 
 **Gate:** the gallery from Rust on Wayland, X11, Windows, Android and the web, with input methods
 (Polish diacritics, Gboard's composition), touch and a screen reader on each.
@@ -274,7 +276,32 @@ the flake.
 | A second compiler: build time and size on CI's runners. | sccache for Rust, few crates, the numbers in docs/PERFORMANCE.md from Phase 0 on. |
 | The streams keep changing C++ that is moving. | R4; a module's move announced before it starts. |
 | Media, PDF and printing have no single Rust library. | Per-platform choices in Phase 9, the Kotlin side kept on Android. |
-| Atrament is paused. | Phases 0–7 do not need it; Phase 8 waits for the user. |
+| Atrament's C++ is paused in the app. | Its tests, goldens and benchmarks stay the oracle of `atrament-rs`; the C++ gets no new work. |
+
+## The workspace
+
+`rust/` is one Cargo workspace (`rust/Cargo.toml`, members `crates/*`), its Rust pinned by
+`rust/rust-toolchain.toml` (the flake reads it through rust-overlay):
+
+| Crate | Holds |
+|---|---|
+| `brulion-<module>` | the core module `src/core/<module>`, UI-free, `#![forbid(unsafe_code)]` (R11) |
+| `brulion-text-offsets` | UTF-16 ↔ UTF-8 positions for facades (R5) |
+| `brulion-bridge` | every `#[cxx::bridge]`; the one static library a binary links (R9) |
+| `atrament-<part>` | `atrament-rs` (Phase 8): `base`, `scene`, `layout`, `text`, `raster`, `gpu`, `ui`, platforms |
+| `brulion-app-<area>` | the app's logic under the interface (Phase 7) |
+
+Every crate takes the workspace's package fields and lints (`[lints] workspace = true`); shared
+dependencies are pinned once in `[workspace.dependencies]`. A module's tests port its QtTest rows
+as tables (the same Polish text, edge cases and malformed input), `insta` for snapshots,
+`proptest` for parsers.
+
+### Before the bridge
+
+A module whose dependencies are all ported (or are leaves) may be ported as a pure crate with its
+tests before Phase 0's bridge exists. It is not "moved" (Progress) until its facade replaces the
+C++ implementation behind the differential tests (R6); until then the C++ stays the source of
+truth, and a C++ fix to it is mirrored in the crate.
 
 ## Rules while the move runs
 
@@ -292,7 +319,7 @@ These go into CLAUDE.md when Phase 0 lands:
 
 | Phase | Started | Done |
 |---|---|---|
-| 0 — foundation | — | — |
+| 0 — foundation | 2026-12-04 | — |
 | 1 — leaves | — | — |
 | 2 — text, dates, calc, Markdown | — | — |
 | 3 — notebook on disk | — | — |
@@ -300,12 +327,11 @@ These go into CLAUDE.md when Phase 0 lands:
 | 5 — top of the core | — | — |
 | 6 — binaries without an interface | — | — |
 | 7 — the app's logic | — | — |
-| 8 — `atrament-rs` | — | — |
+| 8 — `atrament-rs` | 2026-12-04 | — |
 | 9 — the interface, Qt out | — | — |
 
 ## Open questions
 
-* Phase 8: when Atrament resumes — the plan needs it before Phase 9.
 * Phase 9: the Rust entry beside the Qt app (this plan), or `atrament-rs` hosted inside the Qt app
   view by view (the C++ host would draw Rust's scene, so the renderer would exist in both
   languages during the move).

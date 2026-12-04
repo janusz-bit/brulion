@@ -1,0 +1,11 @@
+[package]
+name = "brulion-text-offsets"
+description = "UTF-16 <-> UTF-8 offset maps for positions that cross the C++ bridge (docs/RUST.md R5)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
