@@ -17,6 +17,8 @@ Read before changing code:
   and `docs/CODE-FILES.md` (the project's files: picker, viewer, search, @-mentions).
 * `docs/ATRAMENT.md` — Atrament, the own GPU-first UI framework replacing Qt Quick view by view
   (`src/atrament/`, no Qt outside its `qt/` host): its decisions, architecture and roadmap.
+* `docs/RUST.md` — the plan to move Brulion to Rust (incrementally, the interface on Atrament in
+  Rust at the end); a plan only, nothing of it started.
 * `docs/SYNC-ENCRYPTION.md` — end-to-end encrypted sync: formats, keys, decisions.
 * `docs/EXTENSIONS.md` — Luau extensions (scripting): the `b` API, extension pages, the sandbox.
   A change to `b` goes into its reference there and into the documentation notebook's "Extension
