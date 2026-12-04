@@ -10,7 +10,9 @@
 //!   ```` ```query ```` results from the real `VaultIndex` (the `index` module, not in Rust yet):
 //!   here link targets are `EditorHost`'s default (the title when it resolves to the page, else
 //!   the path without `.md`), link parts are unknown (every part new), page icons are read from
-//!   the target note's properties, property keys and values are counted from the files, and the
+//!   the target note's properties, property keys and values are counted from the files as
+//!   `VaultIndex::propertyKeys()` / `propertyValues()` count them (index/properties.cpp ported:
+//!   spellings and types by note, most used first, ties in `compare_names` order), and the
 //!   host runs no queries ([`EditorHost::queries_available`] is false; task statuses of other
 //!   files are written).
 //! * `indexChanged()` once per event-loop turn is [`HostEvent::IndexChanged`] queued once until
@@ -23,7 +25,7 @@
 //!   matters).
 
 use std::cell::{Cell, RefCell};
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use brulion_markdown::{
     BlockKind, MacroSpan, MacroView, MacroViewState, PageIcon, StatusLogOptions, TagStyle, Value,
@@ -134,6 +136,77 @@ fn match_rank(folded: &str, key: &str) -> i32 {
 
 fn is_md(path: &str) -> bool {
     brulion_util::paths::is_markdown(path)
+}
+
+/// `pagePropertiesOf` (index/properties.cpp): a note's page properties as the index sees them —
+/// the YAML frontmatter as written (without the note mode key), then the leading `key:: value`
+/// lines whose keys the YAML does not have.
+fn index_page_properties(
+    note: &brulion_markdown::ParsedNote,
+) -> Vec<(String, Value, brulion_markdown::PropertySource)> {
+    use brulion_markdown::{NOTE_MODE_KEY, PropertySource};
+    let mut out = Vec::new();
+    let mut yaml_keys = HashSet::new();
+    for (key, value) in &note.frontmatter {
+        if key == NOTE_MODE_KEY || key.trim().is_empty() {
+            continue;
+        }
+        out.push((key.clone(), value.clone(), PropertySource::Yaml));
+        yaml_keys.insert(key.to_lowercase());
+    }
+    for (key, value) in &note.properties {
+        if yaml_keys.contains(key) || key.is_empty() {
+            continue;
+        }
+        if key == NOTE_MODE_KEY && note.frontmatter.contains_key(key) {
+            continue;
+        }
+        out.push((key.clone(), value.clone(), PropertySource::Logseq));
+    }
+    out
+}
+
+/// The index's case-insensitive NFC key of a property name or value (`foldedKey`).
+fn index_folded(s: &str) -> String {
+    brulion_util::unicode::nfc(s).to_lowercase()
+}
+
+/// How often each of a few values was counted, in the order first counted (index/properties.cpp's
+/// `Counts`).
+#[derive(Debug)]
+struct Counts<T> {
+    counts: Vec<(T, usize)>,
+    total: usize,
+}
+
+impl<T> Default for Counts<T> {
+    fn default() -> Self {
+        Counts {
+            counts: Vec::new(),
+            total: 0,
+        }
+    }
+}
+
+impl<T: PartialEq + Clone> Counts<T> {
+    fn add(&mut self, value: T) {
+        self.total += 1;
+        match self.counts.iter_mut().find(|c| c.0 == value) {
+            Some(c) => c.1 += 1,
+            None => self.counts.push((value, 1)),
+        }
+    }
+
+    /// The value counted most often (ties: the first counted).
+    fn most_counted(&self) -> Option<T> {
+        let mut best: Option<&(T, usize)> = None;
+        for c in &self.counts {
+            if best.is_none_or(|b| c.1 > b.1) {
+                best = Some(c);
+            }
+        }
+        best.map(|b| b.0.clone())
+    }
 }
 
 impl FakeEditorHost {
@@ -528,6 +601,16 @@ impl FakeEditorHost {
     pub const SAMPLE_PATH: &'static str = "Projekty/Remont łazienki.md";
     pub const DOCUMENT_PATH: &'static str = "Podróże/Wyjazd w Tatry.md";
 
+    /// The notes the C++ fake's index holds: every `.md` file, parsed, in path order.
+    fn indexed_notes(&self) -> Vec<brulion_markdown::ParsedNote> {
+        let files = self.files.borrow();
+        files
+            .iter()
+            .filter(|(path, _)| is_md(path))
+            .map(|(path, content)| self.parse(path, content))
+            .collect()
+    }
+
     fn parse(&self, path: &str, content: &str) -> brulion_markdown::ParsedNote {
         brulion_markdown::parse_note(
             path,
@@ -816,73 +899,121 @@ impl EditorHost for FakeEditorHost {
     }
 
     fn property_keys(&self) -> Vec<PropertyKeyInfo> {
-        let mut counts: BTreeMap<String, (usize, BTreeMap<String, usize>)> = BTreeMap::new();
-        for (path, content) in self.files.borrow().iter() {
-            if !is_md(path) {
-                continue;
-            }
-            for p in brulion_markdown::read_page_properties(content).items {
-                let entry = counts.entry(p.key.clone()).or_default();
-                entry.0 += 1;
-                if !p.empty {
-                    *entry
-                        .1
-                        .entry(brulion_markdown::property_type_name(p.kind).to_owned())
-                        .or_insert(0) += 1;
+        // `VaultIndex::propertyKeys()` (index/properties.cpp).
+        let mut acc: HashMap<String, (Counts<String>, Counts<brulion_markdown::PropertyType>)> =
+            HashMap::new();
+        let mut order: Vec<String> = Vec::new(); // folded keys as first seen
+        for note in self.indexed_notes() {
+            let mut seen = HashSet::new(); // a key written twice in one note (YAML and Logseq) counts once
+            for (key, value, source) in index_page_properties(&note) {
+                let k = index_folded(&key);
+                if !seen.insert(k.clone()) {
+                    continue;
+                }
+                let entry = acc.entry(k.clone()).or_insert_with(|| {
+                    order.push(k);
+                    (Counts::default(), Counts::default())
+                });
+                entry.0.add(key.clone());
+                let kind = brulion_markdown::infer_property_type(
+                    &key,
+                    &value,
+                    source,
+                    brulion_markdown::PropertyType::Unsupported,
+                );
+                if kind != brulion_markdown::PropertyType::Unsupported
+                    && !brulion_markdown::property_value_texts(&key, &value, source).is_empty()
+                {
+                    entry.1.add(kind);
                 }
             }
         }
-        let mut out: Vec<PropertyKeyInfo> = counts
-            .into_iter()
-            .map(|(key, (count, types))| PropertyKeyInfo {
-                key,
-                count,
-                type_name: types
-                    .into_iter()
-                    .max_by_key(|t| t.1)
-                    .map(|t| t.0)
-                    .unwrap_or_default(),
+        let mut out: Vec<PropertyKeyInfo> = order
+            .iter()
+            .map(|k| {
+                let (spellings, types) = &acc[k];
+                PropertyKeyInfo {
+                    key: spellings.most_counted().unwrap_or_default(),
+                    count: spellings.total,
+                    type_name: types.most_counted().map_or_else(String::new, |t| {
+                        brulion_markdown::property_type_name(t).to_owned()
+                    }),
+                }
             })
             .collect();
-        out.sort_by_key(|k| std::cmp::Reverse(k.count));
+        out.sort_by(|a, b| {
+            b.count
+                .cmp(&a.count)
+                .then_with(|| brulion_text::compare_names(&a.key, &b.key))
+        });
         out
     }
 
     fn property_values(&self, key: &str, prefix: &str, limit: usize) -> Vec<PropertyValueCount> {
-        let mut counts: BTreeMap<String, usize> = BTreeMap::new();
-        let lower = key.to_lowercase();
-        for (path, content) in self.files.borrow().iter() {
-            if !is_md(path) {
-                continue;
-            }
-            for p in brulion_markdown::read_page_properties(content).items {
-                if p.key.to_lowercase() != lower || p.empty {
+        // `VaultIndex::propertyValues()` (index/properties.cpp).
+        let k = index_folded(key.trim());
+        if limit == 0 || k.is_empty() {
+            return Vec::new();
+        }
+        let mut spellings: HashMap<String, Counts<String>> = HashMap::new(); // folded value -> its spellings
+        let mut order: Vec<String> = Vec::new(); // folded values as first seen
+        for note in self.indexed_notes() {
+            let mut seen = HashSet::new(); // a value counts once per note
+            for (pkey, value, source) in index_page_properties(&note) {
+                if index_folded(&pkey) != k {
                     continue;
                 }
-                let values = if p.items.is_empty() {
-                    vec![p.text.clone()]
-                } else {
-                    p.items.clone()
-                };
-                for v in values {
-                    *counts.entry(v).or_insert(0) += 1;
+                for v in brulion_markdown::property_value_texts(&pkey, &value, source) {
+                    let vk = index_folded(&v);
+                    if v.is_empty() || !seen.insert(vk.clone()) {
+                        continue;
+                    }
+                    spellings
+                        .entry(vk.clone())
+                        .or_insert_with(|| {
+                            order.push(vk);
+                            Counts::default()
+                        })
+                        .add(v);
                 }
             }
         }
-        let folded = brulion_text::fold_key(prefix);
-        let mut starts: Vec<PropertyValueCount> = Vec::new();
-        let mut contains: Vec<PropertyValueCount> = Vec::new();
-        for (value, count) in counts {
-            let f = brulion_text::fold_key(&value);
-            if folded.is_empty() || f.starts_with(&folded) {
-                starts.push(PropertyValueCount { value, count });
-            } else if f.contains(&folded) {
-                contains.push(PropertyValueCount { value, count });
+        let mut all: Vec<PropertyValueCount> = order
+            .iter()
+            .map(|vk| {
+                let s = &spellings[vk];
+                PropertyValueCount {
+                    value: s.most_counted().unwrap_or_default(),
+                    count: s.total,
+                }
+            })
+            .collect();
+        all.sort_by(|a, b| {
+            b.count
+                .cmp(&a.count)
+                .then_with(|| brulion_text::compare_names(&a.value, &b.value))
+        });
+        let typed = brulion_text::fold_key(prefix.trim());
+        if typed.is_empty() {
+            all.truncate(limit);
+            return all;
+        }
+        let mut out = Vec::new();
+        let mut contains = Vec::new();
+        for v in all {
+            let folded = brulion_text::fold_key(&v.value);
+            if folded.starts_with(&typed) {
+                out.push(v);
+                if out.len() >= limit {
+                    return out;
+                }
+            } else if folded.contains(&typed) {
+                contains.push(v);
             }
         }
-        starts.sort_by_key(|k| std::cmp::Reverse(k.count));
-        contains.sort_by_key(|k| std::cmp::Reverse(k.count));
-        starts.into_iter().chain(contains).take(limit).collect()
+        let rest = limit - out.len();
+        out.extend(contains.into_iter().take(rest));
+        out
     }
 
     fn resolve_link(&self, target: &str, _from_path: &str) -> String {

@@ -8,6 +8,7 @@ use std::rc::Rc;
 use brulion_app_editor::controller::{ControllerEvent, MergeOutcome, PageController};
 use brulion_app_editor::fake_host::FakeEditorHost;
 use brulion_app_editor::host::EditorHost;
+use brulion_app_editor::model::{ModelEvent, RowData};
 
 pub const PAGE: &str = "Notatki/Strona.md";
 pub const NOW: &str = "2026-10-15 10:00";
@@ -222,4 +223,93 @@ pub fn merge3(base: &str, local: &str, remote: &str) -> MergeOutcome {
     }
     text.extend(b[at..].iter().copied());
     MergeOutcome { text, clean: true }
+}
+
+/// A controller on one page of its own host, the path, clock and vault chosen by the test (the
+/// C++ fixtures of tst_editor_pageprops, _notemode, _noteoptions and _look); saved at once (no
+/// save delay). The events of loading are taken.
+pub struct PageFixture {
+    pub host: Rc<FakeEditorHost>,
+    pub page: PageController,
+    pub path: String,
+}
+
+impl PageFixture {
+    /// The page `path` holding `content`, the clock fixed at `now` ("" = none).
+    pub fn new(path: &str, content: &str, now: &str) -> Self {
+        Self::with(path, content, now, |_, _| {})
+    }
+
+    /// [`PageFixture::new`] with `prepare` run before the host is set (the vault's settings, the
+    /// controller's locale).
+    pub fn with(
+        path: &str,
+        content: &str,
+        now: &str,
+        prepare: impl FnOnce(&FakeEditorHost, &mut PageController),
+    ) -> Self {
+        let host = Rc::new(FakeEditorHost::new());
+        host.set_file(path, content);
+        let mut page = PageController::new();
+        if !now.is_empty() {
+            page.set_now(now);
+        }
+        page.set_save_delay(0);
+        prepare(&host, &mut page);
+        page.set_host(as_host(&host));
+        page.set_path(path);
+        let mut f = PageFixture {
+            host,
+            page,
+            path: path.to_owned(),
+        };
+        f.page.take_events();
+        f.page.take_model_events();
+        f
+    }
+
+    pub fn text(&self) -> String {
+        self.page.text()
+    }
+
+    /// The page's file as the host has it.
+    pub fn file(&self) -> String {
+        self.host.file(&self.path)
+    }
+
+    pub fn row(&self, row: usize) -> RowData {
+        self.page
+            .blocks()
+            .row(row)
+            .unwrap_or_else(|| panic!("no row {row}"))
+    }
+
+    pub fn count(&self) -> usize {
+        self.page.blocks().count()
+    }
+
+    /// Hands the host's signals to the page.
+    pub fn pump(&mut self) {
+        pump(&self.host, &mut self.page);
+    }
+
+    /// Another program wrote the page's file (the host's signal handed over).
+    pub fn external_write(&mut self, content: &str) {
+        self.host.external_write(&self.path, content);
+        self.pump();
+    }
+
+    /// How many of the controller's events since the last call `matches` picks.
+    pub fn count_events(&mut self, matches: impl Fn(&ControllerEvent) -> bool) -> usize {
+        self.page
+            .take_events()
+            .iter()
+            .filter(|e| matches(e))
+            .count()
+    }
+
+    /// The model's events since the last call.
+    pub fn model_events(&mut self) -> Vec<ModelEvent> {
+        self.page.take_model_events()
+    }
 }
