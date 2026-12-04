@@ -13,7 +13,7 @@
 use std::collections::{HashMap, VecDeque};
 
 use crate::picture::{MAX_BYTES, TIMEOUT_MS, is_private_host, redirect_allowed, sniff_format};
-use crate::url::Url;
+use brulion_qurl::Url;
 
 /// Requests at once.
 pub const MAX_PARALLEL: usize = 4;

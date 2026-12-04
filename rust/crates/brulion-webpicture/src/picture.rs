@@ -4,7 +4,7 @@
 use brulion_tailscale::{HostAddress, Protocol};
 use brulion_util::unicode::case_fold_char;
 
-use crate::url::{ParsingMode, Url};
+use brulion_qurl::{ParsingMode, Url};
 
 /// Largest picture fetched (a bigger one fails with `FetchError::TooLarge`).
 pub const MAX_BYTES: i64 = 20 * 1024 * 1024;

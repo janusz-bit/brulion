@@ -10,7 +10,8 @@
 //! * [`PictureCache`] — the device's cache, one file per URL (the folder lent: [`CacheFs`]);
 //! * [`PictureFetcher`] — the download rules (limits, redirects, the queue) over the network
 //!   the host lends ([`PictureHttp`], R7);
-//! * [`Url`] — the URL as `QUrl` parses, keeps and writes it (the part of QUrl these need).
+//! * [`Url`] — the URL as `QUrl` parses, keeps and writes it (`brulion-qurl`, ported for this
+//!   crate).
 //!
 //! # Where it matches Qt on purpose
 //!
@@ -49,10 +50,9 @@
 
 mod cache;
 mod fetcher;
-mod idna;
 mod picture;
-pub mod url;
 
+pub use brulion_qurl::{ParsingMode, Url};
 pub use cache::{CacheFs, DEFAULT_CACHE_BYTES, PictureCache, TOUCH_INTERVAL_SECS, key_of};
 pub use fetcher::{
     FetchError, FetchEvent, Finished, MAX_PARALLEL, MAX_REDIRECTS, NetworkError, PictureFetcher,
@@ -62,4 +62,3 @@ pub use picture::{
     MAX_BYTES, TIMEOUT_MS, attachment_name, display_name, is_private_host, is_web_url,
     redirect_allowed, sniff_format, web_url,
 };
-pub use url::{ParsingMode, Url};

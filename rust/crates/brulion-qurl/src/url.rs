@@ -658,6 +658,42 @@ impl Url {
         fully_decoded(&self.path)
     }
 
+    /// `QUrl::hasFragment()`.
+    pub fn has_fragment(&self) -> bool {
+        self.fragment.is_some()
+    }
+
+    /// `QUrl::fragment(QUrl::FullyDecoded)`.
+    pub fn fragment_decoded(&self) -> String {
+        self.fragment
+            .as_deref()
+            .map(fully_decoded)
+            .unwrap_or_default()
+    }
+
+    /// `QUrl::isLocalFile()`: the scheme is "file".
+    pub fn is_local_file(&self) -> bool {
+        self.scheme == "file"
+    }
+
+    /// `QUrl::toLocalFile()` (Unix): the decoded path, "//host" before it when there is a host;
+    /// "" for a URL of another scheme.
+    pub fn to_local_file(&self) -> String {
+        if !self.is_local_file() {
+            return String::new();
+        }
+        let path = self.path_decoded();
+        let host = self.host();
+        if host.is_empty() {
+            return path;
+        }
+        let mut out = format!("//{host}");
+        if !path.is_empty() && !path.starts_with('/') {
+            out.push('/');
+        }
+        out + &path
+    }
+
     fn has_authority(&self) -> bool {
         self.host_present || self.user_name.is_some() || self.port != -1
     }
@@ -817,4 +853,148 @@ fn parse_ip6_host(inner: &str, mode: ParsingMode) -> Option<String> {
     }
     host.push(']');
     Some(host)
+}
+
+/// `QUrl::fromPercentEncoding(text.toUtf8())`: every '%' with two characters after it the byte
+/// they make (a character that is no hex digit counts as -1, as `QByteArray::fromPercentEncoding`
+/// takes it), the bytes then read as UTF-8 (`QString::fromUtf8`: one U+FFFD per bad byte, a
+/// leading byte order mark dropped).
+pub fn from_percent_encoding(text: &str) -> String {
+    let b = text.as_bytes();
+    let hex = |c: u8| char::from(c).to_digit(16).map_or(-1, |d| d as i32);
+    let mut out = Vec::with_capacity(b.len());
+    let mut i = 0;
+    while i < b.len() {
+        if b[i] == b'%' && i + 2 < b.len() {
+            let (high, low) = (hex(b[i + 1]), hex(b[i + 2]));
+            out.push(((high << 4) as u8) | (low as u8));
+            i += 3;
+        } else {
+            out.push(b[i]);
+            i += 1;
+        }
+    }
+    let out = out.strip_prefix(b"\xef\xbb\xbf").unwrap_or(&out);
+    let mut text = String::with_capacity(out.len());
+    for chunk in out.utf8_chunks() {
+        text.push_str(chunk.valid());
+        text.extend(std::iter::repeat_n('\u{fffd}', chunk.invalid().len()));
+    }
+    text
+}
+
+/// `QDir::cleanPath` (Unix: '/' the only separator; `qt_normalizePathSegments` ported): no empty
+/// or "." segments, ".." resolved where it can be — a ".." above the root stays ("/../a"), as
+/// Qt keeps it —, no trailing '/' but for the root; "." for a path that comes to nothing, "" for
+/// "".
+pub fn clean_path(path: &str) -> String {
+    if path.is_empty() {
+        return String::new();
+    }
+    let mut p = path.as_bytes().to_vec();
+    let prefix = usize::from(p[0] == b'/');
+    let n = p.len();
+    // findStartOfNonNormalizedPath
+    let mut i = prefix;
+    let mut last_was_slash = true;
+    while i < n {
+        if last_was_slash && p[i] == b'.' {
+            if i + 1 == n || p[i + 1] == b'/' {
+                break;
+            }
+            if p[i + 1] == b'.' && (i + 2 == n || p[i + 2] == b'/') {
+                break;
+            }
+        }
+        if last_was_slash && p[i] == b'/' && i > 0 {
+            i -= 1;
+            break;
+        }
+        last_was_slash = p[i] == b'/';
+        i += 1;
+    }
+    if i < n {
+        let end = n;
+        let (mut out, mut inp, mut start) = (i, i, prefix);
+        loop {
+            if p[inp] == b'/' {
+                p[out] = p[inp];
+                out += 1;
+                inp += 1;
+                while inp < end && p[inp] == b'/' {
+                    inp += 1;
+                }
+            }
+            let at = |k: usize| p.get(k).copied().filter(|_| k < end).unwrap_or(0);
+            let kind = if at(inp) == b'.' {
+                if inp + 1 == end || at(inp + 1) == b'/' {
+                    1
+                } else if at(inp + 1) == b'.' && (inp + 2 == end || at(inp + 2) == b'/') {
+                    2
+                } else {
+                    0
+                }
+            } else {
+                0
+            };
+            if kind == 0 {
+                while inp < end && p[inp] != b'/' {
+                    p[out] = p[inp];
+                    out += 1;
+                    inp += 1;
+                }
+            } else {
+                let mut skip_tail = false;
+                if kind == 2 {
+                    if out == start {
+                        p[out] = b'.';
+                        p[out + 1] = b'.';
+                        out += 2;
+                        if inp + 2 != end {
+                            p[out] = b'/';
+                            out += 1;
+                            inp += 1;
+                        }
+                        start = out;
+                        inp += 2;
+                        skip_tail = true;
+                    } else {
+                        if out > start {
+                            out -= 1;
+                        }
+                        while out > start && p[out - 1] != b'/' {
+                            out -= 1;
+                        }
+                        inp += 2;
+                    }
+                } else {
+                    inp += 1;
+                }
+                if !skip_tail {
+                    if inp != end && out > start && p[out - 1] == b'/' {
+                        out -= 1;
+                    }
+                    if out == start {
+                        if inp != end && p[inp] == b'/' {
+                            inp += 1;
+                        }
+                        while prefix == 0 && inp != end && p[inp] == b'/' {
+                            inp += 1;
+                        }
+                    }
+                }
+            }
+            if inp >= end {
+                break;
+            }
+        }
+        p.truncate(out);
+        if p.is_empty() {
+            p = b".".to_vec();
+        }
+    }
+    if p.len() > 1 && p.ends_with(b"/") {
+        p.pop();
+    }
+    String::from_utf8(p).unwrap_or_default()
 }

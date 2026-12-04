@@ -8,7 +8,7 @@ use std::collections::HashMap;
 
 use sha1::{Digest, Sha1};
 
-use crate::url::Url;
+use brulion_qurl::Url;
 
 /// Default size the cache is pruned to.
 pub const DEFAULT_CACHE_BYTES: i64 = 200 * 1024 * 1024;

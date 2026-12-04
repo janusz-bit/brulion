@@ -8,11 +8,10 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
+brulion-qurl = { workspace = true }
 brulion-tailscale = { path = "../brulion-tailscale" }
 brulion-util = { workspace = true }
 sha1 = { workspace = true }
-unicode-normalization = { workspace = true }
-unicode-properties = { workspace = true }
 
 [dev-dependencies]
 proptest = { workspace = true }

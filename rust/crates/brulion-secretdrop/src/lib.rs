@@ -73,33 +73,7 @@ pub trait SecretFs {
     fn run_locks(&self, base: &str) -> Vec<String>;
 }
 
-/// `QDir::cleanPath`: `/` separators, no empty or `.` segments, `..` resolved where it can be.
-pub fn clean_path(path: &str) -> String {
-    if path.is_empty() {
-        return String::new();
-    }
-    let absolute = path.starts_with('/');
-    let mut parts: Vec<&str> = Vec::new();
-    for part in path.split('/') {
-        match part {
-            "" | "." => {}
-            ".." => {
-                if parts.last().is_some_and(|p| *p != "..") {
-                    parts.pop();
-                } else if !absolute {
-                    parts.push("..");
-                }
-            }
-            p => parts.push(p),
-        }
-    }
-    let joined = parts.join("/");
-    match (absolute, joined.is_empty()) {
-        (true, _) => format!("/{joined}"),
-        (false, true) => ".".to_owned(),
-        (false, false) => joined,
-    }
-}
+pub use brulion_qurl::clean_path;
 
 fn random_hex(bytes: usize) -> String {
     brulion_util::strings::random_text("0123456789abcdef", bytes * 2)

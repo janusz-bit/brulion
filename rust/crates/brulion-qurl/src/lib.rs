@@ -1,0 +1,31 @@
+//! A URL as `QUrl` parses, keeps and writes it — ported from Qt 6.12's `qurl.cpp`,
+//! `qurlrecode.cpp` and `qurlidna.cpp` for the modules that move to Rust (`webpicture` first,
+//! `codefiles`' file links): [`Url::parse`] in strict and tolerant mode, the parts in the
+//! percent-encoding QUrl keeps them in, [`Url::host`] (IPv4 in inet_aton's forms written back
+//! dotted, IPv6 as Qt writes it, names through IDNA with Qt's whitelist of the top-level domains
+//! shown in Unicode), [`Url::path_decoded`], [`Url::to_encoded`], [`Url::to_display_string`],
+//! [`Url::to_local_file`] — and [`from_percent_encoding`].
+//!
+//! # Where it matches Qt on purpose
+//!
+//! Everything it does, checked by `brulion-webpicture`'s differential test against Qt (5619
+//! inputs): the recoder's tables (unreserved `%XX` decoded, delimiters left, `"<>\^`{|}` and
+//! controls encoded, hex digits upper-cased, a stray '%' making every '%' a "%25" in tolerant
+//! mode), the decoded path's bytes ≥ 0x80 as U+FFFD, ports that wrap as Qt's `unsigned long`
+//! does, an empty top-level domain counting as whitelisted (Qt's `equal()`).
+//!
+//! # Differences
+//!
+//! * UTS #46's mapping table is approximated (lower case, then NFKC; white space, controls and
+//!   unassigned characters disallowed; the usual default-ignorables ignored); the bidi rules are
+//!   not checked and a joiner (ZWJ, ZWNJ) is valid only after a virama: names in Latin, Greek
+//!   and Cyrillic letters come out as Qt's, rarer ones may not.
+//! * A host with white space around an IPv4 address is no address here.
+//! * Only what the ported modules use: no setters, no relative resolution, no `QUrlQuery`.
+
+#![forbid(unsafe_code)]
+
+mod idna;
+mod url;
+
+pub use url::{ParsingMode, Url, clean_path, from_percent_encoding};
