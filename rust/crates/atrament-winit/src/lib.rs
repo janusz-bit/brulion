@@ -12,6 +12,7 @@ pub mod androidime;
 mod clipboard;
 #[cfg(freedesktop)]
 mod desktop;
+pub mod drops;
 pub mod host;
 pub mod ime;
 pub mod imeedit;

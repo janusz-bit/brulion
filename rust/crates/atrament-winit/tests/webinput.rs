@@ -456,3 +456,29 @@ fn decoded_size_and_premultiplied() {
     premultiply(&mut px);
     assert_eq!(px, vec![255, 128, 0, 255, 100, 50, 25, 128, 0, 0, 0, 0, 7]);
 }
+
+// --- files dropped from another app (winit's file drops: drops.rs)
+
+#[test]
+fn dropped_files_as_uris() {
+    use atrament_winit::drops::*;
+    assert_eq!(
+        file_uri("/home/ola/Zdjęcia/żółw 1#.png"),
+        "file:///home/ola/Zdj%C4%99cia/%C5%BC%C3%B3%C5%82w%201%23.png"
+    );
+    let d = file_data(&["/tmp/a.md".into(), "/tmp/ą b.txt".into()]);
+    assert_eq!(d.files, ["/tmp/a.md", "/tmp/ą b.txt"]);
+    assert_eq!(
+        d.texts,
+        [(
+            "text/uri-list".to_string(),
+            "file:///tmp/a.md\r\nfile:///tmp/%C4%85%20b.txt\r\n".to_string()
+        )]
+    );
+    let o = file_offer();
+    assert_eq!(o.mime_types, ["text/uri-list"]);
+    assert_eq!(
+        o.allowed,
+        atrament_ui::platform::drop_actions(&[atrament_ui::platform::DropAction::Copy])
+    );
+}

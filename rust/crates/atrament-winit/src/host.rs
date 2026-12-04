@@ -650,6 +650,10 @@ struct Shared {
     last_click: Option<(Instant, Point, AButton, u32)>,
     touch: Option<u64>,
     ime: ime::ImeState,
+    /// Files another app drags over the window (winit's file drops: X11's XDND, Windows' OLE),
+    /// and those dropped, given to the app at the turn's end (winit tells them one by one).
+    hovered_files: Vec<String>,
+    dropped_files: Vec<String>,
     /// Wayland's text input of the host's own (winit's lacks the surrounding text).
     #[cfg(freedesktop)]
     text_input: Option<crate::textinput::WaylandTextInput>,
@@ -844,6 +848,8 @@ impl Host {
                 modifiers: ModifiersState::empty(),
                 last_click: None,
                 touch: None,
+                hovered_files: Vec::new(),
+                dropped_files: Vec::new(),
                 ime: ime::ImeState {
                     allowed: false,
                     purpose: atrament_ui::platform::InputPurpose::Text,
@@ -1295,6 +1301,39 @@ impl Host {
         }
     }
 
+    /// Where a drag from another app is (winit tells no place: the pointer's last, else the
+    /// window's centre).
+    fn drop_point(&mut self, id: WindowId) -> Point {
+        let Some(s) = self.shared(id) else {
+            return pt(0.0, 0.0);
+        };
+        if s.mouse.x > -1e8 {
+            return s.mouse;
+        }
+        let size = s.os.inner_size();
+        let k = s.os.scale_factor() as f32;
+        pt(size.width as f32 / k / 2.0, size.height as f32 / k / 2.0)
+    }
+
+    /// The files dropped this turn, to the app as one drop.
+    fn drop_files(&mut self) {
+        for (id, aid) in self.windows.clone_ids() {
+            let files = match self.shared(id) {
+                Some(s) if !s.dropped_files.is_empty() => {
+                    s.hovered_files.clear();
+                    std::mem::take(&mut s.dropped_files)
+                }
+                _ => continue,
+            };
+            let at = self.drop_point(id);
+            let data = crate::drops::file_data(&files);
+            self.app.update_window(aid, |w, cx| {
+                w.drag_moved(at, cx);
+                w.dropped(at, &data, atrament_ui::platform::DropAction::Copy, cx)
+            });
+        }
+    }
+
     fn dispatch(&mut self, id: WindowId, input: PlatformInput) -> bool {
         let Some(aid) = self.shared(id).map(|s| s.id) else {
             return false;
@@ -1484,6 +1523,38 @@ impl ApplicationHandler<UserEvent> for Host {
             WindowEvent::Ime(e) => {
                 ime::apply_ime(&mut self.app, aid, &e);
                 self.update_ime(id);
+            }
+            WindowEvent::HoveredFile(path) => {
+                let first = self.shared(id).is_some_and(|s| s.hovered_files.is_empty());
+                let at = self.drop_point(id);
+                if let Some(s) = self.shared(id) {
+                    s.hovered_files.push(path.to_string_lossy().into_owned());
+                }
+                if first {
+                    self.app.update_window(aid, |w, cx| {
+                        w.drag_entered(at, crate::drops::file_offer(), cx)
+                    });
+                }
+            }
+            WindowEvent::HoveredFileCancelled => {
+                if let Some(s) = self.shared(id) {
+                    s.hovered_files.clear();
+                }
+                self.app.update_window(aid, |w, _| w.drag_left());
+            }
+            WindowEvent::DroppedFile(path) => {
+                let entered = self.shared(id).is_some_and(|s| !s.hovered_files.is_empty());
+                if !entered {
+                    // (Windows tells no hover before a drop of files from some sources.)
+                    let at = self.drop_point(id);
+                    self.app.update_window(aid, |w, cx| {
+                        w.drag_entered(at, crate::drops::file_offer(), cx)
+                    });
+                }
+                if let Some(s) = self.shared(id) {
+                    s.hovered_files.push(String::new());
+                    s.dropped_files.push(path.to_string_lossy().into_owned());
+                }
             }
             WindowEvent::CursorMoved { position, .. } => {
                 let p = logical(position.x, position.y);
@@ -1675,6 +1746,7 @@ impl ApplicationHandler<UserEvent> for Host {
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
         #[cfg(freedesktop)]
         self.text_input_turns();
+        self.drop_files();
         let next = self.run_due();
         for (id, _) in self.windows.clone_ids() {
             self.update_ime(id);

@@ -118,6 +118,8 @@ wayland-protocols = { version = "0.32", features = ["client", "unstable"] }
 # The tests' virtual seat on a headless sway: a pointer and an input method.
 wayland-protocols-misc = { version = "0.3", features = ["client"] }
 wayland-protocols-wlr = { version = "0.3", features = ["client"] }
+# The tests' XDND source on Xvfb (the core protocol in pure Rust: winit's own x11rb).
+x11rb = "0.13"
 # The winit host on Windows: the clipboard, ShellExecute, the registry and the system's parameters.
 clipboard-win = "5.4"
 windows-sys = "0.61"
