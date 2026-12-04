@@ -1175,6 +1175,18 @@ fn program_failures() {
         api.status(&mut ts, &mut said),
         Err("Błąd: tailscaled nie działa".to_owned())
     );
+    // Bytes that are no UTF-8: one U+FFFD each, as QString::fromUtf8() reads them (the Qt
+    // oracle's `fromutf8` mode: "\xe2\x82" cut short is two).
+    let mut garbled = Failing(Ok(ProgramOutput {
+        normal_exit: true,
+        exit_code: 1,
+        stderr: b"z\xe2\x82 \xf0\x9f\x98".to_vec(),
+        ..ProgramOutput::default()
+    }));
+    assert_eq!(
+        api.status(&mut ts, &mut garbled),
+        Err("z\u{fffd}\u{fffd} \u{fffd}\u{fffd}\u{fffd}".to_owned())
+    );
     // The program exits 0 but writes nothing: its "answer" is no JSON.
     let mut silent = Failing(Ok(ProgramOutput {
         normal_exit: true,

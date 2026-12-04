@@ -15,6 +15,8 @@
 //   lower <utf8>     QString::toLower(), as hex UTF-8
 //   upper <utf8>     QString::toUpper(), as hex UTF-8
 //   utf8stateless <bytes>  QStringDecoder(Utf8, Stateless): "ERR" or "OK <the text as hex UTF-8>"
+//   fromutf8 <bytes>       QString::fromUtf8(), as hex UTF-8
+//   utf8default <bytes>    QStringDecoder(Utf8, Flag::Default).decode() (stateful), as hex UTF-8
 //   bytelower <bytes>      QByteArray::toLower(), as hex
 //   hostaddress <utf8>     QHostAddress(text): "NULL", or "<4|6> <toString()> <isLoopback 0|1>
 //                          <toIPv4Address ok 0|1> <toIPv4Address>"
@@ -84,6 +86,11 @@ int main(int argc, char **argv)
             QStringDecoder decoder(QStringDecoder::Utf8, QStringDecoder::Flag::Stateless);
             const QString text = decoder.decode(input);
             std::cout << (decoder.hasError() ? std::string("ERR") : "OK " + hex(text.toUtf8())) << "\n";
+        } else if (mode == "fromutf8") {
+            std::cout << hex(QString::fromUtf8(input).toUtf8()) << "\n";
+        } else if (mode == "utf8default") {
+            QStringDecoder decoder(QStringDecoder::Utf8, QStringConverter::Flag::Default);
+            std::cout << hex(decoder.decode(input).operator QString().toUtf8()) << "\n";
         } else if (mode == "bytelower") {
             std::cout << hex(input.toLower()) << "\n";
         } else if (mode == "hostaddress") {

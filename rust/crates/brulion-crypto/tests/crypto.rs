@@ -760,6 +760,31 @@ fn secure_bytes() {
         SecureBytes::from_slice(b"\xffa").to_utf8_string(),
         "\u{fffd}a"
     );
+    // (Each as the Qt oracle's `utf8default` mode answered: one U+FFFD a byte that is no part of
+    // a character, a leading byte order mark skipped, a character cut short at the end kept back.)
+    for (bytes, text) in [
+        (&b"\xe2\x82a"[..], "\u{fffd}\u{fffd}a"),
+        (b"a\xe2\x82", "a"),
+        (b"\xef\xbb\xbfx", "x"),
+        (b"\xef\xbb\xbf\xef\xbb\xbfx", "\u{feff}x"),
+        (b"\xf0\x9f\x98", ""),
+        (b"\xf0\x9f\x98a", "\u{fffd}\u{fffd}\u{fffd}a"),
+        (b"\xc0\xaf", "\u{fffd}\u{fffd}"),
+        (b"\xed\xa0\x80", "\u{fffd}\u{fffd}\u{fffd}"),
+        (b"a\xed\xa0", "a"),
+        (b"a\xc0", "a\u{fffd}"),
+        (b"a\xf5", "a\u{fffd}"),
+        (b"a\x80", "a\u{fffd}"),
+        (b"\xe2\x82\xe2\x82", "\u{fffd}\u{fffd}"),
+        (b"\xf4\x90\x80\x80", "\u{fffd}\u{fffd}\u{fffd}\u{fffd}"),
+        ("zażółć".as_bytes(), "zażółć"),
+    ] {
+        assert_eq!(
+            SecureBytes::from_slice(bytes).to_utf8_string(),
+            text,
+            "{bytes:?}"
+        );
+    }
     // A lone surrogate from a QString reaches Rust as U+FFFD (the facade's from_utf16_lossy): the
     // same bytes the C++ fromUtf8() writes.
     let broken = String::from_utf16_lossy(&[0xD800, u16::from(b'a')]);

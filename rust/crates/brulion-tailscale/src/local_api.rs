@@ -307,10 +307,7 @@ impl LocalApi {
             Ok(out) => {
                 let mut stdout = out.stdout;
                 stdout.truncate(MAX_ANSWER_BYTES as usize);
-                // (QString::fromUtf8: invalid sequences as U+FFFD, a leading byte order mark
-                // dropped.)
-                let err = String::from_utf8_lossy(&out.stderr);
-                let err = err.strip_prefix('\u{feff}').unwrap_or(&err);
+                let err = qt::from_utf8(&out.stderr);
                 let err = qt::left_utf16(err.trim(), 300).to_owned();
                 if out.normal_exit && out.exit_code == 0 {
                     return Answer {

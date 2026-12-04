@@ -6,6 +6,19 @@ pub(crate) fn ascii_space(c: u8) -> bool {
     matches!(c, b' ' | b'\t' | b'\n' | b'\x0b' | b'\x0c' | b'\r')
 }
 
+/// `QString::fromUtf8()`: a leading byte order mark dropped, every byte that is no part of a
+/// whole, valid character one U+FFFD (Qt gives up on one byte at a time, where
+/// `String::from_utf8_lossy` writes one U+FFFD for a sequence cut short).
+pub(crate) fn from_utf8(bytes: &[u8]) -> String {
+    let bytes = bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(bytes);
+    let mut out = String::with_capacity(bytes.len());
+    for chunk in bytes.utf8_chunks() {
+        out.push_str(chunk.valid());
+        out.extend(std::iter::repeat_n('\u{fffd}', chunk.invalid().len()));
+    }
+    out
+}
+
 /// `QString::toLower()`: each character's own lower case, without context (Σ is always σ, never
 /// a final ς, unlike `str::to_lowercase`).
 pub(crate) fn lower(s: &str) -> String {
