@@ -38,6 +38,7 @@ accesskit_android.workspace = true
 # Windows: the clipboard (clipboard-win), the app for a URL and the appearance (windows-sys).
 [target.'cfg(windows)'.dependencies]
 clipboard-win.workspace = true
+windows.workspace = true
 windows-sys = { workspace = true, features = ["Win32_Foundation", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging", "Win32_UI_Accessibility", "Win32_UI_Input_KeyboardAndMouse", "Win32_System_Registry"] }
 
 # The browser (wasm32): winit's web backend, wgpu on WebGPU with WebGL2 beside it, the page's DOM

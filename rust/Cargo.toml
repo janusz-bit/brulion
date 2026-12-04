@@ -123,6 +123,9 @@ x11rb = "0.13"
 # The winit host on Windows: the clipboard, ShellExecute, the registry and the system's parameters.
 clipboard-win = "5.4"
 windows-sys = "0.61"
+# Windows' file dialog (IFileOpenDialog, IFileSaveDialog: COM interfaces windows-sys has no
+# methods for); the version wgpu's DX12 backend already brings.
+windows = { version = "0.62", features = ["Win32_Foundation", "Win32_System_Com", "Win32_UI_Shell", "Win32_UI_Shell_Common"] }
 zbus = { version = "5", default-features = false, features = ["async-io", "blocking-api"] }
 
 [workspace.lints.rust]

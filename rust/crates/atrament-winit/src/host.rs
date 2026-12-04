@@ -254,6 +254,28 @@ impl Platform for WinitPlatform {
         self.picks.borrow_mut().insert(id, answer);
         true
     }
+    /// Windows' file dialog, on a thread of its own (modal: it runs its own message loop).
+    #[cfg(windows)]
+    fn pick_files(
+        &self,
+        request: &atrament_ui::platform::FilePickRequest,
+        answer: atrament_ui::platform::Answer<Vec<String>>,
+    ) -> bool {
+        let id = self.next_pick.get();
+        self.next_pick.set(id + 1);
+        let (request, proxy) = (request.clone(), self.proxy.clone());
+        let spawned = std::thread::Builder::new()
+            .name("atrament-file-dialog".into())
+            .spawn(move || {
+                let chosen = crate::windows::pick_files(&request).unwrap_or_default();
+                let _ = proxy.send_event(UserEvent::Picked(id, chosen));
+            });
+        if spawned.is_err() {
+            return false;
+        }
+        self.picks.borrow_mut().insert(id, answer);
+        true
+    }
     #[cfg(windows)]
     fn double_click_interval(&self) -> Duration {
         crate::windows::double_click_interval()

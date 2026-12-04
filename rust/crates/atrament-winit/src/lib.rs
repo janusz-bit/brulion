@@ -25,6 +25,14 @@ pub mod webaccessibility;
 pub mod webinput;
 #[cfg(windows)]
 mod windows;
+
+/// Windows' file dialog for a request, modal on the calling thread (the host's `pick_files` runs
+/// it on a thread of its own; the Wine check drives it).
+#[cfg(windows)]
+#[doc(hidden)]
+pub fn windows_pick_files(request: &atrament_ui::platform::FilePickRequest) -> Option<Vec<String>> {
+    windows::pick_files(request)
+}
 pub mod winpure;
 
 pub use host::{HostOptions, run};

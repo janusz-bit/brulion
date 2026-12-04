@@ -75,3 +75,41 @@ fn hex(c: u8) -> Option<u8> {
         _ => None,
     }
 }
+
+/// The file dialog's types for a pick request's MIME types: one filter of every known type's
+/// patterns (named by the MIME types), then all files; none when no type is known (all files).
+pub fn file_dialog_filters(mime_types: &[String]) -> Vec<(String, String)> {
+    const KNOWN: [(&str, &str); 14] = [
+        ("image/*", "*.png;*.jpg;*.jpeg;*.gif;*.webp;*.bmp;*.svg"),
+        ("image/png", "*.png"),
+        ("image/jpeg", "*.jpg;*.jpeg"),
+        ("image/webp", "*.webp"),
+        ("image/gif", "*.gif"),
+        ("image/svg+xml", "*.svg"),
+        ("application/pdf", "*.pdf"),
+        ("text/markdown", "*.md;*.markdown"),
+        ("text/plain", "*.txt"),
+        ("text/csv", "*.csv"),
+        ("text/*", "*.txt;*.md;*.markdown;*.csv"),
+        ("audio/*", "*.mp3;*.ogg;*.opus;*.m4a;*.wav;*.flac"),
+        ("video/*", "*.mp4;*.webm;*.mkv;*.mov"),
+        ("application/zip", "*.zip"),
+    ];
+    let mut patterns: Vec<&str> = Vec::new();
+    for m in mime_types {
+        if let Some((_, p)) = KNOWN.iter().find(|(k, _)| k.eq_ignore_ascii_case(m)) {
+            for one in p.split(';') {
+                if !patterns.contains(&one) {
+                    patterns.push(one);
+                }
+            }
+        }
+    }
+    if patterns.is_empty() {
+        return Vec::new();
+    }
+    vec![
+        (mime_types.join(", "), patterns.join(";")),
+        ("*.*".into(), "*.*".into()),
+    ]
+}

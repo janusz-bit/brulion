@@ -123,3 +123,103 @@ pub(crate) fn double_click_interval() -> std::time::Duration {
     let ms = unsafe { windows_sys::Win32::UI::Input::KeyboardAndMouse::GetDoubleClickTime() };
     std::time::Duration::from_millis(ms as u64)
 }
+
+/// Windows' file dialog (IFileOpenDialog, IFileSaveDialog) for a pick request, modal, on the
+/// calling thread (COM initialised there as an apartment): the chosen paths; empty when
+/// cancelled; none when the dialog could not be made.
+pub fn pick_files(request: &atrament_ui::platform::FilePickRequest) -> Option<Vec<String>> {
+    use atrament_ui::platform::FilePickKind;
+    use windows::Win32::System::Com::{
+        CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE, CoCreateInstance,
+        CoInitializeEx, CoTaskMemFree, CoUninitialize,
+    };
+    use windows::Win32::UI::Shell::Common::COMDLG_FILTERSPEC;
+    use windows::Win32::UI::Shell::{
+        FOS_ALLOWMULTISELECT, FOS_FORCEFILESYSTEM, FOS_PICKFOLDERS, FileOpenDialog, FileSaveDialog,
+        IFileDialog, IFileOpenDialog, IFileSaveDialog, IShellItem, SIGDN_FILESYSPATH,
+    };
+    use windows::core::{HSTRING, Interface, PCWSTR};
+
+    /// The item's file-system path.
+    fn path_of(item: &IShellItem) -> Option<String> {
+        // SAFETY: GetDisplayName gives a CoTaskMemAlloc'ed NUL-terminated string, read once and
+        // freed here.
+        #[allow(unsafe_code)]
+        unsafe {
+            let p = item.GetDisplayName(SIGDN_FILESYSPATH).ok()?;
+            let s = p.to_string().ok();
+            CoTaskMemFree(Some(p.0 as *const _));
+            s
+        }
+    }
+
+    let save = request.kind == FilePickKind::SaveFile;
+    let filters = crate::winpure::file_dialog_filters(&request.mime_types);
+    let names: Vec<(HSTRING, HSTRING)> = filters
+        .iter()
+        .map(|(n, p)| (HSTRING::from(n.as_str()), HSTRING::from(p.as_str())))
+        .collect();
+    let specs: Vec<COMDLG_FILTERSPEC> = names
+        .iter()
+        .map(|(n, p)| COMDLG_FILTERSPEC {
+            pszName: PCWSTR(n.as_ptr()),
+            pszSpec: PCWSTR(p.as_ptr()),
+        })
+        .collect();
+    // SAFETY: COM is initialised on this thread for the dialog's life and uninitialised after;
+    // the interfaces are released (dropped) before that; the filter specs point into `names`,
+    // alive across SetFileTypes (which copies them).
+    #[allow(unsafe_code)]
+    unsafe {
+        let init = CoInitializeEx(None, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
+        let result = (|| -> Option<Vec<String>> {
+            let dialog: IFileDialog = if save {
+                CoCreateInstance::<_, IFileSaveDialog>(&FileSaveDialog, None, CLSCTX_INPROC_SERVER)
+                    .ok()?
+                    .cast()
+                    .ok()?
+            } else {
+                CoCreateInstance::<_, IFileOpenDialog>(&FileOpenDialog, None, CLSCTX_INPROC_SERVER)
+                    .ok()?
+                    .cast()
+                    .ok()?
+            };
+            let mut options = dialog.GetOptions().ok()? | FOS_FORCEFILESYSTEM;
+            match request.kind {
+                FilePickKind::OpenFiles => options |= FOS_ALLOWMULTISELECT,
+                FilePickKind::OpenFolder => options |= FOS_PICKFOLDERS,
+                _ => {}
+            }
+            dialog.SetOptions(options).ok()?;
+            if !request.title.is_empty() {
+                let _ = dialog.SetTitle(&HSTRING::from(request.title.as_str()));
+            }
+            if !specs.is_empty() && request.kind != FilePickKind::OpenFolder {
+                let _ = dialog.SetFileTypes(&specs);
+            }
+            if save && !request.suggested_name.is_empty() {
+                let _ = dialog.SetFileName(&HSTRING::from(request.suggested_name.as_str()));
+            }
+            if dialog.Show(None).is_err() {
+                // (Cancelled, or closed.)
+                return Some(Vec::new());
+            }
+            if save {
+                return Some(path_of(&dialog.GetResult().ok()?).into_iter().collect());
+            }
+            let open: IFileOpenDialog = dialog.cast().ok()?;
+            let items = open.GetResults().ok()?;
+            let mut out = Vec::new();
+            for i in 0..items.GetCount().ok()? {
+                if let Some(p) = items.GetItemAt(i).ok().and_then(|it| path_of(&it)) {
+                    out.push(p);
+                }
+            }
+            Some(out)
+        })();
+        if init.is_ok() {
+            CoUninitialize();
+        }
+        result
+    }
+}
