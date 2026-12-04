@@ -31,7 +31,7 @@ const r2 = (x) => x == null ? null : Math.round(x * 100) / 100;
 const votes = {};
 const problems = [];
 const judges = [];
-for (const f of existsSync(args.votes) ? readdirSync(args.votes).filter((n) => /^j\d+\.json$/.test(n)).sort() : []) {
+for (const f of existsSync(args.votes) ? readdirSync(args.votes).filter((n) => /^[a-z]\d+\.json$/.test(n)).sort() : []) {
   const judge = f.replace('.json', '');
   const labels = key.packets[judge];
   if (!labels) continue;
@@ -41,6 +41,7 @@ for (const f of existsSync(args.votes) ? readdirSync(args.votes).filter((n) => /
   for (const v of list) {
     const map = labels[v.scenario];
     if (!map) continue;
+    if ((key.superseded?.[v.scenario] ?? []).includes(judge)) continue; // judged again after a harness fix
     for (const [label, scores] of Object.entries(v.scores ?? {})) {
       const app = map[label];
       if (!app) continue;

@@ -14,13 +14,17 @@ import { join } from 'node:path';
 import { SCENARIOS } from './lib/scenarios.mjs';
 import { PRIMARY_VARIANTS as PRIMARY } from './lib/primary.mjs';
 
-const args = { judges: 3, perJudge: 7, seed: 1 };
+const args = { judges: 3, perJudge: 7, seed: 1, prefix: 'j' };
 const argv = process.argv.slice(2);
 for (let i = 0; i < argv.length; ++i) {
   const k = argv[i].replace(/^--/, '').replace(/-(\w)/g, (_, c) => c.toUpperCase());
   args[k] = ['judges', 'perJudge', 'seed'].includes(k) ? Number(argv[++i]) : argv[++i];
 }
 for (const k of ['runs', 'out', 'key', 'magick']) if (!args[k]) throw new Error(`--${k} is required`);
+// --only a,b --prefix r: judge again only these scenarios (runs made again after a fix of the
+// harness), in packets rNN added to the existing key; their earlier packets' votes for them are
+// marked superseded (aggregate.mjs then uses the new ones only).
+const only = args.only ? String(args.only).split(',').filter(Boolean) : null;
 const here = new URL('.', import.meta.url).pathname;
 
 // A small seeded generator (mulberry32): the same seed packs the same packets.
@@ -53,11 +57,11 @@ function result(app, scenario) {
 }
 
 // The scenarios with at least two apps' runs.
-const scenarios = SCENARIOS.map((s) => ({ ...s, runs: Object.fromEntries(s.apps.map((a) => [a, result(a, s.id)]).filter(([, v]) => v && v.r.shots.length)) }))
+const scenarios = SCENARIOS.filter((s) => !only || only.includes(s.id)).map((s) => ({ ...s, runs: Object.fromEntries(s.apps.map((a) => [a, result(a, s.id)]).filter(([, v]) => v && v.r.shots.length)) }))
   .filter((s) => Object.keys(s.runs).length >= 2);
 
 // Coverage: `judges` rounds, each a fresh shuffle of the scenarios cut into packets of `perJudge`.
-rmSync(args.out, { recursive: true, force: true });
+if (!only) rmSync(args.out, { recursive: true, force: true });
 mkdirSync(args.out, { recursive: true });
 const packets = [];
 for (let c = 0; c < args.judges; ++c) {
@@ -66,9 +70,15 @@ for (let c = 0; c < args.judges; ++c) {
   for (let p = 0; p < count; ++p) packets.push(order.filter((_, i) => i % count === p));
 }
 
-const key = { seed: args.seed, packets: {} };
+const key = only && existsSync(args.key) ? JSON.parse(readFileSync(args.key, 'utf8')) : { seed: args.seed, packets: {} };
+key.superseded ??= {};
+if (only) {
+  for (const [packet, map] of Object.entries(key.packets))
+    for (const scenario of Object.keys(map)) if (only.includes(scenario) && !packet.startsWith(args.prefix)) (key.superseded[scenario] ??= []).push(packet);
+}
 packets.forEach((list, n) => {
-  const id = `j${String(n + 1).padStart(2, '0')}`;
+  const id = `${args.prefix}${String(n + 1).padStart(2, '0')}`;
+  rmSync(join(args.out, id), { recursive: true, force: true });
   const dir = join(args.out, id);
   mkdirSync(join(dir, 'full'), { recursive: true });
   key.packets[id] = {};

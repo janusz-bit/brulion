@@ -47,7 +47,9 @@ async function withApp(scenario, { firstRun = false, route = 'journals', agents 
   const vault = join(home, 'Sample');
   if (!firstRun) cpSync(join(work, 'notebook-pristine', 'Sample'), vault, { recursive: true });
   const repo = join(home, 'pantry');
-  const ini = { updates: { check: false } };
+  // The theme as the user's setting (ui/themeMode), not --theme: that pins the run's theme, so the
+  // theme scenario's toggle would change nothing (round 1's artefact).
+  const ini = { updates: { check: false }, ui: { themeMode: theme } };
   if (agents) {
     cpSync(join(work, 'repo-pristine', 'pantry'), repo, { recursive: true });
     ini.ai = { agents: JSON.stringify([{ id: 'bench', name: 'Bench Agent', command: `"${args.node}" "${join(here, 'fake-agent.mjs')}"`, tools: false }]) };
@@ -56,7 +58,7 @@ async function withApp(scenario, { firstRun = false, route = 'journals', agents 
   writeSettings(home, ini);
   const app = new BrulionApp({ bin: args.bin, cli: args.cli, home, extraPath: process.env.UXB_TOOL_PATH ?? '',
     agentEnv: { UXB_AGENT_DELAY_MS: process.env.UXB_AGENT_DELAY_MS ?? '220', SHELL: join(work, 'bench-shell') } });
-  const appArgs = ['--size', size, '--theme', theme, '--locale', 'en', '--now', NOW, ...(phone ? ['--touch'] : []),
+  const appArgs = ['--size', size, '--locale', 'en', '--now', NOW, ...(phone ? ['--touch'] : []),
     ...(look === 'new' ? ['--new-look'] : []), ...extra];
   if (!firstRun) appArgs.push('--vault', vault, '--route', route);
   const rec = new Recorder({ out: args.out, app: 'brulion', variant: args.variant, scenario: scenario.id, title: scenario.title });
@@ -109,12 +111,15 @@ function park(app) {
 }
 
 // The point at the end of an item's text (its last line's right end): a click there puts the caret
-// after the last character, as Obsidian's click at a line's end does.
+// after the last character, as Obsidian's click at a line's end does. A block's text item is as
+// wide as the column, so its last line's right end is empty space or the right half of the last
+// glyph when the line is full: 2 px inside the edge (6 px could land on a final "." and put the
+// caret before it — round 1's artefact; a click right of the item starts no editing at all).
 function endOf(app, t) {
   const item = app.find(t).find((i) => i.onScreen) ?? app.find(t)[0];
   if (!item) throw new Error(`no item ${JSON.stringify(t)}`);
   const g = item.geometry;
-  return { x: g.x + g.width - 6, y: g.y + g.height - 9 };
+  return { x: g.x + g.width - 2, y: g.y + g.height - 9 };
 }
 
 // Recorded user actions on an app.
@@ -122,7 +127,14 @@ function user(app, rec) {
   const pointer = phone ? 'tap' : 'click';
   return {
     click(what, t, o) { rec?.step(pointer, what); return app.click(t, o); },
-    clickEnd(what, t) { rec?.step(pointer, what); return app.click(endOf(app, t)); },
+    clickEnd(what, t) {
+      rec?.step(pointer, what);
+      const r = app.click(endOf(app, t));
+      // The caret must be at the end: a scenario that would type into the middle of a text stops.
+      const e = app.state().editing;
+      if (e && e.cursorPosition !== e.text.length) throw new Error(`the click at the end of ${what} put the caret at ${e.cursorPosition} of ${e.text.length}`);
+      return r;
+    },
     longPress(what, t, ms) { rec?.step('tap', `${what} (long press)`); return app.longPress(t, ms); },
     key(seq, n = 1) { for (let i = 0; i < n; ++i) { rec?.step('key', seq); app.key(seq); } },
     type(text) { rec?.step('type', text, { chars: [...text].length }); return app.type(text); },
