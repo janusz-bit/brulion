@@ -8,6 +8,11 @@
 //! | [`value`] (`QVariant`) | [`Value`], [`qt_number`] |
 //! | [`lines`] (`lines_p.h`) | indentation, masking (inline code, comments), fences, quotes, `%%comments%%`, `safe_decode` |
 //! | [`tasks`] (`tasks.h`) | checkbox and keyword markers, statuses, `tasks:: ignore` |
+//! | [`tokens`] (`tokens.h`, `tokens_p.h`) | [`Token`], [`TokenKind`], [`find_tokens`], [`strip_tokens`], [`recurrence_of`], [`parse_logseq_timestamp`], [`block_id_at_end`], [`standalone_block_id`], [`is_valid_block_id`], [`format_reminder_token`], [`reminder_chip_label`], the signifiers (`tokens::DUE` …), [`tokens::priority_emoji`], [`tokens::remove_ranges`] |
+//! | [`journal`] (`journal.h`) | [`journal_path_for_date`], [`journal_date_from_path`], [`journal_date_from_link_target`] |
+//! | [`blockprops`] (`blockprops.h`) | [`set_block_property`], [`block_property_text`], [`is_block_property_key`] |
+//! | [`cloze`] (`cloze.h`) | [`ClozeSpan`], [`find_clozes`] |
+//! | [`encrypted`] (`encrypted.h`) | [`EncryptedSpan`], [`EncryptedVersion`], [`find_encrypted_fragments`], [`encrypted_fragment_at`], [`encrypted_fragment_text`], [`mask_encrypted_fragments`], [`replace_encrypted_fragments`], [`is_encrypted_note_path`] … |
 //!
 //! # Differences from the C++ (pinned by tests)
 //!
@@ -21,13 +26,32 @@
 
 #![forbid(unsafe_code)]
 
+pub mod blockprops;
+pub mod cloze;
+pub mod encrypted;
+pub mod journal;
 pub mod lines;
 pub mod math;
 pub mod tasks;
+pub mod tokens;
 pub mod types;
 pub mod value;
 
+pub use blockprops::{block_property_text, is_block_property_key, set_block_property};
+pub use cloze::{ClozeSpan, find_clozes};
+pub use encrypted::{
+    ENCRYPTED_HINT_MARK, ENCRYPTED_ICON, ENCRYPTED_NOTE_EXTENSION, EncryptedSpan, EncryptedVersion,
+    encrypted_fragment_at, encrypted_fragment_text, find_encrypted_fragments,
+    is_encrypted_note_path, is_valid_encrypted_hint, mask_encrypted_fragments,
+    may_contain_encrypted, replace_encrypted_fragments,
+};
+pub use journal::{journal_date_from_link_target, journal_date_from_path, journal_path_for_date};
 pub use math::{MathSpan, find_math_spans};
 pub use tasks::*;
+pub use tokens::{
+    BlockIdMatch, LogseqTimestamp, Token, TokenKind, block_id_at_end, find_tokens,
+    format_reminder_token, is_valid_block_id, parse_logseq_timestamp, recurrence_of,
+    reminder_chip_label, standalone_block_id, strip_tokens,
+};
 pub use types::*;
 pub use value::{Value, qt_number};
