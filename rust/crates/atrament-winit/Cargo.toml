@@ -26,6 +26,9 @@ wgpu.workspace = true
 pollster.workspace = true
 web-time.workspace = true
 atrament-image = { path = "../atrament-image" }
+# The CPU renderer's frames on the window where no GPU adapter exists.
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies.softbuffer]
+workspace = true
 
 # Android: winit's NativeActivity backend (android-activity's, pure Rust: no Java beside it).
 [target.'cfg(target_os = "android")'.dependencies]

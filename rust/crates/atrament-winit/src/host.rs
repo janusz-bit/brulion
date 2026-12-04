@@ -286,6 +286,49 @@ struct Gpu {
     paths: Atlas,
 }
 
+/// The window drawn by the CPU renderer (atrament-raster, byte for byte the C++'s) and presented
+/// through softbuffer: where no GPU adapter exists (a VM, a remote X session, a broken driver) or
+/// when asked (`ATRAMENT_RENDERER=cpu`).
+#[cfg(not(target_arch = "wasm32"))]
+struct Cpu {
+    surface: softbuffer::Surface<Arc<OsWindow>, Arc<OsWindow>>,
+    raster: RasterRenderer,
+    target: RasterTarget,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn make_cpu(os: Arc<OsWindow>) -> Option<Cpu> {
+    let context = softbuffer::Context::new(os.clone()).ok()?;
+    let surface = softbuffer::Surface::new(&context, os).ok()?;
+    Some(Cpu {
+        surface,
+        raster: RasterRenderer::new(),
+        target: RasterTarget::new(1, 1),
+    })
+}
+
+/// Whether the GPU is skipped (`ATRAMENT_RENDERER=cpu`).
+#[cfg(not(target_arch = "wasm32"))]
+fn cpu_asked() -> bool {
+    std::env::var("ATRAMENT_RENDERER").is_ok_and(|v| v == "cpu")
+}
+
+/// The window's GPU, else its CPU presenter (natively).
+#[cfg(not(target_arch = "wasm32"))]
+fn make_presenter(os: &Arc<OsWindow>) -> (Option<Gpu>, Option<Cpu>) {
+    let gpu = if cpu_asked() {
+        None
+    } else {
+        pollster::block_on(make_gpu(os.clone()))
+    };
+    let cpu = if gpu.is_none() {
+        make_cpu(os.clone())
+    } else {
+        None
+    };
+    (gpu, cpu)
+}
+
 type Report = Rc<RefCell<Option<Result<String, String>>>>;
 
 /// A winit window as Atrament's platform window.
@@ -295,6 +338,9 @@ struct HostWindow {
     title: String,
     /// None until the device is ready (at once natively; the web's adapter answers later).
     gpu: Rc<RefCell<Option<Gpu>>>,
+    /// The CPU presenter where there is no GPU.
+    #[cfg(not(target_arch = "wasm32"))]
+    cpu: Rc<RefCell<Option<Cpu>>>,
     adapter: Rc<RefCell<Option<A11yAdapter>>>,
     check: Option<Report>,
     cursor: CursorStyle,
@@ -322,6 +368,67 @@ fn cursor_icon(c: CursorStyle) -> CursorIcon {
     }
 }
 
+impl HostWindow {
+    /// The frame drawn by the CPU into softbuffer's buffer (0RGB words). The check reads the
+    /// window back where softbuffer can (X11) and compares it with what was drawn.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn present_cpu(&self, cpu: &mut Cpu, scene: &Scene, atlas: &mut Atlas) {
+        use std::num::NonZeroU32;
+        let size = self.os.inner_size();
+        let (w, h) = (size.width.max(1), size.height.max(1));
+        let (Some(nw), Some(nh)) = (NonZeroU32::new(w), NonZeroU32::new(h)) else {
+            return;
+        };
+        if cpu.surface.resize(nw, nh).is_err() {
+            return;
+        }
+        if cpu.target.width != w as i32 || cpu.target.height != h as i32 {
+            cpu.target.resize(w as i32, h as i32);
+        }
+        cpu.raster
+            .render_target(scene, atlas, &mut cpu.target, WHITE, None);
+        let Ok(mut buffer) = cpu.surface.buffer_mut() else {
+            return;
+        };
+        for (out, p) in buffer.iter_mut().zip(&cpu.target.pixels) {
+            *out = u32::from(p.r) << 16 | u32::from(p.g) << 8 | u32::from(p.b);
+        }
+        self.os.pre_present_notify();
+        if buffer.present().is_err() {
+            return;
+        }
+        if let Some(report) = &self.check
+            && report.borrow().is_none()
+        {
+            let back = match cpu.surface.fetch() {
+                Ok(words) => {
+                    let largest = words
+                        .iter()
+                        .zip(&cpu.target.pixels)
+                        .flat_map(|(&wd, p)| {
+                            let (r, g, b) = ((wd >> 16) as u8, (wd >> 8) as u8, wd as u8);
+                            [(r, p.r), (g, p.g), (b, p.b)].map(|(x, y)| x.abs_diff(y))
+                        })
+                        .max()
+                        .unwrap_or(0);
+                    (
+                        largest,
+                        format!("read back from the window: largest difference {largest}"),
+                    )
+                }
+                Err(_) => (0, "presented (no read-back here)".to_string()),
+            };
+            let line = format!(
+                "{w}×{h} at scale {} on the CPU (softbuffer): {} primitives; {}",
+                self.os.scale_factor(),
+                scene.len(),
+                back.1
+            );
+            *report.borrow_mut() = Some(if back.0 == 0 { Ok(line) } else { Err(line) });
+        }
+    }
+}
+
 impl PlatformWindow for HostWindow {
     fn content_size(&self) -> Size {
         let s = self.os.inner_size();
@@ -344,6 +451,10 @@ impl PlatformWindow for HostWindow {
         let size = self.os.inner_size();
         let mut slot = self.gpu.borrow_mut();
         let Some(gpu) = slot.as_mut() else {
+            #[cfg(not(target_arch = "wasm32"))]
+            if let Some(cpu) = self.cpu.borrow_mut().as_mut() {
+                self.present_cpu(cpu, scene, atlas);
+            }
             // (The device comes later: it asks for a frame then.)
             return;
         };
@@ -494,6 +605,8 @@ struct Shared {
     os: Arc<OsWindow>,
     /// The window's GPU (dropped while the app is suspended: Android takes the surface away).
     gpu: Rc<RefCell<Option<Gpu>>>,
+    #[cfg(not(target_arch = "wasm32"))]
+    cpu: Rc<RefCell<Option<Cpu>>>,
     /// (Android's adapter sees no window events: only the window's half uses it there.)
     #[cfg_attr(target_os = "android", allow(dead_code))]
     adapter: Rc<RefCell<Option<A11yAdapter>>>,
@@ -628,14 +741,21 @@ impl Host {
         let adapter = Rc::new(RefCell::new(adapter));
         os.set_visible(true);
         let gpu: Rc<RefCell<Option<Gpu>>> = Rc::default();
-        let ready = make_gpu(os.clone());
+        #[cfg(not(target_arch = "wasm32"))]
+        let cpu: Rc<RefCell<Option<Cpu>>> = Rc::default();
         #[cfg(not(target_arch = "wasm32"))]
         {
-            *gpu.borrow_mut() =
-                Some(pollster::block_on(ready).expect("a GPU device for the window"));
+            let (g, c) = make_presenter(&os);
+            assert!(
+                g.is_some() || c.is_some(),
+                "neither a GPU device nor a CPU presenter for the window"
+            );
+            *gpu.borrow_mut() = g;
+            *cpu.borrow_mut() = c;
         }
         #[cfg(target_arch = "wasm32")]
         {
+            let ready = make_gpu(os.clone());
             let (slot, os) = (gpu.clone(), os.clone());
             wasm_bindgen_futures::spawn_local(async move {
                 let made = ready.await;
@@ -651,10 +771,14 @@ impl Host {
             });
         }
         let window_gpu = gpu.clone();
+        #[cfg(not(target_arch = "wasm32"))]
+        let window_cpu = cpu.clone();
         let window = HostWindow {
             os: os.clone(),
             title: self.options.title.clone(),
             gpu,
+            #[cfg(not(target_arch = "wasm32"))]
+            cpu,
             adapter: adapter.clone(),
             check: (self.options.check || self.options.report_to.is_some())
                 .then(|| self.report.clone()),
@@ -675,6 +799,8 @@ impl Host {
                 id,
                 os: os.clone(),
                 gpu: window_gpu,
+                #[cfg(not(target_arch = "wasm32"))]
+                cpu: window_cpu,
                 adapter,
                 mouse: pt(-1e9, -1e9),
                 pressed: None,
@@ -1069,8 +1195,10 @@ impl ApplicationHandler<UserEvent> for Host {
             // Back from the background (Android): a new surface for each window.
             #[cfg(not(target_arch = "wasm32"))]
             for (_, s) in &self.windows {
-                if s.gpu.borrow().is_none() {
-                    *s.gpu.borrow_mut() = pollster::block_on(make_gpu(s.os.clone()));
+                if s.gpu.borrow().is_none() && s.cpu.borrow().is_none() {
+                    let (g, c) = make_presenter(&s.os);
+                    *s.gpu.borrow_mut() = g;
+                    *s.cpu.borrow_mut() = c;
                     s.os.request_redraw();
                 }
             }
@@ -1082,6 +1210,7 @@ impl ApplicationHandler<UserEvent> for Host {
         if cfg!(target_os = "android") {
             for (_, s) in &self.windows {
                 s.gpu.borrow_mut().take();
+                s.cpu.borrow_mut().take();
             }
         }
     }
