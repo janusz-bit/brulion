@@ -140,7 +140,7 @@ pub const WHITE: Color = Color::new(1.0, 1.0, 1.0, 1.0);
 
 /// A premultiplied 8-bit pixel, stored R, G, B, A in memory (as Qt's
 /// `Format_RGBA8888_Premultiplied`).
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, bytemuck::Pod, bytemuck::Zeroable)]
 #[repr(C)]
 pub struct Pixel {
     pub r: u8,

@@ -145,6 +145,21 @@ impl Atlas {
         }
     }
 
+    /// An atlas of pages made elsewhere (a frame read back from a file, a renderer's test): no
+    /// tiles are known, nothing more is packed into these pages.
+    pub fn with_pages(page_size: i32, pages: Vec<AtlasPage>) -> Self {
+        let mut atlas = Atlas::new(page_size);
+        atlas.states = pages
+            .iter()
+            .map(|p| PageState {
+                next_shelf_y: p.height,
+                ..Default::default()
+            })
+            .collect();
+        atlas.pages = pages;
+        atlas
+    }
+
     pub fn find(&self, key: u64) -> Option<AtlasTile> {
         let e = self.tiles.get(&key)?;
         e.last_used.set(self.frame);

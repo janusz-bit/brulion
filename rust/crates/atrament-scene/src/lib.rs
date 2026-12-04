@@ -12,6 +12,7 @@
 
 pub mod atlas;
 pub mod scene;
+pub mod scenefile;
 pub mod svgdocument;
 mod svgreader;
 pub mod vectoricon;
@@ -19,6 +20,7 @@ pub mod vectorpath;
 
 pub use atlas::{Atlas, AtlasBitmap, AtlasKind, AtlasPage, AtlasTile};
 pub use scene::*;
+pub use scenefile::{SceneFile, read_scene_file};
 pub use svgdocument::{Affine, Fit, SvgDocument, SvgShape};
 pub use vectoricon::{IconShape, Outline, VectorIcon, parse_svg_path_data};
 pub use vectorpath::{

@@ -1,0 +1,21 @@
+[package]
+name = "atrament-raster"
+description = "Atrament's CPU reference renderer: a scene into premultiplied RGBA8 pixels (docs/ATRAMENT.md D6)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+atrament-base = { path = "../atrament-base" }
+atrament-scene = { path = "../atrament-scene" }
+bytemuck = { workspace = true }
+wide = { workspace = true }
+
+[dev-dependencies]
+png = { workspace = true }
+bytemuck = { workspace = true }
+
+[lints]
+workspace = true
