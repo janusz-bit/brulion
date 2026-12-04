@@ -13,3 +13,6 @@ pub mod tr;
 
 pub use brulion_markdown::{ParsedNote, VaultConfig, VaultPath};
 pub use tr::Tr;
+
+/// A vault path shared by the index's records and results (the parent's definition wins on a merge).
+pub type SharedPath = std::sync::Arc<str>;

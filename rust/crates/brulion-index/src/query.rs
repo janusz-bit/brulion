@@ -23,8 +23,9 @@
 //!   (R5).
 //! * [`retarget_query_names`] sorts its replacements stably: of two edits of one name the first
 //!   wins (the C++'s `std::ranges::sort` leaves it to the standard library).
-//! * A group's label ([`QueryGroup::label`]) is a [`QueryLabel`]: a translatable message or a
-//!   value as written, where the C++ keeps a translated `QString`.
+//! * A group's label is its English text ([`QueryGroup::label`]) and, for the labels the C++
+//!   translates, the message ([`QueryGroup::label_tr`]), where the C++ keeps a translated `QString`.
+//! * `Query::type` and `QueryResult::type` are `kind` (`type` is a keyword).
 //!
 //! # Found while porting (kept as the C++ has it)
 //!
@@ -35,6 +36,8 @@
 //!   gives up), so names between the last `"` and the unclosed quote are not found.
 
 use brulion_dates::expr::{DateExpr, resolve_date_expr};
+use std::sync::Arc;
+
 use brulion_markdown::{BlockKind, ParsedNote, Priority, Reminder, Task, TaskStatus, VaultConfig};
 use brulion_text::fold_key;
 use brulion_util::unicode::{is_digit, is_letter, is_letter_or_number, is_mark, is_space};
@@ -254,7 +257,8 @@ pub struct QuerySummary {
 pub struct Query {
     /// The query text as written.
     pub source: String,
-    pub type_: QueryType,
+    /// The C++'s `type`.
+    pub kind: QueryType,
     /// Written `type:`; otherwise inferred.
     pub explicit_type: bool,
     pub filters: Vec<QueryFilter>,
@@ -274,34 +278,11 @@ pub struct Query {
 /// One result item. Pages have no block.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct QueryItem {
-    pub path: VaultPath,
+    pub path: crate::SharedPath,
     /// The block (index into `ParsedNote::blocks`); `None` for a page.
     pub block: Option<usize>,
-    pub task: Option<Task>,
+    pub task: Option<Arc<Task>>,
     pub reminder: Option<Reminder>,
-}
-
-/// A group's label: a translatable message ("No date", a status) or a text as written.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum QueryLabel {
-    Tr(Tr),
-    Text(String),
-}
-
-impl Default for QueryLabel {
-    fn default() -> Self {
-        QueryLabel::Text(String::new())
-    }
-}
-
-impl QueryLabel {
-    /// The untranslated text.
-    pub fn english(&self) -> String {
-        match self {
-            QueryLabel::Tr(t) => t.english(),
-            QueryLabel::Text(s) => s.clone(),
-        }
-    }
 }
 
 /// Items of one group (`group:` queries), in result order.
@@ -309,7 +290,10 @@ impl QueryLabel {
 pub struct QueryGroup {
     /// Path, ISO date, tag, status / priority name, a property value folded; empty for "none".
     pub key: String,
-    pub label: QueryLabel,
+    /// The label's English text (a value as written, or `label_tr`'s English text).
+    pub label: String,
+    /// The translatable label ("No date", a status, a priority); `None` for a value as written.
+    pub label_tr: Option<Tr>,
     pub items: Vec<QueryItem>,
     /// group:<property>: the value as written in a note.
     pub value: String,
@@ -317,7 +301,8 @@ pub struct QueryGroup {
 
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct QueryResult {
-    pub type_: QueryType,
+    /// The C++'s `type`.
+    pub kind: QueryType,
     /// Matches after sorting and `limit`.
     pub items: Vec<QueryItem>,
     pub groups: Vec<QueryGroup>,
@@ -1651,7 +1636,7 @@ impl Parser {
     }
 
     fn resolve_names(&mut self) {
-        let pages = self.query.type_ == QueryType::Pages;
+        let pages = self.query.kind == QueryType::Pages;
         for (written, desc) in &self.sort_names {
             let (name, marked) = without_property_mark(written);
             let mut s = QuerySort {
@@ -1725,9 +1710,9 @@ impl Parser {
             self.apply_token(t.raw)?;
         }
         self.query.explicit_type = self.type_.is_some();
-        self.query.type_ = self.type_.unwrap_or_else(|| self.infer_type());
+        self.query.kind = self.type_.unwrap_or_else(|| self.infer_type());
         self.resolve_names();
-        if self.query.type_ == QueryType::Pages {
+        if self.query.kind == QueryType::Pages {
             self.validate_pages()?;
         }
         Ok(self.query)

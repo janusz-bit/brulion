@@ -95,7 +95,7 @@ fn parse_valid() {
     ];
     for &(name, source, type_, filters) in rows {
         let q = parse_query(source).unwrap_or_else(|e| panic!("{name}: {}", e.english()));
-        assert_eq!(q.type_, type_, "{name}");
+        assert_eq!(q.kind, type_, "{name}");
         assert_eq!(q.filters.len(), filters, "{name}");
         assert_eq!(q.source, source, "{name}");
     }
@@ -445,7 +445,7 @@ fn prop_parse_properties() {
         assert_eq!(c.value, value, "{name}");
         assert_eq!(c.to, to, "{name}");
         assert_eq!(c.quoted, quoted, "{name}");
-        assert_eq!(q.type_, QueryType::Blocks, "{name}");
+        assert_eq!(q.kind, QueryType::Blocks, "{name}");
     }
 }
 
@@ -526,7 +526,7 @@ fn prop_parse_views() {
     assert_eq!(q.group_property, "status");
 
     let t = parsed("view:board group:status sort:due,priorytet::");
-    assert_eq!(t.type_, QueryType::Tasks);
+    assert_eq!(t.kind, QueryType::Tasks);
     assert_eq!(t.view, QueryView::Board);
     assert_eq!(t.group, QueryGroupKey::Status);
     assert_eq!(t.sort[0].key, QuerySortKey::Due);
@@ -539,7 +539,7 @@ fn prop_parse_views() {
     assert_eq!(u.sort[0].key, QuerySortKey::Property);
     assert_eq!(u.sort[1].property, "ocena");
     assert!(u.sort[1].descending);
-    assert_eq!(u.type_, QueryType::Blocks);
+    assert_eq!(u.kind, QueryType::Blocks);
     for view in [
         "widok:kalendarz",
         "view:galeria",

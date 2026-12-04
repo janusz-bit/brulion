@@ -44,7 +44,7 @@ fn join<T: AsRef<str>>(items: &[T], sep: char) -> String {
 
 fn query_text(q: &Query) -> String {
     let mut out: Vec<String> = vec![
-        (q.type_ as i32).to_string(),
+        (q.kind as i32).to_string(),
         b(q.explicit_type).into(),
         (q.group as i32).to_string(),
         q.group_property.clone(),
