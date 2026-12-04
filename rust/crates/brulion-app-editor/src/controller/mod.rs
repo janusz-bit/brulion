@@ -1171,6 +1171,21 @@ impl PageController {
         self.show_file();
     }
 
+    /// The app left the front (the C++: `AppActivity`'s state changed to anything but active;
+    /// Android may then kill the process without running destructors): unsaved edits are written
+    /// now, an unresolved conflict's local text to its conflict copy.
+    pub fn suspend(&mut self) {
+        self.flush();
+        self.sync_model();
+    }
+
+    /// The application quits (`QCoreApplication::aboutToQuit`): as [`Self::suspend`], before the
+    /// view tears the page down.
+    pub fn quit(&mut self) {
+        self.flush();
+        self.sync_model();
+    }
+
     /// Reads `path` through the host and takes in the results of own writes the host completed
     /// meanwhile (the C++'s callbacks ran inside the host's `read`).
     fn host_read(&mut self, path: &str) -> Option<String> {
