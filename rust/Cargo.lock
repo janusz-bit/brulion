@@ -816,6 +816,7 @@ dependencies = [
  "brulion-util",
  "jiff",
  "proptest",
+ "regex",
 ]
 
 [[package]]

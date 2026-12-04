@@ -13,6 +13,7 @@ brulion-markdown.workspace = true
 brulion-text.workspace = true
 brulion-util.workspace = true
 jiff.workspace = true
+regex.workspace = true
 
 [dev-dependencies]
 brulion-text-offsets = { path = "../brulion-text-offsets" }
