@@ -1,0 +1,64 @@
+{
+  "app": "brulion",
+  "variant": "desktop-dark-old",
+  "scenario": "theme",
+  "title": "Theme: switch the app from dark to light (the main screen in both)",
+  "started": "2026-12-04T15:33:06.389Z",
+  "status": "ok",
+  "steps": [
+    {
+      "n": 1,
+      "kind": "key",
+      "what": "Ctrl+K",
+      "at": 9092
+    },
+    {
+      "n": 2,
+      "kind": "type",
+      "what": "theme",
+      "at": 9534,
+      "chars": 5
+    },
+    {
+      "n": 3,
+      "kind": "key",
+      "what": "Return",
+      "at": 10513
+    }
+  ],
+  "shots": [
+    {
+      "file": "01-dark.png",
+      "name": "dark",
+      "afterStep": 0,
+      "at": 8945
+    },
+    {
+      "file": "02-palette-theme.png",
+      "name": "palette-theme",
+      "afterStep": 2,
+      "at": 9890
+    },
+    {
+      "file": "03-light.png",
+      "name": "light",
+      "afterStep": 3,
+      "at": 11614
+    }
+  ],
+  "timings": {
+    "controlMs": 1299,
+    "firstReadyMs": 1299,
+    "idleMs": 2064,
+    "viewsBuiltMs": 8065
+  },
+  "notes": [],
+  "counts": {
+    "clicks": 0,
+    "keys": 2,
+    "typed": 1,
+    "chars": 5,
+    "actions": 3
+  },
+  "durationMs": 11801
+}

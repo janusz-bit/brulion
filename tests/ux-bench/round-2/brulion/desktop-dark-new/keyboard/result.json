@@ -1,0 +1,166 @@
+{
+  "app": "brulion",
+  "variant": "desktop-dark-new",
+  "scenario": "keyboard",
+  "title": "Keyboard only: create a note \"Groceries\" with two items, link it from today's journal and follow the link; the focus ring on Tab",
+  "started": "2026-12-04T15:23:21.533Z",
+  "status": "ok",
+  "steps": [
+    {
+      "n": 1,
+      "kind": "key",
+      "what": "Tab",
+      "at": 14307
+    },
+    {
+      "n": 2,
+      "kind": "key",
+      "what": "Tab",
+      "at": 14618
+    },
+    {
+      "n": 3,
+      "kind": "key",
+      "what": "Tab",
+      "at": 14775
+    },
+    {
+      "n": 4,
+      "kind": "key",
+      "what": "Escape",
+      "at": 15304
+    },
+    {
+      "n": 5,
+      "kind": "key",
+      "what": "Ctrl+N",
+      "at": 15412
+    },
+    {
+      "n": 6,
+      "kind": "type",
+      "what": "Groceries",
+      "at": 16438,
+      "chars": 9
+    },
+    {
+      "n": 7,
+      "kind": "key",
+      "what": "Return",
+      "at": 16684
+    },
+    {
+      "n": 8,
+      "kind": "type",
+      "what": "Milk",
+      "at": 18193,
+      "chars": 4
+    },
+    {
+      "n": 9,
+      "kind": "key",
+      "what": "Return",
+      "at": 18428
+    },
+    {
+      "n": 10,
+      "kind": "type",
+      "what": "Bread",
+      "at": 18618,
+      "chars": 5
+    },
+    {
+      "n": 11,
+      "kind": "key",
+      "what": "Ctrl+J",
+      "at": 19589
+    },
+    {
+      "n": 12,
+      "kind": "key",
+      "what": "Return",
+      "at": 21048
+    },
+    {
+      "n": 13,
+      "kind": "type",
+      "what": "See [[Groc",
+      "at": 21265,
+      "chars": 10
+    },
+    {
+      "n": 14,
+      "kind": "key",
+      "what": "Return",
+      "at": 21665
+    },
+    {
+      "n": 15,
+      "kind": "key",
+      "what": "Left",
+      "at": 23149
+    },
+    {
+      "n": 16,
+      "kind": "key",
+      "what": "Alt+Return",
+      "at": 23446
+    }
+  ],
+  "shots": [
+    {
+      "file": "01-focus-ring.png",
+      "name": "focus-ring",
+      "afterStep": 3,
+      "at": 14933
+    },
+    {
+      "file": "02-new-page.png",
+      "name": "new-page",
+      "afterStep": 5,
+      "at": 16104
+    },
+    {
+      "file": "03-groceries.png",
+      "name": "groceries",
+      "afterStep": 10,
+      "at": 18825
+    },
+    {
+      "file": "04-journal-focus.png",
+      "name": "journal-focus",
+      "afterStep": 11,
+      "at": 20326
+    },
+    {
+      "file": "05-linked.png",
+      "name": "linked",
+      "afterStep": 14,
+      "at": 21972
+    },
+    {
+      "file": "06-followed.png",
+      "name": "followed",
+      "afterStep": 16,
+      "at": 24369
+    }
+  ],
+  "timings": {
+    "controlMs": 4526,
+    "firstReadyMs": 4526,
+    "idleMs": 5475,
+    "viewsBuiltMs": 13379
+  },
+  "notes": [
+    "the caret is ready in the new page",
+    "the caret is ready in today's journal"
+  ],
+  "counts": {
+    "clicks": 0,
+    "keys": 12,
+    "typed": 4,
+    "chars": 28,
+    "actions": 16
+  },
+  "durationMs": 24557
+}

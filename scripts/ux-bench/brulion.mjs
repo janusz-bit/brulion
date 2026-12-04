@@ -236,7 +236,11 @@ S.daily = (sc) => withApp(sc, { route: JSON.stringify({ view: 'page', path: 'Rec
   u.key('Ctrl+J');
   app.waitRoute('journal');
   u.shot('journal');
-  u.clickEnd('the end of the last item of today', { text: 'Quick notes (Ctrl+Shift+N' });
+  // Since round 2 Ctrl+J puts the caret at the end of today's last item: a user presses Enter at
+  // once (clicking the end again would count a step nobody needs — round 2's artefact).
+  const e = app.state().editing;
+  if (e && /^Quick notes/.test(e.text) && e.cursorPosition === e.text.length) rec.note("Ctrl+J puts the caret at the end of today's last item");
+  else u.clickEnd('the end of the last item of today', { text: 'Quick notes (Ctrl+Shift+N' });
   u.key('Return');
   u.type('Call the plumber at 5 pm');
   u.shot('typed');
@@ -390,18 +394,29 @@ async function agents(scenarios) {
       else u.click('the Code mode switch at the top of the rail', { objectName: 'modeSwitch' });
       park(app);
       u.shot('agents');
-      if (phone) {
-        // The phone opens a new conversation; where it goes is the chip at its top (Notes, a project).
-        u.click('the "Notes" chip (where the conversation goes)', { objectName: 'codeProjectChip' });
-        u.click('pantry in its menu', { text: 'pantry', exact: true, type: 'BMenuItem' });
+      // Since round 2 Agents opens the last project's new thread (the field taking the keyboard): a
+      // user already there types at once (a "+" click would count a step nobody needs — round 2's
+      // artefact).
+      // (Its route is plain {view: "code"}: the view picks the thread; what shows is a new thread's
+      // empty state under the project's breadcrumb.)
+      const onScreen = (t) => app.find(t).some((i) => i.onScreen);
+      const chip = app.find({ objectName: 'codeProjectChip' }).find((i) => i.onScreen);
+      if (chip?.text === 'pantry' && onScreen({ text: 'What should the agent do?' })) {
+        rec0.note('Agents opens a new thread in pantry');
       } else {
-        u.click('"+" (new thread) of the project pantry', { objectName: 'codeNewThread_pantry' });
+        if (phone) {
+          // The phone opens a new conversation; where it goes is the chip at its top (Notes, a project).
+          u.click('the "Notes" chip (where the conversation goes)', { objectName: 'codeProjectChip' });
+          u.click('pantry in its menu', { text: 'pantry', exact: true, type: 'BMenuItem' });
+        } else {
+          u.click('"+" (new thread) of the project pantry', { objectName: 'codeNewThread_pantry' });
+        }
+        park(app);
+        u.shot('new-thread');
       }
-      park(app);
-      u.shot('new-thread');
       const focusedNow = app.state().focusedItem;
-      if (phone && !/TextEdit|TextArea|TextField/.test(focusedNow?.type ?? '')) {
-        rec0.note(`the phone opens the new thread without the keyboard in its field (the focus: ${focusedNow?.type ?? 'none'} ${focusedNow?.objectName ?? ''}): one more tap`);
+      if (!/TextEdit|TextArea|TextField/.test(focusedNow?.type ?? '')) {
+        rec0.note(`the ${phone ? 'phone' : 'app'} opens the new thread without the keyboard in its field (the focus: ${focusedNow?.type ?? 'none'} ${focusedNow?.objectName ?? ''}): one more tap`);
         u.click('the message field', { objectName: 'chatInput' });
       }
       u.type(PROMPT);
