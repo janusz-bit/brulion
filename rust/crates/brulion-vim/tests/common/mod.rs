@@ -43,6 +43,11 @@ pub fn type_key(e: &mut Engine, b: &mut TextBuffer, s: &mut Shared, k: &Key) {
     if e.feed(b, s, k) || e.mode() != Mode::Insert {
         return;
     }
+    type_into(b, k);
+}
+
+/// What the editor does with a key insert mode leaves to it.
+pub fn type_into(b: &mut TextBuffer, k: &Key) {
     let c = b.cursor();
     if k.key == key::RETURN {
         b.replace(c, c, "\n");
