@@ -111,6 +111,8 @@ Item {
     readonly property string viewTitle: traits.title
     /// The view's context panel, or null.
     readonly property Component viewSidePanel: traits.sidePanel
+    /// What the top bar shows in its title's place (the view's breadcrumb and tools), or null.
+    readonly property Component viewTopBar: traits.topBar
     /// The view is editing text (a block, source mode) or shows a picture.
     readonly property bool viewEditing: traits.editing
     /// The view's editing toolbar is docked at its bottom edge (touch UIs).

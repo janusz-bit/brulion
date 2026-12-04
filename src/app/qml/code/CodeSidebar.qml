@@ -385,7 +385,7 @@ Rectangle {
                 // Notes (the new look): the conversations about the notebook — the AI chat's.
                 CodeProjectSection {
                     id: notesSection
-                    visible: sidebar.notesShown
+                    visible: sidebar.notesShown && !notesSection.emptyFixed
                     modelData: sidebar.notesPlace
                     index: -1
                     open: !sidebar.folded(notesSection.projectId)
@@ -409,6 +409,7 @@ Rectangle {
                     model: Workspace.projects.list
                     delegate: CodeProjectSection {
                         id: projectSection
+                        visible: !projectSection.emptyFixed
                         open: !sidebar.folded(projectSection.projectId)
                         filter: sidebar.filter
                         sortBy: Workspace.projects.threadSort

@@ -18,6 +18,7 @@ struct Trait {
 constexpr Trait kTraits[] = {
         {"title", 0},
         {"sidePanel", 0},
+        {"topBar", 0},
         {"noteMode", 0},
         {"statusText", 0},
         {"statusPosition", 0},
@@ -93,6 +94,7 @@ void ViewTraits::refresh()
     }
     Values values{.title = text("title"),
                   .sidePanel = qobject_cast<QQmlComponent *>(read("sidePanel").value<QObject *>()),
+                  .topBar = qobject_cast<QQmlComponent *>(read("topBar").value<QObject *>()),
                   .noteMode = text("noteMode"),
                   .statusText = text("statusText"),
                   .statusPosition = text("statusPosition"),

@@ -167,6 +167,7 @@ private Q_SLOTS:
     void viewMouseReporting();
     void viewPaintsAtOddSizes();
     void viewColors();
+    void ansiColorsReadable();
     void viewLayout();
     void viewFlood();
 
@@ -1497,6 +1498,54 @@ void TestTerminal::viewPaintsAtOddSizes()
     empty.paint(&painter);
     QCOMPARE(empty.visibleText(), QString());
     QCOMPARE(empty.selectedText(), QString());
+}
+
+// Every ANSI colour reads on the terminal's background (UX benchmark round 2: git's red was dim on
+// the dark one): the hues of both palettes at 4.5:1 themselves, every colour drawn as text at 4.5:1
+// (black on the dark terminal, white on the light one lifted), dim text at 3:1, a colour that reads
+// already drawn as it is.
+void TestTerminal::ansiColorsReadable()
+{
+    for (const bool dark : {true, false}) {
+        const QColor bg = TerminalView::defaultBackgroundColor(dark);
+        const QList<QColor> palette = TerminalView::defaultAnsiColors(dark);
+        QCOMPARE(palette.size(), 16);
+        for (int i = 0; i < 16; ++i) {
+            const qreal ratio = TerminalView::contrastRatio(palette.at(i), bg);
+            const bool hue = (i >= 1 && i <= 6) || (i >= 9 && i <= 14);
+            if (hue || (dark ? i != 0 : i != 7 && i != 15))
+                QVERIFY2(ratio >= 4.5, qPrintable(u"%1 colour %2 (%3): %4:1"_s.arg(dark ? u"dark"_s : u"light"_s)
+                                                       .arg(i).arg(palette.at(i).name()).arg(ratio)));
+            const QColor drawn = TerminalView::readableOn(palette.at(i), bg, 4.5);
+            QVERIFY(TerminalView::contrastRatio(drawn, bg) >= 4.5);
+            if (ratio >= 4.5)
+                QCOMPARE(drawn, palette.at(i));
+            QVERIFY(TerminalView::contrastRatio(TerminalView::readableOn(palette.at(i), bg, 3.0), bg) >= 3.0);
+        }
+    }
+    // A program's own colours: dark blue on the dark background, yellow on the light one.
+    QVERIFY(TerminalView::contrastRatio(TerminalView::readableOn(QColor(0, 0, 0x80), QColor(0x16, 0x17, 0x1b), 4.5),
+                                        QColor(0x16, 0x17, 0x1b))
+            >= 4.5);
+    QVERIFY(TerminalView::contrastRatio(TerminalView::readableOn(QColor(0xff, 0xff, 0), QColor(0xfb, 0xf7, 0xee), 4.5),
+                                        QColor(0xfb, 0xf7, 0xee))
+            >= 4.5);
+    QCOMPARE(TerminalView::contrastRatio(Qt::black, Qt::white), 21.0);
+
+    // Drawn: black text (█, a full cell) on the dark terminal comes out readable.
+    TerminalSession session;
+    show(session, "\x1b[30m\u2588\u2588\x1b[0m");
+    TerminalView view;
+    view.setDark(true);
+    view.setSession(&session);
+    view.setSize(QSizeF(400, 200));
+    QImage image(400, 200, QImage::Format_ARGB32_Premultiplied);
+    image.fill(view.fillColor());
+    QPainter painter(&image);
+    view.paint(&painter);
+    painter.end();
+    const QColor cell = image.pixelColor(int(view.padding() + 0.5 * view.cellWidth()), int(view.padding() + view.cellHeight() / 2));
+    QVERIFY2(TerminalView::contrastRatio(cell, view.background()) >= 4.4, qPrintable(cell.name()));
 }
 
 void TestTerminal::viewColors()

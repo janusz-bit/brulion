@@ -1162,7 +1162,11 @@ Item {
                 visible: repo.operation === ""
                 readonly property string chosen: repo.primaryAction
                 text: panel.primaryText(primaryButton.chosen)
-                variant: primaryButton.chosen !== "" ? "primary" : "secondary"
+                // (Coral for work waiting — commit, push, pull, a pull request —; setting the repository
+                // up — Publish, Initialize git — is an offer, secondary: UX benchmark round 2, a new
+                // thread's orange Publish… competed with its composer.)
+                variant: primaryButton.chosen !== "" && primaryButton.chosen !== "publish" && primaryButton.chosen !== "init"
+                         ? "primary" : "secondary"
                 size: "small"
                 iconName: panel.primaryIcon(primaryButton.chosen)
                 enabled: primaryButton.chosen !== "" && !repo.busy

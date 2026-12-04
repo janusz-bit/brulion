@@ -38,6 +38,7 @@
 
 #include <QColor>
 #include <QFont>
+#include <QHash>
 #include <QKeyCombination>
 #include <QList>
 #include <QPointer>
@@ -193,8 +194,19 @@ public:
     /// run of backticks in it).
     static QString chatBlock(const QString &title, const QString &folder, const QString &text);
 
-    /// The 16 default ANSI colours of the dark or the light palette.
+    /// The 16 default ANSI colours of the dark or the light palette: the hues (1–6, 9–14) at least
+    /// 4.5:1 on the default background of their palette (UX benchmark round 2: git's red read dim on
+    /// the dark one); black on the dark one and white on the light one stay the background's tone
+    /// (a program's background colour) — readableOn() lifts them where they are text.
     static QList<QColor> defaultAnsiColors(bool dark);
+    /// The default background of the dark or the light palette.
+    static QColor defaultBackgroundColor(bool dark);
+    /// WCAG's contrast ratio of two opaque colours (1 … 21).
+    static qreal contrastRatio(const QColor &a, const QColor &b);
+    /// `fg` as text drawn on `bg`: unchanged when it has `ratio` against it, else moved towards white
+    /// (a dark `bg`) or black (a light one) until it has — a program's colour too dark for the
+    /// background, a palette's black on a dark terminal (VS Code's minimum contrast ratio).
+    static QColor readableOn(const QColor &fg, const QColor &bg, qreal ratio);
     /// The colour of xterm's palette entry 16-255 (the 6x6x6 cube and the greys).
     static QColor xtermColor(int index);
 
@@ -326,6 +338,8 @@ private:
     QColor m_selectionColor;
     QList<QColor> m_ansi;
     QList<QColor> m_palette; // resolved: 16 entries
+    /// readableOn() of the colours drawn (text, its background, dim) — the paint asks per cell.
+    mutable QHash<quint64, QRgb> m_readable;
     qreal m_padding = 4;
     qreal m_cellWidth = 8;
     qreal m_cellHeight = 16;

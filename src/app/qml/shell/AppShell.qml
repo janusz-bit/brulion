@@ -585,6 +585,7 @@ FocusScope {
                 Layout.fillWidth: true
                 title: shell.title
                 crumbs: shell.crumbs
+                viewBar: shell.routeView.viewTopBar
                 crumbPaths: shell.crumbPaths
                 topInset: shell.SafeArea.margins.top
                 // (The part of the bar the page panel's button covers: all of it while the

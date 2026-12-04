@@ -50,8 +50,12 @@ int longestLine(const QVariantList &rows);
 /// `text` as rich text: `segs`' changed parts on `changeColor`, every occurrence of `query`
 /// (case-insensitive) on `findColor`; white space kept (`wrap`: pre-wrap, else pre). Escaped. ""
 /// when nothing is marked (the line is plain text then).
+/// `language` (codefiles::languageForPath()'s name; "" or one the lexer does not know: none) adds
+/// the line's syntax colours from `palette` ({tokenName: colour text}, codefiles::codeTokenName()'s
+/// names; a kind without one keeps the text's colour, comments are set in italics) — the line lexed
+/// on its own (a diff shows lines out of their file: a string or comment opened above starts fresh).
 QString lineHtml(const QString &text, const QVariantList &segs, const QString &changeColor, const QString &query,
-                 const QString &findColor, bool wrap);
+                 const QString &findColor, bool wrap, const QString &language = {}, const QVariantMap &palette = {});
 
 /// The file list as a tree: a "folder" row for each folder (a chain of folders with nothing else
 /// in them in one row: "src/app/ui"), its files under it, folded ones' contents left out. Each row
