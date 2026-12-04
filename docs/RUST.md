@@ -315,6 +315,7 @@ crate's documentation lists where it matches Qt's behaviour on purpose and how i
 | `brulion-uilayout` | 6 of 6 functions, 8 of 8 rows, + property tests | none (`QString::trimmed()` = `str::trim()`, pinned) |
 | `brulion-qtjson` (shared: `QJsonDocument`'s reader and writer) | 1236 documents read and written byte for byte as Qt 6.12 does (a fixture from `rust/tools/qt-oracle`), + API and property tests | `QJsonParseError::offset` not kept; `QString::fromUtf8()` drops a string's leading U+FEFF, matched |
 | `brulion-appupdate` | 7 of 7 functions, 35 of 35 rows (the checker's three as its I/O-free state machine fed the server's replies, R7), + property tests | the check is a state machine (request out, reply in) instead of a `QNetworkAccessManager` |
+| `brulion-webhook` | 11 of 11 functions, 39 of 39 rows, + Qt-specific and property tests | none: the JSON body indented by `brulion-qtjson`, `QStringDecoder`'s skipped byte order mark and `QString::fromUtf8()`'s matched (checked against the Qt oracle) |
 
 ## Rules while the move runs
 

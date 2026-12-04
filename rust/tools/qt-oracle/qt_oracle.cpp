@@ -14,6 +14,8 @@
 //   trimmed <utf8>   QString::trimmed(), as hex UTF-8
 //   lower <utf8>     QString::toLower(), as hex UTF-8
 //   upper <utf8>     QString::toUpper(), as hex UTF-8
+//   utf8stateless <bytes>  QStringDecoder(Utf8, Stateless): "ERR" or "OK <the text as hex UTF-8>"
+//   bytelower <bytes>      QByteArray::toLower(), as hex
 //   double <ascii>   QByteArray::toDouble: "OK|ERR <QByteArray::number(d, 'g', shortest) as hex>"
 #include <QByteArray>
 #include <QCoreApplication>
@@ -22,6 +24,7 @@
 #include <QJsonParseError>
 #include <QLocale>
 #include <QString>
+#include <QStringDecoder>
 
 #include <iostream>
 #include <string>
@@ -60,6 +63,12 @@ int main(int argc, char **argv)
             std::cout << hex(QString::fromUtf8(input).toLower().toUtf8()) << "\n";
         } else if (mode == "upper") {
             std::cout << hex(QString::fromUtf8(input).toUpper().toUtf8()) << "\n";
+        } else if (mode == "utf8stateless") {
+            QStringDecoder decoder(QStringDecoder::Utf8, QStringDecoder::Flag::Stateless);
+            const QString text = decoder.decode(input);
+            std::cout << (decoder.hasError() ? std::string("ERR") : "OK " + hex(text.toUtf8())) << "\n";
+        } else if (mode == "bytelower") {
+            std::cout << hex(input.toLower()) << "\n";
         } else if (mode == "double") {
             bool ok = false;
             const double d = input.toDouble(&ok);

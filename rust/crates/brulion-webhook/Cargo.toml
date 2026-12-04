@@ -1,0 +1,19 @@
+[package]
+name = "brulion-webhook"
+description = "Webhooks that start a scheduled AI conversation: tokens, bodies, the message, rate limits (src/core/webhook)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+brulion-qtjson = { path = "../brulion-qtjson" }
+getrandom = { workspace = true }
+regex = { workspace = true }
+
+[dev-dependencies]
+proptest = { workspace = true }
+
+[lints]
+workspace = true
