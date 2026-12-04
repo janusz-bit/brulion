@@ -1,30 +1,29 @@
-//! The canvas module as the index reads it (`canvas/indextext.h`): a canvas is indexed as a note
-//! of its cards' Markdown text. STUB until brulion-canvas merges.
+//! The canvas module as the index reads it (`canvas/indextext.h`, `brulion-canvas`): a canvas is
+//! indexed as a note of its cards' Markdown text, and a move rewrites its file's paths and links.
+
 use brulion_markdown::{ParsedNote, VaultConfig};
 
 /// Is `path` a canvas file by its name (".canvas", any case)?
 pub fn is_canvas_path(path: &str) -> bool {
-    path.len() >= 7
-        && path.is_char_boundary(path.len() - 7)
-        && path[path.len() - 7..].eq_ignore_ascii_case(".canvas")
+    brulion_canvas::is_canvas_path(path)
 }
 
-/// The cards' text of a canvas file.
-pub fn index_text_of_file(_file: &str) -> String {
-    String::new()
+/// The cards' text of a canvas file ("" for a file that is no canvas).
+pub fn index_text_of_file(file: &str) -> String {
+    brulion_canvas::index_text_of_file(file).text
 }
 
 /// The index's ParsedNote of a canvas's text.
 pub fn index_note(path: &str, text: &str, config: &VaultConfig) -> ParsedNote {
-    brulion_markdown::parse_note(path, text, config)
+    brulion_canvas::index_note(path, text, config)
 }
 
-/// The canvas file with each text node's text through `text` and each file path through `path`;
-/// `None` when it is no canvas (STUB until brulion-canvas merges).
+/// The canvas file with each text node's text through `text` and each file path through `path`,
+/// and the number of paths changed; `None` when it is no canvas.
 pub fn rewrite_canvas(
-    _file_text: &str,
-    _text: &mut dyn FnMut(&str) -> String,
-    _path: &mut dyn FnMut(&str) -> String,
+    file_text: &str,
+    text: &mut dyn FnMut(&str) -> String,
+    path: &mut dyn FnMut(&str) -> String,
 ) -> Option<(String, usize)> {
-    None
+    brulion_canvas::rewrite_canvas(file_text, text, path)
 }

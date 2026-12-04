@@ -172,7 +172,7 @@ pub struct RelocationFile {
     pub after: String,
     pub links: usize,
     pub tags: usize,
-    /// ```query filter values rewritten…
+    /// `` ```query `` filter values rewritten…
     pub queries: usize,
     /// …of them tag: / #tag values.
     pub query_tags: usize,

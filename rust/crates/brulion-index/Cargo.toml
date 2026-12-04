@@ -8,10 +8,12 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
+brulion-canvas.workspace = true
 brulion-dates.workspace = true
 brulion-markdown.workspace = true
 brulion-qt.workspace = true
 brulion-text.workspace = true
+brulion-text-offsets = { path = "../brulion-text-offsets" }
 brulion-util.workspace = true
 jiff.workspace = true
 regex.workspace = true
@@ -19,7 +21,6 @@ regex.workspace = true
 [dev-dependencies]
 flate2.workspace = true
 sha2.workspace = true
-brulion-text-offsets = { path = "../brulion-text-offsets" }
 jiff = { workspace = true, features = ["tzdb-bundle-always"] }
 proptest.workspace = true
 
