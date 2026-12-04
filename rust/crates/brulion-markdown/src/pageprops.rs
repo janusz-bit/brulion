@@ -1284,7 +1284,7 @@ fn body_start_line(content: &str) -> usize {
 ///
 /// YAML (`value` from `parse_yaml`): maps, lists holding maps or deeper lists → Unsupported; fixed
 /// keys; bool → Checkbox; numbers → Number; a string "YYYY-MM-DD" (a valid date) → Date;
-/// "YYYY-MM-DD[T ]HH:mm[:ss]" → DateTime; a list of scalars and one-string nested lists → List;
+/// `YYYY-MM-DD[T ]HH:mm[:ss]` → DateTime; a list of scalars and one-string nested lists → List;
 /// null → `empty`; any other string → Text.
 /// Logseq (`value` = the raw value text): fixed keys; "true" / "false" (any case) → Checkbox; a
 /// strict number `[-+]?\d+(\.\d+)?` → Number; a date / datetime, also "[[2026-10-28]]" → Date;
@@ -1360,7 +1360,7 @@ pub fn infer_property_type(
 
 /// The values a page property holds, as text, for statistics and suggestions: a scalar's text
 /// (numbers in their shortest form, booleans "true" / "false"), list items one by one (an
-/// unquoted YAML [[Page]] as "[[Page]]"), the names of tags and aliases; nothing for an empty or
+/// unquoted YAML `[[Page]]` as `"[[Page]]"`), the names of tags and aliases; nothing for an empty or
 /// unsupported value.
 pub fn property_value_texts(key: &str, value: &Value, source: PropertySource) -> Vec<String> {
     let kind = infer_property_type(key, value, source, PropertyType::Text);
@@ -1404,7 +1404,7 @@ pub struct PageProperty {
     /// Typed: String (text; date "YYYY-MM-DD"; datetime as written), Int / Double, Bool,
     /// StringList (List / Tags / Aliases); Null when empty.
     pub value: Value,
-    /// List: items as written ("[[Dom]]" kept); Tags / Aliases: names without '#'.
+    /// List: items as written (`[[Dom]]` kept); Tags / Aliases: names without '#'.
     pub items: Vec<String>,
     /// One line for display and previews ("a, b"; "{…}" for a map).
     pub text: String,

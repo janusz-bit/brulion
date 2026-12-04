@@ -460,7 +460,7 @@ fn valid_ip_literal(inner: &str) -> bool {
 
 /// An http(s) URL with a host (the C++: valid for `QUrl`, scheme http or https, a host). The
 /// path, query and fragment do not matter (`QUrl`'s tolerant mode takes any); the authority is
-/// checked: user info up to the first '@', a host ([`valid_reg_name`] or an IP literal), a port
+/// checked: user info up to the first '@', a host (a registered name or an IP literal), a port
 /// of digits up to 65535 (or none after the ':').
 pub fn is_web_url(text: &str) -> bool {
     let Some(scheme) = starts_with_ignore_case(text, "http://")

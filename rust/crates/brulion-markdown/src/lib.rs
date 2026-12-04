@@ -55,6 +55,20 @@
 //! * Local wall-clock times of `:LOGBOOK:` clocks are measured in a [`jiff::tz::TimeZone`] passed
 //!   in (the system's where none is: [`ParseOptions::time_zone`]), where the C++ reads the
 //!   process's local zone.
+//! * The InlineRenderer's output is the C++'s byte for byte; its `reminder:` / `date:` / `recur:` /
+//!   `prio:` / `day:` / `macro:` / `encrypted:` hrefs keep the C++'s UTF-16 ranges (the HTML is
+//!   the same), which a consumer converts with `brulion-text-offsets`.
+//! * The C++'s `TaskList` is a `Vec<Arc<Task>>` shared with the blocks; `internedString` is gone.
+//!
+//! Each module lists its own differences; the notable ones: a 🔁 rule that does not parse and runs
+//! over masked multi-byte text keeps one space per byte ([`parse`]); token shifts that leave the
+//! years 1–9999 change nothing where `QDate` writes `-0001-12-29` ([`tokenedit`]); a multi-line
+//! `%%comment%%` opening in a line's indentation, where the C++ slices past the line and asserts,
+//! gives a defined result ([`edit`]); the template letter `t` (time zone) writes nothing
+//! ([`templates`]); a macro argument cut at its UTF-16 limit never splits a surrogate pair
+//! ([`macros`]); atoms of the renderer with exactly the same range keep the first found, where the
+//! C++'s unstable sort depends on the standard library ([`inlinerenderer`]); [`pagelook`]'s web
+//! URL check approximates Qt's UTS #46 host rules; `Delta::size` counts bytes ([`blockdocument`]).
 
 #![forbid(unsafe_code)]
 

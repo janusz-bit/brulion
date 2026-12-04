@@ -797,7 +797,7 @@ pub fn toggle_task(content: &str, line: usize, today: Date) -> String {
 
 /// Remove the task marker of the task at `line` ("no status"; any line of a list item targets the
 /// item's first line): the checkbox or Logseq keyword and the space after it go, so do the ✅ / ❌
-/// dates; the list item and the rest of its text stay ("- [x] a ✅ 2026-10-14" → "- a",
+/// dates; the list item and the rest of its text stay (`- [x] a ✅ 2026-10-14` → `- a`,
 /// "- TODO a" → "- a"); text that would then open a code fence or a lone `$$` formula over the
 /// lines after it gets its first character escaped ("- [ ] ```js" → "- \```js"). Lines that are
 /// not tasks (and every line [`set_task_status`] leaves alone) give the content unchanged.

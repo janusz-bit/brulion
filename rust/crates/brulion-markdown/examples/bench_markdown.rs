@@ -1,15 +1,23 @@
-//! Plain-timing benchmark of parse_note on the inputs of `tests/bench/bench_markdown.cpp`
-//! (`parseTypical` and `parsePathological`, the full profile), generated exactly as
-//! `tests/bench/benchdata.h` generates them: each input's size and SHA-256 prefix is printed as
-//! the C++ suite's `[bench] input …` lines, so the two can be checked for identity.
+//! Plain-timing benchmark of the markdown crate on the inputs of `tests/bench/bench_markdown.cpp`,
+//! generated exactly as `tests/bench/benchdata.h` generates them (each input's size and SHA-256
+//! prefix is printed as the C++ suite's `[bench] input …` lines, so the two can be checked for
+//! identity): parse_note (`parseTypical`, `parsePathological`, the full profile), BlockDocument
+//! (`blockDocLoad`, `blockDocOps`' typing rows: what one keystroke costs in the core) and the
+//! InlineRenderer (`renderBlock`, `renderPage`). `scripts/markdown-bench.py` runs it against the
+//! same benchmark compiled from the C++ at -O2.
 //!
-//! Run: `cargo run --release -p brulion-markdown --example bench_parse [filter]`. Prints the
-//! nanoseconds per parse (the median of several timed batches).
+//! Run: `cargo run --release -p brulion-markdown --example bench_markdown [filter]`. Prints
+//! `row<TAB>ns` per row: the median of seven timed batches of about 100 ms each.
 
+use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use brulion_markdown::{VaultConfig, parse_note_shared};
+use brulion_dates::UiLocale;
+use brulion_markdown::{
+    BlockDocument, BlockKind, InlineRenderer, RenderContext, VaultConfig, frontmatter_note_mode,
+    journal_link_title, parse_note_shared,
+};
 use jiff::ToSpan;
 use jiff::civil::{Date, date};
 
@@ -609,50 +617,200 @@ fn rows() -> Vec<(String, String)> {
     rows
 }
 
-fn main() {
-    let filter = std::env::args().nth(1).unwrap_or_default();
-    let config = VaultConfig::default();
-    println!(
-        "{:<32} {:>9} {:>16} {:>14}",
-        "row", "bytes", "ns/parse", "MB/s"
-    );
-    for (name, content) in rows() {
-        if !name.contains(&filter) {
+/// Nanoseconds per call of `f`: the median of seven batches of about 100 ms each.
+fn measure(mut f: impl FnMut()) -> f64 {
+    let once = {
+        let t = Instant::now();
+        f();
+        t.elapsed()
+    };
+    let per_batch = (Duration::from_millis(100).as_nanos() / once.as_nanos().max(1)).max(1) as u32;
+    let mut samples: Vec<f64> = Vec::new();
+    for _ in 0..7 {
+        let t = Instant::now();
+        for _ in 0..per_batch {
+            f();
+        }
+        samples.push(t.elapsed().as_nanos() as f64 / f64::from(per_batch));
+    }
+    samples.sort_by(f64::total_cmp);
+    samples[samples.len() / 2]
+}
+
+/// A block index in the middle of `doc` that is a list item with a previous sibling (the C++'s
+/// `middleItem`).
+fn middle_item(doc: &BlockDocument) -> usize {
+    for i in doc.count() / 2..doc.count() {
+        if doc.at(i).kind != BlockKind::ListItem || doc.has_children(i) {
             continue;
         }
-        println!(
-            "[bench] input {name}: {} bytes, sha256 {}",
-            content.len(),
-            digest(&content)
-        );
-        let shared: Arc<str> = Arc::from(content.as_str());
-        // Batches of about 100 ms each; the median batch's time per parse.
-        let once = {
-            let t = Instant::now();
-            std::hint::black_box(parse_note_shared("Strony/Notatka.md", &shared, &config));
-            t.elapsed()
-        };
-        let per_batch =
-            (Duration::from_millis(100).as_nanos() / once.as_nanos().max(1)).max(1) as u32;
-        let mut samples: Vec<f64> = Vec::new();
-        for _ in 0..7 {
-            let t = Instant::now();
-            for _ in 0..per_batch {
-                std::hint::black_box(parse_note_shared(
-                    "Strony/Notatka.md",
-                    std::hint::black_box(&shared),
-                    &config,
-                ));
+        for j in (0..i).rev() {
+            if doc.at(j).depth < doc.at(i).depth {
+                break;
             }
-            samples.push(t.elapsed().as_nanos() as f64 / f64::from(per_batch));
+            if doc.at(j).depth == doc.at(i).depth && doc.at(j).parent == doc.at(i).parent {
+                return i;
+            }
         }
-        samples.sort_by(f64::total_cmp);
-        let ns = samples[samples.len() / 2];
-        println!(
-            "{name:<32} {:>9} {:>16.0} {:>14.1}",
-            content.len(),
-            ns,
-            content.len() as f64 / ns * 1e3
-        );
+    }
+    doc.count() / 2
+}
+
+fn outline(blocks: i64) -> String {
+    let mut r = Rng(blocks as u64);
+    outline_note(&mut r, blocks, 500, 0, 4)
+}
+
+/// The C++'s `renderContext()`.
+fn render_context() -> RenderContext<'static> {
+    let pages: std::collections::HashMap<String, String> = (0..500)
+        .map(|i| {
+            (
+                format!("Strona {i}"),
+                format!("Strony/Folder {}/Strona {i}.md", i % 50),
+            )
+        })
+        .collect();
+    RenderContext {
+        resolve_page: Some(Rc::new(move |target: &str| pages.get(target).cloned())),
+        block_text: Some(Rc::new(|id: &str| Some(format!("Tekst bloku {id}")))),
+        inline_calc: Some(Rc::new(|_: &str| "42".to_string())),
+        link_title: Some(journal_link_title(
+            &VaultConfig::default(),
+            UiLocale::Polish,
+            Some(today()),
+        )),
+        today: Some(today()),
+        ..RenderContext::default()
+    }
+}
+
+fn report(name: &str, content: &str) {
+    println!(
+        "[bench] input {name}: {} bytes, sha256 {}",
+        content.len(),
+        digest(content)
+    );
+}
+
+fn main() {
+    let filter = std::env::args().nth(1).unwrap_or_default();
+    let wanted = |name: &str| name.contains(&filter);
+    let config = VaultConfig::default();
+    // parse_note
+    for (name, content) in rows() {
+        let name = format!("parse {name}");
+        if !wanted(&name) {
+            continue;
+        }
+        report(&name, &content);
+        let shared: Arc<str> = Arc::from(content.as_str());
+        let ns = measure(|| {
+            std::hint::black_box(parse_note_shared(
+                "Strony/Notatka.md",
+                std::hint::black_box(&shared),
+                &config,
+            ));
+        });
+        println!("{name}\t{ns:.0}");
+    }
+    // BlockDocument
+    for n in [500i64, 5000] {
+        let content = outline(n);
+        let name = format!("blockdoc load outline {n} blocks");
+        if wanted(&name) {
+            let ns = measure(|| {
+                std::hint::black_box(BlockDocument::new(std::hint::black_box(&content)));
+            });
+            println!("{name}\t{ns:.0}");
+        }
+        for op in ["setBody", "setBody the long way", "keystroke"] {
+            let name = format!("blockdoc {n} blocks {op}");
+            if !wanted(&name) {
+                continue;
+            }
+            let mut doc = BlockDocument::new(&content);
+            let i = middle_item(&doc);
+            let body = doc.at(i).body.clone();
+            let longer = if op == "keystroke" {
+                format!("{body}x")
+            } else {
+                format!("{body} x")
+            };
+            if op == "setBody the long way" {
+                doc.set_typing_shortcut(false);
+            }
+            let mut flip = 0u32;
+            let mut sink = 0usize;
+            let ns = measure(|| {
+                flip += 1;
+                doc.set_body(i, if flip & 1 == 1 { &body } else { &longer });
+                if op == "keystroke" {
+                    // One typed character as PageController handles it: the block's new body,
+                    // the whole text (dirty check, later the save) and the frontmatter mode key.
+                    let text = doc.text();
+                    sink += text.len() + usize::from(frontmatter_note_mode(&text).is_some());
+                }
+            });
+            std::hint::black_box(sink);
+            println!("{name}\t{ns:.0}");
+        }
+    }
+    // InlineRenderer
+    let renderer = InlineRenderer::new(render_context());
+    let mut r = Rng(2);
+    let mut long_para = String::new();
+    for _ in 0..20 {
+        let text = sentence(&mut r, 5, 14);
+        let target = page_target(&mut r, 500);
+        let tag = r.pick(TAG_NAMES);
+        long_para += &format!("{text} [[{target}]] #{tag} ");
+    }
+    let blocks = [
+        ("plain sentence", "Kupić farbę do łazienki i zadzwonić do mamy w sprawie obiadu.".to_string()),
+        (
+            "link + tag + bold",
+            "Spotkanie o **budżecie** z [[Strona 12]] i [[Strona 7|zespołem]] #praca #projekt/brulion".into(),
+        ),
+        (
+            "task with dates",
+            "[ ] Opłacić rachunek za prąd 📅 2026-10-20 🔁 every month ⏰ 2026-10-19 18:00".into(),
+        ),
+        (
+            "journal link + url + code",
+            "Notatki z [[2026-10-13]]: `kod` i https://example.com/a/b?c=d oraz ((b12x3))".into(),
+        ),
+        ("paragraph 2 KB, 20 links", long_para),
+    ];
+    for (row, body) in &blocks {
+        let name = format!("renderBlock {row}");
+        if !wanted(&name) {
+            continue;
+        }
+        report(&name, body);
+        let kind = if body.starts_with("[ ]") {
+            BlockKind::ListItem
+        } else {
+            BlockKind::Paragraph
+        };
+        let ns = measure(|| {
+            std::hint::black_box(renderer.render_block(std::hint::black_box(body), kind));
+        });
+        println!("{name}\t{ns:.0}");
+    }
+    for n in [200i64, 5000] {
+        let name = format!("renderPage {n} blocks");
+        if !wanted(&name) {
+            continue;
+        }
+        let doc = BlockDocument::new(&outline(n));
+        let ns = measure(|| {
+            let mut total = 0;
+            for i in 0..doc.count() {
+                total += renderer.render_block(&doc.at(i).body, doc.at(i).kind).len();
+            }
+            std::hint::black_box(total);
+        });
+        println!("{name}\t{ns:.0}");
     }
 }

@@ -726,7 +726,7 @@ impl TokenEditContext {
 ///
 /// | action | |
 /// |---|---|
-/// | `set` | a: "YYYY-MM-DD[ HH:mm]" — a date token's or reminder's value, a journal link's day; "" removes a date token |
+/// | `set` | a: `YYYY-MM-DD[ HH:mm]` — a date token's or reminder's value, a journal link's day; "" removes a date token |
 /// | `move` | to today + a days (the time kept) |
 /// | `shift` | a days and b minutes later ([`shifted_spec`]; a reminder without a time starts from the default reminder time) |
 /// | `alarm` | a reminder becomes an alarm (a: true) or a plain reminder |
