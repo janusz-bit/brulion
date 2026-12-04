@@ -7,6 +7,8 @@
 pub mod config;
 pub mod fs;
 pub mod memfs;
+pub mod obsidian;
+pub mod settingsnote;
 #[cfg(feature = "std-fs")]
 pub mod stdfs;
 pub mod types;

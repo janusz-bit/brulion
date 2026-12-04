@@ -963,6 +963,7 @@ dependencies = [
 name = "brulion-vault"
 version = "0.36.8"
 dependencies = [
+ "brulion-dates",
  "brulion-fsrsfit",
  "brulion-markdown",
  "brulion-periodic",
@@ -972,10 +973,12 @@ dependencies = [
  "brulion-util",
  "brulion-vault",
  "fancy-regex",
+ "flate2",
  "jiff",
  "proptest",
  "rand 0.9.5",
  "sha1",
+ "sha2",
 ]
 
 [[package]]

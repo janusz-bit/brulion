@@ -28,6 +28,9 @@ pub enum ParseErrorKind {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ParseError {
     pub error: ParseErrorKind,
+    /// `QJsonParseError::offset`: the byte where the parser stood when it gave up (0 for a lone
+    /// value that is no container, as `QJsonDocument::fromJson()` sets it).
+    pub offset: usize,
 }
 
 impl ParseError {
@@ -63,17 +66,20 @@ impl std::error::Error for ParseError {}
 /// The document `json` holds: an object or an array (`QJsonDocument::fromJson()`); a lone value
 /// that is no container is [`ParseErrorKind::IllegalValue`], as in Qt.
 pub fn parse(json: &[u8]) -> Result<Value, ParseError> {
-    let value = Parser {
+    let mut parser = Parser {
         json,
         pos: 0,
         nesting: 0,
-    }
-    .parse()
-    .map_err(|error| ParseError { error })?;
+    };
+    let value = parser.parse().map_err(|error| ParseError {
+        error,
+        offset: parser.pos,
+    })?;
     match value {
         Value::Array(_) | Value::Object(_) => Ok(value),
         _ => Err(ParseError {
             error: ParseErrorKind::IllegalValue,
+            offset: 0,
         }),
     }
 }
@@ -340,6 +346,8 @@ impl Parser<'_> {
         }
         if !escaped {
             if self.pos >= self.json.len() {
+                // (Qt steps past the end first: the error's offset is one beyond it.)
+                self.pos += 1;
                 return Err(ParseErrorKind::UnterminatedString);
             }
             let text = std::str::from_utf8(&self.json[start..self.pos]).unwrap_or_default();
@@ -364,10 +372,10 @@ impl Parser<'_> {
                 }
             }
         }
-        if self.pos >= self.json.len() {
+        self.pos += 1;
+        if self.pos > self.json.len() {
             return Err(ParseErrorKind::UnterminatedString);
         }
-        self.pos += 1;
         Ok(JsonString::from_utf16(&units))
     }
 
