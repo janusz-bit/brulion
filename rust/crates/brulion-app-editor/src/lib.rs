@@ -26,4 +26,16 @@
 #![forbid(unsafe_code)]
 
 pub mod blockmargin;
+pub mod blockmove;
 pub mod blocktext;
+pub mod controller;
+pub mod dayclock;
+pub mod fake_host;
+pub mod host;
+pub mod inputrules;
+pub mod model;
+pub mod picture;
+pub mod sourceinputrules;
+pub mod taskhelpers;
+pub mod undostack;
+pub mod utf16;
