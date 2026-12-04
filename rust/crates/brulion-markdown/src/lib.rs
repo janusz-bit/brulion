@@ -18,6 +18,10 @@
 //! | [`math`] (`math.h`: `findMathSpans`) | [`MathSpan`], [`find_math_spans`] |
 //! | [`mathrender`] (`math.h`: `renderMath`) | [`render_math`]: a formula's LaTeX as escaped Qt rich text |
 //! | [`inlineexpr`] (`inlineexpr.h`) | [`InlineExpression`], [`find_inline_expressions`], [`replace_inline_expressions`], [`escaped_markdown_text`] |
+//! | [`highlight`] (`highlight.h`) | [`HighlightColor`] palette, [`mark_tag_at`], [`find_mark_pairs`], [`find_highlights`], [`set_highlight`] |
+//! | [`macros`] (`macros.h`) | [`find_macros`], [`macro_arguments`], [`is_macro_name`], [`MacroView`], [`parse_view_block`], [`find_macros_in_note`], [`replace_macros`], [`macro_markdown`] |
+//! | [`templates`] (`templates.h`) | [`apply_template`] with [`TemplateVars`], [`format_date_time`] (Qt's date-time formats) |
+//! | [`renderedtext`] (`renderedtext.h`) | [`RenderedText`], [`rendered_text_from_html`], [`runs_to_html`], [`TracedHtml`] |
 //!
 //! # Differences from the C++ (pinned by tests)
 //!
@@ -35,10 +39,12 @@ pub mod blockprops;
 pub mod cloze;
 pub mod encrypted;
 pub mod frontmatter;
+pub mod highlight;
 pub mod inlineexpr;
 pub mod journal;
 pub mod lines;
 pub mod lines;
+pub mod macros;
 pub mod math;
 pub mod math;
 pub mod mathrender;
@@ -78,5 +84,17 @@ pub use tokens::{
     format_reminder_token, is_valid_block_id, parse_logseq_timestamp, recurrence_of,
     reminder_chip_label, standalone_block_id, strip_tokens,
 };
+pub mod renderedtext;
+pub mod tasks;
+pub mod templates;
+pub mod types;
+pub mod value;
+
+pub use highlight::*;
+pub use macros::*;
+pub use math::{MathSpan, find_math_spans};
+pub use renderedtext::*;
+pub use tasks::*;
+pub use templates::*;
 pub use types::*;
 pub use value::{Value, qt_number};
