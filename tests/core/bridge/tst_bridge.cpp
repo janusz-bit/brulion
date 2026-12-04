@@ -51,7 +51,8 @@ int runChild(int argc, char **argv)
         if (!in.open(stdin, QIODevice::ReadOnly))
             return 1;
         const QByteArray input = in.readAll();
-        const QByteArray out = "Zażółć:" + input + ":" + qgetenv("BRULION_BRIDGE_TEST") + ":"
+        // (qEnvironmentVariable: Windows' wide environment; qgetenv gives its ANSI code page there.)
+        const QByteArray out = "Zażółć:" + input + ":" + qEnvironmentVariable("BRULION_BRIDGE_TEST").toUtf8() + ":"
                                + (qEnvironmentVariableIsSet("BRULION_BRIDGE_GONE") ? "set" : "unset");
         std::fwrite(out.constData(), 1, std::size_t(out.size()), stdout);
         std::fputs("błąd", stderr);
