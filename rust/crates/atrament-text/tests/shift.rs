@@ -6,9 +6,11 @@
 //! fallback).
 //!
 //! The rows keep the C++ test's UTF-16 offsets, turned into byte offsets by `b()` (docs/RUST.md
-//! R5); runs' lengths are bytes. Left out: the cache's identities (`TextSystem` not ported yet).
+//! R5); runs' lengths are bytes.
 
 mod support;
+
+use std::sync::Arc;
 
 use atrament_base::{TextRange, pt};
 use atrament_text::*;
@@ -152,25 +154,26 @@ fn glyph_rects_follow() {
 #[test]
 fn cache_and_rewrap() {
     let f = BundledFonts::new();
+    let inter = f.inter_regular;
+    let mut system = TextSystem::new(f.fonts);
     let text = "a² b² c² d² e² f² gęś";
     let mut runs = Vec::new();
     for _ in 0..6 {
-        runs.push(run(1, f.inter_regular, 16.0, 0.0, 0));
-        runs.push(run("² ".len(), f.inter_regular, 11.0, 6.0, 0));
+        runs.push(run(1, inter, 16.0, 0.0, 0));
+        runs.push(run("² ".len(), inter, 11.0, 6.0, 0));
     }
-    runs.push(run("gęś".len(), f.inter_regular, 16.0, 0.0, 0));
-    let style = ParagraphStyle::default();
-    let a = layout_paragraph(&f.fonts, text, &runs, &style);
+    runs.push(run("gęś".len(), inter, 16.0, 0.0, 0));
+    let mut style = ParagraphStyle::default();
+    let a = system.layout(text, &runs, &style);
+    // Another shift is another layout; the same runs give the cached one.
+    let mut other = runs.clone();
+    other[1].baseline_shift = 3.0;
+    let b = system.layout(text, &other, &style);
+    assert!(!Arc::ptr_eq(&a, &b));
+    assert!(Arc::ptr_eq(&system.layout(text, &runs, &style), &a));
     // Wrapped narrower (reshaping nothing): the shifted glyphs stay raised on every line.
-    let narrow = rewrap_paragraph(
-        &f.fonts,
-        &a,
-        &runs,
-        &ParagraphStyle {
-            wrap_width: Some(40.0),
-            ..style
-        },
-    );
+    style.wrap_width = Some(40.0);
+    let narrow = system.layout(text, &runs, &style);
     assert!(narrow.lines().len() > 2);
     for line in narrow.lines() {
         for g in line.first_glyph..line.first_glyph + line.glyph_count {
