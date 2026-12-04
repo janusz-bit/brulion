@@ -98,7 +98,7 @@ namespace {
 /// under each row (the header's in the muted colour, the others' in `rule`), no box. Empty when `body` is no table (it is shown as written then).
 /// QTextDocument lays the columns out in the bubble's width, wrapping a long cell.
 QString renderTable(const QString &body, const markdown::InlineRenderer &renderer, const QString &border,
-                    const QString &rule, int below, int indent)
+                    const QString &rule, int below, int indent, int top)
 {
     // (In a list item the rows after the first are indented.)
     QStringList lines = body.split(u'\n');
@@ -119,9 +119,10 @@ QString renderTable(const QString &body, const markdown::InlineRenderer &rendere
         return header ? u"<th align=\"%1\" style=\"%3\"><b>%2</b></th>"_s.arg(alignment, html, line)
                       : u"<td align=\"%1\" style=\"%3\">%2</td>"_s.arg(alignment, html, line);
     };
-    QString out = u"<table border=\"0\" cellspacing=\"0\" cellpadding=\"5\" style=\"border-collapse:collapse; "
-                  "margin-top:0px; margin-bottom:%1px; margin-left:%2px;\"><tr>"_s.arg(below)
-                          .arg(indent);
+    QString out = u"<table border=\"1\" cellspacing=\"0\" cellpadding=\"5\" style=\"border-collapse:collapse; "
+                  "border-style:none; margin-top:%3px; margin-bottom:%1px; margin-left:%2px;\"><tr>"_s.arg(below)
+                          .arg(indent)
+                          .arg(top);
     for (int c = 0; c < table->header.size(); ++c)
         out += cell(true, table->header.at(c), c);
     out += u"</tr>"_s;
@@ -231,7 +232,7 @@ QVariantMap segment(const QString &kind, const QString &html, const QString &cod
 /// `html` with each code span that names a file of `folder` (a thread's: docs/CODE-FILES.md) as a
 /// link to it — `pantry/units.py`, `src/main.cpp:12` —, opened in Code mode's viewer
 /// (ChatView.followLink); "" `folder`: as it is.
-QString linkFilePaths(const QString &html, const QString &folder)
+QString linkFilePaths(const QString &html, const QString &folder, const QString &color)
 {
     if (folder.isEmpty() || !html.contains(u"<code"_s))
         return html;
@@ -249,7 +250,11 @@ QString linkFilePaths(const QString &html, const QString &folder)
         if (!named || !QFileInfo::exists(root.filePath(path)))
             continue;
         out += QStringView(html).sliced(from, m.capturedStart() - from);
-        out += u"<a href=\""_s + QString(path + m.captured(2)).toHtmlEscaped() + u"\">"_s + m.captured(0) + u"</a>"_s;
+        // (The link's colour on the code's text, no underline: as the renderer's links.)
+        QString code = m.captured(0);
+        code.insert(code.indexOf(u"\">"_s), u"; color:"_s + color);
+        out += u"<a href=\""_s + QString(path + m.captured(2)).toHtmlEscaped() + u"\" style=\"color:"_s + color
+               + u";text-decoration:none\">"_s + code + u"</a>"_s;
         from = m.capturedEnd();
     }
     if (from == 0)
@@ -281,7 +286,8 @@ Rendered renderParts(const QString &markdown, const markdown::RenderContext &con
         const int below = b.trailing.contains(u'\n') ? 10 : b.kind == BlockKind::ListItem ? 2 : 6;
         QString part;
         if (b.kind == BlockKind::Table)
-            part = renderTable(b.body, renderer, context.palette.muted, context.palette.codeBackground, below, indent);
+            part = renderTable(b.body, renderer, context.palette.muted, context.palette.codeBackground, below, indent,
+                               parts.isEmpty() ? 0 : 6);
         if (!part.isEmpty()) {
             // (A table.)
         } else if (b.kind == BlockKind::Code || b.kind == BlockKind::Table || b.kind == BlockKind::Html
@@ -292,7 +298,7 @@ Rendered renderParts(const QString &markdown, const markdown::RenderContext &con
         } else if (b.kind == BlockKind::Rule) {
             part = u"<hr/>"_s;
         } else {
-            QString html = linkFilePaths(renderer.renderBlock(b.body, b.kind), filesFolder);
+            QString html = linkFilePaths(renderer.renderBlock(b.body, b.kind), filesFolder, context.palette.link.toHtmlEscaped());
             int top = 0;
             int hanging = 0; // a list item's marker hangs left of its text (its lines wrap under the text)
             if (b.kind == BlockKind::Heading) {

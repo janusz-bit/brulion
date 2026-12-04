@@ -21,7 +21,7 @@
 //                     tool call showing it: "Wyjście (4): <its output>"
 //   "… pokaż …"       a plan, a call done, a command that runs until the turn is cancelled
 //   "… plan …"        a plan of two steps, then "Plan gotowy."
-//   "… uruchom …"     asks whether it may run a command (an execute call, its input JSON with a
+//   "… odpal …"       asks whether it may run a command (an execute call, its input JSON with a
 //                     command and a description, no content): "Uruchomiono." / "Nie uruchomiono."
 //   "… zatwierdź …"   asks to approve a plan (Claude Code leaving its plan mode: a switch_mode call,
 //                     the plan in its input): "Plan przyjęty." / "Planuję dalej."
@@ -519,7 +519,7 @@ int main(int argc, char **argv)
                     });
                 continue;
             }
-            if (text.contains(u"uruchom"_s)) {
+            if (text.contains(u"odpal"_s)) {
                 const QJsonObject call{{u"toolCallId"_s, u"u1"_s}, {u"title"_s, u"python3 -m unittest -q"_s}, {u"kind"_s, u"execute"_s},
                                        {u"status"_s, u"pending"_s},
                                        {u"rawInput"_s, QJsonObject{{u"command"_s, u"python3 -m unittest -q"_s},

@@ -1954,7 +1954,7 @@ private Q_SLOTS:
         auto ws = open({fake()});
         WorkspaceChats *chats = ws->chats();
         chats->setApprovals(QString(), u"ask"_s);
-        const QString path = chats->send(QString(), u"Proszę uruchom testy"_s, QString(), {}, u"acp:fake"_s);
+        const QString path = chats->send(QString(), u"Proszę odpal testy"_s, QString(), {}, u"acp:fake"_s);
         shell::ChatTurn *turn = chats->turn(path);
         QTRY_VERIFY_WITH_TIMEOUT(chats->asking(path), 20000);
         const QString text = chats->questionText(path);

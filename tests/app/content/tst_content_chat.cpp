@@ -1293,7 +1293,7 @@ private Q_SLOTS:
         // the cells rendered and escaped, a short row filled, an escaped pipe kept in its cell.
         const QString weather = value(model, 2, "messageHtml").toString();
         // (Ruled under its rows, no box.)
-        QVERIFY2(weather.contains(u"<table border=\"0\""_s) && !weather.contains(u"|---"_s), qPrintable(weather));
+        QVERIFY2(weather.contains(u"<table border=\"1\""_s) && !weather.contains(u"|---"_s), qPrintable(weather));
         QVERIFY2(weather.contains(u"<th align=\"left\" style=\"border-bottom-style:solid;"_s)
                          && weather.contains(u"\"><b>Dzień</b></th><th align=\"center\""_s)
                          && weather.contains(u"\"><b>Min / Max</b></th><th align=\"right\""_s) && weather.contains(u"\"><b>Opady</b></th>"_s),
@@ -2190,7 +2190,7 @@ private Q_SLOTS:
         QVERIFY2(html.contains(u"<b>Mały</b>"_s) && !html.contains(u"font-size:large;\"><b>Mały"_s), qPrintable(html));
         QVERIFY2(html.contains(u"margin-left:12px; text-indent:-12px;\">•&nbsp;&nbsp;pierwsza"_s), qPrintable(html));
         QVERIFY2(html.contains(u"margin-left:18px; text-indent:-18px;\">1.&nbsp;raz"_s), qPrintable(html));
-        QVERIFY2(html.contains(u"<table border=\"0\""_s) && html.contains(u"border-bottom-style:solid"_s), qPrintable(html));
+        QVERIFY2(html.contains(u"<table border=\"1\""_s) && html.contains(u"border-bottom-style:solid"_s), qPrintable(html));
         // The first block has no room above it.
         QVERIFY2(ChatMessageModel::renderMessage(u"# Tytuł\n\ntekst"_s, context).startsWith(u"<p style=\"margin-top:0px;"_s),
                  qPrintable(ChatMessageModel::renderMessage(u"# Tytuł"_s, context)));
@@ -2213,9 +2213,10 @@ private Q_SLOTS:
         const QString message = u"Zmieniłem `pantry/units.py` i `pantry/units.py:12`, nie `pantry/brak.py`, nie `tbsp`, "
                                 "nie `../README.md`, `README.md` tak, `convert(2, \"tbsp\")` nie."_s;
         const QString html = ChatMessageModel::renderMessage(message, context, dir.path());
-        QVERIFY2(html.contains(u"<a href=\"pantry/units.py\"><code"_s), qPrintable(html));
-        QVERIFY2(html.contains(u"<a href=\"pantry/units.py:12\"><code"_s), qPrintable(html));
-        QVERIFY2(html.contains(u"<a href=\"README.md\"><code"_s), qPrintable(html));
+        const QString style = u"\" style=\"color:#2c6aa3;text-decoration:none\"><code"_s;
+        QVERIFY2(html.contains(u"<a href=\"pantry/units.py"_s + style), qPrintable(html));
+        QVERIFY2(html.contains(u"<a href=\"pantry/units.py:12"_s + style), qPrintable(html));
+        QVERIFY2(html.contains(u"<a href=\"README.md"_s + style), qPrintable(html));
         QCOMPARE(html.count(u"<a href="_s), 3);
         // Without a folder (the notes' chat): no links.
         QVERIFY(!ChatMessageModel::renderMessage(message, context).contains(u"<a href="_s));
