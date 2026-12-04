@@ -689,6 +689,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "brulion-chart"
+version = "0.36.8"
+dependencies = [
+ "brulion-calc",
+ "brulion-diagram",
+ "brulion-markdown",
+ "brulion-qt",
+ "brulion-text",
+ "brulion-util",
+ "flate2",
+ "proptest",
+ "quick-xml 0.37.5",
+ "sha2",
+]
+
+[[package]]
 name = "brulion-chat"
 version = "0.36.8"
 dependencies = [
