@@ -1791,7 +1791,8 @@ conversation (docs/EXTENSIONS.md "Chat partners"), or an AI agent of the user's 
   of the app (`notify::isMessage()`, its id `brulion-message:<path>`: one per conversation, a newer
   one replaces it; the desktop's has **Open** and OK, no Snooze; Android shows it as a timer's
   end, "OK" alone; the browser's while the page is open); a click opens the conversation
-  (`AppController::openNotification`: a conversation goes to the chat, not the editor). **Settings →
+  (`AppController::openNotification`: a conversation goes to the chat, not the editor; an agent's
+  thread of a project to Code mode's view, `{view: "code", path}`, as the question toast's Open does). **Settings →
   Extensions → AI → Notify when the AI answers** (`aiChatNotifySetting`, `AppSettings.aiChatNotify`,
   key `ai/chatNotify`): **Always** (also while the app is in front, when no chat view shows the
   conversation), **In the background** (only while the app is not active, the default) or
