@@ -2,10 +2,13 @@
 r"""Real Vim as the oracle of tst_vim's rows (docs/UI.md "Vim mode", Tests).
 
     nix shell nixpkgs#vim -c scripts/vim-oracle.py tests/core/vim/tst_vim.cpp
+    nix shell nixpkgs#vim -c scripts/vim-oracle.py rust/crates/brulion-vim/tests/rows/keys.rs   # the Rust port's rows
     scripts/vim-oracle.py --rows rows.json          # [name, before, keys] rows of one's own
     scripts/vim-oracle.py --script tests/core/vim/tst_vim.cpp   # the Vim script only (no Vim)
 
-keys_data()'s rows (before with `|` the caret, keys in tst_vim's notation, after) go through
+keys_data()'s rows — or the Rust port's table of the same rows (brulion-vim's tests/rows/keys.rs:
+`("name", "before", "keys", "after"),`) — (before with `|` the caret, keys in tst_vim's notation,
+after) go through
 `vim -u NONE -N -n -es` — each in a fresh buffer, the jump list and registers cleared, with
 ignorecase, smartcase, autoindent and nrformats=bin,hex as the engine has them — and every row
 whose result in Vim differs is printed as JSON: [name, before, keys, Vim's after, ours]. For
@@ -53,8 +56,39 @@ def unescape(s):
     return ''.join(out)
 
 
+RUST_LITERAL = r'"((?:[^"\\]|\\.)*)"'
+RUST_ROW = re.compile(r'^\s*\(\s*' + r'\s*,\s*'.join([RUST_LITERAL] * 4) + r'\s*,?\s*\),', re.M)
+
+
+def rust_unescape(s):
+    """A Rust string literal's text (\\n \\t \\r \\0 \\\\ \\" \\' \\u{…})."""
+    out = []
+    i = 0
+    while i < len(s):
+        if s[i] != '\\' or i + 1 >= len(s):
+            out.append(s[i])
+            i += 1
+            continue
+        d = s[i + 1]
+        if d == 'u':
+            j = s.index('}', i)
+            out.append(chr(int(s[i + 3:j], 16)))
+            i = j + 1
+        else:
+            out.append({'n': '\n', 't': '\t', 'r': '\r', '0': '\0'}.get(d, d))
+            i += 2
+    return ''.join(out)
+
+
+def rust_rows_of(source):
+    """The Rust table's rows: [name, before, keys, after]."""
+    return [[rust_unescape(g) for g in m.groups()] for m in RUST_ROW.finditer(source)]
+
+
 def rows_of(source):
     """keys_data()'s rows: [name, before, keys, after]."""
+    if 'void TestVim::keys_data()' not in source:
+        return rust_rows_of(source)
     body = source[source.index('void TestVim::keys_data()'):]
     body = body[:body.index('\n}\n')]
     return [[unescape(g) for g in m.groups()] for m in ROW.finditer(body)]
