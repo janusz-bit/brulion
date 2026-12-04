@@ -8,7 +8,7 @@
 //! | [`json`] (`json_p.h`) | the span-keeping JSON reader [`json::parse_json`], [`json::json_string`], [`json::json_number`] (JSON.stringify's) |
 //! | [`geometry`] (`geometry.h`) | [`node_rect`], [`bounds`], [`Side`], [`anchor`], [`outward`], [`nearest_side`], [`EdgeShape`], [`edge_shape`], [`loose_shape`], [`bezier_point`], [`polyline`], [`distance_to`], [`svg_path`], [`node_at`], [`edge_at`], [`nodes_in`], [`group_contents`], [`with_group_contents`], [`color_hex`], [`preset_index`], [`normalize_color`] |
 //! | [`edit`] (`edit.h`) | pure edits: [`new_id`], [`make_node`] …, [`default_size`], [`add_node`], [`connect_nodes`], [`remove_items`], [`move_nodes`], [`set_node_rect`], [`set_node_text`], [`set_node_file`], [`set_node_url`], [`set_group_label`], [`set_group_background`], [`set_color`], [`set_edge_label`], [`set_edge_ends`], [`set_edge_sides`], [`reverse_edges`], [`duplicate`], [`paste`], [`group`], [`ungroup`], [`align`], [`distribute`], [`reorder`] |
-//! | [`merge`] (`merge.h`) | [`merge()`], [`merge_counts`] → [`MergeCounts`], [`merge_canvas_files`] |
+//! | [`merge`](mod@merge) (`merge.h`) | [`merge()`], [`merge_counts`] → [`MergeCounts`], [`merge_canvas_files`] |
 //! | [`indextext`] (`indextext.h`) | [`IndexText`], [`IndexSegment`], [`index_text`], [`index_text_of_file`], [`file_link`], [`index_note`], [`node_at_line`], [`rewrite_canvas`] |
 //! | [`svg`] (`svg.h`) | [`to_svg`], [`svg_size`], [`SvgOptions`], [`outline_path`], [`plain_lines`] |
 //!
@@ -16,7 +16,8 @@
 //!
 //! * Limits counted as the C++ counts them: [`MAX_CANVAS_CHARS`] in UTF-16 units, the reader's
 //!   depth and number of values; a text's lines wrapped and an edge's label cut in UTF-16 units in
-//!   the SVG (a cut through a surrogate pair leaves U+FFFD for each half, as `toUtf8()` writes them).
+//!   the SVG (a cut through a surrogate pair drops both halves, as Qt 6.12's `toUtf8()` drops a
+//!   lone surrogate; [`plain_lines`] gives "" for a line of the C++ that holds only such a half).
 //! * Numbers read as `QLocale::c().toDouble()` reads them (`brulion-qt`'s `to_double`): an overflow
 //!   *or an underflow* (`1e-999`) is no number to it, and the C++ then takes infinity with the
 //!   text's sign — kept ("Found while porting" in docs/RUST.md).
@@ -43,6 +44,8 @@
 //!   `None` for no card; sets are `HashSet<String>`.
 //! * An id source is `&mut dyn FnMut() -> String` (the C++ allows an empty `std::function`, then
 //!   random ids).
+//! * The C++ tests' 63 functions and 75 rows are `tests/{canvas,edit,merge,index}.rs`; the C++
+//!   oracle's 7986 generated inputs (`tests/qt_oracle.rs`, `tests/oracle/`) agree byte for byte.
 //! * The SVG's regular expressions are `regex`'s: `\s` is Unicode's White_Space, where PCRE2's
 //!   (with UCP) leaves out U+0085.
 
