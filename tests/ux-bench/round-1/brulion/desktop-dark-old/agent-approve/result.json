@@ -1,0 +1,34 @@
+{
+  "app": "brulion",
+  "variant": "desktop-dark-old",
+  "scenario": "agent-approve",
+  "title": "Agent thread: the agent asks to run a command; approve it once",
+  "started": "2026-12-04T10:13:59.418Z",
+  "status": "ok",
+  "steps": [
+    {
+      "n": 1,
+      "kind": "click",
+      "what": "Allow once",
+      "at": 6725
+    }
+  ],
+  "shots": [
+    {
+      "file": "01-approval.png",
+      "name": "approval",
+      "afterStep": 0,
+      "at": 6359
+    }
+  ],
+  "timings": {},
+  "notes": [],
+  "counts": {
+    "clicks": 1,
+    "keys": 0,
+    "typed": 0,
+    "chars": 0,
+    "actions": 1
+  },
+  "durationMs": 20226
+}

@@ -1,0 +1,69 @@
+{
+  "app": "brulion",
+  "variant": "desktop-dark-new",
+  "scenario": "open-edit",
+  "title": "Open the note \"Home renovation\" (folder Projects) from the sidebar and add a sentence to its first item",
+  "started": "2026-12-04T10:03:20.408Z",
+  "status": "ok",
+  "steps": [
+    {
+      "n": 1,
+      "kind": "click",
+      "what": "the folder Projects in the sidebar",
+      "at": 8820
+    },
+    {
+      "n": 2,
+      "kind": "click",
+      "what": "the note Home renovation in the sidebar",
+      "at": 9228
+    },
+    {
+      "n": 3,
+      "kind": "click",
+      "what": "the end of the first item, \"The total budget…\"",
+      "at": 11901
+    },
+    {
+      "n": 4,
+      "kind": "type",
+      "what": " Paint is ordered.",
+      "at": 12449,
+      "chars": 18
+    }
+  ],
+  "shots": [
+    {
+      "file": "01-start.png",
+      "name": "start",
+      "afterStep": 0,
+      "at": 8530
+    },
+    {
+      "file": "02-note-open.png",
+      "name": "note-open",
+      "afterStep": 2,
+      "at": 11366
+    },
+    {
+      "file": "03-editing.png",
+      "name": "editing",
+      "afterStep": 4,
+      "at": 12926
+    }
+  ],
+  "timings": {
+    "controlMs": 1445,
+    "firstReadyMs": 1445,
+    "idleMs": 2405
+  },
+  "notes": [],
+  "counts": {
+    "clicks": 3,
+    "keys": 0,
+    "typed": 1,
+    "chars": 18,
+    "actions": 4
+  },
+  "durationMs": 14156
+}

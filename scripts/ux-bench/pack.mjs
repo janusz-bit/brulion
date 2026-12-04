@@ -7,7 +7,7 @@
 // out, and the rubric. The key (label → app) is written apart from the packets.
 //
 //   node scripts/ux-bench/pack.mjs --runs <round>/runs --out <dir for packets> --key <key.json> \
-//     --magick <bin/magick> [--judges 3] [--per-judge 7] [--seed 1]
+//     --magick <bin/magick> [--font <DejaVuSans.ttf>] [--judges 3] [--per-judge 7] [--seed 1]
 import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { join } from 'node:path';
@@ -37,7 +37,10 @@ function rng(seed) {
 const rand = rng(args.seed);
 const shuffle = (xs) => { const a = [...xs]; for (let i = a.length - 1; i > 0; --i) { const j = Math.floor(rand() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; };
 
-const scrub = (s) => String(s)
+// Key names as one vocabulary (the drivers name keys as their toolkits do: Qt's "Return", the
+// browser's "ArrowLeft"), so a step's wording does not tell the apps apart.
+const keyName = (s) => String(s).replace(/\bReturn\b/g, 'Enter').replace(/\bArrow(Left|Right|Up|Down)\b/g, '$1');
+const scrub = (s) => keyName(s)
   .replace(/T3 Code's|Obsidian's|Brulion's/g, "the app's")
   .replace(/\bT3 Code\b|\bObsidian\b|\bBrulion\b/g, 'the app');
 
@@ -93,8 +96,10 @@ packets.forEach((list, n) => {
       }
       const phone = s.id === 'phone';
       const geometry = phone ? '360x800+6+6' : '780x488+6+6';
-      const m = spawnSync(args.magick, ['montage', ...tiles.flat(), '-tile', phone ? '4x' : '2x', '-geometry', geometry,
-        '-pointsize', '15', '-background', '#d8d8d8', '-fill', '#111111', join(dir, `${s.id}-${label}.jpg`)], { encoding: 'utf8' });
+      // (montage's settings before the pictures: they apply to the captions that follow.)
+      const m = spawnSync(args.magick, ['montage', ...(args.font ? ['-font', args.font] : []), '-pointsize', '15',
+        '-background', '#d8d8d8', '-fill', '#111111', '-tile', phone ? '4x' : '2x', '-geometry', geometry,
+        ...tiles.flat(), join(dir, `${s.id}-${label}.jpg`)], { encoding: 'utf8' });
       if (m.status !== 0) throw new Error(`montage: ${m.stderr}`);
       const c = r.counts;
       md += `### App ${label}\n\n- Overview: \`${s.id}-${label}.jpg\`; screenshots \`full/${s.id}-${label}-NN.png\`\n` +

@@ -47,6 +47,7 @@ build_dir="${BRULION_BUILD_DIR:-$repo/build-clang}"
 nixbuild() { nix build --no-link --print-out-paths --inputs-from "path:$repo" "$@"; }
 node="$(nixbuild nixpkgs#nodejs_22)/bin/node"
 magick="$(nixbuild nixpkgs#imagemagick | head -1)/bin/magick"
+font="$(nixbuild nixpkgs#dejavu_fonts | head -1)/share/fonts/truetype/DejaVuSans.ttf"
 
 if [[ $aggregate == 1 ]]; then
   "$node" "$here/aggregate.mjs" --runs "$out/runs" --key "$out/judging/key.json" --votes "$out/judging/votes" --out "$out/results"
@@ -140,7 +141,7 @@ fs.writeFileSync(out + "/manifest.json", JSON.stringify({
 
 # The judging packets (blind: A/B/C drawn per judge and scenario).
 "$node" "$here/pack.mjs" --runs "$out/runs" --out "$out/judging/packets" --key "$out/judging/key.json" \
-  --magick "$magick" --seed "${UXB_SEED:-1}"
+  --magick "$magick" --font "$font" --seed "${UXB_SEED:-1}"
 mkdir -p "$out/judging/votes"
 echo "run-round: round $round in $out — judge the packets (docs/UX-BENCHMARK.md \"Judging\"), then --aggregate"
 exit "$failed"

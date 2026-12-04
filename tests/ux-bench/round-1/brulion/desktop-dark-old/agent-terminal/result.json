@@ -1,0 +1,59 @@
+{
+  "app": "brulion",
+  "variant": "desktop-dark-old",
+  "scenario": "agent-terminal",
+  "title": "Agent thread: open the project's terminal and run \"git status\"",
+  "started": "2026-12-04T10:13:59.418Z",
+  "status": "ok",
+  "steps": [
+    {
+      "n": 1,
+      "kind": "key",
+      "what": "Ctrl+J",
+      "at": 13708
+    },
+    {
+      "n": 2,
+      "kind": "type",
+      "what": "git status",
+      "at": 15726,
+      "chars": 10
+    },
+    {
+      "n": 3,
+      "kind": "key",
+      "what": "Return",
+      "at": 15948
+    },
+    {
+      "n": 4,
+      "kind": "key",
+      "what": "Ctrl+J",
+      "at": 17971
+    }
+  ],
+  "shots": [
+    {
+      "file": "01-terminal.png",
+      "name": "terminal",
+      "afterStep": 1,
+      "at": 15528
+    },
+    {
+      "file": "02-git-status.png",
+      "name": "git-status",
+      "afterStep": 3,
+      "at": 17590
+    }
+  ],
+  "timings": {},
+  "notes": [],
+  "counts": {
+    "clicks": 0,
+    "keys": 3,
+    "typed": 1,
+    "chars": 10,
+    "actions": 4
+  },
+  "durationMs": 20226
+}

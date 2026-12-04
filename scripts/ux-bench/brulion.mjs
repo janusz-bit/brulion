@@ -66,10 +66,23 @@ async function withApp(scenario, { firstRun = false, route = 'journals', agents 
     rec.timing('controlMs', t.controlMs);
     rec.timing('firstReadyMs', t.readyMs);
     rec.timing('idleMs', t.idleMs);
-    // The app's start-up is over before the user's first key: something takes the keyboard focus
-    // about 4–5 s after the window shows (a palette opened before then loses it; docs/UX-BENCHMARK.md
-    // "Round 1" gaps), so the scenarios start once that has passed.
-    await sleep(Number(process.env.UXB_BRULION_SETTLE_MS ?? 6000));
+    // The app's start-up is over before the user's first key: after the notebook opens, the shell
+    // builds its other views one after another in the background (ShellRouteView's preloading), and
+    // a view built while a palette or dialog is open takes the keyboard focus from it (a Brulion
+    // bug, docs/UX-BENCHMARK.md "Round 1"). The scenarios start once that is over, so they measure
+    // the settled app; the time it takes is recorded.
+    if (!firstRun) {
+      const routeView = app.find({ type: 'ShellRouteView' }, { includeHidden: true })[0];
+      const t1 = Date.now();
+      while (routeView && Date.now() - t1 < 40000) {
+        const r = app.run(['inspect', routeView.handle, '--depth', '0', '--properties'], { allowFail: true });
+        const props = r.result?.root?.properties ?? {};
+        if (props._preloaded || props.preloadAllowed === false) break;
+        await sleep(250);
+      }
+      rec.timing('viewsBuiltMs', t.idleMs + (Date.now() - t1));
+    }
+    await sleep(800);
     app.idle();
     await body(app, rec, { vault, repo, home });
   } catch (e) {
@@ -338,7 +351,9 @@ async function agents(scenarios) {
     try {
       let u = user(app, R('agent-start'));
       u.shot('start');
-      u.click('Agents in the rail', { objectName: 'railAgents' });
+      // The new look's rail has Agenci; the old look switches to Code mode with the rail's top button.
+      if (app.find({ objectName: 'railAgents' }).some((i) => i.onScreen)) u.click('Agents in the rail', { objectName: 'railAgents' });
+      else u.click('the Code mode switch at the top of the rail', { objectName: 'modeSwitch' });
       park(app);
       u.shot('agents');
       u.click('"+" (new thread) of the project pantry', { objectName: 'codeNewThread_pantry' });

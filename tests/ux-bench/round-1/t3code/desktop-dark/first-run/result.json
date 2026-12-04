@@ -1,0 +1,96 @@
+{
+  "app": "t3code",
+  "variant": "desktop-dark",
+  "scenario": "first-run",
+  "title": "First run: from the first launch to typing the first note (or the first agent thread)",
+  "started": "2026-12-04T10:03:08.609Z",
+  "status": "ok",
+  "steps": [
+    {
+      "n": 1,
+      "kind": "click",
+      "what": "Start without an agent",
+      "at": 10945
+    },
+    {
+      "n": 2,
+      "kind": "click",
+      "what": "Add project",
+      "at": 11818
+    },
+    {
+      "n": 3,
+      "kind": "type",
+      "what": "/home/dinosaur/.cache/brulion-ux-bench/round-1/work/homes/t3code-desktop-dark-first-run/pantry",
+      "at": 13030,
+      "chars": 94
+    },
+    {
+      "n": 4,
+      "kind": "key",
+      "what": "Enter",
+      "at": 15244
+    },
+    {
+      "n": 5,
+      "kind": "click",
+      "what": "the message field",
+      "at": 18429
+    },
+    {
+      "n": 6,
+      "kind": "type",
+      "what": "My first thread",
+      "at": 18767,
+      "chars": 15
+    }
+  ],
+  "shots": [
+    {
+      "file": "01-onboarding.png",
+      "name": "onboarding",
+      "afterStep": 0,
+      "at": 10568
+    },
+    {
+      "file": "02-after-onboarding.png",
+      "name": "after-onboarding",
+      "afterStep": 1,
+      "at": 11352
+    },
+    {
+      "file": "03-add-project.png",
+      "name": "add-project",
+      "afterStep": 2,
+      "at": 12424
+    },
+    {
+      "file": "04-project-added.png",
+      "name": "project-added",
+      "afterStep": 4,
+      "at": 18012
+    },
+    {
+      "file": "05-typing.png",
+      "name": "typing",
+      "afterStep": 6,
+      "at": 19152
+    }
+  ],
+  "timings": {
+    "serverMs": 6227,
+    "firstContentfulPaintMs": 76,
+    "settledMs": 3000
+  },
+  "notes": [
+    "the agents T3 Code offers (Claude, Codex) need an account and a sign-in; the run starts without one, as Brulion's first run sets up no AI"
+  ],
+  "counts": {
+    "clicks": 3,
+    "keys": 1,
+    "typed": 2,
+    "chars": 109,
+    "actions": 6
+  },
+  "durationMs": 19647
+}
