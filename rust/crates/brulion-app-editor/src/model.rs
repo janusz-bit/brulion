@@ -1716,6 +1716,21 @@ impl BlockListModel {
         }
     }
 
+    /// A cell of the table in `row` as styled runs (`tableCellText`: the renderer `tableData`'s
+    /// cells use); empty for a blank cell or no such row.
+    pub fn table_cell_text(&self, row: usize, cell: &str) -> RenderedText {
+        let Some(i) = self.doc_index_of_row(row) else { return RenderedText::default() };
+        if cell.trim().is_empty() {
+            return RenderedText::default();
+        }
+        // (compute_table_data()'s renderer of cells.)
+        let mut ctx = self.render_context(i);
+        ctx.hide_transclusions = false;
+        ctx.date_links = true;
+        ctx.day_links = false;
+        InlineRenderer::new(ctx).render_block_runs(cell, BlockKind::Paragraph)
+    }
+
     /// Show or hide the table's filter row; hiding it clears the filters.
     pub fn set_table_filter_open(&mut self, row: usize, open: bool) {
         if row >= self.rows.len() {

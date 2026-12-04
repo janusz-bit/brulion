@@ -19,6 +19,10 @@
 //!   folder); pictures from the internet are fetched when [`FakeEditorHost::complete_fetches`]
 //!   runs (the C++: the next turn of the event loop), their URL `webcache:<n>.<format>`.
 //! * `htmlToMarkdown` (QTextDocument's Markdown writer) is not ported: "".
+//! * Files outside the notebook (a table's CSV saved or read; the C++ editor uses `QFile` and the
+//!   tests a temporary folder) are in memory by URL: written only into folders the test made
+//!   known ([`FakeEditorHost::add_user_folder`]). The browser's picker and download work after
+//!   [`FakeEditorHost::set_browser`]; the test answers a pick ([`FakeEditorHost::answer_pick`]).
 //! * Maps are ordered by path (the C++'s `QHash` order is arbitrary; the C++ sorts where it
 //!   matters).
 
@@ -92,6 +96,11 @@ pub struct FakeEditorHost {
     open_editors: RefCell<Vec<String>>,
     render_calls: Cell<usize>,
     time_zone: TimeZone,
+    user_files: RefCell<BTreeMap<String, Vec<u8>>>,
+    user_folders: RefCell<BTreeSet<String>>,
+    browser: Cell<bool>,
+    picks: RefCell<Vec<u64>>,
+    downloads: RefCell<Vec<(String, Vec<u8>)>>,
 }
 
 impl Default for FakeEditorHost {
@@ -169,6 +178,11 @@ impl FakeEditorHost {
             open_editors: RefCell::new(Vec::new()),
             render_calls: Cell::new(0),
             time_zone: TimeZone::UTC,
+            user_files: RefCell::new(BTreeMap::new()),
+            user_folders: RefCell::new(BTreeSet::new()),
+            browser: Cell::new(false),
+            picks: RefCell::new(Vec::new()),
+            downloads: RefCell::new(Vec::new()),
         }
     }
 
@@ -462,6 +476,49 @@ impl FakeEditorHost {
     pub fn populate_sample(&self) {
         self.set_file(Self::SAMPLE_PATH, SAMPLE_NOTE);
         self.set_file(Self::DOCUMENT_PATH, DOCUMENT_NOTE);
+    }
+
+    // --- Files the user picks ---------------------------------------------------------------------
+
+    /// A folder outside the notebook (a URL without the trailing slash) files may be written to
+    /// ([`EditorHost::write_user_file`] fails anywhere else, as a folder that does not exist).
+    pub fn add_user_folder(&self, url: &str) {
+        self.user_folders.borrow_mut().insert(url.to_owned());
+    }
+
+    /// A file outside the notebook at `url` (its folder becomes known).
+    pub fn set_user_file(&self, url: &str, data: &[u8]) {
+        if let Some((folder, _)) = url.rsplit_once('/') {
+            self.add_user_folder(folder);
+        }
+        self.user_files.borrow_mut().insert(url.to_owned(), data.to_vec());
+    }
+
+    /// The bytes of the file outside the notebook at `url`.
+    pub fn user_file(&self, url: &str) -> Option<Vec<u8>> {
+        self.user_files.borrow().get(url).cloned()
+    }
+
+    /// Act as the browser build: [`EditorHost::pick_file`] and [`EditorHost::download_file`] work.
+    pub fn set_browser(&self, browser: bool) {
+        self.browser.set(browser);
+    }
+
+    /// The pickers open (their tickets), oldest first.
+    pub fn open_picks(&self) -> Vec<u64> {
+        self.picks.borrow().clone()
+    }
+
+    /// The user closes the picker `ticket` having picked `files` (none: cancelled): a
+    /// [`HostEvent::FilesPicked`] is queued.
+    pub fn answer_pick(&self, ticket: u64, files: Vec<crate::host::PickedFile>) {
+        self.picks.borrow_mut().retain(|t| *t != ticket);
+        self.emit(HostEvent::FilesPicked { ticket, files });
+    }
+
+    /// The files handed to the browser as downloads: (name, bytes).
+    pub fn downloads(&self) -> Vec<(String, Vec<u8>)> {
+        self.downloads.borrow().clone()
     }
 
     pub const SAMPLE_PATH: &'static str = "Projekty/Remont łazienki.md";
@@ -1004,6 +1061,37 @@ impl EditorHost for FakeEditorHost {
         self.emit(HostEvent::FileChanged(path.to_owned()));
         self.files_changed(true);
         true
+    }
+
+    fn write_user_file(&self, url: &str, data: &[u8]) -> bool {
+        let Some((folder, name)) = url.rsplit_once('/') else { return false };
+        if name.is_empty() || !self.user_folders.borrow().contains(folder) {
+            return false;
+        }
+        self.user_files.borrow_mut().insert(url.to_owned(), data.to_vec());
+        true
+    }
+
+    fn read_user_file(&self, url: &str, max_bytes: u64) -> Option<Vec<u8>> {
+        self.user_files.borrow().get(url).filter(|d| d.len() as u64 <= max_bytes).cloned()
+    }
+
+    fn download_file(&self, data: &[u8], file_name: &str) -> bool {
+        if !self.browser.get() {
+            return false;
+        }
+        self.downloads.borrow_mut().push((file_name.to_owned(), data.to_vec()));
+        true
+    }
+
+    fn pick_file(&self, _filter: &str, _max_bytes: u64) -> Option<u64> {
+        if !self.browser.get() {
+            return None;
+        }
+        let ticket = self.next_ticket.get();
+        self.next_ticket.set(ticket + 1);
+        self.picks.borrow_mut().push(ticket);
+        Some(ticket)
     }
 }
 
