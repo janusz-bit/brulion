@@ -1,6 +1,7 @@
 //! Math formulas (`math.h`, SYNTAX §11 "Math formulas"): where a note writes LaTeX math. The
 //! dialect (Obsidian-like): inline `$…$`, display `$$…$$` and fenced ```` ```math ```` blocks.
 //! `\(…\)` and `\[…\]` are no formulas: as in CommonMark, `\(` and `\[` are escaped brackets.
+//! How a formula is shown: [`crate::mathrender::render_math`].
 
 use brulion_util::unicode::is_letter_or_number;
 

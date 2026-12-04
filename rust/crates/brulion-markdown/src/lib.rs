@@ -15,6 +15,9 @@
 //! | [`encrypted`] (`encrypted.h`) | [`EncryptedSpan`], [`EncryptedVersion`], [`find_encrypted_fragments`], [`encrypted_fragment_at`], [`encrypted_fragment_text`], [`mask_encrypted_fragments`], [`replace_encrypted_fragments`], [`is_encrypted_note_path`] … |
 //! | [`frontmatter`] (`frontmatter.h`, `frontmatter_p.h`) | [`find_frontmatter`], [`parse_frontmatter`], [`parse_yaml`], [`stringify_yaml`], [`set_frontmatter_value`], [`remove_frontmatter_value`]; the YAML subset |
 //! | [`properties`] (`properties.h`) | [`match_property_line`], [`parse_property_value`], [`frontmatter_properties`], [`names_from`], [`frontmatter_get`], [`unique_case_insensitive`] |
+//! | [`math`] (`math.h`: `findMathSpans`) | [`MathSpan`], [`find_math_spans`] |
+//! | [`mathrender`] (`math.h`: `renderMath`) | [`render_math`]: a formula's LaTeX as escaped Qt rich text |
+//! | [`inlineexpr`] (`inlineexpr.h`) | [`InlineExpression`], [`find_inline_expressions`], [`replace_inline_expressions`], [`escaped_markdown_text`] |
 //!
 //! # Differences from the C++ (pinned by tests)
 //!
@@ -32,9 +35,13 @@ pub mod blockprops;
 pub mod cloze;
 pub mod encrypted;
 pub mod frontmatter;
+pub mod inlineexpr;
 pub mod journal;
 pub mod lines;
+pub mod lines;
 pub mod math;
+pub mod math;
+pub mod mathrender;
 pub mod properties;
 pub mod tasks;
 pub mod tokens;
@@ -54,8 +61,13 @@ pub use frontmatter::{
     parse_yaml_with_keys, remove_frontmatter_value, set_frontmatter_value, stringify_frontmatter,
     stringify_yaml,
 };
+pub use inlineexpr::{
+    InlineExpression, escaped_markdown_text, find_inline_expressions, replace_inline_expressions,
+};
 pub use journal::{journal_date_from_link_target, journal_date_from_path, journal_path_for_date};
 pub use math::{MathSpan, find_math_spans};
+pub use math::{MathSpan, find_math_spans};
+pub use mathrender::render_math;
 pub use properties::{
     PropertyLine, frontmatter_get, frontmatter_properties, match_property_line, names_from,
     parse_property_value, unique_case_insensitive,
