@@ -355,7 +355,7 @@ def main():
     work = tempfile.mkdtemp(prefix='index-bench-')
     main_cpp = os.path.join(work, 'bench.cpp')
     open(main_cpp, 'w').write(BENCH)
-    flags = subprocess.run(['pkg-config', '--cflags', '--libs', 'Qt6Core'], capture_output=True, text=True,
+    flags = subprocess.run(['pkg-config', '--cflags', '--libs', 'Qt6Core', 'Qt6Test'], capture_output=True, text=True,
                            check=True).stdout.split()
     libexec = subprocess.run(['pkg-config', '--variable=libexecdir', 'Qt6Core'], capture_output=True, text=True,
                              check=True).stdout.strip()
