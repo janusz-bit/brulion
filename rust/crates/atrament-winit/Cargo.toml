@@ -30,6 +30,7 @@ atrament-image = { path = "../atrament-image" }
 # Android: winit's NativeActivity backend (android-activity's, pure Rust: no Java beside it).
 [target.'cfg(target_os = "android")'.dependencies]
 winit = { workspace = true, features = ["android-native-activity"] }
+accesskit_android.workspace = true
 
 # Windows: the clipboard (clipboard-win), the app for a URL and the appearance (windows-sys).
 [target.'cfg(windows)'.dependencies]
@@ -43,7 +44,7 @@ wgpu = { workspace = true, features = ["webgl"] }
 wasm-bindgen.workspace = true
 wasm-bindgen-futures.workspace = true
 js-sys.workspace = true
-web-sys = { workspace = true, features = ["Window", "Document", "Element", "HtmlElement", "HtmlTextAreaElement", "HtmlCanvasElement", "CssStyleDeclaration", "Location", "UrlSearchParams", "Navigator", "Clipboard", "ClipboardEvent", "DataTransfer", "CompositionEvent", "InputEvent", "KeyboardEvent", "FocusEvent", "Event", "EventTarget", "AddEventListenerOptions", "console", "MediaQueryList", "Node"] }
+web-sys = { workspace = true, features = ["Window", "Document", "Element", "HtmlElement", "HtmlTextAreaElement", "HtmlCanvasElement", "CssStyleDeclaration", "Location", "UrlSearchParams", "Navigator", "Clipboard", "ClipboardEvent", "DataTransfer", "CompositionEvent", "InputEvent", "KeyboardEvent", "FocusEvent", "Event", "EventTarget", "AddEventListenerOptions", "console", "MediaQueryList", "Node", "HtmlCollection"] }
 
 # The Linux (and BSD) desktop: the clipboards, xdg-open, the portal, Wayland's globals.
 [target.'cfg(all(unix, not(any(target_os = "android", target_os = "macos", target_os = "ios"))))'.dependencies]

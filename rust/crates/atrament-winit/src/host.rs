@@ -39,6 +39,14 @@ use winit::window::{CursorIcon, ResizeDirection, Window as OsWindow, WindowId};
 
 use crate::clipboard::Clipboards;
 
+/// AccessKit's adapter for a window: accesskit_winit's (AT-SPI, UIA, NSAccessibility, the web's
+/// none), on Android AccessKit's own on AtramentActivity's view (accesskit_winit's needs
+/// GameActivity's).
+#[cfg(not(target_os = "android"))]
+type A11yAdapter = accesskit_winit::Adapter;
+#[cfg(target_os = "android")]
+type A11yAdapter = accesskit_android::InjectingAdapter;
+
 use crate::ime;
 use crate::keys;
 
@@ -110,6 +118,14 @@ struct WinitPlatform {
     timers: RefCell<BTreeMap<(Instant, TaskId), ()>>,
     clipboards: Clipboards,
     proxy: EventLoopProxy<UserEvent>,
+    /// AtramentActivity (none on a plain NativeActivity: the app's memory for a clipboard).
+    #[cfg(target_os = "android")]
+    android: Option<Rc<crate::android::Jni>>,
+    /// The file pickers asked for, by their request's id.
+    #[cfg(target_os = "android")]
+    picks: RefCell<std::collections::HashMap<u64, atrament_ui::platform::Answer<Vec<String>>>>,
+    #[cfg(target_os = "android")]
+    next_pick: Cell<u64>,
 }
 
 impl Platform for WinitPlatform {
@@ -131,9 +147,17 @@ impl Platform for WinitPlatform {
         self.start.elapsed()
     }
     fn write_clipboard(&self, text: &str) {
+        #[cfg(target_os = "android")]
+        if let Some(j) = &self.android {
+            return j.write_clipboard(text);
+        }
         self.clipboards.write(text, false);
     }
     fn read_clipboard(&self) -> Option<String> {
+        #[cfg(target_os = "android")]
+        if let Some(j) = &self.android {
+            return j.read_clipboard();
+        }
         self.clipboards.read(false)
     }
     fn write_primary_selection(&self, text: &str) {
@@ -147,11 +171,48 @@ impl Platform for WinitPlatform {
         return crate::desktop::open_url(url);
         #[cfg(windows)]
         return crate::windows::open_url(url);
-        #[cfg(not(any(freedesktop, windows)))]
+        #[cfg(target_os = "android")]
+        return self.android.as_ref().is_some_and(|j| j.open_url(url));
+        #[cfg(not(any(freedesktop, windows, target_os = "android")))]
         {
             let _ = url;
             false
         }
+    }
+    #[cfg(target_os = "android")]
+    fn share(&self, request: &atrament_ui::platform::ShareRequest) -> bool {
+        self.android.as_ref().is_some_and(|j| {
+            j.share(
+                &request.title,
+                &request.text,
+                &request.mime_type,
+                &request.files,
+            )
+        })
+    }
+    #[cfg(target_os = "android")]
+    fn pick_files(
+        &self,
+        request: &atrament_ui::platform::FilePickRequest,
+        answer: atrament_ui::platform::Answer<Vec<String>>,
+    ) -> bool {
+        use atrament_ui::platform::FilePickKind;
+        let Some(j) = &self.android else {
+            return false;
+        };
+        let id = self.next_pick.get();
+        self.next_pick.set(id + 1);
+        let kind = match request.kind {
+            FilePickKind::OpenFile => 0,
+            FilePickKind::OpenFiles => 1,
+            FilePickKind::OpenFolder => 2,
+            FilePickKind::SaveFile => 3,
+        };
+        if !j.pick_files(id, kind, &request.mime_types, &request.suggested_name) {
+            return false;
+        }
+        self.picks.borrow_mut().insert(id, answer);
+        true
     }
     #[cfg(windows)]
     fn double_click_interval(&self) -> Duration {
@@ -180,11 +241,14 @@ struct HostWindow {
     title: String,
     /// None until the device is ready (at once natively; the web's adapter answers later).
     gpu: Rc<RefCell<Option<Gpu>>>,
-    adapter: Rc<RefCell<Option<accesskit_winit::Adapter>>>,
+    adapter: Rc<RefCell<Option<A11yAdapter>>>,
     check: Option<Report>,
     cursor: CursorStyle,
     decorations: Decorations,
     desktop: Rc<RefCell<DesktopSettings>>,
+    /// The page's hidden DOM of the semantic tree (no AccessKit adapter for the browser).
+    #[cfg(target_arch = "wasm32")]
+    web_a11y: Option<(Rc<crate::web::WebA11y>, web_sys::Element)>,
 }
 
 fn cursor_icon(c: CursorStyle) -> CursorIcon {
@@ -349,6 +413,17 @@ impl PlatformWindow for HostWindow {
         self.desktop.borrow().buttons.clone()
     }
     fn accessibility_changed(&mut self, _events: &[AccessibilityEvent], tree: &AccessibilityTree) {
+        #[cfg(target_arch = "wasm32")]
+        if let Some((a, area)) = &self.web_a11y {
+            use winit::platform::web::WindowExtWebSys;
+            let canvas = self.os.canvas().map(web_sys::Element::from);
+            a.update(
+                &crate::webaccessibility::dom_rows(tree),
+                canvas.as_ref(),
+                Some(area),
+            );
+            return;
+        }
         let scale = self.os.scale_factor() as f32;
         let title = &self.title;
         if let Some(adapter) = self.adapter.borrow_mut().as_mut() {
@@ -365,7 +440,9 @@ struct Shared {
     os: Arc<OsWindow>,
     /// The window's GPU (dropped while the app is suspended: Android takes the surface away).
     gpu: Rc<RefCell<Option<Gpu>>>,
-    adapter: Rc<RefCell<Option<accesskit_winit::Adapter>>>,
+    /// (Android's adapter sees no window events: only the window's half uses it there.)
+    #[cfg_attr(target_os = "android", allow(dead_code))]
+    adapter: Rc<RefCell<Option<A11yAdapter>>>,
     mouse: Point,
     pressed: Option<AButton>,
     modifiers: ModifiersState,
@@ -391,6 +468,22 @@ struct Host {
     /// The page's hidden textarea (the web's keyboard and input method while a field has focus).
     #[cfg(target_arch = "wasm32")]
     web_text: Option<crate::web::WebText>,
+    #[cfg(target_arch = "wasm32")]
+    web_a11y: Option<Rc<crate::web::WebA11y>>,
+    /// Android's input method: what AtramentView's editable holds, the last of its edits seen,
+    /// the editor told (inputType, imeOptions; none: no field).
+    #[cfg(target_os = "android")]
+    android_ime: AndroidIme,
+}
+
+#[cfg(target_os = "android")]
+#[derive(Default)]
+struct AndroidIme {
+    told: Option<crate::androidime::ImeMirror>,
+    serial: i32,
+    /// The version of the last text sent (a restart's).
+    version: i32,
+    editor: Option<(i32, i32)>,
 }
 
 fn button(b: MouseButton) -> Option<AButton> {
@@ -452,10 +545,15 @@ impl Host {
             self.web_text = crate::web::WebText::new(canvas, move || {
                 let _ = proxy.send_event(UserEvent::Wake);
             });
+            self.web_a11y = self
+                .web_text
+                .as_ref()
+                .and_then(|t| crate::web::WebA11y::new(t.pusher()))
+                .map(Rc::new);
         }
         self.platform.clipboards.attach(&os);
-        // AccessKit's adapter before the window is shown (accesskit_winit's rule). (On Android it
-        // needs GameActivity's view; the NativeActivity build has none.)
+        // AccessKit's adapter before the window is shown (accesskit_winit's rule). (On Android
+        // AccessKit's delegate on AtramentActivity's view.)
         #[cfg(not(target_os = "android"))]
         let adapter = Some(accesskit_winit::Adapter::with_event_loop_proxy(
             event_loop,
@@ -463,7 +561,15 @@ impl Host {
             self.proxy.clone(),
         ));
         #[cfg(target_os = "android")]
-        let adapter: Option<accesskit_winit::Adapter> = None;
+        let adapter = self.platform.android.as_ref().and_then(|j| {
+            let handler = AndroidA11y {
+                proxy: self.proxy.clone(),
+                window: os.id(),
+            };
+            j.with_view(|env, view| {
+                accesskit_android::InjectingAdapter::new(env, view, handler.clone(), handler)
+            })
+        });
         let adapter = Rc::new(RefCell::new(adapter));
         os.set_visible(true);
         let gpu: Rc<RefCell<Option<Gpu>>> = Rc::default();
@@ -500,6 +606,12 @@ impl Host {
             cursor: CursorStyle::Arrow,
             decorations,
             desktop: self.desktop.clone(),
+            #[cfg(target_arch = "wasm32")]
+            web_a11y: self.web_a11y.clone().zip(
+                self.web_text
+                    .as_ref()
+                    .map(|t| web_sys::Element::from(t.area().clone())),
+            ),
         };
         let id = self.app.open_window(Box::new(window), root);
         self.windows.push((
@@ -565,6 +677,11 @@ impl Host {
         #[cfg(target_arch = "wasm32")]
         {
             self.sync_web_text(id);
+            return;
+        }
+        #[cfg(target_os = "android")]
+        {
+            self.sync_android_ime(id, false);
             return;
         }
         #[allow(unreachable_code)]
@@ -727,6 +844,144 @@ impl Host {
                         atrament_ui::Keystroke::parse("ctrl-v").unwrap_or_default(),
                     );
                 }
+                WebEvent::A11yEnable => {
+                    self.app.update_window(aid, |w, _| {
+                        w.set_accessibility_enabled(true);
+                        w.refresh();
+                    });
+                }
+                WebEvent::A11yAction { id: node, focus } => {
+                    let Some(node) = crate::webaccessibility::node_id_from_dom(&node) else {
+                        continue;
+                    };
+                    let action = if focus {
+                        atrament_ui::AccessibilityAction::Focus
+                    } else {
+                        atrament_ui::AccessibilityAction::Click
+                    };
+                    self.app.update_window(aid, |w, cx| {
+                        w.perform_accessibility_action(
+                            node,
+                            &atrament_ui::AccessibilityActionRequest::new(action),
+                            cx,
+                        )
+                    });
+                }
+            }
+        }
+        self.update_ime(id);
+    }
+
+    /// AtramentView's editable told the focused field (what differs from what it holds), the
+    /// editor turned on or off; `show`: the keyboard shown again (a tap on the field).
+    #[cfg(target_os = "android")]
+    fn sync_android_ime(&mut self, id: WindowId, show: bool) {
+        use crate::androidime::{self, ImeSync};
+        use crate::webinput::byte_to_utf16;
+        let Some(j) = self.platform.android.clone() else {
+            return;
+        };
+        let Some(aid) = self.shared(id).map(|s| s.id) else {
+            return;
+        };
+        let state = ime::ime_state(&mut self.app, aid);
+        let told = self.android_ime.told.clone();
+        let now = if state.allowed {
+            self.app
+                .update_window(aid, |w, cx| {
+                    androidime::take_mirror(w, cx, told.as_ref(), 4096)
+                })
+                .flatten()
+        } else {
+            None
+        };
+        let serial = self.android_ime.serial;
+        let mut version = self.android_ime.version;
+        let mut send = |m: &androidime::ImeMirror, restart: bool| {
+            let u = |b: usize| byte_to_utf16(&m.text, b) as i32;
+            let c = m.composing.map_or((-1, -1), |(a, b)| (u(a), u(b)));
+            if restart {
+                version = version.wrapping_add(1);
+            }
+            let sel = (u(m.selection.0), u(m.selection.1));
+            j.set_text_state(&m.text, sel, c, restart, serial, version);
+        };
+        match androidime::sync(told.as_ref(), now.as_ref()) {
+            ImeSync::None => {}
+            ImeSync::Selection(m) => send(&m, false),
+            ImeSync::Restart(m) => send(&m, true),
+            ImeSync::Off => {}
+        }
+        self.android_ime.version = version;
+        self.android_ime.told = now;
+        let editor = state
+            .allowed
+            .then(|| androidime::editor_info(state.purpose));
+        if editor != self.android_ime.editor || (show && editor.is_some()) {
+            let (t, o) = editor.unwrap_or((0, 0));
+            j.set_editor(t, o);
+            self.android_ime.editor = editor;
+        }
+    }
+
+    /// What AtramentActivity sent: the input method's edits, the pickers' answers.
+    #[cfg(target_os = "android")]
+    fn android_events(&mut self) {
+        use crate::android::AndroidEvent;
+        use crate::webinput::utf16_to_byte;
+        let Some((id, aid)) = self.windows.clone_ids().first().copied() else {
+            return;
+        };
+        for e in crate::android::take_events() {
+            match e {
+                AndroidEvent::Edited {
+                    text,
+                    selection,
+                    composing,
+                    serial,
+                    version,
+                } => {
+                    self.android_ime.serial = serial;
+                    let Some(before) = self.android_ime.told.clone() else {
+                        continue;
+                    };
+                    if version != self.android_ime.version {
+                        // Made on text the app has changed since (its restart crossed the edit):
+                        // the field's text wins, the editable is told it again.
+                        self.android_ime.told = None;
+                        continue;
+                    }
+                    let b = |u: i32| utf16_to_byte(&text, u.max(0) as usize);
+                    let comp = (composing.0 >= 0 && composing.1 >= 0)
+                        .then(|| (b(composing.0), b(composing.1)));
+                    let after = before.edited(&text, (b(selection.0), b(selection.1)), comp);
+                    let a = after.clone();
+                    self.app.update_window(aid, move |w, cx| {
+                        crate::androidime::apply_edit(w, cx, &before, &a)
+                    });
+                    self.android_ime.told = Some(after);
+                }
+                AndroidEvent::Key(k) => {
+                    if let Some(k) = atrament_ui::Keystroke::parse(&k) {
+                        self.dispatch(
+                            id,
+                            PlatformInput::KeyDown(atrament_ui::KeyDownEvent {
+                                keystroke: k.clone(),
+                                is_repeat: false,
+                            }),
+                        );
+                        self.dispatch(
+                            id,
+                            PlatformInput::KeyUp(atrament_ui::KeyUpEvent { keystroke: k }),
+                        );
+                    }
+                }
+                AndroidEvent::Picked { id: pick, uris } => {
+                    let answer = self.platform.picks.borrow_mut().remove(&pick);
+                    if let Some(answer) = answer {
+                        answer.send(uris, &*self.platform);
+                    }
+                }
             }
         }
         self.update_ime(id);
@@ -749,14 +1004,14 @@ impl ApplicationHandler<UserEvent> for Host {
         if let Some(build) = self.build.take() {
             let root = build(&mut self.app);
             self.open(event_loop, root);
-            return;
-        }
-        // Back from the background (Android): a new surface for each window.
-        #[cfg(not(target_arch = "wasm32"))]
-        for (_, s) in &self.windows {
-            if s.gpu.borrow().is_none() {
-                *s.gpu.borrow_mut() = pollster::block_on(make_gpu(s.os.clone()));
-                s.os.request_redraw();
+        } else {
+            // Back from the background (Android): a new surface for each window.
+            #[cfg(not(target_arch = "wasm32"))]
+            for (_, s) in &self.windows {
+                if s.gpu.borrow().is_none() {
+                    *s.gpu.borrow_mut() = pollster::block_on(make_gpu(s.os.clone()));
+                    s.os.request_redraw();
+                }
             }
         }
     }
@@ -793,6 +1048,8 @@ impl ApplicationHandler<UserEvent> for Host {
             UserEvent::Wake => {
                 #[cfg(target_arch = "wasm32")]
                 self.web_events();
+                #[cfg(target_os = "android")]
+                self.android_events();
                 return;
             }
         };
@@ -827,6 +1084,7 @@ impl ApplicationHandler<UserEvent> for Host {
     }
 
     fn window_event(&mut self, event_loop: &ActiveEventLoop, id: WindowId, event: WindowEvent) {
+        #[cfg(not(target_os = "android"))]
         if let Some(s) = self.shared(id) {
             let os = s.os.clone();
             if let Some(a) = s.adapter.borrow_mut().as_mut() {
@@ -1062,6 +1320,11 @@ impl ApplicationHandler<UserEvent> for Host {
                                 ..Default::default()
                             }),
                         );
+                        // A tap on a field brings the keyboard back (hidden by Back).
+                        #[cfg(target_os = "android")]
+                        if t.phase == TouchPhase::Ended {
+                            self.sync_android_ime(id, true);
+                        }
                     }
                     _ => {}
                 }
@@ -1113,6 +1376,42 @@ impl ApplicationHandler<UserEvent> for Host {
             Some(at) => ControlFlow::WaitUntil(at),
             None => ControlFlow::Wait,
         });
+    }
+}
+
+/// AccessKit's requests on Android (the UI thread's) to the loop, as accesskit_winit's are.
+#[cfg(target_os = "android")]
+#[derive(Clone)]
+struct AndroidA11y {
+    proxy: EventLoopProxy<UserEvent>,
+    window: WindowId,
+}
+
+#[cfg(target_os = "android")]
+impl AndroidA11y {
+    fn send(&self, window_event: accesskit_winit::WindowEvent) {
+        let _ = self
+            .proxy
+            .send_event(UserEvent::AccessKit(accesskit_winit::Event {
+                window_id: self.window,
+                window_event,
+            }));
+    }
+}
+
+#[cfg(target_os = "android")]
+impl accesskit::ActivationHandler for AndroidA11y {
+    fn request_initial_tree(&mut self) -> Option<accesskit::TreeUpdate> {
+        // (The tree comes from the loop: the next frame's update, a full one.)
+        self.send(accesskit_winit::WindowEvent::InitialTreeRequested);
+        None
+    }
+}
+
+#[cfg(target_os = "android")]
+impl accesskit::ActionHandler for AndroidA11y {
+    fn do_action(&mut self, request: accesskit::ActionRequest) {
+        self.send(accesskit_winit::WindowEvent::ActionRequested(request));
     }
 }
 
@@ -1206,12 +1505,33 @@ pub fn run(
         .build()
         .expect("an event loop (a Wayland or X11 session)");
     let proxy = event_loop.create_proxy();
+    #[cfg(target_os = "android")]
+    let android = options
+        .android_app
+        .as_ref()
+        .and_then(crate::android::Jni::new)
+        .map(Rc::new);
+    #[cfg(target_os = "android")]
+    {
+        let proxy = std::sync::Mutex::new(proxy.clone());
+        crate::android::set_wake(move || {
+            if let Ok(p) = proxy.lock() {
+                let _ = p.send_event(UserEvent::Wake);
+            }
+        });
+    }
     let platform = Rc::new(WinitPlatform {
         start: Instant::now(),
         tasks: RefCell::new(VecDeque::new()),
         timers: RefCell::new(BTreeMap::new()),
         clipboards: Clipboards::default(),
         proxy: proxy.clone(),
+        #[cfg(target_os = "android")]
+        android,
+        #[cfg(target_os = "android")]
+        picks: RefCell::default(),
+        #[cfg(target_os = "android")]
+        next_pick: Cell::new(1),
     });
     // The desktop's settings on a thread of their own (a portal answers within a second; the
     // window does not wait for it).
@@ -1240,6 +1560,10 @@ pub fn run(
         desktop: Rc::default(),
         #[cfg(target_arch = "wasm32")]
         web_text: None,
+        #[cfg(target_arch = "wasm32")]
+        web_a11y: None,
+        #[cfg(target_os = "android")]
+        android_ime: AndroidIme::default(),
     };
     #[cfg(target_arch = "wasm32")]
     {

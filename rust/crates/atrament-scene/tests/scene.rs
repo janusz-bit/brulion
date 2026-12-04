@@ -66,8 +66,8 @@ fn atlas_tiles_never_overlap() {
 fn atlas_blits_pixels() {
     let mut atlas = Atlas::new(128);
     let mut b = alpha_bitmap(3, 2, 0);
-    for i in 0..6 {
-        b.pixels[i] = (10 * (i + 1)) as u8;
+    for (i, p) in b.pixels[..6].iter_mut().enumerate() {
+        *p = (10 * (i + 1)) as u8;
     }
     let t = atlas
         .get_or_insert(1, AtlasKind::Alpha, || Some(b))

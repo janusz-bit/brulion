@@ -6,6 +6,9 @@
 //! window's place), and AccessKit's adapter (AT-SPI on Linux) fed with each frame's semantic tree,
 //! its actions dispatched back. Windows, Android and the browser are the next wave's.
 
+#[cfg(target_os = "android")]
+mod android;
+pub mod androidime;
 mod clipboard;
 #[cfg(freedesktop)]
 mod desktop;
@@ -14,6 +17,7 @@ pub mod ime;
 pub mod keys;
 #[cfg(target_arch = "wasm32")]
 mod web;
+pub mod webaccessibility;
 pub mod webinput;
 #[cfg(windows)]
 mod windows;
@@ -25,4 +29,14 @@ pub use host::{HostOptions, run};
 #[cfg(target_arch = "wasm32")]
 pub fn page_param(name: &str) -> Option<String> {
     web::query_param(name)
+}
+
+/// The string extra `name` of the intent that started the activity (a check's script: `am start
+/// --es atrament.check services`); none on a plain NativeActivity.
+#[cfg(target_os = "android")]
+pub fn android_intent_extra(
+    app: &winit::platform::android::activity::AndroidApp,
+    name: &str,
+) -> Option<String> {
+    android::Jni::new(app)?.intent_extra(name)
 }

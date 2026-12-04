@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- A test input method for android/check-emulator.sh: it types what the check broadcasts
+     (compositions, commits, deletions, selections, keys) into whatever field is focused, and logs
+     what it reads back (the text around the caret, the selection updates, the clipboard). Never
+     installed anywhere but the check's private emulator. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    package="io.brulion.atrament.testime"
+    android:versionCode="1"
+    android:versionName="0.36.8">
+    <application android:label="Atrament test IME" android:hasCode="true">
+        <service android:name=".TestIme"
+            android:permission="android.permission.BIND_INPUT_METHOD"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.view.InputMethod" />
+            </intent-filter>
+            <meta-data android:name="android.view.im" android:resource="@xml/method" />
+        </service>
+    </application>
+</manifest>

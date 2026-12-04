@@ -1,15 +1,15 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- The Rust gallery as an Android app (build-apk.sh): Android's own NativeActivity loads
-     libandroid_gallery.so (examples/android_gallery.rs, winit's android-activity backend); no Java
-     of ours. -->
+<!-- The Rust gallery as an Android app (build-apk.sh): AtramentActivity (java/), Android's
+     NativeActivity with the input method's view and the system's services, loads
+     libandroid_gallery.so (examples/android_gallery.rs, winit's android-activity backend). -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="io.brulion.atrament.gallery"
     android:versionCode="1"
     android:versionName="0.36.8">
     <uses-feature android:glEsVersion="0x00030000" android:required="true" />
-    <application android:label="Atrament (Rust)" android:hasCode="false"
+    <application android:label="Atrament (Rust)" android:hasCode="true"
         android:extractNativeLibs="true">
-        <activity android:name="android.app.NativeActivity"
+        <activity android:name="io.brulion.atrament.AtramentActivity"
             android:exported="true"
             android:launchMode="singleTask"
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden|keyboard|density|uiMode"

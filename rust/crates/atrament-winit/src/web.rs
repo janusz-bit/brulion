@@ -83,6 +83,11 @@ pub(crate) enum WebEvent {
     Enter,
     /// A `paste` event's text: the clipboard, then ctrl-v.
     Paste(String),
+    /// The page's "Enable accessibility" button: the semantic tree mirrored from now on.
+    A11yEnable,
+    /// A screen reader's click on a node's element (`focus`: its focus moved there) —
+    /// `webaccessibility::dom_node_id`.
+    A11yAction { id: String, focus: bool },
 }
 
 struct State {
@@ -100,6 +105,7 @@ pub(crate) struct WebText {
     area: HtmlTextAreaElement,
     canvas: Option<HtmlElement>,
     state: Rc<RefCell<State>>,
+    push: Rc<dyn Fn(WebEvent)>,
     _listeners: Vec<Closure<dyn FnMut(Event)>>,
 }
 
@@ -288,8 +294,19 @@ impl WebText {
             area,
             canvas,
             state,
+            push,
             _listeners: listeners,
         })
+    }
+
+    /// How others queue their events among the textarea's (the accessibility layer's).
+    pub(crate) fn pusher(&self) -> Rc<dyn Fn(WebEvent)> {
+        self.push.clone()
+    }
+
+    /// The textarea's element (its name follows the focused node's).
+    pub(crate) fn area(&self) -> &HtmlTextAreaElement {
+        &self.area
     }
 
     /// The events since the last turn.
@@ -358,5 +375,232 @@ impl WebText {
             m.anchor = start;
             m.focus = end;
         }
+    }
+}
+
+/// The semantic tree as the page's hidden DOM (`webaccessibility`; atramentweb.js's `a11y*`): a
+/// layer of absolutely placed elements over the canvas, one per node, with its ARIA role, name,
+/// states and bounds; offered behind an "Enable accessibility" button (out of sight until the
+/// keyboard reaches it, the first thing a screen reader finds), as the C++ does, so a page nobody
+/// reads with a screen reader builds no DOM.
+pub(crate) struct WebA11y {
+    layer: HtmlElement,
+    push: Rc<dyn Fn(WebEvent)>,
+    nodes: RefCell<std::collections::HashMap<String, A11yElement>>,
+    _listeners: Vec<Closure<dyn FnMut(Event)>>,
+}
+
+struct A11yElement {
+    el: HtmlElement,
+    /// Where it is (window px): its children are placed relative to it.
+    at: (f32, f32),
+    _listeners: [Closure<dyn FnMut(Event)>; 2],
+}
+
+fn set_attr(el: &web_sys::Element, name: &str, value: Option<&str>) {
+    match value {
+        Some(v) if !v.is_empty() => {
+            if el.get_attribute(name).as_deref() != Some(v) {
+                let _ = el.set_attribute(name, v);
+            }
+        }
+        _ => {
+            if el.has_attribute(name) {
+                let _ = el.remove_attribute(name);
+            }
+        }
+    }
+}
+
+impl WebA11y {
+    /// The layer and the enable button (the page's own `#atrament-a11y-enable`, in its language,
+    /// else one of ours); keys pressed while a screen reader's focus is on a node go to the app
+    /// as the textarea's do.
+    pub(crate) fn new(push: Rc<dyn Fn(WebEvent)>) -> Option<WebA11y> {
+        let document = web_sys::window()?.document()?;
+        let body = document.body()?;
+        let layer: HtmlElement = document.create_element("div").ok()?.dyn_into().ok()?;
+        layer.set_id("atrament-a11y");
+        // The nodes' names are the canvas's text: a page translator must not change them alone.
+        let _ = layer.set_attribute("translate", "no");
+        let _ = layer.set_attribute(
+            "style",
+            "position:fixed;left:0;top:0;width:0;height:0;overflow:visible;pointer-events:none;",
+        );
+        let mut listeners = Vec::new();
+        for (name, down) in [("keydown", true), ("keyup", false)] {
+            let push = push.clone();
+            let c = Closure::wrap(Box::new(move |e: Event| {
+                let Some(k) = e.dyn_ref::<KeyboardEvent>() else {
+                    return;
+                };
+                if k.is_composing() || k.key_code() == 229 {
+                    return;
+                }
+                e.prevent_default();
+                push(WebEvent::Key {
+                    down,
+                    key: k.key(),
+                    code: k.code(),
+                    mask: mask(k),
+                    repeat: k.repeat(),
+                });
+            }) as Box<dyn FnMut(Event)>);
+            let _ = layer.add_event_listener_with_callback(name, c.as_ref().unchecked_ref());
+            listeners.push(c);
+        }
+        body.append_child(&layer).ok()?;
+        let style = document.create_element("style").ok()?;
+        style.set_text_content(Some(
+            "#atrament-a11y-enable:not(:focus-visible){position:fixed;left:-10000px;top:0;\
+             width:1px;height:1px;overflow:hidden}#atrament-a11y-enable:focus-visible{position:fixed;\
+             left:8px;top:8px;z-index:1;padding:8px 12px;font:inherit;background:Canvas;\
+             color:CanvasText;outline:2px solid Highlight;outline-offset:2px}",
+        ));
+        body.append_child(&style).ok()?;
+        let button = match document.get_element_by_id("atrament-a11y-enable") {
+            Some(b) => b,
+            None => {
+                let b = document.create_element("button").ok()?;
+                b.set_id("atrament-a11y-enable");
+                b.set_text_content(Some("Enable accessibility"));
+                let _ = body.insert_before(&b, body.first_child().as_ref());
+                b
+            }
+        };
+        {
+            let (push, b) = (push.clone(), button.clone());
+            let c = Closure::wrap(Box::new(move |_: Event| {
+                b.remove();
+                push(WebEvent::A11yEnable);
+            }) as Box<dyn FnMut(Event)>);
+            let _ = button.add_event_listener_with_callback("click", c.as_ref().unchecked_ref());
+            listeners.push(c);
+        }
+        Some(WebA11y {
+            layer,
+            push,
+            nodes: RefCell::default(),
+            _listeners: listeners,
+        })
+    }
+
+    fn element(&self, id: &str) -> Option<HtmlElement> {
+        if let Some(e) = self.nodes.borrow().get(id) {
+            return Some(e.el.clone());
+        }
+        let document = web_sys::window()?.document()?;
+        let el: HtmlElement = document.create_element("div").ok()?.dyn_into().ok()?;
+        el.set_id(&format!("atrament-node-{id}"));
+        let _ = el.set_attribute(
+            "style",
+            "position:absolute;margin:0;padding:0;overflow:hidden;color:transparent;\
+             font-size:1px;white-space:pre;pointer-events:none;",
+        );
+        // A screen reader's activation and its focus come back as the app's actions.
+        let action = |focus: bool| {
+            let (push, id) = (self.push.clone(), id.to_string());
+            Closure::wrap(Box::new(move |e: Event| {
+                if !focus {
+                    // (Its own node's, not every node around it.)
+                    e.prevent_default();
+                    e.stop_propagation();
+                }
+                push(WebEvent::A11yAction {
+                    id: id.clone(),
+                    focus,
+                });
+            }) as Box<dyn FnMut(Event)>)
+        };
+        let (click, focus) = (action(false), action(true));
+        let _ = el.add_event_listener_with_callback("click", click.as_ref().unchecked_ref());
+        let _ = el.add_event_listener_with_callback("focus", focus.as_ref().unchecked_ref());
+        self.nodes.borrow_mut().insert(
+            id.to_string(),
+            A11yElement {
+                el: el.clone(),
+                at: (0.0, 0.0),
+                _listeners: [click, focus],
+            },
+        );
+        Some(el)
+    }
+
+    /// The layer after a frame: each row's element made or kept, its attributes and place set,
+    /// in tree order under its parent's element (moved only when it is not where it belongs, so a
+    /// screen reader sees no change for a frame that changed nothing); elements of nodes gone
+    /// removed; the focused node the canvas's active descendant, its name the textarea's.
+    pub(crate) fn update(
+        &self,
+        rows: &[crate::webaccessibility::DomRow],
+        canvas: Option<&web_sys::Element>,
+        area: Option<&web_sys::Element>,
+    ) {
+        use crate::webaccessibility::{aria_attributes, relative_origin};
+        let mut seen = std::collections::HashSet::new();
+        let mut placed: std::collections::HashMap<String, u32> = Default::default();
+        let mut focused: Option<(String, String)> = None;
+        for (i, row) in rows.iter().enumerate() {
+            seen.insert(row.id.clone());
+            let Some(el) = self.element(&row.id) else {
+                continue;
+            };
+            let (ox, oy) = relative_origin(rows, i);
+            let style = el.style();
+            let _ = style.set_property("left", &format!("{}px", row.x - ox));
+            let _ = style.set_property("top", &format!("{}px", row.y - oy));
+            let _ = style.set_property("width", &format!("{}px", row.width));
+            let _ = style.set_property("height", &format!("{}px", row.height));
+            for (name, value) in aria_attributes(row) {
+                set_attr(&el, name, value.as_deref());
+            }
+            // Static text is its text.
+            if row.role.is_empty() && el.text_content().as_deref() != Some(row.name.as_str()) {
+                el.set_text_content(Some(&row.name));
+            }
+            if let Some(n) = self.nodes.borrow_mut().get_mut(&row.id) {
+                n.at = (row.x, row.y);
+            }
+            let parent_el: HtmlElement = if row.parent.is_empty() {
+                self.layer.clone()
+            } else {
+                self.nodes
+                    .borrow()
+                    .get(&row.parent)
+                    .map_or_else(|| self.layer.clone(), |p| p.el.clone())
+            };
+            let n = placed.entry(row.parent.clone()).or_insert(0);
+            let at = parent_el.children().item(*n);
+            *n += 1;
+            if at.as_ref().map(|a| a.id()) != Some(el.id()) {
+                let _ = parent_el.insert_before(&el, at.as_ref().map(|a| a.unchecked_ref()));
+            }
+            if row.has('F') {
+                focused = Some((el.id(), row.name.clone()));
+            }
+        }
+        self.nodes.borrow_mut().retain(|id, n| {
+            let keep = seen.contains(id);
+            if !keep {
+                n.el.remove();
+            }
+            keep
+        });
+        if let Some(c) = canvas {
+            set_attr(
+                c,
+                "aria-activedescendant",
+                focused.as_ref().map(|f| f.0.as_str()),
+            );
+        }
+        if let Some(a) = area {
+            set_attr(a, "aria-label", focused.as_ref().map(|f| f.1.as_str()));
+        }
+    }
+
+    /// The nodes now on the page (the check's).
+    #[allow(dead_code)]
+    pub(crate) fn len(&self) -> usize {
+        self.nodes.borrow().len()
     }
 }
