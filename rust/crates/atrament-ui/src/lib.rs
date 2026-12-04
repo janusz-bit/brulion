@@ -14,6 +14,7 @@
 pub mod accessibility;
 pub mod accesskit_bridge;
 mod app;
+pub mod controls;
 mod div;
 pub mod edgescroll;
 mod element;

@@ -308,7 +308,10 @@ impl PlatformWindow for TestPlatformWindow {
         self.0.borrow_mut().minimizes += 1;
     }
     fn set_maximized(&mut self, on: bool) {
-        self.0.borrow_mut().maximized = on;
+        // (The system's configure comes as a resize: a frame.)
+        let mut s = self.0.borrow_mut();
+        s.maximized = on;
+        s.frame_requested = true;
     }
     fn is_maximized(&self) -> bool {
         self.0.borrow().maximized
