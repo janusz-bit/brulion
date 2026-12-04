@@ -17,6 +17,7 @@
 
 use std::borrow::Cow;
 
+use crate::strings::utf16_len;
 use unicode_normalization::char::canonical_combining_class;
 use unicode_normalization::{IsNormalized, UnicodeNormalization, is_nfc_quick};
 use unicode_properties::{GeneralCategory, GeneralCategoryGroup, UnicodeGeneralCategory};
@@ -51,6 +52,22 @@ pub fn is_letter_or_number(c: char) -> bool {
         c.general_category_group(),
         GeneralCategoryGroup::Letter | GeneralCategoryGroup::Number
     )
+}
+
+/// A decimal digit (Nd): `QChar::isDigit`.
+pub fn is_digit(c: char) -> bool {
+    if c.is_ascii() {
+        return c.is_ascii_digit();
+    }
+    c.general_category() == GeneralCategory::DecimalNumber
+}
+
+/// `a` and `b` are equal, letter case aside (`QString::compare(…, Qt::CaseInsensitive) == 0`:
+/// simple case folding of every character).
+pub fn eq_ignore_case(a: &str, b: &str) -> bool {
+    a.chars()
+        .map(case_fold_char)
+        .eq(b.chars().map(case_fold_char))
 }
 
 /// A combining mark (M*): `QChar::isMark`.
@@ -178,10 +195,6 @@ fn starts_piece(c: char) -> bool {
         return false;
     }
     canonical_combining_class(c) == 0 && !is_mark(c)
-}
-
-fn utf16_len(s: &str) -> usize {
-    s.chars().map(char::len_utf16).sum()
 }
 
 /// NFC of `text`, as `QString::normalized(NormalizationForm_C)` gives it, in time linear in the

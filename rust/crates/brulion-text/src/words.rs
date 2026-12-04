@@ -95,15 +95,7 @@ pub fn whole_word_pattern(literal: &str) -> String {
     )
 }
 
-/// Compares as `QString`'s `operator<`: by UTF-16 code units.
-pub(crate) fn utf16_cmp(a: &str, b: &str) -> std::cmp::Ordering {
-    a.encode_utf16().cmp(b.encode_utf16())
-}
-
-/// Length in UTF-16 units (`QString::size`).
-pub(crate) fn utf16_len(s: &str) -> usize {
-    s.chars().map(char::len_utf16).sum()
-}
+pub(crate) use brulion_util::strings::{utf16_cmp, utf16_len};
 
 /// A regex alternation of escaped `words`, longest first (in UTF-16 units, as the C++ sorts),
 /// then by code units, so that a prefix never shadows a longer word; duplicates and empty words

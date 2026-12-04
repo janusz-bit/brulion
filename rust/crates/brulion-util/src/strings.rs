@@ -1,6 +1,50 @@
 //! Small decisions about text that many modules make the same way (`util/strings.h`).
 
+use std::cmp::Ordering;
+
 use rand::Rng;
+
+/// The length of `text` in UTF-16 code units (`QString::size`): its characters, plus one for each
+/// outside the BMP (a surrogate pair). Counts bytes, so it vectorises: limits the C++ counts in
+/// UTF-16 units are checked on long strings too.
+pub fn utf16_len(text: &str) -> usize {
+    let bytes = text.as_bytes();
+    if bytes.is_ascii() {
+        return bytes.len();
+    }
+    // Byte counters per 127 bytes (at most 2 each: no overflow) vectorise best.
+    let units = |chunk: &[u8]| {
+        chunk
+            .iter()
+            .map(|&b| u8::from((b & 0xC0) != 0x80) + u8::from(b >= 0xF0))
+            .sum::<u8>()
+    };
+    bytes
+        .chunks(127)
+        .map(|chunk| usize::from(units(chunk)))
+        .sum()
+}
+
+/// Compares as `QString`'s `operator<`: by UTF-16 code units — code point order, except that
+/// characters above U+FFFF (surrogates in UTF-16) sort before U+E000..=U+FFFF. The common prefix
+/// is skipped bytewise (`memcmp` in chunks), so equal long strings compare at memory speed.
+pub fn utf16_cmp(a: &str, b: &str) -> Ordering {
+    const CHUNK: usize = 64;
+    let (x, y) = (a.as_bytes(), b.as_bytes());
+    let n = x.len().min(y.len());
+    let mut i = 0;
+    while i + CHUNK <= n && x[i..i + CHUNK] == y[i..i + CHUNK] {
+        i += CHUNK;
+    }
+    while i < n && x[i] == y[i] {
+        i += 1;
+    }
+    // The shared bytes are whole characters up to the last boundary in both strings alike.
+    while !a.is_char_boundary(i) {
+        i -= 1;
+    }
+    a[i..].encode_utf16().cmp(b[i..].encode_utf16())
+}
 
 /// How many bytes of `text` to keep when it is cut to at most `max` UTF-16 units — the C++'s
 /// `cutLength` counted in UTF-16 units (a limit the C++ side and its files share): all of it when it

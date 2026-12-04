@@ -74,3 +74,38 @@ fn random_text_of_nothing() {
         random_text_with(&mut b, "abc", 20)
     );
 }
+
+#[test]
+fn utf16_length_and_order() {
+    use brulion_util::strings::{utf16_cmp, utf16_len};
+    use std::cmp::Ordering;
+    assert_eq!(utf16_len(""), 0);
+    assert_eq!(utf16_len("żółć"), 4);
+    assert_eq!(utf16_len("a😀b"), 4);
+    assert_eq!(utf16_len("\u{FFFF}\u{10000}"), 3);
+    assert_eq!(utf16_cmp("ąb", "ąc"), Ordering::Less);
+    assert_eq!(utf16_cmp("ą", "ą"), Ordering::Equal);
+    assert_eq!(utf16_cmp("ą", "ąa"), Ordering::Less);
+    // A surrogate (U+D83D…) sorts before U+FFFF, unlike code point order.
+    assert_eq!(utf16_cmp("x😀", "x\u{FFFF}"), Ordering::Less);
+    assert_eq!(utf16_cmp("x\u{E000}", "x😀"), Ordering::Greater);
+    // Past the 64-byte chunks, differing inside a multi-byte character.
+    let long = "ż".repeat(100);
+    assert_eq!(
+        utf16_cmp(&format!("{long}ó"), &format!("{long}ź")),
+        Ordering::Less
+    );
+    assert_eq!(utf16_cmp(&long, &long.clone()), Ordering::Equal);
+}
+
+proptest::proptest! {
+    #[test]
+    fn utf16_helpers_match_encoding(a in "[a-zż\u{E000}\u{FFFF}😀\u{10FFFF}]{0,80}", b in "[a-zż\u{E000}\u{FFFF}😀\u{10FFFF}]{0,80}") {
+        use brulion_util::strings::{utf16_cmp, utf16_len};
+        proptest::prop_assert_eq!(utf16_len(&a), a.encode_utf16().count());
+        proptest::prop_assert_eq!(utf16_cmp(&a, &b), a.encode_utf16().cmp(b.encode_utf16()));
+        let joined = format!("{a}{b}");
+        let other = format!("{a}{a}");
+        proptest::prop_assert_eq!(utf16_cmp(&joined, &other), joined.encode_utf16().cmp(other.encode_utf16()));
+    }
+}

@@ -3,6 +3,7 @@
 //! `brulion_text::fold_key`), so "środę", "Srode" and "ŚRODĘ" all hit "srode" ("März" "marz"; ß
 //! stays ß).
 
+use brulion_util::strings::{utf16_cmp, utf16_len};
 use std::collections::HashMap;
 use std::sync::OnceLock;
 
@@ -668,11 +669,6 @@ pub fn lookup_month(folded: &str, langs: Langs) -> Option<MonthWord> {
     month_words(langs).get(folded).copied()
 }
 
-/// Length in UTF-16 units, as the C++ sorts alternations.
-fn utf16_len(s: &str) -> usize {
-    s.chars().map(char::len_utf16).sum()
-}
-
 /// A regex alternation of folded phrases, longest first; a space inside a phrase matches any run
 /// of whitespace (`\s+`).
 pub fn phrase_alternation<S: AsRef<str>>(phrases: &[S]) -> String {
@@ -680,7 +676,7 @@ pub fn phrase_alternation<S: AsRef<str>>(phrases: &[S]) -> String {
     unique.sort_by(|a, b| {
         utf16_len(b)
             .cmp(&utf16_len(a))
-            .then_with(|| a.encode_utf16().cmp(b.encode_utf16()))
+            .then_with(|| utf16_cmp(a, b))
     });
     unique.dedup();
     unique

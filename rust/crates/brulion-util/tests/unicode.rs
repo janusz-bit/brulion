@@ -197,6 +197,23 @@ fn time_is_linear() {
     }
 }
 
+#[test]
+fn digits_and_case_insensitive_equality() {
+    use brulion_util::unicode::{eq_ignore_case, is_digit};
+    for c in ['0', '9', '٣', '५', '７'] {
+        assert!(is_digit(c), "{c}");
+    }
+    for c in ['a', '½', '²', 'Ⅻ', ' ', 'ż'] {
+        assert!(!is_digit(c), "{c}");
+    }
+    assert!(eq_ignore_case("ZAŻÓŁĆ", "zażółć"));
+    assert!(eq_ignore_case("MOD", "mod"));
+    assert!(eq_ignore_case("ſ", "S")); // simple folding: long s is s
+    assert!(!eq_ignore_case("straße", "STRASSE")); // no full folding (ß stays)
+    assert!(!eq_ignore_case("abc", "ab"));
+    assert!(eq_ignore_case("", ""));
+}
+
 proptest! {
     // NFC of text whose letters carry few marks equals the reference, and is idempotent.
     #[test]

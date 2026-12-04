@@ -273,11 +273,7 @@ pub(crate) fn starts_with_ci(text: &str, prefix: &str) -> Option<usize> {
 }
 
 /// `a` and `b` are equal, letter case aside (`QString::compare(…, Qt::CaseInsensitive) == 0`).
-pub fn eq_ignore_case(a: &str, b: &str) -> bool {
-    a.chars()
-        .map(case_fold_char)
-        .eq(b.chars().map(case_fold_char))
-}
+pub use brulion_util::unicode::eq_ignore_case;
 
 #[derive(Debug, Clone, Copy, Default)]
 struct Fields {
