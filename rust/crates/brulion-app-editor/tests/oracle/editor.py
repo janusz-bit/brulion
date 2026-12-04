@@ -32,6 +32,10 @@ LINES = [
     "### {} {}", "> {}", "> [!tip] {}", "---", "- # {}", "- > {}", "- {}\n  {}", "key:: {}",
     "collapsed:: true", "| a | b |\n| --- | --- |\n| {} | {} |", "```js\n{}\n```", "```calc\nx = 2\nx * 3\n```",
     "```\n{}", "$$\n{}\n$$", "", "", "<div>{}</div>", "- {} ^blk{}",
+    "```query\ntype:tasks status:open tag:zakupy -tag:dom \"dwa słowa\"\n```", "```query\n{}\n```",
+    "![[łazienka-szkic.png]]", "- ![[{}.png]] ![alt](assets/kot.jpg)", "| x | y |\n| --- | ---: |\n| 2 | =[x]*3 |\n| {} | =sum(above) |",
+    "- [ ] {} 📅 2026-10-10", "- [ ] {} ⏰ 2026-10-15 08:00", "- [ ] {} ⏰! 2026-10-14 18:00", "liczba:: 12",
+    "```calc\na = 2\nb = a * 3\n```", "Wynik: `= 3 * 4` i `= a + 1`",
 ]
 
 
@@ -51,6 +55,9 @@ def page(rng):
             "---\nbrulion: document\n---",
             "---\nbrulion: outline\nstatus: w toku\n---",
             "---\ntytuł: Zażółć\n---",
+            "---\ntags: [dom, zakupy]\naliases: [Łazienka]\nbudżet: 12000\nzrobione: true\ndata: 2026-10-16\n---",
+            "status:: w toku\nliczba:: 7",
+            "---\nopis: |\n  wiele\n  linii\nlista:\n  - a\n  - '[[Inna]]'\n---",
         ]))
     for _ in range(rng.randint(0, 12)):
         tpl = rng.choice(LINES)

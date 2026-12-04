@@ -103,6 +103,62 @@ QString b(bool v)
     return v ? u"1"_s : u"0"_s;
 }
 
+// Nested values of a row's roles: items by U+001C, an item's fields by U+001B, a field's list by
+// U+001A.
+const QChar I(0x1c);
+const QChar J(0x1b);
+const QChar K(0x1a);
+
+QString fields(const QVariantMap &m, const QStringList &keys)
+{
+    QStringList out;
+    for (const QString &k : keys) {
+        const QVariant v = m.value(k);
+        if (v.typeId() == QMetaType::Bool)
+            out.append(b(v.toBool()));
+        else if (v.typeId() == QMetaType::QStringList || v.typeId() == QMetaType::QVariantList)
+            out.append(v.toStringList().join(K));
+        else
+            out.append(v.toString());
+    }
+    return out.join(J);
+}
+
+QString items(const QVariant &list, const QStringList &keys)
+{
+    QStringList out;
+    for (const QVariant &v : list.toList())
+        out.append(fields(v.toMap(), keys));
+    return out.join(I);
+}
+
+QString tableOf(const QVariantMap &t)
+{
+    if (t.isEmpty())
+        return {};
+    QStringList rows;
+    for (const QVariant &row : t.value(u"rows"_s).toList()) {
+        QStringList cells;
+        for (const QVariant &cell : row.toList())
+            cells.append(fields(cell.toMap(), {u"text"_s, u"display"_s, u"html"_s, u"plain"_s, u"error"_s, u"formula"_s})
+                                 .replace(J, K));
+        rows.append(cells.join(J));
+    }
+    QStringList shown;
+    for (const QVariant &v : t.value(u"shown"_s).toList())
+        shown.append(b(v.toBool()));
+    return QStringList{t.value(u"header"_s).toStringList().join(K),
+                       t.value(u"headerHtml"_s).toStringList().join(K),
+                       t.value(u"headerLines"_s).toString(),
+                       t.value(u"aligns"_s).toStringList().join(K),
+                       rows.join(J),
+                       t.value(u"filters"_s).toStringList().join(K),
+                       b(t.value(u"filtering"_s).toBool()),
+                       shown.join(K),
+                       t.value(u"shownCount"_s).toString()}
+            .join(I);
+}
+
 QString dump(PageController &page, FakeEditorHost &host, Recorder &rec)
 {
     BlockListModel *m = page.blocks();
@@ -147,6 +203,23 @@ QString dump(PageController &page, FakeEditorHost &host, Recorder &rec)
                       role(r, "listMarker").toString(),   role(r, "prevKind").toString(),
                       b(role(r, "noteModeOnly").toBool()), role(r, "selectionEdge").toString(),
                       role(r, "html").toString()};
+        f.append(items(role(r, "calcResults"), {u"line"_s, u"value"_s, u"error"_s, u"assigned"_s, u"label"_s}));
+        f.append(tableOf(role(r, "tableData").toMap()));
+        f.append(items(role(r, "properties"), {u"key"_s, u"value"_s, u"type"_s, u"source"_s, u"items"_s, u"empty"_s,
+                                               u"editable"_s, u"multiline"_s, u"linkDate"_s, u"html"_s, u"itemsHtml"_s}));
+        const QVariantMap info = role(r, "propertiesInfo").toMap();
+        f.append(info.isEmpty() ? QString() : fields(info, {u"source"_s, u"editable"_s, u"problem"_s, u"canAdd"_s}));
+        const QVariantMap query = role(r, "query").toMap();
+        f.append(query.isEmpty() ? QString()
+                                 : QStringList{query.value(u"source"_s).toString(),
+                                               items(query.value(u"filters"_s), {u"key"_s, u"value"_s, u"negated"_s}),
+                                               query.value(u"terms"_s).toStringList().join(K),
+                                               query.value(u"view"_s).toString()}
+                                           .join(J));
+        f.append(items(role(r, "marginTicks"), {u"kind"_s, u"label"_s, u"description"_s, u"link"_s, u"alarm"_s}));
+        f.append(b(role(r, "onlyEmbeds").toBool()));
+        f.append(items(role(r, "embeds"), {u"target"_s, u"alt"_s, u"image"_s, u"name"_s, u"path"_s, u"drawing"_s,
+                                           u"width"_s, u"height"_s}));
         rows.append(f.join(F));
     }
     return rows.join(R);

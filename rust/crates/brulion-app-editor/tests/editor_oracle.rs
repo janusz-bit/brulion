@@ -12,7 +12,8 @@ use std::rc::Rc;
 use brulion_app_editor::controller::PageController;
 use brulion_app_editor::fake_host::FakeEditorHost;
 use brulion_app_editor::host::{EditorHost, HostEvent};
-use brulion_app_editor::model::ModelEvent;
+use brulion_app_editor::model::{BlockListModel, ModelEvent};
+use brulion_markdown::Value;
 use brulion_text_offsets::utf16_offset;
 
 const PATH: &str = "Notatki/Strona.md";
@@ -64,6 +65,130 @@ fn event_text(e: &ModelEvent) -> Option<String> {
         }
         ModelEvent::CountChanged | ModelEvent::VisibleCountChanged => return None,
     })
+}
+
+const I: &str = "\u{1c}";
+const J: &str = "\u{1b}";
+const K: &str = "\u{1a}";
+
+fn value_text(v: Option<&Value>) -> String {
+    match v {
+        Some(Value::Bool(b)) => b.then_some("1").unwrap_or("0").to_owned(),
+        Some(Value::StringList(l)) => l.join(K),
+        Some(Value::List(l)) => l.iter().map(Value::to_qstring).collect::<Vec<_>>().join(K),
+        Some(v) => v.to_qstring(),
+        None => String::new(),
+    }
+}
+
+fn extra_fields(m: &BlockListModel, r: usize) -> Vec<String> {
+    let d = m.row(r).unwrap();
+    let mut out = Vec::new();
+    out.push(
+        d.calc_results
+            .iter()
+            .map(|c| [c.line.to_string(), c.value.clone(), c.error.clone(), c.assigned.clone(), c.label.clone()].join(J))
+            .collect::<Vec<_>>()
+            .join(I),
+    );
+    out.push(match &d.table_data {
+        None => String::new(),
+        Some(t) => [
+            t.header.join(K),
+            t.header_html.join(K),
+            t.header_lines.to_string(),
+            t.aligns.join(K),
+            t.rows
+                .iter()
+                .map(|row| {
+                    row.iter()
+                        .map(|c| {
+                            [c.text.as_str(), &c.display, &c.html, &c.plain, &c.error, b(c.formula)].join(K)
+                        })
+                        .collect::<Vec<_>>()
+                        .join(J)
+                })
+                .collect::<Vec<_>>()
+                .join(J),
+            t.filters.join(K),
+            b(t.filtering).to_owned(),
+            t.shown.iter().map(|v| b(*v)).collect::<Vec<_>>().join(K),
+            t.shown_count.to_string(),
+        ]
+        .join(I),
+    });
+    out.push(
+        d.properties
+            .iter()
+            .map(|p| {
+                let q = &p.property;
+                [
+                    q.key.clone(),
+                    q.value.clone(),
+                    q.kind.clone(),
+                    q.source.clone(),
+                    q.items.join(K),
+                    b(q.empty).into(),
+                    b(q.editable).into(),
+                    b(q.multiline).into(),
+                    b(q.link_date).into(),
+                    p.html.clone(),
+                    p.items_html.join(K),
+                ]
+                .join(J)
+            })
+            .collect::<Vec<_>>()
+            .join(I),
+    );
+    out.push(match &d.properties_info {
+        None => String::new(),
+        Some(i) => [i.source.clone(), b(i.editable).into(), i.problem.clone(), b(i.can_add).into()].join(J),
+    });
+    out.push(match &d.query {
+        None => String::new(),
+        Some(q) => [
+            q.source.clone(),
+            q.filters
+                .iter()
+                .map(|f| [f.key.as_str(), &f.value, b(f.negated)].join(J))
+                .collect::<Vec<_>>()
+                .join(I),
+            q.terms.join(K),
+            q.view.clone(),
+        ]
+        .join(J),
+    });
+    out.push(
+        d.margin_ticks
+            .iter()
+            .map(|t| {
+                [
+                    brulion_app_editor::blockmargin::margin_tick_kind_name(t.kind).to_owned(),
+                    t.label.clone(),
+                    t.description.clone(),
+                    t.link.clone(),
+                    b(t.alarm).into(),
+                ]
+                .join(J)
+            })
+            .collect::<Vec<_>>()
+            .join(I),
+    );
+    out.push(b(d.only_embeds).into());
+    out.push(
+        d.embeds
+            .iter()
+            .map(|e| {
+                ["target", "alt", "image", "name", "path", "drawing", "width", "height"]
+                    .iter()
+                    .map(|k| value_text(e.get(*k)))
+                    .collect::<Vec<_>>()
+                    .join(J)
+            })
+            .collect::<Vec<_>>()
+            .join(I),
+    );
+    out
 }
 
 fn dump(page: &PageController, host: &FakeEditorHost, events: &[String]) -> String {
@@ -135,6 +260,8 @@ fn dump(page: &PageController, host: &FakeEditorHost, events: &[String]) -> Stri
             d.selection_edge.name().into(),
             d.html.clone(),
         ];
+        let mut f = f;
+        f.extend(extra_fields(m, r));
         rows.push(f.join(&F.to_string()));
     }
     rows.join(&R.to_string())
