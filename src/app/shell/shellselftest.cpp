@@ -8852,6 +8852,45 @@ QString checkCodeModeTitle(QQuickWindow *window, AppController *app, const Check
 /// and description; the file picker (the palette's "Go to file…"), find in the thread (Ctrl+F); the
 /// thread's "Regenerate title" (wide: its row's menu) renames it, the view following; the project
 /// and the thread gone again, back in Notes mode.
+#if QT_CONFIG(process)
+/// A turn that changed one file shows that file's diff at once (GitChangesPanel.openOnlyChange; UX
+/// benchmark round 3, "you need another click to see what changed"); back to the list, it stays there
+/// for that turn. A panel of its own over `folder` (a repository with calc.py changed), the turn's
+/// checkpoint the commit before the change.
+void checkChangesPanelOneFile(QQuickWindow *window, const Check &check, const QString &folder)
+{
+    const QString ref = u"refs/brulion/checkpoints/selftest-one-file"_s;
+    if (QProcess::execute(u"git"_s, {u"-C"_s, folder, u"update-ref"_s, ref, u"HEAD"_s}) != 0) {
+        check(false, "a checkpoint for the one-file turn");
+        return;
+    }
+    QQmlComponent component(qmlEngine(window->contentItem()));
+    component.setData("import QtQuick\nimport Brulion\nGitChangesPanel { width: 420; height: 600; "
+                      "checkpoint: \"selftest-one-file\"; pollInterval: 0; fetchInterval: 0 }",
+                      QUrl(u"qrc:/selftest/GitChangesPanelCheck.qml"_s));
+    std::unique_ptr<QObject> made(component.create());
+    auto *panel = qobject_cast<QQuickItem *>(made.get());
+    check(panel != nullptr, qPrintable(u"GitChangesPanel is made (%1)"_s.arg(component.errorString())));
+    if (panel) {
+        panel->setParentItem(window->contentItem());
+        panel->setVisible(false); // (Not over the window's views: its properties are what is checked.)
+        panel->setProperty("folder", folder);
+        check(waitFor([&] { return panel->property("selectedPath").toString() == u"calc.py"_s; }, 10000),
+              qPrintable(u"a turn that changed one file shows its diff at once (shown: “%1”)"_s.arg(
+                      panel->property("selectedPath").toString())));
+        uidriver::callQml(panel, "dismissDiff");
+        check(panel->property("selectedPath").toString().isEmpty(), "back to the list");
+        // (A refresh lists the file again: the diff stays closed for this turn.)
+        if (auto *git = panel->property("git").value<QObject *>())
+            QMetaObject::invokeMethod(git, "refresh");
+        uidriver::settle(800);
+        check(panel->property("selectedPath").toString().isEmpty(), "closed by the user, it stays closed for that turn");
+    }
+    made.reset();
+    QProcess::execute(u"git"_s, {u"-C"_s, folder, u"update-ref"_s, u"-d"_s, ref});
+}
+#endif
+
 void checkCodeMode(QQuickWindow *window, AppController *app, const Check &check)
 {
     const auto named = [&](const QString &name) { return shownNamed(window->contentItem(), name); };
@@ -8916,6 +8955,8 @@ void checkCodeMode(QQuickWindow *window, AppController *app, const Check &check)
                   "the Changes panel shows the project's uncommitted change");
 #if QT_CONFIG(process)
         if (git)
+            checkChangesPanelOneFile(window, check, folder);
+        if (git)
             checkCodeModeGitTexts(window, check, folder, model);
 #endif
     }
@@ -8978,6 +9019,62 @@ void checkCodeMode(QQuickWindow *window, AppController *app, const Check &check)
         focused->forceActiveFocus();
 }
 
+/// An approval card's options (ChatQuestionOptions; DESIGN.md "Approval card", UX benchmark round 3):
+/// three equal buttons — the first filled, the others outlined, the refusal outlined too with a
+/// crimson tint under the pointer —, each key cap inside its button (Alt+digit, the plain digit
+/// while the card has the keyboard).
+void checkQuestionOptions(QQuickWindow *window, const Check &check)
+{
+    QQmlComponent component(qmlEngine(window->contentItem()));
+    component.setData("import QtQuick\nimport Brulion\nChatQuestionOptions { width: 600; "
+                      "options: [\"Allow once\", \"Always allow\", \"Reject\"] }",
+                      QUrl(u"qrc:/selftest/ChatQuestionOptionsCheck.qml"_s));
+    std::unique_ptr<QObject> made(component.create());
+    auto *flow = qobject_cast<QQuickItem *>(made.get());
+    check(flow != nullptr, qPrintable(u"ChatQuestionOptions is made (%1)"_s.arg(component.errorString())));
+    if (!flow)
+        return;
+    flow->setParentItem(window->contentItem());
+    const auto buttons = [&] {
+        QList<QQuickItem *> out;
+        for (QQuickItem *item : uidriver::allItems(flow))
+            if (item->objectName() == u"chatQuestionOption")
+                out.append(item);
+        std::ranges::sort(out, {}, [](QQuickItem *b) { return b->x(); });
+        return out;
+    };
+    QList<QQuickItem *> options;
+    check(waitFor([&] { return (options = buttons()).size() == 3; }), "three options, three buttons");
+    if (options.size() != 3)
+        return;
+    check(options.at(0)->property("variant").toString() == u"primary"
+                  && options.at(1)->property("variant").toString() == u"secondary"
+                  && options.at(2)->property("variant").toString() == u"secondary",
+          "the first filled, the others outlined — Reject too");
+    check(!options.at(0)->property("destructive").toBool() && !options.at(1)->property("destructive").toBool()
+                  && options.at(2)->property("destructive").toBool(),
+          "Reject is the destructive one");
+    bool inside = true;
+    for (int i = 0; i < 3; ++i) {
+        QQuickItem *button = options.at(i);
+        inside = inside && button->property("keyHint").toString() == u"Alt+%1"_s.arg(i + 1);
+        QQuickItem *cap = nullptr;
+        for (QQuickItem *item : uidriver::allItems(button))
+            if (item->objectName() == u"buttonKeyCap")
+                cap = item;
+        const QRectF capRect = cap ? cap->mapRectToItem(button, QRectF(0, 0, cap->width(), cap->height())) : QRectF();
+        inside = inside && cap && cap->isVisible() && capRect.left() >= 0 && capRect.right() <= button->width();
+    }
+    check(inside, "each key cap is inside its button (Alt+1 … from the field)");
+    flow->setProperty("cardFocused", true);
+    check(options.at(1)->property("keyHint").toString() == u"2"_s, "with the card's keyboard: the plain digit");
+    QVariant refuses;
+    QVariant allows;
+    check(uidriver::callQml(flow, "refuses", {u"Odrzuć"_s}, &refuses) && refuses.toBool()
+                  && uidriver::callQml(flow, "refuses", {u"Zezwól raz"_s}, &allows) && !allows.toBool(),
+          "a refusal is known in Polish too, an approval is not one");
+}
+
 /// Code mode's frame in the new look (the UX benchmark's round 1, docs/UX-BENCHMARK.md): the thread
 /// and the Changes panel side by side — the composer, the strip under it and the messages end where
 /// the panel begins, also after a conversation about the notes (no panel) was shown first, as the
@@ -9024,6 +9121,15 @@ void checkCodeModeFrame(QQuickWindow *window, AppController *app, const Check &c
     }
     settle(400);
     check(named(u"codeRightPanel"_s) == nullptr, "a new thread: the Changes panel waits for a change");
+    // The new thread in the list: a selected row first in its project (UX benchmark round 3).
+    {
+        QQuickItem *row = nullptr;
+        check(waitFor([&] { return (row = named(u"codeNewThreadRow_"_s + id)) != nullptr; }),
+              "a new thread on screen is a selected row of its project in the list");
+        QQuickItem *title = named(u"codeNewThreadTitle"_s);
+        check(title && title->property("text").toString() == QCoreApplication::translate("CodeProjectSection", "New thread"),
+              "the row says New thread");
+    }
     {
         const QRectF composer = sceneRect(named(u"chatComposer"_s));
         const QRectF pane = sceneRect(named(u"chatConversation"_s));
@@ -9062,6 +9168,76 @@ void checkCodeModeFrame(QQuickWindow *window, AppController *app, const Check &c
     // the action, is checked.)
     check(waitFor([&] { return named(u"codeThreadCurrentBar"_s) != nullptr; }),
           "the thread on screen has the bar of the current row in the list");
+    QObject *theme = qmlEngine(window->contentItem())->singletonInstance<QObject *>("Brulion", "Theme");
+    if (QQuickItem *fill = named(u"codeThreadFill"_s); fill && theme) {
+        // (The current row's fill is the one shown with the bar.)
+        QQuickItem *bar = named(u"codeThreadCurrentBar"_s);
+        const QColor accentBg = theme->property("accentBg").value<QColor>();
+        check(bar && bar->parentItem() && bar->parentItem()->property("color").value<QColor>() == accentBg,
+              "the current thread's row is filled with the accent's tint, the bar on it");
+    }
+    // A long title takes a second line before it is cut (UX benchmark round 3: "Add tablespoons to
+    // th…" though the panel had room).
+    {
+        const QString longThread = u"AI/2026-11-26 Dodaj łyżki stołowe do przelicznika i uruchom wszystkie testy.md"_s;
+        app->workspace()->writeFile(longThread, u"---\ntasks: ignore\npartner: nikt/rozmowa\nproject: "_s + id
+                                                    + u"\n---\n- 🧑 Dodaj łyżki\n- 🤖 Gotowe.\n"_s);
+        QQuickItem *title = nullptr;
+        check(waitFor([&] {
+                  for (QQuickItem *item : uidriver::allItems(window->contentItem())) {
+                      if (item->objectName() == u"codeThreadTitle" && shown(item)
+                          && item->property("text").toString().contains(u"uruchom"_s))
+                          title = item;
+                  }
+                  return title && title->property("lineCount").toInt() == 2;
+              }),
+              "a long thread title takes two lines in the list");
+        const int twoLine = theme ? theme->property("listItemHeightTwoLine").toInt() : 0;
+        QQuickItem *row = title;
+        while (row && row->objectName() != u"codeThread")
+            row = row->parentItem();
+        check(row && twoLine > 0 && qAbs(row->height() - twoLine) < 1, "its row grows to two lines' height");
+        app->workspace()->chats()->remove(longThread);
+    }
+    // The terminal spans the thread and the Changes panel (UX benchmark round 3: under the thread
+    // alone it squeezed the chat to a strip).
+    {
+        const bool terminalWas = settings->value(u"code/terminalOpen"_s).toBool();
+        if (!terminalWas)
+            app->requestUiAction(u"terminal:toggle"_s);
+        QQuickItem *terminal = nullptr;
+        check(waitFor([&] { return (terminal = named(u"codeTerminal"_s)) != nullptr && terminal->height() > 0; }),
+              "the terminal opens under the thread");
+        settle(300);
+        const QRectF term = sceneRect(terminal);
+        const QRectF chatRect = sceneRect(named(u"codeChat"_s));
+        const QRectF panelRect = sceneRect(named(u"codeRightPanel"_s));
+        const bool spans = !term.isEmpty() && !chatRect.isEmpty() && !panelRect.isEmpty() && term.left() <= chatRect.left() + 1
+                           && term.right() >= panelRect.right() - 1 && term.top() >= chatRect.bottom() - 1
+                           && term.top() >= panelRect.bottom() - 1;
+        if (!spans)
+            std::fprintf(stderr, "selftest: the terminal %.0f–%.0f (top %.0f), the chat %.0f–%.0f, the panel %.0f–%.0f (bottom %.0f)\n",
+                         term.left(), term.right(), term.top(), chatRect.left(), chatRect.right(), panelRect.left(),
+                         panelRect.right(), panelRect.bottom());
+        check(spans, "the terminal spans under the thread and the Changes panel");
+        if (!terminalWas)
+            app->requestUiAction(u"terminal:toggle"_s);
+        waitFor([&] { return named(u"codeTerminal"_s) == nullptr; });
+        settings->setValue(u"code/terminalOpen"_s, terminalWas);
+    }
+    // A diff open in the Changes panel widens it (UX benchmark round 3: "the diff panel is narrow").
+    if (QQuickItem *changes = named(u"codeChanges"_s)) {
+        QQuickItem *panel = named(u"codeRightPanel"_s);
+        const qreal before = panel ? panel->width() : 0;
+        QMetaObject::invokeMethod(changes, "openDiff", Q_ARG(QString, u"calc.py"_s), Q_ARG(QString, QString()));
+        check(panel && waitFor([&] { return panel->width() >= before + 100; }) && panel->width() >= 540,
+              qPrintable(u"a diff widens the Changes panel (%1 → %2 px)"_s.arg(before).arg(panel ? panel->width() : 0)));
+        const QRectF chatRect = sceneRect(named(u"codeChat"_s));
+        check(chatRect.width() >= 470, "the thread keeps its room beside the widened panel");
+        QMetaObject::invokeMethod(changes, "closeDiff");
+        check(panel && waitFor([&] { return qAbs(panel->width() - before) < 1; }), "closed, the panel narrows again");
+    }
+    checkQuestionOptions(window, check);
     {
         // (No repository around the folder: no footer — nothing to check.)
         QQuickItem *primary = nullptr;
@@ -11993,9 +12169,49 @@ void checkAppearance(QQmlApplicationEngine *engine, QQuickWindow *window, AppCon
             QQuickItem *agents = shownItem(u"railAgents"_s);
             check(agents != nullptr && !shownNamed(window->contentItem(), u"modeSwitch"_s),
                   "the new look's rail: Agenci among the views, no mode switch");
+            // (Looked up at once: shownItem() waits for what it looks for.)
+            const auto railShown = [&] {
+                QQuickItem *r = shownNamed(window->contentItem(), u"shellRail"_s);
+                return r != nullptr && shown(r);
+            };
+            check(agents && agents->property("shortcut").toString() == u"Ctrl+Shift+L"_s,
+                  "the rail's Agents names its key (its tooltip)");
+            // One navigation column (DESIGN.md "Layout" → "Agents"; UX benchmark round 3): in Agenci
+            // the rail folds into the thread list's header — its views button opens the rail's places.
             check(agents && activate(agents) && waitFor([&] { return settings->appMode() == u"code"_s; })
-                          && shownItem(u"sidebarNav_calendar"_s) != nullptr,
-                  "Agenci opens Code mode, the rail's views stay");
+                          && waitFor([&] { return !railShown() && shownNamed(window->contentItem(), u"codeViewsButton"_s); }),
+                  "Agenci opens Code mode, the rail folded into the thread list's header");
+            {
+                QQuickItem *viewsButton = shownItem(u"codeViewsButton"_s);
+                QQuickItem *toggleNow = shownItem(u"shellSidebarToggle"_s);
+                check(viewsButton && toggleNow
+                              && viewsButton->mapToScene(QPointF(0, 0)).x() >= toggleNow->mapToScene(QPointF(toggleNow->width(), 0)).x(),
+                      "the views button sits after the sidebar's button, which keeps the window's corner");
+                // Keyboard: the button takes the focus and opens its menu; every rail view is in it.
+                if (viewsButton) {
+                    viewsButton->forceActiveFocus(Qt::TabFocusReason);
+                    sendKey(window, Qt::Key_Down);
+                }
+                check(waitFor([&] {
+                          // (The menu itself is a popup, no item: its entries are looked for.)
+                          for (const QString &name : {u"codeViews_journals"_s, u"codeViews_calendar"_s, u"codeViews_settings"_s,
+                                                      u"codeViews_agents"_s, u"codeViews_theme"_s, u"codeViews_sync"_s})
+                              if (!shownNamed(window->contentItem(), name))
+                                  return false;
+                          return true;
+                      }),
+                      "the views button opens the rail's places from the keyboard");
+                QQuickItem *agentsItem = shownItem(u"codeViews_agents"_s);
+                check(agentsItem && agentsItem->property("checked").toBool(), "Agents is the place checked there");
+                closeMenus(window);
+                // Hidden, the thread list gives the rail back; shown again, it folds anew.
+                check(toggleNow && activate(toggleNow)
+                              && waitFor([&] { return railShown() && shownNamed(window->contentItem(), u"sidebarNav_calendar"_s); }),
+                      "the thread list hidden: the rail comes back");
+                check(toggleNow && activate(toggleNow)
+                              && waitFor([&] { return !railShown() && shownNamed(window->contentItem(), u"codeViewsButton"_s); }),
+                      "the thread list shown again: the rail folds into it");
+            }
             // Agenci's panel (the remake's review; mockup desktop-agents/chat-dark): named Agenci, not
             // Projects, its one main action a new conversation — Notes' or a project's: the AI's one
             // place (docs/UI.md "Code mode" → "Notes in Agenci"), no project needed.
@@ -12045,18 +12261,27 @@ void checkAppearance(QQmlApplicationEngine *engine, QQuickWindow *window, AppCon
             // Settings opened from there keep Code mode, but the rail says where you are. (After the
             // panel's checks: back in Code mode its panel slides in again, its buttons moving.)
             app->navigate({{u"view"_s, u"settings"_s}});
-            check(waitFor([&] {
-                      QQuickItem *button = shownItem(u"railAgents"_s);
-                      return app->currentView() == u"settings"_s && settings->appMode() == u"code"_s && button
-                             && !button->property("selected").toBool();
-                  }),
-                  "Settings opened in Code mode: Agenci is not the rail's selected view");
+            const auto openViews = [&] {
+                QQuickItem *button = shownItem(u"codeViewsButton"_s);
+                return button && activate(button) && waitFor([&] { return shownItem(u"codeViews_settings"_s) != nullptr; });
+            };
+            {
+                const bool opened = waitFor([&] { return app->currentView() == u"settings"_s && settings->appMode() == u"code"_s; })
+                                    && openViews();
+                QQuickItem *settingsItem = opened ? shownItem(u"codeViews_settings"_s) : nullptr;
+                QQuickItem *agentsItem = opened ? shownItem(u"codeViews_agents"_s) : nullptr;
+                check(settingsItem && agentsItem && settingsItem->property("checked").toBool()
+                              && !agentsItem->property("checked").toBool(),
+                      "Settings opened in Code mode: the views menu marks Settings, not Agenci");
+            }
+            closeMenus(window);
             app->navigate({{u"view"_s, u"code"_s}});
             waitFor([&] { return app->currentView() == u"code"_s; });
-            QQuickItem *calendar = shownItem(u"sidebarNav_calendar"_s);
+            QQuickItem *calendar = openViews() ? shownItem(u"codeViews_calendar"_s) : nullptr;
             check(calendar && activate(calendar)
-                          && waitFor([&] { return settings->appMode() == u"notes"_s && app->currentView() == u"calendar"_s; }),
-                  "a view of the notebook leaves Code mode for it");
+                          && waitFor([&] { return settings->appMode() == u"notes"_s && app->currentView() == u"calendar"_s; })
+                          && waitFor([&] { return railShown(); }),
+                  "a view of the notebook from the views menu leaves Code mode, the rail back");
             // The status bar (docs/REDESIGN.md "Status bar"): the next reminder — when, how soon — in
             // amber, a button to its note (the sample's, tomorrow at 18:00).
             {

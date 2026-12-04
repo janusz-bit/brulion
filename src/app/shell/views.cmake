@@ -15,6 +15,7 @@ qt_target_qml_sources(brulion QML_FILES
     qml/views/ChatActivity.qml
     qml/views/ChatChanges.qml
     qml/views/ChatAgentOptions.qml
+    qml/views/ChatQuestionOptions.qml
     qml/views/ChatModelPicker.qml
     qml/views/ChatAgentLimits.qml
     qml/views/AgentUsageButton.qml

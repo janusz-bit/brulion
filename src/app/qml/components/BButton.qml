@@ -17,6 +17,10 @@ import Brulion
 // fill:    takes the width a layout gives it (Layout.fillWidth), the content centred — a lone
 //          framed button of a stacked ShellSettingRow, like the segmented controls there
 //          (`naturalWidth`: the width without it)
+// keyHint: a key cap inside the button after its text, in the button's own ink (an approval card's
+//          options: "Allow once 1" — DESIGN.md "Approval card"; not on touch UIs)
+// destructive: an outlined button that refuses or throws away ("Reject"): crimson tint, text and
+//          border on hover and keyboard focus (its peers' shape at rest)
 // On touch UIs the hit area is at least Theme.touchTarget high even for small buttons
 // (the visual part stays compact, the rest is inset).
 T.Button {
@@ -31,13 +35,19 @@ T.Button {
     /// Icon-only: a circle instead of the rounded square (the composer's send in Agenci — DESIGN.md
     /// "send as the coral round button").
     property bool round: false
+    /// A key cap after the text ("" none).
+    property string keyHint: ""
+    /// Refuses or throws away: crimson under the pointer and the keyboard (the outlined variant).
+    property bool destructive: false
+    readonly property bool dangerShown: destructive && variant === "secondary" && (hovered || visualFocus || down)
     property color textColor: {
         switch (variant) {
         case "primary": return Theme.buttonPrimaryFg
         case "danger": return Theme.dangerFg
-        default: return Theme.fg
+        default: return control.dangerShown ? Theme.dangerText : Theme.fg
         }
     }
+    readonly property bool keyShown: keyHint !== "" && !Theme.touchUi
 
     readonly property int visualHeight: size === "small" ? Theme.controlHeightSm
                                       : size === "large" ? Theme.controlHeightLg
@@ -86,6 +96,7 @@ T.Button {
         readonly property bool hasIcon: control.iconName !== "" || control.busy
         implicitWidth: (hasIcon ? iconItem.size : 0) + (hasIcon && control.text !== "" ? row.spacing : 0)
                        + (control.text !== "" ? label.implicitWidth : 0)
+                       + (control.keyShown ? keyCap.width + row.spacing + 2 : 0)
         implicitHeight: Math.max(iconItem.size, label.implicitHeight)
 
         Row {
@@ -138,7 +149,32 @@ T.Button {
                 font: control.font
                 color: control.textColor
                 elide: Text.ElideRight
-                width: Math.min(implicitWidth, Math.max(0, control.availableWidth - (content.hasIcon ? iconItem.size + row.spacing : 0)))
+                width: Math.min(implicitWidth, Math.max(0, control.availableWidth - (content.hasIcon ? iconItem.size + row.spacing : 0)
+                                                        - (control.keyShown ? keyCap.width + row.spacing + 2 : 0)))
+            }
+            // The key cap: inside the button, in its ink (a badge beside it read as a counter — UX
+            // benchmark round 3).
+            Rectangle {
+                id: keyCap
+                objectName: "buttonKeyCap"
+                visible: control.keyShown
+                y: Math.round(parent.height / 2) - Math.round(height / 2)
+                height: 18
+                width: Math.max(height, keyText.implicitWidth + 10)
+                radius: Theme.radiusXs + 1
+                color: "transparent"
+                border.width: 1
+                border.color: control.textColor.alpha(0.5)
+                Text {
+                    id: keyText
+                    anchors.centerIn: parent
+                    textFormat: Text.PlainText
+                    text: control.keyHint
+                    color: control.textColor
+                    font.family: Theme.fontUi
+                    font.pixelSize: Theme.textSm
+                    font.weight: Theme.weightMedium
+                }
             }
         }
     }
@@ -157,11 +193,11 @@ T.Button {
             case "ghost":
                 return control.down ? Theme.bgPressed : control.hovered || control.checked ? Theme.bgHover : "transparent"
             default:
-                return Theme.bgElevated
+                return control.dangerShown ? Theme.dangerBg : Theme.bgElevated
             }
         }
         border.width: control.variant === "secondary" ? 1 : 0
-        border.color: control.hovered ? Theme.borderControl : Theme.borderStrong
+        border.color: control.dangerShown ? Theme.dangerText : control.hovered ? Theme.borderControl : Theme.borderStrong
 
         Behavior on color { ColorAnimation { duration: Theme.durationFast } }
 
@@ -171,7 +207,7 @@ T.Button {
             width: parent.width
             height: parent.height
             radius: backgroundRect.radius
-            visible: control.variant === "secondary"
+            visible: control.variant === "secondary" && !control.dangerShown
             color: control.down ? Theme.bgPressed : control.hovered || control.checked ? Theme.bgHover : "transparent"
             Behavior on color { ColorAnimation { duration: Theme.durationFast } }
         }
