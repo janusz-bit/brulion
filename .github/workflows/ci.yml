@@ -443,8 +443,10 @@ jobs:
           cache: true
 
       # The Rust half (docs/RUST.md): the version rust/rust-toolchain.toml names, through the
-      # runner's rustup (scripts/rust-setup.sh). CMake builds it through Cargo; ctest runs the
-      # crates' tests, clippy and rustfmt.
+      # runner's rustup (scripts/rust-setup.sh). CMake builds it through Cargo. The moved clock's
+      # ctest leaves out the label rust: Cargo under libfaketime would rebuild the crates for each
+      # clock, and their 41 entries (serial, one Cargo at a time) took the step past its 25 minutes;
+      # the Linux job runs them.
       - name: Rust
         run: scripts/rust-setup.sh
 
@@ -511,7 +513,7 @@ jobs:
           echo '### Tests on a moved clock' >> "$GITHUB_STEP_SUMMARY"
           for shift in +3d +40d; do
             QT_QPA_PLATFORM=offscreen FAKETIME="$shift" LD_PRELOAD="$lib" \
-              ctest --test-dir build --parallel "$(nproc)" --timeout 300 \
+              ctest --test-dir build --parallel "$(nproc)" --timeout 300 --label-exclude rust \
               > "$RUNNER_TEMP/clock$shift.log" 2>&1 || status=1
             {
               echo
