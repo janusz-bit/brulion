@@ -1810,12 +1810,13 @@ impl Window {
         let ix = device.x.floor();
         let subpixel = (((device.x - ix) * 4.0) as i32).clamp(0, 3);
         let iy = (device.y + 0.5).floor();
-        let image = cx.text_system().clone().borrow_mut().glyph(
+        let image = cx.text_system().clone().borrow_mut().glyph_in(
             &mut cx.atlas,
             face,
             glyph,
             font_size * self.scale,
             subpixel,
+            color,
         );
         if let Some(image) = image {
             let mask = self.device_mask();
@@ -2018,21 +2019,17 @@ impl Window {
                 let ix = device.x.floor();
                 let subpixel = (((device.x - ix) * 4.0) as i32).clamp(0, 3);
                 let iy = (device.y + 0.5).floor();
-                let image = text.borrow_mut().glyph(
+                let color = paint_style_of(styles, g.style_index).color;
+                let image = text.borrow_mut().glyph_in(
                     &mut cx.atlas,
                     g.face,
                     g.glyph,
                     g.font_size * self.scale,
                     subpixel,
+                    color,
                 );
                 if let Some(image) = image {
-                    self.insert_glyph(
-                        &image,
-                        ix,
-                        iy,
-                        paint_style_of(styles, g.style_index).color,
-                        glyph_mask,
-                    );
+                    self.insert_glyph(&image, ix, iy, color, glyph_mask);
                 }
             }
             for &(style, x0, x1, face, font_size, shift) in &segments {

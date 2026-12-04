@@ -283,6 +283,8 @@ pub struct TextSystem {
     shaped_previous: Map,
     /// The atlas keeps tiles, not where they go relative to the pen.
     placements: HashMap<u64, (i32, i32)>,
+    /// Colour glyphs that paint with the text's colour (their tiles keyed by it).
+    foreground_glyphs: std::collections::HashSet<(FaceId, u32)>,
     /// The fonts' generation the layouts were made in: another one (a font added, other fallback
     /// families) may draw any of them with other faces.
     fonts_generation: u64,
@@ -306,6 +308,7 @@ impl TextSystem {
             shaped_current: Map::new(),
             shaped_previous: Map::new(),
             placements: HashMap::new(),
+            foreground_glyphs: Default::default(),
             fonts_generation: 0,
         }
     }
@@ -409,6 +412,28 @@ impl TextSystem {
         device_pixel_size: f32,
         subpixel_x: i32,
     ) -> Option<GlyphImage> {
+        self.glyph_in(
+            atlas,
+            face,
+            glyph,
+            device_pixel_size,
+            subpixel_x,
+            atrament_base::BLACK,
+        )
+    }
+
+    /// `glyph` for a text of `foreground` colour: a colour glyph that paints with the foreground
+    /// (COLR's palette index 0xFFFF) is painted in it and has a tile of its own per colour; any
+    /// other glyph is the same for every colour.
+    pub fn glyph_in(
+        &mut self,
+        atlas: &mut Atlas,
+        face: FaceId,
+        glyph: u32,
+        device_pixel_size: f32,
+        subpixel_x: i32,
+        foreground: atrament_base::Color,
+    ) -> Option<GlyphImage> {
         if face as usize >= self.fonts.face_count() {
             return None;
         }
@@ -421,6 +446,17 @@ impl TextSystem {
         key = hash_combine(key, glyph as u64);
         key = hash_combine(key, (size * SIZE_STEPS) as u64);
         key = hash_combine(key, subpixel_x as u64);
+        let plain_key = key;
+        let colored = |key: u64| {
+            let mut k = key;
+            for c in [foreground.r, foreground.g, foreground.b, foreground.a] {
+                k = hash_combine(k, c.to_bits() as u64);
+            }
+            k
+        };
+        if self.foreground_glyphs.contains(&(face, glyph)) {
+            key = colored(plain_key);
+        }
         let image_of = |tile: AtlasTile, (left, top): (i32, i32)| GlyphImage {
             tile,
             left,
@@ -436,9 +472,15 @@ impl TextSystem {
         let offset = subpixel_x as f32 / 4.0;
         let fonts = &self.fonts;
         let mut made = None;
+        let fg = [foreground.r, foreground.g, foreground.b, foreground.a];
         if fonts.has_color_glyphs(face)
-            && let Some(bitmap) = rasterize_color_glyph(fonts, face, glyph, size, offset)
+            && let Some(bitmap) = rasterize_color_glyph(fonts, face, glyph, size, offset, fg)
         {
+            if bitmap.uses_foreground && key == plain_key {
+                // (First seen: from now on keyed by the colour too.)
+                self.foreground_glyphs.insert((face, glyph));
+                key = colored(plain_key);
+            }
             let placement = (bitmap.left, bitmap.top);
             let tile = atlas.get_or_insert(key, AtlasKind::Color, || {
                 Some(AtlasBitmap {

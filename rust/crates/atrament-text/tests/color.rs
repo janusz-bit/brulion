@@ -8,6 +8,8 @@
 mod support;
 
 use atrament_scene::{Atlas, AtlasKind};
+
+const BLACK: [f32; 4] = [0.0, 0.0, 0.0, 1.0];
 use atrament_text::*;
 use support::BundledFonts;
 
@@ -46,17 +48,19 @@ fn the_face_has_colour_glyphs() {
         .fonts
         .nominal_glyph(bundled.inter_regular, 'ą')
         .unwrap();
-    assert!(rasterize_color_glyph(&bundled.fonts, bundled.inter_regular, a, 32.0, 0.0).is_none());
+    assert!(
+        rasterize_color_glyph(&bundled.fonts, bundled.inter_regular, a, 32.0, 0.0, BLACK).is_none()
+    );
     // Nor the space of the colour face.
     let space = glyph_of(&fonts, face, ' ');
-    assert!(rasterize_color_glyph(&fonts, face, space, 32.0, 0.0).is_none());
+    assert!(rasterize_color_glyph(&fonts, face, space, 32.0, 0.0, BLACK).is_none());
 }
 
 #[test]
 fn a_solid_fill_where_the_outline_is() {
     let (fonts, face) = color_font();
     let solid = glyph_of(&fonts, face, 'A');
-    let b = rasterize_color_glyph(&fonts, face, solid, 100.0, 0.0).unwrap();
+    let b = rasterize_color_glyph(&fonts, face, solid, 100.0, 0.0, BLACK).unwrap();
     // The square: 0–80 px right of the pen, 80 px up from the baseline.
     let outline = rasterize_glyph(&fonts, face, solid, 100.0, 0.0);
     assert!(b.left <= outline.left && b.top <= outline.top);
@@ -69,7 +73,7 @@ fn a_solid_fill_where_the_outline_is() {
     assert_eq!(pixel(&b, b.left, b.top), [0; 4]);
     assert_eq!(pixel(&b, 80, -40)[3], 0);
     // The edge's coverage: a half-covered column with the subpixel offset.
-    let half = rasterize_color_glyph(&fonts, face, solid, 100.0, 0.5).unwrap();
+    let half = rasterize_color_glyph(&fonts, face, solid, 100.0, 0.5, BLACK).unwrap();
     let edge = pixel(&half, 0, -40);
     assert!((120..=135).contains(&edge[3]), "{edge:?}");
     assert_eq!(edge[0], edge[3], "premultiplied red");
@@ -79,7 +83,7 @@ fn a_solid_fill_where_the_outline_is() {
 fn a_linear_gradient_from_red_to_blue() {
     let (fonts, face) = color_font();
     let g = glyph_of(&fonts, face, 'B');
-    let b = rasterize_color_glyph(&fonts, face, g, 100.0, 0.0).unwrap();
+    let b = rasterize_color_glyph(&fonts, face, g, 100.0, 0.0, BLACK).unwrap();
     let left = pixel(&b, 0, -40);
     let middle = pixel(&b, 40, -40);
     let right = pixel(&b, 79, -40);
@@ -99,7 +103,7 @@ fn a_linear_gradient_from_red_to_blue() {
 fn version_0_layers_in_order() {
     let (fonts, face) = color_font();
     let g = glyph_of(&fonts, face, 'C');
-    let b = rasterize_color_glyph(&fonts, face, g, 100.0, 0.0).unwrap();
+    let b = rasterize_color_glyph(&fonts, face, g, 100.0, 0.0, BLACK).unwrap();
     // Blue square, the red inner square (20–60 px) over it.
     assert_eq!(pixel(&b, 10, -10), [0, 0, 255, 255]);
     assert_eq!(pixel(&b, 40, -40), [255, 0, 0, 255]);
@@ -148,7 +152,7 @@ fn cbdt_bitmaps_scaled_to_the_size() {
     assert!(fonts.has_color_glyphs(face));
     // 😀: yellow, at 32 px about 32 px wide, above the baseline.
     let g = fonts.nominal_glyph(face, '😀').expect("😀 mapped");
-    let b = rasterize_color_glyph(&fonts, face, g, 32.0, 0.0).unwrap();
+    let b = rasterize_color_glyph(&fonts, face, g, 32.0, 0.0, BLACK).unwrap();
     assert!(
         (28..=42).contains(&b.width) && (28..=42).contains(&b.height),
         "{}×{}",
@@ -172,4 +176,46 @@ fn cbdt_bitmaps_scaled_to_the_size() {
             .chunks(4)
             .all(|p| p[0] <= p[3] && p[1] <= p[3] && p[2] <= p[3])
     );
+}
+
+/// The foreground colour (palette index 0xFFFF) is the text's: 'D' paints the inner square in it
+/// over a blue square. Such a glyph has a tile per colour; one that does not use it ('A') shares
+/// its tile whatever the text's colour.
+#[test]
+fn the_foreground_is_the_texts_colour() {
+    let (fonts, face) = color_font();
+    let g = glyph_of(&fonts, face, 'D');
+    let green = [0.0, 0.5, 0.0, 1.0];
+    let b = rasterize_color_glyph(&fonts, face, g, 100.0, 0.0, green).unwrap();
+    assert!(b.uses_foreground);
+    assert_eq!(pixel(&b, 10, -10), [0, 0, 255, 255]);
+    assert_eq!(pixel(&b, 40, -40), [0, 128, 0, 255]);
+    // Half transparent: over the blue square.
+    let b = rasterize_color_glyph(&fonts, face, g, 100.0, 0.0, [1.0, 0.0, 0.0, 0.5]).unwrap();
+    assert_eq!(pixel(&b, 40, -40), [128, 0, 128, 255]);
+    let solid = glyph_of(&fonts, face, 'A');
+    assert!(
+        !rasterize_color_glyph(&fonts, face, solid, 100.0, 0.0, green)
+            .unwrap()
+            .uses_foreground
+    );
+
+    let mut system = TextSystem::new(fonts);
+    let mut atlas = Atlas::new(1024);
+    let red = atrament_base::rgb(0xff0000);
+    let blue = atrament_base::rgb(0x0000ff);
+    let in_red = system.glyph_in(&mut atlas, face, g, 50.0, 0, red).unwrap();
+    let in_blue = system.glyph_in(&mut atlas, face, g, 50.0, 0, blue).unwrap();
+    assert_ne!(in_red.tile, in_blue.tile, "a tile per colour");
+    assert_eq!(
+        system.glyph_in(&mut atlas, face, g, 50.0, 0, red),
+        Some(in_red)
+    );
+    let solid_red = system
+        .glyph_in(&mut atlas, face, solid, 50.0, 0, red)
+        .unwrap();
+    let solid_blue = system
+        .glyph_in(&mut atlas, face, solid, 50.0, 0, blue)
+        .unwrap();
+    assert_eq!(solid_red, solid_blue, "one tile for every colour");
 }

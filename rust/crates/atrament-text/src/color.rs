@@ -4,8 +4,9 @@
 //! `CBDT` or `sbix` bitmap (PNG) decoded and scaled to the size. The text system puts the result
 //! into the atlas's Color pages (`AtlasKind::Color`), drawn as colour sprites by both renderers.
 //!
-//! Palette 0 gives the colours; the foreground colour (palette index 0xFFFF) is black — a tile is
-//! shared by every text that shows the glyph, whatever its colour.
+//! Palette 0 gives the colours; the foreground colour (palette index 0xFFFF) is the text's colour:
+//! a glyph painted with it says so (`ColorBitmap::uses_foreground`), and the text system keys its
+//! tile by the colour too — a glyph that does not use it keeps one tile for every text.
 
 use atrament_base::{CoverageRasterizer, Point};
 use read_fonts::model::Font;
@@ -25,6 +26,9 @@ pub struct ColorBitmap {
     pub width: i32,
     pub height: i32,
     pub rgba: Vec<u8>,
+    /// Whether it was painted with the foreground colour (palette index 0xFFFF): its pixels are
+    /// the text's colour's, not the glyph's alone.
+    pub uses_foreground: bool,
 }
 
 /// Whether the face has colour glyphs at all (a `COLR` table, or colour bitmaps).
@@ -40,6 +44,7 @@ pub fn rasterize_color_glyph(
     glyph: u32,
     size: f32,
     subpixel: f32,
+    foreground: [f32; 4],
 ) -> Option<ColorBitmap> {
     let font = fonts.font(face)?;
     if !(size > 0.0) || !size.is_finite() || size > 2048.0 {
@@ -53,6 +58,7 @@ pub fn rasterize_color_glyph(
             size,
             subpixel,
             fonts.units_per_em(face).max(1) as f32,
+            foreground,
         );
     }
     let strikes = font.bitmap_strikes();
@@ -86,6 +92,7 @@ pub fn rasterize_color_glyph(
         width,
         height,
         rgba: resample(&rgba, w as i32, h as i32, width, height),
+        uses_foreground: false,
     })
 }
 
@@ -235,6 +242,9 @@ struct Canvas<'f> {
     /// Premultiplied RGBA in 0–1, and the mode the layer goes down with.
     layers: Vec<(Vec<[f32; 4]>, CompositeMode)>,
     palette: Vec<[f32; 4]>,
+    /// The text's colour (straight RGBA 0–1), for palette index 0xFFFF.
+    foreground: [f32; 4],
+    used_foreground: std::cell::Cell<bool>,
 }
 
 impl Canvas<'_> {
@@ -257,7 +267,8 @@ impl Canvas<'_> {
     }
     fn color(&self, index: u16, alpha: f32) -> [f32; 4] {
         let base = if index == 0xffff {
-            [0.0, 0.0, 0.0, 1.0] // the foreground: black (see the module)
+            self.used_foreground.set(true);
+            self.foreground
         } else {
             self.palette
                 .get(index as usize)
@@ -495,6 +506,7 @@ fn paint_colr(
     size: f32,
     subpixel: f32,
     upem: f32,
+    foreground: [f32; 4],
 ) -> Option<ColorBitmap> {
     let e = glyph.extents().ok()?;
     let scale = size / upem;
@@ -538,6 +550,8 @@ fn paint_colr(
         clips: Vec::new(),
         layers: vec![(vec![[0.0; 4]; (w * h) as usize], CompositeMode::SrcOver)],
         palette,
+        foreground,
+        used_foreground: std::cell::Cell::new(false),
     };
     glyph.paint(&mut canvas).ok()?;
     let layer = &canvas.layers[0].0;
@@ -551,5 +565,6 @@ fn paint_colr(
         width: w,
         height: h,
         rgba,
+        uses_foreground: canvas.used_foreground.get(),
     })
 }

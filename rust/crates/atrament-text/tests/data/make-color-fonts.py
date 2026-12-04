@@ -1,5 +1,5 @@
 # The colour test font of atrament-text's tests (tests/color.rs): COLRv0 layers and COLRv1 paint
-# graphs over two outlines, three palette colours. Regenerate with
+# graphs over two outlines, three palette colours, one glyph in the text's colour (0xFFFF). Regenerate with
 #   nix shell --impure --expr 'let p = (builtins.getFlake "nixpkgs").legacyPackages.x86_64-linux;
 #     in p.python3.withPackages (ps: [ps.fonttools])' -c python3 make-color-fonts.py atrament-color-test.ttf
 import sys
@@ -26,14 +26,14 @@ pen = TTGlyphPen(None)
 square(pen, 200, 200, 600, 600)
 glyphs["inner"] = pen.glyph()
 # The colour glyphs' own outlines (a plain renderer's fallback): the square.
-for name in ["solid", "gradient", "layers"]:
+for name in ["solid", "gradient", "layers", "foreground"]:
     pen = TTGlyphPen(None)
     square(pen, 0, 0, 800, 800)
     glyphs[name] = pen.glyph()
 
 fb = FontBuilder(1000, isTTF=True)
 fb.setupGlyphOrder(list(glyphs))
-fb.setupCharacterMap({0x20: "space", 0x41: "solid", 0x42: "gradient", 0x43: "layers"})
+fb.setupCharacterMap({0x20: "space", 0x41: "solid", 0x42: "gradient", 0x43: "layers", 0x44: "foreground"})
 fb.setupGlyf(glyphs)
 # The left side bearings are the outlines' xMin (a TrueType outline is moved to its bearing).
 lsb = {"inner": 200}
@@ -48,6 +48,8 @@ fb.setupCOLR(
     {
         # COLRv0: the square in blue, the inner square in red over it.
         "layers": [("square", 1), ("inner", 0)],
+        # COLRv0: the square in blue, the inner square in the text's colour (0xFFFF) over it.
+        "foreground": [("square", 1), ("inner", 0xFFFF)],
         # COLRv1: the square filled red.
         "solid": {
             "Format": 10,  # PaintGlyph
