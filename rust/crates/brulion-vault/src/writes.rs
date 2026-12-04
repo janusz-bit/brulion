@@ -22,6 +22,9 @@ use crate::vault::{
     WriteWaker, same_stat, stat_of, tr,
 };
 
+/// Runs on the writing thread after an async write wrote (the file's text as read_text() gives it).
+pub type AfterWrite = Box<dyn FnOnce(&str) + Send>;
+
 /// A compare-and-swap write whose work runs away from the vault's thread.
 pub struct AsyncTextWrite {
     pub path: VaultPath,
@@ -31,7 +34,7 @@ pub struct AsyncTextWrite {
     pub source: ChangeSource,
     /// On the writing thread after `content` was written (only then): the file's text as
     /// read_text() gives it. It must touch only what it captures.
-    pub after_write: Option<Box<dyn FnOnce(&str) + Send>>,
+    pub after_write: Option<AfterWrite>,
 }
 
 impl std::fmt::Debug for AsyncTextWrite {
@@ -88,7 +91,7 @@ pub(crate) struct JobOutput {
 struct JobState {
     finished: bool,
     output: Option<JobOutput>,
-    after_write: Option<Box<dyn FnOnce(&str) + Send>>,
+    after_write: Option<AfterWrite>,
 }
 
 /// One write_text_if_unchanged_async(): what the vault's thread knew at the start, the work on
@@ -132,7 +135,7 @@ impl WriteJob {
         self.finished.notify_all();
     }
 
-    fn work(&self, after_write: Option<Box<dyn FnOnce(&str) + Send>>) -> JobOutput {
+    fn work(&self, after_write: Option<AfterWrite>) -> JobOutput {
         let fs = self.fs.as_ref();
         let mut out = JobOutput {
             result: JobResult::Fallback,
@@ -520,7 +523,7 @@ impl Vault {
 
     /// Tests: runs on the writing thread of every write between syncing its temporary file and
     /// renaming it over the file.
-    pub fn set_before_rename_hook(&mut self, hook: Option<Arc<dyn Fn(&str) + Send + Sync>>) {
+    pub fn set_before_rename_hook(&mut self, hook: Option<BeforeRenameHook>) {
         self.wait_for_writes();
         self.before_rename_hook = hook;
     }

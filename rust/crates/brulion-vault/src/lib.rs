@@ -33,8 +33,8 @@ pub use memfs::{MemFs, MemWatchHandle, MemWatcher, Stamps};
 pub use stdfs::StdFs;
 pub use types::*;
 pub use vault::{
-    DetachedRead, MAX_READ_BYTES, PIECE_BYTES, ScanState, StorageProbe, TRASH_FOLDER, Timer,
-    TrashInfo, Vault, VaultEvent, VaultScanStatus, WatcherFactory, WriteExecutor, WriteOutcome,
-    WriteWaker,
+    BeforeRenameHook, DetachedRead, MAX_READ_BYTES, PIECE_BYTES, ScanState, StorageProbe,
+    TRASH_FOLDER, Timer, TrashInfo, Vault, VaultEvent, VaultScanStatus, WatcherFactory,
+    WriteExecutor, WriteOutcome, WriteWaker,
 };
-pub use writes::AsyncTextWrite;
+pub use writes::{AfterWrite, AsyncTextWrite};

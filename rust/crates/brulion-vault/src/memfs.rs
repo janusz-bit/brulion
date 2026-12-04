@@ -88,7 +88,9 @@ struct Refusal {
 
 impl std::fmt::Debug for Refusal {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("Refusal").field("suffix", &self.suffix).finish_non_exhaustive()
+        f.debug_struct("Refusal")
+            .field("suffix", &self.suffix)
+            .finish_non_exhaustive()
     }
 }
 
@@ -880,12 +882,17 @@ impl VaultFs for MemFs {
             let calls = s.replace_calls;
             let refusal = s.refusal.as_ref().expect("a refusal");
             if calls <= refusal.count {
-                let (busy, reason, hook) = (refusal.busy, refusal.reason.clone(), refusal.hook.clone());
+                let (busy, reason, hook) =
+                    (refusal.busy, refusal.reason.clone(), refusal.hook.clone());
                 drop(s);
                 if let Some(hook) = hook {
                     hook();
                 }
-                return if busy { Replaced::Busy(reason) } else { Replaced::Failed(reason) };
+                return if busy {
+                    Replaced::Busy(reason)
+                } else {
+                    Replaced::Failed(reason)
+                };
             }
         }
         if let Some(prefix) = &s.tick_before_replace

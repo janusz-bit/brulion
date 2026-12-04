@@ -167,7 +167,7 @@ pub(crate) struct OwnText {
     pub hash: String,
 }
 
-pub(crate) type BeforeRenameHook = Arc<dyn Fn(&str) + Send + Sync>;
+pub type BeforeRenameHook = Arc<dyn Fn(&str) + Send + Sync>;
 /// Runs a job on the host's writer thread (one at a time, in order).
 pub type WriteExecutor = Box<dyn Fn(Box<dyn FnOnce() + Send>) + Send>;
 /// Told (on any thread) that a write finished: the host then calls
@@ -906,6 +906,7 @@ impl Vault {
     }
 
     /// [`Vault::existing_case`]; `folders_only`: the last segment is kept as given.
+    #[allow(clippy::needless_range_loop)] // (segments are rewritten in place, as the C++ does)
     pub(crate) fn existing_case_of(&self, path: &str, folders_only: bool) -> VaultPath {
         if path.is_empty() || self.files.contains_key(path) || self.dirs.contains_key(path) {
             return path.to_string();
@@ -2000,8 +2001,11 @@ impl Vault {
         self.wait_for_writes();
         let changed = settingsnote::changed_settings(&self.config, config);
         let note_path = self.settings_note_path.clone();
-        if !note_path.is_empty() && !changed.is_empty() {
-            if let Some(bytes) = self.read_disk(&note_path, MAX_CONFIG_BYTES) {
+        if !note_path.is_empty()
+            && !changed.is_empty()
+            && let Some(bytes) = self.read_disk(&note_path, MAX_CONFIG_BYTES)
+        {
+            {
                 let mut note = brulion_qt::from_utf8(&bytes);
                 if settingsnote::is_settings_note(&note) {
                     for (key, value) in changed.iter() {

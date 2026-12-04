@@ -607,10 +607,10 @@ fn folders_respelled_by_other_programs() {
     let watching = f.use_mem_watcher();
     f.v().start_watching();
     assert!(f.rename_behind("Bibliotęka", &nfd("Bibliotęka")));
-    assert!(f.deliver(&watching));
+    assert!(f.deliver_to(&watching));
     assert_eq!(f.text("Bibliotęka/Żaba.md"), "rechocze");
     assert_eq!(f.text("Bibliotęka/Lalka.md"), "Prus");
-    f.deliver(&watching);
+    f.deliver_to(&watching);
     f.v().process_pending_events();
     assert_eq!(f.changes().len(), 7); // no changes: same notes
     assert!(f.v().rescan().is_empty());

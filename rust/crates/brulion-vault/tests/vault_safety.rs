@@ -128,7 +128,7 @@ fn watcher_batches_on_an_empty_mount_point_change_nothing() {
     *storage.lock().unwrap() = "wewnętrzna".to_string();
     assert!(f.remove_behind("a.md"));
     assert!(f.remove_behind("b.md"));
-    assert!(f.deliver(&watching));
+    assert!(f.deliver_to(&watching));
     assert_eq!(f.v().scan_status().state, ScanState::StorageChanged);
     assert_eq!(f.reports(), 0);
     assert_eq!(f.files(), strings(&["a.md", "b.md"]));

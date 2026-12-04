@@ -264,7 +264,7 @@ fn ignored_meanwhile() {
     f.v().start_watching();
     plant_default(&f.fs, &f.abs(&format!("Dziennik/{TEMP}")));
     plant_default(&f.fs, &f.abs(TEMP));
-    f.deliver(&watching);
+    f.deliver_to(&watching);
     f.v().process_pending_events();
     assert!(f.changes().is_empty());
     assert!(f.v().rescan().is_empty());

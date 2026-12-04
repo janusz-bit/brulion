@@ -90,6 +90,9 @@ impl VaultClock for TestClock {
     }
 }
 
+/// A storage probe a test sets (the path → its storage identity).
+pub type StorageProbeFn = Arc<dyn Fn(&str) -> String + Send + Sync>;
+
 pub const TMP: &str = "/tmp/t";
 
 /// A vault in a folder in memory ("/tmp/t/Notatki"), device state in "/tmp/t/state".
@@ -99,7 +102,7 @@ pub struct Fixture {
     pub vault: Option<Vault>,
     /// Every event since open(), in order.
     pub events: Vec<VaultEvent>,
-    pub storage_probe: Option<Arc<dyn Fn(&str) -> String + Send + Sync>>,
+    pub storage_probe: Option<StorageProbeFn>,
     pub follow_outside_links: bool,
     /// The events of the vault's watcher (a [`brulion_vault::MemWatcher`]), once it watches.
     pub watch_handle: Arc<std::sync::Mutex<Option<brulion_vault::MemWatchHandle>>>,
@@ -364,7 +367,7 @@ impl Fixture {
 
     /// The watcher's events since the last call, handed to the vault, then the batch timer fired
     /// (QTRY_* in the C++ tests). True when a batch ran.
-    pub fn deliver(&mut self, watching: &MemWatching) -> bool {
+    pub fn deliver_to(&mut self, watching: &MemWatching) -> bool {
         let handle = watching.slot.lock().unwrap().clone();
         if let Some(handle) = handle {
             for (path, is_dir) in handle.take_events() {
