@@ -317,6 +317,7 @@ crate's documentation lists where it matches Qt's behaviour on purpose and how i
 | `brulion-appupdate` | 7 of 7 functions, 35 of 35 rows (the checker's three as its I/O-free state machine fed the server's replies, R7), + property tests | the check is a state machine (request out, reply in) instead of a `QNetworkAccessManager` |
 | `brulion-webhook` | 11 of 11 functions, 39 of 39 rows, + Qt-specific and property tests | none: the JSON body indented by `brulion-qtjson`, `QStringDecoder`'s skipped byte order mark and `QString::fromUtf8()`'s matched (checked against the Qt oracle) |
 | `brulion-tailscale` | 18 of 19 functions, 49 of 49 rows (the LocalAPI client over a fake tailscaled behind the lent socket and a fake program), + 372 addresses read as `QHostAddress` reads them (Qt oracle fixture), + property tests | the LocalAPI client is blocking over lent `LocalSocket`/`Spawner`/`Environment` traits (R7) instead of `QLocalSocket`/`QProcess`; `deletedMidQuestion` has no counterpart (the host owns the thread); `QHostAddress` ported with its `inet_aton` IPv4 and IPv6 form; a cut that would split a surrogate pair drops it |
+| `brulion-docscan` | 18 of 18 functions, 18 of 18 rows, + property tests; the C++ module run on the same 21 synthetic photos gave the same corners (to 17 digits), straightened pages and looks (pixel hashes), and the same PDF bytes (`tests/qt_scan.pdf`) | none; `QByteArray::number(v, 'f', 2)`'s ties away from zero matched; `order_corners` sorts stably (differs only for a corner given twice) |
 
 ## Rules while the move runs
 

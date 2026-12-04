@@ -148,6 +148,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "brulion-docscan"
+version = "0.36.8"
+dependencies = [
+ "proptest",
+ "regex",
+]
+
+[[package]]
 name = "brulion-fsrsfit"
 version = "0.36.8"
 dependencies = [

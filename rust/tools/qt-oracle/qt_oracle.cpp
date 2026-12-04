@@ -23,6 +23,7 @@
 //   strtoll <utf8>         QString::toLongLong(&ok): "OK <n>" or "ERR"
 //   icase <utf8 a\nb>      QString::compare(a, b, Qt::CaseInsensitive) == 0: "1" or "0"
 //   simplified <utf8>      QString::simplified(), as hex UTF-8
+//   fixed2 <ascii>         QByteArray::number(QByteArray::toDouble(), 'f', 2)
 //   double <ascii>   QByteArray::toDouble: "OK|ERR <QByteArray::number(d, 'g', shortest) as hex>"
 #include <QByteArray>
 #include <QCoreApplication>
@@ -108,6 +109,8 @@ int main(int argc, char **argv)
             std::cout << int(parts.value(0).compare(parts.value(1), Qt::CaseInsensitive) == 0) << "\n";
         } else if (mode == "simplified") {
             std::cout << hex(QString::fromUtf8(input).simplified().toUtf8()) << "\n";
+        } else if (mode == "fixed2") {
+            std::cout << QByteArray::number(input.toDouble(), 'f', 2).toStdString() << "\n";
         } else if (mode == "double") {
             bool ok = false;
             const double d = input.toDouble(&ok);
