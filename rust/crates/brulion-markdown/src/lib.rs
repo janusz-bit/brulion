@@ -29,6 +29,10 @@
 //! | [`notetags`] (`notetags.cpp`) | [`find_note_tags`]; internal [`notetags::property_tag_items`], [`notetags::frontmatter_tag_items`] |
 //! | [`logbook`] (`logbook.h`) | [`Logbook`], [`ClockEntry`], [`StatusChange`], [`read_logbook`], [`clocked_seconds`], [`clocked_seconds_by_day`], the formats, [`start_task_clock`], [`stop_task_clock`], [`log_status_change`], [`task_logbook`], [`task_block_line`] (not `setTaskStatusLogged` / `toggleTaskLogged`: they need `edit.h`) |
 //! | [`pagelook`] (`pagelook.h`) | [`PageIcon`], [`PageCover`], [`page_look`], [`parse_page_icon`], [`parse_page_cover`], [`parse_cover_position`] and the values written |
+//! | [`linkformat`] (`linkformat.h`) | [`heading_fragment`], [`heading_key`], [`heading_matches`], [`find_heading`], [`unique_heading_fragment`], [`ReferenceKind`], [`format_reference`], [`pdf_fragment_page`] |
+//! | [`noteoptions`] (`noteoptions.h`) | [`NoteOption`], [`NoteTextWidth`], [`NoteOptions`], [`note_options`], [`parse_note_flag`], [`parse_note_text_width`], the option and width names |
+//! | [`tokenedit`] (`tokenedit.h`; not `editBlockToken` / `setBlockToken`) | [`replace_token_range`], [`set_first_line_token`], [`token_at`], [`date_token_at`], [`set_token_date`], [`set_reminder_alarm`], [`shifted_spec`], [`recurrence_prefix`], [`set_recurrence_at`], [`set_block_recurrence`], [`block_recurrence`], [`block_priority`], [`priority_name`], [`set_priority_at`], [`set_block_priority`], [`journal_link_at`], [`set_journal_link_date`], [`apply_token_action`], [`TokenRef`], [`token_ref_at`], [`find_token_ref`] |
+//! | [`blockclipboard`] (`blockclipboard.h`: `stripInlineMarkup` only) | [`strip_inline_markup`] |
 //!
 //! # Differences from the C++ (pinned by tests)
 //!
@@ -45,6 +49,7 @@
 
 #![forbid(unsafe_code)]
 
+pub mod blockclipboard;
 pub mod blockprops;
 pub mod cloze;
 pub mod encrypted;
@@ -54,10 +59,12 @@ pub mod inlineexpr;
 pub mod inlines;
 pub mod journal;
 pub mod lines;
+pub mod linkformat;
 pub mod logbook;
 pub mod macros;
 pub mod math;
 pub mod mathrender;
+pub mod noteoptions;
 pub mod notetags;
 pub mod pagelook;
 pub mod parse;
@@ -65,10 +72,12 @@ pub mod properties;
 pub mod structure;
 pub mod tagstyle;
 pub mod tasks;
+pub mod tokenedit;
 pub mod tokens;
 pub mod types;
 pub mod value;
 
+pub use blockclipboard::strip_inline_markup;
 pub use blockprops::{block_property_text, is_block_property_key, set_block_property};
 pub use cloze::{ClozeSpan, find_clozes};
 pub use encrypted::{
@@ -92,6 +101,10 @@ pub use inlines::{
 };
 pub use journal::{journal_date_from_link_target, journal_date_from_path, journal_path_for_date};
 pub use lines::mask_inline_code;
+pub use linkformat::{
+    MAX_PDF_FRAGMENT_PAGE, ReferenceKind, find_heading, format_reference, heading_fragment,
+    heading_key, heading_matches, pdf_fragment_page, unique_heading_fragment,
+};
 pub use logbook::{
     ClockEntry, Logbook, MAX_CLOCK_SECONDS, StatusChange, clocked_seconds, clocked_seconds_by_day,
     format_clock_duration, format_clock_line, format_clock_timestamp, format_spent_time,
@@ -100,6 +113,11 @@ pub use logbook::{
 };
 pub use math::{MathSpan, find_math_spans};
 pub use mathrender::render_math;
+pub use noteoptions::{
+    NoteOption, NoteOptions, NoteTextWidth, note_option_key, note_option_keys, note_option_name,
+    note_options, note_text_width_from_name, note_text_width_name, note_text_width_pixels,
+    note_text_width_value, parse_note_flag, parse_note_option_name, parse_note_text_width,
+};
 pub use notetags::find_note_tags;
 pub use pagelook::{
     PageCover, PageCoverKind, PageIcon, PageIconKind, PageLook, cover_position_value,
@@ -116,6 +134,13 @@ pub use properties::{
 };
 pub use tagstyle::{TagStyle, TagStyles, tag_style_of};
 pub use tasks::*;
+pub use tokenedit::{
+    JournalLinkMatch, TokenEditContext, TokenRef, apply_token_action, block_priority,
+    block_recurrence, date_token_at, find_first_line_token, find_token_ref, journal_link_at,
+    priority_from_name, priority_name, recurrence_prefix, replace_token_range, set_block_priority,
+    set_block_recurrence, set_first_line_token, set_journal_link_date, set_priority_at,
+    set_recurrence_at, set_reminder_alarm, set_token_date, shifted_spec, token_at, token_ref_at,
+};
 pub use tokens::{
     BlockIdMatch, LogseqTimestamp, Token, TokenKind, block_id_at_end, find_tokens,
     format_reminder_token, is_valid_block_id, parse_logseq_timestamp, recurrence_of,
