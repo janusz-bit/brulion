@@ -1421,3 +1421,41 @@ fn adopted_selection_ends_after_a_character() {
     s.vim.keys(&mut s.page, "d");
     assert_eq!(edit.borrow().text(), "x  y");
 }
+
+/// What the differential test found where brulion-vim differed from the C++ (now as the C++; the
+/// rows are its answers): `;` after `t` from a character outside the BMP, `.` of R ending inside a
+/// flag, R typing a blank at a list item's start, `"A` appending lines to a charwise register, j
+/// onto a ZWJ sequence.
+#[test]
+fn cpp_answers_the_port_once_missed() {
+    // (content, row, cursor, keys, text, caret in UTF-16)
+    let family = "- 2026-11-23\n- 👨\u{200d}👩\u{200d}👧\n";
+    let rows: &[(&str, isize, usize, &str, &str, &str)] = &[
+        ("- 👍 > a > b\n", 0, 0, "t ;;", "- 👍 > a > b\n", "0:0"),
+        ("- a > 😀> b\n", 0, 9, "T>,", "- a > 😀> b\n", "0:7"),
+        (
+            "- żółw 🇵🇱 1\n- xyzxyzxyzxyz\n",
+            1,
+            0,
+            "R)żółwdd%<Esc>k0.",
+            "- )żółwdd% 1\n- )żółwdd%zxyz\n",
+            "0:7",
+        ),
+        ("- nïve 2026\n", 0, 0, "R x", "- ïxe 2026\n", "0:2"),
+        (
+            "- a\n- b\n",
+            0,
+            0,
+            "\"ayiwj\"Ayy\"ap",
+            "- a\n- b\n- a\n  b\n- b\n",
+            "2:0",
+        ),
+        (family, 0, 10, "j", family, "1:0"),
+    ];
+    for &(content, row, cursor, keys, text, caret) in rows {
+        let mut e = Editor::new(content);
+        e.at(row, cursor);
+        assert_eq!(e.run(keys), text, "{keys} on {content:?}");
+        assert_eq!(e.caret(), caret, "{keys} on {content:?}");
+    }
+}

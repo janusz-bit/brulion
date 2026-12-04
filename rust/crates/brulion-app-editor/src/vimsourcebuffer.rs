@@ -27,7 +27,7 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use brulion_vim::chars::floor_boundary;
+use brulion_vim::chars::{column_of_units, floor_boundary, units_before};
 use brulion_vim::{Anchor, Buffer, Mode, Position, Register, ScrollTo, SelectionShape};
 
 use crate::controller::PageController;
@@ -983,15 +983,19 @@ impl Buffer for SourceBuffer<'_> {
         (p.column == line.len()).then_some(p.line)
     }
 
+    /// A text position, kept as the C++ keeps it: its number of UTF-16 units from the text's start
+    /// (it does not follow the edits; after an edit before it, the same number of units).
     fn anchor(&self, p: Position) -> Anchor {
-        Anchor([self.buf.position_of(p) as u64, 0, 1])
+        let pos = self.buf.position_of(p);
+        Anchor([units_before(&self.buf.text(), pos) as u64, 0, 1])
     }
 
     fn anchor_position(&self, anchor: &Anchor) -> Option<Position> {
-        let [pos, _, kind] = anchor.0;
+        let [units, _, kind] = anchor.0;
         if kind != 1 {
             return None;
         }
-        Some(self.buf.position_at(pos as usize))
+        let pos = column_of_units(&self.buf.text(), units as usize);
+        Some(self.buf.position_at(pos))
     }
 }
