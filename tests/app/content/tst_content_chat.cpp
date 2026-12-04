@@ -1292,15 +1292,18 @@ private Q_SLOTS:
         // A table: a rich-text table, not its Markdown — the header bold, the columns aligned,
         // the cells rendered and escaped, a short row filled, an escaped pipe kept in its cell.
         const QString weather = value(model, 2, "messageHtml").toString();
-        // (No box: the header row on a tint.)
+        // (No box: a rule under the header and between the rows, a row of one cell on the rule's
+        // colour; the columns apart by their padding, the first flush with the text.)
         QVERIFY2(weather.contains(u"<table border=\"0\""_s) && !weather.contains(u"|---"_s), qPrintable(weather));
-        QVERIFY2(weather.contains(u"<th align=\"left\" bgcolor=\""_s)
+        QVERIFY2(weather.contains(u"<th align=\"left\" style=\"padding-top:7px; padding-bottom:7px; padding-left:0px;"_s)
                          && weather.contains(u"\"><b>Dzień</b></th><th align=\"center\""_s)
                          && weather.contains(u"\"><b>Min / Max</b></th><th align=\"right\""_s) && weather.contains(u"\"><b>Opady</b></th>"_s),
                  qPrintable(weather));
-        QVERIFY2(weather.contains(u"<td align=\"left\"><b>Dziś</b></td>"_s), qPrintable(weather));
+        QVERIFY2(weather.contains(u"padding-right:14px;\"><b>Dziś</b></td>"_s), qPrintable(weather));
+        QVERIFY2(weather.count(u"<td colspan=\"3\" bgcolor=\"#"_s) == weather.count(u"<tr>"_s) - weather.count(u"<td colspan"_s) - 1,
+                 qPrintable(weather));
         QVERIFY2(weather.contains(u"Jutro &lt;i&gt;"_s) && !weather.contains(u"<i>"_s), qPrintable(weather));
-        QVERIFY2(weather.contains(u"0,6 | 2,4°C</td><td align=\"right\"></td></tr></table>"_s), qPrintable(weather));
+        QVERIFY2(weather.contains(u"0,6 | 2,4°C</td><td align=\"right\" style=\"padding-top:7px; padding-bottom:7px; padding-left:14px; padding-right:0px;\"></td></tr></table>"_s), qPrintable(weather));
         QVERIFY2(weather.contains(u"Źródło: Open-Meteo."_s), qPrintable(weather));
         QCOMPARE(model.textAt(1), value(model, 1, "markdown").toString());
         QCOMPARE(model.textAt(9), QString());
@@ -2180,7 +2183,7 @@ private Q_SLOTS:
     void answerTypography()
     {
         // The answer's blocks (docs/UI.md "A thread in Agenci"): # and ## a step larger with room
-        // above, a list's marker hanging left of its text, a table with no box, its header on a tint.
+        // above, a list's marker hanging left of its text, a table with no box, ruled under its header and between its rows.
         markdown::RenderContext context;
         const QString html = ChatMessageModel::renderMessage(
                 u"Wstęp.\n\n## Łyżki dodane\n\n- pierwsza\n- druga\n\n1. raz\n\n#### Mały\n\n| A | B |\n|---|--:|\n| ż | 1 |"_s, context);
@@ -2189,7 +2192,9 @@ private Q_SLOTS:
         QVERIFY2(html.contains(u"<b>Mały</b>"_s) && !html.contains(u"font-size:large;\"><b>Mały"_s), qPrintable(html));
         QVERIFY2(html.contains(u"margin-left:12px; text-indent:-12px;\">•&nbsp;&nbsp;pierwsza"_s), qPrintable(html));
         QVERIFY2(html.contains(u"margin-left:18px; text-indent:-18px;\">1.&nbsp;raz"_s), qPrintable(html));
-        QVERIFY2(html.contains(u"<table border=\"0\""_s) && html.contains(u"<th align=\"left\" bgcolor="_s), qPrintable(html));
+        QVERIFY2(html.contains(u"<table border=\"0\""_s) && html.contains(u"<th align=\"left\" style="_s)
+                         && html.count(u"<td colspan=\"2\" bgcolor="_s) == 1,
+                 qPrintable(html));
         // The first block has no room above it.
         QVERIFY2(ChatMessageModel::renderMessage(u"# Tytuł\n\ntekst"_s, context).startsWith(u"<p style=\"margin-top:0px;"_s),
                  qPrintable(ChatMessageModel::renderMessage(u"# Tytuł"_s, context)));
@@ -2219,6 +2224,56 @@ private Q_SLOTS:
         QCOMPARE(html.count(u"<a href="_s), 3);
         // Without a folder (the notes' chat): no links.
         QVERIFY(!ChatMessageModel::renderMessage(message, context).contains(u"<a href="_s));
+    }
+
+    /// The block being written around its code (ChatView's live answer): an open fence is code as
+    /// it grows — each step's code continues the last one's, so CodeHighlighter only appends —, a
+    /// closed one with the text after it, the fence's indentation off its lines.
+    void liveTailSplit_data()
+    {
+        QTest::addColumn<QString>("tail");
+        QTest::addColumn<QStringList>("parts"); // found, lang, code, before, after, closed
+        QTest::newRow("no fence") << u"Zwykły tekst `kod`"_s << QStringList{u"0"_s, u""_s, u""_s, u"Zwykły tekst `kod`"_s, u""_s, u"0"_s};
+        QTest::newRow("just opened") << u"```py"_s << QStringList{u"1"_s, u"py"_s, u""_s, u""_s, u""_s, u"0"_s};
+        QTest::newRow("open") << u"```py\ndef żółw():\n    return 1"_s
+                              << QStringList{u"1"_s, u"py"_s, u"def żółw():\n    return 1"_s, u""_s, u""_s, u"0"_s};
+        QTest::newRow("open, a line ended") << u"```py\nx = 1\n"_s << QStringList{u"1"_s, u"py"_s, u"x = 1"_s, u""_s, u""_s, u"0"_s};
+        QTest::newRow("open, a blank line") << u"```py\nx = 1\n\n"_s << QStringList{u"1"_s, u"py"_s, u"x = 1\n"_s, u""_s, u""_s, u"0"_s};
+        QTest::newRow("text before") << u"Uruchom:\n```console\n$ python3 -m unittest"_s
+                                     << QStringList{u"1"_s, u"console"_s, u"$ python3 -m unittest"_s, u"Uruchom:"_s, u""_s, u"0"_s};
+        QTest::newRow("closed, text after") << u"~~~~diff title\n-a\n+b\n~~~~\nGotowe."_s
+                                            << QStringList{u"1"_s, u"diff"_s, u"-a\n+b"_s, u""_s, u"Gotowe."_s, u"1"_s};
+        QTest::newRow("shorter fence does not close") << u"````ts\n```\nx"_s
+                                                      << QStringList{u"1"_s, u"ts"_s, u"```\nx"_s, u""_s, u""_s, u"0"_s};
+        QTest::newRow("other kind does not close") << u"```\n~~~\nx"_s << QStringList{u"1"_s, u""_s, u"~~~\nx"_s, u""_s, u""_s, u"0"_s};
+        QTest::newRow("indented") << u"  ```sh\n  ls\n    cd x\n ok"_s
+                                  << QStringList{u"1"_s, u"sh"_s, u"ls\n  cd x\nok"_s, u""_s, u""_s, u"0"_s};
+        QTest::newRow("four spaces: no fence") << u"    ```py\nx"_s << QStringList{u"0"_s, u""_s, u""_s, u"    ```py\nx"_s, u""_s, u"0"_s};
+        QTest::newRow("inline code, no fence") << u"```a``` dalej"_s << QStringList{u"0"_s, u""_s, u""_s, u"```a``` dalej"_s, u""_s, u"0"_s};
+    }
+    void liveTailSplit()
+    {
+        QFETCH(QString, tail);
+        QFETCH(QStringList, parts);
+        const ChatMessageModel::LiveTail t = ChatMessageModel::splitLiveTail(tail);
+        QCOMPARE(QStringList({t.found ? u"1"_s : u"0"_s, t.lang, t.code, t.before, t.after, t.closed ? u"1"_s : u"0"_s}), parts);
+        if (t.found)
+            QVERIFY2(tail.contains(t.source) && (t.source.trimmed().startsWith(u"```"_s) || t.source.trimmed().startsWith(u"~~~"_s)),
+                     qPrintable(t.source));
+    }
+    void liveTailGrows()
+    {
+        // Every prefix of an answer's code block: each step's code starts with the step before's.
+        const QString answer = u"Plik:\n```python\nimport units\n\nprint(units.TBSP)  # łyżka\n```\n"_s;
+        QString last;
+        for (qsizetype n = 1; n <= answer.size(); ++n) {
+            const ChatMessageModel::LiveTail t = ChatMessageModel::splitLiveTail(answer.left(n));
+            if (!t.found || t.lang != u"python")
+                continue;
+            QVERIFY2(t.code.startsWith(last), qPrintable(u"%1 → %2"_s.arg(last, t.code)));
+            last = t.code;
+        }
+        QCOMPARE(last, u"import units\n\nprint(units.TBSP)  # łyżka"_s);
     }
 
     void segmentsOfAChart()

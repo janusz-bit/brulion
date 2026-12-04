@@ -18,7 +18,8 @@
 // LaTeX and CSS / SCSS / Less. Own lexers: markup (HTML, XML, Vue and Svelte templates: tags,
 // attributes, strings, comments, entities), JSON (keys apart from values), YAML, TOML and INI
 // (keys, sections), Markdown (headings, fenced code, inline code, links), diffs (added, removed,
-// hunk and file headers), .gitignore; Luau and Lua are core syntax's lexer (syntax/luau.h), the
+// hunk and file headers), .gitignore, shell sessions ("console": the prompt faint, the command a
+// shell's, its output plain); Luau and Lua are core syntax's lexer (syntax/luau.h), the
 // same colours as a ```luau block in a note. Other languages, and plain text, have no spans.
 // Malformed code never fails: an unclosed string ends with its line (or stays open, for the kinds
 // that span lines), an unclosed comment runs on. Lines longer than 10 000 characters get no spans
@@ -69,6 +70,11 @@ struct CodeState {
 QList<CodeSpan> lexCodeLine(QStringView language, QStringView line, CodeState *state);
 /// The lexer knows `language`.
 bool hasSyntax(QStringView language);
+/// The language of a Markdown fence's info string (```` ```py ````, ```` ```TypeScript ````,
+/// ```` ```{.bash} ````, ```` ```console ````) as lexCodeLine() names it: its first word, its usual
+/// aliases (py, ts, js, sh, shell, zsh, yml, rs, c++, patch, shell-session …), a file extension
+/// ("h", "mjs") or a file's name ("Dockerfile"); "" for one the lexer does not know (text, plain).
+QString languageForFence(QStringView info);
 /// "keyword", "type", "constant", "builtin", "function", "number", "string", "comment",
 /// "preprocessor", "tag", "attribute", "property", "variable", "inserted", "deleted".
 QString codeTokenName(CodeToken kind);

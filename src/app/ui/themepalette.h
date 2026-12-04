@@ -122,6 +122,18 @@ constexpr double agentBgAlpha(bool dark)
 /// The roles of a look (`surfaceName` as textColors()), with its accent `a`.
 Roles roles(bool dark, QStringView surfaceName, const Accent &a, const TextColors &t);
 
+/// Syntax colours of code (DESIGN.md "Syntax"): the same in every look of a mode, each ≥ 4.5:1 on
+/// every surface text sits on; comments take fgFaint, a diff's lines the diff tokens.
+struct SyntaxColors {
+    Rgb keyword;  ///< keywords (violet)
+    Rgb type;     ///< types, shell variables (cyan)
+    Rgb function; ///< functions, builtins, keys and properties (blue)
+    Rgb string;   ///< strings (green)
+    Rgb number;   ///< numbers and constants (amber)
+    Rgb meta;     ///< preprocessor, decorators, markup tags (rose)
+};
+SyntaxColors syntaxColors(bool dark);
+
 /// The new look's values of the tokens Theme.qml keeps for itself (danger and its fill, the focus
 /// ring, the selection, hover and pressed shades, the chips' and states' tints, the diff's
 /// colours…), by Theme.qml's names, "#rrggbb" / "#aarrggbb": applied as the look's overrides.
@@ -253,6 +265,12 @@ class ThemeColors : public QObject {
     Q_PROPERTY(QString marginTickEdit READ marginTickEdit NOTIFY colorsChanged FINAL)
     Q_PROPERTY(QString agent READ agent NOTIFY colorsChanged FINAL)
     Q_PROPERTY(QString agentBg READ agentBg NOTIFY colorsChanged FINAL)
+    Q_PROPERTY(QString syntaxKeyword READ syntaxKeyword NOTIFY colorsChanged FINAL)
+    Q_PROPERTY(QString syntaxType READ syntaxType NOTIFY colorsChanged FINAL)
+    Q_PROPERTY(QString syntaxFunction READ syntaxFunction NOTIFY colorsChanged FINAL)
+    Q_PROPERTY(QString syntaxString READ syntaxString NOTIFY colorsChanged FINAL)
+    Q_PROPERTY(QString syntaxNumber READ syntaxNumber NOTIFY colorsChanged FINAL)
+    Q_PROPERTY(QString syntaxMeta READ syntaxMeta NOTIFY colorsChanged FINAL)
     /// ThemeOverrides' tokens of this mode (the palette's tokens above already have them) over the
     /// new look's (newLookTokens(), when it is on): what Theme.qml's other tokens pick from (its
     /// `_pick()`, pickText(), pickNumber()).
@@ -319,6 +337,12 @@ public:
     QString marginTickEdit() const { return token(u"marginTickEdit"); }
     QString agent() const { return token(u"agent"); }
     QString agentBg() const { return token(u"agentBg"); }
+    QString syntaxKeyword() const { return token(u"syntaxKeyword"); }
+    QString syntaxType() const { return token(u"syntaxType"); }
+    QString syntaxFunction() const { return token(u"syntaxFunction"); }
+    QString syntaxString() const { return token(u"syntaxString"); }
+    QString syntaxNumber() const { return token(u"syntaxNumber"); }
+    QString syntaxMeta() const { return token(u"syntaxMeta"); }
 
 Q_SIGNALS:
     void inputsChanged();

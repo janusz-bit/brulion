@@ -5,6 +5,7 @@
 //   CodeFileDocument   creatable — CodeFileDocument { folder: …; path: … }: the viewer's lines
 //   CodeFileTable      creatable — CodeFileTable { document: doc }: a CSV / TSV file as a table
 //   CodeSearch         creatable — CodeSearch { folder: … }: the project search's rows
+//   CodeHighlighter    creatable — CodeHighlighter { textDocument: edit.textDocument; language: "py"; text: … }
 //   CodeFiles          singleton — links, @-mentions, review comments, recent files, the clipboard
 #pragma once
 
@@ -12,6 +13,7 @@
 #include "codefiletable.h"
 #include "codefileindex.h"
 #include "codefiles.h"
+#include "codehighlighter.h"
 #include "codesearch.h"
 
 #include <QtQml/qqmlregistration.h>
@@ -40,6 +42,12 @@ struct CodeSearchForeign {
     Q_GADGET
     QML_FOREIGN(brulion::codefiles::CodeSearch)
     QML_NAMED_ELEMENT(CodeSearch)
+};
+
+struct CodeHighlighterForeign {
+    Q_GADGET
+    QML_FOREIGN(brulion::codefiles::CodeHighlighter)
+    QML_NAMED_ELEMENT(CodeHighlighter)
 };
 
 struct CodeFilesForeign {

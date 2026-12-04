@@ -2636,7 +2636,8 @@ FocusScope {
                                 visible: root.liveShown
                                 Layout.preferredWidth: root.t3Look ? live.maxWidth
                                                                    : Math.min(live.maxWidth, Math.max(live.writing ? Math.max(liveSettled.implicitWidth, liveParts.visible ? liveParts.naturalWidth : 0,
-                                                                                                                              liveTail.implicitWidth) : 0,
+                                                                                                                              liveTail.implicitWidth, liveTailAfter.implicitWidth,
+                                                                                                                              liveCode.visible ? liveCode.naturalWidth : 0) : 0,
                                                                                                       live.thinking ? (root.thoughtsOpen ? liveThoughts.implicitWidth : thoughtsHeader.implicitWidth) : 0, 24) + 2 * Theme.space3)
                                 implicitHeight: liveColumn.implicitHeight + 2 * Theme.space2 + 2
                                 radius: Theme.radiusXl
@@ -2722,7 +2723,7 @@ FocusScope {
                                         objectName: "chatPartial"
                                         width: parent.width
                                         visible: live.writing
-                                        spacing: liveSettled.html !== "" || liveParts.visible ? 10 : 0 // (a paragraph's gap, as renderMessage's)
+                                        spacing: 10 // (a paragraph's gap, as renderMessage's; hidden parts take none)
                                         BRichText {
                                             id: liveSettled
                                             measured: true // (the bubble is as wide as its text)
@@ -2746,12 +2747,42 @@ FocusScope {
                                             fontFamily: root.readingFont
                                             fontPixelSize: root.readingSize
                                         }
+                                        // The block being written: a block of code in it shown as the
+                                        // code block it will be, coloured as it grows (liveTail()).
+                                        MapHolder {
+                                            id: liveTailParts
+                                            map: live.writing ? messages.liveTail(root.turn.partialTail) : root.noMap
+                                        }
                                         BRichText {
                                             id: liveTail
                                             measured: true // (the bubble is as wide as its text)
                                             objectName: "chatPartialTail"
                                             width: parent.width
-                                            html: live.writing ? messages.render(root.turn.partialTail) : ""
+                                            visible: liveTail.html !== ""
+                                            html: AppController.routeText(liveTailParts.map, "before")
+                                            mutability: Item.DynamicMutabilityGroup
+                                            font.family: root.readingFont
+                                            font.pixelSize: root.readingSize
+                                            color: Theme.fg
+                                        }
+                                        ChatSegment {
+                                            id: liveCode
+                                            objectName: "chatPartialCode"
+                                            width: parent.width
+                                            visible: liveCode.kind === "code"
+                                            modelData: liveTailParts.map.code
+                                            index: 0
+                                            selectable: true
+                                            fontFamily: root.readingFont
+                                            fontPixelSize: root.readingSize
+                                        }
+                                        BRichText {
+                                            id: liveTailAfter
+                                            measured: true
+                                            objectName: "chatPartialTailAfter"
+                                            width: parent.width
+                                            visible: liveTailAfter.html !== ""
+                                            html: AppController.routeText(liveTailParts.map, "after")
                                             mutability: Item.DynamicMutabilityGroup
                                             font.family: root.readingFont
                                             font.pixelSize: root.readingSize

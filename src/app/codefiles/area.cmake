@@ -8,6 +8,8 @@
 #   CodeFileTable                    a CSV / TSV file of the viewer as a table (io::parseCsv)
 #   CodeSearch                       the project search: rg --json, git grep, or Brulion's own
 #   CodeFiles                        helpers: agents' file links, @-mentions, review comments
+#   CodeHighlighter                  a chat answer's code block: its text written into a TextEdit
+#                                    as it grows, coloured line by line (core lexCodeLine)
 # QML (qml/codefiles): CodeFilesPanel (the right panel's "Files" tab: the viewer with its path, the
 # recent files, Open in editor, Copy path), CodeFileView (the lines: numbers, colours, a line
 # marked, lines selected → "Comment…"), CodeFilePicker (Ctrl+P), CodeSearchPanel (the "Search" tab,
@@ -21,10 +23,11 @@ qt_add_library(brulion_codefiles STATIC
     ${_brulion_codefiles_dir}/codefiletable.h ${_brulion_codefiles_dir}/codefiletable.cpp
     ${_brulion_codefiles_dir}/codesearch.h ${_brulion_codefiles_dir}/codesearch.cpp
     ${_brulion_codefiles_dir}/codefiles.h ${_brulion_codefiles_dir}/codefiles.cpp
+    ${_brulion_codefiles_dir}/codehighlighter.h ${_brulion_codefiles_dir}/codehighlighter.cpp
     ${_brulion_codefiles_dir}/codefilesbackground_p.h
 )
 target_include_directories(brulion_codefiles PUBLIC ${_brulion_codefiles_dir})
-target_link_libraries(brulion_codefiles PUBLIC Qt6::Core Qt6::Gui brulion_core_codefiles brulion_core_io PRIVATE brulion_core_gitcli)
+target_link_libraries(brulion_codefiles PUBLIC Qt6::Core Qt6::Gui Qt6::Quick brulion_core_codefiles brulion_core_io PRIVATE brulion_core_gitcli)
 qt_extract_metatypes(brulion_codefiles)
 brulion_set_warnings(brulion_codefiles)
 

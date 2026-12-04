@@ -1624,9 +1624,13 @@ docs/CODE-TERMINAL.md "Drawn by Atrament"); shown where agents run).
   10 %), the agent's as reading text without one, flush with the column, as is the answer being
   written and its work log — set in Inter at 15 px (`ChatView.readingFont` / `readingSize`; the AI
   chat elsewhere keeps Literata): a heading `#`/`##` a step larger with room above it, a list's
-  marker hanging left of its lines, a table with no box, its header row on a Layer 1 tint, each closed block of
-  code a code block (`chatSegmentCode`, ChatSegment's "code" part: Layer 1, its language and
-  **Copy** `chatSegmentCodeCopy`, the text in mono, selectable, scrolling sideways), a code span
+  marker hanging left of its lines, a table with no box, a rule under its header row and between its rows (rows of one 1-px cell: QTextDocument draws no cell's own border), each block of
+  code a code block (`chatSegmentCode`, ChatSegment's "code" part: Layer 2, its language and
+  **Copy** `chatSegmentCodeCopy`, the text in mono, selectable, in the syntax colours of its fence's
+  language — `CodeHighlighter`, below —, a diff's added and removed lines tinted across the block
+  `chatSegmentCodeTint`, never wrapping: it scrolls sideways `chatSegmentCodeScroll` with a thin bar,
+  a fade at the right edge `chatSegmentCodeFade` while a line goes on past it — on the phone too:
+  wrapped code loses its indentation and a diff its columns), a code span
   naming a file of the thread's folder a link to it (`pantry/units.py`, `src/main.cpp:12`:
   `ChatMessageModel.filesFolder`, opened in the file viewer). The turns stand 20 px apart; a
   message's time is in meta and shows while the pointer is over it (always on touch). In the field
@@ -2022,7 +2026,8 @@ conversation (docs/EXTENSIONS.md "Chat partners"), or an AI agent of the user's 
   size, scrolled —, a formula large; "Copy source", `chatDrawingViewerCopy`, the block as written;
   Close or Escape). The answer being written draws them too once their block is finished
   (`chatPartialParts`: `ChatMessageModel.segments()` of `ChatTurn.partialSettled`, rendered again
-  only when a block is finished — never per token; the block being written stays text). AI agents
+  only when a block is finished — never per token; the block being written stays text, but for a
+  block of code, below). AI agents
   are told they may answer so (`WorkspaceAgents::context()`); the built-in assistant's prompts are
   not changed (a model on the device trained on them: docs/FINETUNE.md). The HTML exports of the
   conversation's page draw them as any page's.
@@ -2048,7 +2053,19 @@ conversation (docs/EXTENSIONS.md "Chat partners"), or an AI agent of the user's 
   `WorkspaceChats::splitWritten()`: cut before the last block at the margin after a blank line, never
   inside a code block), which with the thoughts has `mutabilityGroup: Item.DynamicMutabilityGroup`
   (Qt 6.12; `BRichText.mutability`): the renderer keeps it out of the other texts' batches, which are
-  not uploaded again with it. Under them, with the model on the device, its speed (`chatSpeed`).
+  not uploaded again with it. A block of code in the block being written is the code block it will
+  be from its opening fence on (`ChatMessageModel.liveTail()`, `splitLiveTail()`: the text before
+  it `chatPartialTail`, the block `chatPartialCode` — a ChatSegment —, the text after a closed one
+  `chatPartialTailAfter`; a last line that may become the closing fence is held back, so the code
+  shown only grows): **CodeHighlighter** (`src/app/codefiles/codehighlighter.h`, a QSyntaxHighlighter
+  on the TextEdit's document) writes the code into the TextEdit itself, appending what is new, so
+  only the last line and the new ones are lexed per chunk (core `codefiles::lexCodeLine()`, each line
+  starting in the state the line before left — a string or comment open over lines), never the whole
+  block; the language is the fence's info string through `codefiles::languageForFence()` (`py`,
+  `ts`, `sh`, `zsh`, `console` — a shell session: the prompt faint, the command a shell's, its
+  output plain —, `diff`, `patch`, `yml`, `c++`, an extension or a file's name; `text` and unknown
+  ones plain), the colours `Theme.syntaxPalette` (DESIGN.md "Syntax"). When the block is finished
+  it moves into the finished blocks as the same code block, so nothing jumps. Under them, with the model on the device, its speed (`chatSpeed`).
   Each request of the assistant's loop starts the card anew: after a tool call the next round's
   thoughts. The written answer's message takes the card's place in one frame
   (`WorkspaceChats.written` comes before the turn ends; the view refreshes its model at once).

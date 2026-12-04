@@ -390,6 +390,22 @@ QtObject {
     readonly property color diffDelStrong: theme._pick("diffDelStrong", theme._diffDelStrongBase)
     readonly property color _diffDelFgBase: dangerText
     readonly property color diffDelFg: theme._pick("diffDelFg", theme._diffDelFgBase)
+    // Syntax colours of code (DESIGN.md "Syntax"; ThemePalette syntaxColors()), in code wells only.
+    readonly property color syntaxKeyword: palette.syntaxKeyword
+    readonly property color syntaxType: palette.syntaxType
+    readonly property color syntaxFunction: palette.syntaxFunction
+    readonly property color syntaxString: palette.syntaxString
+    readonly property color syntaxNumber: palette.syntaxNumber
+    readonly property color syntaxMeta: palette.syntaxMeta
+    /// The syntax colours by token kind (core codefiles::codeTokenName()): CodeHighlighter's and
+    /// CodeFileDocument's `palette`.
+    readonly property var syntaxPalette: ({
+        keyword: theme.syntaxKeyword, type: theme.syntaxType, constant: theme.syntaxNumber,
+        builtin: theme.syntaxFunction, function: theme.syntaxFunction, number: theme.syntaxNumber,
+        string: theme.syntaxString, comment: theme.fgFaint, preprocessor: theme.syntaxMeta,
+        tag: theme.syntaxMeta, attribute: theme.syntaxNumber, property: theme.syntaxFunction,
+        variable: theme.syntaxType, inserted: theme.diffAddFg, deleted: theme.diffDelFg
+    })
     readonly property color _scrollbarBase: dark ? theme._fgDarkBase.alpha(0.22) : theme.ink.alpha(0.24)
     readonly property color scrollbar: theme._pick("scrollbar", theme._scrollbarBase)
     readonly property color _switchThumbBase: dark ? "#dfe2e8" : "#ffffff"

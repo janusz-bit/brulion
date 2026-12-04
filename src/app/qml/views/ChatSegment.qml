@@ -1,5 +1,6 @@
 pragma ComponentBehavior: Bound
 import QtQuick
+import QtQuick.Templates as T
 import Brulion
 
 // ChatSegment — one part of an AI message with a drawing (ChatSegments; docs/UI.md "AI chat"):
@@ -8,9 +9,13 @@ import Brulion
 // down to the bubble, never up), a display formula as rich text, centred and larger — as the
 // editor draws them: Brulion's own renderers, nothing of the message is run. A diagram that cannot
 // be drawn after all (MermaidView's status) shows its block as written, as a message without
-// drawings does. A closed block of code ("code") is a code block: Layer 2, its language and Copy
-// over its text in mono (selectable; long lines scroll sideways). Takes no pointer input but Copy:
-// ChatSegments asks linkAt() and whether a drawing is shown.
+// drawings does. A block of code ("code") is a code block: Layer 2, its language and Copy over its
+// text in mono, in the syntax colours of its fence's language (CodeHighlighter: a block being
+// written — ChatView's live tail — is appended to and lexed line by line as it grows), a diff's
+// added and removed lines tinted across the block; selectable, long lines scroll sideways (never
+// wrap — also on the phone: indentation and a diff's columns carry meaning; docs/REDESIGN.md),
+// a fade at the edge where more of a line is hidden. Takes no pointer input but Copy and the
+// code's sideways scroll: ChatSegments asks linkAt() and whether a drawing is shown.
 Item {
     id: part
 
@@ -47,7 +52,7 @@ Item {
     final property real naturalWidth: part.kind === "chart" && part.drawn ? 100000
                                       : part.kind === "diagram" && part.drawn ? part.diagram.diagramSize.width
                                       : part.kind === "math" ? formula.implicitWidth
-                                      : part.kind === "code" ? Math.max(codeText.implicitWidth, codeHead.implicitWidth) + 2 * Theme.space3
+                                      : part.kind === "code" ? Math.max(codeText.implicitWidth + 2 * Theme.space3, codeHead.implicitWidth + Theme.space3)
                                       : text.implicitWidth
     /// What a screen reader says of a drawing ("" for text).
     readonly property string description: part.kind === "chart" && part.chart !== null
@@ -101,13 +106,41 @@ Item {
     Rectangle {
         id: codeBlock
         objectName: "chatSegmentCode"
+        /// One line's height (a mono font, no wrapping: every line the same).
+        readonly property real lineHeight: codeText.lineCount > 0 ? codeText.contentHeight / codeText.lineCount : 0
+        /// Lines cut at the right edge: a fade says there is more (scroll sideways).
+        readonly property bool moreRight: codeFlick.interactive && codeFlick.contentX + codeFlick.width < codeFlick.contentWidth - 1
+        readonly property CodeHighlighter codeHighlighter: highlighter
         width: parent.width
         visible: part.kind === "code"
-        height: visible ? codeHead.height + codeFlick.height + Theme.space2 : 0
+        height: visible ? codeHead.height + codeFlick.height : 0
         radius: Theme.radius
         color: Theme.bgSunken
+        clip: true
         Accessible.role: Accessible.StaticText
         Accessible.name: (part.lang !== "" ? qsTr("Code, %1").arg(part.lang) : qsTr("Code")) + ": " + part.code
+        CodeHighlighter {
+            id: highlighter
+            textDocument: codeText.textDocument
+            language: part.kind === "code" ? part.lang : ""
+            // (Written into the TextEdit by the highlighter: a growing block is appended to.)
+            text: part.kind === "code" ? part.code : ""
+            palette: Theme.syntaxPalette
+        }
+        // A diff's added and removed lines, across the block (the Changes panel's tints).
+        Repeater {
+            model: highlighter.tints
+            delegate: Rectangle {
+                objectName: "chatSegmentCodeTint"
+                required property var modelData
+                readonly property string tintKind: AppController.routeText(modelData, "kind")
+                x: 0
+                y: codeFlick.y + AppController.routeInt(modelData, "from", 0) * codeBlock.lineHeight
+                width: codeBlock.width
+                height: AppController.routeInt(modelData, "count", 0) * codeBlock.lineHeight
+                color: tintKind === "inserted" ? Theme.diffAddBg : Theme.diffDelBg
+            }
+        }
         Item {
             id: codeHead
             width: parent.width
@@ -141,29 +174,46 @@ Item {
         }
         Flickable {
             id: codeFlick
+            objectName: "chatSegmentCodeScroll"
             x: Theme.space3
             y: codeHead.height
-            width: parent.width - 2 * Theme.space3
-            height: codeText.implicitHeight
-            contentWidth: codeText.implicitWidth
-            contentHeight: codeText.implicitHeight
+            width: parent.width - Theme.space3
+            // (Room under the last line for the sideways scroll bar.)
+            height: codeText.implicitHeight + Theme.space2
+            contentWidth: codeText.implicitWidth + Theme.space3
+            contentHeight: height
             clip: true
             flickableDirection: Flickable.HorizontalFlick
             boundsBehavior: Flickable.StopAtBounds
             interactive: contentWidth > width
+            T.ScrollBar.horizontal: BScrollBar {}
             TextEdit {
                 id: codeText
                 objectName: "chatSegmentCodeText"
                 readOnly: true
                 selectByMouse: !Theme.touchUi
-                // Plain text: the model's words, never markup.
+                // Plain text: the model's words, never markup (CodeHighlighter writes it).
                 textFormat: TextEdit.PlainText
-                text: part.kind === "code" ? part.code : ""
+                wrapMode: TextEdit.NoWrap
                 color: Theme.fg
                 selectionColor: Theme.selection
                 selectedTextColor: Theme.selectionFg
                 font.family: Theme.fontMono
                 font.pixelSize: Theme.textSm
+            }
+        }
+        // More of a line to the right: the code fades into the block's edge.
+        Rectangle {
+            objectName: "chatSegmentCodeFade"
+            anchors.right: parent.right
+            y: codeFlick.y
+            width: 28
+            height: codeText.implicitHeight
+            visible: codeBlock.moreRight
+            gradient: Gradient {
+                orientation: Gradient.Horizontal
+                GradientStop { position: 0; color: Theme.bgSunken.alpha(0) }
+                GradientStop { position: 1; color: Theme.bgSunken }
             }
         }
     }

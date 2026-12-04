@@ -373,8 +373,10 @@ async function agents(scenarios) {
     try {
       let u = user(app, R('agent-start'));
       u.shot('start');
-      // The new look's rail has Agenci; the old look switches to Code mode with the rail's top button.
-      if (app.find({ objectName: 'railAgents' }).some((i) => i.onScreen)) u.click('Agents in the rail', { objectName: 'railAgents' });
+      // The phone has no rail: its bottom bar's Agents (the new look's pill). The new look's rail has
+      // Agenci; the old look switches to Code mode with the rail's top button.
+      if (phone) u.click('Agents in the bottom bar', { objectName: 'bottomNav_code' });
+      else if (app.find({ objectName: 'railAgents' }).some((i) => i.onScreen)) u.click('Agents in the rail', { objectName: 'railAgents' });
       else u.click('the Code mode switch at the top of the rail', { objectName: 'modeSwitch' });
       park(app);
       u.shot('agents');
@@ -454,7 +456,9 @@ S.phone = (sc) => withApp(sc, {}, async (app, rec) => {
 // ---- Main -----------------------------------------------------------------------------------------
 
 const wanted = SCENARIOS.filter((s) => s.apps.includes('brulion') && (!args.only || args.only.includes(s.id)))
-  .filter((s) => phone ? s.id === 'phone' || s.id === 'first-run' : s.id !== 'phone');
+  // (The phone: its own scenario, the first run and the agents' thread — shot for comparison, the
+  // agent scenarios are judged on the desktop.)
+  .filter((s) => phone ? s.id === 'phone' || s.id === 'first-run' || s.group === 'agents' : s.id !== 'phone');
 const lastId = wanted.at(-1)?.id;
 const agentScenarios = wanted.filter((s) => s.group === 'agents');
 for (const sc of wanted) {
