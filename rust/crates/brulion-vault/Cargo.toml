@@ -1,0 +1,38 @@
+[package]
+name = "brulion-vault"
+description = "The notebook's files on disk (src/core/vault): listing and cache, atomic writes, changes, trash, external changes, .brulion/config.json, Obsidian's settings, the settings note, History and LocalStore; the file system lent by the host"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[features]
+# `StdFs`: the trait's implementation over `std::fs` (the host's, and the real-disk tests'). The
+# core itself does no I/O (docs/RUST.md R7): only a host enables it.
+std-fs = []
+
+[dependencies]
+brulion-dates = { workspace = true }
+brulion-fsrsfit = { workspace = true }
+brulion-markdown = { workspace = true }
+brulion-periodic = { workspace = true }
+brulion-qt = { workspace = true }
+brulion-qtjson = { workspace = true }
+brulion-text = { workspace = true }
+brulion-util = { workspace = true }
+fancy-regex = { workspace = true }
+jiff = { workspace = true }
+rand = { workspace = true }
+sha1 = { workspace = true }
+
+[dev-dependencies]
+brulion-qt = { workspace = true }
+proptest = { workspace = true }
+unicode-normalization = { workspace = true }
+sha2 = { workspace = true }
+flate2 = { workspace = true }
+brulion-vault = { path = ".", features = ["std-fs"] }
+
+[lints]
+workspace = true

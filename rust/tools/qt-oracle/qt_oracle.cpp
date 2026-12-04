@@ -37,8 +37,12 @@
 //   strtouint <"base utf8">    QString::toUInt(&ok, base): "OK <n>" or "ERR"
 //   icasestarts|icaseends|icasecontains <utf8 a\nb>  a.startsWith/endsWith/contains(b,
 //                          Qt::CaseInsensitive): "1" or "0"
+//   isodatetime <utf8>     QDateTime::fromString(text, Qt::ISODate) (run with TZ=UTC): "INVALID" or
+//                          "<toString(yyyy-MM-ddTHH:mm:ss.zzz)> <L|U|O> <offsetFromUtc>" (L: local time),
+//                          then " <QDate::fromString(text, Qt::ISODate) as yyyy-MM-dd or INVALID>"
 #include <QByteArray>
 #include <QCoreApplication>
+#include <QDateTime>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QJsonParseError>
@@ -168,6 +172,18 @@ int main(int argc, char **argv)
                     : mode == "icaseends"        ? a.endsWith(b, Qt::CaseInsensitive)
                                                  : a.contains(b, Qt::CaseInsensitive);
             std::cout << int(r) << "\n";
+        } else if (mode == "isodatetime") {
+            const QString text = QString::fromUtf8(input);
+            const QDateTime t = QDateTime::fromString(text, Qt::ISODate);
+            if (!t.isValid()) {
+                std::cout << "INVALID";
+            } else {
+                const char spec = t.timeSpec() == Qt::LocalTime ? 'L' : t.timeSpec() == Qt::UTC ? 'U' : 'O';
+                std::cout << t.toString(u"yyyy-MM-ddTHH:mm:ss.zzz"_s).toStdString() << ' ' << spec << ' '
+                          << (spec == 'L' ? 0 : t.offsetFromUtc());
+            }
+            const QDate d = QDate::fromString(text, Qt::ISODate);
+            std::cout << ' ' << (d.isValid() ? d.toString(u"yyyy-MM-dd"_s).toStdString() : std::string("INVALID")) << "\n";
         } else {
             std::cout << "?\n";
         }

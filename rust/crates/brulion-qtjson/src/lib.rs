@@ -28,8 +28,8 @@
 //! The differential test (`tests/qt_oracle.rs`) checks hundreds of documents against outputs Qt
 //! itself gave (`tests/oracle/`: the C++ oracle and the script that writes the fixture).
 //!
-//! Not ported: `QJsonParseError::offset` (no caller reads it) and `DocumentTooLarge` (Qt's parser
-//! never raises it).
+//! `QJsonParseError::offset` is [`ParseError::offset`] (the vault's warnings quote it). Not ported:
+//! `DocumentTooLarge` (Qt's parser never raises it).
 
 #![forbid(unsafe_code)]
 
