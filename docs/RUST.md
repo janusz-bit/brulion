@@ -605,6 +605,45 @@ load 13–31). Phase 2's gate ("typing no slower") holds for the crate itself; t
 | renderPage 200 blocks | 1511.6 | 724.7 | 0.48 |
 | renderPage 5000 blocks | 36184.1 | 11747.8 | 0.32 |
 
+#### `brulion-index`: the API decisions
+
+The index is the heart of every later module (dataview, views, reminders, attachments, notebook,
+io, extensions), so its Rust API was decided before any of them moves (2026-12-04, recorded in the
+crate's documentation too):
+
+* **No QObject, no timers, no threads, no clock (R7).** `VaultIndex::changed()` becomes a pending
+  flag: `take_changed()` returns it once per event-loop turn (the C++'s zero timer) and `end_batch()`
+  returns true when the outermost batch closes with a change (the C++ emits there). The full-text
+  index's background upkeep (the C++'s 300 ms idle timer and 8 ms slices, or the search worker's
+  jobs on the index loader's pool) is driven by the host: `search_step(out_of_time)`, or
+  `take_search_job()` → `SearchJob::run()` on any thread → `apply_search_job()`, with the C++'s
+  rules (one job at a time, a document applied only while its note still has the text it was made
+  from). `RelocationPlanner`, `SnapshotTaker` and the cache's `Writer` step the same way: the time
+  budget is an `out_of_time` callback the host implements.
+* **Owned data, shared like Qt's.** Paths in results are `Arc<str>` (`SharedPath`); the derived
+  lists (`paths()`, `tasks()`, `tags()`, …) are `Arc<Vec<_>>`, built on first use and patched with
+  every change copy-on-write (`Arc::make_mut`: a list a consumer still holds is copied first, as Qt
+  detaches a shared `QList`); a task in a result is the parse's `Arc<Task>`. A note's record
+  (`Entry`: path, text, `Arc<ParsedNote>`, content key, recency, the keys it is filed under) is
+  immutable once filed and shared with the lists and the cache's snapshots; the resolution of its
+  links, which changes as names come and go, lives beside it in the index. The name table is an
+  `Arc<NameTable>` too, so a relocation plan keeps the names of before the move without a copy of
+  the whole table. The C++'s const methods that build lists on first use are `&self` over a
+  `RefCell`: `VaultIndex` is `Send`, not `Sync` (the C++ is single-threaded as well).
+* **Incremental updates as values:** `changes_since(version)` → `IndexChanges { complete, notes,
+  names }`, followed by `IndexFollower` / `NoteCache<V>` (`notecache.h`) and `QueryCache`, which
+  evaluates only the notes a change names.
+* **`-1` is `None`, positions are bytes (R5):** a page item's block, a title-only hit's line, a
+  missing target. Excerpts, "shortest path" and every "sorted by code units" stay in UTF-16 units
+  (`utf16_len`, `utf16_cmp`), so results are the C++'s to the character and in the C++'s order.
+* **Persistence:** the index has no database. Its only file is the index cache
+  (`index-cache.bin`, `BRULIDX1`), which the Rust writes and reads byte for byte as the C++ does —
+  positions converted to UTF-16 units at the format's edge — so either side reads the other's
+  file until the facade switches (R8 allowed a rebuild; none is needed).
+* **Texts for the user** (query errors, group labels) are `Tr { context, source, args }`: the
+  C++'s `QCoreApplication::translate` source text and its `.arg()`s, translated by the bridge
+  (R12); `Tr::english()` is the untranslated C++ text byte for byte.
+
 ## Rules while the move runs
 
 These go into CLAUDE.md when Phase 0 lands:
