@@ -80,7 +80,7 @@ in
 stdenv.mkDerivation (finalAttrs: {
   pname = "brulion";
   # Updated by scripts/release.sh together with CMakeLists.txt (the first `version = "...";` line).
-  version = "0.36.8";
+  version = "0.37.0";
 
   src = lib.fileset.toSource {
     root = ../.;
