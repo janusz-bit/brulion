@@ -5,6 +5,7 @@
 
 #![forbid(unsafe_code)]
 
+pub mod indexcache;
 pub mod suggest;
 pub mod textutil;
 pub mod tr;

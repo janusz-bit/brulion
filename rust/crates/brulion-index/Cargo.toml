@@ -10,12 +10,15 @@ publish.workspace = true
 [dependencies]
 brulion-dates.workspace = true
 brulion-markdown.workspace = true
+brulion-qt.workspace = true
 brulion-text.workspace = true
+brulion-text-offsets = { path = "../brulion-text-offsets" }
 brulion-util.workspace = true
 jiff.workspace = true
 
 [dev-dependencies]
-brulion-text-offsets = { path = "../brulion-text-offsets" }
+flate2.workspace = true
+sha2.workspace = true
 jiff = { workspace = true, features = ["tzdb-bundle-always"] }
 proptest.workspace = true
 
