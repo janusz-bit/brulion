@@ -1,0 +1,17 @@
+[package]
+name = "brulion-uilayout"
+description = "The interface's layout as text: #rail(…), #panel(…), #bottom(…) (src/core/uilayout)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+regex = { workspace = true }
+
+[dev-dependencies]
+proptest = { workspace = true }
+
+[lints]
+workspace = true

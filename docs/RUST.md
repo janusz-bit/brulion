@@ -312,6 +312,7 @@ crate's documentation lists where it matches Qt's behaviour on purpose and how i
 | `brulion-applock` | 13 of 13 functions, 14 of 14 rows, + property tests | none |
 | `brulion-fsrsfit` | 19 of 19 functions, 14 of 14 rows, + property tests (the simulations use the same mt19937 streams) | none; PCRE2's ASCII `\s`/`\d`, its `$` before a final newline and `QDate`'s Julian days matched and pinned |
 | `brulion-syntax` | 6 of 6 functions, 41 of 41 rows, + property tests | positions are UTF-8 byte offsets (R5); a lone surrogate is the facade's U+FFFD |
+| `brulion-uilayout` | 6 of 6 functions, 8 of 8 rows, + property tests | none (`QString::trimmed()` = `str::trim()`, pinned) |
 
 ## Rules while the move runs
 
