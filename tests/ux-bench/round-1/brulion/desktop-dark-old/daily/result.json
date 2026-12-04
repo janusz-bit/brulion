@@ -3,32 +3,32 @@
   "variant": "desktop-dark-old",
   "scenario": "daily",
   "title": "Daily note: from another note, open today's journal and write \"Call the plumber at 5 pm\"",
-  "started": "2026-12-04T10:11:07.765Z",
+  "started": "2026-12-04T10:26:38.897Z",
   "status": "ok",
   "steps": [
     {
       "n": 1,
       "kind": "key",
       "what": "Ctrl+J",
-      "at": 6835
+      "at": 6759
     },
     {
       "n": 2,
       "kind": "click",
       "what": "the end of the last item of today",
-      "at": 7516
+      "at": 7433
     },
     {
       "n": 3,
       "kind": "key",
       "what": "Return",
-      "at": 7881
+      "at": 7810
     },
     {
       "n": 4,
       "kind": "type",
       "what": "Call the plumber at 5 pm",
-      "at": 8026,
+      "at": 7955,
       "chars": 24
     }
   ],
@@ -37,26 +37,26 @@
       "file": "01-start-recipes.png",
       "name": "start-recipes",
       "afterStep": 0,
-      "at": 6767
+      "at": 6709
     },
     {
       "file": "02-journal.png",
       "name": "journal",
       "afterStep": 1,
-      "at": 7262
+      "at": 7185
     },
     {
       "file": "03-typed.png",
       "name": "typed",
       "afterStep": 4,
-      "at": 8379
+      "at": 8308
     }
   ],
   "timings": {
-    "controlMs": 476,
-    "firstReadyMs": 476,
-    "idleMs": 1424,
-    "viewsBuiltMs": 5938
+    "controlMs": 458,
+    "firstReadyMs": 458,
+    "idleMs": 1392,
+    "viewsBuiltMs": 5877
   },
   "notes": [],
   "counts": {
@@ -66,5 +66,5 @@
     "chars": 24,
     "actions": 4
   },
-  "durationMs": 9364
+  "durationMs": 8722
 }

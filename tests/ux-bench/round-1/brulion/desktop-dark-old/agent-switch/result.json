@@ -3,20 +3,20 @@
   "variant": "desktop-dark-old",
   "scenario": "agent-switch",
   "title": "Agent thread: switch to the other thread (\"Explain the converter\") and back",
-  "started": "2026-12-04T10:13:59.418Z",
+  "started": "2026-12-04T10:30:03.976Z",
   "status": "ok",
   "steps": [
     {
       "n": 1,
       "kind": "click",
       "what": "the thread \"Explain the converter\" in the sidebar",
-      "at": 18254
+      "at": 17807
     },
     {
       "n": 2,
       "kind": "click",
       "what": "the thread \"Add tablespoons…\" in the sidebar",
-      "at": 19262
+      "at": 18818
     }
   ],
   "shots": [
@@ -24,13 +24,13 @@
       "file": "01-other-thread.png",
       "name": "other-thread",
       "afterStep": 1,
-      "at": 19212
+      "at": 18767
     },
     {
       "file": "02-back.png",
       "name": "back",
       "afterStep": 2,
-      "at": 20175
+      "at": 19729
     }
   ],
   "timings": {},
@@ -42,5 +42,5 @@
     "chars": 0,
     "actions": 2
   },
-  "durationMs": 20226
+  "durationMs": 19796
 }

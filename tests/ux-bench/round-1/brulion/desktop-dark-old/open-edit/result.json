@@ -3,32 +3,32 @@
   "variant": "desktop-dark-old",
   "scenario": "open-edit",
   "title": "Open the note \"Home renovation\" (folder Projects) from the sidebar and add a sentence to its first item",
-  "started": "2026-12-04T10:10:37.509Z",
+  "started": "2026-12-04T10:26:08.857Z",
   "status": "ok",
   "steps": [
     {
       "n": 1,
       "kind": "click",
       "what": "the folder Projects in the sidebar",
-      "at": 6575
+      "at": 6450
     },
     {
       "n": 2,
       "kind": "click",
       "what": "the note Home renovation in the sidebar",
-      "at": 6917
+      "at": 6790
     },
     {
       "n": 3,
       "kind": "click",
       "what": "the end of the first item, \"The total budget…\"",
-      "at": 7722
+      "at": 7680
     },
     {
       "n": 4,
       "kind": "type",
       "what": " Paint is ordered.",
-      "at": 8088,
+      "at": 8103,
       "chars": 18
     }
   ],
@@ -37,26 +37,26 @@
       "file": "01-start.png",
       "name": "start",
       "afterStep": 0,
-      "at": 6520
+      "at": 6397
     },
     {
       "file": "02-note-open.png",
       "name": "note-open",
       "afterStep": 2,
-      "at": 7464
+      "at": 7440
     },
     {
       "file": "03-editing.png",
       "name": "editing",
       "afterStep": 4,
-      "at": 8450
+      "at": 8515
     }
   ],
   "timings": {
-    "controlMs": 456,
-    "firstReadyMs": 456,
-    "idleMs": 1430,
-    "viewsBuiltMs": 5689
+    "controlMs": 408,
+    "firstReadyMs": 408,
+    "idleMs": 1332,
+    "viewsBuiltMs": 5567
   },
   "notes": [],
   "counts": {
@@ -66,5 +66,5 @@
     "chars": 18,
     "actions": 4
   },
-  "durationMs": 9324
+  "durationMs": 9400
 }

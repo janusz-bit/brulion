@@ -3,33 +3,33 @@
   "variant": "desktop-dark-new",
   "scenario": "agent-start",
   "title": "Agent thread: in project \"pantry\" start a new thread and send \"Add tablespoons to the unit converter and run the tests\"",
-  "started": "2026-12-04T10:06:04.082Z",
+  "started": "2026-12-04T10:28:34.288Z",
   "status": "ok",
   "steps": [
     {
       "n": 1,
       "kind": "click",
       "what": "Agents in the rail",
-      "at": 12399
+      "at": 9924
     },
     {
       "n": 2,
       "kind": "click",
       "what": "\"+\" (new thread) of the project pantry",
-      "at": 14089
+      "at": 11418
     },
     {
       "n": 3,
       "kind": "type",
       "what": "Add tablespoons to the unit converter and run the tests",
-      "at": 15285,
+      "at": 12360,
       "chars": 55
     },
     {
       "n": 4,
       "kind": "key",
       "what": "Return",
-      "at": 16666
+      "at": 13318
     }
   ],
   "shots": [
@@ -37,31 +37,32 @@
       "file": "01-start.png",
       "name": "start",
       "afterStep": 0,
-      "at": 12276
+      "at": 9853
     },
     {
       "file": "02-agents.png",
       "name": "agents",
       "afterStep": 1,
-      "at": 13655
+      "at": 11355
     },
     {
       "file": "03-new-thread.png",
       "name": "new-thread",
       "afterStep": 2,
-      "at": 15078
+      "at": 12305
     },
     {
       "file": "04-composer.png",
       "name": "composer",
       "afterStep": 3,
-      "at": 16018
+      "at": 13061
     }
   ],
   "timings": {
-    "controlMs": 655,
-    "firstReadyMs": 916,
-    "idleMs": 1716
+    "controlMs": 434,
+    "firstReadyMs": 434,
+    "idleMs": 1401,
+    "viewsBuiltMs": 5645
   },
   "notes": [],
   "counts": {
@@ -71,5 +72,5 @@
     "chars": 55,
     "actions": 4
   },
-  "durationMs": 55462
+  "durationMs": 39456
 }

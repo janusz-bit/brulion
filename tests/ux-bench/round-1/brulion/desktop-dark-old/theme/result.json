@@ -3,40 +3,40 @@
   "variant": "desktop-dark-old",
   "scenario": "theme",
   "title": "Theme: switch the app from dark to light (the main screen in both)",
-  "started": "2026-12-04T10:12:01.501Z",
+  "started": "2026-12-04T10:26:47.831Z",
   "status": "ok",
   "steps": [
     {
       "n": 1,
       "kind": "key",
       "what": "Ctrl+K",
-      "at": 6511
+      "at": 6429
     },
     {
       "n": 2,
       "kind": "type",
       "what": "theme",
-      "at": 6876,
+      "at": 6792,
       "chars": 5
     },
     {
       "n": 3,
       "kind": "key",
       "what": "Ctrl+A",
-      "at": 7356
+      "at": 7273
     },
     {
       "n": 4,
       "kind": "type",
       "what": "dark",
-      "at": 7499,
+      "at": 7416,
       "chars": 4
     },
     {
       "n": 5,
       "kind": "key",
       "what": "Return",
-      "at": 7934
+      "at": 7848
     }
   ],
   "shots": [
@@ -44,32 +44,32 @@
       "file": "01-dark.png",
       "name": "dark",
       "afterStep": 0,
-      "at": 6460
+      "at": 6376
     },
     {
       "file": "02-palette-theme.png",
       "name": "palette-theme",
       "afterStep": 2,
-      "at": 7081
+      "at": 6998
     },
     {
       "file": "03-palette-dark.png",
       "name": "palette-dark",
       "afterStep": 4,
-      "at": 7688
+      "at": 7604
     },
     {
       "file": "04-light.png",
       "name": "light",
       "afterStep": 5,
-      "at": 8541
+      "at": 8561
     }
   ],
   "timings": {
-    "controlMs": 425,
-    "firstReadyMs": 425,
-    "idleMs": 1388,
-    "viewsBuiltMs": 5633
+    "controlMs": 406,
+    "firstReadyMs": 406,
+    "idleMs": 1359,
+    "viewsBuiltMs": 5544
   },
   "notes": [
     "the palette shows no theme command for \"theme\"; the user tries \"dark\""
@@ -81,5 +81,5 @@
     "chars": 9,
     "actions": 5
   },
-  "durationMs": 8595
+  "durationMs": 8612
 }

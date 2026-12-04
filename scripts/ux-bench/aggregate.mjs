@@ -84,11 +84,17 @@ function table(filter) {
   return out;
 }
 const group = (id) => SCENARIOS.find((s) => s.id === id)?.group;
+// all: every scenario; notes: the ones of Brulion and Obsidian alone (the notes head-to-head);
+// agents: the agent threads (the head-to-head with T3 Code); shared: the ones all three apps did.
+const SHARED = ['first-run', 'palette', 'settings', 'theme', 'phone'];
 const tables = {
   all: table(() => true),
-  notes: table((id) => group(id) === 'notes' || ['settings', 'theme', 'keyboard', 'phone', 'first-run', 'palette'].includes(id)),
-  agents: table((id) => group(id) === 'agents' || ['settings', 'theme', 'phone', 'first-run', 'palette'].includes(id)),
+  notes: table((id) => !SHARED.includes(id) && group(id) !== 'agents'),
+  agents: table((id) => group(id) === 'agents'),
+  shared: table((id) => SHARED.includes(id)),
 };
+const TITLES = { all: 'all scenarios (each app over the scenarios it did)', notes: 'notes head-to-head (the 8 scenarios only Brulion and Obsidian did)',
+  agents: 'agent threads head-to-head (the 6 scenarios only Brulion and T3 Code did)', shared: 'shared (first run, palette, settings, theme, phone: all three)' };
 
 // The runs' steps and timings (the judged variants).
 const steps = {};
@@ -109,7 +115,7 @@ writeFileSync(join(args.out, 'results.json'), JSON.stringify({ judges, perScenar
 const fmt = (x) => x == null ? '–' : x.toFixed(2).replace(/\.?0+$/, (m) => m.startsWith('.') ? '' : m);
 let md = `# UX benchmark results\n\nJudges: ${judges.length} (${judges.join(', ')}). Scores 0–10: per scenario the judges' median, then the mean over scenarios.\n\n`;
 for (const [name, t] of Object.entries(tables)) {
-  md += `## Scores — ${name === 'all' ? 'all scenarios' : name === 'notes' ? 'notes scenarios (+ shared ones)' : 'agent scenarios (+ shared ones)'}\n\n`;
+  md += `## Scores — ${TITLES[name]}\n\n`;
   md += `| Category | ${APPS.map((a) => NAMES[a]).join(' | ')} |\n|---|${APPS.map(() => '---:').join('|')}|\n`;
   for (const c of CATEGORIES) md += `| ${c} | ${APPS.map((a) => fmt(t[a].categories[c])).join(' | ')} |\n`;
   md += `| **overall** | ${APPS.map((a) => `**${fmt(t[a].overall)}**`).join(' | ')} |\n| scenarios | ${APPS.map((a) => t[a].scenarios).join(' | ')} |\n\n`;

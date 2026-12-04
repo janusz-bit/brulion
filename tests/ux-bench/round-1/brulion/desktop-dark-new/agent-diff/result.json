@@ -3,14 +3,14 @@
   "variant": "desktop-dark-new",
   "scenario": "agent-diff",
   "title": "Agent thread: review the diff the turn made",
-  "started": "2026-12-04T10:06:16.357Z",
+  "started": "2026-12-04T10:28:44.140Z",
   "status": "ok",
   "steps": [
     {
       "n": 1,
       "kind": "click",
       "what": "the changed file units.py in the Changes panel",
-      "at": 33112
+      "at": 22281
     }
   ],
   "shots": [
@@ -18,13 +18,13 @@
       "file": "01-changes-panel.png",
       "name": "changes-panel",
       "afterStep": 0,
-      "at": 32925
+      "at": 22228
     },
     {
       "file": "02-diff.png",
       "name": "diff",
       "afterStep": 1,
-      "at": 33982
+      "at": 22977
     }
   ],
   "timings": {},
@@ -36,5 +36,5 @@
     "chars": 0,
     "actions": 1
   },
-  "durationMs": 43187
+  "durationMs": 29604
 }

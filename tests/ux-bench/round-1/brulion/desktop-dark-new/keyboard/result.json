@@ -3,132 +3,132 @@
   "variant": "desktop-dark-new",
   "scenario": "keyboard",
   "title": "Keyboard only: create a note \"Groceries\" with two items, link it from today's journal and follow the link; the focus ring on Tab",
-  "started": "2026-12-04T10:13:34.102Z",
+  "started": "2026-12-04T10:24:24.524Z",
   "status": "ok",
   "steps": [
     {
       "n": 1,
       "kind": "key",
       "what": "Tab",
-      "at": 6473
+      "at": 6906
     },
     {
       "n": 2,
       "kind": "key",
       "what": "Tab",
-      "at": 6758
+      "at": 7190
     },
     {
       "n": 3,
       "kind": "key",
       "what": "Tab",
-      "at": 6903
+      "at": 7333
     },
     {
       "n": 4,
       "kind": "key",
       "what": "Escape",
-      "at": 7314
+      "at": 7721
     },
     {
       "n": 5,
       "kind": "key",
       "what": "Ctrl+N",
-      "at": 7398
+      "at": 7802
     },
     {
       "n": 6,
       "kind": "type",
       "what": "Groceries",
-      "at": 8293,
+      "at": 8657,
       "chars": 9
     },
     {
       "n": 7,
       "kind": "key",
       "what": "Return",
-      "at": 8544
+      "at": 8865
     },
     {
       "n": 8,
       "kind": "key",
       "what": "Return",
-      "at": 9404
+      "at": 9719
     },
     {
       "n": 9,
       "kind": "click",
       "what": "Start writing (mouse: no keyboard way)",
-      "at": 9515
+      "at": 9828
     },
     {
       "n": 10,
       "kind": "type",
       "what": "Milk",
-      "at": 9865,
+      "at": 10175,
       "chars": 4
     },
     {
       "n": 11,
       "kind": "key",
       "what": "Return",
-      "at": 10035
+      "at": 10345
     },
     {
       "n": 12,
       "kind": "type",
       "what": "Bread",
-      "at": 10181,
+      "at": 10490,
       "chars": 5
     },
     {
       "n": 13,
       "kind": "key",
       "what": "Ctrl+J",
-      "at": 11041
+      "at": 11204
     },
     {
       "n": 14,
       "kind": "key",
       "what": "Return",
-      "at": 11712
+      "at": 11858
     },
     {
       "n": 15,
       "kind": "click",
       "what": "the end of Quick notes (Ctrl+Shift+N (mouse: no keyboard way)",
-      "at": 11824
+      "at": 11967
     },
     {
       "n": 16,
       "kind": "key",
       "what": "Return",
-      "at": 12184
+      "at": 12338
     },
     {
       "n": 17,
       "kind": "type",
       "what": "See [[Groc",
-      "at": 12329,
+      "at": 12483,
       "chars": 10
     },
     {
       "n": 18,
       "kind": "key",
       "what": "Return",
-      "at": 12657
+      "at": 12826
     },
     {
       "n": 19,
       "kind": "key",
       "what": "Left",
-      "at": 14032
+      "at": 14155
     },
     {
       "n": 20,
       "kind": "key",
       "what": "Alt+Return",
-      "at": 14257
+      "at": 14397
     }
   ],
   "shots": [
@@ -136,44 +136,44 @@
       "file": "01-focus-ring.png",
       "name": "focus-ring",
       "afterStep": 3,
-      "at": 7050
+      "at": 7475
     },
     {
       "file": "02-new-page.png",
       "name": "new-page",
       "afterStep": 5,
-      "at": 8016
+      "at": 8413
     },
     {
       "file": "03-groceries.png",
       "name": "groceries",
       "afterStep": 12,
-      "at": 10362
+      "at": 10669
     },
     {
       "file": "04-journal-focus.png",
       "name": "journal-focus",
       "afterStep": 13,
-      "at": 11452
+      "at": 11615
     },
     {
       "file": "05-linked.png",
       "name": "linked",
       "afterStep": 18,
-      "at": 12887
+      "at": 13150
     },
     {
       "file": "06-followed.png",
       "name": "followed",
       "afterStep": 20,
-      "at": 15089
+      "at": 15218
     }
   ],
   "timings": {
-    "controlMs": 442,
-    "firstReadyMs": 442,
-    "idleMs": 1388,
-    "viewsBuiltMs": 5644
+    "controlMs": 1003,
+    "firstReadyMs": 1003,
+    "idleMs": 1816,
+    "viewsBuiltMs": 6079
   },
   "notes": [
     "keyboard dead end: no key starts writing in the new page; one click instead",
@@ -186,5 +186,5 @@
     "chars": 28,
     "actions": 20
   },
-  "durationMs": 15142
+  "durationMs": 15265
 }

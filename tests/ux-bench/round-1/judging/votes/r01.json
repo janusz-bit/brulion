@@ -1,0 +1,125 @@
+[
+  {
+    "scenario": "open-edit",
+    "scores": {
+      "A": {"hierarchy": 8, "consistency": 8, "clarity": 8, "navigation": 8, "efficiency": 8, "feedback": 7, "accessibility": 7, "aesthetics": 8, "onboarding": null, "mobile": null},
+      "B": {"hierarchy": 6, "consistency": 6, "clarity": 4, "navigation": 8, "efficiency": 8, "feedback": 6, "accessibility": 6, "aesthetics": 5, "onboarding": null, "mobile": null}
+    },
+    "reasons": {
+      "A": "The opened note (A2/A3) reads well: one title, collapsed properties, a table with computed totals and a calculation block with results, breadcrumb plus a selected sidebar row. Weak spot: in A3 the edited block reveals the raw block id '^budget1' and the typed sentence lands after it; the red margin dot and the 'Block 3 of 18' status are the only, unexplained, signs of editing.",
+      "B": "Same four steps, and the tab, breadcrumb and highlighted file-tree row show the location clearly. But B2/B3 show the title twice (page title plus '# Home renovation' heading), every property expanded, raw formulas ('=[Price]*[Qty]', '=sum(above)') in the table and a calculation block as plain code without results; '^budget1' is visible even outside editing."
+    },
+    "best": "A",
+    "worst_problems": [
+      {"app": "B", "screen": "open-edit-B-03.png", "problem": "The cost table shows raw formulas (=[Price]*[Qty], =sum(above)) instead of values, and the 'calc' block is plain code with no results, so the note's numbers cannot be read.", "fix": "Render computed values in table cells and beside calculation lines; reveal the formula only when the cell or line is being edited."},
+      {"app": "B", "screen": "open-edit-B-02.png", "problem": "The note title appears twice (page title and an identical H1) and three expanded property rows push the content down half a screen.", "fix": "Hide an H1 that repeats the page title and collapse properties to a one-line summary like 'Properties 3 · status: in progress'."},
+      {"app": "A", "screen": "open-edit-A-03.png", "problem": "Clicking the end of the first item puts the caret after the hidden block id, so the new sentence is appended after '^budget1' and the raw id is exposed mid-text (B does the same).", "fix": "Treat a trailing block id as an atomic, non-editable chip and place the caret before it when the user clicks the end of the line."}
+    ]
+  },
+  {
+    "scenario": "theme",
+    "scores": {
+      "A": {"hierarchy": 8, "consistency": 8, "clarity": 7, "navigation": 8, "efficiency": 4, "feedback": 8, "accessibility": 6, "aesthetics": 9, "onboarding": null, "mobile": null},
+      "B": {"hierarchy": 7, "consistency": 7, "clarity": 7, "navigation": 7, "efficiency": 6, "feedback": 6, "accessibility": 7, "aesthetics": 7, "onboarding": null, "mobile": null},
+      "C": {"hierarchy": 7, "consistency": 7, "clarity": 5, "navigation": 7, "efficiency": 6, "feedback": 5, "accessibility": 6, "aesthetics": 8, "onboarding": null, "mobile": null}
+    },
+    "reasons": {
+      "A": "The settings page (A4/A5) is the most polished and self-explanatory: System/Light/Dark previews, a clear blue selected outline, breadcrumb 'Settings / Appearance'. But the palette (A2) answers 'theme' with colour themes and no light/dark switch, no row is highlighted, and the user must escape and find an unlabeled gear: 6 steps through settings for a common toggle.",
+      "B": "Five keystroke steps and a clean palette with a highlighted row; the light result (B4) is readable with good contrast. Weak: 'theme' finds only 'Change theme…' (not the light/dark switch), and 'Toggle light/dark mode' does not say which mode it will give.",
+      "C": "Palette rows carry helpful descriptions and the light journal (C4) looks good. But 'theme' (C2) returns ten unrelated commands (task timer, keyboard shortcuts, typewriter scrolling) with no appearance item at all, and 'dark' still lists noise; 'Toggle dark mode' used to leave dark mode reads ambiguously."
+    },
+    "best": "A",
+    "worst_problems": [
+      {"app": "C", "screen": "theme-C-02.png", "problem": "Searching 'theme' lists ten unrelated commands and nothing about appearance, which misleads the user into thinking there is no theme setting.", "fix": "Give the light/dark command the keywords theme, appearance, light, dark, and drop weak fuzzy matches (or show 'No exact match — try Settings → Appearance')."},
+      {"app": "A", "screen": "theme-A-02.png", "problem": "The palette offers colour themes ('Change theme: …') but no Light/Dark/System command, so the user leaves it and hunts an unlabeled gear icon in the corner.", "fix": "Add 'Color scheme: Light / Dark / System' commands that appear for 'theme', 'light' and 'dark', and highlight the first result."},
+      {"app": "B", "screen": "theme-B-02.png", "problem": "For 'theme' the only result is 'Change theme…', which does not switch light/dark; the real toggle is only found by guessing 'dark'.", "fix": "Show 'Switch to light mode' (labelled with the target state) for 'theme' as well as 'dark'/'light'."}
+    ]
+  },
+  {
+    "scenario": "daily",
+    "scores": {
+      "A": {"hierarchy": 6, "consistency": 7, "clarity": 6, "navigation": 6, "efficiency": 7, "feedback": 6, "accessibility": 5, "aesthetics": 6, "onboarding": null, "mobile": null},
+      "B": {"hierarchy": 8, "consistency": 8, "clarity": 8, "navigation": 9, "efficiency": 8, "feedback": 8, "accessibility": 6, "aesthetics": 8, "onboarding": null, "mobile": null}
+    },
+    "reasons": {
+      "A": "The journal opens in a tab with a breadcrumb and the new line appears as a normal bullet (A3). But the page is titled '2026-12-04' with no 'today' marker, dates are raw ISO, the file tree does not reveal or select the open note, and the entry point is a tiny unlabeled ribbon icon.",
+      "B": "Ctrl+J opens a page titled 'Friday, December 4, 2026' with a 'Today' label, the sidebar expands the journal list with 'Fri, Dec 4' selected, and linked references sit below (B2/B3). Weak spot: small, low-contrast margin text ('tomorrow 17:30') and an unexplained red dot beside the edited line."
+    },
+    "best": "B",
+    "worst_problems": [
+      {"app": "A", "screen": "daily-A-02.png", "problem": "Today's journal is titled only '2026-12-04': nothing says it is today, and the file tree stays collapsed with no selection, so the user cannot see where the note lives.", "fix": "Show a friendly date with a 'Today' badge and reveal and select the active file in the tree."},
+      {"app": "A", "screen": "daily-A-01.png", "problem": "'Open today's daily note' is a 16 px unlabeled icon among seven look-alike icons in the ribbon.", "fix": "Give it a default shortcut and a visible label or a distinct calendar-day icon with a tooltip."},
+      {"app": "B", "screen": "daily-B-02.png", "problem": "After Ctrl+J the caret is not in the journal; the user still has to click the end of the last item to start writing (A has the same gap).", "fix": "Place the caret on a fresh empty item at the end of today's journal when it is opened by its shortcut."}
+    ]
+  },
+  {
+    "scenario": "link-backlinks",
+    "scores": {
+      "A": {"hierarchy": 6, "consistency": 6, "clarity": 5, "navigation": 7, "efficiency": 7, "feedback": 7, "accessibility": 5, "aesthetics": 6, "onboarding": null, "mobile": null},
+      "B": {"hierarchy": 8, "consistency": 8, "clarity": 8, "navigation": 9, "efficiency": 8, "feedback": 8, "accessibility": 6, "aesthetics": 8, "onboarding": null, "mobile": null}
+    },
+    "reasons": {
+      "A": "The suggestion list (A1) is informative: matched letters in bold, folder paths and a hint footer, and the brackets close by themselves. But the backlinks pane (A4) shows raw markdown ('[[Recipes#Pancakes|pancakes]]') in yellow highlight blocks, the target page repeats its title, and the backlinks need a click on a small icon.",
+      "B": "Entirely keyboard-driven. The context panel (B4) groups outline, rendered backlinks by source with the new 'Shopping for Recipes' line highlighted, and a local graph; the page title sits in the top bar and the sidebar row is selected. Weak spots: tiny grey all-caps section labels, and the popup's 'Create page \"Rec\"' row sits above the real match."
+    },
+    "best": "B",
+    "worst_problems": [
+      {"app": "A", "screen": "link-backlinks-A-04.png", "problem": "Backlink snippets are raw markdown with link syntax and yellow highlight boxes, which is hard to scan and looks unfinished.", "fix": "Render snippets as rich text with the link styled like in the editor, and highlight only the matched link."},
+      {"app": "A", "screen": "link-backlinks-A-03.png", "problem": "After following the link, 'Recipes' appears twice (page title and identical H1) with a properties block between them.", "fix": "Hide an H1 that repeats the page title, or merge the two."},
+      {"app": "B", "screen": "link-backlinks-B-04.png", "problem": "Section labels (OUTLINE, BACKLINKS, UNLINKED MENTIONS, LOCAL GRAPH) are about 10 px grey caps with weak contrast on black.", "fix": "Raise them to 12 px+ with at least 4.5:1 contrast and slightly more spacing between sections."}
+    ]
+  },
+  {
+    "scenario": "phone",
+    "scores": {
+      "A": {"hierarchy": 6, "consistency": 6, "clarity": 4, "navigation": 4, "efficiency": 6, "feedback": 3, "accessibility": 5, "aesthetics": 5, "onboarding": null, "mobile": 5},
+      "B": {"hierarchy": 7, "consistency": 7, "clarity": 7, "navigation": 5, "efficiency": 6, "feedback": 4, "accessibility": 4, "aesthetics": 7, "onboarding": null, "mobile": 5},
+      "C": {"hierarchy": 8, "consistency": 8, "clarity": 8, "navigation": 9, "efficiency": 6, "feedback": 8, "accessibility": 7, "aesthetics": 8, "onboarding": null, "mobile": 8}
+    },
+    "reasons": {
+      "A": "The round top buttons are comfortable targets and there is a floating bottom bar. But the note (A3/A4) has no title bar or breadcrumb, repeats its title, shows raw table formulas that wrap ('=[Price]*' / '[Qty]'), and the bottom bar and format toolbar cover rows or are cut at the edge. Search (A5) shows two 'paint' fields and no results at all.",
+      "B": "The chat screen is clean, with a composer at the bottom and a send button that turns blue once there is text (B4). But tapping the menu and the thread (B2/B3) changes nothing visible, the header keeps desktop panel toggles as ~16 px icons, the message action icons are tiny, and the screens cover neither a note nor search.",
+      "C": "Built for a thumb: a labelled bottom tab bar, a breadcrumb with back arrow on the note, a rendered table with '+ Row / + Column', a formatting row above the bar and a search page with a focus ring, filter tabs, a result count and highlighted snippets (C5). Weak: Search opens without focus in its field (one extra tap), the bottom bar stays while editing, and the snippets show raw '^budget1' and a raw table row."
+    },
+    "best": "C",
+    "worst_problems": [
+      {"app": "A", "screen": "phone-A-05.png", "problem": "Search shows the query in two fields (top and bottom) and no result list, only a blurred page, so the user cannot tell whether anything matched.", "fix": "Use one search field and list results with snippets under it, or an explicit 'No results' state."},
+      {"app": "A", "screen": "phone-A-03.png", "problem": "The floating bottom bar covers table rows, and the table shows raw formulas wrapping over two lines in a narrow column.", "fix": "Pad the content by the bar's height and render computed values (formula on tap)."},
+      {"app": "B", "screen": "phone-B-02.png", "problem": "Tapping the menu shows no drawer (the screen is identical to the one before), and the header's sidebar and panel icons are about 16 px.", "fix": "Open a visible drawer that slides over the content, make the header controls 44 px, and hide the desktop panel toggles on a phone."}
+    ]
+  },
+  {
+    "scenario": "outline",
+    "scores": {
+      "A": {"hierarchy": 8, "consistency": 8, "clarity": 8, "navigation": 7, "efficiency": 8, "feedback": 7, "accessibility": 6, "aesthetics": 8, "onboarding": null, "mobile": null},
+      "B": {"hierarchy": 5, "consistency": 7, "clarity": 6, "navigation": 7, "efficiency": 5, "feedback": 6, "accessibility": 5, "aesthetics": 6, "onboarding": null, "mobile": null}
+    },
+    "reasons": {
+      "A": "Alt+Up moves the item directly. A3 shows the nesting clearly with a real indent, a guide line, a visible caret and readable bullets, and the result is easy to verify. Weak: after folding (A4) 'Dinner idea' shows only a ring bullet and a small arrow, with no ellipsis or count of hidden items, and the fold arrow appears only on hover.",
+      "B": "Folding leaves a clear '…' and a coloured bullet (B4). But moving the line needs the palette with 12 typed characters because no key is bound, and sub-items are indented only about 9 px with tiny grey bullets, so the nesting is hard to see (B2/B3)."
+    },
+    "best": "A",
+    "worst_problems": [
+      {"app": "B", "screen": "outline-B-03.png", "problem": "No default shortcut for moving a line: the user opens the palette and types 'move line up' for a core outliner action.", "fix": "Bind Alt+Up / Alt+Down (or Ctrl+Shift+Up/Down) to move a line or block by default."},
+      {"app": "B", "screen": "outline-B-02.png", "problem": "Child items are indented only a few pixels with faint 3 px bullets, so 'or a salad' barely looks nested under 'Dinner idea'.", "fix": "Indent each level by about 24 px, draw a faint guide line and use bullets with at least 3:1 contrast."},
+      {"app": "A", "screen": "outline-A-04.png", "problem": "A collapsed item looks almost like an open one: only the bullet gets a ring and the hover-only arrow stays; nothing says two items are hidden.", "fix": "Show a '…' or a child count after collapsed items and keep the fold arrow visible while collapsed."}
+    ]
+  },
+  {
+    "scenario": "keyboard",
+    "scores": {
+      "A": {"hierarchy": 6, "consistency": 6, "clarity": 6, "navigation": 6, "efficiency": 8, "feedback": 6, "accessibility": 6, "aesthetics": 6, "onboarding": null, "mobile": null},
+      "B": {"hierarchy": 8, "consistency": 7, "clarity": 7, "navigation": 8, "efficiency": 4, "feedback": 6, "accessibility": 4, "aesthetics": 7, "onboarding": null, "mobile": null}
+    },
+    "reasons": {
+      "A": "The whole task works from the keyboard (19 steps, no mouse): the new note's 'Untitled' title is preselected (A2), the link is followed with Alt+Enter and the tree selects 'Groceries' (A6). Weak: the Tab focus ring is a faint grey outline on a disabled forward button (A1), the palette's 'daily' opens a second '2026-12-04' tab (A4), and the link lands outside the list as a separate paragraph (A5).",
+      "B": "Strong visuals: a high-contrast blue focus ring (B1), a clear New page dialog, an empty-state hint for backlinks and the new backlink listed at once (B6). But the keyboard path dead-ends twice: no key moves into the new page's body or into today's journal, so the mouse is needed. The dialog adds a mode choice, and B3's status reads '0 words · 0 characters' beside two lines of text."
+    },
+    "best": "A",
+    "worst_problems": [
+      {"app": "B", "screen": "keyboard-B-03.png", "problem": "After Create (and again after Ctrl+J, B4) no key puts the caret into the page body, so a keyboard-only user has to reach for the mouse twice; the status bar meanwhile says 0 words.", "fix": "Focus the first empty block after creating a page or opening a journal by shortcut, let Enter/Down from the title move into the body, and update the word count live."},
+      {"app": "A", "screen": "keyboard-A-01.png", "problem": "The focus indicator after three Tabs is a thin grey outline on a disabled forward arrow, hard to spot and on a control that does nothing.", "fix": "Use a 2 px accent-colour focus ring with 3:1 contrast and take disabled buttons out of the tab order."},
+      {"app": "A", "screen": "keyboard-A-04.png", "problem": "Opening the daily note from the palette creates a second tab with the same '2026-12-04' title, so two identical tabs sit side by side.", "fix": "Switch to the existing tab for the same note instead of opening a duplicate, and show friendly dates in tab titles."}
+    ]
+  }
+]

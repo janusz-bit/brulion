@@ -3,7 +3,7 @@
   "variant": "desktop-dark-old",
   "scenario": "agent-stream",
   "title": "Agent thread: read the answer while it streams, the plan and the tool calls",
-  "started": "2026-12-04T10:13:59.418Z",
+  "started": "2026-12-04T10:30:03.975Z",
   "status": "ok",
   "steps": [],
   "shots": [
@@ -11,19 +11,19 @@
       "file": "01-working.png",
       "name": "working",
       "afterStep": 0,
-      "at": 6174
+      "at": 6614
     },
     {
       "file": "02-answer-streaming.png",
       "name": "answer-streaming",
       "afterStep": 0,
-      "at": 10652
+      "at": 10767
     },
     {
       "file": "03-answer-done.png",
       "name": "answer-done",
       "afterStep": 0,
-      "at": 12854
+      "at": 12389
     }
   ],
   "timings": {},
@@ -35,5 +35,5 @@
     "chars": 0,
     "actions": 0
   },
-  "durationMs": 20226
+  "durationMs": 19796
 }
