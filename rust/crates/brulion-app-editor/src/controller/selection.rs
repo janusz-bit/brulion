@@ -1694,6 +1694,13 @@ impl PageController {
                 text = markdown; // no trailing line breaks inside a text block
             }
             let cursor = self.replace_range(row, from as isize, to as isize, &text);
+            // The caret counts in the text with the paste in it; the row's text may be another
+            // now (a marker taken in, a fence closed): carried there as the C++'s number of
+            // UTF-16 units is.
+            let pasted = format!("{}{text}{}", &edit[..from], &edit[to..]);
+            let cursor =
+                super::carry_caret(&pasted, cursor.max(0) as usize, &self.edit_text_at(row))
+                    as isize;
             if self.editing_row() == row {
                 self.set_focus(&Focus::at(row, cursor), true);
             }
