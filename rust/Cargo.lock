@@ -82,6 +82,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "brulion-calc"
+version = "0.36.8"
+dependencies = [
+ "brulion-dates",
+ "brulion-text",
+ "brulion-util",
+ "fancy-regex",
+ "proptest",
+ "unicode-segmentation",
+]
+
+[[package]]
 name = "brulion-dates"
 version = "0.36.8"
 dependencies = [
@@ -687,6 +699,12 @@ name = "unicode-properties"
 version = "0.1.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "993ad287eb20e8ba755312801cfe1413e0f25d604075863acaddca10b04c1833"
+
+[[package]]
+name = "unicode-segmentation"
+version = "1.13.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "c6f5d3c3b1bf09027a88a6bc961fc00497d651009560b5463668dc81b0fa87a8"
 
 [[package]]
 name = "wait-timeout"
