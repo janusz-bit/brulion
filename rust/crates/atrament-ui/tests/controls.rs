@@ -8,7 +8,7 @@ mod common;
 use atrament_base::{Color, Point, Rect, pt, rgb};
 use atrament_scene::Primitive;
 use atrament_ui::controls::*;
-use atrament_ui::platform::{Appearance, Decorations, ResizeEdge};
+use atrament_ui::platform::{Appearance, Decorations, ResizeEdge, TitleBarButtons, TitleButton};
 use atrament_ui::testplatform::{TestWindow, ms};
 use atrament_ui::*;
 use common::{Harness, WHITE};
@@ -685,4 +685,346 @@ fn title_bar_moves_maximizes_and_closes() {
     tw.simulate_click(&mut h.app, pt(399.0, 150.0));
     tw.simulate_click(&mut h.app, pt(2.0, 2.0));
     assert_eq!(tw.state().resizes, [ResizeEdge::Right, ResizeEdge::TopLeft]);
+}
+
+/// A window decorated by the app as tst_atrament_controls' FrameHarness: 600 × 400, its title
+/// bar in Polish over the content, the window's edges around both; the platform's buttons and
+/// maximized state read as it renders.
+struct PolishFrame {
+    closes: u32,
+    title: String,
+}
+
+impl Render for PolishFrame {
+    fn render(&mut self, w: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let (buttons, maximized) = w.platform_window().map_or_else(Default::default, |p| {
+            (p.title_bar_buttons(), p.is_maximized())
+        });
+        window_edges(
+            div()
+                .size_full()
+                .flex_col()
+                .bg(rgb(0xffffff))
+                .font_family("Brulion Inter")
+                .child(title_bar(
+                    "title",
+                    &self.title,
+                    &buttons,
+                    maximized,
+                    cx.action_listener(|f: &mut PolishFrame, _, _| f.closes += 1),
+                    &TitleBarWords {
+                        minimize: "Minimalizuj".into(),
+                        maximize: "Maksymalizuj".into(),
+                        restore: "Przywróć".into(),
+                        close: "Zamknij".into(),
+                    },
+                    &ControlLook::default(),
+                ))
+                .child(div().flex_1()),
+            6.0,
+            12.0,
+        )
+    }
+}
+
+struct FrameH {
+    h: Harness,
+    tw: TestWindow,
+    view: Entity<PolishFrame>,
+}
+
+impl FrameH {
+    fn new(buttons: Option<TitleBarButtons>) -> FrameH {
+        let mut h = Harness::new();
+        let view = h.app.new_entity(|_| PolishFrame {
+            closes: 0,
+            title: "Brulion — Dziennik".into(),
+        });
+        let tw = h.open(&view, 600.0, 400.0);
+        tw.state().decorations = Decorations::Client;
+        if let Some(b) = buttons {
+            tw.state().title_bar_buttons = b;
+        }
+        h.with_window(&tw, |w, _| {
+            w.set_accessibility_enabled(true);
+            w.refresh();
+        });
+        FrameH { h, tw, view }
+    }
+    fn node(&self, role: Role, name: &str) -> Option<AccessibilityNode> {
+        self.h
+            .window(&self.tw)
+            .accessibility_tree()
+            .find_by(role, name)
+            .cloned()
+    }
+    fn click(&mut self, p: Point) {
+        self.tw.clone().simulate_click(&mut self.h.app, p);
+    }
+}
+
+/// The buttons the platform asks for, on its sides (GNOME's default: close alone at the right;
+/// another layout: close at the left); a button's click does its own and never moves the window.
+#[test]
+fn title_bar_buttons_where_the_platform_puts_them() {
+    use TitleButton as B;
+    let mut h = FrameH::new(Some(TitleBarButtons {
+        leading: vec![],
+        trailing: vec![B::Close],
+    }));
+    assert!(h.node(Role::Button, "Minimalizuj").is_none());
+    let close = h.node(Role::Button, "Zamknij").expect("close");
+    assert!(close.bounds.left() > 500.0);
+    h.click(close.bounds.center());
+    assert_eq!(h.view.read(&h.h.app).closes, 1);
+    assert_eq!(h.tw.state().moves, 0);
+
+    let mut left = FrameH::new(Some(TitleBarButtons {
+        leading: vec![B::Close, B::Minimize],
+        trailing: vec![B::Maximize],
+    }));
+    let left_close = left.node(Role::Button, "Zamknij").expect("close");
+    let minimize = left.node(Role::Button, "Minimalizuj").expect("minimize");
+    let maximize = left.node(Role::Button, "Maksymalizuj").expect("maximize");
+    assert!(left_close.bounds.right() < 100.0 && left_close.bounds.left() < minimize.bounds.left());
+    assert!(maximize.bounds.left() > 500.0);
+    let l = ControlLook::default();
+    assert_eq!(left_close.bounds.left(), l.title_bar_padding);
+    assert_eq!(
+        minimize.bounds.left() - left_close.bounds.right(),
+        l.title_button_gap
+    );
+    assert_eq!(maximize.bounds.right(), 600.0 - l.title_bar_padding);
+    assert_eq!(maximize.bounds.width(), l.title_button_size);
+    left.click(minimize.bounds.center());
+    assert_eq!(left.tw.state().minimizes, 1);
+    left.click(maximize.bounds.center());
+    assert!(left.tw.state().maximized);
+    assert_eq!(left.tw.state().moves, 0);
+}
+
+/// Each button's glyph where it belongs: minimize a line low in its round, maximize a square,
+/// restore two, close a cross (both strokes), in the text's colour on the button's ground.
+#[test]
+fn title_bar_glyphs_drawn() {
+    // (The darkest of a 3 × 3 patch at a share of the button: the strokes are 1.4 px wide.)
+    let inked = |tw: &TestWindow, b: Rect, x: f32, y: f32| {
+        let mut darkest = 255;
+        for dy in -1..=1 {
+            for dx in -1..=1 {
+                let p = tw.pixel(
+                    (b.left() + b.width() * x) as i32 + dx,
+                    (b.top() + b.height() * y) as i32 + dy,
+                );
+                darkest = darkest.min(p.g as i32);
+            }
+        }
+        darkest < 0xb0
+    };
+    use TitleButton as B;
+    let mut h = FrameH::new(Some(TitleBarButtons {
+        leading: vec![B::Close, B::Minimize],
+        trailing: vec![B::Maximize],
+    }));
+    let close = h.node(Role::Button, "Zamknij").expect("close").bounds;
+    let minimize = h
+        .node(Role::Button, "Minimalizuj")
+        .expect("minimize")
+        .bounds;
+    let maximize = h
+        .node(Role::Button, "Maksymalizuj")
+        .expect("maximize")
+        .bounds;
+    let tw = &h.tw;
+    assert!(inked(tw, close, 0.41, 0.41) && inked(tw, close, 0.59, 0.41)); // both strokes
+    assert!(inked(tw, close, 0.41, 0.59) && inked(tw, close, 0.59, 0.59));
+    assert!(!inked(tw, close, 0.5, 0.2));
+    assert!(inked(tw, minimize, 0.4, 0.62) && inked(tw, minimize, 0.6, 0.62));
+    assert!(!inked(tw, minimize, 0.5, 0.4));
+    assert!(inked(tw, maximize, 0.34, 0.5) && inked(tw, maximize, 0.66, 0.5)); // its sides
+    assert!(inked(tw, maximize, 0.5, 0.34) && inked(tw, maximize, 0.5, 0.66));
+    assert!(!inked(tw, maximize, 0.5, 0.5));
+    h.tw.state().maximized = true;
+    let tw = h.tw.clone();
+    h.h.with_window(&tw, |w, _| w.refresh());
+    let restore = h.node(Role::Button, "Przywróć").expect("restore").bounds;
+    assert!(inked(&h.tw, restore, 0.58, 0.26)); // the back square's top (above maximize's)
+    assert!(inked(&h.tw, restore, 0.42, 0.74)); // the front square's bottom (below maximize's)
+    assert!(!inked(&h.tw, restore, 0.84, 0.84));
+}
+
+/// A title too long for the bar is cut (ending with "…") before the buttons, which stay in place.
+#[test]
+fn long_title_leaves_the_buttons() {
+    let mut h = FrameH::new(None);
+    h.view.update(&mut h.h.app, |f, cx| {
+        f.title = format!("{} — Brulion", "ż".repeat(80));
+        cx.notify();
+    });
+    h.tw.settle(&mut h.h.app);
+    let l = ControlLook::default();
+    let minimize = h
+        .node(Role::Button, "Minimalizuj")
+        .expect("minimize")
+        .bounds;
+    let close = h.node(Role::Button, "Zamknij").expect("close").bounds;
+    assert_eq!(close.right(), 600.0 - l.title_bar_padding);
+    // Nothing of the title drawn in the gap before the first button.
+    let y = minimize.center().y;
+    let mut x = minimize.left() - l.title_gap + 2.0;
+    while x < minimize.left() - 1.0 {
+        assert!(h.tw.pixel(x as i32, y as i32).g > 0xe0, "{x}");
+        x += 1.0;
+    }
+}
+
+/// A switch's and a check box's row as BSwitch's and BCheckBox's: at least 28 px tall, a
+/// finger's touch target on touch UIs (44).
+#[test]
+fn rows_a_touch_target_on_touch() {
+    struct ToggleRows {
+        touch: bool,
+    }
+    impl Render for ToggleRows {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            let l = ControlLook {
+                touch: self.touch,
+                ..look()
+            };
+            div()
+                .size_full()
+                .flex_col()
+                .items_start()
+                .font_family("Brulion Inter")
+                .child(switch_control(
+                    "s",
+                    false,
+                    "Przełącznik",
+                    None,
+                    |_, _, _| {},
+                    &l,
+                ))
+                .child(check_box("c", false, "Pole wyboru", |_, _, _| {}, &l))
+        }
+    }
+    for touch in [false, true] {
+        let mut h = Harness::new();
+        let rows = h.app.new_entity(|_| ToggleRows { touch });
+        let tw = h.open(&rows, 300.0, 200.0);
+        h.with_window(&tw, |w, _| w.set_accessibility_enabled(true));
+        let expected = if touch { 44.0 } else { 28.0 };
+        let mut found = 0;
+        for n in h.window(&tw).accessibility_tree().nodes() {
+            if n.role == Role::Switch || n.role == Role::CheckBox {
+                found += 1;
+                assert_eq!(n.bounds.height(), expected, "touch {touch}");
+            }
+        }
+        assert_eq!(found, 2);
+    }
+}
+
+/// Icons before the segments' words: one segment without an icon, a click on an icon picks its
+/// segment.
+#[test]
+fn segment_icons() {
+    struct Icons {
+        picked: Option<usize>,
+    }
+    impl Render for Icons {
+        fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            let icon = |i: usize| -> Option<AnyElement> {
+                (i != 2).then(|| {
+                    div()
+                        .size(14.0)
+                        .bg(rgb(if i == 0 { 0x00ff00 } else { 0xff00ff }))
+                        .into_any()
+                })
+            };
+            div()
+                .w(400.0)
+                .h(100.0)
+                .p(20.0)
+                .bg(WHITE)
+                .font_family("Brulion Inter")
+                .child(segmented(
+                    "theme",
+                    &["System", "Jasny", "Ciemny"],
+                    0,
+                    "Motyw",
+                    cx.listener(|v: &mut Icons, to: &usize, _, _| v.picked = Some(*to)),
+                    &look(),
+                    Some(&icon),
+                ))
+        }
+    }
+    let mut h = Harness::new();
+    let view = h.app.new_entity(|_| Icons { picked: None });
+    let tw = h.open(&view, 400.0, 100.0);
+    h.with_window(&tw, |w, _| w.set_accessibility_enabled(true));
+    let tab = |h: &Harness, name: &str| {
+        h.window(&tw)
+            .accessibility_tree()
+            .find_by(Role::Tab, name)
+            .expect("the tab")
+            .bounds
+    };
+    let icon_in = |h: &Harness, c: Color, r: Rect| {
+        h.window(&tw)
+            .scene()
+            .primitives()
+            .iter()
+            .find_map(|p| match p {
+                Primitive::Quad(q) if q.background.color == c && r.contains(q.bounds.center()) => {
+                    Some(q.bounds)
+                }
+                _ => None,
+            })
+            .unwrap_or_default()
+    };
+    let (system, light, dark) = (tab(&h, "System"), tab(&h, "Jasny"), tab(&h, "Ciemny"));
+    let system_icon = icon_in(&h, rgb(0x00ff00), system);
+    assert!(system_icon.width() > 13.0);
+    assert!(icon_in(&h, rgb(0xff00ff), light).width() > 13.0);
+    assert_eq!(icon_in(&h, rgb(0x00ff00), dark).width(), 0.0);
+    assert_eq!(icon_in(&h, rgb(0xff00ff), dark).width(), 0.0);
+    // (Before the word: the icon in the segment's left half.)
+    assert!(system_icon.center().x < system.center().x);
+    let at = icon_in(&h, rgb(0xff00ff), light).center();
+    tw.simulate_click(&mut h.app, at);
+    assert_eq!(view.read(&h.app).picked, Some(1));
+}
+
+/// A press on the window's edge or corner starts the system's resize from there.
+#[test]
+fn window_edges_resize() {
+    use ResizeEdge as E;
+    let mut h = FrameH::new(None);
+    // (Half a px in from the window's sides: an edge or a corner moved in by one would miss it;
+    // 14 px along the top: past the 12 px corner, the top edge.)
+    let presses = [
+        (pt(0.5, 200.0), E::Left),
+        (pt(599.5, 200.0), E::Right),
+        (pt(300.0, 399.5), E::Bottom),
+        (pt(300.0, 0.5), E::Top),
+        (pt(0.5, 0.5), E::TopLeft),
+        (pt(599.5, 399.5), E::BottomRight),
+        (pt(599.5, 0.5), E::TopRight),
+        (pt(0.5, 399.5), E::BottomLeft),
+        (pt(14.0, 0.5), E::Top),
+        (pt(11.0, 5.0), E::TopLeft),
+        (pt(5.5, 200.0), E::Left),
+    ];
+    let tw = h.tw.clone();
+    let none = Modifiers::NONE;
+    for (at, edge) in presses {
+        tw.simulate_mouse_down(&mut h.h.app, at, MouseButton::Left, none, 1);
+        tw.simulate_mouse_up(&mut h.h.app, at, MouseButton::Left, none, 1);
+        assert_eq!(tw.state().resizes.last(), Some(&edge), "{at:?}");
+    }
+    assert_eq!(tw.state().resizes.len(), 11);
+    // (Inside the 6 px edge's end: the content's.)
+    tw.simulate_mouse_down(&mut h.h.app, pt(6.5, 200.0), MouseButton::Left, none, 1);
+    assert_eq!(tw.state().resizes.len(), 11);
+    assert_eq!(tw.state().moves, 0); // (the edge over the title bar is the edge's)
 }
