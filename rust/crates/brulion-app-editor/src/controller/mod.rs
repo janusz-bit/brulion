@@ -361,6 +361,7 @@ pub struct PageController {
     index_stale: bool,
     macros_stale: bool,
     pub(crate) props: properties::PropertiesState,
+    pub(crate) selection: selection::SelectionState,
     pub(crate) command_depth: u32,
     command_before: Version,
     pub(crate) command_focus_before: Focus,
@@ -542,6 +543,7 @@ impl PageController {
             index_stale: false,
             macros_stale: false,
             props: properties::PropertiesState::default(),
+            selection: selection::SelectionState::default(),
             command_depth: 0,
             command_before: Version::default(),
             command_focus_before: Focus::default(),
@@ -610,6 +612,8 @@ impl PageController {
         }
         let fresh: Vec<ModelEvent> = events[self.model_seen..].to_vec();
         self.model_seen = events.len();
+        // (The page a cut came from answers whether it has the cut ids again.)
+        self.follow_cut_source();
         for e in fresh {
             match e {
                 ModelEvent::Reset

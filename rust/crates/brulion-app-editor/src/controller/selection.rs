@@ -13,9 +13,10 @@
 //! # Differences
 //!
 //! * The C++'s process-wide "last cut" and "last copied" are thread-local here (the editor lives
-//!   on one thread); a cut's source page is asked for its ids again only when it is this page —
-//!   another page that cut them is asked through its saved file (the C++ asks the other page
-//!   while it is open).
+//!   on one thread). The C++ asks the page a cut came from whether it has the cut ids again (the
+//!   cut undone) while it is open on that path, else reads its saved file; here that page keeps
+//!   the answer up to date ([`CutSource`], followed on each change of its model) while the cut is
+//!   the last one.
 //! * `countPageStats()` counts on a worker thread in the C++ and delivers `pageStatsCounted` from
 //!   the event loop (only the last request's, never another page's): here
 //!   [`PageController::count_page_stats`] counts now and returns the counts. A host that wants
@@ -34,7 +35,7 @@
 
 use std::cell::RefCell;
 use std::collections::HashSet;
-use std::rc::Rc;
+use std::rc::{Rc, Weak};
 use std::sync::LazyLock;
 
 use brulion_markdown::{
@@ -55,6 +56,25 @@ pub(crate) struct LastCut {
     pub ids: HashSet<String>,
     pub source: u64,
     pub path: String,
+    /// The page it was cut from while it is open on `path` (the C++'s pointer to it).
+    pub source_page: Weak<RefCell<CutSource>>,
+}
+
+/// What the page a cut came from has of the cut ids now (the C++ asks that page at paste time):
+/// kept by that page while the cut is the last one and the page shows the path it was cut from.
+#[derive(Debug, Default)]
+pub(crate) struct CutSource {
+    path: String,
+    ids: HashSet<String>,
+    /// The cut ids the page has again (the cut undone, or typed again).
+    present: HashSet<String>,
+}
+
+/// The selection's own state in [`PageController`].
+#[derive(Debug, Default)]
+pub(crate) struct SelectionState {
+    /// This page's last cut while it is the app's last one.
+    cut_source: Option<Rc<RefCell<CutSource>>>,
 }
 
 thread_local! {
@@ -298,6 +318,9 @@ impl PageController {
         let mut freed = cut.ids;
         if cut.source == self.id && self.path == cut.path {
             freed.retain(|id| !self.has_block_id(id));
+        } else if let Some(source) = cut.source_page.upgrade() {
+            let source = source.borrow();
+            freed.retain(|id| !source.present.contains(id));
         } else if let Some(host) = &self.host
             && !cut.path.is_empty()
             && let Some(saved) = host.read(&cut.path)
@@ -310,15 +333,44 @@ impl PageController {
     }
 
     /// Remember a cut of `text` that took `ids` away.
-    pub(crate) fn record_cut(&self, text: &str, ids: HashSet<String>) {
+    pub(crate) fn record_cut(&mut self, text: &str, ids: HashSet<String>) {
+        let source = Rc::new(RefCell::new(CutSource {
+            path: self.path.clone(),
+            ids: ids.clone(),
+            present: HashSet::new(),
+        }));
+        self.selection.cut_source = Some(source.clone());
         LAST_CUT.with(|c| {
             *c.borrow_mut() = LastCut {
                 text: normalized_paste(text),
                 ids,
                 source: self.id,
                 path: self.path.clone(),
+                source_page: Rc::downgrade(&source),
             };
         });
+        self.follow_cut_source();
+    }
+
+    /// Keeps [`CutSource`] up to date after a change of the model (an edit, an undo, a reload,
+    /// another path): dropped once the cut is no longer the last one or the page shows another
+    /// path (then the cut page is asked through its file, as the C++ does).
+    pub(crate) fn follow_cut_source(&mut self) {
+        let Some(source) = &self.selection.cut_source else {
+            return;
+        };
+        if Rc::weak_count(source) == 0 || source.borrow().path != self.path {
+            self.selection.cut_source = None;
+            return;
+        }
+        let mut source = source.borrow_mut();
+        let doc = self.model.document();
+        let present: HashSet<String> = (0..doc.count())
+            .map(|i| &doc.at(i).block_id)
+            .filter(|id| source.ids.contains(*id))
+            .cloned()
+            .collect();
+        source.present = present;
     }
 
     /// `text` is what this app put on the clipboard last.
