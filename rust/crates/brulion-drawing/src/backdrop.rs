@@ -119,10 +119,10 @@ pub fn backdrop_source(d: &Drawing) -> Option<BackdropSource> {
 }
 
 /// The scene size of a new backdrop of `width` × `height` pixels (an empty size for an invalid
-/// one).
+/// one: `QSizeF()`, −1 × −1).
 pub fn backdrop_scene_size(width: i32, height: i32) -> Size {
     if width <= 0 || height <= 0 {
-        return Size::default();
+        return Size::new(-1.0, -1.0);
     }
     let k = BACKDROP_LONG_SIDE / f64::from(width.max(height));
     Size::new(round2(f64::from(width) * k), round2(f64::from(height) * k))

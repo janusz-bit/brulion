@@ -37,7 +37,7 @@ pub fn format_name(format: FileFormat) -> &'static str {
 }
 
 /// A drawing as read from its file, with what writing it back in that format needs.
-#[derive(Debug, Clone, Default, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct DrawingFile {
     pub format: FileFormat,
     pub drawing: Drawing,
@@ -45,6 +45,18 @@ pub struct DrawingFile {
     pub markdown: Option<Arc<ExcalidrawMarkdown>>,
     /// false: shown, never written (the plugin's oldest form).
     pub writable: bool,
+}
+
+impl Default for DrawingFile {
+    /// An SVG file, writable (as the C++'s member initialisers).
+    fn default() -> Self {
+        DrawingFile {
+            format: FileFormat::default(),
+            drawing: Drawing::default(),
+            markdown: None,
+            writable: true,
+        }
+    }
 }
 
 /// A `.excalidraw` file as Excalidraw's serializeAsJSON writes it.

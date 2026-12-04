@@ -4,6 +4,8 @@
 //! colour) — the default ink #1f2430 shows as #caced8, white paper as #121212. Highlighter
 //! strokes keep their colour in the dark and show a little stronger.
 
+pub use crate::xml::dark_svg;
+
 /// A colour: 0–255 a channel, `a` the alpha (255 opaque).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Rgba {

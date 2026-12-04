@@ -1036,7 +1036,87 @@ pub fn deflate(data: &[u8]) -> Vec<u8> {
     if encoder.write_all(data).is_err() {
         return Vec::new();
     }
-    encoder.finish().unwrap_or_default()
+    let out = encoder.finish().unwrap_or_default();
+    // miniz sends a block that did not shrink (the whole bytes of it written + 1 ≥ the input) as a
+    // raw block; miniz_oxide skips that check for inputs of 32 bytes or less.
+    if data.is_empty() || data.len() > 32 || out.len() < 6 {
+        return out;
+    }
+    let Some(bits) = static_block_bits(&out[2..out.len() - 4]) else {
+        return out;
+    };
+    if bits / 8 + 1 < data.len() {
+        return out;
+    }
+    let n = data.len() as u16;
+    let mut raw = out[..2].to_vec();
+    raw.push(0x01); // the final block, raw
+    raw.extend_from_slice(&n.to_le_bytes());
+    raw.extend_from_slice(&(!n).to_le_bytes());
+    raw.extend_from_slice(data);
+    raw.extend_from_slice(&out[out.len() - 4..]); // the Adler-32 of the same bytes
+    raw
+}
+
+/// The bits of a deflate stream's first block, when it is a final block of the static Huffman codes
+/// (what miniz writes for fewer than 48 bytes): its header up to its end-of-block code.
+fn static_block_bits(stream: &[u8]) -> Option<usize> {
+    let mut pos = 0usize;
+    let mut bit = || -> Option<u32> {
+        let b = (stream.get(pos / 8)? >> (pos % 8)) & 1;
+        pos += 1;
+        Some(u32::from(b))
+    };
+    let bits_lsb = |n: u32, bit: &mut dyn FnMut() -> Option<u32>| -> Option<u32> {
+        let mut v = 0;
+        for k in 0..n {
+            v |= bit()? << k;
+        }
+        Some(v)
+    };
+    if bits_lsb(3, &mut bit)? != 0b011 {
+        return None; // not BFINAL with BTYPE 01
+    }
+    loop {
+        // A literal/length code, most significant bit first.
+        let mut code = 0;
+        for _ in 0..7 {
+            code = (code << 1) | bit()?;
+        }
+        let symbol = if code <= 0b0010111 {
+            256 + code
+        } else {
+            code = (code << 1) | bit()?;
+            match code {
+                0b0011_0000..=0b1011_1111 => code - 0b0011_0000,
+                0b1100_0000..=0b1100_0111 => 280 + code - 0b1100_0000,
+                _ => {
+                    code = (code << 1) | bit()?;
+                    144 + code.checked_sub(0b1_1001_0000)?
+                }
+            }
+        };
+        match symbol {
+            0..=255 => {}
+            256 => break,
+            257..=285 => {
+                let extra = match symbol {
+                    265..=284 => (symbol - 261) / 4,
+                    _ => 0,
+                };
+                bits_lsb(extra, &mut bit)?;
+                let mut distance = 0;
+                for _ in 0..5 {
+                    distance = (distance << 1) | bit()?;
+                }
+                if distance >= 4 {
+                    bits_lsb((distance - 2) / 2, &mut bit)?;
+                }
+            }
+            _ => return None,
+        }
+    }
+    Some(pos)
 }
 
 /// zlib decompression: `None` for a broken stream or more than `limit` bytes.
