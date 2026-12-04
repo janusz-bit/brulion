@@ -1,25 +1,37 @@
 //! Plain-timing benchmark of the index crate on the inputs of `tests/bench/bench_index.cpp`,
-//! generated exactly as `tests/bench/benchdata.h` generates them (each vault's size and SHA-256
-//! prefix is printed as the C++ suite's `[bench] input …` lines, so the two can be checked for
-//! identity): building the index in memory, incremental updates after one file change, page and
-//! block suggestions, links (backlinks, linksTo, unlinked references, outgoing links, resolving),
-//! the vault-wide lists, planning a relocation, opening a tag's page and the `#` completion.
+//! generated exactly as `tests/bench/benchdata.h` generates them (each input's size and SHA-256
+//! prefix is printed as `[bench] input …` lines, so the two sides can be checked for identity),
+//! the suite's rows in its order at its small profile's sizes (1000 / 10 000 notes,
+//! relocationVault 1250 / 5000): building, the first search, preparing and merging, the index
+//! cache (encode, snapshot, decode), incremental updates (with and without the search), one large
+//! note in the full-text index, search, suggestions, the query language and its cache, links,
+//! unlinked references on a long line, relocation plans (whole and stepped), tags as pages, the
+//! vault-wide lists. Not here: `memory` (heap statistics: this crate forbids the `unsafe` a
+//! counting allocator or glibc's `mallinfo2` needs), `openFromDisk` and `moveImpact` (a vault on
+//! disk and the notebook module's loader and relocationImpact, not in Rust).
 //! `scripts/index-bench.py` runs it against the same rows compiled from the C++ at -O2.
 //!
-//! Not yet here (they wait for the full-text index and the query language in this crate): the
-//! first search, search, query, queryCache, and the "+ search" rows of incrementalUpdate. The
-//! relocation rows plan the ```query filters of the vault's query blocks only once those are in
-//! (1 note in 200 has one): until then the Rust side does a little less work on "folder" rows.
-//!
 //! Run: `cargo run --release -p brulion-index --example bench_index [filter]`. Prints
-//! `row<TAB>ns` per row: the median of seven timed batches of about 100 ms each (building: the
-//! median of five builds).
+//! `row<TAB>ns` per row: the median of seven timed batches of about 100 ms each, or for work done
+//! once (building, preparing, the cache) the median of three to five runs. relocationSteps' "turns"
+//! rows print a count ×1000.
 
+use std::collections::HashMap;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use brulion_index::{FileMove, Links, VaultIndex};
+use brulion_index::indexcache::{FileStat, Identity, Reader};
+use brulion_index::query::{QueryOptions, parse_query};
+use brulion_index::relocate::RelocationPlanner;
+use brulion_index::search::{FORMAT_VERSION, SearchIndex, decode_search};
+use brulion_index::snapshot::{encode_index, take_snapshot};
+use brulion_index::{
+    DEFAULT_SEARCH_LIMIT, FileMove, Links, PreparedNote, QueryCache, VaultConfig, VaultIndex,
+    run_query,
+};
+use brulion_util::strings::utf16_cmp;
 use jiff::ToSpan;
-use jiff::civil::{Date, date};
+use jiff::civil::{Date, Weekday, date};
 use sha2::{Digest, Sha256};
 
 // ---- benchdata.h (as brulion-markdown's bench_markdown ports it) ---------------------------------
@@ -653,11 +665,107 @@ fn row(name: &str, ns: f64) {
     println!("{name}\t{ns:.0}");
 }
 
+/// The median of `k` timed runs of `run`, each after an untimed `setup` (benchdata.h's `timeOnce`,
+/// repeated).
+fn once<S>(k: usize, mut setup: impl FnMut() -> S, mut run: impl FnMut(&mut S)) -> (f64, S) {
+    let mut last = None;
+    let mut samples: Vec<f64> = (0..k)
+        .map(|_| {
+            let mut state = setup();
+            let t = Instant::now();
+            run(&mut state);
+            let ns = t.elapsed().as_nanos() as f64;
+            last = Some(state);
+            ns
+        })
+        .collect();
+    samples.sort_by(f64::total_cmp);
+    (samples[samples.len() / 2], last.expect("k > 0"))
+}
+
+fn report_text(name: &str, text: &str) {
+    let d: String = Sha256::digest(text.as_bytes())[..8]
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect();
+    println!("[bench] input {name}: {} bytes, sha256 {d}", text.len());
+}
+
 const POPULAR: &str = "Strony/Folder 1/Strona 1.md";
+
+fn identity() -> Identity {
+    Identity::current(
+        &VaultConfig::default(),
+        "bench",
+        FORMAT_VERSION,
+        "6.12.0",
+        "",
+    )
+}
+
+/// The generated vaults and their indexes, made when a row first needs them.
+#[derive(Default)]
+struct Fixtures {
+    vaults: HashMap<i64, Vec<VaultFile>>,
+    indexes: HashMap<i64, VaultIndex>,
+    relocation: HashMap<i64, (Vec<VaultFile>, VaultIndex)>,
+}
+
+impl Fixtures {
+    fn files(&mut self, n: i64) -> &Vec<VaultFile> {
+        self.vaults.entry(n).or_insert_with(|| {
+            let files = make_vault(n, 42);
+            report(&format!("makeVault {n} notes"), &files);
+            files
+        })
+    }
+
+    /// The index of `files(n)`, its full-text index built.
+    fn index(&mut self, n: i64) -> (&Vec<VaultFile>, &mut VaultIndex) {
+        self.files(n);
+        let files = &self.vaults[&n];
+        let index = self.indexes.entry(n).or_insert_with(|| {
+            let mut index = build(files);
+            index.flush_search();
+            index
+        });
+        (files, index)
+    }
+
+    /// relocationVault(n) and its index (no full-text index).
+    fn relocation(&mut self, n: i64) -> &mut (Vec<VaultFile>, VaultIndex) {
+        self.relocation.entry(n).or_insert_with(|| {
+            let files = relocation_vault(n);
+            report(&format!("relocationVault {n} notes"), &files);
+            let index = build(&files);
+            (files, index)
+        })
+    }
+}
+
+fn largest(files: &[VaultFile], pages_only: bool) -> String {
+    // By UTF-16 length (the C++'s QString::size()); the first of the largest.
+    let mut path = POPULAR.to_owned();
+    let mut best = 0;
+    for f in files {
+        if pages_only && f.path.starts_with("journals/") {
+            continue;
+        }
+        let len = f.content.encode_utf16().count();
+        if len > best {
+            best = len;
+            path = f.path.clone();
+        }
+    }
+    path
+}
 
 fn main() {
     let filter = std::env::args().nth(1).unwrap_or_default();
     let wanted = |name: &str| name.contains(filter.as_str());
+    let mut fx = Fixtures::default();
+    let config = VaultConfig::default();
+    let today = date(2026, 10, 17);
 
     // ---- building ---------------------------------------------------------------------------
     for n in [1000, 10000] {
@@ -665,64 +773,183 @@ fn main() {
         if !wanted(&name) {
             continue;
         }
-        let files = make_vault(n, 42);
-        report(&format!("makeVault {n} notes"), &files);
-        let mut samples: Vec<f64> = (0..5)
-            .map(|_| {
-                let t = Instant::now();
-                let index = build(&files);
-                let ns = t.elapsed().as_nanos() as f64;
-                assert_eq!(index.paths().len(), n as usize);
-                ns
-            })
-            .collect();
-        samples.sort_by(f64::total_cmp);
-        row(&name, samples[2]);
+        let files = fx.files(n);
+        let (ns, index) = once(5, VaultIndex::default, |index| *index = build(files));
+        assert_eq!(index.paths().len(), n as usize);
+        row(&name, ns);
+    }
+    for n in [1000, 10000] {
+        let name = format!("firstSearch {n} notes");
+        if !wanted(&name) {
+            continue;
+        }
+        let files = fx.files(n);
+        let (ns, index) = once(3, || build(files), |index| index.flush_search());
+        assert_eq!(index.pending_search_documents(), 0);
+        row(&name, ns);
+    }
+    for n in [1000, 10000] {
+        let name = format!("prepare {n} notes");
+        if !wanted(&name) {
+            continue;
+        }
+        let files = fx.files(n);
+        let (ns, prepared) = once(
+            3,
+            || Vec::<PreparedNote>::with_capacity(files.len()),
+            |prepared| {
+                for f in files {
+                    prepared.push(VaultIndex::prepare(&f.path, &f.content, &config));
+                }
+            },
+        );
+        assert_eq!(prepared.len(), n as usize);
+        row(&name, ns);
+    }
+    for n in [1000, 10000] {
+        let name = format!("mergePrepared {n} notes");
+        if !wanted(&name) {
+            continue;
+        }
+        let files = fx.files(n);
+        // The loader's order: the journals newest first, then the rest by path; recency by path.
+        let mut by_path: Vec<usize> = (0..files.len()).collect();
+        by_path.sort_by(|&a, &b| utf16_cmp(&files[a].path, &files[b].path));
+        let mut rank = vec![0u64; files.len()];
+        let mut journals = Vec::new();
+        let mut order = Vec::new();
+        let prefix = format!("{}/", config.journals_folder);
+        for (r, &i) in by_path.iter().enumerate() {
+            rank[i] = r as u64;
+            if files[i].path.starts_with(&prefix) {
+                journals.push(i);
+            } else {
+                order.push(i);
+            }
+        }
+        journals.reverse();
+        journals.extend(order);
+        let order = journals;
+        let (ns, (_, index)) = once(
+            3,
+            || {
+                let prepared: Vec<Option<PreparedNote>> = files
+                    .iter()
+                    .map(|f| Some(VaultIndex::prepare(&f.path, &f.content, &config)))
+                    .collect();
+                (prepared, VaultIndex::new(config.clone()))
+            },
+            |(prepared, index)| {
+                index.begin_batch(Links::AtEnd);
+                let base = index.reserve_sequence(files.len());
+                for &i in &order {
+                    let p = prepared[i].take().expect("prepared");
+                    index.update_prepared(p, Some(base + rank[i]));
+                }
+                index.end_batch(Links::AtEnd);
+            },
+        );
+        assert_eq!(index.paths().len(), n as usize);
+        row(&name, ns);
     }
 
-    // ---- the 10 000-note vault ----------------------------------------------------------------
-    let n = 10000;
-    let group =
-        |g: &str| filter.is_empty() || filter.starts_with(g) || g.starts_with(filter.as_str());
-    let needs_vault = [
-        "incrementalUpdate",
-        "suggestPages",
-        "suggestBlocks",
-        "links",
-        "lists",
-    ]
-    .iter()
-    .any(|g| group(g));
-    if needs_vault {
-        let files = make_vault(n, 42);
-        report(&format!("makeVault {n} notes"), &files);
-        let mut index = build(&files);
-        index.flush_search();
+    // ---- the index cache ------------------------------------------------------------------------
+    let stat_one = |_: &str| {
+        Some(FileStat {
+            size: 1,
+            mtime_ms: 1,
+        })
+    };
+    for n in [1000, 10000] {
+        let name = format!("cacheEncode {n} notes");
+        if !wanted(&name) {
+            continue;
+        }
+        let (_, index) = fx.index(n);
+        let (ns, out) = once(3, Vec::new, |out| {
+            *out = encode_index(index, identity(), &stat_one)
+        });
+        assert!(out.len() > n as usize * 100);
+        eprintln!("[bench] index cache {n} notes: {} bytes", out.len());
+        row(&name, ns);
+    }
+    for n in [1000, 10000] {
+        let name = format!("cacheSnapshot {n} notes");
+        if !wanted(&name) {
+            continue;
+        }
+        let (_, index) = fx.index(n);
+        let (ns, snapshot) = once(
+            3,
+            || None,
+            |snapshot| *snapshot = Some(take_snapshot(index, identity(), &stat_one)),
+        );
+        let snapshot = snapshot.expect("taken");
+        assert_eq!(snapshot.note_count(), n as usize);
+        assert!(snapshot.has_search());
+        row(&name, ns);
+    }
+    for n in [1000, 10000] {
+        let name = format!("cacheDecode {n} notes");
+        if !wanted(&name) {
+            continue;
+        }
+        let (files, index) = fx.index(n);
+        let sizes: HashMap<&str, i64> = files
+            .iter()
+            .map(|f| (f.path.as_str(), f.content.len() as i64))
+            .collect();
+        let bytes = encode_index(index, identity(), &|p: &str| {
+            Some(FileStat {
+                size: sizes.get(p).copied().unwrap_or(0),
+                mtime_ms: 1,
+            })
+        });
+        let contents: Vec<(&str, Arc<str>)> = files
+            .iter()
+            .map(|f| (f.path.as_str(), Arc::from(f.content.as_str())))
+            .collect();
+        let (ns, decoded) = once(
+            3,
+            || 0usize,
+            |decoded| {
+                let reader = Reader::open(bytes.clone(), &identity()).expect("valid");
+                for (path, content) in &contents {
+                    if let Some(r) = reader.find(path) {
+                        *decoded +=
+                            usize::from(reader.decode_note(r, path, content, &config).is_some());
+                    }
+                }
+                let search = decode_search(reader.search_body().expect("a search section"));
+                assert!(search.is_some());
+            },
+        );
+        assert_eq!(decoded, n as usize);
+        row(&name, ns);
+    }
 
-        for change in [
-            "append to journal",
-            "edit popular page",
-            "edit 20 KB page",
-            "rename popular page",
-        ] {
-            let name = format!("incrementalUpdate {n} notes {change}");
+    // ---- incremental updates ------------------------------------------------------------------
+    for change in [
+        "append to journal",
+        "edit popular page",
+        "edit 20 KB page",
+        "rename popular page",
+    ] {
+        for flush in [false, true] {
+            let name = format!(
+                "incrementalUpdate 10000 notes {change}{}",
+                if flush { " + search" } else { "" }
+            );
             if !wanted(&name) {
                 continue;
             }
+            let (files, index) = fx.index(10000);
             let mut path = files[0].path.clone();
             if change.contains("popular") {
                 path = POPULAR.to_owned();
             }
             if change.contains("20 KB") {
-                // The largest page by UTF-16 length (the C++'s QString::size()).
-                let mut best = 0;
-                for f in &files {
-                    let len = f.content.encode_utf16().count();
-                    if !f.path.starts_with("journals/") && len > best {
-                        best = len;
-                        path = f.path.clone();
-                    }
-                }
+                path = largest(files, true);
             }
             let original = index.content(&path).expect("indexed").to_string();
             let edited =
@@ -740,6 +967,9 @@ fn main() {
                     index.update(&path, if flip & 1 == 1 { &original } else { &edited });
                 }
                 flip += 1;
+                if flush {
+                    index.flush_search();
+                }
             });
             if change.starts_with("rename") {
                 if index.contains(renamed) {
@@ -748,113 +978,225 @@ fn main() {
             } else {
                 index.update(&path, &original);
             }
+            index.flush_search();
             row(&name, ns);
         }
+    }
 
-        for (label, prefix) in [
-            ("'stro'", "stro"),
-            ("empty", ""),
-            ("'Strona 12'", "Strona 12"),
-            ("fuzzy 'sotrna'", "sotrna"),
-        ] {
-            let name = format!("suggestPages {n} notes {label}");
-            if wanted(&name) {
-                row(&name, measure(|| drop(index.suggest_pages(prefix, 20))));
-            }
+    // ---- one large note in the full-text index ------------------------------------------------
+    for kb in [50i64, 200, 1000] {
+        let name = format!("searchLargeNote {kb} KB note");
+        if !wanted(&name) {
+            continue;
         }
-        for (label, text) in [("'kawa ogród'", "kawa ogród"), ("empty", "")] {
-            let name = format!("suggestBlocks {n} notes {label}");
-            if wanted(&name) {
-                row(&name, measure(|| drop(index.suggest_blocks(text, 20))));
-            }
+        let big = document_note(&mut Rng(kb as u64), 99999, 500, kb as usize * 1024);
+        report_text(&format!("searchLargeNote {kb} KB"), &big);
+        let (_, index) = fx.index(1000);
+        let path = "Strony/Duża notatka.md";
+        let other = format!("{big}\nkoniec\n");
+        let mut flip = 0u64;
+        let ns = measure(|| {
+            index.update(path, if flip & 1 == 1 { &big } else { &other });
+            flip += 1;
+            index.flush_search();
+        });
+        index.remove(path);
+        index.flush_search();
+        row(&name, ns);
+    }
+    for kb in [50i64, 200, 1000] {
+        let name = format!("searchApplyLargeNote {kb} KB note");
+        if !wanted(&name) {
+            continue;
         }
+        let (_, index) = fx.index(1000);
+        let mut search = SearchIndex::default();
+        for p in index.paths().iter() {
+            let content = index.content(p).expect("indexed");
+            search.set::<&str>(p, p, &[], &content);
+        }
+        let big = document_note(&mut Rng(kb as u64), 99999, 500, kb as usize * 1024);
+        let path = "Strony/Duża notatka.md";
+        let a = SearchIndex::prepare::<&str>(path, &[], &big);
+        let b = SearchIndex::prepare::<&str>(path, &[], &format!("{big}\nkoniec\n"));
+        search.set_document(path, a.clone(), 0);
+        let mut flip = 0u64;
+        // (The C++ passes the Document by value too: a QList copy is shared, this clone is not;
+        // the clone is a small part of the set.)
+        let ns = measure(|| {
+            search.set_document(path, if flip & 1 == 1 { a.clone() } else { b.clone() }, 0);
+            flip += 1;
+        });
+        row(&name, ns);
+    }
 
-        let journal = files[0].path.clone();
-        let mut big = POPULAR.to_owned();
-        let mut best = 0;
-        for f in &files {
-            let len = f.content.encode_utf16().count();
-            if len > best {
-                best = len;
-                big = f.path.clone();
-            }
+    // ---- search and suggestions -----------------------------------------------------------------
+    for (label, q) in [
+        ("exact", "spotkanie"),
+        ("prefix", "spot"),
+        ("folded", "zolw"),
+        ("diacritics", "żółw"),
+        ("fuzzy", "spotkanei"),
+        ("two words", "budżet faktura"),
+        ("common word", "się"),
+        ("one letter", "s"),
+        ("no hits", "xyzzyqwerty"),
+        ("title", "Strona 1234"),
+        ("five words", "kupić farbę do ogrodu jutro"),
+    ] {
+        let name = format!("search 10000 notes {label}");
+        if wanted(&name) {
+            let (_, index) = fx.index(10000);
+            row(
+                &name,
+                measure(|| drop(index.search(q, DEFAULT_SEARCH_LIMIT))),
+            );
         }
-        for what in [
-            "backlinks popular",
-            "backlinks journal",
-            "linksTo popular",
-            "unlinked popular",
-            "outgoing 20 KB page",
-            "resolveLink",
-        ] {
-            let name = format!("links {n} notes {what}");
+    }
+    for (label, prefix) in [
+        ("'stro'", "stro"),
+        ("empty", ""),
+        ("'Strona 12'", "Strona 12"),
+        ("fuzzy 'sotrna'", "sotrna"),
+    ] {
+        let name = format!("suggestPages 10000 notes {label}");
+        if wanted(&name) {
+            let (_, index) = fx.index(10000);
+            row(&name, measure(|| drop(index.suggest_pages(prefix, 20))));
+        }
+    }
+    for (label, text) in [("'kawa ogród'", "kawa ogród"), ("empty", "")] {
+        let name = format!("suggestBlocks 10000 notes {label}");
+        if wanted(&name) {
+            let (_, index) = fx.index(10000);
+            row(&name, measure(|| drop(index.suggest_blocks(text, 20))));
+        }
+    }
+
+    // ---- the query language ---------------------------------------------------------------------
+    let options = QueryOptions::default();
+    for (label, source) in [
+        ("open due this week", "status:open due:<=+7d sort:due"),
+        ("overdue", "status:open due:overdue sort:due limit:20"),
+        ("tag praca", "tag:praca"),
+        ("tag + -tag", "type:tasks tag:zakupy -tag:dom"),
+        ("all tasks sorted", "type:tasks sort:due,-priority,page"),
+        ("text group page", "type:blocks \"łódź\" group:page"),
+        ("reminders week", "remind:this-week"),
+        ("ref popular", "type:blocks ref:[[Strona 1]]"),
+    ] {
+        let name = format!("query 10000 notes {label}");
+        if !wanted(&name) {
+            continue;
+        }
+        let (_, index) = fx.index(10000);
+        assert!(parse_query(source).is_ok(), "{source}");
+        row(
+            &name,
+            measure(|| {
+                let q = parse_query(source).expect("valid");
+                drop(run_query(&q, index, today, Weekday::Monday, &options));
+            }),
+        );
+    }
+    for (label, source) in [
+        ("tag praca", "tag:praca"),
+        ("all tasks sorted", "type:tasks sort:due,-priority,page"),
+    ] {
+        for cached in [true, false] {
+            let name = format!(
+                "queryCache 10000 notes {label}, one note edited, {}",
+                if cached { "QueryCache" } else { "runQuery" }
+            );
             if !wanted(&name) {
                 continue;
             }
+            let (files, index) = fx.index(10000);
+            let path = files[0].path.clone();
+            let original = index.content(&path).expect("indexed").to_string();
+            let edited = format!("{original}\n- [ ] nowe zadanie #praca 📅 2026-10-20\n");
+            let query = parse_query(source).expect("valid");
+            let mut cache = QueryCache::default();
+            cache.run(&query, index, today, Weekday::Monday, &options);
+            let mut flip = 0u64;
             let mut sink = 0usize;
             let ns = measure(|| {
-                sink += match what {
-                    "backlinks popular" => index.backlinks(POPULAR).len(),
-                    "backlinks journal" => index.backlinks(&journal).len(),
-                    "linksTo popular" => index.links_to(POPULAR).len(),
-                    "unlinked popular" => index.unlinked_references(POPULAR).len(),
-                    "outgoing 20 KB page" => index.outgoing_links(&big).len(),
-                    _ => usize::from(index.resolve_link("strona 4321", &journal).is_some()),
+                index.update(&path, if flip & 1 == 1 { &original } else { &edited });
+                flip += 1;
+                sink += if cached {
+                    cache
+                        .run(&query, index, today, Weekday::Monday, &options)
+                        .total
+                } else {
+                    run_query(&query, index, today, Weekday::Monday, &options).total
                 };
             });
-            std::hint::black_box(sink);
-            row(&name, ns);
-        }
-
-        for what in [
-            "tasks",
-            "tags",
-            "reminders",
-            "journals",
-            "missingPages",
-            "paths",
-            "graph",
-        ] {
-            let name = format!("lists {n} notes {what}");
-            if !wanted(&name) {
-                continue;
-            }
-            let mut sink = 0usize;
-            let ns = measure(|| {
-                sink += match what {
-                    "tasks" => index.tasks().len(),
-                    "tags" => index.tags().len(),
-                    "reminders" => index.reminders().len(),
-                    "journals" => index.journals().len(),
-                    "missingPages" => index.missing_pages().len(),
-                    "paths" => index.paths().len(),
-                    _ => index.graph(true, true).edges.len(),
-                };
-            });
+            index.update(&path, &original);
+            index.flush_search();
             std::hint::black_box(sink);
             row(&name, ns);
         }
     }
 
-    // ---- moving, renaming, tags as pages (relocationVault) -------------------------------------
-    for n in [1250, 5000] {
-        if !["planRelocation", "tagPageOpen", "suggestTags"]
-            .iter()
-            .any(|g| group(g))
-        {
+    // ---- links ----------------------------------------------------------------------------------
+    for what in [
+        "backlinks popular",
+        "backlinks journal",
+        "linksTo popular",
+        "unlinked popular",
+        "outgoing 20 KB page",
+        "resolveLink",
+    ] {
+        let name = format!("links 10000 notes {what}");
+        if !wanted(&name) {
             continue;
         }
-        let files = relocation_vault(n);
-        report(&format!("relocationVault {n} notes"), &files);
-        let mut index = build(&files);
+        let (files, index) = fx.index(10000);
+        let journal = files[0].path.clone();
+        let big = largest(files, false);
+        let mut sink = 0usize;
+        let ns = measure(|| {
+            sink += match what {
+                "backlinks popular" => index.backlinks(POPULAR).len(),
+                "backlinks journal" => index.backlinks(&journal).len(),
+                "linksTo popular" => index.links_to(POPULAR).len(),
+                "unlinked popular" => index.unlinked_references(POPULAR).len(),
+                "outgoing 20 KB page" => index.outgoing_links(&big).len(),
+                _ => usize::from(index.resolve_link("strona 4321", &journal).is_some()),
+            };
+        });
+        std::hint::black_box(sink);
+        row(&name, ns);
+    }
+    for mentions in [1000, 5000, 20000] {
+        let name = format!("unlinkedLongLine {mentions} partial mentions on one line");
+        if !wanted(&name) {
+            continue;
+        }
+        let mut index = VaultIndex::default();
+        index.update("Strona 1.md", "# Strona 1\n");
+        let mut line = String::new();
+        for i in 0..mentions {
+            line += &format!("Strona 1{} ", i % 10);
+        }
+        index.update("Długa notatka.md", &format!("{line}i na końcu Strona 1.\n"));
+        row(
+            &name,
+            measure(|| assert_eq!(index.unlinked_references("Strona 1.md").len(), 1)),
+        );
+    }
+
+    // ---- moving, renaming, tags as pages (relocationVault) -------------------------------------
+    for n in [1250, 5000] {
         for what in ["folder rename", "folder move", "page rename"] {
             let name = format!("planRelocation {n} notes {what}");
             if !wanted(&name) {
                 continue;
             }
+            let (files, index) = fx.relocation(n);
             let moves = match what {
-                "folder rename" => moves_of(&files, "Projekty", "Archiwum"),
-                "folder move" => moves_of(&files, "Projekty", "Archiwum/Projekty"),
+                "folder rename" => moves_of(files, "Projekty", "Archiwum"),
+                "folder move" => moves_of(files, "Projekty", "Archiwum/Projekty"),
                 _ => vec![FileMove {
                     from: "Projekty/Folder 1/Strona 1.md".into(),
                     to: "Projekty/Folder 1/Strona pierwsza.md".into(),
@@ -862,9 +1204,7 @@ fn main() {
             };
             let mut plan = index.plan_relocation(&moves);
             let ns = measure(|| plan = index.plan_relocation(&moves));
-            // (The C++ also asserts files: "folder move" rewrites only the ```query filters, which
-            // wait for the query language here.)
-            assert!(!plan.moves().is_empty());
+            assert!(!plan.moves().is_empty() && !plan.files().is_empty());
             eprintln!(
                 "[bench] planRelocation {n} notes {what}: {} moves, {} notes rewritten, {} links, {} tags, {} queries",
                 plan.moves().len(),
@@ -875,11 +1215,64 @@ fn main() {
             );
             row(&name, ns);
         }
+        for what in [
+            "folder move prepare",
+            "folder move longest step",
+            "folder move turns",
+            "folder rename prepare",
+            "folder rename longest step",
+        ] {
+            let name = format!("relocationSteps {n} notes {what}");
+            if !wanted(&name) {
+                continue;
+            }
+            let (files, index) = fx.relocation(n);
+            let moves = if what.contains("rename") {
+                moves_of(files, "Projekty", "Archiwum")
+            } else {
+                moves_of(files, "Projekty", "Archiwum/Projekty")
+            };
+            if what.ends_with("prepare") {
+                row(
+                    &name,
+                    measure(|| assert!(!RelocationPlanner::new(index, &moves).done())),
+                );
+                continue;
+            }
+            // One planner per run, 8 ms per step: the longest step (or the number of steps) of
+            // the median of seven runs. A count is printed ×1000 (the script's µs column shows it).
+            let mut results: Vec<f64> = (0..7)
+                .map(|_| {
+                    let mut planner = RelocationPlanner::new(index, &moves);
+                    let mut longest = 0f64;
+                    let mut turns = 0;
+                    loop {
+                        let t = Instant::now();
+                        let done =
+                            planner.step(index, &mut || t.elapsed() >= Duration::from_millis(8));
+                        longest = longest.max(t.elapsed().as_nanos() as f64);
+                        turns += 1;
+                        if done {
+                            break;
+                        }
+                    }
+                    assert!(!planner.plan().files().is_empty());
+                    if what.ends_with("turns") {
+                        f64::from(turns) * 1000.0
+                    } else {
+                        longest
+                    }
+                })
+                .collect();
+            results.sort_by(f64::total_cmp);
+            row(&name, results[3]);
+        }
         for what in ["warm", "after a save", "save"] {
             let name = format!("tagPageOpen {n} notes {what}");
             if !wanted(&name) {
                 continue;
             }
+            let (files, index) = fx.relocation(n);
             let page = "Projekty/Praca.md";
             let journal = files[0].path.clone();
             let original = index.content(&journal).expect("indexed").to_string();
@@ -914,10 +1307,42 @@ fn main() {
             if !wanted(&name) {
                 continue;
             }
+            let (_, index) = fx.relocation(n);
             let mut count = 0;
             let ns = measure(|| count = index.suggest_tags(prefix, 20).len());
             assert!(count > 0);
             row(&name, ns);
         }
+    }
+
+    // ---- the vault-wide lists ---------------------------------------------------------------------
+    for what in [
+        "tasks",
+        "tags",
+        "reminders",
+        "journals",
+        "missingPages",
+        "paths",
+        "graph",
+    ] {
+        let name = format!("lists 10000 notes {what}");
+        if !wanted(&name) {
+            continue;
+        }
+        let (_, index) = fx.index(10000);
+        let mut sink = 0usize;
+        let ns = measure(|| {
+            sink += match what {
+                "tasks" => index.tasks().len(),
+                "tags" => index.tags().len(),
+                "reminders" => index.reminders().len(),
+                "journals" => index.journals().len(),
+                "missingPages" => index.missing_pages().len(),
+                "paths" => index.paths().len(),
+                _ => index.graph(true, true).edges.len(),
+            };
+        });
+        std::hint::black_box(sink);
+        row(&name, ns);
     }
 }
