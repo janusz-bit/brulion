@@ -13,6 +13,8 @@
 //! | [`blockprops`] (`blockprops.h`) | [`set_block_property`], [`block_property_text`], [`is_block_property_key`] |
 //! | [`cloze`] (`cloze.h`) | [`ClozeSpan`], [`find_clozes`] |
 //! | [`encrypted`] (`encrypted.h`) | [`EncryptedSpan`], [`EncryptedVersion`], [`find_encrypted_fragments`], [`encrypted_fragment_at`], [`encrypted_fragment_text`], [`mask_encrypted_fragments`], [`replace_encrypted_fragments`], [`is_encrypted_note_path`] … |
+//! | [`frontmatter`] (`frontmatter.h`, `frontmatter_p.h`) | [`find_frontmatter`], [`parse_frontmatter`], [`parse_yaml`], [`stringify_yaml`], [`set_frontmatter_value`], [`remove_frontmatter_value`]; the YAML subset |
+//! | [`properties`] (`properties.h`) | [`match_property_line`], [`parse_property_value`], [`frontmatter_properties`], [`names_from`], [`frontmatter_get`], [`unique_case_insensitive`] |
 //!
 //! # Differences from the C++ (pinned by tests)
 //!
@@ -29,9 +31,11 @@
 pub mod blockprops;
 pub mod cloze;
 pub mod encrypted;
+pub mod frontmatter;
 pub mod journal;
 pub mod lines;
 pub mod math;
+pub mod properties;
 pub mod tasks;
 pub mod tokens;
 pub mod types;
@@ -45,8 +49,17 @@ pub use encrypted::{
     is_encrypted_note_path, is_valid_encrypted_hint, mask_encrypted_fragments,
     may_contain_encrypted, replace_encrypted_fragments,
 };
+pub use frontmatter::{
+    FrontmatterBlock, FrontmatterResult, find_frontmatter, parse_frontmatter, parse_yaml,
+    parse_yaml_with_keys, remove_frontmatter_value, set_frontmatter_value, stringify_frontmatter,
+    stringify_yaml,
+};
 pub use journal::{journal_date_from_link_target, journal_date_from_path, journal_path_for_date};
 pub use math::{MathSpan, find_math_spans};
+pub use properties::{
+    PropertyLine, frontmatter_get, frontmatter_properties, match_property_line, names_from,
+    parse_property_value, unique_case_insensitive,
+};
 pub use tasks::*;
 pub use tokens::{
     BlockIdMatch, LogseqTimestamp, Token, TokenKind, block_id_at_end, find_tokens,
