@@ -9,7 +9,8 @@ changes this document first.
 **Status:** started 2026-12-04 (the user: "rewrite the whole project in Rust", and Atrament resumed
 as `atrament-rs`): Phase 0 runs, and Phase 8 and the first modules' ports run beside it as pure
 crates (below, "Before the bridge"). Phase 0's foundation is built (below, "Phase 0 as built"):
-every binary links Rust and calls it at start, and crypto's SHA-2 is the first function in Rust.
+every binary links Rust and calls it at start, and crypto's SHA-2 is the first function in Rust;
+its gate holds but for the release itself (Progress).
 
 ## Decisions
 
@@ -376,7 +377,7 @@ These go into CLAUDE.md when Phase 0 lands:
 
 | Phase | Started | Done |
 |---|---|---|
-| 0 — foundation | 2026-12-04 | — |
+| 0 — foundation | 2026-12-04 | 2026-12-04, the gate but the release (branch `t3/rust-phase0-foundation`: every artifact's build calls Rust; `nix flake check`, CI's sanitizer job and the other workflows green; sizes and build times in docs/PERFORMANCE.md "Rust in every build"). The release that closes the gate is the coordinator's. |
 | 1 — leaves | — | — |
 | 2 — text, dates, calc, Markdown | — | — |
 | 3 — notebook on disk | — | — |
