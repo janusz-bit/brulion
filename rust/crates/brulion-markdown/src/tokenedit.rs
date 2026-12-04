@@ -11,10 +11,9 @@
 //!
 //! Across copies of a block (an item of a query result, a task of the Tasks view, a calendar
 //! entry: the block is in another file, its offsets there may differ) a token is named by a
-//! [`TokenRef`] — its kind, its value and which of the equal ones it is.
-//!
-//! Not here yet: `editBlockToken` and `setBlockToken` (the edits of a block in a whole file's
-//! text) need `BlockDocument` and follow with it.
+//! [`TokenRef`] — its kind, its value and which of the equal ones it is — and [`edit_block_token`]
+//! makes the edit in the file's text at the block's line, byte for byte everywhere else (CRLF
+//! too); [`set_block_token`] sets a block's first-line token there the same way.
 //!
 //! # Differences from the C++
 //!
@@ -35,6 +34,7 @@ use brulion_dates::{
 use brulion_util::paths;
 use brulion_util::unicode::eq_ignore_case;
 
+use crate::blockdocument::BlockDocument;
 use crate::inlines::extract_inline;
 use crate::journal::{journal_date_from_link_target, journal_path_for_date};
 use crate::lines::{is_space_or_tab, mask_inline_code};
@@ -42,7 +42,7 @@ use crate::tokens::{
     Token, TokenKind, block_id_at_end, find_tokens, format_reminder_token, priority_emoji,
     recurrence_of,
 };
-use crate::types::{LinkKind, Priority, VaultConfig};
+use crate::types::{BlockKind, LinkKind, Priority, VaultConfig};
 use crate::value::Value;
 
 // ---- helpers ------------------------------------------------------------------------------------
@@ -883,4 +883,160 @@ pub fn find_token_ref(body: &str, r: &TokenRef) -> Option<(usize, usize)> {
         .filter(|m| ref_matches(r, m))
         .nth(r.ordinal)
         .map(|m| (m.from, m.to))
+}
+
+// ---- edits of a block in a whole file's text ----------------------------------------------------
+
+/// The file's line `line` (lines split at '\n', a '\r' before it not part of the line) when it
+/// ends with `tail`: its range `[from, to)`.
+fn line_ending_with(content: &str, line: usize, tail: &str) -> Option<(usize, usize)> {
+    let mut from = 0;
+    for _ in 0..line {
+        from += content[from..].find('\n')? + 1;
+    }
+    let mut to = content[from..]
+        .find('\n')
+        .map_or(content.len(), |p| from + p);
+    if to > from && content.as_bytes()[to - 1] == b'\r' {
+        to -= 1;
+    }
+    content[from..to].ends_with(tail).then_some((from, to))
+}
+
+/// The block on `line` of `doc` when tokens are its text (list items, paragraphs, headings,
+/// quotes and callouts — not code, tables, HTML, frontmatter or a fence inside a list item).
+fn token_block_at(doc: &BlockDocument, line: usize) -> Option<usize> {
+    let i = doc.index_at_line(line)?;
+    let e = doc.at(i);
+    let text = matches!(
+        e.kind,
+        BlockKind::ListItem
+            | BlockKind::Paragraph
+            | BlockKind::Heading
+            | BlockKind::Quote
+            | BlockKind::Callout
+    );
+    (text && e.lang.is_empty()).then_some(i)
+}
+
+/// `content` with block `i` of `doc` (parsed from it) given the body `edited`, written into the
+/// file line by line as it stands — indentation, markers and line endings untouched: one changed
+/// line of the body (only its changed run replaced), or one line below the first removed (a token
+/// alone on it, [`replace_token_range`]) — the file's line goes with its line ending.
+fn with_edited_body(content: &str, doc: &mut BlockDocument, i: usize, edited: &str) -> String {
+    let body = doc.at(i).body.clone();
+    if edited == body {
+        return content.to_string();
+    }
+    let old_lines: Vec<&str> = body.split('\n').collect();
+    let new_lines: Vec<&str> = edited.split('\n').collect();
+    // The body's first changed line.
+    let mut k = 0;
+    while k < old_lines.len() && k < new_lines.len() && old_lines[k] == new_lines[k] {
+        k += 1;
+    }
+    let line_changed = old_lines.len() == new_lines.len()
+        && k < old_lines.len()
+        && old_lines[k + 1..] == new_lines[k + 1..];
+    let line_removed =
+        new_lines.len() + 1 == old_lines.len() && k > 0 && old_lines[k + 1..] == new_lines[k..];
+    // The file's line of that body line: it ends with it (cannot fail for tokens; kept safe).
+    let span = if line_changed || line_removed {
+        line_ending_with(content, doc.at(i).line + k, old_lines[k])
+    } else {
+        None
+    };
+    if let Some((_, end)) = span
+        && line_changed
+    {
+        let (before, after) = (old_lines[k].as_bytes(), new_lines[k].as_bytes());
+        let mut p = 0;
+        while p < before.len() && p < after.len() && before[p] == after[p] {
+            p += 1;
+        }
+        // (Equal bytes before `p`: a boundary of one line is one of the other.)
+        while !old_lines[k].is_char_boundary(p) {
+            p -= 1;
+        }
+        let mut q = 0;
+        while q < before.len() - p
+            && q < after.len() - p
+            && before[before.len() - 1 - q] == after[after.len() - 1 - q]
+        {
+            q += 1;
+        }
+        while !old_lines[k].is_char_boundary(before.len() - q) {
+            q -= 1;
+        }
+        let at = end - before.len() + p;
+        return format!(
+            "{}{}{}",
+            &content[..at],
+            &new_lines[k][p..after.len() - q],
+            &content[at + before.len() - p - q..]
+        );
+    }
+    if let Some((start, end)) = span {
+        // A line removed.
+        if let Some(nl) = content[end..].find('\n') {
+            return format!("{}{}", &content[..start], &content[end + nl + 1..]);
+        }
+        // The file's last line, without a line ending: the one before it goes instead.
+        let mut prev = start.saturating_sub(1); // the previous line's '\n'
+        if prev > 0 && content.as_bytes()[prev - 1] == b'\r' {
+            prev -= 1;
+        }
+        return content[..prev].to_string();
+    }
+    // Not one line of the file as it stands (cannot happen for tokens; kept safe): the block's
+    // body as the editor writes it.
+    doc.set_body(i, edited);
+    doc.text()
+}
+
+/// [`apply_token_action`] on the token `r` names in the block on `line` (0-based) of a whole
+/// file's `content`. Only the edited line changes, byte for byte apart from the token (its line
+/// ending, indentation and every other line kept); a line the token stood alone on goes as a
+/// whole. `content` unchanged when the line holds no block, the block has no such token or the
+/// action changes nothing.
+pub fn edit_block_token(
+    content: &str,
+    line: usize,
+    r: &TokenRef,
+    action: &str,
+    a: &Value,
+    b: &Value,
+    context: &TokenEditContext,
+) -> String {
+    let mut doc = BlockDocument::new(content);
+    let Some(i) = token_block_at(&doc, line) else {
+        return content.to_string();
+    };
+    let body = doc.at(i).body.clone();
+    let Some((from, to)) = find_token_ref(&body, r) else {
+        return content.to_string();
+    };
+    let edited = apply_token_action(&body, from, to, action, a, b, context);
+    with_edited_body(content, &mut doc, i, &edited)
+}
+
+/// [`set_first_line_token`] on the block on `line` (0-based) of a whole file's `content`: the
+/// first token of `kind` on the block's first line replaced by `token` (removed when it is empty),
+/// or `token` appended to that line (before a trailing block id) — always appended with `append`
+/// (another reminder). Written like [`edit_block_token`]: only that line's changed run, everything
+/// else byte for byte. `content` unchanged when the line holds no block whose text has tokens
+/// (code, a table, …) or nothing changes.
+pub fn set_block_token(
+    content: &str,
+    line: usize,
+    kind: TokenKind,
+    token: &str,
+    append: bool,
+) -> String {
+    let mut doc = BlockDocument::new(content);
+    let Some(i) = token_block_at(&doc, line) else {
+        return content.to_string();
+    };
+    let edited = set_first_line_token(&doc.at(i).body, kind, token, append);
+    with_edited_body(content, &mut doc, i, &edited)
 }

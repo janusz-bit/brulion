@@ -38,6 +38,9 @@
 //! | [`blockclipboard`] (`blockclipboard.h`: `stripInlineMarkup` only) | [`strip_inline_markup`] |
 //! | [`notemode`] (`notemode.h`) | [`NoteModeSource`], [`ResolvedNoteMode`], [`resolve_note_mode`], [`frontmatter_note_mode`], [`heuristic_note_mode`], [`set_note_mode_key`], [`with_note_mode_choice`], [`note_mode_name`], [`parse_note_mode`], [`NOTE_MODE_KEY`] |
 //! | [`pageprops`] (`pageprops.h`) | [`PropertyType`], [`PropertySource`], [`infer_property_type`], [`property_value_texts`], [`read_page_properties`] → [`PageProperties`] / [`PageProperty`] / [`PagePropertyBlock`], the verified edits [`set_page_property`], [`add_page_property`], [`remove_page_property`], [`rename_page_property`], [`add_page_list_item`], [`remove_page_list_item`] → [`PropertyEditResult`], [`page_list_items`], [`convert_property_value`], [`parse_number_input`], [`check_property_key`], [`clean_list_item`], the names |
+//! | [`tokenedit`] (`tokenedit.h`) | [`replace_token_range`], [`set_first_line_token`], [`token_at`], [`date_token_at`], [`set_token_date`], [`set_reminder_alarm`], [`shifted_spec`], [`recurrence_prefix`], [`set_recurrence_at`], [`set_block_recurrence`], [`block_recurrence`], [`block_priority`], [`priority_name`], [`set_priority_at`], [`set_block_priority`], [`journal_link_at`], [`set_journal_link_date`], [`apply_token_action`], [`TokenRef`], [`token_ref_at`], [`find_token_ref`], [`edit_block_token`], [`set_block_token`] |
+//! | [`blockdocument`] (`blockdocument.h`; not `toggleTask` / `setTaskStatus` / `ensureBlockId`: they need `edit.h`) | [`BlockDocument`], [`BlockEntry`], [`EditResult`], [`BlockChange`], [`RowRange`], [`BlankBlock`], [`BlockIdResult`], [`Version`], [`Delta`], [`Locator`], [`fenced_code`] |
+//! | [`blockclipboard`] (`blockclipboard.h`) | [`top_rows`], [`blocks_markdown`], [`blocks_plain_text`] with [`PlainTextOptions`], [`strip_inline_markup`], [`without_block_ids`], [`block_ids_of`] |
 //!
 //! # Differences from the C++ (pinned by tests)
 //!
@@ -55,6 +58,7 @@
 #![forbid(unsafe_code)]
 
 pub mod blockclipboard;
+pub mod blockdocument;
 pub mod blockprops;
 pub mod cloze;
 pub mod edit;
@@ -87,7 +91,14 @@ pub mod tokens;
 pub mod types;
 pub mod value;
 
-pub use blockclipboard::strip_inline_markup;
+pub use blockclipboard::{
+    PlainTextOptions, block_ids_of, blocks_markdown, blocks_plain_text, strip_inline_markup,
+    top_rows, without_block_ids,
+};
+pub use blockdocument::{
+    BlankBlock, BlockChange, BlockChangeType, BlockDocument, BlockEntry, BlockIdResult, Delta,
+    EditResult, Locator, RowRange, Version, fenced_code,
+};
 pub use blockprops::{block_property_text, is_block_property_key, set_block_property};
 pub use cloze::{ClozeSpan, find_clozes};
 pub use edit::{
@@ -172,10 +183,11 @@ pub use taskdeps::{
 pub use tasks::*;
 pub use tokenedit::{
     JournalLinkMatch, TokenEditContext, TokenRef, apply_token_action, block_priority,
-    block_recurrence, date_token_at, find_first_line_token, find_token_ref, journal_link_at,
-    priority_from_name, priority_name, recurrence_prefix, replace_token_range, set_block_priority,
-    set_block_recurrence, set_first_line_token, set_journal_link_date, set_priority_at,
-    set_recurrence_at, set_reminder_alarm, set_token_date, shifted_spec, token_at, token_ref_at,
+    block_recurrence, date_token_at, edit_block_token, find_first_line_token, find_token_ref,
+    journal_link_at, priority_from_name, priority_name, recurrence_prefix, replace_token_range,
+    set_block_priority, set_block_recurrence, set_block_token, set_first_line_token,
+    set_journal_link_date, set_priority_at, set_recurrence_at, set_reminder_alarm, set_token_date,
+    shifted_spec, token_at, token_ref_at,
 };
 pub use tokens::{
     BlockIdMatch, LogseqTimestamp, Token, TokenKind, block_id_at_end, find_tokens,

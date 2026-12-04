@@ -1,19 +1,16 @@
 //! Port of `tests/core/markdown/tst_markdown_tokenedit.cpp`: token edits of the token menus on a
 //! chip's range and TokenRefs across copies of a block. Carries actions (+ _data),
 //! blockRuleAndPriority (+ _data), journalFormats, tokenAtRanges, refs (+ _data), refDefaultTime,
-//! removeTokenRange (+ _data); `shifted_spec_edges` and `ranges_inside_a_character` (Rust only)
-//! pin the known differences.
-//!
-//! Left for the `BlockDocument` port (`editBlockToken` / `setBlockToken`):
-//! editBlockTokenInFiles (+ _data), setBlockTokenInFiles (+ _data).
+//! removeTokenRange (+ _data), editBlockTokenInFiles (+ _data), setBlockTokenInFiles (+ _data);
+//! `shifted_spec_edges` and `ranges_inside_a_character` (Rust only) pin the known differences.
 
 use std::collections::BTreeMap;
 
 use brulion_dates::{Date, DateSpec, Time};
 use brulion_markdown::{
     Priority, TokenEditContext, TokenKind, TokenRef, Value, apply_token_action, block_priority,
-    block_recurrence, find_token_ref, journal_link_at, priority_name, replace_token_range,
-    set_token_date, shifted_spec, token_at, token_ref_at,
+    block_recurrence, edit_block_token, find_token_ref, journal_link_at, priority_name,
+    replace_token_range, set_block_token, set_token_date, shifted_spec, token_at, token_ref_at,
 };
 
 /// The range of the first occurrence of `token` in `body` (the chip's range in the tests).
@@ -874,4 +871,291 @@ fn masked_rule_text() {
     let r = token_ref_at(body, from, to).expect("a rule");
     assert_eq!(r.value, format!("co tydzień {} tam", " ".repeat(6)));
     assert_eq!(find_token_ref(body, &r), Some((from, to)));
+}
+
+#[test]
+fn edit_block_token_in_files() {
+    let page = "---\r\ntytuł: Plan\r\n---\r\n# Plan\r\n\r\n- [ ] Zapłacić za żłobek 📅 2026-10-20\r\n    ⏰ 2026-10-19 09:00\r\n  - [ ] Dziecko: ⏫ zabrać kurtkę\r\n";
+    let code = "```\n- [ ] w kodzie 📅 2026-10-20\n```\n- [ ] na zewnątrz 📅 2026-10-20\n";
+    // (name, content, line, kind, value, action, a, expected)
+    type Row<'a> = (
+        &'a str,
+        &'a str,
+        usize,
+        TokenKind,
+        &'a str,
+        &'a str,
+        Value,
+        String,
+    );
+    let rows: Vec<Row> = vec![
+        (
+            "crlf due",
+            page,
+            5,
+            TokenKind::Due,
+            "2026-10-20",
+            "move",
+            Value::Int(1),
+            page.replace("📅 2026-10-20", "📅 2026-10-28"),
+        ),
+        (
+            "continuation line, odd indentation",
+            page,
+            5,
+            TokenKind::Reminder,
+            "2026-10-19 09:00",
+            "alarm",
+            Value::Bool(true),
+            page.replace("⏰ 2026-10-19", "⏰! 2026-10-19"),
+        ),
+        // A token alone on its line goes with the line (no blank line left in the block).
+        (
+            "line inside the block",
+            page,
+            6,
+            TokenKind::Reminder,
+            "2026-10-19 09:00",
+            "remove",
+            Value::Null,
+            page.replace("    ⏰ 2026-10-19 09:00\r\n", ""),
+        ),
+        (
+            "alone on a line, the next item stays tight",
+            "- [ ] a\n  📅 2026-10-20\n- b\n",
+            0,
+            TokenKind::Due,
+            "2026-10-20",
+            "remove",
+            Value::Null,
+            "- [ ] a\n- b\n".into(),
+        ),
+        (
+            "alone on a line, text below it",
+            "- [ ] zażółć\n  📅 2026-10-20\n  dalszy tekst\n",
+            0,
+            TokenKind::Due,
+            "2026-10-20",
+            "remove",
+            Value::Null,
+            "- [ ] zażółć\n  dalszy tekst\n".into(),
+        ),
+        (
+            "alone on the file's last line, no line ending",
+            "- [ ] gęś\r\n  ⏰ 2026-10-19 09:00",
+            1,
+            TokenKind::Reminder,
+            "2026-10-19 09:00",
+            "remove",
+            Value::Null,
+            "- [ ] gęś".into(),
+        ),
+        (
+            "beside text on its line: only the token",
+            "- [ ] a\n  notatka 📅 2026-10-20\n",
+            0,
+            TokenKind::Due,
+            "2026-10-20",
+            "remove",
+            Value::Null,
+            "- [ ] a\n  notatka\n".into(),
+        ),
+        (
+            "on the first line: the item stays",
+            "- 📅 2026-10-20\n- b\n",
+            0,
+            TokenKind::Due,
+            "2026-10-20",
+            "remove",
+            Value::Null,
+            "- \n- b\n".into(),
+        ),
+        (
+            "child",
+            page,
+            7,
+            TokenKind::Priority,
+            "high",
+            "priority",
+            Value::from("low"),
+            page.replace("⏫", "🔽"),
+        ),
+        (
+            "token gone",
+            page,
+            7,
+            TokenKind::Due,
+            "2026-10-20",
+            "move",
+            Value::Int(1),
+            page.into(),
+        ),
+        (
+            "frontmatter line",
+            page,
+            1,
+            TokenKind::Due,
+            "2026-10-20",
+            "move",
+            Value::Int(1),
+            page.into(),
+        ),
+        (
+            "out of range",
+            page,
+            99,
+            TokenKind::Due,
+            "2026-10-20",
+            "move",
+            Value::Int(1),
+            page.into(),
+        ),
+        (
+            "code fence",
+            code,
+            1,
+            TokenKind::Due,
+            "2026-10-20",
+            "move",
+            Value::Int(1),
+            code.into(),
+        ),
+        (
+            "after the fence",
+            code,
+            3,
+            TokenKind::Due,
+            "2026-10-20",
+            "move",
+            Value::Int(1),
+            "```\n- [ ] w kodzie 📅 2026-10-20\n```\n- [ ] na zewnątrz 📅 2026-10-28\n".into(),
+        ),
+        (
+            "quote without final newline",
+            "> cytat 🔁 co tydzień",
+            0,
+            TokenKind::Recurrence,
+            "every week",
+            "recurrence",
+            Value::from("every day"),
+            "> cytat 🔁 every day".into(),
+        ),
+        (
+            "bom",
+            "\u{FEFF}- [ ] zadanie 📅 2026-10-20\n",
+            0,
+            TokenKind::Due,
+            "2026-10-20",
+            "set",
+            Value::from("2026-11-01"),
+            "\u{FEFF}- [ ] zadanie 📅 2026-11-01\n".into(),
+        ),
+    ];
+    for (name, content, line, kind, value, action, a, expected) in rows {
+        let r = TokenRef {
+            kind,
+            value: value.to_string(),
+            ordinal: 0,
+            default_time: None,
+        };
+        assert_eq!(
+            edit_block_token(content, line, &r, action, &a, &Value::Null, &context()),
+            expected,
+            "row {name}"
+        );
+    }
+}
+
+#[test]
+fn set_block_token_in_files() {
+    let page = "---\r\ntytuł: Zakupy\r\n---\r\n- [ ] Kupić żółty ser ^ser01\r\n    notatka: w Biedronce\r\n\t- [/] Zadzwonić do pani Łucji\r\n";
+    let rows: Vec<(&str, &str, usize, TokenKind, &str, String)> = vec![
+        (
+            "added before the block id, CRLF kept",
+            page,
+            3,
+            TokenKind::Due,
+            "📅 2026-11-11",
+            page.replace("ser ^ser01", "ser 📅 2026-11-11 ^ser01"),
+        ),
+        (
+            "child with a tab",
+            page,
+            5,
+            TokenKind::Scheduled,
+            "⏳ 2026-11-12",
+            page.replace("Łucji", "Łucji ⏳ 2026-11-12"),
+        ),
+        (
+            "replaced",
+            "- [ ] gęś 📅 2026-10-20 #dom\n- b\n",
+            0,
+            TokenKind::Due,
+            "📅 2026-11-11",
+            "- [ ] gęś 📅 2026-11-11 #dom\n- b\n".into(),
+        ),
+        (
+            "removed",
+            "- [ ] gęś 📅 2026-10-20\n",
+            0,
+            TokenKind::Due,
+            "",
+            "- [ ] gęś\n".into(),
+        ),
+        (
+            "in inline code: not a token, one added",
+            "- [ ] `📅 2026-10-20`",
+            0,
+            TokenKind::Due,
+            "📅 2026-11-11",
+            "- [ ] `📅 2026-10-20` 📅 2026-11-11".into(),
+        ),
+        (
+            "continuation line: the block's first line",
+            page,
+            4,
+            TokenKind::Due,
+            "📅 2026-11-11",
+            page.replace("ser ^ser01", "ser 📅 2026-11-11 ^ser01"),
+        ),
+        (
+            "frontmatter line",
+            page,
+            1,
+            TokenKind::Due,
+            "📅 2026-11-11",
+            page.into(),
+        ),
+        (
+            "code block",
+            "```\nkod\n```\n",
+            1,
+            TokenKind::Due,
+            "📅 2026-11-11",
+            "```\nkod\n```\n".into(),
+        ),
+        (
+            "past the end",
+            page,
+            40,
+            TokenKind::Due,
+            "📅 2026-11-11",
+            page.into(),
+        ),
+        (
+            "same token: unchanged",
+            "- [ ] a 📅 2026-11-11\n",
+            0,
+            TokenKind::Due,
+            "📅 2026-11-11",
+            "- [ ] a 📅 2026-11-11\n".into(),
+        ),
+    ];
+    for (name, content, line, kind, token, expected) in rows {
+        assert_eq!(
+            set_block_token(content, line, kind, token, false),
+            expected,
+            "row {name}"
+        );
+    }
 }
