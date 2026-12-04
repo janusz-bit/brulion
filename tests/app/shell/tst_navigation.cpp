@@ -573,6 +573,30 @@ private Q_SLOTS:
         QCOMPARE(app->currentRoute().value(u"path"_s).toString(), u"Przypomnienia.md"_s);
     }
 
+    // A conversation's notification (its click, the toast's Open): an agent's thread of a project
+    // opens in Code mode (docs/CODE.md), any other conversation in the AI chat.
+    void notificationOpensThreadInCodeMode()
+    {
+        auto app = openApp(u"powiadomienia-wątków"_s);
+        const QString folder = m_tmp.filePath(u"Projekt żółwia"_s);
+        QVERIFY(QDir().mkpath(folder));
+        const QString id = app->workspace()->projects()->add(folder);
+        QVERIFY(!id.isEmpty());
+        const QString thread = u"AI/2026-12-04 Popraw dodawanie.md"_s;
+        const QString talk = u"AI/2026-12-04 Zakupy.md"_s;
+        app->workspace()->writeFile(thread, u"---\ntasks: ignore\npartner: nikt/rozmowa\nproject: "_s + id
+                                                + u"\n---\n- 🧑 Popraw dodawanie\n- 🤖 Gotowe: add dodaje.\n"_s);
+        app->workspace()->writeFile(talk, u"---\ntasks: ignore\n---\n- 🧑 Co kupić?\n- 🤖 Mleko i chleb.\n"_s);
+        app->openNotification(thread, -1);
+        QCOMPARE(app->currentRoute().value(u"view"_s).toString(), u"code"_s);
+        QCOMPARE(app->currentRoute().value(u"path"_s).toString(), thread);
+        QCOMPARE(app->settings()->appMode(), u"code"_s);
+        app->openNotification(talk, -1);
+        QCOMPARE(app->currentRoute().value(u"view"_s).toString(), u"chat"_s);
+        QCOMPARE(app->currentRoute().value(u"path"_s).toString(), talk);
+        QCOMPARE(app->settings()->appMode(), u"notes"_s);
+    }
+
     void demoVaultOpensTheGuide_data()
     {
         QTest::addColumn<QStringList>("args");

@@ -1419,13 +1419,19 @@ void AppController::applyPendingNotification()
     // An event's reminder (a VALARM of a calendar): its day in the calendar.
     if (!docs && path.startsWith(caldav::EventNotificationPrefix))
         navigate(QVariantMap{{u"view"_s, u"calendar"_s}, {u"date"_s, path.mid(caldav::EventNotificationPrefix.size())}});
-    // An AI chat's notification: its conversation in the chat.
+    // An AI chat's notification: its conversation in the chat, an agent's thread in Code mode.
     else if (!docs && m_workspace->chats()->isConversation(path))
-        navigate(QVariantMap{{u"view"_s, u"chat"_s}, {u"path"_s, path}});
+        navigate(conversationRoute(path));
     else if (!docs && m_workspace->exists(path))
         openPage(path, line);
     else if (back.isEmpty()) // else openRecentVault() said that its folder is gone
         toast(tr("The note of this reminder no longer exists."), u"warning"_s);
+}
+
+QVariantMap AppController::conversationRoute(const QString &path) const
+{
+    const bool thread = !m_workspace->chats()->threadPlace(path).value(u"project"_s).toString().isEmpty();
+    return {{u"view"_s, thread ? u"code"_s : u"chat"_s}, {u"path"_s, path}};
 }
 
 void AppController::onPathRenamed(const QString &oldPath, const QString &newPath)
@@ -2744,7 +2750,7 @@ void AppController::hostToastActionTriggered(int hostId)
         return;
     }
     if (m_chatToasts.contains(id)) {
-        navigate(QVariantMap{{u"view"_s, u"chat"_s}, {u"path"_s, m_chatToasts.take(id)}});
+        navigate(conversationRoute(m_chatToasts.take(id)));
         return;
     }
     if (m_openToasts.contains(id)) {
