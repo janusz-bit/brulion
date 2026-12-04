@@ -1,0 +1,46 @@
+{
+  "app": "brulion",
+  "variant": "desktop-dark-new",
+  "scenario": "agent-switch",
+  "title": "Agent thread: switch to the other thread (\"Explain the converter\") and back",
+  "started": "2026-12-04T10:28:44.141Z",
+  "status": "ok",
+  "steps": [
+    {
+      "n": 1,
+      "kind": "click",
+      "what": "the thread \"Explain the converter\" in the sidebar",
+      "at": 27627
+    },
+    {
+      "n": 2,
+      "kind": "click",
+      "what": "the thread \"Add tablespoons…\" in the sidebar",
+      "at": 28636
+    }
+  ],
+  "shots": [
+    {
+      "file": "01-other-thread.png",
+      "name": "other-thread",
+      "afterStep": 1,
+      "at": 28585
+    },
+    {
+      "file": "02-back.png",
+      "name": "back",
+      "afterStep": 2,
+      "at": 29552
+    }
+  ],
+  "timings": {},
+  "notes": [],
+  "counts": {
+    "clicks": 2,
+    "keys": 0,
+    "typed": 0,
+    "chars": 0,
+    "actions": 2
+  },
+  "durationMs": 29603
+}

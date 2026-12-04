@@ -1,0 +1,116 @@
+[
+  {
+    "scenario": "agent-approve",
+    "scores": {
+      "A": {"hierarchy": 7, "consistency": 6, "clarity": 5, "navigation": 7, "efficiency": 9,
+            "feedback": 8, "accessibility": 6, "aesthetics": 5, "onboarding": null, "mobile": null},
+      "B": {"hierarchy": 6, "consistency": 8, "clarity": 8, "navigation": 8, "efficiency": 7,
+            "feedback": 8, "accessibility": 4, "aesthetics": 8, "onboarding": null, "mobile": null}
+    },
+    "reasons": {
+      "A": "Strongest: the request is a bordered card with three real buttons (a filled 'Allow once', 'Always allow', 'Reject') and an 'Approve' badge in the sidebar, so the one action is unmissable (01). Weakest: the request is raw JSON, the user's bubble runs under the right panel ('the tests' covered by 'main'), the composer collides with the Commit bar, and the same thread appears twice in the sidebar under two names.",
+      "B": "Strongest: a calm, legible timeline (reasoning line, 'Tasks 2/3 · Run the tests', the running command) with an amber 'Waiting for approval' state, an 'Approval' badge in the sidebar and a composer hint that typing declines and redirects (01). Weakest: the blocking action is a tiny inline text link ('Decline · Approve · More', about 12 px, well under a 24 px target), the least prominent element on the screen."
+    },
+    "best": "B",
+    "worst_problems": [
+      {"app": "B", "screen": "agent-approve-B-01.png", "problem": "Approve, Decline and More are small inline text links on the command's line; the action the agent is blocked on is visually the weakest thing on screen and a poor click target.", "fix": "Show an approval bar or card with real buttons (primary 'Approve once', 'Always', 'Decline') above the composer, at least 32 px high, with their keyboard shortcuts."},
+      {"app": "A", "screen": "agent-approve-A-01.png", "problem": "Layout overlap: the user's message bubble extends under the right panel ('the tests' hidden by the 'main' branch label), and the composer and 'Local' row collide with the Commit… bar.", "fix": "Constrain the chat column (bubbles, composer, footer) to the width left of the side panel and keep the commit bar inside the panel."},
+      {"app": "A", "screen": "agent-approve-A-01.png", "problem": "The permission request is shown as raw JSON ({\"command\": …, \"description\": …}).", "fix": "Render it as 'Run the unit tests' with the command on a monospace line; keep the raw payload behind a details toggle."}
+    ]
+  },
+  {
+    "scenario": "agent-diff",
+    "scores": {
+      "A": {"hierarchy": 8, "consistency": 8, "clarity": 7, "navigation": 7, "efficiency": 6,
+            "feedback": 8, "accessibility": 6, "aesthetics": 8, "onboarding": null, "mobile": null},
+      "B": {"hierarchy": 6, "consistency": 5, "clarity": 7, "navigation": 8, "efficiency": 9,
+            "feedback": 7, "accessibility": 5, "aesthetics": 4, "onboarding": null, "mobile": null}
+    },
+    "reasons": {
+      "A": "Strongest: the final diff (03) is clean and syntax-highlighted with a green marker on the added line, +1 −0 counts, and the chat beside it keeps a well-typeset answer with a real table and code block. Weakest: it takes two clicks because the only changed file opens collapsed (02), and the diff toolbar is a row of about ten tiny unlabelled icons.",
+      "B": "Strongest: one click in an already-open Changes panel gives a full hunk with old and new line numbers, per-hunk Stage and Revert, and a back arrow (02). Weakest: the panel overlaps the chat (the composer's send button and the branch label are hidden, 'main' overlaps 'Revert to before Turn 1…', the user's bubble is cut), the diff has no syntax colours, and the answer mixes a serif body, a boxed table and an unformatted code sample."
+    },
+    "best": "A",
+    "worst_problems": [
+      {"app": "B", "screen": "agent-diff-B-02.png", "problem": "The diff panel sits on top of the chat column: the send button is covered, the 'main' label overlaps 'Revert to before Turn 1…', and the user's message text runs under the panel.", "fix": "Lay the chat column and the side panel out side by side (no overlap) and move the commit and revert actions fully inside the panel."},
+      {"app": "A", "screen": "agent-diff-A-02.png", "problem": "With a single changed file the diff opens collapsed, so seeing any change needs a second click.", "fix": "Expand files automatically when the change set is small (for example up to 3 files or 200 lines)."},
+      {"app": "A", "screen": "agent-diff-A-03.png", "problem": "The diff header has about ten 16 px icon-only buttons (refresh, collapse, unified/split, wrap, whitespace, …) with low contrast and no labels.", "fix": "Keep the 2–3 common toggles visible with labels or tooltips and move the rest into an overflow menu; make the targets at least 24 px."}
+    ]
+  },
+  {
+    "scenario": "agent-switch",
+    "scores": {
+      "A": {"hierarchy": 7, "consistency": 6, "clarity": 7, "navigation": 9, "efficiency": 9,
+            "feedback": 8, "accessibility": 6, "aesthetics": 5, "onboarding": null, "mobile": null},
+      "B": {"hierarchy": 8, "consistency": 8, "clarity": 8, "navigation": 8, "efficiency": 9,
+            "feedback": 7, "accessibility": 6, "aesthetics": 8, "onboarding": null, "mobile": null}
+    },
+    "reasons": {
+      "A": "Strongest: wayfinding is excellent — a large title and breadcrumb change with the thread, the sidebar row is highlighted with its time, and the Changes panel gives an explanatory empty state 'No changes in this turn' (01). Weakest: the same overlap glitch on both screens (the bubble 'Explain the converter' is cut by the panel's 'main', the composer runs under the Commit bar), and Commit… is still offered on a thread that changed nothing.",
+      "B": "Strongest: switching is clean and the app remembers per-thread layout — coming back restores the open diff panel (02); selection, breadcrumb and composer are tidy with no glitches. Weakest: both sidebar rows read 'now' with the same metadata, so recency does not tell the threads apart, and secondary text (nixos, now) is small and dim."
+    },
+    "best": "B",
+    "worst_problems": [
+      {"app": "A", "screen": "agent-switch-A-01.png", "problem": "The user's bubble 'Explain the converter' is overlapped by the right panel's branch label, and the composer extends beneath the Commit… / Revert bar.", "fix": "Constrain the conversation column and composer to the area left of the side panel."},
+      {"app": "A", "screen": "agent-switch-A-01.png", "problem": "Sidebar titles are truncated to 'Explain the con…' / 'Add tablespoon…' because the timestamps take the row's room.", "fix": "Give titles priority (two lines, or the time in a smaller second line) so threads are identifiable."},
+      {"app": "B", "screen": "agent-switch-B-01.png", "problem": "Both threads show 'now' and identical metadata in the sidebar, so the list gives no cue which thread is which beyond the title.", "fix": "Show relative time with minutes ('2 min', '1 h') and the thread's state (done, waiting, changed files) on the row."}
+    ]
+  },
+  {
+    "scenario": "agent-stream",
+    "scores": {
+      "A": {"hierarchy": 9, "consistency": 8, "clarity": 8, "navigation": 7, "efficiency": 8,
+            "feedback": 9, "accessibility": 6, "aesthetics": 8, "onboarding": null, "mobile": null},
+      "B": {"hierarchy": 6, "consistency": 5, "clarity": 5, "navigation": 6, "efficiency": 6,
+            "feedback": 5, "accessibility": 5, "aesthetics": 5, "onboarding": null, "mobile": null}
+    },
+    "reasons": {
+      "A": "Strongest: every phase is legible without a click — 'Working for 7s', the reasoning line, plan progress 'Tasks 2/3' → '3/3', the running command, a tool summary, then the answer streaming under a heading and finishing with a clean table and code block (01–03). Weakest: while working, the selected thread jumps from the top of the sidebar to a 'Working' group at the bottom, and the timeline's grey meta text is low in contrast.",
+      "B": "Strongest: the approval card while working is prominent and the finished answer is complete with its summary line 'Worked for 17 s · Read 1 file · edited 1 file · ran 1 command' (03). Weakest: the plan is never shown, tool calls stay collapsed into one line (placed below the streaming answer in 02), and the Changes panel says 'No changes in this turn' while the timeline says a file was edited (01); the thread also appears twice in the sidebar under two names."
+    },
+    "best": "A",
+    "worst_problems": [
+      {"app": "B", "screen": "agent-stream-B-01.png", "problem": "The Changes panel shows 'No changes in this turn — the files are as they were' while the turn's summary says 'edited 1 file' — misleading state.", "fix": "Refresh the turn's change list as edit tool calls complete, or show 'Turn in progress…' instead of the empty state until the turn ends."},
+      {"app": "B", "screen": "agent-stream-B-02.png", "problem": "No plan is visible and the tool calls are folded into one summary line that sits below the streaming answer; the 'Thoughts' line is dim italic.", "fix": "Show the plan as steps with progress and the current tool call expanded above the answer while the turn runs; collapse them only when it finishes."},
+      {"app": "A", "screen": "agent-stream-A-02.png", "problem": "The thread being viewed moves from the top of the sidebar into a 'Working' group at the bottom, so the selected row jumps away.", "fix": "Keep rows in place and mark the running one with a status chip, or put the Working group at the top of the list."}
+    ]
+  },
+  {
+    "scenario": "agent-start",
+    "scores": {
+      "A": {"hierarchy": 7, "consistency": 6, "clarity": 7, "navigation": 7, "efficiency": 7,
+            "feedback": 7, "accessibility": 6, "aesthetics": 6, "onboarding": null, "mobile": null},
+      "B": {"hierarchy": 9, "consistency": 8, "clarity": 8, "navigation": 8, "efficiency": 7,
+            "feedback": 7, "accessibility": 6, "aesthetics": 9, "onboarding": null, "mobile": null}
+    },
+    "reasons": {
+      "A": "Strongest: the new thread's empty state explains what the agent does and where changes show, offers suggestion chips, and the composer defaults to the safe 'Ask first' (04). Weakest: 'Agents' first lands on a notes assistant ('Ask about your notes', 02) before the small '+' beside pantry; the composer runs under the right panel, 'Publish…' overlaps the branch label, and the right panel's 'No changes' is noise on an empty thread.",
+      "B": "Strongest: one click gives a focused, centred 'What should we build in pantry?' with the composer right under it and a send button that turns blue once text is in (02–03) — clean and inviting. Weakest: the thread starts in 'Full access', shown only as tiny low-contrast text under the composer, and switching to Supervised took two extra clicks; the side card reads 'Changes Uncommitted +0 −0'."
+    },
+    "best": "B",
+    "worst_problems": [
+      {"app": "B", "screen": "agent-start-B-02.png", "problem": "New threads default to 'Full access'; the access mode is tiny grey text under the composer and making it Supervised costs two extra clicks.", "fix": "Default to supervised (or remember the last choice) and show the access mode as a visible chip inside the composer."},
+      {"app": "A", "screen": "agent-start-A-02.png", "problem": "Clicking Agents opens a notes-assistant conversation, not the projects' threads; the way to a new project thread is a small '+' on the pantry row.", "fix": "Open the last agent thread or a project picker, and give each project a visible 'New thread' button."},
+      {"app": "A", "screen": "agent-start-A-04.png", "problem": "The composer extends under the Changes panel and the 'Publish…' button overlaps the branch label; the empty state is centred across the overlap.", "fix": "Lay out the conversation column strictly left of the side panel and keep footer actions inside their own column."}
+    ]
+  },
+  {
+    "scenario": "agent-terminal",
+    "scores": {
+      "A": {"hierarchy": 7, "consistency": 7, "clarity": 7, "navigation": 8, "efficiency": 9,
+            "feedback": 6, "accessibility": 5, "aesthetics": 6, "onboarding": null, "mobile": null},
+      "B": {"hierarchy": 7, "consistency": 8, "clarity": 8, "navigation": 7, "efficiency": 9,
+            "feedback": 8, "accessibility": 6, "aesthetics": 8, "onboarding": null, "mobile": null}
+    },
+    "reasons": {
+      "A": "Strongest: Ctrl+J opens a terminal with a named tab ('bench-shell', closable), new/split/search controls and a highlighted terminal toggle in the header; the git output is readable with colour (02). Weakest: no cursor or focus mark shows in the fresh terminal (01), and opening it squeezes the composer under the right panel so its send button and branch label disappear.",
+      "B": "Strongest: the terminal opens under the chat with a visible block cursor, so it is clearly ready for typing, and the layout stays clean with the diff panel untouched (01–02). Weakest: the terminal has no title or tab, only four tiny unlabelled icons (split, split, +, trash), so it is unclear what shell it is or how to close it other than the shortcut."
+    },
+    "best": "B",
+    "worst_problems": [
+      {"app": "A", "screen": "agent-terminal-A-01.png", "problem": "After Ctrl+J the terminal shows 'pantry $' with no cursor, so it is not visible that it has keyboard focus.", "fix": "Draw a block cursor when focused (hollow when not) and highlight the focused panel's tab."},
+      {"app": "A", "screen": "agent-terminal-A-02.png", "problem": "With the terminal open the composer is clipped by the right panel: the send button and the branch selector are hidden.", "fix": "Size the composer to the chat column and stop the side panel from covering it."},
+      {"app": "B", "screen": "agent-terminal-B-01.png", "problem": "The terminal has no tab or title and its four controls are ~16 px unlabelled icons; there is no visible close or hide control.", "fix": "Add a tab strip with the shell's name and a close button, and make the controls at least 24 px with tooltips."}
+    ]
+  }
+]

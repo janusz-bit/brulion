@@ -1,0 +1,125 @@
+[
+  {
+    "scenario": "switcher",
+    "scores": {
+      "A": {"hierarchy": 7, "consistency": 7, "clarity": 5, "navigation": 6, "efficiency": 9, "feedback": 7, "accessibility": 6, "aesthetics": 6, "onboarding": null, "mobile": null},
+      "B": {"hierarchy": 8, "consistency": 8, "clarity": 8, "navigation": 9, "efficiency": 9, "feedback": 8, "accessibility": 6, "aesthetics": 8, "onboarding": null, "mobile": null}
+    },
+    "reasons": {
+      "A": "Fast and keyboard-first: the switcher shows modifier hints and bolds the matched letters (01). But it also lists fuzzy noise for 'span' (floor-plan.svg, Home renovation plan.canvas). The opened note (02) shows raw `<!--SR:...-->` comments, a literal '# Spanish' heading under the same title, and the sidebar neither expands nor selects the note.",
+      "B": "The switcher gives one exact match with its folder, plus 'Create page' and 'Search the notes' fallbacks, over a dimmed backdrop (01). The opened note (02) is expanded and selected in the sidebar, with a breadcrumb. Weak spots: red spell-check underlines under every Spanish word, and the flashcard '::' syntax shown raw."
+    },
+    "best": "B",
+    "worst_problems": [
+      {"app": "A", "screen": "switcher-A-02.png", "problem": "Spaced-repetition metadata shows as raw HTML comments (<!--SR:!2026-12-04,4,250-->) in the note body, and the title appears twice (inline title + '# Spanish').", "fix": "Hide or render scheduling comments as a small badge, and fold a first H1 that equals the file name into the title."},
+      {"app": "A", "screen": "switcher-A-01.png", "problem": "Loose fuzzy matching ranks unrelated files (floor-plan.svg, ...plan.canvas) for 'span'.", "fix": "Rank contiguous substring matches first and drop scattered-letter matches below a score threshold."},
+      {"app": "B", "screen": "switcher-B-02.png", "problem": "Spell-check marks every Spanish word with a red underline in a language-learning note, so the text reads as full of errors.", "fix": "Detect the note's language (or a lang property) and skip spell-check in reading view and for non-default languages."}
+    ]
+  },
+  {
+    "scenario": "search",
+    "scores": {
+      "A": {"hierarchy": 8, "consistency": 8, "clarity": 6, "navigation": 8, "efficiency": 8, "feedback": 8, "accessibility": 7, "aesthetics": 7, "onboarding": null, "mobile": null},
+      "B": {"hierarchy": 6, "consistency": 7, "clarity": 5, "navigation": 7, "efficiency": 8, "feedback": 5, "accessibility": 6, "aesthetics": 6, "onboarding": null, "mobile": null}
+    },
+    "reasons": {
+      "A": "A full Search page with a focused field, type filters, a result count and readable rows with the folder on the right (01). Opening a result (02) frames the matched table, and the note is expanded and selected in the sidebar. Weak: snippets show raw table markup ('| Paint (gallon) | 45 | 6 | =[Price]*[Qty] |'), only one hit per note is listed, and the mustard frame is heavy.",
+      "B": "Results stay in a side panel next to the note, grouped by file with hit counts and highlighted terms (01). But the panel is narrow and its text small, and every snippet is raw markdown. The opened note (02) is not scrolled to the hit and nothing is highlighted. It also shows raw formulas '=[Price]*[Qty]', a '^budget1' block id and a duplicated title."
+    },
+    "best": "A",
+    "worst_problems": [
+      {"app": "B", "screen": "search-B-02.png", "problem": "After clicking a result the note opens at the top with no highlight of 'paint'; the table shows unevaluated formulas instead of totals.", "fix": "Scroll to and flash the matched line on open, and render computed table cells (show the formula only while editing)."},
+      {"app": "A", "screen": "search-A-01.png", "problem": "Result snippets show raw Markdown table syntax with pipes and formulas, and only the first match per note is listed (Home renovation has more).", "fix": "Render snippets as plain text (cell values, no pipes) and add a '+3 more in this note' expander."},
+      {"app": "A", "screen": "search-A-02.png", "problem": "The arrival highlight is a thick mustard block around the whole table, which looks like a warning and dominates the page.", "fix": "Use a short-lived accent tint on the matched row only, and highlight the word itself."}
+    ]
+  },
+  {
+    "scenario": "agent-switch",
+    "scores": {
+      "A": {"hierarchy": 6, "consistency": 6, "clarity": 6, "navigation": 7, "efficiency": 9, "feedback": 7, "accessibility": 4, "aesthetics": 3, "onboarding": null, "mobile": null},
+      "B": {"hierarchy": 8, "consistency": 7, "clarity": 7, "navigation": 8, "efficiency": 9, "feedback": 7, "accessibility": 6, "aesthetics": 8, "onboarding": null, "mobile": null}
+    },
+    "reasons": {
+      "A": "Switching takes one click and the selection is clear. The Changes panel gives a good empty state ('No changes in this turn', 01). The layout is broken, though: the user message bubble runs under 'main / no remote', the Commit button covers the composer's send button, and 'Revert to before Turn 1…' overlaps the 'main' label (01, 02). Thread names are also cut to 'Explain the con…'.",
+      "B": "Clean two-column chat with the selected thread clearly highlighted, a breadcrumb, and nothing overlapping (01, 02). The right side is inconsistent: one thread shows a floating git popover, the other a full diff panel. Metadata ('nixos', 'now', 'Settled') is low-contrast grey."
+    },
+    "best": "B",
+    "worst_problems": [
+      {"app": "A", "screen": "agent-switch-A-01.png", "problem": "The Changes panel overflows into the chat column: the Commit button sits on top of the composer's send button and the user bubble is overlapped by the branch label.", "fix": "Lay out the chat and the panel as siblings with fixed widths (no absolute overlay), and keep Commit/Revert inside the panel's own footer."},
+      {"app": "A", "screen": "agent-switch-A-02.png", "problem": "Thread names are cut to ~16 characters ('Add tablespoon…') because the timestamp takes the row's right side.", "fix": "Put the time on a second line or show it on hover, and let titles wrap to two lines."},
+      {"app": "B", "screen": "agent-switch-B-01.png", "problem": "The right side changes form between threads (git popover in one, diff panel in the other), so the same place does different things.", "fix": "Keep one persistent right panel whose content follows the thread, or remember the panel per thread visibly."}
+    ]
+  },
+  {
+    "scenario": "settings",
+    "scores": {
+      "A": {"hierarchy": 8, "consistency": 8, "clarity": 8, "navigation": 8, "efficiency": 9, "feedback": 9, "accessibility": 7, "aesthetics": 8, "onboarding": null, "mobile": null},
+      "B": {"hierarchy": 6, "consistency": 7, "clarity": 5, "navigation": 7, "efficiency": 6, "feedback": 4, "accessibility": 5, "aesthetics": 6, "onboarding": null, "mobile": null},
+      "C": {"hierarchy": 8, "consistency": 8, "clarity": 6, "navigation": 7, "efficiency": 5, "feedback": 6, "accessibility": 7, "aesthetics": 8, "onboarding": null, "mobile": null}
+    },
+    "reasons": {
+      "A": "Ctrl+, opens Settings with a titled Appearance page. 'Text size' is a visible four-step segmented control, and picking Large rescales the whole app at once (03). Weak spots: the selected segment differs only by a slightly lighter fill, and the 'New look' description is internal jargon ('redesign in progress').",
+      "B": "The settings modal has a search box, but Appearance has no heading. Font size sits at the bottom edge, cut off with its description half hidden (02). Two slider steps jump from 16 to 23 and only the number changes: the modal hides the text it affects, and the control only changes the editor font (03).",
+      "C": "A polished modal with a 'Settings / Appearance' breadcrumb and attractive theme previews (02). The size setting is buried under Typography below the theme gallery and needs a scroll and a 9-item px dropdown (03). After choosing 18 px the UI grows, but the view jumps and the changed control scrolls out of sight (04)."
+    },
+    "best": "A",
+    "worst_problems": [
+      {"app": "B", "screen": "settings-B-03.png", "problem": "The font size slider is clipped at the modal's bottom edge and its change (16 to 23) has no visible effect behind the opaque modal.", "fix": "Put text size near the top of Appearance with a live preview line, and use labelled presets (Small/Normal/Large) next to the slider."},
+      {"app": "C", "screen": "settings-C-04.png", "problem": "After choosing 18 px the page re-lays out and scrolls, so the Typography control the user just changed is no longer visible.", "fix": "Keep the changed control anchored in view during the re-layout (scroll to it after scaling)."},
+      {"app": "C", "screen": "settings-C-03.png", "problem": "Interface font size is the last item on a long Appearance page, below a theme gallery and unrelated chat options, and offers 9 raw px values.", "fix": "Move a 'Text size' control to the top of Appearance and offer a few named sizes."}
+    ]
+  },
+  {
+    "scenario": "palette",
+    "scores": {
+      "A": {"hierarchy": 8, "consistency": 7, "clarity": 7, "navigation": 8, "efficiency": 6, "feedback": 8, "accessibility": 6, "aesthetics": 7, "onboarding": null, "mobile": null},
+      "B": {"hierarchy": 6, "consistency": 8, "clarity": 5, "navigation": 8, "efficiency": 8, "feedback": 7, "accessibility": 6, "aesthetics": 6, "onboarding": null, "mobile": null},
+      "C": {"hierarchy": 8, "consistency": 8, "clarity": 7, "navigation": 7, "efficiency": 9, "feedback": 6, "accessibility": 6, "aesthetics": 8, "onboarding": null, "mobile": null}
+    },
+    "reasons": {
+      "A": "The palette opens on useful items (today's journal, weekly notes) with their shortcuts, and 'new page' filters precisely (01, 02). Creating goes through an extra dialog that asks for a note mode (03); its disabled Create button is pink-on-dark with poor contrast, and a stray 'tomor' fragment shows beside it. The new page (04) is selected in the sidebar with a helpful empty state, but you must press 'Start writing' to type.",
+      "B": "The new note appears right away as 'Untitled' with the title selected, so the name is typed in place (03, 04), and the tab, breadcrumb and sidebar all update. But the palette opens on an alphabetical wall of commands ('Add alias', 'Add cursor above'…, 01). Filtering keeps a scattered fuzzy match ('Note composer: Merge…'), and the list is flat grey text with weak hierarchy.",
+      "C": "The fewest steps (3). The palette has grouped sections (Actions, Settings) with shortcuts, and the result is a clear empty state: 'What should we build in pantry?' (03). After typing, though, no row is visibly highlighted, so it is unclear what Enter will pick (02). The new thread does not appear in the sidebar ('No threads yet'), and a git popover adds noise."
+    },
+    "best": "C",
+    "worst_problems": [
+      {"app": "A", "screen": "palette-A-03.png", "problem": "Creating a page from the palette opens a second dialog that asks for a note mode every time; the disabled Create button has low contrast, and a stray 'tomor' text fragment shows behind the dialog.", "fix": "Create the page directly (default mode, changeable later) with the title field inline; keep the dialog for Shift+Enter, and fix the clipped background label."},
+      {"app": "B", "screen": "palette-B-01.png", "problem": "The empty palette lists every command alphabetically, so the first rows (Add alias, Add cursor above) are rarely wanted.", "fix": "Show recent and most-used commands first, grouped, before the full list."},
+      {"app": "C", "screen": "palette-C-02.png", "problem": "After typing, no result row is highlighted, so the Enter target is invisible; the new thread then is not listed in the sidebar.", "fix": "Always highlight the active row after filtering, and list the draft thread in the sidebar right away."}
+    ]
+  },
+  {
+    "scenario": "agent-diff",
+    "scores": {
+      "A": {"hierarchy": 6, "consistency": 6, "clarity": 6, "navigation": 7, "efficiency": 9, "feedback": 7, "accessibility": 5, "aesthetics": 3, "onboarding": null, "mobile": null},
+      "B": {"hierarchy": 8, "consistency": 7, "clarity": 8, "navigation": 7, "efficiency": 7, "feedback": 7, "accessibility": 6, "aesthetics": 8, "onboarding": null, "mobile": null}
+    },
+    "reasons": {
+      "A": "One click on units.py opens a good diff (02): old and new line numbers, a '+' marker, a hunk header, inline Stage and Revert, and a back arrow to the file list. The panel overlaps the chat, though. The user bubble runs under 'main', Commit covers the send button, and 'Revert to before Turn 1…' sits on top of 'main'. The title is repeated in the header and the breadcrumb.",
+      "B": "A clean split: a polished chat and a Diff panel with syntax colours and a change count (03). It takes two clicks, because the panel first shows a popover summary and the only changed file then opens collapsed (02). The diff marks the added line only by a green bar, with no '+'. The toolbar is a row of tiny unlabelled icons, and the active thread jumps from a 'Working' group at the bottom (01) to the top of the list."
+    },
+    "best": "B",
+    "worst_problems": [
+      {"app": "A", "screen": "agent-diff-A-02.png", "problem": "Overlapping layout: the Commit button covers the composer's send button and the branch label sits on top of the user's message bubble.", "fix": "Give the Changes panel its own column and footer; never position it over the chat column."},
+      {"app": "B", "screen": "agent-diff-B-02.png", "problem": "With a single changed file the diff opens collapsed, forcing an extra click to see any change.", "fix": "Expand files automatically when the turn changed only a few (e.g. ≤3) or small files."},
+      {"app": "B", "screen": "agent-diff-B-03.png", "problem": "The added line is marked only by a green colour bar, and the diff toolbar's icons have no labels.", "fix": "Add +/- gutter signs and tooltips or text labels for the toolbar actions (split/unified, wrap, whitespace)."}
+    ]
+  },
+  {
+    "scenario": "keyboard",
+    "scores": {
+      "A": {"hierarchy": 7, "consistency": 7, "clarity": 7, "navigation": 6, "efficiency": 8, "feedback": 6, "accessibility": 6, "aesthetics": 6, "onboarding": null, "mobile": null},
+      "B": {"hierarchy": 8, "consistency": 7, "clarity": 7, "navigation": 8, "efficiency": 4, "feedback": 8, "accessibility": 4, "aesthetics": 7, "onboarding": null, "mobile": null}
+    },
+    "reasons": {
+      "A": "The whole task was done by keyboard in 19 steps: Ctrl+N gives a selected 'Untitled' title, Enter moves into the body, link autocomplete works and Alt+Enter follows (02–06). But the Tab focus ring is a faint grey outline on the forward arrow, hard to spot (01). The journal opens in a second tab with the same name, so two '2026-12-04' tabs appear (04, 05). The new link is confirmed only by '1 backlink' in the status bar.",
+      "B": "A strong blue focus ring, and the rail expands into labelled items on Tab (01). Afterwards the link shows at once as '1 linked reference' on Groceries (06), and the sidebar, header and Recent list keep you oriented. But keyboard-only use hits two dead ends: no key starts writing in the new page or in today's journal, so the mouse is needed twice. The estimated click split the journal line and moved its period onto the new 'See [[Groceries]].' line (05)."
+    },
+    "best": "A",
+    "worst_problems": [
+      {"app": "B", "screen": "keyboard-B-03.png", "problem": "Keyboard dead end: after creating a page (and after Ctrl+J on the journal) no key puts the caret in the body; the user must click 'Start writing' or the end of a block.", "fix": "Move the caret into the body after the title is confirmed, and make Enter/i/Ctrl+End on a focused page start editing at its end."},
+      {"app": "A", "screen": "keyboard-A-01.png", "problem": "The Tab focus indicator is a thin low-contrast grey outline (on the forward arrow), easy to miss on the dark theme.", "fix": "Use a 2px accent-colour focus ring with ≥3:1 contrast against both the control and the background."},
+      {"app": "A", "screen": "keyboard-A-05.png", "problem": "Opening the daily note through the palette leaves two tabs both titled '2026-12-04', and the sidebar does not select the journal.", "fix": "Focus an existing tab of the same note instead of duplicating it, and reveal the open note in the file tree."}
+    ]
+  }
+]

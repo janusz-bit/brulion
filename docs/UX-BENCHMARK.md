@@ -1,0 +1,399 @@
+# UX benchmark: Brulion vs Obsidian vs T3 Code
+
+A repeatable, task-based measurement of Brulion's user experience against the two apps it means to
+beat: **Obsidian** for the notes (editor, linking, journals, search, navigation) and **T3 Code** for
+AI agents' threads (Brulion's Code mode in **Agenci**, docs/CODE.md). The same tasks are played on
+the three real apps with real input, each run in a private home that never touches the user's data,
+and every step is screenshotted and counted; a panel of blind AI judges scores the screens against a
+fixed rubric. Each round ends with a ranked list of Brulion's gaps and the fixes they call for, so the
+next round (after the fixes) compares like with like.
+
+It complements the older visual benchmark of single screens against Obsidian (docs/UI.md "UI
+benchmark (Brulion vs Obsidian)", `tests/app/uibench/`: layout dumps and metrics of static screens):
+this one measures **tasks** — what a user has to do, what they see while doing it, and how it feels.
+
+## Running a round
+
+```sh
+scripts/ux-bench/run-round.sh --round 2 --variants all      # build, content, every run, the packets
+# … the judges write judging/votes/jNN.json (below) …
+scripts/ux-bench/run-round.sh --round 2 --aggregate         # results/results.md and results.json
+```
+
+`run-round.sh` re-executes itself in `nix develop`, builds Brulion as the repository says (Clang,
+`build-clang`, 16 jobs; `--skip-build` to use what is there), takes every other tool from the
+repository's nixpkgs (Node 22, Obsidian — unfree, so `NIXPKGS_ALLOW_UNFREE=1 --impure` —, Xvfb,
+Playwright's Chrome headless shell, ImageMagick, git, Python) and the installed T3 Code (the newest
+`/nix/store/*-t3code-<version>/bin/t3`, or `T3CODE_BIN`). Options: `--apps brulion,obsidian,t3code`,
+`--only <scenario,…>`, `--variants primary|all`, `--out DIR` (default
+`~/.cache/brulion-ux-bench/round-<N>`). The three apps run side by side, their scenarios one after
+another; a full round (`--variants all`) takes about 15 minutes on the 16-core machine.
+
+Output in the round's folder: `work/` (the content and every run's home), `runs/<app>/<variant>/
+<scenario>/` (`NN-<step>.png` and `result.json`: the steps, their counts, the screenshots, timings,
+notes, the status), `logs/`, `manifest.json` (Brulion's commit, Obsidian's, T3 Code's and Chrome's
+versions, the content's hashes), `judging/packets/jNN/` (the judges' packets), `judging/key.json`
+(which label is which app), `judging/votes/`, `results/`.
+
+The drivers can run alone (each prints its usage in its header): `scripts/ux-bench/brulion.mjs`,
+`obsidian.mjs`, `t3code.mjs`, then `pack.mjs` and `aggregate.mjs`.
+
+## Isolation
+
+Nothing of a run reaches the user's screen, settings, notes or accounts:
+
+| | Brulion | Obsidian | T3 Code |
+|---|---|---|---|
+| Program | `build-clang/src/app/brulion` of the working tree | nixpkgs' `obsidian` (1.15.0 in round 1), core plugins only | the installed `t3` server (0.1.13 in round 1) and its web client |
+| Display | `QT_QPA_PLATFORM=offscreen`, software rendering | its own Xvfb display (`xvfb-run -a`), X11, no GPU | Chrome's headless shell (Playwright's build from nixpkgs: no extensions — the machine's Chromium policy force-installs some) |
+| Home | fresh `HOME`, `XDG_*` per scenario; a short private `XDG_RUNTIME_DIR` shared with `brulion-cli` (the control socket's path stays under 108 characters) | fresh `HOME`, `XDG_*`, `--user-data-dir` per scenario, one vault registered | fresh `HOME`, `--base-dir` per scenario; a minimal environment (`PATH` of git, Python, the shell and coreutils only, so it finds no installed agent and no credentials) |
+| Driven by | its remote control: `brulion-cli app click / key / type / wait / screenshot` (docs/CLI.md "Remote control"), real input events | the DevTools protocol on a port read back from its own profile, real input events | the DevTools protocol, real input events |
+| Network | none | a dead proxy | the loopback server; T3 Code's own provider probes (npm version checks) in the first-run scenario only |
+| AI | the scripted agent (below) | — | the scripted agent, as an "ACP Registry" provider with a local command; Codex and Claude switched off |
+
+The session's desktop variables (`WAYLAND_DISPLAY`, `DISPLAY`, the session bus, the keyring) are
+removed from every child. Terminals inside the apps start `work/bench-shell` (bash without startup
+files, prompt `\W $`), so a screenshot shows nothing of the machine.
+
+## Content
+
+The same content in the three apps (`scripts/ux-bench/prepare.sh`):
+
+* **The notebook**: Brulion's English sample notebook (`src/app/shell/demovault.cpp`), seeded by the
+  app itself at the round's clock (`--demo --sample-language en --now "2026-12-04 10:00"`), and the
+  same files as plain Markdown for Obsidian (no `.brulion/`; daily notes in `journals/` as
+  `YYYY-MM-DD`, the sample's journal template). Obsidian's clock is shifted to the same instant inside
+  its page, so "today" is the same day in both.
+* **The repository** `pantry` (`scripts/ux-bench/sample-repo/`): a small Python package (kitchen units,
+  recipe scaling) with tests, one commit of a fixed author and date.
+* **The agent** `scripts/ux-bench/fake-agent.mjs`: an Agent Client Protocol agent with no model that
+  plays scripted turns, the same for Brulion and T3 Code. "Add tablespoons to the unit converter and
+  run the tests" gives a thought, a plan of three steps, a read of `pantry/units.py`, an edit of it (the
+  file really changes; the tool call carries the diff), the command `python3 -m unittest -q` behind a
+  permission request (allow once / always / reject; the tests really run) and a streamed Markdown
+  answer (a heading, a list, a table, code). "Explain the converter" gives a short answer without
+  tools. `UXB_AGENT_DELAY_MS` (220) paces the streamed chunks, so a screenshot catches an answer being
+  written.
+
+## Variants
+
+| Variant | Size | Brulion | Obsidian | T3 Code |
+|---|---|---|---|---|
+| `desktop-dark-new` / `desktop-dark` (judged) | 1440×900 | dark, "New look" (Nocny 2) | dark base colour scheme | dark colour scheme |
+| `phone-dark-new` / `phone-dark` (judged: the phone scenario) | 412×915, touch | `--touch` | its phone layout (`EmulateMobile`) | mobile viewport, touch |
+| `desktop-light-new`, `phone-light-new` / `…-light` | as above | light | light | light (desktop) |
+| `desktop-dark-old` | 1440×900 | the old look | — | — |
+
+`lib/primary.mjs` names the judged variants; the others are shot for comparison (and for later
+rounds: a gap in the light look or the old one shows there).
+
+## Scenarios
+
+The same task in every app where it applies (`scripts/ux-bench/lib/scenarios.mjs`). Each records every
+user action — a click or tap, a key or chord, a typed text (counted once, with its length) — and a
+screenshot after each step that changes the screen. An app without the feature does what it offers
+(a core-only Obsidian has no task view and no calendar; T3 Code has no notes) and the notes say so: a
+missing feature is never a free win, the judges score what is there.
+
+| Id | Task | Apps |
+|---|---|---|
+| `first-run` | From the first launch to typing the first note (T3 Code: the first thread) | all three |
+| `open-edit` | Open "Home renovation" (folder Projects) from the sidebar, add a sentence to its first item | B, O |
+| `outline` | In today's journal add a sub-item under "Dinner idea", move it above its sibling, collapse "Dinner idea" | B, O |
+| `link-backlinks` | Link "Recipes" from today's journal through the link suggestions, follow the link, show the backlinks | B, O |
+| `daily` | From another note open today's journal and write a line | B, O |
+| `switcher` | Open "Spanish" with the quick switcher | B, O |
+| `search` | Full-text search for "paint", open a result | B, O |
+| `palette` | Open the command palette, create a note (T3 Code: a thread) through it | all three |
+| `tasks` | See the open tasks with their dates, then this month's calendar | B, O |
+| `settings` | Open the settings and make the text larger | all three |
+| `theme` | Switch from dark to light (a user who finds no theme command under "theme" tries "dark", then the settings) | all three |
+| `keyboard` | Keyboard only: a note "Groceries" with two items, linked from today's journal, the link followed; the focus ring on Tab. A keyboard dead end is noted and passed with the one click a user would need | B, O |
+| `agent-start` | In project "pantry" start a new thread and send the task | B, T |
+| `agent-stream` | The answer while it streams, the plan and tool calls, the finished answer | B, T |
+| `agent-approve` | The agent asks to run the tests; approve once | B, T |
+| `agent-diff` | Review the diff of the turn | B, T |
+| `agent-terminal` | Open the project's terminal, run `git status` | B, T |
+| `agent-switch` | Switch to the other thread and back | B, T |
+| `phone` | Phone: the home screen, the navigation to a note, editing it, search | all three |
+
+The six agent scenarios are one session per app (a second thread made first, not counted). Setup steps
+that a scenario needs but that are not its task are not counted and are noted (T3 Code starts a thread
+in "Full access": "Supervised" is chosen before sending, so its agent asks as Brulion's does by
+default).
+
+**Time to first paint** where it is measurable: Brulion's remote control answering (`controlMs`) and
+the notebook ready (`firstReadyMs`) after the process starts; Obsidian's window (`windowMs`) and its
+workspace laid out (`firstReadyMs`); T3 Code's server ready (`serverMs`) and the web client's first
+contentful paint (`firstContentfulPaintMs`). They measure different things and are reported, not
+scored.
+
+## Rubric
+
+The judges' instructions are `scripts/ux-bench/rubric.md`; in short, each app in each scenario gets
+0–10 on each category, with anchored descriptions at 10, 7, 4 and 1 so different judges agree:
+
+| Category | 10 | 7 | 4 | 1 |
+|---|---|---|---|---|
+| **hierarchy** (visual hierarchy & typography) | one glance tells what matters; clear type order | clear, a few competing elements | several compete; reading takes effort | no order |
+| **consistency** | one system everywhere | a few odd ones out | mixed styles side by side | every screen another app |
+| **clarity** (information density) | exactly what is needed, grouped, no raw markup | some noise or wasted room | cluttered or empty; raw markup | overwhelming or empty |
+| **navigation** (wayfinding) | always know where you are and how back | minor gaps | location or way back often unclear | lost |
+| **efficiency** (steps) | the fewest steps one could wish | a step or two more | detours, dialogs, a palette for a common action | a workaround or impossible |
+| **feedback** (empty, loading, error, state) | every action answers visibly | one unclear moment | often unclear | silent or misleading |
+| **accessibility** (keyboard, contrast, focus, targets) | WCAG AA contrast, visible focus, 24/44-px targets | one weak spot | several | hard to use |
+| **aesthetics** (delight) | polished, coherent | a few rough edges | plain, glitches | broken-looking |
+| **onboarding** (first-run only) | useful work in a few clear steps | one confusing step | external setup, jargon | stuck |
+| **mobile** (phone only) | built for a thumb, one bottom bar | minor issues | a desktop squeezed | unusable |
+
+## Judging
+
+`pack.mjs` (run by `run-round.sh`) makes the packets: every scenario judged by **three** different
+judges, each judge a packet of six or seven scenarios, the apps labelled A, B, C in an order drawn per
+judge and scenario (seeded: `UXB_SEED`); per app an overview sheet (its screenshots tiled, each
+captioned with the step it followed) and the full screenshots, the step lists with counts and the
+notes with the apps' names taken out. The key stays apart (`judging/key.json`).
+
+The judges are fresh AI agents (Claude Code's Agent tool, model Opus), one per packet, told only the
+packet's folder, the rubric and where to write: no knowledge of which app is Brulion, of this
+project or of the other judges. The brief each gets:
+
+> You are a UX judge. Read `<packet>/packet.md` and `<packet>/rubric.md`, look at every overview sheet
+> and open full screenshots where a detail matters. Judge each scenario as the rubric says and write
+> the JSON array it describes to `<votes>/jNN.json`. Read nothing outside the packet's folder. Do not
+> guess which product an app is; judge only what the screens and steps show.
+
+`aggregate.mjs` maps the labels back, takes the judges' **median** per scenario, app and category,
+then the mean over scenarios per app and category (all scenarios; the notes ones with the shared
+ones; the agent ones with the shared ones), and keeps every judge's reasons and named problems.
+The screenshots show the apps' own names here and there (a welcome screen, a title): the judges are
+blind to which app is ours, not to the products, and are told to judge the screens only.
+
+### Harness artefacts and judging again
+
+A judge's reason is checked against the run before a score is believed: in round 1 three Brulion
+"bugs" the judges named were the harness's, and were fixed, the runs made again and those scenarios
+judged again by fresh judges. `pack.mjs --only <ids> --prefix <letter>` packs only those scenarios
+into new packets (`rNN`, `sNN`), adds them to the key and marks the scenario's earlier packets
+**superseded** for it (`key.json` `superseded`); `aggregate.mjs` then uses the new votes only. The
+artefacts, kept here so later drivers avoid them:
+
+* **The caret at a line's end.** A click 6 px inside a block's right edge landed on a final "." and
+  put the caret before it, so Enter moved the period to the new line. Brulion's block text is as wide
+  as the column: the end click is now 2 px inside, and the driver stops when the caret is not at the
+  end (a click right of the text item starts no editing at all).
+* **The pinned theme.** `--theme dark` pins the run's theme, so the palette's "Toggle dark mode"
+  changed nothing. The variant's theme is now the user's setting (`ui/themeMode` in `Brulion.ini`).
+* **Screenshots of a streamed answer.** `brulion-cli app screenshot` after `wait --idle` waits until
+  nothing moves (up to 8 s), so the "while streaming" shot showed the finished answer. Moments that
+  move are now shot without waiting (`shotNow`).
+* Also fixed before judging: a fixed 6-s pause after start lost a palette's focus now and then
+  (Brulion's real bug, gap 10 below): the driver now waits until the shell has built its views
+  (`ShellRouteView._preloaded`, `viewsBuiltMs`). The outline's fold uses the hover arrow as in
+  Obsidian (first judged run: the fold key, 2 more steps).
+
+## Round 1
+
+**2026-12-04.** Brulion: the app of `main` at `e45fe4329` (this branch changes no app code), built
+with Clang (`build-clang`, Debug), new look, dark; harness and results on branch
+`t3/ux-benchmark-round-1`. Obsidian 1.15.0 (nixpkgs, core plugins only). T3 Code 0.1.13 (the installed
+server and web client; Chrome for Testing 156 headless shell). 19 scenarios, 15 judges (Claude Opus,
+packets `j01`–`j09`, then `r01`–`r03` for the 7 scenarios made again after the first two artefacts and
+`s01`–`s03` for the 6 agent scenarios after the third): every scenario's score is the median of
+three independent judges. Data: `tests/ux-bench/round-1/` (the judged runs as WebP with their
+`result.json`, Brulion's old look for comparison, `results.md`/`results.json` with every judge's
+reasons and named problems, `judging/key.json` and the votes; one judge's file, `j03`, lost the last
+key of three score objects — `"mobile": null`, a scenario without a phone — and was repaired by adding
+it back, its original kept as `j03.original-unparseable.txt`). Shots of the other variants (light,
+the old look's other scenarios) stay in the round's folder on the machine
+(`~/.cache/brulion-ux-bench/round-1/runs/`).
+
+### Scores (0–10: the judges' median per scenario, then the mean over scenarios)
+
+| Category | Notes head-to-head (8 scenarios) | | Agent threads head-to-head (6) | | Shared by all three (5) | | |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| | **Brulion** | **Obsidian** | **Brulion** | **T3 Code** | **Brulion** | **Obsidian** | **T3 Code** |
+| hierarchy & typography | **8.00** | 5.88 | 6.50 | **7.67** | **7.80** | 6.40 | 7.20 |
+| consistency | **7.88** | 6.50 | 5.83 | **7.67** | **7.80** | 7.00 | 7.40 |
+| density & clarity | **7.75** | 5.00 | 6.33 | **7.67** | **6.60** | 5.80 | 6.20 |
+| navigation & wayfinding | **8.38** | 6.50 | **7.50** | 7.33 | **8.00** | 6.40 | 6.60 |
+| efficiency (steps) | **7.88** | 6.50 | **8.17** | 7.50 | **7.00** | 6.20 | 5.60 |
+| feedback & state | **7.38** | 5.63 | 7.00 | **7.50** | **7.40** | 5.20 | 5.60 |
+| keyboard & accessibility | **6.63** | 5.50 | 5.67 | 5.67 | **6.80** | 5.60 | 5.20 |
+| aesthetics & delight | **7.75** | 5.63 | 4.83 | **8.17** | **7.80** | 6.20 | 7.60 |
+| onboarding (first run) | | | | | **7** | 6 | 3 |
+| mobile (phone) | | | | | **8** | 5 | 4 |
+| **overall** | **7.71** | 5.89 | 6.48 | **7.40** | **7.42** | 5.98 | 5.84 |
+
+Over every scenario each app did: Brulion 7.29 (19), Obsidian 5.88 (13), T3 Code 6.26 (11).
+**Brulion beats Obsidian clearly on notes and both on the shared screens, and loses to T3 Code on the
+agent threads by 0.92** — on every one of the six agent scenarios, by the most on aesthetics (4.83 vs
+8.17), consistency and clarity, while it wins on efficiency and navigation. Obsidian is judged as it
+ships (core plugins only): its `tasks` score (3.38) counts a missing task view and calendar.
+
+| Scenario | Brulion | Obsidian | T3 Code | Steps B / O / T | Winner |
+|---|---:|---:|---:|---|---|
+| first-run | 7.44 | 6.33 | 5.00 | 7 / 9 (3 estimated) / 6 | Brulion |
+| open-edit | 7.75 | 6.13 | – | 4 / 4 | Brulion |
+| outline | 7.75 | 6.13 | – | 6 / 7 | Brulion |
+| link-backlinks | 8.00 | 6.13 | – | 7 / 7 | Brulion |
+| daily | 7.88 | 6.13 | – | 4 / 4 | Brulion |
+| switcher | 8.13 | 6.75 | – | 3 / 3 | Brulion |
+| search | 7.63 | 6.25 | – | 3 / 3 | Brulion |
+| palette | 7.63 | 7.00 | 7.38 | 5 / 5 / 3 | Brulion |
+| tasks | 8.25 | 3.38 | – | 2 / 3 (no calendar) | Brulion |
+| settings | 8.13 | 6.13 | 6.75 | 3 / 3 / 4 | Brulion |
+| theme | 6.13 | 6.25 | 7.38 | 5 / 5 / 6 | **T3 Code** |
+| keyboard | 6.25 | 6.25 | – | 20 (2 mouse) / 19 | tie |
+| agent-start | 6.63 | – | 7.38 | 4 / 3 (+2 setup) | **T3 Code** |
+| agent-stream | 5.63 | – | 7.50 | 0 / 0 | **T3 Code** |
+| agent-approve | 7.00 | – | 7.13 | 1 / 1 | **T3 Code** |
+| agent-diff | 6.50 | – | 7.13 | 1 / 2 | **T3 Code** |
+| agent-terminal | 6.38 | – | 7.50 | 4 / 4 | **T3 Code** |
+| agent-switch | 6.75 | – | 7.75 | 2 / 2 | **T3 Code** |
+| phone | 7.67 | 4.78 | 5.22 | 9 / 8 / 4 | Brulion |
+
+Steps: Brulion's are as short as Obsidian's or shorter everywhere but the keyboard-only flow (two
+mouse clicks where no key starts writing) and the phone (one more tap: Search opens without the
+keyboard in its field); T3 Code's palette makes a thread in 3. **Time to first paint** (median over
+the runs, with the three apps running side by side on the machine, so noisy): Brulion's remote
+control answers 1.4 s after the process starts, the notebook idle 2.1 s, its background views built
+5.6 s; Obsidian's window 5.3 s, its workspace laid out 6.3 s; T3 Code's server ready 10.6 s (its
+first start migrates a database and probes providers), its web client's first contentful paint 0.15 s
+after navigation.
+
+**Old look vs new look** (`desktop-dark-old`, not judged): the same steps in every scenario; the new
+look's agent thread is the one that overlaps (gap 1) — the old look's composer stays in its column.
+
+### Brulion's gaps, ranked
+
+Ranked by what they cost in the scores and how many judges named them; each with the screen, why it
+loses and the fix (QML under `src/app/qml/` unless a path says otherwise). Gaps 1–7 are the agent
+threads, where Brulion loses to T3 Code.
+
+1. **The Changes panel overlaps the thread (new look).** Every agent scenario, named by every judge
+   of them: the user's bubble runs under the panel's branch label, the composer's mic and send button
+   go under the panel, the panel's footer (Commit…, Revert this turn…, Revert to before Turn N…) sits
+   on the composer's send button and the "Local / branch" strip, "Publish…" covers the branch name.
+   T3 Code's diff panel shrinks the chat column. Fix: in `code/CodeView.qml` lay the thread and the
+   right panel out side by side (the thread's width ends at the panel's left edge); in
+   `views/ChatView.qml` the T3-style column (`columnWidth: Theme.measureList`, line 83), the composer
+   card and its `contextStrip` take `min(measure, available width)` and elide the branch;
+   `gitpanel/GitChangesPanel.qml`'s action row stays inside the panel (wraps to two rows).
+2. **No live plan or progress while the agent works.** The tool calls fold into one line under the
+   streaming answer (moving above it when done), the plan is never shown, no elapsed time; T3 Code
+   shows "Working for N s", the plan's "Tasks 2/3 · Run the tests", the running command, then folds
+   them. Fix: `views/ChatView.qml`'s work-log line: while the turn runs, a header "Working for N s"
+   with the ACP plan as a checklist and the current tool call expanded, above the answer, in the same
+   place after it ends (collapsed); the plan entries are in the turn's state already (`chatLive`
+   `plan`).
+3. **"No changes in this turn" while the turn has edited a file.** While the agent works the Changes
+   panel polls git every 2 s (`pollInterval`) and does not look when an edit tool call completes, so
+   it shows its empty state while the work log already says "edited 1 file". Fix:
+   `code/CodeView.qml` refreshes the panel (`gitpanel/GitChangesPanel.qml`, turn mode) on every
+   completed edit tool call of the running turn, and the panel says "Turn in progress…" instead of
+   the empty state until the turn ends.
+4. **The approval card prints the tool call's input as raw JSON** (`{"command": …, "description":
+   …}` under "Bench Agent asks: python3 -m unittest -q"). Fix: `src/core/acp/acp.cpp`
+   `readPermission()` (lines 578–583): for an `execute` call give `description` as a sentence and
+   `command` as one monospace line, for other kinds `key: value` lines, the raw JSON behind a
+   "Details" disclosure in `views/ChatView.qml`'s question card (`chatQuestionDetails`). Keep the big
+   "Allow once / Always allow / Reject" buttons the judges preferred over T3 Code's text links.
+5. **Agenci opens a notes conversation, not the project.** The rail's Agenci lands on "Ask about your
+   notes"; the way to a project thread is a 16-px "+" on the project's row. T3 Code opens on "What
+   should we build in pantry?". Fix: `shell/ShellRail.qml` (`railAgents`) and `code/CodeView.qml`:
+   open the last thread (or the last project's new thread) and put a labelled "New thread in <project>"
+   in Agenci's empty state; `code/CodeProjectSection.qml` keeps the "+" but adds the label on hover
+   and a 32-px target.
+6. **Thread rows: names cut by times, the running thread listed twice.** "2026-12-04 Add tablespo…"
+   under Working and "Add tablespoons t… Approve" under the project. Fix: `code/CodeThreadRow.qml`,
+   `code/AgentsThreadRow.qml`, `code/CodeSidebar.qml`: one row per thread with its live state as a
+   chip, the time on the second line (or relative and shorter), no date prefix in the title, the full
+   title on hover.
+7. **The terminal shows no cursor after Ctrl+J.** Nothing says where typing goes (T3 Code draws a
+   block caret). Fix: `src/app/terminal/terminalview.cpp` draws the block cursor (hollow when
+   unfocused), `TerminalPanel` gives the new terminal the focus and marks its tab.
+8. **Keyboard dead ends: no key starts writing in a new page or in today's journal.** After Ctrl+N →
+   title → Enter the page shows "Start writing" without a caret; Ctrl+J opens today without one
+   (docs/REDESIGN.md flow 2 promises "the caret ready on the desktop"). Obsidian does both by keyboard.
+   Fix: `shell/ShellNewPageDialog.qml` and `views/PageView.qml`: a page created from the dialog opens
+   editing its first block; `views/JournalsView.qml` / `content/ContentJournalDay.qml`: Ctrl+J puts
+   the caret in a new empty block at the end of today; Enter or Down on a focused page starts editing.
+9. **The palette finds nothing for "theme" and preselects noise.** "theme" lists ten fuzzy matches
+   with "Start or stop task timer" first; "Toggle dark mode" is found only by "dark". Fix:
+   `src/app/shell/commandmodel.cpp` (line 451): keywords for commands (`theme.toggle`: theme,
+   appearance, light, dark; Settings → Appearance as a palette row), titles that say the result
+   ("Switch to light theme" / "Switch to dark theme"); `components/BCommandPalette.qml`: rank keyword
+   hits first, do not preselect a weak fuzzy match, "No command matches" instead.
+10. **A view built in the background takes the focus from an open palette or dialog.** For several
+    seconds after the start (until the shell has built its views, 5–8 s), a palette opened stays open
+    without the keyboard: typing goes nowhere, Escape does not close it. The shell's views are built
+    ahead while hidden (`ShellRouteView.preload()`); a view that takes the focus while hidden makes
+    `KeptLoader.hiddenFocused` → `focusShownView()` move it to the shown view, away from the popup.
+    Fix: `shell/ShellRouteView.qml` (lines 141 and 611–619): leave the focus alone while a popup that
+    takes it is shown (`DeviceInfo.focusPopupShown`), and keep preloaded views from asking for focus
+    until shown; a test: open the palette 1 s after start and type.
+11. **"New page" from the palette asks a second dialog.** Title, folder and a note mode named after
+    other apps ("like Obsidian", "like Logseq"), its disabled Create in low-contrast coral. Obsidian
+    and T3 Code create at once. Fix: the palette's `page.new` with typed text creates the page in the
+    notebook's default mode and opens it editing (Shift+Enter: the dialog); in
+    `shell/ShellNewPageDialog.qml` the modes described in plain words and the disabled button neutral.
+12. **Search shows raw Markdown and one hit per note; opening a hit selects a whole block.** Snippets
+    like `| Paint (gallon) | 45 | 6 | =[Price]*[Qty] |`, only the first of a note's four matches; the
+    opened note selects the whole table in a heavy amber fill. Fix: `views/SearchView.qml` renders
+    snippets as the note does (REDESIGN "Search": `BRichText`, cells as text) with "+3 more in this
+    note"; the page highlights the matched word briefly instead of selecting the block (the flash of
+    `line`/`blockId` routes in `views/PageView.qml`).
+13. **Spell-check marks unedited text and other languages.** Red underlines under every Spanish word
+    of a language note, under "Ctrl", "Brulion's", "Middlemarch" in the journal. Fix:
+    `editor/BlockText.qml` / `editor/InlineEditor.qml`: spell-check only the block being edited,
+    follow a note's `lang` property, skip words that are page titles.
+14. **Appending to a block with a block id puts the text after the id.** The end click (and End)
+    lands after the hidden ` ^budget1`; the sentence is appended after it and the id shows mid-text,
+    breaking `((references))` (Obsidian does the same — no gap to it, but an easy win). Fix: the
+    editor's caret mapping (`editor/BlockText.qml`, `PageController`): treat a trailing ` ^id` as
+    atomic, the end position before it, text inserted there keeps the id at the end.
+15. **Uppercase labels and unexplained marks against the design system.** The side panel's section
+    labels (OUTLINE, BACKLINKS, LOCAL GRAPH: small grey caps), the phone journal's "TODAY · FRIDAY"
+    eyebrows, an unexplained coral dot and a mono "tomorrow 17:30" in the margin. DESIGN.md's Sentence
+    Case Rule forbids the caps; the judges read the marks as noise. Fix:
+    `content/ContentPanelSection.qml:63` and `content/ContentJournalDay.qml:261` (and the other
+    `Font.AllUppercase` labels: `editor/SuggestionPopup.qml`, `editor/QueryBlockView.qml`,
+    `editor/DatabaseView.qml`, `planning/Calendar*.qml`) in sentence case at Label size with AA
+    contrast; the margin's edited-block dot and ticks get their tooltip and accessible description
+    (DESIGN.md "The margin": "a long press names them") and the label in Inter, only the time in mono.
+
+Also named, smaller: the calendar's month cells cut titles to a few letters (REDESIGN "Calendar":
+dots and counts in a cell, titles in the day panel — `planning/CalendarMonthGrid.qml`); the link
+suggestions put "Create page "Rec"" above the matching page (`editor/SuggestionPopup.qml`); the
+first run's empty-state text stays under the first note typed (`views/JournalsView.qml`); Settings →
+Appearance's "New look" switch reads like a developer flag (`views/SettingsView.qml`); the status
+bar's word count does not change while typing; on the phone, Search opens without the keyboard in its
+field (`views/SearchView.qml`). Where Brulion already wins, the judges named: rendered tables and
+calculations where Obsidian shows formulas, the context panel (backlinks, outline, local graph), the
+task view and calendar, Settings → Appearance's text size, the phone's bottom bar, the onboarding.
+
+### Re-running
+
+```sh
+scripts/ux-bench/run-round.sh --round 2 --variants all
+# judges: one fresh Agent (model opus) per packet with scripts/ux-bench/judge-brief.md
+scripts/ux-bench/run-round.sh --round 2 --aggregate
+scripts/ux-bench/export-shots.sh ~/.cache/brulion-ux-bench/round-2 tests/ux-bench/round-2   # MAGICK=…
+```
+
+Compare round 2's tables with these; a fix of the harness (not of an app) is judged again with
+`pack.mjs --only … --prefix …` and noted here.
+
+### Not done in round 1
+
+* Contrast and target sizes are judged from the screenshots, not measured: the older benchmark's
+  metrics (`tests/app/uibench/`, `brulion-uimetrics`, `--dump-layout`) could add them to the task
+  shots in a later round.
+* Obsidian's first run is not fully driven: its vault location comes from the system's folder
+  dialog (3 steps counted as estimated, the empty vault then opened as it would be).
+* The judges see the apps' own names on some screens (a welcome screen, a title) and are blind to
+  which app is ours, not to the products.
+* T3 Code's agents are not the ones a user would sign in to (Claude, Codex): the scripted agent stands
+  in for them in both apps, so model quality and speed are not compared — only the UI around them.
+* Light and old-look variants are shot, not judged; Windows, Android and the browser are not covered.

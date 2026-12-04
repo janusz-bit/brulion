@@ -1,0 +1,125 @@
+[
+  {
+    "scenario": "outline",
+    "scores": {
+      "A": {"hierarchy": 8, "consistency": 8, "clarity": 8, "navigation": 7, "efficiency": 9, "feedback": 7, "accessibility": 7, "aesthetics": 8, "onboarding": null, "mobile": null},
+      "B": {"hierarchy": 6, "consistency": 7, "clarity": 7, "navigation": 7, "efficiency": 5, "feedback": 6, "accessibility": 5, "aesthetics": 6, "onboarding": null, "mobile": null}
+    },
+    "reasons": {
+      "A": "Strongest: the move is a single Alt+Up and the nesting is unmistakable, with indent guides and a clear serif day heading (03-moved-up). Weakest: an unexplained orange dot sits in the margin beside the edited block, and the collapsed item shows only a ringed bullet with no hint of how much is hidden (04-collapsed).",
+      "B": "Strongest: a collapsed item gets a clear arrow and an ellipsis, and the breadcrumb tells where you are (04). Weakest: there is no default key for moving a line, so it takes the palette and a typed command, and children are indented only about 9 px with tiny grey bullets, so the nesting barely reads (02/03)."
+    },
+    "best": "A",
+    "worst_problems": [
+      {"app": "B", "screen": "outline-B-03.png", "problem": "Moving an item above its sibling has no default shortcut; the user must open the palette and type 'move line up'.", "fix": "Bind Alt+Up/Alt+Down (or Ctrl+Shift+Up/Down) to move line/block by default and show the binding in the palette."},
+      {"app": "B", "screen": "outline-B-02.png", "problem": "Sub-items are indented only a few pixels with faint grey bullets, so 'or a salad' barely reads as a child of 'Dinner idea'.", "fix": "Indent nested items about 20-24 px and draw thin indent guides; raise bullet contrast."},
+      {"app": "A", "screen": "outline-A-02.png", "problem": "An orange dot appears in the left margin next to the edited block with no label; its meaning (unsaved? changed?) is unclear.", "fix": "Give the marker a tooltip and legend, or replace it with a standard saved/unsaved indicator in the status bar."}
+    ]
+  },
+  {
+    "scenario": "daily",
+    "scores": {
+      "A": {"hierarchy": 8, "consistency": 8, "clarity": 8, "navigation": 9, "efficiency": 9, "feedback": 7, "accessibility": 7, "aesthetics": 8, "onboarding": null, "mobile": null},
+      "B": {"hierarchy": 6, "consistency": 7, "clarity": 6, "navigation": 6, "efficiency": 7, "feedback": 6, "accessibility": 5, "aesthetics": 6, "onboarding": null, "mobile": null}
+    },
+    "reasons": {
+      "A": "Strongest: Ctrl+J lands on a page titled 'Friday, December 4, 2026' marked Today; the sidebar opens the journal and highlights 'Fri, Dec 4', and the page has prev/next arrows and linked references (02). Weakest: red spell-check underlines on 'Ctrl' and 'Brulion's' and an unexplained orange dot add noise (03).",
+      "B": "Strongest: the note opens clean in the same tab with a breadcrumb 'journals / 2026-12-04' and live word count (02/03). Weakest: it opens from a small, unlabelled grey ribbon icon; the title is a raw ISO date; and the file tree neither reveals nor highlights the open journal (02)."
+    },
+    "best": "A",
+    "worst_problems": [
+      {"app": "B", "screen": "daily-B-02.png", "problem": "After opening today's note the file tree stays collapsed at 'journals' with nothing highlighted; the title is the raw file name '2026-12-04'.", "fix": "Auto-reveal and highlight the active file; show a human-readable date title (e.g. 'Friday, December 4')."},
+      {"app": "B", "screen": "daily-B-01.png", "problem": "Opening today's note depends on recognising a ~16 px unlabelled grey ribbon icon; no default key is shown.", "fix": "Give the ribbon item a visible label or tooltip and ship a default shortcut for 'Open today's daily note'."},
+      {"app": "A", "screen": "daily-A-03.png", "problem": "Spell-check underlines on 'Ctrl' and 'Brulion's' plus an unlabelled orange margin dot clutter the freshly edited journal.", "fix": "Skip spell-check on key names and proper nouns from the notebook's titles; explain or remove the margin dot."}
+    ]
+  },
+  {
+    "scenario": "theme",
+    "scores": {
+      "A": {"hierarchy": 8, "consistency": 8, "clarity": 7, "navigation": 8, "efficiency": 5, "feedback": 8, "accessibility": 7, "aesthetics": 9, "onboarding": null, "mobile": null},
+      "B": {"hierarchy": 6, "consistency": 7, "clarity": 6, "navigation": 6, "efficiency": 7, "feedback": 7, "accessibility": 6, "aesthetics": 6, "onboarding": null, "mobile": null},
+      "C": {"hierarchy": 7, "consistency": 7, "clarity": 4, "navigation": 7, "efficiency": 6, "feedback": 4, "accessibility": 7, "aesthetics": 8, "onboarding": null, "mobile": null}
+    },
+    "reasons": {
+      "A": "Strongest: Settings → Appearance shows System/Light/Dark as preview cards with a clear selected ring and an instant switch; the breadcrumb 'Settings / Appearance' and the highlighted nav item keep you oriented (04/05). Weakest: the palette's 'Change theme' only means colour palettes, not light/dark, so the user detours through the gear for 6 steps (02).",
+      "B": "Strongest: keyboard-only and quick; the palette bolds the matched text, and 'Toggle light/dark mode' switches at once (03/04). Weakest: 'theme' finds only 'Change theme…', which does not do light/dark, so the user has to guess 'dark'; the light result is plain and low on hierarchy (02/04).",
+      "C": "Strongest: the light result is polished and consistent, and 'dark' finds 'Toggle dark mode' highlighted at the top (03/04). Weakest: 'theme' returns ten unrelated commands with 'Start or stop task timer' preselected, so Enter would do something wrong (02)."
+    },
+    "best": "A",
+    "worst_problems": [
+      {"app": "C", "screen": "theme-C-02.png", "problem": "Typing 'theme' lists ten irrelevant fuzzy matches with no match highlighting and preselects 'Start or stop task timer'.", "fix": "Add 'theme', 'appearance', 'light' as keywords of the dark-mode toggle and the Appearance settings; hide weak fuzzy matches instead of preselecting them."},
+      {"app": "A", "screen": "theme-A-02.png", "problem": "The palette's theme commands only switch colour palettes; there is no Light/Dark/System command, forcing a detour into Settings.", "fix": "Add 'Color scheme: Light / Dark / System' commands to the palette, next to 'Change theme'."},
+      {"app": "B", "screen": "theme-B-02.png", "problem": "'theme' yields only 'Change theme…'; the light/dark toggle is found only by guessing the word 'dark'.", "fix": "Index 'Toggle light/dark mode' under 'theme' and 'light' too."}
+    ]
+  },
+  {
+    "scenario": "open-edit",
+    "scores": {
+      "A": {"hierarchy": 6, "consistency": 7, "clarity": 4, "navigation": 8, "efficiency": 8, "feedback": 6, "accessibility": 6, "aesthetics": 6, "onboarding": null, "mobile": null},
+      "B": {"hierarchy": 8, "consistency": 8, "clarity": 8, "navigation": 8, "efficiency": 8, "feedback": 7, "accessibility": 7, "aesthetics": 8, "onboarding": null, "mobile": null}
+    },
+    "reasons": {
+      "A": "Strongest: the tab, the breadcrumb 'Projects / Home renovation' and the highlighted tree item make the location plain (02/03). Weakest: the note shows raw formulas '=[Price]*[Qty]' and '=sum(above)' and a raw calc code block, the title appears twice (inline title plus H1), and the properties panel fills the first screen (03).",
+      "B": "Strongest: the table and calculation show computed values, properties collapse to one line, and the type is a calm serif with a clear heading order (02/03). Weakest: clicking the end of the first item puts the new sentence after the raw block anchor '^budget1', and the anchor shows in the line (03); A did the same."
+    },
+    "best": "B",
+    "worst_problems": [
+      {"app": "A", "screen": "open-edit-A-03.png", "problem": "The cost table shows formulas ('=[Price]*[Qty]', '=sum(above)') instead of results, and the budget calc is shown as raw code.", "fix": "Render computed values in the table and calc block; show the formula only while that cell is being edited."},
+      {"app": "B", "screen": "open-edit-B-03.png", "problem": "Clicking the end of the item places the caret after the block anchor, so 'Paint is ordered.' lands after '^budget1' (same in A), which can break the block reference.", "fix": "Treat a trailing block ID as atomic: put the end-of-line caret before it and keep the anchor at the end when text is added."},
+      {"app": "A", "screen": "open-edit-A-02.png", "problem": "The title 'Home renovation' appears twice (inline title and H1), and an expanded properties table pushes the content down.", "fix": "Hide an H1 that equals the file name, or merge it with the inline title; collapse properties by default."}
+    ]
+  },
+  {
+    "scenario": "phone",
+    "scores": {
+      "A": {"hierarchy": 8, "consistency": 7, "clarity": 7, "navigation": 9, "efficiency": 7, "feedback": 8, "accessibility": 7, "aesthetics": 8, "onboarding": null, "mobile": 8},
+      "B": {"hierarchy": 6, "consistency": 6, "clarity": 4, "navigation": 5, "efficiency": 5, "feedback": 3, "accessibility": 6, "aesthetics": 5, "onboarding": null, "mobile": 5},
+      "C": {"hierarchy": 7, "consistency": 7, "clarity": 6, "navigation": 4, "efficiency": 5, "feedback": 3, "accessibility": 4, "aesthetics": 7, "onboarding": null, "mobile": 4}
+    },
+    "reasons": {
+      "A": "Strongest: a floating bottom tab bar with a clear selected state, a breadcrumb with a back arrow, an edit toolbar above the bar, and search results with a count, filters and highlights (04/05). Weakest: search opens without focus in its field (one extra tap), and the result snippets show raw markup ('^budget1', table pipes '=[Price]*[Qty]'), with inconsistent highlighting (bold in one result, coral in the others) (05).",
+      "B": "Strongest: the controls sit low in a thumb-friendly floating bar, and the editing toolbar sits at the bottom (01/04). Weakest: searching 'paint' shows no results, only 'Enter to create' and a second duplicate 'paint' field over a blurred page; the floating bar covers table rows, which show wrapped raw formulas (03/05).",
+      "C": "Strongest: the chat reads well, and the composer sits at the bottom where a thumb reaches it (04). Weakest: tapping the sidebar shows no drawer and tapping the thread changes nothing visible; the top bar has three ~16 px desktop panel toggles; the message actions are tiny and low-contrast (02)."
+    },
+    "best": "A",
+    "worst_problems": [
+      {"app": "B", "screen": "phone-B-05.png", "problem": "Search for 'paint' shows no matches, only 'Enter to create', and two separate 'paint' input fields (top and bottom) over a blurred background.", "fix": "Use one search field and show full-text results (note, snippet, highlight) below it; offer 'create' as the last row, not the only one."},
+      {"app": "C", "screen": "phone-C-02.png", "problem": "The sidebar button gives no visible response, and the top bar is a row of ~16 px desktop icons (panel toggles) that are useless on a phone.", "fix": "Open a full-height thread drawer on tap; replace the panel toggles with one 44 px menu button and a title."},
+      {"app": "B", "screen": "phone-B-03.png", "problem": "The floating bottom bar overlaps the cost table (the 'Baseboards' row is hidden), and the formula cells wrap as raw '=[Price]*[Qty]'.", "fix": "Pad the content by the bar's height plus the safe area; render computed cell values on mobile."}
+    ]
+  },
+  {
+    "scenario": "keyboard",
+    "scores": {
+      "A": {"hierarchy": 7, "consistency": 7, "clarity": 6, "navigation": 6, "efficiency": 7, "feedback": 6, "accessibility": 6, "aesthetics": 6, "onboarding": null, "mobile": null},
+      "B": {"hierarchy": 8, "consistency": 7, "clarity": 7, "navigation": 8, "efficiency": 3, "feedback": 6, "accessibility": 4, "aesthetics": 7, "onboarding": null, "mobile": null}
+    },
+    "reasons": {
+      "A": "Strongest: the whole task works without a mouse; Ctrl+N selects 'Untitled' so typing names the page, and Alt+Enter follows the link (02/06). Weakest: the Tab focus ring is a faint grey box on a disabled forward arrow (01); the daily note opens in a second tab with the same name, and the link line drops out of the list as a paragraph with raw brackets (05).",
+      "B": "Strongest: a high-contrast focus ring, a clear New page dialog, a highlighted sidebar and linked references that list the new link (01/02/06). Weakest: two keyboard dead ends; neither the new page nor today's journal accepts typing without a mouse click (03/04). Also the status bar says '0 words' with two lines typed, and Tab expands the rail over an emptied pages column (01/03)."
+    },
+    "best": "A",
+    "worst_problems": [
+      {"app": "B", "screen": "keyboard-B-03.png", "problem": "After Create (and after Ctrl+J in 04) the caret is not in the body; no key starts writing, so a keyboard user must reach for the mouse.", "fix": "Focus the first block on page creation and when the journal opens; let Enter/Down from the title move into the body."},
+      {"app": "A", "screen": "keyboard-A-01.png", "problem": "After three Tabs the focus is a faint grey outline on the disabled forward-history button: hard to see and pointless to focus.", "fix": "Draw a 2 px high-contrast accent focus ring and skip disabled controls in the tab order."},
+      {"app": "A", "screen": "keyboard-A-05.png", "problem": "Two tabs both read '2026-12-04', and 'See [[Groceries]]' is added as a loose paragraph after the list with its brackets visible.", "fix": "Reuse the existing tab when opening the daily note; continue the list on Enter after Ctrl+End; dim or hide the brackets outside the caret."}
+    ]
+  },
+  {
+    "scenario": "link-backlinks",
+    "scores": {
+      "A": {"hierarchy": 9, "consistency": 8, "clarity": 9, "navigation": 9, "efficiency": 9, "feedback": 8, "accessibility": 7, "aesthetics": 9, "onboarding": null, "mobile": null},
+      "B": {"hierarchy": 6, "consistency": 7, "clarity": 5, "navigation": 7, "efficiency": 7, "feedback": 7, "accessibility": 5, "aesthetics": 6, "onboarding": null, "mobile": null}
+    },
+    "reasons": {
+      "A": "Strongest: Ctrl+\\ opens a Context panel with outline, rendered backlinks grouped by page with counts (the new 'Shopping for Recipes' highlighted) and a local graph (04). Weakest: the panel's all-caps section labels are small and grey, the search box truncates to 'Search or type a comm…', and the suggestion list puts 'Create page \"Rec\"' above the existing match (01/04).",
+      "B": "Strongest: the suggestions bold the matched letters, auto-close the brackets and teach '#', '^' and '|' in a footer (01). Weakest: the backlinks pane shows raw markdown ('- Dinner idea: [[Recipes#Pancakes|pancakes]] #idea') under unlabelled icons and opens only by mouse; the Recipes page repeats its title and the calc block is raw code (03/04)."
+    },
+    "best": "A",
+    "worst_problems": [
+      {"app": "B", "screen": "link-backlinks-B-04.png", "problem": "Backlink snippets are raw markdown with list dashes and [[…|…]] syntax in olive highlight, and the pane's header is a row of unlabelled icons; 'Unlinked mentions' is nearly invisible.", "fix": "Render backlink snippets as rich text with the link highlighted; add tooltips or labels to the pane's icons; raise the contrast of section headers."},
+      {"app": "B", "screen": "link-backlinks-B-04.png", "problem": "Showing backlinks requires clicking 'Expand the right sidebar'; no keyboard path appears in the flow.", "fix": "Ship a default shortcut for toggling the backlinks/right sidebar and show it in the tooltip."},
+      {"app": "A", "screen": "link-backlinks-A-04.png", "problem": "The Context panel's section labels (OUTLINE, BACKLINKS, LOCAL GRAPH) are small low-contrast caps, and the panel squeezes the search field into 'Search or type a comm…'.", "fix": "Use sentence-case labels at body size with AA contrast; collapse the search field to an icon when the panel is open."}
+    ]
+  }
+]

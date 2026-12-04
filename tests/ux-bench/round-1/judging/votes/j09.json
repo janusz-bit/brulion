@@ -1,0 +1,116 @@
+[
+  {
+    "scenario": "keyboard",
+    "scores": {
+      "A": {"hierarchy": 8, "consistency": 8, "clarity": 7, "navigation": 8, "efficiency": 3,
+            "feedback": 8, "accessibility": 4, "aesthetics": 8, "onboarding": null, "mobile": null},
+      "B": {"hierarchy": 7, "consistency": 7, "clarity": 6, "navigation": 6, "efficiency": 8,
+            "feedback": 7, "accessibility": 6, "aesthetics": 6, "onboarding": null, "mobile": null}
+    },
+    "reasons": {
+      "A": "Its Tab focus ring is the strongest of the two (a bright outlined Calendar row on keyboard-A-01), the New page dialog has a focused title field, and the followed page shows its new linked reference clearly (keyboard-A-06). But the task is keyboard-only and it failed twice: neither the new page nor today's journal has a key to start writing, so the user had to click (steps 9 and 15).",
+      "B": "The whole task works from the keyboard with no clicks: the new note opens with 'Untitled' selected, Enter goes to the body, and the quick switcher reaches today's note. The weak points are a faint grey focus ring on a tiny forward arrow (keyboard-B-01), a raw '2026-12-04' title, and a second tab with the same name as the first (keyboard-B-05)."
+    },
+    "best": "B",
+    "worst_problems": [
+      {"app": "A", "screen": "keyboard-A-03.png", "problem": "After the page is created (and after Ctrl+J opens today's journal) no key puts the caret in the editor, so the keyboard-only user has to click 'Start writing' or the end of a block.", "fix": "Put the caret in the first empty block when a page is created, give Ctrl+J/Enter a way to land at the end of today's journal, and make Tab from the title go into the body."},
+      {"app": "B", "screen": "keyboard-B-01.png", "problem": "The Tab focus indicator is a thin grey outline on a small forward-arrow button. It is barely visible against the dark toolbar, so you cannot tell where focus is.", "fix": "Use a 2 px accent-coloured focus ring with at least 3:1 contrast and an offset, the same on every control."},
+      {"app": "B", "screen": "keyboard-B-05.png", "problem": "Opening today's note from the switcher opens a second tab with the same name, '2026-12-04', next to the existing one, so it is not clear which tab is which.", "fix": "Switch to the tab that is already open, or show the date in words and a journal icon so the tabs can be told apart."}
+    ]
+  },
+  {
+    "scenario": "agent-diff",
+    "scores": {
+      "A": {"hierarchy": 6, "consistency": 5, "clarity": 6, "navigation": 7, "efficiency": 9,
+            "feedback": 7, "accessibility": 5, "aesthetics": 4, "onboarding": null, "mobile": null},
+      "B": {"hierarchy": 8, "consistency": 8, "clarity": 7, "navigation": 7, "efficiency": 7,
+            "feedback": 7, "accessibility": 6, "aesthetics": 8, "onboarding": null, "mobile": null}
+    },
+    "reasons": {
+      "A": "One click on units.py opens a rich diff with old and new line numbers, a '+' marker, and Stage/Revert for each hunk (agent-diff-A-02), which is the shortest path. But the Changes panel overlaps the chat: the user's message runs under 'main', the Commit button covers the composer's send button, and 'main' collides with 'Revert to before Turn 1…'. The answer also mixes a serif text with a heavily boxed table.",
+      "B": "The layout is clean: the chat, the separate Diff panel with +1 −0 counts, and a calm unified diff (agent-diff-B-03) never overlap. It takes two clicks, though, because the panel opens with the only changed file collapsed (agent-diff-B-02). The added line is marked only by a green tint and bar, and the toolbar is a row of small unlabelled icons."
+    },
+    "best": "B",
+    "worst_problems": [
+      {"app": "A", "screen": "agent-diff-A-02.png", "problem": "The right panel is drawn over the chat column: the user's bubble text runs under 'main', the Commit button covers the composer's send button, and 'main' overlaps 'Revert to before Turn 1…'.", "fix": "Give the Changes panel its own column, narrow the chat to fit, and keep the composer and its buttons inside the chat column."},
+      {"app": "B", "screen": "agent-diff-B-02.png", "problem": "The diff panel opens with its single changed file collapsed, so the user needs a second click to see any change.", "fix": "Expand the file automatically when the turn changed only one file (or a few small ones)."},
+      {"app": "B", "screen": "agent-diff-B-03.png", "problem": "The added line is shown only by a green tint and gutter bar, with no '+' sign or old/new line numbers, so colour is the only cue.", "fix": "Add a +/− glyph column, and old and new line numbers as well."}
+    ]
+  },
+  {
+    "scenario": "agent-terminal",
+    "scores": {
+      "A": {"hierarchy": 7, "consistency": 8, "clarity": 7, "navigation": 6, "efficiency": 9,
+            "feedback": 7, "accessibility": 6, "aesthetics": 8, "onboarding": null, "mobile": null},
+      "B": {"hierarchy": 7, "consistency": 6, "clarity": 7, "navigation": 8, "efficiency": 9,
+            "feedback": 6, "accessibility": 5, "aesthetics": 5, "onboarding": null, "mobile": null}
+    },
+    "reasons": {
+      "A": "Ctrl+J opens a terminal under the composer with a visible block cursor, and the git status output is clear (agent-terminal-A-02). The layout stays tidy next to the diff. The terminal has no tab or name, though, so it blends into the black chat area with only a hairline between them, and its four controls are tiny grey icons.",
+      "B": "The terminal has a named 'bench-shell' tab with new, split and search controls, and the header's terminal toggle lights up (agent-terminal-B-01), so it is easy to locate. But the right panel cuts off the composer (its send button is hidden and the branch label is clipped to 'r'), and no cursor shows in the terminal, so you cannot tell whether it has focus."
+    },
+    "best": "A",
+    "worst_problems": [
+      {"app": "B", "screen": "agent-terminal-B-02.png", "problem": "The right Changes panel clips the composer: the send button is hidden and the branch label is cut to 'r'.", "fix": "Lay the composer out inside the chat column's width so it shrinks with the panel instead of running under it."},
+      {"app": "B", "screen": "agent-terminal-B-01.png", "problem": "After Ctrl+J the terminal shows 'pantry $' with no cursor, so the keyboard user cannot see that typing will go there.", "fix": "Draw a blinking or block cursor while the terminal has focus, and a hollow one when it does not."},
+      {"app": "A", "screen": "agent-terminal-A-01.png", "problem": "The terminal has no tab, title or background of its own. It is separated from the chat only by a hairline, and its controls are four unlabelled ~14 px icons.", "fix": "Add a slim header with the shell's name and working folder, a slightly different surface colour, and controls of at least 24 px with tooltips."}
+    ]
+  },
+  {
+    "scenario": "tasks",
+    "scores": {
+      "A": {"hierarchy": 4, "consistency": 5, "clarity": 2, "navigation": 4, "efficiency": 1,
+            "feedback": 2, "accessibility": 5, "aesthetics": 4, "onboarding": null, "mobile": null},
+      "B": {"hierarchy": 8, "consistency": 8, "clarity": 8, "navigation": 9, "efficiency": 9,
+            "feedback": 8, "accessibility": 7, "aesthetics": 8, "onboarding": null, "mobile": null}
+    },
+    "reasons": {
+      "A": "There is no task view or calendar. The search workaround breaks: the query appears as 'task-todo:path:', and the panel says '14 results' directly above 'No matches found.' (tasks-A-01), while the main area still shows an unrelated journal page. The user neither sees the open tasks nor gets a calendar.",
+      "B": "One click opens a Tasks view grouped into Tomorrow, This week and Later, with date, priority, reminder and source chips and an '18 open' count (tasks-B-01). A second click opens a month calendar with today marked and a day panel. Its weak spots are the calendar's heavily truncated chips ('Water the pl…', 'Buy fres…') and small, dim week numbers (tasks-B-02)."
+    },
+    "best": "B",
+    "worst_problems": [
+      {"app": "A", "screen": "tasks-A-01.png", "problem": "The query is rewritten to 'task-todo:path:', and the result count says '14 results' while the list says 'No matches found.' This is contradictory and does not show any task.", "fix": "Parse the operator correctly and keep the count and the list in agreement; better, add a dedicated open-tasks view with due dates."},
+      {"app": "A", "screen": "tasks-A-01.png", "problem": "There is no calendar at all, so the second half of the task cannot be done.", "fix": "Provide a month view of dated tasks and reminders, reachable from the rail."},
+      {"app": "B", "screen": "tasks-B-02.png", "problem": "Calendar chips are cut to a few letters ('Water the pl…', '09:00 Return t…'), and '+2 more' hides items, so the month view hardly says what is planned.", "fix": "Let chips wrap to two lines or show the full title on hover/focus, and widen the day cells by collapsing the side panel when it is not needed."}
+    ]
+  },
+  {
+    "scenario": "search",
+    "scores": {
+      "A": {"hierarchy": 6, "consistency": 7, "clarity": 5, "navigation": 7, "efficiency": 8,
+            "feedback": 5, "accessibility": 6, "aesthetics": 5, "onboarding": null, "mobile": null},
+      "B": {"hierarchy": 8, "consistency": 8, "clarity": 7, "navigation": 8, "efficiency": 8,
+            "feedback": 7, "accessibility": 7, "aesthetics": 7, "onboarding": null, "mobile": null}
+    },
+    "reasons": {
+      "A": "The results stay in a side panel, grouped by note with match counts, and every match is listed and highlighted (search-A-01), so other results stay one click away. But the snippets show raw markup ('- [ ]', '[[Home renovation]]', table pipes). The opened note repeats its title as a heading, shows its table formulas unevaluated ('=[Price]*[Qty]'), and does not mark where 'paint' is (search-A-02).",
+      "B": "A full-width results page offers type filters, a result count, and titles with the term in bold accent colour (search-B-01). The opened note shows the computed table, an expanded sidebar path and a breadcrumb (search-B-02). However, only one snippet appears per note (Home renovation's other matches are hidden), the snippets keep raw table pipes, and the hit is shown as a loud ochre selection of the whole table."
+    },
+    "best": "B",
+    "worst_problems": [
+      {"app": "A", "screen": "search-A-02.png", "problem": "The opened result shows raw table formulas ('=[Price]*[Qty]', '=sum(above)') and a duplicated 'Home renovation' heading, and nothing marks the matched word, so the user must hunt for 'paint'.", "fix": "Render the table's computed values, scroll to the match and briefly highlight the matched word."},
+      {"app": "B", "screen": "search-B-02.png", "problem": "The match is shown by selecting the entire table block in a heavy ochre fill (the status bar says 'Selection: 26 words'). It is jarring, does not point at the word, and typing would act on a selection the user did not make.", "fix": "Use a transient, softer highlight on the matched word itself instead of a block selection."},
+      {"app": "B", "screen": "search-B-01.png", "problem": "Each note gets a single snippet, so Home renovation's other three matches are invisible, and the snippets show raw table pipes ('| Paint | (gallon) | 45 |').", "fix": "Show '+3 more in this note' to expand the other matches, and render table rows as cells in the snippets."}
+    ]
+  },
+  {
+    "scenario": "agent-stream",
+    "scores": {
+      "A": {"hierarchy": 8, "consistency": 8, "clarity": 7, "navigation": 6, "efficiency": null,
+            "feedback": 8, "accessibility": 5, "aesthetics": 8, "onboarding": null, "mobile": null},
+      "B": {"hierarchy": 6, "consistency": 5, "clarity": 5, "navigation": 6, "efficiency": null,
+            "feedback": 5, "accessibility": 6, "aesthetics": 4, "onboarding": null, "mobile": null}
+    },
+    "reasons": {
+      "A": "Each state is legible. A 'Working for 3s' timer, the reasoning line, 'Tasks 2/3 · Run the tests', 'Running python3' and the command appear first (agent-stream-A-01); the answer then fills in under 'Tasks 3/3' with a spinner in the sidebar (agent-stream-A-02). The weak points are an approval request reduced to tiny text links ('Decline Approve More'), a plan collapsed behind a chevron, and a thread that jumps to a different place in the sidebar list between states.",
+      "B": "The approval card is prominent, with clear Allow once / Always allow / Reject buttons (agent-stream-B-01). However, the 'answer-streaming' screen already shows the finished answer, so no streaming is visible. No plan is shown, and the command appears as raw JSON. The right panel overlaps the user's bubble, the composer and 'Revert to before Turn 1…', and the running thread is listed twice in the sidebar."
+    },
+    "best": "A",
+    "worst_problems": [
+      {"app": "B", "screen": "agent-stream-B-02.png", "problem": "While the turn is running, the screen shows the full finished answer with 'Worked for 26 s' and no plan or todo list, so the user cannot follow the agent's progress as it streams.", "fix": "Show the agent's plan as a checklist, stream the text in as it arrives with a working indicator, and expand the current tool call."},
+      {"app": "A", "screen": "agent-stream-A-01.png", "problem": "The approval needed to continue is a line of small grey and white text links ('Waiting for approval · Decline Approve More') that is easy to miss, has small targets, and offers no keyboard hint.", "fix": "Show the approval as a bordered card with real buttons (at least 24 px), the primary one emphasised, and a keyboard shortcut."},
+      {"app": "B", "screen": "agent-stream-B-01.png", "problem": "The right panel overlaps the chat (the user's bubble text runs under 'main', and the Commit button sits over the composer), and the running thread appears twice in the sidebar.", "fix": "Give the panel its own column, and list a running thread once, marking its status inline."}
+    ]
+  }
+]

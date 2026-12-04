@@ -9410,6 +9410,8 @@ any build).
 
 ### UI benchmark (Brulion vs Obsidian)
 
+(Its task-based successor, with T3 Code too and judged per task: docs/UX-BENCHMARK.md.)
+
 `tests/app/uibench/` compares Brulion's screens with the real Obsidian's, reproducibly: the same
 notebook, window sizes, themes, fonts, clock and language for both, a screenshot and a layout dump
 of every screen in both apps, objective metrics computed from them, and a blind judge panel

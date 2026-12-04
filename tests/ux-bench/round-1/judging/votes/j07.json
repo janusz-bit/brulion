@@ -1,0 +1,125 @@
+[
+  {
+    "scenario": "theme",
+    "scores": {
+      "A": {"hierarchy": 7, "consistency": 6, "clarity": 4, "navigation": 6, "efficiency": 2, "feedback": 2, "accessibility": 6, "aesthetics": 6, "onboarding": null, "mobile": null},
+      "B": {"hierarchy": 8, "consistency": 8, "clarity": 8, "navigation": 8, "efficiency": 5, "feedback": 8, "accessibility": 6, "aesthetics": 9, "onboarding": null, "mobile": null},
+      "C": {"hierarchy": 7, "consistency": 8, "clarity": 8, "navigation": 7, "efficiency": 7, "feedback": 8, "accessibility": 6, "aesthetics": 7, "onboarding": null, "mobile": null}
+    },
+    "reasons": {
+      "A": "The palette answers \"theme\" with ten unrelated commands led by \"Start or stop task timer\" (02), and after \"Toggle dark mode\" + Enter the main screen is still dark (04, identical to 01): the task visibly failed with no message. The journal screen itself reads well.",
+      "B": "Settings → Appearance is excellent: preview cards for System/Light/Dark, a clear selected outline and an immediate switch (05). But the palette's \"theme\" results only offer colour palettes (02), so the user hits a dead end and detours through Settings with three clicks.",
+      "C": "Typing \"dark\" gives exactly one result, \"Toggle light/dark mode\" (03), and Enter switches the whole window to a clean light look (04). \"theme\" only shows \"Change theme…\", which isn't the light/dark switch, so the user has to guess a second word; dark-mode sidebar text is small and grey."
+    },
+    "best": "C",
+    "worst_problems": [
+      {"app": "A", "screen": "theme-A-04.png", "problem": "After choosing \"Toggle dark mode\" and pressing Enter the main screen stays dark: nothing changed and nothing says why.", "fix": "Apply the scheme immediately and confirm with a toast (\"Light theme on\"); name the commands \"Theme: Light / Dark / System\" so the result is predictable."},
+      {"app": "A", "screen": "theme-A-02.png", "problem": "The query \"theme\" lists ten loosely matching commands (task timer, keyboard shortcuts, typewriter scrolling…) and no appearance command.", "fix": "Index synonyms (theme, appearance, light, dark, colour scheme) and rank title matches first; drop weak fuzzy matches instead of filling the list."},
+      {"app": "B", "screen": "theme-B-02.png", "problem": "The palette's \"theme\" results offer colour palettes (T3 Code, T3 Chat, Grove) but no light/dark switch, which pushes the user into Settings.", "fix": "Add \"Color scheme: Light / Dark / System\" actions to the palette next to the theme actions."}
+    ]
+  },
+  {
+    "scenario": "agent-switch",
+    "scores": {
+      "A": {"hierarchy": 8, "consistency": 7, "clarity": 8, "navigation": 8, "efficiency": 9, "feedback": 8, "accessibility": 7, "aesthetics": 8, "onboarding": null, "mobile": null},
+      "B": {"hierarchy": 6, "consistency": 5, "clarity": 5, "navigation": 7, "efficiency": 9, "feedback": 6, "accessibility": 5, "aesthetics": 3, "onboarding": null, "mobile": null}
+    },
+    "reasons": {
+      "A": "Each click swaps the thread cleanly: the row is highlighted, the breadcrumb shows pantry / title, and the answer reads well with a clean table and code block (02). The right side switches from a floating git popover (01) to a diff panel (02), and the composer gains a \"Supervised\" chip only in one thread, so the layout shifts.",
+      "B": "Selection and the title are clear, and the Changes panel has a good empty state (\"No changes in this turn\", 01). But the panel overlaps the chat: the user's message is cut under \"main / no remote\", \"Commit…\" covers the send button, and \"Revert to before Turn 1…\" sits on top of the branch label (01, 02). Thread names are cut to \"Explain the con…\"."
+    },
+    "best": "A",
+    "worst_problems": [
+      {"app": "B", "screen": "agent-switch-B-02.png", "problem": "The Changes panel overlaps the conversation: the user message is cut (\"run the te[sts]\" under \"main\"), the orange \"Commit…\" button covers the composer's send button and \"Revert to before Turn 1…\" overlaps the branch label.", "fix": "Give the Changes panel its own column so the chat column shrinks, and move Commit/Revert into the panel's own footer."},
+      {"app": "B", "screen": "agent-switch-B-01.png", "problem": "Sidebar thread titles are cut to \"Explain the con…\" and \"Add tablespoon…\" while the timestamps take the room.", "fix": "Use two-line rows (title over meta) or a shorter relative time, and show the full title on hover."},
+      {"app": "A", "screen": "agent-switch-A-01.png", "problem": "The right side changes between threads (a floating git popover in one, a full diff panel in the other), and the composer's chips differ, so the screen jumps on each switch.", "fix": "Keep the right panel's state and the composer controls stable across threads, or remember them per thread visibly."}
+    ]
+  },
+  {
+    "scenario": "phone",
+    "scores": {
+      "A": {"hierarchy": 6, "consistency": 5, "clarity": 4, "navigation": 5, "efficiency": 7, "feedback": 3, "accessibility": 5, "aesthetics": 5, "onboarding": null, "mobile": 6},
+      "B": {"hierarchy": 8, "consistency": 8, "clarity": 8, "navigation": 9, "efficiency": 7, "feedback": 8, "accessibility": 7, "aesthetics": 8, "onboarding": null, "mobile": 8},
+      "C": {"hierarchy": 7, "consistency": 7, "clarity": 6, "navigation": 3, "efficiency": 5, "feedback": 3, "accessibility": 4, "aesthetics": 7, "onboarding": null, "mobile": 4}
+    },
+    "reasons": {
+      "A": "A floating bottom pill and 44 px top buttons suit the thumb. But the note's table shows raw formulas \"=[Price]*[Qty]\", and the pill covers table rows (03). Search for \"paint\" shows no results at all, only a blurred page, \"Enter to create\" and two identical search fields (05). The editing toolbar is cut off at the right edge (04).",
+      "B": "A built-for-phone layout: bottom tab bar with a selected state, a breadcrumb with a back arrow, a computed table and a search screen with filter tabs, a result count and highlighted matches (05). It costs one extra tap because Search opens without focusing its field. Opening the drawer by tapping the notebook's avatar is not obvious, and the drawer is a dense desktop-style rail.",
+      "C": "The conversation reads well and the composer sits at the bottom within thumb reach (04). But tapping the sidebar button changes nothing (02 is identical to 01), so there is no visible way to reach other threads. The header is a row of tiny desktop panel toggles, well under 44 px."
+    },
+    "best": "B",
+    "worst_problems": [
+      {"app": "A", "screen": "phone-A-05.png", "problem": "Searching \"paint\" shows no results: a blurred page, \"Enter to create\" and the query repeated in a second field at the bottom, although the open note contains \"Paint\".", "fix": "Show one search field (at the bottom, by the keyboard) and list matching notes and blocks with highlighted hits; keep \"Create page\" as the last row."},
+      {"app": "C", "screen": "phone-C-02.png", "problem": "Tapping the sidebar button does nothing visible, so the thread list never opens; the header holds three tiny panel toggles that mean nothing on a phone.", "fix": "Open a full-height drawer with projects and threads on that tap; replace the panel toggles with one 44 px menu button."},
+      {"app": "A", "screen": "phone-A-03.png", "problem": "The Cost estimate table shows raw formulas (\"=[Price]*[Qty]\") in squeezed columns, and the floating bottom bar covers its rows.", "fix": "Render computed values (formula on cell focus), scroll the table horizontally, and pad the page bottom by the bar's height."}
+    ]
+  },
+  {
+    "scenario": "agent-start",
+    "scores": {
+      "A": {"hierarchy": 7, "consistency": 7, "clarity": 7, "navigation": 8, "efficiency": 8, "feedback": 7, "accessibility": 6, "aesthetics": 6, "onboarding": null, "mobile": null},
+      "B": {"hierarchy": 8, "consistency": 7, "clarity": 7, "navigation": 7, "efficiency": 6, "feedback": 6, "accessibility": 6, "aesthetics": 8, "onboarding": null, "mobile": null}
+    },
+    "reasons": {
+      "A": "The new thread has a helpful empty state: \"What should the agent do?\", an explanation of where changes appear, suggestion chips, a breadcrumb pantry / New thread and a safe \"Ask first\" mode (04). But an open Changes panel with its own \"No changes\" empty state competes with the main one, and the \"Publish…\" button overlaps the branch label at the bottom (04).",
+      "B": "A calm, centred \"What should we build in pantry?\" with the composer as the obvious focus (02, 03). But each thread starts in \"Full access\", shown only as small grey text under the composer, so two extra clicks are needed to work safely. A persistent git popover takes up the top-right corner, and the sidebar moves its thread from a bottom \"Working\" group (01) to the top (02)."
+    },
+    "best": "A",
+    "worst_problems": [
+      {"app": "B", "screen": "agent-start-B-02.png", "problem": "New threads default to \"Full access\", shown only as small grey text under the composer; choosing Supervised costs two clicks on every thread.", "fix": "Default to a supervised mode, or remember the last choice, and show the mode as a prominent chip inside the composer."},
+      {"app": "A", "screen": "agent-start-A-04.png", "problem": "The orange \"Publish…\" button overlaps the branch indicator at the bottom (\"main\" is cut), and the empty Changes panel competes with the thread's empty state.", "fix": "Move Publish into the Changes panel's header, and keep the panel collapsed for a thread with no turns yet."},
+      {"app": "A", "screen": "agent-start-A-02.png", "problem": "Clicking Agents lands on a notes-assistant \"New conversation\", not the code project, so the user must spot the small \"+\" beside pantry.", "fix": "Open the last used project's new-thread view, or give each project a visible \"New thread\" row."}
+    ]
+  },
+  {
+    "scenario": "open-edit",
+    "scores": {
+      "A": {"hierarchy": 8, "consistency": 8, "clarity": 8, "navigation": 9, "efficiency": 9, "feedback": 8, "accessibility": 7, "aesthetics": 8, "onboarding": null, "mobile": null},
+      "B": {"hierarchy": 6, "consistency": 7, "clarity": 4, "navigation": 8, "efficiency": 9, "feedback": 5, "accessibility": 7, "aesthetics": 6, "onboarding": null, "mobile": null}
+    },
+    "reasons": {
+      "A": "The note opens with its folder expanded and selected, a breadcrumb, collapsed properties, a computed cost table and a rendered calculation block (02). While editing, a caret, an edit dot and \"Block 3 of 18\" make the state clear (03). The only blemish is the raw \"^budget1\" block id shown in the edited line.",
+      "B": "Navigation is clear (tab, breadcrumb, highlighted file). But the table shows raw formulas \"=[Price]*[Qty]\" and \"=sum(above)\", and the calculation appears as a code block (02, 03). The title \"Home renovation\" appears twice at equal size, and after typing there is no visible caret or edit state (03)."
+    },
+    "best": "A",
+    "worst_problems": [
+      {"app": "B", "screen": "open-edit-B-03.png", "problem": "The Total column shows raw formulas (\"=[Price]*[Qty]\", \"=sum(above)\") instead of numbers, and the budget calculation is a plain code block.", "fix": "Render computed values in live preview and show the formula only when the cell has focus; render calc blocks with their results."},
+      {"app": "B", "screen": "open-edit-B-02.png", "problem": "The title \"Home renovation\" appears twice (inline title and an H1 of the same size, with a stray \"#\" marker).", "fix": "Hide the inline title when the first heading repeats it, or demote one of them."},
+      {"app": "A", "screen": "open-edit-A-03.png", "problem": "The edited line shows the raw block id \"^budget1\" in the middle of the sentence the user is extending.", "fix": "Render block ids as a faint chip or hide them unless the caret is inside them."}
+    ]
+  },
+  {
+    "scenario": "switcher",
+    "scores": {
+      "A": {"hierarchy": 8, "consistency": 8, "clarity": 8, "navigation": 9, "efficiency": 10, "feedback": 8, "accessibility": 7, "aesthetics": 8, "onboarding": null, "mobile": null},
+      "B": {"hierarchy": 7, "consistency": 7, "clarity": 5, "navigation": 7, "efficiency": 10, "feedback": 7, "accessibility": 7, "aesthetics": 6, "onboarding": null, "mobile": null}
+    },
+    "reasons": {
+      "A": "The switcher gives one exact hit, \"Spanish\", with its folder, plus clear \"Create page\" and \"Search the notes\" fallbacks and key hints (01). The opened note is revealed and selected in the sidebar with a breadcrumb (02). Red spell-check underlines on every Spanish word add noise.",
+      "B": "Fast, with good key hints and the top hit correct (01). But it also lists weak matches (floor-plan.svg, Home renovation plan.canvas). The opened note shows raw \"<!--SR:!2026-12-04,4,250-->\" comments and a duplicated title with a visible \"#\", and the file tree doesn't reveal the note (02)."
+    },
+    "best": "A",
+    "worst_problems": [
+      {"app": "B", "screen": "switcher-B-02.png", "problem": "Spaced-repetition metadata shows as raw HTML comments (\"<!--SR:!2026-12-04,4,250-->\") after the flashcard lines.", "fix": "Hide SR comments in live preview (or show a small due-date chip)."},
+      {"app": "B", "screen": "switcher-B-02.png", "problem": "The file tree keeps Learning collapsed and doesn't highlight the opened note, so location only shows in the breadcrumb.", "fix": "Auto-reveal and select the active file in the explorer."},
+      {"app": "A", "screen": "switcher-A-02.png", "problem": "Red spell-check squiggles under every Spanish word clutter a language-learning note.", "fix": "Spell-check only the block being edited, or follow a per-note language."}
+    ]
+  },
+  {
+    "scenario": "daily",
+    "scores": {
+      "A": {"hierarchy": 6, "consistency": 7, "clarity": 6, "navigation": 6, "efficiency": 7, "feedback": 6, "accessibility": 6, "aesthetics": 6, "onboarding": null, "mobile": null},
+      "B": {"hierarchy": 8, "consistency": 8, "clarity": 8, "navigation": 9, "efficiency": 6, "feedback": 5, "accessibility": 7, "aesthetics": 8, "onboarding": null, "mobile": null}
+    },
+    "reasons": {
+      "A": "The result is correct: a new line \"Call the plumber at 5 pm\" under today's items, with the breadcrumb journals / 2026-12-04 (03). But the user must find an unlabelled ribbon icon to open today's note. The note is titled with a raw ISO date with no \"today\" cue, and the file tree doesn't reveal the journal file.",
+      "B": "Ctrl+J opens a well-presented day: a friendly date, a \"Today\" label, the days listed and selected in the sidebar, and linked references (02). But clicking the end of the last line put the caret before its final period. Enter then moved the \".\" into the new block: \"land right here\" lost its period and the new line reads \"Call the plumber at 5 pm.\" (03), a silent change to existing text."
+    },
+    "best": "B",
+    "worst_problems": [
+      {"app": "B", "screen": "daily-B-03.png", "problem": "A click at the end of the last item placed the caret before the trailing period; Enter split it off, so the previous line lost its \".\" and the new line gained it.", "fix": "Snap clicks beyond the last glyph's midpoint, or in the empty area right of the text, to the end of the line."},
+      {"app": "A", "screen": "daily-A-02.png", "problem": "Today's note is titled \"2026-12-04\" with no today marker, the explorer doesn't reveal journals/2026-12-04, and it was reached through an unlabelled ribbon icon.", "fix": "Show a friendly date title with a \"Today\" badge, reveal the active file, and give the ribbon button a tooltip and a shortcut."},
+      {"app": "B", "screen": "daily-B-03.png", "problem": "Red spell-check underlines mark \"Ctrl\" and \"Brulion's\" in lines the user isn't editing.", "fix": "Spell-check only the block being edited, and add the app's own terms to the dictionary."}
+    ]
+  }
+]

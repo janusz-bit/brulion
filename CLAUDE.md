@@ -12,6 +12,8 @@ Read before changing code:
   normative for every value), `PRODUCT.md` (who Brulion is for, its principles) and
   `docs/REDESIGN.md` (the redesign's screens and flows, behind Settings → Appearance → "New look"
   until every view follows it, and its rollout through the Atrament streams).
+* `docs/UX-BENCHMARK.md` — the task-based UX benchmark against Obsidian and T3 Code
+  (`scripts/ux-bench/run-round.sh`), its rubric, each round's scores and Brulion's ranked gaps.
 * `docs/CODE.md` — Code mode (projects and AI agents' threads, as in T3 Code), with
   `docs/CODE-GIT.md` (git, checkpoints, the Changes panel), `docs/CODE-TERMINAL.md` (the terminal)
   and `docs/CODE-FILES.md` (the project's files: picker, viewer, search, @-mentions).

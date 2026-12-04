@@ -1,0 +1,116 @@
+[
+  {
+    "scenario": "agent-start",
+    "scores": {
+      "A": {"hierarchy": 8, "consistency": 7, "clarity": 8, "navigation": 7, "efficiency": 8,
+            "feedback": 6, "accessibility": 6, "aesthetics": 8, "onboarding": null, "mobile": null},
+      "B": {"hierarchy": 6, "consistency": 6, "clarity": 6, "navigation": 8, "efficiency": 7,
+            "feedback": 7, "accessibility": 6, "aesthetics": 5, "onboarding": null, "mobile": null}
+    },
+    "reasons": {
+      "A": "One click opens a calm, centred composer (\"What should we build in pantry?\") with the caret already in it, and the send button turns blue once there is text (03). Weakest: every new thread starts with \"Full access\", shown only as small grey text under the composer (02), so a safer mode costs two extra clicks the user must think of. A floating repo panel (nixos / Publish repository) stays open over the top right on every screen, and the sidebar's Working/Settled groups change between screens.",
+      "B": "The sidebar groups threads by project with a \"+\" on each, the rail marks Agents, and the empty state explains where the agent works and offers starter chips; \"Ask first\" is the default (03). Weakest: you first have to leave the notes view, an empty Changes panel (\"No changes\") takes a third of the width on a thread that hasn't started, the title appears twice (top bar and breadcrumb), and the footer's \"Publish...\" button sits on top of the branch label (03, 04)."
+    },
+    "best": "A",
+    "worst_problems": [
+      {"app": "A", "screen": "agent-start-A-02.png", "problem": "New threads default to \"Full access\", and the mode shows only as small grey text under the composer, easy to miss before sending.", "fix": "Default to a supervised mode, or show the access mode as a clearly coloured chip inside the composer, next to the send button."},
+      {"app": "B", "screen": "agent-start-B-04.png", "problem": "The footer's \"Publish...\" button overlaps the branch label (only an \"r\" peeks out), and the empty Changes panel takes a third of the screen on a brand-new thread.", "fix": "Give the footer a layout that wraps or truncates the branch label; keep the Changes panel collapsed until the thread has changes."},
+      {"app": "A", "screen": "agent-start-A-03.png", "problem": "A floating panel (machine, Open in editor, Publish repository, Changes) stays open over the content on every screen, like a popover that never closes.", "fix": "Make it a docked side panel or a popover that closes on outside click; keep it hidden on an empty new thread."}
+    ]
+  },
+  {
+    "scenario": "open-edit",
+    "scores": {
+      "A": {"hierarchy": 8, "consistency": 8, "clarity": 8, "navigation": 8, "efficiency": 8,
+            "feedback": 8, "accessibility": 7, "aesthetics": 8, "onboarding": null, "mobile": null},
+      "B": {"hierarchy": 6, "consistency": 7, "clarity": 4, "navigation": 8, "efficiency": 8,
+            "feedback": 5, "accessibility": 6, "aesthetics": 5, "onboarding": null, "mobile": null}
+    },
+    "reasons": {
+      "A": "The note opens readable and fully rendered: a tag chip, title, collapsed properties, a table with computed totals and a calculation block with results (02). While editing, the caret, a marker beside the edited block and \"Block 3 of 18\" in the status bar show where you are (03). Weakest: the hidden block id \"^budget1\" appears as raw text once you edit, and the new sentence lands after it.",
+      "B": "Same four steps, with a tab, breadcrumb and highlighted file in the tree (02). Weakest: the table shows raw formulas (\"=[Price]*[Qty]\", \"=sum(above)\") and the calculation shows as raw code where results are expected. The title appears twice (title plus an H1 heading), a \"brulion: outline\" property adds noise, no caret is visible after typing, and the sentence also lands after \"^budget1\" (03)."
+    },
+    "best": "A",
+    "worst_problems": [
+      {"app": "B", "screen": "open-edit-B-03.png", "problem": "The cost table shows raw formulas instead of values, and the budget calculation shows as raw code, so the totals cannot be read.", "fix": "Evaluate table formulas and calc blocks in the rendered view and show the formula only for the cell being edited."},
+      {"app": "B", "screen": "open-edit-B-02.png", "problem": "\"Home renovation\" appears twice (title, then an H1), with a large properties panel between them that pushes the content down.", "fix": "Hide an H1 that repeats the file title, and collapse the properties to one summary line, as a chip row."},
+      {"app": "A", "screen": "open-edit-A-03.png", "problem": "Clicking the end of the item puts the caret after the hidden block id, so \"^budget1\" shows up raw and the new sentence follows it, which breaks the block reference.", "fix": "Put the caret before a trailing block id when clicking at the end of a line, and keep the id hidden (or dimmed) while editing."}
+    ]
+  },
+  {
+    "scenario": "agent-stream",
+    "scores": {
+      "A": {"hierarchy": 8, "consistency": 7, "clarity": 8, "navigation": 7, "efficiency": 8,
+            "feedback": 8, "accessibility": 6, "aesthetics": 8, "onboarding": null, "mobile": null},
+      "B": {"hierarchy": 6, "consistency": 5, "clarity": 5, "navigation": 7, "efficiency": 6,
+            "feedback": 5, "accessibility": 5, "aesthetics": 3, "onboarding": null, "mobile": null}
+    },
+    "reasons": {
+      "A": "While the agent works you see a timer (\"Working for 3s/7s\"), the plan (\"Tasks 2/3 · Run the tests\"), the running command, and the answer forming under them; the sidebar shows a spinner and an amber \"Approval\" badge (01, 02). The finished answer is well typeset, with a clean table and a highlighted code block (03). Weakest: the approval is a tiny inline row (\"Decline Approve More\") under the command, easy to miss, and the sidebar still files the finished thread under \"Working\" (03).",
+      "B": "The approval is a prominent card with large \"Allow once / Always allow / Reject\" buttons, and the sidebar shows \"Approve\" (01). Weakest: no plan is shown, and the \"streaming\" screen is identical to the finished one, so you cannot watch the answer arrive (02 = 03). The user's message runs into the Changes panel (\"the te§main\"), the Commit button and \"Revert to before Turn 1...\" sit on top of the send button and branch label, and the answer mixes serif text with heavy table borders and an unstyled code line."
+    },
+    "best": "A",
+    "worst_problems": [
+      {"app": "B", "screen": "agent-stream-B-02.png", "problem": "Elements overlap: the user's message runs under the Changes panel's branch label, and the Commit / Revert buttons cover the send button and the footer's branch text.", "fix": "Constrain the message column to the space left of the panel, and move the commit/revert actions into the panel or a toolbar of their own, never over the composer."},
+      {"app": "B", "screen": "agent-stream-B-02.png", "problem": "There is no visible streaming or plan state: the screen while the agent answers equals the final one, and the tool calls are only a collapsed one-line summary.", "fix": "Show a live \"Working for Ns\" row with the plan's steps and the current tool call, and render the answer progressively with a cursor or indicator."},
+      {"app": "A", "screen": "agent-stream-A-01.png", "problem": "The blocking approval is a row of small text links (\"Decline Approve More\") under the command, small targets and weak emphasis for the one action the agent waits on.", "fix": "Show approvals as a card with full-size buttons (Approve as the primary one) and the command it is for, and give the composer focus a shortcut to approve."}
+    ]
+  },
+  {
+    "scenario": "daily",
+    "scores": {
+      "A": {"hierarchy": 9, "consistency": 8, "clarity": 8, "navigation": 9, "efficiency": 8,
+            "feedback": 6, "accessibility": 7, "aesthetics": 7, "onboarding": null, "mobile": null},
+      "B": {"hierarchy": 6, "consistency": 7, "clarity": 6, "navigation": 6, "efficiency": 7,
+            "feedback": 5, "accessibility": 6, "aesthetics": 6, "onboarding": null, "mobile": null}
+    },
+    "reasons": {
+      "A": "Ctrl+J opens a clearly titled day (\"Friday, December 4, 2026 · Today\"), with the day selected among recent days in the sidebar, previous/next arrows and linked references (02). The caret and a marker show the new item (03). Weakest: the click at the end of the last item landed before its final period, so the period moved to the new item (\"Call the plumber at 5 pm.\") and the previous line lost it (03), a silent change to the user's text. Red spell-check underlines also show on \"Ctrl\" and \"Brulion's\".",
+      "B": "Clicking a ribbon icon opens the day with a tab and breadcrumb (journals / 2026-12-04), and the new item ends up right with the surrounding text intact (03). Weakest: the ribbon icon has no label, the title and dates are raw ISO strings (\"2026-12-04\", \"2026-12-05 17:30\"), the sidebar does not highlight the open journal, and no caret is visible after typing, so the edit state is unclear (03)."
+    },
+    "best": "A",
+    "worst_problems": [
+      {"app": "A", "screen": "daily-A-03.png", "problem": "Clicking the end of the last item put the caret before its trailing period; after Enter the period moved to the new item and the previous line lost it.", "fix": "Make a click past the last glyph put the caret after the line's last character, and add a test for a line ending in punctuation."},
+      {"app": "B", "screen": "daily-B-03.png", "problem": "After typing, no caret or focus is visible and the open journal is not highlighted in the file tree; only the word count shows the edit happened.", "fix": "Keep a visible caret and highlight the current line; reveal and select the open file in the tree."},
+      {"app": "B", "screen": "daily-B-02.png", "problem": "The daily note's title and dates are raw ISO strings, and \"today\" is reached through an unlabeled ribbon icon.", "fix": "Show a readable date with a \"Today\" label as the heading, and give the ribbon button a visible label or tooltip and a keyboard shortcut."}
+    ]
+  },
+  {
+    "scenario": "link-backlinks",
+    "scores": {
+      "A": {"hierarchy": 9, "consistency": 8, "clarity": 9, "navigation": 9, "efficiency": 8,
+            "feedback": 6, "accessibility": 7, "aesthetics": 8, "onboarding": null, "mobile": null},
+      "B": {"hierarchy": 6, "consistency": 7, "clarity": 5, "navigation": 7, "efficiency": 7,
+            "feedback": 7, "accessibility": 5, "aesthetics": 5, "onboarding": null, "mobile": null}
+    },
+    "reasons": {
+      "A": "The whole flow runs from the keyboard, and the Context panel (Ctrl+\\) is rich and well grouped: the outline, backlinks rendered as readable sentences with their page and date, unlinked mentions and a small local graph (04). The followed page is selected in the sidebar (03). Weakest: the click at the end of \"Quick notes…\" again landed before the period, which moved into the new item (\"Shopping for [[Rec.\" → \"Shopping for Recipes.\" in the backlinks). The suggestion list puts \"Create page 'Rec'\" above the matching page (01).",
+      "B": "The suggestions are helpful: the matched letters are bold, the brackets close on their own, and a footer teaches \"# to link heading, ^ to link blocks\" (01); the existing text stays intact. Weakest: the backlinks panel shows raw markup (\"[[Recipes#Pancakes|pancakes]]\") in small type on yellow highlights, \"Unlinked mentions\" is barely visible, the panel opens through an unlabeled icon, and \"Recipes\" appears twice as title and H1, with a raw \"#\" showing (03, 04)."
+    },
+    "best": "A",
+    "worst_problems": [
+      {"app": "B", "screen": "link-backlinks-B-04.png", "problem": "Backlinks show raw wiki-link markup with yellow highlights in small text, and \"Unlinked mentions\" is very low-contrast grey.", "fix": "Render backlink context as formatted text with the link styled as a link, use body-size type, and raise the section header to AA contrast."},
+      {"app": "A", "screen": "link-backlinks-A-01.png", "problem": "Clicking the end of the previous item left the caret before its period, so the period jumped to the new item (\"Shopping for [[Rec.\") and the old line lost it.", "fix": "Put the caret after the line's last character when clicking past it."},
+      {"app": "A", "screen": "link-backlinks-A-01.png", "problem": "\"Create page 'Rec'\" is listed above the existing page that matches, inviting accidental new pages, and the brackets are not closed while typing.", "fix": "List existing matches first and the create option last; auto-close \"]]\" as soon as \"[[\" is typed."}
+    ]
+  },
+  {
+    "scenario": "tasks",
+    "scores": {
+      "A": {"hierarchy": 8, "consistency": 8, "clarity": 8, "navigation": 9, "efficiency": 10,
+            "feedback": 8, "accessibility": 7, "aesthetics": 8, "onboarding": null, "mobile": null},
+      "B": {"hierarchy": 3, "consistency": 4, "clarity": 2, "navigation": 4, "efficiency": 1,
+            "feedback": 2, "accessibility": 4, "aesthetics": 3, "onboarding": null, "mobile": null}
+    },
+    "reasons": {
+      "A": "Two clicks: Tasks groups the 18 open tasks under Tomorrow / This week / Later, with date, priority, reminder and source chips plus a quick-add field and filters (01). The month calendar marks today, shows reminders and tasks in the day cells, and puts a side panel on the selected day (02). Weakest: the calendar's chips are cut to a few letters (\"Water the pl…\", \"Pay the crew…\"), and some meta text (\"Add date\", week numbers) is dim.",
+      "B": "There is no task view or calendar: the user has to know a search syntax, and the search field then reads \"task-todo:path:\" (not what was typed) and says both \"14 results\" and \"No matches found.\" while the main pane still shows the unchanged journal (01). The task fails and the calendar part cannot be done at all."
+    },
+    "best": "A",
+    "worst_problems": [
+      {"app": "B", "screen": "tasks-B-01.png", "problem": "The search panel contradicts itself (\"14 results\" next to \"No matches found.\"), shows a query that differs from the typed one, and lists no tasks.", "fix": "Give tasks their own view (open tasks with dates, grouped by due date) and a calendar; in search, keep the typed query and show either the results or an empty state explaining the syntax."},
+      {"app": "B", "screen": "tasks-B-01.png", "problem": "Reaching open tasks needs a hidden search operator; there is no discoverable entry point and no calendar.", "fix": "Add Tasks and Calendar entries to the ribbon/sidebar, each reachable in one click."},
+      {"app": "A", "screen": "tasks-A-02.png", "problem": "Calendar day cells cut entries to a few characters (\"Water the pl…\", \"Go through Ho…\"), so they need hovering or opening to read.", "fix": "Let entries wrap to two lines or widen the grid when the side panel is closed, and show the full title on hover/focus."}
+    ]
+  }
+]

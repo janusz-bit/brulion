@@ -1,0 +1,58 @@
+{
+  "app": "brulion",
+  "variant": "desktop-dark-old",
+  "scenario": "search",
+  "title": "Full-text search: find every note mentioning \"paint\" and open one result",
+  "started": "2026-12-04T10:11:25.616Z",
+  "status": "ok",
+  "steps": [
+    {
+      "n": 1,
+      "kind": "key",
+      "what": "Ctrl+Shift+F",
+      "at": 6461
+    },
+    {
+      "n": 2,
+      "kind": "type",
+      "what": "paint",
+      "at": 6837,
+      "chars": 5
+    },
+    {
+      "n": 3,
+      "kind": "click",
+      "what": "the first result (Home renovation)",
+      "at": 7486
+    }
+  ],
+  "shots": [
+    {
+      "file": "01-results.png",
+      "name": "results",
+      "afterStep": 2,
+      "at": 7425
+    },
+    {
+      "file": "02-opened.png",
+      "name": "opened",
+      "afterStep": 3,
+      "at": 8314
+    }
+  ],
+  "timings": {
+    "controlMs": 436,
+    "firstReadyMs": 436,
+    "idleMs": 1373,
+    "viewsBuiltMs": 5634
+  },
+  "notes": [],
+  "counts": {
+    "clicks": 1,
+    "keys": 1,
+    "typed": 1,
+    "chars": 5,
+    "actions": 3
+  },
+  "durationMs": 8383
+}

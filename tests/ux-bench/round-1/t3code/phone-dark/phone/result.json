@@ -1,0 +1,75 @@
+{
+  "app": "t3code",
+  "variant": "phone-dark",
+  "scenario": "phone",
+  "title": "Phone (412×915, touch): the home screen, navigation to a note, editing it, and search",
+  "started": "2026-12-04T10:05:38.390Z",
+  "status": "ok",
+  "steps": [
+    {
+      "n": 1,
+      "kind": "tap",
+      "what": "the sidebar (menu)",
+      "at": 24135
+    },
+    {
+      "n": 2,
+      "kind": "tap",
+      "what": "the thread \"Explain the converter\"",
+      "at": 25185
+    },
+    {
+      "n": 3,
+      "kind": "tap",
+      "what": "the message field",
+      "at": 26011
+    },
+    {
+      "n": 4,
+      "kind": "type",
+      "what": "Add tablespoons",
+      "at": 26469,
+      "chars": 15
+    }
+  ],
+  "shots": [
+    {
+      "file": "01-home.png",
+      "name": "home",
+      "afterStep": 0,
+      "at": 23773
+    },
+    {
+      "file": "02-drawer.png",
+      "name": "drawer",
+      "afterStep": 1,
+      "at": 24601
+    },
+    {
+      "file": "03-thread.png",
+      "name": "thread",
+      "afterStep": 2,
+      "at": 25650
+    },
+    {
+      "file": "04-typing.png",
+      "name": "typing",
+      "afterStep": 4,
+      "at": 26915
+    }
+  ],
+  "timings": {
+    "serverMs": 7025,
+    "firstContentfulPaintMs": 308,
+    "settledMs": 7972
+  },
+  "notes": [],
+  "counts": {
+    "clicks": 3,
+    "keys": 0,
+    "typed": 1,
+    "chars": 15,
+    "actions": 4
+  },
+  "durationMs": 27274
+}
