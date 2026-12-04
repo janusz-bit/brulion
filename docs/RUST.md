@@ -307,11 +307,37 @@ third, and as a whole it takes the paragraph model too: its styles, its font con
 x of every offset with ligatures shared out by grapheme, invisible controls, tabs as four spaces,
 inline boxes, baseline shifts, `maxLines` with an ellipsis, min- and max-content widths. So
 `atrament-text` ports `text/` onto HarfRust (shaping, a plan cached per face and script —
-HarfRust's default builds one per call, twice the time), skrifa (fonts, metrics, outlines for the
-coverage rasterizer, as `hb-draw` gave them) and the own UAX #14 / #29 subset (D8). Positions are
+HarfRust's default builds one per call, twice the time), skrifa's font model (fonts, metrics,
+outlines for the coverage rasterizer, as `hb-draw` gave them; since read-fonts 0.47 the model
+lives in read-fonts itself, the same `Font` HarfRust shapes, so the crate depends on read-fonts
+and not on skrifa's thin layer above it) and the own UAX #14 / #29 subset (D8). Positions are
 UTF-8 byte offsets (R5). parley's re-break, 2.5 times faster than `rewrapParagraph`, shows what
 the rewrap can still gain; bidirectional text comes later through
-[`unicode-bidi`](https://docs.rs/unicode-bidi), not through a different engine.
+[`unicode-bidi`](https://docs.rs/unicode-bidi), not through a different engine. (parley's
+example is in commit `42d5e64f7`; it left the workspace with the decision.)
+
+The port, measured the same way: the 200 oracle paragraphs at both widths give the C++ engine's
+lines in all 400 layouts and 200 rewraps — every line's start, end and next, width, baseline,
+height, glyph count and the sum of its glyphs' x (`tests/corpus.rs`) — and a round of 1000
+takes 405 M instructions / 118 M cycles to lay out (C++ 447 M / 115 M, +3 % cycles) and
+56 M / 18 M to rewrap (C++ 79 M / 21 M).
+
+#### Phase 8's state (2026-12-04, branch `t3/atrament-rs-phase-8`)
+
+| Crate | What | Its tests |
+|---|---|---|
+| `atrament-base` | geometry with C++'s `std::max`/`min` NaN rules, colours (sRGB, OKLCH), coverage rasterizer, hashes, text diffs, the frame arena on bumpalo | 21 |
+| `atrament-scene` | the flat scene and its damage, the atlas, vector paths, SVG icons and documents, the ATSC scene file of the oracles | 33 + 2 |
+| `atrament-raster` | the CPU renderer, byte-exact against the C++ (`oracle/`: 34 scenes + their damage variants, the 1280×800 UI frame) | 39 + 18 + goldens |
+| `atrament-layout` | `flexbox.cpp`, `layout.cpp`, `memo.cpp` | 33 + 5 + 54 browser scenes |
+| `atrament-text` | segmentation, fonts, paragraph layout, the TextSystem's caches and glyph rasterizer | 96, all of `tst_atrament_text_*` but lone surrogates and negative offsets |
+| `atrament-gpu` | `gpuframe.cpp` and a wgpu 30 renderer with the C++'s `atrament.wgsl` | the 17 gpucases scenes offscreen within 2 per channel of the C++ CPU renderer (largest 2; lavapipe and the Intel iGPU) |
+| `atrament-ui` | the first slice of `ui/`: elements (div, text), a Window with click listeners, focus by click and Tab, the semantic tree and its AccessKit update; a gallery; the gallery in a winit window | 6, among them the gallery drawn by both renderers (largest difference 1); `check-window.sh` presents it on X11 (Xvfb) and Wayland (headless weston) |
+
+Not yet: the rest of `ui/` (lists, text input with input methods, controls, keymaps and actions,
+the app's entities, touch gestures, edge scrolling), AccessKit wired to a platform adapter, colour
+emoji (COLRv1), bidirectional text, Windows, Android and the web — Phase 8's gate. Measured but
+not yet level with the C++: the UI frame's raster (+6 %) and a 10 001-node layout (+18 %).
 
 ### Phase 9 — the interface on `atrament-rs`, Qt out
 

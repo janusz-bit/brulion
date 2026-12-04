@@ -14,8 +14,5 @@ harfrust.workspace = true
 read-fonts.workspace = true
 unicode-general-category.workspace = true
 
-[dev-dependencies]
-parley = { version = "0.14", default-features = false, features = ["std"] }
-
 [lints]
 workspace = true

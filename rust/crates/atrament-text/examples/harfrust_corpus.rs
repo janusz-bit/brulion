@@ -1,7 +1,8 @@
 //! The text decision's other measurement (docs/RUST.md "Text"): the oracle's corpus shaped with
 //! HarfRust 0.16 alone — runs of one face found by the fonts' character maps (Inter, else the
 //! emoji or the math font), each run shaped — the part of a paragraph's layout that HarfBuzz did
-//! in the C++ engine, to set against the oracle's whole layout time and parley's.
+//! in the C++ engine, to set against the oracle's HarfBuzz-only time (parley's example, measured
+//! with it, is in commit 42d5e64f7).
 //! `cargo run --release -p atrament-text --example harfrust_corpus`.
 
 use std::time::Instant;
