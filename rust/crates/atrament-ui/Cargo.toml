@@ -20,6 +20,7 @@ atrament-raster = { path = "../atrament-raster" }
 atrament-gpu = { path = "../atrament-gpu" }
 wgpu.workspace = true
 pollster.workspace = true
+winit.workspace = true
 
 [lints]
 workspace = true
