@@ -132,9 +132,65 @@ fn extended_color(p: &CsiParams, i: usize) -> Option<(Color, usize)> {
     }
 }
 
+/// Whether `part` of a URL is valid as QUrl in strict mode wants every component: a '%' starts a
+/// two-digit escape, and blanks, controls and `"<>\^`{|}` and DEL are not there unescaped
+/// (anything beyond ASCII is).
+fn valid_url_part(part: &str) -> bool {
+    let b = part.as_bytes();
+    (0..b.len()).all(|i| {
+        let c = b[i];
+        if c == b'%' {
+            return b.len() > i + 2 && b[i + 1].is_ascii_hexdigit() && b[i + 2].is_ascii_hexdigit();
+        }
+        c >= 0x80 || !(c <= 0x20 || b"\"<>\\^`{|}\x7f".contains(&c))
+    })
+}
+
+/// Whether `authority` (user info, host, port) is one QUrl takes: a host of letters and digits of
+/// any script (an internationalised name), ASCII's "-._~!$&'()*+,;=" and escapes, or an IPv6
+/// address in brackets; a port of digits.
+fn valid_authority(authority: &str) -> bool {
+    let host_port = match authority.rfind('@') {
+        Some(at) => {
+            if !valid_url_part(&authority[..at]) {
+                return false;
+            }
+            &authority[at + 1..]
+        }
+        None => authority,
+    };
+    if let Some(v6) = host_port.strip_prefix('[') {
+        let Some(close) = v6.find(']') else {
+            return false;
+        };
+        let after = &v6[close + 1..];
+        return v6[..close]
+            .bytes()
+            .all(|c| c.is_ascii_hexdigit() || c == b':' || c == b'.')
+            && (after.is_empty()
+                || after
+                    .strip_prefix(':')
+                    .is_some_and(|p| p.bytes().all(|c| c.is_ascii_digit())));
+    }
+    let (host, port) = match host_port.rfind(':') {
+        Some(colon) => (&host_port[..colon], Some(&host_port[colon + 1..])),
+        None => (host_port, None),
+    };
+    port.is_none_or(|p| p.bytes().all(|c| c.is_ascii_digit()))
+        && valid_url_part(host)
+        && host.chars().all(|c| {
+            if c.is_ascii() {
+                c.is_ascii_alphanumeric() || "-._~!$&'()*+,;=%".contains(c)
+            } else {
+                c.is_alphanumeric()
+            }
+        })
+}
+
 /// The path of a `file:` URL (OSC 7: file://host/path, percent-encoded); None when `url` is no
-/// valid `file:` URL. (What QUrl in strict mode accepts of the shells' OSC 7: a '%' must start a
-/// two-digit escape, and blanks, controls and `"<>\^`{|}` are not allowed unescaped.)
+/// valid `file:` URL — as QUrl in strict mode reads the shells' OSC 7: every component valid
+/// (valid_url_part()), the host a name or an address (valid_authority()), the path's escapes
+/// decoded as `QString::fromUtf8` reads bytes.
 fn file_url_path(url: &str) -> Option<String> {
     let colon = url.find(':')?;
     let scheme = &url[..colon];
@@ -142,29 +198,74 @@ fn file_url_path(url: &str) -> Option<String> {
         return None;
     }
     let rest = &url[colon + 1..];
+    let (rest, fragment) = match rest.find('#') {
+        Some(hash) => (&rest[..hash], Some(&rest[hash + 1..])),
+        None => (rest, None),
+    };
+    let (rest, query) = match rest.find('?') {
+        Some(q) => (&rest[..q], Some(&rest[q + 1..])),
+        None => (rest, None),
+    };
+    if !query.is_none_or(valid_url_part) || !fragment.is_none_or(valid_url_part) {
+        return None;
+    }
     let path = match rest.strip_prefix("//") {
-        Some(after) => after.find('/').map_or("", |slash| &after[slash..]),
+        Some(after) => {
+            let slash = after.find('/').unwrap_or(after.len());
+            if !valid_authority(&after[..slash]) {
+                return None;
+            }
+            &after[slash..]
+        }
         None => rest,
     };
-    let path = path.split(['?', '#']).next().unwrap_or("");
+    if !valid_url_part(path) {
+        return None;
+    }
     let bytes = path.as_bytes();
     let mut out = Vec::with_capacity(bytes.len());
     let mut i = 0;
     while i < bytes.len() {
-        let b = bytes[i];
-        if b == b'%' {
-            let hex = path.get(i + 1..i + 3)?;
-            out.push(u8::from_str_radix(hex, 16).ok()?);
+        if bytes[i] == b'%' {
+            out.push(u8::from_str_radix(&path[i + 1..i + 3], 16).ok()?);
             i += 3;
-            continue;
+        } else {
+            out.push(bytes[i]);
+            i += 1;
         }
-        if b < 0x20 || b == 0x7f || b" \"<>\\^`{|}".contains(&b) {
-            return None;
-        }
-        out.push(b);
-        i += 1;
     }
-    Some(String::from_utf8_lossy(&out).into_owned())
+    Some(utf8_lossy(&out))
+}
+
+/// `bytes` as text the way `QString::fromUtf8` reads them (OSC strings: titles, URIs): a byte that
+/// starts no valid sequence — an invalid, overlong, surrogate or cut-short one — is one U+FFFD
+/// (one per byte, not one per maximal invalid subpart as `String::from_utf8_lossy` has it).
+pub(crate) fn utf8_lossy(bytes: &[u8]) -> String {
+    let mut out = String::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        let width = match bytes[i] {
+            0x00..=0x7f => 1,
+            0xc2..=0xdf => 2,
+            0xe0..=0xef => 3,
+            0xf0..=0xf4 => 4,
+            _ => 0,
+        };
+        let decoded = (width > 0 && i + width <= bytes.len())
+            .then(|| std::str::from_utf8(&bytes[i..i + width]).ok())
+            .flatten();
+        match decoded {
+            Some(s) => {
+                out.push_str(s);
+                i += width;
+            }
+            None => {
+                out.push('\u{FFFD}');
+                i += 1;
+            }
+        }
+    }
+    out
 }
 
 /// What the parser's actions do to the screen (the part of the terminal a feed borrows).
@@ -708,7 +809,7 @@ impl ParserHandler for State {
         };
         match command {
             0 | 2 => {
-                let mut title: String = String::from_utf8_lossy(payload)
+                let mut title: String = utf8_lossy(payload)
                     .chars()
                     .filter(|&c| {
                         !((c as u32) < 0x20
@@ -728,7 +829,7 @@ impl ParserHandler for State {
             }
             7 => {
                 // file://host/path (percent-encoded); other schemes are other programs' business.
-                let url = String::from_utf8_lossy(payload);
+                let url = utf8_lossy(payload);
                 let Some(path) = file_url_path(&url) else {
                     return;
                 };
@@ -743,7 +844,7 @@ impl ParserHandler for State {
                 let Some(at) = payload.iter().position(|&b| b == b';') else {
                     return;
                 };
-                let uri = String::from_utf8_lossy(&payload[at + 1..]).into_owned();
+                let uri = utf8_lossy(&payload[at + 1..]);
                 let link = if uri.is_empty() {
                     0
                 } else {
