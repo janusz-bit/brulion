@@ -139,6 +139,8 @@ function user(app, rec) {
     key(seq, n = 1) { for (let i = 0; i < n; ++i) { rec?.step('key', seq); app.key(seq); } },
     type(text) { rec?.step('type', text, { chars: [...text].length }); return app.type(text); },
     shot(name) { app.screenshot(rec.shotFile(name)); },
+    // A screenshot of a moment that moves (an answer being written): not waiting for the app to settle.
+    shotNow(name) { app.screenshot(rec.shotFile(name), { settle: false }); },
     idle(ms) { app.idle(ms); },
   };
 }
@@ -384,14 +386,14 @@ async function agents(scenarios) {
       u.key('Return');
       await sleep(900);
       u = user(app, R('agent-stream'));
-      u.shot('working');
+      u.shotNow('working');
       app.waitFor({ text: 'Allow once', exact: true, type: 'BButton' }, 30000);
       u = user(app, R('agent-approve'));
       u.shot('approval');
       u.click('Allow once', { text: 'Allow once', exact: true, type: 'BButton' });
       await sleep(1600);
       u = user(app, R('agent-stream'));
-      u.shot('answer-streaming');
+      u.shotNow('answer-streaming');
       app.waitFor({ text: 'All tests pass' }, 40000);
       await sleep(800);
       u.shot('answer-done');

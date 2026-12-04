@@ -150,8 +150,10 @@ export class BrulionApp {
     try { return JSON.parse(p.stdout); } catch { return { ok: false, stdout: p.stdout, stderr: p.stderr }; }
   }
 
-  screenshot(file) {
-    this.idle(8000);
+  // `settle`: first wait until nothing moves (at most 8 s); off for a moment that moves by nature
+  // (an answer being streamed), which waiting would let pass.
+  screenshot(file, { settle = true } = {}) {
+    if (settle) this.idle(8000);
     return this.run(['screenshot', file]).result;
   }
 
