@@ -9341,6 +9341,38 @@ void checkHiddenViewFocus(QQuickWindow *window, AppController *app, const Check 
         dayEdit->forceActiveFocus();
     check(inPage() && (!pageEdit || pageEdit->hasActiveFocus()),
           "the hidden Journal's editor given the keyboard hands it to the page shown");
+    // The same while the command palette is open (a view built in the background takes the focus
+    // a moment after the start, docs/UX-BENCHMARK.md "Round 1" gap 10): the palette keeps the
+    // keyboard — typing reaches its field, Escape closes it.
+    app->requestUiAction(u"palette"_s);
+    QObject *palette = nullptr;
+    check(waitFor([&] {
+              palette = window->findChild<QObject *>(u"shellPalette"_s);
+              return palette && palette->property("opened").toBool();
+          }),
+          "the command palette opens over the page");
+    if (palette) {
+        auto *paletteContent = palette->property("contentItem").value<QQuickItem *>();
+        const auto inPalette = [&] {
+            QQuickItem *focus = window->activeFocusItem();
+            return focus && paletteContent && paletteContent->isAncestorOf(focus);
+        };
+        check(waitFor(inPalette), "the palette has the keyboard");
+        if (dayEdit)
+            dayEdit->forceActiveFocus();
+        check(inPalette(), "the hidden Journal's editor given the keyboard hands it back to the open palette");
+        typeChars(window, u"zż"_s);
+        QQuickItem *field = window->activeFocusItem();
+        check(field && field->property("text").toString() == u"zż"_s, "typing reaches the palette's field");
+        // (The first Escape clears the field, the second closes the palette.)
+        sendKey(window, Qt::Key_Escape);
+        check(field && field->property("text").toString().isEmpty() && inPalette(), "Escape clears the palette's field");
+        sendKey(window, Qt::Key_Escape);
+        check(waitFor([&] { return !palette->property("visible").toBool(); }), "Escape again closes the palette");
+        if (palette->property("visible").toBool())
+            QMetaObject::invokeMethod(palette, "close");
+        check(waitFor(inPage), "the closed palette gives the keyboard back to the page");
+    }
     // Home again: the journal is shown and edited as before.
     uidriver::callQml(editor, "stopEditing", {QVariant(false)});
     app->goHome();
@@ -13082,6 +13114,172 @@ void checkPageProperties(QQuickWindow *window, AppController *app, const Check &
     settle(100);
 }
 
+/// The command palette finds commands by their other words and never runs a guess, makes a page
+/// at once, and Ctrl+/ shows the keyboard's sheet (docs/UX-BENCHMARK.md "Round 1", gaps 9 and 11,
+/// the theme and keyboard scenarios; docs/UI.md "Shell popups"). Real keys throughout.
+void checkPaletteFindsAndCreates(QQuickWindow *window, AppController *app, QObject *palette, const Check &check)
+{
+    using brulion::shell::CommandModel;
+    AppSettings *settings = app->settings();
+    Workspace *ws = app->workspace();
+    const auto open = [&] {
+        app->requestUiAction(u"palette"_s);
+        return waitFor([&] { return palette->property("opened").toBool(); });
+    };
+    const auto close = [&] {
+        for (int i = 0; i < 2 && palette->property("visible").toBool(); ++i)
+            sendKey(window, Qt::Key_Escape);
+        if (palette->property("visible").toBool())
+            QMetaObject::invokeMethod(palette, "close");
+        waitFor([&] { return !palette->property("visible").toBool(); });
+    };
+    auto *filter = palette->property("filterModel").value<QObject *>();
+    const auto firstRow = [&] {
+        const QVariantList rows = filter ? filter->property("rows").toList() : QVariantList();
+        return rows.isEmpty() ? QString() : rows.first().toMap().value(u"text"_s).toString();
+    };
+    const auto rowTexts = [&] {
+        QStringList out;
+        for (const QVariant &r : filter ? filter->property("rows").toList() : QVariantList())
+            out.append(r.toMap().value(u"text"_s).toString());
+        return out;
+    };
+    check(filter != nullptr, "the palette has its filter");
+    if (!filter)
+        return;
+
+    // "theme": the light/dark switch first and selected, no task timer; Enter switches.
+    settings->setThemeMode(u"dark"_s);
+    check(open(), "the palette opens for “theme”");
+    typeChars(window, u"theme"_s);
+    const QString toLight = CommandModel::tr("Switch to light theme");
+    check(waitFor([&] { return firstRow() == toLight; }) && palette->property("currentIndex").toInt() == 0,
+          qPrintable(u"“theme” finds “Switch to light theme” first, selected: "_s + rowTexts().join(u" | "_s)));
+    check(!rowTexts().contains(CommandModel::tr("Start or stop task timer")), "and no task timer among weak guesses");
+    check(rowTexts().contains(CommandModel::tr("Appearance settings")), "Appearance settings is found by “theme” too");
+    sendKey(window, Qt::Key_Return);
+    check(waitFor([&] { return settings->themeMode() == u"light" && !palette->property("visible").toBool(); }),
+          "Enter on it switches to the light theme");
+    // The rail's sun / moon switches back (wide windows: the rail is on screen).
+    if (QQuickItem *railTheme = findShownNamed(window->contentItem(), u"railTheme"_s)) {
+        check(waitFor([&] {
+                  return railTheme->property("label").toString()
+                         == QCoreApplication::translate("ShellRail", "Switch to dark theme");
+              }),
+              qPrintable(u"the rail's theme button is named by what it gives: "_s + railTheme->property("label").toString()));
+        QMetaObject::invokeMethod(railTheme, "clicked");
+        check(waitFor([&] { return settings->themeMode() == u"dark"; }), "the rail's button switches back to dark");
+    } else {
+        settings->setThemeMode(u"dark"_s);
+    }
+
+    // Only weak guesses: listed, nothing selected; Enter runs nothing.
+    check(open(), "the palette opens again");
+    typeChars(window, u"qxzvj"_s);
+    waitFor([&] { return filter->property("count").toInt() == 0; }, 1000);
+    close();
+    check(open(), "and again");
+    const QString before = app->currentView();
+    typeChars(window, u"tmr"_s);
+    check(waitFor([&] { return filter->property("count").toInt() > 0; })
+                  && palette->property("currentIndex").toInt() == -1,
+          "letters that only match in order (“tmr”): the guesses shown, none selected");
+    sendKey(window, Qt::Key_Return);
+    settle(200);
+    check(palette->property("visible").toBool() && app->currentView() == before, "Enter runs no guess");
+    sendKey(window, Qt::Key_Down);
+    check(palette->property("currentIndex").toInt() == 0, "↓ picks the first guess");
+    close();
+
+    // New page from the palette: made at once, its title selected to type; Enter goes on writing.
+    const QString title = u"Zakupy z palety"_s;
+    check(open(), "the palette opens for New page");
+    typeChars(window, CommandModel::tr("New page"));
+    check(waitFor([&] { return firstRow() == CommandModel::tr("New page"); }), "“New page” is found first");
+    sendKey(window, Qt::Key_Return);
+    QString untitled;
+    check(waitFor([&] {
+              untitled = app->currentRoute().value(u"path"_s).toString();
+              return app->currentView() == u"page" && untitled.endsWith(u".md"_s) && ws->exists(untitled);
+          }),
+          qPrintable(u"Enter makes the page at once and opens it: "_s + untitled));
+    check(waitFor([&] {
+              QQuickItem *focused = window->activeFocusItem();
+              return focused && focused->property("accessibleName").toString()
+                                        == QCoreApplication::translate("ContentPageHeader", "Page title");
+          }),
+          "its title has the keyboard, selected");
+    QQuickItem *titleField = window->activeFocusItem();
+    if (titleField)
+        QMetaObject::invokeMethod(titleField, "selectAll");
+    typeChars(window, title);
+    sendKey(window, Qt::Key_Return);
+    QString named;
+    check(waitFor([&] {
+              named = app->currentRoute().value(u"path"_s).toString();
+              return named.endsWith(title + u".md"_s) && !ws->exists(untitled);
+          }),
+          qPrintable(u"the title typed names it: "_s + named));
+    check(waitFor([&] {
+              QQuickItem *focused = window->activeFocusItem();
+              return focused && QString::fromLatin1(focused->metaObject()->className()).startsWith(u"InlineEditor"_s);
+          }),
+          "Enter goes on into its first block, the caret ready");
+    typeChars(window, u"mleko"_s);
+    check(waitFor([&] { return ws->readFile(named).contains(u"mleko"_s); }, 5000), "what is typed lands in the page");
+    sendKey(window, Qt::Key_Escape);
+    settle(100);
+    app->goHome();
+    ws->deletePage(named);
+
+    // A search result opened (route.search with its line, as SearchView opens a note): the find
+    // bar on the words, the first one selected in its block — not the block selected (gap 12).
+    {
+        const QString found = ws->newPagePath(u"Samotest wyniku szukania"_s);
+        ws->writeFile(found, u"- pierwszy wiersz\n- tu jest farba i druga farba\n- koniec\n"_s);
+        app->navigate({{u"view"_s, u"page"_s}, {u"path"_s, found}, {u"line"_s, 1}, {u"search"_s, u"farba"_s}});
+        QQuickItem *bar = nullptr;
+        check(waitFor([&] { return (bar = findShownNamed(window->contentItem(), u"findBar"_s)) != nullptr; }),
+              "a search result opens its note with the find bar");
+        QQuickItem *field = bar ? findShownNamed(bar, u"findField"_s) : nullptr;
+        check(field && field->property("text").toString() == u"farba"_s, "the find bar has the words searched for");
+        QObject *found2 = bar ? bar->property("find").value<QObject *>() : nullptr;
+        check(found2 && waitFor([&] { return found2->property("count").toInt() == 2; }),
+              "both words are marked in the note");
+        sendKey(window, Qt::Key_Escape);
+        settle(100);
+        app->goHome();
+        ws->deletePage(found);
+    }
+
+    // Ctrl+/: the keyboard's sheet, filtered by typing; Escape closes it.
+    if (!touchRun()) {
+        uidriver::deliverKey(window, {Qt::Key_Slash, Qt::ControlModifier, {}}, uidriver::KeyDelivery::System);
+        QObject *sheet = nullptr;
+        check(waitFor([&] {
+                  sheet = window->findChild<QObject *>(u"shellShortcuts"_s);
+                  return sheet && sheet->property("opened").toBool();
+              }),
+              "Ctrl+/ opens the keyboard's sheet");
+        if (sheet) {
+            check(sheet->property("commandRows").toList().size() > 10
+                          && sheet->property("editorRows").toList().size() > 5,
+                  "it lists the commands' shortcuts and the editor's keys");
+            typeChars(window, u"palette"_s);
+            check(waitFor([&] {
+                      const QVariantList rows = sheet->property("commandRows").toList();
+                      return !rows.isEmpty() && rows.size() < 5;
+                  }),
+                  "typing filters it");
+            sendKey(window, Qt::Key_Escape);
+            sendKey(window, Qt::Key_Escape);
+            check(waitFor([&] { return !sheet->property("visible").toBool(); }), "Escape closes it");
+            if (sheet->property("visible").toBool())
+                QMetaObject::invokeMethod(sheet, "close");
+        }
+    }
+}
+
 /// The rows of the palette and the quick switcher (docs/UI.md "Shared components",
 /// BPalette): floating (wide windows) every row is one line high (Theme.listItemHeight), a
 /// subtitle on the title's line after it; full screen (phones) a subtitled row has two lines,
@@ -13771,6 +13969,9 @@ int runChecks(QQmlApplicationEngine *engine, AppController *app)
 
     // 4b. The rows of the palette and the quick switcher.
     checkPaletteRows(engine, window, app, palette, check);
+    // 4c. The palette's keywords, no guess run, New page at once; Ctrl+/'s sheet.
+    checkPaletteFindsAndCreates(window, app, palette, check);
+    closeMenus(window);
 
     // 5. The block editor in the shell, and the checks that follow in the guide page.
     checkBlockEditor(engine, window, app, check);

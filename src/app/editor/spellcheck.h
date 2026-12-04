@@ -141,6 +141,13 @@ public:
     Q_INVOKABLE QStringList suggestionsFor(const QString &word) const { return m_suggestions.value(word); }
     /// The word as the dictionary keeps it (spell::normalizedWord, without a trailing '.').
     Q_INVOKABLE QString dictionaryForm(const QString &word) const;
+    /// Text in `language` (a note's `lang`, PageController.noteLanguage: "es") is checked: one of
+    /// `languages`, or "" (not said). A note in another language gets no underlines at all — every
+    /// word of it would be marked (docs/UI.md "Spell checking").
+    Q_INVOKABLE bool checksLanguage(const QString &language) const
+    {
+        return language.isEmpty() || m_languages.contains(language);
+    }
     /// Add `word` to the personal dictionary (sorted, no duplicates); personalWordsEdited().
     Q_INVOKABLE void addToDictionary(const QString &word);
     Q_INVOKABLE void removeFromDictionary(const QString &word);

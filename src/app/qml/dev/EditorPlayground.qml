@@ -3658,6 +3658,38 @@ ApplicationWindow {
                 const id = info(window.targetRow).blockId
                 check(id.length === 6 && Js.indexOf(pageText(), "tłoczno. ^" + id) > 0, "the paragraph got its id: " + id)
             }
+            // The id stays the block's last word (docs/UX-BENCHMARK.md "Round 1" gap 14): editing
+            // started at the end, End and Right put the caret before it; typed text goes there.
+            if (window.at()) editor.startEditing(window.targetRow, -1)
+            if (window.at()) window.waitStep(editor.activeEditor !== null && editor.activeEditor.row === window.targetRow
+                                             && editor.activeEditor.activeFocus, "the paragraph with its id is edited")
+            if (window.at()) {
+                const edit = editor.activeEditor
+                const id = "" + info(window.targetRow).blockId
+                const before = Js.indexOf(edit.plain(), " ^" + id) + 0
+                const caret = edit.cursorPosition + 0
+                check(before > 0 && caret === before, "editing at the end puts the caret before the id: " + caret + " = " + before)
+                realKey(Qt.Key_End, 0, "")
+                realKey(Qt.Key_Right, 0, "")
+                const after = edit.cursorPosition + 0
+                check(after === before, "End and Right keep it there: " + after)
+                typeKeys(" Ćwiek")
+            }
+            if (window.at()) window.waitStep(Js.indexOf(pageText(), "tłoczno. Ćwiek ^" + info(window.targetRow).blockId) > 0,
+                                             "text typed at the end goes before the id, which stays last")
+            if (window.at()) {
+                editor.stopEditing(false)
+                const id = "" + info(window.targetRow).blockId
+                // (Typing may be more than one undo step.)
+                for (let i = 0; i < 10; ++i) {
+                    const text = "" + pageText()
+                    if (Js.indexOf(text, "tłoczno. ^" + id) >= 0)
+                        break
+                    page.undo()
+                }
+            }
+            if (window.at()) window.waitStep(Js.indexOf(pageText(), "tłoczno. ^" + info(window.targetRow).blockId) > 0,
+                                             "undo takes the words back")
             // ---- Frames: a callout and (later, in the outline) a calc block ---------------------
             if (window.at()) {
                 window.targetRow = viewRow("callout")

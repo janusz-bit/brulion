@@ -53,7 +53,12 @@ TextEdit {
     property string highlightLanguage: ""
     property string placeholderText
     /// Misspelled words are underlined while the block is edited.
-    readonly property bool spellChecked: active && highlightMode !== "code" && SpellCheck.active
+    readonly property bool spellChecked: active && highlightMode !== "code" && SpellCheck.active && edit.languageChecked
+    /// The note's language (its `lang` property) is one the checker has: a note in another language
+    /// is not underlined word by word (docs/UI.md "Spell checking").
+    readonly property bool languageChecked: editor === null || editor.controller === null
+                                            || (SpellCheck.languages.length >= 0
+                                                && SpellCheck.checksLanguage(editor.controller.noteLanguage))
     /// Vim's normal / visual mode (docs/UI.md "Vim mode"): keys are commands, the text takes no
     /// typing (no input method either), the caret is a block over its character.
     readonly property bool vimCommands: active && editor !== null && editor.vimCommands
@@ -167,6 +172,21 @@ TextEdit {
     function chipKey(key: int, modifiers: int): bool { return chips.chipKey(key, modifiers) }
     /// A caret inside a chip goes to its end; a selection's moving end over the whole chip.
     function chipSnap(): bool { return chips.chipSnap() }
+    /// A caret at or in a block id at the block's end (` ^budget1`, shown faint) goes before it:
+    /// End, a click at the end, and editing started at the end all type before the id, which stays
+    /// the block's last word and keeps its links (docs/UX-BENCHMARK.md "Round 1" gap 14). A
+    /// selection may still take the id; Vim's own commands keep their caret.
+    function idSnap(): bool {
+        // (Not while a keystroke is told — an id being typed at the end stays typed.)
+        if (edit.preeditText !== "" || edit.vimCommands || edit.selectionStart !== edit.selectionEnd
+                || edit.length !== edit.lastText.length)
+            return false
+        const from = EditorInput.trailingBlockIdFrom(edit.plain()) + 0
+        if (from < 0 || edit.cursorPosition <= from)
+            return false
+        edit.cursorPosition = from
+        return true
+    }
 
     /// The word marked as misspelled at `position` ({from, to, word, text}; {} when none).
     function misspelledAt(position: int): var {
@@ -244,7 +264,8 @@ TextEdit {
         }
         cursorPosition = c < 0 ? length : Math.min(c, length)
         syncing = false
-        chipSnap()
+        if (!idSnap())
+            chipSnap()
         editor.controller.cursorPosition = cursorPosition
         edit.selectFindMatch()
         edit.vimSelect()
@@ -373,8 +394,9 @@ TextEdit {
     onCursorPositionChanged: {
         if (syncing || !active || !editor || !editor.controller)
             return
-        // (A caret inside a chip moves on: this runs again for its new place.)
-        if (chipSnap())
+        // (A caret inside a chip moves on, one after a trailing block id goes before it: this runs
+        // again for its new place.)
+        if (idSnap() || chipSnap())
             return
         editor.controller.cursorPosition = cursorPosition
         // A keystroke moves the caret before the text change is told (cursorPositionChanged, then

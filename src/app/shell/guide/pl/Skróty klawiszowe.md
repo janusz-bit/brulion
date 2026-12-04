@@ -35,6 +35,9 @@ Skróty na komputerze — te z tabeli „Ogólne” możesz zmienić: zobacz [[#
 | Ctrl+; | dodaj właściwość strony |
 | Delete | w drzewku stron: przenieś stronę, plik albo folder do kosza (po potwierdzeniu; „Cofnij” w powiadomieniu przywraca) |
 | Ctrl+Enter | w oknach: zatwierdź |
+| Ctrl+/ | wszystkie skróty w jednym miejscu (pisanie zawęża listę; „Zmień skróty…” otwiera ustawienia) |
+
+Klawiatura nigdy nie utyka: **Ctrl+J** stawia kursor na końcu dzisiejszego dziennika, nowa strona otwiera się z kursorem w środku, a na pustej notatce **Enter** daje jej pierwszy wiersz.
 
 ## Karty, podział widoku i okna
 Kilka stron może być otwartych naraz, każda w swojej karcie. Każda karta ma własną historię (wstecz / dalej) i pamięta, gdzie strona była przewinięta. Karty zapamiętują się osobno dla każdego notatnika na tym urządzeniu i wracają po ponownym uruchomieniu.

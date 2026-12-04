@@ -617,6 +617,11 @@ public:
     /// A new empty canvas ("Untitled canvas.canvas", numbered when taken; docs/UI.md "Canvas
     /// view") in `folder`, or the new pages' folder for ""; its path, "" when it could not be made.
     Q_INVOKABLE QString createCanvas(const QString &folder = QString());
+    /// A new empty page "Untitled" (numbered when taken: "Untitled 1") in `folder`, or the new
+    /// pages' folder for "", in the notebook's default note mode — the command palette's New page,
+    /// renamed by typing its title (docs/UI.md "Command palette"); its path, "" when it could not be
+    /// made.
+    Q_INVOKABLE QString createUntitledPage(const QString &folder = QString());
     /// The picture's pixels from its header ("assets/a.png" -> 4000 × 3000; -1 × -1 when the
     /// header has none): the picture view's own-pixels size, without decoding the picture; a
     /// `.excalidraw` or plugin drawing's preview size (drawingSize()).

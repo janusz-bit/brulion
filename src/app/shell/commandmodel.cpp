@@ -15,9 +15,12 @@
 
 #include <QCoreApplication>
 #include <QEvent>
+#include <QGuiApplication>
 #include <QSet>
+#include <QStyleHints>
 
 #include <algorithm>
+#include <array>
 
 using namespace Qt::StringLiterals;
 
@@ -44,6 +47,105 @@ struct Command {
     QString scope{};
 };
 
+/// The other words a user may search a command by (BPalette: a hit ranks it first, docs/UI.md
+/// "Command palette"): comma-separated, in English; the translations list their own language's
+/// words, and both find the command (keywordsOf()).
+struct CommandKeywords {
+    /// (Up to three commands share the words; unused places stay empty.)
+    std::array<QStringView, 3> ids;
+    const char *words;
+};
+const CommandKeywords kCommandKeywords[] = {
+        //: Command palette keywords (comma-separated search words, not a sentence) of the light/dark theme commands.
+        {{u"theme.toggle", u"theme.system"}, QT_TRANSLATE_NOOP("brulion::shell::CommandModel", "theme, dark, light, mode, night, day, appearance, colors, color scheme")},
+        //: Command palette keywords (comma-separated search words, not a sentence) of "Appearance settings".
+        {{u"settings.appearance"}, QT_TRANSLATE_NOOP("brulion::shell::CommandModel", "theme, dark, light, appearance, accent, colors, font, text size, look, style")},
+        //: Command palette keywords (comma-separated search words, not a sentence) of "Settings".
+        {{u"go.settings"}, QT_TRANSLATE_NOOP("brulion::shell::CommandModel", "preferences, options, configuration, setup")},
+        //: Command palette keywords (comma-separated search words, not a sentence) of "Keyboard shortcuts".
+        {{u"settings.shortcuts", u"shortcuts.sheet"}, QT_TRANSLATE_NOOP("brulion::shell::CommandModel", "keys, hotkeys, keybindings, bindings, cheat sheet, help")},
+        //: Command palette keywords (comma-separated search words, not a sentence) of "New page".
+        {{u"page.new"}, QT_TRANSLATE_NOOP("brulion::shell::CommandModel", "note, create, add, file, document")},
+        //: Command palette keywords (comma-separated search words, not a sentence) of "Go to page…".
+        {{u"page.switch"}, QT_TRANSLATE_NOOP("brulion::shell::CommandModel", "open, find, quick switcher, jump, note")},
+        //: Command palette keywords (comma-separated search words, not a sentence) of "Today's journal".
+        {{u"journal.today"}, QT_TRANSLATE_NOOP("brulion::shell::CommandModel", "daily note, diary, day, today, date")},
+        //: Command palette keywords (comma-separated search words, not a sentence) of "Quick capture".
+        {{u"capture"}, QT_TRANSLATE_NOOP("brulion::shell::CommandModel", "inbox, jot, quick note, add")},
+        //: Command palette keywords (comma-separated search words, not a sentence) of "Search" and "Find in note".
+        {{u"go.search", u"page.find"}, QT_TRANSLATE_NOOP("brulion::shell::CommandModel", "find, look up, full-text, grep")},
+        //: Command palette keywords (comma-separated search words, not a sentence) of "Tasks".
+        {{u"go.tasks"}, QT_TRANSLATE_NOOP("brulion::shell::CommandModel", "todo, to-do, checklist, due, agenda")},
+        //: Command palette keywords (comma-separated search words, not a sentence) of "Calendar".
+        {{u"go.calendar"}, QT_TRANSLATE_NOOP("brulion::shell::CommandModel", "month, week, schedule, events, dates")},
+        //: Command palette keywords (comma-separated search words, not a sentence) of "Graph".
+        {{u"go.graph"}, QT_TRANSLATE_NOOP("brulion::shell::CommandModel", "map, network, links, connections")},
+        //: Command palette keywords (comma-separated search words, not a sentence) of "Trash".
+        {{u"go.trash"}, QT_TRANSLATE_NOOP("brulion::shell::CommandModel", "deleted, bin, restore, recycle")},
+        //: Command palette keywords (comma-separated search words, not a sentence) of "Move to trash".
+        {{u"page.trash"}, QT_TRANSLATE_NOOP("brulion::shell::CommandModel", "delete, remove")},
+        //: Command palette keywords (comma-separated search words, not a sentence) of "Rename page…".
+        {{u"page.rename"}, QT_TRANSLATE_NOOP("brulion::shell::CommandModel", "title, name")},
+        //: Command palette keywords (comma-separated search words, not a sentence) of "Markdown source".
+        {{u"page.source"}, QT_TRANSLATE_NOOP("brulion::shell::CommandModel", "raw, code, plain text, edit source")},
+        //: Command palette keywords (comma-separated search words, not a sentence) of the note mode switch (document / outline).
+        {{u"page.mode"}, QT_TRANSLATE_NOOP("brulion::shell::CommandModel", "outline, outliner, document, bullets, blocks")},
+        //: Command palette keywords (comma-separated search words, not a sentence) of "Export page…" and "Print page…".
+        {{u"page.export", u"page.print"}, QT_TRANSLATE_NOOP("brulion::shell::CommandModel", "pdf, docx, html, save as, print")},
+        //: Command palette keywords (comma-separated search words, not a sentence) of the sync commands.
+        {{u"go.sync", u"sync.now"}, QT_TRANSLATE_NOOP("brulion::shell::CommandModel", "syncthing, nextcloud, webdav, cloud, devices")},
+        //: Command palette keywords (comma-separated search words, not a sentence) of the interface size commands.
+        {{u"view.zoomIn", u"view.zoomOut", u"view.zoomReset"}, QT_TRANSLATE_NOOP("brulion::shell::CommandModel", "zoom, scale, font size, text size, bigger, smaller")},
+        //: Command palette keywords (comma-separated search words, not a sentence) of "Focus mode".
+        {{u"view.focus"}, QT_TRANSLATE_NOOP("brulion::shell::CommandModel", "zen, distraction-free, full screen, writing")},
+        //: Command palette keywords (comma-separated search words, not a sentence) of "Reading mode".
+        {{u"view.reading"}, QT_TRANSLATE_NOOP("brulion::shell::CommandModel", "read-only, preview, view")},
+        //: Command palette keywords (comma-separated search words, not a sentence) of "Toggle side panel".
+        {{u"panel.toggle"}, QT_TRANSLATE_NOOP("brulion::shell::CommandModel", "sidebar, backlinks, outline, context, right panel")},
+        //: Command palette keywords (comma-separated search words, not a sentence) of "Change language".
+        {{u"language.switch"}, QT_TRANSLATE_NOOP("brulion::shell::CommandModel", "locale, translation, english, polish, german")},
+        //: Command palette keywords (comma-separated search words, not a sentence) of "Open another notebook…".
+        {{u"vault.switch"}, QT_TRANSLATE_NOOP("brulion::shell::CommandModel", "vault, folder, workspace")},
+        //: Command palette keywords (comma-separated search words, not a sentence) of the AI chat commands.
+        {{u"go.chat", u"ai.newChat"}, QT_TRANSLATE_NOOP("brulion::shell::CommandModel", "assistant, ask, chatbot, llm")},
+        //: Command palette keywords (comma-separated search words, not a sentence) of "About Brulion".
+        {{u"about"}, QT_TRANSLATE_NOOP("brulion::shell::CommandModel", "version, license, credits")},
+        //: Command palette keywords (comma-separated search words, not a sentence) of "Brulion Documentation".
+        {{u"vault.docs"}, QT_TRANSLATE_NOOP("brulion::shell::CommandModel", "help, guide, manual, documentation")},
+        //: Command palette keywords (comma-separated search words, not a sentence) of "All pages".
+        {{u"go.allPages"}, QT_TRANSLATE_NOOP("brulion::shell::CommandModel", "notes, files, list, index")},
+        //: Command palette keywords (comma-separated search words, not a sentence) of "Tags".
+        {{u"go.tags"}, QT_TRANSLATE_NOOP("brulion::shell::CommandModel", "labels, hashtags, categories")},
+        //: Command palette keywords (comma-separated search words, not a sentence) of the favorite commands.
+        {{u"page.favorite"}, QT_TRANSLATE_NOOP("brulion::shell::CommandModel", "star, bookmark, pin")},
+        //: Command palette keywords (comma-separated search words, not a sentence) of the tab and split commands.
+        {{u"tab.new", u"view.split"}, QT_TRANSLATE_NOOP("brulion::shell::CommandModel", "tab, pane, split, side by side")},
+};
+
+/// The command's search words: the interface language's and the English ones ("" for none).
+QString keywordsOf(QStringView id)
+{
+    for (const CommandKeywords &k : kCommandKeywords) {
+        if (std::ranges::find(k.ids, id) == k.ids.end())
+            continue;
+        const QString english = QString::fromUtf8(k.words);
+        const QString translated = CommandModel::tr(k.words);
+        return translated == english ? english : translated + u", "_s + english;
+    }
+    return {};
+}
+
+/// The light/dark theme the app shows now, as QML's Theme.dark decides it (AppSettings.themeMode;
+/// "system": dark unless the system asks for light — no preference shows Brulion's dark look).
+bool effectiveDark(const AppSettings *settings)
+{
+    const QString mode = settings->themeMode();
+    if (mode != u"system")
+        return mode == u"dark";
+    const QStyleHints *hints = QGuiApplication::styleHints();
+    return !hints || hints->colorScheme() != Qt::ColorScheme::Light;
+}
+
 /// `c` for the palette, with the shortcut it has now (ShortcutMap: custom or default).
 QVariantMap toMap(const Command &c, const ShortcutMap *shortcuts)
 {
@@ -54,7 +156,8 @@ QVariantMap toMap(const Command &c, const ShortcutMap *shortcuts)
             {u"subtitle"_s, c.subtitle},
             {u"icon"_s, c.icon},
             {u"shortcut"_s, shortcuts && !shortcuts->title(c.id).isEmpty() ? shortcuts->sequence(c.id) : c.shortcut},
-            {u"enabled"_s, c.enabled}};
+            {u"enabled"_s, c.enabled},
+            {u"keywords"_s, keywordsOf(c.id)}};
 }
 
 /// `commands` into `list` right after the command `id` (at the end when there is none).
@@ -105,6 +208,7 @@ constexpr UiAction kUiActions[] = {
         {u"encrypt.decrypt", u"decryptPage"},
         {u"encrypt.newPage", u"newEncryptedPage"},
         {u"theme.toggle", u"toggleTheme"},
+        {u"shortcuts.sheet", u"shortcutsSheet"},
         {u"about", u"about"},
         // Code mode's terminal panel (CodeView: TerminalPanel).
         {u"terminal.toggle", u"terminal:toggle"},
@@ -160,6 +264,10 @@ CommandModel::CommandModel(AppController *app) : QObject(nullptr), m_app(app)
     connect(app->appLock(), &AppLockController::lockedChanged, this, &CommandModel::commandsChanged);
     connect(app->settings(), &AppSettings::typewriterScrollingChanged, this, &CommandModel::commandsChanged);
     connect(app->settings(), &AppSettings::vimModeChanged, this, &CommandModel::commandsChanged);
+    // The theme commands' titles say the theme they give.
+    connect(app->settings(), &AppSettings::themeModeChanged, this, &CommandModel::commandsChanged);
+    if (QStyleHints *hints = QGuiApplication::styleHints())
+        connect(hints, &QStyleHints::colorSchemeChanged, this, &CommandModel::commandsChanged);
     // The shortcuts' list: these commands with their default shortcuts (titles in the language:
     // again after a language switch, eventFilter()).
     if (ShortcutMap *shortcuts = app->shortcuts()) {
@@ -225,6 +333,7 @@ static QList<Command> buildCommands(const AppController *app)
     const QString pagePath = route.value(u"path"_s).toString();
     const bool favorite = onPage && app->workspace()->isFavorite(pagePath);
     const QString nextLanguageName = dates::languageName(nextLanguage(app->settings()->language()));
+    const bool dark = effectiveDark(app->settings());
 
     return {
             {u"journal.today"_s, CommandModel::tr("Today's journal"), {}, u"notebook-pen"_s, u"Ctrl+J"_s, ready},
@@ -259,7 +368,8 @@ static QList<Command> buildCommands(const AppController *app)
              u"calendar-days"_s,
              {},
              ready},
-            {u"page.new"_s, CommandModel::tr("New page"), {}, u"square-pen"_s, u"Ctrl+N"_s, ready},
+            {u"page.new"_s, CommandModel::tr("New page"), CommandModel::tr("Shift+Enter: choose its folder and mode"),
+             u"square-pen"_s, u"Ctrl+N"_s, ready},
             {u"page.switch"_s, CommandModel::tr("Go to page…"), {}, u"file-text"_s, u"Ctrl+O"_s, ready},
             {u"capture"_s, CommandModel::tr("Quick capture"), CommandModel::tr("Add a note to today's journal"),
              u"plus"_s, u"Ctrl+Shift+N"_s, ready},
@@ -448,10 +558,35 @@ static QList<Command> buildCommands(const AppController *app)
              u"sparkles"_s,
              {},
              ready},
-            {u"theme.toggle"_s, CommandModel::tr("Toggle dark mode"), {}, u"moon"_s, {}, true},
+            // Titled by what it gives (docs/UX-BENCHMARK.md "Round 1": "Toggle dark mode" read as
+            // ambiguous), found by "theme", "dark", "light"… (keywordsOf()).
+            {u"theme.toggle"_s,
+             dark ? CommandModel::tr("Switch to light theme") : CommandModel::tr("Switch to dark theme"),
+             CommandModel::tr("Appearance"),
+             dark ? u"sun"_s : u"moon"_s,
+             {},
+             true},
+            {u"theme.system"_s,
+             CommandModel::tr("Follow the system theme"),
+             CommandModel::tr("Light or dark as the system is set"),
+             u"sun-moon"_s,
+             {},
+             app->settings()->themeMode() != u"system"},
+            {u"settings.appearance"_s,
+             CommandModel::tr("Appearance settings"),
+             CommandModel::tr("Theme, accent color, text size, fonts"),
+             u"palette"_s,
+             {},
+             ready},
             // The next language's name in that language, so it can be found either way.
             {u"language.switch"_s, CommandModel::tr("Change language"), nextLanguageName, u"keyboard"_s, {}, true},
             {u"go.settings"_s, CommandModel::tr("Settings"), {}, u"settings"_s, u"Ctrl+,"_s, ready},
+            {u"shortcuts.sheet"_s,
+             CommandModel::tr("Show keyboard shortcuts"),
+             CommandModel::tr("Every key at a glance"),
+             u"keyboard"_s,
+             u"Ctrl+/"_s,
+             true},
             {u"settings.shortcuts"_s,
              CommandModel::tr("Keyboard shortcuts"),
              CommandModel::tr("Change them in Settings"),
@@ -980,6 +1115,8 @@ QList<ShortcutMap::Action> CommandModel::shortcutActions() const
             title = tr("Typewriter scrolling");
         else if (c.id == u"view.vim")
             title = tr("Vim keys");
+        else if (c.id == u"theme.toggle")
+            title = tr("Switch between light and dark theme");
         QString shortcut = c.shortcut;
         if (c.scope == u"code" && !c.id.startsWith(u"code.script."))
             title = tr("Code mode: %1").arg(title);
@@ -1152,6 +1289,10 @@ bool CommandModel::run(const QString &id)
         m_app->zoomInterface(0);
     else if (id == u"settings.shortcuts")
         m_app->navigate({{u"view"_s, u"settings"_s}, {u"section"_s, u"shortcuts"_s}});
+    else if (id == u"settings.appearance")
+        m_app->navigate({{u"view"_s, u"settings"_s}, {u"section"_s, u"appearance"_s}});
+    else if (id == u"theme.system")
+        m_app->settings()->setThemeMode(u"system"_s);
     else if (id == u"task.stopClocks")
         m_app->workspace()->stopTaskClocks();
     else if (id == u"nav.back")

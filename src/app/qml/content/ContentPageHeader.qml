@@ -67,6 +67,8 @@ Item {
     /// held in a local after another call: kept here).
     property var _held: ({})
     signal renameRequested(string title)
+    /// The title was committed with Enter or left with Down: writing goes on in the body.
+    signal bodyRequested()
     signal menuRequested(Item anchor)
     /// The icon or the cover was clicked to be changed (PageView opens their dialogs).
     signal iconRequested()
@@ -175,6 +177,12 @@ Item {
         }
         header.editingTitle = false
         header.renameRequested(title)
+    }
+    /// Enter / Down in the title: committed, then on into the body (a refused title stays edited).
+    function commitTitleToBody(): void {
+        header.commitTitle()
+        if (!header.editingTitle)
+            header.bodyRequested()
     }
     function cancelTitle(): void {
         header.editingTitle = false
@@ -628,7 +636,8 @@ Item {
                     accessibleName: qsTr("Page title")
                     errorText: header.titleError
                     onTextEdited: header.titleError = ""
-                    onAccepted: header.commitTitle()
+                    onAccepted: header.commitTitleToBody()
+                    Keys.onDownPressed: header.commitTitleToBody()
                     onEscapePressed: header.cancelTitle()
                     Keys.onEscapePressed: header.cancelTitle()
                     onActiveFocusChanged: if (!activeFocus && header.editingTitle && header.titleError === "") header.commitTitle()

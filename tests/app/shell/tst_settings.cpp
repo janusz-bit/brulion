@@ -126,8 +126,9 @@ private Q_SLOTS:
     void defaults()
     {
         AppSettings s(nextFile(), m_tmp.path());
-        // English first, dark with the black background, whatever the system's locale and scheme.
-        QCOMPARE(s.themeMode(), u"dark"_s);
+        // English first whatever the system's locale; the theme follows the system's scheme (dark
+        // where it states none: Theme.dark).
+        QCOMPARE(s.themeMode(), u"system"_s);
         QCOMPARE(s.language(), u"en"_s);
         QVERIFY(!s.introDone());
         QVERIFY(s.newNotebookConfig().isEmpty());
@@ -1541,9 +1542,9 @@ private Q_SLOTS:
         s.setThemeMode(u"system"_s);
         QCOMPARE(s.themeMode(), u"system"_s);
         s.setThemeMode(u"purple"_s);
-        QCOMPARE(s.themeMode(), u"dark"_s);
+        QCOMPARE(s.themeMode(), u"system"_s);
         s.setThemeMode(u"ciemny"_s);
-        QCOMPARE(s.themeMode(), u"dark"_s);
+        QCOMPARE(s.themeMode(), u"system"_s);
         s.setLanguage(u"pl"_s);
         QCOMPARE(s.language(), u"pl"_s);
         s.setLanguage(u"de"_s);
@@ -1692,7 +1693,7 @@ private Q_SLOTS:
     {
         AppSettings s(nextFile(), m_tmp.path());
         QSignalSpy theme(&s, &AppSettings::themeModeChanged);
-        s.setThemeMode(u"dark"_s); // the default: stored, but no change
+        s.setThemeMode(u"system"_s); // the default: stored, but no change
         QCOMPARE(theme.size(), 0);
         s.setThemeMode(u"light"_s);
         s.setThemeMode(u"light"_s);

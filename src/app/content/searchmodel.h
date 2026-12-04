@@ -32,7 +32,11 @@
 // byMeaning (a note found by meaning alone: none of the query's words in it); excerptHtml (a note's
 // excerpt rendered as the note renders it — chips, tags —: InlineRenderer's HTML, "" for an
 // attachment and without a `palette`) and excerptHtmlMatches (excerptMatches in that HTML's text,
-// RenderedText's display positions: a match inside a chip marks the chip whole).
+// RenderedText's display positions: a match inside a chip marks the chip whole); excerptMarkedHtml
+// (excerptHtml with the query's words tinted, as the find bar tints them: QML's rows); moreMatches (a
+// note's other lines with the query's words, besides the excerpt's: "+3 more in this note"). A
+// table row in an excerpt reads as its cells ("Paint (gallon) · 45 · 6"), a formula cell and the
+// delimiter row left out (docs/UX-BENCHMARK.md "Round 1" gap 12).
 #pragma once
 
 #include "workspacemodel.h"
@@ -86,6 +90,8 @@ public:
         ByMeaningRole,
         ExcerptHtmlRole,
         ExcerptHtmlMatchesRole,
+        MoreMatchesRole,
+        ExcerptMarkedHtmlRole,
     };
     Q_ENUM(Role)
 
@@ -150,13 +156,16 @@ private:
         bool byMeaning = false;
         QString excerptHtml;
         QVariantList excerptHtmlMatches;
+        /// excerptHtml with the query's words on a tinted span (the palette's `highlightBackground`).
+        QString excerptMarkedHtml;
+        int moreMatches = 0;
         /// (Merging notes and attachments: SearchIndex::Hit::literal.)
         int literal = 0;
 
         friend bool operator==(const Hit &, const Hit &) = default;
     };
     void connectAttachments();
-    void renderExcerpts(QList<Hit> &hits, const VaultIndex *index) const;
+    void renderExcerpts(QList<Hit> &hits, const VaultIndex *index, const QStringList &terms) const;
     QList<Hit> m_rows;
     /// The query whose vector the list waits for (MeaningWaitMs), and that wait.
     QString m_meaningWait;

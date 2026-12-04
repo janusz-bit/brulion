@@ -5,7 +5,7 @@ import QtQuick.Templates as T
 import Brulion
 
 // ContentPanelSection — one fold of the side panel's accordion (ContentSidePanel, docs/UI.md
-// "Side panel"): a header row — chevron, the title in small letter-spaced capitals, a count in the
+// "Side panel"): a header row — chevron, the title in sentence case at Label size (DESIGN.md), a count in the
 // mono font — that folds and unfolds the content below it. The content is a Component, made while
 // the section is open (nothing costs anything folded: the unlinked mentions read every note, the
 // local graph runs a layout). Folded or not is no setting: every panel starts afresh.
@@ -57,11 +57,10 @@ ColumnLayout {
                 Layout.fillWidth: true
                 textFormat: Text.PlainText
                 text: section.title
+                // DESIGN.md's Label: sentence case, never tracked capitals (the Sentence Case Rule).
                 font.family: Theme.fontUi
-                font.pixelSize: Theme.textXs
-                font.weight: Theme.weightSemiBold
-                font.capitalization: Font.AllUppercase
-                font.letterSpacing: 0.8
+                font.pixelSize: Theme.textSm
+                font.weight: Theme.weightMedium
                 color: Theme.fgMuted
                 elide: Text.ElideRight
                 Accessible.ignored: true

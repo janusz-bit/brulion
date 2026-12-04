@@ -35,6 +35,9 @@ Shortcuts on a computer — you can change the ones in the “General” table: 
 | Ctrl+; | add a page property |
 | Delete | in the page tree: move the page, file or folder to the trash (after confirming; “Undo” in the notification brings it back) |
 | Ctrl+Enter | in dialogs: confirm |
+| Ctrl+/ | all shortcuts at a glance (type to filter; “Change shortcuts…” opens the settings) |
+
+The keyboard never leaves you stuck: **Ctrl+J** puts the caret at the end of today's journal, a new page opens with the caret in it, and on an empty note **Enter** gives it its first line.
 
 ## Tabs, split view and windows
 Several pages can be open at once, each in its own tab. Every tab has its own history (back / forward) and remembers where the page was scrolled. Tabs are remembered separately for each notebook on this device and come back after a restart.

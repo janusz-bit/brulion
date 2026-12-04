@@ -164,8 +164,6 @@ FocusScope {
                     font.family: Theme.fontUi
                     font.pixelSize: Theme.textXs
                     font.weight: Theme.weightSemiBold
-                    font.capitalization: Font.AllUppercase
-                    font.letterSpacing: 0.5
                     color: weekday.dayOfWeek >= 6 ? Theme.fgFaint : Theme.fgMuted
                 }
             }

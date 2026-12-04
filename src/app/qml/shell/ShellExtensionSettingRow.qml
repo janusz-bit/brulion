@@ -79,7 +79,6 @@ ColumnLayout {
             Layout.fillWidth: true
             text: field.label
             variant: "caption"
-            font.capitalization: Font.AllUppercase
             wrapMode: Text.Wrap
             Accessible.role: Accessible.Heading
         }

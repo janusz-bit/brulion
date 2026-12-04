@@ -1041,6 +1041,37 @@ private Q_SLOTS:
         QCOMPARE(model.rowCount(), 0);
     }
 
+    // A table row in an excerpt reads as its cells (no pipes, no formula, no delimiter row), and a
+    // note's other matching lines are counted: "+N more in this note" (docs/UX-BENCHMARK.md "Round 1"
+    // gap 12).
+    void searchExcerptReadableAndMoreMatches()
+    {
+        auto ws = open({
+                { u"Remont.md"_s, u"# Remont\n\n| Rzecz | Cena | Ilość | Razem |\n|---|---:|---:|---|\n"
+                                  u"| Farba (galon) | 45 | 6 | =[Cena]*[Ilość] |\n\n- farba do kuchni\n"
+                                  u"- kupić farbę i wałek\n- zażółć gęślą jaźń\n"_s },
+        });
+        SearchResultModel model;
+        model.setWorkspace(ws.get());
+        model.setQuery(u"farba"_s);
+        model.refreshNow();
+        QCOMPARE(model.rowCount(), 1);
+        const QVariantMap hit = model.get(0);
+        const QString excerpt = hit.value(u"excerpt"_s).toString();
+        QVERIFY2(!excerpt.contains(u'|') && !excerpt.contains(u"=["_s) && !excerpt.contains(u"---"_s), qPrintable(excerpt));
+        QVERIFY2(excerpt.contains(u"Farba (galon) · 45 · 6"_s), qPrintable(excerpt));
+        QCOMPARE(markedText(excerpt, hit.value(u"excerptMatches"_s).toList()).left(5).toLower(), u"farba"_s);
+        // Besides the table's row (the excerpt's): "farba do kuchni" ("farbę" does not begin with
+        // the word typed).
+        QCOMPARE(hit.value(u"moreMatches"_s).toInt(), 1);
+        // With a palette (the new look): rendered, the words found tinted as the find bar tints them.
+        QCOMPARE(hit.value(u"excerptMarkedHtml"_s).toString(), QString());
+        model.setPalette({{u"highlightBackground"_s, u"#ffcc00"_s}, {u"link"_s, u"#2c6aa3"_s}});
+        model.refreshNow();
+        const QString marked = model.get(0).value(u"excerptMarkedHtml"_s).toString();
+        QVERIFY2(marked.contains(u"background-color:#ffcc00"_s) && !marked.contains(u'|'), qPrintable(marked));
+    }
+
     // A note's excerpt rendered as the note renders it (SearchResultModel's excerptHtml, for the
     // view drawn by Atrament in the new look): its date chip and tag drawn, not as typed, the
     // matches where the rendered text shows them (one in a tag: the tag whole); only with a

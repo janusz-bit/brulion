@@ -266,6 +266,70 @@ private Q_SLOTS:
         QVERIFY(!f.hasTitle(u"Żó"_s));
     }
 
+    void paletteFilterStrongFirst()
+    {
+        // The command palette (docs/UX-BENCHMARK.md "Round 1" gap 9): "theme" found the task timer
+        // first and nothing about the theme.
+        PaletteFilter f;
+        f.setItems({row({{u"title"_s, u"Start or stop task timer"_s},
+                         {u"subtitle"_s, u"The task at the cursor; the time goes to its LOGBOOK"_s}}),
+                    row({{u"title"_s, u"Switch to light theme"_s},
+                         {u"subtitle"_s, u"Appearance"_s},
+                         {u"keywords"_s, u"theme, dark, light, mode, motyw, ciemny"_s}}),
+                    row({{u"title"_s, u"Keyboard shortcuts"_s}, {u"keywords"_s, u"keys, hotkeys"_s}}),
+                    row({{u"title"_s, u"Appearance settings"_s}, {u"keywords"_s, u"theme, accent, colors"_s}}),
+                    row({{u"title"_s, u"Typewriter scrolling"_s}})});
+        // Without strongFirst: one fuzzy order, every guess listed, the first preselected.
+        f.setQuery(u"theme"_s);
+        QVERIFY(field(f.rows(), u"text"_s).contains(u"Start or stop task timer"_s));
+        QVERIFY(f.firstStrong());
+
+        f.setStrongFirst(true);
+        // A title hit first, then keyword hits; the weak guesses gone.
+        QCOMPARE(field(f.rows(), u"text"_s), (QStringList{u"Switch to light theme"_s, u"Appearance settings"_s}));
+        QVERIFY(f.firstStrong());
+        // A keyword only, in any letter case, folded ("ciemny" typed as "CIEM").
+        f.setQuery(u"dark"_s);
+        QCOMPARE(field(f.rows(), u"text"_s), QStringList{u"Switch to light theme"_s});
+        QCOMPARE(f.rows().at(0).toMap().value(u"titleMarkup"_s).toString(), QString()); // nothing marked
+        f.setQuery(u"CIEM"_s);
+        QCOMPARE(field(f.rows(), u"text"_s), QStringList{u"Switch to light theme"_s});
+        // Keyword hits only (titles in another language): in the items' order, not by length.
+        {
+            PaletteFilter pl;
+            pl.setStrongFirst(true);
+            pl.setItems({row({{u"title"_s, u"Przełącz na jasny motyw"_s}, {u"keywords"_s, u"motyw, theme"_s}}),
+                         row({{u"title"_s, u"Wygląd"_s}, {u"keywords"_s, u"theme, kolory"_s}})});
+            pl.setQuery(u"theme"_s);
+            QCOMPARE(field(pl.rows(), u"text"_s), (QStringList{u"Przełącz na jasny motyw"_s, u"Wygląd"_s}));
+            QVERIFY(pl.firstStrong());
+        }
+        // Every word typed begins a word somewhere: "light th", "accent col".
+        f.setQuery(u"light th"_s);
+        QCOMPARE(field(f.rows(), u"text"_s), QStringList{u"Switch to light theme"_s});
+        f.setQuery(u"accent col"_s);
+        QCOMPARE(field(f.rows(), u"text"_s), QStringList{u"Appearance settings"_s});
+        // Text typed from the middle of a title word ("oard short": no word begins so, but the text is
+        // in the title), and the title's initials, are strong.
+        f.setQuery(u"oard short"_s);
+        QCOMPARE(field(f.rows(), u"text"_s), QStringList{u"Keyboard shortcuts"_s});
+        f.setQuery(u"ks"_s);
+        QCOMPARE(field(f.rows(), u"text"_s), QStringList{u"Keyboard shortcuts"_s});
+        QVERIFY(f.firstStrong());
+        // Only weak guesses: listed, the first not to be preselected.
+        f.setQuery(u"tmr"_s);
+        QVERIFY(f.count() > 0);
+        QVERIFY(!f.firstStrong());
+        // Nothing at all: no rows; the extras (none here) would be preselectable.
+        f.setQuery(u"qqqq"_s);
+        QCOMPARE(f.count(), 0);
+        QVERIFY(f.firstStrong());
+        // Nothing typed: everything in order.
+        f.setQuery(QString());
+        QCOMPARE(f.count(), 5);
+        QVERIFY(f.firstStrong());
+    }
+
     void paletteFilterTakesJsObjects()
     {
         QJSEngine engine;

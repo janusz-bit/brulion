@@ -320,8 +320,10 @@ for what you measure — three voices with three jobs, never mixed inside one ro
 - **Body** (Inter 400, 14 px / 15 px, 1.5): rows, menus, settings, fields, buttons (500).
 - **Label** (Inter 500, 12 px / 13 px): section labels in sentence case ("Strony", "Agenci"), chips,
   segmented controls, the pill's names.
-- **Meta** (JetBrains Mono 400, 11 px / 12 px, tnum): times, counts, the margin's labels
-  ("17:30", "−1 d", "agent"), the status bar, word counts, the inspector's timeline.
+- **Meta** (JetBrains Mono 400, 11 px / 12 px, tnum): times, counts, the numbers of the margin's
+  labels ("17:30", "−1 d"; their words — "tomorrow", "agent" — in Inter 500 at the same size: a mono
+  "tomorrow 17:30" read as code, UX benchmark round 1), the status bar, word counts, the inspector's
+  timeline.
 - The sizes keep `Theme.text*` and the user's text-size factor; reading follows the editor's own
   size and font settings ("Serif" becomes the default editor font in the new look).
 
@@ -399,7 +401,8 @@ where it applies selected, error (Crimson text + icon under the field), empty.
   crimson (overdue), violet (an agent changed it since you last saw it, until
   opened), blue (a sync conflict in it); the edited block a 9-px coral dot ringed in Ground. Desktop
   shows a meta label beside a tick ("17:30", "−1 d", "agent"); the phone shows ticks only, a long
-  press names them. A click on a tick opens its subject (the reminder's dialog, the task's date
+  press names them. Nothing in the margin is unexplained: the pointer resting on a tick names its
+  states, on the dot "Editing this block" (the judges of round 1 read the bare dot as noise). A click on a tick opens its subject (the reminder's dialog, the task's date
   menu, the agent's change, the conflict). Each tick is in the accessibility tree as the block's
   state. Reading mode keeps the margin (it is how a read note shows what needs you); focus mode
   hides it.
@@ -469,6 +472,11 @@ moment: **a tick lands** — when a block gains state its tick slides 4 px in fr
 in over 200 ms, and the status bar's matching item pulses once; nothing else in the margin moves.
 Elsewhere motion explains place only: sheets and drawers slide from their edge, the inspector's
 segments cross-fade (120 ms), the pill never hides while scrolling, a pressed button shrinks to 0.96.
+**Light ⇄ dark** switches every colour at once under a veil of the old Ground that fades out over
+`durationSlow` (320 ms): a switch, not a jump cut (UX benchmark round 1: the theme scenario). The
+switch is one step from anywhere — the rail's sun / moon, the palette ("theme", "dark", "light"),
+Settings → Appearance — and the theme follows the system's by default (dark where the system says
+nothing).
 
 ## Do's and Don'ts
 

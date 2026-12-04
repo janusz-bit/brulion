@@ -1,6 +1,7 @@
 #include "editorinput.h"
 
 #include "blocktext.h"
+#include "markdown/tokens.h"
 
 #include <algorithm>
 
@@ -165,6 +166,13 @@ void EditorInput::sendInputMethodSelection(QQuickItem *item, int start, int leng
                                                          {QInputMethodEvent::Selection, start, length, QVariant()}};
     QInputMethodEvent event(QString(), attributes);
     QCoreApplication::sendEvent(item, &event);
+}
+
+int EditorInput::trailingBlockIdFrom(const QString &text) const
+{
+    const qsizetype lineStart = text.lastIndexOf(u'\n') + 1;
+    const auto id = markdown::blockIdAtEnd(QStringView(text).sliced(lineStart));
+    return id ? int(lineStart + id->from) : -1;
 }
 
 QList<int> EditorInput::changedRange(const QString &before, const QString &after) const

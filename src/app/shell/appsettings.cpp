@@ -162,7 +162,7 @@ constexpr auto kDefaultServerFolder = "Brulion"_L1;
 constexpr qsizetype kMaxRecentSearches = 8;
 
 // The values of the text settings, the default first (oneOf()).
-constexpr std::array kThemeChoices{u"dark", u"light", u"system"};
+constexpr std::array kThemeChoices{u"system", u"dark", u"light"};
 constexpr std::array kAccentChoices{u"coral", u"red", u"blue", u"green", u"teal", u"violet", u"graphite", u"custom"};
 constexpr std::array kLightSurfaceChoices{u"paper", u"white"};
 constexpr std::array kDarkSurfaceChoices{u"graphite", u"ink", u"black", u"slate"};
@@ -389,7 +389,9 @@ bool AppSettings::store(QAnyStringView k, const T &value, const T &current)
 
 QString AppSettings::themeMode() const
 {
-    // Never chosen (or unknown): dark — with the graphite background (darkSurface()).
+    // Never chosen (or unknown): the system's — dark (with the graphite background, darkSurface())
+    // where the system states no preference (Theme.dark; docs/UX-BENCHMARK.md "Round 1": follow
+    // the system by default).
     return oneOf(m_settings->value(kTheme).toString(), kThemeChoices);
 }
 
@@ -1933,12 +1935,9 @@ void AppSettings::setSaveMemory(bool on)
 
 bool AppSettings::spellWholePage() const
 {
-#if defined(Q_OS_ANDROID) || defined(Q_OS_IOS)
-    constexpr bool byDefault = false;
-#else
-    constexpr bool byDefault = true;
-#endif
-    return m_settings->value(kSpellWholePage, byDefault).toBool();
+    // Off by default everywhere: underlines in text nobody is editing read as noise — names,
+    // shortcuts, quotes in other languages (docs/UX-BENCHMARK.md "Round 1" gap 13).
+    return m_settings->value(kSpellWholePage, false).toBool();
 }
 
 void AppSettings::setSpellWholePage(bool on)

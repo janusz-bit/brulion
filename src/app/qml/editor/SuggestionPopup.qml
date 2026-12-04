@@ -145,8 +145,6 @@ T.Popup {
             font.family: Theme.fontUi
             font.pixelSize: Theme.textXs
             font.weight: Theme.weightMedium
-            font.capitalization: Font.AllUppercase
-            font.letterSpacing: 0.4
             color: Theme.fgFaint
         }
         ListView {

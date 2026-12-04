@@ -81,6 +81,10 @@ public:
     /// the common start and end left out (TextDelta::between). The inline editor reads a typed
     /// text from it (a text with a line break in it splits the block).
     Q_INVOKABLE QList<int> changedRange(const QString &before, const QString &after) const;
+    /// Where a block id at the end of `text` (` ^budget1` on its last line) begins — the blank
+    /// before the caret —, -1 without one. The inline editor keeps the caret before it, so text
+    /// typed at the block's end never lands after the id (docs/UI.md "The block editor").
+    Q_INVOKABLE int trailingBlockIdFrom(const QString &text) const;
 
     /// The number of child items of `item` and the one at `index` in their stacking order
     /// (QQuickItem::childItems(); 0 / null for a null item or an index out of range): compiled

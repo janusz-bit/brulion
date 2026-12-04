@@ -623,7 +623,7 @@ void Journey::settings()
         m_app->navigate({ { u"view"_s, u"settings"_s } });
     }
     shot(u"settings"_s, 1000);
-    const bool dark = m_app->settings()->themeMode() == u"dark";
+    const bool dark = m_app->settings()->themeMode() != u"light"; // ("system": dark offscreen)
     // A phone starts on the list of sections: the language is in General.
     if (narrow() && !clickName(u"settingsHomeRow-general"_s))
         fail(u"the settings' General section"_s);

@@ -215,6 +215,10 @@ class PageController : public QObject {
     /// none — that block is hidden, a `brulion`-only frontmatter, or there is none: the editor's
     /// draft row adds the property) }.
     Q_PROPERTY(QVariantMap pageProperties READ pageProperties NOTIFY pagePropertiesChanged FINAL)
+    /// The language the page says it is written in: its `lang` (or `language`) property, lower case,
+    /// the primary part ("es-ES" → "es"); "" without one. Spelling is not checked in a language it
+    /// has no dictionary for (SpellCheck.checksLanguage; docs/UI.md "Spell checking").
+    Q_PROPERTY(QString noteLanguage READ noteLanguage NOTIFY pagePropertiesChanged FINAL)
     /// The page's look (docs/UI.md "Page icon and cover"), from its properties as they are now:
     /// { icon: { kind: "emoji" | "app" | "" (none), name } (an app icon only when this build has it),
     /// cover: { kind: "file" | "web" | "" (none), target (as written), position (0 top … 1 bottom),
@@ -392,6 +396,7 @@ public:
 
     // --- Page properties (docs/UI.md "Page properties") ------------------------------------------------
     QVariantMap pageProperties() const { return m_pageProperties; }
+    QString noteLanguage() const;
     /// Set property `key` to `value` written as `type` (a markdown::propertyTypeName) — added when
     /// the page has no such key. `source` "yaml" | "logseq", "" — where the key is, else where new
     /// properties go (pageProperties.addTarget). One undo step. Returns { ok (changed or already

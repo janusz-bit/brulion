@@ -433,12 +433,14 @@ void ShortcutMap::resetAll()
     rebuild();
 }
 
-QVariantList ShortcutMap::entries(const QString &query) const
+QVariantList ShortcutMap::entries(const QString &query, bool assignedOnly) const
 {
     const QString q = text::foldKey(query.trimmed());
     QVariantList out;
     for (const Action &a : m_actions) {
         const QString s = m_effective.value(a.id);
+        if (assignedOnly && s.isEmpty())
+            continue;
         if (!q.isEmpty() && !text::foldKey(a.title).contains(q) && !a.id.contains(q, Qt::CaseInsensitive)
             && !s.contains(q, Qt::CaseInsensitive))
             continue;

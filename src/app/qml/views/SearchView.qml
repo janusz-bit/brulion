@@ -140,8 +140,13 @@ FocusScope {
         else if (kind === "picture" || kind === "document" || kind === "presentation")
             // (A document has no viewer of its own: its text, read-only, with "Open in another app".)
             AppController.navigate({ view: "page", path: path, search: find }, pane)
+        else if (AppController.routeInt(resultInfo.map, "line", -1) >= 0)
+            // A note at its line with the words found there marked (the find bar on them: "1 of 4"),
+            // not its block selected (PageView's route.search).
+            AppController.navigate({ view: "page", path: path, line: AppController.routeInt(resultInfo.map, "line", 0),
+                                     search: root.query }, pane)
         else
-            AppController.openPage(path, resultInfo.map.line, pane)
+            AppController.openPage(path, -1, pane)
         OpenIn.end()
     }
     /// What the attachments' reading is doing, for the line under the filters ("" when nothing).
@@ -250,9 +255,10 @@ FocusScope {
     onVisibleChanged: if (visible) takeFocus()
     onRouteChanged: followRoute()
 
-    /// The new look's results drawn by Atrament render their excerpts as the note does (chips, tags:
-    /// SearchResultModel's excerptHtml, in these colours); otherwise none is rendered.
-    readonly property bool richExcerpts: root.usesAtrament && Theme.newLook
+    /// The new look's results render their excerpts as the note does (chips, tags: SearchResultModel's
+    /// excerptHtml, in these colours — the words found tinted, excerptMarkedHtml); the old look's
+    /// are plain text.
+    readonly property bool richExcerpts: Theme.newLook
     readonly property var rendererPalette: ({
         link: Theme.link, unresolved: Theme.linkMissing, muted: Theme.fgMuted,
         codeBackground: Theme.bgSunken, highlightBackground: Theme.mark,
@@ -578,6 +584,8 @@ FocusScope {
                 required property int matchedPages
                 required property bool ocr
                 required property bool byMeaning
+                required property int moreMatches
+                required property string excerptMarkedHtml
                 readonly property bool journal: hit.journalDate !== ""
                 readonly property bool attachment: hit.kind !== "note"
                 readonly property string heading: hit.journal ? DatesHelper.formatLong(hit.journalDate) : hit.title
@@ -616,6 +624,7 @@ FocusScope {
                 focusPolicy: Qt.NoFocus
                 Accessible.role: Accessible.ListItem
                 Accessible.name: hit.heading + (hit.pageInfo !== "" ? ", " + hit.pageInfo : "")
+                                 + (!hit.attachment && hit.moreMatches > 0 ? ", " + qsTr("+%n more in this note", "", hit.moreMatches) : "")
                                  + (hit.byMeaning ? ", " + qsTr("Close in meaning") : "") + ": " + hit.excerpt
                 // Ctrl+click: a new tab (OpenIn).
                 onClicked: root.openResult(hit.index, false, OpenIn.clickTarget(Qt.LeftButton, EditorInput.keyboardModifiers()))
@@ -662,8 +671,19 @@ FocusScope {
                             elide: Text.ElideMiddle
                         }
                     }
+                    // Rendered as the note renders it (the new look): a date a chip, not its token.
+                    BRichText {
+                        objectName: "searchHitExcerpt"
+                        visible: hit.excerptMarkedHtml !== ""
+                        Layout.fillWidth: true
+                        html: hit.excerptMarkedHtml
+                        color: Theme.fgMuted
+                        font.pixelSize: Theme.textBase
+                        lineHeight: Theme.lineHeightPx(Theme.textBase, Theme.lineHeight)
+                        maximumLineCount: 2
+                    }
                     ContentHighlightText {
-                        visible: hit.excerpt !== ""
+                        visible: hit.excerpt !== "" && hit.excerptMarkedHtml === ""
                         Layout.fillWidth: true
                         source: hit.excerpt
                         positions: hit.excerptMatches
@@ -691,6 +711,16 @@ FocusScope {
                             color: hit.highlighted ? Theme.fgMuted : Theme.fgFaint
                             elide: Text.ElideRight
                         }
+                    }
+                    // A note's other lines with the words: the excerpt shows one of them.
+                    BText {
+                        objectName: "searchHitMore"
+                        visible: !hit.attachment && hit.moreMatches > 0
+                        Layout.fillWidth: true
+                        text: qsTr("+%n more in this note", "", hit.moreMatches)
+                        variant: "caption"
+                        color: hit.highlighted ? Theme.fgMuted : Theme.fgFaint
+                        elide: Text.ElideRight
                     }
                     // An attachment's page, its other pages, text read by OCR.
                     RowLayout {

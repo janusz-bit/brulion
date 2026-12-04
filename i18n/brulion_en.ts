@@ -1896,6 +1896,13 @@
             <numerusform>The filters hide %n results.</numerusform>
         </translation>
     </message>
+    <message numerus="yes">
+        <source>+%n more in this note</source>
+        <translation>
+            <numerusform>+%n more in this note</numerusform>
+            <numerusform>+%n more in this note</numerusform>
+        </translation>
+    </message>
 </context>
 <context>
     <name>SelectionToolbar</name>

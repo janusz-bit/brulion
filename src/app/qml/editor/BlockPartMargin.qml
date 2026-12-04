@@ -7,8 +7,9 @@ import Brulion
 // with a tick or being edited. Its tick lies on the margin's axis (BlockEditor.marginRuleX), level with the
 // block's first line: amber a reminder or alarm, crimson an overdue task, violet an agent's change,
 // blue a sync conflict — the most urgent of the block's states (BlockListModel's marginTicks); the
-// desktop shows its meta label beside it ("17:30", "−1 d"). The edited block shows the coral dot
-// ringed in the page's colour instead. A click on the tick (its label on the desktop) opens what it
+// desktop shows its meta label beside it ("17:30", "−1 d"; words in the interface font, only the
+// number in mono). The edited block shows the coral dot ringed in the page's colour instead, named
+// by a tooltip ("Editing this block"). A click on the tick (its label on the desktop) opens what it
 // marks (BlockEditor.openMarginTick: the due date's menu, the reminder's dialog); on touch a long
 // press names it — every state of the block, as its accessible name does —, on the desktop the
 // pointer resting on it. A tick that appears on a block already shown lands: it slides
@@ -60,20 +61,40 @@ Item {
         }
     }
 
-    Text {
+    /// Where the label's number part (a time "17:30", a count "−1 d") begins: words in Inter, only
+    /// the numbers in mono (DESIGN.md's Three Voices Rule; "tomorrow 17:30" read as code).
+    readonly property int numberAt: Js.search(margin.label, "[−\\-+]?\\d[\\d:.,]*( ?[a-z]{1,2})?$", "")
+    Row {
         id: labelText
         objectName: "marginLabel"
         readonly property real rightEdge: margin.ruleX - margin.editor.marginTickWidth / 2 - margin.editor.marginLabelGap
+        /// The whole label (the self-tests read it).
+        readonly property string text: margin.label
         visible: margin.editor.marginLabels && margin.hasTick && x >= 0
         x: Math.round(rightEdge - implicitWidth)
         y: Math.round(margin.lineY - height / 2)
-        text: margin.label
-        textFormat: Text.PlainText
-        font.family: Theme.fontMono
-        font.pixelSize: Theme.textXs
-        color: margin.labelColor
+        spacing: 0
         opacity: margin.landed
         Accessible.ignored: true
+        Text {
+            visible: text !== ""
+            anchors.baseline: labelNumber.baseline
+            text: margin.numberAt > 0 ? Js.slice(margin.label, 0, margin.numberAt)
+                                      : margin.numberAt < 0 ? margin.label : ""
+            textFormat: Text.PlainText
+            font.family: Theme.fontUi
+            font.pixelSize: Theme.textXs
+            font.weight: Theme.weightMedium
+            color: margin.labelColor
+        }
+        Text {
+            id: labelNumber
+            text: margin.numberAt >= 0 ? Js.sliceFrom(margin.label, margin.numberAt) : ""
+            textFormat: Text.PlainText
+            font.family: Theme.fontMono
+            font.pixelSize: Theme.textXs
+            color: margin.labelColor
+        }
     }
     Rectangle {
         objectName: "marginTick"
@@ -103,6 +124,22 @@ Item {
             height: width
             radius: width / 2
             color: Theme.marginTickEdit
+        }
+        // Named when the pointer rests on it (DESIGN.md "The margin": no unexplained mark); clicks
+        // go through to the block.
+        Accessible.role: Accessible.StaticText
+        Accessible.name: qsTr("Editing this block")
+        MouseArea {
+            anchors.fill: parent
+            anchors.margins: -4
+            acceptedButtons: Qt.NoButton
+            hoverEnabled: !Theme.touchUi
+            onEntered: dotTip.open()
+            onExited: dotTip.close()
+        }
+        BToolTip {
+            id: dotTip
+            text: qsTr("Editing this block")
         }
     }
 

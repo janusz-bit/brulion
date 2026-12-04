@@ -168,6 +168,37 @@ private Q_SLOTS:
         QCOMPARE(r.value(u"status"_s).toString(), u"unchanged"_s);
     }
 
+    void noteLanguage_data()
+    {
+        QTest::addColumn<QString>("content");
+        QTest::addColumn<QString>("language");
+        QTest::newRow("lang") << u"---\nlang: es\n---\nel perro\n"_s << u"es"_s;
+        QTest::newRow("region") << u"---\nlang: es-ES\n---\nel perro\n"_s << u"es"_s;
+        QTest::newRow("language, capitals") << u"---\nlanguage: DE_at\n---\nder Hund\n"_s << u"de"_s;
+        QTest::newRow("logseq") << u"lang:: pl\n\n- zażółć gęślą jaźń\n"_s << u"pl"_s;
+        QTest::newRow("none") << u"# Notatka\n\nTekst\n"_s << QString();
+        QTest::newRow("empty") << u"---\nlang:\n---\nTekst\n"_s << QString();
+    }
+    void noteLanguage()
+    {
+        // The note's language (docs/UI.md "Spell checking"): spelling is not checked in a language
+        // without a dictionary.
+        QFETCH(QString, content);
+        QFETCH(QString, language);
+        Fixture f(content);
+        QCOMPARE(f.page.noteLanguage(), language);
+    }
+    void noteLanguageFollowsTheText()
+    {
+        Fixture f(u"---\nlang: es\n---\nel perro\n"_s);
+        QSignalSpy changed(&f.page, &PageController::pagePropertiesChanged);
+        f.page.setSourceMode(true);
+        f.page.setSourceText(u"---\nlang: en\n---\nthe dog\n"_s);
+        f.page.setSourceMode(false);
+        QCOMPARE(f.page.noteLanguage(), u"en"_s);
+        QVERIFY(changed.size() > 0);
+    }
+
     void logseqPage()
     {
         Fixture f(u"alias:: Kod\n\n- blok\n"_s);

@@ -269,6 +269,7 @@ qt_target_qml_sources(brulion QML_FILES
     qml/shell/ShellShareActions.qml
     qml/shell/ShellShareDialog.qml
     qml/shell/ShellShortcutSettings.qml
+    qml/shell/ShellShortcutsDialog.qml
     qml/shell/ShellSidePanel.qml
     qml/shell/ShellSidebar.qml
     qml/shell/ShellSplash.qml

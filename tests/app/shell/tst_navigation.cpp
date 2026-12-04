@@ -1925,6 +1925,28 @@ private Q_SLOTS:
             return QVariantMap();
         };
         QCOMPARE(commandNamed(u"block.copyRef"_s).value(u"shortcut"_s).toString(), u"Ctrl+Shift+C"_s);
+        // The theme commands say the theme they give, and are found by "theme", "dark", "light"
+        // (docs/UX-BENCHMARK.md "Round 1" gap 9); Appearance settings is a command of its own.
+        {
+            AppSettings *settings = app->settings();
+            settings->setThemeMode(u"dark"_s);
+            QCOMPARE(commandNamed(u"theme.toggle"_s).value(u"title"_s).toString(), CommandModel::tr("Switch to light theme"));
+            settings->setThemeMode(u"light"_s);
+            QCOMPARE(commandNamed(u"theme.toggle"_s).value(u"title"_s).toString(), CommandModel::tr("Switch to dark theme"));
+            for (const QString &word : {u"theme"_s, u"dark"_s, u"light"_s, u"appearance"_s})
+                QVERIFY2(commandNamed(u"theme.toggle"_s).value(u"keywords"_s).toString().contains(word), qPrintable(word));
+            QVERIFY(commandNamed(u"settings.appearance"_s).value(u"keywords"_s).toString().contains(u"theme"_s));
+            QVERIFY(commandNamed(u"theme.system"_s).value(u"enabled"_s).toBool());
+            QVERIFY(model->run(u"theme.system"_s));
+            QCOMPARE(settings->themeMode(), u"system"_s);
+            QVERIFY(!commandNamed(u"theme.system"_s).value(u"enabled"_s).toBool()); // already
+            QVERIFY(model->run(u"settings.appearance"_s));
+            QCOMPARE(app->currentView(), u"settings"_s);
+            QCOMPARE(app->currentRoute().value(u"section"_s).toString(), u"appearance"_s);
+            QVERIFY(model->run(u"nav.back"_s));
+            // A command without other words has none.
+            QCOMPARE(commandNamed(u"block.copyRef"_s).value(u"keywords"_s).toString(), QString());
+        }
         // The shortcuts' actions (ShortcutMap): the palette, then every command; each default can
         // be a shortcut and belongs to one action of its scope. The palette shows a custom one.
         {

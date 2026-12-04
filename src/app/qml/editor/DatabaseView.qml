@@ -736,7 +736,6 @@ Item {
                     font.family: Theme.fontUi
                     font.pixelSize: Theme.textXs
                     font.weight: Theme.weightSemiBold
-                    font.capitalization: Font.AllUppercase
                     color: Theme.fgMuted
                 }
                 BIcon {
@@ -854,7 +853,6 @@ Item {
             font.family: Theme.fontUi
             font.pixelSize: Theme.textXs
             font.weight: Theme.weightSemiBold
-            font.capitalization: Font.AllUppercase
             color: Theme.fgMuted
         }
         Repeater {
@@ -1178,7 +1176,6 @@ Item {
                     font.family: Theme.fontUi
                     font.pixelSize: Theme.textXs
                     font.weight: Theme.weightSemiBold
-                    font.capitalization: Font.AllUppercase
                     color: Theme.fgMuted
                 }
                 BIconButton {
