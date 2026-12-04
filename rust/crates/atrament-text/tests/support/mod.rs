@@ -91,6 +91,31 @@ impl BundledFonts {
     }
 }
 
+/// QCOMPARE's comparison of two floats (QtTest's `floatingCompare`): equal, both NaN, `expected`
+/// about 0 (`qFuzzyIsNull`: within 1e-5) and `actual` too, or else `qFuzzyCompare` (equal to
+/// about 5 significant digits).
+pub fn fuzzy(actual: f32, expected: f32) -> bool {
+    if actual == expected || (actual.is_nan() && expected.is_nan()) {
+        return true;
+    }
+    if !expected.is_finite() || !actual.is_finite() {
+        return false;
+    }
+    if expected.abs() <= 1e-5 {
+        return actual.abs() <= 1e-5;
+    }
+    (actual - expected).abs() * 100_000.0 <= actual.abs().min(expected.abs())
+}
+
+/// `QCOMPARE(actual, expected)` of floats.
+#[track_caller]
+pub fn assert_fuzzy(actual: f32, expected: f32, what: &str) {
+    assert!(
+        fuzzy(actual, expected),
+        "{what}: {actual} is not {expected}"
+    );
+}
+
 /// The byte offset of UTF-16 offset `u`.
 pub fn b(text: &str, u: usize) -> usize {
     let mut units = 0;
