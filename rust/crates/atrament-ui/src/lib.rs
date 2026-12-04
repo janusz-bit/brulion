@@ -24,6 +24,7 @@ pub mod platform;
 mod style;
 pub mod testplatform;
 mod text;
+pub mod textinput;
 mod touch;
 mod window;
 
