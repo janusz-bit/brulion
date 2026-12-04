@@ -1066,6 +1066,57 @@ fn table_edits_are_refused_in_reading_mode() {
     assert!(!f.page.can_undo());
 }
 
+#[test]
+fn clipboard_cells() {
+    // (pasteClipboardCells / clipboardCellCount: the paste of the clipboard's text.)
+    let board = install_clipboard();
+    let mut f = Fixture::tables(CONTENT);
+    let row = f.row_of("table");
+    assert_eq!(f.page.clipboard_cell_count(), 0);
+    assert!(!f.page.paste_clipboard_cells(row, &[0], 0, 1, 1).ok);
+    board.set_text("Młotek\t4\nPiła\t1", ClipboardMode::Clipboard);
+    assert_eq!(f.page.clipboard_cell_count(), 4);
+    let r = f.page.paste_clipboard_cells(row, &[0, 1], 0, 1, 1);
+    assert!(r.ok && r.cells == 4 && !r.truncated);
+    assert!(f.text().contains("| Młotek") && f.text().contains("| Piła"));
+    f.page.undo();
+    assert_eq!(f.text(), CONTENT);
+    // Rust: the clipboard's text flavour only — another application's HTML is not converted to
+    // Markdown first (the C++'s clipboardText() asks the host's htmlToMarkdown()).
+    board.set_mime_data(
+        brulion_app_editor::clipboard::MimeData::with_html(
+            "a\tb",
+            "<table><tr><td>x</td></tr></table>",
+        ),
+        ClipboardMode::Clipboard,
+    );
+    assert_eq!(f.page.clipboard_cell_count(), 2);
+    // No clipboard: nothing.
+    clipboard::set_clipboard(None);
+    assert_eq!(f.page.clipboard_cell_count(), 0);
+    assert!(!f.page.paste_clipboard_cells(row, &[0], 0, 1, 1).ok);
+}
+
+#[test]
+fn table_cell_text() {
+    // (BlockListModel::tableCellText: the styled runs a cell is drawn with.)
+    let f =
+        Fixture::controller("| Rzecz | Cena |\n| --- | ---: |\n| **Płytki** z [[Inna]] | 89 |\n");
+    let runs = f.page.blocks().table_cell_text(0, "**Płytki** z [[Inna]]");
+    assert!(runs.valid);
+    assert!(runs.text.starts_with("Płytki z"), "{}", runs.text);
+    assert!(runs.text.contains("Inna"));
+    assert!(!runs.runs.is_empty());
+    assert_eq!(
+        f.page.blocks().table_cell_text(0, "   "),
+        brulion_markdown::RenderedText::default()
+    );
+    assert_eq!(
+        f.page.blocks().table_cell_text(9, "x"),
+        brulion_markdown::RenderedText::default()
+    );
+}
+
 // --- Properties -----------------------------------------------------------------------------------
 
 #[derive(Debug, Clone)]
