@@ -26,7 +26,11 @@ fn put(cache: &mut ContentCache, path: &str, bytes: &[u8]) -> Arc<str> {
 fn text_form() {
     let rows: Vec<(&str, Vec<u8>, bool)> = vec![
         ("ascii", b"# Note\n- one\n".to_vec(), true),
-        ("polish", "Zażółć gęślą jaźń\n- ąćęłńóśźż\n".as_bytes().to_vec(), true),
+        (
+            "polish",
+            "Zażółć gęślą jaźń\n- ąćęłńóśźż\n".as_bytes().to_vec(),
+            true,
+        ),
         ("crlf", "- zadanie\r\n- łódź\r\n".as_bytes().to_vec(), true),
         ("lone cr", b"a\rb\r".to_vec(), true),
         ("bom", b"\xEF\xBB\xBF# Tytu\xC5\x82\n".to_vec(), true),
@@ -36,7 +40,11 @@ fn text_form() {
         ("bom only", b"\xEF\xBB\xBF".to_vec(), true),
         ("empty", Vec::new(), true),
         ("nul byte", b"a\0b".to_vec(), true),
-        ("emoji", "✅ 📅 2026-11-25 🔁 every week\n".as_bytes().to_vec(), true),
+        (
+            "emoji",
+            "✅ 📅 2026-11-25 🔁 every week\n".as_bytes().to_vec(),
+            true,
+        ),
         ("noncharacter", "\u{fffe}\u{ffff}".as_bytes().to_vec(), true),
         // Not UTF-8: kept as the bytes (decoding would lose them).
         ("latin-2", b"Za\xBF\xF3\xB3\xE6\n".to_vec(), false),
@@ -50,7 +58,11 @@ fn text_form() {
         put(&mut cache, "n.md", &bytes);
         assert!(cache.contains("n.md"), "{row}");
         assert_eq!(cache.holds_text("n.md"), as_text, "{row}");
-        assert_eq!(cache.get("n.md").as_deref(), Some(bytes.as_slice()), "{row}");
+        assert_eq!(
+            cache.get("n.md").as_deref(),
+            Some(bytes.as_slice()),
+            "{row}"
+        );
     }
 }
 
@@ -61,13 +73,38 @@ fn holds_compares_the_bytes() {
     longer.push(b'x');
     let rows: Vec<(&str, Vec<u8>, Vec<u8>, bool)> = vec![
         ("same", polish.clone(), polish.clone(), true),
-        ("one letter", polish.clone(), "- Zażółć gęślą jaźn\r\n".as_bytes().to_vec(), false),
+        (
+            "one letter",
+            polish.clone(),
+            "- Zażółć gęślą jaźn\r\n".as_bytes().to_vec(),
+            false,
+        ),
         ("other size", polish.clone(), longer, false),
-        ("bom added", b"abc".to_vec(), b"\xEF\xBB\xBF".to_vec(), false),
-        ("same with bom", b"\xEF\xBB\xBFabc".to_vec(), b"\xEF\xBB\xBFabc".to_vec(), true),
-        ("bom dropped", b"\xEF\xBB\xBFabc".to_vec(), b"abcdef".to_vec(), false),
+        (
+            "bom added",
+            b"abc".to_vec(),
+            b"\xEF\xBB\xBF".to_vec(),
+            false,
+        ),
+        (
+            "same with bom",
+            b"\xEF\xBB\xBFabc".to_vec(),
+            b"\xEF\xBB\xBFabc".to_vec(),
+            true,
+        ),
+        (
+            "bom dropped",
+            b"\xEF\xBB\xBFabc".to_vec(),
+            b"abcdef".to_vec(),
+            false,
+        ),
         // Invalid UTF-8 of the same size that decodes to the same text is other bytes.
-        ("same text, invalid bytes", b"\xEF\xBF\xBDbc".to_vec(), b"\xF0\x9F\x98bc".to_vec(), false),
+        (
+            "same text, invalid bytes",
+            b"\xEF\xBF\xBDbc".to_vec(),
+            b"\xF0\x9F\x98bc".to_vec(),
+            false,
+        ),
         ("empty", Vec::new(), Vec::new(), true),
     ];
     for (row, stored, other, same) in rows {
@@ -146,7 +183,13 @@ fn eviction_counts_the_files_bytes() {
     cache.put_text("too-big.md", &too_big, too_big_text, key_of(&too_big), None);
     assert!(!cache.contains("too-big.md"));
     for i in 0..4 {
-        cache.put_text(&format!("{i}.md"), &big, big_text.clone(), key_of(&big), None);
+        cache.put_text(
+            &format!("{i}.md"),
+            &big,
+            big_text.clone(),
+            key_of(&big),
+            None,
+        );
     }
     assert!(cache.holds_text("3.md"));
     assert!(cache.contains("0.md")); // exactly at the limit: nothing evicted
@@ -175,7 +218,10 @@ fn read_text_keeps_the_text() {
         let text = f.v().read_text_shared("notatka.md").expect("read");
         assert_eq!(&*text, decode_utf8(old), "{row}");
         // Shared with the vault's cache when it gives the bytes back.
-        let shared = f.v().cached_text("notatka.md").is_some_and(|t| Arc::ptr_eq(&t, &text));
+        let shared = f
+            .v()
+            .cached_text("notatka.md")
+            .is_some_and(|t| Arc::ptr_eq(&t, &text));
         assert_eq!(!shared, detached, "{row}");
         // Another program replaces it (a sync): History keeps the old bytes as they were.
         f.write("notatka.md", "nowa treść\n");

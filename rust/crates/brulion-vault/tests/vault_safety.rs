@@ -14,7 +14,10 @@ const U: ChangeSource = ChangeSource::User;
 
 fn status_changes(f: &mut Fixture) -> usize {
     f.pump();
-    f.events.iter().filter(|e| matches!(e, VaultEvent::ScanStatusChanged)).count()
+    f.events
+        .iter()
+        .filter(|e| matches!(e, VaultEvent::ScanStatusChanged))
+        .count()
 }
 
 /// A storage identity the test changes, as the C++'s probe lambda over a captured string.
@@ -87,7 +90,10 @@ fn an_empty_mount_point_is_not_a_mass_deletion() {
     assert_eq!(f.files(), strings(&["Dziennik/2026-10-14.md", "a.md"]));
     assert_eq!(f.folders(), strings(&["Dziennik"]));
     // Nothing is written onto the empty mount point (it would be hidden by the card later).
-    assert!(!f.v().write_text("Dziennik/2026-10-14.md", "- wpis po odmontowaniu", U));
+    assert!(
+        !f.v()
+            .write_text("Dziennik/2026-10-14.md", "- wpis po odmontowaniu", U)
+    );
     assert!(f.v().error_string().contains("another storage"));
     assert!(f.v().create("Nowa.md", "x", U).is_empty());
     assert!(!f.v().create_folder("Nowy folder"));
@@ -103,7 +109,10 @@ fn an_empty_mount_point_is_not_a_mass_deletion() {
     assert!(f.v().scan_status().is_ok());
     assert_eq!(f.reports(), 0);
     assert_eq!(f.text("a.md"), "a");
-    assert!(f.v().write_text("Dziennik/2026-10-14.md", "- wpis po zamontowaniu", U));
+    assert!(
+        f.v()
+            .write_text("Dziennik/2026-10-14.md", "- wpis po zamontowaniu", U)
+    );
 }
 
 #[test]
@@ -140,14 +149,20 @@ fn another_storage_without_vanishing_files_is_harmless() {
     assert!(f.open());
     *storage.lock().unwrap() = "drugi".to_string();
     f.write("nowa.md", "nowa");
-    assert_eq!(short_changes(&f.v().rescan()), strings(&["create:nowa.md@external"]));
+    assert_eq!(
+        short_changes(&f.v().rescan()),
+        strings(&["create:nowa.md@external"])
+    );
     assert!(f.v().scan_status().is_ok());
     assert!(!f.v().is_storage_available());
     // Opening again adopts the new storage.
     assert!(f.open());
     assert!(f.v().is_storage_available());
     assert!(f.remove_behind("a.md"));
-    assert_eq!(short_changes(&f.v().rescan()), strings(&["delete:a.md@external"]));
+    assert_eq!(
+        short_changes(&f.v().rescan()),
+        strings(&["delete:a.md@external"])
+    );
 }
 
 #[test]
@@ -159,7 +174,10 @@ fn an_unknown_storage_identity_is_never_compared() {
     *storage.lock().unwrap() = "teraz-znany".to_string();
     assert!(f.v().is_storage_available());
     assert!(f.remove_behind("a.md"));
-    assert_eq!(short_changes(&f.v().rescan()), strings(&["delete:a.md@external"]));
+    assert_eq!(
+        short_changes(&f.v().rescan()),
+        strings(&["delete:a.md@external"])
+    );
 }
 
 #[test]
@@ -190,14 +208,26 @@ fn an_unreadable_folder_keeps_its_files() {
         assert!(f.fs.set_permissions(&dir, readable, false, executable));
         assert!(f.remove_behind("c.md"));
         let row = format!("r{readable} x{executable}");
-        assert_eq!(short_changes(&f.v().rescan()), strings(&["delete:c.md@external"]), "{row}");
+        assert_eq!(
+            short_changes(&f.v().rescan()),
+            strings(&["delete:c.md@external"]),
+            "{row}"
+        );
         let status = f.v().scan_status().clone();
         assert_eq!(status.state, ScanState::Unreadable, "{row}");
         assert_eq!(status.unreadable_folders, strings(&["Projekty"]), "{row}");
         assert!(status.message.contains("Projekty"));
         assert_eq!(status_changes(&mut f), 1);
-        assert_eq!(f.files(), strings(&["Projekty/Dom.md", "Projekty/Ogród/Grządki.md"]), "{row}");
-        assert_eq!(f.folders(), strings(&["Projekty", "Projekty/Ogród"]), "{row}");
+        assert_eq!(
+            f.files(),
+            strings(&["Projekty/Dom.md", "Projekty/Ogród/Grządki.md"]),
+            "{row}"
+        );
+        assert_eq!(
+            f.folders(),
+            strings(&["Projekty", "Projekty/Ogród"]),
+            "{row}"
+        );
         // Still unreadable: the same status, no report, no changes.
         assert!(f.v().rescan().is_empty());
         assert_eq!(status_changes(&mut f), 1);
@@ -240,7 +270,10 @@ fn open_reports_unreadable_folders() {
     assert_eq!(f.v().scan_status().unreadable_folders, strings(&["Tajne"]));
     assert_eq!(f.files(), strings(&["a.md"]));
     assert!(f.fs.set_permissions(&dir, true, true, true));
-    assert_eq!(short_changes(&f.v().rescan()), strings(&["create:Tajne/b.md@external"]));
+    assert_eq!(
+        short_changes(&f.v().rescan()),
+        strings(&["create:Tajne/b.md@external"])
+    );
     assert!(f.v().scan_status().is_ok());
 }
 
@@ -249,19 +282,29 @@ fn a_linked_folder_with_an_unmounted_target_keeps_its_files() {
     let mut f = Fixture::new();
     f.follow_outside_links = true; // the device follows links to outside folders
     let card = format!("{TMP}/karta/Zdjęcia");
-    assert!(f.fs.write_file(&format!("{card}/zdjęcie.png"), b"PNG", Some(next_fake_mtime())));
+    assert!(f.fs.write_file(
+        &format!("{card}/zdjęcie.png"),
+        b"PNG",
+        Some(next_fake_mtime())
+    ));
     assert!(f.fs.write_file(&format!("{card}/opis.md"), b"opis", Some(next_fake_mtime())));
     f.write("a.md", "a");
     assert!(f.fs.symlink(&card, &f.abs("assets")));
     assert!(f.open());
-    assert_eq!(f.files(), strings(&["a.md", "assets/opis.md", "assets/zdjęcie.png"]));
+    assert_eq!(
+        f.files(),
+        strings(&["a.md", "assets/opis.md", "assets/zdjęcie.png"])
+    );
 
     let away = format!("{TMP}/odmontowana");
     assert!(f.fs.rename(&format!("{TMP}/karta"), &away));
     assert!(f.v().rescan().is_empty());
     assert_eq!(f.v().scan_status().state, ScanState::Unreadable);
     assert_eq!(f.v().scan_status().unreadable_folders, strings(&["assets"]));
-    assert_eq!(f.files(), strings(&["a.md", "assets/opis.md", "assets/zdjęcie.png"]));
+    assert_eq!(
+        f.files(),
+        strings(&["a.md", "assets/opis.md", "assets/zdjęcie.png"])
+    );
 
     assert!(f.fs.rename(&away, &format!("{TMP}/karta")));
     assert!(f.v().rescan().is_empty());

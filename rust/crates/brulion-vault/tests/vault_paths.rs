@@ -31,12 +31,26 @@ fn status(read: &ContentRead) -> Status {
 
 #[test]
 fn read_content_rows() {
-    let note = "# Zakupy\r\n- mleko, jaja\nzażółć gęślą jaźń\n".as_bytes().to_vec();
+    let note = "# Zakupy\r\n- mleko, jaja\nzażółć gęślą jaźń\n"
+        .as_bytes()
+        .to_vec();
     let big = "ąę".repeat(1024).into_bytes();
     let rows: Vec<(&str, &str, Vec<u8>, u64, Status)> = vec![
         ("a note", "file", note.clone(), 1024, Status::Ok),
-        ("exactly the limit", "file", big.clone(), big.len() as u64, Status::Ok),
-        ("one byte over", "file", big.clone(), big.len() as u64 - 1, Status::TooBig),
+        (
+            "exactly the limit",
+            "file",
+            big.clone(),
+            big.len() as u64,
+            Status::Ok,
+        ),
+        (
+            "one byte over",
+            "file",
+            big.clone(),
+            big.len() as u64 - 1,
+            Status::TooBig,
+        ),
         ("empty", "file", Vec::new(), 0, Status::Ok),
         ("missing", "missing", Vec::new(), 1024, Status::Failed),
         ("a folder", "folder", Vec::new(), 1024, Status::Failed),
@@ -69,7 +83,10 @@ fn read_content_rows() {
 fn a_sparse_file_over_the_limit_is_never_read() {
     let fs = MemFs::new();
     assert!(fs.write_sparse("/tmp/r/duży.bin", 10 * 1024 * 1024));
-    assert_eq!(read_content(&fs, "/tmp/r/duży.bin", 1024), ContentRead::TooBig);
+    assert_eq!(
+        read_content(&fs, "/tmp/r/duży.bin", 1024),
+        ContentRead::TooBig
+    );
 }
 
 /// A spelling of `name` storage may hold: NFC, NFD, or with its letters' case changed.

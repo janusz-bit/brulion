@@ -32,7 +32,11 @@ fn names() -> Vec<(&'static str, &'static str, bool)> {
     vec![
         ("own write", TEMP, true),
         ("own write, zeros", ".brulion-tmp-0000000000000000", true),
-        ("Android journal append", ".brulion-tmp-3f2504e0-4f89-41d3-9a0c-0305e82c3301", true),
+        (
+            "Android journal append",
+            ".brulion-tmp-3f2504e0-4f89-41d3-9a0c-0305e82c3301",
+            true,
+        ),
         ("backup case probe", ".brulion-tmp-CaseProbe-aB3dE9", true),
         // A case-only rename's name (base 36, at most 13 digits): a note or a folder waits there.
         ("case rename", ".brulion-tmp-3w5e11264sgsg", false),
@@ -43,7 +47,11 @@ fn names() -> Vec<(&'static str, &'static str, bool)> {
         ("extension", ".brulion-tmp-0123456789abcdef.md", false),
         ("prefix inside", "x.brulion-tmp-0123456789abcdef", false),
         ("test probe", ".brulion-tmp-probe", false),
-        ("UUID, upper case", ".brulion-tmp-3F2504E0-4F89-41D3-9A0C-0305E82C3301", false),
+        (
+            "UUID, upper case",
+            ".brulion-tmp-3F2504E0-4F89-41D3-9A0C-0305E82C3301",
+            false,
+        ),
         ("case probe, 5", ".brulion-tmp-CaseProbe-aB3dE", false),
         ("QSaveFile's", "Zakupy.md.aB3dE9", false),
         ("Syncthing's", ".syncthing.Zakupy.md.tmp", false),
@@ -86,7 +94,11 @@ fn where_they_are_removed() {
         format!("Projekty/Dom/{TEMP}"),
         format!(".brulion/{TEMP}"),
     ];
-    let kept = [format!(".trash/{TEMP}"), format!(".git/{TEMP}"), format!("node_modules/x/{TEMP}")];
+    let kept = [
+        format!(".trash/{TEMP}"),
+        format!(".git/{TEMP}"),
+        format!("node_modules/x/{TEMP}"),
+    ];
     for rel in removed.iter().chain(kept.iter()) {
         plant_default(&f.fs, &f.abs(rel));
     }
@@ -139,27 +151,68 @@ fn never_links_folders_or_notes() {
     f.write("Ważne.md", "- nie ruszać\n");
     assert!(f.fs.mkdir_p(&f.abs(&format!("Archiwum/{TEMP}"))));
     plant_default(&f.fs, &f.abs(&format!("Archiwum/{TEMP}/notatka.md")));
-    plant(&f.fs, &f.abs(".brulion-tmp-3w5e11264sgsg"), "- notatka w połowie zmiany nazwy\n".as_bytes());
+    plant(
+        &f.fs,
+        &f.abs(".brulion-tmp-3w5e11264sgsg"),
+        "- notatka w połowie zmiany nazwy\n".as_bytes(),
+    );
     assert!(f.fs.symlink(&f.abs("Ważne.md"), &f.abs(TEMP)));
     let outside = format!("{TMP}/poza");
-    plant(&f.fs, &format!("{outside}/cel.md"), "- poza notatnikiem\n".as_bytes());
-    assert!(f.fs.symlink(&format!("{outside}/cel.md"), &f.abs(".brulion-tmp-fedcba9876543210")));
+    plant(
+        &f.fs,
+        &format!("{outside}/cel.md"),
+        "- poza notatnikiem\n".as_bytes(),
+    );
+    assert!(f.fs.symlink(
+        &format!("{outside}/cel.md"),
+        &f.abs(".brulion-tmp-fedcba9876543210")
+    ));
     clock_in(&f, 100);
     assert!(f.open());
-    assert!(f.fs.metadata(&f.abs(&format!("Archiwum/{TEMP}"))).unwrap().is_dir());
+    assert!(
+        f.fs.metadata(&f.abs(&format!("Archiwum/{TEMP}")))
+            .unwrap()
+            .is_dir()
+    );
     assert!(f.exists_behind(&format!("Archiwum/{TEMP}/notatka.md")));
-    assert_eq!(f.read(".brulion-tmp-3w5e11264sgsg"), "- notatka w połowie zmiany nazwy\n".as_bytes());
+    assert_eq!(
+        f.read(".brulion-tmp-3w5e11264sgsg"),
+        "- notatka w połowie zmiany nazwy\n".as_bytes()
+    );
     assert_eq!(f.read("Ważne.md"), "- nie ruszać\n".as_bytes());
     assert!(f.fs.metadata(&f.abs(TEMP)).unwrap().is_symlink);
-    assert!(f.fs.metadata(&f.abs(".brulion-tmp-fedcba9876543210")).unwrap().is_symlink);
-    assert_eq!(f.fs.file(&format!("{outside}/cel.md")).unwrap(), "- poza notatnikiem\n".as_bytes());
+    assert!(
+        f.fs.metadata(&f.abs(".brulion-tmp-fedcba9876543210"))
+            .unwrap()
+            .is_symlink
+    );
+    assert_eq!(
+        f.fs.file(&format!("{outside}/cel.md")).unwrap(),
+        "- poza notatnikiem\n".as_bytes()
+    );
     // (The direct call refuses them too: a fresh look right before the removal.)
     let later = brulion_vault::VaultClock::now_ms(f.clock.as_ref());
-    assert!(!remove_leftover_temp(&f.fs, &f.abs(&format!("Archiwum/{TEMP}")), later));
-    assert!(!remove_leftover_temp(&f.fs, &f.abs(".brulion-tmp-3w5e11264sgsg"), later));
-    assert!(!remove_leftover_temp(&f.fs, &f.abs(&format!("missing/{TEMP}")), later));
+    assert!(!remove_leftover_temp(
+        &f.fs,
+        &f.abs(&format!("Archiwum/{TEMP}")),
+        later
+    ));
+    assert!(!remove_leftover_temp(
+        &f.fs,
+        &f.abs(".brulion-tmp-3w5e11264sgsg"),
+        later
+    ));
+    assert!(!remove_leftover_temp(
+        &f.fs,
+        &f.abs(&format!("missing/{TEMP}")),
+        later
+    ));
     assert!(!remove_leftover_temp(&f.fs, &f.abs(TEMP), later));
-    assert!(!remove_leftover_temp(&f.fs, &f.abs(".brulion-tmp-fedcba9876543210"), later));
+    assert!(!remove_leftover_temp(
+        &f.fs,
+        &f.abs(".brulion-tmp-fedcba9876543210"),
+        later
+    ));
     assert!(f.fs.metadata(&f.abs(TEMP)).unwrap().is_symlink);
 }
 
@@ -170,16 +223,27 @@ fn history_leftovers() {
     f.write("Notatka.md", "- treść\n");
     let index = format!("{}/history/index/", f.state());
     let objects = format!("{}/history/objects/", f.state());
-    plant(&f.fs, &format!("{index}{TEMP}"), b"{\"path\":\"Notatka.md\"}");
+    plant(
+        &f.fs,
+        &format!("{index}{TEMP}"),
+        b"{\"path\":\"Notatka.md\"}",
+    );
     plant_default(&f.fs, &format!("{objects}.brulion-tmp-00000000deadbeef"));
     plant_default(&f.fs, &format!("{objects}keep.txt"));
     clock_in(&f, 30);
     assert!(f.open());
     assert!(f.fs.metadata(&format!("{index}{TEMP}")).is_none());
-    assert!(f.fs.metadata(&format!("{objects}.brulion-tmp-00000000deadbeef")).is_none());
+    assert!(
+        f.fs.metadata(&format!("{objects}.brulion-tmp-00000000deadbeef"))
+            .is_none()
+    );
     assert!(f.fs.metadata(&format!("{objects}keep.txt")).is_some());
     // The History keeps working afterwards.
-    assert!(f.v().write_text("Notatka.md", "- nowa treść\n", brulion_vault::ChangeSource::User));
+    assert!(f.v().write_text(
+        "Notatka.md",
+        "- nowa treść\n",
+        brulion_vault::ChangeSource::User
+    ));
     assert_eq!(f.history_contents("Notatka.md"), strings(&["- treść\n"]));
     // A fresh one is left alone (another instance may be writing it).
     plant_default(&f.fs, &format!("{index}{TEMP}"));
