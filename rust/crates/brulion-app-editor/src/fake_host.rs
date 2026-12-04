@@ -8,18 +8,28 @@
 //!
 //! * The C++ fake answers link targets, link parts, page icons, property keys and values and the
 //!   ```` ```query ```` results from the real `VaultIndex` (the `index` module, not in Rust yet):
-//!   here link targets are `EditorHost`'s default (the title when it resolves to the page, else
-//!   the path without `.md`), link parts are unknown (every part new), page icons are read from
-//!   the target note's properties, property keys and values are counted from the files as
-//!   `VaultIndex::propertyKeys()` / `propertyValues()` count them (index/properties.cpp ported:
-//!   spellings and types by note, most used first, ties in `compare_names` order), and the
+//!   here a link target is the shortest suffix of the file's path (without `.md`) a wiki link
+//!   can hold that reaches it among the files and attachments by name (notes by their title,
+//!   attachments by their file name, the shortest path first; `VaultIndex::linkTarget`'s rule,
+//!   not its whole name table), "" for a file not there; link parts are unknown (every part
+//!   new), page icons are read from the target note's properties, property keys and values are
+//!   counted from the files as `VaultIndex::propertyKeys()` / `propertyValues()` count them
+//!   (index/properties.cpp ported: spellings and types by note, most used first, ties in
+//!   `compare_names` order), and the
 //!   host runs no queries ([`EditorHost::queries_available`] is false; task statuses of other
 //!   files are written).
 //! * `indexChanged()` once per event-loop turn is [`HostEvent::IndexChanged`] queued once until
 //!   taken.
 //! * Assets have no files: their URL is `asset:<path>` (the C++ writes them to a temporary
 //!   folder); pictures from the internet are fetched when [`FakeEditorHost::complete_fetches`]
-//!   runs (the C++: the next turn of the event loop), their URL `webcache:<n>.<format>`.
+//!   runs (the C++: the next turn of the event loop), their URL `webcache:<n>.<format>`. What the
+//!   C++ editor reads of those files (`picturesize.h`, the default `isDrawing` / `drawingSize`)
+//!   the fake answers from the bytes it holds: [`EditorHost::asset_pixel_size`] (the picture's
+//!   header, an SVG's root `width` / `height` / `viewBox` in pixels — not Qt's SVG reader with
+//!   its units), the size of a ready picture from the internet, [`EditorHost::is_drawing`] and
+//!   [`EditorHost::drawing_size`].
+//! * Files of the device (drops, pickers, recordings) are a map too
+//!   ([`FakeEditorHost::set_local_file`]), read through [`EditorHost::read_local_file`].
 //! * `htmlToMarkdown` (QTextDocument's Markdown writer) is not ported: "".
 //! * Files outside the notebook (a table's CSV saved or read; the C++ editor uses `QFile` and the
 //!   tests a temporary folder) are in memory by URL: written only into folders the test made
@@ -91,6 +101,8 @@ pub struct FakeEditorHost {
     web_in_flight: RefCell<Vec<(String, usize)>>,
     web_shown: Cell<bool>,
     web_fetches: Cell<usize>,
+    web_data_urls: Cell<bool>,
+    local_files: RefCell<BTreeMap<String, Vec<u8>>>,
     pdf_viewable: Cell<bool>,
     pdf_thumbnails: RefCell<HashMap<String, PdfThumbnail>>,
     pdf_asks: RefCell<Vec<String>>,
@@ -256,6 +268,8 @@ impl FakeEditorHost {
             web_in_flight: RefCell::new(Vec::new()),
             web_shown: Cell::new(false),
             web_fetches: Cell::new(0),
+            web_data_urls: Cell::new(false),
+            local_files: RefCell::new(BTreeMap::new()),
             pdf_viewable: Cell::new(false),
             pdf_thumbnails: RefCell::new(HashMap::new()),
             pdf_asks: RefCell::new(Vec::new()),
@@ -536,6 +550,29 @@ impl FakeEditorHost {
         self.web_sources
             .borrow_mut()
             .insert(url.to_owned(), data.to_vec());
+    }
+
+    /// A picture from the internet given as text (an SVG badge).
+    pub fn set_web_picture_text(&self, url: &str, text: &str) {
+        self.set_web_picture(url, text.as_bytes());
+    }
+
+    /// Ready pictures from the internet handed out as `data:` URLs, as the browser build does
+    /// (no file name, no size to go by).
+    pub fn set_web_picture_data_urls(&self, on: bool) {
+        self.web_data_urls.set(on);
+    }
+
+    /// A file of the device (a dropped or picked file, a recording) at `path`.
+    pub fn set_local_file(&self, path: &str, data: &[u8]) {
+        self.local_files
+            .borrow_mut()
+            .insert(path.to_owned(), data.to_vec());
+    }
+
+    /// The file of the device at `path`, `None` when there is none (or it was removed).
+    pub fn local_file(&self, path: &str) -> Option<Vec<u8>> {
+        self.local_files.borrow().get(path).cloned()
     }
 
     pub fn set_web_pictures_shown(&self, shown: bool) {
@@ -1125,6 +1162,62 @@ impl EditorHost for FakeEditorHost {
         out
     }
 
+    fn link_target(&self, path: &str, _from_path: &str) -> String {
+        let path = brulion_util::paths::normalize(path);
+        let mut indexed: Vec<String> = self.files.borrow().keys().cloned().collect();
+        indexed.extend(self.assets.borrow().keys().cloned());
+        if path.is_empty() || !indexed.contains(&path) {
+            return String::new();
+        }
+        let stem_of = |p: &str| {
+            if is_md(p) {
+                brulion_util::paths::strip_markdown_extension(p).to_owned()
+            } else {
+                p.to_owned()
+            }
+        };
+        // The file a written target names: a note by its title (or path), an attachment by its
+        // name (or path), the shortest path first.
+        let resolve = |target: &str| -> Option<String> {
+            let suffix = format!("/{target}");
+            let mut hits: Vec<&String> = indexed
+                .iter()
+                .filter(|p| {
+                    let stem = stem_of(p);
+                    brulion_qt::eq_ignoring_case(&stem, target)
+                        || brulion_qt::ends_with_ignoring_case(&stem, &suffix)
+                        || (is_md(p) && brulion_qt::eq_ignoring_case(p, target))
+                })
+                .collect();
+            hits.sort_by(|a, b| {
+                brulion_util::strings::utf16_len(a)
+                    .cmp(&brulion_util::strings::utf16_len(b))
+                    .then_with(|| brulion_util::strings::utf16_cmp(a, b))
+            });
+            hits.first().map(|p| (*p).clone())
+        };
+        // Can a wiki link hold `target` (between `[[` and `#` / `|`)?
+        let wiki_safe = |t: &str| {
+            !t.is_empty()
+                && t.trim() == t
+                && !t.contains(['#', '|', '\n', '\r'])
+                && !t.contains("[[")
+                && !t.contains("]]")
+        };
+        let stem = stem_of(&path);
+        let segments: Vec<&str> = stem.split('/').collect();
+        for n in 1..=segments.len() {
+            let candidate = segments[segments.len() - n..].join("/");
+            if wiki_safe(&candidate) && resolve(&candidate).as_deref() == Some(path.as_str()) {
+                return candidate;
+            }
+        }
+        if is_md(&path) && wiki_safe(&path) && resolve(&path).as_deref() == Some(path.as_str()) {
+            return path; // with ".md" (an attachment "Dom" without extension next to it)
+        }
+        String::new()
+    }
+
     fn resolve_link(&self, target: &str, _from_path: &str) -> String {
         let t = brulion_util::paths::normalize(target);
         if t.is_empty() {
@@ -1301,6 +1394,50 @@ impl EditorHost for FakeEditorHost {
         }
     }
 
+    fn asset_pixel_size(&self, path: &str) -> Option<(u32, u32)> {
+        let assets = self.assets.borrow();
+        picture_size_of(path, assets.get(path)?)
+    }
+
+    fn is_drawing(&self, path: &str) -> bool {
+        let assets = self.assets.borrow();
+        let Some(data) = assets.get(path) else {
+            return false;
+        };
+        brulion_drawing::drawingfile::looks_like_drawing_file(
+            path,
+            &data[..data.len().min(brulion_drawing::excalidraw::HEAD_BYTES)],
+        )
+    }
+
+    fn drawing_size(&self, path: &str) -> Option<(u32, u32)> {
+        let assets = self.assets.borrow();
+        let file = brulion_drawing::drawingfile::read_drawing_file(assets.get(path)?).ok()?;
+        if file.format == brulion_drawing::drawingfile::FileFormat::Svg {
+            return None;
+        }
+        let rect = brulion_drawing::svgwrite::picture_rect(
+            &brulion_drawing::drawingfile::preview_drawing(&file.drawing),
+        );
+        Some((rect.w.ceil() as u32, rect.h.ceil() as u32))
+    }
+
+    fn read_local_file(&self, file: &str, max_bytes: u64) -> Option<Vec<u8>> {
+        self.local_files
+            .borrow()
+            .get(file)
+            .filter(|d| d.len() as u64 <= max_bytes)
+            .cloned()
+    }
+
+    fn local_file_exists(&self, file: &str) -> bool {
+        self.local_files.borrow().contains_key(file)
+    }
+
+    fn remove_local_file(&self, file: &str) {
+        self.local_files.borrow_mut().remove(file);
+    }
+
     fn can_decode_picture(&self, path: &str) -> bool {
         let format = crate::picture::picture_format_name(path);
         !self
@@ -1357,10 +1494,42 @@ impl EditorHost for FakeEditorHost {
                     .cloned()
                     .unwrap_or_default();
                 let format = file.rsplit('.').next().unwrap_or("").to_owned();
+                if self.web_data_urls.get() {
+                    // As the browser build hands them out (Workspace::webPicture): no file name
+                    // to go by, nor a size.
+                    let mime = if format == "svg" {
+                        "image/svg+xml".to_owned()
+                    } else {
+                        format!("image/{format}")
+                    };
+                    let data = self
+                        .web_sources
+                        .borrow()
+                        .get(url)
+                        .cloned()
+                        .unwrap_or_default();
+                    let url = format!("data:{mime};base64,{}", brulion_qt::base64::encode(&data));
+                    return WebPicture {
+                        state,
+                        url,
+                        format,
+                        ..WebPicture::default()
+                    };
+                }
+                // (The C++ editor reads the cached file's size: picturesize.h.)
+                let data = self
+                    .web_sources
+                    .borrow()
+                    .get(url)
+                    .cloned()
+                    .unwrap_or_default();
+                let size = picture_size_of(&format!("picture.{format}"), &data);
                 WebPicture {
                     state,
                     url: file,
                     format,
+                    width: size.map(|s| s.0),
+                    height: size.map(|s| s.1),
                     ..WebPicture::default()
                 }
             }
@@ -1478,13 +1647,18 @@ impl EditorHost for FakeEditorHost {
 
     fn macro_view(&self, span: &MacroSpan, _path: &str) -> MacroView {
         self.macro_asks.set(self.macro_asks.get() + 1);
-        let name = format!("{}/{}", span.extension, span.name);
+        // By "extension/name arguments", as the C++ fake keys them; one not set is pending.
+        let mut name = format!("{}/{}", span.extension, span.name);
+        if !span.arguments.is_empty() {
+            name.push(' ');
+            name.push_str(&span.arguments);
+        }
         self.macro_views
             .borrow()
             .get(&name)
             .cloned()
             .unwrap_or(MacroView {
-                state: MacroViewState::Unknown,
+                state: MacroViewState::Pending,
                 ..MacroView::default()
             })
     }
@@ -1617,6 +1791,50 @@ impl EditorHost for FakeEditorHost {
         self.picks.borrow_mut().push(ticket);
         Some(ticket)
     }
+}
+
+/// The pixel size of the picture `bytes` named `file_name` (`picturesize.h`'s `pictureSize`, as
+/// far as the fake needs it): the header of a PNG, JPEG, GIF, BMP or WebP; an SVG's root element's
+/// `width` and `height` (numbers in pixels), else its `viewBox`'s. `None` when unknown.
+pub fn picture_size_of(file_name: &str, bytes: &[u8]) -> Option<(u32, u32)> {
+    if file_name.to_lowercase().ends_with(".svg") {
+        let text: Vec<u16> = String::from_utf8_lossy(bytes).encode_utf16().collect();
+        let tag = brulion_drawing::xml::first_start_tag(&text)?;
+        if tag.name != "svg" {
+            return None;
+        }
+        let attribute = |name: &str| {
+            tag.attributes
+                .iter()
+                .find(|a| a.0 == name)
+                .map(|a| a.1.trim().to_owned())
+        };
+        let number = |v: &str| {
+            v.strip_suffix("px")
+                .unwrap_or(v)
+                .trim()
+                .parse::<f64>()
+                .ok()
+                .filter(|n| *n > 0.0)
+        };
+        if let (Some(w), Some(h)) = (attribute("width"), attribute("height"))
+            && let (Some(w), Some(h)) = (number(&w), number(&h))
+        {
+            return Some((w.round() as u32, h.round() as u32));
+        }
+        let view_box = attribute("viewBox")?;
+        let parts: Vec<f64> = view_box
+            .split(|c: char| c == ',' || c.is_whitespace())
+            .filter(|p| !p.is_empty())
+            .filter_map(|p| p.parse().ok())
+            .collect();
+        return (parts.len() == 4 && parts[2] > 0.0 && parts[3] > 0.0)
+            .then(|| (parts[2].round() as u32, parts[3].round() as u32));
+    }
+    let header = brulion_util::pictureheader::read_picture_header(bytes);
+    header
+        .is_valid()
+        .then(|| (header.shown_width(), header.shown_height()))
 }
 
 /// The playground's sample page (`FakeEditorHost::sampleNote()`).

@@ -57,6 +57,7 @@ use crate::host::{AsyncWrite, EditorHost, HostEvent, ValueMap, WriteResult};
 use crate::model::{BlockListModel, ModelEvent, Uid};
 use crate::undostack::{UndoCommand, UndoStack};
 
+pub mod attachments;
 pub mod blocks;
 pub mod find;
 pub mod properties;
@@ -364,6 +365,7 @@ pub struct PageController {
     macros_stale: bool,
     pub(crate) props: properties::PropertiesState,
     pub(crate) tables: tables::TablesState,
+    pub(crate) attachments: attachments::AttachmentsState,
     pub(crate) command_depth: u32,
     command_before: Version,
     pub(crate) command_focus_before: Focus,
@@ -546,6 +548,7 @@ impl PageController {
             macros_stale: false,
             props: properties::PropertiesState::default(),
             tables: tables::TablesState::default(),
+            attachments: attachments::AttachmentsState::default(),
             command_depth: 0,
             command_before: Version::default(),
             command_focus_before: Focus::default(),
@@ -1982,11 +1985,6 @@ impl PageController {
         self.edits_discarded = true;
         self.stop_save_timer();
         self.set_dirty(false);
-    }
-
-    fn on_web_picture_changed(&mut self, url: &str) {
-        self.model.web_picture_changed(url);
-        self.update_look();
     }
 
     pub(crate) fn on_file_changed(&mut self, path: &str) {

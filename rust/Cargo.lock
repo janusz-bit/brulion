@@ -717,6 +717,7 @@ version = "0.36.8"
 dependencies = [
  "brulion-calc",
  "brulion-dates",
+ "brulion-drawing",
  "brulion-markdown",
  "brulion-media",
  "brulion-periodic",

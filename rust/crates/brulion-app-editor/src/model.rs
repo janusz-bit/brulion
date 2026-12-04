@@ -33,8 +33,8 @@
 //!   crate reads no file (R7).
 //! * The clock's time zone (a task's running clock) is a parameter ([`BlockListModel::set_time_zone`]).
 //! * Not ported yet (listed in docs/RUST.md): following the index precisely (`followIndex()`
-//!   re-renders everything, as the C++ does without an index), transclusions, charts, spell
-//!   marks.
+//!   re-renders everything, as the C++ does without an index), charts, spell marks. The
+//!   transclusions' own differences: [`transclusions`]'s docs.
 
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
@@ -56,6 +56,8 @@ use crate::blocktext::{
 };
 use crate::host::{EditorHost, ValueMap, map_str};
 use crate::utf16;
+
+pub mod transclusions;
 
 /// A block's uid in its document.
 pub type Uid = u64;
@@ -469,6 +471,14 @@ struct RowState {
     html: Option<String>,
     render_offset: usize,
     embeds: Option<(Vec<ValueMap>, bool)>,
+    /// The `transclusions` role when built; whether they show this page (they follow its edits).
+    transclusions: Option<Vec<ValueMap>>,
+    transclusions_local: bool,
+    /// What the transclusions read of other notes: the rendering's reads, the notes read or
+    /// looked for, the blocks of other notes found by id (id → text).
+    transclusion_reads: RenderReads,
+    transclusion_sources: HashSet<String>,
+    transclusion_blocks: HashMap<String, String>,
     calc_results: Vec<CalcResult>,
     table_data: Option<TableData>,
     table_filters: Vec<String>,
@@ -584,6 +594,8 @@ impl Default for RowState {
             html: None,
             render_offset: 0,
             embeds: None,
+            transclusions: None,
+            transclusions_local: false,
             calc_results: Vec::new(),
             table_data: None,
             table_filters: Vec::new(),
@@ -601,6 +613,9 @@ impl Default for RowState {
             calc_text: None,
             scope: None,
             html_reads: RenderReads::new(),
+            transclusion_reads: RenderReads::new(),
+            transclusion_sources: HashSet::new(),
+            transclusion_blocks: HashMap::new(),
             property_reads: RenderReads::new(),
             table_reads: RenderReads::new(),
         }
@@ -1382,6 +1397,7 @@ impl BlockListModel {
             st.shape = None;
             st.html = None;
             st.embeds = None;
+            st.transclusions = None;
             st.properties = None;
             st.results_valid = false;
             st.calc_text = None;
@@ -1631,13 +1647,32 @@ impl BlockListModel {
                 out.html_rows.push(row);
             }
         }
-        let (html_valid, depends_calc, depends_refs) = self.with_state(uid, |st| {
-            (st.html.is_some(), st.depends_on_calc, st.depends_on_refs)
+        // Embeds of this page show its current text.
+        let before = self.with_state(uid, |st| {
+            if st.transclusions_local {
+                st.transclusions.take()
+            } else {
+                None
+            }
+        });
+        if let Some(before) = before
+            && self.ensure_transclusions(row) != before
+        {
+            out.transclusion_rows.push(row);
+        }
+        let (html_valid, depends_calc, depends_refs, local) = self.with_state(uid, |st| {
+            (
+                st.html.is_some(),
+                st.depends_on_calc,
+                st.depends_on_refs,
+                st.transclusions.is_some() && st.transclusions_local,
+            )
         });
         matches!(
             shape.view,
             BlockView::Calc | BlockView::Table | BlockView::Chart
         ) || (html_valid && (depends_refs || depends_calc))
+            || local
     }
 
     fn is_typing_edit(&self, r: &EditResult) -> bool {
@@ -3372,7 +3407,7 @@ impl BlockListModel {
             line: e.line,
             uid: e.uid,
             plain_text: plain_text_of(e, 80),
-            transclusions: Vec::new(),
+            transclusions: self.ensure_transclusions(row),
             list_marker: if e.kind == BlockKind::ListItem {
                 e.prefix.trim().to_owned()
             } else {
@@ -3596,6 +3631,7 @@ impl BlockListModel {
         for st in self.state.borrow_mut().values_mut() {
             st.html = None;
             st.embeds = None;
+            st.transclusions = None;
             st.properties = None;
             st.cell_html.clear();
             st.table_reads.clear();
@@ -3670,6 +3706,7 @@ impl BlockListModel {
         let notes: HashSet<String> = changes.notes.into_iter().collect();
         let mut html_rows = Vec::new();
         let mut embed_rows = Vec::new();
+        let mut transclusion_rows = Vec::new();
         let mut property_rows = Vec::new();
         let mut table_rows = Vec::new();
         {
@@ -3682,12 +3719,20 @@ impl BlockListModel {
                 if !self.state.borrow().contains_key(&uid) {
                     continue;
                 }
-                let (html_reads, embeds, property_reads, table_reads) = {
+                let (html_reads, embeds, transclusions, property_reads, table_reads) = {
                     let map = self.state.borrow();
                     let st = &map[&uid];
                     (
                         st.html.as_ref().map(|_| st.html_reads.clone()),
                         st.embeds.clone(),
+                        st.transclusions.as_ref().map(|t| {
+                            (
+                                t.clone(),
+                                st.transclusion_reads.clone(),
+                                st.transclusion_sources.clone(),
+                                st.transclusion_blocks.clone(),
+                            )
+                        }),
                         st.properties.as_ref().map(|_| st.property_reads.clone()),
                         st.table_reads.clone(),
                     )
@@ -3702,12 +3747,29 @@ impl BlockListModel {
                         html_rows.push(row);
                     }
                 }
+                // A drawing of a note (`![[Plan]]`, an Obsidian Excalidraw plugin file) changed —
+                // or a transcluded note became one (its transclusion goes, a drawing embed comes
+                // instead).
+                let sources_changed = transclusions
+                    .as_ref()
+                    .is_some_and(|t| t.2.iter().any(|s| notes.contains(s)));
                 if let Some(before) = embeds
-                    && before.0.iter().any(|e| notes.contains(&map_str(e, "path")))
+                    && (before.0.iter().any(|e| notes.contains(&map_str(e, "path")))
+                        || sources_changed)
                 {
                     self.with_state(uid, |st| st.embeds = None);
                     if self.ensure_embeds(row) != before {
                         embed_rows.push(row);
+                    }
+                }
+                if let Some((before, reads, _, blocks)) = transclusions
+                    && (sources_changed
+                        || self.reads_changed(&reads, &notes, &mut contexts, false)
+                        || self.found_blocks_changed(&blocks))
+                {
+                    self.with_state(uid, |st| st.transclusions = None);
+                    if self.ensure_transclusions(row) != before {
+                        transclusion_rows.push(row);
                     }
                 }
                 if let Some(reads) = property_reads
@@ -3735,6 +3797,7 @@ impl BlockListModel {
         }
         self.emit_rows_changed(&html_rows, Roles::of(&[Role::Html, Role::RenderedText]));
         self.emit_rows_changed(&embed_rows, Roles::of(&[Role::Embeds, Role::OnlyEmbeds]));
+        self.emit_rows_changed(&transclusion_rows, Roles::of(&[Role::Transclusions]));
         self.emit_rows_changed(&property_rows, Roles::of(&[Role::Properties]));
         self.emit_rows_changed(&table_rows, Roles::of(&[Role::TableData]));
     }
@@ -3743,6 +3806,7 @@ impl BlockListModel {
     /// render again when it shows something else.
     pub fn follow_macros(&mut self) {
         let mut rows = Vec::new();
+        let mut transclusion_rows = Vec::new();
         {
             let mut contexts: HashMap<(bool, String), RenderContext<'_>> = HashMap::new();
             for row in 0..self.rows.len() {
@@ -3750,27 +3814,44 @@ impl BlockListModel {
                 let Some(i) = self.doc_index_of_row(row) else {
                     continue;
                 };
-                let reads = {
+                let (reads, transclusions) = {
                     let map = self.state.borrow();
                     match map.get(&uid) {
-                        Some(st) if st.html.is_some() => st.html_reads.clone(),
-                        _ => continue,
+                        Some(st) => (
+                            st.html.as_ref().map(|_| st.html_reads.clone()),
+                            st.transclusions
+                                .as_ref()
+                                .map(|t| (t.clone(), st.transclusion_reads.clone())),
+                        ),
+                        None => continue,
                     }
                 };
-                if !reads.values().any(|r| r.kind == ReadKind::Macro)
-                    || !self.reads_changed(&reads, &HashSet::new(), &mut contexts, true)
+                let shows_macro =
+                    |reads: &RenderReads| reads.values().any(|r| r.kind == ReadKind::Macro);
+                if let Some(reads) = reads
+                    && shows_macro(&reads)
+                    && self.reads_changed(&reads, &HashSet::new(), &mut contexts, true)
                 {
-                    continue;
+                    let before = self
+                        .with_state(uid, |st| st.html.take())
+                        .unwrap_or_default();
+                    if self.render_html(i) != before {
+                        rows.push(row);
+                    }
                 }
-                let before = self
-                    .with_state(uid, |st| st.html.take())
-                    .unwrap_or_default();
-                if self.render_html(i) != before {
-                    rows.push(row);
+                if let Some((before, reads)) = transclusions
+                    && shows_macro(&reads)
+                    && self.reads_changed(&reads, &HashSet::new(), &mut contexts, true)
+                {
+                    self.with_state(uid, |st| st.transclusions = None);
+                    if self.ensure_transclusions(row) != before {
+                        transclusion_rows.push(row);
+                    }
                 }
             }
         }
         self.emit_rows_changed(&rows, Roles::of(&[Role::Html, Role::RenderedText]));
+        self.emit_rows_changed(&transclusion_rows, Roles::of(&[Role::Transclusions]));
     }
 
     /// The styles of blocks by tag changed: every row's tint again.
