@@ -1229,7 +1229,10 @@ proptest! {
             let body = f.page.blocks().row(1).unwrap().body;
             prop_assert!(brulion_calc::parse_table(&body).is_some(), "{}", body);
         }
+        // (An Esc that undid a cell's typing leaves that typing to redo: redoing all gives the
+        // text as it was before the Esc, so only a history without one is compared after redo.)
         let edited = f.text();
+        let redone_is_edited = !f.page.can_redo();
         while f.page.can_undo() {
             f.page.undo();
         }
@@ -1237,6 +1240,8 @@ proptest! {
         while f.page.can_redo() {
             f.page.redo();
         }
-        prop_assert_eq!(f.text(), edited);
+        if redone_is_edited {
+            prop_assert_eq!(f.text(), edited);
+        }
     }
 }
