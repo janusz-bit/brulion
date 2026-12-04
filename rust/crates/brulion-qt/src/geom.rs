@@ -315,6 +315,69 @@ impl Rect {
     pub fn unite(&mut self, r: &Rect) {
         *self = self.united(r);
     }
+
+    /// `QRectF::adjust`.
+    pub fn adjust(&mut self, x1: f64, y1: f64, x2: f64, y2: f64) {
+        *self = self.adjusted(x1, y1, x2, y2);
+    }
+
+    /// The left and right (or top and bottom) of one axis, a negative side turned round.
+    fn span(at: f64, extent: f64) -> (f64, f64) {
+        if extent < 0.0 {
+            (at + extent, at)
+        } else {
+            (at, at + extent)
+        }
+    }
+
+    /// `QRectF::contains(QRectF)`: `r` inside or on the edge; never for a rectangle (either) without
+    /// width or height.
+    pub fn contains_rect(&self, r: &Rect) -> bool {
+        let (l1, r1) = Rect::span(self.x, self.w);
+        if l1 == r1 {
+            return false;
+        }
+        let (l2, r2) = Rect::span(r.x, r.w);
+        if l2 == r2 {
+            return false;
+        }
+        if l2 < l1 || r2 > r1 {
+            return false;
+        }
+        let (t1, b1) = Rect::span(self.y, self.h);
+        if t1 == b1 {
+            return false;
+        }
+        let (t2, b2) = Rect::span(r.y, r.h);
+        if t2 == b2 {
+            return false;
+        }
+        !(t2 < t1 || b2 > b1)
+    }
+
+    /// `QRectF::intersects`: an overlap with an area (touching edges do not count).
+    pub fn intersects(&self, r: &Rect) -> bool {
+        let (l1, r1) = Rect::span(self.x, self.w);
+        if l1 == r1 {
+            return false;
+        }
+        let (l2, r2) = Rect::span(r.x, r.w);
+        if l2 == r2 {
+            return false;
+        }
+        if l1 >= r2 || l2 >= r1 {
+            return false;
+        }
+        let (t1, b1) = Rect::span(self.y, self.h);
+        if t1 == b1 {
+            return false;
+        }
+        let (t2, b2) = Rect::span(r.y, r.h);
+        if t2 == b2 {
+            return false;
+        }
+        !(t1 >= b2 || t2 >= b1)
+    }
 }
 
 /// A line (`QLineF`).
@@ -342,6 +405,20 @@ pub fn qmax(a: f64, b: f64) -> f64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn contains_and_intersects() {
+        let a = Rect::new(0.0, 0.0, 10.0, 10.0);
+        assert!(a.contains_rect(&Rect::new(0.0, 0.0, 10.0, 10.0)));
+        assert!(a.contains_rect(&Rect::new(2.0, 2.0, 3.0, 3.0)));
+        assert!(!a.contains_rect(&Rect::new(2.0, 2.0, 9.0, 3.0)));
+        assert!(!a.contains_rect(&Rect::new(2.0, 2.0, 0.0, 3.0)));
+        assert!(a.contains_rect(&Rect::new(5.0, 5.0, -3.0, -3.0)));
+        assert!(a.intersects(&Rect::new(9.0, 9.0, 5.0, 5.0)));
+        assert!(!a.intersects(&Rect::new(10.0, 0.0, 5.0, 5.0)));
+        assert!(!a.intersects(&Rect::new(5.0, 5.0, 0.0, 5.0)));
+        assert!(a.intersects(&Rect::new(12.0, 12.0, -5.0, -5.0)));
+    }
 
     #[test]
     fn fuzzy_points() {

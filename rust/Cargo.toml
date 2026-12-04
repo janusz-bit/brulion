@@ -34,6 +34,7 @@ brulion-qtjson = { path = "crates/brulion-qtjson" }
 brulion-qt = { path = "crates/brulion-qt" }
 brulion-qxml = { path = "crates/brulion-qxml" }
 brulion-markdown = { path = "crates/brulion-markdown" }
+brulion-canvas = { path = "crates/brulion-canvas" }
 brulion-index = { path = "crates/brulion-index" }
 flate2 = "1"
 fancy-regex = "0.21"

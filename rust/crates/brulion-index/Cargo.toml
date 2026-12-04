@@ -8,6 +8,7 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
+brulion-canvas.workspace = true
 brulion-dates.workspace = true
 brulion-markdown.workspace = true
 brulion-qt.workspace = true
