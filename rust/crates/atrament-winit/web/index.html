@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="pl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Atrament — galeria (Rust, WebGPU / WebGL2)</title>
+<style>
+  html, body { margin: 0; padding: 0; background: #fff; overflow: hidden; }
+  canvas { display: block; outline: none; }
+</style>
+</head>
+<body>
+<script type="module">
+  // The gallery example built for wasm32 (build-web.sh): its main() runs at init and hands the
+  // page to winit's loop. Errors go to the console (and to window.atramentError for tests).
+  import init from './gallery.js';
+  window.addEventListener('error', (e) => { window.atramentError = String(e.message); });
+  init().catch((e) => { window.atramentError = String(e); console.error(e); });
+</script>
+</body>
+</html>

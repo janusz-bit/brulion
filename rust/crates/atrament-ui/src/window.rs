@@ -20,7 +20,7 @@ use std::collections::HashMap;
 use std::hash::{Hash, Hasher};
 use std::rc::Rc;
 use std::sync::Arc;
-use std::time::Instant;
+use web_time::Instant;
 
 use atrament_base::{
     Color, Corners, Edges, HASH_SEED, Point, Rect, Size, TRANSPARENT, TextRange, hash_combine,

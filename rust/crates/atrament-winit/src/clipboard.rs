@@ -69,10 +69,12 @@ impl Clipboards {
     }
 
     /// Lets go of the display (before winit closes it).
+    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
     pub(crate) fn detach(&self) {
         self.system.borrow_mut().take();
     }
 
+    #[cfg_attr(not(freedesktop), allow(dead_code))]
     pub(crate) fn kind(&self) -> &'static str {
         match &*self.system.borrow() {
             #[cfg(freedesktop)]
@@ -110,8 +112,20 @@ impl Clipboards {
                     &self.clipboard
                 };
                 *slot.borrow_mut() = Some(text.to_string());
+                // The page's: the system clipboard through the async API (the page reads it back
+                // from a `paste` event, never on its own).
+                #[cfg(target_arch = "wasm32")]
+                if !primary {
+                    crate::web::write_clipboard(text);
+                }
             }
         }
+    }
+
+    /// A paste's text (the web's `paste` event): the clipboard now, as the app reads it next.
+    #[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
+    pub(crate) fn paste(&self, text: &str) {
+        *self.clipboard.borrow_mut() = Some(text.to_string());
     }
 
     /// None: nothing there (or no text in it).

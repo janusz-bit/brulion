@@ -12,5 +12,14 @@ mod desktop;
 pub mod host;
 pub mod ime;
 pub mod keys;
+#[cfg(target_arch = "wasm32")]
+mod web;
+pub mod webinput;
 
 pub use host::{HostOptions, run};
+
+/// A parameter of the page's URL (the web: `?section=1`).
+#[cfg(target_arch = "wasm32")]
+pub fn page_param(name: &str) -> Option<String> {
+    web::query_param(name)
+}

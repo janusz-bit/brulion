@@ -10,7 +10,10 @@ use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, VecDeque};
 use std::rc::Rc;
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::Duration;
+
+// (std's on native; the page's clock on the web, where std's Instant has none.)
+use web_time::Instant;
 
 use atrament_base::{Point, Size, WHITE, pt};
 use atrament_gpu::{GpuContext, GpuFrameBuilder, GpuRenderer, Offscreen};
@@ -160,7 +163,8 @@ struct HostWindow {
     os: Arc<OsWindow>,
     /// (winit cannot read a title back on X11 or Wayland.)
     title: String,
-    gpu: Gpu,
+    /// None until the device is ready (at once natively; the web's adapter answers later).
+    gpu: Rc<RefCell<Option<Gpu>>>,
     adapter: Rc<RefCell<Option<accesskit_winit::Adapter>>>,
     check: Option<Report>,
     cursor: CursorStyle,
@@ -205,7 +209,11 @@ impl PlatformWindow for HostWindow {
     }
     fn present(&mut self, scene: &Scene, atlas: &mut Atlas) {
         let size = self.os.inner_size();
-        let gpu = &mut self.gpu;
+        let mut slot = self.gpu.borrow_mut();
+        let Some(gpu) = slot.as_mut() else {
+            // (The device comes later: it asks for a frame then.)
+            return;
+        };
         if gpu.config.width != size.width.max(1) || gpu.config.height != size.height.max(1) {
             gpu.config.width = size.width.max(1);
             gpu.config.height = size.height.max(1);
@@ -281,6 +289,14 @@ impl PlatformWindow for HostWindow {
         // web; on Linux winit asks the same portal).
         let mut a = self.desktop.borrow().appearance;
         a.dark |= self.os.theme() == Some(winit::window::Theme::Dark);
+        // The page's media queries (dark, reduced motion, contrast).
+        #[cfg(target_arch = "wasm32")]
+        {
+            let page = crate::webinput::appearance_from_mask(crate::web::appearance_mask());
+            a.dark |= page.dark;
+            a.reduced_motion |= page.reduced_motion;
+            a.high_contrast |= page.high_contrast;
+        }
         a
     }
     fn decorations(&self) -> Decorations {
@@ -350,6 +366,9 @@ struct Host {
     started: Instant,
     exit: Rc<Cell<bool>>,
     desktop: Rc<RefCell<DesktopSettings>>,
+    /// The page's hidden textarea (the web's keyboard and input method while a field has focus).
+    #[cfg(target_arch = "wasm32")]
+    web_text: Option<crate::web::WebText>,
 }
 
 fn button(b: MouseButton) -> Option<AButton> {
@@ -391,57 +410,60 @@ impl Host {
                 self.options.size.height as f64,
             ))
             .with_visible(false);
+        #[cfg(target_arch = "wasm32")]
+        let attributes = {
+            use winit::platform::web::WindowAttributesExtWebSys;
+            attributes.with_append(true)
+        };
         let os = Arc::new(event_loop.create_window(attributes).expect("a window"));
+        #[cfg(target_arch = "wasm32")]
+        {
+            use wasm_bindgen::JsCast;
+            use winit::platform::web::WindowExtWebSys;
+            let canvas = os
+                .canvas()
+                .and_then(|c| c.dyn_into::<web_sys::HtmlElement>().ok());
+            if let Some(c) = &canvas {
+                let _ = c.set_attribute("id", "atrament");
+            }
+            let proxy = self.proxy.clone();
+            self.web_text = crate::web::WebText::new(canvas, move || {
+                let _ = proxy.send_event(UserEvent::Wake);
+            });
+        }
         self.platform.clipboards.attach(&os);
         // AccessKit's adapter before the window is shown (accesskit_winit's rule).
         let adapter =
             accesskit_winit::Adapter::with_event_loop_proxy(event_loop, &os, self.proxy.clone());
         let adapter = Rc::new(RefCell::new(Some(adapter)));
         os.set_visible(true);
-        let instance =
-            wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle_from_env());
-        let surface = instance.create_surface(os.clone()).expect("a surface");
-        let gpu_adapter =
-            pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
-                compatible_surface: Some(&surface),
-                ..Default::default()
-            }))
-            .expect("an adapter for the surface");
-        let context = GpuContext::with_adapter(&gpu_adapter).expect("a device");
-        let caps = surface.get_capabilities(&gpu_adapter);
-        // The scene's colours are sRGB bytes already: a format that stores them as they are.
-        let format = [
-            wgpu::TextureFormat::Bgra8Unorm,
-            wgpu::TextureFormat::Rgba8Unorm,
-        ]
-        .into_iter()
-        .find(|f| caps.formats.contains(f))
-        .unwrap_or(caps.formats[0]);
-        let size = os.inner_size();
-        let config = wgpu::SurfaceConfiguration {
-            usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
-            format,
-            width: size.width.max(1),
-            height: size.height.max(1),
-            present_mode: wgpu::PresentMode::Fifo,
-            desired_maximum_frame_latency: 2,
-            alpha_mode: caps.alpha_modes[0],
-            view_formats: vec![],
-            color_space: Default::default(),
-        };
-        surface.configure(&context.device, &config);
-        let renderer = GpuRenderer::new(&context, format);
+        let gpu: Rc<RefCell<Option<Gpu>>> = Rc::default();
+        let ready = make_gpu(os.clone());
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            *gpu.borrow_mut() =
+                Some(pollster::block_on(ready).expect("a GPU device for the window"));
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            let (slot, os) = (gpu.clone(), os.clone());
+            wasm_bindgen_futures::spawn_local(async move {
+                let made = ready.await;
+                crate::web::log(&match &made {
+                    Some(g) => format!(
+                        "atrament: {} ({:?}), surface {:?}",
+                        g.context.adapter.name, g.context.adapter.backend, g.config.format
+                    ),
+                    None => "atrament: no GPU device for the canvas".into(),
+                });
+                *slot.borrow_mut() = made;
+                os.request_redraw();
+            });
+        }
         let window = HostWindow {
             os: os.clone(),
             title: self.options.title.clone(),
-            gpu: Gpu {
-                surface,
-                config,
-                context,
-                renderer,
-                builder: GpuFrameBuilder::new(),
-                paths: Atlas::new(1024),
-            },
+            gpu,
             adapter: adapter.clone(),
             check: self.options.check.then(|| self.report.clone()),
             cursor: CursorStyle::Arrow,
@@ -508,6 +530,12 @@ impl Host {
 
     /// The input method told where the focused element is, whether it takes text.
     fn update_ime(&mut self, id: WindowId) {
+        #[cfg(target_arch = "wasm32")]
+        {
+            self.sync_web_text(id);
+            return;
+        }
+        #[allow(unreachable_code)]
         let Some(s) = self.shared(id) else {
             return;
         };
@@ -530,6 +558,146 @@ impl Host {
         if let Some(s) = self.shared(id) {
             s.ime = state;
         }
+    }
+
+    /// The page's textarea mirrors the focused field (none: the canvas has the keyboard), at its
+    /// caret.
+    #[cfg(target_arch = "wasm32")]
+    fn sync_web_text(&mut self, id: WindowId) {
+        let Some(aid) = self.shared(id).map(|s| s.id) else {
+            return;
+        };
+        let state = ime::ime_state(&mut self.app, aid);
+        let mirror = if state.allowed {
+            self.app
+                .update_window(aid, |w, cx| crate::webinput::mirror(w, cx, 100))
+                .flatten()
+        } else {
+            None
+        };
+        if let Some(t) = &self.web_text {
+            t.sync(mirror, state.cursor_area);
+        }
+    }
+
+    /// The textarea's events since the last turn, to the focused element.
+    #[cfg(target_arch = "wasm32")]
+    fn web_events(&mut self) {
+        use crate::web::WebEvent;
+        use crate::webinput::{self, MirrorEdit};
+        let Some(events) = self.web_text.as_ref().map(|t| t.take()) else {
+            return;
+        };
+        let Some((id, aid)) = self.windows.clone_ids().first().copied() else {
+            return;
+        };
+        let stroke = |host: &mut Host, k: atrament_ui::Keystroke| {
+            host.dispatch(
+                id,
+                PlatformInput::KeyDown(atrament_ui::KeyDownEvent {
+                    keystroke: k.clone(),
+                    is_repeat: false,
+                }),
+            );
+            host.dispatch(
+                id,
+                PlatformInput::KeyUp(atrament_ui::KeyUpEvent { keystroke: k }),
+            );
+        };
+        for e in events {
+            match e {
+                WebEvent::Key {
+                    down,
+                    key,
+                    code,
+                    mask,
+                    repeat,
+                } => {
+                    let mods = webinput::modifiers_from_mask(mask);
+                    let Some(k) = webinput::keystroke_from_dom(&key, &code, mods) else {
+                        self.dispatch(
+                            id,
+                            PlatformInput::ModifiersChanged(atrament_ui::ModifiersChangedEvent {
+                                modifiers: mods,
+                            }),
+                        );
+                        continue;
+                    };
+                    let tab = down && k.key == "tab";
+                    let back = mods.shift;
+                    let input = if down {
+                        PlatformInput::KeyDown(atrament_ui::KeyDownEvent {
+                            keystroke: k,
+                            is_repeat: repeat,
+                        })
+                    } else {
+                        PlatformInput::KeyUp(atrament_ui::KeyUpEvent { keystroke: k })
+                    };
+                    if !self.dispatch(id, input) && tab {
+                        self.app.update_window(aid, |w, _| {
+                            if back {
+                                w.focus_previous();
+                            } else {
+                                w.focus_next();
+                            }
+                        });
+                    }
+                }
+                WebEvent::Edited {
+                    value,
+                    start,
+                    end,
+                    composition,
+                } => {
+                    let Some(before) = self.web_text.as_ref().and_then(|t| t.mirror()) else {
+                        continue;
+                    };
+                    let (s, e) = (
+                        webinput::utf16_to_byte(&value, start as usize),
+                        webinput::utf16_to_byte(&value, end as usize),
+                    );
+                    let edit = self
+                        .app
+                        .update_window(aid, |w, cx| {
+                            webinput::mirror_edited(
+                                w,
+                                cx,
+                                &before,
+                                &value,
+                                s,
+                                e,
+                                composition.as_deref(),
+                            )
+                        })
+                        .unwrap_or(MirrorEdit::None);
+                    if let Some(t) = &self.web_text {
+                        t.edited(&value, s, e);
+                    }
+                    if edit == MirrorEdit::Backspace {
+                        stroke(
+                            self,
+                            atrament_ui::Keystroke::parse("backspace").unwrap_or_default(),
+                        );
+                    }
+                }
+                WebEvent::Commit(text) => {
+                    self.app
+                        .update_window(aid, |w, cx| webinput::commit(w, cx, &text));
+                }
+                WebEvent::Enter => stroke(
+                    self,
+                    atrament_ui::Keystroke::parse("enter").unwrap_or_default(),
+                ),
+                WebEvent::Paste(text) => {
+                    self.platform.clipboards.paste(&text);
+                    stroke(
+                        self,
+                        atrament_ui::Keystroke::parse("ctrl-v").unwrap_or_default(),
+                    );
+                }
+            }
+        }
+        self.update_ime(id);
     }
 
     fn dispatch(&mut self, id: WindowId, input: PlatformInput) -> bool {
@@ -572,7 +740,11 @@ impl ApplicationHandler<UserEvent> for Host {
                 }
                 return;
             }
-            UserEvent::Wake => return,
+            UserEvent::Wake => {
+                #[cfg(target_arch = "wasm32")]
+                self.web_events();
+                return;
+            }
         };
         let Some(aid) = self.shared(e.window_id).map(|s| s.id) else {
             return;
@@ -894,6 +1066,66 @@ impl WindowIds for Vec<(WindowId, Shared)> {
     }
 }
 
+/// The window's GPU: an adapter for its surface, a device, the surface configured in a format that
+/// stores the scene's sRGB bytes as they are, the renderer. On the web WebGPU where the browser has
+/// it, else WebGL2 (`?renderer=webgl2` asks for WebGL2).
+async fn make_gpu(os: Arc<OsWindow>) -> Option<Gpu> {
+    #[cfg(not(target_arch = "wasm32"))]
+    let instance =
+        wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle_from_env());
+    #[cfg(target_arch = "wasm32")]
+    let instance = {
+        let mut desc = wgpu::InstanceDescriptor::new_without_display_handle();
+        if crate::web::query_param("renderer").as_deref() == Some("webgl2") {
+            desc.backends = wgpu::Backends::GL;
+            wgpu::Instance::new(desc)
+        } else {
+            desc.backends = wgpu::Backends::BROWSER_WEBGPU | wgpu::Backends::GL;
+            wgpu::util::new_instance_with_webgpu_detection(desc).await
+        }
+    };
+    let surface = instance.create_surface(os.clone()).ok()?;
+    let gpu_adapter = instance
+        .request_adapter(&wgpu::RequestAdapterOptions {
+            compatible_surface: Some(&surface),
+            ..Default::default()
+        })
+        .await
+        .ok()?;
+    let context = GpuContext::request(&gpu_adapter).await?;
+    let caps = surface.get_capabilities(&gpu_adapter);
+    // The scene's colours are sRGB bytes already: a format that stores them as they are.
+    let format = [
+        wgpu::TextureFormat::Bgra8Unorm,
+        wgpu::TextureFormat::Rgba8Unorm,
+    ]
+    .into_iter()
+    .find(|f| caps.formats.contains(f))
+    .or_else(|| caps.formats.first().copied())?;
+    let size = os.inner_size();
+    let config = wgpu::SurfaceConfiguration {
+        usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+        format,
+        width: size.width.max(1),
+        height: size.height.max(1),
+        present_mode: wgpu::PresentMode::Fifo,
+        desired_maximum_frame_latency: 2,
+        alpha_mode: caps.alpha_modes[0],
+        view_formats: vec![],
+        color_space: Default::default(),
+    };
+    surface.configure(&context.device, &config);
+    let renderer = GpuRenderer::new(&context, format);
+    Some(Gpu {
+        surface,
+        config,
+        context,
+        renderer,
+        builder: GpuFrameBuilder::new(),
+        paths: Atlas::new(1024),
+    })
+}
+
 /// Runs an App with one window showing what `build` makes, until the window closes (or the check
 /// is done, or `run_for` is over); the check's report, if it was asked for.
 pub fn run(
@@ -925,6 +1157,7 @@ pub fn run(
             });
     }
     let app = App::new(platform.clone(), fonts);
+    #[cfg_attr(target_arch = "wasm32", allow(unused_mut))]
     let mut host = Host {
         app,
         platform,
@@ -936,9 +1169,21 @@ pub fn run(
         started: Instant::now(),
         exit: Rc::new(Cell::new(false)),
         desktop: Rc::default(),
+        #[cfg(target_arch = "wasm32")]
+        web_text: None,
     };
-    event_loop.run_app(&mut host).expect("the event loop");
-    // The system clipboard lets go of winit's display before the loop closes it.
-    host.platform.clipboards.detach();
-    host.report.borrow_mut().take()
+    #[cfg(target_arch = "wasm32")]
+    {
+        // The page's loop: returns at once, the app lives on in the browser's events.
+        use winit::platform::web::EventLoopExtWebSys;
+        event_loop.spawn_app(host);
+        None
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        event_loop.run_app(&mut host).expect("the event loop");
+        // The system clipboard lets go of winit's display before the loop closes it.
+        host.platform.clipboards.detach();
+        host.report.borrow_mut().take()
+    }
 }
