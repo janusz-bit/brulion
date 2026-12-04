@@ -33,8 +33,8 @@
 //!   crate reads no file (R7).
 //! * The clock's time zone (a task's running clock) is a parameter ([`BlockListModel::set_time_zone`]).
 //! * Not ported yet (listed in docs/RUST.md): following the index precisely (`followIndex()`
-//!   re-renders everything, as the C++ does without an index), transclusions, charts, spell
-//!   marks.
+//!   re-renders everything, as the C++ does without an index), charts, spell marks. The
+//!   transclusions' own differences: [`transclusions`]'s docs.
 
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
@@ -56,6 +56,8 @@ use crate::blocktext::{
 };
 use crate::host::{EditorHost, ValueMap, map_str};
 use crate::utf16;
+
+pub mod transclusions;
 
 /// A block's uid in its document.
 pub type Uid = u64;
@@ -405,6 +407,9 @@ struct RowState {
     html: Option<String>,
     render_offset: usize,
     embeds: Option<(Vec<ValueMap>, bool)>,
+    /// The `transclusions` role when built; whether they show this page (they follow its edits).
+    transclusions: Option<Vec<ValueMap>>,
+    transclusions_local: bool,
     calc_results: Vec<CalcResult>,
     table_data: Option<TableData>,
     table_filters: Vec<String>,
@@ -1131,6 +1136,7 @@ impl BlockListModel {
             st.shape = None;
             st.html = None;
             st.embeds = None;
+            st.transclusions = None;
             st.properties = None;
             st.results_valid = false;
             st.calc_text = None;
@@ -1349,10 +1355,19 @@ impl BlockListModel {
                 out.html_rows.push(row);
             }
         }
-        let (html_valid, depends_calc, depends_refs) =
-            self.with_state(uid, |st| (st.html.is_some(), st.depends_on_calc, st.depends_on_refs));
+        // Embeds of this page show its current text.
+        let before = self.with_state(uid, |st| if st.transclusions_local { st.transclusions.take() } else { None });
+        if let Some(before) = before
+            && self.ensure_transclusions(row) != before
+        {
+            out.transclusion_rows.push(row);
+        }
+        let (html_valid, depends_calc, depends_refs, local) = self.with_state(uid, |st| {
+            (st.html.is_some(), st.depends_on_calc, st.depends_on_refs, st.transclusions.is_some() && st.transclusions_local)
+        });
         matches!(shape.view, BlockView::Calc | BlockView::Table | BlockView::Chart)
             || (html_valid && (depends_refs || depends_calc))
+            || local
     }
 
     fn is_typing_edit(&self, r: &EditResult) -> bool {
@@ -2542,7 +2557,7 @@ impl BlockListModel {
             line: e.line,
             uid: e.uid,
             plain_text: plain_text_of(e, 80),
-            transclusions: Vec::new(),
+            transclusions: self.ensure_transclusions(row),
             list_marker: if e.kind == BlockKind::ListItem { e.prefix.trim().to_owned() } else { String::new() },
             prev_kind,
             note_mode_only: nmo,
@@ -2738,6 +2753,7 @@ impl BlockListModel {
         for st in self.state.borrow_mut().values_mut() {
             st.html = None;
             st.embeds = None;
+            st.transclusions = None;
             st.properties = None;
             st.cell_html.clear();
         }
@@ -2778,6 +2794,8 @@ impl BlockListModel {
             }
         }
         self.emit_rows_changed(&rows, Roles::of(&[Role::Html, Role::RenderedText]));
+        let rows = self.rebuild_shown_transclusions();
+        self.emit_rows_changed(&rows, Roles::of(&[Role::Transclusions]));
     }
 
     /// The styles of blocks by tag changed: every row's tint again.
