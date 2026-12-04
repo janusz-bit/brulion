@@ -1417,6 +1417,14 @@ FocusScope {
     BMenu {
         id: projectMenu
         objectName: "codeProjectPick"
+        /// A new thread was picked: its field takes the keyboard once the menu closed (a closing
+        /// menu gives the focus back to its button — the phone's keyboard stayed down).
+        property bool picked
+        onClosed: {
+            if (projectMenu.picked)
+                chat.focusField()
+            projectMenu.picked = false
+        }
         BMenuItem {
             objectName: "codeProjectPickNotes"
             visible: root.notesShown
@@ -1424,7 +1432,10 @@ FocusScope {
             text: qsTr("Notes")
             hint: qsTr("a helper with your notes")
             iconName: root.notes ? "check" : "notebook-pen"
-            onTriggered: AppController.replaceRoute({ view: "code", new: true, project: Workspace.projects.notesId })
+            onTriggered: {
+                projectMenu.picked = true
+                AppController.replaceRoute({ view: "code", new: true, project: Workspace.projects.notesId })
+            }
         }
         BMenuSeparator {
             visible: root.notesShown
@@ -1440,7 +1451,10 @@ FocusScope {
                 // (Beside Notes: what a project's agent may reach.)
                 hint: root.notesShown ? qsTr("an agent, without your notes") : ""
                 iconName: pickItem.projectId === root.project ? "check" : "folder"
-                onTriggered: AppController.replaceRoute({ view: "code", new: true, project: pickItem.projectId })
+                onTriggered: {
+                    projectMenu.picked = true
+                    AppController.replaceRoute({ view: "code", new: true, project: pickItem.projectId })
+                }
             }
             onObjectAdded: (index, object) => projectMenu.insertItem(index + 2, object as Item)
             onObjectRemoved: (index, object) => projectMenu.removeItem(object as Item)

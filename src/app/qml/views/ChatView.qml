@@ -241,6 +241,11 @@ FocusScope {
         findField.forceActiveFocus()
         findField.selectAll()
     }
+    /// The message field takes the keyboard (a new thread picked from a menu: once it closed, as a
+    /// closing menu gives the focus back to its button).
+    function focusField(): void {
+        input.forceActiveFocus()
+    }
     function closeFind(): void {
         root.findOpen = false
         root.findRows = root.noRows
@@ -2636,7 +2641,8 @@ FocusScope {
                                 visible: root.liveShown
                                 Layout.preferredWidth: root.t3Look ? live.maxWidth
                                                                    : Math.min(live.maxWidth, Math.max(live.writing ? Math.max(liveSettled.implicitWidth, liveParts.visible ? liveParts.naturalWidth : 0,
-                                                                                                                              liveTail.implicitWidth) : 0,
+                                                                                                                              liveTail.implicitWidth, liveTailAfter.implicitWidth,
+                                                                                                                              liveCode.visible ? liveCode.naturalWidth : 0) : 0,
                                                                                                       live.thinking ? (root.thoughtsOpen ? liveThoughts.implicitWidth : thoughtsHeader.implicitWidth) : 0, 24) + 2 * Theme.space3)
                                 implicitHeight: liveColumn.implicitHeight + 2 * Theme.space2 + 2
                                 radius: Theme.radiusXl
@@ -2722,7 +2728,7 @@ FocusScope {
                                         objectName: "chatPartial"
                                         width: parent.width
                                         visible: live.writing
-                                        spacing: liveSettled.html !== "" || liveParts.visible ? 10 : 0 // (a paragraph's gap, as renderMessage's)
+                                        spacing: 10 // (a paragraph's gap, as renderMessage's; hidden parts take none)
                                         BRichText {
                                             id: liveSettled
                                             measured: true // (the bubble is as wide as its text)
@@ -2746,12 +2752,42 @@ FocusScope {
                                             fontFamily: root.readingFont
                                             fontPixelSize: root.readingSize
                                         }
+                                        // The block being written: a block of code in it shown as the
+                                        // code block it will be, coloured as it grows (liveTail()).
+                                        MapHolder {
+                                            id: liveTailParts
+                                            map: live.writing ? messages.liveTail(root.turn.partialTail) : root.noMap
+                                        }
                                         BRichText {
                                             id: liveTail
                                             measured: true // (the bubble is as wide as its text)
                                             objectName: "chatPartialTail"
                                             width: parent.width
-                                            html: live.writing ? messages.render(root.turn.partialTail) : ""
+                                            visible: liveTail.html !== ""
+                                            html: AppController.routeText(liveTailParts.map, "before")
+                                            mutability: Item.DynamicMutabilityGroup
+                                            font.family: root.readingFont
+                                            font.pixelSize: root.readingSize
+                                            color: Theme.fg
+                                        }
+                                        ChatSegment {
+                                            id: liveCode
+                                            objectName: "chatPartialCode"
+                                            width: parent.width
+                                            visible: liveCode.kind === "code"
+                                            modelData: liveTailParts.map.code
+                                            index: 0
+                                            selectable: true
+                                            fontFamily: root.readingFont
+                                            fontPixelSize: root.readingSize
+                                        }
+                                        BRichText {
+                                            id: liveTailAfter
+                                            measured: true
+                                            objectName: "chatPartialTailAfter"
+                                            width: parent.width
+                                            visible: liveTailAfter.html !== ""
+                                            html: AppController.routeText(liveTailParts.map, "after")
                                             mutability: Item.DynamicMutabilityGroup
                                             font.family: root.readingFont
                                             font.pixelSize: root.readingSize
@@ -3805,6 +3841,8 @@ FocusScope {
                                         placeholderText: root.chats.listening && root.dictating ? qsTr("Listening…")
                                                          : root.chats.recognizing && root.dictating ? qsTr("Making what you said into text…")
                                                          : root.queuedHere ? qsTr("Waiting for the model on this device…")
+                                                         // (No Ctrl+Enter on a touch screen: not named there.)
+                                                         : root.busyHere && Theme.touchUi ? qsTr("Write on: it waits for the answer")
                                                          : root.busyHere ? qsTr("Write on: it waits for the answer (Ctrl+Enter: now)")
                                                          : qsTr("Ask, or ask to do something…")
                                         accessibleName: qsTr("Message to the AI")
@@ -3916,6 +3954,21 @@ FocusScope {
                                 boundsBehavior: Flickable.StopAtBounds
                                 interactive: footStrip.contentWidth > footStrip.width + 0.5
                                 clip: footStrip.interactive
+                                // More of the row to the right (a phone): it fades into the card, so
+                                // a cut chip reads as "scroll", not as a stray mark.
+                                Rectangle {
+                                    objectName: "chatComposerFootFade"
+                                    z: 1
+                                    x: footStrip.contentX + footStrip.width - width
+                                    width: 24
+                                    height: footRow.height
+                                    visible: footStrip.interactive && footStrip.contentX + footStrip.width < footStrip.contentWidth - 1
+                                    gradient: Gradient {
+                                        orientation: Gradient.Horizontal
+                                        GradientStop { position: 0; color: Theme.bgSunken.alpha(0) }
+                                        GradientStop { position: 1; color: Theme.bgSunken }
+                                    }
+                                }
                                 Row {
                                     id: footRow
                                     spacing: Theme.space1

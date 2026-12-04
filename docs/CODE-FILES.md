@@ -226,16 +226,20 @@ properties), Python, Ruby, PHP, Perl, Elixir, Julia, R, shells (sh, bash, zsh, f
 batch files), CMake, Nix, Makefiles, Dockerfiles, SQL, Haskell, OCaml, Erlang, LaTeX, Clojure, Vim
 script and GraphQL; lexers of their own do markup (HTML, XML, SVG, Vue and Svelte: tags,
 attributes, strings, comments, entities), JSON (keys apart from values), YAML, TOML and INI (keys,
-sections), Markdown (headings, fenced code, inline code, links), diffs, `.gitignore` and CSS / SCSS
-/ Less; Luau and Lua are core `syntax`'s lexer — the colours of a ```` ```luau ```` block in a
+sections), Markdown (headings, fenced code, inline code, links), diffs, `.gitignore`, shell sessions
+(`console`: a prompt — one word ending in `$`, `%` or `❯` — faint, the command a shell's, output
+plain) and CSS / SCSS / Less; Luau and Lua are core `syntax`'s lexer — the colours of a ```` ```luau ```` block in a
 note. What a line leaves open goes to the next as a small state: block comments, triple-quoted
 strings, template strings, Go's raw strings, C++ `R"x(…)x"` and Rust `r#"…"#` strings, Nix's `''…''`,
 HTML comments and tags over lines, Markdown's fences. Malformed code never fails; lines past
-10 000 characters get no colours there. The kinds and their colours (CodeFilesPanel's palette;
-the first ones are the Luau blocks' of the editor): keyword `chipScheduledFg`, constant and number
-`warningText`, string `chipRecurrenceFg`, comment `fgFaint`, builtin, type and property `link`,
-function `fg`, preprocessor and tag `dangerText`, attribute `warningText`, variable `tagFg`,
-inserted / deleted `diffAddFg` / `diffDelFg`.
+10 000 characters get no colours there. The kinds and their colours (`Theme.syntaxPalette`,
+DESIGN.md "Syntax"; CodeFilesPanel's palette adds the find bar's `match`): keyword
+`syntaxKeyword`, type and variable `syntaxType`, function, builtin and property `syntaxFunction`,
+string `syntaxString`, number, constant and attribute `syntaxNumber`, preprocessor and tag
+`syntaxMeta`, comment `fgFaint` (italic in a chat's code block), inserted / deleted `diffAddFg` /
+`diffDelFg`. `languageForFence()` names the language of a Markdown fence's info string (`py`, `ts`,
+`sh`, `console`, `patch`, `yml`, `c++`, an extension, a file's name) for the code blocks of agents'
+answers (`CodeHighlighter`, docs/UI.md "AI chat").
 
 ## Project search
 

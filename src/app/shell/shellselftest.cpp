@@ -85,7 +85,11 @@
 #include <QScreen>
 #include <QStandardPaths>
 #include <QStyleHints>
+#include <QQuickTextDocument>
 #include <QTemporaryDir>
+#include <QTextBlock>
+#include <QTextDocument>
+#include <QTextLayout>
 #include <QTimer>
 #include <QUrlQuery>
 #include <QWheelEvent>
@@ -8377,6 +8381,76 @@ void checkChatDrawings(QQuickWindow *window, AppController *app, const Check &ch
     settle(200);
     app->workspace()->deletePage(talk);
     // (A tooltip of the chat's buttons, hidden now, would take the Back key of the checks after.)
+    closeToolTipsWaitingForDeletion(window);
+
+    // Code blocks of an answer (docs/UI.md "AI chat"): in their language's syntax colours
+    // (CodeHighlighter), a diff's lines tinted across the block, a long line scrolled sideways —
+    // never wrapped — with a fade at the edge.
+    const QString codeTalk = u"AI/2026-11-22 Kod w odpowiedzi.md"_s;
+    app->workspace()->writeFile(codeTalk, u"---\ntasks: ignore\n---\n- 🧑 Pokaż kod\n- 🤖 Proszę:\n\n"
+                                          u"  ```py\n  def żółw(x):\n      return \"ok\"  # komentarz\n  ŁAŃCUCH = \""_s
+                                                  + QString(240, u'ł')
+                                                  + u"\"\n  ```\n\n  ```diff\n  -TSP = 5\n  +TSP = 4.93\n  +TBSP = 14.79\n  ```\n"_s);
+    app->navigate({{u"view"_s, u"chat"_s}, {u"path"_s, codeTalk}});
+    const auto shownAll = [&](const QString &name) {
+        QList<QQuickItem *> out;
+        for (QQuickItem *item : uidriver::allItems(window->contentItem())) {
+            if (item->objectName() == name && item->isVisible())
+                out.append(item);
+        }
+        return out;
+    };
+    QList<QQuickItem *> codeBlocks;
+    check(waitFor([&] { return (codeBlocks = shownAll(u"chatSegmentCode"_s)).size() == 2; }),
+          qPrintable(u"the answer's two blocks of code are code blocks (%1)"_s.arg(codeBlocks.size())));
+    if (codeBlocks.size() == 2) {
+        std::ranges::sort(codeBlocks, {}, [&](QQuickItem *b) { return b->mapToScene(QPointF()).y(); });
+        QQuickItem *py = codeBlocks.at(0);
+        QQuickItem *diff = codeBlocks.at(1);
+        const auto childNamed = [](QQuickItem *in, const QString &name) {
+            for (QQuickItem *item : uidriver::allItems(in)) {
+                if (item->objectName() == name)
+                    return item;
+            }
+            return static_cast<QQuickItem *>(nullptr);
+        };
+        auto *highlighter = py->property("codeHighlighter").value<QObject *>();
+        QQuickItem *text = childNamed(py, u"chatSegmentCodeText"_s);
+        auto *quickDoc = text ? text->property("textDocument").value<QQuickTextDocument *>() : nullptr;
+        QTextDocument *doc = quickDoc ? quickDoc->textDocument() : nullptr;
+        check(highlighter && highlighter->property("lexer").toString() == u"python" && doc && doc->blockCount() == 3,
+              "the block of ```py is lexed as Python, its three lines in its text");
+        const auto colourAt = [&](int line, int column) {
+            const QTextBlock block = doc ? doc->findBlockByNumber(line) : QTextBlock();
+            if (block.isValid() && block.layout()) {
+                for (const QTextLayout::FormatRange &r : block.layout()->formats()) {
+                    if (column >= r.start && column < r.start + r.length)
+                        return r.format.foreground().color();
+                }
+            }
+            return QColor();
+        };
+        const QColor ink = text ? text->property("color").value<QColor>() : QColor();
+        const QColor keyword = colourAt(0, 0), string = colourAt(1, 11);
+        check(keyword.isValid() && string.isValid() && keyword != ink && string != ink && keyword != string,
+              qPrintable(u"“def” and the string in syntax colours (%1, %2; the text %3)"_s.arg(keyword.name(), string.name(), ink.name())));
+        QQuickItem *scroll = childNamed(py, u"chatSegmentCodeScroll"_s);
+        QQuickItem *fade = childNamed(py, u"chatSegmentCodeFade"_s);
+        check(text && text->property("lineCount").toInt() == 3 && scroll && scroll->property("interactive").toBool()
+                      && fade && fade->isVisible(),
+              "its long line is not wrapped: the block scrolls sideways, a fade at its edge");
+        QList<QQuickItem *> tints = shownAll(u"chatSegmentCodeTint"_s);
+        std::ranges::sort(tints, {}, [](QQuickItem *t) { return t->y(); });
+        check(tints.size() == 2 && std::ranges::all_of(tints, [&](QQuickItem *t) {
+                  return t->parentItem() == diff && qAbs(t->width() - diff->width()) < 1;
+              }) && qAbs(tints.at(1)->height() - 2 * tints.at(0)->height()) < 1 && tints.at(0)->height() > 8,
+              qPrintable(u"the diff's removed line and its two added ones tinted across the block (%1 tints)"_s.arg(tints.size())));
+        auto *diffHighlighter = diff->property("codeHighlighter").value<QObject *>();
+        check(diffHighlighter && diffHighlighter->property("lexer").toString() == u"diff", "the diff lexed as one");
+    }
+    app->back();
+    settle(200);
+    app->workspace()->deletePage(codeTalk);
     closeToolTipsWaitingForDeletion(window);
 
     // ChatActivity under "Tool calls in chat" (made here: a turn of an agent is no part of the

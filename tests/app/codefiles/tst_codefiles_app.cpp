@@ -4,6 +4,7 @@
 #include "codefiletable.h"
 #include "codefileindex.h"
 #include "codefiles.h"
+#include "codehighlighter.h"
 #include "codesearch.h"
 #include "io/zip.h"
 
@@ -15,6 +16,9 @@
 #include <QStandardPaths>
 #include <QTemporaryDir>
 #include <QTest>
+#include <QTextBlock>
+#include <QTextDocument>
+#include <QTextLayout>
 
 using namespace Qt::StringLiterals;
 using namespace brulion::codefiles;
@@ -742,6 +746,81 @@ private Q_SLOTS:
         QCOMPARE(files.iconOf(u"notes.md"_s, false), u"file-text"_s);
         QCOMPARE(files.languageOf(u"x.tsx"_s), u"tsx"_s);
         QVERIFY(files.copyText(u"żółw"_s));
+    }
+
+    /// A chat answer's code block (CodeHighlighter): the fence's language, the palette's colours on
+    /// the document's lines; a growing text appended and only its new lines lexed (a block being
+    /// written never costs the whole block per chunk); a text that is not a continuation replaced.
+    void codeHighlighter()
+    {
+        QTextDocument doc;
+        // (A document reports its changes once it has a layout, as a TextEdit's has.)
+        doc.documentLayout();
+        CodeHighlighter h;
+        h.setPalette({{u"keyword"_s, u"#c3a6ff"_s}, {u"string"_s, QColor(u"#9bd8a9"_s)}, {u"comment"_s, u"#85858e"_s}});
+        h.setLanguage(u"py"_s);
+        QCOMPARE(h.lexer(), u"python"_s);
+        h.attach(&doc);
+        const auto colourAt = [&](int line, int column) {
+            const QTextBlock block = doc.findBlockByNumber(line);
+            for (const QTextLayout::FormatRange &r : block.layout()->formats()) {
+                if (column >= r.start && column < r.start + r.length)
+                    return r.format.foreground().color().name();
+            }
+            return QString();
+        };
+        const auto italicAt = [&](int line, int column) {
+            for (const QTextLayout::FormatRange &r : doc.findBlockByNumber(line).layout()->formats()) {
+                if (column >= r.start && column < r.start + r.length)
+                    return r.format.fontItalic();
+            }
+            return false;
+        };
+        h.setText(u"def żółw():\n    return \"ok\"  # dobrze"_s);
+        QCOMPARE(doc.toPlainText(), h.text());
+        QCOMPARE(colourAt(0, 0), u"#c3a6ff"_s);           // def
+        QCOMPARE(colourAt(1, 11), u"#9bd8a9"_s);          // "ok"
+        QCOMPARE(colourAt(1, 18), u"#85858e"_s);          // # dobrze
+        QVERIFY(italicAt(1, 18));
+        // Streaming: 200 lines in chunks of a few characters lex about one line per chunk each.
+        QString text = h.text();
+        const int before = h.linesLexed();
+        int chunks = 0;
+        for (int i = 0; i < 200; ++i) {
+            for (const QString &piece : {u"\nx = "_s, u"\"a"_s, u"b\" "_s, u"if"_s, u" y"_s}) {
+                text += piece;
+                h.setText(text);
+                ++chunks;
+            }
+        }
+        QCOMPARE(doc.toPlainText(), text);
+        QCOMPARE(doc.blockCount(), 202);
+        const int lexed = h.linesLexed() - before;
+        QVERIFY2(lexed <= 2 * chunks, qPrintable(u"%1 lines lexed for %2 chunks"_s.arg(lexed).arg(chunks)));
+        QCOMPARE(colourAt(201, 4), u"#9bd8a9"_s);         // "ab"
+        QCOMPARE(colourAt(201, 9), u"#c3a6ff"_s);         // if
+        // A state carried over lines: a triple-quoted string opened above colours the next line.
+        h.setText(u"s = \"\"\"\nżółw\n\"\"\"\nreturn"_s);
+        QCOMPARE(doc.blockCount(), 4);
+        QCOMPARE(colourAt(1, 0), u"#9bd8a9"_s);
+        QCOMPARE(colourAt(3, 0), u"#c3a6ff"_s);
+        // An unknown language: no colours, the text as it is.
+        h.setLanguage(u"text"_s);
+        QVERIFY(h.lexer().isEmpty());
+        QVERIFY(colourAt(3, 0).isEmpty());
+        QVERIFY(h.tints().isEmpty());
+        // A diff: its added and removed lines as runs to tint, the file headers not.
+        h.setLanguage(u"diff"_s);
+        h.setText(u"--- a/units.py\n+++ b/units.py\n@@ -1,3 +1,4 @@\n ML = 1\n-TSP = 5\n+TSP = 4.93\n+TBSP = 14.79\n end"_s);
+        const QVariantList tints = h.tints();
+        QCOMPARE(tints.size(), 2);
+        QCOMPARE(tints.at(0).toMap(), (QVariantMap{{u"from"_s, 4}, {u"count"_s, 1}, {u"kind"_s, u"deleted"_s}}));
+        QCOMPARE(tints.at(1).toMap(), (QVariantMap{{u"from"_s, 5}, {u"count"_s, 2}, {u"kind"_s, u"inserted"_s}}));
+        QCOMPARE(CodeHighlighter::diffTints(u"diff", u"+a\n+b\n-c\n"), (QVariantList{
+                QVariantMap{{u"from"_s, 0}, {u"count"_s, 2}, {u"kind"_s, u"inserted"_s}},
+                QVariantMap{{u"from"_s, 2}, {u"count"_s, 1}, {u"kind"_s, u"deleted"_s}}}));
+        QVERIFY(CodeHighlighter::diffTints(u"python", u"+a").isEmpty());
+        QVERIFY(CodeHighlighter::diffTints(u"diff", u"").isEmpty());
     }
 };
 

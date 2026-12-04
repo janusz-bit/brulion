@@ -346,6 +346,13 @@ void TestThemePalette::contrastOnEverySurface()
                 {"chipScheduledFg", t.chipScheduledFg},
                 {"chipReminderFg", t.chipReminderFg},
                 {"chipRecurrenceFg", t.chipRecurrenceFg},
+                // Code's syntax colours (DESIGN.md "Syntax"): the same in every look of the mode.
+                {"syntaxKeyword", syntaxColors(dark).keyword},
+                {"syntaxType", syntaxColors(dark).type},
+                {"syntaxFunction", syntaxColors(dark).function},
+                {"syntaxString", syntaxColors(dark).string},
+                {"syntaxNumber", syntaxColors(dark).number},
+                {"syntaxMeta", syntaxColors(dark).meta},
         };
         for (const auto &[name, fg] : texts)
             QVERIFY2(contrast(fg, bg) >= 4.5, qPrintable(describe(name, fg, bg)));
@@ -789,6 +796,8 @@ void TestThemePalette::rolesInEveryLook()
             QCOMPARE(m.value(u"marginTickReminder"_s), m.value(u"warningText"_s));
             QCOMPARE(m.value(u"agent"_s), m.value(u"tagFg"_s));
             QCOMPARE(m.value(u"marginTickEdit"_s), m.value(u"accent"_s));
+            QCOMPARE(m.value(u"syntaxKeyword"_s).toString(), toHex(syntaxColors(dark).keyword));
+            QCOMPARE(m.value(u"syntaxMeta"_s).toString(), toHex(syntaxColors(dark).meta));
         }
     }
 }

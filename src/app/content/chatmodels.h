@@ -152,6 +152,27 @@ public:
     /// The segments of `markdown` (renderSegments): the answer being written — rendered again only
     /// when one of its blocks is finished (ChatTurn.partialSettled).
     Q_INVOKABLE QVariantList segments(const QString &markdown) const;
+    /// The block being written (ChatTurn.partialTail) around its first block of code
+    /// (splitLiveTail()): {before, after} renderMessage()'s rich text of the text around it, `code`
+    /// the block as a "code" segment ({kind, code, lang, source, …}; an empty map when the tail has
+    /// none) — ChatView's live answer shows it as the code block it will be once finished, coloured
+    /// as it grows (ChatSegment), instead of preformatted text that turns into a block at its end.
+    Q_INVOKABLE QVariantMap liveTail(const QString &markdown) const;
+    /// liveTail()'s parts of `tail` (pure): the text before its first fence (up to three spaces,
+    /// then ``` or ~~~), the fence's language (the info string's first word), its lines — up to the
+    /// closing fence or the end, open, as it is being written; each line less the fence's
+    /// indentation —, the block as written and the text after its closing fence. `found` false: no
+    /// fence (all of it `before`).
+    struct LiveTail {
+        QString before;
+        QString lang;
+        QString code;
+        QString source;
+        QString after;
+        bool found = false;
+        bool closed = false;
+    };
+    static LiveTail splitLiveTail(const QString &tail);
 
     /// A message's Markdown as the bubble shows it: its blocks as rich text, one paragraph each —
     /// indented by their depth, a list item after its bullet or number (a task's box from the

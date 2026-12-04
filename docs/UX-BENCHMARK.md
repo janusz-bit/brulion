@@ -25,7 +25,9 @@ scripts/ux-bench/run-round.sh --round 2 --aggregate         # results/results.md
 repository's nixpkgs (Node 22, Obsidian — unfree, so `NIXPKGS_ALLOW_UNFREE=1 --impure` —, Xvfb,
 Playwright's Chrome headless shell, ImageMagick, git, Python) and the installed T3 Code (the newest
 `/nix/store/*-t3code-<version>/bin/t3`, or `T3CODE_BIN`). Options: `--apps brulion,obsidian,t3code`,
-`--only <scenario,…>`, `--variants primary|all`, `--out DIR` (default
+`--only <scenario,…>`, `--variants primary|all|<variant>,…` (a list of Brulion's variants, e.g.
+`phone-dark-new,phone-light-new` for a fix stream's phone shots; the other apps run the same forms and
+themes), `--out DIR` (default
 `~/.cache/brulion-ux-bench/round-<N>`). The three apps run side by side, their scenarios one after
 another; a full round (`--variants all`) takes about 15 minutes on the 16-core machine.
 
@@ -85,7 +87,11 @@ The same content in the three apps (`scripts/ux-bench/prepare.sh`):
 | `desktop-dark-old` | 1440×900 | the old look | — | — |
 
 `lib/primary.mjs` names the judged variants; the others are shot for comparison (and for later
-rounds: a gap in the light look or the old one shows there).
+rounds: a gap in the light look or the old one shows there). Brulion's phone variants also play the
+six agent scenarios (for comparison, not judged: the agent scenarios are judged on the desktop): the
+pill's Agents, the new conversation's "Notes ▾" chip → the project, Send; the header's Changes and
+terminal toggles; the threads from the drawer (`topBarMenu`). Round 1 shot none of them: the driver
+looked for the desktop's rail (`modeSwitch` / `railAgents`), which the phone has not.
 
 ## Scenarios
 

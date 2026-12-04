@@ -375,6 +375,16 @@ Roles roles(bool dark, QStringView surfaceName, const Accent &a, const TextColor
     return r;
 }
 
+SyntaxColors syntaxColors(bool dark)
+{
+    // The palette's hues at code-reading lightness (none coral: the One Warm Light Rule), as code
+    // themes colour them — violet keywords, cyan types, blue functions, green strings, amber numbers,
+    // rose markup —, ≥ 4.5:1 on every surface of the mode's looks (Layer 0 to cards).
+    if (dark)
+        return {hex(0xc3a6ff), hex(0x6fd0dc), hex(0x86b7ff), hex(0x9bd8a9), hex(0xf2b33d), hex(0xff8ea1)};
+    return {hex(0x6a3fd0), hex(0x09626e), hex(0x2556b0), hex(0x17653f), hex(0x7a4f00), hex(0xad2340)};
+}
+
 QVariantMap newLookTokens(bool dark)
 {
     QVariantMap m;
@@ -521,6 +531,13 @@ QVariantMap paletteMap(bool dark, QStringView lightSurface, QStringView darkSurf
     put("marginTickEdit", r.tickEdit);
     put("agent", r.agent);
     m.insert(u"agentBg"_s, toHexArgb(r.agent, agentBgAlpha(dark)));
+    const SyntaxColors syntax = syntaxColors(dark);
+    put("syntaxKeyword", syntax.keyword);
+    put("syntaxType", syntax.type);
+    put("syntaxFunction", syntax.function);
+    put("syntaxString", syntax.string);
+    put("syntaxNumber", syntax.number);
+    put("syntaxMeta", syntax.meta);
     return m;
 }
 

@@ -41,11 +41,13 @@ Item {
     readonly property string kind: doc.kind
     readonly property list<string> parts: panel.path !== "" ? Js.split(panel.path, "/") : panel.noStrings
     readonly property list<string> noStrings: []
+    // (Theme.syntaxPalette's colours, DESIGN.md "Syntax", and the find bar's matches.)
     readonly property var syntaxPalette: ({
-        keyword: Theme.chipScheduledFg, type: Theme.link, constant: Theme.warningText, builtin: Theme.link,
-        function: Theme.fg, number: Theme.warningText, string: Theme.chipRecurrenceFg, comment: Theme.fgFaint,
-        preprocessor: Theme.dangerText, tag: Theme.dangerText, attribute: Theme.warningText,
-        property: Theme.link, variable: Theme.tagFg, inserted: Theme.diffAddFg, deleted: Theme.diffDelFg,
+        keyword: Theme.syntaxKeyword, type: Theme.syntaxType, constant: Theme.syntaxNumber,
+        builtin: Theme.syntaxFunction, function: Theme.syntaxFunction, number: Theme.syntaxNumber,
+        string: Theme.syntaxString, comment: Theme.fgFaint, preprocessor: Theme.syntaxMeta,
+        tag: Theme.syntaxMeta, attribute: Theme.syntaxNumber, property: Theme.syntaxFunction,
+        variable: Theme.syntaxType, inserted: Theme.diffAddFg, deleted: Theme.diffDelFg,
         match: Theme.accentText
     })
     /// Find within the file shown (CodeFileFindBar; Ctrl+F in the viewer).

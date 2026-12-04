@@ -16,6 +16,7 @@
 #include "workspace.h"
 #include "workspacechats.h"
 
+#include <QColor>
 #include <QDir>
 #include <QFileInfo>
 #include <QRegularExpression>
@@ -97,7 +98,17 @@ namespace {
 /// rendered (escaped) as a paragraph's, the columns aligned as the delimiter row says, the header
 /// row on `tint` (the code's background), no box and no rules. Empty when `body` is no table (it is shown as written then).
 /// QTextDocument lays the columns out in the bubble's width, wrapping a long cell.
-QString renderTable(const QString &body, const markdown::InlineRenderer &renderer, const QString &tint, int below,
+/// A table's rules: the muted ink at a quarter (a quiet line on any ground).
+QString tableRule(const QString &muted)
+{
+    QColor c = QColor::fromString(muted);
+    if (!c.isValid())
+        c = QColor(0x80, 0x80, 0x80);
+    c.setAlphaF(0.28f);
+    return c.name(QColor::HexArgb);
+}
+
+QString renderTable(const QString &body, const markdown::InlineRenderer &renderer, const QString &rule, int below,
                     int indent, int top)
 {
     // (In a list item the rows after the first are indented.)
@@ -107,27 +118,35 @@ QString renderTable(const QString &body, const markdown::InlineRenderer &rendere
     const std::optional<calc::TableModel> table = calc::parseTable(lines.join(u'\n'));
     if (!table || table->header.isEmpty())
         return QString();
+    const qsizetype columns = table->header.size();
     const auto cell = [&](bool header, const QString &text, int column) {
         const calc::TableAlign align = column < table->aligns.size() ? table->aligns.at(column) : calc::TableAlign::None;
         const QString alignment = align == calc::TableAlign::Right    ? u"right"_s
                                   : align == calc::TableAlign::Center ? u"center"_s
                                                                       : u"left"_s;
         const QString html = renderer.renderBlock(text, BlockKind::Paragraph);
-        // (No box and no rules — QTextDocument draws no cell's own border —: the header row on a
-        // tint, the columns apart by their padding.)
-        return header ? u"<th align=\"%1\" bgcolor=\"%3\"><b>%2</b></th>"_s.arg(alignment, html, tint)
-                      : u"<td align=\"%1\">%2</td>"_s.arg(alignment, html);
+        // (Room inside the cell: the first column flush with the text, the others apart.)
+        const QString padding = u"padding-top:7px; padding-bottom:7px; padding-left:%1px; padding-right:%2px;"_s
+                                        .arg(column == 0 ? 0 : 14)
+                                        .arg(column == columns - 1 ? 0 : 14);
+        return header ? u"<th align=\"%1\" style=\"%3\"><b>%2</b></th>"_s.arg(alignment, html, padding)
+                      : u"<td align=\"%1\" style=\"%3\">%2</td>"_s.arg(alignment, html, padding);
     };
-    QString out = u"<table border=\"0\" cellspacing=\"0\" cellpadding=\"5\" style=\"border-collapse:collapse; "
+    // A rule under the header and between the rows (as T3 Code's tables): QTextDocument draws no
+    // cell's own border, so a rule is a row of one cell 1 px high on the rule's colour.
+    const QString ruleRow = u"<tr><td colspan=\"%1\" bgcolor=\"%2\" style=\"padding:0px; font-size:1px;\"></td></tr>"_s
+                                    .arg(columns)
+                                    .arg(rule);
+    QString out = u"<table border=\"0\" cellspacing=\"0\" cellpadding=\"0\" style=\"border-collapse:collapse; "
                   "margin-top:%3px; margin-bottom:%1px; margin-left:%2px;\"><tr>"_s.arg(below)
                           .arg(indent)
                           .arg(top);
-    for (int c = 0; c < table->header.size(); ++c)
+    for (int c = 0; c < columns; ++c)
         out += cell(true, table->header.at(c), c);
     out += u"</tr>"_s;
     for (const QStringList &row : table->rows) {
-        out += u"<tr>"_s;
-        for (int c = 0; c < table->header.size(); ++c)
+        out += ruleRow + u"<tr>"_s;
+        for (int c = 0; c < columns; ++c)
             out += cell(false, c < row.size() ? row.at(c) : QString(), c);
         out += u"</tr>"_s;
     }
@@ -285,7 +304,7 @@ Rendered renderParts(const QString &markdown, const markdown::RenderContext &con
         const int below = b.trailing.contains(u'\n') ? 10 : b.kind == BlockKind::ListItem ? 2 : 6;
         QString part;
         if (b.kind == BlockKind::Table)
-            part = renderTable(b.body, renderer, context.palette.codeBackground, below, indent,
+            part = renderTable(b.body, renderer, tableRule(context.palette.muted), below, indent,
                                parts.isEmpty() ? 0 : 6);
         if (!part.isEmpty()) {
             // (A table.)
@@ -382,6 +401,89 @@ QVariantList ChatMessageModel::renderSegments(const QString &markdown, const mar
                                               const QString &filesFolder)
 {
     return renderParts(markdown, context, filesFolder).segments;
+}
+
+ChatMessageModel::LiveTail ChatMessageModel::splitLiveTail(const QString &tail)
+{
+    LiveTail out;
+    // A fence: up to three spaces, then ``` or ~~~ (WorkspaceChats::splitWritten's), closed only
+    // by its own kind, at least as long, with nothing after it.
+    const auto fenceAt = [](QStringView line, qsizetype *indent, qsizetype *run) {
+        *indent = 0;
+        while (*indent < line.size() && *indent < 4 && line.at(*indent) == u' ')
+            ++*indent;
+        const QStringView rest = line.sliced(*indent);
+        *run = 0;
+        while (*run < rest.size() && (rest.at(*run) == u'`' || rest.at(*run) == u'~') && rest.at(*run) == rest.at(0))
+            ++*run;
+        return *indent < 4 && *run >= 3;
+    };
+    qsizetype start = -1;
+    qsizetype indent = 0;
+    qsizetype run = 0;
+    QChar marker;
+    QStringList lines;
+    for (qsizetype at = 0; at < tail.size();) {
+        qsizetype end = tail.indexOf(u'\n', at);
+        if (end < 0)
+            end = tail.size();
+        const QStringView line = QStringView(tail).sliced(at, end - at);
+        if (start < 0) {
+            if (fenceAt(line, &indent, &run)) {
+                const QStringView info = line.sliced(indent + run).trimmed();
+                marker = line.at(indent);
+                // (A ``` fence's info string has no backtick: "```a```" is inline code.)
+                if (marker == u'~' || !info.contains(u'`')) {
+                    start = at;
+                    out.found = true;
+                    qsizetype word = 0;
+                    while (word < info.size() && !info.at(word).isSpace())
+                        ++word;
+                    out.lang = info.first(word).toString();
+                    out.before = tail.left(at);
+                }
+            }
+        } else {
+            qsizetype i = 0;
+            qsizetype r = 0;
+            if (fenceAt(line, &i, &r) && line.at(i) == marker && r >= run && line.sliced(i + r).trimmed().isEmpty()) {
+                out.closed = true;
+                out.source = tail.mid(start, end - start);
+                out.after = tail.mid(std::min(end + 1, tail.size()));
+                break;
+            }
+            // (The last line, still being written, that may become the closing fence is held
+            // back: the code shown only ever grows.)
+            if (end == tail.size() && r > 0 && r == line.size() - i && line.at(i) == marker)
+                break;
+            // (The fence's indentation off each line, as far as the line has it.)
+            qsizetype strip = 0;
+            while (strip < indent && strip < line.size() && line.at(strip) == u' ')
+                ++strip;
+            lines.append(line.sliced(strip).toString());
+        }
+        at = end + 1;
+    }
+    if (!out.found) {
+        out.before = tail;
+        return out;
+    }
+    out.code = lines.join(u'\n');
+    if (!out.closed)
+        out.source = tail.mid(start);
+    // (The newline before the fence belongs to neither part.)
+    while (!out.before.isEmpty() && out.before.back().isSpace())
+        out.before.chop(1);
+    return out;
+}
+
+QVariantMap ChatMessageModel::liveTail(const QString &markdown) const
+{
+    const LiveTail t = splitLiveTail(markdown);
+    QVariantMap code;
+    if (t.found)
+        code = segment(u"code"_s, QString(), t.code, t.source, {}, t.lang);
+    return QVariantMap{{u"before"_s, render(t.before)}, {u"after"_s, render(t.after)}, {u"code"_s, code}};
 }
 
 void ChatMessageModel::setFilesFolder(const QString &folder)

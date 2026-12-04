@@ -43,6 +43,18 @@ colors:
   paper-link-blue: "#2a5fc0"
   paper-green: "#1b7046"
   paper-focus-blue: "#2f6fd0"
+  syntax-keyword: "#c3a6ff"
+  syntax-type: "#6fd0dc"
+  syntax-function: "#86b7ff"
+  syntax-string: "#9bd8a9"
+  syntax-number: "#f2b33d"
+  syntax-meta: "#ff8ea1"
+  paper-syntax-keyword: "#6a3fd0"
+  paper-syntax-type: "#09626e"
+  paper-syntax-function: "#2556b0"
+  paper-syntax-string: "#17653f"
+  paper-syntax-number: "#7a4f00"
+  paper-syntax-meta: "#ad2340"
 typography:
   reading:
     fontFamily: "Brulion Literata, Literata, Georgia, serif"
@@ -259,6 +271,29 @@ every role on cool paper.
   on layer 4.
 - **Selection** (coral at 30 %, paper 20 %), the scrims as today (`Theme.scrim`, `scrimModal`).
 
+### Syntax
+Code is the one place where a colour names a kind of word, not a state: inside a code well (a
+chat answer's code block, the file viewer, a note's ```` ```luau ```` block) the palette's hues come back at
+code-reading lightness, and only there. Added after UX round 1: the agents' answers showed code
+in one colour where T3 Code colours it, and the file viewer's borrowed chip colours turned grey in
+the new look (its due, scheduled and recurring chips are neutral).
+
+| Kind (core `codeTokenName()`) | Token | Night | Paper |
+|---|---|---|---|
+| keywords | `syntaxKeyword` (violet) | `#c3a6ff` | `#6a3fd0` |
+| types, shell variables | `syntaxType` (cyan) | `#6fd0dc` | `#09626e` |
+| functions, builtins, keys and properties | `syntaxFunction` (blue) | `#86b7ff` | `#2556b0` |
+| strings | `syntaxString` (green) | `#9bd8a9` | `#17653f` |
+| numbers, constants, attributes | `syntaxNumber` (amber) | `#f2b33d` | `#7a4f00` |
+| preprocessor, decorators, markup tags | `syntaxMeta` (rose) | `#ff8ea1` | `#ad2340` |
+| comments (italic), a shell session's prompt | `fgFaint` | | |
+| a diff's added / removed lines | `diffAddFg` / `diffDelFg` on a full-width `diffAddBg` / `diffDelBg` tint | | |
+
+Each is ≥ 4.5:1 on every surface text sits on in every look of its mode (`tst_ui_themepalette`), the
+same in every look (code reads the same on graphite as on Nocny 2); none is coral (the One Warm Light
+Rule holds inside code too). `Theme.syntaxPalette` maps the token kinds to them for
+`CodeHighlighter` and `CodeFileDocument`.
+
 ### In code
 `ThemePalette` (`src/app/ui/themepalette.h`) gives the looks `nocny2` (dark) and `papier2` (light)
 when "Nowy wygląd" is on (`AppSettings.newLook`, `Theme.newLook`), whatever backgrounds are
@@ -296,7 +331,8 @@ do not follow the accent. `tst_ui_themepalette` checks every value here on every
 the margin and one primary action. Two coral buttons on one view is a bug.
 
 **The One Job Rule.** Every colour but the neutrals has exactly one job. A new meaning gets a
-label or an icon, not a new colour.
+label or an icon, not a new colour. (Inside a code well the syntax colours above name kinds of
+words instead; they never leave it.)
 
 **The No Hairline Rule.** Panes part by shade. A 1-px line appears only inside a component (a
 divider in a menu, the calculation's sum line), and never between panes on the dark look.
@@ -467,9 +503,11 @@ where it applies selected, error (Crimson text + icon under the field), empty.
   handles and the system's copy bar on touch); **change cards** on Layer 2: what changed (old line
   struck through, the new one with its chips) with "Pokaż zmiany" and "Cofnij". **In a thread of
   Agenci** the agent's messages are Transcript text with no header, the turns 20 px apart, a
-  message's time in meta shown on hover; a block of code is a **code block** (Layer 1, radius 10,
+  message's time in meta shown on hover; a block of code is a **code block** (Layer 2, radius 10,
   its language in meta at the top left, a ghost "Copy" at the top right, the text in mono at Label
-  size, scrolling sideways); a table has no box and no rules, its header row on Layer 1; a code span naming a file of the thread is a link.
+  size in the syntax colours of its language — coloured line by line while it is written —, a
+  diff's lines tinted across the block, never wrapping: it scrolls sideways, a fade at the edge
+  where a line goes on); a table has no box and no tint, a quiet rule (ink muted at 28 %) under its header and between its rows, as T3 Code's; a code span naming a file of the thread is a link.
 - **Progress block** (a running agent turn, above the answer being written): Layer 2, radius 14;
   "Working for 12 s" (Inter 600 at Label size, a calm spinner — a still coral dot while words
   stream) and what it does in ink muted; the plan's count ("Plan: 1 of 3 done") and its steps as a

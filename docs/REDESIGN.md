@@ -204,9 +204,31 @@ mode" → "Notes in Agenci".)
   preferred them to T3 Code's text links) with their keys (1…, Enter; Alt+1… from the field); the
   answer in **Inter**, not Literata (the judges read the serif answer beside the sans UI as two
   voices in one place: an agent's transcript is work, not what the user wrote), headings a step
-  larger, lists with hanging markers, tables without a box (the header row tinted), code blocks on Layer 1 with their
+  larger, lists with hanging markers, tables without a box (ruled, below), code blocks on Layer 2 with their
   language and Copy, file paths in code spans as links to the files; turns 20 px apart, times
   on hover; Esc stops the answer.
+* **Code in the agent's answers** (2026-12-04, UX stream A3): code blocks in the **syntax colours**
+  of their fence's language (DESIGN.md "Syntax": the file viewer's lexers, the fence's info string
+  with its aliases — `py`, `ts`, `sh`, `console`, `diff` …), a block being written coloured as it
+  grows — it is the code block from its opening fence on, not preformatted text that turns into one
+  at its end —, a diff's added and removed lines tinted across the block as the Changes panel
+  tints them. Long lines **never wrap**, on the phone too: wrapped code loses its indentation (which
+  is Python's syntax) and a diff its +/− column, and the block's Copy gives the whole text; the block
+  scrolls sideways under a finger (vertical drags still scroll the thread) and a fade at its right
+  edge says a line goes on. Tables are ruled as T3 Code's — a quiet line under the header and
+  between the rows, no box, no tint —, the columns apart by their padding, the first flush with the
+  text.
+* **The agent's thread on the phone** (2026-12-04, UX stream A3, shot for the first time — the
+  benchmark's driver reached Agents only through the desktop's rail): the pill's Agents opens a new
+  conversation; the chip at its top ("Notes ▾") is where it goes — a project's name picks the
+  project, and its field then takes the keyboard (a closing menu gave the focus back to the chip:
+  one more tap); the threads are in the drawer under the notebook's mark (Agents' tree, as on the
+  desktop); the header's terminal and Changes toggles put the terminal under the thread and the
+  Changes panel in the thread's place (the toggle goes back). The thread itself keeps the desktop's
+  column at the phone's width: the progress block, the approval card (its three buttons in one row
+  at 412 px), code blocks scrolling sideways, file links. The composer's foot scrolls sideways and
+  fades at its right edge where a chip is cut (a cut chip read as a stray mark), and the busy
+  field's hint names no Ctrl+Enter on a touch screen.
 * **Code mode** is a project's threads inside Agenci: the rail and the notes stay (P1 Code mode
   swapping the rail). A Code thread adds the branch / worktree chip, the **Changes** panel in the
   inspector's place (files with +/−, the diff, "Zatwierdź" the one primary button — coral, never

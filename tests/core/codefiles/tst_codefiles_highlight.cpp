@@ -129,6 +129,14 @@ private Q_SLOTS:
                               << u"keyword:local builtin:brulion function:command string:\"a\" comment:-- c"_s;
         QTest::newRow("luau long string") << u"lua"_s << u"local s = [[a\nb]] .. 1"_s
                                           << u"keyword:local string:[[a / string:b]] number:1"_s;
+        // A shell session: the prompt faint, the command a shell's, its output plain, "# " a comment,
+        // a line with no prompt (a ">" continuation too) output.
+        QTest::newRow("console") << u"console"_s << u"$ echo \"żółw\"\nżółw\n# komentarz\nuser@host:~/x$ ls $HOME"_s
+                                 << u"comment:$  builtin:echo string:\"żółw\" /  / comment:# komentarz / comment:user@host:~/x$  builtin:ls variable:$HOME"_s;
+        QTest::newRow("console unclosed quote") << u"console"_s << u"% echo 'a\nb' 3\n> x"_s
+                                            << u"comment:%  builtin:echo string:'a /  / "_s;
+        QTest::newRow("console output with signs") << u"console"_s << u"Ran 4 tests in 0.001s\ncost $5 total\nOK"_s
+                                                   << u" /  / "_s;
         // Unknown languages and plain text: no spans.
         QTest::newRow("unknown") << u"xyz"_s << u"int main"_s << QString();
         QTest::newRow("text") << u"text"_s << u"if x"_s << QString();
@@ -150,7 +158,8 @@ private Q_SLOTS:
                               u"python"_s, u"sh"_s,  u"cmake"_s,    u"nix"_s,      u"sql"_s, u"html"_s, u"json"_s,
                               u"yaml"_s, u"toml"_s,  u"markdown"_s, u"diff"_s,     u"css"_s, u"scss"_s, u"luau"_s,
                               u"java"_s, u"kotlin"_s, u"swift"_s,   u"haskell"_s,  u"ocaml"_s, u"latex"_s,
-                              u"powershell"_s, u"bat"_s, u"php"_s, u"clojure"_s, u"gitignore"_s, u"dockerfile"_s};
+                              u"powershell"_s, u"bat"_s, u"php"_s, u"clojure"_s, u"gitignore"_s, u"dockerfile"_s,
+                              u"console"_s};
         for (const QString &l : all)
             QTest::newRow(qPrintable(l)) << l;
     }
@@ -174,6 +183,38 @@ private Q_SLOTS:
         }
         // (A null state is allowed.)
         QVERIFY(lexCodeLine(language, u"x"_s, nullptr).size() >= 0);
+    }
+
+    // A Markdown fence's info string → the lexer's language (a chat answer's code blocks).
+    void languageForFence_data()
+    {
+        QTest::addColumn<QString>("info");
+        QTest::addColumn<QString>("language");
+        const QList<std::pair<const char *, const char *>> rows{
+                {"py", "python"},       {"Python", "python"},     {"python3", "python"}, {"ts", "ts"},
+                {"TypeScript", "ts"},   {"tsx", "tsx"},           {"js", "js"},          {"javascript", "js"},
+                {"mjs", "js"},          {"sh", "sh"},             {"bash", "sh"},        {"shell", "sh"},
+                {"zsh", "sh"},          {"console", "console"},   {"shell-session", "console"},
+                {"diff", "diff"},       {"patch", "diff"},        {"c++", "cpp"},        {"cpp", "cpp"},
+                {"h", "cpp"},           {"rs", "rust"},           {"rust", "rust"},      {"go", "go"},
+                {"golang", "go"},       {"yml", "yaml"},          {"json", "json"},      {"jsonc", "jsonc"},
+                {"Dockerfile", "dockerfile"}, {"make", "makefile"}, {"luau", "luau"},     {"lua", "lua"},
+                {"html", "html"},       {"css", "css"},           {"sql", "sql"},        {"nix", "nix"},
+                {"qml", "qml"},         {"toml", "toml"},         {"md", "markdown"},    {"cs", "cs"},
+                {"C#", "cs"},           {"kotlin", "kotlin"},     {"rb", "ruby"},        {"ps1", "powershell"},
+                {"python title=\"units.py\"", "python"}, {"{.bash}", "sh"}, {"  py  ", "python"},
+                {"py,linenos", "python"}, {"text", ""},           {"plain", ""},         {"", ""},
+                {"chart", ""},          {"mermaid", ""},          {"żółw", ""},          {"{", ""}};
+        for (const auto &[info, language] : rows)
+            QTest::newRow(info[0] ? info : "(empty)") << QString::fromUtf8(info) << QString::fromUtf8(language);
+    }
+    void languageForFence()
+    {
+        QFETCH(QString, info);
+        QFETCH(QString, language);
+        QCOMPARE(brulion::codefiles::languageForFence(info), language);
+        if (!language.isEmpty())
+            QVERIFY(hasSyntax(language));
     }
 
     void everyLanguageForPathIsKnown()

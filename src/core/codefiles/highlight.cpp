@@ -1,7 +1,10 @@
 #include "codefiles/highlight.h"
 
 #include "codefiles/highlight_p.h"
+#include "codefiles/viewer.h"
 #include "syntax/luau.h"
+
+#include <QHash>
 
 #include <algorithm>
 #include <optional>
@@ -1092,11 +1095,98 @@ void lexLuau(QStringView line, CodeState *state, Out &out)
     *state = luau.kind == syntax::LuauState::Code ? CodeState{} : CodeState{LuauOpen, quint16(luau.pack())};
 }
 
+/// Where a shell session's prompt ends ("$ ", "user@host:~/x$ ", "% ", "❯ "): the command's
+/// start, -1 for a line that has none (output). The prompt is one word that ends in its sign.
+qsizetype promptEnd(QStringView line)
+{
+    qsizetype i = 0;
+    while (i < line.size() && line.at(i) == u' ')
+        ++i;
+    for (qsizetype j = i; j < line.size(); ++j) {
+        const QChar c = line.at(j);
+        if (c == u' ' || c == u'\t')
+            return -1;
+        if ((c == u'$' || c == u'%' || c == u'\u276f') && (j + 1 == line.size() || line.at(j + 1) == u' '))
+            return std::min(j + 2, line.size());
+    }
+    return -1;
+}
+
+/// A shell session (```console): the prompt faint, the command as a shell's, its output plain; a
+/// "# " line a comment; what the shell's lexer leaves open goes on in the next line.
+QList<CodeSpan> lexConsole(QStringView line, CodeState *state)
+{
+    Out out;
+    qsizetype from = 0;
+    if (state->kind == Plain) {
+        if (line.trimmed().startsWith(u'#')) {
+            out.add(line.indexOf(u'#'), line.size(), CodeToken::Comment);
+            return out.spans;
+        }
+        from = promptEnd(line);
+        if (from < 0)
+            return out.spans;
+        out.add(0, from, CodeToken::Comment);
+    }
+    for (CodeSpan s : lexCodeLine(u"sh", line.sliced(from), state)) {
+        s.from += int(from);
+        out.spans.append(s);
+    }
+    return out.spans;
+}
+
 } // namespace
 
 bool hasSyntax(QStringView language)
 {
-    return !language.isEmpty() && detail::languageSpec(language) != nullptr;
+    return !language.isEmpty() && (language == u"console" || detail::languageSpec(language) != nullptr);
+}
+
+QString languageForFence(QStringView info)
+{
+    // The first word: "python title=x.py" → "python"; Pandoc's "{.python}" and "{python}" too.
+    QStringView word = info.trimmed();
+    while (!word.isEmpty() && (word.front() == u'{' || word.front() == u'.'))
+        word = word.sliced(1);
+    qsizetype end = 0;
+    while (end < word.size() && !word.at(end).isSpace() && word.at(end) != u'{' && word.at(end) != u'}'
+           && word.at(end) != u',' && word.at(end) != u':')
+        ++end;
+    const QString name = word.first(end).toString().toLower();
+    if (name.isEmpty())
+        return {};
+    static const QHash<QString, QString> aliases{
+            {u"py"_s, u"python"_s},          {u"py3"_s, u"python"_s},         {u"python3"_s, u"python"_s},
+            {u"gyp"_s, u"python"_s},         {u"javascript"_s, u"js"_s},      {u"node"_s, u"js"_s},
+            {u"typescript"_s, u"ts"_s},      {u"shell"_s, u"sh"_s},           {u"bash"_s, u"sh"_s},
+            {u"zsh"_s, u"sh"_s},             {u"ksh"_s, u"sh"_s},             {u"shellscript"_s, u"sh"_s},
+            {u"console"_s, u"console"_s},    {u"shell-session"_s, u"console"_s}, {u"shellsession"_s, u"console"_s},
+            {u"sh-session"_s, u"console"_s}, {u"terminal"_s, u"console"_s},   {u"patch"_s, u"diff"_s},
+            {u"udiff"_s, u"diff"_s},         {u"c++"_s, u"cpp"_s},            {u"cxx"_s, u"cpp"_s},
+            {u"objc"_s, u"objectivec"_s},    {u"objective-c"_s, u"objectivec"_s}, {u"c#"_s, u"cs"_s},
+            {u"csharp"_s, u"cs"_s},          {u"golang"_s, u"go"_s},          {u"rs"_s, u"rust"_s},
+            {u"kt"_s, u"kotlin"_s},          {u"rb"_s, u"ruby"_s},            {u"ps"_s, u"powershell"_s},
+            {u"ps1"_s, u"powershell"_s},     {u"pwsh"_s, u"powershell"_s},    {u"docker"_s, u"dockerfile"_s},
+            {u"make"_s, u"makefile"_s},      {u"mk"_s, u"makefile"_s},        {u"yml"_s, u"yaml"_s},
+            {u"json5"_s, u"jsonc"_s},        {u"md"_s, u"markdown"_s},        {u"terraform"_s, u"hcl"_s},
+            {u"tf"_s, u"hcl"_s},             {u"htm"_s, u"html"_s},           {u"xhtml"_s, u"html"_s},
+            {u"svg"_s, u"xml"_s},            {u"hs"_s, u"haskell"_s},         {u"ml"_s, u"ocaml"_s},
+            {u"ex"_s, u"elixir"_s},          {u"exs"_s, u"elixir"_s},         {u"erl"_s, u"erlang"_s},
+            {u"clj"_s, u"clojure"_s},        {u"jl"_s, u"julia"_s},           {u"tex"_s, u"latex"_s},
+            {u"proto"_s, u"protobuf"_s},     {u"gql"_s, u"graphql"_s},        {u"vimscript"_s, u"vim"_s},
+            {u"viml"_s, u"vim"_s},           {u"bat"_s, u"bat"_s},            {u"cmd"_s, u"bat"_s},
+            {u"batch"_s, u"bat"_s},          {u"git-ignore"_s, u"gitignore"_s}, {u"ignore"_s, u"gitignore"_s}};
+    if (const auto it = aliases.constFind(name); it != aliases.cend())
+        return *it;
+    if (hasSyntax(name))
+        return name;
+    // An extension ("h", "mjs", "pyi") or a file's name ("Dockerfile", "CMakeLists.txt").
+    for (const QString &path : {QString(u"x."_s + name), name}) {
+        const QString language = languageForPath(path);
+        if (hasSyntax(language))
+            return language;
+    }
+    return {};
 }
 
 QList<CodeSpan> lexCodeLine(QStringView language, QStringView line, CodeState *state)
@@ -1105,6 +1195,8 @@ QList<CodeSpan> lexCodeLine(QStringView language, QStringView line, CodeState *s
     CodeState none;
     if (!state)
         state = &none;
+    if (language == u"console")
+        return lexConsole(line.first(std::min(line.size(), MaxLexedLength)), state);
     const LanguageSpec *spec = language.isEmpty() ? nullptr : detail::languageSpec(language);
     if (!spec)
         return out.spans;

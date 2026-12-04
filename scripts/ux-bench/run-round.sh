@@ -6,7 +6,7 @@
 # their votes, and `--aggregate` turns them into the scores.
 #
 #   scripts/ux-bench/run-round.sh --round 1 [--out DIR] [--apps brulion,obsidian,t3code]
-#       [--variants primary|all] [--only id,id] [--skip-build]
+#       [--variants primary|all|<variant>,<variant>…] [--only id,id] [--skip-build]
 #   scripts/ux-bench/run-round.sh --round 1 [--out DIR] --aggregate   # after the judges' votes
 #
 # DIR defaults to ~/.cache/brulion-ux-bench/round-<N>: work/ (homes, the content), runs/<app>/
@@ -91,7 +91,11 @@ case "$variants" in
   primary) brulion_variants="desktop-dark-new phone-dark-new"; other_variants="desktop-dark phone-dark" ;;
   all) brulion_variants="desktop-dark-new phone-dark-new desktop-light-new phone-light-new desktop-dark-old"
        other_variants="desktop-dark phone-dark desktop-light phone-light" ;;
-  *) echo "run-round: --variants primary|all" >&2; exit 2 ;;
+  # A list of Brulion's variants (a fix stream's subset: phone-dark-new,phone-light-new); the other
+  # apps run the same forms and themes.
+  *-*) brulion_variants="${variants//,/ }"
+       other_variants="$(for v in $brulion_variants; do echo "${v%-new}" | sed 's/-old$//'; done | sort -u | tr '\n' ' ')" ;;
+  *) echo "run-round: --variants primary|all|<variant>,<variant>…" >&2; exit 2 ;;
 esac
 only_args=()
 [[ -n "$only" ]] && only_args=(--only "$only")
