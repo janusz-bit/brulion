@@ -12,7 +12,7 @@ Rust tests are matched by what they check, not by name: the Rust names are descr
 
 **Keeping it current.** A new or changed C++ test in `tests/atrament/` adds or updates its row; a new Rust test that ports one changes that row's counterpart and status (and the summary below); a Rust test with no C++ counterpart goes under its directory's "Rust tests without a C++ test". The check scripts (`rust/crates/atrament-winit/check-*.sh`) run outside `cargo test`: `check-window.sh` (the gallery, GPU against CPU, on Xvfb and headless weston), `check-atspi.sh` (the AccessKit tree over AT-SPI), `check-services.sh` (the system clipboard and primary selection on X11 and sway, xdg-open, the decoder, decorations), `check-ime.sh` with `atrament-winit/tests/sway.rs` (input-method-v2 through a headless sway).
 
-Mapped at commit `304f647da` (branch `t3/atrament-rs-platforms`).
+Mapped at commit `304f647da` (branch `t3/atrament-rs-platforms`); the framework's rows brought up to date after `177ca3d86`, as their ports landed.
 
 ## Summary
 
@@ -23,9 +23,9 @@ Mapped at commit `304f647da` (branch `t3/atrament-rs-platforms`).
 | [raster](#raster) | 59 | 59 | 0 | 0 |
 | [layout](#layout) | 40 | 40 | 0 | 0 |
 | [text](#text) | 93 | 93 | 0 | 0 |
-| [gpu](#gpu) | 52 | 11 | 0 | 41 |
-| [ui](#ui) | 217 | 167 | 5 | 45 |
-| [freedesktop](#freedesktop) | 80 | 18 | 11 | 51 |
+| [gpu](#gpu) | 52 | 24 | 0 | 28 |
+| [ui](#ui) | 217 | 210 | 1 | 6 |
+| [freedesktop](#freedesktop) | 80 | 18 | 12 | 50 |
 | [wayland](#wayland) | 33 | 1 | 11 | 21 |
 | [x11](#x11) | 22 | 0 | 4 | 18 |
 | [web](#web) | 36 | 0 | 0 | 36 |
@@ -35,10 +35,10 @@ Mapped at commit `304f647da` (branch `t3/atrament-rs-platforms`).
 | [qtloop](#qtloop) | 6 | 0 | 0 | 6 |
 | [editor](#editor) | 324 | 0 | 0 | 324 |
 | [views](#views) | 425 | 0 | 0 | 425 |
-| *framework (base … ui) without the WebGL2 renderer and the GPU hook* | *490* | *423* | *5* | *62* |
-| **all** | **1595** | **442** | **31** | **1122** |
+| *framework (base … ui) without the WebGL2 renderer and the GPU hook* | *490* | *479* | *1* | *10* |
+| **all** | **1595** | **498** | **28** | **1069** |
 
-The framework (base, scene, raster, layout, text, gpu, ui) is meant to be ported whole; its *not ported* rows are the work left (`gpu`'s include the WebGL2 renderer and the GPU hook of the platforms still to come). The other directories are the C++'s own platforms, the Qt host and the app built on Atrament: replaced (winit, AccessKit), not yet in Rust (wave 3/4) or Phase 9.
+The framework (base, scene, raster, layout, text, gpu, ui) is meant to be ported whole. Its 10 *not ported* rows outside the WebGL2 renderer and the GPU hook (the platforms still to come) are each not portable by design, for the reason in its row: the C++ arena's `Fn` (base), three features of wgpu-native's and the browser's that wgpu has otherwise (gpu), the frame arena, a re-entrant draw the borrow rules prevent, and four of the thread-safe task queue the Rust platforms do not share (ui). The other directories are the C++'s own platforms, the Qt host and the app built on Atrament: replaced (winit, AccessKit), not yet in Rust (wave 3/4) or Phase 9.
 
 ## base
 
@@ -60,7 +60,7 @@ The framework (base, scene, raster, layout, text, gpu, ui) is meant to be ported
 | `arenaDestructorsNewestFirst` | `atrament-base/tests/base.rs::arena_boxes_run_their_destructors` | ported | Adapted: Rust has no destructor list (ownership/`ArenaBox` drop replaces it), so it checks that ArenaBoxes drop in ownership order (3, 1, 2). Newest-first order and "the arena's destructor runs what is left" are not asserted because they do not apply |
 | `arenaLargeAllocation` | `atrament-base/tests/base.rs::arena_large_allocation` | ported |  |
 | `arenaVector` | `atrament-base/tests/base.rs::arena_vector` | ported | The `Arena::current() == nullptr` check and the heap fallback with no current arena are left out: Rust has no thread-local current arena (the arena is passed explicitly) |
-| `fnCallsInArena` | — | not ported | No `Fn<>` type in atrament-base: Rust closures (or `ArenaBox<dyn Fn>`) replace the C++ arena-backed callable, so there is nothing to test (captures, empty `Fn`, copies sharing the target) |
+| `fnCallsInArena` | — | not ported | Not portable by design: `base/function.h`'s `Fn<>` is a callable whose captures live in the frame arena, with no heap allocation per listener. Rust has no such type: listeners are `Rc<dyn Fn>` (GPUI's) and an arena value is an `ArenaBox`, so the captures, an empty `Fn` and copies sharing one target are the language's own closures, with nothing of Atrament's to test |
 | `coverageFullPixels` | `atrament-base/tests/base.rs::coverage_full_pixels` | ported |  |
 | `coverageHalfPixel` | `atrament-base/tests/base.rs::coverage_half_pixel` | ported |  |
 | `coverageCircleArea` | `atrament-base/tests/base.rs::coverage_circle_area` | ported |  |
@@ -400,7 +400,7 @@ The framework (base, scene, raster, layout, text, gpu, ui) is meant to be ported
 | `subscriptLowered` | `atrament-text/tests/shift.rs::subscript_lowered` | ported |  |
 | `lineGrowsToHoldTheShift` | `atrament-text/tests/shift.rs::line_grows_to_hold_the_shift` | ported |  |
 | `glyphRectsFollow` | `atrament-text/tests/shift.rs::glyph_rects_follow` | ported |  |
-| `cacheAndRewrap` | `atrament-text/tests/shift.rs::cache_and_rewrap` | ported | Rewrapping goes through `rewrap_paragraph`, not `TextSystem::layout`. Leaves out the cache-identity checks: another shift gives another layout, the same runs give the cached one. The reason given ("TextSystem not ported yet") is stale: `src/system.rs` has `TextSystem`, and its key hashes `baseline_shift`. No Rust test checks that key. |
+| `cacheAndRewrap` | `atrament-text/tests/shift.rs::cache_and_rewrap` | ported | Through `TextSystem::layout`, as the C++: another baseline shift gives another layout, the same runs the cached one (`Arc::ptr_eq`), and the narrower wrap goes through the cache's rewrap with the shifted glyphs raised on every line. |
 | `malformedShift` | `atrament-text/tests/shift.rs::malformed_shift` | ported |  |
 
 ### Rust tests without a C++ test
@@ -416,9 +416,9 @@ The framework (base, scene, raster, layout, text, gpu, ui) is meant to be ported
 
 ### tst_atrament_gpu.cpp
 
-`tests/atrament/gpu/tst_atrament_gpu.cpp` — 21 functions: 11 ported, 0 covered by, 10 not ported.
+`tests/atrament/gpu/tst_atrament_gpu.cpp` — 21 functions: 18 ported, 0 covered by, 3 not ported.
 
-All the single-scene cases (gpucases.h) are dumped by `rust/crates/atrament-raster/oracle/dump.cpp` into `atrament-raster/tests/goldens/` (17 scenes, listed in `tolerances.txt`: quads, quads-1, borders, gradients, shadows, shadows-1, monochrome-sprites, color-sprites, pictures, paths, underlines, the 5 masks rows, opaque-background-and-order). Each comes with the C++ CPU renderer's PNG and gpucases' tolerance. `atrament-gpu/tests/goldens.rs::gpu_cases_match_the_cpu_renderer` draws every one with the wgpu renderer (a new renderer and builder for each scene, like the C++ `compare()`), reads it back and checks it with the same tolerance, allowed count and limit. It does not use the `-damage` variants, and neither does the C++ GPU test: those are checked by the CPU renderer in `atrament-raster/tests/goldens.rs`. With no adapter the Rust test prints a message and passes, where the C++ test skips. The multi-frame framecases.h cases have no Rust test, even though the renderer has the code for them (`RenderStats`, the `PageMirror` dirty and whole copies, `PictureMirror`, the `opacity` argument, the builder's path-atlas cache).
+All the single-scene cases (gpucases.h) are dumped by `rust/crates/atrament-raster/oracle/dump.cpp` into `atrament-raster/tests/goldens/` (17 scenes, listed in `tolerances.txt`: quads, quads-1, borders, gradients, shadows, shadows-1, monochrome-sprites, color-sprites, pictures, paths, underlines, the 5 masks rows, opaque-background-and-order). Each comes with the C++ CPU renderer's PNG and gpucases' tolerance. `atrament-gpu/tests/goldens.rs::gpu_cases_match_the_cpu_renderer` draws every one with the wgpu renderer (a new renderer and builder for each scene, like the C++ `compare()`), reads it back and checks it with the same tolerance, allowed count and limit. It does not use the `-damage` variants, and neither does the C++ GPU test: those are checked by the CPU renderer in `atrament-raster/tests/goldens.rs`. With no adapter the Rust test prints a message and passes, where the C++ test skips. The multi-frame framecases.h cases are in `atrament-gpu/tests/frames.rs`: one renderer and builder kept across frames, every frame read back and checked against the CPU renderer within the C++ tolerances, and `RenderStats` (uploaded bytes, textures) as the C++ checks them; the gpucases.h helpers are in `atrament-gpu/tests/support/mod.rs`. wgpu finds lavapipe only with the Vulkan loader on the library path: `LD_LIBRARY_PATH=$(nix build 'nixpkgs#vulkan-loader^out' --no-link --print-out-paths)/lib VK_ICD_FILENAMES=/run/opengl-driver/share/vulkan/icd.d/lvp_icd.x86_64.json cargo test -p atrament-gpu` (without it the GPU tests say "no GPU adapter" and pass).
 
 | C++ test | Rust counterpart | Status | Reason / note |
 |---|---|---|---|
@@ -433,31 +433,31 @@ All the single-scene cases (gpucases.h) are dumped by `rust/crates/atrament-rast
 | `underlines` | `atrament-gpu/tests/goldens.rs::gpu_cases_match_the_cpu_renderer` | ported |  |
 | `masks` | `atrament-gpu/tests/goldens.rs::gpu_cases_match_the_cpu_renderer` | ported | All 5 data rows (masks-fractional, -whole-pixels, -thin, -outside, -empty) |
 | `opaqueBackgroundAndOrder` | `atrament-gpu/tests/goldens.rs::gpu_cases_match_the_cpu_renderer` | ported |  |
-| `atlasChangesReachTheGpu` | — | not ported | No multi-frame test: goldens.rs draws each scene once with a new renderer, so changes to atlas pages between frames (dirty rectangle, new page, a collected page that is filled again) and `uploaded_bytes > 0` are never checked. The code exists (`PageMirror` in renderer.rs) |
-| `oneTexelWideChange` | — | not ported | No test checks that only the dirty rectangle is uploaded (`RenderStats::uploaded_bytes == dirty w×h`). `upload_dirty` exists in renderer.rs |
-| `picturesUploadedOnce` | — | not ported | No test checks the picture-texture caching (bytes uploaded once, `textures == 1`, nothing on the second frame). `sync_pictures` / `PictureMirror` exist |
-| `opacity` | — | not ported | `GpuRenderer::render` takes `opacity`, but goldens.rs always passes 1.0, so a faded frame is never compared with the CPU's halved frame |
-| `atlasSharedByTwoRenderers` | — | not ported | No test with two renderers on one atlas (the `clean_revision` check that forces a whole-page copy, `uploaded_bytes == 64×64`). `PageMirror::needs_whole` exists |
-| `pathTilesCached` | — | not ported | No test checks that a redrawn path keeps its tile in the builder's path atlas (second frame uploads 0). The cache exists in frame.rs |
-| `offscreenTargetKeepsTheLastFrame` | — | not ported | `Offscreen` exists and goldens.rs uses it, but only for one frame per target. No test draws two frames into one target and checks that it holds the second |
-| `anInvalidFrameIsNeverSubmitted` | — | not ported | The feature is not in the Rust crate: `GpuRenderer` has no valid/invalid state and does not guard a frame the GPU rejects (wgpu's validation errors go to its uncaptured-error handler). A webgpu.h/wgpu-native-specific protection |
-| `aCanvasOutsideTheBrowser` | — | not ported | The feature is not in the Rust crate: atrament-gpu creates no surfaces (atrament-winit makes them from a winit window) and has no `NativeSurface::Canvas` |
-| `backendChosenByTheEnvironment` | — | not ported | The feature is not in the Rust crate: `BRULION_WEBGPU_BACKEND` is not read. `GpuContext::headless` takes wgpu's own `WGPU_BACKEND`/`WGPU_ADAPTER_NAME` (`*_from_env`), and no test covers that |
+| `atlasChangesReachTheGpu` | `atrament-gpu/tests/frames.rs::atlas_changes_reach_the_gpu` | ported |  |
+| `oneTexelWideChange` | `atrament-gpu/tests/frames.rs::one_texel_wide_change` | ported |  |
+| `picturesUploadedOnce` | `atrament-gpu/tests/frames.rs::pictures_uploaded_once` | ported |  |
+| `opacity` | `atrament-gpu/tests/frames.rs::opacity` | ported |  |
+| `atlasSharedByTwoRenderers` | `atrament-gpu/tests/frames.rs::atlas_shared_by_two_renderers` | ported |  |
+| `pathTilesCached` | `atrament-gpu/tests/frames.rs::path_tiles_cached` | ported |  |
+| `offscreenTargetKeepsTheLastFrame` | `atrament-gpu/tests/frames.rs::offscreen_target_keeps_the_last_frame` | ported | Leaves out `target.finish()`: Rust's `Offscreen::read` waits for the GPU itself |
+| `anInvalidFrameIsNeverSubmitted` | — | not ported | Not portable by design: a guard against wgpu-native aborting on a rejected submission. `GpuRenderer` has no valid/invalid state and no CPU fallback; in wgpu a frame the GPU rejects goes to the device's uncaptured-error handler (which panics by default) instead of being submitted |
+| `aCanvasOutsideTheBrowser` | — | not ported | Not portable by design: atrament-gpu creates no surfaces and has no `NativeSurface::Canvas`; surfaces come from winit windows in atrament-winit, the browser's canvas on wasm32 included |
+| `backendChosenByTheEnvironment` | — | not ported | Not portable by design: `BRULION_WEBGPU_BACKEND` is the C++'s choice for wgpu-native. `GpuContext::headless` takes wgpu's own `WGPU_BACKEND`/`WGPU_ADAPTER_NAME` (`*_from_env`), which wgpu tests itself |
 
 ### tst_atrament_gpuframe.cpp
 
-`tests/atrament/gpu/tst_atrament_gpuframe.cpp` — 6 functions: 0 ported, 0 covered by, 6 not ported.
+`tests/atrament/gpu/tst_atrament_gpuframe.cpp` — 6 functions: 6 ported, 0 covered by, 0 not ported.
 
-`GpuFrameBuilder` (with batching through `joinable`/`overlaps`, the path atlas keyed by fill rule) is in `rust/crates/atrament-gpu/src/frame.rs`, but atrament-gpu has no `#[test]` in src and no test that looks at a `GpuFrame`'s batches or instances. The GPU goldens compare pixels only. Their scenes, opaque-background-and-order in particular, would catch a batch drawn out of order, but not how many batches there are or how they are laid out.
+`GpuFrameBuilder` (with batching through `joinable`/`overlaps`, the path atlas keyed by fill rule) is in `rust/crates/atrament-gpu/src/frame.rs`; `atrament-gpu/tests/gpuframe.rs` checks its batches and instances with no GPU needed.
 
 | C++ test | Rust counterpart | Status | Reason / note |
 |---|---|---|---|
-| `rowsOfTextMakeTwoBatches` | — | not ported | No Rust test of the batches (kinds, counts 10/40, `primitives == 50`) |
-| `aPathsFillRuleIsItsOwnTile` | — | not ported | No Rust test of the path atlas's tile count per fill rule (the key includes the fill rule in frame.rs) |
-| `overlappingPrimitivesKeepTheirOrder` | — | not ported | No Rust test of the batch kinds' order. The pixel goldens (`atrament-gpu/tests/goldens.rs`) catch wrong order only indirectly |
-| `aPrimitiveJoinsPastWhatItDoesNotTouch` | — | not ported | No Rust test of a batch joined past primitives it does not touch (counts 2/1) |
-| `differentTexturesStayApart` | — | not ported | No Rust test of one batch per atlas page |
-| `instancesFollowTheirBatches` | — | not ported | No Rust test of batch offsets/strides or of where instances sit in `GpuFrame::instances` |
+| `rowsOfTextMakeTwoBatches` | `atrament-gpu/tests/gpuframe.rs::rows_of_text_make_two_batches` | ported |  |
+| `aPathsFillRuleIsItsOwnTile` | `atrament-gpu/tests/gpuframe.rs::a_paths_fill_rule_is_its_own_tile` | ported |  |
+| `overlappingPrimitivesKeepTheirOrder` | `atrament-gpu/tests/gpuframe.rs::overlapping_primitives_keep_their_order` | ported |  |
+| `aPrimitiveJoinsPastWhatItDoesNotTouch` | `atrament-gpu/tests/gpuframe.rs::a_primitive_joins_past_what_it_does_not_touch` | ported |  |
+| `differentTexturesStayApart` | `atrament-gpu/tests/gpuframe.rs::different_textures_stay_apart` | ported |  |
+| `instancesFollowTheirBatches` | `atrament-gpu/tests/gpuframe.rs::instances_follow_their_batches` | ported |  |
 
 ### tst_atrament_gpupresenter.cpp
 
@@ -553,7 +553,7 @@ The web platform's WebGL2 renderer (OpenGL ES 3.0 through EGL). Its scene cases 
 
 ### tst_atrament_controls.cpp
 
-`tests/atrament/ui/tst_atrament_controls.cpp` — 20 functions: 14 ported, 1 covered by, 5 not ported.
+`tests/atrament/ui/tst_atrament_controls.cpp` — 20 functions: 20 ported, 0 covered by, 0 not ported.
 
 | C++ test | Rust counterpart | Status | Reason / note |
 |---|---|---|---|
@@ -561,7 +561,7 @@ The web platform's WebGL2 renderer (OpenGL ES 3.0 through EGL). Its scene cases 
 | `switchShowsItsStateBeyondColour` | `atrament-ui/tests/controls.rs::switch_shows_its_state_beyond_colour` | ported | The check's position inside the "on" knob is not asserted, nor the knob leaving its off end. |
 | `switchWithADescription` | `atrament-ui/tests/controls.rs::switch_with_a_description` | ported | Leaves out the check that the track sits on the middle of the row. |
 | `segmentedPicks` | `atrament-ui/tests/controls.rs::segmented_picks` | ported |  |
-| `segmentIcons` | — | not ported | `segmented()` in src/controls.rs takes the `icon: Option<&dyn Fn(usize) -> Option<AnyElement>>` argument, but every Rust caller (controls.rs, gallery.rs) passes `None`. No test checks an icon before its word, a segment without an icon, or a click on an icon picking its segment. |
+| `segmentIcons` | `atrament-ui/tests/controls.rs::segment_icons` | ported |  |
 | `checkBoxToggles` | `atrament-ui/tests/controls.rs::check_box_toggles` | ported | Leaves out the box's frame in the off colour while unchecked (none once checked) and the check mark (a white path wider than tall). |
 | `sliderPressDragAndKeys` | `atrament-ui/tests/controls.rs::slider_press_drag_and_keys` | ported | The key steps start from another value. The second press-at-0.99-then-drag-past-the-end sequence and the plain `down` key are left out. |
 | `sliderForScreenReaders` | `atrament-ui/tests/controls.rs::slider_for_screen_readers` | ported |  |
@@ -572,11 +572,11 @@ The web platform's WebGL2 renderer (OpenGL ES 3.0 through EGL). Its scene cases 
 | `sliderShares` | `atrament-ui/tests/controls.rs::pure_functions` | ported | Leaves out the case `slider_share(6, 2, 10) == 0.5` (a range not starting at 0). |
 | `spinnerStandsStillWithReducedMotion` | `atrament-ui/tests/controls.rs::spinner_stands_still_with_reduced_motion` | ported | Leaves out the third still frame (+517 ms) and the bottom pixel being only the faint ring. |
 | `titleBarMovesAndMaximizes` | `atrament-ui/tests/controls.rs::title_bar_moves_maximizes_and_closes` | ported | A press moves the window, a double click maximizes it, and the "Restore" button appears. Left out: a second double click restoring the window (and "Maximize" coming back), and the bar's Group node and its bounds. |
-| `titleBarButtonsWhereThePlatformPutsThem` | — | not ported | `title_bar()` takes `TitleBarButtons` (leading/trailing), and `TestWindow.state().title_bar_buttons` exists, but no Rust test sets a layout other than the default. Untested: close alone on the right, close and minimize on the left with maximize on the right, the padding, gap and size from `ControlLook`, and minimize and maximize clicks never moving the window. Only the default order and a close/minimize click not moving the window are checked, in `title_bar_moves_maximizes_and_closes`. |
-| `windowEdgesResize` | `atrament-ui/tests/controls.rs::title_bar_moves_maximizes_and_closes` | covered by | That test presses only 2 of the 11 edges and corners (Right and TopLeft). It does not check the press at 6.5 px inside the edge (the content's, no resize), nor that no edge press moves the window. |
-| `titleBarGlyphsDrawn` | — | not ported | `paint_title_glyph` exists (minimize line, maximize square, two restore squares, close cross), but no test checks the ink at the points the C++ test samples. |
-| `longTitleLeavesTheButtons` | — | not ported | The title is `line_clamp(1)` + `min_w_0`, but no test sets a title too long for the bar and checks that the buttons stay in place, the close button's right edge is at width − padding, and no title ink falls in the gap. |
-| `rowsATouchTargetOnTouch` | — | not ported | `ControlLook.touch` and `toggle_row_height` (28 px, or 44 on touch) exist in src/controls.rs, but no test builds a switch and a check box with `touch: true` and checks their row heights. |
+| `titleBarButtonsWhereThePlatformPutsThem` | `atrament-ui/tests/controls.rs::title_bar_buttons_where_the_platform_puts_them` | ported |  |
+| `windowEdgesResize` | `atrament-ui/tests/controls.rs::window_edges_resize` | ported | All 11 edges and corners, the press 6.5 px inside that is the content's, and no edge press moving the window. |
+| `titleBarGlyphsDrawn` | `atrament-ui/tests/controls.rs::title_bar_glyphs_drawn` | ported |  |
+| `longTitleLeavesTheButtons` | `atrament-ui/tests/controls.rs::long_title_leaves_the_buttons` | ported |  |
+| `rowsATouchTargetOnTouch` | `atrament-ui/tests/controls.rs::rows_a_touch_target_on_touch` | ported |  |
 
 ### tst_atrament_drag.cpp
 
@@ -594,14 +594,14 @@ The web platform's WebGL2 renderer (OpenGL ES 3.0 through EGL). Its scene cases 
 
 ### tst_atrament_frametiming.cpp
 
-`tests/atrament/ui/tst_atrament_frametiming.cpp` — 4 functions: 0 ported, 0 covered by, 4 not ported.
+`tests/atrament/ui/tst_atrament_frametiming.cpp` — 4 functions: 4 ported, 0 covered by, 0 not ported.
 
 | C++ test | Rust counterpart | Status | Reason / note |
 |---|---|---|---|
-| `nothingWhileTracingIsOff` | — | not ported | The feature is not in the Rust crate: no `FrameTiming`, `FrameTimingCollector`, ring or `set_frame_timing_enabled`. `Window` keeps only the last `FrameStats` (`build_micros`, `present_micros`). |
-| `eachFrameWithItsPhases` | — | not ported | Same: no per-frame timing with phase timestamps (laid out, prepainted, painted, present start/end) and no frame numbers in the record. |
-| `aCollectorSeesOnlyWhatCameAfterIt` | — | not ported | Same: no frame-timing collector. |
-| `theRingKeepsTheLatest` | — | not ported | Same: no frame-timing ring (`kFrameTimingCapacity`). |
+| `nothingWhileTracingIsOff` | `atrament-ui/tests/frametiming.rs::nothing_while_tracing_is_off` | ported | The ring is process-wide, as in the C++ (`src/frametiming.rs`, a port of `ui/frametiming.h`), so the tests run one at a time under a lock and turn tracing off when each ends (the C++ `cleanup()`). |
+| `eachFrameWithItsPhases` | `atrament-ui/tests/frametiming.rs::each_frame_with_its_phases` | ported |  |
+| `aCollectorSeesOnlyWhatCameAfterIt` | `atrament-ui/tests/frametiming.rs::a_collector_sees_only_what_came_after_it` | ported |  |
+| `theRingKeepsTheLatest` | `atrament-ui/tests/frametiming.rs::the_ring_keeps_the_latest` | ported |  |
 
 ### tst_atrament_inline.cpp
 
@@ -626,19 +626,19 @@ The web platform's WebGL2 renderer (OpenGL ES 3.0 through EGL). Its scene cases 
 
 ### tst_atrament_links.cpp
 
-`tests/atrament/ui/tst_atrament_links.cpp` — 5 functions: 0 ported, 0 covered by, 5 not ported.
+`tests/atrament/ui/tst_atrament_links.cpp` — 5 functions: 5 ported, 0 covered by, 0 not ported.
 
 | C++ test | Rust counterpart | Status | Reason / note |
 |---|---|---|---|
-| `clickHoverAndAccessibility` | — (partly `atrament-ui/tests/align.rs::aligned`, `atrament-ui/tests/inline.rs::link_over_an_object`) | not ported | `Text::link` exists. align.rs checks that a click on a link runs it rather than the row's click, that the row's click works beside it, and that a Link node lies over the glyphs. inline.rs checks the pointing hand. Not checked: two links, press on one and release on the other, a finger's tap, a screen reader's Click on the link node, and the underline while hovered. |
-| `linkAcrossALineBreak` | — | not ported | No test wraps a link over two lines and clicks its second part. align.rs's `wrapped_lines_each_aligned` wraps the text but clicks no link. |
-| `linkMenuBeforeTheRows` | — | not ported | The feature exists (`TextLink::on_menu`, `Text::link_with` in `atrament-ui/src/text.rs`). No test checks a right-click or long press on a link opening its menu before the row's. |
-| `hoverComesAndGoes` | — | not ported | The feature exists (`TextLink::on_hover`). No test checks hover on/off order, positions, mouse exit, or that a finger hovers nothing. |
-| `keysAndOtherActionsLeaveLinksAlone` | — | not ported | No test checks that a key leaves a link's hover alone, that a non-Click accessibility action on a link fails, or that a link under `aria_hidden` has no node. |
+| `clickHoverAndAccessibility` | `atrament-ui/tests/links.rs::click_hover_and_accessibility` | ported | The link ranges are byte offsets found in the Polish text. |
+| `linkAcrossALineBreak` | `atrament-ui/tests/links.rs::link_across_a_line_break` | ported |  |
+| `linkMenuBeforeTheRows` | `atrament-ui/tests/links.rs::link_menu_before_the_rows` | ported |  |
+| `hoverComesAndGoes` | `atrament-ui/tests/links.rs::hover_comes_and_goes` | ported |  |
+| `keysAndOtherActionsLeaveLinksAlone` | `atrament-ui/tests/links.rs::keys_and_other_actions_leave_links_alone` | ported |  |
 
 ### tst_atrament_list.cpp
 
-`tests/atrament/ui/tst_atrament_list.cpp` — 19 functions: 13 ported, 0 covered by, 6 not ported.
+`tests/atrament/ui/tst_atrament_list.cpp` — 19 functions: 19 ported, 0 covered by, 0 not ported.
 
 | C++ test | Rust counterpart | Status | Reason / note |
 |---|---|---|---|
@@ -650,17 +650,17 @@ The web platform's WebGL2 renderer (OpenGL ES 3.0 through EGL). Its scene cases 
 | `endOfTheList` | `atrament-ui/tests/list.rs::end_of_the_list` | ported |  |
 | `scrollToEnd` | `atrament-ui/tests/list.rs::scroll_to_end` | ported |  |
 | `newWidthMeasuresAgain` | `atrament-ui/tests/list.rs::new_width_measures_again` | ported |  |
-| `laterFontMeasuresAgain` | — | not ported | Not written yet: `App::add_font_file` (fonts' generation, windows drawn again) and `LayoutEngine::memo_stats` exist. No Rust test opens a list with the fallback font and then adds Literata, to check that the rows in view are measured again (as with the font from the start) while the rows out of view become estimates. |
+| `laterFontMeasuresAgain` | `atrament-ui/tests/list.rs::later_font_measures_again` | ported |  |
 | `scrollToRow` | `atrament-ui/tests/list.rs::scroll_to_row` | ported | All 4 rows (Start, Center, End, Nearest) in a loop. |
-| `scrollToRowPart` | — | not ported | Not written yet: `ListHandle::scroll_to_row_part` exists in src/list.rs. No test checks the part at the top, Nearest with air above or below, a part already in view, or a part resolver that returns none. |
-| `anchorOnAPartOfARow` | — | not ported | Not written yet: `ListHandle::scroll_to_anchor`, `anchor_on_part` and `anchor_into` exist. No test checks the anchor following the row or staying on the part, a scroll meanwhile, or a jump winning over a kept part. |
+| `scrollToRowPart` | `atrament-ui/tests/list.rs::scroll_to_row_part` | ported |  |
+| `anchorOnAPartOfARow` | `atrament-ui/tests/list.rs::anchor_on_a_part_of_a_row` | ported |  |
 | `rowsInsertedInFront` | `atrament-ui/tests/list.rs::rows_inserted_in_front` | ported |  |
 | `fingerDrag` | `atrament-ui/tests/list.rs::finger_drag` | ported |  |
 | `accessibility` | `atrament-ui/tests/list.rs::accessibility` | ported |  |
-| `textStyleReachesMeasuredRows` | — | not ported | `MeasuredList` is `Styled` and pushes its text style in prepaint, but no test compares row heights measured at 12 px against 32 px text. |
-| `headerAndFooter` | `atrament-ui/tests/list.rs::header_and_footer` | ported | Leaves out the last part: an empty list showing both the header and the footer. |
-| `hiddenRowRootHasNoItem` | — | not ported | The list skips the ListItem of a row whose root is `aria_hidden` (src/list.rs, `row.accessibility_hidden()`), but no test checks it. |
-| `rowsKeepTheirLayoutAcrossFrames` | — | not ported | `LayoutEngine` has a memo (`set_memo_enabled`, `set_memo_check`, `memo_stats`; `Window::layout_engine()`), but no test runs the list in a window with the memo against one without it: hits on a refresh or a scroll, misses on a new width, text size or fallback families, scenes equal at scale 2. `atrament-layout/tests/memo.rs` tests the memo only at the layout level. |
+| `textStyleReachesMeasuredRows` | `atrament-ui/tests/list.rs::text_style_reaches_measured_rows` | ported |  |
+| `headerAndFooter` | `atrament-ui/tests/list.rs::header_and_footer` | ported |  |
+| `hiddenRowRootHasNoItem` | `atrament-ui/tests/list.rs::hidden_row_root_has_no_item` | ported |  |
+| `rowsKeepTheirLayoutAcrossFrames` | `atrament-ui/tests/list.rs::rows_keep_their_layout_across_frames` | ported | The scenes at scale 2 are compared primitive by primitive. |
 
 ### tst_atrament_platform_services.cpp
 
@@ -698,22 +698,22 @@ The web platform's WebGL2 renderer (OpenGL ES 3.0 through EGL). Its scene cases 
 
 ### tst_atrament_taskqueue.cpp
 
-`tests/atrament/ui/tst_atrament_taskqueue.cpp` — 8 functions: 0 ported, 2 covered by, 6 not ported.
+`tests/atrament/ui/tst_atrament_taskqueue.cpp` — 8 functions: 4 ported, 0 covered by, 4 not ported.
 
 | C++ test | Rust counterpart | Status | Reason / note |
 |---|---|---|---|
-| `postedInOrder` | — | not ported | There is no shared `TaskQueue` type in Rust. Per GPUI's design, the platform posts `TaskId`s: the winit host (`atrament-winit/src/host.rs` `WinitPlatform`) keeps a `RefCell<VecDeque<TaskId>>` and the test platform its own deque. Neither queue is unit-tested. |
-| `postedDuringARunWaitsForTheNext` | — | not ported | No `TaskQueue`/`run_due`/`until_next` to test. `TestPlatform::run_until_parked` instead runs the tasks a task posts in the same round. |
-| `timersWhenDue` | `atrament-ui/tests/ui.rs::timers_on_the_virtual_clock`, `atrament-ui/tests/ui.rs::a_timer_of_an_entity` | covered by | The test platform's timers fire in order of due time on its clock: 50 ms before 100 ms, and an entity timer due at exactly 500 ms. Tested through `App::set_timeout`, not a queue. |
-| `cancelled` | `atrament-ui/tests/ui.rs::timers_on_the_virtual_clock` | covered by | A dropped timer `Subscription` never fires, and `pending_timers()` is 0. Not checked: a double cancel and the wait being unaffected (no `until_next`). |
-| `cancelledByAnEarlierOne` | — | not ported | No test cancels a later timer from inside an earlier one's callback (both in one clock advance). |
-| `waitUntilTheNext` | — | not ported | No `until_next`. The winit host's `run_due` returns the next timer's `Instant`, untested, and does not round up to whole milliseconds. |
-| `postWakesOnce` | — | not ported | Replaced by the design: `Platform::post` returns nothing. `WinitPlatform::post` sends `UserEvent::Wake` through the `EventLoopProxy` on every post. |
-| `postFromAnotherThread` | — | not ported | Replaced by the design: the Rust queues are single-threaded (`RefCell`). Other threads reach the loop through winit's `EventLoopProxy`/wakers, and no test posts from another thread. |
+| `postedInOrder` | `atrament-ui/tests/taskqueue.rs::posted_in_order` | ported | There is no shared `TaskQueue` type in Rust (GPUI's design: each platform keeps its own queue of task ids), so taskqueue.rs runs on the test platform's queue and virtual clock through `App::post` and `run_until_parked`. |
+| `postedDuringARunWaitsForTheNext` | — | not ported | Not portable by design: no `TaskQueue`, `run_due` or `until_next` to test, and both Rust queues run what a task posts in the same round (`TestPlatform::run_until_parked`, the winit host's private `run_due`, up to 1000 a round). |
+| `timersWhenDue` | `atrament-ui/tests/taskqueue.rs::timers_when_due` | ported | Through `App::set_timeout` on the test platform's clock. |
+| `cancelled` | `atrament-ui/tests/taskqueue.rs::cancelled` | ported | Cancelling is dropping the timer's `Subscription`, so the double cancel has no counterpart, nor the `untilNext` check. |
+| `cancelledByAnEarlierOne` | `atrament-ui/tests/taskqueue.rs::cancelled_by_an_earlier_one` | ported | The 5 ms timer drops the 6 ms timer's subscription within one advance of the clock. |
+| `waitUntilTheNext` | — | not ported | Not portable by design: no `until_next`. The winit host's private `run_due` reads the real `Instant::now()` (no clock a test can move) and returns the next timer's `Instant`, which goes straight into `ControlFlow::WaitUntil`, so the C++'s rounding up to whole milliseconds has no counterpart. |
+| `postWakesOnce` | — | not ported | Not portable by design: `Platform::post` returns nothing, and `WinitPlatform::post` sends `UserEvent::Wake` through the `EventLoopProxy` on every post (winit coalesces the wake-ups). |
+| `postFromAnotherThread` | — | not ported | Not portable by design: the Rust queues are single-threaded (`RefCell`); other threads reach the loop through winit's `EventLoopProxy` and wakers, not through a queue. |
 
 ### tst_atrament_textinput.cpp
 
-`tests/atrament/ui/tst_atrament_textinput.cpp` — 24 functions: 21 ported, 1 covered by, 2 not ported.
+`tests/atrament/ui/tst_atrament_textinput.cpp` — 24 functions: 23 ported, 1 covered by, 0 not ported.
 
 | C++ test | Rust counterpart | Status | Reason / note |
 |---|---|---|---|
@@ -739,12 +739,12 @@ The web platform's WebGL2 renderer (OpenGL ES 3.0 through EGL). Its scene cases 
 | `textLayoutHandle` | `atrament-ui/tests/align.rs::aligned`, `atrament-ui/tests/inline.rs::max_lines_ends_with_an_ellipsis` | covered by | `aligned` checks `TextLayoutHandle::bounds()` and `offset_at` (0 at the ink's left, the end past it) against the drawn text; `max_lines…` reads `handle.layout()`. Not checked: no layout before the first frame, `frame()` equal to the window's frame count, wrapping at 120 px, and `offset_at` at the caret of offset 7. |
 | `caretShapes` | `atrament-ui/tests/textinput.rs::caret_shapes` | ported | Left out: the block's left = bar's left + 0.5, the block's pixel tinted by the caret's colour, the underline below the block's middle, and the bar blinking again after `set_caret(Bar, true)`. Instead it checks that a steady caret stays visible. |
 | `readOnlyField` | `atrament-ui/tests/textinput.rs::read_only_field` | ported | Left out: the owner's `replace` still going in while read-only, and becoming editable again (the input handler back, typing works). It adds a check that Ctrl+C copies. |
-| `inlineObjectsAreOneUnit` | — | not ported | Not written yet: TextInput treats inline objects in the styler's spans as one unit for the caret (src/textinput.rs). No test sets a styler with an object and checks →/←, Shift+→, Backspace and Delete over it. |
-| `inlineObjectsTakeTheirPresses` | — | not ported | The feature is missing: Rust's `InlineObject` (src/text.rs) has only `size` and `paint`, with no `on_click` or `on_long_press`, so an object in a field cannot take its clicks, right clicks, taps or long presses. |
+| `inlineObjectsAreOneUnit` | `atrament-ui/tests/textinput.rs::inline_objects_are_one_unit` | ported | Offsets in bytes (the object spans 2..11, the end is 13). |
+| `inlineObjectsTakeTheirPresses` | `atrament-ui/tests/textinput.rs::inline_objects_take_their_presses` | ported | With the feature ported: `InlineObject::on_click` / `on_long_press` and `TextInput`'s object listeners (`textinput.cpp`'s `registerObjectListeners`). |
 
 ### tst_atrament_touch.cpp
 
-`tests/atrament/ui/tst_atrament_touch.cpp` — 22 functions: 17 ported, 0 covered by, 5 not ported.
+`tests/atrament/ui/tst_atrament_touch.cpp` — 22 functions: 22 ported, 0 covered by, 0 not ported.
 
 | C++ test | Rust counterpart | Status | Reason / note |
 |---|---|---|---|
@@ -756,24 +756,24 @@ The web platform's WebGL2 renderer (OpenGL ES 3.0 through EGL). Its scene cases 
 | `edgeStopsAFling` | `atrament-ui/tests/touch.rs::edge_stops_a_fling` | ported | Leaves out the re-check of the offset 500 ms after the stop. |
 | `reducedMotionEndsTheFling` | `atrament-ui/tests/touch.rs::reduced_motion_ends_the_fling` | ported | Leaves out the touch trace (FlingEnd with 1 frame) and clicks == 0. |
 | `flingLimitsFromThePlatform` | `atrament-ui/tests/touch.rs::fling_limits_from_the_platform` | ported | The platform's `fling_limits()` getter is not asserted. |
-| `galleryLongListFlings` | — | not ported | Not written yet: the Rust gallery (src/gallery.rs: `section`, `long_list` with a `uniform_list`) exists, but `tests/gallery.rs` only compares its frames to the C++ goldens. No test flings the long list in section 2, or checks that a drag under it does not fling. |
+| `galleryLongListFlings` | `atrament-ui/tests/touch.rs::gallery_long_list_flings` | ported | With the shared test fonts (Inter regular and bold, Brulion Emoji), not the C++'s Inter alone. |
 | `pinchEndsAFling` | `atrament-ui/tests/touch.rs::pinch_reaches_the_element_and_ends_a_fling` | ported | Also checks that the pinch's scale reaches the element. |
 | `scrollIsNoClick` | `atrament-ui/tests/touch.rs::scroll_is_no_click` | ported |  |
 | `tapsClick` | `atrament-ui/tests/touch.rs::taps_click` | ported |  |
 | `elementsLongPress` | `atrament-ui/tests/touch.rs::elements_long_press` | ported |  |
 | `sidewaysDragIsTheElements` | `atrament-ui/tests/touch.rs::sideways_drag_is_the_elements` | ported |  |
 | `nestedContainers` | `atrament-ui/tests/touch.rs::nested_containers` | ported |  |
-| `longPressInFieldSelects` | — | not ported | Not written yet: TextInput and touch scrolling both exist, but touch.rs has no form with a field. No test checks a finger held on a field focusing it, the input handler's selection staying while the finger moves, or a long press below the field still scrolling. |
-| `dragOverFieldDoesNotFocusIt` | — | not ported | Not written yet, for the same reason: no touch test with a TextInput. No test checks that a scroll starting on a field neither focuses it nor moves its caret, or that a tap does focus it. |
+| `longPressInFieldSelects` | `atrament-ui/tests/touch.rs::long_press_in_field_selects` | ported | The selection "Zażółć" is bytes 0..10 (UTF-16 0..6). |
+| `dragOverFieldDoesNotFocusIt` | `atrament-ui/tests/touch.rs::drag_over_field_does_not_focus_it` | ported |  |
 | `mouseDoesNotScroll` | `atrament-ui/tests/touch.rs::mouse_does_not_scroll` | ported |  |
 | `penScrolls` | `atrament-ui/tests/touch.rs::pen_scrolls` | ported |  |
 | `cancelledTouch` | `atrament-ui/tests/touch.rs::cancelled_touch` | ported |  |
-| `uniformListRevealsFocusedField` | — | not ported | Not written yet: the uniform list keeps its focused row outside the drawn range (src/list.rs "The focused row stays in the frame"). No test focuses a field in a `uniform_list` row, shrinks the window (an on-screen keyboard), scrolls it away, types, or blurs it. `textinput.rs::caret_stays_in_view` covers the scroll into view only in a plain scrolling div. |
-| `scrollOnlyPress` | — | not ported | Not written yet: `MouseDownEvent::scroll_only` exists (src/events.rs, src/touch.rs) along with `Window::touch_active`. No test checks that a scroll-only press gives no press look or click, scrolls 1:1 past the slop and flings, lets a sideways drag go, and never focuses a field. |
+| `uniformListRevealsFocusedField` | `atrament-ui/tests/touch.rs::uniform_list_reveals_focused_field` | ported | The C++ length of 15 UTF-16 units is checked as 15 characters and 16 bytes. |
+| `scrollOnlyPress` | `atrament-ui/tests/touch.rs::scroll_only_press` | ported |  |
 
 ### tst_atrament_ui.cpp
 
-`tests/atrament/ui/tst_atrament_ui.cpp` — 45 functions: 36 ported, 0 covered by, 9 not ported.
+`tests/atrament/ui/tst_atrament_ui.cpp` — 45 functions: 43 ported, 0 covered by, 2 not ported.
 
 | C++ test | Rust counterpart | Status | Reason / note |
 |---|---|---|---|
@@ -801,7 +801,7 @@ The web platform's WebGL2 renderer (OpenGL ES 3.0 through EGL). Its scene cases 
 | `captureSeesKeysFirst` | `atrament-ui/tests/ui.rs::capture_sees_keys_first` | ported |  |
 | `siblingsKeepTheirKeys` | `atrament-ui/tests/ui.rs::siblings_keep_their_keys` | ported | The 4 data rows run as a loop. |
 | `contextAroundTheFocus` | `atrament-ui/tests/ui.rs::context_around_the_focus` | ported |  |
-| `fontsAddedDrawTheNextFrame` | — | not ported | `App::add_font_file` exists and refreshes every window when the font collection's generation changes (`atrament-ui/src/app.rs`). It takes a path only, with no `addFonts` of byte buffers. No test checks that every window asks for a frame, the fallback glyph replacing `.notdef`, or that a duplicate font or bytes that are no font ask for nothing. `ui.rs::colour_glyphs_drawn_in_colour` calls `add_font_file`, but only before the window opens. |
+| `fontsAddedDrawTheNextFrame` | `atrament-ui/tests/ui.rs::fonts_added_draw_the_next_frame` | ported | With `App::add_fonts(&[FontSource])` ported (`App::addFonts`: windows drawn again only when the fonts' generation changes); `add_font_file` goes through it. |
 | `opacityFadesItsBoxOnly` | `atrament-ui/tests/ui.rs::opacity_fades_its_box_only` | ported |  |
 | `inputHandlerTyping` | `atrament-ui/tests/ui.rs::input_handler_typing` | ported |  |
 | `wheelScrolls` | `atrament-ui/tests/ui.rs::wheel_scrolls` | ported | It also checks that a wheel at the end is not taken. |
@@ -809,36 +809,36 @@ The web platform's WebGL2 renderer (OpenGL ES 3.0 through EGL). Its scene cases 
 | `textWrapsInNarrowColumn` | `atrament-ui/tests/ui.rs::text_wraps_in_a_narrow_column` | ported |  |
 | `scaleFactorDoublesPixels` | `atrament-ui/tests/ui.rs::scale_factor_doubles_pixels` | ported |  |
 | `elementStateFollowsElement` | `atrament-ui/tests/ui.rs::element_state_follows_the_element` | ported |  |
-| `steadyFrameAllocatesNothingNew` | — | not ported | The Rust window has no frame arena: `FrameStats` (`atrament-ui/src/window.rs`) has no `arena_bytes`. accessibility.rs's header says the same. |
+| `steadyFrameAllocatesNothingNew` | — | not ported | Not portable by design: the Rust window has no frame arena (elements are owned and dropped, GPUI's), so `FrameStats` (`atrament-ui/src/window.rs`) has no `arena_bytes` to compare. accessibility.rs's header says the same. |
 | `imageFit` | `atrament-ui/tests/platform_services.rs::image_fit` | ported | Ported into platform_services.rs. |
 | `appearanceDrawsAFrame` | `atrament-ui/tests/ui.rs::appearance_draws_a_frame` | ported | Left out: `Appearance{}` equal to all-false with text scale 1, the four one-field inequalities, and a window opened on a dark system being dark from its first frame. |
 | `safeAreaReachesViews` | `atrament-ui/tests/ui.rs::safe_area_reaches_views` | ported | Left out: the `safe_area()` getter checks, the reset to no insets, and a window opened under the bars being padded from its first frame. |
 | `shareGoesToThePlatform` | `atrament-ui/tests/ui.rs::share_goes_to_the_platform` | ported |  |
-| `platformDefaultsChangeNothing` | — | not ported | The defaults exist in `atrament-ui/src/platform.rs`: `share` → false, `fling_limits` 50/8000, window `appearance`/`safe_area`. No test asserts them. `platform_services.rs::none_by_default` (with its `BarePlatform`) checks only the decoder, picker, media and URL defaults. |
+| `platformDefaultsChangeNothing` | `atrament-ui/tests/ui.rs::platform_defaults_change_nothing` | ported |  |
 | `damageOfAFrame` | `atrament-ui/tests/ui.rs::damage_of_a_frame` | ported | A different scenario at scale 1: the first frame has no damage, then a hover gives the button's rectangle. Left out: an unchanged refresh giving empty damage, resize and scale changes giving none, and damage in device pixels at scale 2. |
-| `cursorFollowsAFrameUnderAStillPointer` | — | not ported | The feature exists: `Window::draw` calls `update_cursor()` (`atrament-ui/src/window.rs`). No test changes the element under a pointer that has not moved. |
-| `noFrameInsideTheAccessibilityCall` | — | not ported | Replaced by the design. `TestPlatform`'s `on_accessibility_changed` gets only `&AccessibilityTree`, and the window is mutably borrowed during `accessibility_changed`. Rust's borrow rules make a re-entrant draw impossible, so there is nothing to test. |
-| `pinchToTheElementUnderItsCenter` | — (partly `atrament-ui/tests/touch.rs::pinch_reaches_the_element_and_ends_a_fling`) | not ported | `on_pinch` and its dispatch exist. touch.rs checks only that a pinch reaches one element (and ends a fling). Not checked: innermost-first bubbling to the outer box, phases, `stop_propagation` keeping it from the outer box, nobody hearing it outside. |
-| `fingersPinchingLeaveNoHover` | — | not ported | The feature exists: after a non-mouse pinch, `Window::dispatch_input` sends a `MouseExit` (`atrament-ui/src/window.rs`). No test checks the hover after a finger pinch against a touchpad pinch. |
-| `wheelTakenOnlyWhenUsed` | — (partly `atrament-ui/tests/ui.rs::wheel_scrolls`) | not ported | `wheel_scrolls` checks that a scrolled wheel is taken and one at the end is not. Not checked: a wheel over a hitbox that ignores it, a listener's `stop_propagation` making it taken, a pinch nobody stopped, a press over a button being taken. The logic exists in `Window::dispatch_mouse`. |
-| `pressTakenOnlyWhereSomethingTakesIt` | — | not ported | The feature exists (`takes_press` hitboxes; `simulate_mouse_down` returns bool). No Rust test asserts the bool of a press over hover-only, cursor-only, click, mouse-down or empty places. |
+| `cursorFollowsAFrameUnderAStillPointer` | `atrament-ui/tests/ui.rs::cursor_follows_a_frame_under_a_still_pointer` | ported |  |
+| `noFrameInsideTheAccessibilityCall` | — | not ported | Not portable by design: `PlatformWindow::accessibility_changed` runs inside `&mut Window`, and `TestPlatform`'s `on_accessibility_changed` gets only `&AccessibilityTree`, so the borrow rules make a draw inside the call impossible (the C++'s `drawing` guard is kept anyway). |
+| `pinchToTheElementUnderItsCenter` | `atrament-ui/tests/ui.rs::pinch_to_the_element_under_its_center` | ported |  |
+| `fingersPinchingLeaveNoHover` | `atrament-ui/tests/ui.rs::fingers_pinching_leave_no_hover` | ported |  |
+| `wheelTakenOnlyWhenUsed` | `atrament-ui/tests/ui.rs::wheel_taken_only_when_used` | ported |  |
+| `pressTakenOnlyWhereSomethingTakesIt` | `atrament-ui/tests/ui.rs::press_taken_only_where_something_takes_it` | ported |  |
 
 ### tst_atrament_vectorpaint.cpp
 
-`tests/atrament/ui/tst_atrament_vectorpaint.cpp` — 4 functions: 0 ported, 1 covered by, 3 not ported.
+`tests/atrament/ui/tst_atrament_vectorpaint.cpp` — 4 functions: 4 ported, 0 covered by, 0 not ported.
 
 | C++ test | Rust counterpart | Status | Reason / note |
 |---|---|---|---|
-| `fillAndStrokeInPixels` | — | not ported | `Window::fill_path`/`stroke_path` exist (`atrament-ui/src/window.rs`), but no test paints them through a window: CPU-renderer pixels, a scale-2 transform, dashes, one path primitive per call. Stroke and dash geometry is tested at the scene level in `atrament-scene/tests/vector.rs` (`line_stroke_area_with_caps`, `dashes_and_dots`). |
-| `scaledAndMasked` | — | not ported | No test of a window path at scale 2 cut by a content mask, although the feature exists. |
-| `iconFittedAndReused` | `atrament-scene/tests/vector.rs::outline_cached_per_size` | covered by | Covers the icon fitted and centred in its square and the outline cached per size (`Arc::ptr_eq`). Not checked: `Window::paint_icon` placing it in a 48×30 box, its pixels, and the 2 path primitives with points offset by (29, 20). |
-| `superscriptAndOverline` | — (partly `atrament-text/tests/shift.rs::superscript_raised`) | not ported | Baseline-shifted glyphs are tested at the layout level in atrament-text. `TextStyle::overline` exists (`atrament-ui/src/style.rs`, painted in `window.rs`), but no test checks the overline quad over "ab" or a superscript set through a `Text`'s spans in a window. |
+| `fillAndStrokeInPixels` | `atrament-ui/tests/vectorpaint.rs::fill_and_stroke_in_pixels` | ported |  |
+| `scaledAndMasked` | `atrament-ui/tests/vectorpaint.rs::scaled_and_masked` | ported |  |
+| `iconFittedAndReused` | `atrament-ui/tests/vectorpaint.rs::icon_fitted_and_reused` | ported | The pixels, the 2 path primitives offset by (29, 20), the same outline on the second frame. (`atrament-scene/tests/vector.rs::outline_cached_per_size` checks the cache at the scene level.) |
+| `superscriptAndOverline` | `atrament-ui/tests/vectorpaint.rs::superscript_and_overline` | ported | The UTF-16 ranges 1..2 and 6..8 are byte ranges 1..2 and 8..10 (√ is 3 bytes). |
 
 ### Rust tests without a C++ test
 
 * `atrament-ui/tests/ui.rs::tab_moves_the_focus_in_paint_order` — `focus_next` / `focus_previous` cycle the focus in paint order.
 * `atrament-ui/tests/ui.rs::closing_a_window_releases_its_root` — a window keeps its root view alive; closing it releases the view.
-* `atrament-ui/tests/ui.rs::a_timer_of_an_entity` — `Context::set_timeout` fires at exactly its time (also counted for taskqueue's `timersWhenDue`).
+* `atrament-ui/tests/ui.rs::a_timer_of_an_entity` — `Context::set_timeout` fires at exactly its time (an entity's timer; taskqueue.rs's `timers_when_due` ports `timersWhenDue`).
 * `atrament-ui/tests/ui.rs::colour_glyphs_drawn_in_colour` — COLR glyphs drawn by a window as colour sprites in their own colours.
 * `atrament-ui/tests/drag.rs::an_anchored_menu_is_over_everything_and_kept_in_the_window` — an `anchored()` menu flipped to stay in the window, painted over a later panel, taking the click.
 * `atrament-ui/tests/drag.rs::a_tooltip_after_the_pointer_rests` — `.tooltip()` shown after the pointer rests about 600 ms, not in the accessibility tree, hidden when the pointer leaves or presses.
@@ -925,7 +925,7 @@ The C++ X11 platform speaks IBus's D-Bus protocol directly (`freedesktop/ibus.h`
 
 ### tst_atrament_imeedit.cpp
 
-`tests/atrament/freedesktop/tst_atrament_imeedit.cpp` — 14 functions: 0 ported, 4 covered by, 10 not ported.
+`tests/atrament/freedesktop/tst_atrament_imeedit.cpp` — 14 functions: 0 ported, 5 covered by, 9 not ported.
 
 The C++ Wayland platform applies text-input-v3's batched events itself (`freedesktop/imeedit.h`): UTF-8 offsets against UTF-16 text, delete-surrounding, the surrounding text sent back, and content types. In Rust, winit 0.30 speaks text-input-v3 and delivers only `Ime::{Enabled, Preedit, Commit, Disabled}`. `atrament-winit/src/ime.rs::apply` turns those into `InputHandler` calls. winit 0.30 neither sends the surrounding text nor applies `delete_surrounding_text`. `atrament-winit/tests/sway.rs` asserts this: the autocorrection's "ć" lands after the "w". So those rows cannot be ported until winit supports them. Rust text is UTF-8, so no offset conversion exists.
 
@@ -933,7 +933,7 @@ The C++ Wayland platform applies text-input-v3's batched events itself (`freedes
 |---|---|---|---|
 | `offsets` | — | not ported | UTF-8 bytes ↔ UTF-16 units of text-input-v3. Rust's text and winit's preedit cursor are both UTF-8 bytes, so there is no conversion to test. |
 | `commitAtTheCaret` | `atrament-winit/tests/ime.rs::a_composition_and_its_commit`, `atrament-winit/tests/ime.rs::a_password_asks_for_one` | covered by | `Ime::Commit` inserted at the caret, with the caret after it. The caret is only ever at the end of the text; a commit mid-text is untested. |
-| `commitOverTheSelection` | — | not ported | No Rust test commits over a selection. `Ime::Commit` becomes `replace_text(None, …)`, which replaces the selection. docs/RUST.md says tests/ime.rs has "a commit over a selection", but no such case exists. The nearest test types over a selection with keys: `atrament-ui/tests/textinput.rs::shift_selects_and_typing_replaces`. |
+| `commitOverTheSelection` | `atrament-winit/tests/ime.rs::a_commit_over_a_selection` | covered by | Decoding text-input-v3's commit is winit's. The resulting `Ime::Commit` replaces the selected word, the caret after it; a preedit started over a selection replaces it too, marked from the selection's start. |
 | `preeditMarkedThenCommitted` | `atrament-winit/tests/ime.rs::a_composition_and_its_commit` | covered by | Preedit shown and marked, then withdrawn and committed once, with nothing left marked. winit clears the preedit before the commit, so the stream differs from text-input-v3's single done. |
 | `preeditReplacedByTheNext` | `atrament-winit/tests/ime.rs::a_composition_and_its_commit`, `atrament-winit/tests/ime.rs::a_cursor_inside_the_preedit`, `atrament-winit/tests/ime.rs::withdrawn_and_disabled` | covered by | Ż→żó→żół→żółw, each replacing the last. A cursor inside the preedit. An empty preedit removing it with nothing committed. |
 | `preeditCaretHidden` | `atrament-ui/tests/textinput.rs::composition`, `atrament-ui/tests/ui.rs::input_handler_typing` | covered by | A preedit with no cursor (winit's `Preedit(text, None)`) shown and marked. The caret's place at its end is not asserted. |

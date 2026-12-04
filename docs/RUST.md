@@ -352,8 +352,9 @@ by streams of winit `Ime` events (`tests/ime.rs`: Polish composition, a preedit 
 commit over a selection, the cursor area). Headless weston cannot drive it: weston implements
 `zwp_text_input_v1` while winit speaks `text-input-v3`, and its headless backend has no seat —
 so a compositor-level test waits for a compositor that has both (next wave, with the phones).
-The system clipboard in this host is still the test platform's in-memory one (next wave, with
-the platform services).
+The clipboard and the primary selection in this host are the system's (`src/clipboard.rs`:
+smithay-clipboard on Wayland, x11-clipboard on X11; the app's memory only with no display), and
+`check-services.sh` checks both ways on X11 (xclip) and on a headless sway (wl-clipboard).
 
 **Bidirectional text: unicode-bidi levels under the same layout.** A paragraph with a
 right-to-left character (R, AL, RLE, RLO, RLI) gets UAX #9 levels from
@@ -427,8 +428,8 @@ top-down slots), not in the work.
 | `atrament-ui` | `ui/`: the App and its entities (notify, events, observers, timers, subscriptions), views, the Window (frames, hitboxes, element state, focus handles and traversal, actions and keymaps in key contexts, the input handler, touch gestures and flings, drag and drop, scroll frames, the semantic tree and its diff), `div` (styles, listeners, tooltips, scroll bars), text (spans, links, inline objects), `uniform_list` and measured `list()` with anchors, edge scrolling, `anchored` overlays, `TextInput` (editing, selection, undo grouping, clipboard and primary selection, passwords, the input method), the gallery's controls (switch, check box, segmented choice, slider, title bar, window edges, spinner), the AccessKit tree update, the gallery | 124 (ui 37, list 14, touch 17, scroll bars 10, drag 9, text input 23, controls 10, the gallery 1, 3 inside): the gallery's four sections against the C++ gallery's frames at 1280×800, largest difference 0 (the statistics footer left out) |
 | `atrament-winit` | the desktop host on winit 0.30 and wgpu: the event loop, keys (dead keys, compose, AltGr), the input method (`Ime` → `InputHandler`), AccessKit through `accesskit_winit` 0.34; the gallery and a demo as examples | 9 (IME streams, keystrokes); `check-window.sh` presents the gallery on X11 (Xvfb) and Wayland (headless weston), GPU against CPU largest difference 1; `check-atspi.sh` reads its tree over AT-SPI with pyatspi on a private bus, clicks "Zapisz" and focuses "Szukaj" through it |
 
-Not yet: Windows, Android and the web (the next wave: Phase 8's gate), the system clipboard and
-the platform services (share, open URL, pickers) in the winit host, an input method through a
+Not yet: Windows, Android and the web (the next wave: Phase 8's gate), the platform services
+(share, open URL, pickers) in the winit host, an input method through a
 real compositor (weston has no `text-input-v3`), `Img` and the C++'s accessibility, inline-object,
 alignment and platform-service test files beyond what the ported cases cover. Layout compute alone
 is 7 % over the C++ in cycles (a frame, build and compute, is faster: "The two benchmarks").
