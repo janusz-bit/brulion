@@ -127,9 +127,9 @@ checksum = "fc7eb209b1518d6bb87b283c20095f5228ecda460da70b44f0802523dea6da04"
 
 [[package]]
 name = "android_system_properties"
-version = "0.1.7"
+version = "0.1.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "204ddd8b860c1ff4b89d3cef1d23180caa4d0c34d34c9c2b009bc441ffb94d0f"
+checksum = "ae221649c9976a6f6c56ae1facf410f3ddb33cc661c4b7b61020a912d4237fbc"
 dependencies = [
  "libc",
 ]
@@ -388,6 +388,34 @@ dependencies = [
 ]
 
 [[package]]
+name = "brulion-chat"
+version = "0.36.8"
+dependencies = [
+ "brulion-util",
+ "jiff",
+ "proptest",
+ "regex",
+ "sha2",
+]
+
+[[package]]
+name = "brulion-codefiles"
+version = "0.36.8"
+dependencies = [
+ "brulion-qtjson",
+ "brulion-qurl",
+ "brulion-syntax",
+ "brulion-text",
+ "brulion-text-offsets",
+ "brulion-util",
+ "fancy-regex",
+ "proptest",
+ "sha1",
+ "sha2",
+ "unicode-properties",
+]
+
+[[package]]
 name = "brulion-crypto"
 version = "0.36.8"
 dependencies = [
@@ -437,6 +465,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "brulion-drawing"
+version = "0.36.8"
+dependencies = [
+ "proptest",
+ "rand 0.9.5",
+ "sha2",
+]
+
+[[package]]
 name = "brulion-fsrsfit"
 version = "0.36.8"
 dependencies = [
@@ -452,6 +489,17 @@ dependencies = [
  "brulion-qtjson",
  "proptest",
  "regex",
+]
+
+[[package]]
+name = "brulion-log"
+version = "0.36.8"
+dependencies = [
+ "brulion-util",
+ "jiff",
+ "proptest",
+ "regex",
+ "sha2",
 ]
 
 [[package]]
@@ -472,6 +520,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "brulion-qurl"
+version = "0.36.8"
+dependencies = [
+ "brulion-tailscale",
+ "brulion-util",
+ "unicode-normalization",
+ "unicode-properties",
+]
+
+[[package]]
 name = "brulion-schedule"
 version = "0.36.8"
 dependencies = [
@@ -481,6 +539,15 @@ dependencies = [
  "jiff",
  "proptest",
  "serde_json",
+]
+
+[[package]]
+name = "brulion-secretdrop"
+version = "0.36.8"
+dependencies = [
+ "brulion-log",
+ "brulion-qurl",
+ "brulion-util",
 ]
 
 [[package]]
@@ -558,6 +625,18 @@ dependencies = [
  "getrandom 0.3.4",
  "proptest",
  "regex",
+]
+
+[[package]]
+name = "brulion-webpicture"
+version = "0.36.8"
+dependencies = [
+ "brulion-qurl",
+ "brulion-tailscale",
+ "brulion-util",
+ "proptest",
+ "sha1",
+ "sha2",
 ]
 
 [[package]]
@@ -2434,6 +2513,17 @@ dependencies = [
  "serde",
  "serde_core",
  "zmij",
+]
+
+[[package]]
+name = "sha1"
+version = "0.10.7"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a978451301f4db1d02937a4ab3ccce137717b81826e79b7d49ffe3244a13c3b8"
+dependencies = [
+ "cfg-if",
+ "cpufeatures 0.2.17",
+ "digest",
 ]
 
 [[package]]

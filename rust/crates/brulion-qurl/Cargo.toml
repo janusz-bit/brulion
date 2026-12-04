@@ -1,0 +1,17 @@
+[package]
+name = "brulion-qurl"
+description = "A URL as Qt's QUrl parses, keeps and writes it (qurl.cpp, qurlrecode.cpp, qurlidna.cpp of Qt 6.12): the part the ported modules need"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+brulion-tailscale = { path = "../brulion-tailscale" }
+brulion-util = { workspace = true }
+unicode-normalization = { workspace = true }
+unicode-properties = { workspace = true }
+
+[lints]
+workspace = true

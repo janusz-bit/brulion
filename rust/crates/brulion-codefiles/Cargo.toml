@@ -1,0 +1,26 @@
+[package]
+name = "brulion-codefiles"
+description = "A project's files for the Code mode (src/core/codefiles): the fuzzy matcher, the file index, the project search, the viewer's helpers, mentions, syntax colours"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+brulion-qtjson = { path = "../brulion-qtjson" }
+brulion-qurl = { workspace = true }
+brulion-syntax = { path = "../brulion-syntax" }
+brulion-text = { workspace = true }
+brulion-text-offsets = { path = "../brulion-text-offsets" }
+brulion-util = { workspace = true }
+fancy-regex = { workspace = true }
+sha1 = { workspace = true }
+unicode-properties = { workspace = true }
+
+[dev-dependencies]
+proptest = { workspace = true }
+sha2 = { workspace = true }
+
+[lints]
+workspace = true

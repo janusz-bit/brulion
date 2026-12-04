@@ -1,0 +1,20 @@
+[package]
+name = "brulion-chat"
+description = "Conversations with the AI assistant as pages of the notebook (src/core/chat): messages read, appended byte for byte, frontmatter marks, titles, history"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+brulion-util = { workspace = true }
+jiff = { workspace = true }
+regex = { workspace = true }
+
+[dev-dependencies]
+proptest = { workspace = true }
+sha2 = { workspace = true }
+
+[lints]
+workspace = true

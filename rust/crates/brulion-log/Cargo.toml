@@ -1,0 +1,20 @@
+[package]
+name = "brulion-log"
+description = "Brulion's event log (src/core/log): categories' groups, the line format both ways, redaction of secrets, the logger's ring, repeats, rate limits and rotating files (the files lent by the host)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+brulion-util = { workspace = true }
+jiff = { workspace = true }
+regex = { workspace = true }
+
+[dev-dependencies]
+proptest = { workspace = true }
+sha2 = { workspace = true }
+
+[lints]
+workspace = true
