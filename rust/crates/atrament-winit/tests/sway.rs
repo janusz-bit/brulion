@@ -68,19 +68,22 @@ impl Sway {
             .stderr(log)
             .spawn()
             .expect("sway on PATH (nix shell nixpkgs#sway)");
+        // (Killed and waited for by Drop, the failure below included.)
+        let mut sway = Sway {
+            child,
+            runtime,
+            socket: String::new(),
+        };
         let until = Instant::now() + Duration::from_secs(10);
         loop {
-            let socket = std::fs::read_dir(&runtime).ok().and_then(|d| {
+            let socket = std::fs::read_dir(&sway.runtime).ok().and_then(|d| {
                 d.flatten()
                     .map(|e| e.file_name().to_string_lossy().into_owned())
                     .find(|n| n.starts_with("wayland-") && !n.ends_with(".lock"))
             });
             if let Some(socket) = socket {
-                return Sway {
-                    child,
-                    runtime,
-                    socket,
-                };
+                sway.socket = socket;
+                return sway;
             }
             assert!(Instant::now() < until, "sway did not start");
             std::thread::sleep(Duration::from_millis(50));
