@@ -722,9 +722,12 @@ dependencies = [
  "brulion-text",
  "brulion-text-offsets",
  "brulion-util",
+ "brulion-vault",
  "brulion-webpicture",
+ "flate2",
  "jiff",
  "proptest",
+ "regex",
 ]
 
 [[package]]

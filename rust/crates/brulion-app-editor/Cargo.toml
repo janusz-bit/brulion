@@ -14,13 +14,16 @@ brulion-markdown.workspace = true
 brulion-qt.workspace = true
 brulion-text.workspace = true
 brulion-util.workspace = true
+brulion-vault.workspace = true
 brulion-webpicture.workspace = true
 jiff.workspace = true
+regex.workspace = true
 
 [dev-dependencies]
 brulion-text-offsets = { path = "../brulion-text-offsets" }
 jiff = { workspace = true, features = ["tzdb-bundle-always"] }
 proptest.workspace = true
+flate2.workspace = true
 
 [lints]
 workspace = true
