@@ -9,10 +9,11 @@ publish.workspace = true
 
 [dependencies]
 atrament-base = { path = "../atrament-base" }
+harfrust.workspace = true
+unicode-general-category.workspace = true
 
 [dev-dependencies]
 parley = { version = "0.14", default-features = false, features = ["std"] }
-harfrust = "0.16"
 
 [lints]
 workspace = true
