@@ -17,7 +17,7 @@ use brulion_util::strings::{utf16_cmp, utf16_len};
 use crate::relocate::{shortest_link_target, shortest_tag_target};
 use crate::resolve::{TargetForm, clean_target, is_page_target, note_name_key, path_key};
 use crate::smallsets::PathRc;
-use crate::suggest::{NameRank, RankQuery, rank_name_with};
+use crate::suggest::{NameRank, RankQuery, rank_units};
 use crate::textutil::{
     EXCERPT_LENGTH, compare_names, excerpt_start, fold_query, index_of_token, index_of_word_start,
     line_excerpt, lower, nfc,
@@ -757,65 +757,51 @@ impl VaultIndex {
 
     /// The blocks and pages of other notes carrying a tag that names `path`.
     pub fn tag_references(&self, path: &str) -> Vec<TagReference> {
-        struct Found<'a> {
-            entry: &'a Arc<Entry>,
-            block: Option<usize>,
-            tag: String,
-        }
-        let mut found: Vec<Found<'_>> = Vec::new();
-        for key in self.tag_keys_for(path) {
-            let Some(notes) = self.tag_index.get(&key) else {
+        let keys = self.tag_keys_for(path);
+        // The places found per note (block −1 for the page, the key's index), in the order found:
+        // the notes are put in order once, then each note's places by block (stably: the first
+        // key found for a block is the one listed) — what the C++'s stable sort of all of them by
+        // (note, block) gives, with fewer comparisons of paths.
+        let mut groups: HashMap<*const Entry, NotePlaces<'_>> = HashMap::new();
+        for (k, key) in keys.iter().enumerate() {
+            let Some(notes) = self.tag_index.get(key) else {
                 continue;
             };
-            let mut order: Vec<&PathRc> = Vec::new();
-            notes.for_each(|p, _| order.push(p));
-            for p in order {
+            notes.for_each(|p, _| {
                 if &**p == path {
-                    continue;
+                    return;
                 }
                 let Some(e) = self.entry(p) else {
-                    continue;
+                    return;
                 };
-                if e.page_tags().contains(&key) {
-                    found.push(Found {
-                        entry: e,
-                        block: None,
-                        tag: key.clone(),
-                    });
+                let places = &mut groups.entry(Arc::as_ptr(e)).or_insert((e, Vec::new())).1;
+                if e.page_tags().contains(key) {
+                    places.push((-1, k));
                 }
                 for (i, b) in e.note.blocks.iter().enumerate() {
-                    if b.kind != BlockKind::Frontmatter && b.tags.contains(&key) {
-                        found.push(Found {
-                            entry: e,
-                            block: Some(i),
-                            tag: key.clone(),
-                        });
+                    if b.kind != BlockKind::Frontmatter && b.tags.contains(key) {
+                        places.push((i as i64, k));
                     }
                 }
-            }
-        }
-        // (A stable sort: the first tag found for a block is the one listed.)
-        found.sort_by(|a, b| {
-            if !Arc::ptr_eq(a.entry, b.entry) {
-                return relevance_cmp(a.entry, b.entry);
-            }
-            let ka = a.block.map_or(-1, |x| x as i64);
-            let kb = b.block.map_or(-1, |x| x as i64);
-            ka.cmp(&kb)
-        });
-        let mut out: Vec<TagReference> = Vec::with_capacity(found.len());
-        for f in found {
-            if out
-                .last()
-                .is_some_and(|l: &TagReference| l.path == f.entry.path && l.block == f.block)
-            {
-                continue;
-            }
-            out.push(TagReference {
-                path: f.entry.path.clone(),
-                block: f.block,
-                tag: f.tag,
             });
+        }
+        let mut notes: Vec<NotePlaces<'_>> = groups.into_values().collect();
+        notes.sort_by(|a, b| relevance_cmp(a.0, b.0));
+        let mut out: Vec<TagReference> = Vec::new();
+        for (e, mut places) in notes {
+            places.sort_by_key(|p| p.0);
+            let mut last: Option<i64> = None;
+            for (block, k) in places {
+                if last == Some(block) {
+                    continue;
+                }
+                last = Some(block);
+                out.push(TagReference {
+                    path: e.path.clone(),
+                    block: usize::try_from(block).ok(),
+                    tag: keys[k].clone(),
+                });
+            }
         }
         out
     }
@@ -983,8 +969,9 @@ impl VaultIndex {
             let mut best = NameRank::None;
             let mut best_name: Option<&str> = None;
             let mut best_alias: &str = "";
-            for c in &e.names {
-                let r = rank_name_with(&c.folded, &query);
+            let units = e.name_units();
+            for (k, c) in e.names.iter().enumerate() {
+                let r = rank_units(&units[k], &query);
                 if r > best {
                     best = r;
                     best_name = Some(&c.folded);
@@ -992,7 +979,7 @@ impl VaultIndex {
                 }
             }
             if with_path {
-                let r = rank_name_with(&e.folded_path, &query);
+                let r = rank_units(&units[e.names.len()], &query);
                 if r > best {
                     best = r;
                     best_name = Some(&e.folded_path);
@@ -1322,6 +1309,9 @@ impl VaultIndex {
         out
     }
 }
+
+/// A note and the places of a tag in it (block −1 for the page, the key's index).
+type NotePlaces<'a> = (&'a Arc<Entry>, Vec<(i64, usize)>);
 
 /// A link found by `backlinks`.
 struct FoundLink<'a> {

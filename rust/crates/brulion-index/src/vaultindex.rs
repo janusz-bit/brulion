@@ -323,9 +323,22 @@ pub struct Entry {
     page_tags: OnceLock<Vec<String>>,
     task_blocks: OnceLock<Vec<usize>>,
     reminder_blocks: OnceLock<Vec<usize>>,
+    name_units: OnceLock<Vec<Vec<u16>>>,
 }
 
 impl Entry {
+    /// The UTF-16 units of each of `names`, then of `folded_path` (what the suggestions rank:
+    /// made once, on first use).
+    pub fn name_units(&self) -> &[Vec<u16>] {
+        self.name_units.get_or_init(|| {
+            self.names
+                .iter()
+                .map(|n| n.folded.encode_utf16().collect())
+                .chain(std::iter::once(self.folded_path.encode_utf16().collect()))
+                .collect()
+        })
+    }
+
     /// NFC, lower-cased content (the pre-filter of unlinked references).
     pub fn lower_content(&self) -> &str {
         self.lower_content
@@ -474,6 +487,7 @@ pub fn make_entry(path: &str, content: Arc<str>, note: ParsedNote) -> Entry {
         page_tags: OnceLock::new(),
         task_blocks: OnceLock::new(),
         reminder_blocks: OnceLock::new(),
+        name_units: OnceLock::new(),
     }
 }
 
