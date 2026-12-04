@@ -1,0 +1,44 @@
+# cargo-deny (docs/RUST.md R13): the licenses of every crate Brulion's Rust uses, where crates come
+# from, and no wildcard versions. ctest's rust_deny runs `cargo deny check licenses bans sources`
+# offline; CI's lint job also checks RustSec's advisories.
+
+[graph]
+all-features = true
+
+[licenses]
+# Each compatible with the AGPL-3.0-or-later Brulion is (LICENSE). A crate under another license
+# is a decision: recorded in docs/RUST.md before it is added here.
+allow = [
+    "AGPL-3.0-or-later",
+    "Apache-2.0",
+    "Apache-2.0 WITH LLVM-exception",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "BSL-1.0",
+    "CC0-1.0",
+    "ISC",
+    "MIT",
+    "MIT-0",
+    "MPL-2.0",
+    "Unicode-3.0",
+    "Unlicense",
+    "Zlib",
+]
+confidence-threshold = 0.93
+# The list is the policy, not what is in use today.
+unused-allowed-license = "allow"
+
+[bans]
+multiple-versions = "warn"
+wildcards = "deny"
+# The workspace's own crates name each other by path.
+allow-wildcard-paths = true
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]
+
+[advisories]
+# RustSec's database (CI's lint job fetches it); a yanked crate is an error there too.
+yanked = "deny"

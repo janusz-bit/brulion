@@ -17,6 +17,15 @@ publish = false
 
 # Versions shared by the crates: a crate names `foo = { workspace = true }`.
 [workspace.dependencies]
+# The C++ bridge (brulion-bridge, R9): cxx and its code generator (build.rs) — one version.
+cxx = "1.0.205"
+cxx-gen = "0.7.205"
+proc-macro2 = "1.0.107"
+# Dates and times (QDate, QDateTime → jiff, docs/RUST.md "What replaces what"); civil dates only
+# so far, no time-zone database.
+jiff = { version = "1.1.0", default-features = false, features = ["std"] }
+log = { version = "0.4.35", features = ["std"] }
+sha2 = { version = "0.11.3", default-features = false, features = ["zeroize"] }
 
 [workspace.lints.rust]
 unsafe_code = "forbid"
