@@ -21,6 +21,7 @@ sum() { printf '%064d' "$1"; }
   echo "$(sum 3)  Brulion-$v-x86_64.AppImage"
   echo "$(sum 4)  Brulion-$v-aarch64.AppImage"
   echo "$(sum 5)  brulion-$v-arm64-v8a.apk"
+  echo "$(sum 6)  brulion-$v-rust-vendor.tar.gz"
 } > "$work/SHA256SUMS.txt"
 
 python3 -I "$script" --version $v --sums "$work/SHA256SUMS.txt" --out "$work/a" >/dev/null 2>&1
@@ -33,6 +34,9 @@ check "every store's files are written" test -s "$work/a/flathub/io.github.janus
 check "the same input gives the same bytes" diff -r "$work/a" "$work/b"
 check "Flathub builds the source tarball of the version" grep -q "sha256: $(sum 1)" "$work/a/flathub/io.github.januszbit.brulion.yml"
 check "… from its release" grep -q "releases/download/v$v/brulion-$v-source.tar.gz" "$work/a/flathub/io.github.januszbit.brulion.yml"
+check "… with the release's vendored Rust crates" grep -q "sha256: $(sum 6)" "$work/a/flathub/io.github.januszbit.brulion.yml"
+check "… and the Rust SDK extension, offline" grep -q "BRULION_RUST_OFFLINE=ON" "$work/a/flathub/io.github.januszbit.brulion.yml"
+check "Homebrew builds with Rust" grep -q 'depends_on "rust" => :build' "$work/a/homebrew/brulion.rb"
 check "winget installs the setup, its checksum in upper case" grep -q "InstallerSha256: $(sum 2 | tr a-f A-F)" "$w/janusz-bit.Brulion.installer.yaml"
 check "… the version in every manifest" test "$(grep -l "PackageVersion: $v" "$w"/*.yaml | wc -l)" -eq 4
 check "… free text quoted (a colon stays text)" grep -q "^ShortDescription: '" "$w/janusz-bit.Brulion.locale.pl-PL.yaml"

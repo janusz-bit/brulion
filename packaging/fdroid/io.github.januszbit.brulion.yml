@@ -26,8 +26,10 @@ Builds:
     srclibs:
       - Qt5@v6.12.0
       - OpenSSL@openssl-3.5.9
+      - rustup@1.29.3
     prebuild:
       - sdkmanager 'platforms;android-36' 'build-tools;36.0.0' 'cmake;3.31.6'
+      - RUSTUP_VERSION=1.29.3 $$rustup$$/rustup-init.sh -y --no-modify-path --profile minimal --default-toolchain 1.100.0 --target aarch64-linux-android
       - export PATH="$$SDK$$/cmake/3.31.6/bin:$PATH"
       - cd $$Qt5$$
       - ./init-repository -f --module-subset=qtbase,qtshadertools,qtsvg,qtdeclarative,qttools,qttranslations,qtmultimedia
@@ -35,6 +37,7 @@ Builds:
       - tests/core/io/fixtures/trilium
       - tests/data/drawing/lzstring
     build:
+      - export PATH="$HOME/.cargo/bin:$PATH"
       - export ANDROID_SDK_ROOT="$$SDK$$" ANDROID_NDK_ROOT="$$NDK$$"
       - export BRULION_QT_SOURCE_DIR="$$Qt5$$" BRULION_OPENSSL_SOURCE_DIR="$$OpenSSL$$"
       - export QT_ROOT="$PWD/../qt-android" BRULION_OPENSSL_OUT="$PWD/../openssl-android"

@@ -17,6 +17,11 @@ publish = false
 
 # Versions shared by the crates: a crate names `foo = { workspace = true }`.
 [workspace.dependencies]
+# The C++ bridge (brulion-bridge, R9): cxx and its code generator (build.rs) — one version.
+cxx = "1.0.205"
+cxx-gen = "0.7.205"
+proc-macro2 = "1.0.107"
+log = { version = "0.4.35", features = ["std"] }
 brulion-util = { path = "crates/brulion-util" }
 brulion-text = { path = "crates/brulion-text" }
 brulion-calc = { path = "crates/brulion-calc" }
@@ -39,7 +44,10 @@ brulion-vault = { path = "crates/brulion-vault" }
 brulion-comments = { path = "crates/brulion-comments" }
 flate2 = "1"
 fancy-regex = "0.21"
-jiff = { version = "1.1", default-features = false, features = ["std", "alloc", "tz-system", "tzdb-zoneinfo", "tzdb-bundle-platform"] }
+# Dates and times (QDate, QDateTime → jiff, docs/RUST.md "What replaces what"): civil dates only
+# here (P13); a crate that needs time zones names jiff's `tz-system`, `tzdb-zoneinfo` and
+# `tzdb-bundle-platform` itself, so the bridge (and so every binary) carries no zone database.
+jiff = { version = "1.1", default-features = false, features = ["std", "alloc"] }
 proptest = "1.12"
 rand = "0.9"
 regex = "1.13"

@@ -38,6 +38,8 @@
 #include "workspacesync.h"
 
 #include "automation/uri.h"      // brulion:// addresses of a launch
+#include "bridge/host.h"         // the host's clock for Rust (--now)
+#include "bridge/runtime.h"      // the Rust half's start (docs/RUST.md)
 #include "extensions/selftest.h" // ?selftest=extensions in the browser: hostile extensions stopped
 #include "log/categories.h"
 #include "log/logger.h"
@@ -366,9 +368,17 @@ int main(int argc, char *argv[])
     // (PDF: the renderer of drawings' PDF backdrops, src/platform/pdfpages.h.)
     const QString device = brulion::platform::deviceDescription();
     const QString pdf = brulion::platform::pdfBackendName();
-    logOptions.sessionInfo = u"Brulion %1 (%2, Qt %3, PDF: %4)"_s.arg(
-            QStringLiteral(BRULION_VERSION), device, QString::fromLatin1(qVersion()), pdf);
+    logOptions.sessionInfo = u"Brulion %1 (%2, Qt %3, Rust %4, PDF: %5)"_s.arg(
+            QStringLiteral(BRULION_VERSION), device, QString::fromLatin1(qVersion()), brulion::bridge::rustVersion(), pdf);
     Logger *logger = Logger::install(logOptions);
+    // The Rust half (docs/RUST.md): its log records into this log, tr! through the translators
+    // installed below, its clock on --now's.
+    brulion::bridge::installRust();
+    if (fixedNow.isValid()) {
+        QElapsedTimer since;
+        since.start();
+        brulion::bridge::setHostClock([fixedNow, since] { return fixedNow.addMSecs(since.elapsed()); });
+    }
     logger->setVerbosity(brulion::logging::Verbosity::Normal);
 #ifdef BRULION_DESKTOP_INTEGRATION
     if (!singleInstanceProblem.isEmpty())

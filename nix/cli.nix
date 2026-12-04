@@ -23,7 +23,12 @@ stdenv.mkDerivation (finalAttrs: {
     cmake
     ninja
     qt6.qttools
+    # The core's Rust half and its vendored crates, as in nix/package.nix.
+    brulion.rustToolchain
+    brulion.rustPlatform.cargoSetupHook
   ];
+
+  inherit (brulion) cargoDeps cargoRoot;
 
   buildInputs = [ qt6.qtbase ];
 
@@ -35,6 +40,7 @@ stdenv.mkDerivation (finalAttrs: {
     (lib.cmakeBool "BRULION_BUILD_APP" false)
     (lib.cmakeBool "BUILD_TESTING" finalAttrs.finalPackage.doCheck)
     (lib.cmakeBool "BRULION_PACK_RELOCATIONS" true)
+    (lib.cmakeBool "BRULION_RUST_OFFLINE" true)
   ];
 
   # QtCore only: no plugins to point it at.
@@ -69,6 +75,8 @@ stdenv.mkDerivation (finalAttrs: {
     runHook preInstallCheck
     export HOME=$TMPDIR
     $out/bin/brulion-cli version
+    # Rust is inside (docs/RUST.md): its standard library's paths.
+    grep -aqF /rustc/ $out/bin/brulion-cli
     $out/bin/brulion-cli init "$TMPDIR/Notatki"
     $out/bin/brulion-cli --vault "$TMPDIR/Notatki" --now "2026-10-14 10:30" capture "Zadzwonić jutro o 9"
     grep -q -- "- \[ \] Zadzwonić ⏰ 2026-10-15 09:00" "$TMPDIR/Notatki/journals/2026-10-14.md"

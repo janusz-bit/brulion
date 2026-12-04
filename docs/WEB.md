@@ -32,6 +32,7 @@ PWA (it can be "installed" from the browser menu), and it keeps notes in the bro
 | Qt for WebAssembly | 6.12.0 `wasm_singlethread` | `aqt install-qt all_os wasm 6.12.0 wasm_singlethread -m qtshadertools` (aqtinstall 3.3.0) |
 | Host Qt (moc, rcc, qmlcachegen, lrelease, qsb…) | 6.12.0 `linux_gcc_64` | `aqt install-qt linux desktop 6.12.0 linux_gcc_64 -m qtshadertools` |
 | Emscripten | **5.0.5** | `emsdk install 5.0.5 && emsdk activate 5.0.5` |
+| Rust (the core's Rust half, docs/RUST.md) | `rust/rust-toolchain.toml` with `wasm32-unknown-emscripten` | `scripts/rust-setup.sh wasm32-unknown-emscripten` (rustup; on NixOS the script takes the flake's) — cxx's C++ is compiled by emsdk's em++ |
 
 Qt 6.12 requires **exactly** Emscripten 5.0.5 (documentation
 [doc.qt.io/qt-6.12/wasm.html](https://doc.qt.io/qt-6.12/wasm.html): "The supported version of

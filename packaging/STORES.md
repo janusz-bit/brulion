@@ -6,10 +6,10 @@ owner's part, below. (Google Play and F-Droid: docs/GOOGLE_PLAY.md, packaging/fd
 
 | store | files | what it installs | checked here |
 |---|---|---|---|
-| Flathub | `flathub/io.github.januszbit.brulion.yml` | built from the release's source tarball with the KDE runtime (Qt 6.12), without the model on the device and the update check | built and installed with `flatpak-builder` against `org.kde.Sdk//6.12-beta` (the stable 6.12 runtime is not on Flathub yet), AppStream composed, `brulion-cli --version` run in the sandbox (Qt 6.12.0) |
+| Flathub | `flathub/io.github.januszbit.brulion.yml` | built from the release's source tarball and its vendored Rust crates (`brulion-<version>-rust-vendor.tar.gz`, docs/RUST.md) with the KDE runtime (Qt 6.12) and the Rust SDK extension, without the model on the device and the update check | built and installed with `flatpak-builder` against `org.kde.Sdk//6.12-beta` (the stable 6.12 runtime is not on Flathub yet), AppStream composed, `brulion-cli --version` run in the sandbox (Qt 6.12.0) |
 | winget | `winget/manifests/j/janusz-bit/Brulion/<version>/` (4 files) | the Windows setup (`Brulion-<version>-windows-x86_64-setup.exe`, Inno Setup, per user) | the four files valid against winget's JSON schemas 1.6.0 |
 | AUR | `aur/brulion-bin/PKGBUILD`, `.SRCINFO` | the x86_64 / aarch64 AppImage, unpacked into `/opt/brulion` | `makepkg` built the package (checksum, unpacking, files); `.SRCINFO` equals `makepkg --printsrcinfo` |
-| Homebrew | `homebrew/brulion.rb` | built from the source tarball (Linux: there is no macOS build yet) | not built (needs Homebrew's Qt 6.12) |
+| Homebrew | `homebrew/brulion.rb` | built from the source tarball with Homebrew's Rust (Linux: there is no macOS build yet) | not built (needs Homebrew's Qt 6.12) |
 
 `tests/scripts/tst_store_manifests.sh` (ctest `tst_scripts_store_manifests`) checks the generator.
 

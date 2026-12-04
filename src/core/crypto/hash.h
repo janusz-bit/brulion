@@ -20,7 +20,7 @@ qsizetype digestSize(Hash hash);
 QByteArray digest(Hash hash, QByteArrayView data);
 
 /// A digest over data given in pieces. Its state (which holds the data's last block) is wiped when
-/// it goes.
+/// it goes (Rust: sha2's zeroize).
 class Hasher {
 public:
     explicit Hasher(Hash hash);

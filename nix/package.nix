@@ -30,6 +30,12 @@
   linkFarm,
   fetchFromGitHub,
   callPackage,
+  makeRustPlatform,
+  cargo-deny,
+  # The Rust the flake pins (rust/rust-toolchain.toml through rust-overlay: flake.nix rustToolchain):
+  # the Rust half of the core (rust/, docs/RUST.md) is built by CMake through Cargo
+  # (cmake/BrulionRust.cmake), its crates vendored from rust/Cargo.lock (no network in the sandbox).
+  rustToolchain,
   # Audio and video in notes, voice notes (docs/UI.md "Audio and video"): Qt Multimedia without
   # what the app never uses (nix/multimedia.nix: FFmpeg for the formats notes play, no GStreamer).
   # false: a build without it (media embeds then offer "Open in another app").
@@ -41,6 +47,11 @@
 }:
 
 let
+  rustPlatform = makeRustPlatform {
+    cargo = rustToolchain;
+    rustc = rustToolchain;
+    inherit stdenv;
+  };
   # Qt Multimedia over a FFmpeg of the formats notes play and record (nix/multimedia.nix).
   qtmultimedia = callPackage ./multimedia.nix { };
   # llama.cpp's sources, one release (3rdparty/llama/pin.json; cmake/BrulionLocalAi.cmake).
@@ -83,6 +94,8 @@ stdenv.mkDerivation (finalAttrs: {
         ../assets
         ../packaging
         ../3rdparty
+        # The Rust half (docs/RUST.md): the Cargo workspace CMake builds.
+        ../rust
         # Built into the core as a resource (src/core/extensions: the extensions reference).
         ../docs/EXTENSIONS.md
       ]
@@ -112,7 +125,14 @@ stdenv.mkDerivation (finalAttrs: {
     qt6.qttools
     # Hunspell is found through pkg-config (cmake/BrulionHunspell.cmake).
     pkg-config
+    rustToolchain
+    # rust/Cargo.lock's crates, vendored (cargoDeps): a .cargo/config.toml above the sources
+    # points Cargo at them, and the build checks the lock against the vendored copy.
+    rustPlatform.cargoSetupHook
   ];
+
+  cargoDeps = rustPlatform.importCargoLock { lockFile = ../rust/Cargo.lock; };
+  cargoRoot = "rust";
 
   buildInputs = [
     qt6.qtbase
@@ -176,6 +196,10 @@ stdenv.mkDerivation (finalAttrs: {
     # The relative relocations packed (RELR, cmake/BrulionSize.cmake): the package runs on the
     # glibc it was built with, always 2.36 or newer.
     (lib.cmakeBool "BRULION_PACK_RELOCATIONS" true)
+    # Cargo with the vendored crates only (cargoDeps); the tests run clippy, rustfmt and cargo-deny
+    # (a missing one is an error: cmake/BrulionRust.cmake).
+    (lib.cmakeBool "BRULION_RUST_OFFLINE" true)
+    (lib.cmakeFeature "BRULION_RUST_CHECKS" (if finalAttrs.finalPackage.doCheck then "ON" else "OFF"))
   ]
   ++ lib.optionals withLocalAi [
     (lib.cmakeFeature "BRULION_LLAMA_SOURCE_DIR" "${llamaSrc}")
@@ -184,6 +208,9 @@ stdenv.mkDerivation (finalAttrs: {
     (lib.cmakeFeature "BRULION_WHISPER_SOURCE_DIR" "${whisperSrc}")
   ];
 
+  # The Rust it is built with, and its vendored crates (nix/cli.nix builds with the same).
+  passthru.rustToolchain = rustToolchain;
+  passthru.rustPlatform = rustPlatform;
   # llama.cpp's sources for the dev shell (flake.nix: BRULION_LLAMA_SOURCE_DIR).
   passthru.llamaSrc = llamaSrc;
   # whisper.cpp's sources for the dev shell (flake.nix: BRULION_WHISPER_SOURCE_DIR).
@@ -249,6 +276,8 @@ stdenv.mkDerivation (finalAttrs: {
     hostname
     # (Code mode's project search tests rg itself where it is: docs/CODE-FILES.md.)
     ripgrep
+    # ctest's rust_deny: the crates' licenses and sources (rust/deny.toml, R13).
+    cargo-deny
   ];
   env = lib.optionalAttrs finalAttrs.doCheck {
     FONTCONFIG_FILE = makeFontsConf { fontDirectories = [ dejavu_fonts ]; };
@@ -291,6 +320,10 @@ stdenv.mkDerivation (finalAttrs: {
     id=io.github.januszbit.brulion
     test -x $out/bin/brulion
     test -x $out/bin/brulion-cli
+    # Rust is inside both (docs/RUST.md): its standard library's paths (the programs themselves,
+    # not wrapQtAppsHook's wrappers).
+    grep -aqF /rustc/ $out/bin/.brulion-wrapped
+    grep -aqF /rustc/ $out/bin/.brulion-cli-wrapped
     test -f $out/share/brulion/agent-skills/brulion/SKILL.md
     # The Web Clipper's host manifests name this package's brulion-cli.
     grep -qF "\"path\": \"$out/bin/brulion-cli\"" $out/lib/mozilla/native-messaging-hosts/io.github.januszbit.brulion.json

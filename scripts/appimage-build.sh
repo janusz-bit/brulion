@@ -25,7 +25,8 @@
 #
 # Usage: scripts/appimage-build.sh [--install-deps | --help]
 #   --install-deps   install the build dependencies with apt-get (Debian/Ubuntu; sudo when not
-#                    root) and exit
+#                    root) and the Rust of rust/rust-toolchain.toml with rustup (~/.cargo:
+#                    scripts/rust-setup.sh), and exit
 #
 # Environment (all optional):
 #   QT_VERSION              Qt version (default 6.12.0)
@@ -155,6 +156,8 @@ install_deps() {
     "${sudo[@]}" apt-get update -q
     "${sudo[@]}" apt-get install -y -q --no-install-recommends clang-18 lld-18
   fi
+  # The Rust half (docs/RUST.md): rustup and the Rust of rust/rust-toolchain.toml, in ~/.cargo.
+  "$ROOT/scripts/rust-setup.sh"
 }
 
 case ${1:-} in
@@ -171,6 +174,10 @@ case ${1:-} in
 esac
 
 [[ ! -e /etc/NIXOS ]] || die "NixOS: build the AppImage in a container (see --help), or use nix build .#brulion"
+
+# Rust (--install-deps put it in ~/.cargo: scripts/rust-setup.sh).
+export PATH="${CARGO_HOME:-$HOME/.cargo}/bin:$PATH"
+command -v cargo >/dev/null || die "no cargo: run --install-deps (or scripts/rust-setup.sh)"
 
 QT_ROOT=${QT_ROOT:-$HOME/.cache/brulion-qt}
 QT_DIR=${QT_DIR:-$QT_ROOT/$QT_VERSION/$qt_subdir}

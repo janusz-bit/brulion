@@ -3393,6 +3393,59 @@ Debug, Clang, `-j16`:
   every parallel run. Now four runs at once (`SMOKE_JOBS`, the tests' `PROCESSORS 4`), each in a
   folder of its own: 103 → 27 s, 41 → 11 s, 145 → 38 s.
 
+### Rust in every build: what Phase 0 costs (2026-12-04)
+
+Phase 0 of the move to Rust (docs/RUST.md) links one Rust static library into every program — the
+bridge `brulion-bridge` with crypto's SHA-2 (RustCrypto's `sha2`), the toolkit, `log`, `jiff`'s
+civil dates and Rust's standard library — and runs Cargo in every build. Measured on the x86_64
+desktop (16 threads, other sessions' builds running) and in CI, where the same workflows ran on the
+commit before Phase 0 (branch `t3/rust-phase0-baseline`) and on Phase 0's branch the same day.
+
+**Size.** What the linker keeps of the Rust library, 0.15–0.3 MB a program — mostly Rust's standard
+library (panics' formatting and the backtrace's symbol reader on Linux, the allocator's glue,
+`std::sync`); SHA-2 itself is a few kilobytes. Every shipped program holds it (`/rustc/` paths in
+the binaries; the Nix package and the APKs check that). One more cost there: the x86_64 Linux
+programs lose Intel CET's mark (`readelf -n`: the AppImage's `brulion` had `IBT, SHSTK`, has none
+now), docs/RUST.md P15:
+
+| artifact | before | with Rust | Δ |
+|---|---:|---:|---:|
+| `brulion-cli` (Nix, x86_64, stripped) | 25 310 440 B | 25 621 896 B | +311 456 B (+1.2 %) |
+| APK, arm64-v8a (CI) | 67 835 251 B | 67 994 995 B | +159 744 B (+0.24 %) |
+| … its `libbrulion_arm64-v8a.so` (uncompressed) | 112 156 424 B | 112 443 016 B | +286 592 B (+0.26 %) |
+| browser: `brulion.wasm` raw (CI) | 106 207 619 B | 106 287 642 B | +80 023 B (+0.08 %) |
+| … gzip -9 / brotli -q 11 (a first visit) | 32 111 729 / 20 495 621 B | 32 115 425 / 20 487 993 B | +3.7 kB / −7.6 kB (noise) |
+| … the single file `brulion.html` | 43 148 652 B | 43 146 603 B | −2 kB (noise) |
+| Windows: `brulion-cli.exe` / `brulion.exe` (CI; before: v0.36.8's release, 16 commits older) | 21 537 792 / 145 192 448 B | 21 692 416 / 145 473 024 B | +154 624 / +280 576 B (+0.7 / +0.2 %) |
+| Windows: the ZIP / the installer (same caveat) | 114 965 837 / 76 231 548 B | 115 166 164 / 76 425 142 B | +200 kB / +194 kB |
+| AppImage, aarch64 (CI) | 113 334 792 B | 113 523 208 B | +188 416 B (+0.17 %) |
+| … its `usr/bin/brulion` | 139 553 272 B | 139 888 856 B | +335 584 B (+0.24 %) |
+| AppImage, x86_64 (CI) | 112 544 248 B | 112 716 280 B | +172 032 B (+0.15 %) |
+| … its `usr/bin/brulion` | 159 725 976 B | 160 055 448 B | +329 472 B (+0.21 %) |
+
+**Build time.** Cargo runs in every build and decides what is out of date; the C++ build is
+unchanged besides the few generated sources of the bridge:
+
+| | wall | CPU |
+|---|---:|---:|
+| the bridge and its crates from scratch, release profile (thin LTO, one codegen unit) | 5.9 s | 21 s |
+| the same, dev profile (Debug builds) | 3.8 s | 17 s |
+| nothing changed (every build pays it) | 0.05 s | – |
+| one crate changed (brulion-crypto), release | 0.6 s | – |
+| in the Nix sandbox (vendored crates, `nix build .#brulion-cli`, a busy machine) | 19.6 s | – |
+| CI, from scratch: Linux (dev, sanitizers' job) / Windows (MSVC) / the browser / Android arm64 | 20 / 21 / 22 / 17 s | – |
+| CI: the bridge for Android's other two ABIs (`android.yml`) | 6 s each | – |
+| CI: rustup installing the toolchain (`scripts/rust-setup.sh`) | 9–14 s | – |
+
+* The jobs' totals moved by the runners' speed, not by Rust: the browser's build took 24 min
+  before and 40 min with Rust on runners of the same kind (its compile 1.7 times slower all
+  through, Cargo 22 s of it), Android's 29 and 31 min.
+* Every test program (≈ 360) links the Rust library too: the linker takes only what is used, so a
+  test grows by about what `brulion-cli` did. ctest's `rust_*` entries (every crate's tests,
+  clippy, rustfmt, cargo-deny) take about 10 s on a warm target folder, a minute on a cold one.
+* The release profile keeps `codegen-units = 1` and thin LTO: the bridge is small, and the size
+  matters more than its 21 s of CPU.
+
 ### Database views and property filters (2026-11-20)
 
 Query blocks with `view:` and Obsidian bases (docs/SYNTAX.md §10 "Views", "Obsidian Bases") read

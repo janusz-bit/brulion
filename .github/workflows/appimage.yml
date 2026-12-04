@@ -29,6 +29,8 @@ on:
       - CMakeLists.txt
       - scripts/appimage-build.sh
       - scripts/llama-source.sh
+      - scripts/rust-setup.sh
+      - rust/**
       - .github/workflows/appimage.yml
   workflow_dispatch:
   workflow_call:
