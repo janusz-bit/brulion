@@ -71,6 +71,25 @@ struct State {
     watchers: Vec<std::sync::Weak<Mutex<WatchState>>>,
     sleeps: Vec<u64>,
     reads: u64,
+    refusal: Option<Refusal>,
+    replace_calls: u32,
+    tick_before_replace: Option<String>,
+    look_ns: i64,
+}
+
+/// Renames over files whose path ends with `suffix` refused (`MemFs::refuse_replaces`).
+struct Refusal {
+    suffix: String,
+    count: u32,
+    busy: bool,
+    reason: String,
+    hook: Option<Arc<dyn Fn() + Send + Sync>>,
+}
+
+impl std::fmt::Debug for Refusal {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Refusal").field("suffix", &self.suffix).finish_non_exhaustive()
+    }
 }
 
 /// A file system in memory (cheap to clone: clones share it).
@@ -126,6 +145,8 @@ impl State {
     }
     fn stamp(&self) -> i64 {
         match self.stamps {
+            // (Never a whole millisecond: a fine stamp.)
+            Stamps::Fine if self.clock_ns.rem_euclid(1_000_000) == 0 => self.clock_ns + 1,
             Stamps::Fine => self.clock_ns,
             Stamps::Tick { tick_ns } => {
                 let phase = 98_765;
@@ -296,7 +317,7 @@ impl MemFs {
             state: Arc::new(Mutex::new(State {
                 nodes: vec![Some(root)],
                 clock_ns: START_NS,
-                step_ns: 1_000_003,
+                step_ns: 1_003,
                 stamps: Stamps::Fine,
                 case_insensitive: false,
                 syncs: true,
@@ -306,6 +327,10 @@ impl MemFs {
                 watchers: Vec::new(),
                 sleeps: Vec::new(),
                 reads: 0,
+                refusal: None,
+                replace_calls: 0,
+                tick_before_replace: None,
+                look_ns: 0,
             })),
         }
     }
@@ -374,6 +399,88 @@ impl MemFs {
     /// How many reads of whole files there were.
     pub fn reads(&self) -> u64 {
         self.lock().reads
+    }
+
+    /// Renames (`VaultFs::replace`) over a file whose path ends with `suffix` are refused the next
+    /// `count` times — for a moment (`busy`: tried again) or for good — with `reason`; `hook` runs
+    /// at each refusal (another program meanwhile). `None` lifts it.
+    pub fn refuse_replaces(
+        &self,
+        suffix: Option<&str>,
+        count: u32,
+        busy: bool,
+        reason: &str,
+        hook: Option<Arc<dyn Fn() + Send + Sync>>,
+    ) {
+        let mut s = self.lock();
+        s.replace_calls = 0;
+        s.refusal = suffix.map(|suffix| Refusal {
+            suffix: suffix.to_string(),
+            count,
+            busy,
+            reason: reason.to_string(),
+            hook,
+        });
+    }
+    /// How many renames over the refused suffix were asked for since `refuse_replaces`.
+    pub fn replace_calls(&self) -> u32 {
+        self.lock().replace_calls
+    }
+    /// The clock moves on by a whole tick ([`Stamps::Tick`]) right before every rename over a
+    /// path starting with `prefix` (a folder clock that ticks between an own write's temporary
+    /// file and its rename); `None`: never.
+    pub fn set_tick_before_replace(&self, prefix: Option<&str>) {
+        self.lock().tick_before_replace = prefix.map(str::to_string);
+    }
+    /// Every look at a folder's metadata takes `ns` (on the file system's and the monotonic clock).
+    pub fn set_look_ns(&self, ns: i64) {
+        self.lock().look_ns = ns.max(0);
+    }
+    /// The file system's clock now (ns), as it would stamp a change.
+    pub fn now_stamp(&self) -> i64 {
+        self.lock().stamp()
+    }
+    /// Rewrites the existing file `path` in place, as an editor that truncates and writes it: the
+    /// same entry, a fresh modification time; only a watch of the file itself sees it (inotify's
+    /// IN_MODIFY, which a folder's watch does not ask for).
+    pub fn rewrite_in_place(&self, path: &str, bytes: &[u8]) -> bool {
+        let mut s = self.lock();
+        let Some((dir, dir_real, name)) = s.parent(path) else {
+            return false;
+        };
+        let Some((stored, id)) = s.find(dir, &name) else {
+            return false;
+        };
+        let stamp = s.tick();
+        let n = s.node_mut(id);
+        let NodeKind::File(content) = &mut n.kind else {
+            return false;
+        };
+        *content = bytes.to_vec();
+        n.mtime_ns = stamp;
+        s.event(&join_abs(&dir_real, &stored), false);
+        true
+    }
+    /// Rewrites the existing file `path` and puts its exact modification time back (another
+    /// program on storage whose time keeps ticks): the stat stays as it was. The folder's watch
+    /// sees the time set back (IN_ATTRIB), the file's watch both.
+    pub fn rewrite_keeping_stamp(&self, path: &str, bytes: &[u8]) -> bool {
+        let mut s = self.lock();
+        let Some((dir, dir_real, name)) = s.parent(path) else {
+            return false;
+        };
+        let Some((stored, id)) = s.find(dir, &name) else {
+            return false;
+        };
+        let stamp = s.tick();
+        let n = s.node_mut(id);
+        let NodeKind::File(content) = &mut n.kind else {
+            return false;
+        };
+        *content = bytes.to_vec();
+        n.ctime_ns = stamp;
+        s.entry_changed(&dir_real, &stored);
+        true
     }
 
     /// Creates the folder `path` and the ones above it.
@@ -591,8 +698,11 @@ impl FsWriter for MemWriter {
 
 impl VaultFs for MemFs {
     fn metadata(&self, path: &str) -> Option<Meta> {
-        let s = self.lock();
+        let mut s = self.lock();
         let (id, _) = s.resolve(path, false, 0)?;
+        if s.look_ns > 0 && matches!(s.node(id).kind, NodeKind::Dir(_)) {
+            s.clock_ns += s.look_ns;
+        }
         let is_symlink = matches!(s.node(id).kind, NodeKind::Link(_));
         let target = if is_symlink {
             s.resolve(path, true, 0).map(|(t, _)| s.target_of(t))
@@ -765,6 +875,25 @@ impl VaultFs for MemFs {
 
     fn replace(&self, from: &str, to: &str) -> Replaced {
         let mut s = self.lock();
+        if s.refusal.as_ref().is_some_and(|r| to.ends_with(&r.suffix)) {
+            s.replace_calls += 1;
+            let calls = s.replace_calls;
+            let refusal = s.refusal.as_ref().expect("a refusal");
+            if calls <= refusal.count {
+                let (busy, reason, hook) = (refusal.busy, refusal.reason.clone(), refusal.hook.clone());
+                drop(s);
+                if let Some(hook) = hook {
+                    hook();
+                }
+                return if busy { Replaced::Busy(reason) } else { Replaced::Failed(reason) };
+            }
+        }
+        if let Some(prefix) = &s.tick_before_replace
+            && to.starts_with(prefix.as_str())
+            && let Stamps::Tick { tick_ns } = s.stamps
+        {
+            s.clock_ns += tick_ns;
+        }
         if s.busy_replaces > 0 {
             s.busy_replaces -= 1;
             return Replaced::Busy("Permission denied".to_string());

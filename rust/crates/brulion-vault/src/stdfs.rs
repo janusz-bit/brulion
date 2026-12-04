@@ -67,6 +67,12 @@ fn fine_of(time: SystemTime) -> Option<i64> {
     )
 }
 
+/// `vaultutil::fineStampOf()` of a file time: `None` for a whole millisecond (coarse), else its
+/// nanoseconds since the epoch modulo 2^64 (only compared with each other).
+pub fn fine_stamp_of(time: SystemTime) -> Option<i64> {
+    fine_of(time)
+}
+
 #[cfg(unix)]
 fn perms(meta: &fs::Metadata) -> (bool, bool, bool) {
     use std::os::unix::fs::PermissionsExt;

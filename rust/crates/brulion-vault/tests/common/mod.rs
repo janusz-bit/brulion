@@ -3,6 +3,10 @@
 //! controllable clock and a vault fixture over a file system in memory.
 #![allow(dead_code)]
 
+mod watch;
+#[allow(unused_imports)]
+pub use watch::Writer;
+
 use std::sync::Arc;
 use std::sync::atomic::{AtomicI64, Ordering};
 
@@ -97,6 +101,8 @@ pub struct Fixture {
     pub events: Vec<VaultEvent>,
     pub storage_probe: Option<Arc<dyn Fn(&str) -> String + Send + Sync>>,
     pub follow_outside_links: bool,
+    /// The events of the vault's watcher (a [`brulion_vault::MemWatcher`]), once it watches.
+    pub watch_handle: Arc<std::sync::Mutex<Option<brulion_vault::MemWatchHandle>>>,
 }
 
 impl Default for Fixture {
@@ -116,6 +122,7 @@ impl Fixture {
             events: Vec::new(),
             storage_probe: None,
             follow_outside_links: false,
+            watch_handle: Arc::new(std::sync::Mutex::new(None)),
         }
     }
 
@@ -192,6 +199,14 @@ impl Fixture {
             vault.set_storage_probe(Box::new(move |p| probe(p)));
         }
         vault.set_follows_outside_links(self.follow_outside_links);
+        // The watcher: the file system's own (its events delivered by `settle()`).
+        let fs = self.fs.clone();
+        let handle = self.watch_handle.clone();
+        vault.set_watcher_factory(Box::new(move || {
+            let watcher = fs.watcher();
+            *handle.lock().unwrap() = Some(watcher.handle());
+            Box::new(watcher)
+        }));
         vault
     }
 
