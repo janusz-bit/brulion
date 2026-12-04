@@ -16,3 +16,13 @@ pub fn index_text_of_file(_file: &str) -> String {
 pub fn index_note(path: &str, text: &str, config: &VaultConfig) -> ParsedNote {
     brulion_markdown::parse_note(path, text, config)
 }
+
+/// The canvas file with each text node's text through `text` and each file path through `path`;
+/// `None` when it is no canvas (STUB until brulion-canvas merges).
+pub fn rewrite_canvas(
+    _file_text: &str,
+    _text: &mut dyn FnMut(&str) -> String,
+    _path: &mut dyn FnMut(&str) -> String,
+) -> Option<(String, usize)> {
+    None
+}
