@@ -8,9 +8,11 @@
 //!
 //! * The C++ fake answers link targets, link parts, page icons, property keys and values and the
 //!   ```` ```query ```` results from the real `VaultIndex` (the `index` module, not in Rust yet):
-//!   here link targets are `EditorHost`'s default (the title when it resolves to the page, else
-//!   the path without `.md`), link parts are unknown (every part new), page icons are read from
-//!   the target note's properties, property keys and values are counted from the files, and the
+//!   here a link target is the shortest suffix of the file's path (without `.md`) a wiki link
+//!   can hold that reaches it among the files and attachments by name (notes by their title,
+//!   attachments by their file name, the shortest path first; `VaultIndex::linkTarget`'s rule,
+//!   not its whole name table), "" for a file not there; link parts are unknown (every part
+//!   new), page icons are read from the target note's properties, property keys and values are counted from the files, and the
 //!   host runs no queries ([`EditorHost::queries_available`] is false; task statuses of other
 //!   files are written).
 //! * `indexChanged()` once per event-loop turn is [`HostEvent::IndexChanged`] queued once until
@@ -917,6 +919,62 @@ impl EditorHost for FakeEditorHost {
         starts.sort_by_key(|k| std::cmp::Reverse(k.count));
         contains.sort_by_key(|k| std::cmp::Reverse(k.count));
         starts.into_iter().chain(contains).take(limit).collect()
+    }
+
+    fn link_target(&self, path: &str, _from_path: &str) -> String {
+        let path = brulion_util::paths::normalize(path);
+        let mut indexed: Vec<String> = self.files.borrow().keys().cloned().collect();
+        indexed.extend(self.assets.borrow().keys().cloned());
+        if path.is_empty() || !indexed.contains(&path) {
+            return String::new();
+        }
+        let stem_of = |p: &str| {
+            if is_md(p) {
+                brulion_util::paths::strip_markdown_extension(p).to_owned()
+            } else {
+                p.to_owned()
+            }
+        };
+        // The file a written target names: a note by its title (or path), an attachment by its
+        // name (or path), the shortest path first.
+        let resolve = |target: &str| -> Option<String> {
+            let suffix = format!("/{target}");
+            let mut hits: Vec<&String> = indexed
+                .iter()
+                .filter(|p| {
+                    let stem = stem_of(p);
+                    brulion_qt::eq_ignoring_case(&stem, target)
+                        || brulion_qt::ends_with_ignoring_case(&stem, &suffix)
+                        || (is_md(p) && brulion_qt::eq_ignoring_case(p, target))
+                })
+                .collect();
+            hits.sort_by(|a, b| {
+                brulion_util::strings::utf16_len(a)
+                    .cmp(&brulion_util::strings::utf16_len(b))
+                    .then_with(|| brulion_util::strings::utf16_cmp(a, b))
+            });
+            hits.first().map(|p| (*p).clone())
+        };
+        // Can a wiki link hold `target` (between `[[` and `#` / `|`)?
+        let wiki_safe = |t: &str| {
+            !t.is_empty()
+                && t.trim() == t
+                && !t.contains(['#', '|', '\n', '\r'])
+                && !t.contains("[[")
+                && !t.contains("]]")
+        };
+        let stem = stem_of(&path);
+        let segments: Vec<&str> = stem.split('/').collect();
+        for n in 1..=segments.len() {
+            let candidate = segments[segments.len() - n..].join("/");
+            if wiki_safe(&candidate) && resolve(&candidate).as_deref() == Some(path.as_str()) {
+                return candidate;
+            }
+        }
+        if is_md(&path) && wiki_safe(&path) && resolve(&path).as_deref() == Some(path.as_str()) {
+            return path; // with ".md" (an attachment "Dom" without extension next to it)
+        }
+        String::new()
     }
 
     fn resolve_link(&self, target: &str, _from_path: &str) -> String {
