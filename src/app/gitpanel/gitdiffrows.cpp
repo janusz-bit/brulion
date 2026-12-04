@@ -1,5 +1,6 @@
 #include "gitdiffrows.h"
 
+#include "codefiles/highlight.h"
 #include "diffhelper.h"
 
 #include <QFileInfo>
@@ -345,7 +346,7 @@ int longestLine(const QVariantList &rows)
 }
 
 QString lineHtml(const QString &text, const QVariantList &segs, const QString &changeColor, const QString &query,
-                 const QString &findColor, bool wrap)
+                 const QString &findColor, bool wrap, const QString &language, const QVariantMap &palette)
 {
     // Per character: 0 plain, 1 changed, 2 found.
     QList<quint8> marks(text.size(), 0);
@@ -370,20 +371,61 @@ QString lineHtml(const QString &text, const QVariantList &segs, const QString &c
             from = found + qMax<qsizetype>(1, query.size());
         }
     }
-    if (!marks.contains(1) && !marks.contains(2))
-        return {}; // (nothing to mark: the line as plain text)
+    // Per character: the syntax colour's index in `colours` (0 none) and whether it is a comment.
+    QList<quint8> tokens(text.size(), 0);
+    QStringList colours{QString()};
+    QList<bool> italic{false};
+    if (!language.isEmpty() && !palette.isEmpty() && codefiles::hasSyntax(language)) {
+        codefiles::CodeState state;
+        const QList<codefiles::CodeSpan> spans = codefiles::lexCodeLine(language, text, &state);
+        QHash<int, quint8> indexOf; // CodeToken → its index in `colours`
+        for (const codefiles::CodeSpan &span : spans) {
+            const int kind = int(span.kind);
+            auto found = indexOf.constFind(kind);
+            if (found == indexOf.constEnd()) {
+                // (A colour's text from the theme: QColor's name, "#rrggbb" or "rgba(…)"; anything
+                // else — a quote that would end the style — is no colour.)
+                const QString colour = palette.value(codefiles::codeTokenName(span.kind)).toString();
+                const bool safe = !colour.isEmpty() && std::all_of(colour.cbegin(), colour.cend(), [](QChar c) {
+                    return c.isLetterOrNumber() || c == u'#' || c == u'(' || c == u')' || c == u',' || c == u'.'
+                           || c == u' ';
+                });
+                const bool comment = span.kind == codefiles::CodeToken::Comment;
+                if (!safe && !comment) {
+                    found = indexOf.insert(kind, 0);
+                } else {
+                    colours.append(safe ? colour : QString());
+                    italic.append(comment);
+                    found = indexOf.insert(kind, quint8(colours.size() - 1));
+                }
+            }
+            for (qsizetype k = span.from; k < span.from + span.length && k < tokens.size(); ++k)
+                tokens[k] = found.value();
+        }
+    }
+    if (!marks.contains(1) && !marks.contains(2) && std::all_of(tokens.cbegin(), tokens.cend(), [](quint8 t) { return t == 0; }))
+        return {}; // (nothing to mark or colour: the line as plain text)
     QString out = wrap ? u"<span style=\"white-space:pre-wrap\">"_s : u"<span style=\"white-space:pre\">"_s;
     qsizetype i = 0;
     while (i < text.size()) {
         qsizetype j = i;
-        while (j < text.size() && marks.at(j) == marks.at(i))
+        while (j < text.size() && marks.at(j) == marks.at(i) && tokens.at(j) == tokens.at(i))
             ++j;
         const QString piece = text.mid(i, j - i).toHtmlEscaped();
-        if (marks.at(i) == 0)
+        QStringList style;
+        if (marks.at(i) != 0)
+            style.append(u"background-color:%1"_s.arg((marks.at(i) == 1 ? changeColor : findColor).toHtmlEscaped()));
+        const quint8 token = tokens.at(i);
+        if (token != 0) {
+            if (!colours.at(token).isEmpty())
+                style.append(u"color:%1"_s.arg(colours.at(token)));
+            if (italic.at(token))
+                style.append(u"font-style:italic"_s);
+        }
+        if (style.isEmpty())
             out += piece;
         else
-            out += u"<span style=\"background-color:%1\">"_s.arg((marks.at(i) == 1 ? changeColor : findColor).toHtmlEscaped())
-                   + piece + u"</span>"_s;
+            out += u"<span style=\""_s + style.join(u';') + u"\">"_s + piece + u"</span>"_s;
         i = j;
     }
     out += u"</span>"_s;

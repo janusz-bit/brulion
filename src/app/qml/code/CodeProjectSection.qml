@@ -46,6 +46,12 @@ ColumnLayout {
     /// AI chat's as "").
     readonly property string draft: Workspace.chats.draftSerial >= 0 ? Workspace.chats.draft(section.notes ? "" : "code:" + section.projectId) : ""
     readonly property int threadCount: threads.count
+    /// Notes or "No project" with nothing in them (not filtered, no draft, not on screen): the sidebar
+    /// leaves them out (UX benchmark round 2: two "… yet" groups took the room of threads). A
+    /// project's own row stays — its "+" is where its first thread starts.
+    readonly property bool emptyFixed: (section.notes || section.scratch) && section.filter === "" && threads.count === 0
+                                       && section.draft === "" && !section.newShown
+                                       && threads.settledCount + threads.snoozedCount + threads.archivedCount === 0
     readonly property real rowHeight: projectRow.height
 
     signal navigate(var route)

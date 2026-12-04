@@ -1,6 +1,8 @@
 #include "codegit.h"
 
 #include "codeai/codeai.h"
+#include "codefiles/highlight.h"
+#include "codefiles/viewer.h"
 
 #include "gitcli/gitcli.h"
 
@@ -1831,6 +1833,19 @@ QString CodeGit::lineHtml(const QString &text, const QVariantList &segs, const Q
                           const QString &findColor, bool wrap) const
 {
     return gitpanel::lineHtml(text, segs, changeColor, query, findColor, wrap);
+}
+
+QString CodeGit::codeLineHtml(const QString &text, const QVariantList &segs, const QString &changeColor,
+                              const QString &query, const QString &findColor, bool wrap, const QString &language,
+                              const QVariantMap &palette) const
+{
+    return gitpanel::lineHtml(text, segs, changeColor, query, findColor, wrap, language, palette);
+}
+
+QString CodeGit::languageOf(const QString &path) const
+{
+    const QString language = codefiles::languageForPath(path);
+    return codefiles::hasSyntax(language) ? language : QString();
 }
 
 QVariantList CodeGit::treeRows(const QVariantList &changes, const QStringList &collapsed) const

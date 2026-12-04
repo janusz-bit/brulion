@@ -417,19 +417,60 @@ void TerminalView::applyColorsToSession()
 
 QList<QColor> TerminalView::defaultAnsiColors(bool dark)
 {
-    // Readable on the default backgrounds (#16171b, #fbf7ee): the dark palette's colours are light,
-    // the light palette's dark, "white" in the light one a mid grey.
-    static const char *const darkColors[16] = {"#2a2c33", "#e5737b", "#98c379", "#e5c07b", "#6cb0f0", "#c88ae0",
-                                               "#5fc0cb", "#c9ced8", "#5c6270", "#ff8c8c", "#b5e08f", "#f2d49a",
+    // Readable on the default backgrounds (#16171b, #fbf7ee; tst_terminal checks ≥ 4.5:1): the dark
+    // palette's colours are light, the light palette's dark, "white" in the light one a mid grey.
+    static const char *const darkColors[16] = {"#2a2c33", "#ff7b84", "#98c379", "#e5c07b", "#6cb0f0", "#c88ae0",
+                                               "#5fc0cb", "#c9ced8", "#80869a", "#ff9e9e", "#b5e08f", "#f2d49a",
                                                "#8fc5f7", "#dba8ef", "#85d6df", "#f2f4f8"};
-    static const char *const lightColors[16] = {"#2a2c33", "#c0392b", "#2e7d32", "#9a6700", "#1f5fbf", "#8e44ad",
-                                                "#00838f", "#8c8f99", "#5c6270", "#e04a3a", "#3f9a44", "#b07d00",
-                                                "#3a7be0", "#a35bc4", "#1a9aa6", "#b4b7bf"};
+    static const char *const lightColors[16] = {"#2a2c33", "#b8332a", "#2a7330", "#855a00", "#1f5fbf", "#8a3fab",
+                                                "#00717c", "#6c707a", "#555b68", "#c23d2f", "#2f7a35", "#7d5400",
+                                                "#1d58b3", "#8237a5", "#006a74", "#7b7f89"};
     QList<QColor> out;
     out.reserve(16);
     for (const char *name : dark ? darkColors : lightColors)
         out.append(QColor::fromString(QLatin1StringView(name)));
     return out;
+}
+
+QColor TerminalView::defaultBackgroundColor(bool dark)
+{
+    return defaultBackground(dark);
+}
+
+namespace {
+
+/// WCAG's relative luminance of an opaque colour.
+qreal luminance(const QColor &c)
+{
+    const auto channel = [](qreal v) { return v <= 0.03928 ? v / 12.92 : std::pow((v + 0.055) / 1.055, 2.4); };
+    return 0.2126 * channel(c.redF()) + 0.7152 * channel(c.greenF()) + 0.0722 * channel(c.blueF());
+}
+
+} // namespace
+
+qreal TerminalView::contrastRatio(const QColor &a, const QColor &b)
+{
+    const qreal la = luminance(a);
+    const qreal lb = luminance(b);
+    return (std::max(la, lb) + 0.05) / (std::min(la, lb) + 0.05);
+}
+
+QColor TerminalView::readableOn(const QColor &fg, const QColor &bg, qreal ratio)
+{
+    if (contrastRatio(fg, bg) >= ratio)
+        return fg;
+    const QColor target = luminance(bg) < 0.18 ? QColor(Qt::white) : QColor(Qt::black);
+    // (The least step towards the target that is enough: a halving search over the mix.)
+    qreal low = 0;
+    qreal high = 1;
+    for (int i = 0; i < 12; ++i) {
+        const qreal t = (low + high) / 2;
+        if (contrastRatio(mix(fg, target, t), bg) >= ratio)
+            high = t;
+        else
+            low = t;
+    }
+    return mix(fg, target, high);
 }
 
 QColor TerminalView::xtermColor(int index)
@@ -780,8 +821,20 @@ void TerminalView::paintRow(QPainter *painter, int viewRow, const term::Line &li
             std::swap(*fg, *bg);
         if (cell.attrs & term::Dim)
             *fg = mix(*fg, *bg, 0.45);
-        if (cell.attrs & term::Invisible)
+        if (cell.attrs & term::Invisible) {
             *fg = *bg;
+            return;
+        }
+        // (Text readable on its background, whatever colours the program chose: 4.5:1, dimmed 3:1.)
+        const bool dim = (cell.attrs & term::Dim) != 0;
+        const quint64 key = (quint64(fg->rgb() & 0xffffffu) << 25) | (quint64(bg->rgb() & 0xffffffu) << 1) | quint64(dim);
+        auto found = m_readable.constFind(key);
+        if (found == m_readable.constEnd()) {
+            if (m_readable.size() > 4096) // (a program painting with many RGB colours)
+                m_readable.clear();
+            found = m_readable.insert(key, readableOn(*fg, *bg, dim ? 3.0 : 4.5).rgb());
+        }
+        *fg = QColor::fromRgb(found.value());
     };
 
     // Backgrounds, a run of equal ones at a time.

@@ -81,6 +81,8 @@ FocusScope {
     readonly property bool t3Look: root.routeView === "code" && Theme.newLook
     /// That column's width.
     readonly property real columnWidth: Theme.measureList
+    /// A new conversation of Agenci on a wide window: its question and composer centred in the pane.
+    readonly property bool centredStart: root.t3Look && root.path === "" && !Theme.narrow && root.conversationShown
     /// Under the composer there: where the thread works (CodeView's environment and branch).
     property Component contextStrip: null
     /// The list of conversations beside the conversation (CodeView: its sidebar lists the threads).
@@ -2077,6 +2079,7 @@ FocusScope {
             }
 
             Item {
+                id: threadArea
                 Layout.fillWidth: true
                 Layout.fillHeight: true
 
@@ -3317,7 +3320,7 @@ FocusScope {
                             iconName: root.codeThread ? "code" : "sparkles"
                             title: root.codeThread ? qsTr("What should the agent do?") : qsTr("Ask about your notes")
                             description: root.codeThread
-                                         ? qsTr("It works in the project's folder with your subscription; its changes show in the Changes panel after each turn, where you can revert a turn, commit and open a pull request.")
+                                         ? qsTr("It works in the project's folder; what it changes shows beside the thread, to review, commit or revert.")
                                          : qsTr("The AI searches and reads the whole notebook, looks at its pictures and, with your yes, changes it. The conversation is kept as a page.")
                         }
                         Flow {
@@ -4103,6 +4106,18 @@ FocusScope {
                     visible: active
                     sourceComponent: root.contextStrip
                 }
+            }
+            // Agenci, a new thread on a wide window: the question and the composer one group in the
+            // middle of the pane (T3 Code's new thread; UX benchmark round 2: the composer sat low
+            // under a large empty area) — this room under the composer is what centres them. Phones
+            // keep the composer at the bottom, by the thumb (the keyboard takes the room anyway).
+            Item {
+                objectName: "chatCentreRoom"
+                Layout.fillWidth: true
+                Layout.preferredHeight: root.centredStart
+                                        ? Math.max(0, Math.round((conversationPane.height - threadArea.y - emptyColumn.implicitHeight
+                                                                  - composer.implicitHeight - composer.sideMargin - Theme.space1) / 2))
+                                        : 0
             }
         }
 

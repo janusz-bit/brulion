@@ -229,6 +229,19 @@ mode" → "Notes in Agenci".)
   at 412 px), code blocks scrolling sideways, file links. The composer's foot scrolls sideways and
   fades at its right edge where a chip is cut (a cut chip read as a stray mark), and the busy
   field's hint names no Ctrl+Enter on a touch screen.
+* **The agent's thread after UX round 2** (2026-12-04, docs/UX-BENCHMARK.md "Round 2" gaps 1–5,
+  stream C1; `agent-start` was the one scenario lost, aesthetics on the agent threads the one category):
+  a **new thread** is calm and centred — its question, the suggestions and the composer one group in
+  the middle of the pane, the empty state one sentence, no panel beside it; the **Changes panel waits
+  for a change** and opens by itself with the first one (the agent's edit as the turn runs), Ctrl+D
+  shows it anyway, its toggle counts the changed files while closed, and once shown it stays while
+  threads are switched (the judges liked that the layout stays); coral in its footer only for work
+  waiting (Publish… and Initialize git secondary). **One title row**: the breadcrumb "pantry / Add
+  tablespoons…" and the thread's tools are the top bar's title on a wide window (the bar's title and
+  the breadcrumb under it repeated the thread's name). The **diff** in its file's syntax colours with
+  a bar at each added or removed line, Stage secondary and Revert… crimson words. The **terminal**'s
+  ANSI colours at ≥ 4.5:1 on its background, any program's text lifted there. The **thread list**
+  without empty Notes / "No project" groups, the current thread with a coral bar at its edge.
 * **Code mode** is a project's threads inside Agenci: the rail and the notes stay (P1 Code mode
   swapping the rail). A Code thread adds the branch / worktree chip, the **Changes** panel in the
   inspector's place (files with +/−, the diff, "Zatwierdź" the one primary button — coral, never

@@ -89,6 +89,18 @@ Item {
         anchors.rightMargin: Theme.space1
         radius: Theme.radius
         color: thread.current ? Theme.bgSelected : threadHover.hovered ? Theme.bgHover : "transparent"
+        // The thread on screen: a coral bar at the row's left edge too (DESIGN.md "Rows"; UX benchmark
+        // round 2: the fill alone was too faint to find the selected thread).
+        Rectangle {
+            objectName: "codeThreadCurrentBar"
+            visible: thread.current
+            anchors.left: parent.left
+            anchors.verticalCenter: parent.verticalCenter
+            width: 3
+            height: parent.height - 2 * Theme.space2
+            radius: 1.5
+            color: Theme.accent
+        }
     }
     HoverHandler { id: threadHover; enabled: !Theme.touchUi }
     // Files dropped on it (T3 Code's "Drop files onto a thread"): it opens, they go into its message.

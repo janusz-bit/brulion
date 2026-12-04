@@ -6305,8 +6305,8 @@
     </message>
     <message>
         <location filename="../src/app/qml/views/ChatView.qml" line="3320"/>
-        <source>It works in the project&apos;s folder with your subscription; its changes show in the Changes panel after each turn, where you can revert a turn, commit and open a pull request.</source>
-        <translation>Er arbeitet im Ordner des Projekts mit deinem Abo; seine Änderungen erscheinen nach jeder Runde im Bereich „Änderungen“, wo du eine Runde zurücknehmen, committen und einen Pull Request öffnen kannst.</translation>
+        <source>It works in the project&apos;s folder; what it changes shows beside the thread, to review, commit or revert.</source>
+        <translation>Er arbeitet im Ordner des Projekts; was er ändert, erscheint neben dem Thread – zum Prüfen, Committen oder Zurücknehmen.</translation>
     </message>
     <message>
         <location filename="../src/app/qml/views/ChatView.qml" line="3333"/>

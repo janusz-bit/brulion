@@ -31,6 +31,9 @@ class ViewTraits : public QObject {
     Q_PROPERTY(QString title READ title NOTIFY traitsChanged FINAL)
     /// `sidePanel` when it is a Component, else null.
     Q_PROPERTY(QQmlComponent *sidePanel READ sidePanel NOTIFY traitsChanged FINAL)
+    /// `topBar` when it is a Component, else null: what the top bar shows in its title's place (the
+    /// view's own breadcrumb and tools, Agenci's thread).
+    Q_PROPERTY(QQmlComponent *topBar READ topBar NOTIFY traitsChanged FINAL)
     /// `noteMode` when it is a string, else "".
     Q_PROPERTY(QString noteMode READ noteMode NOTIFY traitsChanged FINAL)
     /// The status bar's texts (ShellStatusBar, wide windows): `statusText` (PageView: the word
@@ -63,6 +66,7 @@ public:
 
     QString title() const { return m_values.title; }
     QQmlComponent *sidePanel() const { return m_values.sidePanel; }
+    QQmlComponent *topBar() const { return m_values.topBar; }
     QString noteMode() const { return m_values.noteMode; }
     QString statusText() const { return m_values.statusText; }
     QString statusPosition() const { return m_values.statusPosition; }
@@ -119,6 +123,7 @@ private:
     struct Values {
         QString title;
         QPointer<QQmlComponent> sidePanel;
+        QPointer<QQmlComponent> topBar;
         QString noteMode;
         QString statusText;
         QString statusPosition;

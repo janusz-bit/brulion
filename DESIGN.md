@@ -287,7 +287,11 @@ the new look (its due, scheduled and recurring chips are neutral).
 | numbers, constants, attributes | `syntaxNumber` (amber) | `#f2b33d` | `#7a4f00` |
 | preprocessor, decorators, markup tags | `syntaxMeta` (rose) | `#ff8ea1` | `#ad2340` |
 | comments (italic), a shell session's prompt | `fgFaint` | | |
-| a diff's added / removed lines | `diffAddFg` / `diffDelFg` on a full-width `diffAddBg` / `diffDelBg` tint | | |
+| a diff's added / removed lines | `diffAddFg` / `diffDelFg` on a full-width `diffAddBg` / `diffDelBg` tint; in the Changes panel's diff a 3-px bar in that colour at the line's edge and the line itself in its file's syntax colours | | |
+
+The terminal's 16 ANSI colours follow the same rule on its background (the hues ≥ 4.5:1 on both
+palettes, and any colour a program draws text in lifted to 4.5:1 on its cell: `tst_terminal`'s
+`ansiColorsReadable`; UX benchmark round 2: git's red read dim on black).
 
 Each is ≥ 4.5:1 on every surface text sits on in every look of its mode (`tst_ui_themepalette`), the
 same in every look (code reads the same on graphite as on Nocny 2); none is coral (the One Warm Light
@@ -457,7 +461,11 @@ where it applies selected, error (Crimson text + icon under the field), empty.
   children a capsule station (9 × 16 px); the inspector's **Dzień** draws the day as one vertical
   line at true scale with a "teraz" dot, overdue stops crimson, alarms amber.
 - **Buttons:** primary (coral fill, one per view), secondary (Layer 3), ghost (text, hover Layer 3),
-  danger (crimson tint, word + icon), icon buttons 32 px (44 px touch) with a tooltip.
+  danger (crimson tint, word + icon), icon buttons 32 px (44 px touch) with a tooltip. Coral is for
+  **work waiting** (commit the changes, push, pull, a pull request), never for an offer to set
+  something up (Publish…, Initialize git: secondary) — UX benchmark round 2, a new thread's orange
+  "Publish…" competed with its composer. Beside a keeping action (Stage) a throwing-away one
+  (Revert…, Discard…) is crimson words with their icon, never the same look.
 - **Fields:** Layer 3, no border at rest, the focus ring on focus, the error line below; search
   fields as capsules with the key cap at their end on desktop.
 - **Chips and tags:** capsules; due (Layer 3, ink muted, calendar icon), reminder / alarm (amber,
@@ -465,7 +473,12 @@ where it applies selected, error (Crimson text + icon under the field), empty.
   faint, check), tag (violet pill, Inter 500 at 0.82 em inside Literata).
 - **Rows (menu-sheet style):** a 18-px line icon in ink faint, the title, a trailing count or
   chevron; thin dividers only between groups; no cards and no coloured icon tiles. Tree rows 32 px
-  (44 px touch) with counters in meta; the selected row Layer 3 with ink text.
+  (44 px touch) with counters in meta; the selected row Layer 3 with ink text. **The current thread**
+  of a list of threads (Agenci's) adds a 3-px coral bar, inset and rounded, at its left edge: there the
+  selection is where you are, and the fill alone was too faint to find it (UX benchmark round 2,
+  `agent-switch`) — the one row with a side mark, and it marks place, not state. A group with nothing
+  in it that the user did not make (Notes, "No project") is left out of the list, not shown with "…
+  yet".
 - **Segmented control:** Layer 2 track, Label text; the selected segment Layer 4 on the night look,
   Ground with the Float shadow at a third of its strength on paper (Layer 4 on paper's track is
   only ~1.1:1).
@@ -493,6 +506,11 @@ where it applies selected, error (Crimson text + icon under the field), empty.
   the agent's options as filled chips, usage in ink faint — then attach and mic as small icon buttons
   and the coral round send (Stop: Layer 3); under the card, in ink muted at label size, where the
   thread works (Local / New worktree, a chevron where it opens a menu) and on the right the branch.
+  A **new thread** on a wide window has its question, its suggestions and the card as one group in
+  the middle of the pane, and nothing beside it (the Changes panel comes with the first change) —
+  the way a new conversation invites typing (UX benchmark round 2, `agent-start`: T3 Code's calm
+  centred start beat a composer low under an empty area beside an empty panel). The thread's
+  breadcrumb "project / thread" and its tools are the top bar's title row — one row, the title once.
 - **Model chooser** (desktop menu, the phone's sheet later): Layer 3 (Layer 4 at night) with Float,
   radius 14; the agents on the left as rows (the browsed one `bgSelected`, a coral dot on the one
   answering), the search field at the top of the models, models by provider under folding headings
@@ -554,7 +572,8 @@ nothing).
 
 - **Do** keep the note the brightest thing on screen; **don't** put a coloured surface behind it.
 - **Do** mark state in the margin and in chips; **don't** add a coloured side stripe to a row,
-  a card or a block.
+  a card or a block (two marks of place, not state, are the exceptions: the current thread's coral
+  bar in a list of threads, and a diff's added / removed line's bar in its sign's colour).
 - **Do** give every colour one job; **don't** use coral for a warning or a delete.
 - **Do** keep the phone's bottom to one bar (the pill, or the keyboard's toolbar, or the composer);
   **don't** stack bars.

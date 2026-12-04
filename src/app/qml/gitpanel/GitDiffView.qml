@@ -173,10 +173,13 @@ FocusScope {
     /// The rich text of a line (changed words: `hasSegs`, found text) — "" for plain text.
     function htmlOf(line: string, segs: list<var>, hasSegs: bool, strong: string): string {
         const query = view.finding ? view.query : ""
-        if (view.git === null || (!hasSegs && query === ""))
+        if (view.git === null || (!hasSegs && query === "" && view.language === ""))
             return ""
-        return view.git.lineHtml(line, segs, strong, query, view.markText, view.wrap)
+        return view.git.codeLineHtml(line, segs, strong, query, view.markText, view.wrap, view.language, Theme.syntaxPalette)
     }
+    /// The file's language: its lines in the syntax colours of the chat's code blocks (DESIGN.md
+    /// "Syntax"; UX benchmark round 2: the diff was monochrome beside T3 Code's coloured one).
+    readonly property string language: view.git !== null ? view.git.languageOf(view.path) : ""
 
     onPathChanged: view.clearSelection()
     onRowsChanged: {
@@ -488,11 +491,14 @@ FocusScope {
                     color: Theme.fgMuted
                     elide: Text.ElideRight
                 }
+                // (Keeping is secondary, throwing away crimson words with their icon: never one look for
+                // both — UX benchmark round 2.)
                 BButton {
                     objectName: "gitHunkStage"
                     visible: view.canStage
                     text: qsTr("Stage")
-                    variant: "ghost"
+                    variant: "secondary"
+                    iconName: "plus"
                     size: "small"
                     onClicked: view.hunkRequested("stage", hrow.row.newFirst, hrow.row.newLast)
                 }
@@ -500,7 +506,8 @@ FocusScope {
                     objectName: "gitHunkUnstage"
                     visible: view.canUnstage
                     text: qsTr("Unstage")
-                    variant: "ghost"
+                    variant: "secondary"
+                    iconName: "minus"
                     size: "small"
                     onClicked: view.hunkRequested("unstage", hrow.row.oldFirst, hrow.row.oldLast)
                 }
@@ -509,6 +516,8 @@ FocusScope {
                     visible: view.canDiscard
                     text: qsTr("Discard…")
                     variant: "ghost"
+                    textColor: Theme.dangerText
+                    iconName: "trash-2"
                     size: "small"
                     onClicked: view.hunkRequested("discard", hrow.row.newFirst, hrow.row.newLast)
                 }
@@ -517,6 +526,8 @@ FocusScope {
                     visible: view.canRevert
                     text: qsTr("Revert…")
                     variant: "ghost"
+                    textColor: Theme.dangerText
+                    iconName: "undo-2"
                     size: "small"
                     onClicked: view.hunkRequested("revert", hrow.row.newFirst, hrow.row.newLast)
                 }
@@ -582,6 +593,14 @@ FocusScope {
                 visible: urow.selected
                 color: Theme.selection
                 opacity: 0.35
+            }
+            // An added or removed line's bar at its edge, in its sign's colour.
+            Rectangle {
+                objectName: "gitDiffLineBar"
+                visible: urow.del || urow.ins
+                width: 3
+                height: parent.height
+                color: urow.del ? Theme.diffDelFg : Theme.diffAddFg
             }
             Row {
                 id: gutters
@@ -650,6 +669,19 @@ FocusScope {
                 opacity: 0.35
             }
             Rectangle { x: srow.half - 1; width: 1; height: parent.height; color: Theme.border }
+            Rectangle {
+                visible: srow.leftChanged
+                width: 3
+                height: parent.height
+                color: Theme.diffDelFg
+            }
+            Rectangle {
+                visible: srow.rightChanged
+                x: srow.half
+                width: 3
+                height: parent.height
+                color: Theme.diffAddFg
+            }
             Gutter {
                 id: leftNo
                 text: srow.row && srow.row.oldNo > 0 ? "" + srow.row.oldNo : ""

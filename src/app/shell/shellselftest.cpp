@@ -8948,15 +8948,40 @@ void checkCodeModeFrame(QQuickWindow *window, AppController *app, const Check &c
     const auto sceneRect = [](QQuickItem *item) {
         return item ? item->mapRectToScene(QRectF(0, 0, item->width(), item->height())) : QRectF();
     };
-    // A new thread of the project (the same view, the panel coming beside it), then its thread.
+    // A new thread of the project (UX benchmark round 2, docs/UX-BENCHMARK.md gaps 1 and 2): the
+    // breadcrumb and the thread's tools in the top bar — one row, no title under it —, no Changes
+    // panel while there is no change (the folder is no repository), the question and the composer
+    // in the middle of the pane; Ctrl+D's action shows the panel anyway.
+    app->navigate({{u"view"_s, u"code"_s}, {u"new"_s, true}, {u"project"_s, id}});
+    QQuickItem *header = nullptr;
+    check(waitFor([&] { return (header = named(u"codeHeader"_s)) != nullptr && named(u"chatComposer"_s) != nullptr; }),
+          "a new thread of the project: its header and the composer");
+    if (header) {
+        const QRectF bar = sceneRect(named(u"shellTopBar"_s));
+        check(!bar.isEmpty() && sceneRect(header).bottom() <= bar.bottom() + 0.5 && named(u"topBarViewBar"_s) != nullptr,
+              "the thread's breadcrumb and tools are in the top bar's row");
+    }
+    settle(400);
+    check(named(u"codeRightPanel"_s) == nullptr, "a new thread: the Changes panel waits for a change");
+    {
+        const QRectF composer = sceneRect(named(u"chatComposer"_s));
+        const QRectF pane = sceneRect(named(u"chatConversation"_s));
+        const bool middle = !composer.isEmpty() && !pane.isEmpty() && composer.bottom() < pane.bottom() - pane.height() / 6;
+        if (!middle)
+            std::fprintf(stderr, "selftest: the composer ends at %.1f in a pane %.1f–%.1f\n", composer.bottom(), pane.top(),
+                         pane.bottom());
+        check(middle, "a new thread's composer sits in the middle of the pane, not at its foot");
+    }
+    app->requestUiAction(u"code:toggleChanges"_s);
+    // … then its thread (the panel kept as it was shown).
     for (const QVariantMap &route : {QVariantMap{{u"view"_s, u"code"_s}, {u"new"_s, true}, {u"project"_s, id}},
                                      QVariantMap{{u"view"_s, u"code"_s}, {u"path"_s, thread}}}) {
         app->navigate(route);
         const bool isNew = route.contains(u"new"_s);
         QQuickItem *panel = nullptr;
         check(waitFor([&] { return (panel = named(u"codeRightPanel"_s)) != nullptr && panel->width() > 0; }),
-              isNew ? "a new thread of the project shows the Changes panel beside it"
-                    : "the project's thread shows the Changes panel beside it");
+              isNew ? "asked for, the Changes panel comes beside a new thread"
+                    : "the project's thread keeps the Changes panel beside it");
         // (Once laid out and drawn: a layout that stays wide is wide after the frames, not before.)
         settle(400);
         for (const QString &name : {u"chatComposer"_s, u"chatContextStrip"_s, u"chatConversation"_s}) {
@@ -8968,6 +8993,25 @@ void checkCodeModeFrame(QQuickWindow *window, AppController *app, const Check &c
                              r.right(), edge.left());
             check(beside, qPrintable(u"%1 ends where the Changes panel begins (%2)"_s.arg(name, isNew ? u"a new thread"_s
                                                                                                     : u"a thread"_s)));
+        }
+    }
+    // The thread on screen marked in the list by the coral bar; the footer's quick action coral only
+    // for work waiting — setting the repository up (Initialize git, Publish…) is secondary. (The
+    // folder is no repository of its own, but a temporary folder can sit inside one: the rule, not
+    // the action, is checked.)
+    check(waitFor([&] { return named(u"codeThreadCurrentBar"_s) != nullptr; }),
+          "the thread on screen has the bar of the current row in the list");
+    {
+        // (No repository around the folder: no footer — nothing to check.)
+        QQuickItem *primary = nullptr;
+        if (waitFor([&] { return (primary = named(u"gitPrimary"_s)) != nullptr; }, 3000)) {
+            const QString chosen = primary->property("chosen").toString();
+            const bool offer = chosen.isEmpty() || chosen == u"init" || chosen == u"publish";
+            const QString variant = primary->property("variant").toString();
+            if (variant != (offer ? u"secondary"_s : u"primary"_s))
+                std::fprintf(stderr, "selftest: the quick action %s is %s\n", qPrintable(chosen), qPrintable(variant));
+            check(variant == (offer ? u"secondary"_s : u"primary"_s),
+                  "the footer's quick action is coral only for work waiting (Initialize git, Publish… secondary)");
         }
     }
     QQuickItem *age = nullptr;
