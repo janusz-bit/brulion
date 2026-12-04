@@ -496,3 +496,41 @@ pub(crate) fn view_box_of(svg: &Tag, fallback_side: f32) -> Rect {
         if h > 0.0 { h } else { fallback_side },
     )
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// tst_atrament_svgdocument's entitiesDecoded: an attribute's &amp; &lt; &gt; &quot; &apos;
+    /// decoded, any other left as written.
+    #[test]
+    fn entities_decoded() {
+        assert_eq!(
+            decode_entities("a &amp; b &lt;c&gt; &quot;d&quot; &apos;e&apos;"),
+            "a & b <c> \"d\" 'e'"
+        );
+        assert_eq!(
+            decode_entities("&unknown; &#38; & end &"),
+            "&unknown; &#38; & end &"
+        );
+        assert_eq!(decode_entities(""), "");
+        assert_eq!(decode_entities("źdźbło &amp; ąę"), "źdźbło & ąę");
+        // In a document: an attribute's value read through them.
+        let tags = read_tags("<svg><a title='Tom &amp; Jerry'/></svg>");
+        assert_eq!(tags.len(), 3);
+        assert_eq!(tags[1].value("title"), Some("Tom & Jerry"));
+    }
+
+    #[test]
+    fn numbers_as_the_cpp_reads_them() {
+        let mut n = Numbers::new("1e2 -.5+3 4.25e-1 1e 7");
+        assert_eq!(n.number(), Some(100.0));
+        assert_eq!(n.number(), Some(-0.5));
+        assert_eq!(n.number(), Some(3.0));
+        assert_eq!(n.number(), Some(0.425));
+        assert_eq!(n.number(), Some(1.0)); // an exponent without digits is not one
+        assert!(n.number().is_none()); // the "e" left
+        assert!(Numbers::new("1e400").number().is_none()); // not finite
+        assert!(Numbers::new("-").number().is_none());
+    }
+}
