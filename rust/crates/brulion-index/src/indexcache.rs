@@ -171,6 +171,8 @@ struct In<'a> {
     data: &'a [u8],
     p: usize,
     failed: bool,
+    /// The failure is a value the C++ reads but Rust cannot hold ([`Refusal::Unrepresentable`]).
+    unrepresentable: bool,
 }
 
 impl<'a> In<'a> {
@@ -179,7 +181,23 @@ impl<'a> In<'a> {
             data,
             p: 0,
             failed: false,
+            unrepresentable: false,
         }
+    }
+    /// The refusal of a record this reader failed on (or is about to).
+    fn refusal(&self) -> Refusal {
+        if self.unrepresentable {
+            Refusal::Unrepresentable
+        } else {
+            Refusal::Malformed
+        }
+    }
+    /// Fail on a value the C++ would read (an invalid date or time, a date beyond jiff's years).
+    fn cannot_hold(&mut self) {
+        if !self.failed {
+            self.unrepresentable = true;
+        }
+        self.fail();
     }
     fn at_end(&self) -> bool {
         self.p == self.data.len()
@@ -500,14 +518,22 @@ fn write_date(o: &mut Out, d: Date) {
     o.zigzag(julian_day(d));
 }
 
+/// `QDate`'s range of Julian days (`QDate::minJd()`, `maxJd()`).
+const QDATE_JD: std::ops::RangeInclusive<i64> = -784_350_574_879..=784_354_017_364;
+
 /// A date; `None` for an invalid (null) one. Fails on a date jiff cannot hold.
 fn read_date(i: &mut In) -> Option<Date> {
     if !i.boolean() {
         return None;
     }
-    let d = from_julian_day(i.zigzag());
+    let jd = i.zigzag();
+    let d = from_julian_day(jd);
     if d.is_none() {
-        i.fail();
+        if QDATE_JD.contains(&jd) {
+            i.cannot_hold(); // a valid QDate beyond jiff's years
+        } else {
+            i.fail();
+        }
     }
     d
 }
@@ -550,6 +576,10 @@ fn read_time(i: &mut In) -> Option<Time> {
             )
             .ok()
         }
+        2 => {
+            i.cannot_hold(); // an invalid QTime: no parse makes one
+            None
+        }
         _ => {
             i.fail();
             None
@@ -569,7 +599,7 @@ fn read_spec(i: &mut In) -> Option<DateSpec> {
         Some(date) => Some(DateSpec { date, time }),
         None => {
             // An invalid date in a spec: the parser never writes one.
-            i.fail();
+            i.cannot_hold();
             None
         }
     }
@@ -602,7 +632,7 @@ fn read_opt_date(i: &mut In) -> Option<Date> {
     }
     let d = read_date(i);
     if d.is_none() {
-        i.fail(); // an optional invalid date: never written
+        i.cannot_hold(); // an optional invalid date: never written
     }
     d
 }
@@ -703,10 +733,16 @@ fn link_kind_of(n: u64) -> LinkKind {
     }
 }
 
-fn write_task(o: &mut Out, t: &Task) {
+/// `block_text_empty`: the C++ parser gives a task without words the block's text — null when
+/// that is empty too — or its cleaned first line, an empty string.
+fn write_task(o: &mut Out, t: &Task, block_text_empty: bool) {
     o.varint(status_number(t.status));
     o.str_null(&t.marker);
-    o.str_null(&t.text);
+    if t.text.is_empty() && block_text_empty {
+        o.str(None);
+    } else {
+        o.text(&t.text);
+    }
     o.zigzag(t.line as i64);
     write_opt_spec(o, &t.due);
     write_opt_spec(o, &t.scheduled);
@@ -875,7 +911,7 @@ pub fn encode_note(note: &ParsedNote, content: &str) -> Option<Vec<u8>> {
         }
         o.boolean(b.task.is_some());
         if let Some(t) = &b.task {
-            write_task(&mut o, t);
+            write_task(&mut o, t, b.text.is_empty());
         }
         o.varint(b.reminders.len() as u64);
         for r in &b.reminders {
@@ -959,6 +995,17 @@ fn last_line_index(content: &str) -> usize {
     ends.min(i32::MAX as usize)
 }
 
+/// Why [`decode_note_checked`] refused a record.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Refusal {
+    /// Malformed, or not fitting the text (the C++ refuses it too).
+    Malformed,
+    /// A value the C++ reads but Rust cannot hold: a position inside a surrogate pair, a date
+    /// beyond jiff's years, an invalid date or time, a negative heading level. No parse writes
+    /// one; the note is parsed instead.
+    Unrepresentable,
+}
+
 /// The note of a record body for `content` (the text the record was written for, which the
 /// caller checked by size and content key): exactly what `parse_note(path, content, config)`
 /// returns; `None` when the body is malformed or does not fit the text.
@@ -968,6 +1015,16 @@ pub fn decode_note(
     content: &Arc<str>,
     config: &VaultConfig,
 ) -> Option<ParsedNote> {
+    decode_note_checked(body, path, content, config).ok()
+}
+
+/// [`decode_note`] with the reason of a refusal.
+pub fn decode_note_checked(
+    body: &[u8],
+    path: &str,
+    content: &Arc<str>,
+    config: &VaultConfig,
+) -> Result<ParsedNote, Refusal> {
     let mut i = In::new(body);
     let last_line = last_line_index(content);
     let bad_line = |line: usize| line > last_line;
@@ -1015,10 +1072,10 @@ pub fn decode_note(
                 let from = i.varint();
                 let to = i.varint();
                 if from > to || to > units.len() as u64 {
-                    return None;
+                    return Err(i.refusal());
                 }
-                let bf = units.byte(from as usize)?;
-                let bt = units.byte(to as usize)?;
+                let bf = units.byte(from as usize).ok_or(Refusal::Unrepresentable)?;
+                let bt = units.byte(to as usize).ok_or(Refusal::Unrepresentable)?;
                 b.raw = SharedText::slice(content, bf, bt);
                 raw_from_units = from as usize;
                 raw_slice = Some((bf, bt, (to - from) as usize));
@@ -1028,24 +1085,34 @@ pub fn decode_note(
                 raw_from_units = 0;
                 raw_slice = None;
             }
-            _ => return None,
+            _ => return Err(i.refusal()),
         }
         match i.u8() {
             0 => b.text = SharedText::own(i.string()),
             1 => {
                 let at = i.varint();
                 let length = i.varint();
-                let (_, _, raw_units) = raw_slice?;
+                let (_, _, raw_units) = raw_slice.ok_or(i.refusal())?;
                 if length == 0 || at > raw_units as u64 || length > raw_units as u64 - at {
-                    return None;
+                    return Err(i.refusal());
                 }
-                let from = units.byte(raw_from_units + at as usize)?;
-                let to = units.byte(raw_from_units + (at + length) as usize)?;
+                let from = units
+                    .byte(raw_from_units + at as usize)
+                    .ok_or(Refusal::Unrepresentable)?;
+                let to = units
+                    .byte(raw_from_units + (at + length) as usize)
+                    .ok_or(Refusal::Unrepresentable)?;
                 b.text = SharedText::slice(content, from, to);
             }
-            _ => return None,
+            _ => return Err(i.refusal()),
         }
-        b.heading_level = i.index();
+        b.heading_level = match usize::try_from(i.int_value()) {
+            Ok(level) => level,
+            Err(_) => {
+                i.cannot_hold(); // a negative heading level
+                0
+            }
+        };
         b.lang = i.string();
         b.properties = if i.boolean() {
             note.properties.clone()
@@ -1055,7 +1122,7 @@ pub fn decode_note(
         if i.boolean() {
             let t = read_task(&mut i);
             if bad_line(t.line) {
-                return None;
+                return Err(i.refusal());
             }
             b.task = Some(Arc::new(t));
         }
@@ -1075,9 +1142,11 @@ pub fn decode_note(
             };
             let line = i.index();
             if bad_line(line) {
-                return None;
+                return Err(i.refusal());
             }
-            let at = at?;
+            let Some(at) = at else {
+                return Err(i.refusal());
+            };
             b.reminders.push(Reminder {
                 at,
                 alarm,
@@ -1089,7 +1158,7 @@ pub fn decode_note(
         b.tags = read_strings(&mut i);
         let parent = i.int_value();
         if parent < -1 || parent >= index as i64 {
-            return None; // parents precede their children
+            return Err(i.refusal()); // parents precede their children
         }
         b.parent = (parent >= 0).then_some(parent as usize);
         if b.kind == BlockKind::Heading && b.parent.is_none() && b.heading_level > 0 {
@@ -1127,7 +1196,7 @@ pub fn decode_note(
         let to = i.int_value();
         if line < 0 || bad_line(line as usize) || from < 0 || from > to || to as usize > units.len()
         {
-            return None;
+            return Err(i.refusal());
         }
         note.links.push(Link {
             kind,
@@ -1136,15 +1205,18 @@ pub fn decode_note(
             heading,
             block_id,
             line: line as usize,
-            from: units.byte(from as usize)?,
-            to: units.byte(to as usize)?,
+            from: units.byte(from as usize).ok_or(Refusal::Unrepresentable)?,
+            to: units.byte(to as usize).ok_or(Refusal::Unrepresentable)?,
         });
     }
     if i.failed || !i.at_end() {
-        return None;
+        if i.unrepresentable {
+            return Err(Refusal::Unrepresentable);
+        }
+        return Err(i.refusal());
     }
     note.journal_date = brulion_markdown::journal_date_from_path(path, config);
-    Some(note)
+    Ok(note)
 }
 
 // ---- Identity, the header -------------------------------------------------------------------------
