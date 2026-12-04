@@ -241,6 +241,11 @@ FocusScope {
         findField.forceActiveFocus()
         findField.selectAll()
     }
+    /// The message field takes the keyboard (a new thread picked from a menu: once it closed, as a
+    /// closing menu gives the focus back to its button).
+    function focusField(): void {
+        input.forceActiveFocus()
+    }
     function closeFind(): void {
         root.findOpen = false
         root.findRows = root.noRows
@@ -3833,6 +3838,8 @@ FocusScope {
                                         placeholderText: root.chats.listening && root.dictating ? qsTr("Listening…")
                                                          : root.chats.recognizing && root.dictating ? qsTr("Making what you said into text…")
                                                          : root.queuedHere ? qsTr("Waiting for the model on this device…")
+                                                         // (No Ctrl+Enter on a touch screen: not named there.)
+                                                         : root.busyHere && Theme.touchUi ? qsTr("Write on: it waits for the answer")
                                                          : root.busyHere ? qsTr("Write on: it waits for the answer (Ctrl+Enter: now)")
                                                          : qsTr("Ask, or ask to do something…")
                                         accessibleName: qsTr("Message to the AI")
@@ -3944,6 +3951,21 @@ FocusScope {
                                 boundsBehavior: Flickable.StopAtBounds
                                 interactive: footStrip.contentWidth > footStrip.width + 0.5
                                 clip: footStrip.interactive
+                                // More of the row to the right (a phone): it fades into the card, so
+                                // a cut chip reads as "scroll", not as a stray mark.
+                                Rectangle {
+                                    objectName: "chatComposerFootFade"
+                                    z: 1
+                                    x: footStrip.contentX + footStrip.width - width
+                                    width: 24
+                                    height: footRow.height
+                                    visible: footStrip.interactive && footStrip.contentX + footStrip.width < footStrip.contentWidth - 1
+                                    gradient: Gradient {
+                                        orientation: Gradient.Horizontal
+                                        GradientStop { position: 0; color: Theme.bgSunken.alpha(0) }
+                                        GradientStop { position: 1; color: Theme.bgSunken }
+                                    }
+                                }
                                 Row {
                                     id: footRow
                                     spacing: Theme.space1

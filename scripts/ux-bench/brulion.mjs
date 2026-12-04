@@ -380,12 +380,24 @@ async function agents(scenarios) {
       else u.click('the Code mode switch at the top of the rail', { objectName: 'modeSwitch' });
       park(app);
       u.shot('agents');
-      u.click('"+" (new thread) of the project pantry', { objectName: 'codeNewThread_pantry' });
+      if (phone) {
+        // The phone opens a new conversation; where it goes is the chip at its top (Notes, a project).
+        u.click('the "Notes" chip (where the conversation goes)', { objectName: 'codeProjectChip' });
+        u.click('pantry in its menu', { text: 'pantry', exact: true, type: 'BMenuItem' });
+      } else {
+        u.click('"+" (new thread) of the project pantry', { objectName: 'codeNewThread_pantry' });
+      }
       park(app);
       u.shot('new-thread');
+      const focusedNow = app.state().focusedItem;
+      if (phone && !/TextEdit|TextArea|TextField/.test(focusedNow?.type ?? '')) {
+        rec0.note(`the phone opens the new thread without the keyboard in its field (the focus: ${focusedNow?.type ?? 'none'} ${focusedNow?.objectName ?? ''}): one more tap`);
+        u.click('the message field', { objectName: 'chatInput' });
+      }
       u.type(PROMPT);
       u.shot('composer');
-      u.key('Return');
+      if (phone) u.click('Send', { objectName: 'chatSend' });
+      else u.key('Return');
       await sleep(900);
       u = user(app, R('agent-stream'));
       u.shotNow('working');
@@ -400,24 +412,40 @@ async function agents(scenarios) {
       await sleep(800);
       u.shot('answer-done');
       u = user(app, R('agent-diff'));
+      // (The phone: the changes behind the header's toggle, in the thread's place.)
+      if (phone) u.click('the Changes toggle in the header', { objectName: 'codeChangesToggle' });
       u.shot('changes-panel');
       u.click('the changed file units.py in the Changes panel', { text: 'units.py', exact: true });
       park(app);
       u.shot('diff');
+      if (phone) { u.click('the Changes toggle again (back to the thread)', { objectName: 'codeChangesToggle' }); app.idle(); }
       u = user(app, R('agent-terminal'));
-      u.key('Ctrl+J');
+      if (phone) u.click('the terminal toggle in the header', { objectName: 'codeTerminalToggle' });
+      else u.key('Ctrl+J');
       await sleep(1500);
       u.shot('terminal');
+      if (phone && !/Terminal/.test(app.state().focusedItem?.type ?? '')) {
+        R('agent-terminal')?.note('the phone opens the terminal without the keyboard in it: one more tap');
+        u.click('the terminal', { objectName: 'terminalPanes' });
+      }
       u.type('git status');
       u.key('Return');
       await sleep(1500);
       u.shot('git-status');
-      u.key('Ctrl+J');
+      if (phone) u.click('the terminal toggle (closes it)', { objectName: 'codeTerminalToggle' });
+      else u.key('Ctrl+J');
       u = user(app, R('agent-switch'));
-      u.click('the thread "Explain the converter" in the sidebar', { text: 'Explain the converter' });
+      if (phone) {
+        // (The phone: its threads are in the drawer, under the notebook's mark.)
+        u.click('the notebook\'s mark (opens the drawer with the threads)', { objectName: 'topBarMenu' });
+        app.idle();
+        u.shot('threads');
+      }
+      u.click(`the thread "Explain the converter" ${phone ? 'in the list' : 'in the sidebar'}`, { text: 'Explain the converter' });
       park(app);
       u.shot('other-thread');
-      u.click('the thread "Add tablespoons…" in the sidebar', { text: 'Add tablespoons' });
+      if (phone) { u.click('the notebook\'s mark (the drawer)', { objectName: 'topBarMenu' }); app.idle(); }
+      u.click(`the thread "Add tablespoons…" ${phone ? 'in the list' : 'in the sidebar'}`, { text: 'Add tablespoons' });
       park(app);
       u.shot('back');
     } finally {

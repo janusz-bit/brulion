@@ -207,6 +207,17 @@ mode" → "Notes in Agenci".)
   edge says a line goes on. Tables are ruled as T3 Code's — a quiet line under the header and
   between the rows, no box, no tint —, the columns apart by their padding, the first flush with the
   text.
+* **The agent's thread on the phone** (2026-12-04, UX stream A3, shot for the first time — the
+  benchmark's driver reached Agents only through the desktop's rail): the pill's Agents opens a new
+  conversation; the chip at its top ("Notes ▾") is where it goes — a project's name picks the
+  project, and its field then takes the keyboard (a closing menu gave the focus back to the chip:
+  one more tap); the threads are in the drawer under the notebook's mark (Agents' tree, as on the
+  desktop); the header's terminal and Changes toggles put the terminal under the thread and the
+  Changes panel in the thread's place (the toggle goes back). The thread itself keeps the desktop's
+  column at the phone's width: the progress block, the approval card (its three buttons in one row
+  at 412 px), code blocks scrolling sideways, file links. The composer's foot scrolls sideways and
+  fades at its right edge where a chip is cut (a cut chip read as a stray mark), and the busy
+  field's hint names no Ctrl+Enter on a touch screen.
 * **Code mode** is a project's threads inside Agenci: the rail and the notes stay (P1 Code mode
   swapping the rail). A Code thread adds the branch / worktree chip, the **Changes** panel in the
   inspector's place (files with +/−, the diff, "Zatwierdź" the one primary button — coral, never
