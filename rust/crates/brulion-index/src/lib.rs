@@ -7,6 +7,7 @@
 
 pub mod access;
 pub mod canvasglue;
+pub mod notecache;
 pub mod properties;
 pub mod query;
 pub mod relocate;
@@ -15,6 +16,7 @@ pub mod search;
 pub mod smallsets;
 pub mod suggest;
 pub mod taskdeps;
+pub mod tasktime;
 pub mod textutil;
 pub mod tr;
 pub mod unlinked;

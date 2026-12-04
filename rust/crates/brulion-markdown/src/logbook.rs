@@ -111,7 +111,7 @@ fn is_drawer_end_line(line: &str) -> bool {
 
 /// Seconds since the epoch of the local time `dt` in `zone` (a time in a gap or a fold as Qt
 /// reads it). Out of jiff's range (years near ±9999): the wall-clock time as if in UTC.
-fn epoch_seconds(dt: DateTime, zone: &TimeZone) -> i64 {
+pub fn epoch_seconds(dt: DateTime, zone: &TimeZone) -> i64 {
     match zone.to_ambiguous_timestamp(dt).compatible() {
         Ok(t) => t.as_second(),
         Err(_) => {

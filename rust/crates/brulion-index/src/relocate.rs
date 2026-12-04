@@ -331,7 +331,13 @@ impl PlanData {
         out
     }
 
-    fn new_page_value(&self, q: &QueryNameRef, path: &str, new_path: &str, moved_source: bool) -> String {
+    fn new_page_value(
+        &self,
+        q: &QueryNameRef,
+        path: &str,
+        new_path: &str,
+        moved_source: bool,
+    ) -> String {
         let value = &q.value;
         if is_this_page_value(value) || value.contains('*') || self.page_names.is_empty() {
             return String::new();
@@ -410,7 +416,10 @@ impl PlanData {
                 target = stem_of(&wanted).to_owned();
             }
             if tag_syntax(&target).is_empty()
-                || self.after.resolve_note(&target, TargetForm::Parsed).as_deref()
+                || self
+                    .after
+                    .resolve_note(&target, TargetForm::Parsed)
+                    .as_deref()
                     != Some(wanted.as_str())
             {
                 target.clear();
@@ -422,7 +431,13 @@ impl PlanData {
         target
     }
 
-    fn new_query_value(&self, q: &QueryNameRef, path: &str, new_path: &str, moved_source: bool) -> String {
+    fn new_query_value(
+        &self,
+        q: &QueryNameRef,
+        path: &str,
+        new_path: &str,
+        moved_source: bool,
+    ) -> String {
         match q.kind {
             QueryFilterKind::Tag => {
                 let key = lower(&nfc(&q.value));
@@ -448,7 +463,10 @@ impl PlanData {
                     return String::new();
                 };
                 let wanted = self.moved_or(&named).to_owned();
-                if self.after.resolve(target, new_path, TargetForm::Raw).as_deref()
+                if self
+                    .after
+                    .resolve(target, new_path, TargetForm::Raw)
+                    .as_deref()
                     == Some(wanted.as_str())
                 {
                     return String::new();
@@ -538,29 +556,29 @@ impl PlanData {
             }
             let key = path_key(candidate);
             key == named_key
-                || (note && (format!("{key}.md") == named_key || format!("{key}.markdown") == named_key))
+                || (note
+                    && (format!("{key}.md") == named_key || format!("{key}.markdown") == named_key))
         };
         let dot_slash = written.starts_with("./");
         let rooted = written.starts_with('/');
         let from_dir = paths::dirname(path);
-        let relative;
-        if dot_slash || written.starts_with("../") {
+        let relative = if dot_slash || written.starts_with("../") {
             if !names(&paths::join(from_dir, &written)) {
                 return None;
             }
-            relative = true;
+            true
         } else if rooted {
             if !names(&paths::normalize(&written)) {
                 return None;
             }
-            relative = false;
+            false
         } else if names(&paths::normalize(&written)) {
-            relative = from_dir.is_empty();
+            from_dir.is_empty()
         } else if !from_dir.is_empty() && names(&paths::join(from_dir, &written)) {
-            relative = true;
+            true
         } else {
             return None;
-        }
+        };
         let file = if note && is_note_path(wanted) {
             format!(
                 "{}{}",
@@ -584,7 +602,12 @@ impl PlanData {
             candidates.push(format!("{}{file}", if rooted { "/" } else { "" }));
         }
         for candidate in candidates {
-            if self.after.resolve(&candidate, new_from, TargetForm::Parsed).as_deref() == Some(wanted) {
+            if self
+                .after
+                .resolve(&candidate, new_from, TargetForm::Parsed)
+                .as_deref()
+                == Some(wanted)
+            {
                 return Some(if path_key(&candidate) == path_key(&written) {
                     String::new()
                 } else {
@@ -595,13 +618,24 @@ impl PlanData {
         None
     }
 
-    fn new_target(&self, link_target: &str, kind: LinkKind, named: &str, wanted: &str, from: &str) -> String {
+    fn new_target(
+        &self,
+        link_target: &str,
+        kind: LinkKind,
+        named: &str,
+        wanted: &str,
+        from: &str,
+    ) -> String {
         let written = link_target.trim();
         let wiki = kind != LinkKind::Markdown;
         let note = is_note_path(wanted);
         let reaches = |target: &str| {
             !target.is_empty()
-                && self.after.resolve(target, from, TargetForm::Parsed).as_deref() == Some(wanted)
+                && self
+                    .after
+                    .resolve(target, from, TargetForm::Parsed)
+                    .as_deref()
+                    == Some(wanted)
         };
         let ext = if note {
             written_extension(written)
@@ -683,7 +717,12 @@ impl PlanData {
     }
 
     /// `known`: the index's record of the note when `content` is its content.
-    fn plan_file(&self, path: &str, content: &str, known: Option<(&Entry, &[PathLink])>) -> RelocationFile {
+    fn plan_file(
+        &self,
+        path: &str,
+        content: &str,
+        known: Option<(&Entry, &[PathLink])>,
+    ) -> RelocationFile {
         let mut file = RelocationFile {
             path: path.to_owned(),
             new_path: self.moved_or(path).to_owned(),
@@ -711,7 +750,10 @@ impl PlanData {
                 }
                 return;
             }
-            if self.after.resolve(&link.target, &new_path, TargetForm::Parsed).as_deref()
+            if self
+                .after
+                .resolve(&link.target, &new_path, TargetForm::Parsed)
+                .as_deref()
                 == Some(wanted)
             {
                 return;
@@ -743,7 +785,9 @@ impl PlanData {
                     if path_link
                         && !link.target.trim().is_empty()
                         && (moved_source
-                            || self.keys.contains(&link_key(&link.target, TargetForm::Parsed)))
+                            || self
+                                .keys
+                                .contains(&link_key(&link.target, TargetForm::Parsed)))
                     {
                         let named = self.before.resolve(&link.target, path, TargetForm::Parsed);
                         plan_link(link, named.as_deref());
@@ -751,11 +795,7 @@ impl PlanData {
                 }
             }
         }
-        let mut text = retarget_links(
-            content,
-            &edits,
-            known.map(|(e, _)| e.note.links.as_slice()),
-        );
+        let mut text = retarget_links(content, &edits, known.map(|(e, _)| e.note.links.as_slice()));
         if text != content {
             file.links = edits.len();
         }
@@ -1035,7 +1075,11 @@ impl RelocationPlanner {
                         .map_or(String::new(), |s| s.to_string());
                     d.plan_canvas(source, &json)
                 } else {
-                    d.plan_file(source, &slot.entry.content, Some((&slot.entry, &slot.links)))
+                    d.plan_file(
+                        source,
+                        &slot.entry.content,
+                        Some((&slot.entry, &slot.links)),
+                    )
                 };
                 if f.after != f.before {
                     self.plan.files.push(f);
