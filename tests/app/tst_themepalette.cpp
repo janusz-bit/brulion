@@ -7,7 +7,9 @@
 // surface, malformed colours and unknown names fall back to the defaults, and the font
 // pickers' family filter. The new look (DESIGN.md "Nocny 2"): its looks' exact tokens, the same
 // contrast checks on its surfaces and panes, its own tokens (danger, focus, chips, selection,
-// the margin's ticks, the agents) readable where they are drawn, and ThemeColors taking it.
+// the margin's ticks, the agents) readable where they are drawn, and ThemeColors taking it. Every
+// text colour of every look reaches 4.5:1 on every layer it can be drawn on — the popups (Layer 4)
+// and the hover shade over each included (DESIGN.md "Colour": round 2 of the UX benchmark).
 // GUI-free (QTEST_GUILESS_MAIN).
 #include "themepalette.h"
 
@@ -80,6 +82,8 @@ private Q_SLOTS:
     void newLookIsNocny2();
     void newLookTokensReadable_data();
     void newLookTokensReadable();
+    void secondaryTextOnEveryLayer_data();
+    void secondaryTextOnEveryLayer();
     void rolesInEveryLook();
     void themeColorsTakeNewLook();
 };
@@ -104,9 +108,9 @@ void TestThemePalette::defaultsAreNocny_data()
                                                       {u"accentOn"_s, u"#ffffff"_s},
                                                       {u"fg"_s, u"#1f2430"_s},
                                                       {u"fgMuted"_s, u"#535a6a"_s},
-                                                      {u"fgFaint"_s, u"#676c7b"_s},
+                                                      {u"fgFaint"_s, u"#5f6472"_s},
                                                       {u"link"_s, u"#2a62a6"_s},
-                                                      {u"linkMissing"_s, u"#7a5ea3"_s},
+                                                      {u"linkMissing"_s, u"#715798"_s},
                                                       {u"tagFg"_s, u"#7a4bb0"_s},
                                                       {u"dangerText"_s, u"#a8382d"_s},
                                                       {u"warningText"_s, u"#835500"_s},
@@ -131,11 +135,11 @@ void TestThemePalette::defaultsAreNocny_data()
                                                      {u"accentOn"_s, u"#2b0a05"_s},
                                                      {u"fg"_s, u"#d3d8e2"_s},
                                                      {u"fgMuted"_s, u"#a9b0bf"_s},
-                                                     {u"fgFaint"_s, u"#8f96a7"_s},
+                                                     {u"fgFaint"_s, u"#979eae"_s},
                                                      {u"link"_s, u"#8fb8ea"_s},
                                                      {u"linkMissing"_s, u"#b9a3d8"_s},
                                                      {u"tagFg"_s, u"#c89bf0"_s},
-                                                     {u"dangerText"_s, u"#f3877c"_s},
+                                                     {u"dangerText"_s, u"#f48b80"_s},
                                                      {u"warningText"_s, u"#f2b33d"_s},
                                                      {u"successText"_s, u"#7fd1a8"_s},
                                                      {u"chipDueFg"_s, u"#b9d4ee"_s},
@@ -641,15 +645,15 @@ void TestThemePalette::newLookIsNocny2_data()
                                             {u"accentOn"_s, u"#ffffff"_s},
                                             {u"fg"_s, u"#1f2430"_s},
                                             {u"fgMuted"_s, u"#4c5361"_s},
-                                            {u"fgFaint"_s, u"#5f6673"_s},
+                                            {u"fgFaint"_s, u"#5b616e"_s},
                                             {u"link"_s, u"#2a5fc0"_s},
                                             {u"tagFg"_s, u"#6a4bd6"_s},
                                             {u"dangerText"_s, u"#c01f43"_s},
-                                            {u"warningText"_s, u"#8f5c00"_s},
+                                            {u"warningText"_s, u"#8a5900"_s},
                                             {u"successText"_s, u"#1b7046"_s},
                                             {u"chipDueFg"_s, u"#4c5361"_s},
-                                            {u"chipReminderFg"_s, u"#8f5c00"_s},
-                                            {u"marginTickReminder"_s, u"#8f5c00"_s},
+                                            {u"chipReminderFg"_s, u"#8a5900"_s},
+                                            {u"marginTickReminder"_s, u"#8a5900"_s},
                                             {u"marginTickOverdue"_s, u"#c01f43"_s},
                                             {u"marginTickAgent"_s, u"#6a4bd6"_s},
                                             {u"marginTickConflict"_s, u"#2a5fc0"_s},
@@ -668,10 +672,10 @@ void TestThemePalette::newLookIsNocny2_data()
                                            {u"accentOn"_s, u"#1a0703"_s},
                                            {u"fg"_s, u"#ededf0"_s},
                                            {u"fgMuted"_s, u"#a9a9b1"_s},
-                                           {u"fgFaint"_s, u"#85858e"_s},
+                                           {u"fgFaint"_s, u"#94949c"_s},
                                            {u"link"_s, u"#86b7ff"_s},
                                            {u"tagFg"_s, u"#b9a2ff"_s},
-                                           {u"dangerText"_s, u"#ff5d7a"_s},
+                                           {u"dangerText"_s, u"#ff6e88"_s},
                                            {u"warningText"_s, u"#f2b33d"_s},
                                            {u"successText"_s, u"#7fd1a8"_s},
                                            {u"chipDueFg"_s, u"#a9a9b1"_s},
@@ -781,6 +785,73 @@ void TestThemePalette::newLookTokensReadable()
         const QString v = it.value().toString();
         QVERIFY2((v.size() == 7 || v.size() == 9) && v.startsWith(u'#'), qPrintable(it.key() + u' ' + v));
     }
+}
+
+void TestThemePalette::secondaryTextOnEveryLayer_data()
+{
+    QTest::addColumn<bool>("dark");
+    QTest::addColumn<QString>("surfaceName");
+    for (const bool dark : {false, true}) {
+        for (const QString &s : surfaceNames(dark) + QStringList{newLookSurface(dark)})
+            QTest::newRow(qPrintable(u"%1 %2"_s.arg(dark ? u"dark"_s : u"light"_s, s))) << dark << s;
+    }
+}
+
+// Every text colour (the secondary and tertiary ones above all: muted, faint, the states', the
+// chips', links, the margin's labels) at 4.5:1 on every layer of the look — the page, cards,
+// popups and dialogs over menus (bgElevated2, DESIGN.md Layer 4), wells, the rail and the panes —
+// and on the hover shade over each (a row under the pointer keeps its meta readable; the pressed
+// shade lasts a click: fg on it is checked above).
+// The judges of round 2 named the palette's key hints, the status bar, the linked references'
+// context and, on paper, the margin's amber label (docs/UX-BENCHMARK.md "Round 2").
+void TestThemePalette::secondaryTextOnEveryLayer()
+{
+    QFETCH(bool, dark);
+    QFETCH(QString, surfaceName);
+    const bool newLook = surfaceName == newLookSurface(dark);
+    const QVariantMap m = newLook ? paletteMap(dark, u"", u"", u"coral", u"", true)
+                                  : paletteMap(dark, surfaceName, surfaceName, u"coral", u"");
+    const QVariantMap own = newLook ? newLookTokens(dark) : QVariantMap{};
+    const Surface s = surface(surfaceName, dark);
+    // Theme.qml's own shades where the look gives none (_bgHoverBase, _bgPressedBase).
+    const Rgb shadeInk = dark ? rgb(u"#d3d8e2"_s) : rgb(u"#1f2430"_s);
+    const auto shade = [&](const char *name, double alphaDark, double alphaLight, const Rgb &bg) {
+        return own.contains(QString::fromLatin1(name)) ? tokenOver(own, name, bg)
+                                                       : over(shadeInk, dark ? alphaDark : alphaLight, bg);
+    };
+    QList<std::pair<QString, Rgb>> layers;
+    for (const auto &[name, bg] : QList<std::pair<const char *, Rgb>>{{"bg", s.bg},
+                                                                       {"bgElevated", s.bgElevated},
+                                                                       {"bgElevated2", s.bgElevated2},
+                                                                       {"bgSunken", s.bgSunken},
+                                                                       {"bgRail", s.bgRail},
+                                                                       {"bgPane", s.bgPane}}) {
+        layers.append({QString::fromLatin1(name), bg});
+        layers.append({QString::fromLatin1(name) + u" hover"_s, shade("bgHover", 0.06, 0.055, bg)});
+    }
+    QStringList texts{u"fgMuted"_s, u"fgFaint"_s, u"link"_s, u"linkMissing"_s, u"tagFg"_s, u"dangerText"_s,
+                      u"warningText"_s, u"successText"_s, u"chipDueFg"_s, u"chipScheduledFg"_s, u"chipReminderFg"_s,
+                      u"chipRecurrenceFg"_s, u"accentText"_s, u"agent"_s};
+    QList<std::pair<QString, Rgb>> colors;
+    for (const QString &name : std::as_const(texts))
+        colors.append({name, rgb(m.value(name).toString())});
+    // The look's own text tokens (Theme.qml takes them as overrides).
+    for (const QString &name : {u"infoText"_s, u"chipDoneFg"_s, u"linkHover"_s}) {
+        if (own.contains(name))
+            colors.append({name, rgb(own.value(name).toString())});
+    }
+    // (Every failure of the look named at once: a token is tuned against all its layers.)
+    QStringList failures;
+    for (const auto &[layer, bg] : std::as_const(layers)) {
+        for (const auto &[name, fg] : std::as_const(colors)) {
+            // Faint is never a hovered row's text on Layer 4 (DESIGN.md "Colour": muted there).
+            if ((name == u"fgFaint" || name == u"chipDoneFg") && layer == u"bgElevated2 hover")
+                continue;
+            if (contrast(fg, bg) < 4.5)
+                failures.append(describe(qPrintable(name + u" on "_s + layer), fg, bg));
+        }
+    }
+    QVERIFY2(failures.isEmpty(), qPrintable(failures.join(u"\n"_s)));
 }
 
 void TestThemePalette::rolesInEveryLook()

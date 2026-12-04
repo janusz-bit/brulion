@@ -52,6 +52,8 @@ T.Popup {
     /// PaletteFilter.strongFirst: strong matches (words, keywords) first, weak guesses only
     /// without them and not preselected (the command palette).
     property bool strongFirst: false
+    /// PaletteFilter.extrasFirst: extraResults lead the list, the first preselected.
+    property bool extrasFirst: false
     /// The rows shown: the matches, then extraResults.
     readonly property int resultCount: filter.count
     /// The filter (BPaletteAtrament's model).
@@ -104,6 +106,7 @@ T.Popup {
         markColor: Theme.palette.link
         defaultIcon: control.defaultIcon
         strongFirst: control.strongFirst
+        extrasFirst: control.extrasFirst
         // A weak guess is shown, not selected: Enter never runs it (Down picks it).
         onRowsChanged: control.currentIndex = filter.firstStrong ? 0 : -1
     }

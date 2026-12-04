@@ -27,6 +27,8 @@ FocusScope {
     readonly property real hourHeight: Theme.touchUi ? 44 : 40
     readonly property real headerHeight: Theme.touchUi ? 52 : 46
     readonly property int pillHeight: Theme.touchUi ? 20 : 18
+    /// A line of an entry's title (textSm).
+    readonly property int titleLine: Theme.touchUi ? 16 : 15
     readonly property bool narrowColumns: columnWidth < 80
     /// Rows of the all-day strip (0–3).
     readonly property int allDayRows: Math.min(calendar.maxAllDay, 3)
@@ -268,10 +270,24 @@ FocusScope {
                                     text: allDayPill.more ? qsTr("+%n more", "", dayHead.allDay.length - root.allDayRows + 1)
                                                           : AppController.routeText(allDayPill.entry, "title")
                                     font.family: Theme.fontUi
-                                    font.pixelSize: Theme.textXs
+                                    font.pixelSize: Theme.textSm
                                     font.strikeout: !allDayPill.more && allDayPill.status === "cancelled"
                                     color: allDayPill.fgColor
                                     elide: Text.ElideRight
+                                }
+                            }
+                            // A cut title in full when the mouse rests on it (created then).
+                            HoverHandler {
+                                id: allDayHover
+                                enabled: !Theme.touchUi
+                            }
+                            Loader {
+                                active: allDayHover.hovered && !allDayPill.more && allDayText.truncated
+                                sourceComponent: BToolTip {
+                                    parent: allDayPill
+                                    text: root.entryName(allDayPill.closed, allDayPill.status,
+                                                         AppController.routeText(allDayPill.entry, "title"), "")
+                                    visible: true
                                 }
                             }
                             TapHandler {
@@ -478,17 +494,38 @@ FocusScope {
                                         elide: Text.ElideRight
                                     }
                                 }
+                                // The title on as many lines as the entry's height holds (the
+                                // judges of round 2 read one-line titles cut to a few letters;
+                                // docs/REDESIGN.md "Calendar").
                                 Text {
+                                    id: eventTitle
                                     width: parent.width
                                     visible: event.height > 2 * root.pillHeight - 6
                                     textFormat: Text.PlainText
                                     text: AppController.routeText(event.entry, "title")
                                     font.family: Theme.fontUi
-                                    font.pixelSize: Theme.textXs
+                                    font.pixelSize: Theme.textSm
                                     font.strikeout: event.status === "cancelled"
                                     color: event.fgColor
+                                    lineHeightMode: Text.FixedHeight
+                                    lineHeight: root.titleLine
+                                    wrapMode: Text.Wrap
                                     elide: Text.ElideRight
-                                    maximumLineCount: 1
+                                    maximumLineCount: Math.max(1, Math.floor((event.height - 4 - eventRow.height) / root.titleLine))
+                                }
+                            }
+                            // A cut title in full when the mouse rests on it (created then).
+                            HoverHandler {
+                                id: eventHover
+                                enabled: !Theme.touchUi
+                            }
+                            Loader {
+                                active: eventHover.hovered && (eventTitle.truncated || !eventTitle.visible)
+                                sourceComponent: BToolTip {
+                                    parent: event
+                                    text: root.entryName(event.closed, event.status,
+                                                         AppController.routeText(event.entry, "title"), event.time)
+                                    visible: true
                                 }
                             }
                             TapHandler {

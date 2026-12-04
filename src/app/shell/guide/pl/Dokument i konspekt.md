@@ -14,7 +14,7 @@ Każda notatka ma jeden z dwóch trybów. **Zawartość pliku jest taka sama** �
 Ta strona jest dokumentem; [[Zadania|Zadania]] też. Dziennik domyślnie jest konspektem.
 
 ## Wybór i przełączanie trybu
-- Przy tworzeniu strony (Ctrl+N) wybierasz tryb w oknie.
+- Nowa strona (Ctrl+N) dostaje tryb wybrany ostatnio; „Nowa strona w folderze…” w palecie poleceń o niego pyta.
 - Później przełączysz go na komputerze ikoną obok tytułu, a wszędzie w menu strony **⋯** („Przełącz na dokument” / „Przełącz na konspekt”) albo poleceniem „Przełącz tryb notatki” w palecie; na telefonie ikony obok tytułu nie ma — tryb zmienisz w menu strony.
 - Domyślne tryby nowych stron i dziennika ustawisz w *Ustawienia → Notatnik*.
 - Wybór zapisuje się w samej notatce jako właściwość `brulion: document` albo `brulion: outline`, więc na każdym urządzeniu wygląda tak samo.

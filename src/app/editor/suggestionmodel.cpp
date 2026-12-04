@@ -184,14 +184,17 @@ void SuggestionModel::refresh()
         items = templateItems();
     else if (m_mode == u"macros")
         items = macroItems();
-    // "Create page" leads the list on top of `limit` matches; Enter takes the first match. The
-    // slash commands are never capped: a fixed list of light rows (the popup builds only those in
-    // view), each reachable by scrolling, a bare "/" included.
-    const bool create = !items.isEmpty() && items.constFirst().toMap().value(u"kind"_s).toString() == u"create";
-    const int cap = m_limit + (create ? 1 : 0);
-    if (m_mode != u"slash" && items.size() > cap)
-        items.resize(cap);
-    const int defaultIndex = create && items.size() > 1 ? 1 : 0;
+    // "Create page" ends the list on top of `limit` matches; Enter takes the first row. The slash
+    // commands are never capped: a fixed list of light rows (the popup builds only those in view),
+    // each reachable by scrolling, a bare "/" included.
+    const bool create = !items.isEmpty() && items.constLast().toMap().value(u"kind"_s).toString() == u"create";
+    if (m_mode != u"slash" && items.size() > m_limit + (create ? 1 : 0)) {
+        const QVariant createItem = create ? items.takeLast() : QVariant();
+        items.resize(m_limit);
+        if (create)
+            items.append(createItem);
+    }
+    const int defaultIndex = 0;
     if (items == m_items && defaultIndex == m_defaultIndex)
         return;
     const qsizetype oldCount = m_items.size();
@@ -249,9 +252,11 @@ QVariantList SuggestionModel::pageItems() const
         it[u"path"_s] = path;
         out.append(it);
     }
-    // First, so a long list never scrolls it away; the popup still highlights the first match.
+    // Last, under the matches (refresh() keeps it on top of `limit` of them): an exact or prefix
+    // match ranks above it, so the highlighted row and the list's order agree (docs/UX-BENCHMARK.md
+    // "Round 2": the judges read "Create page" above the match as an invitation to a duplicate).
     if (!typed.isEmpty() && !exact)
-        out.prepend(item(u"create"_s, typed, tr("New page"), u"plus"_s, typed));
+        out.append(item(u"create"_s, typed, tr("New page"), u"plus"_s, typed));
     return out;
 }
 

@@ -204,6 +204,14 @@ artefacts, kept here so later drivers avoid them:
   in the last item at its end; the project's breadcrumb and a new thread's empty state — its route is
   a bare `{view: "code"}`) and notes "Ctrl+J puts the caret…" / "Agents opens a new thread in pantry"
   instead; on any form a field without the keyboard still costs the counted tap. Fixed before judging.
+* **Steps the app made unnecessary (round 3, stream C2).** The palette takes the name with the
+  command: `palette` now types "new page Ideas" and presses Enter once (3 steps, was 5: Enter, the
+  name, Enter again). The intro's last step opens the suggested folder itself ("Start writing" on
+  the desktop): `first-run` clicks it instead of "Choose a notebook" and the start screen's "Open
+  notebook" (no `start-screen` shot any more), waits for `journals` or `journal`, and starts writing
+  with `startWriting` (the caret may be ready). Ctrl+N makes the page at once, its title selected:
+  `keyboard`'s keys stay the same (Ctrl+N, the name, Enter), its `new-page` shot shows the page, not
+  a dialog.
 
 ## Round 1
 

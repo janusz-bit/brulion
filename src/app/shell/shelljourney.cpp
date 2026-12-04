@@ -326,7 +326,15 @@ void Journey::intro()
     if (!clickName(u"introJournal_outline"_s)) // back to the sample notebook's outline
         fail(u"the intro's journal mode (outline)"_s);
     shot(u"intro-notes"_s, 900);
-    next(u"Choose a notebook"_s);
+    // The desktop's "Start writing" opens a new notebook in the suggested folder at once
+    // (docs/REDESIGN.md "First start"); the journey takes the sample notebook: "Choose another…"
+    // leads to the start screen.
+    if (m_app->isDesktop()) {
+        if (!findName(u"introNotebookFolder"_s) || !clickName(u"introChooseNotebook"_s))
+            fail(u"the intro's notebook folder and Choose another…"_s);
+    } else {
+        next(u"Choose a notebook"_s);
+    }
     if (!waitFor([this] { return !m_app->introPending(); }))
         fail(u"the intro ends"_s);
 }

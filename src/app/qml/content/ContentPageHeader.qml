@@ -635,6 +635,25 @@ Item {
                     font.weight: Theme.weightSemiBold
                     accessibleName: qsTr("Page title")
                     errorText: header.titleError
+                    // The title edited where it stands (DESIGN.md "Inline title"): no boxed field
+                    // — a 2-px focus underline —, and the text selected to type over in solid
+                    // coral with on-coral ink ("Untitled" of a page just made: docs/UX-BENCHMARK.md
+                    // "Round 2", the judges read the translucent selection as dark red on black).
+                    leftPadding: 0
+                    rightPadding: 0
+                    selectionColor: Theme.accentSolid
+                    selectedTextColor: Theme.fgOnAccent
+                    background: Item {
+                        implicitHeight: titleField.fieldHeight
+                        Rectangle {
+                            anchors.left: parent.left
+                            anchors.right: parent.right
+                            y: parent.height - height
+                            height: titleField.activeFocus ? 2 : 1
+                            color: titleField.errorText !== "" ? Theme.dangerText
+                                 : titleField.activeFocus ? Theme.focusRing : Theme.borderStrong
+                        }
+                    }
                     onTextEdited: header.titleError = ""
                     onAccepted: header.commitTitleToBody()
                     Keys.onDownPressed: header.commitTitleToBody()

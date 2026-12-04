@@ -267,9 +267,37 @@ FocusScope {
         if (!dialog.opened)
             dialog.open()
     }
-    /// A new page: in `folder`, or — Ctrl+N, the top bar, the sidebar's pencil pass "" — in the
-    /// folder of the page shown, the root too (a removable chip in the dialog); else the
-    /// notebook's folder for new pages.
+    /// A new page at once (docs/REDESIGN.md "A new page"; Ctrl+N, the top bar's and the sidebar's
+    /// pencils): "Untitled" in `folder`, or — "" — in the folder of the page shown, else the
+    /// notebook's folder for new pages; in the note mode chosen last (newPageMode()); opened with
+    /// its title selected to type over (PageView's route.open "rename": Enter goes on into the
+    /// body). The dialog that asks for the folder and the mode: openNewPage() ("New page in a folder…" in the
+    /// palette, its New page with Shift+Enter).
+    function newPageAtOnce(folder: string): void {
+        const where = shell.newPageFolder(folder)
+        const mode = shell.newPageMode()
+        const path = Workspace.createUntitledPage(where, mode)
+        if (path !== "")
+            AppController.navigate({ view: "page", path: path, open: "rename" }, false)
+    }
+    /// Where newPageAtOnce() puts the page: `folder`, or for "" the folder of the page shown (not a
+    /// day's), else "" (the notebook's folder for new pages).
+    function newPageFolder(folder: string): string {
+        if (folder === "" && shell.currentView === "page" && shell.routePath !== ""
+                && Workspace.journalDate(shell.routePath) === "")
+            return Workspace.folderOf(shell.routePath)
+        return folder
+    }
+    /// The note mode of a page made at once: the one chosen last in the new-page dialog on this
+    /// device, unless the notebook's default changed since (ContentNoteModeChoice.preferred()).
+    function newPageMode(): string {
+        const fallback = Workspace.config.pageMode === "outline" ? "outline" : "document"
+        const last = "" + AppSettings.value("ui/newPage/mode", "")
+        const underDefault = "" + AppSettings.value("ui/newPage/modeDefault", "")
+        return (last === "document" || last === "outline") && underDefault === fallback ? last : fallback
+    }
+    /// The new-page dialog: in `folder`, or — "" — in the folder of the page shown, the root too
+    /// (a removable chip in the dialog); else the notebook's folder for new pages.
     function openNewPage(folder: string): void {
         if (folder === "" && shell.currentView === "page" && shell.routePath !== ""
                 && Workspace.journalDate(shell.routePath) === "") {
@@ -278,30 +306,38 @@ FocusScope {
         }
         shell.openNewPageDialog(folder, false, false)
     }
-    /// A command chosen in the palette. New page there makes the page at once — "Untitled" in the
-    /// notebook's default mode, its title selected to type (PageView's route.open "rename") —, its
-    /// dialog (folder, mode) with Shift+Enter; Ctrl+N keeps the dialog (docs/UI.md "Command palette").
-    function runPaletteCommand(id: string, alternate: bool): void {
+    /// A command chosen in the palette. New page there makes the page at once — typed with its name
+    /// ("new page Ideas": `argument`) that page, the caret in its body (route.open "edit"); else
+    /// "Untitled" in the notebook's default mode, its title selected to type (PageView's route.open
+    /// "rename") —, its dialog (folder, mode; the name typed in it) with Shift+Enter (docs/UI.md
+    /// "Command palette").
+    function runPaletteCommand(id: string, alternate: bool, argument: string): void {
         if (id !== "page.new") {
             CommandModel.run(id)
             return
         }
         if (alternate) {
             shell.openNewPage("")
+            if (argument !== "" && shell.newPage !== null)
+                QmlCall.call1(shell.newPage, "setTitle", argument)
             return
         }
         // (Opened once the palette is gone: closing, it hands the keyboard back to what had it
         // before — the title would lose it, and its selection, under the first letters typed.)
-        shell._paletteOpens = Workspace.createUntitledPage("")
+        const mode = shell.newPageMode()
+        shell._paletteOpens = argument !== "" ? Workspace.createPage(argument, "", mode)
+                                              : Workspace.createUntitledPage("", mode)
+        shell._paletteOpensTo = argument !== "" ? "edit" : "rename"
         if (shell.commandPalette === null || !shell.commandPalette.visible)
             shell.openFromPalette()
     }
     property string _paletteOpens
+    property string _paletteOpensTo
     function openFromPalette(): void {
         const path = shell._paletteOpens
         shell._paletteOpens = ""
         if (path !== "")
-            AppController.navigate({ view: "page", path: path, open: "rename" }, false)
+            AppController.navigate({ view: "page", path: path, open: shell._paletteOpensTo }, false)
     }
     Connections {
         target: shell.commandPalette
@@ -409,7 +445,8 @@ FocusScope {
         case "capture": shell.openCapture(); break
         case "share": shell.openShare(); break
         case "automation": shell.openAutomation(); break
-        case "newPage": shell.openNewPage(""); break
+        case "newPage": shell.newPageAtOnce(""); break
+        case "newPageDialog": shell.openNewPage(""); break
         case "newEncryptedPage": shell.openNewEncryptedPage(""); break
         case "newFolder": shell.openNewFolder(""); break
         case "movePage": if (shell.currentView === "page") shell.openMove(shell.routePath, false); break
@@ -548,7 +585,7 @@ FocusScope {
                         topInset: shell.SafeArea.margins.top
                         // (The navigation bar's part the keyboard's room leaves.)
                         bottomInset: Math.max(0, shell.navigationBar - shell.keyboardRoom)
-                        onNewPageRequested: (folder) => shell.openNewPage(folder)
+                        onNewPageRequested: (folder) => shell.newPageAtOnce(folder)
                         onNewFolderRequested: (folder) => shell.openNewFolder(folder)
                         onRenameRequested: (path, isDir) => shell.openRename(path, isDir)
                         onDeleteRequested: (path) => shell.confirmDelete(path)
@@ -599,7 +636,7 @@ FocusScope {
                 onMenuClicked: drawer.open()
                 onPaletteRequested: shell.openPalette("")
                 onSwitcherRequested: shell.openSwitcher("")
-                onNewPageRequested: shell.openNewPage("")
+                onNewPageRequested: shell.newPageAtOnce("")
                 onRenameRequested: (path) => shell.openRename(path, false)
                 onDeleteRequested: (path) => shell.confirmDelete(path)
                 onMoveRequested: (path) => shell.openMove(path, false)
@@ -876,7 +913,7 @@ FocusScope {
                     onNavigated: drawer.close()
                     onNewPageRequested: (folder) => {
                         drawer.close()
-                        shell.openNewPage(folder)
+                        shell.newPageAtOnce(folder)
                     }
                     onNewFolderRequested: (folder) => {
                         drawer.close()
@@ -1035,10 +1072,12 @@ FocusScope {
         active: false
         asynchronous: true
         sourceComponent: BCommandPalette {
+            id: shellPalette
             objectName: "shellPalette"
             commands: CommandModel.commands
+            argumentRows: shellPalette.visible ? CommandModel.argumentRows(shellPalette.query) : []
             scopeKeys: ShortcutMap.sequences["palette"] || ""
-            onCommandIdActivated: (id, alternate) => shell.runPaletteCommand(id, alternate)
+            onCommandIdActivated: (id, alternate, argument) => shell.runPaletteCommand(id, alternate, argument)
         }
     }
 
@@ -1463,7 +1502,8 @@ FocusScope {
             else
                 CommandModel.run(id)
             break
-        case "page.new": shell.openNewPage(""); break
+        case "page.new": shell.newPageAtOnce(""); break
+        case "page.newIn": shell.openNewPage(""); break
         case "capture": shell.openCapture(); break
         case "panel.toggle":
             if (Theme.narrow)

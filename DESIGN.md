@@ -10,7 +10,7 @@ colors:
   layer-4: "#26262b"
   ink: "#ededf0"
   ink-muted: "#a9a9b1"
-  ink-faint: "#85858e"
+  ink-faint: "#94949c"
   coral: "#ff7a66"
   coral-text: "#ff8a78"
   on-coral: "#1a0703"
@@ -19,6 +19,7 @@ colors:
   amber: "#f2b33d"
   amber-tint: "#f2b33d21"
   crimson: "#ff5d7a"
+  crimson-text: "#ff6e88"
   crimson-tint: "#ff5d7a29"
   violet: "#b9a2ff"
   violet-tint: "#b9a2ff21"
@@ -34,10 +35,10 @@ colors:
   paper-layer-4: "#d8dde4"
   paper-ink: "#1f2430"
   paper-ink-muted: "#4c5361"
-  paper-ink-faint: "#5f6673"
+  paper-ink-faint: "#5b616e"
   paper-coral: "#b8461c"
   paper-coral-text: "#a63f19"
-  paper-amber: "#8f5c00"
+  paper-amber: "#8a5900"
   paper-crimson: "#c01f43"
   paper-violet: "#6a4bd6"
   paper-link-blue: "#2a5fc0"
@@ -241,9 +242,10 @@ every role on cool paper.
   `#b8461c`, 5.3:1), drop targets. Never a warning, never destructive.
 
 ### Secondary
-- **Alarm Amber** (`#f2b33d`; on paper `#8f5c00`): reminders and alarms only — their chips (amber
+- **Alarm Amber** (`#f2b33d`; on paper `#8a5900`): reminders and alarms only — their chips (amber
   at 13 %, paper 22 %), the margin's amber tick, the status bar's next alarm.
-- **Overdue Crimson** (`#ff5d7a`; on paper `#c01f43`): overdue tasks, errors, destructive actions —
+- **Overdue Crimson** (`#ff5d7a`, as text `#ff6e88` — 4.5:1 on a hovered row of Layer 4, a menu's
+  "Delete" —; on paper `#c01f43`): overdue tasks, errors, destructive actions —
   a hue (≈ 348°) far from coral (≈ 8–16°), so "today" and "danger" never look alike. Destructive
   buttons also carry their word and a trash/x icon: colour is never the only cue.
 
@@ -267,8 +269,13 @@ every role on cool paper.
   paper, menus, cards and dialogs are white over the page with the Float shadow instead).
 - **Layer 4** (`#26262b`; `#d8dde4`): hover and pressed, the selected segment, dialogs over menus.
 - **Ink** (`#ededf0`; `#1f2430`) 18:1 / 15:1, **Ink muted** (`#a9a9b1`; `#4c5361`) ≥ 6.5:1,
-  **Ink faint** (`#85858e`; `#5f6673`) ≥ 4.1:1 on every layer — faint is for meta, never body text
-  on layer 4.
+  **Ink faint** (`#94949c`; `#5b616e`) ≥ 4.5:1 on every layer and on a hovered row over it — faint
+  is for meta, and a hovered row of Layer 4 uses ink muted. Every text colour — muted, faint, the
+  states', the chips', links, the margin's labels — reaches 4.5:1 on Layers 0–4 and their hover
+  shade, in both modes and in the old look too (`tst_ui_themepalette` secondaryTextOnEveryLayer;
+  the judges of round 2 of the UX benchmark named the palette's key hints, the status bar, the
+  linked references' context and the paper margin's amber label: faint went from `#85858e` /
+  `#5f6673` at ≥ 4.1:1 to these, amber on paper from `#8f5c00`).
 - **Selection** (coral at 30 %, paper 20 %), the scrims as today (`Theme.scrim`, `scrimModal`).
 
 ### Syntax
@@ -451,7 +458,9 @@ where it applies selected, error (Crimson text + icon under the field), empty.
   opened), blue (a sync conflict in it); the edited block a 9-px coral dot ringed in Ground. Desktop
   shows a meta label beside a tick ("17:30", "−1 d", "agent"); the phone shows ticks only, a long
   press names them. Nothing in the margin is unexplained: the pointer resting on a tick names its
-  states, on the dot "Editing this block" (the judges of round 1 read the bare dot as noise). A click on a tick opens its subject (the reminder's dialog, the task's date
+  states, on the dot "Editing this block" (the judges of round 1 read the bare dot as noise), and on
+  the desktop the dot carries a quiet "editing" label in ink faint where a tick's label would stand
+  (round 2: still unexplained in screenshots, read as an alarm). A click on a tick opens its subject (the reminder's dialog, the task's date
   menu, the agent's change, the conflict). Each tick is in the accessibility tree as the block's
   state. Reading mode keeps the margin (it is how a read note shows what needs you); focus mode
   hides it.
@@ -466,6 +475,12 @@ where it applies selected, error (Crimson text + icon under the field), empty.
   something up (Publish…, Initialize git: secondary) — UX benchmark round 2, a new thread's orange
   "Publish…" competed with its composer. Beside a keeping action (Stage) a throwing-away one
   (Revert…, Discard…) is crimson words with their icon, never the same look.
+- **Inline title:** a page's title is renamed where it stands, in its own type — no boxed field: a
+  1-px rule under it, 2-px Focus Blue while it has the caret, crimson with an error; a text selected
+  to type over (the "Untitled" of a page just made) is solid coral with on-coral ink, not the
+  translucent selection (round 2 of the UX benchmark: "dark red on black, poor contrast").
+- **Calendar pills:** 12-px text (Label size), a title one line would cut gets a second line while
+  its day's cell has room, the first entries first; on hover the whole title.
 - **Fields:** Layer 3, no border at rest, the focus ring on focus, the error line below; search
   fields as capsules with the key cap at their end on desktop.
 - **Chips and tags:** capsules; due (Layer 3, ink muted, calendar icon), reminder / alarm (amber,

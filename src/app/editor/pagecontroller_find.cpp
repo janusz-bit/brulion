@@ -83,9 +83,30 @@ PageController::TextLocation PageController::locateText(qsizetype start, qsizety
         bodyAt += bodyLines.at(k).size() + 1;
 
     const BlockShape shape = m_model->shapeAt(row);
+    if (shape.view == BlockView::Table) {
+        // A table's cells have editors of their own: the match's cell, for the find bar to mark —
+        // the header the first non-blank line, the delimiter row after it, then the body's rows;
+        // the column the unescaped pipes before the match (a leading one opens the row).
+        int head = 0;
+        while (head < bodyLines.size() && bodyLines.at(head).trimmed().isEmpty())
+            ++head;
+        TextLocation cell = rowOnly;
+        if (inBlock == head || inBlock >= head + 2) {
+            int pipes = 0;
+            for (qsizetype i = 0; i < column && i < bodyLine.size(); ++i) {
+                if (bodyLine.at(i) == u'\\')
+                    ++i;
+                else if (bodyLine.at(i) == u'|')
+                    ++pipes;
+            }
+            cell.cellRow = inBlock == head ? -1 : inBlock - head - 2;
+            cell.cellColumn = std::max(0, pipes - (bodyLine.trimmed().startsWith(u'|') ? 1 : 0));
+        }
+        return cell;
+    }
     const qsizetype from = bodyAt - shape.editOffset;
-    if (from < 0 || from + length > shape.editText.size() || shape.view == BlockView::Table)
-        return rowOnly; // a task marker, a fence line; a table's cells have editors of their own
+    if (from < 0 || from + length > shape.editText.size())
+        return rowOnly; // a task marker, a fence line
     return {.row = row, .from = int(from), .to = int(from + length), .editable = true};
 }
 

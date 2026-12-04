@@ -375,17 +375,23 @@ void PaletteFilter::update()
     bool anyStrong = true;
     const QList<FuzzyRanked> ranked = strongRanking ? rankStrongFirst(anyStrong)
                                                     : fuzzyRankList(m_query, m_titles, m_maxResults, m_subtitles);
-    m_firstStrong = ranked.isEmpty() || anyStrong;
+    m_firstStrong = ranked.isEmpty() || anyStrong || (m_extrasFirst && !m_extras.isEmpty());
+    const auto appendExtras = [&] {
+        for (int i = 0; i < m_extras.size(); ++i) {
+            m_rows.append(row(m_extras.at(i), QString(), {}));
+            m_sources.append(-1 - i);
+        }
+    };
+    if (m_extrasFirst)
+        appendExtras();
     for (const FuzzyRanked &r : ranked) {
         const QString markup =
                 r.positions.isEmpty() ? QString() : markMatchesHtml(m_titles.at(r.index), r.positions, m_markColor);
         m_rows.append(row(m_items.at(r.index), markup, r.positions));
         m_sources.append(r.index);
     }
-    for (int i = 0; i < m_extras.size(); ++i) {
-        m_rows.append(row(m_extras.at(i), QString(), {}));
-        m_sources.append(-1 - i);
-    }
+    if (!m_extrasFirst)
+        appendExtras();
     Q_EMIT rowsChanged();
 }
 

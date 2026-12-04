@@ -159,12 +159,23 @@ S['first-run'] = (sc) => withApp(sc, { firstRun: true }, async (app, rec) => {
   u.click('Continue (look)', { text: 'Continue', type: 'BButton' });
   u.click('Continue (permissions)', { text: 'Continue', type: 'BButton' });
   u.shot('intro-notes');
-  u.click('Choose a notebook', { text: 'Choose a notebook', type: 'BButton' });
-  u.shot('start-screen');
-  u.click('Open notebook (the suggested folder)', { text: 'Open notebook', exact: true, type: 'BButton' });
-  app.waitRoute('journals', 20000);
+  // Since round 3 the intro's last step opens the suggested folder itself ("Start writing", the
+  // desktop): no second welcome screen; round 2's "Choose a notebook" led to the start screen.
+  if (app.find({ text: 'Start writing', type: 'BButton' }).some((i) => i.onScreen)) {
+    u.click('Start writing (the suggested folder)', { text: 'Start writing', type: 'BButton' });
+  } else {
+    u.click('Choose a notebook', { text: 'Choose a notebook', type: 'BButton' });
+    u.shot('start-screen');
+    u.click('Open notebook (the suggested folder)', { text: 'Open notebook', exact: true, type: 'BButton' });
+  }
+  // (The notebook opens on its journals, or — "Start writing" — on today's journal.)
+  for (let t = Date.now(); Date.now() - t < 20000;) {
+    const st = app.state();
+    if (st.ready && ['journals', 'journal'].includes(st.currentRoute?.view)) break;
+    app.idle(500);
+  }
   u.shot('empty-journal');
-  u.click('"What\'s on today? Click to start writing."', { text: "What's on today" });
+  startWriting(app, rec, u, "today's journal", () => {}, { text: "What's on today" });
   u.type('My first note');
   u.shot('typing');
 });
@@ -272,11 +283,10 @@ S.palette = (sc) => withApp(sc, {}, async (app, rec) => {
   const u = user(app, rec);
   u.key('Ctrl+K');
   u.shot('palette');
-  u.type('new page');
+  // Since round 3 the palette takes the name with the command ("new page Ideas": one Enter makes
+  // and opens the page, the caret in it); the round-2 flow (the name typed after) was 5 steps.
+  u.type('new page Ideas');
   u.shot('filtered');
-  u.key('Return');
-  u.shot('new-page-dialog');
-  u.type('Ideas');
   u.key('Return');
   app.idle();
   u.shot('created');

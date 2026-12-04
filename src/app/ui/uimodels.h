@@ -119,6 +119,9 @@ class PaletteFilter : public QObject {
     /// "sTart or stop task tiMEr"). Title hits rank before keyword hits, which keep the items'
     /// order. Off: one fuzzy order.
     Q_PROPERTY(bool strongFirst READ strongFirst WRITE setStrongFirst NOTIFY strongFirstChanged FINAL)
+    /// `extras` lead the list instead of ending it, and the first of them is preselected (the
+    /// command palette's command typed with its argument: "new page Ideas").
+    Q_PROPERTY(bool extrasFirst READ extrasFirst WRITE setExtrasFirst NOTIFY extrasFirstChanged FINAL)
     /// The first row is worth preselecting: a strong match (with `strongFirst`), any row otherwise,
     /// or nothing typed. False: the palette selects nothing — Enter does not run a guess.
     Q_PROPERTY(bool firstStrong READ firstStrong NOTIFY rowsChanged FINAL)
@@ -141,6 +144,8 @@ public:
     bool strongFirst() const { return m_strongFirst; }
     void setStrongFirst(bool on) { setInput(m_strongFirst, on, &PaletteFilter::strongFirstChanged); }
     bool firstStrong() const { return m_firstStrong; }
+    bool extrasFirst() const { return m_extrasFirst; }
+    void setExtrasFirst(bool on) { setInput(m_extrasFirst, on, &PaletteFilter::extrasFirstChanged); }
 
     QVariantList rows() const { return m_rows; }
     int count() const { return int(m_rows.size()); }
@@ -166,6 +171,7 @@ Q_SIGNALS:
     void markColorChanged();
     void defaultIconChanged();
     void strongFirstChanged();
+    void extrasFirstChanged();
     /// The rows were computed again (any input changed).
     void rowsChanged();
 
@@ -196,6 +202,7 @@ private:
     QString m_query;
     bool m_strongFirst = false;
     bool m_firstStrong = true;
+    bool m_extrasFirst = false;
     int m_maxResults = 60;
     QString m_markColor;
     QString m_defaultIcon;

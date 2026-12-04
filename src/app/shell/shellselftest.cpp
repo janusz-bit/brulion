@@ -2905,10 +2905,11 @@ void checkFolders(QQuickWindow *window, AppController *app, const Check &check)
     check(ws->exists(remont), "the renamed page gets its name back");
     closeDrawer();
 
-    // ---- A new page (Ctrl+N) from a page at the notebook root is offered the root, as a chip.
+    // ---- "New page in a folder…" from a page at the notebook root is offered the
+    // root, as a chip.
     app->openPage(recipes);
     settle(200);
-    app->requestUiAction(u"newPage"_s);
+    app->requestUiAction(u"newPageDialog"_s);
     QObject *newPageDialog = window->findChild<QObject *>(u"shellNewPage"_s);
     check(newPageDialog && waitFor([&] { return newPageDialog->property("opened").toBool(); })
                   && newPageDialog->property("folderChosen").toBool()
@@ -2917,6 +2918,24 @@ void checkFolders(QQuickWindow *window, AppController *app, const Check &check)
     if (newPageDialog) {
         QMetaObject::invokeMethod(newPageDialog, "close");
         waitFor([&] { return !newPageDialog->property("visible").toBool(); });
+    }
+    // ---- Ctrl+N makes the page at once (docs/REDESIGN.md "A new page"): "Untitled" in the folder
+    // of the page shown, opened with its title being named — no dialog.
+    app->openPage(remont);
+    settle(200);
+    app->requestUiAction(u"newPage"_s);
+    const QString untitledFolder = paths::dirname(remont);
+    QString untitled;
+    check(waitFor([&] {
+              untitled = app->currentRoute().value(u"path"_s).toString();
+              return untitled != remont && untitled.startsWith(untitledFolder + u'/') && ws->exists(untitled);
+          }) && !(newPageDialog && newPageDialog->property("visible").toBool()),
+          "Ctrl+N makes “Untitled” in the folder of the page shown and opens it, no dialog");
+    check(app->currentRoute().value(u"open"_s).toString() == u"rename", "the new page opens with its title to name");
+    if (!untitled.isEmpty() && untitled != remont) {
+        app->openPage(recipes);
+        settle(200);
+        ws->deleteForever(ws->deletePage(untitled));
     }
 
     // ---- All pages as a folder browser; the breadcrumb goes back.
@@ -6064,6 +6083,14 @@ void checkFindAndReplace(QQuickWindow *window, AppController *app, const Check &
     app->goHome();
 }
 
+/// `item` or its nearest ancestor of the QML type `type` (nullptr when none is).
+QQuickItem *enclosingOfType(QQuickItem *item, const char *type)
+{
+    while (item && !isA(item, type))
+        item = item->parentItem();
+    return item;
+}
+
 /// Weekly and monthly notes (docs/SYNTAX.md §1): this week's note opened (not written by it), its
 /// period under the title with the next week's arrow, the template on the first change; the
 /// calendar's week number and title open the week's and the month's notes.
@@ -6116,6 +6143,47 @@ void checkPeriodicNotes(QQuickWindow *window, AppController *app, const Check &c
         check(waitFor([&] { return app->currentView() == u"page" && routePath() == expected; }, 3000),
               "a click on a week number opens that week's note");
     }
+    // The month's titles readable (docs/UX-BENCHMARK.md "Round 2", docs/REDESIGN.md "Calendar"):
+    // with a mouse, a title one line would cut takes a second line while its cell has room, and no
+    // pill reaches out of its cell.
+    if (!touch) {
+        const QDate today = QDate::fromString(app->today(), Qt::ISODate);
+        const QString day = today.addDays(today.day() <= 14 ? 10 : -10).toString(Qt::ISODate);
+        const QString longTitle = u"Zadzwonić do hydraulika w sprawie przeciekającego kranu w łazience"_s;
+        const QString taskPage = u"Kalendarz długi tytuł.md"_s;
+        ws->write(taskPage, u"- [ ] "_s + longTitle + u" 📅 "_s + day + u'\n');
+        app->navigate({{u"view"_s, u"calendar"_s}, {u"mode"_s, u"month"_s}, {u"date"_s, app->today()}});
+        QQuickItem *pill = nullptr;
+        waitFor(
+                [&] {
+                    QQuickItem *grid = findShown(window->contentItem(), [](QQuickItem *i) { return isA(i, "CalendarMonthGrid"); });
+                    pill = grid ? findShown(grid,
+                                            [&](QQuickItem *i) {
+                                                return i->objectName() == u"monthPill" && i->property("title").toString() == longTitle;
+                                            })
+                                : nullptr;
+                    return pill != nullptr;
+                },
+                5000);
+        QQuickItem *grid = pill ? enclosingOfType(pill, "CalendarMonthGrid") : nullptr;
+        if (pill && grid) {
+            const int one = grid->property("pillHeight").toInt();
+            const int line = grid->property("pillLine").toInt();
+            std::fprintf(stderr, "selftest: a long title's pill: cut at one line %d, two lines %d, %g px high\n",
+                         pill->property("cutAtOne").toBool(), pill->property("twoLines").toBool(), pill->height());
+            check(pill->property("cutAtOne").toBool() && pill->property("twoLines").toBool()
+                          && qAbs(pill->height() - (one + line)) < 0.5,
+                  "a month's title one line would cut takes two lines in a cell with room");
+            const qreal cellHeight = grid->property("cellHeight").toReal();
+            const QPointF top = pill->mapToItem(grid, QPointF(0, 0));
+            const qreal headerHeight = grid->property("headerHeight").toReal();
+            const qreal inCell = std::fmod(top.y() - headerHeight, cellHeight);
+            check(inCell + pill->height() <= cellHeight + 0.5, "the pill stays inside its day's cell");
+        } else {
+            check(false, "the month shows the long title's pill");
+        }
+        ws->deleteForever(ws->deletePage(taskPage));
+    }
     app->navigate({{u"view"_s, u"calendar"_s}, {u"mode"_s, u"month"_s}, {u"date"_s, app->today()}});
     QQuickItem *title = nullptr;
     check(waitFor([&] { return (title = named(u"calendarTitleNote"_s)) != nullptr; }, 3000),
@@ -6138,13 +6206,6 @@ void checkPeriodicNotes(QQuickWindow *window, AppController *app, const Check &c
     settle(300);
 }
 
-/// `item` or its nearest ancestor of the QML type `type` (nullptr when none is).
-QQuickItem *enclosingOfType(QQuickItem *item, const char *type)
-{
-    while (item && !isA(item, type))
-        item = item->parentItem();
-    return item;
-}
 
 /// Flashcards (docs/UI.md "Flashcards", the built-in extension `fiszki`): the view from the palette's
 /// command and the sidebar's count of cards to study, a deck of two cards written for it, its review

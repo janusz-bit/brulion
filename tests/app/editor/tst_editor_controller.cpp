@@ -7240,6 +7240,53 @@ GGML_CUDA_ENABLE_UNIFIED_MEMORY=1 llama serve -m Ternary-Bonsai-2-27B-PTQ1_0.ggu
         QCOMPARE(marker.row, 0);
         QVERIFY(!marker.editable);
         QCOMPARE(f.page.locateText(text.size(), 1).row, -1);
+        QCOMPARE(marker.cellRow, -2); // not in a table
+    }
+
+    // A match in a table: its cell (docs/UX-BENCHMARK.md "Round 2": the find bar marks the cell and
+    // the words, not the whole table) — the header row -1, the body's rows from 0, the column by
+    // the unescaped pipes before it, with or without the leading pipe; the delimiter row no cell.
+    void findInATableSaysTheCell_data()
+    {
+        QTest::addColumn<QString>("content");
+        QTest::addColumn<QString>("what");
+        QTest::addColumn<int>("cellRow");
+        QTest::addColumn<int>("cellColumn");
+        const QString table = u"| Rzecz | Cena |\n|---|--:|\n| Farba (galon) | 45 |\n| Żółw \\| kot | 7 |\n"_s;
+        QTest::newRow("header") << table << u"Cena"_s << -1 << 1;
+        QTest::newRow("first cell") << table << u"Farba"_s << 0 << 0;
+        QTest::newRow("in a cell") << table << u"galon"_s << 0 << 0;
+        QTest::newRow("second column") << table << u"45"_s << 0 << 1;
+        QTest::newRow("after an escaped pipe") << table << u"kot"_s << 1 << 0;
+        QTest::newRow("diacritics, next row") << table << u"7"_s << 1 << 1;
+        QTest::newRow("delimiter row") << table << u"--:"_s << -2 << -1;
+        QTest::newRow("no leading pipe") << u"Rzecz | Cena\n--- | ---\nfarba | 45\n"_s << u"45"_s << 0 << 1;
+        QTest::newRow("after a list") << u"- lista\n\n| a | b |\n|---|---|\n| x | żółw |\n"_s << u"żółw"_s << 0 << 1;
+    }
+
+    void findInATableSaysTheCell()
+    {
+        QFETCH(QString, content);
+        QFETCH(QString, what);
+        QFETCH(int, cellRow);
+        QFETCH(int, cellColumn);
+        Fixture f(content);
+        const QString text = f.text();
+        const PageController::TextLocation place = f.page.locateText(text.indexOf(what), what.size());
+        QVERIFY(place.row >= 0);
+        QVERIFY(!place.editable);
+        QCOMPARE(place.cellRow, cellRow);
+        QCOMPARE(place.cellColumn, cellColumn);
+        // The find bar's target says it too.
+        NoteFind find;
+        find.setController(&f.page);
+        find.setActive(true);
+        find.setQuery(what);
+        find.refresh();
+        QSignalSpy targets(&find, &NoteFind::targetRequested);
+        find.next();
+        QVERIFY(!targets.isEmpty());
+        QCOMPARE(targets.last().at(0).toMap().value(u"cellRow"_s).toInt(), cellRow);
     }
 
     void replaceAllIsOneUndoStepOtherBlocksIntact()

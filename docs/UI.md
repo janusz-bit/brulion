@@ -418,11 +418,20 @@ components — no Material/Fusion look, so all targets look identical.
   ("Switch to light theme" / "Switch to dark theme", by the theme shown, `effectiveDark`), "Follow the
   system theme" (while another is chosen) and "Appearance settings" (Settings → Appearance).
   **New page from the palette** makes the page at once — "Untitled" (numbered when taken,
-  `Workspace.createUntitledPage`) in the notebook's default mode and new-pages folder — and opens it
-  with its title selected to type (route.open "rename"); Enter or ↓ in the title goes on into the
-  body (`ContentPageHeader.bodyRequested`, the caret in its first block). Shift+Enter on the row
-  (`BPalette.alternate`) opens the New page dialog instead (folder, mode), as Ctrl+N does; a page
-  made in the dialog opens with the caret in its first block (route.open "edit").
+  `Workspace.createUntitledPage`) in the note mode chosen last (`AppShell.newPageMode()`: the
+  dialog's last choice, else the notebook's default) and the new-pages folder — and opens it
+  with its title selected to type (route.open "rename"; the title edited in place, no boxed field,
+  the selection solid coral with on-coral ink); Enter or ↓ in the title goes on into the
+  body (`ContentPageHeader.bodyRequested`, the caret in its first block). **A command typed with its
+  argument** (`CommandModel.argumentRows(query)`, `BCommandPalette.argumentRows`, listed first and
+  preselected through `PaletteFilter.extrasFirst`): "new page Ideas" — the command's name in
+  English, Polish ("nowa strona …"), German ("neue Seite …") or the interface's language, case and
+  diacritics ignored, then a space or ": " and the name — gives the row "New page “Ideas”"; Enter
+  makes "Ideas" (`Workspace.createPage`) and opens it with the caret in its body (route.open
+  "edit"): three steps (docs/UX-BENCHMARK.md "Round 2"). Shift+Enter on a New page row
+  (`BPalette.alternate`) opens the New page dialog instead (folder, mode; the name typed after
+  "new page" in its field), as "New page in a folder…" does; a page made in the dialog opens with
+  the caret in its first block (route.open "edit").
   Quick switcher (`BQuickSwitcher`, fuzzy page search), quick capture (one
   line → today's journal; dates in the text become ⏰ / 📅; Android's home-screen widgets have a
   quick add of their own, outside the QML UI — date chips instead of words, docs/ANDROID.md
@@ -642,8 +651,11 @@ in rendered text" below).
   shows at the field, a moment after typing stops, Rename disabled; the subtitle only says what
   changes. The page header's title edit renames in place: a "/" there is part of the
   title ("TCP/IP" -> "TCP IP.md"), and its confirmation counts the same way.
-* **New page** (Ctrl+N, the top bar, the sidebar's pencil): in the folder of the page shown, as a
-  removable chip "In folder: Projekty ×" (a page at the root: "In the notebook root ×")
+* **New page** (Ctrl+N, the top bar, the sidebar's pencil — `AppShell.newPageAtOnce()`): the page
+  is made at once, "Untitled" in the folder of the page shown (else the new-pages folder), in the
+  note mode chosen last, its title selected to type over (docs/REDESIGN.md flow 7). **The dialog**
+  (the palette's "New page in a folder…", New page with Shift+Enter): in the folder of the page
+  shown, as a removable chip "In folder: Projekty ×" (a page at the root: "In the notebook root ×")
   with "Change…"; without it the notebook's folder for new pages. Pages created from `[[links]]`
   keep `newPagesFolder`. A new folder is shown in the tree. What would keep Create from making
   one is said at the field while typing, Create disabled, by the core's own checks and in its
@@ -4296,15 +4308,21 @@ Its buttons never take focus, so the field keeps the keyboard. Options: "Aa" (ca
   the keyboard in the bar and the touch toolbar away. A tap in a block ends that. Closing on a touch
   screen leaves the block again, so no keyboard pops up. `PageController::locateText` maps a text
   offset to a row and edit-text range: a file line ends with the same line of the block's body.
-* **Limits:** a match in a list marker, a task marker, a fence line or a table (cells have their own
-  editors) cannot be selected: its block is selected and flashed, and the replace works all the same.
+* **Limits:** a match in a list marker, a task marker or a fence line cannot be selected: its block
+  is selected and flashed, and the replace works all the same. A match in a table (cells have their
+  own editors) marks its cell instead — the target's `cellRow` / `cellColumn`
+  (`PageController::locateText`), `BlockEditor.findCell…`, the cell outlined in the focus ring
+  over the find tint — with the matched words tinted in every cell, the table neither selected
+  nor flashed (docs/UX-BENCHMARK.md "Round 2": the judges read the whole table in an amber frame as
+  a glitch, the word itself unmarked).
   Source mode shows every one of them. A match in the frontmatter opens the block's "Edit as text"
   editor rather than a field of the properties panel.
 * **All matches:** tinted in rendered blocks (`InlineRenderer::withFindHighlight`: shown text only,
   entities whole, escaped output untouched; such a row becomes a tinted `TextEdit`, see `RichTextPills`) and
   in inline editors and source mode (`MarkdownHighlighter.findQuery`). What is only in the Markdown
-  (`**`, a link's target) is not tinted in rendered text, though counted. Text that tables, query
-  results and embeds draw themselves is not tinted either.
+  (`**`, a link's target) is not tinted in rendered text, though counted. Table cells are tinted
+  too (`TableBlockView`'s cells through `TextHelper.findHighlightedHtml`); text that query results
+  and embeds draw themselves is not.
 * **Replacing:** `PageController::replaceTextRanges` applies the change to the whole text through
   `applyText`: one undo step ("Replace all" too, with Undo in its toast), other blocks' bytes
   untouched, the usual debounced save and merge. "Replace" only replaces the match on show: with none,
@@ -4921,10 +4939,11 @@ A page is edited as a list of **blocks** (Logseq model), backed by `BlockDocumen
   a fence in each block). A fence-like line inside a display formula between `$$` lines is part
   of the formula, as in the parser: it opens nothing and gets no closing fence.
 * **Autocomplete popup** while typing (`SuggestionModel`, `SuggestionPopup`): `[[` pages
-  (+ "Create page “…”" as the first row whenever no page or alias has the typed name — folded
-  for case, diacritics and runs of spaces — or folder path, and `[[typed]]` resolves to nothing; on top of the `limit` matches, so a long list never hides it; the
-  highlighted row Enter/Tab take is still the first existing match, `SuggestionModel.defaultIndex`,
-  and Up reaches the create row), `((` blocks (creates the target's block id), `#` tags and pages (a tag names a
+  (+ "Create page “…”" as the last row whenever no page or alias has the typed name — folded
+  for case, diacritics and runs of spaces — or folder path, and `[[typed]]` resolves to nothing; on top of the `limit` matches, so a long list never drops it; an exact or prefix match ranks
+  above it — the highlighted row Enter/Tab take is the first, the best existing match
+  (`SuggestionModel.defaultIndex`), and Up from it wraps to the create row; docs/UX-BENCHMARK.md
+  "Round 2"), `((` blocks (creates the target's block id), `#` tags and pages (a tag names a
   page: tags in use first, with the page they open, then pages no tag names yet with their
   folder — a duplicate base name by the shortest path that names it, `VaultIndex::suggestTags` /
   `tagTarget` —; a name that is no simple tag is written
@@ -5633,7 +5652,10 @@ a phone 10 px from the edge (`BlockEditor.marginRuleX`). On it each block that n
 done — also one whose time has passed; a recurring one tells its next time —, crimson
 (`marginTickOverdue`) an open task whose due date (📅, a Logseq `DEADLINE:`) is before today, violet
 (`marginTickAgent`) an agent's change, blue (`marginTickConflict`) a sync conflict. The edited block
-shows a 9-px coral dot (`marginTickEdit`) ringed in the page's colour instead. The desktop puts a
+shows a 9-px coral dot (`marginTickEdit`) ringed in the page's colour instead, named "Editing this
+block" by its tooltip and accessible name and, on the desktop, by a quiet "editing" label beside it
+(`marginDotLabel`, ink faint, where no tick's label stands — the judges of round 2 read the bare dot
+in screenshots as an alarm, docs/UX-BENCHMARK.md "Round 2"). The desktop puts a
 meta label beside a tick (JetBrains Mono: "17:30" today, "jutro 17:30", "pn 16:00" within the week,
 else the chip's date; "−1 d" overdue) when it has the room; a phone shows ticks only, and a long
 press names them (a tooltip, as the pointer resting on one does on the desktop). A click on a tick
@@ -8222,13 +8244,13 @@ visible. The "Properties" panel never lists the key.
 
 Choosing and switching the mode:
 
-* **New page dialog** (`ShellNewPageDialog`, Ctrl+N, and `ContentNewPageDialog` in "All
+* **New page dialog** (`ShellNewPageDialog`, "New page in a folder…", and `ContentNewPageDialog` in "All
   pages", both with `ContentNoteModeChoice`): "Document (like Obsidian)" / "Outline (like
   Logseq)", preselected from the last choice on this device (as long as the notebook's
   `pageMode` is still the one it was made under), else from `pageMode`. The key is written only when the choice differs from
   what the resolution gives for the initial content (`markdown::withNoteModeChoice`). Pages
   created from unresolved `[[links]]` and by the quick switcher's "create" take the default
-  without asking.
+  without asking; Ctrl+N's page and the palette's New page the dialog's last choice (no dialog).
 * **Switching**: a compact toggle in the page header next to the star (its icon shows the current
   mode; tooltip "Document mode" / "Outline mode"), the page menu item "Switch to document" /
   "Switch to outline" and the command palette's "Toggle note mode" (in the journal stream:

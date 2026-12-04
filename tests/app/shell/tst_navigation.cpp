@@ -1966,6 +1966,32 @@ private Q_SLOTS:
             return QVariantMap();
         };
         QCOMPARE(commandNamed(u"block.copyRef"_s).value(u"shortcut"_s).toString(), u"Ctrl+Shift+C"_s);
+        // A command typed with its argument (docs/UI.md "Command palette"; docs/UX-BENCHMARK.md
+        // "Round 2": a named page in 3 steps): "new page Ideas" in English, Polish, German, any
+        // case and diacritics, "new page: Ideas" too; the name kept as typed.
+        for (const auto &[typed, name] :
+             {std::pair{u"new page Ideas"_s, u"Ideas"_s}, std::pair{u"New Page   Pomysły na weekend "_s, u"Pomysły na weekend"_s},
+              std::pair{u"nowa strona Żółw"_s, u"Żółw"_s}, std::pair{u"NOWA STRONA Łąka"_s, u"Łąka"_s},
+              std::pair{u"neue Seite Ideen"_s, u"Ideen"_s}, std::pair{u"new page: Ideas"_s, u"Ideas"_s}}) {
+            const QVariantList rows = model->argumentRows(typed);
+            QCOMPARE(rows.size(), 1);
+            const QVariantMap r = rows.first().toMap();
+            QCOMPARE(r.value(u"id"_s).toString(), u"page.new"_s);
+            QCOMPARE(r.value(u"argument"_s).toString(), name);
+            QVERIFY(r.value(u"title"_s).toString().contains(name));
+            QVERIFY(!r.value(u"icon"_s).toString().isEmpty());
+        }
+        for (const QString &typed : {u"new page"_s, u"new page "_s, u"new pages"_s, u"new pageIdeas"_s, u"theme"_s,
+                                     QString(), u"new"_s, u"new page:"_s}) {
+            QVERIFY2(model->argumentRows(typed).isEmpty(), qPrintable(typed));
+        }
+        // The dialog's command beside the one that makes the page at once (Ctrl+N).
+        QVERIFY(ids.contains(u"page.newIn"_s));
+        QCOMPARE(commandNamed(u"page.new"_s).value(u"shortcut"_s).toString(), u"Ctrl+N"_s);
+        QVERIFY(model->run(u"page.newIn"_s));
+        QCOMPARE(sourceUi.last().first().toString(), u"newPageDialog"_s);
+        QVERIFY(model->run(u"page.new"_s));
+        QCOMPARE(sourceUi.last().first().toString(), u"newPage"_s);
         // The theme commands say the theme they give, and are found by "theme", "dark", "light"
         // (docs/UX-BENCHMARK.md "Round 1" gap 9); Appearance settings is a command of its own.
         {

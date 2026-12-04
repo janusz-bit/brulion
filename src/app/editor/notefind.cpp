@@ -265,6 +265,8 @@ QVariantMap NoteFind::targetOf(text::TextRange range) const
     out[u"from"_s] = place.from;
     out[u"to"_s] = place.to;
     out[u"editable"_s] = place.editable;
+    out[u"cellRow"_s] = place.cellRow;
+    out[u"cellColumn"_s] = place.cellColumn;
     return out;
 }
 
