@@ -1406,13 +1406,18 @@ impl EditorHost for FakeEditorHost {
 
     fn macro_view(&self, span: &MacroSpan, _path: &str) -> MacroView {
         self.macro_asks.set(self.macro_asks.get() + 1);
-        let name = format!("{}/{}", span.extension, span.name);
+        // By "extension/name arguments", as the C++ fake keys them; one not set is pending.
+        let mut name = format!("{}/{}", span.extension, span.name);
+        if !span.arguments.is_empty() {
+            name.push(' ');
+            name.push_str(&span.arguments);
+        }
         self.macro_views
             .borrow()
             .get(&name)
             .cloned()
             .unwrap_or(MacroView {
-                state: MacroViewState::Unknown,
+                state: MacroViewState::Pending,
                 ..MacroView::default()
             })
     }
