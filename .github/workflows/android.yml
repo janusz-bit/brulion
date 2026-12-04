@@ -179,24 +179,6 @@ jobs:
       - name: Rust
         run: scripts/rust-setup.sh aarch64-linux-android armv7-linux-androideabi x86_64-linux-android
 
-      # Every ABI builds the Rust static library with the NDK r27c the APK uses (the APK itself is
-      # arm64-v8a; nix/android.nix builds x86_64's): the crates and cxx's C++ for each.
-      - name: Rust for every Android ABI
-        env:
-          NDK: ${{ steps.sdk.outputs.ndk }}
-        run: |
-          llvm=$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin
-          for target in aarch64-linux-android armv7-linux-androideabi x86_64-linux-android; do
-            clang=$target
-            [ "$target" = armv7-linux-androideabi ] && clang=armv7a-linux-androideabi
-            t=${target//-/_}
-            # (In rust/: rustup takes the version from its rust-toolchain.toml.)
-            (cd rust && env "CC_$t=$llvm/${clang}28-clang" "CXX_$t=$llvm/${clang}28-clang++" "AR_$t=$llvm/llvm-ar" \
-              CARGO_TARGET_DIR="$RUNNER_TEMP/cargo-android" \
-              cargo build --package brulion-bridge --lib --target "$target" --release --locked)
-            ls -l "$RUNNER_TEMP/cargo-android/$target/release/libbrulion_bridge.a"
-          done
-
       # The app for Google Play is signed with the upload key when its four secrets are there, all
       # of them together (never a mix of two keys' secrets), else with the release key — Play
       # accepts any key as the upload key on the first upload, and the owner may register the
@@ -232,6 +214,25 @@ jobs:
           fi
           unset PLAY_UPLOAD_KEYSTORE_BASE64 PLAY_UPLOAD_KEYSTORE_STORE_PASS PLAY_UPLOAD_KEYSTORE_KEY_PASS PLAY_UPLOAD_KEYSTORE_ALIAS
           bash scripts/android-build.sh
+
+      # Every ABI builds the Rust static library with the NDK r27c the APK uses (the APK itself is
+      # arm64-v8a; nix/android.nix builds x86_64's): the crates and cxx's C++ for each. After the
+      # build, which installs the NDK when the cache has none.
+      - name: Rust for every Android ABI
+        env:
+          NDK: ${{ steps.sdk.outputs.ndk }}
+        run: |
+          llvm=$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin
+          for target in aarch64-linux-android armv7-linux-androideabi x86_64-linux-android; do
+            clang=$target
+            [ "$target" = armv7-linux-androideabi ] && clang=armv7a-linux-androideabi
+            t=${target//-/_}
+            # (In rust/: rustup takes the version from its rust-toolchain.toml.)
+            (cd rust && env "CC_$t=$llvm/${clang}28-clang" "CXX_$t=$llvm/${clang}28-clang++" "AR_$t=$llvm/llvm-ar" \
+              CARGO_TARGET_DIR="$RUNNER_TEMP/cargo-android" \
+              cargo build --package brulion-bridge --lib --target "$target" --release --locked)
+            ls -l "$RUNNER_TEMP/cargo-android/$target/release/libbrulion_bridge.a"
+          done
 
       - name: Summary
         env:

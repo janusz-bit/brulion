@@ -75,6 +75,8 @@ stdenv.mkDerivation (finalAttrs: {
     runHook preInstallCheck
     export HOME=$TMPDIR
     $out/bin/brulion-cli version
+    # Rust is inside (docs/RUST.md): its standard library's paths.
+    grep -aqF /rustc/ $out/bin/brulion-cli
     $out/bin/brulion-cli init "$TMPDIR/Notatki"
     $out/bin/brulion-cli --vault "$TMPDIR/Notatki" --now "2026-10-14 10:30" capture "Zadzwonić jutro o 9"
     grep -q -- "- \[ \] Zadzwonić ⏰ 2026-10-15 09:00" "$TMPDIR/Notatki/journals/2026-10-14.md"

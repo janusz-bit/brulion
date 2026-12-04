@@ -405,6 +405,10 @@ stdenvNoCC.mkDerivation (finalAttrs: {
     done
     listing=$(unzip -l "$apk")
     [[ $listing == *"lib/${abi}/libbrulion_${abi}.so"* ]] || fail "lib/${abi}/libbrulion_${abi}.so missing"
+    # Rust is inside the app's library (docs/RUST.md): its standard library's paths.
+    # (grep -c reads it all: -q would end unzip early, a failure under pipefail.)
+    unzip -p "$apk" "lib/${abi}/libbrulion_${abi}.so" | ${gnugrep}/bin/grep -acF /rustc/ >/dev/null ||
+      fail "no Rust in lib/${abi}/libbrulion_${abi}.so"
     ${lib.optionalString (androidOpenssl != null) ''
       for ssl in libssl_3.so libcrypto_3.so; do
         [[ $listing == *"lib/${abi}/$ssl"* ]] || fail "OpenSSL ($ssl) missing: no HTTPS"

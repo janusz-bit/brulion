@@ -320,6 +320,9 @@ stdenv.mkDerivation (finalAttrs: {
     id=io.github.januszbit.brulion
     test -x $out/bin/brulion
     test -x $out/bin/brulion-cli
+    # Rust is inside both (docs/RUST.md): its standard library's paths.
+    grep -aqF /rustc/ $out/bin/.brulion-wrapped
+    grep -aqF /rustc/ $out/bin/brulion-cli
     test -f $out/share/brulion/agent-skills/brulion/SKILL.md
     # The Web Clipper's host manifests name this package's brulion-cli.
     grep -qF "\"path\": \"$out/bin/brulion-cli\"" $out/lib/mozilla/native-messaging-hosts/io.github.januszbit.brulion.json

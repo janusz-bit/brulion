@@ -164,19 +164,22 @@ function(_brulion_cargo_environment out)
         "CARGO_TARGET_DIR=${BRULION_CARGO_TARGET_DIR}"
         "BRULION_CXXBRIDGE_DIR=${BRULION_CXXBRIDGE_DIR}")
     # The C++ that crates compile (cxx's own cxx.cc) with the compiler of this build: the NDK's
-    # Clang, em++, cl.exe.
+    # Clang, em++, cl.exe — and, but with MSVC, the checkout's and Cargo's folders mapped away from
+    # its __FILE__ as from Rust's paths (below): the same APK from any folder.
     list(APPEND _env "CC_${_lower}=${CMAKE_C_COMPILER}" "CXX_${_lower}=${CMAKE_CXX_COMPILER}")
     if(CMAKE_AR AND NOT MSVC)
         list(APPEND _env "AR_${_lower}=${CMAKE_AR}")
     endif()
+    _brulion_cargo_home(_cargo_home)
+    if(NOT MSVC AND NOT "${PROJECT_SOURCE_DIR}${_cargo_home}" MATCHES " ")
+        set(_maps "-ffile-prefix-map=${PROJECT_SOURCE_DIR}=/brulion -ffile-prefix-map=${_cargo_home}=/cargo")
+        list(APPEND _env "CFLAGS_${_lower}=${_maps}" "CXXFLAGS_${_lower}=${_maps}")
+    endif()
     set(${out} "${_env}" PARENT_SCOPE)
 endfunction()
 
-# Cargo's options of every build run: the target's flags as --config (a TOML array: paths with
-# spaces stay whole). The same files give the same library in any folder (Android's builds are
-# reproducible, docs/ANDROID.md): the checkout's and Cargo's paths in panic messages are mapped
-# away.
-function(_brulion_cargo_config out)
+# Cargo's home: where it keeps the crates it downloads.
+function(_brulion_cargo_home out)
     set(_cargo_home "$ENV{CARGO_HOME}")
     if(NOT _cargo_home)
         if(DEFINED ENV{USERPROFILE} AND WIN32)
@@ -185,6 +188,11 @@ function(_brulion_cargo_config out)
             set(_cargo_home "$ENV{HOME}/.cargo")
         endif()
     endif()
+    set(${out} "${_cargo_home}" PARENT_SCOPE)
+endfunction()
+
+function(_brulion_cargo_config out)
+    _brulion_cargo_home(_cargo_home)
     file(TO_NATIVE_PATH "${PROJECT_SOURCE_DIR}" _source)
     file(TO_NATIVE_PATH "${_cargo_home}" _cargo_home)
     set(${out} --config
