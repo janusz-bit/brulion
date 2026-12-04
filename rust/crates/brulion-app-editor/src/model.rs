@@ -45,14 +45,14 @@ use brulion_dates::{Date, UiLocale};
 use brulion_markdown::{
     BlockChange, BlockChangeType, BlockDocument, BlockEntry, BlockKind, EditResult,
     INLINE_CALC_ERROR, InlineQueryView, InlineRenderer, LinkPartTargetKind, MacroViewState,
-    Palette, RenderContext, RenderedText, SubtaskProgress, TagStyle, TaskStatus, TracedHtml,
-    Value, VaultConfig,
+    Palette, RenderContext, RenderedText, SubtaskProgress, TagStyle, TaskStatus, TracedHtml, Value,
+    VaultConfig,
 };
 use jiff::tz::TimeZone;
 
 use crate::blocktext::{
-    self, BlockShape, BlockView, Embed, QueryInfo, kind_name, only_embeds, plain_text_of,
-    shape_of, task_status_name, view_name,
+    self, BlockShape, BlockView, Embed, QueryInfo, kind_name, only_embeds, plain_text_of, shape_of,
+    task_status_name, view_name,
 };
 use crate::host::{EditorHost, ValueMap, map_str};
 use crate::utf16;
@@ -112,6 +112,58 @@ pub enum Role {
     MarginTicks,
 }
 
+impl Role {
+    /// The role's QML name (`roleNames()`; `Display` is Qt's "display").
+    pub fn name(self) -> &'static str {
+        match self {
+            Role::Display => "display",
+            Role::Raw => "raw",
+            Role::Body => "body",
+            Role::EditText => "editText",
+            Role::EditOffset => "editOffset",
+            Role::Html => "html",
+            Role::Depth => "depth",
+            Role::DocDepth => "docDepth",
+            Role::Kind => "kind",
+            Role::View => "view",
+            Role::HeadingLevel => "headingLevel",
+            Role::Lang => "lang",
+            Role::HasChildren => "hasChildren",
+            Role::Collapsed => "collapsed",
+            Role::Visible => "visible",
+            Role::TaskStatus => "taskStatus",
+            Role::BlockId => "blockId",
+            Role::IsEditing => "isEditing",
+            Role::IsSelected => "isSelected",
+            Role::IsZoomRoot => "isZoomRoot",
+            Role::CalcResults => "calcResults",
+            Role::TableData => "tableData",
+            Role::ChartData => "chartData",
+            Role::Embeds => "embeds",
+            Role::OnlyEmbeds => "onlyEmbeds",
+            Role::Properties => "properties",
+            Role::Query => "query",
+            Role::CalloutType => "calloutType",
+            Role::CalloutFolded => "calloutFolded",
+            Role::Line => "line",
+            Role::Uid => "uid",
+            Role::PlainText => "plainText",
+            Role::Transclusions => "transclusions",
+            Role::ListMarker => "listMarker",
+            Role::PrevKind => "prevKind",
+            Role::NoteModeOnly => "noteModeOnly",
+            Role::SelectionEdge => "selectionEdge",
+            Role::PropertiesInfo => "propertiesInfo",
+            Role::TaskDated => "taskDated",
+            Role::Shown => "shown",
+            Role::RenderedText => "renderedText",
+            Role::TagTint => "tagTint",
+            Role::TagTintMode => "tagTintMode",
+            Role::MarginTicks => "marginTicks",
+        }
+    }
+}
+
 /// A set of [`Role`]s; empty is every role (a `dataChanged` without roles).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Hash)]
 pub struct Roles(u64);
@@ -141,7 +193,11 @@ impl Roles {
 
     /// The roles, in [`Role`] order (empty for [`Roles::ALL`]).
     pub fn roles(self) -> Vec<Role> {
-        ALL_ROLES.iter().copied().filter(|r| self.0 & (1 << *r as u8) != 0).collect()
+        ALL_ROLES
+            .iter()
+            .copied()
+            .filter(|r| self.0 & (1 << *r as u8) != 0)
+            .collect()
     }
 }
 
@@ -260,9 +316,17 @@ pub enum ModelEvent {
     /// `rowsRemoved(first, last)`.
     Removed { first: usize, last: usize },
     /// `rowsMoved(first, last, destination)` (destination before the move, as Qt's).
-    Moved { first: usize, last: usize, destination: usize },
+    Moved {
+        first: usize,
+        last: usize,
+        destination: usize,
+    },
     /// `dataChanged(first, last, roles)`.
-    Changed { first: usize, last: usize, roles: Roles },
+    Changed {
+        first: usize,
+        last: usize,
+        roles: Roles,
+    },
     /// `countChanged`.
     CountChanged,
     /// `visibleCountChanged`.
@@ -385,7 +449,7 @@ pub struct RowData {
     pub margin_ticks: Vec<crate::blockmargin::MarginTick>,
 }
 
-#[derive(Debug, Default)]
+#[derive(Debug)]
 struct RowState {
     display_depth: usize,
     has_children: bool,
@@ -410,12 +474,20 @@ struct RowState {
     /// The `transclusions` role when built; whether they show this page (they follow its edits).
     transclusions: Option<Vec<ValueMap>>,
     transclusions_local: bool,
+    /// What the transclusions read of other notes: the rendering's reads, the notes read or
+    /// looked for, the blocks of other notes found by id (id → text).
+    transclusion_reads: RenderReads,
+    transclusion_sources: HashSet<String>,
+    transclusion_blocks: HashMap<String, String>,
     calc_results: Vec<CalcResult>,
     table_data: Option<TableData>,
     table_filters: Vec<String>,
     table_filtering: bool,
     cell_html: HashMap<String, String>,
-    properties: Option<(Vec<PropertyRow>, Option<blocktext::FrontmatterPropertiesInfo>)>,
+    properties: Option<(
+        Vec<PropertyRow>,
+        Option<blocktext::FrontmatterPropertiesInfo>,
+    )>,
     depends_on_refs: bool,
     depends_on_calc: bool,
     html_progress: SubtaskProgress,
@@ -426,11 +498,127 @@ struct RowState {
     results_epoch: i64,
     calc_text: Option<(bool, bool)>, // (inert, fences)
     scope: Option<(Rc<Scope>, i64)>,
+    /// What the rendered roles read of other notes ([`BlockListModel::follow_index`]).
+    html_reads: RenderReads,
+    property_reads: RenderReads,
+    /// Table cells keep theirs with `cell_html` (cleared together).
+    table_reads: RenderReads,
 }
 
-impl RowState {
-    fn new() -> Self {
-        RowState { visible: true, html_calc_epoch: -1, results_epoch: -1, ..RowState::default() }
+/// What a rendering read of other notes through the host (`RenderRead`): followIndex() asks
+/// again and renders the row again only when the answer differs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ReadKind {
+    Icon,
+    LinkedBlock,
+    BlockText,
+    TaskDependency,
+    Macro,
+    InlineQuery,
+}
+
+#[derive(Debug, Clone)]
+struct RenderRead {
+    kind: ReadKind,
+    /// Read through `render_context()` (this page), else `render_context_for(from_path)`.
+    own: bool,
+    from_path: String,
+    target: String,
+    id: String,
+    note: String,
+    value: String,
+}
+
+/// By kind, place and target: a construct rendered again replaces its entry.
+type RenderReads = HashMap<String, RenderRead>;
+
+fn icon_value(icon: &brulion_markdown::PageIcon) -> String {
+    format!("{}:{}", icon.kind as i32, icon.name)
+}
+
+fn text_value(text: &Option<String>) -> String {
+    match text {
+        Some(t) => format!("1{t}"),
+        None => "0".into(),
+    }
+}
+
+fn macro_value(view: &brulion_markdown::MacroView) -> String {
+    let mut out = format!("{}\u{1f}{}", view.state as i32, view.message);
+    for p in &view.pieces {
+        out.push_str(&format!(
+            "\u{1e}{}{}{}{}\u{1f}{}",
+            p.kind as i32,
+            p.tone,
+            if p.bold { 'b' } else { '-' },
+            p.text,
+            p.page
+        ));
+    }
+    out
+}
+
+fn inline_query_value(view: &Option<InlineQueryView>) -> String {
+    match view {
+        Some(v) => format!("1{}\u{1f}{}\u{1f}{}", v.markdown, v.text, v.error),
+        None => "0".into(),
+    }
+}
+
+fn dependency_value(dep: &Option<brulion_markdown::TaskDependencyView>) -> String {
+    match dep {
+        Some(d) => format!("{}{}", if d.open { "o" } else { "c" }, d.text),
+        None => "0".into(),
+    }
+}
+
+impl Default for RowState {
+    fn default() -> Self {
+        RowState {
+            display_depth: 0,
+            has_children: false,
+            collapsed: false,
+            visible: true,
+            editing: false,
+            selected: false,
+            selection_edge: SelectionEdge::None,
+            zoom_root: false,
+            prev_kind: "",
+            line: None,
+            struct_known: false,
+            kind: BlockKind::Paragraph,
+            doc_depth: 0,
+            task: None,
+            shape: None,
+            note_mode_only: false,
+            html: None,
+            render_offset: 0,
+            embeds: None,
+            transclusions: None,
+            transclusions_local: false,
+            calc_results: Vec::new(),
+            table_data: None,
+            table_filters: Vec::new(),
+            table_filtering: false,
+            cell_html: HashMap::new(),
+            properties: None,
+            depends_on_refs: false,
+            depends_on_calc: false,
+            html_progress: SubtaskProgress::default(),
+            html_calc_epoch: -1,
+            results_valid: false,
+            results_use_scope: false,
+            results_use_refs: false,
+            results_epoch: -1,
+            calc_text: None,
+            scope: None,
+            html_reads: RenderReads::new(),
+            transclusion_reads: RenderReads::new(),
+            transclusion_sources: HashSet::new(),
+            transclusion_blocks: HashMap::new(),
+            property_reads: RenderReads::new(),
+            table_reads: RenderReads::new(),
+        }
     }
 }
 
@@ -481,11 +669,19 @@ pub struct BlockListModel {
     config: RefCell<Option<(VaultConfig, ValueMap)>>,
     events: Vec<ModelEvent>,
     translate: crate::blockmargin::Translate<'static>,
+    /// Where rendering records what it reads of other notes (the innermost recording last).
+    recording: RefCell<Vec<RenderReads>>,
+    /// The index version everything rendered is current with, of the index with that serial.
+    index_serial: u64,
+    index_version: i64,
 }
 
 impl std::fmt::Debug for BlockListModel {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("BlockListModel").field("rows", &self.rows.len()).field("path", &self.path).finish()
+        f.debug_struct("BlockListModel")
+            .field("rows", &self.rows.len())
+            .field("path", &self.path)
+            .finish()
     }
 }
 
@@ -536,7 +732,11 @@ fn line_end(s: &str, mut from: usize) -> usize {
 
 fn next_line(s: &str, end: usize) -> usize {
     let b = s.as_bytes();
-    end + if end + 1 < b.len() && b[end] == b'\r' && b[end + 1] == b'\n' { 2 } else { 1 }
+    end + if end + 1 < b.len() && b[end] == b'\r' && b[end + 1] == b'\n' {
+        2
+    } else {
+        1
+    }
 }
 
 fn has_fence(s: &str) -> bool {
@@ -580,7 +780,9 @@ pub(crate) fn shift_range_links(html: &str, by: usize) -> String {
         let at = search + off;
         let rest = &html[at + 6..];
         search = at + 6;
-        let Some(colon) = rest.find(':') else { continue };
+        let Some(colon) = rest.find(':') else {
+            continue;
+        };
         let scheme = &rest[..colon];
         if !SCHEMES.contains(&scheme) {
             continue;
@@ -590,7 +792,10 @@ pub(crate) fn shift_range_links(html: &str, by: usize) -> String {
         if d1 == 0 || nums.as_bytes().get(d1) != Some(&b'-') {
             continue;
         }
-        let d2 = nums[d1 + 1..].bytes().take_while(u8::is_ascii_digit).count();
+        let d2 = nums[d1 + 1..]
+            .bytes()
+            .take_while(u8::is_ascii_digit)
+            .count();
         if d2 == 0 || nums.as_bytes().get(d1 + 1 + d2) != Some(&b'"') {
             continue;
         }
@@ -598,7 +803,11 @@ pub(crate) fn shift_range_links(html: &str, by: usize) -> String {
         let b: i64 = nums[d1 + 1..d1 + 1 + d2].parse().unwrap_or(0);
         let end = at + 6 + colon + 1 + d1 + 1 + d2 + 1;
         out.push_str(&html[last..at]);
-        out.push_str(&format!("href=\"{scheme}:{}-{}\"", a + by as i64, b + by as i64));
+        out.push_str(&format!(
+            "href=\"{scheme}:{}-{}\"",
+            a + by as i64,
+            b + by as i64
+        ));
         last = end;
         search = end;
     }
@@ -608,8 +817,14 @@ pub(crate) fn shift_range_links(html: &str, by: usize) -> String {
 
 /// The visible text of renderer output (`detail::richTextToPlain`).
 pub fn rich_text_to_plain(html: &str) -> String {
-    const ENTITIES: [(&str, char); 6] =
-        [("nbsp", '\u{a0}'), ("amp", '&'), ("lt", '<'), ("gt", '>'), ("quot", '"'), ("#39", '\'')];
+    const ENTITIES: [(&str, char); 6] = [
+        ("nbsp", '\u{a0}'),
+        ("amp", '&'),
+        ("lt", '<'),
+        ("gt", '>'),
+        ("quot", '"'),
+        ("#39", '\''),
+    ];
     let mut out = String::with_capacity(html.len());
     let mut in_tag = false;
     let mut i = 0;
@@ -743,6 +958,9 @@ impl BlockListModel {
             config: RefCell::new(None),
             events: Vec::new(),
             translate: &crate::blockmargin::english,
+            recording: RefCell::new(Vec::new()),
+            index_serial: 0,
+            index_version: -1,
         }
     }
 
@@ -773,7 +991,11 @@ impl BlockListModel {
                 prev = rows[k];
                 continue;
             }
-            self.emit(ModelEvent::Changed { first: start, last: prev, roles });
+            self.emit(ModelEvent::Changed {
+                first: start,
+                last: prev,
+                roles,
+            });
             if k < rows.len() {
                 start = rows[k];
                 prev = start;
@@ -816,7 +1038,9 @@ impl BlockListModel {
     }
 
     fn doc_index_of_row(&self, row: usize) -> Option<usize> {
-        self.rows.get(row).and_then(|uid| self.doc_index.get(uid).copied())
+        self.rows
+            .get(row)
+            .and_then(|uid| self.doc_index.get(uid).copied())
     }
 
     /// Row of the block with `uid`.
@@ -831,11 +1055,13 @@ impl BlockListModel {
 
     fn with_state<R>(&self, uid: Uid, f: impl FnOnce(&mut RowState) -> R) -> R {
         let mut map = self.state.borrow_mut();
-        f(map.entry(uid).or_insert_with(RowState::new))
+        f(map.entry(uid).or_default())
     }
 
     fn cached_shape(&self, row: usize) -> BlockShape {
-        let Some(i) = self.doc_index_of_row(row) else { return BlockShape::default() };
+        let Some(i) = self.doc_index_of_row(row) else {
+            return BlockShape::default();
+        };
         let e = self.doc.at(i);
         self.with_state(e.uid, |st| {
             if st.shape.is_none() {
@@ -859,7 +1085,9 @@ impl BlockListModel {
 
     /// Offset (bytes) in the body of the text given to the renderer.
     pub fn render_offset_at(&self, row: usize) -> usize {
-        let Some(i) = self.doc_index_of_row(row) else { return 0 };
+        let Some(i) = self.doc_index_of_row(row) else {
+            return 0;
+        };
         let _ = self.render_html(i);
         self.with_state(self.rows[row], |st| st.render_offset)
     }
@@ -956,7 +1184,10 @@ impl BlockListModel {
                 }
             }
             self.rows.drain(first..=r as usize);
-            self.emit(ModelEvent::Removed { first, last: r as usize });
+            self.emit(ModelEvent::Removed {
+                first,
+                last: r as usize,
+            });
             r = first as isize - 1;
         }
         for st in self.state.borrow_mut().values_mut() {
@@ -1001,7 +1232,11 @@ impl BlockListModel {
         }
         self.refresh(true);
         for &k in &changed_in_place {
-            self.emit(ModelEvent::Changed { first: k, last: k, roles: Roles::ALL });
+            self.emit(ModelEvent::Changed {
+                first: k,
+                last: k,
+                roles: Roles::ALL,
+            });
             mapping.remove(&self.rows[k]);
         }
         mapping
@@ -1064,12 +1299,16 @@ impl BlockListModel {
                     neutral = neutral && c.first > 0;
                     for k in 0..c.count {
                         let uid = self.rows[c.first + k];
-                        neutral = neutral && self.calc_flags.get(&uid).is_some_and(|f| !f.sensitive);
+                        neutral =
+                            neutral && self.calc_flags.get(&uid).is_some_and(|f| !f.sensitive);
                         self.calc_flags.remove(&uid);
                         self.state.borrow_mut().remove(&uid);
                     }
                     self.rows.drain(c.first..c.first + c.count);
-                    self.emit(ModelEvent::Removed { first: c.first, last: c.first + c.count - 1 });
+                    self.emit(ModelEvent::Removed {
+                        first: c.first,
+                        last: c.first + c.count - 1,
+                    });
                 }
                 BlockChangeType::Inserted => {
                     if c.first > self.rows.len() || c.first + c.count > final_uids.len() {
@@ -1077,7 +1316,10 @@ impl BlockListModel {
                     }
                     if neutral {
                         neutral = c.first > 0
-                            && self.calc_flags.get(&self.rows[c.first - 1]).is_some_and(|f| !f.open_after);
+                            && self
+                                .calc_flags
+                                .get(&self.rows[c.first - 1])
+                                .is_some_and(|f| !f.open_after);
                     }
                     for k in 0..c.count {
                         let uid = final_uids[c.first + k];
@@ -1085,14 +1327,25 @@ impl BlockListModel {
                         self.state.borrow_mut().remove(&uid);
                         neutral = neutral && self.inert_now(uid);
                         if neutral {
-                            self.calc_flags.insert(uid, CalcFlags { sensitive: false, open_after: false });
+                            self.calc_flags.insert(
+                                uid,
+                                CalcFlags {
+                                    sensitive: false,
+                                    open_after: false,
+                                },
+                            );
                         }
                     }
-                    self.emit(ModelEvent::Inserted { first: c.first, last: c.first + c.count - 1 });
+                    self.emit(ModelEvent::Inserted {
+                        first: c.first,
+                        last: c.first + c.count - 1,
+                    });
                 }
                 BlockChangeType::Moved => {
                     neutral = false;
-                    let Some(dest) = c.destination else { return false };
+                    let Some(dest) = c.destination else {
+                        return false;
+                    };
                     if c.first + c.count > self.rows.len()
                         || dest > self.rows.len()
                         || (dest >= c.first && dest <= c.first + c.count)
@@ -1104,7 +1357,11 @@ impl BlockListModel {
                     for (k, uid) in part.into_iter().enumerate() {
                         self.rows.insert(at + k, uid);
                     }
-                    self.emit(ModelEvent::Moved { first: c.first, last: c.first + c.count - 1, destination: dest });
+                    self.emit(ModelEvent::Moved {
+                        first: c.first,
+                        last: c.first + c.count - 1,
+                        destination: dest,
+                    });
                 }
                 BlockChangeType::Changed => {
                     if c.first + c.count > self.rows.len() {
@@ -1118,7 +1375,11 @@ impl BlockListModel {
                             && self.inert_now(uid);
                         self.invalidate_content(uid);
                     }
-                    self.emit(ModelEvent::Changed { first: c.first, last: c.first + c.count - 1, roles: TEXT_ROLES });
+                    self.emit(ModelEvent::Changed {
+                        first: c.first,
+                        last: c.first + c.count - 1,
+                        roles: TEXT_ROLES,
+                    });
                 }
             }
         }
@@ -1126,9 +1387,9 @@ impl BlockListModel {
     }
 
     fn inert_now(&self, uid: Uid) -> bool {
-        self.doc_index
-            .get(&uid)
-            .is_some_and(|&i| calc_inert(self.doc.block_source(i)) && calc_inert(&self.doc.at(i).trailing))
+        self.doc_index.get(&uid).is_some_and(|&i| {
+            calc_inert(self.doc.block_source(i)) && calc_inert(&self.doc.at(i).trailing)
+        })
     }
 
     fn invalidate_content(&self, uid: Uid) {
@@ -1143,9 +1404,14 @@ impl BlockListModel {
         }
     }
 
+    #[allow(clippy::needless_range_loop)]
     fn refresh(&mut self, content_changed: bool) {
         let n = self.rows.len();
-        let mut zoom_row = if self.zoom_uid != 0 { self.row_of_uid(self.zoom_uid) } else { None };
+        let mut zoom_row = if self.zoom_uid != 0 {
+            self.row_of_uid(self.zoom_uid)
+        } else {
+            None
+        };
         if self.zoom_uid != 0 && zoom_row.is_none() {
             self.zoom_uid = 0;
             zoom_row = None;
@@ -1169,7 +1435,9 @@ impl BlockListModel {
         let mut prev_kind: &'static str = "";
         let mut visible_count = 0;
         for row in 0..n {
-            let Some(i) = self.doc_index_of_row(row) else { continue };
+            let Some(i) = self.doc_index_of_row(row) else {
+                continue;
+            };
             let e = self.doc.at(i);
             let mut note_mode_only = false;
             if e.kind == BlockKind::Frontmatter {
@@ -1257,8 +1525,10 @@ impl BlockListModel {
         }
         {
             let mut map = self.state.borrow_mut();
-            let selected: Vec<bool> =
-                visible_rows.iter().map(|r| map.get(&self.rows[*r]).is_some_and(|s| s.selected)).collect();
+            let selected: Vec<bool> = visible_rows
+                .iter()
+                .map(|r| map.get(&self.rows[*r]).is_some_and(|s| s.selected))
+                .collect();
             for (k, &row) in visible_rows.iter().enumerate() {
                 let st = map.get_mut(&self.rows[row]).unwrap();
                 let mut edge = SelectionEdge::None;
@@ -1312,9 +1582,18 @@ impl BlockListModel {
             }
         });
         if shape.view == BlockView::Calc || shape.view == BlockView::Table {
-            let (valid, use_scope, epoch, use_refs) =
-                self.with_state(uid, |st| (st.results_valid, st.results_use_scope, st.results_epoch, st.results_use_refs));
-            if !valid || (use_scope && epoch != self.calc_epoch) || (shape.view == BlockView::Table && use_refs) {
+            let (valid, use_scope, epoch, use_refs) = self.with_state(uid, |st| {
+                (
+                    st.results_valid,
+                    st.results_use_scope,
+                    st.results_epoch,
+                    st.results_use_refs,
+                )
+            });
+            if !valid
+                || (use_scope && epoch != self.calc_epoch)
+                || (shape.view == BlockView::Table && use_refs)
+            {
                 if shape.view == BlockView::Table {
                     if self.update_table(i) {
                         out.table_rows.push(row);
@@ -1337,11 +1616,20 @@ impl BlockListModel {
                     }
                 }
             }
-            out.calc_consumers = out.calc_consumers || self.with_state(uid, |st| st.results_use_scope);
+            out.calc_consumers =
+                out.calc_consumers || self.with_state(uid, |st| st.results_use_scope);
         }
-        let (html_valid, depends_calc, depends_refs, html_epoch, progress, has_children) = self.with_state(uid, |st| {
-            (st.html.is_some(), st.depends_on_calc, st.depends_on_refs, st.html_calc_epoch, st.html_progress, st.has_children)
-        });
+        let (html_valid, depends_calc, depends_refs, html_epoch, progress, has_children) = self
+            .with_state(uid, |st| {
+                (
+                    st.html.is_some(),
+                    st.depends_on_calc,
+                    st.depends_on_refs,
+                    st.html_calc_epoch,
+                    st.html_progress,
+                    st.has_children,
+                )
+            });
         if html_valid && depends_calc {
             out.calc_consumers = true;
         }
@@ -1349,24 +1637,41 @@ impl BlockListModel {
             && e.task_status.is_some()
             && (has_children || progress.total > 0)
             && self.subtask_progress_at(i) != progress;
-        if html_valid && (progress_changed || depends_refs || (depends_calc && html_epoch != self.calc_epoch)) {
-            let before = self.with_state(uid, |st| st.html.take()).unwrap_or_default();
+        if html_valid
+            && (progress_changed || depends_refs || (depends_calc && html_epoch != self.calc_epoch))
+        {
+            let before = self
+                .with_state(uid, |st| st.html.take())
+                .unwrap_or_default();
             if self.render_html(i) != before {
                 out.html_rows.push(row);
             }
         }
         // Embeds of this page show its current text.
-        let before = self.with_state(uid, |st| if st.transclusions_local { st.transclusions.take() } else { None });
+        let before = self.with_state(uid, |st| {
+            if st.transclusions_local {
+                st.transclusions.take()
+            } else {
+                None
+            }
+        });
         if let Some(before) = before
             && self.ensure_transclusions(row) != before
         {
             out.transclusion_rows.push(row);
         }
         let (html_valid, depends_calc, depends_refs, local) = self.with_state(uid, |st| {
-            (st.html.is_some(), st.depends_on_calc, st.depends_on_refs, st.transclusions.is_some() && st.transclusions_local)
+            (
+                st.html.is_some(),
+                st.depends_on_calc,
+                st.depends_on_refs,
+                st.transclusions.is_some() && st.transclusions_local,
+            )
         });
-        matches!(shape.view, BlockView::Calc | BlockView::Table | BlockView::Chart)
-            || (html_valid && (depends_refs || depends_calc))
+        matches!(
+            shape.view,
+            BlockView::Calc | BlockView::Table | BlockView::Chart
+        ) || (html_valid && (depends_refs || depends_calc))
             || local
     }
 
@@ -1376,7 +1681,10 @@ impl BlockListModel {
         }
         let map = self.state.borrow();
         for c in &r.changes {
-            if c.kind != BlockChangeType::Changed || c.count == 0 || c.first + c.count > self.rows.len() {
+            if c.kind != BlockChangeType::Changed
+                || c.count == 0
+                || c.first + c.count > self.rows.len()
+            {
                 return false;
             }
             for k in c.first..c.first + c.count {
@@ -1400,7 +1708,9 @@ impl BlockListModel {
             let map = self.state.borrow();
             for &row in &rows {
                 let e = self.doc.at(row);
-                let Some(st) = map.get(&e.uid) else { return false };
+                let Some(st) = map.get(&e.uid) else {
+                    return false;
+                };
                 if e.kind != st.kind
                     || e.kind == BlockKind::Frontmatter
                     || e.depth != st.doc_depth
@@ -1556,14 +1866,25 @@ impl BlockListModel {
                 }
             }
             for b in brulion_calc::find_calc_blocks(&fence_text) {
-                regions.push((fence_lines[b.start_line], if b.closed { fence_lines[b.end_line] } else { END }));
+                regions.push((
+                    fence_lines[b.start_line],
+                    if b.closed {
+                        fence_lines[b.end_line]
+                    } else {
+                        END
+                    },
+                ));
             }
         }
         let mut r = 0;
         for i in 0..count {
             let e = self.doc.at(i);
             let first = e.line;
-            let last = if i + 1 < count { self.doc.at(i + 1).line - 1 } else { END - 1 };
+            let last = if i + 1 < count {
+                self.doc.at(i + 1).line - 1
+            } else {
+                END - 1
+            };
             while r < regions.len() && regions[r].1 < first {
                 r += 1;
             }
@@ -1586,7 +1907,13 @@ impl BlockListModel {
         let mut scope = (*self.scope_for(i)).clone();
         brulion_calc::evaluate_calc(&s.edit_text, &mut scope, self.calc_locale())
             .into_iter()
-            .map(|r| CalcResult { line: r.line, value: r.value, error: r.error, assigned: r.assigned, label: r.label })
+            .map(|r| CalcResult {
+                line: r.line,
+                value: r.value,
+                error: r.error,
+                assigned: r.assigned,
+                label: r.label,
+            })
             .collect()
     }
 
@@ -1616,7 +1943,10 @@ impl BlockListModel {
             return None;
         };
         let is_formula = |cell: &str| cell.trim().starts_with('=');
-        let formulas = model.rows.iter().any(|row| row.iter().any(|c| is_formula(c)));
+        let formulas = model
+            .rows
+            .iter()
+            .any(|row| row.iter().any(|c| is_formula(c)));
         let eval = if formulas {
             brulion_calc::evaluate_table(&model, self.calc_locale(), &self.scope_for(i))
         } else {
@@ -1626,6 +1956,8 @@ impl BlockListModel {
             st.results_use_scope = formulas || has_inline_calc(&e.body);
             st.results_use_refs = has_block_ref(&e.body);
         });
+        let kept = self.with_state(uid, |st| std::mem::take(&mut st.table_reads));
+        self.recording.borrow_mut().push(kept);
         let renderer: RefCell<Option<InlineRenderer<'_>>> = RefCell::new(None);
         let cell_html = |cell: &str| -> String {
             if cell.trim().is_empty() {
@@ -1649,16 +1981,28 @@ impl BlockListModel {
             }
             html
         };
-        let aligns = model.aligns.iter().map(|a| align_name(*a).to_owned()).collect();
+        let aligns = model
+            .aligns
+            .iter()
+            .map(|a| align_name(*a).to_owned())
+            .collect();
         let lines_html = |lines: &[String], sep: &str| -> String {
-            lines.iter().map(|l| cell_html(l)).collect::<Vec<_>>().join(sep)
+            lines
+                .iter()
+                .map(|l| cell_html(l))
+                .collect::<Vec<_>>()
+                .join(sep)
         };
         let mut header_html = Vec::new();
         let mut header_lines = 1;
         for h in &model.header {
             let lines = blocktext::table_cell_lines(h);
             header_lines = header_lines.max(lines.len().min(3));
-            header_html.push(if lines.len() > 1 { lines_html(&lines, "<br/>") } else { cell_html(h) });
+            header_html.push(if lines.len() > 1 {
+                lines_html(&lines, "<br/>")
+            } else {
+                cell_html(h)
+            });
         }
         let mut rows = Vec::with_capacity(model.rows.len());
         for (r, row) in model.rows.iter().enumerate() {
@@ -1667,9 +2011,23 @@ impl BlockListModel {
                 let cell = row.get(c).cloned().unwrap_or_default();
                 let formula = is_formula(&cell);
                 let value = eval.values.get(r).and_then(|v| v.get(c)).cloned().flatten();
-                let display = if formula { value.unwrap_or_else(|| cell.clone()) } else { cell.clone() };
-                let error = eval.errors.get(r).and_then(|v| v.get(c)).cloned().flatten().unwrap_or_default();
-                let lines = if formula || !error.is_empty() { Vec::new() } else { blocktext::table_cell_lines(&cell) };
+                let display = if formula {
+                    value.unwrap_or_else(|| cell.clone())
+                } else {
+                    cell.clone()
+                };
+                let error = eval
+                    .errors
+                    .get(r)
+                    .and_then(|v| v.get(c))
+                    .cloned()
+                    .flatten()
+                    .unwrap_or_default();
+                let lines = if formula || !error.is_empty() {
+                    Vec::new()
+                } else {
+                    blocktext::table_cell_lines(&cell)
+                };
                 let html = if formula || !error.is_empty() {
                     InlineRenderer::escape(&display)
                 } else if lines.len() > 1 {
@@ -1677,14 +2035,32 @@ impl BlockListModel {
                 } else {
                     cell_html(&cell)
                 };
-                let plain = if formula { display.clone() } else { rich_text_to_plain(&html) };
-                cells.push(TableCell { text: cell, display, html, plain, error, formula });
+                let plain = if formula {
+                    display.clone()
+                } else {
+                    rich_text_to_plain(&html)
+                };
+                cells.push(TableCell {
+                    text: cell,
+                    display,
+                    html,
+                    plain,
+                    error,
+                    formula,
+                });
             }
             rows.push(cells);
         }
-        let (mut filters, filtering) = self.with_state(uid, |st| (st.table_filters.clone(), st.table_filtering));
+        drop(renderer);
+        let reads = self.recording.borrow_mut().pop().unwrap_or_default();
+        self.with_state(uid, |st| st.table_reads = reads);
+        let (mut filters, filtering) =
+            self.with_state(uid, |st| (st.table_filters.clone(), st.table_filtering));
         filters.resize(model.header.len(), String::new());
-        let options = TableSortOptions { locale: self.calc_locale(), today: self.today };
+        let options = TableSortOptions {
+            locale: self.calc_locale(),
+            today: self.today,
+        };
         let shown = brulion_calc::table_rows_shown(&model, &eval, &filters, options);
         let shown_count = shown.iter().filter(|s| **s).count();
         Some(TableData {
@@ -1758,7 +2134,11 @@ impl BlockListModel {
         if let Some((c, _)) = &*self.config.borrow() {
             return c.clone();
         }
-        let source = self.host.as_ref().map(|h| h.vault_config()).unwrap_or_default();
+        let source = self
+            .host
+            .as_ref()
+            .map(|h| h.vault_config())
+            .unwrap_or_default();
         let config = blocktext::markdown_vault_config(&blocktext::vault_config_from_map(&source));
         *self.config.borrow_mut() = Some((config.clone(), source));
         config
@@ -1771,7 +2151,11 @@ impl BlockListModel {
             palette: self.palette.clone(),
             ..RenderContext::default()
         };
-        ctx.link_title = Some(brulion_markdown::journal_link_title(&self.vault_config(), ctx.locale, self.today));
+        ctx.link_title = Some(brulion_markdown::journal_link_title(
+            &self.vault_config(),
+            ctx.locale,
+            self.today,
+        ));
         ctx.task_checkbox = false;
         ctx.hide_transclusions = true;
         ctx.date_links = true;
@@ -1781,18 +2165,27 @@ impl BlockListModel {
             let p = path.clone();
             ctx.resolve_page = Some(Rc::new(move |target: &str| {
                 let resolved = h.resolve_link(target, &p);
-                if resolved.is_empty() { None } else { Some(resolved) }
+                if resolved.is_empty() {
+                    None
+                } else {
+                    Some(resolved)
+                }
             }));
             let h = host.clone();
             let p = path.clone();
             ctx.resolve_link_part = Some(Rc::new(move |target: &str, part: usize| {
-                h.link_part(target, part, &p).map_or(LinkPartTargetKind::New, |t| t.kind)
+                h.link_part(target, part, &p)
+                    .map_or(LinkPartTargetKind::New, |t| t.kind)
             }));
             let h = host.clone();
             let p = path.clone();
             ctx.page_icon = Some(Rc::new(move |target: &str| {
                 let resolved = h.resolve_link(target, &p);
-                if resolved.is_empty() { Default::default() } else { h.page_icon(&resolved) }
+                if resolved.is_empty() {
+                    Default::default()
+                } else {
+                    h.page_icon(&resolved)
+                }
             }));
             if host.has_task_index() {
                 let h = host.clone();
@@ -1805,7 +2198,11 @@ impl BlockListModel {
         ctx
     }
 
-    fn inline_query_of(host: &Option<Rc<dyn EditorHost>>, path: &str, expr: &str) -> Option<InlineQueryView> {
+    fn inline_query_of(
+        host: &Option<Rc<dyn EditorHost>>,
+        path: &str,
+        expr: &str,
+    ) -> Option<InlineQueryView> {
         let host = host.as_ref()?;
         if !host.queries_available() {
             return None;
@@ -1813,12 +2210,20 @@ impl BlockListModel {
         let value = host.evaluate_dataview(expr, path);
         let kind = map_str(&value, "kind");
         if kind == "error" {
-            return Some(InlineQueryView { markdown: String::new(), text: String::new(), error: map_str(&value, "text") });
+            return Some(InlineQueryView {
+                markdown: String::new(),
+                text: String::new(),
+                error: map_str(&value, "text"),
+            });
         }
         if kind != "value" {
             return None;
         }
-        Some(InlineQueryView { markdown: map_str(&value, "markdown"), text: map_str(&value, "text"), error: String::new() })
+        Some(InlineQueryView {
+            markdown: map_str(&value, "markdown"),
+            text: map_str(&value, "text"),
+            error: String::new(),
+        })
     }
 
     /// The render context of block `doc_index` of this page (`renderContext()`).
@@ -1883,13 +2288,16 @@ impl BlockListModel {
         }));
         let host = self.host.clone();
         let path = self.path.clone();
-        ctx.inline_query = Some(Rc::new(move |expr: &str| Self::inline_query_of(&host, &path, expr)));
+        ctx.inline_query = Some(Rc::new(move |expr: &str| {
+            Self::inline_query_of(&host, &path, expr)
+        }));
         if let Some(h) = self.host.clone()
             && h.renders_macros()
         {
             let path = self.path.clone();
             ctx.macro_view = Some(Rc::new(move |m| h.macro_view(m, &path)));
         }
+        self.record_reads(&mut ctx, &self.path, true);
         ctx
     }
 
@@ -1901,14 +2309,30 @@ impl BlockListModel {
             let h = host.clone();
             ctx.block_text = Some(Rc::new(move |id: &str| {
                 let t = h.block_text(id);
-                if t.is_empty() { None } else { Some(brulion_qt::simplified(&t)) }
+                if t.is_empty() {
+                    None
+                } else {
+                    Some(brulion_qt::simplified(&t))
+                }
             }));
             let h = host.clone();
             let p = path.to_owned();
             ctx.linked_block_text = Some(Rc::new(move |target: &str, id: &str| {
-                let resolved = if target.is_empty() { p.clone() } else { h.resolve_link(target, &p) };
-                let t = if resolved.is_empty() { String::new() } else { h.linked_block_text(&resolved, id) };
-                if t.is_empty() { None } else { Some(brulion_qt::simplified(&t)) }
+                let resolved = if target.is_empty() {
+                    p.clone()
+                } else {
+                    h.resolve_link(target, &p)
+                };
+                let t = if resolved.is_empty() {
+                    String::new()
+                } else {
+                    h.linked_block_text(&resolved, id)
+                };
+                if t.is_empty() {
+                    None
+                } else {
+                    Some(brulion_qt::simplified(&t))
+                }
             }));
         }
         let locale = self.calc_locale();
@@ -1930,24 +2354,250 @@ impl BlockListModel {
         }));
         let host = self.host.clone();
         let p = path.to_owned();
-        ctx.inline_query = Some(Rc::new(move |expr: &str| Self::inline_query_of(&host, &p, expr)));
+        ctx.inline_query = Some(Rc::new(move |expr: &str| {
+            Self::inline_query_of(&host, &p, expr)
+        }));
         if let Some(h) = self.host.clone()
             && h.renders_macros()
         {
             let p = path.to_owned();
             ctx.macro_view = Some(Rc::new(move |m| h.macro_view(m, &p)));
         }
+        self.record_reads(&mut ctx, path, false);
         ctx
+    }
+
+    /// Records what `read` gave into the innermost recording, when one is on.
+    #[allow(clippy::too_many_arguments)]
+    fn record(
+        &self,
+        kind: ReadKind,
+        own: bool,
+        path: &str,
+        target: &str,
+        id: &str,
+        note: &str,
+        value: String,
+    ) {
+        let mut stack = self.recording.borrow_mut();
+        let Some(reads) = stack.last_mut() else {
+            return;
+        };
+        let key = format!(
+            "{}{}{}\n{}\n{}",
+            kind as i32,
+            if own { "o" } else { "f" },
+            path,
+            target,
+            id
+        );
+        reads.insert(
+            key,
+            RenderRead {
+                kind,
+                own,
+                from_path: path.to_owned(),
+                target: target.to_owned(),
+                id: id.to_owned(),
+                note: note.to_owned(),
+                value,
+            },
+        );
+    }
+
+    /// The callbacks of `ctx` (for text written on `path`; `own`: [`Self::render_context`]) also
+    /// record what they read (`recordReads`).
+    fn record_reads<'a>(&'a self, ctx: &mut RenderContext<'a>, path: &str, own: bool) {
+        let path = path.to_owned();
+        if let Some(inner) = ctx.page_icon.take() {
+            let host = self.host.clone();
+            let p = path.clone();
+            ctx.page_icon = Some(Rc::new(move |target: &str| {
+                let icon = inner(target);
+                if !self.recording.borrow().is_empty()
+                    && let Some(h) = &host
+                {
+                    let note = h.resolve_link(target, &p);
+                    if !note.is_empty() {
+                        self.record(
+                            ReadKind::Icon,
+                            own,
+                            &p,
+                            target,
+                            "",
+                            &note,
+                            icon_value(&icon),
+                        );
+                    }
+                }
+                icon
+            }));
+        }
+        if let Some(inner) = ctx.linked_block_text.take() {
+            let p = path.clone();
+            ctx.linked_block_text = Some(Rc::new(move |target: &str, id: &str| {
+                let text = inner(target, id);
+                self.record(
+                    ReadKind::LinkedBlock,
+                    own,
+                    &p,
+                    target,
+                    id,
+                    "",
+                    text_value(&text),
+                );
+                text
+            }));
+        }
+        if let Some(inner) = ctx.block_text.take() {
+            let p = path.clone();
+            ctx.block_text = Some(Rc::new(move |id: &str| {
+                let text = inner(id);
+                self.record(ReadKind::BlockText, own, &p, id, "", "", text_value(&text));
+                text
+            }));
+        }
+        if let Some(inner) = ctx.macro_view.take() {
+            let p = path.clone();
+            ctx.macro_view = Some(Rc::new(move |m: &brulion_markdown::MacroSpan| {
+                let view = inner(m);
+                let target = format!("{}/{}", m.extension, m.name);
+                self.record(
+                    ReadKind::Macro,
+                    own,
+                    &p,
+                    &target,
+                    &m.arguments,
+                    "",
+                    macro_value(&view),
+                );
+                view
+            }));
+        }
+        if let Some(inner) = ctx.inline_query.take() {
+            let p = path.clone();
+            ctx.inline_query = Some(Rc::new(move |expr: &str| {
+                let view = inner(expr);
+                self.record(
+                    ReadKind::InlineQuery,
+                    own,
+                    &p,
+                    expr,
+                    "",
+                    "",
+                    inline_query_value(&view),
+                );
+                view
+            }));
+        }
+        if let Some(inner) = ctx.task_dependency.take() {
+            let p = path;
+            ctx.task_dependency = Some(Rc::new(move |id: &str| {
+                let dep = inner(id);
+                self.record(
+                    ReadKind::TaskDependency,
+                    own,
+                    &p,
+                    id,
+                    "",
+                    "",
+                    dependency_value(&dep),
+                );
+                dep
+            }));
+        }
+    }
+
+    /// Some read of `reads` gives something else now (`readsChanged`); `notes`: the notes changed
+    /// (an icon is asked again only when its note changed); `macros_only`: only the macros.
+    fn reads_changed<'a>(
+        &'a self,
+        reads: &RenderReads,
+        notes: &HashSet<String>,
+        contexts: &mut HashMap<(bool, String), RenderContext<'a>>,
+        macros_only: bool,
+    ) -> bool {
+        for read in reads.values() {
+            if macros_only && read.kind != ReadKind::Macro {
+                continue;
+            }
+            if read.kind == ReadKind::Icon && !notes.contains(&read.note) {
+                continue;
+            }
+            let key = (
+                read.own,
+                if read.own {
+                    String::new()
+                } else {
+                    read.from_path.clone()
+                },
+            );
+            let ctx = contexts.entry(key).or_insert_with(|| {
+                if read.own {
+                    self.render_context(0)
+                } else {
+                    self.render_context_for(&read.from_path, "", 0)
+                }
+            });
+            let now = match read.kind {
+                ReadKind::Icon => icon_value(
+                    &ctx.page_icon
+                        .as_ref()
+                        .map(|f| f(&read.target))
+                        .unwrap_or_default(),
+                ),
+                ReadKind::LinkedBlock => text_value(
+                    &ctx.linked_block_text
+                        .as_ref()
+                        .and_then(|f| f(&read.target, &read.id)),
+                ),
+                ReadKind::BlockText => {
+                    text_value(&ctx.block_text.as_ref().and_then(|f| f(&read.target)))
+                }
+                ReadKind::TaskDependency => {
+                    dependency_value(&ctx.task_dependency.as_ref().and_then(|f| f(&read.target)))
+                }
+                ReadKind::InlineQuery => {
+                    inline_query_value(&ctx.inline_query.as_ref().and_then(|f| f(&read.target)))
+                }
+                ReadKind::Macro => {
+                    let (extension, name) = read
+                        .target
+                        .split_once('/')
+                        .unwrap_or((read.target.as_str(), ""));
+                    let span = brulion_markdown::MacroSpan {
+                        extension: extension.to_owned(),
+                        name: name.to_owned(),
+                        arguments: read.id.clone(),
+                        ..brulion_markdown::MacroSpan::default()
+                    };
+                    ctx.macro_view
+                        .as_ref()
+                        .map(|f| macro_value(&f(&span)))
+                        .unwrap_or_default()
+                }
+            };
+            if now != read.value {
+                return true;
+            }
+        }
+        false
     }
 
     /// The URL a click at `position` (bytes) of `text` follows, read with `row`'s context.
     pub fn link_url_at(&self, row: usize, text: &str, position: usize) -> String {
-        let Some(i) = self.doc_index_of_row(row) else { return String::new() };
+        let Some(i) = self.doc_index_of_row(row) else {
+            return String::new();
+        };
         InlineRenderer::new(self.render_context(i)).link_url_at(text, position)
     }
 
     /// `renderBodyHtml`: the rich text of a body as the editor shows it unfocused.
-    pub(crate) fn render_body_html(e: &BlockEntry, s: &BlockShape, renderer: &InlineRenderer<'_>) -> (String, usize) {
+    pub(crate) fn render_body_html(
+        e: &BlockEntry,
+        s: &BlockShape,
+        renderer: &InlineRenderer<'_>,
+    ) -> (String, usize) {
         let mut offset = 0;
         let html = match s.view {
             BlockView::Text => {
@@ -1990,7 +2640,11 @@ impl BlockListModel {
 
     /// `renderBodyTraced`: [`Self::render_body_html`] with the source anchors (positions in the
     /// body).
-    pub(crate) fn render_body_traced(e: &BlockEntry, s: &BlockShape, renderer: &InlineRenderer<'_>) -> TracedHtml {
+    pub(crate) fn render_body_traced(
+        e: &BlockEntry,
+        s: &BlockShape,
+        renderer: &InlineRenderer<'_>,
+    ) -> TracedHtml {
         let mut traced = TracedHtml::default();
         match s.view {
             BlockView::Text => {
@@ -2009,10 +2663,17 @@ impl BlockListModel {
                     let rest = &e.body[s.edit_offset.min(e.body.len())..];
                     let offset = s.edit_offset;
                     match rest.find('\n') {
-                        None => traced.append(&renderer.render_block_traced(rest, BlockKind::Heading), offset),
+                        None => traced.append(
+                            &renderer.render_block_traced(rest, BlockKind::Heading),
+                            offset,
+                        ),
                         Some(nl) => {
-                            traced.append(&renderer.render_block_traced(&rest[..nl], BlockKind::Heading), offset);
-                            let mut more = renderer.render_block_traced(&rest[nl + 1..], BlockKind::Paragraph);
+                            traced.append(
+                                &renderer.render_block_traced(&rest[..nl], BlockKind::Heading),
+                                offset,
+                            );
+                            let mut more =
+                                renderer.render_block_traced(&rest[nl + 1..], BlockKind::Paragraph);
                             more.html = shift_range_links(&more.html, utf16::len(&rest[..nl + 1]));
                             traced.append_markup("<br/>");
                             traced.append(&more, offset + nl + 1);
@@ -2021,7 +2682,9 @@ impl BlockListModel {
                 }
             }
             BlockView::Quote => traced = renderer.render_block_traced(&e.body, BlockKind::Quote),
-            BlockView::Callout => traced = renderer.render_block_traced(&e.body, BlockKind::Callout),
+            BlockView::Callout => {
+                traced = renderer.render_block_traced(&e.body, BlockKind::Callout)
+            }
             BlockView::Html => traced = renderer.render_block_traced(&e.body, BlockKind::Html),
             BlockView::Math => traced.html = brulion_markdown::render_math(&s.edit_text, true),
             _ => {}
@@ -2047,12 +2710,20 @@ impl BlockListModel {
 
     fn render_html(&self, i: usize) -> String {
         let e = self.doc.at(i);
-        if let Some(h) = self.state.borrow().get(&e.uid).and_then(|st| st.html.clone()) {
+        if let Some(h) = self
+            .state
+            .borrow()
+            .get(&e.uid)
+            .and_then(|st| st.html.clone())
+        {
             return h;
         }
         let s = shape_of(e);
+        self.recording.borrow_mut().push(RenderReads::new());
         let renderer = InlineRenderer::new(self.render_context(i));
         let (mut html, offset) = Self::render_body_html(e, &s, &renderer);
+        drop(renderer);
+        let reads = self.recording.borrow_mut().pop().unwrap_or_default();
         let mut progress = None;
         if e.task_status.is_some() {
             let (p, chips) = self.task_chips(i);
@@ -2069,6 +2740,7 @@ impl BlockListModel {
                 st.html_progress = p;
             }
             st.html = Some(html.clone());
+            st.html_reads = reads;
             st.render_offset = offset;
             st.depends_on_refs = refs;
             st.depends_on_calc = calc;
@@ -2085,7 +2757,9 @@ impl BlockListModel {
 
     /// The `renderedText` role: the html with its source map.
     pub fn rendered_text_at(&self, row: usize) -> RenderedText {
-        let Some(i) = self.doc_index_of_row(row) else { return RenderedText::default() };
+        let Some(i) = self.doc_index_of_row(row) else {
+            return RenderedText::default();
+        };
         let html = self.render_html(i);
         let e = self.doc.at(i);
         let s = shape_of(e);
@@ -2113,7 +2787,9 @@ impl BlockListModel {
             if c.kind != BlockKind::ListItem || c.depth <= depth {
                 break;
             }
-            let Some(status) = c.task_status else { continue };
+            let Some(status) = c.task_status else {
+                continue;
+            };
             if status == TaskStatus::Done {
                 out.done += 1;
             }
@@ -2126,15 +2802,24 @@ impl BlockListModel {
 
     /// The `html` role of `row`.
     pub fn html_at(&self, row: usize) -> String {
-        self.doc_index_of_row(row).map(|i| self.render_html(i)).unwrap_or_default()
+        self.doc_index_of_row(row)
+            .map(|i| self.render_html(i))
+            .unwrap_or_default()
     }
 
     // --- Embeds and properties -----------------------------------------------------------------
 
     fn ensure_embeds(&self, row: usize) -> (Vec<ValueMap>, bool) {
-        let Some(i) = self.doc_index_of_row(row) else { return (Vec::new(), false) };
+        let Some(i) = self.doc_index_of_row(row) else {
+            return (Vec::new(), false);
+        };
         let uid = self.rows[row];
-        if let Some(e) = self.state.borrow().get(&uid).and_then(|st| st.embeds.clone()) {
+        if let Some(e) = self
+            .state
+            .borrow()
+            .get(&uid)
+            .and_then(|st| st.embeds.clone())
+        {
             return e;
         }
         let computed = self.compute_embeds(row, i);
@@ -2210,7 +2895,10 @@ impl BlockListModel {
                     m.insert("image".into(), Value::Bool(false));
                     m.insert("base".into(), Value::Bool(true));
                     m.insert("view".into(), Value::String(em.fragment.clone()));
-                    m.insert("name".into(), Value::String(brulion_util::paths::basename(&path).to_owned()));
+                    m.insert(
+                        "name".into(),
+                        Value::String(brulion_util::paths::basename(&path).to_owned()),
+                    );
                     m.insert("path".into(), Value::String(path.clone()));
                     m.insert("drawing".into(), Value::Bool(false));
                     out.push(m);
@@ -2220,7 +2908,9 @@ impl BlockListModel {
                     out.push(Self::media_embed(em, &path));
                     continue;
                 }
-                drawing = (em.image || blocktext::is_drawing_target(&em.target) || page_drawings.contains(&k))
+                drawing = (em.image
+                    || blocktext::is_drawing_target(&em.target)
+                    || page_drawings.contains(&k))
                     && h.is_drawing(&path);
                 if !drawing || path.to_lowercase().ends_with(".svg") {
                     url = h.asset_url(&path);
@@ -2250,10 +2940,17 @@ impl BlockListModel {
             m.insert("decodable".into(), Value::Bool(decodable));
             m.insert(
                 "format".into(),
-                Value::String(if em.image { crate::picture::picture_format_name(&em.target) } else { String::new() }),
+                Value::String(if em.image {
+                    crate::picture::picture_format_name(&em.target)
+                } else {
+                    String::new()
+                }),
             );
             m.insert("url".into(), Value::String(url));
-            m.insert("name".into(), Value::String(brulion_util::paths::basename(&em.target).to_owned()));
+            m.insert(
+                "name".into(),
+                Value::String(brulion_util::paths::basename(&em.target).to_owned()),
+            );
             m.insert("path".into(), Value::String(path));
             m.insert("drawing".into(), Value::Bool(drawing));
             m.insert("darkUrl".into(), Value::String(dark_url));
@@ -2273,12 +2970,32 @@ impl BlockListModel {
         m.insert("media".into(), Value::Bool(true));
         m.insert(
             "kind".into(),
-            Value::String(if brulion_util::paths::is_video_path(path) { "video" } else { "audio" }.into()),
+            Value::String(
+                if brulion_util::paths::is_video_path(path) {
+                    "video"
+                } else {
+                    "audio"
+                }
+                .into(),
+            ),
         );
-        m.insert("start".into(), Value::Double(at.start_ms.map_or(-1.0, |v| v as f64)));
-        m.insert("end".into(), Value::Double(at.end_ms.map_or(-1.0, |v| v as f64)));
-        let name_of = if path.is_empty() { em.target.as_str() } else { path };
-        m.insert("name".into(), Value::String(brulion_util::paths::basename(name_of).to_owned()));
+        m.insert(
+            "start".into(),
+            Value::Double(at.start_ms.map_or(-1.0, |v| v as f64)),
+        );
+        m.insert(
+            "end".into(),
+            Value::Double(at.end_ms.map_or(-1.0, |v| v as f64)),
+        );
+        let name_of = if path.is_empty() {
+            em.target.as_str()
+        } else {
+            path
+        };
+        m.insert(
+            "name".into(),
+            Value::String(brulion_util::paths::basename(name_of).to_owned()),
+        );
         m.insert("path".into(), Value::String(path.to_owned()));
         m.insert("drawing".into(), Value::Bool(false));
         m
@@ -2289,7 +3006,11 @@ impl BlockListModel {
         let asked = brulion_markdown::pdf_fragment_page(&em.fragment);
         let page = asked.max(1) as u32;
         let thumb = h.pdf_thumbnail(path, page);
-        let state = if thumb.state.is_empty() { "unsupported".to_owned() } else { thumb.state.clone() };
+        let state = if thumb.state.is_empty() {
+            "unsupported".to_owned()
+        } else {
+            thumb.state.clone()
+        };
         let mut m = ValueMap::new();
         m.insert("target".into(), Value::String(em.target.clone()));
         m.insert("alt".into(), Value::String(em.alt.clone()));
@@ -2297,7 +3018,14 @@ impl BlockListModel {
         m.insert("pdf".into(), Value::Bool(true));
         m.insert("page".into(), Value::Int(i64::from(page)));
         m.insert("viewable".into(), Value::Bool(h.pdf_viewable()));
-        m.insert("url".into(), Value::String(if state == "ready" { thumb.url.clone() } else { String::new() }));
+        m.insert(
+            "url".into(),
+            Value::String(if state == "ready" {
+                thumb.url.clone()
+            } else {
+                String::new()
+            }),
+        );
         m.insert("state".into(), Value::String(state));
         m.insert("width".into(), Value::Int(i64::from(thumb.width)));
         m.insert("height".into(), Value::Int(i64::from(thumb.height)));
@@ -2306,8 +3034,15 @@ impl BlockListModel {
         m.insert("pageHeight".into(), Value::Double(thumb.page_height));
         m.insert("error".into(), Value::String(thumb.error));
         m.insert("locked".into(), Value::Bool(thumb.locked));
-        let name_of = if path.is_empty() { em.target.as_str() } else { path };
-        m.insert("name".into(), Value::String(brulion_util::paths::basename(name_of).to_owned()));
+        let name_of = if path.is_empty() {
+            em.target.as_str()
+        } else {
+            path
+        };
+        m.insert(
+            "name".into(),
+            Value::String(brulion_util::paths::basename(name_of).to_owned()),
+        );
         m.insert("path".into(), Value::String(path.to_owned()));
         m.insert("drawing".into(), Value::Bool(false));
         m
@@ -2316,15 +3051,31 @@ impl BlockListModel {
     fn web_embed(&self, em: &Embed) -> ValueMap {
         let picture = match &self.host {
             Some(h) => h.web_picture(&em.target),
-            None => crate::host::WebPicture { state: "ask".into(), ..Default::default() },
+            None => crate::host::WebPicture {
+                state: "ask".into(),
+                ..Default::default()
+            },
         };
-        let state = if picture.state.is_empty() { "ask".to_owned() } else { picture.state.clone() };
-        let url = if state == "ready" { picture.url.clone() } else { String::new() };
+        let state = if picture.state.is_empty() {
+            "ask".to_owned()
+        } else {
+            picture.state.clone()
+        };
+        let url = if state == "ready" {
+            picture.url.clone()
+        } else {
+            String::new()
+        };
         let web = brulion_webpicture::web_url(&em.target);
         let (mut w, mut h) = (picture.width.unwrap_or(0), picture.height.unwrap_or(0));
         let format = picture.format.clone();
         let format_file = format!("picture.{format}");
-        let decodable = url.is_empty() || (!format.is_empty() && self.host.as_ref().is_none_or(|h| h.can_decode_format(&format_file)));
+        let decodable = url.is_empty()
+            || (!format.is_empty()
+                && self
+                    .host
+                    .as_ref()
+                    .is_none_or(|h| h.can_decode_format(&format_file)));
         if w == 0 || h == 0 {
             w = 0;
             h = 0;
@@ -2336,16 +3087,27 @@ impl BlockListModel {
         m.insert("web".into(), Value::Bool(true));
         m.insert("state".into(), Value::String(state));
         m.insert("error".into(), Value::String(picture.error.clone()));
-        m.insert("host".into(), Value::String(web.as_ref().map(|u| u.host()).unwrap_or_default()));
+        m.insert(
+            "host".into(),
+            Value::String(web.as_ref().map(|u| u.host()).unwrap_or_default()),
+        );
         m.insert("decodable".into(), Value::Bool(decodable));
         m.insert(
             "format".into(),
-            Value::String(if url.is_empty() { String::new() } else { crate::picture::picture_format_name(&format_file) }),
+            Value::String(if url.is_empty() {
+                String::new()
+            } else {
+                crate::picture::picture_format_name(&format_file)
+            }),
         );
         m.insert("url".into(), Value::String(url));
         m.insert(
             "name".into(),
-            Value::String(web.as_ref().map(brulion_webpicture::display_name).unwrap_or_default()),
+            Value::String(
+                web.as_ref()
+                    .map(brulion_webpicture::display_name)
+                    .unwrap_or_default(),
+            ),
         );
         m.insert("width".into(), Value::Int(i64::from(w)));
         m.insert("height".into(), Value::Int(i64::from(h)));
@@ -2353,12 +3115,18 @@ impl BlockListModel {
     }
 
     fn drawing_page_of(&self, t: &blocktext::Transclusion) -> String {
-        let Some(h) = &self.host else { return String::new() };
+        let Some(h) = &self.host else {
+            return String::new();
+        };
         if t.kind != blocktext::TransclusionKind::Page || t.block_ref || t.target.is_empty() {
             return String::new();
         }
         let path = h.resolve_link(&t.target, &self.path);
-        if !path.is_empty() && path != self.path && brulion_util::paths::is_markdown(&path) && h.is_drawing(&path) {
+        if !path.is_empty()
+            && path != self.path
+            && brulion_util::paths::is_markdown(&path)
+            && h.is_drawing(&path)
+        {
             path
         } else {
             String::new()
@@ -2381,7 +3149,10 @@ impl BlockListModel {
             let mut map = self.state.borrow_mut();
             for (row, uid) in self.rows.iter().enumerate() {
                 if let Some(st) = map.get_mut(uid)
-                    && st.embeds.as_ref().is_some_and(|(e, _)| e.iter().any(&shows))
+                    && st
+                        .embeds
+                        .as_ref()
+                        .is_some_and(|(e, _)| e.iter().any(&shows))
                 {
                     st.embeds = None;
                     rows.push(row);
@@ -2404,14 +3175,28 @@ impl BlockListModel {
     /// The host's picture from the internet at `url` changed state ("" — all of them).
     pub fn web_picture_changed(&mut self, url: &str) {
         self.invalidate_embeds(|e| {
-            matches!(e.get("web"), Some(Value::Bool(true))) && (url.is_empty() || map_str(e, "target") == url)
+            matches!(e.get("web"), Some(Value::Bool(true)))
+                && (url.is_empty() || map_str(e, "target") == url)
         });
     }
 
-    fn ensure_properties(&self, row: usize) -> (Vec<PropertyRow>, Option<blocktext::FrontmatterPropertiesInfo>) {
-        let Some(i) = self.doc_index_of_row(row) else { return (Vec::new(), None) };
+    fn ensure_properties(
+        &self,
+        row: usize,
+    ) -> (
+        Vec<PropertyRow>,
+        Option<blocktext::FrontmatterPropertiesInfo>,
+    ) {
+        let Some(i) = self.doc_index_of_row(row) else {
+            return (Vec::new(), None);
+        };
         let uid = self.rows[row];
-        if let Some(p) = self.state.borrow().get(&uid).and_then(|st| st.properties.clone()) {
+        if let Some(p) = self
+            .state
+            .borrow()
+            .get(&uid)
+            .and_then(|st| st.properties.clone())
+        {
             return p;
         }
         let e = self.doc.at(i);
@@ -2419,6 +3204,7 @@ impl BlockListModel {
             (Vec::new(), None)
         } else {
             let info = blocktext::frontmatter_properties_info(&e.body);
+            self.recording.borrow_mut().push(RenderReads::new());
             let renderer: RefCell<Option<InlineRenderer<'_>>> = RefCell::new(None);
             let render = |text: &str| -> String {
                 if text.trim().is_empty() {
@@ -2437,12 +3223,26 @@ impl BlockListModel {
             let rows = blocktext::frontmatter_properties(&e.body)
                 .into_iter()
                 .map(|p| {
-                    let html = if p.kind == "text" { render(&p.value) } else { InlineRenderer::escape(&p.value) };
-                    let items_html =
-                        if p.kind == "list" { p.items.iter().map(|it| render(it)).collect() } else { Vec::new() };
-                    PropertyRow { property: p, html, items_html }
+                    let html = if p.kind == "text" {
+                        render(&p.value)
+                    } else {
+                        InlineRenderer::escape(&p.value)
+                    };
+                    let items_html = if p.kind == "list" {
+                        p.items.iter().map(|it| render(it)).collect()
+                    } else {
+                        Vec::new()
+                    };
+                    PropertyRow {
+                        property: p,
+                        html,
+                        items_html,
+                    }
                 })
                 .collect();
+            drop(renderer);
+            let reads = self.recording.borrow_mut().pop().unwrap_or_default();
+            self.with_state(uid, |st| st.property_reads = reads);
             (rows, info)
         };
         self.with_state(uid, |st| st.properties = Some(computed.clone()));
@@ -2466,33 +3266,52 @@ impl BlockListModel {
             return None;
         }
         if shape.lang == "dataview" {
-            let calendar = self.host.as_ref().is_some_and(|h| h.is_calendar_query(&shape.edit_text));
+            let calendar = self
+                .host
+                .as_ref()
+                .is_some_and(|h| h.is_calendar_query(&shape.edit_text));
             return Some(QueryInfo {
-                view: if calendar { "dataview".into() } else { String::new() },
+                view: if calendar {
+                    "dataview".into()
+                } else {
+                    String::new()
+                },
                 ..QueryInfo::default()
             });
         }
         if shape.lang == "base" {
-            return Some(QueryInfo { view: "base".into(), ..QueryInfo::default() });
+            return Some(QueryInfo {
+                view: "base".into(),
+                ..QueryInfo::default()
+            });
         }
         let host = self.host.clone();
-        Some(blocktext::query_info(&shape.edit_text, |s| host.as_ref().is_some_and(|h| h.query_has_view(s))))
+        Some(blocktext::query_info(&shape.edit_text, |s| {
+            host.as_ref().is_some_and(|h| h.query_has_view(s))
+        }))
     }
 
     /// The `calcResults` role of `row`.
     pub fn calc_results_at(&self, row: usize) -> Vec<CalcResult> {
-        self.rows.get(row).map(|uid| self.with_state(*uid, |st| st.calc_results.clone())).unwrap_or_default()
+        self.rows
+            .get(row)
+            .map(|uid| self.with_state(*uid, |st| st.calc_results.clone()))
+            .unwrap_or_default()
     }
 
     /// The `tableData` role of `row` (`None`: no table).
     pub fn table_data_at(&self, row: usize) -> Option<TableData> {
-        self.rows.get(row).and_then(|uid| self.with_state(*uid, |st| st.table_data.clone()))
+        self.rows
+            .get(row)
+            .and_then(|uid| self.with_state(*uid, |st| st.table_data.clone()))
     }
 
     /// The style of blocks by tag that draws `e`.
     fn tag_style_of(&self, e: &BlockEntry) -> TagStyle {
         match &self.host {
-            Some(h) => brulion_markdown::tag_style_of(e.kind, &e.body, &h.tag_styles()).unwrap_or_default(),
+            Some(h) => {
+                brulion_markdown::tag_style_of(e.kind, &e.body, &h.tag_styles()).unwrap_or_default()
+            }
             None => TagStyle::default(),
         }
     }
@@ -2504,25 +3323,39 @@ impl BlockListModel {
         let i = self.doc_index_of_row(row)?;
         let e = self.doc.at(i);
         let shape = self.cached_shape(row);
-        let (display_depth, has_children, collapsed, visible, editing, selected, zoom_root, prev_kind, edge, nmo) =
-            self.with_state(e.uid, |st| {
-                (
-                    st.display_depth,
-                    st.has_children,
-                    st.collapsed,
-                    st.visible,
-                    st.editing,
-                    st.selected,
-                    st.zoom_root,
-                    st.prev_kind,
-                    st.selection_edge,
-                    st.note_mode_only,
-                )
-            });
+        let (
+            display_depth,
+            has_children,
+            collapsed,
+            visible,
+            editing,
+            selected,
+            zoom_root,
+            prev_kind,
+            edge,
+            nmo,
+        ) = self.with_state(e.uid, |st| {
+            (
+                st.display_depth,
+                st.has_children,
+                st.collapsed,
+                st.visible,
+                st.editing,
+                st.selected,
+                st.zoom_root,
+                st.prev_kind,
+                st.selection_edge,
+                st.note_mode_only,
+            )
+        });
         let (embeds, only) = self.ensure_embeds(row);
         let (properties, properties_info) = self.ensure_properties(row);
         let style = self.tag_style_of(e);
-        let tint_mode = if style.tint.is_empty() { 0 } else { u8::from(style.fill) | (u8::from(style.bar) << 1) };
+        let tint_mode = if style.tint.is_empty() {
+            0
+        } else {
+            u8::from(style.fill) | (u8::from(style.bar) << 1)
+        };
         Some(RowData {
             raw: self.doc.block_source(i).to_owned(),
             body: e.body.clone(),
@@ -2558,13 +3391,23 @@ impl BlockListModel {
             uid: e.uid,
             plain_text: plain_text_of(e, 80),
             transclusions: self.ensure_transclusions(row),
-            list_marker: if e.kind == BlockKind::ListItem { e.prefix.trim().to_owned() } else { String::new() },
+            list_marker: if e.kind == BlockKind::ListItem {
+                e.prefix.trim().to_owned()
+            } else {
+                String::new()
+            },
             prev_kind,
             note_mode_only: nmo,
             selection_edge: edge,
             tag_tint: style.tint.clone(),
             tag_tint_mode: tint_mode,
-            margin_ticks: crate::blockmargin::margin_ticks_of(e, &shape, self.today, self.locale, self.translate),
+            margin_ticks: crate::blockmargin::margin_ticks_of(
+                e,
+                &shape,
+                self.today,
+                self.locale,
+                self.translate,
+            ),
         })
     }
 
@@ -2574,15 +3417,24 @@ impl BlockListModel {
     }
 
     pub fn view_at(&self, row: usize) -> &'static str {
-        if self.doc_index_of_row(row).is_none() { "" } else { view_name(self.cached_shape(row).view) }
+        if self.doc_index_of_row(row).is_none() {
+            ""
+        } else {
+            view_name(self.cached_shape(row).view)
+        }
     }
 
     pub fn kind_at(&self, row: usize) -> &'static str {
-        self.doc_index_of_row(row).map_or("", |i| kind_name(self.doc.at(i).kind))
+        self.doc_index_of_row(row)
+            .map_or("", |i| kind_name(self.doc.at(i).kind))
     }
 
     pub fn task_status_at(&self, row: usize) -> &'static str {
-        if self.doc_index_of_row(row).is_none() { "" } else { task_status_name(self.cached_shape(row).task) }
+        if self.doc_index_of_row(row).is_none() {
+            ""
+        } else {
+            task_status_name(self.cached_shape(row).task)
+        }
     }
 
     // --- View state -------------------------------------------------------------------------
@@ -2600,7 +3452,9 @@ impl BlockListModel {
     }
 
     pub fn is_collapsed(&self, row: usize) -> bool {
-        self.rows.get(row).is_some_and(|uid| self.state.borrow().get(uid).is_some_and(|s| s.collapsed))
+        self.rows
+            .get(row)
+            .is_some_and(|uid| self.state.borrow().get(uid).is_some_and(|s| s.collapsed))
     }
 
     pub fn set_collapsed(&mut self, row: usize, collapsed: bool) {
@@ -2658,11 +3512,15 @@ impl BlockListModel {
     }
 
     pub fn is_row_selected(&self, row: usize) -> bool {
-        self.rows.get(row).is_some_and(|uid| self.state.borrow().get(uid).is_some_and(|s| s.selected))
+        self.rows
+            .get(row)
+            .is_some_and(|uid| self.state.borrow().get(uid).is_some_and(|s| s.selected))
     }
 
     pub fn is_row_visible(&self, row: usize) -> bool {
-        self.rows.get(row).is_some_and(|uid| self.state.borrow().get(uid).is_some_and(|s| s.visible))
+        self.rows
+            .get(row)
+            .is_some_and(|uid| self.state.borrow().get(uid).is_some_and(|s| s.visible))
     }
 
     /// Next visible row after `row` (`row` may be -1).
@@ -2672,7 +3530,9 @@ impl BlockListModel {
 
     /// Previous visible row before `row`.
     pub fn previous_visible_row(&self, row: usize) -> Option<usize> {
-        (0..row.min(self.rows.len())).rev().find(|&r| self.is_row_visible(r))
+        (0..row.min(self.rows.len()))
+            .rev()
+            .find(|&r| self.is_row_visible(r))
     }
 
     pub fn first_visible_row(&self) -> Option<usize> {
@@ -2750,59 +3610,242 @@ impl BlockListModel {
     /// Everything rendered may look different: every row renders again.
     pub fn invalidate_rendering(&mut self) {
         *self.config.borrow_mut() = None;
+        self.sync_index_version();
         for st in self.state.borrow_mut().values_mut() {
             st.html = None;
             st.embeds = None;
             st.transclusions = None;
             st.properties = None;
             st.cell_html.clear();
+            st.table_reads.clear();
         }
         let mut table_rows = Vec::new();
         for row in 0..self.rows.len() {
-            let Some(i) = self.doc_index_of_row(row) else { continue };
+            let Some(i) = self.doc_index_of_row(row) else {
+                continue;
+            };
             if self.cached_shape(row).view == BlockView::Table && self.update_table(i) {
                 table_rows.push(row);
             }
         }
         if !self.rows.is_empty() {
             let last = self.rows.len() - 1;
-            self.emit(ModelEvent::Changed { first: 0, last, roles: RENDERING_ROLES });
+            self.emit(ModelEvent::Changed {
+                first: 0,
+                last,
+                roles: RENDERING_ROLES,
+            });
         }
         self.emit_rows_changed(&table_rows, Roles::of(&[Role::TableData]));
     }
 
-    /// The host's index changed: what rendering read of other notes renders again. (Without the
-    /// index's change log in Rust yet, everything renders again — as the C++ does without one.)
-    pub fn follow_index(&mut self) {
-        self.invalidate_rendering();
+    /// Follow the host's index from its current version on.
+    fn sync_index_version(&mut self) {
+        match self.host.as_ref().and_then(|h| h.index_state()) {
+            Some((serial, version)) => {
+                self.index_serial = serial;
+                self.index_version = version;
+            }
+            None => {
+                self.index_serial = 0;
+                self.index_version = -1;
+            }
+        }
     }
 
-    /// What macros show changed: rows showing a macro render again.
+    /// The host's index changed (docs/UI.md "What an index change renders again"): only what read
+    /// a changed note renders again; a change of names, a log that does not reach back, another
+    /// index or vault configuration: [`Self::invalidate_rendering`].
+    pub fn follow_index(&mut self) {
+        let state = self.host.as_ref().and_then(|h| h.index_state());
+        let config_changed = match (&*self.config.borrow(), &self.host) {
+            (Some((_, source)), Some(h)) => &h.vault_config() != source,
+            _ => false,
+        };
+        let Some((serial, version)) = state else {
+            self.invalidate_rendering();
+            return;
+        };
+        if serial != self.index_serial || config_changed {
+            self.invalidate_rendering();
+            return;
+        }
+        if version == self.index_version {
+            return;
+        }
+        let changes = self
+            .host
+            .as_ref()
+            .unwrap()
+            .index_changes_since(self.index_version);
+        if !changes.complete || changes.names {
+            self.invalidate_rendering();
+            return;
+        }
+        self.index_version = version;
+        if changes.notes.is_empty() {
+            return;
+        }
+        let notes: HashSet<String> = changes.notes.into_iter().collect();
+        let mut html_rows = Vec::new();
+        let mut embed_rows = Vec::new();
+        let mut transclusion_rows = Vec::new();
+        let mut property_rows = Vec::new();
+        let mut table_rows = Vec::new();
+        {
+            let mut contexts: HashMap<(bool, String), RenderContext<'_>> = HashMap::new();
+            for row in 0..self.rows.len() {
+                let uid = self.rows[row];
+                let Some(i) = self.doc_index_of_row(row) else {
+                    continue;
+                };
+                if !self.state.borrow().contains_key(&uid) {
+                    continue;
+                }
+                let (html_reads, embeds, transclusions, property_reads, table_reads) = {
+                    let map = self.state.borrow();
+                    let st = &map[&uid];
+                    (
+                        st.html.as_ref().map(|_| st.html_reads.clone()),
+                        st.embeds.clone(),
+                        st.transclusions.as_ref().map(|t| {
+                            (
+                                t.clone(),
+                                st.transclusion_reads.clone(),
+                                st.transclusion_sources.clone(),
+                                st.transclusion_blocks.clone(),
+                            )
+                        }),
+                        st.properties.as_ref().map(|_| st.property_reads.clone()),
+                        st.table_reads.clone(),
+                    )
+                };
+                if let Some(reads) = html_reads
+                    && self.reads_changed(&reads, &notes, &mut contexts, false)
+                {
+                    let before = self
+                        .with_state(uid, |st| st.html.take())
+                        .unwrap_or_default();
+                    if self.render_html(i) != before {
+                        html_rows.push(row);
+                    }
+                }
+                // A drawing of a note (`![[Plan]]`, an Obsidian Excalidraw plugin file) changed —
+                // or a transcluded note became one (its transclusion goes, a drawing embed comes
+                // instead).
+                let sources_changed = transclusions
+                    .as_ref()
+                    .is_some_and(|t| t.2.iter().any(|s| notes.contains(s)));
+                if let Some(before) = embeds
+                    && (before.0.iter().any(|e| notes.contains(&map_str(e, "path")))
+                        || sources_changed)
+                {
+                    self.with_state(uid, |st| st.embeds = None);
+                    if self.ensure_embeds(row) != before {
+                        embed_rows.push(row);
+                    }
+                }
+                if let Some((before, reads, _, blocks)) = transclusions
+                    && (sources_changed
+                        || self.reads_changed(&reads, &notes, &mut contexts, false)
+                        || self.found_blocks_changed(&blocks))
+                {
+                    self.with_state(uid, |st| st.transclusions = None);
+                    if self.ensure_transclusions(row) != before {
+                        transclusion_rows.push(row);
+                    }
+                }
+                if let Some(reads) = property_reads
+                    && self.reads_changed(&reads, &notes, &mut contexts, false)
+                {
+                    let before = self
+                        .with_state(uid, |st| st.properties.take())
+                        .unwrap_or_default();
+                    if self.ensure_properties(row).0 != before.0 {
+                        property_rows.push(row);
+                    }
+                }
+                if !table_reads.is_empty()
+                    && self.reads_changed(&table_reads, &notes, &mut contexts, false)
+                {
+                    self.with_state(uid, |st| {
+                        st.cell_html.clear();
+                        st.table_reads.clear();
+                    });
+                    if self.cached_shape(row).view == BlockView::Table && self.update_table(i) {
+                        table_rows.push(row);
+                    }
+                }
+            }
+        }
+        self.emit_rows_changed(&html_rows, Roles::of(&[Role::Html, Role::RenderedText]));
+        self.emit_rows_changed(&embed_rows, Roles::of(&[Role::Embeds, Role::OnlyEmbeds]));
+        self.emit_rows_changed(&transclusion_rows, Roles::of(&[Role::Transclusions]));
+        self.emit_rows_changed(&property_rows, Roles::of(&[Role::Properties]));
+        self.emit_rows_changed(&table_rows, Roles::of(&[Role::TableData]));
+    }
+
+    /// What macros show changed: the rows whose rendering showed a macro ask the host again and
+    /// render again when it shows something else.
     pub fn follow_macros(&mut self) {
         let mut rows = Vec::new();
+        let mut transclusion_rows = Vec::new();
         {
-            let mut map = self.state.borrow_mut();
-            for (row, uid) in self.rows.iter().enumerate() {
-                let i = self.doc_index[uid];
-                if let Some(st) = map.get_mut(uid)
-                    && st.html.is_some()
-                    && self.doc.at(i).body.contains("{{")
+            let mut contexts: HashMap<(bool, String), RenderContext<'_>> = HashMap::new();
+            for row in 0..self.rows.len() {
+                let uid = self.rows[row];
+                let Some(i) = self.doc_index_of_row(row) else {
+                    continue;
+                };
+                let (reads, transclusions) = {
+                    let map = self.state.borrow();
+                    match map.get(&uid) {
+                        Some(st) => (
+                            st.html.as_ref().map(|_| st.html_reads.clone()),
+                            st.transclusions
+                                .as_ref()
+                                .map(|t| (t.clone(), st.transclusion_reads.clone())),
+                        ),
+                        None => continue,
+                    }
+                };
+                let shows_macro =
+                    |reads: &RenderReads| reads.values().any(|r| r.kind == ReadKind::Macro);
+                if let Some(reads) = reads
+                    && shows_macro(&reads)
+                    && self.reads_changed(&reads, &HashSet::new(), &mut contexts, true)
                 {
-                    st.html = None;
-                    rows.push(row);
+                    let before = self
+                        .with_state(uid, |st| st.html.take())
+                        .unwrap_or_default();
+                    if self.render_html(i) != before {
+                        rows.push(row);
+                    }
+                }
+                if let Some((before, reads)) = transclusions
+                    && shows_macro(&reads)
+                    && self.reads_changed(&reads, &HashSet::new(), &mut contexts, true)
+                {
+                    self.with_state(uid, |st| st.transclusions = None);
+                    if self.ensure_transclusions(row) != before {
+                        transclusion_rows.push(row);
+                    }
                 }
             }
         }
         self.emit_rows_changed(&rows, Roles::of(&[Role::Html, Role::RenderedText]));
-        let rows = self.rebuild_shown_transclusions();
-        self.emit_rows_changed(&rows, Roles::of(&[Role::Transclusions]));
+        self.emit_rows_changed(&transclusion_rows, Roles::of(&[Role::Transclusions]));
     }
 
     /// The styles of blocks by tag changed: every row's tint again.
     pub fn follow_tag_styles(&mut self) {
         if !self.rows.is_empty() {
             let last = self.rows.len() - 1;
-            self.emit(ModelEvent::Changed { first: 0, last, roles: Roles::of(&[Role::TagTint, Role::TagTintMode]) });
+            self.emit(ModelEvent::Changed {
+                first: 0,
+                last,
+                roles: Roles::of(&[Role::TagTint, Role::TagTintMode]),
+            });
         }
     }
 

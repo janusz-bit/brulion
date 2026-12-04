@@ -50,7 +50,10 @@ impl fmt::Debug for MimeData {
 impl MimeData {
     /// Text only.
     pub fn text(text: impl Into<String>) -> Self {
-        MimeData { text: Some(text.into()), ..MimeData::default() }
+        MimeData {
+            text: Some(text.into()),
+            ..MimeData::default()
+        }
     }
 
     /// Text and HTML.
@@ -62,7 +65,11 @@ impl MimeData {
 
     /// Text with an HTML flavour rendered on first request (`LazyHtmlMimeData`).
     pub fn lazy_html(text: impl Into<String>, render: RenderHtml) -> Self {
-        MimeData { text: Some(text.into()), render: Some(render), ..MimeData::default() }
+        MimeData {
+            text: Some(text.into()),
+            render: Some(render),
+            ..MimeData::default()
+        }
     }
 
     /// The HTML (rendered now when it is lazy and not rendered yet); `None` without one.
@@ -104,11 +111,15 @@ pub trait Clipboard {
     }
     /// A picture on the clipboard as PNG bytes (empty without one).
     fn image_png(&self, mode: ClipboardMode) -> Vec<u8> {
-        self.mime_data(mode).and_then(|m| m.image_png).unwrap_or_default()
+        self.mime_data(mode)
+            .and_then(|m| m.image_png)
+            .unwrap_or_default()
     }
     /// The text on the clipboard ("" without one).
     fn text(&self, mode: ClipboardMode) -> String {
-        self.mime_data(mode).and_then(|m| m.text).unwrap_or_default()
+        self.mime_data(mode)
+            .and_then(|m| m.text)
+            .unwrap_or_default()
     }
     fn set_text(&self, text: &str, mode: ClipboardMode) {
         self.set_mime_data(MimeData::text(text), mode);
@@ -146,12 +157,18 @@ impl MemoryClipboard {
 
     /// A clipboard that takes every flavour at once (Android, the browser).
     pub fn reading_at_once() -> Self {
-        MemoryClipboard { reads_at_once: true, ..MemoryClipboard::default() }
+        MemoryClipboard {
+            reads_at_once: true,
+            ..MemoryClipboard::default()
+        }
     }
 
     /// A clipboard with a primary selection (X11, Wayland).
     pub fn with_selection() -> Self {
-        MemoryClipboard { selection: true, ..MemoryClipboard::default() }
+        MemoryClipboard {
+            selection: true,
+            ..MemoryClipboard::default()
+        }
     }
 
     pub fn set_refuses(&self, refuses: bool) {

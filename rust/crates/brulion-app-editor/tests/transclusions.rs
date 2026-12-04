@@ -3,6 +3,7 @@
 //! transclusionsAreDepthLimited) and the hover preview of links (`tst_editor_linkpreview.cpp`,
 //! LinkPreview's model side: `link_preview`).
 
+mod common;
 mod embeds_common;
 
 use std::rc::Rc;
@@ -10,6 +11,7 @@ use std::rc::Rc;
 use brulion_app_editor::fake_host::FakeEditorHost;
 use brulion_app_editor::host::{EditorHost, HostEvent, ValueMap};
 use brulion_app_editor::model::BlockListModel;
+use brulion_markdown::{MacroPiece, MacroPieceKind, MacroView};
 use embeds_common::*;
 
 #[test]
@@ -171,8 +173,7 @@ fn transclusions_are_depth_limited() {
     let note = blocks
         .iter()
         .map(|m| st(m, "message"))
-        .filter(|m| !m.is_empty())
-        .last()
+        .rfind(|m| !m.is_empty())
         .unwrap_or_default();
     assert_eq!(levels, BlockListModel::MAX_TRANSCLUSION_DEPTH);
     assert_eq!(note, "depth");
@@ -191,19 +192,84 @@ fn transclusions_are_depth_limited() {
     );
 }
 
+fn record(text: &str) -> MacroView {
+    MacroView {
+        pieces: vec![MacroPiece {
+            kind: MacroPieceKind::Text,
+            text: text.into(),
+            ..MacroPiece::default()
+        }],
+        ..MacroView::default()
+    }
+}
+
 #[test]
-fn macros_changed_rebuild_shown_transclusions_only_when_changed() {
-    // (Rust: transclusions are built again on a macro change; a row whose embeds look the same
-    // tells nothing.)
-    let mut f = Fixture::new("- ![[Inna]]\n- zwykły\n");
-    assert_eq!(f.transclusions(0).len(), 1);
+fn transclusions_follow_macros_and_the_index() {
+    // (Rust: what the C++'s followMacros / followIndex do with a row's transclusions, with no
+    // C++ test of their own.) A transcluded macro shows its new value; the same value, or a row
+    // whose embeds show none, renders nothing.
+    let mut f = Fixture::new(
+        "- ![[Inna]]
+- ![[Kontakty]]
+- zwykły
+",
+    );
+    f.host.set_file(
+        "Inna.md",
+        "- Rekord: {{ext:silownia/rekord Przysiad}}
+",
+    );
+    f.host.set_file(
+        "Kontakty.md",
+        "- Hydraulik ^kont
+",
+    );
+    f.host.set_macros_on(true);
+    f.host
+        .set_macro_view("silownia/rekord Przysiad", record("120 kg"));
+    f.page.blocks_mut().invalidate_rendering();
+    let html = |f: &Fixture| st(&maps(&f.transclusions(0)[0], "blocks")[0], "html");
+    assert!(html(&f).contains("120 kg"), "{}", html(&f));
+    assert_eq!(f.transclusions(1).len(), 1);
     f.changed_rows();
     f.page.handle_host_event(&HostEvent::MacrosChanged);
     assert!(f.changed_rows().is_empty());
-    f.host.set_file("Inna.md", "- zmieniony\n");
+    f.host
+        .set_macro_view("silownia/rekord Przysiad", record("125 kg"));
     f.page.handle_host_event(&HostEvent::MacrosChanged);
     assert_eq!(f.changed_rows(), vec![0]);
-    assert!(st(&maps(&f.transclusions(0)[0], "blocks")[0], "html").contains("zmieniony"));
+    assert!(html(&f).contains("125 kg"));
+    // The index: only the row whose embed read the changed note.
+    f.host.set_file(
+        "Kontakty.md",
+        "- Elektryk ^kont
+",
+    );
+    f.page.handle_host_event(&HostEvent::IndexChanged);
+    assert_eq!(f.changed_rows(), vec![1]);
+    assert!(st(&maps(&f.transclusions(1)[0], "blocks")[0], "html").contains("Elektryk"));
+    // A vault-wide block reference found through the host: its text changed elsewhere.
+    let mut b = Fixture::new(
+        "- !((kont))
+- zwykły
+",
+    );
+    b.host.set_file(
+        "Kontakty.md",
+        "- Hydraulik ^kont
+",
+    );
+    b.page.blocks_mut().invalidate_rendering();
+    assert!(st(&maps(&b.transclusions(0)[0], "blocks")[0], "html").contains("Hydraulik"));
+    b.changed_rows();
+    b.host.set_file(
+        "Kontakty.md",
+        "- Ślusarz ^kont
+",
+    );
+    b.page.handle_host_event(&HostEvent::IndexChanged);
+    assert_eq!(b.changed_rows(), vec![0]);
+    assert!(st(&maps(&b.transclusions(0)[0], "blocks")[0], "html").contains("Ślusarz"));
 }
 
 // --- tst_editor_linkpreview.cpp: LinkPreview's model side ----------------------------------------

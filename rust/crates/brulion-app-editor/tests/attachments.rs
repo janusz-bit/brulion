@@ -8,6 +8,7 @@
 //! `replace_range` as it removes it (the commands here only name an action). Positions are the
 //! C++ rows' UTF-16 positions as byte offsets.
 
+mod common;
 mod embeds_common;
 
 use std::rc::Rc;
@@ -15,10 +16,14 @@ use std::rc::Rc;
 use brulion_app_editor::blocktext::filter_slash_commands;
 use brulion_app_editor::clipboard::{MemoryClipboard, MimeData, set_clipboard};
 use brulion_app_editor::controller::PageController;
-use brulion_app_editor::controller::attachments::{PickedFile, PreparedBackdrop, local_file_url, with_urls};
+use brulion_app_editor::controller::attachments::{
+    PickedFile, PreparedBackdrop, local_file_url, with_urls,
+};
 use brulion_app_editor::fake_host::FakeEditorHost;
 use brulion_app_editor::host::{EditorHost, HostEvent, PdfThumbnail, ValueMap};
-use brulion_drawing::backdrop::{BackdropImage, BackdropSource, backdrop_source, new_drawing_on_backdrop};
+use brulion_drawing::backdrop::{
+    BackdropImage, BackdropSource, backdrop_source, new_drawing_on_backdrop,
+};
 use brulion_drawing::edit::random_edit_stamp;
 use brulion_drawing::model::{Drawing, Element, read_drawing};
 use brulion_drawing::palette::PaperTheme;
@@ -111,7 +116,9 @@ fn web_pictures() {
     assert_eq!(f.downloaded(), vec![(1, Vec::<String>::new())]); // cached: at once
     assert_eq!(
         f.text(),
-        format!("- ![Mój kot](assets/kot.png)\n- Pies: ![]({pies}) i tekst\n- ![]({brak})\n- `![kod]({kot})` ![kot](assets/kot.png)\n")
+        format!(
+            "- ![Mój kot](assets/kot.png)\n- Pies: ![]({pies}) i tekst\n- ![]({brak})\n- `![kod]({kot})` ![kot](assets/kot.png)\n"
+        )
     );
     assert!(!bo(&f.embed(0, 0), "web"));
     f.page.undo();
@@ -121,12 +128,18 @@ fn web_pictures() {
     // The rest of the page: the failing one is named, the others stored.
     assert_eq!(f.page.download_web_pictures(""), 2);
     f.complete_fetches();
-    assert_eq!(f.downloaded(), vec![(1, vec!["example.com › brak.png".to_owned()])]);
+    assert_eq!(
+        f.downloaded(),
+        vec![(1, vec!["example.com › brak.png".to_owned()])]
+    );
     assert!(f.text().contains("- Pies: ![](assets/pies.png) i tekst"));
     assert!(f.text().contains(brak));
     assert_eq!(f.page.web_picture_urls(), vec![brak]);
     // A URL not on the page: nothing; source mode: refused (-1, not "no pictures").
-    assert_eq!(f.page.download_web_pictures("https://example.com/inny.png"), 0);
+    assert_eq!(
+        f.page.download_web_pictures("https://example.com/inny.png"),
+        0
+    );
     f.page.set_source_mode(true);
     assert_eq!(f.page.download_web_pictures(""), -1);
     assert_eq!(f.page.download_web_pictures(brak), -1);
@@ -142,9 +155,16 @@ fn insert_web_picture() {
     assert!(f.page.is_web_picture_url(" https://example.com/a.png "));
     assert!(!f.page.is_web_picture_url("example.com/a.png"));
     // Not a web address: nothing.
-    assert_eq!(f.page.insert_web_picture(0, 9, 9, "assets/a.png", false).row, -1);
+    assert_eq!(
+        f.page
+            .insert_web_picture(0, 9, 9, "assets/a.png", false)
+            .row,
+        -1
+    );
     // At the caret, as a picture to be shown when asked.
-    let r = f.page.insert_web_picture(0, 9, 9, " https://example.com/kot.jpg ", false);
+    let r = f
+        .page
+        .insert_web_picture(0, 9, 9, " https://example.com/kot.jpg ", false);
     assert_eq!(r.row, 0);
     assert_eq!(f.edit(0), "Zdjęcie ![](https://example.com/kot.jpg)");
     assert_eq!(st(&f.embed(0, 0), "state"), "ask");
@@ -185,7 +205,10 @@ fn web_picture_format_from_the_host() {
     let badge = "https://img.example.com/badge/build-passing";
     let mut f = Fixture::new(&format!("- ![kot]({kot})\n- ![]({badge})\n"));
     f.host.set_web_picture(kot, PNG_1X1);
-    f.host.set_web_picture_text(badge, "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"90\" height=\"20\"/>");
+    f.host.set_web_picture_text(
+        badge,
+        "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"90\" height=\"20\"/>",
+    );
     f.host.set_web_picture_data_urls(true);
     f.page.show_web_picture(kot);
     f.page.show_web_picture(badge);
@@ -211,8 +234,9 @@ fn web_picture_escaped_destination() {
     // `\_` and `\(` in the destination: the picture is named as parsed (a_b(1).png), its row
     // follows the host's state, and storing it rewrites the destination as written.
     let url = "https://example.com/a_b(1).png";
-    let mut f =
-        Fixture::new("- Zdjęcie ![żółw](https://example.com/a\\_b\\(1\\).png \"https://example.com/a_b(1).png\")\n");
+    let mut f = Fixture::new(
+        "- Zdjęcie ![żółw](https://example.com/a\\_b\\(1\\).png \"https://example.com/a_b(1).png\")\n",
+    );
     f.host.set_web_picture(url, PNG_1X1);
     assert_eq!(f.page.web_picture_urls(), vec![url]);
     assert_eq!(st(&f.embed(0, 0), "state"), "ask");
@@ -222,7 +246,10 @@ fn web_picture_escaped_destination() {
     f.downloaded();
     assert_eq!(f.page.download_web_pictures(url), 1);
     assert_eq!(f.downloaded(), vec![(1, Vec::<String>::new())]);
-    assert_eq!(f.text(), "- Zdjęcie ![żółw](assets/a_b%281%29.png \"https://example.com/a_b(1).png\")\n");
+    assert_eq!(
+        f.text(),
+        "- Zdjęcie ![żółw](assets/a_b%281%29.png \"https://example.com/a_b(1).png\")\n"
+    );
     assert_eq!(f.host.attachment_count(), 1);
     assert!(f.page.web_picture_urls().is_empty());
 }
@@ -231,14 +258,22 @@ fn web_picture_escaped_destination() {
 fn web_pictures_in_code_stay() {
     // Pictures in code, formulas and HTML are text: never fetched, stored or rewritten.
     let url = "https://example.com/kot.png";
-    let content = format!("- ![kot]({url})\n\n~~~markdown\n![]({url})\n~~~\n\n```\n![]({url})\n```\n\n<div>\n![]({url})\n</div>\n");
+    let content = format!(
+        "- ![kot]({url})\n\n~~~markdown\n![]({url})\n~~~\n\n```\n![]({url})\n```\n\n<div>\n![]({url})\n</div>\n"
+    );
     let mut f = Fixture::new(&content);
     f.host.set_web_picture(url, PNG_1X1);
     assert_eq!(f.page.web_picture_urls(), vec![url]);
     assert_eq!(f.page.download_web_pictures(""), 1);
     f.complete_fetches();
     assert_eq!(f.downloaded(), vec![(1, Vec::<String>::new())]);
-    assert_eq!(f.text(), format!("- ![kot](assets/kot.png)\n{}", &content[content.find('\n').unwrap() + 1..]));
+    assert_eq!(
+        f.text(),
+        format!(
+            "- ![kot](assets/kot.png)\n{}",
+            &content[content.find('\n').unwrap() + 1..]
+        )
+    );
     assert!(f.page.web_picture_urls().is_empty());
     // Only a block showing pictures is no picture of the page: code alone has none.
     let mut code = Fixture::new(&format!("~~~\n![]({url})\n~~~\n"));
@@ -255,10 +290,14 @@ fn web_picture_finished_in_source_mode() {
     f.host.set_web_picture(url, PNG_1X1);
     assert_eq!(f.page.download_web_pictures(""), 1);
     f.page.set_source_mode(true);
-    f.page.set_source_text(&format!("- ![kot]({url}) dopisane w źródle\n"));
+    f.page
+        .set_source_text(&format!("- ![kot]({url}) dopisane w źródle\n"));
     f.downloaded();
     f.complete_fetches();
-    assert_eq!(f.downloaded(), vec![(0, vec!["example.com › kot.png".to_owned()])]);
+    assert_eq!(
+        f.downloaded(),
+        vec![(0, vec!["example.com › kot.png".to_owned()])]
+    );
     assert_eq!(f.host.attachment_count(), 0);
     f.page.set_source_mode(false);
     assert_eq!(f.text(), format!("- ![kot]({url}) dopisane w źródle\n"));
@@ -283,9 +322,16 @@ fn web_pictures_already_being_stored() {
 #[test]
 fn url_to_picture_and_copying_its_address() {
     // (Rust: urlToPicture and copyWebPictureUrl have no C++ test of their own.)
-    let mut f = Fixture::new("- Zobacz https://example.com/żółw.png teraz\n> cytat https://example.com/b.png\n");
+    let mut f = Fixture::new(
+        "- Zobacz https://example.com/żółw.png teraz\n> cytat https://example.com/b.png\n",
+    );
     let url = "https://example.com/żółw.png";
-    assert_eq!(f.page.url_to_picture(0, 7, 7 + url.len() as isize, url, false).row, 0);
+    assert_eq!(
+        f.page
+            .url_to_picture(0, 7, 7 + url.len() as isize, url, false)
+            .row,
+        0
+    );
     assert_eq!(f.edit(0), "Zobacz ![](https://example.com/żółw.png) teraz");
     // Not what is there: nothing.
     assert_eq!(f.page.url_to_picture(0, 0, 5, url, false).row, -1);
@@ -293,7 +339,12 @@ fn url_to_picture_and_copying_its_address() {
     // A quote shows pictures: in place there too.
     let quote = f.edit(1);
     let at = quote.find("https").unwrap() as isize;
-    assert_eq!(f.page.url_to_picture(1, at, at + 25, "https://example.com/b.png", false).row, 1);
+    assert_eq!(
+        f.page
+            .url_to_picture(1, at, at + 25, "https://example.com/b.png", false)
+            .row,
+        1
+    );
     assert!(f.edit(1).ends_with("![](https://example.com/b.png)"));
     // The clipboard.
     assert!(!f.page.copy_web_picture_url(url)); // no clipboard
@@ -312,7 +363,9 @@ fn attachments() {
     let mut f = Fixture::new("- Szkic łazienki\n\n| a |\n| --- |\n| 1 |\n");
     // Into the text at the caret, with spaces around the embed.
     f.page.start_editing(0, 5);
-    let r = f.page.insert_attachment(0, 5, 5, "plan piętra.png", b"\x89PNG");
+    let r = f
+        .page
+        .insert_attachment(0, 5, 5, "plan piętra.png", b"\x89PNG");
     assert_eq!(r.row, 0);
     assert_eq!(f.edit(0), "Szkic ![[plan piętra.png]] łazienki");
     assert_eq!(r.cursor, 27); // (UTF-16: 26)
@@ -323,14 +376,23 @@ fn attachments() {
     // Not into a table: a block of its own after it.
     let table = 1;
     assert_eq!(f.model().view_at(table), "table");
-    let r = f.page.insert_attachment(table as isize, 0, 0, "zdjęcie.jpg", b"JPEG");
+    let r = f
+        .page
+        .insert_attachment(table as isize, 0, 0, "zdjęcie.jpg", b"JPEG");
     assert_eq!(r.row, table as isize + 1);
     assert_eq!(f.edit(table + 1), "![[zdjęcie.jpg]]");
     assert_eq!(f.page.editing_row(), -1);
     // A name that would find another file is embedded by its path.
-    assert_eq!(f.page.embed_for("assets/plan piętra.png"), "![[plan piętra.png]]");
-    f.host.set_file("plan piętra.png.md", "- strona o tej nazwie\n");
-    assert_eq!(f.page.embed_for("assets/plan piętra.png"), "![[assets/plan piętra.png]]");
+    assert_eq!(
+        f.page.embed_for("assets/plan piętra.png"),
+        "![[plan piętra.png]]"
+    );
+    f.host
+        .set_file("plan piętra.png.md", "- strona o tej nazwie\n");
+    assert_eq!(
+        f.page.embed_for("assets/plan piętra.png"),
+        "![[assets/plan piętra.png]]"
+    );
     // Saving fails: nothing inserted, a signal for the message.
     f.failed();
     let r = f.page.insert_attachment(0, 0, 0, "pusty.png", b"");
@@ -341,10 +403,17 @@ fn attachments() {
     let b = format!("{DIR}/umowa najmu.pdf");
     f.host.set_local_file(&a, b"dane");
     f.host.set_local_file(&b, b"dane");
-    let (ua, ub, missing) = (local_file_url(&a), local_file_url(&b), local_file_url(&format!("{DIR}/brak.png")));
+    let (ua, ub, missing) = (
+        local_file_url(&a),
+        local_file_url(&b),
+        local_file_url(&format!("{DIR}/brak.png")),
+    );
     let r = f.page.insert_files_after(0, &[&ua, &ub, &missing]);
     assert_eq!(r.count, 2);
-    assert_eq!(f.edit(r.caret.row as usize), "![[żółw.png]] ![[umowa najmu.pdf]]");
+    assert_eq!(
+        f.edit(r.caret.row as usize),
+        "![[żółw.png]] ![[umowa najmu.pdf]]"
+    );
     assert_eq!(f.failed(), vec!["brak.png"]); // the missing file
     f.page.insert_files(0, -1, -1, &[&ua]);
     assert!(f.edit(0).contains("![[żółw"), "{}", f.edit(0));
@@ -352,7 +421,11 @@ fn attachments() {
     let mut empty = Fixture::new("");
     empty.host.set_local_file(&a, b"dane");
     empty.page.insert_files_after(-1, &[&ua]);
-    assert!(empty.text().starts_with("- ![[żółw.png]]"), "{}", empty.text());
+    assert!(
+        empty.text().starts_with("- ![[żółw.png]]"),
+        "{}",
+        empty.text()
+    );
 }
 
 /// The browser's pick of pictures: what the receiver does with the picked files — skipped and
@@ -368,7 +441,11 @@ fn picture_receiver() {
             0,
             5,
             "",
-            &["r|żółw.png|PNG1", "L|ogromne zdjęcie.jpg|", "r|plan piętra.png|PNG2"],
+            &[
+                "r|żółw.png|PNG1",
+                "L|ogromne zdjęcie.jpg|",
+                "r|plan piętra.png|PNG2",
+            ],
             "- Szkic ![[żółw.png]] ![[plan piętra.png]] łazienki\n",
             &["ogromne zdjęcie.jpg"],
         ),
@@ -388,7 +465,12 @@ fn picture_receiver() {
             0,
             -1,
             "",
-            &["r||GIF8", "r|pusty.png|", "r|katalog/łąka.webp|RIFF", "r|  spacje.png  |PNG"],
+            &[
+                "r||GIF8",
+                "r|pusty.png|",
+                "r|katalog/łąka.webp|RIFF",
+                "r|  spacje.png  |PNG",
+            ],
             "- Zdjęcia: ![[Attachment]] ![[łąka.webp]] ![[spacje.png]]\n",
             &["pusty.png"],
         ),
@@ -412,7 +494,16 @@ fn picture_receiver() {
             "- pierwszy\n- ![[źrebię.png]] ![[żaba.png]]\n",
             &[],
         ),
-        ("żaden nie wszedł", "- Szkic\n", 0, -1, "", &["L|film.mp4|", "T|zdjęcie.jpg|"], "- Szkic\n", &["film.mp4", "zdjęcie.jpg"]),
+        (
+            "żaden nie wszedł",
+            "- Szkic\n",
+            0,
+            -1,
+            "",
+            &["L|film.mp4|", "T|zdjęcie.jpg|"],
+            "- Szkic\n",
+            &["film.mp4", "zdjęcie.jpg"],
+        ),
         ("anulowany", "- Szkic\n", 0, -1, "", &[], "- Szkic\n", &[]),
     ];
     for &(name, content, row, at, change, picked, expected, failed) in rows {
@@ -436,7 +527,11 @@ fn picture_receiver() {
                 over_total: parts[0] == "T",
                 ..PickedFile::default()
             };
-            file.size = if file.too_large { 300 * 1024 * 1024 } else { parts[2].len() as u64 };
+            file.size = if file.too_large {
+                300 * 1024 * 1024
+            } else {
+                parts[2].len() as u64
+            };
             if file.is_read() {
                 file.data = parts[2].as_bytes().to_vec();
             }
@@ -450,7 +545,11 @@ fn picture_receiver() {
         assert_eq!(f.text(), expected, "{name}");
         assert_eq!(f.failed(), failed, "{name}");
         // Only the read pictures were stored; the skipped ones never reached the notebook.
-        assert_eq!(f.host.attachment_count() - attachments_before, read, "{name}");
+        assert_eq!(
+            f.host.attachment_count() - attachments_before,
+            read,
+            "{name}"
+        );
         // All of them in one step.
         if expected != before_pick {
             f.page.undo();
@@ -478,7 +577,15 @@ fn file_link_slash_command() {
 fn insert_file_links() {
     #[allow(clippy::type_complexity)]
     let rows: &[(&str, &str, isize, isize, &[&str], &str, &[&str])] = &[
-        ("w tekście", "- Umowa najmu\n", 0, 5, &["żółta umowa.docx"], "- Umowa [[żółta umowa.docx]] najmu\n", &[]),
+        (
+            "w tekście",
+            "- Umowa najmu\n",
+            0,
+            5,
+            &["żółta umowa.docx"],
+            "- Umowa [[żółta umowa.docx]] najmu\n",
+            &[],
+        ),
         (
             "kilka plików, każdy typ",
             "- Pliki: \n",
@@ -488,10 +595,42 @@ fn insert_file_links() {
             "- Pliki: [[dane.zip]] [[zdjęcie.png]] [[wykład.pdf]] [[film.mp4]]\n",
             &[],
         ),
-        ("notatka z zewnątrz", "- Zobacz \n", 0, 7, &["Żółw.md"], "- Zobacz [[Żółw]]\n", &[]),
-        ("brakujący plik", "- Tekst\n", 0, -1, &["!brak.docx", "jest.docx"], "- Tekst [[jest.docx]]\n", &["brak.docx"]),
-        ("tylko brakujący", "- Tekst\n", 0, -1, &["!brak.docx"], "- Tekst\n", &["brak.docx"]),
-        ("blok usunięty: na końcu strony", "- Tekst\n", -1, -1, &["raport.xlsx"], "- Tekst\n- [[raport.xlsx]]\n", &[]),
+        (
+            "notatka z zewnątrz",
+            "- Zobacz \n",
+            0,
+            7,
+            &["Żółw.md"],
+            "- Zobacz [[Żółw]]\n",
+            &[],
+        ),
+        (
+            "brakujący plik",
+            "- Tekst\n",
+            0,
+            -1,
+            &["!brak.docx", "jest.docx"],
+            "- Tekst [[jest.docx]]\n",
+            &["brak.docx"],
+        ),
+        (
+            "tylko brakujący",
+            "- Tekst\n",
+            0,
+            -1,
+            &["!brak.docx"],
+            "- Tekst\n",
+            &["brak.docx"],
+        ),
+        (
+            "blok usunięty: na końcu strony",
+            "- Tekst\n",
+            -1,
+            -1,
+            &["raport.xlsx"],
+            "- Tekst\n- [[raport.xlsx]]\n",
+            &[],
+        ),
     ];
     for &(name, content, row, at, files, expected, failed) in rows {
         let mut f = Fixture::new(content);
@@ -518,7 +657,14 @@ fn insert_file_links() {
             assert_eq!(f.text(), before, "{name}");
         }
         // Not a file: refused, nothing inserted.
-        assert_eq!(f.page.insert_file_links(row, at, at, &["https://example.org/a.pdf"]).caret.row, -1, "{name}");
+        assert_eq!(
+            f.page
+                .insert_file_links(row, at, at, &["https://example.org/a.pdf"])
+                .caret
+                .row,
+            -1,
+            "{name}"
+        );
         assert_eq!(f.text(), before, "{name}");
     }
 }
@@ -526,20 +672,35 @@ fn insert_file_links() {
 #[test]
 fn link_to_file() {
     let f = Fixture::new("- Tekst\n");
-    assert_eq!(f.host.save_attachment("umowa.docx", b"a"), "assets/umowa.docx");
+    assert_eq!(
+        f.host.save_attachment("umowa.docx", b"a"),
+        "assets/umowa.docx"
+    );
     assert_eq!(f.page.link_to_file("assets/umowa.docx"), "[[umowa.docx]]");
     // The same name in a folder with a shorter path: the bare name now reaches that one, so the
     // first file needs its path.
     f.host.set_file("inne/umowa.docx", "b");
     assert_eq!(f.page.link_to_file("inne/umowa.docx"), "[[umowa.docx]]");
-    assert_eq!(f.page.link_to_file("assets/umowa.docx"), "[[assets/umowa.docx]]");
+    assert_eq!(
+        f.page.link_to_file("assets/umowa.docx"),
+        "[[assets/umowa.docx]]"
+    );
     // Names no wiki link can hold (a file of the notebook keeps its name): a Markdown link.
     f.host.set_file("assets/C#.pdf", "c");
     f.host.set_file("assets/a|b [v2].txt", "d");
-    assert_eq!(f.page.link_to_file("assets/C#.pdf"), "[C#.pdf](assets/C%23.pdf)");
-    assert_eq!(f.page.link_to_file("assets/a|b [v2].txt"), "[a|b \\[v2\\].txt](assets/a%7Cb%20%5Bv2%5D.txt)");
+    assert_eq!(
+        f.page.link_to_file("assets/C#.pdf"),
+        "[C#.pdf](assets/C%23.pdf)"
+    );
+    assert_eq!(
+        f.page.link_to_file("assets/a|b [v2].txt"),
+        "[a|b \\[v2\\].txt](assets/a%7Cb%20%5Bv2%5D.txt)"
+    );
     // Not indexed yet: its path.
-    assert_eq!(f.page.link_to_file("assets/nowy.bin"), "[[assets/nowy.bin]]");
+    assert_eq!(
+        f.page.link_to_file("assets/nowy.bin"),
+        "[[assets/nowy.bin]]"
+    );
 }
 
 /// The browser's pick for "/File…": as picture_receiver, linked, with the same file reused.
@@ -549,12 +710,28 @@ fn file_link_receiver() {
     let receive = f.page.file_link_receiver(1, 2, 2);
     assert!(f.page.insert_block_after(0, "wstawiony") >= 0); // the block moves meanwhile
     let before = f.text();
-    let read = PickedFile { name: "katalog/łąka.docx".into(), data: b"dane".to_vec(), size: 4, ..PickedFile::default() };
-    let large = PickedFile { name: "film.mp4".into(), too_large: true, size: 300 * 1024 * 1024, ..PickedFile::default() };
-    let empty = PickedFile { name: "pusty.txt".into(), ..PickedFile::default() };
+    let read = PickedFile {
+        name: "katalog/łąka.docx".into(),
+        data: b"dane".to_vec(),
+        size: 4,
+        ..PickedFile::default()
+    };
+    let large = PickedFile {
+        name: "film.mp4".into(),
+        too_large: true,
+        size: 300 * 1024 * 1024,
+        ..PickedFile::default()
+    };
+    let empty = PickedFile {
+        name: "pusty.txt".into(),
+        ..PickedFile::default()
+    };
     f.failed();
     f.page.receive_picked(&receive, &[read, large, empty]);
-    assert_eq!(f.text(), "- Pierwszy\n- wstawiony\n- Dr [[łąka.docx]] ugi\n");
+    assert_eq!(
+        f.text(),
+        "- Pierwszy\n- wstawiony\n- Dr [[łąka.docx]] ugi\n"
+    );
     assert_eq!(f.failed().len(), 2);
     f.page.undo();
     assert_eq!(f.text(), before);
@@ -567,7 +744,10 @@ fn file_link_receiver() {
 /// The browser's picker as the host offers it (Rust: through the host and back).
 #[test]
 fn browser_picker_answers_through_the_host() {
-    struct Browser(FakeEditorHost, std::cell::RefCell<Vec<(Vec<String>, u64, u64)>>);
+    struct Browser(
+        FakeEditorHost,
+        std::cell::RefCell<Vec<(Vec<String>, u64, u64)>>,
+    );
     impl EditorHost for Browser {
         fn read(&self, path: &str) -> Option<String> {
             self.0.read(path)
@@ -575,10 +755,18 @@ fn browser_picker_answers_through_the_host() {
         fn write(&self, path: &str, content: &str) -> bool {
             self.0.write(path, content)
         }
-        fn suggest_pages(&self, p: &str, l: usize) -> Vec<brulion_app_editor::host::PageSuggestion> {
+        fn suggest_pages(
+            &self,
+            p: &str,
+            l: usize,
+        ) -> Vec<brulion_app_editor::host::PageSuggestion> {
             self.0.suggest_pages(p, l)
         }
-        fn suggest_blocks(&self, t: &str, l: usize) -> Vec<brulion_app_editor::host::BlockSuggestion> {
+        fn suggest_blocks(
+            &self,
+            t: &str,
+            l: usize,
+        ) -> Vec<brulion_app_editor::host::BlockSuggestion> {
             self.0.suggest_blocks(t, l)
         }
         fn suggest_tags(&self, p: &str, l: usize) -> Vec<brulion_app_editor::host::TagSuggestion> {
@@ -632,16 +820,37 @@ fn browser_picker_answers_through_the_host() {
     let asked = host.1.borrow().clone();
     assert_eq!(asked.len(), 1);
     assert!(asked[0].0[0].starts_with("Pictures (*.png "));
-    assert_eq!((asked[0].1, asked[0].2), (200 * 1024 * 1024, 512 * 1024 * 1024));
-    page.browser_files_picked(&[PickedFile { name: "żółw.png".into(), data: b"PNG".to_vec(), size: 3, ..PickedFile::default() }]);
+    assert_eq!(
+        (asked[0].1, asked[0].2),
+        (200 * 1024 * 1024, 512 * 1024 * 1024)
+    );
+    page.browser_files_picked(&[PickedFile {
+        name: "żółw.png".into(),
+        data: b"PNG".to_vec(),
+        size: 3,
+        ..PickedFile::default()
+    }]);
     assert_eq!(page.text(), "- Szkic ![[żółw.png]]\n- Pliki\n");
     // Answered once: a second answer goes nowhere.
-    page.browser_files_picked(&[PickedFile { name: "a.png".into(), data: b"A".to_vec(), size: 1, ..PickedFile::default() }]);
+    page.browser_files_picked(&[PickedFile {
+        name: "a.png".into(),
+        data: b"A".to_vec(),
+        size: 1,
+        ..PickedFile::default()
+    }]);
     assert_eq!(page.text(), "- Szkic ![[żółw.png]]\n- Pliki\n");
     assert!(page.pick_file_links_in_browser(1, -1, -1));
     assert!(host.1.borrow()[1].0.is_empty()); // any file
-    page.browser_files_picked(&[PickedFile { name: "umowa.docx".into(), data: b"D".to_vec(), size: 1, ..PickedFile::default() }]);
-    assert_eq!(page.text(), "- Szkic ![[żółw.png]]\n- Pliki [[umowa.docx]]\n");
+    page.browser_files_picked(&[PickedFile {
+        name: "umowa.docx".into(),
+        data: b"D".to_vec(),
+        size: 1,
+        ..PickedFile::default()
+    }]);
+    assert_eq!(
+        page.text(),
+        "- Szkic ![[żółw.png]]\n- Pliki [[umowa.docx]]\n"
+    );
     // A read-only page opens no picker.
     page.set_read_only(true);
     assert!(!page.pick_image_in_browser(0, -1, -1));
@@ -681,16 +890,25 @@ fn pasting_pictures() {
     let file = format!("{DIR}/skan.pdf");
     f.host.set_local_file(&file, b"%PDF");
     let url = local_file_url(&file);
-    clipboard.set_mime_data(with_urls(MimeData::default(), &[&url]), ClipboardMode::Clipboard);
+    clipboard.set_mime_data(
+        with_urls(MimeData::default(), &[&url]),
+        ClipboardMode::Clipboard,
+    );
     assert!(f.page.clipboard_has_image());
     let len = f.edit(0).len() as isize;
     f.page.paste_image(0, len, len);
     assert!(f.edit(0).ends_with("![[skan.pdf]]"), "{}", f.edit(0));
     // A copy with a missing file or a web address is no copy of files.
     let gone = local_file_url(&format!("{DIR}/brak.pdf"));
-    clipboard.set_mime_data(with_urls(MimeData::default(), &[&url, &gone]), ClipboardMode::Clipboard);
+    clipboard.set_mime_data(
+        with_urls(MimeData::default(), &[&url, &gone]),
+        ClipboardMode::Clipboard,
+    );
     assert!(!f.page.clipboard_has_image());
-    clipboard.set_mime_data(with_urls(MimeData::default(), &["https://example.com/a.pdf"]), ClipboardMode::Clipboard);
+    clipboard.set_mime_data(
+        with_urls(MimeData::default(), &["https://example.com/a.pdf"]),
+        ClipboardMode::Clipboard,
+    );
     assert!(!f.page.clipboard_has_image());
     set_clipboard(None);
 }
@@ -701,12 +919,27 @@ fn embeds_name_formats_the_device_cannot_decode() {
     // format instead of "Cannot load".
     let host = Rc::new(FakeEditorHost::new());
     host.set_undecodable_picture_formats(&["webp"]);
-    assert_eq!(host.save_attachment("łąka.webp", b"RIFF\0\0\0\0WEBPVP8 "), "assets/łąka.webp");
-    assert_eq!(host.save_attachment("plan piętra.png", &png_of_size(40, 30)), "assets/plan piętra.png");
-    assert_eq!(host.save_attachment("zdjęcie.AVIF", b"\0\0\0 ftypavif"), "assets/zdjęcie.AVIF");
-    assert_eq!(host.save_attachment("umowa.pdf", b"%PDF"), "assets/umowa.pdf");
-    host.set_file(PAGE, "- Łąka ![[łąka.webp]] i ![[plan piętra.png]], ![[zdjęcie.AVIF]], ![[umowa.pdf]]\n");
-    let f = Fixture::on(host.clone(), PAGE);
+    assert_eq!(
+        host.save_attachment("łąka.webp", b"RIFF\0\0\0\0WEBPVP8 "),
+        "assets/łąka.webp"
+    );
+    assert_eq!(
+        host.save_attachment("plan piętra.png", &png_of_size(40, 30)),
+        "assets/plan piętra.png"
+    );
+    assert_eq!(
+        host.save_attachment("zdjęcie.AVIF", b"\0\0\0 ftypavif"),
+        "assets/zdjęcie.AVIF"
+    );
+    assert_eq!(
+        host.save_attachment("umowa.pdf", b"%PDF"),
+        "assets/umowa.pdf"
+    );
+    host.set_file(
+        PAGE,
+        "- Łąka ![[łąka.webp]] i ![[plan piętra.png]], ![[zdjęcie.AVIF]], ![[umowa.pdf]]\n",
+    );
+    let f = fixture_on(host.clone(), PAGE);
     let embeds = f.embeds(0);
     assert_eq!(embeds.len(), 4);
     assert_eq!(st(&embeds[0], "name"), "łąka.webp");
@@ -717,14 +950,20 @@ fn embeds_name_formats_the_device_cannot_decode() {
     assert!(bo(&embeds[1], "decodable")); // decoded by every build
     assert_eq!(st(&embeds[1], "format"), "PNG");
     assert_eq!(int(&embeds[1], "width"), 40);
-    assert_eq!(bo(&embeds[2], "decodable"), host.can_decode_format("zdjęcie.avif"));
+    assert_eq!(
+        bo(&embeds[2], "decodable"),
+        host.can_decode_format("zdjęcie.avif")
+    );
     assert_eq!(st(&embeds[2], "format"), "AVIF");
     assert!(!bo(&embeds[3], "image")); // a file: a chip
     assert_eq!(st(&embeds[3], "format"), "");
     // The fake host's default is the device's own decoders.
     assert!(!host.can_decode_picture("assets/łąka.WEBP"));
     host.set_undecodable_picture_formats(&[]);
-    assert_eq!(host.can_decode_picture("assets/łąka.webp"), host.can_decode_format("łąka.webp"));
+    assert_eq!(
+        host.can_decode_picture("assets/łąka.webp"),
+        host.can_decode_format("łąka.webp")
+    );
 }
 
 #[test]
@@ -732,9 +971,12 @@ fn pdf_embeds() {
     // A PDF embed: the thumbnail of its page as the host has it, the fragment's page, never
     // asset_url(); a thumbnail that became ready recomputes only the rows naming it.
     let host = Rc::new(FakeEditorHost::new());
-    assert_eq!(host.save_attachment("wykład.pdf", b"%PDF-1.4\n"), "assets/wykład.pdf");
+    assert_eq!(
+        host.save_attachment("wykład.pdf", b"%PDF-1.4\n"),
+        "assets/wykład.pdf"
+    );
     host.set_file(PAGE, "- Slajdy ![[wykład.pdf#page=3]]\n- Tekst bez załącznika\n- Inny ![s](assets/wyk%C5%82ad.pdf)\n");
-    let mut f = Fixture::on(host.clone(), PAGE);
+    let mut f = fixture_on(host.clone(), PAGE);
     let first = f.embed(0, 0);
     assert!(bo(&first, "pdf"));
     assert!(!bo(&first, "image"));
@@ -748,8 +990,14 @@ fn pdf_embeds() {
     assert!(bo(&third, "pdf"));
     assert_eq!(int(&third, "page"), 1);
     assert_eq!(host.asset_url_asks("assets/wykład.pdf"), 0);
-    assert!(host.pdf_thumbnail_asks().contains(&"assets/wykład.pdf#3".to_owned()));
-    assert!(host.pdf_thumbnail_asks().contains(&"assets/wykład.pdf#1".to_owned()));
+    assert!(
+        host.pdf_thumbnail_asks()
+            .contains(&"assets/wykład.pdf#3".to_owned())
+    );
+    assert!(
+        host.pdf_thumbnail_asks()
+            .contains(&"assets/wykład.pdf#1".to_owned())
+    );
     f.changed_rows();
     host.set_pdf_thumbnail(
         "assets/wykład.pdf",
@@ -772,7 +1020,12 @@ fn pdf_embeds() {
     host.set_pdf_viewable(true);
     host.set_pdf_thumbnail(
         "assets/wykład.pdf",
-        PdfThumbnail { state: "failed".into(), error: "PDF chroniony hasłem".into(), locked: true, ..PdfThumbnail::default() },
+        PdfThumbnail {
+            state: "failed".into(),
+            error: "PDF chroniony hasłem".into(),
+            locked: true,
+            ..PdfThumbnail::default()
+        },
     );
     f.pump();
     let failed = f.embed(0, 0);
@@ -788,9 +1041,12 @@ fn base_embeds() {
     // An Obsidian base embedded in a note: its path and the view named by the fragment; a base not
     // in the notebook stays a file's chip.
     let host = Rc::new(FakeEditorHost::new());
-    host.set_text_asset("Biblioteka/Książki.base", "views:\n  - type: table\n    name: Czytam\n");
+    host.set_text_asset(
+        "Biblioteka/Książki.base",
+        "views:\n  - type: table\n    name: Czytam\n",
+    );
     host.set_file(PAGE, "- Półka ![[Książki.base#Czytam]]\n- Cała ![[Biblioteka/Książki.base]]\n- Brak ![[Zgubiona.base]]\n");
-    let f = Fixture::on(host, PAGE);
+    let f = fixture_on(host, PAGE);
     let shelf = f.embed(0, 0);
     assert!(bo(&shelf, "base"));
     assert!(!bo(&shelf, "image"));
@@ -809,7 +1065,10 @@ fn base_embeds() {
 fn open_pdf() {
     // (The C++ test's links to a PDF go through activateLink: another stream's.)
     let mut f = Fixture::new("- Wstęp\n- Slajdy ![[wykład.pdf]] i [[wykład.pdf#page=2]]\n");
-    assert_eq!(f.host.save_attachment("wykład.pdf", b"%PDF-1.4\n"), "assets/wykład.pdf");
+    assert_eq!(
+        f.host.save_attachment("wykład.pdf", b"%PDF-1.4\n"),
+        "assets/wykład.pdf"
+    );
     f.host.set_pdf_viewable(true);
     f.page.open_pdf(1, "assets/wykład.pdf", 3, false);
     let route = last_route(&f);
@@ -838,9 +1097,18 @@ fn media_embeds() {
     let f = Fixture::new(
         "- ![[Nagranie żółwia.m4a#t=83]]\n- ![](assets/Wyk%C5%82ad%201.mp3)\n- ![[film.mp4#t=5,10]] ![[inne.mp3]]\n",
     );
-    assert_eq!(f.host.save_attachment("Nagranie żółwia.m4a", b"RIFF"), "assets/Nagranie żółwia.m4a");
-    assert_eq!(f.host.save_attachment("Wykład 1.mp3", b"ID3"), "assets/Wykład 1.mp3");
-    assert_eq!(f.host.save_attachment("film.mp4", b"mp4"), "assets/film.mp4");
+    assert_eq!(
+        f.host.save_attachment("Nagranie żółwia.m4a", b"RIFF"),
+        "assets/Nagranie żółwia.m4a"
+    );
+    assert_eq!(
+        f.host.save_attachment("Wykład 1.mp3", b"ID3"),
+        "assets/Wykład 1.mp3"
+    );
+    assert_eq!(
+        f.host.save_attachment("film.mp4", b"mp4"),
+        "assets/film.mp4"
+    );
     let mut f = f;
     f.page.blocks_mut().invalidate_rendering();
     let sound = f.embed(0, 0);
@@ -867,9 +1135,18 @@ fn media_embeds() {
 
 #[test]
 fn drawing_file_names() {
-    assert_eq!(PageController::drawing_file_name_on("Wykład 3", 4), "Wykład 3 p. 4");
-    assert_eq!(PageController::drawing_file_name_on("Plan mieszkania", 0), "Plan mieszkania (drawing)");
-    assert_eq!(PageController::drawing_file_name_on("100%1", 2), "100%1 p. 2");
+    assert_eq!(
+        PageController::drawing_file_name_on("Wykład 3", 4),
+        "Wykład 3 p. 4"
+    );
+    assert_eq!(
+        PageController::drawing_file_name_on("Plan mieszkania", 0),
+        "Plan mieszkania (drawing)"
+    );
+    assert_eq!(
+        PageController::drawing_file_name_on("100%1", 2),
+        "100%1 p. 2"
+    );
     // (The Polish translation's half: the crate gives the English source text.)
 }
 
@@ -883,7 +1160,10 @@ fn image_slash_command() {
     // The file dialog offers the pictures the editor embeds as pictures: .ico too.
     let filter = &f.page.image_name_filters()[0];
     for ext in ["png", "jpg", "jpeg", "webp", "svg", "avif", "ico"] {
-        assert!(filter.contains(&format!("*.{ext} ")) || filter.contains(&format!("*.{ext})")), "{filter}");
+        assert!(
+            filter.contains(&format!("*.{ext} ")) || filter.contains(&format!("*.{ext})")),
+            "{filter}"
+        );
     }
     assert_eq!(f.page.image_name_filters()[1], "All files (*)");
     assert!(!f.page.pick_image_in_browser(0, 0, 0)); // a file dialog outside the browser
@@ -900,7 +1180,10 @@ fn drawing_slash_command() {
     assert_eq!(cursor, 23); // (UTF-16: 19)
     let r = f.page.insert_drawing(0, cursor, cursor);
     assert_eq!(r.path, "assets/Drawing 2026-10-15 10.00.svg");
-    assert_eq!(f.text(), "- Wykład z łączności ![[Drawing 2026-10-15 10.00.svg]]\n");
+    assert_eq!(
+        f.text(),
+        "- Wykład z łączności ![[Drawing 2026-10-15 10.00.svg]]\n"
+    );
     assert_eq!(r.caret.row, 0);
     // The file: a picture (its size on the root) carrying an empty scene.
     let svg = f.host.asset(&r.path).unwrap();
@@ -947,7 +1230,12 @@ fn drawing_on_slash_command() {
     assert_eq!(cursor, 19); // (UTF-16: 18)
     // Found by its Polish and English words.
     for word in ["slajd", "pdf", "podkład", "wykład", "annotate"] {
-        assert!(filter_slash_commands::<&str>(word, &[]).iter().any(|c| c.id == "drawingOn"), "{word}");
+        assert!(
+            filter_slash_commands::<&str>(word, &[])
+                .iter()
+                .any(|c| c.id == "drawingOn"),
+            "{word}"
+        );
     }
 }
 
@@ -957,10 +1245,24 @@ fn insert_drawings_on_pdf_pages() {
     // block of its own after it, in order — one undo step.
     let mut f = Fixture::new("- Wykład 3: \n- dalej\n");
     let pdf = "assets/wykład.pdf";
-    let items = [prepared_backdrop(pdf, 1, "wykład"), prepared_backdrop(pdf, 2, "wykład"), prepared_backdrop(pdf, 3, "wykład")];
+    let items = [
+        prepared_backdrop(pdf, 1, "wykład"),
+        prepared_backdrop(pdf, 2, "wykład"),
+        prepared_backdrop(pdf, 3, "wykład"),
+    ];
     let r = f.page.insert_drawings_on(0, 11, 11, &items);
-    assert_eq!(r.paths, vec!["assets/wykład p. 1.svg", "assets/wykład p. 2.svg", "assets/wykład p. 3.svg"]);
-    assert_eq!(f.text(), "- Wykład 3: ![[wykład p. 1.svg]]\n- ![[wykład p. 2.svg]]\n- ![[wykład p. 3.svg]]\n- dalej\n");
+    assert_eq!(
+        r.paths,
+        vec![
+            "assets/wykład p. 1.svg",
+            "assets/wykład p. 2.svg",
+            "assets/wykład p. 3.svg"
+        ]
+    );
+    assert_eq!(
+        f.text(),
+        "- Wykład 3: ![[wykład p. 1.svg]]\n- ![[wykład p. 2.svg]]\n- ![[wykład p. 3.svg]]\n- dalej\n"
+    );
     // Each a drawing with the page as its backdrop, as the app shows it ("Like the app").
     for (i, path) in r.paths.iter().enumerate() {
         let svg = f.host.asset(path).unwrap();
@@ -977,7 +1279,9 @@ fn insert_drawings_on_pdf_pages() {
     assert_eq!(f.text(), "- Wykład 3: \n- dalej\n");
     assert!(f.host.asset(&r.paths[2]).is_some());
     // The same pages again: free names.
-    let again = f.page.insert_drawings_on(1, -1, -1, &[prepared_backdrop(pdf, 1, "wykład")]);
+    let again = f
+        .page
+        .insert_drawings_on(1, -1, -1, &[prepared_backdrop(pdf, 1, "wykład")]);
     assert_eq!(again.paths, vec!["assets/wykład p. 1 2.svg"]);
 }
 
@@ -986,7 +1290,12 @@ fn insert_drawing_on_picture() {
     // A picture (an exported slide, a photo of the board): one drawing, light.
     let mut f = Fixture::new("- Tablica \n");
     f.failed();
-    let r = f.page.insert_drawings_on(0, 8, 8, &[prepared("assets/slajd.png", 0, "slajd", 80, 120)]);
+    let r = f.page.insert_drawings_on(
+        0,
+        8,
+        8,
+        &[prepared("assets/slajd.png", 0, "slajd", 80, 120)],
+    );
     assert_eq!(r.paths, vec!["assets/slajd (drawing).svg"]);
     assert_eq!(f.text(), "- Tablica ![[slajd (drawing).svg]]\n");
     let d = read_drawing(&f.host.asset("assets/slajd (drawing).svg").unwrap()).unwrap();
@@ -998,7 +1307,12 @@ fn insert_drawing_on_picture() {
     f.page.open_drawing(&r.paths[0]);
     assert_eq!(route_str(&last_route(&f), "view"), "drawing");
     // A name taken: " 2".
-    let second = f.page.insert_drawings_on(0, -1, -1, &[prepared_backdrop("assets/slajd.png", 0, "slajd")]);
+    let second = f.page.insert_drawings_on(
+        0,
+        -1,
+        -1,
+        &[prepared_backdrop("assets/slajd.png", 0, "slajd")],
+    );
     assert_eq!(second.paths, vec!["assets/slajd (drawing) 2.svg"]);
     assert!(f.failed().is_empty());
     // Items that cannot be used: refused one by one, nothing inserted for them.
@@ -1007,26 +1321,60 @@ fn insert_drawing_on_picture() {
     let mut failed_item = prepared_backdrop("assets/y.heic", 0, "y");
     failed_item.error = "format".into();
     let before = f.text();
-    let none = f.page.insert_drawings_on(0, -1, -1, &[broken, failed_item, PreparedBackdrop::default()]);
+    let none = f.page.insert_drawings_on(
+        0,
+        -1,
+        -1,
+        &[broken, failed_item, PreparedBackdrop::default()],
+    );
     assert_eq!(none.caret.row, -1);
     assert!(none.paths.is_empty());
     assert_eq!(f.text(), before);
-    assert_eq!(f.failed(), vec!["x (drawing).svg", "y (drawing).svg", "Drawing (drawing).svg"]);
+    assert_eq!(
+        f.failed(),
+        vec![
+            "x (drawing).svg",
+            "y (drawing).svg",
+            "Drawing (drawing).svg"
+        ]
+    );
 }
 
 #[test]
 fn insert_drawings_on_odd_names() {
     // The PDF's own name goes into the drawing's name as it is — also with Qt's place markers.
     let rows = [
-        ("a marker in the name", "Stopy 5%1", 3, "assets/Stopy 5%1 p. 3.svg"),
-        ("the page's marker in the name", "Raport %2 – zysk", 12, "assets/Raport %2 – zysk p. 12.svg"),
-        ("both", "%1%2 ćwiczenia", 1, "assets/%1%2 ćwiczenia p. 1.svg"),
-        ("a picture", "Wzrost 50%1", 0, "assets/Wzrost 50%1 (drawing).svg"),
+        (
+            "a marker in the name",
+            "Stopy 5%1",
+            3,
+            "assets/Stopy 5%1 p. 3.svg",
+        ),
+        (
+            "the page's marker in the name",
+            "Raport %2 – zysk",
+            12,
+            "assets/Raport %2 – zysk p. 12.svg",
+        ),
+        (
+            "both",
+            "%1%2 ćwiczenia",
+            1,
+            "assets/%1%2 ćwiczenia p. 1.svg",
+        ),
+        (
+            "a picture",
+            "Wzrost 50%1",
+            0,
+            "assets/Wzrost 50%1 (drawing).svg",
+        ),
     ];
     for (row, name, page, expected) in rows {
         let mut f = Fixture::new("- \n");
         let path = format!("assets/{name}{}", if page > 0 { ".pdf" } else { ".png" });
-        let r = f.page.insert_drawings_on(0, 2, 2, &[prepared_backdrop(&path, page, name)]);
+        let r = f
+            .page
+            .insert_drawings_on(0, 2, 2, &[prepared_backdrop(&path, page, name)]);
         assert_eq!(r.paths, vec![expected], "{row}");
     }
 }
@@ -1041,8 +1389,16 @@ fn insert_drawings_on_prepared_files() {
     for page in 1..=2 {
         let mut item = prepared_backdrop("assets/wykład 4.pdf", page, "wykład 4");
         let d = new_drawing_on_backdrop(
-            &BackdropImage { bytes: item.bytes.clone(), mime_type: "image/png".into(), width: 240, height: 135 },
-            &BackdropSource { path: "assets/wykład 4.pdf".into(), page },
+            &BackdropImage {
+                bytes: item.bytes.clone(),
+                mime_type: "image/png".into(),
+                width: 240,
+                height: 135,
+            },
+            &BackdropSource {
+                path: "assets/wykład 4.pdf".into(),
+                page,
+            },
             &random_edit_stamp(1_761_700_000_000),
         )
         .unwrap();
@@ -1057,12 +1413,18 @@ fn insert_drawings_on_prepared_files() {
     bad.error = "pdf".into();
     items.push(bad);
     let r = f.page.insert_drawings_on(0, 11, 11, &items);
-    assert_eq!(r.paths, vec!["assets/wykład 4 p. 1.svg", "assets/wykład 4 p. 2.svg"]);
+    assert_eq!(
+        r.paths,
+        vec!["assets/wykład 4 p. 1.svg", "assets/wykład 4 p. 2.svg"]
+    );
     assert_eq!(f.failed().len(), 1);
     for (i, path) in r.paths.iter().enumerate() {
         assert_eq!(f.host.asset(path).unwrap(), files[i]);
     }
-    assert_eq!(f.text(), "- Wykład 4: ![[wykład 4 p. 1.svg]]\n- ![[wykład 4 p. 2.svg]]\n");
+    assert_eq!(
+        f.text(),
+        "- Wykład 4: ![[wykład 4 p. 1.svg]]\n- ![[wykład 4 p. 2.svg]]\n"
+    );
 }
 
 #[test]
@@ -1071,7 +1433,10 @@ fn discard_backdrop_source() {
     let f = Fixture::new("- \n");
     f.page.discard_backdrop_source("assets/Wykład 5 – fale.pdf");
     f.page.discard_backdrop_source("");
-    assert_eq!(f.host.discarded_imports(), vec!["assets/Wykład 5 – fale.pdf"]);
+    assert_eq!(
+        f.host.discarded_imports(),
+        vec!["assets/Wykład 5 – fale.pdf"]
+    );
 }
 
 #[test]
@@ -1080,11 +1445,21 @@ fn import_backdrop_source() {
     let mut f = Fixture::new("- \n");
     let file = format!("{DIR}/Fizyka – wykład 3.pdf");
     f.host.set_local_file(&file, b"%PDF-1.7");
-    assert_eq!(f.page.import_backdrop_source(&local_file_url(&file)), "assets/Fizyka – wykład 3.pdf");
+    assert_eq!(
+        f.page.import_backdrop_source(&local_file_url(&file)),
+        "assets/Fizyka – wykład 3.pdf"
+    );
     f.failed();
-    assert_eq!(f.page.import_backdrop_source(&local_file_url(&format!("{DIR}/nie ma.pdf"))), "");
+    assert_eq!(
+        f.page
+            .import_backdrop_source(&local_file_url(&format!("{DIR}/nie ma.pdf"))),
+        ""
+    );
     assert_eq!(f.failed(), vec!["nie ma.pdf"]);
-    assert_eq!(f.page.import_backdrop_source("https://example.org/a.pdf"), "");
+    assert_eq!(
+        f.page.import_backdrop_source("https://example.org/a.pdf"),
+        ""
+    );
     assert!(f.failed().is_empty());
 }
 
@@ -1100,7 +1475,10 @@ fn insert_recording() {
     assert_eq!(r.target, "Recording 2026-10-15 10.00.m4a");
     assert_eq!(r.caret.row, 0);
     assert_eq!(r.line, 0);
-    assert_eq!(f.edit(0), "Notatka głosowa: ![[Recording 2026-10-15 10.00.m4a]]");
+    assert_eq!(
+        f.edit(0),
+        "Notatka głosowa: ![[Recording 2026-10-15 10.00.m4a]]"
+    );
     assert!(f.host.local_file(&file).is_none());
     // Gone: refused.
     f.failed();
@@ -1114,29 +1492,51 @@ fn drawing_embeds_follow_their_file() {
     // A plain SVG is a picture; an SVG with an embedded scene is a drawing. A drawing saved again
     // has its embed computed again (its size here).
     let host = Rc::new(FakeEditorHost::new());
-    host.set_text_asset("assets/logo.svg", "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"40\" height=\"40\"/>");
+    host.set_text_asset(
+        "assets/logo.svg",
+        "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"40\" height=\"40\"/>",
+    );
     let mut d = Drawing::default();
-    host.set_text_asset("assets/szkic ćwiczeń.svg", &String::from_utf8(to_svg(&d, &Default::default())).unwrap());
+    host.set_text_asset(
+        "assets/szkic ćwiczeń.svg",
+        &String::from_utf8(to_svg(&d, &Default::default())).unwrap(),
+    );
     host.set_file(PAGE, "- ![[logo.svg]] ![[szkic ćwiczeń.svg]]\n");
-    let mut f = Fixture::on(host.clone(), PAGE);
+    let mut f = fixture_on(host.clone(), PAGE);
     assert_eq!(f.embeds(0).len(), 2);
     assert!(!bo(&f.embed(0, 0), "drawing"));
     assert!(bo(&f.embed(0, 1), "drawing"));
     assert_eq!(int(&f.embed(0, 1), "width"), 320);
     let s = Element {
         id: "a".into(),
-        points: vec![StrokePoint { x: 0.0, y: 0.0, pressure: 0.5 }, StrokePoint { x: 500.0, y: 200.0, pressure: 0.5 }],
+        points: vec![
+            StrokePoint {
+                x: 0.0,
+                y: 0.0,
+                pressure: 0.5,
+            },
+            StrokePoint {
+                x: 500.0,
+                y: 200.0,
+                pressure: 0.5,
+            },
+        ],
         ..Element::default()
     };
     d.strokes = vec![s];
     let bigger = to_svg(&d, &Default::default());
     // The file rewritten in place, reported as a file change.
-    host.set_text_asset("assets/szkic ćwiczeń.svg", &String::from_utf8(bigger).unwrap());
+    host.set_text_asset(
+        "assets/szkic ćwiczeń.svg",
+        &String::from_utf8(bigger).unwrap(),
+    );
     f.changed_count();
-    f.page.handle_host_event(&HostEvent::FileChanged("assets/szkic ćwiczeń.svg".into()));
+    f.page
+        .handle_host_event(&HostEvent::FileChanged("assets/szkic ćwiczeń.svg".into()));
     assert_eq!(f.changed_count(), 1);
     assert!(int(&f.embed(0, 1), "width") > 500);
     // Another attachment changing leaves the row alone.
-    f.page.handle_host_event(&HostEvent::FileChanged("assets/inne.png".into()));
+    f.page
+        .handle_host_event(&HostEvent::FileChanged("assets/inne.png".into()));
     assert_eq!(f.changed_count(), 0);
 }

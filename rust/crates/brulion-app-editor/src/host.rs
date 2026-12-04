@@ -29,7 +29,8 @@
 use std::collections::{BTreeMap, HashMap};
 
 use brulion_markdown::{
-    LinkPartTarget, MacroSpan, MacroView, MacroViewState, PageIcon, TagStyle, TaskDependencyView, Value,
+    LinkPartTarget, MacroSpan, MacroView, MacroViewState, PageIcon, TagStyle, TaskDependencyView,
+    Value,
 };
 
 use crate::inputrules::InputRule;
@@ -79,6 +80,17 @@ pub enum HostEvent {
     /// Writes of [`EditorHost::write_if_unchanged_async`] finished: their results wait in
     /// [`EditorHost::take_write_result`].
     WritesCompleted,
+}
+
+/// What changed in the index since a version (`IndexChanges`).
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct IndexChanges {
+    /// False when the log does not reach back to that version: every note changed.
+    pub complete: bool,
+    /// Notes whose parse or link resolution changed, sorted.
+    pub notes: Vec<String>,
+    /// A note or an attachment was added, removed or renamed, or aliases changed.
+    pub names: bool,
 }
 
 /// A page completion for `[[` (`suggestPages`' rows: `{path, title, alias?, folder}`).
@@ -200,7 +212,11 @@ pub trait EditorHost {
         {
             return WriteResult::Changed;
         }
-        if self.write(path, content) { WriteResult::Written } else { WriteResult::Failed }
+        if self.write(path, content) {
+            WriteResult::Written
+        } else {
+            WriteResult::Failed
+        }
     }
     /// `writeIfUnchanged()` whose work may run elsewhere. Default: at once.
     fn write_if_unchanged_async(&self, path: &str, content: &str, expected: &str) -> AsyncWrite {
@@ -248,7 +264,11 @@ pub trait EditorHost {
             Some(slash) => &stem[slash + 1..],
             None => stem,
         };
-        if self.resolve_link(title, from_path) == path { title.to_owned() } else { stem.to_owned() }
+        if self.resolve_link(title, from_path) == path {
+            title.to_owned()
+        } else {
+            stem.to_owned()
+        }
     }
     /// What parent part `part` (1-based) of the page-link target opens; `None` when the target
     /// does not split (or the host does not know parts).
@@ -280,6 +300,15 @@ pub trait EditorHost {
     fn task_dependency(&self, _id: &str) -> Option<TaskDependencyView> {
         None
     }
+    /// The index's identity and version (`taskIndex()`'s `serial()`, `version()`); `None`: the
+    /// host has no index (every index change renders everything again).
+    fn index_state(&self) -> Option<(u64, i64)> {
+        None
+    }
+    /// What changed in the index since `version` (`VaultIndex::changesSince`).
+    fn index_changes_since(&self, _version: i64) -> IndexChanges {
+        IndexChanges::default()
+    }
     /// The "Log task status changes" setting.
     fn task_status_history(&self) -> bool {
         false
@@ -303,7 +332,9 @@ pub trait EditorHost {
     /// app reads.
     fn can_decode_format(&self, file_name: &str) -> bool {
         matches!(
-            crate::picture::picture_format_name(file_name).to_lowercase().as_str(),
+            crate::picture::picture_format_name(file_name)
+                .to_lowercase()
+                .as_str(),
             "png" | "jpg" | "jpeg" | "gif" | "bmp" | "svg" | "webp" | "ico"
         )
     }
@@ -346,29 +377,47 @@ pub trait EditorHost {
     /// ([`EditorHost::read_local_file`]) and imported by its name.
     fn import_attachment_file(&self, url: &str, max_bytes: u64) -> String {
         let parsed = brulion_qurl::Url::new(url);
-        let fs_path = if parsed.is_local_file() { parsed.to_local_file() } else { url.to_owned() };
+        let fs_path = if parsed.is_local_file() {
+            parsed.to_local_file()
+        } else {
+            url.to_owned()
+        };
         if fs_path.is_empty() {
             return String::new();
         }
-        let Some(data) = self.read_local_file(&fs_path, max_bytes) else { return String::new() };
+        let Some(data) = self.read_local_file(&fs_path, max_bytes) else {
+            return String::new();
+        };
         let mut name = brulion_util::paths::basename(&fs_path).to_owned();
         if name.is_empty() {
             name = brulion_util::paths::basename(&parsed.path_decoded()).to_owned();
         }
-        if data.is_empty() { String::new() } else { self.import_attachment(&name, &data) }
+        if data.is_empty() {
+            String::new()
+        } else {
+            self.import_attachment(&name, &data)
+        }
     }
     /// The browser's file picker (WebAssembly; `platform::wasm::openFiles`): several files at
     /// once, `name_filters` as a file dialog's ("Pictures (*.png …)"; none: any file), files above
     /// `max_file_bytes` and those past `max_total_bytes` in all skipped. The host answers later
     /// with [`crate::controller::PageController::browser_files_picked`]. False where there is no
     /// such picker (everywhere but the browser). Default: false.
-    fn open_files_in_browser(&self, _name_filters: &[String], _max_file_bytes: u64, _max_total_bytes: u64) -> bool {
+    fn open_files_in_browser(
+        &self,
+        _name_filters: &[String],
+        _max_file_bytes: u64,
+        _max_total_bytes: u64,
+    ) -> bool {
         false
     }
 
     // --- Pictures from the internet ----------------------------------------------------------
     fn web_picture(&self, _url: &str) -> WebPicture {
-        WebPicture { state: "ask".into(), ..WebPicture::default() }
+        WebPicture {
+            state: "ask".into(),
+            ..WebPicture::default()
+        }
     }
     fn load_web_picture(&self, _url: &str, _for_download: bool) {}
     /// The cached bytes of a ready picture and its format.
@@ -378,7 +427,10 @@ pub trait EditorHost {
 
     // --- PDFs -------------------------------------------------------------------------------
     fn pdf_thumbnail(&self, _path: &str, _page: u32) -> PdfThumbnail {
-        PdfThumbnail { state: "unsupported".into(), ..PdfThumbnail::default() }
+        PdfThumbnail {
+            state: "unsupported".into(),
+            ..PdfThumbnail::default()
+        }
     }
     fn pdf_viewable(&self) -> bool {
         false
@@ -411,7 +463,10 @@ pub trait EditorHost {
         false
     }
     fn macro_view(&self, _macro_span: &MacroSpan, _path: &str) -> MacroView {
-        MacroView { state: MacroViewState::Unknown, ..MacroView::default() }
+        MacroView {
+            state: MacroViewState::Unknown,
+            ..MacroView::default()
+        }
     }
     fn suggest_macros(&self, _prefix: &str, _limit: usize) -> Vec<MacroSuggestion> {
         Vec::new()
@@ -419,7 +474,13 @@ pub trait EditorHost {
     fn embeddable_views(&self) -> Vec<EmbeddableView> {
         Vec::new()
     }
-    fn template_variable(&self, _extension: &str, _name: &str, _arguments: &str, _context: &ValueMap) -> Option<String> {
+    fn template_variable(
+        &self,
+        _extension: &str,
+        _name: &str,
+        _arguments: &str,
+        _context: &ValueMap,
+    ) -> Option<String> {
         None
     }
 
@@ -462,7 +523,13 @@ pub trait EditorHost {
     fn evaluate_dataview(&self, _expression: &str, _current_path: &str) -> ValueMap {
         ValueMap::new()
     }
-    fn run_view(&self, _language: &str, _source: &str, _current_path: &str, _state: &ValueMap) -> ValueMap {
+    fn run_view(
+        &self,
+        _language: &str,
+        _source: &str,
+        _current_path: &str,
+        _state: &ValueMap,
+    ) -> ValueMap {
         ValueMap::new()
     }
     /// Write a task's new status into another file; whether it changed.
@@ -477,7 +544,11 @@ pub trait EditorHost {
 /// (`EditorHost::drawingFileNameOn`; the English source text of its translations).
 pub fn drawing_file_name_on(name: &str, page: i32) -> String {
     // (Both at once in the C++'s `arg`: a name with "%1" in it keeps it.)
-    if page > 0 { format!("{name} p. {page}") } else { format!("{name} (drawing)") }
+    if page > 0 {
+        format!("{name} p. {page}")
+    } else {
+        format!("{name} (drawing)")
+    }
 }
 
 /// A string value of a [`ValueMap`] ("" when missing or not text: `QVariant::toString()`).

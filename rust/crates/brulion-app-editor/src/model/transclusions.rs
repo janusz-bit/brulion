@@ -16,12 +16,13 @@
 //! or a nested embed's header `{kind: "embed", title, href, depth, found, message (also "cycle",
 //! "depth"), path}`.
 //!
+//! What the embeds read of other notes is recorded as the C++ records it: the rendering's reads
+//! (`transclusion_reads`), the notes read or looked for (`transclusion_sources`) and the blocks of
+//! other notes found by their id (`transclusion_blocks`) — what [`BlockListModel::follow_index`]
+//! and [`BlockListModel::follow_macros`] build again.
+//!
 //! # Differences
 //!
-//! * What the embeds read of other notes is not recorded (`transclusionReads`, `Sources`,
-//!   `Blocks`): without the index's change log in Rust, [`BlockListModel::follow_index`] builds
-//!   every row's transclusions again (emitting only those that changed, as the C++ does), and
-//!   [`BlockListModel::follow_macros`] builds again those of rows that have any.
 //! * The query of a block found through the host is cut at 80 UTF-16 units as the C++ cuts it,
 //!   but never inside a character.
 
@@ -239,6 +240,11 @@ struct Builder<'a> {
     own_path: String,
     local: bool,
     docs: HashMap<String, (Rc<str>, Rc<BlockDocument>)>,
+    /// The notes read or looked for (not this page): what an index change touching them shows
+    /// anew.
+    sources: HashSet<String>,
+    /// The blocks of other notes found by their id through the host (id → text).
+    blocks: HashMap<String, String>,
 }
 
 impl<'a> Builder<'a> {
@@ -248,6 +254,8 @@ impl<'a> Builder<'a> {
             own_path: model.path().to_owned(),
             local: false,
             docs: HashMap::new(),
+            sources: HashSet::new(),
+            blocks: HashMap::new(),
         }
     }
 
@@ -361,6 +369,7 @@ impl<'a> Builder<'a> {
                 doc: Doc::Read(doc.clone()),
             });
         }
+        self.sources.insert(path.to_owned());
         // Only notes are read (never another file a link resolved to: a scene, a canvas).
         let host = self.model.host()?;
         if !brulion_util::paths::is_markdown(path) {
@@ -378,7 +387,7 @@ impl<'a> Builder<'a> {
     }
 
     /// Where block `id` is (this page first, then the vault through the host).
-    fn place_of_block(&self, id: &str) -> BlockPlace {
+    fn place_of_block(&mut self, id: &str) -> BlockPlace {
         let own = self.model.document();
         if (0..own.count()).any(|i| own.at(i).block_id == id) {
             return BlockPlace {
@@ -393,6 +402,7 @@ impl<'a> Builder<'a> {
             };
         };
         let text = host.block_text(id);
+        self.blocks.insert(id.to_owned(), text.clone());
         if text.is_empty() {
             return BlockPlace {
                 path: String::new(),
@@ -751,23 +761,38 @@ impl BlockListModel {
         }
         let mut out = Vec::new();
         let mut local = false;
+        let mut reads = super::RenderReads::new();
+        let mut sources = HashSet::new();
+        let mut blocks = HashMap::new();
         if is_text_view(self.cached_shape(row).view) {
             let list = blocktext::transclusions_of(&self.doc.at(i).body);
             if !list.is_empty() {
+                // What the embeds read of other notes: follow_index() builds them again when
+                // one changes.
+                self.recording.borrow_mut().push(super::RenderReads::new());
                 let mut builder = Builder::new(self);
                 for t in &list {
                     // (A page that is an Obsidian Excalidraw plugin drawing is an embed of its
                     // drawing — a transclusion again once it is none.)
-                    if self.drawing_page_of(t).is_empty() {
+                    let drawing = self.drawing_page_of(t);
+                    if drawing.is_empty() {
                         out.push(builder.build(t, ""));
+                    } else {
+                        builder.sources.insert(drawing);
                     }
                 }
                 local = builder.local;
+                sources = builder.sources;
+                blocks = builder.blocks;
+                reads = self.recording.borrow_mut().pop().unwrap_or_default();
             }
         }
         self.with_state(uid, |st| {
             st.transclusions = Some(out.clone());
             st.transclusions_local = local;
+            st.transclusion_reads = reads;
+            st.transclusion_sources = sources;
+            st.transclusion_blocks = blocks;
         });
         if local {
             self.dependents.borrow_mut().insert(uid); // follows every change of the page (refresh_typing())
@@ -780,25 +805,14 @@ impl BlockListModel {
         self.ensure_transclusions(row)
     }
 
-    /// Builds the transclusions of the rows that have some again (a macro's view changed); the
-    /// rows whose transclusions changed.
-    pub(super) fn rebuild_shown_transclusions(&self) -> Vec<usize> {
-        let mut rows = Vec::new();
-        for (row, uid) in self.rows.iter().enumerate() {
-            let before = match self
-                .state
-                .borrow()
-                .get(uid)
-                .and_then(|st| st.transclusions.clone())
-            {
-                Some(t) if !t.is_empty() => t,
-                _ => continue,
-            };
-            self.with_state(*uid, |st| st.transclusions = None);
-            if self.ensure_transclusions(row) != before {
-                rows.push(row);
-            }
-        }
-        rows
+    /// A block of another note found by its id gives another text now (`foundBlocksChanged`).
+    pub(super) fn found_blocks_changed(&self, blocks: &HashMap<String, String>) -> bool {
+        blocks.iter().any(|(id, text)| {
+            self.host
+                .as_ref()
+                .map(|h| h.block_text(id))
+                .unwrap_or_default()
+                != *text
+        })
     }
 }

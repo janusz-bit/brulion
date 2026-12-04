@@ -1,7 +1,6 @@
-//! What the tests of embeds, attachments and transclusions share (`tst_editor_controller.cpp`'s
-//! `Fixture`): a `PageController` over a `FakeEditorHost` with a fixed clock, `Inna.md` beside the
-//! page, and readers of the `ValueMap`s of the `embeds` and `transclusions` roles. (Kept apart
-//! from `tests/common`, which other streams of the port grow.)
+//! What the tests of embeds, attachments and transclusions add to `tests/common` (its `Fixture`):
+//! a fixture on a host the test made ([`fixture_on`]), what they read of it ([`Embeds`]), readers
+//! of the `ValueMap`s of the `embeds` and `transclusions` roles, small pictures.
 
 #![allow(dead_code)]
 
@@ -13,8 +12,8 @@ use brulion_app_editor::host::{EditorHost, ValueMap};
 use brulion_app_editor::model::{BlockListModel, ModelEvent};
 use brulion_markdown::Value;
 
-pub const PAGE: &str = "Notatki/Strona.md";
-pub const NOW: &str = "2026-10-15 10:00";
+#[allow(unused_imports)]
+pub use crate::common::{Fixture, NOW, PAGE};
 /// A 1×1 PNG (the C++ tests' base64 one).
 pub const PNG_1X1: &[u8] = &[
     0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44, 0x52,
@@ -35,101 +34,62 @@ pub fn png_of_size(width: u32, height: u32) -> Vec<u8> {
     out
 }
 
-pub struct Fixture {
-    pub host: Rc<FakeEditorHost>,
-    pub page: PageController,
+/// A page controller on `host` as it is (the C++ tests that build their own host).
+pub fn fixture_on(host: Rc<FakeEditorHost>, path: &str) -> Fixture {
+    let mut page = PageController::new();
+    page.set_now(NOW);
+    page.set_host(Some(host.clone() as Rc<dyn EditorHost>));
+    page.set_path(path);
+    host.take_events();
+    page.take_events();
+    page.take_model_events();
+    Fixture { host, page }
 }
 
-impl Fixture {
-    pub fn new(content: &str) -> Self {
-        Self::at(content, 0, PAGE)
-    }
+/// What these tests read of a [`Fixture`]: the `embeds` and `transclusions` roles, the
+/// controller's events about attachments, the model's `dataChanged`.
+pub trait Embeds {
+    fn model(&self) -> &BlockListModel;
+    fn embeds(&self, row: usize) -> Vec<ValueMap>;
+    fn embed(&self, row: usize, k: usize) -> ValueMap;
+    fn transclusions(&self, row: usize) -> Vec<ValueMap>;
+    /// The fetches of pictures from the internet finished, their signals handed to the page.
+    fn complete_fetches(&mut self);
+    /// The names of `attachmentFailed` since the last call (the controller's other events are
+    /// dropped).
+    fn failed(&mut self) -> Vec<String>;
+    /// `webPicturesDownloaded` since the last call: (stored, failed) of each.
+    fn downloaded(&mut self) -> Vec<(usize, Vec<String>)>;
+    /// The rows the model's `dataChanged` covered since the last call.
+    fn changed_rows(&mut self) -> Vec<usize>;
+    /// How many `dataChanged` since the last call.
+    fn changed_count(&mut self) -> usize;
+}
 
-    pub fn with_delay(content: &str, save_delay: u32) -> Self {
-        Self::at(content, save_delay, PAGE)
-    }
-
-    pub fn at(content: &str, save_delay: u32, path: &str) -> Self {
-        let host = Rc::new(FakeEditorHost::new());
-        host.set_file(path, content);
-        host.set_file(
-            "Inna.md",
-            "- Blok z innej strony #inne ^inny1\n- Drugi blok\n",
-        );
-        let mut page = PageController::new();
-        page.set_now(NOW);
-        page.set_save_delay(save_delay);
-        page.set_host(Some(host.clone() as Rc<dyn EditorHost>));
-        page.set_path(path);
-        host.take_events();
-        page.take_events();
-        page.take_model_events();
-        Fixture { host, page }
-    }
-
-    /// A controller on the host as it is (no files set: the C++ tests that build their own).
-    pub fn on(host: Rc<FakeEditorHost>, path: &str) -> Self {
-        let mut page = PageController::new();
-        page.set_now(NOW);
-        page.set_host(Some(host.clone() as Rc<dyn EditorHost>));
-        page.set_path(path);
-        host.take_events();
-        page.take_events();
-        page.take_model_events();
-        Fixture { host, page }
-    }
-
-    pub fn model(&self) -> &BlockListModel {
+impl Embeds for Fixture {
+    fn model(&self) -> &BlockListModel {
         self.page.blocks()
     }
 
-    pub fn edit(&self, row: usize) -> String {
-        self.model().edit_text_at(row)
-    }
-
-    pub fn text(&self) -> String {
-        self.page.text()
-    }
-
-    pub fn count(&self) -> usize {
-        self.model().count()
-    }
-
-    pub fn embeds(&self, row: usize) -> Vec<ValueMap> {
+    fn embeds(&self, row: usize) -> Vec<ValueMap> {
         self.model().embeds_at(row)
     }
 
-    pub fn embed(&self, row: usize, k: usize) -> ValueMap {
+    fn embed(&self, row: usize, k: usize) -> ValueMap {
         self.embeds(row).get(k).cloned().unwrap_or_default()
     }
 
-    pub fn transclusions(&self, row: usize) -> Vec<ValueMap> {
+    fn transclusions(&self, row: usize) -> Vec<ValueMap> {
         self.model().transclusions_at(row)
     }
 
-    /// The host's signals handed to the page until there are none (what a QTRY_* waited for).
-    pub fn pump(&mut self) {
-        loop {
-            let events = self.host.take_events();
-            if events.is_empty() {
-                return;
-            }
-            for e in &events {
-                self.page.handle_host_event(e);
-            }
-        }
-    }
-
-    /// The fetches of pictures from the internet finished, their signals handed to the page.
-    pub fn complete_fetches(&mut self) {
+    fn complete_fetches(&mut self) {
         self.pump();
         self.host.complete_fetches();
         self.pump();
     }
 
-    /// The names of `attachmentFailed` since the last call (the controller's other events are
-    /// dropped).
-    pub fn failed(&mut self) -> Vec<String> {
+    fn failed(&mut self) -> Vec<String> {
         self.page
             .take_events()
             .into_iter()
@@ -140,8 +100,7 @@ impl Fixture {
             .collect()
     }
 
-    /// `webPicturesDownloaded` since the last call: (stored, failed) of each.
-    pub fn downloaded(&mut self) -> Vec<(usize, Vec<String>)> {
+    fn downloaded(&mut self) -> Vec<(usize, Vec<String>)> {
         self.page
             .take_events()
             .into_iter()
@@ -152,8 +111,7 @@ impl Fixture {
             .collect()
     }
 
-    /// The rows the model's `dataChanged` covered since the last call.
-    pub fn changed_rows(&mut self) -> Vec<usize> {
+    fn changed_rows(&mut self) -> Vec<usize> {
         let mut rows = Vec::new();
         for e in self.page.take_model_events() {
             if let ModelEvent::Changed { first, last, .. } = e {
@@ -165,8 +123,7 @@ impl Fixture {
         rows
     }
 
-    /// How many `dataChanged` since the last call.
-    pub fn changed_count(&mut self) -> usize {
+    fn changed_count(&mut self) -> usize {
         self.page
             .take_model_events()
             .iter()

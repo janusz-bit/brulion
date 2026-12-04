@@ -141,7 +141,9 @@ pub(crate) struct AttachmentsState {
 /// The URLs of `data`'s `text/uri-list` (`QMimeData::urls()`: a line each, blanks around and
 /// empty lines dropped).
 pub fn mime_urls(data: &MimeData) -> Vec<String> {
-    let Some(list) = data.formats.get("text/uri-list") else { return Vec::new() };
+    let Some(list) = data.formats.get("text/uri-list") else {
+        return Vec::new();
+    };
     String::from_utf8_lossy(list)
         .split('\n')
         .map(|l| l.trim())
@@ -153,13 +155,17 @@ pub fn mime_urls(data: &MimeData) -> Vec<String> {
 /// `data` with `urls` as its `text/uri-list` (a file manager's copy).
 pub fn with_urls(mut data: MimeData, urls: &[&str]) -> MimeData {
     let list: String = urls.iter().map(|u| format!("{u}\r\n")).collect();
-    data.formats.insert("text/uri-list".into(), list.into_bytes());
+    data.formats
+        .insert("text/uri-list".into(), list.into_bytes());
     data
 }
 
 /// `QUrl::fromLocalFile(path)` as text: `file://` and the path percent-encoded.
 pub fn local_file_url(path: &str) -> String {
-    format!("file://{}", brulion_qt::to_percent_encoding(path.as_bytes(), b"/", b""))
+    format!(
+        "file://{}",
+        brulion_qt::to_percent_encoding(path.as_bytes(), b"/", b"")
+    )
 }
 
 /// Local files of a copy or drop (`file://` URLs; Android `content://` documents).
@@ -171,7 +177,11 @@ fn is_file_url(url: &str) -> bool {
 /// What `QFile` opens: a local path, or the URL itself for `content://` documents.
 fn file_system_path(url: &str) -> String {
     let u = brulion_qurl::Url::new(url);
-    if u.is_local_file() { u.to_local_file() } else { url.to_owned() }
+    if u.is_local_file() {
+        u.to_local_file()
+    } else {
+        url.to_owned()
+    }
 }
 
 /// The file's name (`QFileInfo(fileSystemPath(url)).fileName()`, else `QUrl::fileName()`).
@@ -183,12 +193,15 @@ fn file_name_of(url: &str) -> String {
     brulion_util::paths::basename(&brulion_qurl::Url::new(url).path_decoded()).to_owned()
 }
 
-static ADDRESS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^(https?|file|data):\S*$").expect("pattern"));
+static ADDRESS: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"^(https?|file|data):\S*$").expect("pattern"));
 
 /// A copied picture is pasted as a picture unless real text came with it (a browser's "Copy
 /// image" adds the image's address, nothing to type into a note).
 fn image_without_text(data: Option<&MimeData>) -> bool {
-    let Some(data) = data.filter(|d| d.has_image()) else { return false };
+    let Some(data) = data.filter(|d| d.has_image()) else {
+        return false;
+    };
     let text = data.text.as_deref().unwrap_or("").trim();
     text.is_empty() || ADDRESS.is_match(text)
 }
@@ -201,7 +214,11 @@ impl PageController {
         for url in mime_urls(data) {
             let local = brulion_qurl::Url::new(&url).is_local_file();
             if !is_file_url(&url)
-                || (local && !self.host.as_ref().is_some_and(|h| h.local_file_exists(&file_system_path(&url))))
+                || (local
+                    && !self
+                        .host
+                        .as_ref()
+                        .is_some_and(|h| h.local_file_exists(&file_system_path(&url))))
             {
                 return Vec::new();
             }
@@ -213,15 +230,21 @@ impl PageController {
     /// The file dialog's filters for pictures: the pictures the editor embeds as pictures
     /// (`paths::PICTURE_EXTENSIONS`), then any file.
     pub fn image_name_filters(&self) -> Vec<String> {
-        let patterns: Vec<String> =
-            brulion_util::paths::PICTURE_EXTENSIONS.iter().map(|e| format!("*{e}")).collect();
-        vec![format!("Pictures ({})", patterns.join(" ")), "All files (*)".to_owned()]
+        let patterns: Vec<String> = brulion_util::paths::PICTURE_EXTENSIONS
+            .iter()
+            .map(|e| format!("*{e}"))
+            .collect();
+        vec![
+            format!("Pictures ({})", patterns.join(" ")),
+            "All files (*)".to_owned(),
+        ]
     }
 
     /// The clipboard holds a picture (a screenshot, a copied image) or copied files to paste as
     /// attachments instead of text.
     pub fn clipboard_has_image(&self) -> bool {
-        let data = crate::clipboard::clipboard().and_then(|c| c.mime_data(ClipboardMode::Clipboard));
+        let data =
+            crate::clipboard::clipboard().and_then(|c| c.mime_data(ClipboardMode::Clipboard));
         image_without_text(data.as_ref()) || !self.copied_files(data.as_ref()).is_empty()
     }
 
@@ -229,13 +252,24 @@ impl PageController {
     /// `![[path]]`.
     pub fn embed_for(&self, path: &str) -> String {
         let name = brulion_util::paths::basename(path);
-        let by_name = !name.is_empty() && self.host.as_ref().is_none_or(|h| h.resolve_link(name, &self.path) == path);
+        let by_name = !name.is_empty()
+            && self
+                .host
+                .as_ref()
+                .is_none_or(|h| h.resolve_link(name, &self.path) == path);
         format!("![[{}]]", if by_name { name } else { path })
     }
 
     /// The embeds of the stored attachments, separated by spaces, inserted as
     /// [`Self::insert_embed_text`] does.
-    pub fn insert_embeds(&mut self, row: isize, from: isize, to: isize, stored: &[String], new_block: bool) -> CaretResult {
+    pub fn insert_embeds(
+        &mut self,
+        row: isize,
+        from: isize,
+        to: isize,
+        stored: &[String],
+        new_block: bool,
+    ) -> CaretResult {
         let embeds: Vec<String> = stored.iter().map(|p| self.embed_for(p)).collect();
         if embeds.is_empty() {
             return CaretResult::at(-1, -1);
@@ -246,16 +280,53 @@ impl PageController {
     /// `inserted` into `from..to` of the row's edit text (-1: its end), with spaces around it —
     /// or, for row -1, a block that is not text or `new_block`, a block of its own after the row
     /// (at the end of the page).
-    pub fn insert_embed_text(&mut self, row: isize, from: isize, to: isize, inserted: &str, new_block: bool) -> CaretResult {
-        let view = if self.valid_row(row) { self.model.shape_at(row as usize).view } else { BlockView::Rule };
+    pub fn insert_embed_text(
+        &mut self,
+        row: isize,
+        from: isize,
+        to: isize,
+        inserted: &str,
+        new_block: bool,
+    ) -> CaretResult {
+        let view = if self.valid_row(row) {
+            self.model.shape_at(row as usize).view
+        } else {
+            BlockView::Rule
+        };
         if !new_block && matches!(view, BlockView::Text | BlockView::Heading) {
             let edit = self.edit_text_at(row);
-            let from = blocktext::snap_to_character(&edit, if from < 0 { edit.len() } else { from as usize });
-            let to = from.max(blocktext::snap_to_character(&edit, if to < 0 { from } else { to as usize }));
-            let before = if edit[..from].chars().next_back().is_some_and(|c| !c.is_whitespace()) { " " } else { "" };
-            let after = if edit[to..].chars().next().is_some_and(|c| !c.is_whitespace()) { " " } else { "" };
-            let cursor =
-                self.replace_range(row, from as isize, to as isize, &format!("{before}{inserted}{after}")) - after.len() as isize;
+            let from = blocktext::snap_to_character(
+                &edit,
+                if from < 0 { edit.len() } else { from as usize },
+            );
+            let to = from.max(blocktext::snap_to_character(
+                &edit,
+                if to < 0 { from } else { to as usize },
+            ));
+            let before = if edit[..from]
+                .chars()
+                .next_back()
+                .is_some_and(|c| !c.is_whitespace())
+            {
+                " "
+            } else {
+                ""
+            };
+            let after = if edit[to..]
+                .chars()
+                .next()
+                .is_some_and(|c| !c.is_whitespace())
+            {
+                " "
+            } else {
+                ""
+            };
+            let cursor = self.replace_range(
+                row,
+                from as isize,
+                to as isize,
+                &format!("{before}{inserted}{after}"),
+            ) - after.len() as isize;
             if self.editing_row() == row {
                 self.set_focus(&Focus::at(row, cursor), true);
             }
@@ -288,14 +359,29 @@ impl PageController {
     /// The picture from the internet `url` as `![](url)` at `from..to` of the row's edit text —
     /// or a block of its own after a block that is not text — and, with `download`, stored in the
     /// notebook right away ([`Self::download_web_pictures`]). Row -1: no web address.
-    pub fn insert_web_picture(&mut self, row: isize, from: isize, to: isize, url: &str, download: bool) -> CaretResult {
+    pub fn insert_web_picture(
+        &mut self,
+        row: isize,
+        from: isize,
+        to: isize,
+        url: &str,
+        download: bool,
+    ) -> CaretResult {
         if self.refuses_edit() {
             return CaretResult::read_only();
         }
         self.place_web_picture(row, from, to, url, download, false)
     }
 
-    fn place_web_picture(&mut self, row: isize, from: isize, to: isize, url: &str, download: bool, in_place: bool) -> CaretResult {
+    fn place_web_picture(
+        &mut self,
+        row: isize,
+        from: isize,
+        to: isize,
+        url: &str,
+        download: bool,
+        in_place: bool,
+    ) -> CaretResult {
         let target = url.trim();
         if !brulion_webpicture::is_web_url(target) {
             return CaretResult::at(-1, -1);
@@ -308,7 +394,10 @@ impl PageController {
             target.to_owned()
         };
         let picture = format!("![]({dest})");
-        let out = if in_place && self.valid_row(row) && shows_embeds(self.model.shape_at(row as usize).view) {
+        let out = if in_place
+            && self.valid_row(row)
+            && shows_embeds(self.model.shape_at(row as usize).view)
+        {
             // The address is in the text already (a quote or callout too): it becomes the picture.
             let cursor = self.replace_range(row, from, to, &picture);
             if self.editing_row() == row {
@@ -320,7 +409,11 @@ impl PageController {
         };
         if download && out.row >= 0 {
             let wanted = brulion_webpicture::web_url(target);
-            if let Some(on_page) = self.web_picture_urls().into_iter().find(|u| brulion_webpicture::web_url(u) == wanted) {
+            if let Some(on_page) = self
+                .web_picture_urls()
+                .into_iter()
+                .find(|u| brulion_webpicture::web_url(u) == wanted)
+            {
                 self.download_web_pictures(&on_page);
             }
         }
@@ -329,7 +422,14 @@ impl PageController {
     }
 
     /// The web address at `from..to` of the row's edit text made the picture `![](url)` there.
-    pub fn url_to_picture(&mut self, row: isize, from: isize, to: isize, url: &str, download: bool) -> CaretResult {
+    pub fn url_to_picture(
+        &mut self,
+        row: isize,
+        from: isize,
+        to: isize,
+        url: &str,
+        download: bool,
+    ) -> CaretResult {
         if self.refuses_edit() {
             return CaretResult::read_only();
         }
@@ -350,7 +450,9 @@ impl PageController {
         if url.is_empty() {
             return false;
         }
-        let Some(clipboard) = crate::clipboard::clipboard() else { return false };
+        let Some(clipboard) = crate::clipboard::clipboard() else {
+            return false;
+        };
         clipboard.set_text(url, ClipboardMode::Clipboard);
         clipboard.text(ClipboardMode::Clipboard) == url
     }
@@ -392,7 +494,9 @@ impl PageController {
         if self.refuses_edit() || self.source_mode {
             return -1;
         }
-        let Some(host) = self.host.clone() else { return 0 };
+        let Some(host) = self.host.clone() else {
+            return 0;
+        };
         let on_page = self.web_picture_urls();
         let wanted: Vec<String> = if url.is_empty() {
             on_page
@@ -414,7 +518,10 @@ impl PageController {
             if !self.attachments.web_downloads.contains(u) {
                 continue;
             }
-            if host.web_picture_data(u).is_some_and(|(data, _)| !data.is_empty()) {
+            if host
+                .web_picture_data(u)
+                .is_some_and(|(data, _)| !data.is_empty())
+            {
                 self.finish_web_download(u, true);
             } else {
                 host.load_web_picture(u, true);
@@ -437,7 +544,9 @@ impl PageController {
         if url.is_empty() || self.look().cover.target == url {
             self.update_look();
         }
-        let Some(host) = self.host.clone() else { return };
+        let Some(host) = self.host.clone() else {
+            return;
+        };
         let pending = self.attachments.web_downloads.clone();
         for u in &pending {
             if !url.is_empty() && u != url {
@@ -468,11 +577,19 @@ impl PageController {
     }
 
     fn finish_web_download(&mut self, url: &str, ready: bool) {
-        let Some(k) = self.attachments.web_downloads.iter().position(|u| u == url) else { return };
+        let Some(k) = self.attachments.web_downloads.iter().position(|u| u == url) else {
+            return;
+        };
         self.attachments.web_downloads.remove(k);
         let web = brulion_webpicture::web_url(url);
-        let (data, format) =
-            if ready { self.host.as_ref().and_then(|h| h.web_picture_data(url)).unwrap_or_default() } else { Default::default() };
+        let (data, format) = if ready {
+            self.host
+                .as_ref()
+                .and_then(|h| h.web_picture_data(url))
+                .unwrap_or_default()
+        } else {
+            Default::default()
+        };
         let mut stored = false;
         // The blocks that would point at the attachment, found before it is saved: a picture an
         // edit or a reload removed while it was fetched, or one no block can point elsewhere,
@@ -481,9 +598,21 @@ impl PageController {
             Some(w) if !format.is_empty() => brulion_webpicture::attachment_name(w, &format),
             _ => String::new(),
         };
-        if !data.is_empty() && !name.is_empty() && !self.source_mode && !self.retargeted_web_picture(url, &name).is_empty() {
-            let path = self.host.as_ref().map(|h| h.save_attachment(&name, &data)).unwrap_or_default();
-            let edits = if path.is_empty() { Vec::new() } else { self.retargeted_web_picture(url, &path) };
+        if !data.is_empty()
+            && !name.is_empty()
+            && !self.source_mode
+            && !self.retargeted_web_picture(url, &name).is_empty()
+        {
+            let path = self
+                .host
+                .as_ref()
+                .map(|h| h.save_attachment(&name, &data))
+                .unwrap_or_default();
+            let edits = if path.is_empty() {
+                Vec::new()
+            } else {
+                self.retargeted_web_picture(url, &path)
+            };
             if !edits.is_empty() {
                 self.begin_command();
                 for (i, body) in edits {
@@ -497,7 +626,11 @@ impl PageController {
         if stored {
             self.attachments.web_stored += 1;
         } else {
-            self.attachments.web_failed.push(web.as_ref().map(brulion_webpicture::display_name).unwrap_or_default());
+            self.attachments.web_failed.push(
+                web.as_ref()
+                    .map(brulion_webpicture::display_name)
+                    .unwrap_or_default(),
+            );
         }
         if !self.attachments.web_downloads.is_empty() {
             return;
@@ -513,7 +646,11 @@ impl PageController {
     /// it ([`EditorHost::link_target`](crate::host::EditorHost::link_target)), or `[name](path)` percent-encoded when a wiki link cannot
     /// hold its name (a file of the notebook named "C#.pdf").
     pub fn link_to_file(&self, path: &str) -> String {
-        let target = self.host.as_ref().map(|h| h.link_target(path, &self.path)).unwrap_or_default();
+        let target = self
+            .host
+            .as_ref()
+            .map(|h| h.link_target(path, &self.path))
+            .unwrap_or_default();
         if !target.is_empty() {
             return format!("[[{target}]]");
         }
@@ -523,8 +660,14 @@ impl PageController {
         if !not_in_wiki_link {
             return format!("[[{path}]]");
         }
-        let text = brulion_util::paths::basename(path).replace('\\', "\\\\").replace('[', "\\[").replace(']', "\\]");
-        format!("[{text}]({})", brulion_qt::to_percent_encoding(path.as_bytes(), b"/", b""))
+        let text = brulion_util::paths::basename(path)
+            .replace('\\', "\\\\")
+            .replace('[', "\\[")
+            .replace(']', "\\]");
+        format!(
+            "[{text}]({})",
+            brulion_qt::to_percent_encoding(path.as_bytes(), b"/", b"")
+        )
     }
 
     /// "/File…": picked files of any type (`file://` URLs, Android `content://` documents)
@@ -532,18 +675,39 @@ impl PageController {
     /// file in the attachments folder reused, else copied there; one that cannot be read or stored
     /// is `attachmentFailed`) and linked, separated by spaces, into `from..to` of the row's edit
     /// text (row -1 or a block that is not text: a new block). One undo step.
-    pub fn insert_file_links(&mut self, row: isize, from: isize, to: isize, urls: &[&str]) -> FilesResult {
+    pub fn insert_file_links(
+        &mut self,
+        row: isize,
+        from: isize,
+        to: isize,
+        urls: &[&str],
+    ) -> FilesResult {
         if self.refuses_edit() {
-            return FilesResult { caret: CaretResult::read_only(), count: 0 };
+            return FilesResult {
+                caret: CaretResult::read_only(),
+                count: 0,
+            };
         }
-        let stored: Vec<String> =
-            urls.iter().map(|u| self.import_picked_file(u)).filter(|p| !p.is_empty()).collect();
+        let stored: Vec<String> = urls
+            .iter()
+            .map(|u| self.import_picked_file(u))
+            .filter(|p| !p.is_empty())
+            .collect();
         let caret = self.insert_links(row, from, to, &stored);
-        FilesResult { caret, count: stored.len() }
+        FilesResult {
+            caret,
+            count: stored.len(),
+        }
     }
 
     /// Links to the stored files, separated by spaces, inserted as [`Self::insert_embed_text`].
-    pub fn insert_links(&mut self, row: isize, from: isize, to: isize, stored: &[String]) -> CaretResult {
+    pub fn insert_links(
+        &mut self,
+        row: isize,
+        from: isize,
+        to: isize,
+        stored: &[String],
+    ) -> CaretResult {
         let links: Vec<String> = stored.iter().map(|p| self.link_to_file(p)).collect();
         if links.is_empty() {
             return CaretResult::at(-1, -1);
@@ -555,11 +719,22 @@ impl PageController {
     /// its embed `![[name]]` into `from..to` of the row's edit text — or, for row -1 or a block
     /// that is not text, as a new block after the row (at the end). Row -1: failed
     /// (`attachmentFailed`).
-    pub fn insert_attachment(&mut self, row: isize, from: isize, to: isize, file_name: &str, data: &[u8]) -> CaretResult {
+    pub fn insert_attachment(
+        &mut self,
+        row: isize,
+        from: isize,
+        to: isize,
+        file_name: &str,
+        data: &[u8],
+    ) -> CaretResult {
         if self.refuses_edit() {
             return CaretResult::read_only();
         }
-        let name = if file_name.trim().is_empty() { "Attachment".to_owned() } else { file_name.trim().to_owned() };
+        let name = if file_name.trim().is_empty() {
+            "Attachment".to_owned()
+        } else {
+            file_name.trim().to_owned()
+        };
         let path = match &self.host {
             Some(h) if !data.is_empty() => h.save_attachment(&name, data),
             _ => String::new(),
@@ -575,14 +750,30 @@ impl PageController {
     /// (a free name: " 2", " 3" …) and embedded like [`Self::insert_attachment`].
     pub fn insert_drawing(&mut self, row: isize, from: isize, to: isize) -> DrawingResult {
         if self.refuses_edit() {
-            return DrawingResult { caret: CaretResult::read_only(), path: String::new() };
+            return DrawingResult {
+                caret: CaretResult::read_only(),
+                path: String::new(),
+            };
         }
-        let name = format!("Drawing {}.svg", self.current_date_time().strftime("%Y-%m-%d %H.%M"));
-        let svg = brulion_drawing::svgwrite::to_svg(&brulion_drawing::model::Drawing::default(), &Default::default());
-        let path = self.host.as_ref().map(|h| h.save_attachment(&name, &svg)).unwrap_or_default();
+        let name = format!(
+            "Drawing {}.svg",
+            self.current_date_time().strftime("%Y-%m-%d %H.%M")
+        );
+        let svg = brulion_drawing::svgwrite::to_svg(
+            &brulion_drawing::model::Drawing::default(),
+            &Default::default(),
+        );
+        let path = self
+            .host
+            .as_ref()
+            .map(|h| h.save_attachment(&name, &svg))
+            .unwrap_or_default();
         if path.is_empty() {
             self.emit(ControllerEvent::AttachmentFailed(name));
-            return DrawingResult { caret: CaretResult::at(-1, -1), path };
+            return DrawingResult {
+                caret: CaretResult::at(-1, -1),
+                path,
+            };
         }
         let caret = self.insert_embeds(row, from, to, std::slice::from_ref(&path), false);
         DrawingResult { caret, path }
@@ -591,18 +782,40 @@ impl PageController {
     /// A voice note just recorded: the file `file` (the recorder's, in the cache folder) moved into
     /// the attachments folder and embedded like [`Self::insert_attachment`] — at `from..to` of the
     /// row's text, else in a block of its own after it (row -1: at the end of the page).
-    pub fn insert_recording(&mut self, row: isize, from: isize, to: isize, file: &str) -> RecordingResult {
+    pub fn insert_recording(
+        &mut self,
+        row: isize,
+        from: isize,
+        to: isize,
+        file: &str,
+    ) -> RecordingResult {
         if self.refuses_edit() {
-            return RecordingResult { caret: CaretResult::read_only(), path: String::new(), target: String::new(), line: -1 };
+            return RecordingResult {
+                caret: CaretResult::read_only(),
+                path: String::new(),
+                target: String::new(),
+                line: -1,
+            };
         }
         let name = brulion_util::paths::basename(file).to_owned();
         let path = match self.host.clone() {
-            Some(h) if h.local_file_exists(file) => h.import_attachment_file(&local_file_url(file), MAX_ATTACHMENT_BYTES),
+            Some(h) if h.local_file_exists(file) => {
+                h.import_attachment_file(&local_file_url(file), MAX_ATTACHMENT_BYTES)
+            }
             _ => String::new(),
         };
         if path.is_empty() {
-            self.emit(ControllerEvent::AttachmentFailed(if name.is_empty() { file.to_owned() } else { name }));
-            return RecordingResult { caret: CaretResult::at(-1, -1), path, target: String::new(), line: -1 };
+            self.emit(ControllerEvent::AttachmentFailed(if name.is_empty() {
+                file.to_owned()
+            } else {
+                name
+            }));
+            return RecordingResult {
+                caret: CaretResult::at(-1, -1),
+                path,
+                target: String::new(),
+                line: -1,
+            };
         }
         // (Stored in the notebook: the recorder's copy goes.)
         if let Some(h) = &self.host {
@@ -610,9 +823,18 @@ impl PageController {
         }
         let embed = self.embed_for(&path);
         let caret = self.insert_embed_text(row, from, to, &embed, false);
-        let line = if caret.row >= 0 { self.saved_line_at(caret.row) } else { -1 };
+        let line = if caret.row >= 0 {
+            self.saved_line_at(caret.row)
+        } else {
+            -1
+        };
         let target = embed[3..embed.len() - 2].to_owned();
-        RecordingResult { caret, path, target, line }
+        RecordingResult {
+            caret,
+            path,
+            target,
+            line,
+        }
     }
 
     /// A file picked for drawings on a picture or a PDF: its vault path through the host
@@ -626,7 +848,11 @@ impl PageController {
         if !is_file_url(url) {
             return String::new();
         }
-        let path = self.host.as_ref().map(|h| h.import_attachment_file(url, MAX_ATTACHMENT_BYTES)).unwrap_or_default();
+        let path = self
+            .host
+            .as_ref()
+            .map(|h| h.import_attachment_file(url, MAX_ATTACHMENT_BYTES))
+            .unwrap_or_default();
         if path.is_empty() {
             self.emit(ControllerEvent::AttachmentFailed(file_name_of(url)));
         }
@@ -648,26 +874,49 @@ impl PageController {
     /// names). The first is embedded at `from..to` of the row's edit text, every further one in a
     /// block of its own after it, in order — one undo step. Row -1: none stored; an item with an
     /// error or bad data is `attachmentFailed`.
-    pub fn insert_drawings_on(&mut self, row: isize, from: isize, to: isize, prepared: &[PreparedBackdrop]) -> DrawingsResult {
+    pub fn insert_drawings_on(
+        &mut self,
+        row: isize,
+        from: isize,
+        to: isize,
+        prepared: &[PreparedBackdrop],
+    ) -> DrawingsResult {
         if self.refuses_edit() {
-            return DrawingsResult { caret: CaretResult::read_only(), paths: Vec::new() };
+            return DrawingsResult {
+                caret: CaretResult::read_only(),
+                paths: Vec::new(),
+            };
         }
         let mut stored = Vec::new();
-        let now = self.time_zone.to_timestamp(self.current_date_time()).map_or(0, |t| t.as_millisecond());
+        let now = self
+            .time_zone
+            .to_timestamp(self.current_date_time())
+            .map_or(0, |t| t.as_millisecond());
         for item in prepared {
-            let source = brulion_drawing::backdrop::BackdropSource { path: item.path.clone(), page: item.page.max(0) };
+            let source = brulion_drawing::backdrop::BackdropSource {
+                path: item.path.clone(),
+                page: item.page.max(0),
+            };
             let mut name = item.name.trim().to_owned();
             if name.is_empty() {
                 // `QFileInfo::completeBaseName()`: the name without its last suffix.
                 let base = brulion_util::paths::basename(&source.path);
-                name = base.rfind('.').map_or(base, |dot| &base[..dot]).trim().to_owned();
+                name = base
+                    .rfind('.')
+                    .map_or(base, |dot| &base[..dot])
+                    .trim()
+                    .to_owned();
             }
             if name.is_empty() {
                 name = "Drawing".to_owned();
             }
             let file_name = format!("{}.svg", Self::drawing_file_name_on(&name, source.page));
             // The drawing's file as the backdrop job prepared it, else made here from the raster.
-            let mut svg = if item.error.is_empty() { item.svg.clone() } else { Vec::new() };
+            let mut svg = if item.error.is_empty() {
+                item.svg.clone()
+            } else {
+                Vec::new()
+            };
             if svg.is_empty() && item.error.is_empty() {
                 let image = brulion_drawing::backdrop::BackdropImage {
                     bytes: item.bytes.clone(),
@@ -694,7 +943,10 @@ impl PageController {
             stored.push(path);
         }
         if stored.is_empty() {
-            return DrawingsResult { caret: CaretResult::at(-1, -1), paths: Vec::new() };
+            return DrawingsResult {
+                caret: CaretResult::at(-1, -1),
+                paths: Vec::new(),
+            };
         }
         self.begin_command();
         let caret = self.insert_embeds(row, from, to, &stored[..1], false);
@@ -712,7 +964,10 @@ impl PageController {
             self.stop_editing(); // (several drawings: the note stays, its blocks shown)
         }
         self.sync_model();
-        DrawingsResult { caret, paths: stored }
+        DrawingsResult {
+            caret,
+            paths: stored,
+        }
     }
 
     /// The file name of a drawing on page `page` of `name`, or on a picture
@@ -725,7 +980,9 @@ impl PageController {
     /// this page, fromLine: the row's first line}`, the page saved first; where PDFs cannot be
     /// shown, the PDF handed to another app at once ([`EditorHost::open_in_other_app`](crate::host::EditorHost::open_in_other_app)).
     pub fn open_pdf(&mut self, row: isize, path: &str, page: i32, new_pane: bool) {
-        let Some(host) = self.host.clone() else { return };
+        let Some(host) = self.host.clone() else {
+            return;
+        };
         if path.is_empty() {
             return;
         }
@@ -744,7 +1001,10 @@ impl PageController {
         if !self.path.is_empty() {
             route.insert("from".into(), Value::String(self.path.clone()));
             if self.valid_row(row) {
-                route.insert("fromLine".into(), Value::Int(self.model.document().at(row as usize).line as i64));
+                route.insert(
+                    "fromLine".into(),
+                    Value::Int(self.model.document().at(row as usize).line as i64),
+                );
             }
         }
         host.navigate(&route, new_pane);
@@ -753,7 +1013,9 @@ impl PageController {
     /// Open the drawing editor on the drawing at `path` (route "drawing", with the page it was
     /// opened from); the page is saved first. Reading mode: the drawing as a picture.
     pub fn open_drawing(&mut self, path: &str) {
-        let Some(host) = self.host.clone() else { return };
+        let Some(host) = self.host.clone() else {
+            return;
+        };
         if path.is_empty() {
             return;
         }
@@ -774,24 +1036,42 @@ impl PageController {
 
     /// Dropped or picked files (`file://` URLs, Android `content://` documents): each stored as
     /// an attachment and embedded like [`Self::insert_attachment`].
-    pub fn insert_files(&mut self, row: isize, from: isize, to: isize, urls: &[&str]) -> FilesResult {
+    pub fn insert_files(
+        &mut self,
+        row: isize,
+        from: isize,
+        to: isize,
+        urls: &[&str],
+    ) -> FilesResult {
         if self.refuses_edit() {
-            return FilesResult { caret: CaretResult::read_only(), count: 0 };
+            return FilesResult {
+                caret: CaretResult::read_only(),
+                count: 0,
+            };
         }
         let stored = self.store_files(urls);
         let caret = self.insert_embeds(row, from, to, &stored, false);
-        FilesResult { caret, count: stored.len() }
+        FilesResult {
+            caret,
+            count: stored.len(),
+        }
     }
 
     /// Like [`Self::insert_files`], always as a new block after `row` (-1: at the end of the page).
     pub fn insert_files_after(&mut self, row: isize, urls: &[&str]) -> FilesResult {
         if self.refuses_edit() {
-            return FilesResult { caret: CaretResult::read_only(), count: 0 };
+            return FilesResult {
+                caret: CaretResult::read_only(),
+                count: 0,
+            };
         }
         let stored = self.store_files(urls);
         let row = if self.valid_row(row) { row } else { -1 };
         let caret = self.insert_embeds(row, -1, -1, &stored, true);
-        FilesResult { caret, count: stored.len() }
+        FilesResult {
+            caret,
+            count: stored.len(),
+        }
     }
 
     /// Read and store files as attachments (`attachmentFailed` for each one that fails).
@@ -802,7 +1082,10 @@ impl PageController {
                 continue;
             }
             let name = file_name_of(url);
-            let data = self.host.as_ref().and_then(|h| h.read_local_file(&file_system_path(url), MAX_ATTACHMENT_BYTES));
+            let data = self
+                .host
+                .as_ref()
+                .and_then(|h| h.read_local_file(&file_system_path(url), MAX_ATTACHMENT_BYTES));
             let Some(data) = data else {
                 self.emit(ControllerEvent::AttachmentFailed(name));
                 continue;
@@ -828,7 +1111,9 @@ impl PageController {
             return CaretResult::read_only();
         }
         let clipboard = crate::clipboard::clipboard();
-        let data = clipboard.as_ref().and_then(|c| c.mime_data(ClipboardMode::Clipboard));
+        let data = clipboard
+            .as_ref()
+            .and_then(|c| c.mime_data(ClipboardMode::Clipboard));
         let files = self.copied_files(data.as_ref());
         if !files.is_empty() {
             let urls: Vec<&str> = files.iter().map(String::as_str).collect();
@@ -837,11 +1122,16 @@ impl PageController {
         if !image_without_text(data.as_ref()) {
             return CaretResult::at(-1, -1);
         }
-        let png = clipboard.map(|c| c.image_png(ClipboardMode::Clipboard)).unwrap_or_default();
+        let png = clipboard
+            .map(|c| c.image_png(ClipboardMode::Clipboard))
+            .unwrap_or_default();
         if png.is_empty() {
             return CaretResult::at(-1, -1);
         }
-        let name = format!("Pasted image {}.png", self.current_date_time().strftime("%Y%m%d%H%M%S"));
+        let name = format!(
+            "Pasted image {}.png",
+            self.current_date_time().strftime("%Y%m%d%H%M%S")
+        );
         self.insert_attachment(row, from, to, &name, &png)
     }
 
@@ -862,11 +1152,20 @@ impl PageController {
         self.pick_in_browser(&[], row, from, to, true)
     }
 
-    fn pick_in_browser(&mut self, filters: &[String], row: isize, from: isize, to: isize, links: bool) -> bool {
+    fn pick_in_browser(
+        &mut self,
+        filters: &[String],
+        row: isize,
+        from: isize,
+        to: isize,
+        links: bool,
+    ) -> bool {
         if self.refuses_edit() {
             return false;
         }
-        let Some(host) = self.host.clone() else { return false };
+        let Some(host) = self.host.clone() else {
+            return false;
+        };
         if !host.open_files_in_browser(filters, MAX_ATTACHMENT_BYTES, MAX_PICKED_ATTACHMENT_BYTES) {
             return false;
         }
@@ -898,7 +1197,12 @@ impl PageController {
 
     fn pick_receiver(&mut self, row: isize, from: isize, to: isize, links: bool) -> PickReceiver {
         // (The block may move or go while the picker is open.)
-        PickReceiver { handle: self.track_block(row), from, to, links }
+        PickReceiver {
+            handle: self.track_block(row),
+            from,
+            to,
+            links,
+        }
     }
 
     /// The picked files of `receiver`'s pick: they land where its block is now — after the last
@@ -922,7 +1226,11 @@ impl PageController {
             let readable = self.host.is_some() && file.is_read() && !file.data.is_empty();
             let path = match &self.host {
                 Some(h) if readable => {
-                    if receiver.links { h.import_attachment(&name, &file.data) } else { h.save_attachment(&name, &file.data) }
+                    if receiver.links {
+                        h.import_attachment(&name, &file.data)
+                    } else {
+                        h.save_attachment(&name, &file.data)
+                    }
                 }
                 _ => String::new(),
             };
@@ -935,7 +1243,11 @@ impl PageController {
         if stored.is_empty() {
             return;
         }
-        let (at, end) = if current >= 0 { (receiver.from, receiver.to) } else { (-1, -1) };
+        let (at, end) = if current >= 0 {
+            (receiver.from, receiver.to)
+        } else {
+            (-1, -1)
+        };
         if receiver.links {
             self.insert_links(current, at, end, &stored);
         } else {
