@@ -40,3 +40,9 @@ pub fn android_intent_extra(
 ) -> Option<String> {
     android::Jni::new(app)?.intent_extra(name)
 }
+
+/// A line on the page's console (the web checks read it).
+#[cfg(target_arch = "wasm32")]
+pub fn web_log(text: &str) {
+    web::log(text)
+}

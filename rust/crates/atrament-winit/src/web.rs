@@ -59,6 +59,9 @@ pub(crate) fn appearance_mask() -> u32 {
     bits
 }
 
+/// How an event joins the page's queue (and wakes the loop).
+pub(crate) type WebPush = Rc<dyn Fn(WebEvent)>;
+
 /// What the textarea told, in order.
 #[derive(Debug)]
 pub(crate) enum WebEvent {
@@ -85,6 +88,8 @@ pub(crate) enum WebEvent {
     Paste(String),
     /// The page's "Enable accessibility" button: the semantic tree mirrored from now on.
     A11yEnable,
+    /// The file input's answer for pick request `id` (`pick_files`).
+    Picked { id: u64, urls: Vec<String> },
     /// A screen reader's click on a node's element (`focus`: its focus moved there) —
     /// `webaccessibility::dom_node_id`.
     A11yAction { id: String, focus: bool },
@@ -603,4 +608,122 @@ impl WebA11y {
     pub(crate) fn len(&self) -> usize {
         self.nodes.borrow().len()
     }
+}
+
+/// The page's file input for a pick request: shown at once (the page's user activation allows
+/// it), its answer — each chosen file's `blob:` URL with its name (`webinput::picked_file_url`),
+/// none when cancelled — queued as `WebEvent::Picked`.
+pub(crate) fn pick_files(
+    options: &crate::webinput::FileInputOptions,
+    id: u64,
+    push: Rc<dyn Fn(WebEvent)>,
+) -> bool {
+    let Some(document) = web_sys::window().and_then(|w| w.document()) else {
+        return false;
+    };
+    let Some(body) = document.body() else {
+        return false;
+    };
+    let Ok(input) = document
+        .create_element("input")
+        .map(|e| e.unchecked_into::<web_sys::HtmlInputElement>())
+    else {
+        return false;
+    };
+    input.set_type("file");
+    input.set_accept(&options.accept);
+    input.set_multiple(options.multiple);
+    if options.directory {
+        let _ = input.set_attribute("webkitdirectory", "");
+    }
+    input.set_id(&format!("atrament-pick-{id}"));
+    let _ = input.set_attribute("style", "display:none");
+    if body.append_child(&input).is_err() {
+        return false;
+    }
+    // (Each listener answers once; both go with the input.)
+    let done = Rc::new(std::cell::Cell::new(false));
+    let answer = {
+        let (input, push, done) = (input.clone(), push.clone(), done.clone());
+        move |chosen: bool| {
+            if done.replace(true) {
+                return;
+            }
+            let mut urls = Vec::new();
+            if chosen && let Some(files) = input.files() {
+                for i in 0..files.length() {
+                    let Some(f) = files.get(i) else { continue };
+                    let Ok(url) = web_sys::Url::create_object_url_with_blob(&f) else {
+                        continue;
+                    };
+                    // (web-sys has no binding for it: read as a property.)
+                    let relative = js_sys::Reflect::get(&f, &"webkitRelativePath".into())
+                        .ok()
+                        .and_then(|v| v.as_string())
+                        .unwrap_or_default();
+                    let name = if relative.is_empty() {
+                        f.name()
+                    } else {
+                        relative
+                    };
+                    urls.push(crate::webinput::picked_file_url(&url, &name));
+                }
+            }
+            input.remove();
+            push(WebEvent::Picked { id, urls });
+        }
+    };
+    let answer = Rc::new(answer);
+    for (name, chosen) in [("change", true), ("cancel", false)] {
+        let answer = answer.clone();
+        let c = Closure::once_into_js(move |_: Event| answer(chosen));
+        let _ = input.add_event_listener_with_callback(name, c.unchecked_ref());
+    }
+    input.click();
+    true
+}
+
+/// A picture decoded by the browser (`createImageBitmap`: every format it reads), within
+/// `max_side`, as premultiplied RGBA; none when the browser cannot read it.
+pub(crate) async fn decode_image(
+    bytes: &[u8],
+    max_side: i32,
+) -> Option<atrament_ui::platform::DecodedImage> {
+    use crate::webinput::{fit_within, premultiply};
+    let window = web_sys::window()?;
+    let array = js_sys::Uint8Array::from(bytes);
+    let parts = js_sys::Array::of1(&array);
+    let blob = web_sys::Blob::new_with_u8_array_sequence(&parts).ok()?;
+    let options = web_sys::ImageBitmapOptions::new();
+    options.set_premultiply_alpha(web_sys::PremultiplyAlpha::None);
+    options.set_color_space_conversion(web_sys::ColorSpaceConversion::None);
+    let promise = window
+        .create_image_bitmap_with_blob_and_image_bitmap_options(&blob, &options)
+        .ok()?;
+    let bitmap: web_sys::ImageBitmap = wasm_bindgen_futures::JsFuture::from(promise)
+        .await
+        .ok()?
+        .dyn_into()
+        .ok()?;
+    let (w, h) = fit_within(bitmap.width() as i32, bitmap.height() as i32, max_side);
+    if w <= 0 || h <= 0 {
+        return None;
+    }
+    let canvas = web_sys::OffscreenCanvas::new(w as u32, h as u32).ok()?;
+    let cx: web_sys::OffscreenCanvasRenderingContext2d =
+        canvas.get_context("2d").ok()??.dyn_into().ok()?;
+    cx.draw_image_with_image_bitmap_and_dw_and_dh(&bitmap, 0.0, 0.0, w as f64, h as f64)
+        .ok()?;
+    bitmap.close();
+    let mut pixels = cx
+        .get_image_data(0.0, 0.0, w as f64, h as f64)
+        .ok()?
+        .data()
+        .0;
+    premultiply(&mut pixels);
+    Some(atrament_ui::platform::DecodedImage {
+        width: w,
+        height: h,
+        pixels,
+    })
 }

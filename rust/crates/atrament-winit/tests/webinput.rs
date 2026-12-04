@@ -408,3 +408,51 @@ fn android_text_and_backspace() {
     h.edited(&m, " Zażół", 9, 9, None); // deleteContentBackward
     assert_eq!(h.text(), "Zażół");
 }
+
+// --- the file input and the browser's decoder (tst_atrament_web's fileInputFromAPickRequest,
+// decodedSizeAndPremultiplied)
+
+#[test]
+fn file_input_from_a_pick_request() {
+    use atrament_ui::platform::{FilePickKind, FilePickRequest};
+    let mut r = FilePickRequest {
+        mime_types: vec!["image/*".into(), "application/pdf".into()],
+        ..FilePickRequest::default()
+    };
+    let one = file_input_options(&r).expect("a file input");
+    assert_eq!(one.accept, "image/*,application/pdf");
+    assert!(!one.multiple && !one.directory);
+    r.kind = FilePickKind::OpenFiles;
+    r.mime_types.clear();
+    let many = file_input_options(&r).unwrap();
+    assert!(many.multiple && many.accept.is_empty());
+    r.kind = FilePickKind::OpenFolder;
+    let folder = file_input_options(&r).unwrap();
+    assert!(folder.directory && folder.multiple);
+    // Saving has no file input (the browser saves by downloading): no picker.
+    r.kind = FilePickKind::SaveFile;
+    assert_eq!(file_input_options(&r), None);
+}
+
+#[test]
+fn picked_file_urls_carry_the_name() {
+    let u = picked_file_url("blob:http://127.0.0.1:8080/1b2c", "Zdjęcia/żółw 1#.png");
+    assert_eq!(
+        u,
+        "blob:http://127.0.0.1:8080/1b2c#Zdj%C4%99cia/%C5%BC%C3%B3%C5%82w%201%23.png"
+    );
+    assert_eq!(picked_file_url("blob:x", ""), "blob:x#");
+}
+
+#[test]
+fn decoded_size_and_premultiplied() {
+    assert_eq!(fit_within(4000, 3000, 1000), (1000, 750));
+    assert_eq!(fit_within(3000, 4000, 1000), (750, 1000));
+    assert_eq!(fit_within(800, 600, 1000), (800, 600));
+    assert_eq!(fit_within(800, 600, 0), (800, 600));
+    assert_eq!(fit_within(5000, 1, 100), (100, 1), "a sliver keeps a pixel");
+    assert_eq!(fit_within(0, 0, 100), (0, 0));
+    let mut px = vec![255, 128, 0, 255, 200, 100, 50, 128, 10, 20, 30, 0, 7];
+    premultiply(&mut px);
+    assert_eq!(px, vec![255, 128, 0, 255, 100, 50, 25, 128, 0, 0, 0, 0, 7]);
+}

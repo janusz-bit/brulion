@@ -122,10 +122,16 @@ struct WinitPlatform {
     #[cfg(target_os = "android")]
     android: Option<Rc<crate::android::Jni>>,
     /// The file pickers asked for, by their request's id.
-    #[cfg(target_os = "android")]
+    #[cfg(any(target_os = "android", target_arch = "wasm32"))]
     picks: RefCell<std::collections::HashMap<u64, atrament_ui::platform::Answer<Vec<String>>>>,
-    #[cfg(target_os = "android")]
+    #[cfg(any(target_os = "android", target_arch = "wasm32"))]
     next_pick: Cell<u64>,
+    /// The page's event queue (the textarea's: a picker's answer joins it), once there is a page.
+    #[cfg(target_arch = "wasm32")]
+    web_push: RefCell<Option<crate::web::WebPush>>,
+    /// Itself (an answer that comes later posts its task through it).
+    #[cfg(target_arch = "wasm32")]
+    me: RefCell<std::rc::Weak<WinitPlatform>>,
 }
 
 impl Platform for WinitPlatform {
@@ -220,6 +226,54 @@ impl Platform for WinitPlatform {
     }
     fn image_decoder(&self) -> Option<Arc<dyn ImageDecoder>> {
         Some(Arc::new(atrament_image::Decoder))
+    }
+    /// The browser decodes (createImageBitmap: GIF, AVIF, BMP besides PNG, JPEG and WebP), the
+    /// own decoder where it cannot.
+    #[cfg(target_arch = "wasm32")]
+    fn decodes_image_format(&self, format: &str) -> bool {
+        matches!(
+            format,
+            "png" | "jpg" | "jpeg" | "webp" | "gif" | "avif" | "bmp" | "ico" | "svg"
+        )
+    }
+    #[cfg(target_arch = "wasm32")]
+    fn decode_image_async(
+        &self,
+        bytes: &[u8],
+        max_side: i32,
+        answer: atrament_ui::platform::Answer<Option<atrament_ui::platform::DecodedImage>>,
+    ) {
+        let bytes = bytes.to_vec();
+        let me = self.me.borrow().clone();
+        wasm_bindgen_futures::spawn_local(async move {
+            let decoded = match crate::web::decode_image(&bytes, max_side).await {
+                Some(d) => Some(d),
+                None => atrament_image::Decoder.decode(&bytes, max_side),
+            };
+            if let Some(p) = me.upgrade() {
+                answer.send(decoded, &*p);
+            }
+        });
+    }
+    #[cfg(target_arch = "wasm32")]
+    fn pick_files(
+        &self,
+        request: &atrament_ui::platform::FilePickRequest,
+        answer: atrament_ui::platform::Answer<Vec<String>>,
+    ) -> bool {
+        let Some(options) = crate::webinput::file_input_options(request) else {
+            return false;
+        };
+        let Some(push) = self.web_push.borrow().clone() else {
+            return false;
+        };
+        let id = self.next_pick.get();
+        self.next_pick.set(id + 1);
+        if !crate::web::pick_files(&options, id, push) {
+            return false;
+        }
+        self.picks.borrow_mut().insert(id, answer);
+        true
     }
 }
 
@@ -545,6 +599,7 @@ impl Host {
             self.web_text = crate::web::WebText::new(canvas, move || {
                 let _ = proxy.send_event(UserEvent::Wake);
             });
+            *self.platform.web_push.borrow_mut() = self.web_text.as_ref().map(|t| t.pusher());
             self.web_a11y = self
                 .web_text
                 .as_ref()
@@ -843,6 +898,12 @@ impl Host {
                         self,
                         atrament_ui::Keystroke::parse("ctrl-v").unwrap_or_default(),
                     );
+                }
+                WebEvent::Picked { id: pick, urls } => {
+                    let answer = self.platform.picks.borrow_mut().remove(&pick);
+                    if let Some(answer) = answer {
+                        answer.send(urls, &*self.platform);
+                    }
                 }
                 WebEvent::A11yEnable => {
                     self.app.update_window(aid, |w, _| {
@@ -1528,11 +1589,19 @@ pub fn run(
         proxy: proxy.clone(),
         #[cfg(target_os = "android")]
         android,
-        #[cfg(target_os = "android")]
+        #[cfg(any(target_os = "android", target_arch = "wasm32"))]
         picks: RefCell::default(),
-        #[cfg(target_os = "android")]
+        #[cfg(any(target_os = "android", target_arch = "wasm32"))]
         next_pick: Cell::new(1),
+        #[cfg(target_arch = "wasm32")]
+        web_push: RefCell::new(None),
+        #[cfg(target_arch = "wasm32")]
+        me: RefCell::new(std::rc::Weak::new()),
     });
+    #[cfg(target_arch = "wasm32")]
+    {
+        *platform.me.borrow_mut() = Rc::downgrade(&platform);
+    }
     // The desktop's settings on a thread of their own (a portal answers within a second; the
     // window does not wait for it).
     #[cfg(freedesktop)]

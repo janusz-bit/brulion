@@ -28,7 +28,7 @@ const args = { shots: null };
 for (let i = 2; i < process.argv.length; i++) {
   if (process.argv[i] === '--dist') args.dist = resolve(process.argv[++i]);
   else if (process.argv[i] === '--shots') args.shots = resolve(process.argv[++i]);
-  else if (process.argv[i] === '--only') args.only = process.argv[++i]; // frames | a11y
+  else if (process.argv[i] === '--only') args.only = process.argv[++i]; // frames | a11y | services
 }
 if (!args.dist) throw new Error('--dist DIR');
 const W = 1280, H = 800, FOOTER = 31;
@@ -118,7 +118,7 @@ const say = (ok, text) => {
 };
 const goldens = join(repo, 'rust/crates/atrament-ui/tests/goldens');
 try {
-  for (const [mode, webgpu, query] of args.only === 'a11y' ? [] : [['WebGPU', true, ''], ['WebGL2', false, '&renderer=webgl2']]) {
+  for (const [mode, webgpu, query] of args.only === 'a11y' || args.only === 'services' ? [] : [['WebGPU', true, ''], ['WebGL2', false, '&renderer=webgl2']]) {
     console.log(`${mode}:`);
     for (let section = 0; section < 4; section++) {
       const profile = join(tmpdir(), `atr-web-${process.pid}-${mode}-${section}`);
@@ -138,7 +138,7 @@ try {
       }
     }
   }
-  if (args.only !== 'frames') {
+  if (args.only !== 'frames' && args.only !== 'services') {
   console.log('Accessibility:');
   const b = await openPage(`${base}?section=1&size=${W}x${H}`, join(tmpdir(), `atr-web-${process.pid}-a11y`), true);
   try {
@@ -147,6 +147,15 @@ try {
   } finally {
     await b.close();
   }
+  }
+  if (args.only !== 'frames' && args.only !== 'a11y') {
+    console.log('Services:');
+    const b = await openPage(`${base}?check=services&size=640x480`, join(tmpdir(), `atr-web-${process.pid}-services`), true);
+    try {
+      await servicesChecks(b);
+    } finally {
+      await b.close();
+    }
   }
 } finally {
   server.close();
@@ -239,4 +248,46 @@ async function inputChecks(cdp) {
   await evaluate(cdp, `(() => { const dt = new DataTransfer(); dt.setData('text/plain', ' jaźń');
     document.getElementById('atrament-input').dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true })); })()`);
   say((await until(' Zażółćgę jaźń')) === ' Zażółćgę jaźń', `a paste: "${await value()}"`);
+}
+
+// The services page: its console lines.
+async function servicesChecks(b) {
+  const lines = (prefix) => b.logs.filter((l) => l.startsWith(`atrament-check: ${prefix}`));
+  for (const end = Date.now() + 10000; Date.now() < end && lines('decoded').length < 5; await sleep(100));
+  const decoded = (name) => lines(`decoded ${name}`)[0] ?? '(none)';
+  const largest = (line) => Number(/largest (\d+)/.exec(line)?.[1] ?? 999);
+  const sizes = (line) => /(\d+x\d+) own (\d+x\d+)/.exec(line);
+  for (const [name, within] of [['png-opaque', 0], ['png-translucent', 2], ['jpeg-small', 2]]) {
+    const line = decoded(name), s = sizes(line);
+    say(!!s && s[1] === s[2] && largest(line) <= within,
+      `createImageBitmap decodes ${name} as atrament-image does, within ${within} (${line})`);
+  }
+  // (33×21 within 16: the longer side 16, the other 21 × 16 / 33 rounded.)
+  say(decoded('scaled') === 'atrament-check: decoded scaled 16x10', `a picture decoded within a side (${decoded('scaled')})`);
+  say(decoded('gif') === 'atrament-check: decoded gif 2x1 [255, 0, 0, 255, 0, 0, 255, 255]',
+    `a GIF, which only the browser reads here (${decoded('gif')})`);
+  // The picker: Chromium's file chooser intercepted, files set on the input the page made.
+  const dir = join(tmpdir(), `atr-web-${process.pid}-files`);
+  mkdirSync(dir, { recursive: true });
+  const files = [join(dir, 'notatka-żółć.md'), join(dir, 'lista zakupów.txt')];
+  writeFileSync(files[0], 'Zażółć gęślą jaźń\n');
+  writeFileSync(files[1], 'chleb, masło, żurek\n');
+  await b.cdp.send('Page.setInterceptFileChooserDialog', { enabled: true });
+  let chooser = null;
+  b.cdp.on((m) => { if (m.method === 'Page.fileChooserOpened') chooser = m.params; });
+  const mouse = (type) => b.cdp.send('Input.dispatchMouseEvent', { type, x: 140, y: 44, button: 'left', clickCount: 1 });
+  await mouse('mouseMoved');
+  await mouse('mousePressed');
+  await mouse('mouseReleased');
+  for (const end = Date.now() + 5000; Date.now() < end && !chooser; await sleep(50));
+  say(!!chooser && chooser.mode === 'selectMultiple', `the file chooser opens for several files (${chooser?.mode})`);
+  if (!chooser) return;
+  await b.cdp.send('DOM.setFileInputFiles', { files, backendNodeId: chooser.backendNodeId });
+  for (const end = Date.now() + 5000; Date.now() < end && lines('picked').length === 0; await sleep(50));
+  const urls = (lines('picked')[0] ?? '').replace('atrament-check: picked ', '').split(' ').filter((u) => u);
+  say(urls.length === 2 && urls.every((u) => u.startsWith('blob:')), `two blob: URLs answered (${urls.length})`);
+  say(decodeURIComponent(urls[0]?.split('#')[1] ?? '') === 'notatka-żółć.md', `each named (${urls[0]?.split('#')[1]})`);
+  const text = await evaluate(b.cdp, `fetch(${JSON.stringify(urls[0] ?? '')}).then((r) => r.text())`, true).catch(() => null);
+  say(text === 'Zażółć gęślą jaźń\n', `the URL reads the file (${JSON.stringify(text)})`);
+  say(!(await evaluate(b.cdp, "!!document.querySelector('input[type=file]')")), 'the file input is gone');
 }
