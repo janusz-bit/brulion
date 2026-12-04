@@ -87,7 +87,9 @@ pub trait UndoCommand<C: ?Sized> {
 /// What `canUndoChanged` and `canRedoChanged` told after a change of the stack.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct UndoState {
+    /// `canUndoChanged`'s value: a step to undo.
     pub can_undo: bool,
+    /// `canRedoChanged`'s value: a step to redo.
     pub can_redo: bool,
 }
 

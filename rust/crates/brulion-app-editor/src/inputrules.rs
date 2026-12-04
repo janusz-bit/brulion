@@ -78,8 +78,11 @@ impl InputRule {
 /// The range of the text a rule replaces (bytes) and what goes there.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct InputRuleHit {
+    /// Where the replaced text starts (bytes).
     pub from: usize,
+    /// Where it ends (bytes; a whole-word rule's typed character after it stays).
     pub to: usize,
+    /// What goes there.
     pub replace: String,
 }
 

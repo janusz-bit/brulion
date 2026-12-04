@@ -49,7 +49,9 @@ use brulion_markdown::{BlockDocument, BlockKind, EditResult};
 /// level).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct BlockPlace {
+    /// The row the blocks go before (`count()`: the end).
     pub gap: usize,
+    /// How deep they go (0: the top level).
     pub depth: usize,
 }
 
@@ -57,7 +59,9 @@ pub struct BlockPlace {
 /// the end of the parent's children).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct PlaceTarget {
+    /// The parent's uid (0: the top level).
     pub parent: u64,
+    /// The uid of the sibling they go before (0: after the parent's last child).
     pub before: u64,
 }
 
