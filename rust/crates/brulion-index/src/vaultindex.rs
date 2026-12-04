@@ -477,42 +477,7 @@ pub fn make_entry(path: &str, content: Arc<str>, note: ParsedNote) -> Entry {
     }
 }
 
-/// FNV-1a 64 over the text's UTF-16 code units (little-endian): what the index cache and the
-/// search documents are validated with.
-pub fn content_key(text: &str) -> u64 {
-    const PRIME: u64 = 0x100000001b3;
-    let mut h: u64 = 0xcbf29ce484222325;
-    if text.is_ascii() {
-        for &b in text.as_bytes() {
-            h ^= u64::from(b);
-            h = h.wrapping_mul(PRIME);
-            h = h.wrapping_mul(PRIME); // the high byte, 0
-        }
-        return h;
-    }
-    for u in text.encode_utf16() {
-        h ^= u64::from(u & 0xff);
-        h = h.wrapping_mul(PRIME);
-        h ^= u64::from(u >> 8);
-        h = h.wrapping_mul(PRIME);
-    }
-    h
-}
-
-/// The config fields parsing depends on (journalsFolder, journalFileFormat, defaultReminderTime)
-/// as one string: notes parsed with another one are parsed again.
-pub fn parse_fingerprint(config: &VaultConfig) -> String {
-    let t = config.default_reminder_time;
-    format!(
-        "{}\u{1f}{}\u{1f}{:02}:{:02}:{:02}.{:03}",
-        config.journals_folder,
-        config.journal_file_format,
-        t.hour(),
-        t.minute(),
-        t.second(),
-        t.millisecond()
-    )
-}
+pub use crate::indexcache::{content_key, parse_fingerprint};
 
 /// Can `path` be indexed at all: not empty, not ignored, not a sync conflict copy?
 pub fn is_indexable(path: &str) -> bool {

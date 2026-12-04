@@ -793,13 +793,37 @@ pub struct SearchEncoder<'a> {
     next: usize,
 }
 
+/// Where a [`SearchEncoder`] stands between two steps, kept by an owner that cannot keep the
+/// encoder's borrow (the index cache's writer).
+#[derive(Debug, Clone, Default)]
+pub struct SearchEncoderState {
+    started: bool,
+    renumbered: Vec<i64>,
+    next: usize,
+}
+
 impl<'a> SearchEncoder<'a> {
     pub fn new(search: &'a SearchSnapshot) -> Self {
+        Self::resume(search, SearchEncoderState::default())
+    }
+
+    /// An encoder that goes on from `state` ([`Self::into_state`] of an earlier one over the same
+    /// snapshot).
+    pub fn resume(search: &'a SearchSnapshot, state: SearchEncoderState) -> Self {
         SearchEncoder {
             search,
-            started: false,
-            renumbered: Vec::new(),
-            next: 0,
+            started: state.started,
+            renumbered: state.renumbered,
+            next: state.next,
+        }
+    }
+
+    /// Where it stands.
+    pub fn into_state(self) -> SearchEncoderState {
+        SearchEncoderState {
+            started: self.started,
+            renumbered: self.renumbered,
+            next: self.next,
         }
     }
 
