@@ -46,6 +46,24 @@
 //!   attribute is the implementor's to leave out).
 //! * The random part of a new id comes from [`CommentStore::set_random`] (default: the thread's
 //!   generator), not `QRandomGenerator::global()`.
+//! * The C++'s `QDateTime` comparison of two local times close to a daylight-saving change may
+//!   order them by their wall-clock fields; here they are ordered by their instants in `zone`.
+//!
+//! # Found while porting (kept as the C++ has it)
+//!
+//! * A value written in quotes has its `"` and `\` escaped, but quotes are read back without undoing
+//!   the escapes: an author `"Ania"` comes back as `\"Ania\"` and grows backslashes at each write.
+//! * A frontmatter line of the previous file that has no key (white space only, "- item") counts as
+//!   an unknown key and is kept — a white-space line comes back empty.
+//! * The `*.md` names in any letter case are listed, but "X.MD" is read as "X.md": on a
+//!   case-sensitive file system such a comment is never read.
+//!
+//! # Checked against the C++
+//!
+//! `tests/comments.rs` ports `tst_comments` (6 of 6 functions, 4 of 4 rows; the store over an
+//! in-memory notebook) and adds the store's edges; `tests/props.rs` the properties;
+//! `tests/qt_oracle.rs` 11 975 inputs (comment files and their mutations, serialisations over
+//! previous files, ids, threads) the C++ module answered the same (`oracle/`, TZ=UTC).
 
 #![forbid(unsafe_code)]
 
@@ -94,7 +112,9 @@ const KNOWN_KEYS: [&str; 6] = ["note", "block", "author", "created", "reply-to",
 
 fn unquoted(value: &str) -> String {
     let v = value.trim();
-    if v.len() >= 2 && ((v.starts_with('"') && v.ends_with('"')) || (v.starts_with('\'') && v.ends_with('\''))) {
+    if v.len() >= 2
+        && ((v.starts_with('"') && v.ends_with('"')) || (v.starts_with('\'') && v.ends_with('\'')))
+    {
         return v[1..v.len() - 1].to_string();
     }
     v.to_string()
@@ -139,8 +159,10 @@ fn is_yes(value: &str) -> bool {
     matches!(to_lower(value).as_str(), "true" | "yes" | "tak")
 }
 
-/// `QDateTime::fromString(value, Qt::ISODate)`: the fields and the offset.
-fn created_of(value: &str) -> (Option<DateTime>, Option<i32>) {
+/// A comment's `created` read from `value` as the C++ reads it (`QDateTime::fromString(value,
+/// Qt::ISODate)`): its fields and the offset it names ([`Comment::created`],
+/// [`Comment::created_offset`]).
+pub fn parse_created(value: &str) -> (Option<DateTime>, Option<i32>) {
     let Some(t) = date_time_from_iso(value) else {
         return (None, None);
     };
@@ -172,7 +194,7 @@ fn read_key(c: &mut Comment, key: &str, value: String) {
             }
         }
         "author" => c.author = value,
-        "created" => (c.created, c.created_offset) = created_of(&value),
+        "created" => (c.created, c.created_offset) = parse_created(&value),
         "reply-to" => c.reply_to = value,
         "resolved" => c.resolved = is_yes(&value),
         _ => {}
@@ -223,7 +245,10 @@ fn note_path(value: &str) -> Option<String> {
     if value.is_empty() || value.starts_with('/') || value.contains('\\') {
         return None;
     }
-    if value.split('/').any(|segment| segment == "." || segment == "..") {
+    if value
+        .split('/')
+        .any(|segment| segment == "." || segment == "..")
+    {
         return None;
     }
     let path = paths::normalize(value);
@@ -332,8 +357,15 @@ pub fn comment_file(id: &str) -> String {
 fn instant_ms(c: &Comment, zone: &jiff::tz::TimeZone) -> Option<i64> {
     let t = c.created?;
     let ts = match c.created_offset {
-        Some(seconds) => jiff::tz::Offset::from_seconds(seconds).ok()?.to_timestamp(t).ok()?,
-        None => zone.to_ambiguous_zoned_datetime(t).compatible().ok()?.timestamp(),
+        Some(seconds) => jiff::tz::Offset::from_seconds(seconds)
+            .ok()?
+            .to_timestamp(t)
+            .ok()?,
+        None => zone
+            .to_ambiguous_zoned_datetime(t)
+            .compatible()
+            .ok()?
+            .timestamp(),
     };
     Some(ts.as_millisecond())
 }
@@ -479,12 +511,17 @@ impl<F: CommentFiles> CommentStore<F> {
 
     /// How many of `note`'s threads are not resolved.
     pub fn open_threads(&mut self, note: &str) -> usize {
-        self.threads(note).iter().filter(|t| !t.first.resolved).count()
+        self.threads(note)
+            .iter()
+            .filter(|t| !t.first.resolved)
+            .count()
     }
 
     fn write(&mut self, comment: &Comment, previous: &str) -> bool {
-        self.files
-            .write_text(&comment_file(&comment.id), &serialize_comment(comment, previous))
+        self.files.write_text(
+            &comment_file(&comment.id),
+            &serialize_comment(comment, previous),
+        )
     }
 
     /// A new comment (`text` trimmed; `None` for an empty one or a failed write).

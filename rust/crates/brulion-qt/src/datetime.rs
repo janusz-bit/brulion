@@ -124,7 +124,8 @@ fn offset_from_units(s: &[u16]) -> Option<i32> {
         Some(i) => (i, i + 1),
     };
     let hh = &time[..hh_len.min(time.len())];
-    let hour = string_to_i32(&String::from_utf16_lossy(hh)).filter(|_| hh.iter().all(|&u| u < 0x100))?;
+    let hour =
+        string_to_i32(&String::from_utf16_lossy(hh)).filter(|_| hh.iter().all(|&u| u < 0x100))?;
     if hour > 23 {
         return None;
     }
@@ -232,7 +233,13 @@ fn time_from_units(mut s: &[u16]) -> Option<(u8, u8, u8, u16, bool)> {
     if hour > 23 || minute > 59 || second > 59 {
         return None;
     }
-    Some((hour as u8, minute as u8, second as u8, msec as u16, midnight24))
+    Some((
+        hour as u8,
+        minute as u8,
+        second as u8,
+        msec as u16,
+        midnight24,
+    ))
 }
 
 fn next_day(year: i32, month: u8, day: u8) -> (i32, u8, u8) {
@@ -284,7 +291,11 @@ pub fn date_time_from_iso(text: &str) -> Option<IsoDateTime> {
         if !(-16 * 3600..=16 * 3600).contains(&offset) {
             return None;
         }
-        zone = if offset == 0 { IsoZone::Utc } else { IsoZone::Offset(offset) };
+        zone = if offset == 0 {
+            IsoZone::Utc
+        } else {
+            IsoZone::Offset(offset)
+        };
     }
     let (hour, minute, second, msec, midnight24) = time_from_units(iso)?;
     if midnight24 {

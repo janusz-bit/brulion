@@ -14,7 +14,18 @@ fn at(y: i16, mo: i8, d: i8, h: i8, mi: i8, s: i8) -> DateTime {
     date(y, mo, d).at(h, mi, s, 0)
 }
 
-fn comment(id: &str, note: &str, block: &str, author: &str, created: Option<DateTime>, reply_to: &str, resolved: bool, text: &str) -> Comment {
+/// `Comment{id, note, block, author, created, replyTo, resolved, text}` as the C++ tests write it.
+#[allow(clippy::too_many_arguments)]
+fn comment(
+    id: &str,
+    note: &str,
+    block: &str,
+    author: &str,
+    created: Option<DateTime>,
+    reply_to: &str,
+    resolved: bool,
+    text: &str,
+) -> Comment {
     Comment {
         id: id.into(),
         note: note.into(),
@@ -61,7 +72,11 @@ fn parses_a_file() {
     assert_eq!(parse_comment(&c.id, &again).unwrap().text, c.text);
     assert_eq!(parse_comment(&c.id, &again).unwrap().author, c.author);
     // A block's "^" and quotes as YAML writes them are read too.
-    let quoted = parse_comment("a", "---\nnote: \"Dziennik/2026-11-29.md\"\nblock: ^abc\n---\nx\n").expect("quoted");
+    let quoted = parse_comment(
+        "a",
+        "---\nnote: \"Dziennik/2026-11-29.md\"\nblock: ^abc\n---\nx\n",
+    )
+    .expect("quoted");
     assert_eq!(quoted.note, "Dziennik/2026-11-29.md");
     assert_eq!(quoted.block, "abc");
 }
@@ -70,11 +85,23 @@ fn parses_a_file() {
 fn keys_as_people_write_them() {
     // "tak" / "yes" resolve; a quote on one side is part of the value; a value YAML would read
     // otherwise is quoted when written, and read back the same.
-    let c = parse_comment("a", "---\nnote: Plan.md\nauthor: \"Ania\nresolved: tak\n---\nx\n").expect("c");
+    let c = parse_comment(
+        "a",
+        "---\nnote: Plan.md\nauthor: \"Ania\nresolved: tak\n---\nx\n",
+    )
+    .expect("c");
     assert_eq!(c.author, "\"Ania");
     assert!(c.resolved);
-    assert!(parse_comment("a", "---\nnote: Plan.md\nresolved: yes\n---\nx\n").unwrap().resolved);
-    assert!(!parse_comment("a", "---\nnote: Plan.md\nresolved: może\n---\nx\n").unwrap().resolved);
+    assert!(
+        parse_comment("a", "---\nnote: Plan.md\nresolved: yes\n---\nx\n")
+            .unwrap()
+            .resolved
+    );
+    assert!(
+        !parse_comment("a", "---\nnote: Plan.md\nresolved: może\n---\nx\n")
+            .unwrap()
+            .resolved
+    );
     for author in ["Ania: szefowa", "#ania", "-Jan", " Ola"] {
         let w = comment("a", "Plan.md", "", author, None, "", false, "x\n");
         let file = serialize_comment(&w, "");
@@ -91,7 +118,10 @@ fn refuses_what_is_no_comment() {
         ("no frontmatter", "Czy parter?\n"),
         ("no note", "---\nauthor: Ania\n---\nx\n"),
         ("an unfinished frontmatter", "---\nnote: a.md\nx\n"),
-        ("a note outside the notebook", "---\nnote: ../a.md\n---\nx\n"),
+        (
+            "a note outside the notebook",
+            "---\nnote: ../a.md\n---\nx\n",
+        ),
     ] {
         assert!(parse_comment("id", text).is_none(), "{row}");
     }
@@ -100,20 +130,34 @@ fn refuses_what_is_no_comment() {
 #[test]
 fn ids() {
     let when = at(2026, 11, 29, 10, 12, 5);
-    assert_eq!(new_comment_id(&when, "Ania Żółwińska", 0), "20261129-101205-ania-zolwinska-aaaa");
+    assert_eq!(
+        new_comment_id(&when, "Ania Żółwińska", 0),
+        "20261129-101205-ania-zolwinska-aaaa"
+    );
     assert_eq!(new_comment_id(&when, "", 1), "20261129-101205-anon-aaab");
     let long_name = new_comment_id(&when, &"x".repeat(60), 7);
     assert!(long_name.len() <= 15 + 1 + 32 + 1 + 4);
     assert_ne!(new_comment_id(&when, "a", 1), new_comment_id(&when, "a", 2));
     assert!(new_comment_id(&when, "a", 5 * 26 * 26 * 26).ends_with("-faaa")); // every letter of the random
-    assert!(is_comment_path(&comment_file(&new_comment_id(&when, "Ania", 9))));
+    assert!(is_comment_path(&comment_file(&new_comment_id(
+        &when, "Ania", 9
+    ))));
 }
 
 #[test]
 fn threads() {
     let t = |minute| Some(at(2026, 11, 29, 10, minute, 0));
     let list = vec![
-        comment("c", "a.md", "", "Jan", t(3), "b", false, "odpowiedź na odpowiedź"),
+        comment(
+            "c",
+            "a.md",
+            "",
+            "Jan",
+            t(3),
+            "b",
+            false,
+            "odpowiedź na odpowiedź",
+        ),
         comment("a", "a.md", "", "Ania", t(1), "", true, "pierwszy"),
         comment("b", "a.md", "", "Jan", t(2), "a", false, "odpowiedź"),
         comment("d", "a.md", "blk", "Ania", t(4), "", false, "drugi wątek"),
@@ -143,14 +187,32 @@ fn store_over_a_vault() {
     });
     let now = at(2026, 11, 29, 10, 12, 0);
     let first = store
-        .add("Projekty/Dom.md", "k3f9ab", "Ania", "Czy parter zostaje?", "", now)
+        .add(
+            "Projekty/Dom.md",
+            "k3f9ab",
+            "Ania",
+            "Czy parter zostaje?",
+            "",
+            now,
+        )
         .expect("first");
     assert!(store.files_mut().exists(&comment_file(&first.id)));
     let answer = store
-        .add("Projekty/Dom.md", "", "Jan", "Tak.", &first.id, now + jiff::Span::new().seconds(60))
+        .add(
+            "Projekty/Dom.md",
+            "",
+            "Jan",
+            "Tak.",
+            &first.id,
+            now + jiff::Span::new().seconds(60),
+        )
         .expect("answer");
     assert!(store.add("Inna.md", "", "Jan", "Obok.", "", now).is_some());
-    assert!(store.add("Projekty/Dom.md", "", "Jan", "  ", "", now).is_none()); // nothing said
+    assert!(
+        store
+            .add("Projekty/Dom.md", "", "Jan", "  ", "", now)
+            .is_none()
+    ); // nothing said
 
     let threads = store.threads("Projekty/Dom.md");
     assert_eq!(threads.len(), 1);
@@ -164,7 +226,10 @@ fn store_over_a_vault() {
     assert!(store.threads("Projekty/Dom.md")[0].first.resolved);
 
     // A page renamed: its comments follow (each file's note rewritten), others stay.
-    assert_eq!(store.follow_rename("Projekty/Dom.md", "Projekty/Dom nad jeziorem.md"), 2);
+    assert_eq!(
+        store.follow_rename("Projekty/Dom.md", "Projekty/Dom nad jeziorem.md"),
+        2
+    );
     assert_eq!(store.count("Projekty/Dom.md"), 0);
     assert_eq!(store.count("Projekty/Dom nad jeziorem.md"), 2);
     assert_eq!(store.count("Inna.md"), 1);
@@ -187,7 +252,9 @@ fn a_taken_id_is_never_written_over() {
     let randoms = std::sync::Mutex::new(vec![7u32, 7, 7, 8]);
     store.set_random(move || randoms.lock().unwrap().remove(0));
     let now = at(2026, 11, 29, 10, 12, 0);
-    let a = store.add("a.md", "", "Żaneta", "pierwsza", "", now).unwrap();
+    let a = store
+        .add("a.md", "", "Żaneta", "pierwsza", "", now)
+        .unwrap();
     let b = store.add("a.md", "", "Żaneta", "druga", "", now).unwrap();
     assert_eq!(a.id, "20261129-101200-zaneta-aaah");
     assert_eq!(b.id, "20261129-101200-zaneta-aaai"); // 7 taken twice, then 8
@@ -196,10 +263,16 @@ fn a_taken_id_is_never_written_over() {
 
 #[test]
 fn a_failed_write_adds_nothing() {
-    let mut files = MemFiles::default();
-    files.fail_writes = true;
+    let files = MemFiles {
+        fail_writes: true,
+        ..Default::default()
+    };
     let mut store = CommentStore::new(files, TimeZone::UTC);
-    assert!(store.add("a.md", "", "Ola", "x", "", at(2026, 1, 1, 0, 0, 0)).is_none());
+    assert!(
+        store
+            .add("a.md", "", "Ola", "x", "", at(2026, 1, 1, 0, 0, 0))
+            .is_none()
+    );
     assert!(!store.set_resolved("nie-ma", true));
 }
 
@@ -224,8 +297,17 @@ fn set_resolved_keeps_unknown_keys_and_skips_a_needless_write() {
 #[test]
 fn the_folder_as_qdir_lists_it() {
     let mut files = MemFiles::default();
-    for (name, note) in [("b.md", "x.md"), ("a.md", "x.md"), (".ukryty.md", "x.md"), ("c.txt", "x.md"), ("D.MD", "x.md")] {
-        files.write_text(&format!(".brulion/comments/{name}"), &format!("---\nnote: {note}\n---\n"));
+    for (name, note) in [
+        ("b.md", "x.md"),
+        ("a.md", "x.md"),
+        (".ukryty.md", "x.md"),
+        ("c.txt", "x.md"),
+        ("D.MD", "x.md"),
+    ] {
+        files.write_text(
+            &format!(".brulion/comments/{name}"),
+            &format!("---\nnote: {note}\n---\n"),
+        );
     }
     let mut store = CommentStore::new(files, TimeZone::UTC);
     // "D.MD" matches "*.md" but its id names "D.md", which is not there; hidden and .txt are left out.
@@ -235,7 +317,11 @@ fn the_folder_as_qdir_lists_it() {
 
 #[test]
 fn created_as_qt_reads_and_writes_it() {
-    let c = parse_comment("a", "---\nnote: a.md\ncreated: 2026-11-29T10:12:05.9995+01:00\n---\n").unwrap();
+    let c = parse_comment(
+        "a",
+        "---\nnote: a.md\ncreated: 2026-11-29T10:12:05.9995+01:00\n---\n",
+    )
+    .unwrap();
     assert_eq!(c.created, Some(date(2026, 11, 29).at(10, 12, 6, 0)));
     assert_eq!(c.created_offset, Some(3600));
     assert!(serialize_comment(&c, "").contains("created: 2026-11-29T10:12:06\n"));
@@ -250,12 +336,40 @@ fn created_as_qt_reads_and_writes_it() {
 #[test]
 fn threads_order_by_instant_across_offsets() {
     // 10:30 at +02:00 is 08:30 UTC, before 09:00 local (UTC here): it starts the first thread.
-    let mut a = comment("a", "n.md", "", "", Some(at(2026, 6, 1, 9, 0, 0)), "", false, "");
-    let mut b = comment("b", "n.md", "", "", Some(at(2026, 6, 1, 10, 30, 0)), "", false, "");
+    let mut a = comment(
+        "a",
+        "n.md",
+        "",
+        "",
+        Some(at(2026, 6, 1, 9, 0, 0)),
+        "",
+        false,
+        "",
+    );
+    let mut b = comment(
+        "b",
+        "n.md",
+        "",
+        "",
+        Some(at(2026, 6, 1, 10, 30, 0)),
+        "",
+        false,
+        "",
+    );
     b.created_offset = Some(7200);
     a.created_offset = None;
     let c = comment("c", "n.md", "", "", None, "", false, ""); // no time: first of all
     let t = threads_of(vec![a, b, c], &TimeZone::UTC);
     let ids: Vec<&str> = t.iter().map(|t| t.first.id.as_str()).collect();
     assert_eq!(ids, ["c", "b", "a"]);
+}
+
+#[test]
+fn found_while_porting_quotes_come_back_escaped() {
+    // The C++ escapes `"` and `\` inside the quotes it writes but reads quotes back without
+    // undoing the escapes: such a value grows backslashes at each write (kept as the C++ has it).
+    let c = comment("a", "Plan.md", "", "\"Ania\"", None, "", false, "x\n");
+    let file = serialize_comment(&c, "");
+    assert!(file.contains("author: \"\\\"Ania\\\"\"\n"), "{file}");
+    assert_eq!(parse_comment("a", &file).unwrap().author, "\\\"Ania\\\"");
 }
