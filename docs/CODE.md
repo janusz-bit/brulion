@@ -709,6 +709,15 @@ who answers, the approvals, the agent's options — are one row that scrolls sid
 messages are the AI chat's (ChatView, docs/UI.md "AI chat"): their text is selected with the mouse
 and copied with Ctrl+C, on the phone through the message menu's "Select text".
 
+**Agenci opens where it was left** (the new look's rail button, Code mode chosen in any way):
+`AppController.agentsHome()` — the thread shown in Code mode last (`code/lastThread`, written by every
+route to a thread) while its page is there, else a new thread of the last project used
+(`code/lastProject`), else of the first project, Notes only when there is no project. The UX
+benchmark's round 1 found the rail's Agents landing on "Ask about your notes", the way to a project's
+thread a 16-px "+" (T3 Code opens "What should we build in pantry?"). The sidebar's main action says
+where a new thread goes: "New thread in pantry" (`CommandModel.newThreadProject()`), "New
+conversation" in Notes.
+
 **Setup scripts** (T3 Code's `runOnWorktreeCreate`): once a new thread's worktree is made
 (`createWorktree`, before its first message is sent), the project's scripts that run then start in
 the thread's terminal, in the worktree — those not waited for at once, those to wait for (`async:
@@ -740,7 +749,11 @@ at, message}: kept in the notebook's device state `code/checkpoints`, at most 30
 refs dropped), `lastCheckpoint(path)` the newest — CodeView gives the list to the panel as its
 `checkpoints` (turn N's own changes: checkpoint N against checkpoint N + 1, the newest against the
 working tree; "Revert this turn…" takes that turn out, "Revert to before turn N…" puts checkpoint N
-back). While the agent works the panel polls git every 2 s; each answer written refreshes it. The
+back). While the agent works the panel polls git every 2 s and looks again at once when one of the
+turn's tool calls ends (`ChatTurn.toolsDone`: an edit, a command — the UX benchmark's round 1 saw "No
+changes in this turn" beside "edited 1 file"); the latest turn with no change yet says "Turn in
+progress…" (`GitChangesPanel.turnRunning`), not that the turn changed nothing; each answer written
+refreshes it. The
 panel's review comments go into the thread's composer (`ChatView.addToComposer`); its Open in editor
 uses `Workspace.projects.openInEditor` for the file. "Edit from here" on a message of a thread
 offers to put the files back to the checkpoint of that message's turn (`checkpointOf(path, number)`: the page's message number → the

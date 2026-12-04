@@ -8780,6 +8780,91 @@ void checkCodeMode(QQuickWindow *window, AppController *app, const Check &check)
         focused->forceActiveFocus();
 }
 
+/// Code mode's frame in the new look (the UX benchmark's round 1, docs/UX-BENCHMARK.md): the thread
+/// and the Changes panel side by side — the composer, the strip under it and the messages end where
+/// the panel begins, also after a conversation about the notes (no panel) was shown first, as the
+/// panel then comes beside a view laid out wider —; a thread's row says how long ago in a few
+/// letters; the main action names the project a new thread goes to; Agenci opens the thread shown last.
+void checkCodeModeFrame(QQuickWindow *window, AppController *app, const Check &check)
+{
+    const auto named = [&](const QString &name) { return shownNamed(window->contentItem(), name); };
+    const QPointer<QQuickItem> focused = window->activeFocusItem();
+    AppSettings *settings = app->settings();
+    const bool oldLook = !settings->newLook();
+    const QString mode = settings->appMode();
+    const QVariant lastThread = settings->value(u"code/lastThread"_s);
+    settings->setNewLook(true);
+    QTemporaryDir dir;
+    const QString folder = dir.path() + u"/spiżarnia"_s;
+    QDir().mkpath(folder);
+    CodeProjects *projects = app->workspace()->projects();
+    const QString id = projects->add(folder);
+    check(!id.isEmpty(), "the frame's project is added");
+    const QString thread = u"AI/2026-11-26 Dodaj łyżki.md"_s;
+    app->workspace()->writeFile(thread, u"---\ntasks: ignore\npartner: nikt/rozmowa\nproject: "_s + id
+                                            + u"\n---\n- 🧑 Dodaj łyżki stołowe do przelicznika\n- 🤖 Gotowe.\n"_s);
+    settings->setAppMode(u"code"_s);
+    app->navigate({{u"view"_s, u"code"_s}, {u"new"_s, true}, {u"project"_s, projects->notesId()}});
+    check(waitFor([&] { return named(u"chatComposer"_s) != nullptr && named(u"codeRightPanel"_s) == nullptr; }),
+          "a conversation about the notes: the composer, no Changes panel");
+    settle(400); // (laid out and drawn as wide as it is there: the panel then comes beside it)
+    const auto sceneRect = [](QQuickItem *item) {
+        return item ? item->mapRectToScene(QRectF(0, 0, item->width(), item->height())) : QRectF();
+    };
+    // A new thread of the project (the same view, the panel coming beside it), then its thread.
+    for (const QVariantMap &route : {QVariantMap{{u"view"_s, u"code"_s}, {u"new"_s, true}, {u"project"_s, id}},
+                                     QVariantMap{{u"view"_s, u"code"_s}, {u"path"_s, thread}}}) {
+        app->navigate(route);
+        const bool isNew = route.contains(u"new"_s);
+        QQuickItem *panel = nullptr;
+        check(waitFor([&] { return (panel = named(u"codeRightPanel"_s)) != nullptr && panel->width() > 0; }),
+              isNew ? "a new thread of the project shows the Changes panel beside it"
+                    : "the project's thread shows the Changes panel beside it");
+        // (Once laid out and drawn: a layout that stays wide is wide after the frames, not before.)
+        settle(400);
+        for (const QString &name : {u"chatComposer"_s, u"chatContextStrip"_s, u"chatConversation"_s}) {
+            const QRectF r = sceneRect(named(name));
+            const QRectF edge = sceneRect(named(u"codeRightPanel"_s));
+            const bool beside = !r.isEmpty() && !edge.isEmpty() && r.right() <= edge.left() + 0.5;
+            if (!beside)
+                std::fprintf(stderr, "selftest: %s ends at %.1f, the Changes panel begins at %.1f\n", qPrintable(name),
+                             r.right(), edge.left());
+            check(beside, qPrintable(u"%1 ends where the Changes panel begins (%2)"_s.arg(name, isNew ? u"a new thread"_s
+                                                                                                    : u"a thread"_s)));
+        }
+    }
+    QQuickItem *age = nullptr;
+    check(waitFor([&] { return (age = named(u"codeThreadAge"_s)) != nullptr; }), "the thread's row is listed");
+    if (age) {
+        const QString text = age->property("text").toString();
+        check(!text.isEmpty() && text.size() <= 8 && !text.contains(u':'), "a thread's row says how long ago, short");
+    }
+    QQuickItem *newThread = named(u"codeNewConversation"_s);
+    check(newThread && newThread->property("text").toString().contains(u"spiżarnia"_s),
+          "the main action names the project a new thread starts in");
+    // Away to the notes and back to Agenci (the rail's button sets the mode): the thread shown last.
+    app->navigate({{u"view"_s, u"journals"_s}});
+    waitFor([&] { return settings->appMode() == u"notes"_s; });
+    settings->setAppMode(u"code"_s);
+    check(waitFor([&] {
+              return app->currentView() == u"code"_s && app->currentRoute().value(u"path"_s).toString() == thread;
+          }),
+          "Agenci opens the thread shown there last");
+    // Gone again.
+    settings->setAppMode(mode);
+    app->workspace()->chats()->remove(thread);
+    projects->remove(id);
+    settings->setValue(u"code/lastThread"_s, lastThread);
+    if (oldLook)
+        settings->setNewLook(false);
+    mouseMove(window, QPointF(1, 1));
+    app->goHome();
+    settle(300);
+    closeToolTipsWaitingForDeletion(window);
+    if (focused)
+        focused->forceActiveFocus();
+}
+
 /// A secret an agent asks for (docs/UI.md "AI chat" → "A secret the agent asks for"): its private
 /// card in the conversation — who asks and the label as plain text, the reason, the page's button, a
 /// masked field —, Show unmasks it, Send hands it over as an owner-only file (never into the page),
@@ -13724,6 +13809,8 @@ int runChecks(QQmlApplicationEngine *engine, AppController *app)
     // 3h-code. Code mode: a project, its thread, the header, the sidebar, the Changes panel, the file
     // picker and find in the thread.
     checkCodeMode(window, app, check);
+    if (window->width() >= 900)
+        checkCodeModeFrame(window, app, check);
     closeMenus(window);
     // 3h-ign. A page's tasks ignored from its menu, and back.
     checkIgnoreTasks(window, app, check);

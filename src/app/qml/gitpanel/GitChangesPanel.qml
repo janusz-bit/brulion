@@ -39,6 +39,9 @@ Item {
     property string checkpointLabel
     /// A refresh every so many ms while shown (0: on git's own changes and after actions only).
     property int pollInterval: 0
+    /// The thread's turn runs (CodeView): the latest turn with no change yet says it is in progress,
+    /// not that it changed nothing.
+    property bool turnRunning: false
     /// A quiet `git fetch` every so many ms (CodeGit.fetchInterval; 0 never).
     property int fetchInterval: 5 * 60 * 1000
     /// "turn" | "uncommitted" | "branch" | "commit" — the changes listed ("all" is "uncommitted").
@@ -981,12 +984,14 @@ Item {
                     visible: list.count === 0 && (panel.uncommitted ? repo.loaded
                                                   : repo.compareActive && repo.compareLoaded && repo.compareError === "")
                     compact: true
-                    iconName: "circle-check"
-                    title: panel.turnMode ? qsTr("No changes in this turn")
+                    iconName: panel.turnMode && panel.latestTurn && panel.turnRunning ? "hourglass" : "circle-check"
+                    title: panel.turnMode && panel.latestTurn && panel.turnRunning ? qsTr("Turn in progress…")
+                         : panel.turnMode ? qsTr("No changes in this turn")
                          : panel.source === "branch" ? qsTr("No changes on this branch")
                          : panel.source === "commit" ? qsTr("The commit changes no file")
                          : qsTr("No changes")
-                    description: panel.turnMode ? qsTr("The files are as they were before the turn.")
+                    description: panel.turnMode && panel.latestTurn && panel.turnRunning ? qsTr("The files the agent changes show here as it works.")
+                               : panel.turnMode ? qsTr("The files are as they were before the turn.")
                                : panel.source === "branch" ? qsTr("The branch has nothing that %1 does not have.").arg(panel.baseShown)
                                : panel.source === "commit" ? ""
                                : qsTr("The working tree matches the last commit.")

@@ -153,10 +153,13 @@ mode" → "Notes in Agenci".)
 * **One destination, one thread layout** (P1 "AI has no place"): the list (the tree's place on the
   desktop, the Agenci screen on the phone) — "Czeka na Ciebie" first (approvals, questions), then
   "Pracują" (running, on this device or steered on another), then the conversations and the
-  projects' threads by day; one primary "Nowa rozmowa" with the partner as a chip.
+  projects' threads by day; one primary "Nowa rozmowa" with the partner as a chip. (Changed
+  2026-12-04, the UX benchmark's round 1: this device's threads are listed once, in their project or
+  Notes, their state — working, asks, failed, unread — a mark on their own row, never again under
+  "Pracują" with a dated title; those two groups list the other devices' threads. The primary action
+  names where it starts: "Nowy wątek w pantry", "Nowa rozmowa" in Notes.)
 * **Your devices** (`Workspace.deviceThreads`, `activeThreads`): a thread on another device sits in
-  "Czeka na Ciebie" / "Pracują" with the others — what needs you first, whichever device it runs
-  on —, its device named in its meta line ("laptop · sklep · pracuje", in the UI's font: words are
+  "Czeka na Ciebie" / "Pracują" — what needs you first —, its device named in its meta line ("laptop · sklep · pracuje", in the UI's font: words are
   Inter, only a time or a count is mono). Below "Pracują" a section
   **Urządzenia**: one row per device (an icon by kind, its name, the connection — online, asleep,
   offline, the app closed — in words and a dot, its running and waiting counts), opening to its

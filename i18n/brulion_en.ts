@@ -702,7 +702,7 @@
 <context>
     <name>CodeSidebar</name>
     <message numerus="yes">
-        <location filename="../src/app/qml/code/CodeSidebar.qml" line="771"/>
+        <location filename="../src/app/qml/code/CodeSidebar.qml" line="782"/>
         <source>The worktree has uncommitted changes in %n file(s): deleting it loses them.</source>
         <translation>
             <numerusform>The worktree has uncommitted changes in %n file: deleting it loses them.</numerusform>
@@ -1038,7 +1038,7 @@
 <context>
     <name>GitChangesPanel</name>
     <message numerus="yes">
-        <location filename="../src/app/qml/gitpanel/GitChangesPanel.qml" line="800"/>
+        <location filename="../src/app/qml/gitpanel/GitChangesPanel.qml" line="803"/>
         <source>%n file(s) with conflicts: take a side, or edit them and mark them resolved.</source>
         <translation>
             <numerusform>%n file with conflicts: take a side, or edit them and mark them resolved.</numerusform>
@@ -1046,7 +1046,7 @@
         </translation>
     </message>
     <message numerus="yes">
-        <location filename="../src/app/qml/gitpanel/GitChangesPanel.qml" line="972"/>
+        <location filename="../src/app/qml/gitpanel/GitChangesPanel.qml" line="975"/>
         <source>and %n more file(s)</source>
         <translation>
             <numerusform>and %n more file</numerusform>
@@ -1054,7 +1054,7 @@
         </translation>
     </message>
     <message numerus="yes">
-        <location filename="../src/app/qml/gitpanel/GitChangesPanel.qml" line="1609"/>
+        <location filename="../src/app/qml/gitpanel/GitChangesPanel.qml" line="1614"/>
         <source>The files go back to how they were before the turn: the %n file(s) it changed are put back, files it added are deleted.</source>
         <translation>
             <numerusform>The files go back to how they were before the turn: the %n file it changed is put back, files it added are deleted.</numerusform>
@@ -2228,7 +2228,7 @@
     <name>ShellShareDialog</name>
     <message numerus="yes">
         <location filename="../src/app/qml/shell/ShellShareDialog.qml" line="35"/>
-        <location filename="../src/app/shell/shellselftest.cpp" line="10287"/>
+        <location filename="../src/app/shell/shellselftest.cpp" line="10371"/>
         <source>%n file(s) to save in the notebook</source>
         <translation>
             <numerusform>%n file to save in the notebook</numerusform>
@@ -3089,8 +3089,8 @@
         </translation>
     </message>
     <message numerus="yes">
-        <location filename="../src/app/shell/appcontroller.cpp" line="553"/>
-        <location filename="../src/app/shell/appcontroller.cpp" line="586"/>
+        <location filename="../src/app/shell/appcontroller.cpp" line="558"/>
+        <location filename="../src/app/shell/appcontroller.cpp" line="591"/>
         <source>%n day(s)</source>
         <comment>untouched for …</comment>
         <translation>
@@ -3099,7 +3099,7 @@
         </translation>
     </message>
     <message numerus="yes">
-        <location filename="../src/app/shell/appcontroller.cpp" line="555"/>
+        <location filename="../src/app/shell/appcontroller.cpp" line="560"/>
         <source>Archived %n conversation(s) untouched for %1</source>
         <translation>
             <numerusform>Archived %n conversation untouched for %1</numerusform>
@@ -3107,7 +3107,7 @@
         </translation>
     </message>
     <message numerus="yes">
-        <location filename="../src/app/shell/appcontroller.cpp" line="583"/>
+        <location filename="../src/app/shell/appcontroller.cpp" line="588"/>
         <source>Settled %n thread(s): the pull request was merged or closed</source>
         <translation>
             <numerusform>Settled %n thread: its pull request was merged or closed</numerusform>
@@ -3115,7 +3115,7 @@
         </translation>
     </message>
     <message numerus="yes">
-        <location filename="../src/app/shell/appcontroller.cpp" line="585"/>
+        <location filename="../src/app/shell/appcontroller.cpp" line="590"/>
         <source>Settled %n thread(s) untouched for %1</source>
         <translation>
             <numerusform>Settled %n thread untouched for %1</numerusform>
@@ -3248,7 +3248,7 @@
 <context>
     <name>brulion::shell::WorkspaceChats</name>
     <message numerus="yes">
-        <location filename="../src/app/shell/workspacechats.cpp" line="813"/>
+        <location filename="../src/app/shell/workspacechats.cpp" line="821"/>
         <source>%n file(s) put back as they were</source>
         <translation>
             <numerusform>%n file put back as it was</numerusform>
@@ -3256,7 +3256,7 @@
         </translation>
     </message>
     <message numerus="yes">
-        <location filename="../src/app/shell/workspacechats.cpp" line="814"/>
+        <location filename="../src/app/shell/workspacechats.cpp" line="822"/>
         <source>%n file(s) put back</source>
         <translation>
             <numerusform>%n file put back</numerusform>
@@ -3264,7 +3264,7 @@
         </translation>
     </message>
     <message numerus="yes">
-        <location filename="../src/app/shell/workspacechats.cpp" line="815"/>
+        <location filename="../src/app/shell/workspacechats.cpp" line="823"/>
         <source>%n changed since or not known before: left as they are (their history has them)</source>
         <translation>
             <numerusform>%n changed since or not known before: left as it is (its history has it)</numerusform>
@@ -3272,7 +3272,7 @@
         </translation>
     </message>
     <message numerus="yes">
-        <location filename="../src/app/shell/workspacechats.cpp" line="1346"/>
+        <location filename="../src/app/shell/workspacechats.cpp" line="1354"/>
         <source>The files are back as they were before that message (%n file(s) changed).</source>
         <translation>
             <numerusform>The files are back as they were before that message (%n file changed).</numerusform>
@@ -3280,7 +3280,7 @@
         </translation>
     </message>
     <message numerus="yes">
-        <location filename="../src/app/shell/workspacechats.cpp" line="2946"/>
+        <location filename="../src/app/shell/workspacechats.cpp" line="2954"/>
         <source>%n message(s) taken out of the conversation</source>
         <translation>
             <numerusform>%n message taken out of the conversation</numerusform>

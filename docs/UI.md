@@ -1481,8 +1481,12 @@ mode (`AppSettings.appMode`: "notes" | "code") switches on the rail's first butt
 `code` icon in Notes mode, `notebook-pen` in Code mode; "Code mode" / "Notes mode", in the drawer
 "Code" / "Notes"; in the new look none: Agenci, `railAgents`, after the views opens Code mode and
 is selected there, the views staying in both modes — one clicked in Code mode goes back to Notes
-mode; its panel is named Agents, its one main action New conversation, `codeNewConversation`: the
-palette's New thread — in Notes or a project, "Notes in Agenci" below), the palette's `mode.code` / `mode.notes` and Settings → AI → Code mode
+mode; Agenci opens where it was left — the thread shown there last, `code/lastThread`, while its page
+is there, else a new thread of the last project used or the first project (`AppController.agentsHome()`;
+a notes conversation only when there is no project or it was the last thread) —; its panel is named
+Agents, its one main action "New thread in <project>" — "New conversation" in Notes —,
+`codeNewConversation`: the palette's New thread, Ctrl+Shift+O on hover, where
+`CommandModel.newThreadProject()` says — in Notes or a project, "Notes in Agenci" below), the palette's `mode.code` / `mode.notes` and Settings → AI → Code mode
 (`codeSettings`: the mode `appModeSetting`, "Open in" `codePreferredEditorSetting` — the editors found,
 the custom command, the file manager —, the custom command `codeEditorSetting`, "New threads work"
 `codeNewThreadEnvSetting` (As t3.json says / Local / New worktree), the branch prefix
@@ -1521,7 +1525,10 @@ docs/CODE-TERMINAL.md "Drawn by Atrament"); shown where agents run).
   `circle-help` and "Approve" —, a spinner while it works, the alert and "Failed" in the danger colour, an
   accent dot while its answer is unread), the title (semibold unread or current), a pin, `terminal`
   while a program runs in its terminal (`codeThreadTerminalBusy`: TerminalRegistry.isBusy, T3 Code's
-  "Terminal process running"), `git-branch` for a worktree of its own (its branch in a tooltip), when; the current one selected; "⋯"
+  "Terminal process running"), `git-branch` for a worktree of its own (its branch in a tooltip), how
+long ago it changed, short and muted at the row's end (`codeThreadAge`: ChatListModel's `ageLabel` —
+"now", "5 min", "3 h", "2 d", "Nov 27"; the title keeps the room, the whole of it in a tooltip when
+cut); the current one selected; "⋯"
   `codeThreadMore` on hover, a right click / long press: Rename… (`codeThreadRename`: a dialog
   `codeRenameThreadDialog` / `codeRenameThreadField`), Regenerate title (`codeThreadRegenerateTitle`,
   while the AI of Settings → AI is set up: T3 Code's — WorkspaceChats.regenerateTitle, the
@@ -1544,7 +1551,7 @@ docs/CODE-TERMINAL.md "Drawn by Atrament"); shown where agents run).
   closing the dialog ("Hide" while it clones) leaves it running. Done while shown: `added(project)` —
   a new thread of it; hidden: a toast.
 * **CodeView** (`qml/code/CodeView.qml`, route `code`: `{}` a new thread of the last project used —
-  `code/lastProject` — or the first; `{new: true, project, env?}`; `{new: true, project, worktree, branch,
+  `code/lastProject` — or the first project (Notes only without one); `{new: true, project, env?}`; `{new: true, project, worktree, branch,
   pr?}` a new thread in that worktree (on that pull request); `{path}` a thread; `{addProject: true}` the
   folder picker; `{cloneRepository: true}` "Clone a repository…"): no project yet — an empty state
   (`codeEmpty`) with "Add a project…", "Clone a repository…" (`codeEmptyClone`) and, without an

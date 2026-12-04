@@ -360,7 +360,11 @@ a heading than below it.
   or capture field sits on the toolbar — one bar between text and keyboard, never two.
 - **Agents:** the chat and Code mode share one thread layout: the transcript at the reading
   measure on Ground, the composer at its foot on Layer 2, the changes panel (desktop) on the right
-  as the inspector's place, widened to 392 px for a Code thread so a diff's line fits.
+  as the inspector's place, widened to 392 px for a Code thread so a diff's line fits. The thread and
+  the panel sit **side by side, never over each other** (a split the user resizes, the panel folding
+  away with Ctrl+D): the transcript, the composer card and the strip under it are
+  `min(measure, the room left of the panel)` wide, centred in that room, and the panel's actions wrap
+  inside the panel (the UX benchmark's round 1: the panel lay over the send button and the branch).
 
 ## Elevation & Depth
 
@@ -455,7 +459,14 @@ where it applies selected, error (Crimson text + icon under the field), empty.
   handles and the system's copy bar on touch); **change cards** on Layer 2: what changed (old line
   struck through, the new one with its chips) with "Pokaż zmiany" and "Cofnij".
 - **Agent row** (tree's Agenci, Code mode's threads): spinner or state icon in violet, title, project
-  · state · files changed; waiting for you shows a violet "Czeka na Ciebie" chip.
+  · state · files changed; waiting for you shows a violet "Czeka na Ciebie" chip. **A project's
+  thread row** (one line, 32 px): its state mark in a 16-px slot before the title (spinner working,
+  `circle-help` asking, `list-checks` a plan, `circle-alert` failed, a coral dot unread; nothing when
+  done and read), the title taking every pixel it can, and at the end how long ago in label size, ink
+  faint — "teraz", "5 min", "3 godz.", "2 dni", "27 lis" — or the word that needs the user ("Zgoda?",
+  "Plan", "Błąd") in its state's colour; the whole title in a tooltip when cut. A thread is listed
+  once: this device's threads never repeat under "Pracują". (2026-12-04, the UX benchmark's round 1:
+  "today 11:28" and a dated duplicate cut the titles to "Explain the con…".)
 - **Menus and sheets:** Layer 3 (menus) / Layer 2 (sheets) with Float, rows as above; bottom sheets
   with a 28-px top radius and a grabber.
 - **Toasts:** Layer 4 capsule with Float above the pill / status bar, one action at most.
