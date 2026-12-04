@@ -39,6 +39,7 @@ pub mod notefind;
 pub mod picture;
 pub mod sourceinputrules;
 pub mod streamfind;
+pub mod suggestions;
 pub mod taskhelpers;
 pub mod undostack;
 pub mod utf16;
