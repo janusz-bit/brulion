@@ -4,7 +4,7 @@ use brulion_markdown::{ParsedNote, VaultConfig};
 
 /// Is `path` a canvas file by its name (".canvas", any case)?
 pub fn is_canvas_path(path: &str) -> bool {
-    path.len() >= 7 && path[path.len() - 7..].eq_ignore_ascii_case(".canvas")
+    path.len() >= 7 && path.as_bytes()[path.len() - 7..].eq_ignore_ascii_case(b".canvas")
 }
 
 /// The cards' text of a canvas file.
