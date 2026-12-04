@@ -162,7 +162,7 @@ fn to_bool(v: &Value) -> bool {
         Value::Int(n) => *n != 0,
         Value::Double(d) => *d != 0.0,
         Value::String(s) => !(s.is_empty() || s == "0" || eq_ignore_case(s, "false")),
-        Value::StringList(l) if l.len() == 1 => to_bool(&Value::String(l[0].clone())),
+        // Lists, maps and the rest do not convert: false.
         _ => false,
     }
 }
