@@ -125,6 +125,7 @@ struct Session {
     /// One cache per query and week start, kept across the dumps.
     std::map<std::pair<int, int>, std::unique_ptr<QueryCache>> caches;
     QList<std::optional<Query>> parsed;
+    int notified = 0; ///< changed() signals so far
 };
 
 QString queryResultText(const QueryResult &r)
@@ -149,6 +150,7 @@ QString dump(Session &s)
     VaultIndex &index = *s.index;
     const Probes &p = s.probes;
     QStringList out;
+    out.append(u"notified "_s + n(s.notified));
     out.append(u"version "_s + n(index.version()) + u" notes "_s + n(index.noteCount()) + u" journals "_s
                + n(index.journalCount()));
     const QList<VaultPath> all = index.paths();
@@ -323,6 +325,7 @@ QStringList runSession(const QString &script, int number)
 {
     Session s;
     s.index = std::make_unique<VaultIndex>();
+    QObject::connect(s.index.get(), &VaultIndex::changed, [&s] { ++s.notified; });
     QStringList hashes;
     quint64 base = 0;
     const QByteArray dir = qgetenv("ORACLE_DUMP");
@@ -360,6 +363,15 @@ QStringList runSession(const QString &script, int number)
             VaultConfig c = s.index->config();
             c.journalsFolder = f[1];
             s.index->setConfig(c);
+        } else if (op == u"CT") {
+            VaultConfig c = s.index->config();
+            c.defaultReminderTime = QTime::fromString(f[1], u"HH:mm"_s);
+            s.index->setConfig(c);
+        } else if (op == u"PX") {
+            // Prepared with another journals folder: parsed again on the merge.
+            VaultConfig other = s.index->config();
+            other.journalsFolder = f[3];
+            s.index->updatePrepared(VaultIndex::prepare(f[1], f[2], other));
         } else if (op == u"UP") {
             s.index->update(f[1], f[2]);
         } else if (op == u"RM") {
@@ -387,6 +399,8 @@ QStringList runSession(const QString &script, int number)
                     file.write(text);
             }
         }
+        // The event loop's turn after each operation: the coalesced changed() comes here.
+        QCoreApplication::processEvents();
     }
     return hashes;
 }

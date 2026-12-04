@@ -165,6 +165,8 @@ struct Session {
     index: VaultIndex,
     caches: BTreeMap<(usize, usize), QueryCache>,
     parsed: Vec<Option<Query>>,
+    /// Notifications so far (the C++'s changed() signals).
+    notified: usize,
 }
 
 fn query_type(t: QueryType) -> i32 {
@@ -208,6 +210,7 @@ fn dump(s: &mut Session) -> String {
     let index = &s.index;
     let p = &s.probes;
     let mut out: Vec<String> = Vec::new();
+    out.push(format!("notified {}", s.notified));
     out.push(format!(
         "version {} notes {} journals {}",
         index.version(),
@@ -527,6 +530,7 @@ fn run_session(script: &str) -> Vec<String> {
         index: VaultIndex::default(),
         caches: BTreeMap::new(),
         parsed: Vec::new(),
+        notified: 0,
     };
     let mut dumps = Vec::new();
     let mut base = 0u64;
@@ -570,11 +574,26 @@ fn run_session(script: &str) -> Vec<String> {
                 Links::Now
             }),
             "EB" => {
-                s.index.end_batch(if f[1] == "1" {
+                let now = s.index.end_batch(if f[1] == "1" {
                     Links::AtEnd
                 } else {
                     Links::Now
                 });
+                s.notified += usize::from(now);
+            }
+            "CT" => {
+                let mut c = s.index.config().clone();
+                let (h, m) = f[1].split_once(':').expect("HH:mm");
+                c.default_reminder_time =
+                    Time::new(h.parse().expect("hour"), m.parse().expect("minute"), 0, 0)
+                        .expect("time");
+                s.index.set_config(c);
+            }
+            "PX" => {
+                let mut other = s.index.config().clone();
+                other.journals_folder = f[3].to_owned();
+                s.index
+                    .update_prepared(VaultIndex::prepare(f[1], f[2], &other), None);
             }
             "RS" => base = s.index.reserve_sequence(f[1].parse().expect("count")),
             "PR" => {
@@ -585,6 +604,8 @@ fn run_session(script: &str) -> Vec<String> {
             "DU" => dumps.push(dump(&mut s)),
             other => panic!("unknown record {other}"),
         }
+        // The event loop's turn after each operation: the coalesced notification.
+        s.notified += usize::from(s.index.take_changed());
     }
     dumps
 }

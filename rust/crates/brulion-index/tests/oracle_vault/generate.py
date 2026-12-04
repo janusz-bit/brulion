@@ -9,7 +9,9 @@ of records (fields joined by U+001F, records by U+001E): probes first — QY que
 FR the note a probe is written in, PF suggestion prefix, SR search query, FO folder, ID block or
 task id, PV property-value prefix, MV a set of moves (from, to, from, to, …) — then operations: CF
 journals folder, UP update, RM remove, RN rename, BB/EB begin/end batch (1 = Links::AtEnd), RS
-reserve sequence numbers, PR update a note prepared elsewhere (sequence offset or "-"), DU dump.
+reserve sequence numbers, PR update a note prepared elsewhere (sequence offset or "-"), PX one
+prepared with another journals folder (parsed again on the merge), CT the default reminder time,
+DU dump.
 Each fixture line: the script as hex, a tab, the dumps' hashes joined by ','.
 
 The corpus (seeded): vaults of 5–60 notes in nested folders — Polish names, NFD and case variants,
@@ -22,6 +24,7 @@ import gzip
 import json
 import os
 import random
+import unicodedata
 import subprocess
 import sys
 
@@ -200,7 +203,7 @@ class Gen:
                 lines.append(indent + "- " + self.pick(["id:: ", "status:: ", "koszt:: "]) + self.pick(
                     self.ids + ["w toku", "7"]))
             elif x == 8:
-                lines.append(self.words(8))
+                lines.append(self.words(8 if self.chance(0.7) else 45))
             else:
                 lines.append(indent + "- " + self.words(self.r.randint(2, 8)))
         text = "\n".join(lines)
@@ -424,7 +427,14 @@ class Gen:
                     recs.append(("RN", p, q, c))
                 recs.append(("EB", end))
             elif x == 7:
-                recs.append(("CF", self.pick(["journals", "Dziennik", "journals", "pages/journals"])))
+                if self.chance(0.3):
+                    recs.append(("CT", self.pick(["08:15", "09:00", "21:45"])))
+                elif self.chance(0.3) and live:
+                    p = self.pick(live)
+                    notes[p] = self.note(p)
+                    recs.append(("PX", p, notes[p], self.pick(["Dziennik", "journals2"])))
+                else:
+                    recs.append(("CF", self.pick(["journals", "Dziennik", "journals", "pages/journals"])))
             elif x == 8 and attachments:
                 a = self.pick(attachments)
                 recs.append(("RM", a) if self.chance(0.5) else ("RN", a, self.pick(ATTACH), ""))
