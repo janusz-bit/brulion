@@ -7,6 +7,20 @@ brulion: document
 
 Hier findest du, was sich in jeder Version von Brulion geändert hat, die neueste zuerst. Die vollständigen Versionshinweise mit Downloads stehen auf GitHub: https://github.com/janusz-bit/brulion/releases
 
+## 0.37.0 — 4. Dezember 2026
+
+**Änderungen**
+- **Ein Agenten-Thread, dem man folgen kann** — während der Agent arbeitet, zeigt ein Block über seiner Antwort live die Arbeitszeit, seinen Plan als Checkliste und den laufenden Tool-Aufruf (die fertigen eingeklappt); danach bleibt eine leise Zeile „Arbeitszeit: N s“. Tool-Aufrufe sind standardmäßig in eine Zusammenfassungszeile eingeklappt. Esc hält den Agenten an.
+- **Freigaben in Worten** — die Karte nennt den Befehl und seine Beschreibung, das rohe JSON unter Details; antworten mit 1…9, Enter oder Esc.
+- **Gut lesbare Antworten** — in Inter, Codeblöcke mit Kopieren und Syntaxfarben (auch während die Antwort eintrifft), eingefärbte Diff-Zeilen, lange Zeilen seitlich scrollbar, Tabellen mit Linien, Dateipfade als Links.
+- **Der Rahmen des Code-Modus** — die Änderungen-Leiste neben dem Thread, nie darüber, aktualisiert während eines Zugs; Agenten öffnet den letzten Thread oder einen neuen in deinem Projekt; Thread-Zeilen mit ihrem Alter; der Cursor des Terminals bleibt sichtbar, und das mit Strg+J geöffnete Terminal übernimmt die Tastatur; die Benachrichtigung eines Agenten-Threads öffnet ihn im Code-Modus.
+- **Agenten mit deinen Notizen** — die Gespräche des KI-Chats stehen in Agenten unter Notizen.
+- **Tastatur** — die Befehlspalette versteht polnische und deutsche Wörter, stellt starke Treffer nach vorn und behält die Tastatur beim Start; Neue Seite aus der Palette legt „Unbenannt“ mit markiertem Titel an; Strg+J setzt den Cursor ans Ende von heute; Strg+/ zeigt die Tastenkürzel.
+- **Farbschema** — standardmäßig das des Systems (dunkel, wenn das System keines nennt); ein Sonne/Mond-Knopf in der Leiste wechselt es mit einer Überblendung.
+- **Suche und Editor** — Ergebnisse zeigen Tabellen als Zellen, heben die Wörter hervor, sagen „+N weitere in dieser Notiz“ und öffnen sich mit der Suchleiste; der Cursor landet nie hinter einer abschließenden `^id`; Rechtschreibung standardmäßig nur im bearbeiteten Block unterstrichen (Einstellungen → Editor → „Auf der ganzen Seite unterstreichen“), gar nicht in einer Notiz, deren Sprache kein Wörterbuch hat; keine Beschriftungen in Großbuchstaben.
+- **Einstellungen → KI** — claude.ai und ChatGPT, KI-Agenten und das Modell auf dem Gerät haben einen eigenen Tab. Der Schnellnotiz-Knopf ist aus der oberen Leiste und der Pille am Telefon verschwunden (die Schnellnotiz bleibt in der Palette, unter Strg+Umschalt+N, im Launcher und im Tray).
+- **Erweiterungen** — die Luau-API heißt jetzt `brulion`; `b` bleibt als alter Name und funktioniert weiter, neuer Code schreibt `brulion`. `brulion.app.settings()` hat kein `captureButton` mehr.
+
 ## 0.36.8 — 3. Dezember 2026
 
 **Änderungen**
