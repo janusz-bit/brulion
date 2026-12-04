@@ -2,7 +2,7 @@
 //! Vim). The engine's tests run on it; it is also the reference for what the editors' buffers do
 //! with plain text.
 
-use crate::chars::{floor_boundary, indentation_of};
+use crate::chars::{column_of_units, floor_boundary, indentation_of, units_before};
 use crate::{Anchor, Buffer, Mode, Position, Register, SelectionShape};
 
 #[derive(Debug, Clone)]
@@ -334,7 +334,12 @@ impl Buffer for TextBuffer {
         };
         self.lines = s.after.clone();
         self.ids = s.ids_after.clone();
-        let cursor = s.cursor_before;
+        // The caret where the change was: its column (taken before it) in UTF-16 units, as the C++
+        // TextBuffer keeps it, on the text after it.
+        let mut cursor = s.cursor_before;
+        if let (Some(before), Some(after)) = (s.before.get(cursor.line), s.after.get(cursor.line)) {
+            cursor.column = column_of_units(after, units_before(before, cursor.column));
+        }
         self.undo.push(s);
         self.set_cursor(cursor);
         true
@@ -365,9 +370,11 @@ impl Buffer for TextBuffer {
     }
 
     /// Marks follow their lines (a line removed: gone), as the editors' buffers do.
+    /// (The column kept in UTF-16 units, as the C++ TextBuffer keeps it: on a line that changed
+    /// since, the same characters.)
     fn anchor(&self, p: Position) -> Anchor {
         match self.ids.get(p.line) {
-            Some(&id) => Anchor([id, p.column as u64, 1]),
+            Some(&id) => Anchor([id, units_before(&self.lines[p.line], p.column) as u64, 1]),
             None => Anchor([p.line as u64, p.column as u64, 0]),
         }
     }
@@ -379,10 +386,9 @@ impl Buffer for TextBuffer {
             return Some(Position::new(line, column as usize));
         }
         let line = self.ids.iter().position(|&i| i == id)?;
-        let s = &self.lines[line];
         Some(Position::new(
             line,
-            floor_boundary(s, (column as usize).min(s.len())),
+            column_of_units(&self.lines[line], column as usize),
         ))
     }
 }

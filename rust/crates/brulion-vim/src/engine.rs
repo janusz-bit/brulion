@@ -86,7 +86,7 @@ pub(crate) struct BlockInsert {
     pub column: usize,
     /// $A: at each line's end.
     pub to_end: bool,
-    /// Where Esc leaves the caret (I, A: the block's start).
+    /// Where Esc leaves the caret (I, A: the block's start), its column in UTF-16 units.
     pub caret: Option<Position>,
 }
 
@@ -103,6 +103,8 @@ pub struct Engine {
     /// After $: the end of every line.
     pub(crate) want_end: bool,
     pub(crate) visual_anchor: Position,
+    /// '< and '> (their columns in UTF-16 units, as the C++ engine keeps them: on a line that
+    /// changed since, the same characters).
     pub(crate) last_visual_start: Position,
     pub(crate) last_visual_end: Position,
     pub(crate) last_visual_lines: bool,
@@ -110,6 +112,9 @@ pub struct Engine {
     pub(crate) has_last_visual: bool,
     // The insert in progress.
     pub(crate) insert_start: Position,
+    /// The insert's start column in UTF-16 units, as the C++ engine keeps it: a Backspace over
+    /// the text before it changes its bytes, not its place in units.
+    pub(crate) insert_start_units: usize,
     pub(crate) insert_count: usize,
     /// The change it belongs to is recorded at Esc.
     pub(crate) insert_records: bool,
@@ -221,6 +226,7 @@ impl Engine {
             last_visual_block: false,
             has_last_visual: false,
             insert_start: Position::default(),
+            insert_start_units: 0,
             insert_count: 1,
             insert_records: false,
             insert_command: Command::default(),
@@ -538,8 +544,17 @@ impl Ctx<'_> {
     }
 
     /// The byte column of line `line` at `units` UTF-16 units (a wanted column).
+    /// A UTF-16 column inside a surrogate pair gives a byte inside that character (not a
+    /// boundary), as the C++ engine's column stands inside the pair: clamp_normal() then moves
+    /// back over the whole character and the ZWJ sequence it ends, as the C++ clampNormal() does.
     pub(crate) fn column_of_want(&self, line: usize, units: usize) -> usize {
-        column_of_units(&self.line_text(line), units)
+        let s = self.line_text(line);
+        let start = column_of_units(&s, units);
+        if start < s.len() && units_before(&s, start) < units {
+            start + 1
+        } else {
+            start
+        }
     }
 
     pub(crate) fn move_to(&mut self, p: Position, keep_want: bool) {
@@ -593,6 +608,7 @@ impl Ctx<'_> {
             } else {
                 self.last_visual_end
             };
+            p.column = self.column_of_want(p.line.min(self.last_line()), p.column);
             if self.last_visual_lines {
                 p.column = if name == '<' {
                     0
@@ -1282,6 +1298,8 @@ impl Ctx<'_> {
         visual: bool,
     ) {
         let cur = self.b.cursor();
+        // (In UTF-16 units: a case change can change the bytes of the characters before it.)
+        let cur_units = self.units_at(cur);
         match op {
             "y" => {
                 self.yank_range(range, reg, false);
@@ -1353,7 +1371,13 @@ impl Ctx<'_> {
                 let p = if range.linewise {
                     self.clamp_normal(Position::new(
                         range.from.line,
-                        if visual { 0 } else { cur.column },
+                        // (the caret's column on another line: in UTF-16 units, as the C++ engine
+                        // carries it)
+                        if visual {
+                            0
+                        } else {
+                            self.column_of_want(range.from.line, cur_units)
+                        },
                     ))
                 } else {
                     self.clamp_normal(range.from)
@@ -1367,6 +1391,7 @@ impl Ctx<'_> {
     pub(crate) fn enter_insert(&mut self, at: Position, how: &str) {
         self.begin_change();
         self.e.insert_start = at;
+        self.e.insert_start_units = self.units_at(at);
         self.b.set_cursor(at);
         self.e.replaced.clear();
         self.set_mode(if how == "R" {
@@ -1430,8 +1455,13 @@ impl Ctx<'_> {
     pub(crate) fn finish_insert(&mut self) {
         let replace_mode = self.mode == Mode::Replace;
         let mut end = self.b.cursor();
-        let inserted = if end > self.insert_start {
-            self.text_of(self.insert_start, end)
+        let line = self.insert_start.line;
+        let start = Position::new(
+            line,
+            column_of_units(&self.line_text(line), self.insert_start_units),
+        );
+        let inserted = if end > start {
+            self.text_of(start, end)
         } else {
             String::new()
         };
@@ -1458,7 +1488,7 @@ impl Ctx<'_> {
             self.b.set_cursor(end);
         }
         if self.block_insert.active {
-            let (start, cur) = (self.insert_start, self.b.cursor());
+            let cur = self.b.cursor();
             self.finish_block_insert(start, cur);
         }
         self.e.insert_count = 1;
@@ -1492,7 +1522,12 @@ impl Ctx<'_> {
         if c.column > 0 {
             c = self.prev_char(c);
         }
-        let p = self.clamp_normal(self.block_insert.caret.unwrap_or(c));
+        // (The block's caret was kept in UTF-16 units.)
+        let caret = self
+            .block_insert
+            .caret
+            .map(|p| Position::new(p.line, column_of_units(&self.line_text(p.line), p.column)));
+        let p = self.clamp_normal(caret.unwrap_or(c));
         self.b.set_cursor(p);
         self.e.block_insert = BlockInsert::default();
         let cur = self.b.cursor();
@@ -1898,7 +1933,7 @@ impl Ctx<'_> {
                 to.column = if self.want_end {
                     floor_boundary(&s, s.len().saturating_sub(1))
                 } else {
-                    column_of_units(&s, self.want)
+                    self.column_of_want(to.line, self.want)
                         .min(floor_boundary(&s, s.len().saturating_sub(1)))
                 };
                 self.move_to(to, true);
@@ -2100,9 +2135,10 @@ impl Ctx<'_> {
             if !self.has_last_visual {
                 return;
             }
+            let line = self.last_visual_start.line.min(self.last_line());
             self.e.visual_anchor = Position::new(
-                self.last_visual_start.line.min(self.last_line()),
-                self.last_visual_start.column,
+                line,
+                column_of_units(&self.line_text(line), self.last_visual_start.column),
             );
             self.set_mode(if self.last_visual_block {
                 Mode::VisualBlock
@@ -2111,10 +2147,8 @@ impl Ctx<'_> {
             } else {
                 Mode::Visual
             });
-            let to = Position::new(
-                self.last_visual_end.line.min(self.last_line()),
-                self.last_visual_end.column,
-            );
+            let line = self.last_visual_end.line.min(self.last_line());
+            let to = Position::new(line, self.column_of_want(line, self.last_visual_end.column));
             self.move_to(to, true);
         } else if k == "m" {
             if let Some(name) = cmd.arg.chars().next() {
@@ -2206,7 +2240,7 @@ impl Ctx<'_> {
                 to.column = if self.want_end {
                     s.len()
                 } else {
-                    column_of_units(&s, self.want)
+                    self.column_of_want(to.line, self.want)
                         .min(floor_boundary(&s, s.len().saturating_sub(1)))
                 };
                 if self.want_end {
@@ -2303,8 +2337,8 @@ impl Ctx<'_> {
         // An operator or a command over the selection.
         let a = self.visual_anchor.min(cur);
         let b = self.visual_anchor.max(cur);
-        self.e.last_visual_start = a;
-        self.e.last_visual_end = b;
+        self.e.last_visual_start = Position::new(a.line, self.units_at(a));
+        self.e.last_visual_end = Position::new(b.line, self.units_at(b));
         self.e.last_visual_lines = lines;
         self.e.last_visual_block = false;
         self.e.has_last_visual = true;
@@ -2407,7 +2441,8 @@ impl Ctx<'_> {
             if op == "y" {
                 self.yank_range(&r, cmd.reg, false);
                 let p = self.clamp_normal(if r.linewise {
-                    Position::new(a.line, a.column.min(cur.column))
+                    let units = self.units_at(a).min(self.units_at(cur));
+                    Position::new(a.line, self.column_of_want(a.line, units))
                 } else {
                     a
                 });
@@ -2448,6 +2483,9 @@ impl Ctx<'_> {
             let p = self.clamp_normal(a);
             self.move_to(p, false);
         } else if k == "r" {
+            // (The caret's column in UTF-16 units: the characters before it on a linewise
+            // selection change their length in bytes.)
+            let a_units = self.units_at(a);
             self.begin_change();
             let after_b = self.after_char(b).column;
             for l in (a.line..=b.line).rev() {
@@ -2478,7 +2516,7 @@ impl Ctx<'_> {
                 );
             }
             self.end_change();
-            let p = self.clamp_normal(a);
+            let p = self.clamp_normal(Position::new(a.line, self.column_of_want(a.line, a_units)));
             self.move_to(p, false);
         } else if k == "p" || k == "P" {
             let keep = self.s.get(cmd.reg);

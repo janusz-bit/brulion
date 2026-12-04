@@ -121,8 +121,12 @@ impl Ctx<'_> {
 
     /// '< '> and gv's mode: the selection being left.
     pub(crate) fn remember_visual(&mut self, cursor: Position) {
-        self.e.last_visual_start = self.visual_anchor.min(cursor);
-        self.e.last_visual_end = self.visual_anchor.max(cursor);
+        let (start, end) = (
+            self.visual_anchor.min(cursor),
+            self.visual_anchor.max(cursor),
+        );
+        self.e.last_visual_start = Position::new(start.line, self.units_at(start));
+        self.e.last_visual_end = Position::new(end.line, self.units_at(end));
         self.e.last_visual_lines = self.mode == Mode::VisualLine;
         self.e.last_visual_block = self.mode == Mode::VisualBlock;
         self.e.has_last_visual = true;
@@ -149,6 +153,8 @@ impl Ctx<'_> {
         self.set_mode(Mode::Normal);
         // From the block's start, so that its undo comes back there (Vim's).
         let start = Position::new(block.top, self.column_of_virtual(block.top, block.left));
+        // (In UTF-16 units: a shift or a case change can change the bytes before it.)
+        let start_units = self.units_at(start);
         let p = self.clamp_normal(start);
         self.b.set_cursor(p);
         let to_start = match handler {
@@ -224,7 +230,10 @@ impl Ctx<'_> {
             Handler::Put => self.block_put(&block, cmd),
         };
         if to_start {
-            let p = self.clamp_normal(start);
+            let p = self.clamp_normal(Position::new(
+                block.top,
+                self.column_of_want(block.top, start_units),
+            ));
             self.move_to(p, false);
             if k != "y" && k != "Y" && !self.repeating {
                 self.s.last_change = block_change(cmd, &block);
@@ -411,10 +420,8 @@ impl Ctx<'_> {
         self.e.block_insert.column = column;
         self.e.block_insert.to_end = append && block.to_end;
         if !change {
-            self.e.block_insert.caret = Some(Position::new(
-                block.top,
-                self.column_of_virtual(block.top, block.left),
-            ));
+            let caret = Position::new(block.top, self.column_of_virtual(block.top, block.left));
+            self.e.block_insert.caret = Some(Position::new(block.top, self.units_at(caret)));
         }
         let start = self.block_insert_start(block, append, column);
         self.enter_insert(start, "i");
