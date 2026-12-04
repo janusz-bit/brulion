@@ -2,9 +2,10 @@
 //! notes — whole words (Unicode boundaries), case-insensitive, never inside code, links, URLs, tags
 //! or frontmatter.
 //!
-//! The C++ masks a character with one space per UTF-16 unit, this module with one per byte (the
-//! offsets stay the text's); a name matches across any run of white space, so the count of
-//! spaces changes no match. The patterns are `regex`'s (Unicode `\s`, simple case folding: what
+//! The note is masked one space per byte (the offsets stay the text's); the line a mention is
+//! looked for in is masked one space per UTF-16 unit, as the C++ masks it, so on a line whose NFC
+//! form differs (NFD text) the match's place — and the excerpt cut around it — is the C++'s (found
+//! by the vault oracle). The patterns are `regex`'s (Unicode `\s`, simple case folding: what
 //! PCRE2 does with `UCP` and `CASELESS`).
 
 use std::collections::HashSet;
