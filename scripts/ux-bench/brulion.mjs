@@ -512,7 +512,8 @@ S.phone = (sc) => withApp(sc, {}, async (app, rec) => {
   u.key('Escape');
   u.click('Search in the bottom bar', { text: 'Search', exact: true });
   app.idle();
-  if (app.state().focusedItem?.type !== 'BTextField') {
+  // (The field is a BSearchField holding a BTextField: either may report the focus.)
+  if (!/^B(Text|Search)Field$/.test(app.state().focusedItem?.type ?? '')) {
     rec.note('Search opens without the keyboard in its field: one more tap');
     u.click('the search field', { type: 'BTextField' });
   }

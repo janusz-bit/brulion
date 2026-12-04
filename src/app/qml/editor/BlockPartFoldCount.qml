@@ -14,12 +14,29 @@ Item {
     final property BlockDelegate block: BlockViews.ancestor(count, 2) as BlockDelegate
     /// BlockDelegate's text (the Loader's `textContent`), where the count follows its end.
     property BlockText text
-    readonly property real endX: count.text !== null ? count.text.endX : -1
-    readonly property bool known: count.endX >= 0
+    /// Where the text ends (BlockText.measureEnd), measured again when the text changes size or content.
+    readonly property bool known: count.text !== null && count.text.endX >= 0
+    function place(): void {
+        if (count.text !== null)
+            count.text.measureEnd()
+    }
+    onTextChanged: placeLater.restart()
+    Connections {
+        target: count.text
+        function onWidthChanged(): void { placeLater.restart() }
+        function onImplicitHeightChanged(): void { placeLater.restart() }
+        function onShownHtmlChanged(): void { placeLater.restart() }
+        function onTextItemChanged(): void { placeLater.restart() }
+    }
+    // (After the text's layout: a TextEdit lays out when it is next polished.)
+    Later {
+        id: placeLater
+        onTriggered: count.place()
+    }
     readonly property string names: qsTranslate("BlockDelegate", "%n hidden block(s)", "", count.block.hiddenCount)
 
     // (Not known: at the end of the text's column, on its first line.)
-    x: count.text === null ? 0 : count.text.x + (count.known ? count.endX : count.text.width) + Theme.space1
+    x: count.text === null ? 0 : count.text.x + (count.known ? count.text.endX : count.text.width) + Theme.space1
     y: count.text === null ? 0 : count.text.y + (count.known ? count.text.endY : 0)
     width: label.implicitWidth + 2 * Theme.space1
     height: count.text !== null && count.text.lineHeightPx > 0 ? count.text.lineHeightPx : label.implicitHeight

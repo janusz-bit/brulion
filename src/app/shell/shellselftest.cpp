@@ -5860,11 +5860,13 @@ void checkFindAndReplace(QQuickWindow *window, AppController *app, const Check &
     };
     QMetaObject::invokeMethod(controller, "toggleFold", Q_ARG(int, 0)); // the second block hidden
     // The folded block says what it hides: "· 1" after its text (the UX benchmark's round 3).
+    // (Right after the short text "pierwszy żółw", not at the far end of its line.)
     check(waitFor([&] {
               QQuickItem *count = named(u"foldCount"_s);
-              return count && count->property("text").toString() == u"· 1"_s;
+              return count && count->property("text").toString() == u"· 1"_s
+                     && count->mapToScene(QPointF(0, 0)).x() < editor->mapToScene(QPointF(editor->width() * 0.6, 0)).x();
           }),
-          "the folded block counts what it hides after its text: · 1");
+          "the folded block counts what it hides right after its text: · 1");
 
     // Ctrl+F opens the bar, the query goes to the nearest match; focus stays in the field.
     shortcut(Qt::Key_F);

@@ -215,8 +215,9 @@ artefacts, kept here so later drivers avoid them:
 * **Steps the app made unnecessary (round 4, stream D2).** Settings open on Appearance (the section
   shown last; at first Appearance, not General): `settings` clicks "Appearance" only when "Text
   size" is not on screen, noting "Settings open on Appearance" otherwise (2 steps, was 3). The
-  phone's Search takes the keyboard when it opens empty: `phone` already skipped the field's tap
-  when it has the focus (8 steps, was 9). The `keyboard` scenario's "Milk" and "Bread" now become
+  phone's Search takes the keyboard when it opens empty: `phone` skips the field's tap when the
+  field has the focus — the check now takes the `BSearchField` itself as the field (it looked for a
+  `BTextField` only and would have counted the tap anyway; 8 steps, was 9). The `keyboard` scenario's "Milk" and "Bread" now become
   bullets by themselves (the sample notebook's new pages are outlines): its keys stay the same.
 * **Round 3: none found.** Every Brulion run (all variants) ended "ok" and every shot showed the
   state its step names; one judge's claim (a dim red line in the terminal) was measured against the
