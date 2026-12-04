@@ -130,11 +130,22 @@ pub fn regex_alternation<S: AsRef<str>>(words: &[S]) -> String {
 /// A regex with Unicode `\s`, `\w`, `\b`, `\d` (the C++'s `QRegularExpression` with
 /// `UseUnicodePropertiesOption`), look-arounds and back-references: [`fancy_regex`].
 ///
+/// fancy-regex counts the steps of its backtracking machine over a whole search (every start
+/// position), and gives up after a million by default — a pattern starting with a look-behind
+/// gives up on a note of some tens of thousands of characters. The limit is raised to a billion
+/// steps here: the patterns are kept linear (as the C++'s are under PCRE2), so the limit only
+/// guards against a mistake.
+///
 /// # Panics
 ///
 /// On an invalid pattern — a programming error (the C++ asserts), caught by the tests of every
 /// pattern.
 pub fn unicode_regex(pattern: &str) -> fancy_regex::Regex {
-    fancy_regex::Regex::new(pattern)
+    fancy_regex::RegexBuilder::new(pattern)
+        .backtrack_limit(BACKTRACK_LIMIT)
+        .build()
         .unwrap_or_else(|e| panic!("brulion_text::unicode_regex: {e}: {pattern}"))
 }
+
+/// The backtracking steps a [`unicode_regex`] may take over one search.
+pub const BACKTRACK_LIMIT: usize = 1_000_000_000;

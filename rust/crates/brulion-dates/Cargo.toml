@@ -1,0 +1,22 @@
+[package]
+name = "brulion-dates"
+description = "Brulion's dates (src/core/dates): local wall-clock dates, natural-language dates in Polish, English and German, recurrence rules, query date expressions, human formats"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+brulion-text.workspace = true
+brulion-util.workspace = true
+fancy-regex.workspace = true
+jiff.workspace = true
+
+[dev-dependencies]
+brulion-text-offsets = { path = "../brulion-text-offsets" }
+jiff = { workspace = true, features = ["tzdb-bundle-always"] }
+proptest.workspace = true
+
+[lints]
+workspace = true

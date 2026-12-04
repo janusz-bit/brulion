@@ -1,0 +1,7 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc a4e8e5ec7587fe3c5f6f84bd06d6d3c94882d31aff741fc5c14344849ca2042e # shrinks to rule = RecurrenceRule { freq: Week, interval: 1, weekdays: [], month_day: None, last_day_of_month: false, weekdays_only: true, when_done: false }

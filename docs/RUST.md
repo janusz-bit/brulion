@@ -314,6 +314,7 @@ test and listed in the crate's documentation.
 |---|---|---|---|
 | `brulion-util` | `util`: paths, strings, unicode, colors | 25/25 of tst_paths, tst_unicode, tst_strings, tst_colors (tst_pictureheader, tst_pixels: not yet) | lone surrogates cannot reach Rust; `cut_length` returns a byte offset; Unicode tables of the Rust crates (16/17) |
 | `brulion-text` | `text`: folding, find, words, lines, names, hashing, decoding | 36/36 (tst_text 29, tst_text_find 7) | byte offsets (R5); regexes are `fancy-regex` (`$` without PCRE's final-newline match); Qt's UTF-16 decoder keeps a lone surrogate (here U+FFFD) |
+| `brulion-dates` | `dates`: calendar (`local.h`, `DateSpec`), names, languages, natural-language dates (Polish, English, German), recurrence, query expressions, formats | 107/107 (tst_dates 32, tst_dates_natural 47, tst_dates_recurrence 28) + proptests | `jiff` dates are always valid (the C++'s invalid `QDate` is `None`); `now` is a `Now` (wall-clock date-time + zone), not a `ZonedDateTime` (jiff's instants end hours before year 10000); byte offsets; no rule with an unknown frequency |
 
 ## Rules while the move runs
 
