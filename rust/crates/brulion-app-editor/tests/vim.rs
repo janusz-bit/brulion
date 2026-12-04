@@ -1362,3 +1362,62 @@ fn normal_mode_key_cost() {
         "insert mode must cost typing nothing"
     );
 }
+
+// --- Differences from the C++ (the session is given its controller per call) ------------------
+
+/// A call with another controller is the C++'s setController(): normal mode, the other page's
+/// lines (an insert in progress on the old page ends there without joining its steps: that page
+/// is not given).
+#[test]
+fn another_controller_is_set_controller() {
+    let mut a = Editor::with_path("- pierwsza żółw\n", "A.md");
+    let mut b = Editor::with_path("- druga\n", "B.md");
+    a.at(0, 0);
+    b.at(0, 0);
+    a.run("i");
+    assert_eq!(a.vim.mode(), "insert");
+    a.vim.take_events();
+    // a's session now gets b's page.
+    a.vim.keys(&mut b.page, "x");
+    assert!(a.vim.take_events().contains(&VimEvent::ControllerChanged));
+    assert_eq!(a.vim.mode(), "normal");
+    assert_eq!(b.text(), "- ruga\n");
+    assert_eq!(a.text(), "- pierwsza żółw\n");
+}
+
+/// Another page in the same controller (pathChanged): normal mode, no marks of the last page.
+#[test]
+fn another_page_forgets_marks() {
+    let mut e = Editor::new("- ala\n- kot\n");
+    e.host.set_file("Inna.md", "- pies\n- żółw\n");
+    e.at(1, 0);
+    e.run("ma");
+    e.page.set_path("Inna.md");
+    e.at(0, 0);
+    e.run("'a");
+    assert_eq!(e.vim.message(), "Mark not set: a");
+    assert_eq!(e.caret(), "0:0");
+}
+
+/// A selection made with the mouse: `to` is a byte offset after the last selected character (the
+/// C++'s `to - 1` is the last UTF-16 unit; here the start of the character before `to`).
+#[test]
+fn adopted_selection_ends_after_a_character() {
+    let mut e = Editor::new("- a😀b żółw\n");
+    e.at(0, 0);
+    // "😀b" selected: bytes [1, 6).
+    e.vim
+        .adopt_text_selection(&mut e.page, 0, 1, 1 + "😀b".len());
+    assert_eq!(e.vim.mode(), "visual");
+    e.run("d");
+    assert_eq!(e.text(), "- a żółw\n");
+    // In source mode: text positions.
+    let mut s = Editor::new("a\n");
+    s.page.set_source_mode(true);
+    let edit = s.attach_source("x ąę😀 y");
+    s.vim
+        .adopt_source_selection(&mut s.page, 2, 2 + "ąę😀".len());
+    assert_eq!(s.vim.mode(), "visual");
+    s.vim.keys(&mut s.page, "d");
+    assert_eq!(edit.borrow().text(), "x  y");
+}

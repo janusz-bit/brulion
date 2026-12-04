@@ -18,7 +18,10 @@ use brulion_vim::Shared;
 const F: char = '\u{1f}';
 
 fn hex_decode(s: &str) -> String {
-    let bytes: Vec<u8> = (0..s.len()).step_by(2).map(|i| u8::from_str_radix(&s[i..i + 2], 16).unwrap()).collect();
+    let bytes: Vec<u8> = (0..s.len())
+        .step_by(2)
+        .map(|i| u8::from_str_radix(&s[i..i + 2], 16).unwrap())
+        .collect();
     String::from_utf8(bytes).expect("UTF-8")
 }
 
@@ -63,8 +66,10 @@ fn run(script: &str) -> Vec<String> {
     let mut steps = Vec::new();
     for token in f[3].split('\u{1d}').filter(|t| !t.is_empty()) {
         vim.keys(&mut page, token);
-        let selected: Vec<String> =
-            (0..page.blocks().count()).filter(|&r| page.blocks().is_row_selected(r)).map(|r| r.to_string()).collect();
+        let selected: Vec<String> = (0..page.blocks().count())
+            .filter(|&r| page.blocks().is_row_selected(r))
+            .map(|r| r.to_string())
+            .collect();
         let caret = if page.editing_row() < 0 {
             "-".to_owned()
         } else {
@@ -100,7 +105,10 @@ fn vim_scripts_match_the_cpp() {
         let line = line.unwrap();
         let (script, answer) = line.split_once('\t').unwrap();
         let script = hex_decode(script);
-        let want: Vec<String> = hex_decode(answer).split('\u{1e}').map(str::to_owned).collect();
+        let want: Vec<String> = hex_decode(answer)
+            .split('\u{1e}')
+            .map(str::to_owned)
+            .collect();
         let got = run(&script);
         scripts += 1;
         steps += want.len();
@@ -115,11 +123,19 @@ fn vim_scripts_match_the_cpp() {
             ));
         }
     }
-    eprintln!("{scripts} scripts, {steps} steps, {} differences", differences.len());
+    eprintln!(
+        "{scripts} scripts, {steps} steps, {} differences",
+        differences.len()
+    );
     assert!(
         differences.is_empty(),
         "{} of {scripts} scripts differ:\n{}",
         differences.len(),
-        differences.iter().take(12).cloned().collect::<Vec<_>>().join("\n")
+        differences
+            .iter()
+            .take(12)
+            .cloned()
+            .collect::<Vec<_>>()
+            .join("\n")
     );
 }
