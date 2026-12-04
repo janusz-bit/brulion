@@ -1128,8 +1128,10 @@ impl EditorHost for FakeEditorHost {
         self.embeddable_views.borrow().clone()
     }
 
-    fn template_variable(&self, extension: &str, name: &str, _arguments: &str, _context: &ValueMap) -> Option<String> {
-        self.variables.borrow().get(&format!("{extension}/{name}")).cloned()
+    /// The text set for the variable, `{args}` and `{date}` (the context's) filled in.
+    fn template_variable(&self, extension: &str, name: &str, arguments: &str, context: &ValueMap) -> Option<String> {
+        let text = self.variables.borrow().get(&format!("{extension}/{name}")).cloned()?;
+        Some(text.replace("{args}", arguments).replace("{date}", &crate::host::map_str(context, "date")))
     }
 
     fn input_rules(&self) -> Vec<InputRule> {
