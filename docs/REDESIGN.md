@@ -181,6 +181,21 @@ mode" → "Notes in Agenci".)
   who answers and its model (the model chooser: agents on the left, models by provider with a search
   — OpenCode's many), the approvals and options, attach, mic and send; under it Local / worktree and
   the branch.
+* **The agent's thread after UX round 1** (2026-12-04, docs/UX-BENCHMARK.md gaps 2 and 4; the judges
+  scored T3 Code's thread higher on aesthetics, consistency, hierarchy and density): while a turn
+  runs, a **progress block** above the answer being written — "Working for 12 s", the plan as a live
+  checklist ("Plan: 1 of 3 done", the step in progress bold with a coral ring), the finished calls
+  folded into the summary line and the running call open with its output's last lines — which stays
+  in the same place as the quiet "Worked for 17 s · …" line once it answered, so nothing jumps; the
+  **approval card** says what the agent wants in a sentence ("Bench Agent wants to run a command"),
+  its reason, the command on one monospace line, other values as name–value rows, the raw JSON
+  behind "Details", the big "Allow once" (filled) / "Always allow" / "Reject" kept (the judges
+  preferred them to T3 Code's text links) with their keys (1…, Enter; Alt+1… from the field); the
+  answer in **Inter**, not Literata (the judges read the serif answer beside the sans UI as two
+  voices in one place: an agent's transcript is work, not what the user wrote), headings a step
+  larger, lists with hanging markers, tables ruled without a box, code blocks on Layer 1 with their
+  language and Copy, file paths in code spans as links to the files; turns 20 px apart, times
+  on hover; Esc stops the answer.
 * **Code mode** is a project's threads inside Agenci: the rail and the notes stay (P1 Code mode
   swapping the rail). A Code thread adds the branch / worktree chip, the **Changes** panel in the
   inspector's place (files with +/−, the diff, "Zatwierdź" the one primary button — coral, never

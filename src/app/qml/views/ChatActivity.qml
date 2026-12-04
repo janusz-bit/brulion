@@ -11,10 +11,14 @@ import Brulion
 // monospace text (it quotes files and programs). Closed, the calls that run and those that failed
 // stay. "Tool calls in chat" (AppSettings.chatToolCalls, `shown`): "folded" — the default: the
 // summary line alone, the calls, their output and the plan behind it —, "all" — the list open —,
-// "hideFinished" — closed —, "hideAll" — no summary, only failed calls; the plan shows unless folded. The
-// turn's ChatTurn.tools / ChatTurn.plan. Once the turn answered (`finished`, its work log above the
-// answer — WorkspaceChats.workLog): one folded line "Worked for 25 s · Ran 2 commands" that opens
-// the plan and the calls as they ended.
+// "hideFinished" — closed —, "hideAll" — no summary, only failed calls. The turn's ChatTurn.tools /
+// ChatTurn.plan. While the turn runs (`working`, above the answer as it is written — docs/UI.md "A
+// thread in Agenci"): a header "Working for 12 s" (and what it does, when that is no call's title),
+// the plan as a checklist that changes as it goes ("Plan: 1 of 3 done", the step being done in
+// bold), the calls that ended folded into the summary line, the running call open under it (its
+// title, its files, the last lines of its output) — in every setting but "Hide all". Once the turn
+// answered (`finished`, its work log above the answer — WorkspaceChats.workLog): one quiet line
+// "Worked for 25 s · Ran 2 commands", no card, that opens the plan and the calls as they ended.
 Rectangle {
     id: card
 
@@ -25,6 +29,12 @@ Rectangle {
     /// long it took (-1 not known).
     property bool finished: false
     property int seconds: -1
+    /// The turn runs: the header "Working for `seconds`" (ChatView counts them, ChatTurn.elapsedSeconds),
+    /// `status` after it (ChatTurn.status, left out when it is a call's title: the call shows it),
+    /// a spinner while `animate` (ChatView: not while the answer's words come).
+    property bool working: false
+    property string status
+    property bool animate: true
     /// A thread's folder (docs/CODE-FILES.md): the files a call works on are listed under it, a tap
     /// opens one (fileActivated: its path relative to the folder).
     property string filesFolder
@@ -41,19 +51,34 @@ Rectangle {
     readonly property int maxShown: 4
     readonly property int hiddenCount: Math.max(0, card.tools.length - card.maxShown)
     readonly property int failedCount: card.countFailed()
+    /// While it runs, the calls that ended (the summary counts them; the running one is open).
+    readonly property list<var> endedTools: card.working ? Workspace.chats.endedTools(card.tools) : card.tools
     /// The calls in words ("" none); a finished turn's with how long it worked.
-    readonly property string calls: card.tools.length > 0 ? Workspace.chats.toolSummary(card.tools) : ""
+    readonly property string calls: card.endedTools.length > 0 ? Workspace.chats.toolSummary(card.endedTools) : ""
     readonly property string summary: card.calls === "" && card.seconds < 0 && card.plan.length > 0 ? card.planText()
                                       : !card.finished ? card.calls
                                       : card.seconds >= 0 ? (card.calls !== "" ? qsTr("Worked for %1 · %2").arg(card.durationText(card.seconds)).arg(card.calls)
                                                                                : qsTr("Worked for %1").arg(card.durationText(card.seconds)))
                                       : card.calls
-    readonly property bool summaryShown: (card.tools.length > 0 || ((card.finished || card.folded) && card.plan.length > 0)) && card.shown !== "hideAll"
-    /// The plan shows: while the turn runs (folded: only with its list open), once it ended only
-    /// with its list open.
-    readonly property bool planShown: card.plan.length > 0 && ((!card.finished && !card.folded) || card.listOpen)
+    readonly property bool summaryShown: (card.endedTools.length > 0 || (card.finished && card.plan.length > 0)
+                                          || (!card.working && card.folded && card.plan.length > 0)) && card.shown !== "hideAll"
+    /// The plan shows: while the turn runs (as it goes, in every setting), once it ended only with
+    /// its list open.
+    readonly property bool planShown: card.plan.length > 0 && ((!card.finished && (card.working || !card.folded)) || card.listOpen)
+    /// The header of a running turn, and what it does ("" nothing to add to the calls).
+    readonly property string statusShown: card.working && card.status !== "" && !card.isCallTitle(card.status) ? card.status : ""
+    /// A turn that ended, closed: one quiet line, no card.
+    readonly property bool flat: card.finished && !card.listOpen
 
-    /// "Plan: 2 of 5 done" — the summary of a turn with a plan and no calls yet.
+    /// `text` is the title of one of the calls.
+    function isCallTitle(text: string): bool {
+        for (let i = 0; i < card.tools.length; ++i) {
+            if (AppController.routeText(card.tools[i], "title") === text)
+                return true
+        }
+        return false
+    }
+    /// "Plan: 2 of 5 done" — the plan's header, the summary of a turn with a plan and no calls yet.
     function planText(): string {
         let done = 0
         for (let i = 0; i < card.plan.length; ++i) {
@@ -63,7 +88,7 @@ Rectangle {
         return qsTr("Plan: %1 of %2 done").arg(done).arg(card.plan.length)
     }
 
-    visible: card.planShown || card.summaryShown || (card.failedCount > 0 && !card.folded)
+    visible: card.working || card.planShown || card.summaryShown || (card.failedCount > 0 && !card.folded)
 
     /// "25 s", "4 min 5 s", "1 h 2 min".
     function durationText(total: int): string {
@@ -81,9 +106,9 @@ Rectangle {
     }
     onShownChanged: card.listOpen = card.shown === "all" && !card.finished
     readonly property list<var> noSteps: []
-    implicitHeight: column.implicitHeight + 2 * Theme.space2
+    implicitHeight: column.implicitHeight + (card.flat ? 0 : 2 * Theme.space2)
     radius: Theme.radiusLg
-    color: Theme.bgSunken
+    color: card.flat ? "transparent" : Theme.bgSunken
 
     readonly property list<string> noFiles: []
     function stateIcon(status: string): string {
@@ -99,14 +124,15 @@ Rectangle {
     }
     /// The call `index` (its `status`) is shown.
     function callShown(status: string, index: int): bool {
+        const running = !card.finished && (status === "in_progress" || status === "pending")
         if (card.folded && !card.listOpen)
-            return false
+            return running && card.shown !== "hideAll"
         if (status === "failed")
             return true
         if (card.shown === "hideAll")
             return false
         if (!card.listOpen)
-            return !card.finished && (status === "in_progress" || status === "pending")
+            return running
         return card.expanded || index >= card.tools.length - card.maxShown
     }
     /// `text` (ChatTurn.status) is the title of one of the calls: with "Hide all", ChatView says
@@ -123,12 +149,75 @@ Rectangle {
 
     ColumnLayout {
         id: column
-        x: Theme.space3
-        y: Theme.space2
-        width: parent.width - 2 * Theme.space3
+        x: card.flat ? 0 : Theme.space3
+        y: card.flat ? 0 : Theme.space2
+        width: parent.width - 2 * column.x
         spacing: Theme.space1
 
-        // The plan.
+        // A running turn: how long it has worked, what it does.
+        RowLayout {
+            objectName: "chatWorkingHeader"
+            Layout.fillWidth: true
+            Layout.bottomMargin: card.planShown || card.summaryShown ? 2 : 0
+            visible: card.working
+            spacing: Theme.space2
+            Accessible.role: Accessible.StaticText
+            Accessible.name: workingText.text + (card.statusShown !== "" ? ": " + card.statusShown : "")
+            Item {
+                implicitWidth: 14
+                implicitHeight: 14
+                BSpinner {
+                    anchors.centerIn: parent
+                    visible: card.animate
+                    running: card.working && card.animate && card.visible
+                    size: 14
+                    calm: true
+                }
+                Rectangle {
+                    anchors.centerIn: parent
+                    visible: !card.animate
+                    width: 6
+                    height: 6
+                    radius: 3
+                    color: Theme.accent
+                }
+            }
+            BText {
+                id: workingText
+                objectName: "chatWorkingText"
+                text: qsTr("Working for %1").arg(card.durationText(Math.max(0, card.seconds)))
+                textFormat: Text.PlainText
+                font.pixelSize: Theme.textSm
+                font.weight: Font.DemiBold
+                color: Theme.fg
+            }
+            BText {
+                objectName: "chatWorkingStatus"
+                Layout.fillWidth: true
+                visible: card.statusShown !== ""
+                text: card.statusShown
+                textFormat: Text.PlainText
+                variant: "muted"
+                font.pixelSize: Theme.textSm
+                elide: Text.ElideRight
+            }
+            Item {
+                Layout.fillWidth: true
+                visible: card.statusShown === ""
+            }
+        }
+
+        // The plan: how far it is, then its steps.
+        BText {
+            objectName: "chatPlanHeader"
+            Layout.fillWidth: true
+            visible: card.planShown
+            text: card.planText()
+            textFormat: Text.PlainText
+            variant: "muted"
+            font.pixelSize: Theme.textSm
+            font.weight: Font.DemiBold
+        }
         Repeater {
             model: card.planShown ? card.plan : card.noSteps
             delegate: RowLayout {
@@ -138,18 +227,24 @@ Rectangle {
                 objectName: "chatPlanEntry"
                 Layout.fillWidth: true
                 spacing: Theme.space2
+                Accessible.role: Accessible.CheckBox
+                Accessible.name: AppController.routeText(step.modelData, "content")
+                Accessible.checked: step.status === "completed"
                 BIcon {
-                    name: step.status === "completed" ? "check" : step.status === "in_progress" ? "list-checks" : "square"
+                    name: step.status === "completed" ? "circle-check" : step.status === "in_progress" ? "circle"
+                          : step.status === "failed" ? "circle-x" : "circle"
                     size: 14
-                    color: step.status === "completed" ? Theme.success : Theme.fgMuted
+                    color: step.status === "completed" ? Theme.success : step.status === "failed" ? Theme.danger
+                           : step.status === "in_progress" ? Theme.accent : Theme.fgFaint
                 }
                 BText {
                     Layout.fillWidth: true
                     text: AppController.routeText(step.modelData, "content")
                     textFormat: Text.PlainText
-                    variant: step.status === "completed" ? "faint" : "body"
+                    variant: step.status === "completed" ? "muted" : step.status === "in_progress" ? "body" : "muted"
                     font.pixelSize: Theme.textSm
                     font.weight: step.status === "in_progress" ? Font.DemiBold : Font.Normal
+                    font.strikeout: step.status === "completed" && card.finished
                     wrapMode: Text.Wrap
                 }
             }

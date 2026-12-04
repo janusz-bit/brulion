@@ -8,12 +8,14 @@ import Brulion
 // down to the bubble, never up), a display formula as rich text, centred and larger — as the
 // editor draws them: Brulion's own renderers, nothing of the message is run. A diagram that cannot
 // be drawn after all (MermaidView's status) shows its block as written, as a message without
-// drawings does. Takes no pointer input: ChatSegments asks linkAt() and whether a drawing is shown.
+// drawings does. A closed block of code ("code") is a code block: Layer 2, its language and Copy
+// over its text in mono (selectable; long lines scroll sideways). Takes no pointer input but Copy:
+// ChatSegments asks linkAt() and whether a drawing is shown.
 Item {
     id: part
 
-    /// ChatMessageModel's segment: {kind: "text" | "chart" | "diagram" | "math", html, code,
-    /// source, chartData}.
+    /// ChatMessageModel's segment: {kind: "text" | "chart" | "diagram" | "math" | "code", html,
+    /// code, source, chartData, lang}.
     required property var modelData
     required property int index
     property string hoveredLink
@@ -23,12 +25,16 @@ Item {
     property bool selectable
     /// A click on a link of its selectable text (BRichText.linkActivated).
     signal linkActivated(string link)
+    /// The text's font (ChatView: the reading font, Inter in a Code thread of Agenci).
+    property string fontFamily: Theme.fontEditor
+    property int fontPixelSize: Theme.textBase
 
     readonly property string kind: AppController.routeText(part.modelData, "kind")
     readonly property string html: AppController.routeText(part.modelData, "html")
     readonly property string code: AppController.routeText(part.modelData, "code")
     /// The block as written (Copy source).
     readonly property string source: AppController.routeText(part.modelData, "source")
+    readonly property string lang: AppController.routeText(part.modelData, "lang")
     readonly property MapHolder rec: MapHolder { map: part.modelData }
     readonly property ChartView chart: chartLoader.item as ChartView
     readonly property MermaidView diagram: diagramLoader.item as MermaidView
@@ -41,6 +47,7 @@ Item {
     final property real naturalWidth: part.kind === "chart" && part.drawn ? 100000
                                       : part.kind === "diagram" && part.drawn ? part.diagram.diagramSize.width
                                       : part.kind === "math" ? formula.implicitWidth
+                                      : part.kind === "code" ? Math.max(codeText.implicitWidth, codeHead.implicitWidth) + 2 * Theme.space3
                                       : text.implicitWidth
     /// What a screen reader says of a drawing ("" for text).
     readonly property string description: part.kind === "chart" && part.chart !== null
@@ -49,6 +56,7 @@ Item {
                                           : ""
 
     implicitHeight: part.kind === "math" ? formula.implicitHeight
+                    : part.kind === "code" ? codeBlock.height
                     : part.kind === "chart" && part.drawn ? chartLoader.height
                     : part.kind === "diagram" && part.drawn ? diagramLoader.height
                     : text.implicitHeight
@@ -64,13 +72,13 @@ Item {
         id: text
         measured: true // (the bubble is as wide as its text)
         width: parent.width
-        visible: part.kind !== "math" && !part.drawn
+        visible: part.kind !== "math" && part.kind !== "code" && !part.drawn
         selectable: part.selectable && part.kind !== "math" && !part.drawn
         onLinkActivated: (link) => part.linkActivated(link)
-        html: part.kind !== "math" ? part.html : ""
+        html: part.kind !== "math" && part.kind !== "code" ? part.html : ""
         hoveredLink: part.hoveredLink
-        font.family: Theme.fontEditor
-        font.pixelSize: Theme.textBase
+        font.family: part.fontFamily
+        font.pixelSize: part.fontPixelSize
         color: Theme.fg
     }
 
@@ -87,6 +95,77 @@ Item {
         font.pixelSize: Theme.textLg
         color: Theme.fg
         accessibleName: part.code
+    }
+
+    // A block of code: its language and Copy above its text.
+    Rectangle {
+        id: codeBlock
+        objectName: "chatSegmentCode"
+        width: parent.width
+        visible: part.kind === "code"
+        height: visible ? codeHead.height + codeFlick.height + Theme.space2 : 0
+        radius: Theme.radius
+        color: Theme.bgSunken
+        Accessible.role: Accessible.StaticText
+        Accessible.name: (part.lang !== "" ? qsTr("Code, %1").arg(part.lang) : qsTr("Code")) + ": " + part.code
+        Item {
+            id: codeHead
+            width: parent.width
+            height: 30
+            implicitWidth: codeLang.implicitWidth + codeCopy.implicitWidth + Theme.space2
+            BText {
+                id: codeLang
+                x: Theme.space3
+                anchors.verticalCenter: parent.verticalCenter
+                text: part.lang
+                variant: "caption"
+                color: Theme.fgMuted
+                font.family: Theme.fontMono
+            }
+            BButton {
+                id: codeCopy
+                objectName: "chatSegmentCodeCopy"
+                anchors.right: parent.right
+                anchors.rightMargin: Theme.space1
+                anchors.verticalCenter: parent.verticalCenter
+                visible: part.kind === "code"
+                size: "small"
+                variant: "ghost"
+                iconName: "copy"
+                text: qsTr("Copy")
+                onClicked: {
+                    if (CodeFiles.copyText(part.code))
+                        AppController.toast(qsTr("Copied"), "success")
+                }
+            }
+        }
+        Flickable {
+            id: codeFlick
+            x: Theme.space3
+            y: codeHead.height
+            width: parent.width - 2 * Theme.space3
+            height: codeText.implicitHeight
+            contentWidth: codeText.implicitWidth
+            contentHeight: codeText.implicitHeight
+            clip: true
+            flickableDirection: Flickable.HorizontalFlick
+            boundsBehavior: Flickable.StopAtBounds
+            interactive: contentWidth > width
+            TextEdit {
+                id: codeText
+                objectName: "chatSegmentCodeText"
+                readOnly: true
+                selectByMouse: !Theme.touchUi
+                // Plain text: the model's words, never markup.
+                textFormat: TextEdit.PlainText
+                text: part.kind === "code" ? part.code : ""
+                color: Theme.fg
+                selectionColor: Theme.selection
+                selectedTextColor: Theme.selectionFg
+                font.family: Theme.fontMono
+                font.pixelSize: Theme.textSm
+            }
+        }
     }
 
     Loader {

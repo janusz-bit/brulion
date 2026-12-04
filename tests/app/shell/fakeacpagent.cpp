@@ -21,6 +21,8 @@
 //                     tool call showing it: "Wyjście (4): <its output>"
 //   "… pokaż …"       a plan, a call done, a command that runs until the turn is cancelled
 //   "… plan …"        a plan of two steps, then "Plan gotowy."
+//   "… uruchom …"     asks whether it may run a command (an execute call, its input JSON with a
+//                     command and a description, no content): "Uruchomiono." / "Nie uruchomiono."
 //   "… zatwierdź …"   asks to approve a plan (Claude Code leaving its plan mode: a switch_mode call,
 //                     the plan in its input): "Plan przyjęty." / "Planuję dalej."
 //   "… edytuj …"      changes Dom.md by itself, as Claude Code's own Edit does: a pending edit call
@@ -514,6 +516,27 @@ int main(int argc, char **argv)
                         update(session, {{u"sessionUpdate"_s, u"tool_call"_s}, {u"toolCallId"_s, u"t2"_s},
                                          {u"title"_s, u"grep -rn '- [ ]' ."_s}, {u"kind"_s, u"execute"_s}, {u"status"_s, u"in_progress"_s},
                                          {u"content"_s, QJsonArray{QJsonObject{{u"type"_s, u"terminal"_s}, {u"terminalId"_s, terminal}}}}});
+                    });
+                continue;
+            }
+            if (text.contains(u"uruchom"_s)) {
+                const QJsonObject call{{u"toolCallId"_s, u"u1"_s}, {u"title"_s, u"python3 -m unittest -q"_s}, {u"kind"_s, u"execute"_s},
+                                       {u"status"_s, u"pending"_s},
+                                       {u"rawInput"_s, QJsonObject{{u"command"_s, u"python3 -m unittest -q"_s},
+                                                                   {u"description"_s, u"Uruchom testy żółwia"_s}}}};
+                QJsonObject started = call;
+                started.insert(u"sessionUpdate"_s, u"tool_call"_s);
+                update(session, started);
+                ask(u"session/request_permission"_s,
+                    {{u"sessionId"_s, session},
+                     {u"toolCall"_s, call},
+                     {u"options"_s, QJsonArray{QJsonObject{{u"optionId"_s, u"once"_s}, {u"name"_s, u"Allow once"_s}, {u"kind"_s, u"allow_once"_s}},
+                                               QJsonObject{{u"optionId"_s, u"always"_s}, {u"name"_s, u"Always allow"_s},
+                                                           {u"kind"_s, u"allow_always"_s}},
+                                               QJsonObject{{u"optionId"_s, u"no"_s}, {u"name"_s, u"Reject"_s}, {u"kind"_s, u"reject_once"_s}}}}},
+                    [end](const QJsonObject &a) {
+                        const QJsonObject outcome = a.value(u"result"_s).toObject().value(u"outcome"_s).toObject();
+                        end(outcome.value(u"optionId"_s).toString() == u"no" ? u"Nie uruchomiono."_s : u"Uruchomiono."_s);
                     });
                 continue;
             }

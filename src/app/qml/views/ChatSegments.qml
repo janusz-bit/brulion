@@ -23,6 +23,9 @@ Column {
     property bool selectable
     /// A click on a link of a text part (BRichText.linkActivated).
     signal linkActivated(string link)
+    /// The text parts' font (ChatView: the reading font, Inter in a Code thread of Agenci).
+    property string fontFamily: Theme.fontEditor
+    property int fontPixelSize: Theme.textBase
     /// The widest part's own width.
     readonly property real naturalWidth: root.widest()
 
@@ -77,6 +80,8 @@ Column {
             hoveredLink: root.hoveredLink
             english: root.english
             selectable: root.selectable
+            fontFamily: root.fontFamily
+            fontPixelSize: root.fontPixelSize
             onLinkActivated: (link) => root.linkActivated(link)
         }
     }

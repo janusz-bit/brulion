@@ -1281,7 +1281,10 @@ private Q_SLOTS:
         QCOMPARE(value(model, 1, "sender").toString(), u"assistant"_s);
         QVERIFY2(ai.contains(u"<b>Rano</b>"_s), qPrintable(ai));
         QVERIFY2(ai.contains(u"task:toggle"_s), qPrintable(ai));
-        QVERIFY2(ai.contains(u"•&nbsp;spacer"_s) && ai.contains(u"margin-bottom:2px; margin-left:16px;\">•&nbsp;z\u00a0psem"_s), qPrintable(ai));
+        // (A list's marker hangs left of its lines: the indent of its depth plus the marker's room.)
+        QVERIFY2(ai.contains(u"•&nbsp;&nbsp;spacer"_s)
+                         && ai.contains(u"margin-bottom:2px; margin-left:28px; text-indent:-12px;\">•&nbsp;&nbsp;z\u00a0psem"_s),
+                 qPrintable(ai));
         QVERIFY2(ai.contains(u"1.&nbsp;raport"_s), qPrintable(ai));
         QVERIFY2(ai.contains(u"<pre style=\"margin-top:0px; margin-bottom:0px; margin-left:0px;\">print(&quot;&lt;b&gt;&quot;)</pre>"_s),
                  qPrintable(ai));
@@ -1289,13 +1292,16 @@ private Q_SLOTS:
         // A table: a rich-text table, not its Markdown — the header bold, the columns aligned,
         // the cells rendered and escaped, a short row filled, an escaped pipe kept in its cell.
         const QString weather = value(model, 2, "messageHtml").toString();
-        QVERIFY2(weather.contains(u"<table border=\"1\""_s) && !weather.contains(u"|---"_s), qPrintable(weather));
-        QVERIFY2(weather.contains(u"<th align=\"left\"><b>Dzień</b></th><th align=\"center\"><b>Min / Max</b></th>"
-                                  "<th align=\"right\"><b>Opady</b></th>"_s),
+        // (Ruled under its rows, no box.)
+        QVERIFY2(weather.contains(u"<table border=\"0\""_s) && !weather.contains(u"|---"_s), qPrintable(weather));
+        QVERIFY2(weather.contains(u"<th align=\"left\" style=\"border-bottom-style:solid;"_s)
+                         && weather.contains(u"\"><b>Dzień</b></th><th align=\"center\""_s)
+                         && weather.contains(u"\"><b>Min / Max</b></th><th align=\"right\""_s) && weather.contains(u"\"><b>Opady</b></th>"_s),
                  qPrintable(weather));
-        QVERIFY2(weather.contains(u"<td align=\"left\"><b>Dziś</b></td>"_s), qPrintable(weather));
+        QVERIFY2(weather.contains(u"\"><b>Dziś</b></td>"_s), qPrintable(weather));
         QVERIFY2(weather.contains(u"Jutro &lt;i&gt;"_s) && !weather.contains(u"<i>"_s), qPrintable(weather));
-        QVERIFY2(weather.contains(u"0,6 | 2,4°C</td><td align=\"right\"></td></tr></table>"_s), qPrintable(weather));
+        QVERIFY2(weather.contains(u"0,6 | 2,4°C</td><td align=\"right\" style=\""_s) && weather.contains(u"\"></td></tr></table>"_s),
+                 qPrintable(weather));
         QVERIFY2(weather.contains(u"Źródło: Open-Meteo."_s), qPrintable(weather));
         QCOMPARE(model.textAt(1), value(model, 1, "markdown").toString());
         QCOMPARE(model.textAt(9), QString());
@@ -2090,8 +2096,10 @@ private Q_SLOTS:
         QTest::addColumn<QStringList>("kinds"); // [] = text only: the bubble's one rich text
         const QString table = u"| Miesiąc | Przychód |\n|---|--:|\n| Styczeń | 1 200 zł |\n| Luty | 1 500 zł |\n\n"_s;
         QTest::newRow("plain text") << u"Zwykła odpowiedź z **pogrubieniem** i `kodem`."_s << QStringList();
-        QTest::newRow("a fence without a language") << u"```\nflowchart LR\nA-->B\n```"_s << QStringList();
-        QTest::newRow("code") << u"```luau\nprint(\"<b>\")\n```"_s << QStringList();
+        QTest::newRow("a fence without a language") << u"```\nflowchart LR\nA-->B\n```"_s << QStringList{u"code"_s};
+        QTest::newRow("code") << u"```luau\nprint(\"<b>\")\n```"_s << QStringList{u"code"_s};
+        QTest::newRow("code between words") << u"Wywołaj:\n\n```python\n>>> convert(2, \"łyżka\")\n```\n\nI gotowe."_s
+                                            << QStringList{u"text"_s, u"code"_s, u"text"_s};
         QTest::newRow("a diagram between words")
                 << u"Oto schemat:\n\n```mermaid\nflowchart LR\n  A[Pomysł] --> B{Czy warto?}\n```\n\nI dalej."_s
                 << QStringList{u"text"_s, u"diagram"_s, u"text"_s};
@@ -2099,21 +2107,23 @@ private Q_SLOTS:
         QTest::newRow("a sequence, Polish") << u"Zażółć gęślą jaźń:\n\n```mermaid\nsequenceDiagram\nAla->>Ola: Cześć\n```"_s
                                            << QStringList{u"text"_s, u"diagram"_s};
         QTest::newRow("a pie, tildes") << u"~~~mermaid\npie\n\"Tak\" : 3\n\"Nie\" : 1\n~~~"_s << QStringList{u"diagram"_s};
-        QTest::newRow("a type not drawn") << u"```mermaid\nclassDiagram\nA <|-- B\n```"_s << QStringList();
-        QTest::newRow("no diagram type") << u"```mermaid\nzażółć gęślą jaźń\n```"_s << QStringList();
+        QTest::newRow("a type not drawn") << u"```mermaid\nclassDiagram\nA <|-- B\n```"_s << QStringList{u"code"_s};
+        QTest::newRow("no diagram type") << u"```mermaid\nzażółć gęślą jaźń\n```"_s << QStringList{u"code"_s};
         QTest::newRow("an empty diagram") << u"```mermaid\n```"_s << QStringList();
         QTest::newRow("unterminated") << u"Rysuję:\n\n```mermaid\nflowchart LR\nA-->B"_s << QStringList();
-        QTest::newRow("nested backticks") << u"````markdown\n```mermaid\nflowchart LR\nA-->B\n```\n````"_s << QStringList();
+        QTest::newRow("nested backticks") << u"````markdown\n```mermaid\nflowchart LR\nA-->B\n```\n````"_s << QStringList{u"code"_s};
         QTest::newRow("a longer closing fence") << u"```mermaid\nflowchart LR\nA-->B\n````"_s << QStringList{u"diagram"_s};
         QTest::newRow("a shorter closing fence") << u"````mermaid\nflowchart LR\nA-->B\n```"_s << QStringList();
         QTest::newRow("a chart of the table above") << table + u"```chart\ntype: bar\ntitle: Budżet\n```"_s
                                                     << QStringList{u"text"_s, u"chart"_s};
         QTest::newRow("a chart in Polish keys") << table + u"```chart\ntyp: kołowy\ntytuł: Przychody\n```"_s
                                                 << QStringList{u"text"_s, u"chart"_s};
-        QTest::newRow("a chart without a table") << u"```chart\ntype: bar\n```"_s << QStringList();
-        QTest::newRow("a chart that fails") << table + u"```chart\ntype: bar\nkolor: zielony\n```"_s << QStringList();
-        QTest::newRow("a chart of a column not there") << table + u"```chart\ny: Koszt\n```"_s << QStringList();
-        QTest::newRow("a chart of a query") << u"```chart\nquery: type:tasks group:status\n```"_s << QStringList();
+        QTest::newRow("a chart without a table") << u"```chart\ntype: bar\n```"_s << QStringList{u"code"_s};
+        QTest::newRow("a chart that fails") << table + u"```chart\ntype: bar\nkolor: zielony\n```"_s
+                                            << QStringList{u"text"_s, u"code"_s};
+        QTest::newRow("a chart of a column not there") << table + u"```chart\ny: Koszt\n```"_s
+                                                       << QStringList{u"text"_s, u"code"_s};
+        QTest::newRow("a chart of a query") << u"```chart\nquery: type:tasks group:status\n```"_s << QStringList{u"code"_s};
         QTest::newRow("an unterminated chart") << table + u"```chart\ntype: bar"_s << QStringList();
         QTest::newRow("a math block") << u"```math\n\\frac{a}{b}\n```"_s << QStringList{u"math"_s};
         QTest::newRow("latex, tex") << u"```latex\nE = mc^2\n```\n\n```tex\n\\sqrt{2}\n```"_s
@@ -2143,7 +2153,7 @@ private Q_SLOTS:
         for (const QVariant &v : segments) {
             const QVariantMap segment = v.toMap();
             // Every key of every part (the delegates read them all).
-            QCOMPARE(segment.keys(), (QStringList{u"chartData"_s, u"code"_s, u"html"_s, u"kind"_s, u"source"_s}));
+            QCOMPARE(segment.keys(), (QStringList{u"chartData"_s, u"code"_s, u"html"_s, u"kind"_s, u"lang"_s, u"source"_s}));
             const QString kind = segment.value(u"kind"_s).toString();
             const QString html = segment.value(u"html"_s).toString();
             QVERIFY2(!html.isEmpty(), qPrintable(kind));
@@ -2159,9 +2169,56 @@ private Q_SLOTS:
             QVERIFY2(!code.isEmpty() && markdown.contains(code), qPrintable(code));
             QVERIFY2(markdown.contains(source.trimmed()) && source.contains(code), qPrintable(source));
             QCOMPARE(segment.value(u"chartData"_s).toMap().isEmpty(), kind != u"chart");
-            if (kind == u"diagram")
+            if (kind == u"diagram" || kind == u"code")
                 QVERIFY2(html.contains(u"<pre"_s), qPrintable(html)); // (shown when it cannot be drawn)
+            if (kind == u"code")
+                QVERIFY2(source.startsWith(u"```"_s + segment.value(u"lang"_s).toString())
+                                 || source.startsWith(u"````"_s + segment.value(u"lang"_s).toString()),
+                         qPrintable(source));
         }
+    }
+
+    void answerTypography()
+    {
+        // The answer's blocks (docs/UI.md "A thread in Agenci"): # and ## a step larger with room
+        // above, a list's marker hanging left of its text, a table ruled under its rows (no box).
+        markdown::RenderContext context;
+        const QString html = ChatMessageModel::renderMessage(
+                u"Wstęp.\n\n## Łyżki dodane\n\n- pierwsza\n- druga\n\n1. raz\n\n#### Mały\n\n| A | B |\n|---|--:|\n| ż | 1 |"_s, context);
+        QVERIFY2(html.contains(u"margin-top:6px;"_s) && html.contains(u"<span style=\"font-size:large;\"><b>Łyżki dodane</b></span>"_s),
+                 qPrintable(html));
+        QVERIFY2(html.contains(u"<b>Mały</b>"_s) && !html.contains(u"font-size:large;\"><b>Mały"_s), qPrintable(html));
+        QVERIFY2(html.contains(u"margin-left:12px; text-indent:-12px;\">•&nbsp;&nbsp;pierwsza"_s), qPrintable(html));
+        QVERIFY2(html.contains(u"margin-left:18px; text-indent:-18px;\">1.&nbsp;raz"_s), qPrintable(html));
+        QVERIFY2(html.contains(u"<table border=\"0\""_s) && html.contains(u"border-bottom-style:solid"_s), qPrintable(html));
+        // The first block has no room above it.
+        QVERIFY2(ChatMessageModel::renderMessage(u"# Tytuł\n\ntekst"_s, context).startsWith(u"<p style=\"margin-top:0px;"_s),
+                 qPrintable(ChatMessageModel::renderMessage(u"# Tytuł"_s, context)));
+    }
+
+    void filePathLinks()
+    {
+        // A Code thread's answer: code spans that name a file of its folder link to it; other code
+        // stays code (a word, a missing file, a path out of the folder, a URL).
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        QVERIFY(QDir(dir.path()).mkpath(u"pantry"_s));
+        QFile file(dir.filePath(u"pantry/units.py"_s));
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        file.close();
+        QFile readme(dir.filePath(u"README.md"_s));
+        QVERIFY(readme.open(QIODevice::WriteOnly));
+        readme.close();
+        markdown::RenderContext context;
+        const QString message = u"Zmieniłem `pantry/units.py` i `pantry/units.py:12`, nie `pantry/brak.py`, nie `tbsp`, "
+                                "nie `../README.md`, `README.md` tak, `convert(2, \"tbsp\")` nie."_s;
+        const QString html = ChatMessageModel::renderMessage(message, context, dir.path());
+        QVERIFY2(html.contains(u"<a href=\"pantry/units.py\"><code"_s), qPrintable(html));
+        QVERIFY2(html.contains(u"<a href=\"pantry/units.py:12\"><code"_s), qPrintable(html));
+        QVERIFY2(html.contains(u"<a href=\"README.md\"><code"_s), qPrintable(html));
+        QCOMPARE(html.count(u"<a href="_s), 3);
+        // Without a folder (the notes' chat): no links.
+        QVERIFY(!ChatMessageModel::renderMessage(message, context).contains(u"<a href="_s));
     }
 
     void segmentsOfAChart()

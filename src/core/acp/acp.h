@@ -379,6 +379,26 @@ struct SessionInfo
 std::optional<Permission> readPermission(const QJsonObject &params, const QHash<QString, QString> &titles,
                                          const QHash<QString, QString> &kinds = {});
 
+/// A tool call's input in words, for the approval card (docs/CODE.md "Approvals"): what the
+/// agent says it does (`description`, a sentence), the command it would run on one line, its other
+/// plain values as fields — never the raw JSON, which stays the card's Details.
+struct InputSummary
+{
+    /// What it does, guessed from its keys: "execute" (a command), "edit" (a file's text), "read"
+    /// (a path alone), "fetch" (a web address), "search" (a pattern), "" not known.
+    QString action;
+    QString description; ///< the input's own description as a sentence ("" none)
+    QString command;     ///< the command line ("" none): an array's words joined, quoted where needed
+    /// The other values, one line each: {name in words ("File path"), value ("units.py",
+    /// "3 lines")}; at most MaxInputFields.
+    QList<std::pair<QString, QString>> fields;
+    bool isEmpty() const { return description.isEmpty() && command.isEmpty() && fields.isEmpty(); }
+};
+inline constexpr int MaxInputFields = 8;
+
+/// describeInput() of a tool call's `rawInput` (pure): {} for anything but an object.
+InputSummary describeInput(const QJsonValue &input);
+
 /// The agent's sign-in methods (initialize's authMethods).
 QList<AuthMethod> readAuthMethods(const QJsonValue &methods);
 

@@ -145,6 +145,9 @@ public:
     QVariantList tools() const { return m_tools; }
     QVariantList plan() const { return m_plan; }
     QString remoteHost() const { return m_remoteHost; }
+    /// How long the running turn has worked, in seconds (0 none): the thread's "Working for 12 s",
+    /// asked again by the view every second.
+    Q_INVOKABLE int elapsedSeconds() const;
 
 Q_SIGNALS:
     void stateChanged();
@@ -599,6 +602,9 @@ public:
     /// An AI agent's tool calls (ChatTurn.tools) in words: "Read 3 files · ran 2 commands"
     /// (chattools.h; ChatActivity's summary line).
     Q_INVOKABLE QString toolSummary(const QVariantList &tools) const;
+    /// The calls of `tools` that ended (completed or failed): a running turn folds them into its
+    /// summary line while the running one is shown open (ChatActivity).
+    Q_INVOKABLE QVariantList endedTools(const QVariantList &tools) const;
     /// An AI agent's options for the conversation `path` ("" a new one) answered by `partner`
     /// (WorkspaceAgents::options(): {id, name, description, boolean, current, currentName,
     /// choices}); `serial`: agentSerial.
@@ -685,6 +691,10 @@ public:
     /// Its text — a line of title, then the details (plain text: it quotes notes) — and options.
     Q_INVOKABLE QString questionText(const QString &path, int serial = 0) const;
     Q_INVOKABLE QStringList questionOptions(const QString &path, int serial = 0) const;
+    /// The details of an AI agent's question in words when they are its tool call's input as JSON
+    /// (acp::describeInput(): the approval card's sentence, command line and fields, the JSON
+    /// behind Details): {action, description, command, fields: [{name, value}]}; {} otherwise.
+    Q_INVOKABLE QVariantMap questionInput(const QString &path, int serial = 0) const;
     /// The change of a file an AI agent's question is about ({path, oldText, newText}; {} none).
     Q_INVOKABLE QVariantMap questionDiff(const QString &path, int serial = 0) const;
     /// Answers it with `option` (one of questionOptions()).
