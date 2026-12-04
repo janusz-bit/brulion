@@ -1,0 +1,66 @@
+{
+  "app": "brulion",
+  "variant": "desktop-dark-old",
+  "scenario": "agent-start",
+  "title": "Agent thread: in project \"pantry\" start a new thread and send \"Add tablespoons to the unit converter and run the tests\"",
+  "started": "2026-12-04T18:48:27.617Z",
+  "status": "ok",
+  "steps": [
+    {
+      "n": 1,
+      "kind": "click",
+      "what": "the Code mode switch at the top of the rail",
+      "at": 9987
+    },
+    {
+      "n": 2,
+      "kind": "type",
+      "what": "Add tablespoons to the unit converter and run the tests",
+      "at": 11594,
+      "chars": 55
+    },
+    {
+      "n": 3,
+      "kind": "key",
+      "what": "Return",
+      "at": 12512
+    }
+  ],
+  "shots": [
+    {
+      "file": "01-start.png",
+      "name": "start",
+      "afterStep": 0,
+      "at": 9912
+    },
+    {
+      "file": "02-agents.png",
+      "name": "agents",
+      "afterStep": 1,
+      "at": 11475
+    },
+    {
+      "file": "03-composer.png",
+      "name": "composer",
+      "afterStep": 2,
+      "at": 12236
+    }
+  ],
+  "timings": {
+    "controlMs": 438,
+    "firstReadyMs": 438,
+    "idleMs": 1373,
+    "viewsBuiltMs": 5621
+  },
+  "notes": [
+    "Agents opens a new thread in pantry"
+  ],
+  "counts": {
+    "clicks": 1,
+    "keys": 1,
+    "typed": 1,
+    "chars": 55,
+    "actions": 3
+  },
+  "durationMs": 38342
+}

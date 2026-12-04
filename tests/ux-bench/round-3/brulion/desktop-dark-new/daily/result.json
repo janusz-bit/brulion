@@ -1,0 +1,66 @@
+{
+  "app": "brulion",
+  "variant": "desktop-dark-new",
+  "scenario": "daily",
+  "title": "Daily note: from another note, open today's journal and write \"Call the plumber at 5 pm\"",
+  "started": "2026-12-04T18:40:03.713Z",
+  "status": "ok",
+  "steps": [
+    {
+      "n": 1,
+      "kind": "key",
+      "what": "Ctrl+J",
+      "at": 7091
+    },
+    {
+      "n": 2,
+      "kind": "key",
+      "what": "Return",
+      "at": 8048
+    },
+    {
+      "n": 3,
+      "kind": "type",
+      "what": "Call the plumber at 5 pm",
+      "at": 8194,
+      "chars": 24
+    }
+  ],
+  "shots": [
+    {
+      "file": "01-start-recipes.png",
+      "name": "start-recipes",
+      "afterStep": 0,
+      "at": 7039
+    },
+    {
+      "file": "02-journal.png",
+      "name": "journal",
+      "afterStep": 1,
+      "at": 7524
+    },
+    {
+      "file": "03-typed.png",
+      "name": "typed",
+      "afterStep": 3,
+      "at": 8554
+    }
+  ],
+  "timings": {
+    "controlMs": 483,
+    "firstReadyMs": 483,
+    "idleMs": 1426,
+    "viewsBuiltMs": 6208
+  },
+  "notes": [
+    "Ctrl+J puts the caret at the end of today's last item"
+  ],
+  "counts": {
+    "clicks": 0,
+    "keys": 2,
+    "typed": 1,
+    "chars": 24,
+    "actions": 3
+  },
+  "durationMs": 9433
+}

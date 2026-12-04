@@ -1,0 +1,96 @@
+{
+  "app": "t3code",
+  "variant": "desktop-dark",
+  "scenario": "first-run",
+  "title": "First run: from the first launch to typing the first note (or the first agent thread)",
+  "started": "2026-12-04T18:39:27.411Z",
+  "status": "ok",
+  "steps": [
+    {
+      "n": 1,
+      "kind": "click",
+      "what": "Start without an agent",
+      "at": 4397
+    },
+    {
+      "n": 2,
+      "kind": "click",
+      "what": "Add project",
+      "at": 5210
+    },
+    {
+      "n": 3,
+      "kind": "type",
+      "what": "/home/dinosaur/.cache/brulion-ux-bench/round-3/work/homes/t3code-desktop-dark-first-run/pantry",
+      "at": 6049,
+      "chars": 94
+    },
+    {
+      "n": 4,
+      "kind": "key",
+      "what": "Enter",
+      "at": 6889
+    },
+    {
+      "n": 5,
+      "kind": "click",
+      "what": "the message field",
+      "at": 8916
+    },
+    {
+      "n": 6,
+      "kind": "type",
+      "what": "My first thread",
+      "at": 9260,
+      "chars": 15
+    }
+  ],
+  "shots": [
+    {
+      "file": "01-onboarding.png",
+      "name": "onboarding",
+      "afterStep": 0,
+      "at": 4027
+    },
+    {
+      "file": "02-after-onboarding.png",
+      "name": "after-onboarding",
+      "afterStep": 1,
+      "at": 4795
+    },
+    {
+      "file": "03-add-project.png",
+      "name": "add-project",
+      "afterStep": 2,
+      "at": 5619
+    },
+    {
+      "file": "04-project-added.png",
+      "name": "project-added",
+      "afterStep": 4,
+      "at": 8490
+    },
+    {
+      "file": "05-typing.png",
+      "name": "typing",
+      "afterStep": 6,
+      "at": 9629
+    }
+  ],
+  "timings": {
+    "serverMs": 1807,
+    "firstContentfulPaintMs": 52,
+    "settledMs": 1561
+  },
+  "notes": [
+    "the agents T3 Code offers (Claude, Codex) need an account and a sign-in; the run starts without one, as Brulion's first run sets up no AI"
+  ],
+  "counts": {
+    "clicks": 3,
+    "keys": 1,
+    "typed": 2,
+    "chars": 109,
+    "actions": 6
+  },
+  "durationMs": 10049
+}
