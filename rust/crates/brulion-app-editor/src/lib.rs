@@ -40,3 +40,6 @@ pub mod sourceinputrules;
 pub mod taskhelpers;
 pub mod undostack;
 pub mod utf16;
+pub mod vimpagebuffer;
+pub mod vimsession;
+pub mod vimsourcebuffer;

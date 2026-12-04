@@ -57,6 +57,7 @@ use crate::undostack::{UndoCommand, UndoStack};
 pub mod blocks;
 pub mod properties;
 pub mod selection;
+pub mod vim;
 
 /// A three-way merge's result (`MergeOutcome`).
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -338,6 +339,7 @@ pub struct PageController {
     editor_space_tail: String,
     events: Vec<ControllerEvent>,
     pub(crate) time_zone: jiff::tz::TimeZone,
+    pub(crate) vim: vim::VimState,
 }
 
 impl std::fmt::Debug for PageController {
@@ -514,6 +516,7 @@ impl PageController {
             editor_space_tail: String::new(),
             events: Vec::new(),
             time_zone: jiff::tz::TimeZone::UTC,
+            vim: vim::VimState::default(),
         };
         c.rebuild_palette();
         c.sync_model();
@@ -542,6 +545,7 @@ impl PageController {
             ControllerEvent::SourceModeChanged => (false, true),
             _ => (false, false),
         };
+        self.vim.note_event(&e);
         self.events.push(e);
         if title {
             self.update_title_row();
@@ -569,6 +573,7 @@ impl PageController {
         let fresh: Vec<ModelEvent> = events[self.model_seen..].to_vec();
         self.model_seen = events.len();
         for e in fresh {
+            self.vim.note_model_event(&e);
             match e {
                 ModelEvent::Reset
                 | ModelEvent::Inserted { .. }
