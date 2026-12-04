@@ -1,0 +1,18 @@
+[package]
+name = "brulion-vim"
+description = "Vim keys for a text editor: the engine behind the editor's Vim mode (src/core/vim, docs/UI.md \"Vim mode\")"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+unicode-properties = { workspace = true }
+
+[dev-dependencies]
+proptest = { workspace = true }
+brulion-text-offsets = { path = "../brulion-text-offsets" }
+
+[lints]
+workspace = true
