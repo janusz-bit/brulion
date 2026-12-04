@@ -20,7 +20,7 @@
 //! * The lines `:g` marks follow the edits through positions the field tracks
 //!   ([`SourceEdit::track`], as a `QTextCursor` follows its document); they are released when the
 //!   change of Vim ends.
-//! * > and < replace the lines they change as one edit (the C++ made one edit block of each
+//! * `>` and `<` replace the lines they change as one edit (the C++ made one edit block of each
 //!   line's indentation): the same text, one step of the field's history either way.
 
 use std::cell::RefCell;
@@ -68,7 +68,11 @@ pub trait SourceEdit {
 #[derive(Debug, Clone)]
 enum Step {
     Barrier,
-    Edit { from: usize, removed: String, inserted: String },
+    Edit {
+        from: usize,
+        removed: String,
+        inserted: String,
+    },
 }
 
 /// A [`SourceEdit`] in memory: a plain text field with a document's history (each
@@ -87,7 +91,10 @@ pub struct SourceTextEdit {
 
 impl SourceTextEdit {
     pub fn new(text: &str) -> Self {
-        SourceTextEdit { text: text.to_owned(), ..SourceTextEdit::default() }
+        SourceTextEdit {
+            text: text.to_owned(),
+            ..SourceTextEdit::default()
+        }
     }
 
     /// The text set anew (`text` of the TextEdit): the history goes, the caret to the start.
@@ -113,7 +120,7 @@ impl SourceTextEdit {
             if removed_len > 0 && *p < from + removed_len {
                 *p = from;
             } else {
-                *p = *p - removed_len;
+                *p -= removed_len;
             }
             if !inserted.is_empty() {
                 *p += inserted.len();
@@ -157,7 +164,11 @@ impl SourceEdit for SourceTextEdit {
         }
         self.apply(from, removed.len(), text);
         self.steps.truncate(self.index);
-        self.steps.push(Step::Edit { from, removed, inserted: text.to_owned() });
+        self.steps.push(Step::Edit {
+            from,
+            removed,
+            inserted: text.to_owned(),
+        });
         self.index = self.steps.len();
         self.cursor = from + text.len();
         self.anchor = self.cursor;
@@ -188,7 +199,11 @@ impl SourceEdit for SourceTextEdit {
         self.index -= 1;
         match self.steps[self.index].clone() {
             Step::Barrier => None,
-            Step::Edit { from, removed, inserted } => {
+            Step::Edit {
+                from,
+                removed,
+                inserted,
+            } => {
                 self.apply(from, inserted.len(), &removed);
                 // (QTextDocument: an insertion undone leaves the caret where it was, a removal
                 // undone after what came back)
@@ -208,7 +223,11 @@ impl SourceEdit for SourceTextEdit {
         self.index += 1;
         match step {
             Step::Barrier => None,
-            Step::Edit { from, removed, inserted } => {
+            Step::Edit {
+                from,
+                removed,
+                inserted,
+            } => {
                 self.apply(from, removed.len(), &inserted);
                 let at = from + inserted.len();
                 self.cursor = at;
@@ -220,7 +239,8 @@ impl SourceEdit for SourceTextEdit {
 
     fn track(&mut self, pos: usize) -> u64 {
         self.next_track += 1;
-        self.tracked.push((self.next_track, pos.min(self.text.len())));
+        self.tracked
+            .push((self.next_track, pos.min(self.text.len())));
         self.next_track
     }
 
@@ -238,7 +258,10 @@ impl SourceEdit for SourceTextEdit {
 pub enum SourceBufferEvent {
     Mode(Mode),
     /// zt zz zb: the text `position` to the view's top, middle or bottom.
-    Scroll { position: usize, to: ScrollTo },
+    Scroll {
+        position: usize,
+        to: ScrollTo,
+    },
     /// :q (`force`: :q!).
     Quit(bool),
 }
@@ -282,7 +305,10 @@ impl std::fmt::Debug for VimSourceBuffer {
 
 impl VimSourceBuffer {
     pub fn new() -> Self {
-        VimSourceBuffer { page_lines: 20, ..VimSourceBuffer::default() }
+        VimSourceBuffer {
+            page_lines: 20,
+            ..VimSourceBuffer::default()
+        }
     }
 
     /// The source editor's text field (`setEdit()`; `None`: none).
@@ -320,11 +346,18 @@ impl VimSourceBuffer {
         page: Option<&'a mut PageController>,
         view: Option<ViewPositions<'a>>,
     ) -> SourceBuffer<'a> {
-        SourceBuffer { buf: self, page, view }
+        SourceBuffer {
+            buf: self,
+            page,
+            view,
+        }
     }
 
     fn text(&self) -> String {
-        self.edit.as_ref().map(|e| e.borrow().text()).unwrap_or_default()
+        self.edit
+            .as_ref()
+            .map(|e| e.borrow().text())
+            .unwrap_or_default()
     }
 
     fn lines_of(text: &str) -> Vec<&str> {
@@ -368,7 +401,9 @@ impl VimSourceBuffer {
     }
 
     fn caret(&self) -> usize {
-        self.edit.as_ref().map_or(0, |e| e.borrow().cursor_position())
+        self.edit
+            .as_ref()
+            .map_or(0, |e| e.borrow().cursor_position())
     }
 
     fn set_caret(&self, pos: usize) {
@@ -404,7 +439,11 @@ impl VimSourceBuffer {
                 }
             }
         }
-        if (2..=8).contains(&spaces) { " ".repeat(spaces) } else { "\t".into() }
+        if (2..=8).contains(&spaces) {
+            " ".repeat(spaces)
+        } else {
+            "\t".into()
+        }
     }
 
     /// The field's selection `[start, end)` (start the anchor's side) of a visual line selection.
@@ -415,7 +454,11 @@ impl VimSourceBuffer {
         let (from, _) = Self::line_start(&text, first);
         let (start, l) = Self::line_start(&text, last);
         let to = start + l.len();
-        if cursor.line >= anchor.line { (from, to) } else { (to, from) }
+        if cursor.line >= anchor.line {
+            (from, to)
+        } else {
+            (to, from)
+        }
     }
 
     /// The text position after the character at `p` (an inclusive end).
@@ -435,7 +478,11 @@ impl VimSourceBuffer {
         // Both ends included: the later one's character too.
         let a = self.position_of(anchor);
         let c = self.position_of(cursor);
-        if c >= a { (a, self.after_character(cursor)) } else { (self.after_character(anchor), c) }
+        if c >= a {
+            (a, self.after_character(cursor))
+        } else {
+            (self.after_character(anchor), c)
+        }
     }
 
     fn show_block(&mut self, anchor: Position, cursor: Position) {
@@ -448,8 +495,14 @@ impl VimSourceBuffer {
         let c = brulion_vim::characters_before(line(cursor.line), cursor.column);
         for l in anchor.line.min(cursor.line)..=anchor.line.max(cursor.line) {
             let t = line(l);
-            let from = self.position_of(Position::new(l, brulion_vim::column_at_characters(t, a.min(c))));
-            let to = self.position_of(Position::new(l, brulion_vim::column_at_characters(t, a.max(c) + 1)));
+            let from = self.position_of(Position::new(
+                l,
+                brulion_vim::column_at_characters(t, a.min(c)),
+            ));
+            let to = self.position_of(Position::new(
+                l,
+                brulion_vim::column_at_characters(t, a.max(c) + 1),
+            ));
             self.block.push(from);
             self.block.push(to);
         }
@@ -477,7 +530,9 @@ pub struct SourceBuffer<'a> {
 
 impl std::fmt::Debug for SourceBuffer<'_> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("SourceBuffer").field("buf", &self.buf).finish_non_exhaustive()
+        f.debug_struct("SourceBuffer")
+            .field("buf", &self.buf)
+            .finish_non_exhaustive()
     }
 }
 
@@ -576,7 +631,8 @@ impl Buffer for SourceBuffer<'_> {
             let at = start + l.len();
             e.borrow_mut().replace(at, at, &format!("\n{}", reg.text));
         } else {
-            e.borrow_mut().replace(start, start, &format!("{}\n", reg.text));
+            e.borrow_mut()
+                .replace(start, start, &format!("{}\n", reg.text));
         }
         Some(if below { line + 1 } else { line })
     }
@@ -595,7 +651,10 @@ impl Buffer for SourceBuffer<'_> {
         } else {
             e.borrow_mut().replace(start, start, &format!("{indent}\n"));
         }
-        Some(Position::new(if below { line + 1 } else { line }, indent.len()))
+        Some(Position::new(
+            if below { line + 1 } else { line },
+            indent.len(),
+        ))
     }
 
     fn shift_lines(&mut self, first: usize, last: usize, levels: i32) -> bool {
@@ -666,7 +725,10 @@ impl Buffer for SourceBuffer<'_> {
         let Some(e) = self.edit() else { return };
         let after = e.borrow().available_undo_steps();
         if after > self.buf.steps_before {
-            self.buf.done.push(Group { before: self.buf.steps_before, after });
+            self.buf.done.push(Group {
+                before: self.buf.steps_before,
+                after,
+            });
             self.buf.undone.clear();
         }
         if self.buf.done.len() > 500 {
@@ -771,16 +833,23 @@ impl Buffer for SourceBuffer<'_> {
 
     fn scroll(&mut self, line: usize, to: ScrollTo) {
         let position = self.buf.position_of(Position::new(line, 0));
-        self.buf.events.push(SourceBufferEvent::Scroll { position, to });
+        self.buf
+            .events
+            .push(SourceBufferEvent::Scroll { position, to });
     }
 
     fn view_lines(&self) -> Option<(usize, usize)> {
         let (from, to) = (self.view?)()?;
-        Some((self.buf.position_at(from).line, self.buf.position_at(to).line))
+        Some((
+            self.buf.position_at(from).line,
+            self.buf.position_at(to).line,
+        ))
     }
 
     fn line_anchor(&self, line: usize) -> Anchor {
-        let Some(e) = self.edit() else { return Anchor([0, 0, 0]) };
+        let Some(e) = self.edit() else {
+            return Anchor([0, 0, 0]);
+        };
         let text = self.buf.text();
         if line >= text.split('\n').count() {
             return Anchor([0, 0, 0]);

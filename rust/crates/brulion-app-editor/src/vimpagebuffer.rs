@@ -53,7 +53,13 @@ pub struct Place {
 
 impl Default for Place {
     fn default() -> Self {
-        Place { row: -1, line_in_block: 0, offset: 0, length: 0, opaque: false }
+        Place {
+            row: -1,
+            line_in_block: 0,
+            offset: 0,
+            length: 0,
+            opaque: false,
+        }
     }
 }
 
@@ -62,10 +68,17 @@ impl Default for Place {
 pub enum PageBufferEvent {
     /// The visual selection in the edited block's text: row, anchor and caret offsets (the end
     /// they include already counted; row -1: none).
-    TextSelection { row: isize, anchor: isize, cursor: isize },
+    TextSelection {
+        row: isize,
+        anchor: isize,
+        cursor: isize,
+    },
     Mode(Mode),
     /// zt zz zb: `row` to the view's top, middle or bottom.
-    Scroll { row: isize, to: ScrollTo },
+    Scroll {
+        row: isize,
+        to: ScrollTo,
+    },
     /// :q (`force`: :q!).
     Quit(bool),
 }
@@ -144,12 +157,24 @@ impl VimPageBuffer {
 
     /// The buffer over `page` for the calls of the engine.
     pub fn over<'a>(&'a mut self, page: &'a mut PageController) -> PageBuffer<'a> {
-        PageBuffer { buf: self, page, view: None }
+        PageBuffer {
+            buf: self,
+            page,
+            view: None,
+        }
     }
 
     /// The same, with the view's rows for H M L.
-    pub fn over_with_view<'a>(&'a mut self, page: &'a mut PageController, view: Option<ViewRows<'a>>) -> PageBuffer<'a> {
-        PageBuffer { buf: self, page, view }
+    pub fn over_with_view<'a>(
+        &'a mut self,
+        page: &'a mut PageController,
+        view: Option<ViewRows<'a>>,
+    ) -> PageBuffer<'a> {
+        PageBuffer {
+            buf: self,
+            page,
+            view,
+        }
     }
 
     /// Another controller from now on (`setController()`): its lines are read anew, a change in
@@ -185,7 +210,11 @@ impl VimPageBuffer {
     pub fn owns_block_selection(&self, page: &PageController) -> bool {
         self.table_caret_uid != 0
             && page.selection_count() == 1
-            && page.selected_row() == page.blocks().row_of_uid(self.table_caret_uid).map_or(-1, |r| r as isize)
+            && page.selected_row()
+                == page
+                    .blocks()
+                    .row_of_uid(self.table_caret_uid)
+                    .map_or(-1, |r| r as isize)
     }
 
     /// The events since the last call, oldest first.
@@ -199,8 +228,8 @@ impl VimPageBuffer {
     fn rebuild(&self, page: &PageController) {
         let st = &page.vim;
         let mut c = self.lines.borrow_mut();
-        if c.controller != page.controller_id() {
-            c.controller = page.controller_id();
+        if c.controller != page.vim_controller_id() {
+            c.controller = page.vim_controller_id();
             st.dirty.set(true);
         }
         if !st.dirty.get() && st.text_to.get() >= 0 {
@@ -221,18 +250,30 @@ impl VimPageBuffer {
         c.lines.clear();
         c.texts.clear();
         c.first_line.clear();
-        for r in page.text_rows() {
+        for r in page.vim_text_rows() {
             let first = c.lines.len();
             c.first_line.insert(r.row, first);
             if r.opaque {
-                c.lines.push(Place { row: r.row, line_in_block: 0, offset: 0, length: 0, opaque: true });
+                c.lines.push(Place {
+                    row: r.row,
+                    line_in_block: 0,
+                    offset: 0,
+                    length: 0,
+                    opaque: true,
+                });
                 c.texts.push(Rc::from(""));
                 continue;
             }
             let text: Rc<str> = Rc::from(r.text.as_str());
             let mut start = 0;
             for (k, l) in r.text.split('\n').enumerate() {
-                c.lines.push(Place { row: r.row, line_in_block: k, offset: start, length: l.len(), opaque: false });
+                c.lines.push(Place {
+                    row: r.row,
+                    line_in_block: k,
+                    offset: start,
+                    length: l.len(),
+                    opaque: false,
+                });
                 c.texts.push(text.clone());
                 start += l.len() + 1;
             }
@@ -250,7 +291,7 @@ impl VimPageBuffer {
             return false; // (as costly as reading all)
         }
         for r in from..=to {
-            let row = page.text_row(r);
+            let row = page.vim_text_row(r);
             let Some(&first) = c.first_line.get(&r) else {
                 if row.row >= 0 {
                     return false; // a row shown now that was not
@@ -285,16 +326,26 @@ impl VimPageBuffer {
     /// Where line `line` is (row -1: no such line, or an empty page).
     pub fn place(&self, page: &PageController, line: usize) -> Place {
         self.rebuild(page);
-        self.lines.borrow().lines.get(line).copied().unwrap_or_default()
+        self.lines
+            .borrow()
+            .lines
+            .get(line)
+            .copied()
+            .unwrap_or_default()
     }
 
     /// The line of `offset` in `row`'s edit text (-1: not a line of the buffer).
     pub fn line_of(&self, page: &PageController, row: isize, offset: usize) -> isize {
         self.rebuild(page);
         let c = self.lines.borrow();
-        let Some(&first) = c.first_line.get(&row) else { return -1 };
+        let Some(&first) = c.first_line.get(&row) else {
+            return -1;
+        };
         let mut line = first;
-        while line + 1 < c.lines.len() && c.lines[line + 1].row == row && c.lines[line + 1].offset <= offset {
+        while line + 1 < c.lines.len()
+            && c.lines[line + 1].row == row
+            && c.lines[line + 1].offset <= offset
+        {
             line += 1;
         }
         line as isize
@@ -349,7 +400,11 @@ impl VimPageBuffer {
         self.selection_row = -1;
         self.selection_anchor = -1;
         self.selection_cursor = -1;
-        self.events.push(PageBufferEvent::TextSelection { row: -1, anchor: -1, cursor: -1 });
+        self.events.push(PageBufferEvent::TextSelection {
+            row: -1,
+            anchor: -1,
+            cursor: -1,
+        });
     }
 
     fn clear_band(&mut self, page: &mut PageController) {
@@ -357,7 +412,7 @@ impl VimPageBuffer {
             return;
         }
         self.showing_blocks = false;
-        page.show_line_selection(&[]);
+        page.vim_show_line_selection(&[]);
     }
 }
 
@@ -370,7 +425,9 @@ pub struct PageBuffer<'a> {
 
 impl std::fmt::Debug for PageBuffer<'_> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("PageBuffer").field("buf", &self.buf).finish_non_exhaustive()
+        f.debug_struct("PageBuffer")
+            .field("buf", &self.buf)
+            .finish_non_exhaustive()
     }
 }
 
@@ -463,7 +520,8 @@ impl Buffer for PageBuffer<'_> {
             return;
         }
         self.buf.table_caret_uid = 0;
-        self.page.place_caret(l.row, (l.offset + p.column) as isize);
+        self.page
+            .vim_place_caret(l.row, (l.offset + p.column) as isize);
     }
 
     fn show_selection(&mut self, anchor: Position, cursor: Position, shape: SelectionShape) {
@@ -500,7 +558,8 @@ impl Buffer for PageBuffer<'_> {
                     from = text.len().min(brulion_vim::next_boundary(&text, from));
                 }
             }
-            self.page.place_caret(c.row, (c.offset + cursor.column) as isize);
+            self.page
+                .vim_place_caret(c.row, (c.offset + cursor.column) as isize);
             self.buf.selection_row = c.row;
             self.buf.selection_anchor = from as isize;
             self.buf.selection_cursor = to as isize;
@@ -520,7 +579,8 @@ impl Buffer for PageBuffer<'_> {
         if c.opaque {
             self.page.stop_editing();
         } else {
-            self.page.place_caret(c.row, (c.offset + cursor.column.min(c.length)) as isize);
+            self.page
+                .vim_place_caret(c.row, (c.offset + cursor.column.min(c.length)) as isize);
         }
         self.buf.rebuild(self.page);
         let mut rows: Vec<isize> = Vec::new();
@@ -531,7 +591,7 @@ impl Buffer for PageBuffer<'_> {
             }
         }
         self.buf.showing_blocks = true;
-        self.page.show_line_selection(&rows);
+        self.page.vim_show_line_selection(&rows);
     }
 
     fn replace(&mut self, from: Position, to: Position, text: &str) -> bool {
@@ -550,7 +610,7 @@ impl Buffer for PageBuffer<'_> {
             for i in from.line + 1..to.line {
                 let l = self.buf.line_at(i);
                 if l.line_in_block == 0 {
-                    let ids = self.page.rows_block_ids(l.row, l.row);
+                    let ids = self.page.vim_rows_block_ids(l.row, l.row);
                     self.buf.freed_ids.extend(ids);
                 }
             }
@@ -558,7 +618,7 @@ impl Buffer for PageBuffer<'_> {
         let uid = self.page.blocks().uid_at(a.row as usize);
         let head_empty = from.column == 0;
         let tail = self.buf.line(self.page, to.line)[to.column..].to_owned();
-        let ok = self.page.replace_across(
+        let ok = self.page.vim_replace_across(
             a.row,
             (a.offset + from.column) as isize,
             b.row,
@@ -572,13 +632,26 @@ impl Buffer for PageBuffer<'_> {
         // left there is gone from the text. Inside a change that types next (cw on the first
         // word), the blanks go back after what is typed (end_change()).
         self.buf.lost_lead = LostLead::default();
-        if ok && self.buf.change_depth > 0 && a.line_in_block == 0 && head_empty && !text.contains('\n') {
+        if ok
+            && self.buf.change_depth > 0
+            && a.line_in_block == 0
+            && head_empty
+            && !text.contains('\n')
+        {
             let expected = format!("{text}{tail}");
             let lead = brulion_vim::indentation_of(&expected);
-            let row = self.page.blocks().row_of_uid(uid).map_or(-1, |r| r as isize);
-            let now = self.page.edit_text_of(row);
+            let row = self
+                .page
+                .blocks()
+                .row_of_uid(uid)
+                .map_or(-1, |r| r as isize);
+            let now = self.page.vim_edit_text_of(row);
             if !lead.is_empty() && now == expected[lead.len()..] {
-                self.buf.lost_lead = LostLead { uid, lead: lead.to_owned(), tail: now };
+                self.buf.lost_lead = LostLead {
+                    uid,
+                    lead: lead.to_owned(),
+                    tail: now,
+                };
             }
         }
         ok
@@ -594,9 +667,14 @@ impl Buffer for PageBuffer<'_> {
         if a.row < 0 {
             return true; // an empty page: nothing to remove
         }
-        let ids = self.page.rows_block_ids(a.row, b.row);
+        let ids = self.page.vim_rows_block_ids(a.row, b.row);
         self.buf.freed_ids.extend(ids);
-        let ok = self.page.remove_lines(a.row, a.line_in_block as isize, b.row, b.line_in_block as isize);
+        let ok = self.page.vim_remove_lines(
+            a.row,
+            a.line_in_block as isize,
+            b.row,
+            b.line_in_block as isize,
+        );
         VimPageBuffer::mark_dirty(self.page);
         ok
     }
@@ -611,7 +689,14 @@ impl Buffer for PageBuffer<'_> {
         let uid = self.page.blocks().uid_at(l.row as usize);
         let lines: Vec<String> = reg.text.split('\n').map(str::to_owned).collect();
         let freed = self.buf.freed_ids.clone();
-        let row = self.page.put_lines(l.row, l.line_in_block as isize, below, &lines, &reg.blocks, &freed);
+        let row = self.page.vim_put_lines(
+            l.row,
+            l.line_in_block as isize,
+            below,
+            &lines,
+            &reg.blocks,
+            &freed,
+        );
         VimPageBuffer::mark_dirty(self.page);
         if row < 0 {
             return None;
@@ -631,7 +716,9 @@ impl Buffer for PageBuffer<'_> {
         self.buf.rebuild(self.page);
         let line = line.min(self.buf.lines_len() - 1);
         let l = self.buf.line_at(line);
-        let (row, cursor) = self.page.open_line(l.row, l.line_in_block as isize, below);
+        let (row, cursor) = self
+            .page
+            .vim_open_line(l.row, l.line_in_block as isize, below);
         if row < 0 {
             return None;
         }
@@ -657,14 +744,24 @@ impl Buffer for PageBuffer<'_> {
             return false;
         }
         // (A block that cannot go deeper is no refusal: Tab does nothing either.)
-        self.page.shift_lines(a.row, a.line_in_block as isize, b.row, b.line_in_block as isize, levels);
+        self.page.vim_shift_lines(
+            a.row,
+            a.line_in_block as isize,
+            b.row,
+            b.line_in_block as isize,
+            levels,
+        );
         VimPageBuffer::mark_dirty(self.page);
         true
     }
 
     fn lines_register(&self, first: usize, last: usize) -> Register {
         let lines: Vec<String> = (first..=last).map(|i| self.line(i)).collect();
-        let mut r = Register { text: lines.join("\n"), linewise: true, ..Register::default() };
+        let mut r = Register {
+            text: lines.join("\n"),
+            linewise: true,
+            ..Register::default()
+        };
         self.buf.rebuild(self.page);
         let n = self.buf.lines_len();
         if last >= n {
@@ -674,7 +771,7 @@ impl Buffer for PageBuffer<'_> {
         let b = self.buf.line_at(last);
         let last_whole = last + 1 >= n || self.buf.line_at(last + 1).row != b.row;
         if a.row >= 0 && a.line_in_block == 0 && last_whole {
-            r.blocks = self.page.rows_markdown(a.row, b.row);
+            r.blocks = self.page.vim_rows_markdown(a.row, b.row);
         }
         r
     }
@@ -698,17 +795,22 @@ impl Buffer for PageBuffer<'_> {
         if lost.uid != 0 {
             // What was typed where the blanks were: they follow it again ("cwŻółw" in
             // "- Zażółć gęślą").
-            let row = self.page.blocks().row_of_uid(lost.uid).map_or(-1, |r| r as isize);
-            let now = self.page.edit_text_of(row);
+            let row = self
+                .page
+                .blocks()
+                .row_of_uid(lost.uid)
+                .map_or(-1, |r| r as isize);
+            let now = self.page.vim_edit_text_of(row);
             if row >= 0 && now.len() > lost.tail.len() && now.ends_with(&lost.tail) {
                 let at = now.len() - lost.tail.len();
                 if !now[..at].ends_with(' ') && !now[..at].ends_with('\t') {
                     let editing = self.page.editing_row() == row;
                     let caret = self.page.cursor_position();
-                    self.page.replace_across(row, at as isize, row, at as isize, &lost.lead);
+                    self.page
+                        .vim_replace_across(row, at as isize, row, at as isize, &lost.lead);
                     if editing {
                         // (the caret stays after what was typed)
-                        self.page.place_caret(row, caret);
+                        self.page.vim_place_caret(row, caret);
                     }
                 }
             }
@@ -791,7 +893,9 @@ impl Buffer for PageBuffer<'_> {
     fn scroll(&mut self, line: usize, to: ScrollTo) {
         let p = self.place(line);
         if p.row >= 0 {
-            self.buf.events.push(PageBufferEvent::Scroll { row: p.row, to });
+            self.buf
+                .events
+                .push(PageBufferEvent::Scroll { row: p.row, to });
         }
     }
 
@@ -816,7 +920,9 @@ impl Buffer for PageBuffer<'_> {
             }
             b = l;
             let row = r + 1;
-            while (b + 1) < self.buf.lines_len() as isize && self.buf.line_at((b + 1) as usize).row == row {
+            while (b + 1) < self.buf.lines_len() as isize
+                && self.buf.line_at((b + 1) as usize).row == row
+            {
                 b += 1;
             }
         }
@@ -848,11 +954,15 @@ impl Buffer for PageBuffer<'_> {
         }
         let n = self.buf.lines_len() as isize;
         let mut k = 0;
-        while k < line_in_block && line + 1 < n && self.buf.line_at((line + 1) as usize).row == row {
+        while k < line_in_block && line + 1 < n && self.buf.line_at((line + 1) as usize).row == row
+        {
             line += 1;
             k += 1;
         }
         let text = self.line(line as usize);
-        Some(Position::new(line as usize, column_of_units(&text, units as usize)))
+        Some(Position::new(
+            line as usize,
+            column_of_units(&text, units as usize),
+        ))
     }
 }

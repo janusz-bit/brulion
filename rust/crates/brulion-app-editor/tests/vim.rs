@@ -48,8 +48,9 @@ impl Editor {
 
     /// Edit `row` at `cursor` (UTF-16 units of its edit text: a click there).
     fn at(&mut self, row: isize, cursor: usize) {
-        let text = self.page.edit_text_of(row);
-        self.page.start_editing(row, utf8_offset(&text, cursor) as isize);
+        let text = self.page.vim_edit_text_of(row);
+        self.page
+            .start_editing(row, utf8_offset(&text, cursor) as isize);
     }
 
     fn text(&self) -> String {
@@ -62,8 +63,11 @@ impl Editor {
         if row < 0 {
             return "-".into();
         }
-        let text = self.page.edit_text_of(row);
-        format!("{row}:{}", utf16_offset(&text, self.page.cursor_position().max(0) as usize))
+        let text = self.page.vim_edit_text_of(row);
+        format!(
+            "{row}:{}",
+            utf16_offset(&text, self.page.cursor_position().max(0) as usize)
+        )
     }
 
     /// The caret in bytes ("row:byte").
@@ -71,7 +75,11 @@ impl Editor {
         if self.page.editing_row() < 0 {
             return "-".into();
         }
-        format!("{}:{}", self.page.editing_row(), self.page.cursor_position())
+        format!(
+            "{}:{}",
+            self.page.editing_row(),
+            self.page.cursor_position()
+        )
     }
 
     fn run(&mut self, keys: &str) -> String {
@@ -90,7 +98,10 @@ impl Editor {
     /// A source field for source mode (`QmlVimSession::sourceEdit`), with `text`.
     fn attach_source(&mut self, text: &str) -> Rc<RefCell<SourceTextEdit>> {
         let edit = Rc::new(RefCell::new(SourceTextEdit::new(text)));
-        self.vim.attach_source(&mut self.page, Some(edit.clone() as Rc<RefCell<dyn SourceEdit>>));
+        self.vim.attach_source(
+            &mut self.page,
+            Some(edit.clone() as Rc<RefCell<dyn SourceEdit>>),
+        );
         edit
     }
 }
@@ -101,7 +112,10 @@ fn letter(c: char) -> i32 {
 }
 
 fn count_state(events: &[VimEvent]) -> usize {
-    events.iter().filter(|e| **e == VimEvent::StateChanged).count()
+    events
+        .iter()
+        .filter(|e| **e == VimEvent::StateChanged)
+        .count()
 }
 
 /// The system's clipboard as the app's: a clipboard in memory for this test's thread.
@@ -117,40 +131,208 @@ const THREE: &str = "- jeden\n- dwa\n- trzy\n";
 /// (name, content, row, cursor, keys, after, caret) — cursors and carets in UTF-16 units.
 const BLOCKS: &[(&str, &str, isize, usize, &str, &str, &str)] = &[
     ("x", "- Zażółć gęślą\n", 0, 0, "x", "- ażółć gęślą\n", "0:0"),
-    ("dw", "- Zażółć gęślą jaźń\n", 0, 0, "dw", "- gęślą jaźń\n", "0:0"),
-    ("cw", "- Zażółć gęślą\n", 0, 0, "cwŻółw<Esc>", "- Żółw gęślą\n", "0:3"),
-    ("cw last word", "- Zażółć gęślą\n", 0, 7, "cwjaźń<Esc>", "- Zażółć jaźń\n", "0:10"),
-    ("ciw first word", "- Zażółć gęślą\n", 0, 2, "ciwŻółw<Esc>", "- Żółw gęślą\n", "0:3"),
-    ("dw first word", "- Zażółć gęślą\n", 0, 0, "dw", "- gęślą\n", "0:0"),
-    ("ciw in a task", "- [ ] kupić mleko\n", 0, 7, "ciwmasło<Esc>", "- [ ] kupić masło\n", "0:10"),
+    (
+        "dw",
+        "- Zażółć gęślą jaźń\n",
+        0,
+        0,
+        "dw",
+        "- gęślą jaźń\n",
+        "0:0",
+    ),
+    (
+        "cw",
+        "- Zażółć gęślą\n",
+        0,
+        0,
+        "cwŻółw<Esc>",
+        "- Żółw gęślą\n",
+        "0:3",
+    ),
+    (
+        "cw last word",
+        "- Zażółć gęślą\n",
+        0,
+        7,
+        "cwjaźń<Esc>",
+        "- Zażółć jaźń\n",
+        "0:10",
+    ),
+    (
+        "ciw first word",
+        "- Zażółć gęślą\n",
+        0,
+        2,
+        "ciwŻółw<Esc>",
+        "- Żółw gęślą\n",
+        "0:3",
+    ),
+    (
+        "dw first word",
+        "- Zażółć gęślą\n",
+        0,
+        0,
+        "dw",
+        "- gęślą\n",
+        "0:0",
+    ),
+    (
+        "ciw in a task",
+        "- [ ] kupić mleko\n",
+        0,
+        7,
+        "ciwmasło<Esc>",
+        "- [ ] kupić masło\n",
+        "0:10",
+    ),
     ("A", "- ab\n", 0, 0, "A!<Esc>", "- ab!\n", "0:2"),
     ("dd", THREE, 1, 0, "dd", "- jeden\n- trzy\n", "1:0"),
     ("dd last", THREE, 2, 0, "dd", "- jeden\n- dwa\n", "1:0"),
     ("2dd", THREE, 0, 0, "2dd", "- trzy\n", "0:0"),
     ("dj", THREE, 0, 0, "dj", "- trzy\n", "0:0"),
     ("dG", THREE, 1, 0, "dG", "- jeden\n", "0:0"),
-    ("yyp", THREE, 0, 0, "yyp", "- jeden\n- jeden\n- dwa\n- trzy\n", "1:0"),
-    ("yyP", THREE, 1, 0, "yyP", "- jeden\n- dwa\n- dwa\n- trzy\n", "1:0"),
-    ("yyp task", "- [ ] zadanie\n", 0, 0, "yyp", "- [ ] zadanie\n- [ ] zadanie\n", "1:0"),
+    (
+        "yyp",
+        THREE,
+        0,
+        0,
+        "yyp",
+        "- jeden\n- jeden\n- dwa\n- trzy\n",
+        "1:0",
+    ),
+    (
+        "yyP",
+        THREE,
+        1,
+        0,
+        "yyP",
+        "- jeden\n- dwa\n- dwa\n- trzy\n",
+        "1:0",
+    ),
+    (
+        "yyp task",
+        "- [ ] zadanie\n",
+        0,
+        0,
+        "yyp",
+        "- [ ] zadanie\n- [ ] zadanie\n",
+        "1:0",
+    ),
     ("ddp", THREE, 0, 0, "ddp", "- dwa\n- jeden\n- trzy\n", "1:0"),
     ("J", "- ab\n- cd\n", 0, 0, "J", "- ab cd\n", "0:2"),
-    ("J paragraphs", "Pierwszy akapit.\n\nDrugi.\n", 0, 0, "J", "Pierwszy akapit. Drugi.\n", "0:16"),
-    ("o", THREE, 0, 0, "onowy<Esc>", "- jeden\n- nowy\n- dwa\n- trzy\n", "1:3"),
-    ("o task", "- [ ] a\n", 0, 0, "ob<Esc>", "- [ ] a\n- [ ] b\n", "1:0"),
-    ("O", THREE, 1, 0, "Onowy<Esc>", "- jeden\n- nowy\n- dwa\n- trzy\n", "1:3"),
-    ("O first", THREE, 0, 0, "Onowy<Esc>", "- nowy\n- jeden\n- dwa\n- trzy\n", "0:3"),
+    (
+        "J paragraphs",
+        "Pierwszy akapit.\n\nDrugi.\n",
+        0,
+        0,
+        "J",
+        "Pierwszy akapit. Drugi.\n",
+        "0:16",
+    ),
+    (
+        "o",
+        THREE,
+        0,
+        0,
+        "onowy<Esc>",
+        "- jeden\n- nowy\n- dwa\n- trzy\n",
+        "1:3",
+    ),
+    (
+        "o task",
+        "- [ ] a\n",
+        0,
+        0,
+        "ob<Esc>",
+        "- [ ] a\n- [ ] b\n",
+        "1:0",
+    ),
+    (
+        "O",
+        THREE,
+        1,
+        0,
+        "Onowy<Esc>",
+        "- jeden\n- nowy\n- dwa\n- trzy\n",
+        "1:3",
+    ),
+    (
+        "O first",
+        THREE,
+        0,
+        0,
+        "Onowy<Esc>",
+        "- nowy\n- jeden\n- dwa\n- trzy\n",
+        "0:3",
+    ),
     (">>", THREE, 1, 0, ">>", "- jeden\n\t- dwa\n- trzy\n", "1:0"),
     ("<<", "- a\n\t- b\n", 1, 0, "<<", "- a\n- b\n", "1:0"),
-    (">j", THREE, 1, 0, ">j", "- jeden\n\t- dwa\n\t- trzy\n", "1:0"),
-    ("i Enter splits", "- abcd\n", 0, 2, "i<CR><Esc>", "- ab\n- cd\n", "1:0"),
-    ("p charwise with a line break", "- ab\n- x\n", 0, 0, "vjy$p", "- abab\n- x\n- x\n", "0:2"),
-    ("vjd joins blocks", "- abc\n- def\n", 0, 1, "vjd", "- af\n", "0:1"),
+    (
+        ">j",
+        THREE,
+        1,
+        0,
+        ">j",
+        "- jeden\n\t- dwa\n\t- trzy\n",
+        "1:0",
+    ),
+    (
+        "i Enter splits",
+        "- abcd\n",
+        0,
+        2,
+        "i<CR><Esc>",
+        "- ab\n- cd\n",
+        "1:0",
+    ),
+    (
+        "p charwise with a line break",
+        "- ab\n- x\n",
+        0,
+        0,
+        "vjy$p",
+        "- abab\n- x\n- x\n",
+        "0:2",
+    ),
+    (
+        "vjd joins blocks",
+        "- abc\n- def\n",
+        0,
+        1,
+        "vjd",
+        "- af\n",
+        "0:1",
+    ),
     ("Vjd", THREE, 0, 0, "Vjd", "- trzy\n", "0:0"),
-    (":%s", "- ala ma\n- kota ala\n", 0, 0, ":%s/ala/Ola/g<CR>", "- Ola ma\n- kota Ola\n", "1:0"),
-    (":s on the line", "- a a\n- a\n", 0, 0, ":s/a/b/<CR>", "- b a\n- a\n", "0:0"),
+    (
+        ":%s",
+        "- ala ma\n- kota ala\n",
+        0,
+        0,
+        ":%s/ala/Ola/g<CR>",
+        "- Ola ma\n- kota Ola\n",
+        "1:0",
+    ),
+    (
+        ":s on the line",
+        "- a a\n- a\n",
+        0,
+        0,
+        ":s/a/b/<CR>",
+        "- b a\n- a\n",
+        "0:0",
+    ),
     ("r Polish", "- kot\n", 0, 1, "rą", "- kąt\n", "0:1"),
     ("~", "- żółw\n", 0, 0, "4~", "- ŻÓŁW\n", "0:3"),
-    ("heading", "# Tytuł\n\nTekst\n", 0, 0, "jcwSłowo<Esc>", "# Tytuł\n\nSłowo\n", "1:4"),
+    (
+        "heading",
+        "# Tytuł\n\nTekst\n",
+        0,
+        0,
+        "jcwSłowo<Esc>",
+        "# Tytuł\n\nSłowo\n",
+        "1:4",
+    ),
     // A line of a code block is a line of its text.
     (
         "dd in code",
@@ -161,22 +343,142 @@ const BLOCKS: &[(&str, &str, isize, usize, &str, &str, &str)] = &[
         "```js\nlet a = 1\nlet c = 3\n```\n",
         "0:10",
     ),
-    ("o in code", "```js\n  a\n```\n", 0, 0, "ob<Esc>", "```js\n  a\n  b\n```\n", "0:6"),
-    ("yyp in code", "```\nx\ny\n```\n", 0, 0, "yyp", "```\nx\nx\ny\n```\n", "0:2"),
-    (">> in code", "```\nx\ny\n```\n", 0, 2, ">>", "```\nx\n\ty\n```\n", "0:3"),
-    ("dd whole code block", "- a\n\n```\nx\n```\n", 1, 0, "dd", "- a\n\n", "0:0"),
-    ("J in code", "```\nx\n  y\n```\n", 0, 0, "J", "```\nx y\n```\n", "0:1"),
+    (
+        "o in code",
+        "```js\n  a\n```\n",
+        0,
+        0,
+        "ob<Esc>",
+        "```js\n  a\n  b\n```\n",
+        "0:6",
+    ),
+    (
+        "yyp in code",
+        "```\nx\ny\n```\n",
+        0,
+        0,
+        "yyp",
+        "```\nx\nx\ny\n```\n",
+        "0:2",
+    ),
+    (
+        ">> in code",
+        "```\nx\ny\n```\n",
+        0,
+        2,
+        ">>",
+        "```\nx\n\ty\n```\n",
+        "0:3",
+    ),
+    (
+        "dd whole code block",
+        "- a\n\n```\nx\n```\n",
+        1,
+        0,
+        "dd",
+        "- a\n\n",
+        "0:0",
+    ),
+    (
+        "J in code",
+        "```\nx\n  y\n```\n",
+        0,
+        0,
+        "J",
+        "```\nx y\n```\n",
+        "0:1",
+    ),
     // Numbers, sentences.
-    ("C-a", "- zadanie 5 z 9\n", 0, 0, "<C-a>", "- zadanie 6 z 9\n", "0:8"),
-    ("C-x count", "- [ ] kupić 12 jaj\n", 0, 0, "5<C-x>", "- [ ] kupić 7 jaj\n", "0:6"),
-    ("C-a a date", "- 2026-11-23 spotkanie\n", 0, 5, "<C-a>", "- 2026-12-23 spotkanie\n", "0:6"),
-    ("C-a only in this block", "- a\n- 7\n", 0, 0, "<C-a>", "- a\n- 7\n", "0:0"),
-    ("V C-a over blocks", "- 1\n- 2\n- x\n- 3\n", 0, 0, "VGg<C-a>", "- 2\n- 4\n- x\n- 6\n", "0:0"),
-    (")", "- Pierwsze zdanie. Drugie zdanie.\n", 0, 0, ")", "- Pierwsze zdanie. Drugie zdanie.\n", "0:17"),
-    (") into the next block", "- Zażółć.\n- Gęślą.\n", 0, 0, "))", "- Zażółć.\n- Gęślą.\n", "1:5"),
-    ("das", "- Pierwsze zdanie. Drugie zdanie.\n", 0, 20, "das", "- Pierwsze zdanie.\n", "0:15"),
-    ("cis", "- Pierwsze zdanie. Drugie zdanie.\n", 0, 0, "cisNowe.<Esc>", "- Nowe. Drugie zdanie.\n", "0:4"),
-    ("das over blocks", "- Ala ma\n- kota. Ola ma psa.\n", 0, 0, "das", "- Ola ma psa.\n", "0:0"),
+    (
+        "C-a",
+        "- zadanie 5 z 9\n",
+        0,
+        0,
+        "<C-a>",
+        "- zadanie 6 z 9\n",
+        "0:8",
+    ),
+    (
+        "C-x count",
+        "- [ ] kupić 12 jaj\n",
+        0,
+        0,
+        "5<C-x>",
+        "- [ ] kupić 7 jaj\n",
+        "0:6",
+    ),
+    (
+        "C-a a date",
+        "- 2026-11-23 spotkanie\n",
+        0,
+        5,
+        "<C-a>",
+        "- 2026-12-23 spotkanie\n",
+        "0:6",
+    ),
+    (
+        "C-a only in this block",
+        "- a\n- 7\n",
+        0,
+        0,
+        "<C-a>",
+        "- a\n- 7\n",
+        "0:0",
+    ),
+    (
+        "V C-a over blocks",
+        "- 1\n- 2\n- x\n- 3\n",
+        0,
+        0,
+        "VGg<C-a>",
+        "- 2\n- 4\n- x\n- 6\n",
+        "0:0",
+    ),
+    (
+        ")",
+        "- Pierwsze zdanie. Drugie zdanie.\n",
+        0,
+        0,
+        ")",
+        "- Pierwsze zdanie. Drugie zdanie.\n",
+        "0:17",
+    ),
+    (
+        ") into the next block",
+        "- Zażółć.\n- Gęślą.\n",
+        0,
+        0,
+        "))",
+        "- Zażółć.\n- Gęślą.\n",
+        "1:5",
+    ),
+    (
+        "das",
+        "- Pierwsze zdanie. Drugie zdanie.\n",
+        0,
+        20,
+        "das",
+        "- Pierwsze zdanie.\n",
+        "0:15",
+    ),
+    (
+        "cis",
+        "- Pierwsze zdanie. Drugie zdanie.\n",
+        0,
+        0,
+        "cisNowe.<Esc>",
+        "- Nowe. Drugie zdanie.\n",
+        "0:4",
+    ),
+    (
+        "das over blocks",
+        "- Ala ma\n- kota. Ola ma psa.\n",
+        0,
+        0,
+        "das",
+        "- Ola ma psa.\n",
+        "0:0",
+    ),
 ];
 
 #[test]
@@ -186,7 +488,11 @@ fn blocks() {
         let mut e = Editor::new(content);
         e.at(row, cursor);
         let text = e.run(keys);
-        if text != after || e.caret() != caret || e.vim.mode() != "normal" || !e.vim.command_line().is_empty() {
+        if text != after
+            || e.caret() != caret
+            || e.vim.mode() != "normal"
+            || !e.vim.command_line().is_empty()
+        {
             failures.push(format!(
                 "{name}: {text:?} caret {} (mode {}) — want {after:?} caret {caret}",
                 e.caret(),
@@ -195,7 +501,11 @@ fn blocks() {
             continue;
         }
         // One undo step for the whole sequence's change (each test row is one change) — and back.
-        if !keys.starts_with("yy") && !keys.starts_with("dd") && !keys.starts_with("vjy") && !keys.starts_with('j') {
+        if !keys.starts_with("yy")
+            && !keys.starts_with("dd")
+            && !keys.starts_with("vjy")
+            && !keys.starts_with('j')
+        {
             e.run("u");
             if e.text() != content {
                 failures.push(format!("{name}: u gives {:?}", e.text()));
@@ -210,8 +520,22 @@ fn blocks() {
 #[test]
 fn blocks_carets_in_bytes() {
     let rows: &[(&str, isize, usize, &str, &str, &str)] = &[
-        ("- Zażółć gęślą\n", 0, 0, "cwŻółw<Esc>", "- Żółw gęślą\n", "0:6"),
-        ("- Zażółć gęślą\n", 0, 7, "cwjaźń<Esc>", "- Zażółć jaźń\n", "0:15"),
+        (
+            "- Zażółć gęślą\n",
+            0,
+            0,
+            "cwŻółw<Esc>",
+            "- Żółw gęślą\n",
+            "0:6",
+        ),
+        (
+            "- Zażółć gęślą\n",
+            0,
+            7,
+            "cwjaźń<Esc>",
+            "- Zażółć jaźń\n",
+            "0:15",
+        ),
         ("- 😀 żółw\n", 0, 0, "w", "- 😀 żółw\n", "0:5"),
         ("- 😀😀 kot\n", 0, 0, "x", "- 😀 kot\n", "0:0"),
         ("- a😀b\n", 0, 0, "$", "- a😀b\n", "0:5"),
@@ -287,7 +611,10 @@ fn undo_is_one_step_per_change() {
     e.run("cwŻółty<Esc>");
     assert_eq!(e.text(), "- Żółty gęślą jaźń\n- drugi\n");
     e.run("onowy<CR>i jeszcze<Esc>");
-    assert_eq!(e.text(), "- Żółty gęślą jaźń\n- nowy\n- i jeszcze\n- drugi\n");
+    assert_eq!(
+        e.text(),
+        "- Żółty gęślą jaźń\n- nowy\n- i jeszcze\n- drugi\n"
+    );
     e.run("u"); // the o with its typing and its Enter
     assert_eq!(e.text(), "- Żółty gęślą jaźń\n- drugi\n");
     e.run("u"); // the cw with its typing
@@ -299,7 +626,10 @@ fn undo_is_one_step_per_change() {
     e.run("<C-r>");
     assert_eq!(e.text(), "- Żółty gęślą jaźń\n- drugi\n");
     e.run("<C-r>");
-    assert_eq!(e.text(), "- Żółty gęślą jaźń\n- nowy\n- i jeszcze\n- drugi\n");
+    assert_eq!(
+        e.text(),
+        "- Żółty gęślą jaźń\n- nowy\n- i jeszcze\n- drugi\n"
+    );
     // The editor's own Ctrl+Z steps the same history.
     e.page.undo();
     assert_eq!(e.text(), "- Żółty gęślą jaźń\n- drugi\n");
@@ -346,11 +676,20 @@ fn visual_over_blocks() {
     assert!(!e.selected(2));
     assert_eq!(e.caret(), "1:0");
     e.run("Gp");
-    assert_eq!(e.text(), "- jeden\n- dwa\n- trzy\n- cztery\n- dwa\n- trzy\n");
+    assert_eq!(
+        e.text(),
+        "- jeden\n- dwa\n- trzy\n- cztery\n- dwa\n- trzy\n"
+    );
     e.run("ggjVj>");
-    assert_eq!(e.text(), "- jeden\n\t- dwa\n\t- trzy\n- cztery\n- dwa\n- trzy\n");
+    assert_eq!(
+        e.text(),
+        "- jeden\n\t- dwa\n\t- trzy\n- cztery\n- dwa\n- trzy\n"
+    );
     e.run("u");
-    assert_eq!(e.text(), "- jeden\n- dwa\n- trzy\n- cztery\n- dwa\n- trzy\n");
+    assert_eq!(
+        e.text(),
+        "- jeden\n- dwa\n- trzy\n- cztery\n- dwa\n- trzy\n"
+    );
     e.run("ggVjjd");
     assert_eq!(e.text(), "- cztery\n- dwa\n- trzy\n");
     // Esc in visual mode: the band goes, the caret stays where it was moved.
@@ -373,7 +712,7 @@ fn visual_in_one_block() {
     e.at(0, 0);
     e.run("ve");
     assert_eq!(e.vim.mode(), "visual");
-    let text = e.page.edit_text_of(0);
+    let text = e.page.vim_edit_text_of(0);
     let b = |units: usize| utf8_offset(&text, units) as isize;
     assert_eq!(e.vim.page_buffer().shown_selection_row(), 0);
     assert_eq!(e.vim.page_buffer().shown_selection_anchor(), 0);
@@ -386,7 +725,14 @@ fn visual_in_one_block() {
         .into_iter()
         .filter(|ev| matches!(ev, VimEvent::TextSelectionRequested { .. }))
         .collect();
-    assert_eq!(shown, vec![VimEvent::TextSelectionRequested { row: 0, anchor: b(6), cursor: 0 }]);
+    assert_eq!(
+        shown,
+        vec![VimEvent::TextSelectionRequested {
+            row: 0,
+            anchor: b(6),
+            cursor: 0
+        }]
+    );
     e.run("d");
     assert_eq!(e.text(), "- gęślą\n"); // (no blank after the marker: the text starts with the word)
     assert_eq!(e.vim.page_buffer().shown_selection_row(), -1);
@@ -435,7 +781,10 @@ fn folded_blocks() {
         e.page.set_folded(0, true);
         e.at(0, 0);
         e.run("yyjp");
-        assert_eq!(e.text(), "- rodzic\n  - dziecko\n  - drugie\n- dalej\n- rodzic\n  - dziecko\n  - drugie\n");
+        assert_eq!(
+            e.text(),
+            "- rodzic\n  - dziecko\n  - drugie\n- dalej\n- rodzic\n  - dziecko\n  - drugie\n"
+        );
     }
 }
 
@@ -453,7 +802,10 @@ fn tables_and_frontmatter() {
     // A table is one line: it is selected, not edited.
     assert_eq!(e.page.editing_row(), -1);
     assert_eq!(e.page.selected_row(), before + 1);
-    assert_eq!(e.page.blocks().view_at(e.page.selected_row() as usize), "table");
+    assert_eq!(
+        e.page.blocks().view_at(e.page.selected_row() as usize),
+        "table"
+    );
     // That selection is Vim's caret: the list's keys do not take it over as visual line mode.
     assert!(e.vim.owns_block_selection(&e.page));
     e.vim.adopt_block_selection(&mut e.page);
@@ -490,10 +842,16 @@ fn registers_across_pages() {
     assert_eq!(b.text(), "- druga\n- z pierwszej strony\n");
     // "+ is the system clipboard: the blocks' Markdown.
     a.run("\"+yy");
-    assert_eq!(clip.text(ClipboardMode::Clipboard), "- z pierwszej strony\n");
+    assert_eq!(
+        clip.text(ClipboardMode::Clipboard),
+        "- z pierwszej strony\n"
+    );
     clip.set_text("- [ ] ze schowka\n", ClipboardMode::Clipboard);
     b.run("gg\"+P");
-    assert_eq!(b.text(), "- [ ] ze schowka\n- druga\n- z pierwszej strony\n");
+    assert_eq!(
+        b.text(),
+        "- [ ] ze schowka\n- druga\n- z pierwszej strony\n"
+    );
 }
 
 #[test]
@@ -509,7 +867,13 @@ fn write_and_quit() {
         e.vim
             .take_events()
             .into_iter()
-            .filter_map(|ev| if let VimEvent::QuitRequested(f) = ev { Some(f) } else { None })
+            .filter_map(|ev| {
+                if let VimEvent::QuitRequested(f) = ev {
+                    Some(f)
+                } else {
+                    None
+                }
+            })
             .collect()
     };
     let mut all = quits(&mut e);
@@ -595,8 +959,13 @@ fn adopt_selections() {
     // A text selected with the mouse in a block.
     let mut f = Editor::new("- Zażółć gęślą\n");
     f.at(0, 0);
-    let text = f.page.edit_text_of(0);
-    f.vim.adopt_text_selection(&mut f.page, 0, utf8_offset(&text, 7), utf8_offset(&text, 12));
+    let text = f.page.vim_edit_text_of(0);
+    f.vim.adopt_text_selection(
+        &mut f.page,
+        0,
+        utf8_offset(&text, 7),
+        utf8_offset(&text, 12),
+    );
     assert_eq!(f.vim.mode(), "visual");
     f.run("d");
     assert_eq!(f.text(), "- Zażółć \n");
@@ -615,7 +984,10 @@ fn source_mode() {
     assert_eq!(text(&edit), "- jeden\n- dwa\n");
     e.vim.keys(&mut e.page, "ggwcwżółw<Esc>");
     assert_eq!(text(&edit), "- żółw\n- dwa\n");
-    assert_eq!(edit.borrow().cursor_position(), utf8_offset(&text(&edit), 5));
+    assert_eq!(
+        edit.borrow().cursor_position(),
+        utf8_offset(&text(&edit), 5)
+    );
     e.vim.keys(&mut e.page, "yyjp");
     assert_eq!(text(&edit), "- żółw\n- dwa\n- żółw\n");
     e.vim.keys(&mut e.page, ":%s/żółw/kot/g<CR>");
@@ -634,7 +1006,12 @@ fn source_mode() {
     // Visual block: no selection of the field's, the lines' pieces for the source view to draw.
     edit.borrow_mut().set_text("\t- kot!\nżółw\nab\n");
     let t = text(&edit);
-    let b = |units: &[usize]| units.iter().map(|&u| utf8_offset(&t, u)).collect::<Vec<_>>();
+    let b = |units: &[usize]| {
+        units
+            .iter()
+            .map(|&u| utf8_offset(&t, u))
+            .collect::<Vec<_>>()
+    };
     e.vim.keys(&mut e.page, "gg0l<C-v>jl");
     assert_eq!(edit.borrow().selected_text(), "");
     assert_eq!(e.vim.block_selection(), b(&[1, 3, 9, 11]));
@@ -913,8 +1290,8 @@ fn median(mut v: Vec<u128>) -> u128 {
 
 /// docs/PERFORMANCE.md "Budgets": a keystroke → frame under 16 ms (p95) on a 5000-block page. A
 /// motion of Vim reads the page's lines once after a change, a key that only moves the caret reads
-/// nothing again; insert mode costs a comparison. (Wall-clock time of a debug build: the budgets
-/// are scaled by `BRULION_TEST_SLOWDOWN`, 1 by default, as the C++ test's.)
+/// nothing again; insert mode costs a comparison. (Wall-clock time: the budgets are scaled by
+/// `BRULION_TEST_SLOWDOWN`, 4 in a debug build and 1 in a release one by default.)
 #[test]
 fn normal_mode_key_cost() {
     use std::time::Instant;
@@ -925,7 +1302,8 @@ fn normal_mode_key_cost() {
     let mut e = Editor::new(&content);
     e.at(2500, 3);
     e.run("j"); // the lines are read
-    let (mut moves, mut edits, mut keystrokes, mut typing) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
+    let (mut moves, mut edits, mut keystrokes, mut typing) =
+        (Vec::new(), Vec::new(), Vec::new(), Vec::new());
     for i in 0..40 {
         let t = Instant::now();
         e.vim.keys(&mut e.page, if i % 2 == 1 { "k" } else { "j" });
@@ -938,7 +1316,7 @@ fn normal_mode_key_cost() {
     // keystroke in that block costs.
     for i in 0..40 {
         let row = 2500 + (i % 2);
-        let text = e.page.edit_text_of(row);
+        let text = e.page.vim_edit_text_of(row);
         let t = Instant::now();
         let rest = &text[text.chars().next().map_or(0, char::len_utf8)..];
         e.page.set_edit_text(row, rest, 0);
@@ -951,8 +1329,18 @@ fn normal_mode_key_cost() {
         typing.push(t.elapsed().as_nanos());
     }
     e.run("<Esc>");
-    let slow: u128 = std::env::var("BRULION_TEST_SLOWDOWN").ok().and_then(|s| s.parse().ok()).unwrap_or(1);
-    let (moves, edits, keystrokes, typing) = (median(moves), median(edits), median(keystrokes), median(typing));
+    // (A debug build is the C++ reference build's slowdown: 4, as its BRULION_TEST_SLOWDOWN.)
+    let default_slow = if cfg!(debug_assertions) { 4 } else { 1 };
+    let slow: u128 = std::env::var("BRULION_TEST_SLOWDOWN")
+        .ok()
+        .and_then(|s| s.parse().ok())
+        .unwrap_or(default_slow);
+    let (moves, edits, keystrokes, typing) = (
+        median(moves),
+        median(edits),
+        median(keystrokes),
+        median(typing),
+    );
     eprintln!(
         "5000 blocks — Vim key, median: move {:.2} ms, x {:.2} ms (a keystroke there {:.2} ms); insert mode's own {:.4} ms",
         moves as f64 / 1e6,
@@ -960,8 +1348,17 @@ fn normal_mode_key_cost() {
         keystrokes as f64 / 1e6,
         typing as f64 / 1e6
     );
-    assert!(edits < 2 * keystrokes + 2_000_000 * slow, "x must cost what a keystroke costs");
+    assert!(
+        edits < 2 * keystrokes + 2_000_000 * slow,
+        "x must cost what a keystroke costs"
+    );
     assert!(moves < 16_000_000 * slow, "a motion must fit into a frame");
-    assert!(edits < 50_000_000 * slow, "an edit must cost no more than Enter");
-    assert!(typing < 100_000 * slow, "insert mode must cost typing nothing");
+    assert!(
+        edits < 50_000_000 * slow,
+        "an edit must cost no more than Enter"
+    );
+    assert!(
+        typing < 100_000 * slow,
+        "insert mode must cost typing nothing"
+    );
 }

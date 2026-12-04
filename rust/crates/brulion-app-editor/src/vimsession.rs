@@ -26,7 +26,9 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use brulion_vim::{Buffer, Engine, Key, Message, Mode, Position, Shared, TextBuffer, key, modifier};
+use brulion_vim::{
+    Buffer, Engine, Key, Message, Mode, Position, Shared, TextBuffer, key, modifier,
+};
 
 use crate::controller::PageController;
 use crate::vimpagebuffer::{PageBufferEvent, VimPageBuffer};
@@ -39,7 +41,9 @@ thread_local! {
 fn new_shared() -> Shared {
     let mut shared = Shared::new();
     shared.read_clipboard = Some(Box::new(|| {
-        crate::clipboard::clipboard().map_or_else(String::new, |c| c.text(crate::clipboard::ClipboardMode::Clipboard))
+        crate::clipboard::clipboard().map_or_else(String::new, |c| {
+            c.text(crate::clipboard::ClipboardMode::Clipboard)
+        })
     }));
     shared.write_clipboard = Some(Box::new(|text: &str| {
         if let Some(c) = crate::clipboard::clipboard() {
@@ -70,10 +74,18 @@ pub enum VimEvent {
     PageLinesChanged,
     StateChanged,
     /// Select `[anchor → cursor)` of `row`'s edit text in its inline editor (row -1: deselect).
-    TextSelectionRequested { row: isize, anchor: isize, cursor: isize },
+    TextSelectionRequested {
+        row: isize,
+        anchor: isize,
+        cursor: isize,
+    },
     /// zt zz zb: `row` (blocks) or text `position` (source mode, row -1) to the view's top (-1),
     /// middle (0) or bottom (1).
-    ScrollRequested { row: isize, position: isize, to: i32 },
+    ScrollRequested {
+        row: isize,
+        position: isize,
+        to: i32,
+    },
     /// :q / ZZ — close the page (`force`: :q!).
     QuitRequested(bool),
 }
@@ -178,7 +190,11 @@ impl VimSession {
     // --- The buffers ---------------------------------------------------------------------------------
 
     /// `f` with the engine and the buffer edited now.
-    fn with_buffer<R>(&mut self, page: &mut PageController, f: impl FnOnce(&mut Engine, &mut dyn Buffer) -> R) -> R {
+    fn with_buffer<R>(
+        &mut self,
+        page: &mut PageController,
+        f: impl FnOnce(&mut Engine, &mut dyn Buffer) -> R,
+    ) -> R {
         let active = self.active;
         Self::with_buffer_of(
             &mut self.engine,
@@ -203,7 +219,11 @@ impl VimSession {
         // (requestView(): a first below 0 is not known; the last at least the first)
         let rows = move || -> Option<(isize, isize)> {
             let (first, last) = view?()?;
-            if first < 0 { None } else { Some((first, last.max(first))) }
+            if first < 0 {
+                None
+            } else {
+                Some((first, last.max(first)))
+            }
         };
         let positions = || rows().map(|(a, b)| (a as usize, b as usize));
         match active {
@@ -222,11 +242,21 @@ impl VimSession {
     fn drain_buffer_events(&mut self) {
         for e in self.page.take_events() {
             match e {
-                PageBufferEvent::TextSelection { row, anchor, cursor } => {
-                    self.events.push(VimEvent::TextSelectionRequested { row, anchor, cursor })
-                }
+                PageBufferEvent::TextSelection {
+                    row,
+                    anchor,
+                    cursor,
+                } => self.events.push(VimEvent::TextSelectionRequested {
+                    row,
+                    anchor,
+                    cursor,
+                }),
                 PageBufferEvent::Scroll { row, to } => {
-                    self.events.push(VimEvent::ScrollRequested { row, position: -1, to: scroll_where(to) })
+                    self.events.push(VimEvent::ScrollRequested {
+                        row,
+                        position: -1,
+                        to: scroll_where(to),
+                    })
                 }
                 PageBufferEvent::Quit(force) => self.events.push(VimEvent::QuitRequested(force)),
                 PageBufferEvent::Mode(_) => {}
@@ -234,11 +264,13 @@ impl VimSession {
         }
         for e in self.source.take_events() {
             match e {
-                SourceBufferEvent::Scroll { position, to } => self.events.push(VimEvent::ScrollRequested {
-                    row: -1,
-                    position: position as isize,
-                    to: scroll_where(to),
-                }),
+                SourceBufferEvent::Scroll { position, to } => {
+                    self.events.push(VimEvent::ScrollRequested {
+                        row: -1,
+                        position: position as isize,
+                        to: scroll_where(to),
+                    })
+                }
                 SourceBufferEvent::Quit(force) => self.events.push(VimEvent::QuitRequested(force)),
                 SourceBufferEvent::Mode(_) => {}
             }
@@ -266,11 +298,11 @@ impl VimSession {
     /// What the C++ learnt from the controller's signals (see the module's docs): another
     /// controller, another page, source mode on or off.
     pub fn follow_controller(&mut self, page: &mut PageController) {
-        if page.controller_id() != self.controller {
+        if page.vim_controller_id() != self.controller {
             // setController(): (the old page's buffer is not here: the engine ends a change on
             // nothing)
             self.engine.reset(&mut TextBuffer::default());
-            self.controller = page.controller_id();
+            self.controller = page.vim_controller_id();
             self.path = page.path().to_owned();
             self.page.controller_changed();
             self.update_buffer(page);
@@ -313,7 +345,11 @@ impl VimSession {
 
     /// Source mode's text field (`QmlVimSession::sourceEdit`): shown while attached, so source
     /// mode's keys are its.
-    pub fn attach_source(&mut self, page: &mut PageController, edit: Option<Rc<RefCell<dyn SourceEdit>>>) {
+    pub fn attach_source(
+        &mut self,
+        page: &mut PageController,
+        edit: Option<Rc<RefCell<dyn SourceEdit>>>,
+    ) {
         let same = match (&edit, self.source.edit()) {
             (Some(a), Some(b)) => Rc::ptr_eq(a, b),
             (None, None) => true,
@@ -399,12 +435,20 @@ impl VimSession {
 
     /// The keys of a command being typed ("2d", "\"a"), Vim's showcmd.
     pub fn pending(&self) -> String {
-        if self.enabled { self.engine.pending() } else { String::new() }
+        if self.enabled {
+            self.engine.pending()
+        } else {
+            String::new()
+        }
     }
 
     /// The command line being typed (":s/a/b", "/żółw"), "" when none.
     pub fn command_line(&self) -> String {
-        if self.enabled { self.engine.command_line() } else { String::new() }
+        if self.enabled {
+            self.engine.command_line()
+        } else {
+            String::new()
+        }
     }
 
     /// What the last command reported ("Not found: …"), "" when nothing.
@@ -434,8 +478,11 @@ impl VimSession {
         if self.engine.command_line_active() {
             return self.engine.command_line();
         }
-        let mut out =
-            if self.engine.mode() == Mode::Normal { self.mode_label() } else { format!("-- {} --", self.mode_label()) };
+        let mut out = if self.engine.mode() == Mode::Normal {
+            self.mode_label()
+        } else {
+            format!("-- {} --", self.mode_label())
+        };
         let pending = self.pending();
         let recording = self.recording();
         if !pending.is_empty() {
@@ -485,7 +532,9 @@ impl VimSession {
                     a("Not found: %1")
                 }
             }
-            Message::SearchHitBottom => self.tr("Search hit the bottom, continuing at the top", None),
+            Message::SearchHitBottom => {
+                self.tr("Search hit the bottom, continuing at the top", None)
+            }
             Message::SearchHitTop => self.tr("Search hit the top, continuing at the bottom", None),
             Message::Substituted => format!(
                 "{} {}",
@@ -512,12 +561,17 @@ impl VimSession {
         if m != Message::None {
             self.message = self.message_text(
                 m,
-                &self.engine.message_arg().to_owned(),
+                self.engine.message_arg(),
                 self.engine.message_count(),
                 self.engine.message_count2(),
             );
-            self.message_error =
-                !matches!(m, Message::Substituted | Message::Saved | Message::SearchHitBottom | Message::SearchHitTop);
+            self.message_error = !matches!(
+                m,
+                Message::Substituted
+                    | Message::Saved
+                    | Message::SearchHitBottom
+                    | Message::SearchHitTop
+            );
             self.engine.clear_message();
         }
         let state = format!(
@@ -548,7 +602,11 @@ impl VimSession {
         // A message stays until the next key.
         self.message.clear();
         self.message_error = false;
-        let k = Key { key, modifiers, text: text.to_owned() };
+        let k = Key {
+            key,
+            modifiers,
+            text: text.to_owned(),
+        };
         let taken = with_shared(|s| self.with_buffer(page, |e, b| e.feed(b, s, &k)));
         self.drain_buffer_events();
         self.publish();
@@ -582,7 +640,10 @@ impl VimSession {
                 self.with_buffer(page, |_, b| {
                     let c = b.cursor();
                     if c.column > 0 {
-                        let from = Position::new(c.line, brulion_vim::previous_boundary(&b.line(c.line), c.column));
+                        let from = Position::new(
+                            c.line,
+                            brulion_vim::previous_boundary(&b.line(c.line), c.column),
+                        );
                         b.replace(from, c, "");
                         b.set_cursor(from);
                     }
@@ -592,7 +653,7 @@ impl VimSession {
                     let row = page.editing_row();
                     let at = page.cursor_position();
                     page.replace_range(row, at, at, &k.text);
-                    page.place_caret(row, at + k.text.len() as isize);
+                    page.vim_place_caret(row, at + k.text.len() as isize);
                 } else {
                     self.with_buffer(page, |_, b| {
                         let c = b.cursor();
@@ -641,7 +702,8 @@ impl VimSession {
         if !(key::A..=key::Z).contains(&key) {
             return false;
         }
-        self.engine.owns_control(char::from(b'A' + (key - key::A) as u8))
+        self.engine
+            .owns_control(char::from(b'A' + (key - key::A) as u8))
     }
 
     /// The blocks shown as selected are Vim's own: a visual selection's band, or the caret on a
@@ -651,7 +713,8 @@ impl VimSession {
             return false;
         }
         // The caret on a table selects it; a visual selection over blocks is a band of Vim's own.
-        self.page.owns_block_selection(page) || (self.page.shows_blocks() && self.engine.mode().is_visual())
+        self.page.owns_block_selection(page)
+            || (self.page.shows_blocks() && self.engine.mode().is_visual())
     }
 
     /// Keys came while blocks are selected (the mouse, Shift+↑↓): visual line mode over them,
@@ -665,7 +728,11 @@ impl VimSession {
             return;
         }
         self.update_buffer(page);
-        let anchor_row = if page.selection_anchor_row() >= 0 { page.selection_anchor_row() } else { page.selected_row() };
+        let anchor_row = if page.selection_anchor_row() >= 0 {
+            page.selection_anchor_row()
+        } else {
+            page.selected_row()
+        };
         let focus_row = page.selected_row();
         if focus_row < 0 {
             return;
@@ -679,7 +746,9 @@ impl VimSession {
         // The whole blocks: from the first line of the upper one to the last line of the lower one.
         let mut last = a.max(f);
         let lower_row = self.page.place(page, a.max(f)).row;
-        while last + 1 < self.page.line_count(page) && self.page.place(page, last + 1).row == lower_row {
+        while last + 1 < self.page.line_count(page)
+            && self.page.place(page, last + 1).row == lower_row
+        {
             last += 1;
         }
         let first = a.min(f);
@@ -688,28 +757,45 @@ impl VimSession {
         } else {
             (Position::new(last, 0), Position::new(first, 0))
         };
-        with_shared(|s| self.with_buffer(page, |e, b| e.adopt_selection(b, s, anchor, cursor, true)));
+        with_shared(|s| {
+            self.with_buffer(page, |e, b| e.adopt_selection(b, s, anchor, cursor, true))
+        });
         self.drain_buffer_events();
         self.publish();
     }
 
     /// A text selection made with the mouse in `row` `[from, to)` (edit text, bytes): visual mode
     /// over it.
-    pub fn adopt_text_selection(&mut self, page: &mut PageController, row: isize, from: usize, to: usize) {
+    pub fn adopt_text_selection(
+        &mut self,
+        page: &mut PageController,
+        row: isize,
+        from: usize,
+        to: usize,
+    ) {
         if !self.enabled || from == to {
             return;
         }
         self.follow_controller(page);
         self.update_buffer(page);
         let la = self.page.line_of(page, row, from);
-        let end = if to > from { brulion_vim::chars::prev_char_start(&page.edit_text_of(row), to).max(from) } else { from };
+        let end = if to > from {
+            brulion_vim::chars::prev_char_start(&page.vim_edit_text_of(row), to).max(from)
+        } else {
+            from
+        };
         let lc = self.page.line_of(page, row, end);
         if la < 0 || lc < 0 {
             return;
         }
-        let anchor = Position::new(la as usize, from - self.page.place(page, la as usize).offset);
+        let anchor = Position::new(
+            la as usize,
+            from - self.page.place(page, la as usize).offset,
+        );
         let cursor = Position::new(lc as usize, end - self.page.place(page, lc as usize).offset);
-        with_shared(|s| self.with_buffer(page, |e, b| e.adopt_selection(b, s, anchor, cursor, false)));
+        with_shared(|s| {
+            self.with_buffer(page, |e, b| e.adopt_selection(b, s, anchor, cursor, false))
+        });
         self.drain_buffer_events();
         self.publish();
     }
@@ -721,12 +807,22 @@ impl VimSession {
         }
         self.follow_controller(page);
         self.update_buffer(page);
-        let text = self.source.edit().map(|e| e.borrow().text()).unwrap_or_default();
-        let end = if to > from { brulion_vim::chars::prev_char_start(&text, to).max(from) } else { from };
+        let text = self
+            .source
+            .edit()
+            .map(|e| e.borrow().text())
+            .unwrap_or_default();
+        let end = if to > from {
+            brulion_vim::chars::prev_char_start(&text, to).max(from)
+        } else {
+            from
+        };
         // (A text position is the source buffer's anchor.)
         let anchor = self.source.position_at(from);
         let cursor = self.source.position_at(end);
-        with_shared(|s| self.with_buffer(page, |e, b| e.adopt_selection(b, s, anchor, cursor, false)));
+        with_shared(|s| {
+            self.with_buffer(page, |e, b| e.adopt_selection(b, s, anchor, cursor, false))
+        });
         self.drain_buffer_events();
         self.publish();
     }

@@ -23,11 +23,87 @@ const PAGES: &[&str] = &[
 ];
 
 const TOKENS: &[&str] = &[
-    "h", "j", "k", "l", "w", "b", "e", "0", "$", "gg", "G", "x", "X", "dd", "yy", "p", "P", "J", "~", "u", "<C-r>",
-    ".", "dw", "cw", "D", "C", "o", "O", "A", "I", "i", "a", ">>", "<<", "rą", "r😀", "vjd", "Vjd", "Vy", "<C-v>jld",
-    "<C-v>jIż<Esc>", "viwy", "ciw", "das", ":s/a/ż/g<CR>", ":%s/ó/o/<CR>", ":g/ż/d<CR>", "<C-a>", "5<C-x>", "3x",
-    "2j", "zc", "zo", "yyp", "ddp", "fż", "t ", ";", "<Esc>", "<CR>", "<BS>", "żółw", "😀", " ", "ab", "ą", "\"ayy",
-    "\"ap", "qqxjq", "@q", "*", "n", "%", "dap", "yiw", "gUiw", "guu", ">j", "<k", "R", "Rźń<Esc>",
+    "h",
+    "j",
+    "k",
+    "l",
+    "w",
+    "b",
+    "e",
+    "0",
+    "$",
+    "gg",
+    "G",
+    "x",
+    "X",
+    "dd",
+    "yy",
+    "p",
+    "P",
+    "J",
+    "~",
+    "u",
+    "<C-r>",
+    ".",
+    "dw",
+    "cw",
+    "D",
+    "C",
+    "o",
+    "O",
+    "A",
+    "I",
+    "i",
+    "a",
+    ">>",
+    "<<",
+    "rą",
+    "r😀",
+    "vjd",
+    "Vjd",
+    "Vy",
+    "<C-v>jld",
+    "<C-v>jIż<Esc>",
+    "viwy",
+    "ciw",
+    "das",
+    ":s/a/ż/g<CR>",
+    ":%s/ó/o/<CR>",
+    ":g/ż/d<CR>",
+    "<C-a>",
+    "5<C-x>",
+    "3x",
+    "2j",
+    "zc",
+    "zo",
+    "yyp",
+    "ddp",
+    "fż",
+    "t ",
+    ";",
+    "<Esc>",
+    "<CR>",
+    "<BS>",
+    "żółw",
+    "😀",
+    " ",
+    "ab",
+    "ą",
+    "\"ayy",
+    "\"ap",
+    "qqxjq",
+    "@q",
+    "*",
+    "n",
+    "%",
+    "dap",
+    "yiw",
+    "gUiw",
+    "guu",
+    ">j",
+    "<k",
+    "R",
+    "Rźń<Esc>",
 ];
 
 fn keys() -> impl Strategy<Value = Vec<&'static str>> {
@@ -58,7 +134,7 @@ proptest! {
         let rows = page.blocks().count();
         if rows > 0 {
             let row = (start % rows) as isize;
-            let text = page.edit_text_of(row);
+            let text = page.vim_edit_text_of(row);
             let at = brulion_vim::chars::floor_boundary(&text, column);
             page.start_editing(row, at as isize);
         }
@@ -66,7 +142,7 @@ proptest! {
             vim.keys(&mut page, k);
             let row = page.editing_row();
             if row >= 0 {
-                let edit = page.edit_text_of(row);
+                let edit = page.vim_edit_text_of(row);
                 let caret = page.cursor_position();
                 prop_assert!(caret >= 0 && edit.is_char_boundary(caret as usize),
                              "caret {} in {:?} after {:?}", caret, edit, keys);
@@ -77,7 +153,7 @@ proptest! {
         prop_assert_eq!(BlockDocument::new(&text).text(), text.clone());
         // The buffer's lines are the visible blocks' lines.
         let lines: Vec<String> = page
-            .text_rows()
+            .vim_text_rows()
             .into_iter()
             .flat_map(|r| r.text.split('\n').map(str::to_owned).collect::<Vec<_>>())
             .collect();
