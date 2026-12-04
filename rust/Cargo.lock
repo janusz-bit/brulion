@@ -406,6 +406,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "atrament-freedesktop"
+version = "0.36.8"
+dependencies = [
+ "atrament-ui",
+ "zbus",
+]
+
+[[package]]
 name = "atrament-gpu"
 version = "0.36.8"
 dependencies = [
