@@ -1,0 +1,334 @@
+//! Property tests of `BlockDocument` and the block clipboard: any note — lists with tabs and
+//! spaces, quotes, callouts, fences, frontmatter, `key:: value`, `$$` formulas, Polish letters,
+//! emoji, combining marks, `\r\n` / `\r`, a BOM, no final newline, arbitrary text — reads back
+//! byte for byte; random sequences of operations never panic, keep uids unique and their row
+//! changes replay, and every step's delta turns the document back into its version before the
+//! step exactly (and forward again); the clipboard functions and the Locator never panic.
+
+use std::collections::HashSet;
+
+use brulion_markdown::*;
+use proptest::prelude::*;
+
+const PIECES: &[&str] = &[
+    "- ",
+    "* ",
+    "+ ",
+    "1. ",
+    "2) ",
+    "10. ",
+    "\t- ",
+    "\t\t- ",
+    "  - ",
+    "    - ",
+    "[ ] ",
+    "[x] ",
+    "[/] ",
+    "TODO ",
+    "DONE ",
+    "# ",
+    "## ",
+    "> ",
+    "> > ",
+    "> [!note] ",
+    "> [!todo]- ",
+    "```",
+    "```calc\n",
+    "~~~",
+    "| a | b |\n|---|---|\n",
+    "---\n",
+    "---\ntitle: Łódź\n---\n",
+    "***",
+    "===",
+    "key:: value",
+    "tags:: [[Strona]]",
+    "id:: 64f0",
+    "^abc-1",
+    " ^id1",
+    "$$",
+    "$$\nx^2\n$$",
+    "%%",
+    "%% komentarz %%",
+    "<div>",
+    "</div>",
+    "<!--",
+    "-->",
+    "[[Strona|alias]]",
+    "((abc-1))",
+    "📅 2026-10-15",
+    "✅ 2026-10-14",
+    "🔁 every day",
+    "zażółć gęślą jaźń",
+    "ĄĆĘŁŃÓŚŹŻ",
+    "😀",
+    "👍🏽",
+    "e\u{301}",
+    "\u{a0}",
+    "x",
+    " ",
+    "  ",
+    "\t",
+    "\n",
+    "\n",
+    "\n",
+    "\n\n",
+    "\r\n",
+    "\r",
+    "\u{FEFF}",
+];
+
+fn note() -> impl Strategy<Value = String> {
+    let soup =
+        proptest::collection::vec(proptest::sample::select(PIECES), 0..40).prop_map(|v| v.concat());
+    prop_oneof![
+        6 => soup.clone(),
+        1 => (soup.clone(), any::<String>(), soup).prop_map(|(a, b, c)| a + &b + &c),
+    ]
+}
+
+fn uids(doc: &BlockDocument) -> Vec<u64> {
+    (0..doc.count()).map(|i| doc.at(i).uid).collect()
+}
+
+fn entries(doc: &BlockDocument) -> Vec<BlockEntry> {
+    (0..doc.count()).map(|i| doc.at(i).clone()).collect()
+}
+
+fn replays(before: &[u64], after: &[u64], changes: &[BlockChange]) -> bool {
+    let mut rows = before.to_vec();
+    for c in changes {
+        match c.kind {
+            BlockChangeType::Removed => {
+                if c.count == 0 || c.first + c.count > rows.len() {
+                    return false;
+                }
+                rows.drain(c.first..c.first + c.count);
+            }
+            BlockChangeType::Moved => {
+                let Some(d) = c.destination else {
+                    return false;
+                };
+                if c.count == 0
+                    || c.first + c.count > rows.len()
+                    || (d >= c.first && d <= c.first + c.count)
+                {
+                    return false;
+                }
+                let part: Vec<u64> = rows.drain(c.first..c.first + c.count).collect();
+                let dest = if d > c.first { d - c.count } else { d };
+                for (k, u) in part.into_iter().enumerate() {
+                    rows.insert(dest + k, u);
+                }
+            }
+            BlockChangeType::Inserted => {
+                if c.count == 0 || c.first > rows.len() || c.first + c.count > after.len() {
+                    return false;
+                }
+                for k in 0..c.count {
+                    rows.insert(c.first + k, after[c.first + k]);
+                }
+            }
+            BlockChangeType::Changed => {
+                if c.count == 0 || c.first + c.count > after.len() {
+                    return false;
+                }
+            }
+        }
+    }
+    rows == after
+}
+
+const BODIES: &[&str] = &[
+    "",
+    "tekst",
+    "Zażółć gęślą jaźń 😀\nnowa linia",
+    "---",
+    "$$",
+    "x\n$$",
+    "# nagłówek",
+    "- punkt",
+    "1. numer",
+    "> cytat",
+    "```\nkod",
+    "| a |\n|---|",
+    "klucz:: wartość",
+    "[ ] zadanie",
+    "[x] zrobione ✅ 2026-10-14",
+    "a ^id1",
+    "\r\nż\r",
+    "\n\n",
+    "   ",
+    "\u{FEFF}x",
+];
+
+/// One operation: (kind, a, b, body, flag).
+type Op = (u8, usize, usize, usize, bool);
+
+fn apply(doc: &mut BlockDocument, op: Op) -> EditResult {
+    let (kind, a, b, body, flag) = op;
+    let n = doc.count();
+    // Indices mostly in range, sometimes past it.
+    let i = if n > 0 && a % 8 != 7 { a % n } else { a };
+    let j = if n > 0 && b % 8 != 7 { b % n } else { b };
+    let text = BODIES[body % BODIES.len()];
+    match kind % 20 {
+        0 => doc.set_body(i, text),
+        1 => {
+            let typed = if i < n {
+                format!("{}{}", doc.at(i).body, text)
+            } else {
+                text.to_string()
+            };
+            doc.set_body(i, &typed)
+        }
+        2 => doc.split(i, b % 40, flag),
+        3 => doc.insert_after((a % 5 != 0).then_some(i), text, b % 4, flag),
+        4 => doc.merge_with_previous(i),
+        5 => doc.remove(i, flag),
+        6 => doc.indent(i),
+        7 => doc.outdent(i),
+        8 => doc.move_up(i),
+        9 => doc.move_down(i),
+        10 => doc.convert_to_list(i),
+        11 => doc.convert_to_paragraph(i),
+        12 => doc.remove_range(i.min(j), i.max(j)),
+        13 => doc.indent_range(i.min(j), i.max(j)),
+        14 => doc.outdent_range(i.min(j), i.max(j)),
+        15 => doc.move_range_up(i.min(j), i.max(j)),
+        16 => doc.move_range_down(i.min(j), i.max(j)),
+        17 => {
+            doc.set_typing_shortcut(flag);
+            EditResult::default()
+        }
+        18 => {
+            let blank = doc.blank_blocks();
+            let mut re = BlockDocument::with_reuse(&doc.to_string(), doc);
+            re.restore_blank_blocks(&blank);
+            *doc = re;
+            EditResult::default()
+        }
+        _ => {
+            let blank = vec![BlankBlock {
+                line: a % 20,
+                lines: b % 3,
+            }];
+            doc.restore_blank_blocks(&blank);
+            EditResult::default()
+        }
+    }
+}
+
+fn ops() -> impl Strategy<Value = Vec<Op>> {
+    proptest::collection::vec(
+        (
+            any::<u8>(),
+            0usize..64,
+            0usize..64,
+            0usize..64,
+            any::<bool>(),
+        ),
+        0..12,
+    )
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(512))]
+
+    #[test]
+    fn round_trip(text in note(), final_newline in any::<bool>()) {
+        let text = if final_newline { text } else { text.trim_end_matches(['\n', '\r']).to_string() };
+        let doc = BlockDocument::new(&text);
+        prop_assert_eq!(doc.to_string(), text.clone());
+        prop_assert_eq!(doc.text(), text.clone());
+        let crlf = text.replace("\r\n", "\n").replace('\n', "\r\n");
+        prop_assert_eq!(BlockDocument::new(&crlf).to_string(), crlf);
+        // Read again with its own parse: the same blocks.
+        let again = BlockDocument::with_reuse(&text, &doc);
+        prop_assert_eq!(again.to_string(), text);
+        prop_assert_eq!(again.count(), doc.count());
+        for i in 0..doc.count() {
+            let (x, y) = (doc.at(i), again.at(i));
+            prop_assert!(x.kind == y.kind && x.prefix == y.prefix && x.body == y.body && x.depth == y.depth);
+        }
+    }
+
+    #[test]
+    fn clipboard_and_locator_never_panic(text in note(), a in 0usize..40, b in 0usize..40) {
+        let doc = BlockDocument::new(&text);
+        let rows: Vec<usize> = (a.min(b)..=a.max(b)).collect();
+        let tops = top_rows(&doc, &rows);
+        let md = blocks_markdown(&doc, &tops);
+        prop_assert!(!md.contains('\r'));
+        prop_assert_eq!(BlockDocument::new(&md).to_string(), md);
+        let block_text = |id: &str| format!("**{id}** ż");
+        let _ = blocks_plain_text(&doc, &tops, &PlainTextOptions { block_text: Some(&block_text) });
+        let _ = blocks_plain_text(&doc, &tops, &PlainTextOptions::default());
+        let _ = without_block_ids(&text, &|_: &str| true);
+        let _ = block_ids_of(&text);
+        let note = parse_note("a.md", &text, &VaultConfig::default());
+        let loc = Locator::new(&text, &note);
+        for line in 0..text.len() + 3 {
+            let e = loc.entry_at_line(line);
+            prop_assert_eq!(e.is_some(), doc.index_at_line(line).is_some(), "line {}", line);
+        }
+        let _ = fenced_code(&text);
+    }
+
+    #[test]
+    fn block_tokens_never_panic(text in note(), line in 0usize..30, token in proptest::sample::select(&["", "📅 2026-11-11", "⏰ 2026-11-11 09:00"][..])) {
+        let _ = set_block_token(&text, line, TokenKind::Due, token, false);
+        let r = TokenRef { kind: TokenKind::Due, value: "2026-10-15".into(), ordinal: 0, default_time: None };
+        let ctx = TokenEditContext::new(brulion_dates::Date::new(2026, 10, 27).unwrap());
+        for action in ["move", "remove", "set", "shift"] {
+            let _ = edit_block_token(&text, line, &r, action, &Value::Int(1), &Value::Null, &ctx);
+            let _ = edit_block_token(&text, line, &r, action, &Value::from("2026-11-01"), &Value::Null, &ctx);
+        }
+    }
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(256))]
+
+    #[test]
+    fn operations_keep_the_document_whole(text in note(), steps in ops()) {
+        let mut doc = BlockDocument::new(&text);
+        let mut seen: HashSet<u64> = uids(&doc).into_iter().collect();
+        for op in steps {
+            let before_doc = doc.clone();
+            let before = uids(&doc);
+            let v = doc.version();
+            let r = apply(&mut doc, op);
+            let after = uids(&doc);
+            // Uids stay unique, and new blocks never take one seen before (re-reads give new ones).
+            let unique: HashSet<u64> = after.iter().copied().collect();
+            prop_assert_eq!(unique.len(), after.len());
+            if op.0 % 20 < 17 {
+                prop_assert!(replays(&before, &after, &r.changes), "{:?}: {:?}", op, r.changes);
+                for u in &after {
+                    prop_assert!(before.contains(u) || !seen.contains(u));
+                }
+            }
+            seen.extend(after.iter().copied());
+            if let Some(f) = r.focus {
+                prop_assert!(f < doc.count());
+            }
+            for b in 0..doc.count() {
+                let e = doc.at(b);
+                prop_assert!(e.parent.is_none_or(|p| p < b && doc.at(p).depth + 1 == e.depth));
+            }
+            // The text reads back as itself.
+            let text = doc.to_string();
+            prop_assert_eq!(BlockDocument::new(&text).to_string(), text.clone());
+            // The step's delta: back to the version before it, exactly, and forward again.
+            let delta = doc.diff_from(&v);
+            let mut undo = doc.clone();
+            prop_assert!(undo.revert(&delta).is_some(), "{:?}", op);
+            prop_assert_eq!(undo.to_string(), before_doc.to_string());
+            prop_assert_eq!(entries(&undo), entries(&before_doc));
+            prop_assert_eq!(undo.blank_blocks(), before_doc.blank_blocks());
+            prop_assert!(undo.reapply(&delta).is_some(), "{:?}", op);
+            prop_assert_eq!(undo.to_string(), text);
+            prop_assert_eq!(entries(&undo), entries(&doc));
+        }
+    }
+}
