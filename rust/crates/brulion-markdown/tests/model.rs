@@ -34,13 +34,17 @@ fn note_corpus() -> Vec<(String, String)> {
     );
     add(
         "CRLF.md",
-        "# Zakupy\r\n\r\n- [ ] Mleko 📅 2026-10-20\r\n  - dziecko\r\n- [x] Chleb ✅ 2026-10-19\r\n".into(),
+        "# Zakupy\r\n\r\n- [ ] Mleko 📅 2026-10-20\r\n  - dziecko\r\n- [x] Chleb ✅ 2026-10-19\r\n"
+            .into(),
     );
     add("CR.md", "- pierwszy\r- drugi #cr\r  ciąg dalszy\r".into());
     add("Mieszane.md", "- a\n- b\r\n- c\r- d".into());
     add("NUL.md", "- tekst z \u{0} znakiem NUL\n".into());
     // (The lone surrogate U+D800 of the C++ corpus reaches Rust as U+FFFD.)
-    add("Surogat.md", "- samotny \u{fffd} surogat i para 😀\n".into());
+    add(
+        "Surogat.md",
+        "- samotny \u{fffd} surogat i para 😀\n".into(),
+    );
     add(
         "YAML.md",
         concat!(
@@ -107,10 +111,7 @@ fn note_corpus() -> Vec<(String, String)> {
         "Z\u{0307}o\u{0301}\u{0142}w.md",
         "- NFD w nazwie pliku [[Żółw]] #Żółw i [[Z\u{0307}o\u{0301}\u{0142}w]]\n".into(),
     );
-    add(
-        "Długa linia.md",
-        "słowo ".repeat(20000) + "#koniec\n",
-    );
+    add("Długa linia.md", "słowo ".repeat(20000) + "#koniec\n");
     add(
         "Komentarze.md",
         "Akapit %%ukryty\nkomentarz%% widoczny `%%kod%%` [[Link %%nie%%]]\n\n%%\n- [ ] ukryte zadanie\n%%\n".into(),
@@ -154,7 +155,8 @@ fn note_corpus() -> Vec<(String, String)> {
     );
     add(
         "Liczby.md",
-        "```calc\ncena = 12,50 zł\nsuma = cena * 2\n```\n\n```query\ntask:todo tag:dom\n```\n".into(),
+        "```calc\ncena = 12,50 zł\nsuma = cena * 2\n```\n\n```query\ntask:todo tag:dom\n```\n"
+            .into(),
     );
     add("Pusty blok.md", "-\n- \n-   \n  -\n".into());
     add("Tylko spacje.md", "   \n\t\n".into());
@@ -378,7 +380,10 @@ fn dump_note(note: &ParsedNote, content: &str) -> String {
     let mut out = vec![
         format!("path {}", qs(&note.path, false)),
         format!("title {}", qs(&note.title, false)),
-        format!("frontmatter {}", variant(&Value::Map(note.frontmatter.clone()))),
+        format!(
+            "frontmatter {}",
+            variant(&Value::Map(note.frontmatter.clone()))
+        ),
         format!("properties {}", properties(&note.properties)),
         format!("aliases {}", list(&note.aliases)),
         format!("tags {}", list(&note.tags)),
@@ -603,7 +608,13 @@ fn block_source_slices() {
             true,
         ),
         ("last line without LF", "- a\n- żółw", 1, "- żółw", true),
-        ("CRLF", "- pierwszy\r\n  ciąg\r\n", 0, "- pierwszy\n  ciąg", false),
+        (
+            "CRLF",
+            "- pierwszy\r\n  ciąg\r\n",
+            0,
+            "- pierwszy\n  ciąg",
+            false,
+        ),
         ("CRLF one line", "- jeden\r\n- dwa\r\n", 0, "- jeden", true),
         ("lone CR", "Akapit\rdalej\r", 0, "Akapit\ndalej", false),
         (
@@ -615,8 +626,20 @@ fn block_source_slices() {
         ),
         ("quote", "> cytat\n> dalej\n", 0, "> cytat\n> dalej", true),
         ("callout", "> [!note] Uwaga\n> treść\n", 1, "> treść", true),
-        ("BOM first line", "\u{feff}# Tytuł\nAkapit\n", 0, "\u{feff}# Tytuł", true),
-        ("code fence", "```\nkod\n\nkod\n```\n", 0, "```\nkod\n\nkod\n```", true),
+        (
+            "BOM first line",
+            "\u{feff}# Tytuł\nAkapit\n",
+            0,
+            "\u{feff}# Tytuł",
+            true,
+        ),
+        (
+            "code fence",
+            "```\nkod\n\nkod\n```\n",
+            0,
+            "```\nkod\n\nkod\n```",
+            true,
+        ),
         (
             "frontmatter",
             "---\ntytuł: Łódź\n---\ntekst\n",
@@ -641,7 +664,10 @@ fn block_source_slices() {
         // Parsed from a `&str`: valid slices of the parser's own copy.
         let from_str = parse("Notatka.md", content);
         assert_eq!(from_str.blocks[block].raw, raw, "{name}");
-        assert!(!Arc::ptr_eq(from_str.blocks[block].raw.buffer(), &shared), "{name}");
+        assert!(
+            !Arc::ptr_eq(from_str.blocks[block].raw.buffer(), &shared),
+            "{name}"
+        );
         assert_eq!(*source, SharedText::own(raw), "{name}");
     }
 }
@@ -671,7 +697,13 @@ fn block_source_copies() {
 #[test]
 fn block_text_slices() {
     let rows: &[(&str, &str, usize, &str, bool)] = &[
-        ("list item", "- Zażółć gęślą jaźń\n", 0, "Zażółć gęślą jaźń", true),
+        (
+            "list item",
+            "- Zażółć gęślą jaźń\n",
+            0,
+            "Zażółć gęślą jaźń",
+            true,
+        ),
         (
             "paragraph lines",
             "Pierwsza linia\ndruga linia\n",
@@ -688,7 +720,13 @@ fn block_text_slices() {
             true,
         ),
         ("Logseq marker", "- TODO żółw\n", 0, "żółw", true),
-        ("token inside", "- jeden 📅 2026-11-25 dwa\n", 0, "jeden dwa", false),
+        (
+            "token inside",
+            "- jeden 📅 2026-11-25 dwa\n",
+            0,
+            "jeden dwa",
+            false,
+        ),
         (
             "indented continuation",
             "- rodzic\n  ciąg dalszy\n",
@@ -697,10 +735,28 @@ fn block_text_slices() {
             false,
         ),
         ("CRLF one line", "- ąć\r\n- ęł\r\n", 1, "ęł", true),
-        ("CRLF two lines", "Akapit\r\ndalej\r\n", 0, "Akapit\ndalej", false),
+        (
+            "CRLF two lines",
+            "Akapit\r\ndalej\r\n",
+            0,
+            "Akapit\ndalej",
+            false,
+        ),
         ("block id", "- tekst ^abc123\n", 0, "tekst", true),
-        ("comment inside", "- przed %%uwaga%% po\n", 0, "przed po", false),
-        ("code fence", "```calc\n2 + 2\nx = 3\n```\n", 0, "2 + 2\nx = 3", true),
+        (
+            "comment inside",
+            "- przed %%uwaga%% po\n",
+            0,
+            "przed po",
+            false,
+        ),
+        (
+            "code fence",
+            "```calc\n2 + 2\nx = 3\n```\n",
+            0,
+            "2 + 2\nx = 3",
+            true,
+        ),
         ("quote", "> cytat\n", 0, "cytat", true),
         (
             "table",
@@ -711,7 +767,13 @@ fn block_text_slices() {
         ),
         ("BOM heading", "\u{feff}# Tytuł\n", 0, "Tytuł", true),
         ("empty item", "- \n", 0, "", false),
-        ("tabs before", "-\tpo tabulatorze\n", 0, "po tabulatorze", true),
+        (
+            "tabs before",
+            "-\tpo tabulatorze\n",
+            0,
+            "po tabulatorze",
+            true,
+        ),
     ];
     for &(name, content, block, text, slice) in rows {
         let shared: Arc<str> = Arc::from(content);
@@ -742,19 +804,27 @@ fn block_text_reads_like_a_string() {
     assert_eq!(t.chars().next_back(), Some('ń'));
     assert!(t.contains("gęślą"));
     assert!(t.contains('ż'));
-    assert!(brulion_util::unicode::to_lower(&t).contains(&brulion_util::unicode::to_lower("GĘŚLĄ")));
+    assert!(
+        brulion_util::unicode::to_lower(&t).contains(&brulion_util::unicode::to_lower("GĘŚLĄ"))
+    );
     assert!(t.starts_with("Zażółć"));
     assert!(t.ends_with('ń'));
     assert_eq!(t.find("gęślą"), Some(11)); // the C++'s 7 UTF-16 units
     assert_eq!(t.rfind('ź'), Some(t.len() - 4)); // the C++'s size() - 2
     assert_eq!(t.matches('ż').count(), 1);
     assert_eq!(&t[..11], "Zażółć ");
-    assert_eq!(t.split(' ').collect::<Vec<_>>(), ["Zażółć", "gęślą", "jaźń"]);
+    assert_eq!(
+        t.split(' ').collect::<Vec<_>>(),
+        ["Zażółć", "gęślą", "jaźń"]
+    );
     assert_eq!(brulion_util::unicode::to_lower(&t), "zażółć gęślą jaźń");
     assert_eq!(brulion_util::unicode::to_upper(&t), "ZAŻÓŁĆ GĘŚLĄ JAŹŃ");
     assert_eq!(t.as_bytes(), "Zażółć gęślą jaźń".as_bytes());
     assert_eq!(t.trim(), "Zażółć gęślą jaźń");
-    assert_eq!(SharedText::slice(&doc, 0, doc.len()).trim(), "- Zażółć gęślą jaźń");
+    assert_eq!(
+        SharedText::slice(&doc, 0, doc.len()).trim(),
+        "- Zażółć gęślą jaźń"
+    );
     assert_eq!(format!("[{t}]"), "[Zażółć gęślą jaźń]");
     assert!(*t < *"Zb");
     assert!(*"Za" < *t);
@@ -781,8 +851,8 @@ fn block_text_empty_and_null() {
     assert!(!empty_range.is_slice());
     assert!(empty_range.is_empty());
     assert!(!Arc::ptr_eq(empty_range.buffer(), &doc));
-    assert!(none == "");
-    assert!(empty == "");
+    assert!(none.is_empty() && none.as_str() == String::new());
+    assert!(empty.is_empty() && empty.as_str() == String::new());
 }
 
 // ---- Arc<Task> (Boxed<Task>, TaskList) ----------------------------------------------------------------
@@ -869,7 +939,12 @@ fn task_list_shares_the_blocks_tasks() {
             &["rodzic", "dziecko"],
             &[true, true],
         ),
-        ("CRLF", "- [ ] ąć\r\n- [-] ęł\r\n", &["ąć", "ęł"], &[true, true]),
+        (
+            "CRLF",
+            "- [ ] ąć\r\n- [-] ęł\r\n",
+            &["ąć", "ęł"],
+            &[true, true],
+        ),
         ("empty task", "- [ ] \n", &[""], &[true]),
     ];
     for &(name, content, texts, same_as_block_text) in rows {

@@ -1,7 +1,7 @@
 // tests/core/markdown/tst_markdown_pagelook.cpp — the functions that need only pagelook / inline:
 // icons, iconValues, covers, positions, positionValues. Left for the agents porting parseNote,
-// pageprops and the InlineRenderer: looks (parseNote), propertyRoundTrips (pageprops,
-// parseNote), renderedLinkIcons (InlineRenderer).
+// pageprops and the InlineRenderer: propertyRoundTrips (pageprops,
+// parseNote), renderedLinkIcons (InlineRenderer). looks is in tests/pagelook_parse.rs.
 //
 // page_look_from_properties and web_urls are not in the C++ test (page_look without parseNote;
 // the hand-written check that stands in for QUrl).

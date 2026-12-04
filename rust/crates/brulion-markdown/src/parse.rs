@@ -35,8 +35,8 @@ use crate::frontmatter::{FrontmatterBlock, parse_yaml};
 use crate::inlines::{Segments, TagHit, scan_inline, segments_for_text, tag_key};
 use crate::journal::journal_date_from_path;
 use crate::lines::{
-    MaskOptions, Range, indent_of, is_drawer_end, is_drawer_start, is_line_break, is_space_or_tab,
-    mask_inline, trim_end, trim_end_blanks,
+    MaskOptions, Range, indent_of, inline_spans, is_drawer_end, is_drawer_start, is_line_break,
+    is_space_or_tab, mask_inline, trim_end, trim_end_blanks,
 };
 use crate::logbook::{clocked_seconds, read_logbook_in};
 use crate::math::{MathSpan, find_math_spans};
@@ -425,7 +425,12 @@ fn mask_scanned_lines<'a>(st: &Structure<'a>, infos: &mut [LineInfo<'_>]) -> Sca
         }
         std::borrow::Cow::Owned(s)
     };
-    let masked = mask_inline(&joined, MaskOptions::default());
+    // (Most blocks have no code span or comment: their joined text is the masked one.)
+    let masked = if inline_spans(&joined, MaskOptions::default()).is_empty() {
+        joined
+    } else {
+        mask_inline(&joined, MaskOptions::default())
+    };
     Scan {
         orig,
         masked,
@@ -740,7 +745,7 @@ fn is_whitespace_only(s: &str) -> bool {
 }
 
 /// Drop leading/trailing empty lines and trim the outer whitespace.
-fn join_text(parts: &[String]) -> String {
+fn join_text(mut parts: Vec<String>) -> String {
     let mut a = 0;
     let mut b = parts.len();
     while a < b && is_whitespace_only(&parts[a]) {
@@ -749,11 +754,18 @@ fn join_text(parts: &[String]) -> String {
     while b > a && is_whitespace_only(&parts[b - 1]) {
         b -= 1;
     }
-    if b - a == 1 {
-        let p = &parts[a];
-        return p.trim().to_string();
+    let mut out = if b - a == 1 {
+        std::mem::take(&mut parts[a])
+    } else {
+        parts[a..b].join("\n")
+    };
+    let end = out.trim_end().len();
+    out.truncate(end);
+    let lead = out.len() - out.trim_start().len();
+    if lead > 0 {
+        out.drain(..lead);
     }
-    parts[a..b].join("\n").trim().to_string()
+    out
 }
 
 /// Closing sequence of an ATX heading: `(?:^|[ \t]+)#+[ \t]*$`.
@@ -1068,7 +1080,7 @@ fn block_text(
             _ => {}
         }
     }
-    out.text = join_text(&parts);
+    out.text = join_text(parts);
     out
 }
 

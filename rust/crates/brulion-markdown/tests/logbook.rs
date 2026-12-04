@@ -381,9 +381,7 @@ fn per_day_stays_bounded() {
     let ages = read(&format!("{text}CLOCK: [0001-01-01 Mon 00:00]\n:END:"));
     assert_eq!(ages.malformed, 200);
     assert!(ages.running().is_some());
-    assert!(
-        clocked_seconds_by_day(&ages.clocks, Some(at(2026, 11, 3, 10, 30)), &cet()).is_empty()
-    );
+    assert!(clocked_seconds_by_day(&ages.clocks, Some(at(2026, 11, 3, 10, 30)), &cet()).is_empty());
     // A clock running for a year (across both daylight-saving changes) still counts.
     let year = read(":LOGBOOK:\nCLOCK: [2025-11-03 Mon 10:00:00]\n:END:");
     let days = clocked_seconds_by_day(&year.clocks, Some(at(2026, 11, 3, 10, 0)), &cet());
@@ -512,11 +510,19 @@ fn start_stop() {
         let a = start_task_clock(content, line, at(2026, 11, 3, 10, 0), &z);
         assert_eq!(a, started, "{name}");
         // Already running: unchanged.
-        assert_eq!(start_task_clock(&a, line, at(2026, 11, 3, 10, 5), &z), a, "{name}");
+        assert_eq!(
+            start_task_clock(&a, line, at(2026, 11, 3, 10, 5), &z),
+            a,
+            "{name}"
+        );
         let b = stop_task_clock(&a, line, at(2026, 11, 3, 10, 25), &z);
         assert_eq!(b, stopped, "{name}");
         // Not running: unchanged.
-        assert_eq!(stop_task_clock(&b, line, at(2026, 11, 3, 10, 30), &z), b, "{name}");
+        assert_eq!(
+            stop_task_clock(&b, line, at(2026, 11, 3, 10, 30), &z),
+            b,
+            "{name}"
+        );
         if started != content {
             // The index reads it back.
             let note = parse_in_cet(&b);
