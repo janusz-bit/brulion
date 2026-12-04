@@ -57,8 +57,6 @@
 //! * Local wall-clock times (task clocks) are measured in a `jiff::tz::TimeZone` passed in.
 //! * [`notecache::NoteCache`]'s values are ordered by UTF-8 bytes (the C++'s `std::map` by UTF-16
 //!   units): they differ only between U+E000…U+FFFF and characters above U+FFFF.
-//! * The unlinked-reference masks blank one space per byte (the C++: per UTF-16 unit); a name
-//!   matches across any run of white space, so no match changes.
 //! * Lone surrogates cannot reach Rust (a facade gives U+FFFD).
 //! * Each module lists its own: [`query`], [`search`], [`indexcache`].
 

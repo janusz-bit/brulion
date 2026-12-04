@@ -2,9 +2,10 @@
 //! notes — whole words (Unicode boundaries), case-insensitive, never inside code, links, URLs, tags
 //! or frontmatter.
 //!
-//! The C++ masks a character with one space per UTF-16 unit, this module with one per byte (the
-//! offsets stay the text's); a name matches across any run of white space, so the count of
-//! spaces changes no match. The patterns are `regex`'s (Unicode `\s`, simple case folding: what
+//! The note is masked one space per byte (the offsets stay the text's); the line a mention is
+//! looked for in is masked one space per UTF-16 unit, as the C++ masks it, so on a line whose NFC
+//! form differs (NFD text) the match's place — and the excerpt cut around it — is the C++'s (found
+//! by the vault oracle). The patterns are `regex`'s (Unicode `\s`, simple case folding: what
 //! PCRE2 does with `UCP` and `CASELESS`).
 
 use std::collections::HashSet;
@@ -12,7 +13,9 @@ use std::collections::HashSet;
 use brulion_markdown::{BlockKind, ParsedNote};
 use brulion_text::split_lines;
 
-use crate::textutil::{EXCERPT_LENGTH, line_excerpt, lower, nfc};
+use brulion_util::strings::utf16_len;
+
+use crate::textutil::{EXCERPT_LENGTH, line_excerpt_units, lower, nfc};
 
 /// Shortest page name worth looking for (code points).
 const MIN_NAME_LENGTH: usize = 2;
@@ -129,6 +132,22 @@ fn masked_content(content: &str, lines: &[brulion_text::Line<'_>], note: &Parsed
     masked
 }
 
+/// `line` with each character whose bytes `masked` (the line's bytes, masked) turned into spaces
+/// written as one space per UTF-16 unit.
+fn unit_masked(line: &str, masked: &[u8]) -> String {
+    let mut out = String::with_capacity(line.len());
+    for (i, c) in line.char_indices() {
+        if c != ' ' && masked.get(i) == Some(&b' ') {
+            for _ in 0..c.len_utf16() {
+                out.push(' ');
+            }
+        } else {
+            out.push(c);
+        }
+    }
+    out
+}
+
 /// Lines of code, HTML and frontmatter blocks, which never hold mentions.
 fn skipped_lines(note: &ParsedNote) -> HashSet<usize> {
     let mut out = HashSet::new();
@@ -198,7 +217,9 @@ pub fn find_mentions(
         for tag in brulion_markdown::find_tags(&text) {
             blank(&mut bytes, tag.from, tag.to);
         }
-        text = String::from_utf8_lossy(&bytes).into_owned();
+        // The C++ masks a character with one space per UTF-16 unit: the line spelled so, for the
+        // offsets of a match in its NFC form (which may differ from the original's) to be the C++'s.
+        text = unit_masked(l.text, &bytes);
         if text.trim().is_empty() {
             continue;
         }
@@ -207,9 +228,10 @@ pub fn find_mentions(
             text = nfc(&text).into_owned();
         }
         if let Some((s, e)) = first_match(&text, matchers) {
+            let (s, e) = (utf16_len(&text[..s]), utf16_len(&text[..e]));
             out.push(Mention {
                 line: i,
-                excerpt: line_excerpt(&orig, s, e, EXCERPT_LENGTH),
+                excerpt: line_excerpt_units(&orig, s, e, EXCERPT_LENGTH),
             });
         }
     }

@@ -357,8 +357,13 @@ fn trailing_id_start(line: &[u16]) -> Option<usize> {
 /// [`excerpt_around`] without the line's Markdown container syntax (indentation, `- [ ]`, `## `,
 /// `> `) and without a trailing block id (` ^abc123`).
 pub fn line_excerpt(line: &str, start: usize, end: usize, max: usize) -> String {
+    line_excerpt_units(line, utf16_index(line, start), utf16_index(line, end), max)
+}
+
+/// [`line_excerpt`] of the match `start..end` given in UTF-16 units of `line` (as the C++
+/// computes it where a match was found in another spelling of the line).
+pub fn line_excerpt_units(line: &str, start: usize, end: usize, max: usize) -> String {
     let units: Vec<u16> = line.encode_utf16().collect();
-    let (start, end) = (utf16_index(line, start), utf16_index(line, end));
     let mut cut = line_prefix_length(&units);
     if cut > start {
         cut = 0;
