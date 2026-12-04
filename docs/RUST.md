@@ -303,6 +303,18 @@ tests before Phase 0's bridge exists. It is not "moved" (Progress) until its fac
 C++ implementation behind the differential tests (R6); until then the C++ stays the source of
 truth, and a C++ fix to it is mirrored in the crate.
 
+#### Ported before the bridge
+
+One row per crate (keep it a plain table: several streams add rows). "Tests" counts the C++
+test functions (not `_data()`) whose rows the crate's tests carry (ported / total); "known
+differences" are the places where the Rust gives another result than the C++, each pinned by a
+test and listed in the crate's documentation.
+
+| Crate | Ports | Tests | Known differences |
+|---|---|---|---|
+| `brulion-util` | `util`: paths, strings, unicode, colors | 25/25 of tst_paths, tst_unicode, tst_strings, tst_colors (tst_pictureheader, tst_pixels: not yet) | lone surrogates cannot reach Rust; `cut_length` returns a byte offset; Unicode tables of the Rust crates (16/17) |
+| `brulion-text` | `text`: folding, find, words, lines, names, hashing, decoding | 36/36 (tst_text 29, tst_text_find 7) | byte offsets (R5); regexes are `fancy-regex` (`$` without PCRE's final-newline match); Qt's UTF-16 decoder keeps a lone surrogate (here U+FFFD) |
+
 ## Rules while the move runs
 
 These go into CLAUDE.md when Phase 0 lands:
