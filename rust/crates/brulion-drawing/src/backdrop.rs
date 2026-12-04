@@ -136,7 +136,7 @@ pub fn file_id_of(bytes: &[u8]) -> String {
         .collect()
 }
 
-/// "data:<mimeType>;base64,<bytes>".
+/// `"data:<mimeType>;base64,<bytes>"`.
 pub fn data_url(image: &BackdropImage) -> String {
     format!(
         "data:{};base64,{}",
