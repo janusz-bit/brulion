@@ -285,6 +285,37 @@ fn place_of_blocks_moved_here() {
     assert_eq!(t.parent, doc.at(0).uid);
 }
 
+/// Found by the oracle, kept as the C++ has it: on an outline that skips a level, a plan can end
+/// with a step the document refuses (here the last Tab: the C++ plans "OOUUI" too, and the same
+/// step changes nothing there) — `arrived` already holds before it. 8 of the oracle's 1903 plans.
+#[test]
+fn a_plan_can_hold_a_step_that_changes_nothing() {
+    let content = "- [x] [[Dom]]\n# Nagłówek\n\n\t* warzywa\n\t\t1. [ ] DONE zrobione\n\t\t\t\t* seler\n\t\t\t\t  ciąg dalszy";
+    let mut doc = BlockDocument::new(content);
+    let steps = plan_block_move(&doc, 4, 4, at(1, 1)).unwrap();
+    assert_eq!(
+        steps,
+        [
+            MoveStep::Outdent,
+            MoveStep::Outdent,
+            MoveStep::Up,
+            MoveStep::Up,
+            MoveStep::Indent
+        ]
+    );
+    let celery = doc.at(4).uid;
+    let changed: Vec<bool> = steps
+        .iter()
+        .map(|&s| apply_move_step(&mut doc, celery, celery, s).changed())
+        .collect();
+    assert_eq!(changed, [true, true, true, true, false]);
+    assert_eq!(
+        doc.text(),
+        "- [x] [[Dom]]\n\t* seler\n\t  ciąg dalszy\n\n# Nagłówek\n\t* warzywa\n\t\t1. [ ] DONE zrobione"
+    );
+    assert_eq!(moved(content, 4, 4, at(1, 1)), "(a step changed nothing)");
+}
+
 #[test]
 fn steps_on_the_document_itself() {
     // The plan leaves the document it was given as it is; the steps follow the blocks by their

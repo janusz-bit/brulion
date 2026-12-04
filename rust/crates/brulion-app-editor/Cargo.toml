@@ -19,6 +19,7 @@ jiff.workspace = true
 
 [dev-dependencies]
 brulion-text-offsets = { path = "../brulion-text-offsets" }
+flate2.workspace = true
 jiff = { workspace = true, features = ["tzdb-bundle-always"] }
 proptest.workspace = true
 

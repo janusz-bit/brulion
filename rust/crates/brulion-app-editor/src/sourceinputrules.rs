@@ -155,7 +155,8 @@ impl SourceInputRules {
         }
         // The match on the caret's line alone: what every keystroke costs.
         let cursor = position + added;
-        if position > text.len() || !text.is_char_boundary(position) {
+        // (Positions inside a character: no change of a real text gives them.)
+        if !text.is_char_boundary(position) || !text.is_char_boundary(cursor.min(text.len())) {
             return false;
         }
         let line_start = text[..position].rfind('\n').map_or(0, |i| i + 1);
