@@ -1,0 +1,25 @@
+[package]
+name = "brulion-codethreads"
+description = "A Code mode thread's place in the sidebar (src/core/codethreads): settled, snoozed and auto-settle in its page's frontmatter as pure edits, sections, snooze presets, settling and worktree cleanup rules"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+brulion-chat = { workspace = true }
+brulion-dates = { workspace = true }
+brulion-markdown = { workspace = true }
+brulion-qt = { workspace = true }
+brulion-util = { workspace = true }
+jiff = { workspace = true }
+
+[dev-dependencies]
+flate2 = { workspace = true }
+jiff = { workspace = true, features = ["tzdb-bundle-always"] }
+proptest = { workspace = true }
+sha2 = { workspace = true }
+
+[lints]
+workspace = true

@@ -735,6 +735,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "brulion-codethreads"
+version = "0.36.8"
+dependencies = [
+ "brulion-chat",
+ "brulion-dates",
+ "brulion-markdown",
+ "brulion-qt",
+ "brulion-util",
+ "flate2",
+ "jiff",
+ "proptest",
+ "sha2",
+]
+
+[[package]]
 name = "brulion-crypto"
 version = "0.36.8"
 dependencies = [
