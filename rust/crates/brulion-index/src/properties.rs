@@ -137,7 +137,8 @@ impl VaultIndex {
     /// The page-property keys of all notes, equal keys (case-insensitive, NFC) merged, most used
     /// first, then by key.
     pub fn property_keys(&self) -> Arc<Vec<PropertyKeyInfo>> {
-        if let Some(list) = self.cache.borrow().property_keys.clone() {
+        let cached = self.cache.borrow().property_keys.clone();
+        if let Some(list) = cached {
             self.cache.borrow_mut().unread_patches = 0;
             return list;
         }
