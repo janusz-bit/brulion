@@ -18,7 +18,9 @@
 //! * Assets have no files: their URL is `asset:<path>` (the C++ writes them to a temporary
 //!   folder); pictures from the internet are fetched when [`FakeEditorHost::complete_fetches`]
 //!   runs (the C++: the next turn of the event loop), their URL `webcache:<n>.<format>`.
-//! * `htmlToMarkdown` (QTextDocument's Markdown writer) is not ported: "".
+//! * `htmlToMarkdown` (QTextDocument's Markdown writer) is not ported: the conversions a test
+//!   sets ([`FakeEditorHost::set_html_to_markdown`], QTextDocument's output for that HTML), ""
+//!   for any other HTML.
 //! * Maps are ordered by path (the C++'s `QHash` order is arbitrary; the C++ sorts where it
 //!   matters).
 
@@ -91,6 +93,7 @@ pub struct FakeEditorHost {
     opened_elsewhere: RefCell<Vec<String>>,
     open_editors: RefCell<Vec<String>>,
     render_calls: Cell<usize>,
+    html_conversions: RefCell<HashMap<String, String>>,
     time_zone: TimeZone,
 }
 
@@ -168,6 +171,7 @@ impl FakeEditorHost {
             opened_elsewhere: RefCell::new(Vec::new()),
             open_editors: RefCell::new(Vec::new()),
             render_calls: Cell::new(0),
+            html_conversions: RefCell::new(HashMap::new()),
             time_zone: TimeZone::UTC,
         }
     }
@@ -452,6 +456,11 @@ impl FakeEditorHost {
     /// The paths editors show now (`editorOpened` / `editorClosed`).
     pub fn open_editors(&self) -> Vec<String> {
         self.open_editors.borrow().clone()
+    }
+
+    /// What `html_to_markdown(html)` answers (QTextDocument's Markdown of it in the C++ fake).
+    pub fn set_html_to_markdown(&self, html: &str, markdown: &str) {
+        self.html_conversions.borrow_mut().insert(html.to_owned(), markdown.to_owned());
     }
 
     pub fn render_calls(&self) -> usize {
@@ -936,6 +945,10 @@ impl EditorHost for FakeEditorHost {
     fn render_html(&self, markdown: &str, _from_path: &str) -> String {
         self.render_calls.set(self.render_calls.get() + 1);
         format!("<pre>{}</pre>", brulion_qt::to_html_escaped(markdown))
+    }
+
+    fn html_to_markdown(&self, html: &str) -> String {
+        self.html_conversions.borrow().get(html).cloned().unwrap_or_default()
     }
 
     fn renders_macros(&self) -> bool {
