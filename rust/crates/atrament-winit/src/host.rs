@@ -136,11 +136,17 @@ impl Platform for WinitPlatform {
     fn open_url(&self, url: &str) -> bool {
         #[cfg(freedesktop)]
         return crate::desktop::open_url(url);
-        #[cfg(not(freedesktop))]
+        #[cfg(windows)]
+        return crate::windows::open_url(url);
+        #[cfg(not(any(freedesktop, windows)))]
         {
             let _ = url;
             false
         }
+    }
+    #[cfg(windows)]
+    fn double_click_interval(&self) -> Duration {
+        crate::windows::double_click_interval()
     }
     fn image_decoder(&self) -> Option<Arc<dyn ImageDecoder>> {
         Some(Arc::new(atrament_image::Decoder))
@@ -287,8 +293,12 @@ impl PlatformWindow for HostWindow {
     fn appearance(&self) -> Appearance {
         // The portal's (Linux), its dark from winit's theme where the system says (Windows, the
         // web; on Linux winit asks the same portal).
+        // Windows' settings (the apps' theme, high contrast, animations, the text's scale).
+        #[cfg(windows)]
+        let mut a = crate::windows::appearance();
+        #[cfg(not(windows))]
         let mut a = self.desktop.borrow().appearance;
-        a.dark |= self.os.theme() == Some(winit::window::Theme::Dark);
+        a.dark |= self.os.theme() == Some(winit::window::Theme::Dark) && !a.high_contrast;
         // The page's media queries (dark, reduced motion, contrast).
         #[cfg(target_arch = "wasm32")]
         {

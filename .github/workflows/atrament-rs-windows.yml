@@ -1,0 +1,62 @@
+# atrament-rs on Windows with MSVC (docs/RUST.md Phase 8): the framework's tests, clippy for the
+# MSVC target, and the gallery through the winit host (Win32 windows, wgpu on D3D12 — WARP on the
+# runner, which has no GPU) drawn once on the GPU and compared with the CPU renderer. The quick loop
+# is rust/crates/atrament-winit/check-windows.sh (mingw-w64 + Wine on Linux); this is the real check.
+# By hand only: it is not wired to a push.
+name: atrament-rs Windows (MSVC)
+
+on:
+  workflow_dispatch:
+
+concurrency:
+  group: atrament-rs-windows-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  windows:
+    name: atrament-rs (MSVC, windows-2022)
+    runs-on: windows-2022
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: pwsh
+        working-directory: rust
+    env:
+      CARGO_TERM_COLOR: always
+      CARGO_INCREMENTAL: 0
+    steps:
+      - name: Keep LF line endings
+        working-directory: .
+        run: git config --global core.autocrlf false
+      - uses: actions/checkout@v7
+      - name: Rust (stable, MSVC)
+        run: |
+          rustup toolchain install stable --profile minimal --component clippy
+          rustup default stable
+          rustc --version
+      - uses: actions/cache@v6
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            rust/target
+          key: atrament-rs-windows-${{ hashFiles('rust/Cargo.lock') }}
+          restore-keys: atrament-rs-windows-
+      - name: The framework's tests
+        run: >
+          cargo test --locked -p atrament-base -p atrament-scene -p atrament-raster -p atrament-layout
+          -p atrament-text -p atrament-ui -p atrament-image -p atrament-winit
+      - name: Clippy (the MSVC target)
+        run: >
+          cargo clippy --locked --no-deps -p atrament-ui -p atrament-image -p atrament-winit
+          --all-targets -- -D warnings
+      - name: The gallery on D3D12 (WARP), GPU against CPU
+        env:
+          WGPU_BACKEND: dx12
+        run: cargo run --locked -p atrament-winit --example gallery -- --check --size 1280x800
+      - name: The clipboard round trip through Win32
+        run: |
+          New-Item -ItemType File -Force go | Out-Null
+          $out = cargo run --locked -p atrament-winit --example services -- --copy "skopiowane: zażółć" --wait go
+          $out
+          if (-not ($out -match "^clipboard: skopiowane: zażółć$")) { throw "the clipboard round trip failed" }

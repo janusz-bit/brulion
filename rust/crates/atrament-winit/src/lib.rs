@@ -15,6 +15,9 @@ pub mod keys;
 #[cfg(target_arch = "wasm32")]
 mod web;
 pub mod webinput;
+#[cfg(windows)]
+mod windows;
+pub mod winpure;
 
 pub use host::{HostOptions, run};
 

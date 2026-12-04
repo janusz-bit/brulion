@@ -106,6 +106,12 @@ impl Clipboards {
                 let _ = c.store(selection, a.utf8_string, text.as_bytes());
             }
             None => {
+                // Windows' clipboard (no primary selection there: the app's memory keeps it).
+                #[cfg(windows)]
+                if !primary {
+                    crate::windows::write_clipboard(text);
+                    return;
+                }
                 let slot = if primary {
                     &self.primary
                 } else {
@@ -149,6 +155,10 @@ impl Clipboards {
                 (!bytes.is_empty()).then(|| String::from_utf8_lossy(&bytes).into_owned())
             }
             None => {
+                #[cfg(windows)]
+                if !primary {
+                    return crate::windows::read_clipboard();
+                }
                 let slot = if primary {
                     &self.primary
                 } else {
