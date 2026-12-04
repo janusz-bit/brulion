@@ -59,7 +59,7 @@ impl PathSet {
             }
             if self.big.len() <= SMALL_LIMIT / 2 {
                 let mut small: Vec<PathRc> = self.big.drain().collect();
-                small.sort_by(|a, b| utf16_cmp(a, b));
+                small.sort_unstable_by(|a, b| utf16_cmp(a, b));
                 self.small = small;
                 self.big = HashSet::new();
             }
@@ -103,7 +103,7 @@ impl PathSet {
             return self.small.clone();
         }
         let mut out: Vec<PathRc> = self.big.iter().cloned().collect();
-        out.sort_by(|a, b| utf16_cmp(a, b));
+        out.sort_unstable_by(|a, b| utf16_cmp(a, b));
         out
     }
 
@@ -249,7 +249,7 @@ impl PathCounts {
             return self.small.iter().map(|(p, _)| p.clone()).collect();
         }
         let mut out: Vec<PathRc> = self.big.keys().cloned().collect();
-        out.sort_by(|a, b| utf16_cmp(a, b));
+        out.sort_unstable_by(|a, b| utf16_cmp(a, b));
         out
     }
 
@@ -293,7 +293,7 @@ impl PathCounts {
     fn shrink(&mut self) {
         if self.big.len() <= SMALL_LIMIT / 2 {
             let mut small: Vec<(PathRc, i32)> = self.big.drain().collect();
-            small.sort_by(|a, b| utf16_cmp(&a.0, &b.0));
+            small.sort_unstable_by(|a, b| utf16_cmp(&a.0, &b.0));
             self.small = small;
             self.big = HashMap::new();
         }
