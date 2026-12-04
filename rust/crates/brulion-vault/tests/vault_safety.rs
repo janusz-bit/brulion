@@ -286,3 +286,91 @@ fn real_deletions_are_still_reported() {
     assert!(f.files().is_empty());
     assert!(f.folders().is_empty());
 }
+
+mod sequences {
+    use super::*;
+    use proptest::prelude::*;
+
+    #[derive(Debug, Clone)]
+    enum Op {
+        Write(usize, u8),
+        Remove(usize),
+        Restore(usize),
+        Tick,
+    }
+
+    fn op() -> impl Strategy<Value = Op> {
+        prop_oneof![
+            (0usize..4, any::<u8>()).prop_map(|(i, v)| Op::Write(i, v)),
+            (0usize..4).prop_map(Op::Remove),
+            (0usize..8).prop_map(Op::Restore),
+            Just(Op::Tick),
+        ]
+    }
+
+    const NAMES: [&str; 4] = ["Żółw.md", "Projekty/łódź.md", "Projekty/Dom/ćma.md", "a.md"];
+
+    /// The bytes of every file of the vault (`trash` false) or of its trash, sorted.
+    fn contents(f: &Fixture, trash: bool) -> Vec<Vec<u8>> {
+        let mut out: Vec<Vec<u8>> = f
+            .disk_files()
+            .into_iter()
+            .filter(|p| p.starts_with(".trash/") == trash)
+            .map(|p| f.read(&p))
+            .collect();
+        out.sort();
+        out
+    }
+
+    proptest! {
+        #![proptest_config(ProptestConfig::with_cases(64))]
+
+        /// Whatever is written, trashed and restored, no file's bytes are lost: every text written
+        /// last is in the vault or in the trash, and the vault lists exactly its files on disk.
+        #[test]
+        fn trash_and_restore_never_lose_bytes(ops in proptest::collection::vec(op(), 1..30)) {
+            let mut f = Fixture::new();
+            prop_assert!(f.open());
+            let mut model: Vec<Vec<u8>> = Vec::new();
+            for op in ops {
+                match op {
+                    Op::Write(i, v) => {
+                        let path = NAMES[i];
+                        let text = format!("treść {v} zażółć\n");
+                        let old = f.v().read_binary(path);
+                        if f.v().write_text(path, &text, ChangeSource::User) {
+                            if let Some(old) = old {
+                                let at = model.iter().position(|m| *m == old).expect("known");
+                                model.remove(at);
+                            }
+                            model.push(text.into_bytes());
+                        }
+                    }
+                    Op::Remove(i) => {
+                        prop_assert!(f.v().remove(NAMES[i], ChangeSource::User));
+                    }
+                    Op::Restore(i) => {
+                        let trash = f.v().trash();
+                        if !trash.is_empty() {
+                            let item = trash[i % trash.len()].path.clone();
+                            let restored = f.v().restore(&item, ChangeSource::User);
+                            prop_assert!(!restored.is_empty(), "{}", f.v().error_string());
+                        }
+                    }
+                    Op::Tick => f.clock.advance_ms(1000),
+                }
+                let mut all = contents(&f, false);
+                all.extend(contents(&f, true));
+                all.sort();
+                let mut expected = model.clone();
+                expected.sort();
+                prop_assert_eq!(all, expected);
+                let listed: Vec<String> = f.files();
+                let on_disk: Vec<String> =
+                    f.disk_files().into_iter().filter(|p| !p.starts_with(".trash/")).collect();
+                prop_assert_eq!(listed, on_disk);
+            }
+            prop_assert!(f.v().rescan().is_empty());
+        }
+    }
+}
