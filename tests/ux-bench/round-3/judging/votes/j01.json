@@ -1,0 +1,119 @@
+[
+  {
+    "scenario": "switcher",
+    "scores": {
+      "A": {"hierarchy": 6, "consistency": 7, "clarity": 5, "navigation": 7, "efficiency": 9, "feedback": 7, "accessibility": 5, "aesthetics": 6, "onboarding": null, "mobile": null},
+      "B": {"hierarchy": 8, "consistency": 8, "clarity": 8, "navigation": 9, "efficiency": 9, "feedback": 8, "accessibility": 6, "aesthetics": 8, "onboarding": null, "mobile": null}
+    },
+    "reasons": {
+      "A": "Fast and keyboard-only, and the right note is first. But the list is padded with loose fuzzy matches (floor-plan.svg, Home renovation plan.canvas), the hint row is tiny grey text, and the opened note shows raw <!--SR:...--> comments and a '#' marker in the body (A2).",
+      "B": "A clean switcher: the match plus 'Create page' and 'Search the notes' actions, keyboard hints with key caps, and the folder shown next to the name. The opened note shows its place in the sidebar tree and the breadcrumb, and its content is fully rendered. The dimmed backdrop and small hint text are its weak spots."
+    },
+    "best": "B",
+    "worst_problems": [
+      {"app": "A", "screen": "switcher-A-02.png", "problem": "Spaced-repetition metadata (<!--SR:!2026-12-04,4,250-->) is shown as raw text inside the rendered note.", "fix": "Hide SR comments in the rendered view and show the schedule as a small badge or tooltip instead."},
+      {"app": "A", "screen": "switcher-A-01.png", "problem": "Weak fuzzy matches (a.s.sets/floor-plan) clutter the results for a 4-letter query.", "fix": "Rank contiguous and word-start matches far above scattered letters, and drop matches below a score threshold."}
+    ]
+  },
+  {
+    "scenario": "search",
+    "scores": {
+      "A": {"hierarchy": 9, "consistency": 8, "clarity": 8, "navigation": 9, "efficiency": 9, "feedback": 9, "accessibility": 6, "aesthetics": 8, "onboarding": null, "mobile": null},
+      "B": {"hierarchy": 5, "consistency": 7, "clarity": 4, "navigation": 6, "efficiency": 8, "feedback": 5, "accessibility": 6, "aesthetics": 5, "onboarding": null, "mobile": null}
+    },
+    "reasons": {
+      "A": "Results are grouped by note with rendered snippets, kind filters (Pages, Journals, Attachments), a result count and '+3 more in this note'. Opening a result lands on the note with an in-note find bar ('1 of 4') and the matching table cell outlined (A2). Highlight colours on dark grey are somewhat low in contrast.",
+      "B": "Search is quick in a narrow side pane, but the snippets are raw Markdown ('| Paint (gallon) | 45 | 6 | =[Price]*[Qty] |'). The opened note shows unevaluated formulas in the table, a raw ^budget1 marker and a duplicated title, and gives no highlight of where the hit is (B2)."
+    },
+    "best": "A",
+    "worst_problems": [
+      {"app": "B", "screen": "search-B-01.png", "problem": "Search snippets show raw table pipes and formulas instead of readable text.", "fix": "Render snippets through the inline renderer (strip table syntax, show cell text) and keep only the matching cell."},
+      {"app": "B", "screen": "search-B-02.png", "problem": "After opening the result the hit is not highlighted or scrolled to, and the table shows '=[Price]*[Qty]' instead of values.", "fix": "Scroll to and flash the matched text on open, and render computed table cells in the reading view."}
+    ]
+  },
+  {
+    "scenario": "agent-switch",
+    "scores": {
+      "A": {"hierarchy": 7, "consistency": 8, "clarity": 8, "navigation": 8, "efficiency": 9, "feedback": 8, "accessibility": 7, "aesthetics": 7, "onboarding": null, "mobile": null},
+      "B": {"hierarchy": 8, "consistency": 6, "clarity": 7, "navigation": 8, "efficiency": 9, "feedback": 6, "accessibility": 6, "aesthetics": 8, "onboarding": null, "mobile": null}
+    },
+    "reasons": {
+      "A": "Switching is one click each way. The Changes panel stays in place and explains itself ('No changes in this turn — the files are as they were before the turn'), and the turn summary says what the agent did ('Read 1 file · edited 1 file · ran 1 command'). Thread titles are cut short ('Add tablespoons to th…') even though there is room, and two sidebars add chrome.",
+      "B": "Calm and polished, with clear thread cards (project, title, environment). The right side changes form between threads: a floating git popover in B1 and a full diff panel in B2. That makes the state harder to follow, and the small grey metadata is hard to read."
+    },
+    "best": "A",
+    "worst_problems": [
+      {"app": "B", "screen": "agent-switch-B-01.png", "problem": "The right side shows a floating popover on one thread and a docked diff panel on the other, so the layout jumps on every switch.", "fix": "Keep one per-window right-panel state when switching threads and show an empty state when a thread has no diff."},
+      {"app": "A", "screen": "agent-switch-A-01.png", "problem": "Thread names are truncated to 'Add tablespoons to th…' although the sidebar has spare width taken by the 'now' label.", "fix": "Let titles wrap to two lines or move the time below them, and show the full title in a tooltip."}
+    ]
+  },
+  {
+    "scenario": "settings",
+    "scores": {
+      "A": {"hierarchy": 8, "consistency": 9, "clarity": 8, "navigation": 9, "efficiency": 9, "feedback": 9, "accessibility": 7, "aesthetics": 8, "onboarding": null, "mobile": null},
+      "B": {"hierarchy": 6, "consistency": 7, "clarity": 6, "navigation": 7, "efficiency": 7, "feedback": 5, "accessibility": 6, "aesthetics": 6, "onboarding": null, "mobile": null},
+      "C": {"hierarchy": 7, "consistency": 8, "clarity": 6, "navigation": 8, "efficiency": 5, "feedback": 7, "accessibility": 6, "aesthetics": 8, "onboarding": null, "mobile": null}
+    },
+    "reasons": {
+      "A": "'Text size' is a plainly named segmented control near the top of Appearance. One click enlarges the whole app at once, settings included (A3), so the result is visible immediately. The General page wastes most of the screen, and descriptions are small grey text.",
+      "B": "The font size slider sits at the bottom of the modal with its description cut off (B3). Two steps jump from 16 to 23 px, which is coarse. The modal covers the notes, so the effect cannot be seen, and it changes only the editor text, not the interface.",
+      "C": "A handsome settings page with theme preview cards and breadcrumbs, but the interface font size is buried under Typography. It needs a scroll and a 9-item px dropdown that opens over other rows (C3), five steps in all."
+    },
+    "best": "A",
+    "worst_problems": [
+      {"app": "B", "screen": "settings-B-03.png", "problem": "The Font size row is cut off at the bottom of the modal and the edited text is hidden behind it, so the change gives no visible result.", "fix": "Scroll the row fully into view when it is used, and show a live sample line next to the slider (or shrink the modal so the note stays visible)."},
+      {"app": "C", "screen": "settings-C-03.png", "problem": "Text size is a raw px dropdown at the very bottom of a long Appearance page.", "fix": "Put a 'Text size' control (Small/Normal/Large) near the top of Appearance and keep the px list under Advanced."}
+    ]
+  },
+  {
+    "scenario": "palette",
+    "scores": {
+      "A": {"hierarchy": 8, "consistency": 8, "clarity": 8, "navigation": 9, "efficiency": 10, "feedback": 9, "accessibility": 7, "aesthetics": 8, "onboarding": null, "mobile": null},
+      "B": {"hierarchy": 6, "consistency": 8, "clarity": 6, "navigation": 7, "efficiency": 6, "feedback": 6, "accessibility": 6, "aesthetics": 6, "onboarding": null, "mobile": null},
+      "C": {"hierarchy": 7, "consistency": 8, "clarity": 7, "navigation": 8, "efficiency": 9, "feedback": 8, "accessibility": 5, "aesthetics": 8, "onboarding": null, "mobile": null}
+    },
+    "reasons": {
+      "A": "The palette understands 'new page Ideas' as one command, so 'New page \"Ideas\" — Create it and start writing' is created and titled in one step. The page opens with a typing hint, its sidebar entry is selected and linked references explain themselves (A3). The opening list is long but grouped with shortcuts.",
+      "B": "Works, but takes five steps: the palette opens on an alphabetical wall of commands, creates an 'Untitled' note and needs a second typing for the title. The new page is bare, with no hint of what to do next (B4).",
+      "C": "Grouped actions with shortcuts and a clear 'New thread in pantry' first, and the new thread greets with 'What should we build in pantry?'. But the backdrop is so dark the context disappears, the palette text is small and dim, and the sidebar says 'No threads yet' (C3), which is confusing."
+    },
+    "best": "A",
+    "worst_problems": [
+      {"app": "B", "screen": "palette-B-03.png", "problem": "Creating a note gives an 'Untitled' page and a separate title step, so the palette cannot create a named note in one go.", "fix": "Offer 'New note \"<rest of query>\"' when the query starts with a create command."},
+      {"app": "C", "screen": "palette-C-01.png", "problem": "The palette's items and shortcuts are small, low-contrast grey on a nearly black backdrop.", "fix": "Raise item text to at least 4.5:1 contrast and lighten the scrim so the context stays readable."}
+    ]
+  },
+  {
+    "scenario": "agent-diff",
+    "scores": {
+      "A": {"hierarchy": 8, "consistency": 8, "clarity": 8, "navigation": 8, "efficiency": 9, "feedback": 8, "accessibility": 7, "aesthetics": 8, "onboarding": null, "mobile": null},
+      "B": {"hierarchy": 7, "consistency": 7, "clarity": 6, "navigation": 7, "efficiency": 7, "feedback": 6, "accessibility": 5, "aesthetics": 7, "onboarding": null, "mobile": null}
+    },
+    "reasons": {
+      "A": "The changed file is listed in the panel from the start ('units.py pantry +1'). One click shows a readable inline diff with collapsed unchanged lines, Stage and Revert at the hunk, and Commit and Revert-turn below (A2). The diff text is small and the panel is narrow for long lines.",
+      "B": "Two clicks: first the panel summary, then the collapsed file row. The diff appears only after the chat column is squeezed (B3). The diff toolbar is a row of unlabeled icons, and the thread jumps from a 'Working' group to the top of the sidebar in the meantime."
+    },
+    "best": "A",
+    "worst_problems": [
+      {"app": "B", "screen": "agent-diff-B-02.png", "problem": "The diff panel opens with the only changed file collapsed, so it needs an extra click to see a one-line change.", "fix": "Expand files automatically when the turn changed only one or a few small files."},
+      {"app": "B", "screen": "agent-diff-B-03.png", "problem": "The diff toolbar is a row of small unlabeled icons that is hard to read and to target.", "fix": "Add tooltips and labels for the main actions and raise their contrast and size."}
+    ]
+  },
+  {
+    "scenario": "keyboard",
+    "scores": {
+      "A": {"hierarchy": 6, "consistency": 7, "clarity": 6, "navigation": 7, "efficiency": 6, "feedback": 5, "accessibility": 4, "aesthetics": 6, "onboarding": null, "mobile": null},
+      "B": {"hierarchy": 8, "consistency": 8, "clarity": 8, "navigation": 8, "efficiency": 8, "feedback": 9, "accessibility": 8, "aesthetics": 7, "onboarding": null, "mobile": null}
+    },
+    "reasons": {
+      "A": "The whole task can be done from the keyboard, but it takes 19 steps. Today's journal needs the palette ('daily'), and list items need a typed '- '. The Tab focus ring is a faint grey box on a small arrow button (A1), and nothing confirms the link: Groceries shows no backlink after following it (A6).",
+      "B": "16 steps, with Ctrl+J straight to today's journal and list blocks with no '- ' to type. The Tab focus ring is a clear blue outline around 'Calendar' (B1). A toast confirms 'Renamed to \"Groceries\"', and the followed page shows '1 linked reference' from today's journal (B6). B1 has an odd empty column between the navigation and the content."
+    },
+    "best": "B",
+    "worst_problems": [
+      {"app": "A", "screen": "keyboard-A-01.png", "problem": "The keyboard focus indicator is a faint grey outline on a tiny arrow button and is nearly invisible.", "fix": "Use a 2 px accent-coloured focus ring with at least 3:1 contrast against the background."},
+      {"app": "A", "screen": "keyboard-A-04.png", "problem": "There is no direct shortcut to today's journal; the user has to go through the palette and type 'daily'.", "fix": "Bind a default shortcut (e.g. Ctrl+J) to open today's daily note."},
+      {"app": "B", "screen": "keyboard-B-01.png", "problem": "An empty column appears between the expanded navigation and the journal, which looks like a layout glitch.", "fix": "Collapse the pages panel's space when the navigation is expanded, or overlay the navigation without leaving a blank column."}
+    ]
+  }
+]

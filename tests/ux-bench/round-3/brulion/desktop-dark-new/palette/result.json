@@ -1,0 +1,64 @@
+{
+  "app": "brulion",
+  "variant": "desktop-dark-new",
+  "scenario": "palette",
+  "title": "Command palette: open it and create a new note (thread in T3 Code) through it",
+  "started": "2026-12-04T18:40:30.765Z",
+  "status": "ok",
+  "steps": [
+    {
+      "n": 1,
+      "kind": "key",
+      "what": "Ctrl+K",
+      "at": 6414
+    },
+    {
+      "n": 2,
+      "kind": "type",
+      "what": "new page Ideas",
+      "at": 7031,
+      "chars": 14
+    },
+    {
+      "n": 3,
+      "kind": "key",
+      "what": "Return",
+      "at": 7607
+    }
+  ],
+  "shots": [
+    {
+      "file": "01-palette.png",
+      "name": "palette",
+      "afterStep": 1,
+      "at": 6783
+    },
+    {
+      "file": "02-filtered.png",
+      "name": "filtered",
+      "afterStep": 2,
+      "at": 7341
+    },
+    {
+      "file": "03-created.png",
+      "name": "created",
+      "afterStep": 3,
+      "at": 8284
+    }
+  ],
+  "timings": {
+    "controlMs": 468,
+    "firstReadyMs": 468,
+    "idleMs": 1374,
+    "viewsBuiltMs": 5585
+  },
+  "notes": [],
+  "counts": {
+    "clicks": 0,
+    "keys": 2,
+    "typed": 1,
+    "chars": 14,
+    "actions": 3
+  },
+  "durationMs": 8332
+}

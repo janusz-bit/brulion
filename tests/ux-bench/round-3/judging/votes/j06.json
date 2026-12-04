@@ -1,0 +1,107 @@
+[
+  {
+    "scenario": "keyboard",
+    "scores": {
+      "A": {"hierarchy": 7, "consistency": 7, "clarity": 6, "navigation": 7, "efficiency": 6, "feedback": 5, "accessibility": 4, "aesthetics": 6, "onboarding": null, "mobile": null},
+      "B": {"hierarchy": 8, "consistency": 8, "clarity": 8, "navigation": 8, "efficiency": 8, "feedback": 9, "accessibility": 8, "aesthetics": 8, "onboarding": null, "mobile": null}
+    },
+    "reasons": {
+      "A": "The task works without a mouse, but today's journal has to be found through the quick switcher (Ctrl+P, 'daily') and the bullets need a typed '- '; three more steps than B. The Tab focus ring on A1 is a faint grey outline on the small forward-arrow button, easy to miss, and the link in A5 is left as raw '[[Groceries]]' on a loose line under the list.",
+      "B": "Ctrl+J goes straight to today's journal, the new page's title is selected for typing and a toast confirms 'Renamed to \"Groceries\"'. The Tab ring on B1 is a clear, high-contrast outline around 'Calendar', and after following the link B6 shows the backlink from the journal at once. The weak point: Milk and Bread show as plain paragraphs with no bullets in B3/B6, so it is not obvious the two items are a list."
+    },
+    "best": "B",
+    "worst_problems": [
+      {"app": "A", "screen": "keyboard-A-01.png", "problem": "The keyboard focus ring after three Tabs is a thin, low-contrast grey outline on a 30 px arrow button; the user can hardly tell where focus is.", "fix": "Use a 2 px accent-coloured focus outline with an offset, at least 3:1 against the background, on every focusable control."},
+      {"app": "A", "screen": "keyboard-A-05.png", "problem": "Opening today's journal by keyboard takes the quick switcher and a typed query, and the new line lands outside the bullet list with the raw [[Groceries]] brackets showing.", "fix": "Add a direct 'Open today's note' shortcut, and when Enter is pressed after the last bullet continue the list; render the wiki link once the caret leaves it."},
+      {"app": "B", "screen": "keyboard-B-03.png", "problem": "The two grocery items are plain paragraphs with no bullet or list marker, so the 'two items' do not read as a list.", "fix": "Start a new page's lines as list items, or offer '-'/Tab to turn a line into a bullet with the marker visible."}
+    ]
+  },
+  {
+    "scenario": "open-edit",
+    "scores": {
+      "A": {"hierarchy": 5, "consistency": 6, "clarity": 4, "navigation": 8, "efficiency": 8, "feedback": 4, "accessibility": 6, "aesthetics": 5, "onboarding": null, "mobile": null},
+      "B": {"hierarchy": 8, "consistency": 8, "clarity": 9, "navigation": 8, "efficiency": 8, "feedback": 8, "accessibility": 7, "aesthetics": 8, "onboarding": null, "mobile": null}
+    },
+    "reasons": {
+      "A": "Four direct steps and a clear breadcrumb 'Projects / Home renovation' with the tree selection. But the note repeats its title as a second H1, the table shows raw formulas ('=[Price]*[Qty]', '=sum(above)') instead of numbers, and in A3 the typed sentence lands after the '^budget1' anchor, which now shows as raw text in the line, with no visible caret.",
+      "B": "Same four steps; the note opens with a compact tag chip, collapsed properties, computed table totals and a calculation block with results. In B3 the caret sits before the block anchor so the sentence joins the item cleanly, and an 'editing' marker in the margin shows which block is active. Small grey margin labels are the only weak spot."
+    },
+    "best": "B",
+    "worst_problems": [
+      {"app": "A", "screen": "open-edit-A-03.png", "problem": "Clicking the end of the first item puts the caret after the '^budget1' block id; the typed sentence follows the anchor, so the raw id appears mid-sentence and the anchor is no longer at the end of the item.", "fix": "Keep block ids out of the editable text (render them as a hidden suffix) and place a click at the end of the item before the id."},
+      {"app": "A", "screen": "open-edit-A-02.png", "problem": "The cost table shows formulas '=[Price]*[Qty]' and '=sum(above)' instead of values while reading.", "fix": "Render formula cells as their computed values and show the formula only when the cell is being edited."},
+      {"app": "A", "screen": "open-edit-A-02.png", "problem": "The title 'Home renovation' appears twice (inline title and the note's own heading), pushing the content down and competing for attention.", "fix": "Hide the inline title when the first heading equals the file name, or style the duplicated heading smaller."}
+    ]
+  },
+  {
+    "scenario": "agent-switch",
+    "scores": {
+      "A": {"hierarchy": 7, "consistency": 5, "clarity": 7, "navigation": 7, "efficiency": 9, "feedback": 7, "accessibility": 7, "aesthetics": 7, "onboarding": null, "mobile": null},
+      "B": {"hierarchy": 8, "consistency": 8, "clarity": 8, "navigation": 8, "efficiency": 9, "feedback": 8, "accessibility": 7, "aesthetics": 8, "onboarding": null, "mobile": null}
+    },
+    "reasons": {
+      "A": "One click each way with a clear highlighted row and the thread name in the header. But the right side changes shape between threads: a floating git popover covers the corner in A1, while A2 opens a full diff panel, and the composer gains a 'Supervised' chip in one thread only, so the layout jumps on every switch.",
+      "B": "The same three-column layout stays put: the conversation, and a Changes panel that says 'No changes in this turn' for the explanation thread and lists units.py +1 for the other. The breadcrumb, accent bar on the selected thread and a 'Worked for 17 s · Read 1 file · edited 1 file · ran 1 command' summary make the state clear. The icon rail plus thread sidebar plus toolbar make it a little busy."
+    },
+    "best": "B",
+    "worst_problems": [
+      {"app": "A", "screen": "agent-switch-A-01.png", "problem": "A floating git/workspace popover stays open over the top right of the thread, unrelated to the switch, and the right side becomes a full diff panel on the other thread: the layout is not stable between threads.", "fix": "Keep one docked side panel with the same tabs for every thread and show an empty state when a thread has no changes."},
+      {"app": "B", "screen": "agent-switch-B-02.png", "problem": "Two navigation columns (icon rail and thread list) plus a dense toolbar crowd the screen; the selected thread is marked mostly by a thin coral bar.", "fix": "Give the selected thread row a stronger fill and collapse the global icon rail while in the agents view."}
+    ]
+  },
+  {
+    "scenario": "settings",
+    "scores": {
+      "A": {"hierarchy": 6, "consistency": 7, "clarity": 5, "navigation": 7, "efficiency": 7, "feedback": 4, "accessibility": 5, "aesthetics": 6, "onboarding": null, "mobile": null},
+      "B": {"hierarchy": 7, "consistency": 8, "clarity": 6, "navigation": 7, "efficiency": 5, "feedback": 6, "accessibility": 6, "aesthetics": 8, "onboarding": null, "mobile": null},
+      "C": {"hierarchy": 8, "consistency": 8, "clarity": 8, "navigation": 8, "efficiency": 9, "feedback": 9, "accessibility": 7, "aesthetics": 8, "onboarding": null, "mobile": null}
+    },
+    "reasons": {
+      "A": "Ctrl+, and Appearance are quick, but the Font size slider sits at the very bottom of the modal, half cut off ('Font size in pixels that affects…'), and two clicks jump it from 16 to 23. The modal hides the notes behind it, so the result can't be judged without closing it.",
+      "B": "The settings are beautifully laid out with theme previews, but text size is under Typography below the fold, needing a scroll and a 12–20 px dropdown; after choosing 18 px the view has scrolled so the chosen value is out of sight. The whole interface does grow, which is visible feedback.",
+      "C": "Text size is a labelled segmented control (Small / Normal / Large / Larger) right in Appearance, in view without scrolling; one click and the whole app, sidebar included, grows at once. Weak spot: the General page in C1 is nearly empty, leaving most of the screen blank."
+    },
+    "best": "C",
+    "worst_problems": [
+      {"app": "A", "screen": "settings-A-03.png", "problem": "The font size slider is the last row and its description is cut off by the modal's edge; the jump of 7 px for two clicks and the hidden preview make it hard to pick a size.", "fix": "Move text size near the top of Appearance, show a live preview line next to it, and use smaller steps or named sizes."},
+      {"app": "B", "screen": "settings-B-04.png", "problem": "After choosing 18 px the page scrolls back up, so the font size control and its new value are no longer visible.", "fix": "Keep the scroll position after a selection, and surface a text-size control near the top of Appearance."},
+      {"app": "C", "screen": "settings-C-01.png", "problem": "The General page shows only two rows, leaving most of the window blank on the first settings screen.", "fix": "Open settings on the most-used page (Appearance) or put commonly changed options on General."}
+    ]
+  },
+  {
+    "scenario": "first-run",
+    "scores": {
+      "A": {"hierarchy": 8, "consistency": 8, "clarity": 7, "navigation": 8, "efficiency": 8, "feedback": 8, "accessibility": 7, "aesthetics": 8, "onboarding": 8, "mobile": null},
+      "B": {"hierarchy": 6, "consistency": 7, "clarity": 7, "navigation": 6, "efficiency": 4, "feedback": 6, "accessibility": 6, "aesthetics": 6, "onboarding": 5, "mobile": null},
+      "C": {"hierarchy": 6, "consistency": 6, "clarity": 5, "navigation": 6, "efficiency": 3, "feedback": 5, "accessibility": 5, "aesthetics": 6, "onboarding": 3, "mobile": null}
+    },
+    "reasons": {
+      "A": "A step-numbered wizard (language, look, permissions, notes) with sensible defaults, a progress indicator, Skip and Back, ending in today's journal with the caret ready. The last step piles many choices (journal mode, new-page mode, file names, week start, reminder time) on a new user and refers to other apps by name; the folder card is cut by the footer.",
+      "B": "A clear launcher with Create/Open/Sign in, but creating a vault needs a name plus a trip through the system folder dialog (estimated steps), then an empty vault where 'New note' must be clicked; nine steps in all. The note opens as 'Untitled', so the first text goes into the body of an unnamed note.",
+      "C": "The first screen is about signing in to agents; starting without one leads to 'What should we work on?' and a project picker where the user must type a 94-character path. Even then the composer says 'Enable a provider in Settings to send a message', so the first thread cannot actually start: the run stops short of useful work."
+    },
+    "best": "A",
+    "worst_problems": [
+      {"app": "C", "screen": "first-run-C-04.png", "problem": "After adding a project the composer cannot send ('Enable a provider in Settings to send a message'); the first run leaves the user without any working agent.", "fix": "Offer a built-in or local agent, or guide the sign-in inline from the composer instead of pointing to Settings."},
+      {"app": "B", "screen": "first-run-B-02.png", "problem": "Creating the first vault requires naming it and choosing a location through the system folder dialog before any note can be written.", "fix": "Pre-fill a default name and location (e.g. Documents/Notes) so 'Create' works in one click, and open a first note automatically."},
+      {"app": "A", "screen": "first-run-A-03.png", "problem": "The last onboarding step asks five configuration questions at once and the notebook folder card is clipped by the footer bar.", "fix": "Keep only the journal style and folder on the first run, move the rest to Settings, and give the step room so nothing is cut off."}
+    ]
+  },
+  {
+    "scenario": "agent-stream",
+    "scores": {
+      "A": {"hierarchy": 7, "consistency": 6, "clarity": 6, "navigation": 7, "efficiency": null, "feedback": 6, "accessibility": 7, "aesthetics": 7, "onboarding": null, "mobile": null},
+      "B": {"hierarchy": 8, "consistency": 8, "clarity": 9, "navigation": 8, "efficiency": null, "feedback": 9, "accessibility": 8, "aesthetics": 8, "onboarding": null, "mobile": null}
+    },
+    "reasons": {
+      "A": "The running thread shows 'Working for 0s' with a one-line reasoning summary, 'Tasks 0/3' and the tool call, and the final answer renders well with a table and code. But the plan stays collapsed to a single line, the thread jumps to a separate 'Working' group at the bottom of the sidebar and still sits there in A3 after the answer is done, and the git popover covers the top right throughout.",
+      "B": "The plan is shown step by step with check marks ('Plan: 2 of 3 done'), the pending command appears in a highlighted approval card with numbered keyboard choices (Allow once 1, Always allow 2, Reject 3), and the sidebar marks the thread 'Approve'. During streaming the thoughts, plan and answer stay in one readable column, and the Changes panel shows units.py +1 alongside."
+    },
+    "best": "B",
+    "worst_problems": [
+      {"app": "A", "screen": "agent-stream-A-03.png", "problem": "After the answer is finished the thread still sits under the 'Working 1' group in the sidebar while 'Settled' shows 0, contradicting the 'Worked for 8.1s' in the conversation.", "fix": "Move the thread to Settled (or clear the working marker) as soon as the turn ends."},
+      {"app": "A", "screen": "agent-stream-A-01.png", "problem": "The plan is collapsed to 'Tasks 0/3 · Read the unit converter', so the user cannot see the remaining steps while the agent works.", "fix": "Show the plan's steps expanded with their state while the turn runs, collapsing it only once the turn ends."},
+      {"app": "B", "screen": "agent-stream-B-02.png", "problem": "The thoughts line is small italic grey text that is hard to read against the black background.", "fix": "Raise its contrast to at least 4.5:1 and use regular weight, or collapse it behind a labelled toggle."}
+    ]
+  }
+]

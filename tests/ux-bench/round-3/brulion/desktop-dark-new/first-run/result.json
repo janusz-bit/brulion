@@ -1,0 +1,89 @@
+{
+  "app": "brulion",
+  "variant": "desktop-dark-new",
+  "scenario": "first-run",
+  "title": "First run: from the first launch to typing the first note (or the first agent thread)",
+  "started": "2026-12-04T18:39:27.414Z",
+  "status": "ok",
+  "steps": [
+    {
+      "n": 1,
+      "kind": "click",
+      "what": "Continue (language)",
+      "at": 1428
+    },
+    {
+      "n": 2,
+      "kind": "click",
+      "what": "Continue (look)",
+      "at": 2027
+    },
+    {
+      "n": 3,
+      "kind": "click",
+      "what": "Continue (permissions)",
+      "at": 2381
+    },
+    {
+      "n": 4,
+      "kind": "click",
+      "what": "Start writing (the suggested folder)",
+      "at": 3017
+    },
+    {
+      "n": 5,
+      "kind": "type",
+      "what": "My first note",
+      "at": 4373,
+      "chars": 13
+    }
+  ],
+  "shots": [
+    {
+      "file": "01-intro-language.png",
+      "name": "intro-language",
+      "afterStep": 0,
+      "at": 1377
+    },
+    {
+      "file": "02-intro-look.png",
+      "name": "intro-look",
+      "afterStep": 1,
+      "at": 1783
+    },
+    {
+      "file": "03-intro-notes.png",
+      "name": "intro-notes",
+      "afterStep": 3,
+      "at": 2737
+    },
+    {
+      "file": "04-empty-journal.png",
+      "name": "empty-journal",
+      "afterStep": 4,
+      "at": 3685
+    },
+    {
+      "file": "05-typing.png",
+      "name": "typing",
+      "afterStep": 5,
+      "at": 4771
+    }
+  ],
+  "timings": {
+    "controlMs": 241,
+    "firstReadyMs": 241,
+    "idleMs": 564
+  },
+  "notes": [
+    "the caret is ready in today's journal"
+  ],
+  "counts": {
+    "clicks": 4,
+    "keys": 0,
+    "typed": 1,
+    "chars": 13,
+    "actions": 5
+  },
+  "durationMs": 6117
+}
