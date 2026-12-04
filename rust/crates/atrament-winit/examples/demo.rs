@@ -72,7 +72,7 @@ fn main() {
                 height: 260.0,
             },
             check,
-            run_for: None,
+            ..HostOptions::default()
         },
         fonts,
         |app| {

@@ -6,6 +6,9 @@
 //! window's place), and AccessKit's adapter (AT-SPI on Linux) fed with each frame's semantic tree,
 //! its actions dispatched back. Windows, Android and the browser are the next wave's.
 
+mod clipboard;
+#[cfg(freedesktop)]
+mod desktop;
 pub mod host;
 pub mod ime;
 pub mod keys;

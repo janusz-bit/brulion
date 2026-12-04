@@ -17,7 +17,10 @@ use atrament_gpu::{GpuContext, GpuFrameBuilder, GpuRenderer, Offscreen};
 use atrament_raster::{RasterRenderer, RasterTarget};
 use atrament_scene::{Atlas, Scene};
 use atrament_text::FontCollection;
-use atrament_ui::platform::{Appearance, CursorStyle, Platform, PlatformWindow, TaskId};
+use atrament_ui::platform::{
+    Appearance, CursorStyle, Decorations, ImageDecoder, Platform, PlatformWindow, ResizeEdge,
+    TaskId, TitleBarButtons,
+};
 use atrament_ui::{
     AccessibilityEvent, AccessibilityTree, AnyView, App, MouseButton as AButton, MouseDownEvent,
     MouseExitEvent, MouseMoveEvent, MouseUpEvent, PinchEvent, PlatformInput, PointerKind,
@@ -29,7 +32,9 @@ use winit::event::{
 };
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop, EventLoopProxy};
 use winit::keyboard::{Key, ModifiersState, NamedKey};
-use winit::window::{CursorIcon, Window as OsWindow, WindowId};
+use winit::window::{CursorIcon, ResizeDirection, Window as OsWindow, WindowId};
+
+use crate::clipboard::Clipboards;
 
 use crate::ime;
 use crate::keys;
@@ -45,6 +50,9 @@ pub struct HostOptions {
     pub check: bool,
     /// Keeps running this long, then exits (a test that reads the window from outside: AT-SPI).
     pub run_for: Option<Duration>,
+    /// Who draws the window's frame: None asks the system (on Wayland, whether the compositor
+    /// offers server-side decorations; elsewhere the system's).
+    pub decorations: Option<Decorations>,
 }
 
 impl Default for HostOptions {
@@ -57,15 +65,24 @@ impl Default for HostOptions {
             },
             check: false,
             run_for: None,
+            decorations: None,
         }
     }
 }
 
-/// The loop's own events: a task posted, AccessKit's requests.
+/// The loop's own events: a task posted, AccessKit's requests, the desktop's settings read.
 #[derive(Debug)]
 pub enum UserEvent {
     Wake,
     AccessKit(accesskit_winit::Event),
+    Desktop(Appearance, TitleBarButtons),
+}
+
+/// The desktop's look and title-bar layout (the portal's on Linux), shared by the windows.
+#[derive(Clone, Debug, Default)]
+struct DesktopSettings {
+    appearance: Appearance,
+    buttons: TitleBarButtons,
 }
 
 impl From<accesskit_winit::Event> for UserEvent {
@@ -79,8 +96,7 @@ struct WinitPlatform {
     start: Instant,
     tasks: RefCell<VecDeque<TaskId>>,
     timers: RefCell<BTreeMap<(Instant, TaskId), ()>>,
-    clipboard: RefCell<Option<String>>,
-    primary: RefCell<Option<String>>,
+    clipboards: Clipboards,
     proxy: EventLoopProxy<UserEvent>,
 }
 
@@ -103,16 +119,28 @@ impl Platform for WinitPlatform {
         self.start.elapsed()
     }
     fn write_clipboard(&self, text: &str) {
-        *self.clipboard.borrow_mut() = Some(text.to_string());
+        self.clipboards.write(text, false);
     }
     fn read_clipboard(&self) -> Option<String> {
-        self.clipboard.borrow().clone()
+        self.clipboards.read(false)
     }
     fn write_primary_selection(&self, text: &str) {
-        *self.primary.borrow_mut() = Some(text.to_string());
+        self.clipboards.write(text, true);
     }
     fn read_primary_selection(&self) -> Option<String> {
-        self.primary.borrow().clone()
+        self.clipboards.read(true)
+    }
+    fn open_url(&self, url: &str) -> bool {
+        #[cfg(freedesktop)]
+        return crate::desktop::open_url(url);
+        #[cfg(not(freedesktop))]
+        {
+            let _ = url;
+            false
+        }
+    }
+    fn image_decoder(&self) -> Option<Arc<dyn ImageDecoder>> {
+        Some(Arc::new(atrament_image::Decoder))
     }
 }
 
@@ -136,6 +164,8 @@ struct HostWindow {
     adapter: Rc<RefCell<Option<accesskit_winit::Adapter>>>,
     check: Option<Report>,
     cursor: CursorStyle,
+    decorations: Decorations,
+    desktop: Rc<RefCell<DesktopSettings>>,
 }
 
 fn cursor_icon(c: CursorStyle) -> CursorIcon {
@@ -234,6 +264,10 @@ impl PlatformWindow for HostWindow {
     }
     fn set_cursor(&mut self, cursor: CursorStyle) {
         if cursor != self.cursor {
+            // None: hidden (a field being typed in, a video playing).
+            if (cursor == CursorStyle::None) != (self.cursor == CursorStyle::None) {
+                self.os.set_cursor_visible(cursor != CursorStyle::None);
+            }
             self.cursor = cursor;
             self.os.set_cursor(cursor_icon(cursor));
         }
@@ -243,10 +277,41 @@ impl PlatformWindow for HostWindow {
         self.os.set_title(title);
     }
     fn appearance(&self) -> Appearance {
-        Appearance {
-            dark: self.os.theme() == Some(winit::window::Theme::Dark),
-            ..Appearance::default()
-        }
+        // The portal's (Linux), its dark from winit's theme where the system says (Windows, the
+        // web; on Linux winit asks the same portal).
+        let mut a = self.desktop.borrow().appearance;
+        a.dark |= self.os.theme() == Some(winit::window::Theme::Dark);
+        a
+    }
+    fn decorations(&self) -> Decorations {
+        self.decorations
+    }
+    fn start_move(&mut self) {
+        let _ = self.os.drag_window();
+    }
+    fn start_resize(&mut self, edge: ResizeEdge) {
+        let _ = self.os.drag_resize_window(match edge {
+            ResizeEdge::Top => ResizeDirection::North,
+            ResizeEdge::Bottom => ResizeDirection::South,
+            ResizeEdge::Left => ResizeDirection::West,
+            ResizeEdge::Right => ResizeDirection::East,
+            ResizeEdge::TopLeft => ResizeDirection::NorthWest,
+            ResizeEdge::TopRight => ResizeDirection::NorthEast,
+            ResizeEdge::BottomLeft => ResizeDirection::SouthWest,
+            ResizeEdge::BottomRight => ResizeDirection::SouthEast,
+        });
+    }
+    fn minimize(&mut self) {
+        self.os.set_minimized(true);
+    }
+    fn set_maximized(&mut self, on: bool) {
+        self.os.set_maximized(on);
+    }
+    fn is_maximized(&self) -> bool {
+        self.os.is_maximized()
+    }
+    fn title_bar_buttons(&self) -> TitleBarButtons {
+        self.desktop.borrow().buttons.clone()
     }
     fn accessibility_changed(&mut self, _events: &[AccessibilityEvent], tree: &AccessibilityTree) {
         let scale = self.os.scale_factor() as f32;
@@ -284,6 +349,7 @@ struct Host {
     report: Report,
     started: Instant,
     exit: Rc<Cell<bool>>,
+    desktop: Rc<RefCell<DesktopSettings>>,
 }
 
 fn button(b: MouseButton) -> Option<AButton> {
@@ -298,8 +364,27 @@ fn button(b: MouseButton) -> Option<AButton> {
 }
 
 impl Host {
+    /// Who draws the frames: as asked, else on Wayland whether the compositor offers server-side
+    /// decorations (none on GNOME and weston: the app draws its title bar), else the system.
+    fn decorations(&self, event_loop: &ActiveEventLoop) -> Decorations {
+        if let Some(d) = self.options.decorations {
+            return d;
+        }
+        #[cfg(freedesktop)]
+        {
+            use winit::platform::wayland::ActiveEventLoopExtWayland;
+            if event_loop.is_wayland() && !crate::desktop::wayland_server_decorations() {
+                return Decorations::Client;
+            }
+        }
+        let _ = event_loop;
+        Decorations::Server
+    }
+
     fn open(&mut self, event_loop: &ActiveEventLoop, root: AnyView) {
+        let decorations = self.decorations(event_loop);
         let attributes = OsWindow::default_attributes()
+            .with_decorations(decorations == Decorations::Server)
             .with_title(self.options.title.clone())
             .with_inner_size(winit::dpi::LogicalSize::new(
                 self.options.size.width as f64,
@@ -307,6 +392,7 @@ impl Host {
             ))
             .with_visible(false);
         let os = Arc::new(event_loop.create_window(attributes).expect("a window"));
+        self.platform.clipboards.attach(&os);
         // AccessKit's adapter before the window is shown (accesskit_winit's rule).
         let adapter =
             accesskit_winit::Adapter::with_event_loop_proxy(event_loop, &os, self.proxy.clone());
@@ -359,6 +445,8 @@ impl Host {
             adapter: adapter.clone(),
             check: self.options.check.then(|| self.report.clone()),
             cursor: CursorStyle::Arrow,
+            decorations,
+            desktop: self.desktop.clone(),
         };
         let id = self.app.open_window(Box::new(window), root);
         self.windows.push((
@@ -465,8 +553,26 @@ impl ApplicationHandler<UserEvent> for Host {
     }
 
     fn user_event(&mut self, _: &ActiveEventLoop, event: UserEvent) {
-        let UserEvent::AccessKit(e) = event else {
-            return;
+        let e = match event {
+            UserEvent::AccessKit(e) => e,
+            UserEvent::Desktop(appearance, buttons) => {
+                let changed = {
+                    let mut d = self.desktop.borrow_mut();
+                    let changed = d.appearance != appearance || d.buttons != buttons;
+                    *d = DesktopSettings {
+                        appearance,
+                        buttons,
+                    };
+                    changed
+                };
+                if changed {
+                    for (_, aid) in self.windows.clone_ids() {
+                        self.app.update_window(aid, |w, _| w.appearance_changed());
+                    }
+                }
+                return;
+            }
+            UserEvent::Wake => return,
         };
         let Some(aid) = self.shared(e.window_id).map(|s| s.id) else {
             return;
@@ -803,10 +909,21 @@ pub fn run(
         start: Instant::now(),
         tasks: RefCell::new(VecDeque::new()),
         timers: RefCell::new(BTreeMap::new()),
-        clipboard: RefCell::new(None),
-        primary: RefCell::new(None),
+        clipboards: Clipboards::default(),
         proxy: proxy.clone(),
     });
+    // The desktop's settings on a thread of their own (a portal answers within a second; the
+    // window does not wait for it).
+    #[cfg(freedesktop)]
+    {
+        let proxy = proxy.clone();
+        let _ = std::thread::Builder::new()
+            .name("atrament-desktop".into())
+            .spawn(move || {
+                let (appearance, buttons) = crate::desktop::settings();
+                let _ = proxy.send_event(UserEvent::Desktop(appearance, buttons));
+            });
+    }
     let app = App::new(platform.clone(), fonts);
     let mut host = Host {
         app,
@@ -818,7 +935,10 @@ pub fn run(
         report: Rc::new(RefCell::new(None)),
         started: Instant::now(),
         exit: Rc::new(Cell::new(false)),
+        desktop: Rc::default(),
     };
     event_loop.run_app(&mut host).expect("the event loop");
+    // The system clipboard lets go of winit's display before the loop closes it.
+    host.platform.clipboards.detach();
     host.report.borrow_mut().take()
 }

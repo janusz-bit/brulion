@@ -19,6 +19,20 @@ accesskit_winit.workspace = true
 winit.workspace = true
 wgpu.workspace = true
 pollster.workspace = true
+atrament-image = { path = "../atrament-image" }
 
-[lints]
-workspace = true
+# The Linux (and BSD) desktop: the clipboards, xdg-open, the portal, Wayland's globals.
+[target.'cfg(all(unix, not(any(target_os = "android", target_os = "macos", target_os = "ios"))))'.dependencies]
+atrament-freedesktop = { path = "../atrament-freedesktop" }
+smithay-clipboard.workspace = true
+x11-clipboard.workspace = true
+wayland-client.workspace = true
+
+# The workspace's lints, but `unsafe` denied rather than forbidden: a platform layer (R11) allows it
+# where a system handle crosses (each with a SAFETY comment).
+[lints.rust]
+unsafe_code = "deny"
+missing_debug_implementations = "warn"
+
+[lints.clippy]
+all = { level = "warn", priority = -1 }
