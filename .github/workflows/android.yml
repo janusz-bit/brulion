@@ -190,10 +190,10 @@ jobs:
             clang=$target
             [ "$target" = armv7-linux-androideabi ] && clang=armv7a-linux-androideabi
             t=${target//-/_}
-            env "CC_$t=$llvm/${clang}28-clang" "CXX_$t=$llvm/${clang}28-clang++" "AR_$t=$llvm/llvm-ar" \
+            # (In rust/: rustup takes the version from its rust-toolchain.toml.)
+            (cd rust && env "CC_$t=$llvm/${clang}28-clang" "CXX_$t=$llvm/${clang}28-clang++" "AR_$t=$llvm/llvm-ar" \
               CARGO_TARGET_DIR="$RUNNER_TEMP/cargo-android" \
-              cargo build --manifest-path rust/Cargo.toml --package brulion-bridge --lib \
-              --target "$target" --release --locked
+              cargo build --package brulion-bridge --lib --target "$target" --release --locked)
             ls -l "$RUNNER_TEMP/cargo-android/$target/release/libbrulion_bridge.a"
           done
 
