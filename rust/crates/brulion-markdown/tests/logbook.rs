@@ -4,8 +4,7 @@
 //! test's `useCentralEuropeanTime("CET-1CEST,M3.5.0,M10.5.0/3")`.
 //!
 //! Functions: read, statusHistoryFields, daylightSaving, perDay, perDayStaysBounded, format,
-//! startStop, parsedTask, stopBeforeStart. Left for the edit module's port: statusLog and
-//! toggleLogged (they test `setTaskStatusLogged` / `toggleTaskLogged`, which need `edit.h`).
+//! startStop, parsedTask, stopBeforeStart, statusLog (+ _data), toggleLogged.
 
 use std::sync::Arc;
 
@@ -622,4 +621,94 @@ fn task_logbook_and_status_change() {
     assert!(later.contains("State \"NOW\"        from \"TODO\""));
     assert_eq!(task_block_line("- [ ] a\n  b", 1), Some(0));
     assert_eq!(task_block_line("Akapit", 0), None);
+}
+
+#[test]
+fn status_log() {
+    let clock = "CLOCK: [2026-11-03 Tue 10:00:00]";
+    let rows: Vec<(&str, &str, TaskStatus, String)> = vec![
+        (
+            "todo -> doing starts the clock",
+            "- TODO pisać\n",
+            TaskStatus::Doing,
+            format!(
+                "- DOING pisać\n  :LOGBOOK:\n  {clock}\n  State \"DOING\"      from \"TODO\"       [2026-11-03 Tue 10:00]\n  :END:\n"
+            ),
+        ),
+        (
+            "doing -> done stops it",
+            "- [/] pisać\n  :LOGBOOK:\n  CLOCK: [2026-11-03 Tue 09:00:00]\n  :END:\n",
+            TaskStatus::Done,
+            "- [x] pisać ✅ 2026-11-03\n  :LOGBOOK:\n  CLOCK: [2026-11-03 Tue 09:00:00]--[2026-11-03 Tue 10:00:00] =>  01:00:00\n  State \"DONE\"       from \"DOING\"      [2026-11-03 Tue 10:00]\n  :END:\n".to_string(),
+        ),
+        (
+            "todo -> done",
+            "- [ ] kupić żółty ser\n",
+            TaskStatus::Done,
+            "- [x] kupić żółty ser ✅ 2026-11-03\n  :LOGBOOK:\n  State \"DONE\"       from \"TODO\"       [2026-11-03 Tue 10:00]\n  :END:\n".to_string(),
+        ),
+        (
+            "LATER keeps its workflow",
+            "- LATER coś\n",
+            TaskStatus::Doing,
+            format!(
+                "- NOW coś\n  :LOGBOOK:\n  {clock}\n  State \"NOW\"        from \"TODO\"       [2026-11-03 Tue 10:00]\n  :END:\n"
+            ),
+        ),
+        (
+            "same status: unchanged",
+            "- [ ] a\n",
+            TaskStatus::Todo,
+            "- [ ] a\n".to_string(),
+        ),
+        (
+            "a new task is not logged",
+            "- zwykły\n",
+            TaskStatus::Todo,
+            "- [ ] zwykły\n".to_string(),
+        ),
+        (
+            "recurring: the done one gets the history",
+            "- [ ] podlać 🔁 every day 📅 2026-11-03\n",
+            TaskStatus::Done,
+            "- [ ] podlać 🔁 every day 📅 2026-11-04\n- [x] podlać 🔁 every day 📅 2026-11-03 ✅ 2026-11-03\n  :LOGBOOK:\n  State \"DONE\"       from \"TODO\"       [2026-11-03 Tue 10:00]\n  :END:\n".to_string(),
+        ),
+    ];
+    for (name, content, status, expected) in rows {
+        let mut options = StatusLogOptions {
+            history: true,
+            now: at(2026, 11, 3, 10, 0),
+        };
+        assert_eq!(
+            set_task_status_logged(content, 0, status, &options, &cet()),
+            expected,
+            "{name}"
+        );
+        // Off: exactly set_task_status.
+        options.history = false;
+        assert_eq!(
+            set_task_status_logged(content, 0, status, &options, &cet()),
+            set_task_status(content, 0, status, date(2026, 11, 3)),
+            "{name}"
+        );
+    }
+}
+
+#[test]
+fn toggle_logged() {
+    let options = StatusLogOptions {
+        history: true,
+        now: at(2026, 11, 3, 10, 0),
+    };
+    let done = toggle_task_logged("- [ ] a\n", 0, &options, &cet());
+    assert_eq!(
+        done,
+        "- [x] a ✅ 2026-11-03\n  :LOGBOOK:\n  State \"DONE\"       from \"TODO\"       [2026-11-03 Tue 10:00]\n  :END:\n"
+    );
+    let again = toggle_task_logged(&done, 0, &options, &cet());
+    assert_eq!(
+        again,
+        "- [ ] a\n  :LOGBOOK:\n  State \"DONE\"       from \"TODO\"       [2026-11-03 Tue 10:00]\n  State \"TODO\"       from \"DONE\"       [2026-11-03 Tue 10:00]\n  :END:\n"
+    );
+    assert_eq!(task_logbook(&again, 0, &cet()).changes.len(), 2);
 }

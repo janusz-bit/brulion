@@ -27,11 +27,14 @@
 //! | [`structure`] (`structure_p.h`) | the block structure parser (internal): [`structure::parse_structure`], [`structure::Structure`], [`structure::Node`], [`structure::node_at_line`], [`structure::pre_order`], the line scanners (`match_list_marker`, `is_thematic_break`, `match_atx_heading`, `setext_level`, `quote_marker_length`, `match_callout_header`, `is_table_start`, `is_property_line`) |
 //! | [`parse`] (`parse.h`, `parse_p.h`) | [`parse_note`], [`parse_note_shared`], [`parse_note_with`] with [`ParseOptions`], [`block_at_line`], [`PARSER_VERSION`], [`NoteTag`], [`TagForm`] |
 //! | [`notetags`] (`notetags.cpp`) | [`find_note_tags`]; internal [`notetags::property_tag_items`], [`notetags::frontmatter_tag_items`] |
-//! | [`logbook`] (`logbook.h`) | [`Logbook`], [`ClockEntry`], [`StatusChange`], [`read_logbook`], [`clocked_seconds`], [`clocked_seconds_by_day`], the formats, [`start_task_clock`], [`stop_task_clock`], [`log_status_change`], [`task_logbook`], [`task_block_line`] (not `setTaskStatusLogged` / `toggleTaskLogged`: they need `edit.h`) |
+//! | [`logbook`] (`logbook.h`) | [`Logbook`], [`ClockEntry`], [`StatusChange`], [`read_logbook`], [`clocked_seconds`], [`clocked_seconds_by_day`], the formats, [`start_task_clock`], [`stop_task_clock`], [`log_status_change`], [`task_logbook`], [`task_block_line`], [`set_task_status_logged`], [`toggle_task_logged`] with [`StatusLogOptions`] |
 //! | [`pagelook`] (`pagelook.h`) | [`PageIcon`], [`PageCover`], [`page_look`], [`parse_page_icon`], [`parse_page_cover`], [`parse_cover_position`] and the values written |
 //! | [`linkformat`] (`linkformat.h`) | [`heading_fragment`], [`heading_key`], [`heading_matches`], [`find_heading`], [`unique_heading_fragment`], [`ReferenceKind`], [`format_reference`], [`pdf_fragment_page`] |
 //! | [`noteoptions`] (`noteoptions.h`) | [`NoteOption`], [`NoteTextWidth`], [`NoteOptions`], [`note_options`], [`parse_note_flag`], [`parse_note_text_width`], the option and width names |
 //! | [`tokenedit`] (`tokenedit.h`; not `editBlockToken` / `setBlockToken`) | [`replace_token_range`], [`set_first_line_token`], [`token_at`], [`date_token_at`], [`set_token_date`], [`set_reminder_alarm`], [`shifted_spec`], [`recurrence_prefix`], [`set_recurrence_at`], [`set_block_recurrence`], [`block_recurrence`], [`block_priority`], [`priority_name`], [`set_priority_at`], [`set_block_priority`], [`journal_link_at`], [`set_journal_link_date`], [`apply_token_action`], [`TokenRef`], [`token_ref_at`], [`find_token_ref`] |
+//! | [`edit`] (`edit.h`) | [`set_task_status`], [`toggle_task`], [`remove_task_marker`], [`ensure_block_id`] / [`ensure_block_id_with`] → [`EnsuredBlockId`], [`generate_block_id`], [`list_item_range`] → [`TextRange`] |
+//! | [`taskdeps`] (`taskdeps.h`) | [`is_valid_task_id`], [`generate_task_id`], [`set_task_id`], [`add_task_dependency`], [`remove_task_dependency`], [`SubtaskProgress`], [`subtask_progress`] |
+//! | [`rename`] (`rename.h`) | [`rename_links`], [`rename_tags`], [`tags_to_rename`], [`retarget_links`] with [`LinkEdit`], [`retarget_tags`], [`TagFilter`] |
 //! | [`blockclipboard`] (`blockclipboard.h`: `stripInlineMarkup` only) | [`strip_inline_markup`] |
 //! | [`notemode`] (`notemode.h`) | [`NoteModeSource`], [`ResolvedNoteMode`], [`resolve_note_mode`], [`frontmatter_note_mode`], [`heuristic_note_mode`], [`set_note_mode_key`], [`with_note_mode_choice`], [`note_mode_name`], [`parse_note_mode`], [`NOTE_MODE_KEY`] |
 //! | [`pageprops`] (`pageprops.h`) | [`PropertyType`], [`PropertySource`], [`infer_property_type`], [`property_value_texts`], [`read_page_properties`] → [`PageProperties`] / [`PageProperty`] / [`PagePropertyBlock`], the verified edits [`set_page_property`], [`add_page_property`], [`remove_page_property`], [`rename_page_property`], [`add_page_list_item`], [`remove_page_list_item`] → [`PropertyEditResult`], [`page_list_items`], [`convert_property_value`], [`parse_number_input`], [`check_property_key`], [`clean_list_item`], the names |
@@ -54,6 +57,7 @@
 pub mod blockclipboard;
 pub mod blockprops;
 pub mod cloze;
+pub mod edit;
 pub mod encrypted;
 pub mod frontmatter;
 pub mod highlight;
@@ -73,8 +77,10 @@ pub mod pagelook;
 pub mod pageprops;
 pub mod parse;
 pub mod properties;
+pub mod rename;
 pub mod structure;
 pub mod tagstyle;
+pub mod taskdeps;
 pub mod tasks;
 pub mod tokenedit;
 pub mod tokens;
@@ -84,6 +90,10 @@ pub mod value;
 pub use blockclipboard::strip_inline_markup;
 pub use blockprops::{block_property_text, is_block_property_key, set_block_property};
 pub use cloze::{ClozeSpan, find_clozes};
+pub use edit::{
+    EnsuredBlockId, TextRange, ensure_block_id, ensure_block_id_with, generate_block_id,
+    list_item_range, remove_task_marker, set_task_status, toggle_task,
+};
 pub use encrypted::{
     ENCRYPTED_HINT_MARK, ENCRYPTED_ICON, ENCRYPTED_NOTE_EXTENSION, EncryptedSpan, EncryptedVersion,
     encrypted_fragment_at, encrypted_fragment_text, find_encrypted_fragments,
@@ -110,10 +120,11 @@ pub use linkformat::{
     heading_key, heading_matches, pdf_fragment_page, unique_heading_fragment,
 };
 pub use logbook::{
-    ClockEntry, Logbook, MAX_CLOCK_SECONDS, StatusChange, clocked_seconds, clocked_seconds_by_day,
-    format_clock_duration, format_clock_line, format_clock_timestamp, format_spent_time,
-    format_status_change, log_status_change, read_logbook, read_logbook_in, start_task_clock,
-    stop_task_clock, task_block_line, task_logbook,
+    ClockEntry, Logbook, MAX_CLOCK_SECONDS, StatusChange, StatusLogOptions, clocked_seconds,
+    clocked_seconds_by_day, format_clock_duration, format_clock_line, format_clock_timestamp,
+    format_spent_time, format_status_change, log_status_change, read_logbook, read_logbook_in,
+    set_task_status_logged, start_task_clock, stop_task_clock, task_block_line, task_logbook,
+    toggle_task_logged,
 };
 pub use math::{MathSpan, find_math_spans};
 pub use mathrender::render_math;
@@ -149,7 +160,15 @@ pub use properties::{
     PropertyLine, frontmatter_get, frontmatter_properties, match_property_line, names_from,
     parse_property_value, unique_case_insensitive,
 };
+pub use rename::{
+    LinkEdit, NO_RANGE, TagFilter, rename_links, rename_tags, retarget_links, retarget_tags,
+    tags_to_rename,
+};
 pub use tagstyle::{TagStyle, TagStyles, tag_style_of};
+pub use taskdeps::{
+    SubtaskProgress, add_task_dependency, generate_task_id, is_valid_task_id,
+    remove_task_dependency, set_task_id, subtask_progress,
+};
 pub use tasks::*;
 pub use tokenedit::{
     JournalLinkMatch, TokenEditContext, TokenRef, apply_token_action, block_priority,

@@ -22,8 +22,11 @@
 //! of it): only the drawer's lines change (or the drawer is added after the block's first line and
 //! its planning / property lines), line endings and every other byte stay as they were.
 //!
-//! Not ported here: `setTaskStatusLogged()` and `toggleTaskLogged()`, which need `edit.h`'s
-//! `setTaskStatus()` / `toggleTask()` (ported with the edit module).
+//! [`set_task_status_logged`] / [`toggle_task_logged`] are [`crate::set_task_status`] /
+//! [`crate::toggle_task`] that also write the history ([`StatusLogOptions`]).
+//!
+//! Difference from the C++: [`StatusLogOptions::now`] is always a valid time (the C++ accepts an
+//! invalid `QDateTime`, which writes an empty `✅` date).
 
 use std::collections::BTreeMap;
 
@@ -34,6 +37,7 @@ use brulion_util::unicode::is_digit;
 use jiff::civil::{DateTime, Time};
 use jiff::{Timestamp, ToSpan};
 
+use crate::edit::{set_task_status, toggle_task};
 use crate::lines::{byte_at, is_ascii_digit, is_space_or_tab, leading_whitespace};
 use crate::parse::{block_at_line, parse_note};
 use crate::tasks::{keyword_for, status_from_keyword};
@@ -907,4 +911,80 @@ pub fn log_status_change(
         &place,
         &format_status_change(&keyword_for(to, previous), &keyword_for(from, ""), now),
     )
+}
+
+/// How status changes are written (the app's "Log task status changes" setting).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct StatusLogOptions {
+    /// Write the history and Logseq's clock ([`set_task_status_logged`]).
+    pub history: bool,
+    /// Local time of the change; its date is [`set_task_status`]'s `today`.
+    pub now: DateTime,
+}
+
+/// [`set_task_status`] and, with `options.history` on a block that was a task before: a status
+/// change line, and as Logseq does — becoming doing starts the clock, leaving doing stops it.
+pub fn set_task_status_logged(
+    content: &str,
+    line: usize,
+    status: TaskStatus,
+    options: &StatusLogOptions,
+    zone: &TimeZone,
+) -> String {
+    let today = options.now.date();
+    if !options.history {
+        return set_task_status(content, line, status, today);
+    }
+    let note = parse_plain(content);
+    let task = block_at_line(&note, line).and_then(|b| {
+        let block = &note.blocks[b];
+        (block.kind == BlockKind::ListItem)
+            .then(|| block.task.as_ref().map(|t| (block.line, t.status)))
+            .flatten()
+    });
+    let out = set_task_status(content, line, status, today);
+    let Some((first, before)) = task else {
+        return out;
+    };
+    if out == content || before == status {
+        return out;
+    }
+    // A recurring task's next occurrence is inserted above it: the task moved down.
+    let moved = split_lines(&out)
+        .len()
+        .saturating_sub(split_lines(content).len());
+    let at = first + moved;
+    let out = if status == TaskStatus::Doing {
+        start_task_clock(&out, at, options.now, zone)
+    } else if before == TaskStatus::Doing {
+        stop_task_clock(&out, at, options.now, zone)
+    } else {
+        out
+    };
+    log_status_change(&out, at, before, status, options.now)
+}
+
+/// [`toggle_task`] with the logging of [`set_task_status_logged`].
+pub fn toggle_task_logged(
+    content: &str,
+    line: usize,
+    options: &StatusLogOptions,
+    zone: &TimeZone,
+) -> String {
+    let note = parse_plain(content);
+    let status = block_at_line(&note, line)
+        .and_then(|b| note.blocks[b].task.as_ref())
+        .map(|t| t.status);
+    match status {
+        Some(s) if options.history => {
+            let closed = matches!(s, TaskStatus::Done | TaskStatus::Cancelled);
+            let to = if closed {
+                TaskStatus::Todo
+            } else {
+                TaskStatus::Done
+            };
+            set_task_status_logged(content, line, to, options, zone)
+        }
+        _ => toggle_task(content, line, options.now.date()),
+    }
 }

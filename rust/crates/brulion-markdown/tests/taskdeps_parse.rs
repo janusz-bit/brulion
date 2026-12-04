@@ -1,6 +1,6 @@
 //! `tests/core/markdown/tst_markdown_taskdeps.cpp`: `parse` (🆔 / ⛔ read into a parsed task).
-//! Left for the taskdeps module's port: validIds, generate, dependencies, progress (they test
-//! `taskdeps.h`).
+//! The file's other functions (validIds, generate, setId, dependencies, progress) are in
+//! `taskdeps.rs`.
 
 use brulion_markdown::{VaultConfig, parse_note};
 
