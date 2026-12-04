@@ -5,7 +5,7 @@ use std::ops::{Deref, DerefMut};
 
 use crate::chars::{
     char_at, char_class, column_of_units, floor_boundary, indentation_of, is_mark, next_boundary,
-    previous_boundary, toggled, units_before, units_of,
+    next_char_start, previous_boundary, toggled, units_before, units_of,
 };
 use crate::keys::{
     BACKSPACE, DELETE, DOWN, END, ENTER, ESC, HOME, INSERT, Key, LEFT, PAGE_DOWN, PAGE_UP, RIGHT,
@@ -863,8 +863,16 @@ impl Ctx<'_> {
         self.e.replaced.push(old);
         let typed = t.to_string();
         if self.b.replace(cur, end, &typed) {
-            self.b
-                .set_cursor(Position::new(cur.line, cur.column + typed.len()));
+            // The caret after what was typed, counted in UTF-16 units on the line as it is now as
+            // the C++ counts it (a block editor may have changed the text before it: a list item
+            // drops the blank typed at its start); inside a character, after it.
+            let units = units_before(&s, cur.column) + units_of(&typed);
+            let now = self.line_text(cur.line);
+            let mut column = column_of_units(&now, units);
+            if column < now.len() && units_before(&now, column) < units {
+                column = next_char_start(&now, column);
+            }
+            self.b.set_cursor(Position::new(cur.line, column));
         }
         true
     }
@@ -1461,7 +1469,13 @@ impl Ctx<'_> {
     fn replaced_end(&self, from: Position, text: &str) -> Position {
         let s = self.line_text(from.line);
         let units = units_before(&s, from.column) + units_of(text);
-        Position::new(from.line, column_of_units(&s, units).max(from.column))
+        let mut end = column_of_units(&s, units);
+        // (The C++ replaces as many UTF-16 units: ending inside a pair, it takes the pair's first
+        // unit and the text is left without the character — the whole of it goes here.)
+        if end < s.len() && units_before(&s, end) < units {
+            end = next_char_start(&s, end);
+        }
+        Position::new(from.line, end.max(from.column))
     }
 
     pub(crate) fn finish_insert(&mut self) {

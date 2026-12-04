@@ -61,3 +61,29 @@ fn appending_lines_to_a_charwise_register() {
     assert!(r.linewise);
     assert_eq!(r.blocks, "a\nb\n- b");
 }
+
+/// `;` / `,` after t / T step one UTF-16 unit before searching: from a character outside the BMP
+/// that is the middle of its pair, so the character right next to it is not skipped.
+#[test]
+fn repeated_till_from_a_character_outside_the_bmp() {
+    assert_eq!(
+        run("👍 > a > b", Position::new(0, 0), "t ;;").1,
+        Position::new(0, 0)
+    );
+    // From "b": T> goes after the "> ", "," (t> forward) stays.
+    let text = "a > 😀> b";
+    let blank = Position::new(0, text.find("> b").unwrap() + 1);
+    assert_eq!(run(text, Position::new(0, text.len() - 1), "T>,").1, blank);
+}
+
+/// `.` of R replaces as many UTF-16 units as were typed: ending inside a pair, the whole
+/// character goes (the C++ takes the pair's first unit and the text is left without it).
+#[test]
+fn repeated_replace_ending_inside_a_character() {
+    let (text, _) = run(
+        "żółw 🇵🇱 1\nxyzxyzxyzxyz",
+        Position::new(1, 0),
+        "R)żółwdd%<Esc>k0.",
+    );
+    assert_eq!(text, ")żółwdd% 1\n)żółwdd%zxyz");
+}
