@@ -41,6 +41,7 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QJsonArray>
+#include <QJsonDocument>
 #include <QJsonObject>
 #include <QJsonValue>
 #include <QLocale>
@@ -75,6 +76,11 @@ QString firstLineOf(const QString &text)
 } // namespace
 
 // ---- ChatTurn -------------------------------------------------------------------------------------
+
+int ChatTurn::elapsedSeconds() const
+{
+    return m_running && m_clock.isValid() ? int(m_clock.elapsed() / 1000) : 0;
+}
 
 ChatTurn::ChatTurn(const QString &path, QObject *parent) : QObject(parent), m_path(path)
 {
@@ -477,6 +483,17 @@ QString WorkspaceChats::toolSummary(const QVariantList &tools) const
     return shell::toolSummary(tools);
 }
 
+QVariantList WorkspaceChats::endedTools(const QVariantList &tools) const
+{
+    QVariantList out;
+    for (const QVariant &tool : tools) {
+        const QString status = tool.toMap().value(u"status"_s).toString();
+        if (status == u"completed" || status == u"failed")
+            out.append(tool);
+    }
+    return out;
+}
+
 namespace {
 
 /// A computer's agent option as WorkspaceAgents::options() gives one of this device's.
@@ -734,6 +751,27 @@ QStringList WorkspaceChats::questionOptions(const QString &path, int) const
     if (const QStringList agent = m_agents->questionOptions(path); !agent.isEmpty())
         return agent;
     return m_extensions->chatQuestionKind(path) == u"choose" ? m_extensions->chatQuestionOptions(path) : QStringList();
+}
+
+QVariantMap WorkspaceChats::questionInput(const QString &path, int) const
+{
+    // (The details as acp::readPermission() gives them: the input as JSON when the call has no
+    // content — also another computer's question, which comes as text.)
+    const QString text = questionText(path);
+    const qsizetype end = text.indexOf(u'\n');
+    if (end < 0 || m_extensions->chatQuestionKind(path) == u"choose")
+        return {};
+    QJsonParseError error;
+    const QJsonDocument doc = QJsonDocument::fromJson(QStringView(text).sliced(end + 1).trimmed().toUtf8(), &error);
+    if (error.error != QJsonParseError::NoError || !doc.isObject())
+        return {};
+    const acp::InputSummary s = acp::describeInput(doc.object());
+    if (s.isEmpty())
+        return {};
+    QVariantList fields;
+    for (const auto &[name, value] : s.fields)
+        fields.append(QVariantMap{{u"name"_s, name}, {u"value"_s, value}});
+    return {{u"action"_s, s.action}, {u"description"_s, s.description}, {u"command"_s, s.command}, {u"fields"_s, fields}};
 }
 
 QVariantMap WorkspaceChats::questionDiff(const QString &path, int) const

@@ -8434,11 +8434,11 @@ void checkChatDrawings(QQuickWindow *window, AppController *app, const Check &ch
         return uidriver::callQml(card, "hidesStatus", {status}, &result) && result.toBool();
     };
     check(hides(u"Run sh"_s) && !hides(u"Claude Code is working…"_s), "and the status line hides a call's title");
-    // Folded (the default): one line — no call under it, not even the failed one (the line counts
-    // it); a tap on it opens the newest four.
+    // Folded (the default): one line — no finished call under it, not even the failed one (the
+    // line counts it), only the one running; a tap on it opens the newest four.
     settings->setChatToolCalls(u"folded"_s);
-    check(waitFor([&] { return shownCalls() == 0 && shownItem(u"chatToolsSummary"_s) != nullptr && card->isVisible(); }),
-          "Folded: the summary line alone");
+    check(waitFor([&] { return shownCalls() == 1 && shownItem(u"chatToolsSummary"_s) != nullptr && card->isVisible(); }),
+          "Folded: the summary line and the call running");
     check(!hides(u"Run sh"_s), "Folded: the status line keeps the call's title");
     card->setProperty("listOpen", true);
     check(waitFor([&] { return shownCalls() == 4 && shownItem(u"chatToolsEarlier"_s) != nullptr; }),
@@ -8455,6 +8455,69 @@ void checkChatDrawings(QQuickWindow *window, AppController *app, const Check &ch
                      && summary->property("text").toString().contains(u"2"_s);
           }),
           "Folded, a plan and no calls: the plan behind the line that counts its steps");
+    // A running turn (docs/UI.md "A thread in Agenci"), folded: "Working for 12 s", what it does
+    // (not a call's title: the call shows it), the plan as a checklist, the calls that ended in
+    // the summary line, the running one open.
+    const QVariantList plan3{QVariantMap{{u"content"_s, u"Przeczytać Dom.md"_s}, {u"status"_s, u"completed"_s}},
+                             QVariantMap{{u"content"_s, u"Poprawić błąd"_s}, {u"status"_s, u"in_progress"_s}},
+                             QVariantMap{{u"content"_s, u"Uruchomić testy"_s}, {u"status"_s, u"pending"_s}}};
+    const QVariantList running{call(u"Read Dom.md"_s, u"read"_s, u"completed"_s), call(u"Edit Dom.md"_s, u"edit"_s, u"completed"_s),
+                               call(u"Run sh"_s, u"execute"_s, u"in_progress"_s)};
+    card->setProperty("working", true);
+    card->setProperty("seconds", 12);
+    card->setProperty("status", u"Run sh"_s);
+    card->setProperty("plan", plan3);
+    card->setProperty("tools", running);
+    const auto shownCount = [&](const QString &name) {
+        int n = 0;
+        for (QQuickItem *item : uidriver::allItems(card))
+            n += item->objectName() == name && item->isVisible();
+        return n;
+    };
+    QQuickItem *working = nullptr;
+    check(waitFor([&] {
+              working = shownItem(u"chatWorkingText"_s);
+              return working && working->property("text").toString().contains(u"12"_s);
+          }),
+          qPrintable(u"Running: “%1”"_s.arg(working ? working->property("text").toString() : QString())));
+    check(shownItem(u"chatWorkingStatus"_s) == nullptr, "a call's title is not said twice");
+    card->setProperty("status", u"Czytam „Dom”…"_s);
+    check(waitFor([&] {
+              QQuickItem *status = shownItem(u"chatWorkingStatus"_s);
+              return status && status->property("text").toString() == u"Czytam „Dom”…";
+          }),
+          "what it does, after the time");
+    QQuickItem *planHeader = shownItem(u"chatPlanHeader"_s);
+    check(planHeader && planHeader->property("text").toString().contains(u"1"_s) && planHeader->property("text").toString().contains(u"3"_s)
+                  && shownCount(u"chatPlanEntry"_s) == 3,
+          "the plan as a checklist under its count, also folded");
+    summary = shownItem(u"chatToolsSummaryText"_s);
+    check(summary && summary->property("text").toString() == shell::toolSummary(QVariantList{running.at(0), running.at(1)})
+                  && shownCalls() == 1,
+          qPrintable(u"the calls that ended in the line (“%1”), the running one open"_s.arg(summary ? summary->property("text").toString()
+                                                                                                         : QString())));
+    // The turn answered: one quiet line, no card (its work log above the answer).
+    card->setProperty("working", false);
+    card->setProperty("finished", true);
+    card->setProperty("seconds", 17);
+    QVariantList ended = running;
+    QVariantMap last = ended.last().toMap();
+    last.insert(u"status"_s, u"completed"_s);
+    ended[2] = last;
+    card->setProperty("tools", ended);
+    check(waitFor([&] {
+              summary = shownItem(u"chatToolsSummaryText"_s);
+              return summary && summary->property("text").toString().contains(u"17"_s) && shownItem(u"chatWorkingHeader"_s) == nullptr
+                     && shownCount(u"chatPlanEntry"_s) == 0 && shownCalls() == 0
+                     && card->property("color").value<QColor>().alpha() == 0;
+          }),
+          "Finished: one quiet line “Worked for 17 s · …”, no card");
+    card->setProperty("listOpen", true);
+    check(waitFor([&] { return shownCount(u"chatPlanEntry"_s) == 3 && shownCalls() == 3 && card->property("color").value<QColor>().alpha() > 0; }),
+          "opened: the plan and the calls as they ended, on a card");
+    card->setProperty("listOpen", false);
+    card->setProperty("finished", false);
+    card->setProperty("status", QString());
     card->setProperty("plan", QVariantList());
     card->setProperty("tools", tools);
     settings->setChatToolCalls(u"hideAll"_s);

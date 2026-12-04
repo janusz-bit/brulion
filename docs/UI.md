@@ -1622,7 +1622,16 @@ docs/CODE-TERMINAL.md "Drawn by Atrament"); shown where agents run).
   fork's source and a page it is about). The messages and the composer share one centred column
   (`ChatView.columnWidth`, `Theme.measureList`): the user's in a Layer 3 bubble (paper: coral at
   10 %), the agent's as reading text without one, flush with the column, as is the answer being
-  written and its work log. The composer is a card (`chatComposer`: Layer 2, `radiusLg`, a 1-px
+  written and its work log — set in Inter at 15 px (`ChatView.readingFont` / `readingSize`; the AI
+  chat elsewhere keeps Literata): a heading `#`/`##` a step larger with room above it, a list's
+  marker hanging left of its lines, a table with no box, its header row on a Layer 1 tint, each closed block of
+  code a code block (`chatSegmentCode`, ChatSegment's "code" part: Layer 1, its language and
+  **Copy** `chatSegmentCodeCopy`, the text in mono, selectable, scrolling sideways), a code span
+  naming a file of the thread's folder a link to it (`pantry/units.py`, `src/main.cpp:12`:
+  `ChatMessageModel.filesFolder`, opened in the file viewer). The turns stand 20 px apart; a
+  message's time is in meta and shows while the pointer is over it (always on touch). In the field
+  **Esc** stops the answer (as Stop, "Stop (Esc)"), Up brings back the questions asked before, Enter
+  sends and Shift+Enter is a new line. The composer is a card (`chatComposer`: Layer 2, `radiusLg`, a 1-px
   border, stronger while the field has the focus): the field on top, its foot (`chatComposerFoot`)
   one row that scrolls sideways — who answers and its model (`chatModelButton`: "OpenCode · Kimi K3",
   the model picker below, "AI agents (ACP)" → "The model picker"), the approvals
@@ -1994,14 +2003,17 @@ conversation (docs/EXTENSIONS.md "Chat partners"), or an AI agent of the user's 
   ```` ```math ```` / `latex` / `tex` block or a paragraph that is one `$$…$$` formula is shown in
   parts one under another (`chatSegments`, `ChatSegments.qml` → `ChatSegment.qml`; the model's
   `segments` role, `ChatMessageModel::renderSegments()`: [{kind `text` | `chart` | `diagram` |
-  `math`, html, code, source, chartData}]): the text between them as the bubble's rich text, a chart
+  `math` | `code`, html, code, source, chartData, lang}]): the text between them as the bubble's rich
+  text, every other closed fence (and a drawing that cannot be drawn) a **code block** (`code`:
+  `chatSegmentCode` — Layer 1, its language in mono at the top left and **Copy** at the top right,
+  `chatSegmentCodeCopy`, the text in mono at the small size, selectable, scrolling sideways), a chart
   by the editor's `ChartView` (`chatSegmentChart`: the numbers through `chart::resolveData` of the
   message's own tables, numbers in the chat's language; a message runs no query), a diagram by
   `MermaidView` (`chatSegmentDiagram`: scaled down to the bubble, never up), a formula as the
   editor's `renderMath` rich text, centred and larger (`chatSegmentMath`). The bubble keeps its
   width rules — as wide as its widest part (`naturalWidth`; a chart takes all of the 82 % / 92 %,
-  720 px). A message without a drawing stays one rich text (`messageHtml`, as before), and a drawing
-  that cannot be drawn shows its block as written: a chart's mistake or a column not there, a query,
+  720 px). A message without a drawing or a block of code stays one rich text (`messageHtml`, as
+  before), and a drawing that cannot be drawn shows its block as a code block: a chart's mistake or a column not there, a query,
   an unterminated fence (an answer cut off), a Mermaid type not drawn; a diagram whose source fails
   only when laid out falls back so in the view (MermaidView's `status`). A tap on a drawing opens it
   large as a picture opens (`chatDrawingViewer`, `ChatDrawingViewer.qml`: a chart at the window's
@@ -2577,10 +2589,19 @@ Codex 2.8 and OpenCode 1.19 (the opt-in test `tst_shell_agents realAgent`,
   pictures where the agent takes them (`Workspace::aiPicture()`, scaled and written again), else as
   links to their files. The answer as it is written is the agent's message chunks (another message
   or a tool call between them starts a new paragraph), its thoughts the thought chunks
-  (`chatThoughts`), what it does the title of its tool call in progress (`chatStatus`: "Read
-  Dom.md"; "Claude Code is working…" before). Under the answer what the turn does (`chatActivity`,
-  `ChatActivity.qml`: `ChatTurn.tools` and `ChatTurn.plan` — the plan, a step a line with its state
-  (`chatPlanEntry`); a summary line of the tool calls in words (`chatToolsSummary`:
+  (`chatThoughts`). **While the turn runs**, above the answer being written — where its work log
+  stays once it answered, so nothing jumps — what the turn does (`chatActivity`, `ChatActivity.qml`
+  with `working`: `ChatTurn.tools` and `ChatTurn.plan`): a header **"Working for 12 s"**
+  (`chatWorkingHeader`, `chatWorkingText`: ChatView asks `ChatTurn.elapsedSeconds()` once a second;
+  a calm spinner, a still coral dot while the words come) and what it does after it when that is
+  not a call's title (`chatWorkingStatus`: the assistant's "Czytam „Dom”…", an agent's "Allowed by
+  your approvals: …"); the plan as a checklist that changes as it goes, in every setting
+  (`chatPlanHeader` "Plan: 1 of 3 done", `chatPlanEntry`: a ring, the step being done in bold with a
+  coral ring, a done one muted with a green tick, a failed one red); the calls that ended folded
+  into the summary line (`WorkspaceChats.endedTools()`), the running call open under it — its title,
+  its files, its output's last lines (in every setting but "Hide all"). Its place in line for the
+  model on the device stays the status row under it (`chatWorking`, `chatStatus`). Then the plan,
+  a step a line with its state (`chatPlanEntry`); a summary line of the tool calls in words (`chatToolsSummary`:
   `WorkspaceChats.toolSummary()`, `shell/chattools.h` — a part per kind in the order the turn first
   did them, "Read 3 files · ran 2 commands · edited 1 file", at most three named and the rest "N
   other steps", failed calls counted apart, "1 step failed", plural forms through the translation)
@@ -2594,8 +2615,9 @@ Codex 2.8 and OpenCode 1.19 (the opt-in test `tst_shell_agents realAgent`,
   titles as a list ("Edited 1 file", then "- Edit Dom.md"; an agent on another computer keeps only
   the titles: "Took 2 steps").
 * **The work log** (T3 Code's "Worked for …"): once a turn with tool calls or a plan answered, what
-  it did stays above its answer — one folded line (`chatWorkLog`, ChatActivity with `finished`:
-  "Worked for 25 s · Edited 1 file · ran 1 command") that opens its plan and its calls as they
+  it did stays above its answer — one quiet folded line, no card (`chatWorkLog`, ChatActivity with
+  `finished`: "Worked for 25 s · Edited 1 file · ran 1 command") that opens, on a Layer 2 card, its
+  plan (done steps struck through) and its calls as they
   ended, their output and "Show the change". `WorkspaceChats.workLog(path, number)` (the answer's
   number in the page, from 1; `workLogSerial`), kept in the notebook's device state (LocalStore
   `chat/worklog`, not in the page: another device shows the answer alone) — 50 turns a
@@ -2607,8 +2629,8 @@ Codex 2.8 and OpenCode 1.19 (the opt-in test `tst_shell_agents realAgent`,
   `chatToolCallsSetting`; `AppSettings.chatToolCalls`, key `ai/chatToolCalls`, this device's — T3
   Code's setting): **Folded** (`folded`, the default: one small line — the summary, "Ran 18
   commands · edited 1 file · 1 step failed", or "Plan: 2 of 5 done" before the first call — with
-  no call, output or plan under it; a tap opens them, the status line under the conversation still
-  names the running call), **Show all** (`all`: the list open), **Hide finished** (`hideFinished`:
+  no finished call or output under it; while the turn runs its header, its plan and its running
+  call still show; a tap opens the rest), **Show all** (`all`: the list open), **Hide finished** (`hideFinished`:
   the list closed — a call shows while it runs and stays only if it failed; the summary line still
   opens it) and **Hide all** (`hideAll`: no summary, only failed calls, and the status line says
   only "Claude Code is working…" instead of the call's title). Questions always show; failures and
@@ -2626,11 +2648,24 @@ Codex 2.8 and OpenCode 1.19 (the opt-in test `tst_shell_agents realAgent`,
   new name and the next turn goes on in the same session (an answer for a session closed meanwhile
   is never taken for a new one's); one deleted stops its turn and closes its session
   (`session/close` where the agent offers it).
-* **Questions**: `session/request_permission` is the conversation's question (`chatQuestion`): its
-  title "Claude Code asks: Write Dom.md", what it would do under it — a file's change as a diff
-  (`chatQuestionDiff`: BDiffView, unified; `WorkspaceChats.questionDiff()`), else the tool's input as
-  JSON (plain text, at most 4 000 characters) — and the agent's options as buttons, in the agent's
-  words ("Allow", "Always allow", "Reject"). When no chat view shows the conversation, a
+* **Questions**: `session/request_permission` is the conversation's question (`chatQuestion`, a
+  Layer 2 card with a coral border): its title (`chatQuestionTitle`) and what it would do under it — a
+  file's change as a diff (`chatQuestionDiff`: BDiffView, unified; `WorkspaceChats.questionDiff()`);
+  else, when the details are the tool's input as JSON, that input **in words**
+  (`WorkspaceChats.questionInput()`, `acp::describeInput()`): the title says what the agent wants
+  ("Claude Code wants to run a command" / "to change a file" / "to read a file" / "to open a web
+  address" / "to search", by the input's keys; the call's own title otherwise), its `description` as a
+  sentence (`chatQuestionDescription`), the command on one monospace line on Layer 1
+  (`chatQuestionCommand`: "$ python3 -m unittest -q", an array's words quoted where needed, a
+  script's lines joined with " ; "), its other plain values as name–value rows
+  (`chatQuestionFieldName` / `chatQuestionFieldValue`: "File path  pantry/units.py", a text by its
+  first line), and the JSON behind **Details** (`chatQuestionDetailsToggle`, `chatQuestionDetails`);
+  other details (a text the agent sent, a sign-in's methods) as plain text, at most 4 000 characters
+  — and the agent's options as buttons, in the agent's words ("Allow once" filled, "Always allow",
+  "Reject"), each with its key (`chatQuestionKey`): shown with an empty field the card takes the
+  focus (a focus ring) and **1…9** answer it, **Enter** the first option, **Esc** goes back to the
+  field; from the field **Alt+1…9** (instead of opening conversations of the list); the focus
+  returns to the field after an answer. When no chat view shows the conversation, a
   toast says it with **Open** (`WorkspaceChats.questionWaiting`, AppController). A sign-in the agent
   asks for (`auth_required`) is a question too: its methods as options and Cancel; a method run in a
   terminal only is named in the failure ("run claude /login in a terminal, then try again").

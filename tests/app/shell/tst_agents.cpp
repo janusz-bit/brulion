@@ -1727,6 +1727,8 @@ private Q_SLOTS:
         QCOMPARE(diff.value(u"oldText"_s).toString(), u"- nic\n"_s);
         QCOMPARE(diff.value(u"newText"_s).toString(), u"- zgoda"_s);
         QCOMPARE(chats->questionOptions(path), (QStringList{u"Allow"_s, u"Reject"_s}));
+        // (Its details are a file's text, no tool input: nothing to say in words.)
+        QVERIFY(chats->questionInput(path).isEmpty());
         QVERIFY(turn->running());
         chats->answer(path, u"Allow"_s);
         QVERIFY(!chats->asking(path));
@@ -1943,6 +1945,35 @@ private Q_SLOTS:
         // Kept per conversation in the device state, following a rename.
         const QString renamed = chats->rename(path, u"Zgody"_s);
         QCOMPARE(chats->approvals(renamed), u"all"_s);
+    }
+
+    /// A command the agent asks to run (docs/CODE.md "Approvals"): its input in words for the card
+    /// — what it does, the command on one line — the JSON kept as the details; the turn's time.
+    void permissionInWords()
+    {
+        auto ws = open({fake()});
+        WorkspaceChats *chats = ws->chats();
+        chats->setApprovals(QString(), u"ask"_s);
+        const QString path = chats->send(QString(), u"Proszę odpal testy"_s, QString(), {}, u"acp:fake"_s);
+        shell::ChatTurn *turn = chats->turn(path);
+        QTRY_VERIFY_WITH_TIMEOUT(chats->asking(path), 20000);
+        const QString text = chats->questionText(path);
+        QVERIFY2(text.startsWith(u"Fałszywy asks: python3 -m unittest -q\n{"_s), qPrintable(text));
+        QVERIFY2(text.contains(u"\"description\": \"Uruchom testy żółwia\""_s), qPrintable(text));
+        const QVariantMap input = chats->questionInput(path);
+        QCOMPARE(input.value(u"action"_s).toString(), u"execute"_s);
+        QCOMPARE(input.value(u"command"_s).toString(), u"python3 -m unittest -q"_s);
+        QCOMPARE(input.value(u"description"_s).toString(), u"Uruchom testy żółwia"_s);
+        QVERIFY(input.value(u"fields"_s).toList().isEmpty());
+        QCOMPARE(chats->questionOptions(path), (QStringList{u"Allow once"_s, u"Always allow"_s, u"Reject"_s}));
+        // The running turn counts its time; none once it ended.
+        QVERIFY(turn->running());
+        QTRY_VERIFY_WITH_TIMEOUT(turn->elapsedSeconds() >= 1, 5000);
+        chats->answer(path, u"Allow once"_s);
+        QTRY_VERIFY_WITH_TIMEOUT(!turn->running(), 20000);
+        QVERIFY2(ws->read(path).contains(u"- 🤖 Uruchomiono."_s), qPrintable(ws->read(path)));
+        QCOMPARE(turn->elapsedSeconds(), 0);
+        QVERIFY(chats->questionInput(path).isEmpty());
     }
 
     /// The files a turn changed (as T3 Code's turn diff), whichever way the agent changed them —

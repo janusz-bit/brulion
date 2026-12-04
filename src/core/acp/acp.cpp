@@ -599,6 +599,140 @@ std::optional<Permission> readPermission(const QJsonObject &params, const QHash<
     return p;
 }
 
+namespace {
+
+/// "file_path", "filePath" → "File path".
+QString keyWords(const QString &key)
+{
+    QString out;
+    for (qsizetype i = 0; i < key.size(); ++i) {
+        const QChar c = key.at(i);
+        if (c == u'_' || c == u'-') {
+            out += u' ';
+        } else if (c.isUpper() && i > 0 && key.at(i - 1).isLower()) {
+            out += u' ';
+            out += c.toLower();
+        } else {
+            out += c;
+        }
+    }
+    out = out.simplified();
+    if (!out.isEmpty())
+        out[0] = out.at(0).toUpper();
+    return out;
+}
+
+/// A word of a command line, quoted when it has a space or a quote.
+QString shellWord(const QString &word)
+{
+    if (!word.isEmpty() && !word.contains(u' ') && !word.contains(u'\'') && !word.contains(u'"') && !word.contains(u'\t'))
+        return word;
+    QString quoted = word;
+    quoted.replace(u'\'', u"'\\''"_s);
+    return u'\'' + quoted + u'\'';
+}
+
+/// One line of a value: a text's first line (a longer one says how many lines it has).
+QString valueLine(const QJsonValue &v)
+{
+    if (v.isBool())
+        return v.toBool() ? u"yes"_s : u"no"_s;
+    if (v.isDouble())
+        return QString::number(v.toDouble(), 'g', 15);
+    if (v.isArray()) {
+        QStringList words;
+        for (const QJsonValue &item : v.toArray()) {
+            if (!item.isString() && !item.isDouble())
+                return QString();
+            words << (item.isString() ? item.toString().simplified() : QString::number(item.toDouble(), 'g', 15));
+        }
+        return capped(words.join(u", "_s), 200);
+    }
+    if (!v.isString())
+        return QString();
+    // (A text of several lines: its first one, "…" after it.)
+    const QString text = v.toString().trimmed();
+    const qsizetype end = text.indexOf(u'\n');
+    if (end >= 0)
+        return capped(text.left(end).simplified(), 200) + u" …"_s;
+    return capped(text.simplified(), 200);
+}
+
+} // namespace
+
+InputSummary describeInput(const QJsonValue &value)
+{
+    InputSummary s;
+    if (!value.isObject())
+        return s;
+    const QJsonObject input = value.toObject();
+    QString descriptionKey;
+    for (const QString &key : {u"description"_s, u"reason"_s, u"explanation"_s}) {
+        if (const QString d = input.value(key).toString().simplified(); !d.isEmpty()) {
+            descriptionKey = key;
+            s.description = capped(d, 300);
+            if (s.description.at(0).isLower())
+                s.description[0] = s.description.at(0).toUpper();
+            break;
+        }
+    }
+    QString commandKey;
+    for (const QString &key : {u"command"_s, u"cmd"_s, u"commandLine"_s}) {
+        const QJsonValue c = input.value(key);
+        if (c.isString() && !c.toString().trimmed().isEmpty()) {
+            // (One line: a script's lines joined.)
+            s.command = c.toString().trimmed();
+            s.command.replace(u"\r\n"_s, u"\n"_s);
+            s.command = s.command.split(u'\n', Qt::SkipEmptyParts).join(u" ; "_s).simplified();
+        } else if (c.isArray() && !c.toArray().isEmpty()) {
+            QStringList words;
+            for (const QJsonValue &w : c.toArray())
+                words << shellWord(w.isString() ? w.toString() : QString::number(w.toDouble(), 'g', 15));
+            s.command = words.join(u' ');
+        }
+        if (!s.command.isEmpty()) {
+            s.command = capped(s.command, 1000);
+            commandKey = key;
+            break;
+        }
+    }
+    const auto has = [&](std::initializer_list<QString> keys) {
+        for (const QString &key : keys) {
+            if (input.contains(key))
+                return true;
+        }
+        return false;
+    };
+    if (!s.command.isEmpty())
+        s.action = u"execute"_s;
+    else if (has({u"old_string"_s, u"new_string"_s, u"oldText"_s, u"newText"_s, u"content"_s, u"edits"_s, u"patch"_s}))
+        s.action = u"edit"_s;
+    else if (has({u"url"_s}))
+        s.action = u"fetch"_s;
+    else if (has({u"pattern"_s, u"query"_s}))
+        s.action = u"search"_s;
+    else if (has({u"file_path"_s, u"path"_s, u"filePath"_s, u"notebook_path"_s}))
+        s.action = u"read"_s;
+    // (A key order a person reads: the file first.)
+    QStringList keys = input.keys();
+    static const QStringList first{u"file_path"_s, u"filePath"_s, u"path"_s, u"notebook_path"_s, u"url"_s, u"pattern"_s, u"query"_s};
+    std::stable_sort(keys.begin(), keys.end(), [](const QString &a, const QString &b) {
+        const qsizetype ia = first.indexOf(a), ib = first.indexOf(b);
+        return (ia < 0 ? first.size() : ia) < (ib < 0 ? first.size() : ib);
+    });
+    for (const QString &key : keys) {
+        if (key == commandKey || key == descriptionKey)
+            continue;
+        const QString line = valueLine(input.value(key));
+        if (line.isEmpty())
+            continue;
+        if (s.fields.size() >= MaxInputFields)
+            break;
+        s.fields.append({keyWords(key), line});
+    }
+    return s;
+}
+
 QList<AuthMethod> readAuthMethods(const QJsonValue &methods)
 {
     QList<AuthMethod> out;

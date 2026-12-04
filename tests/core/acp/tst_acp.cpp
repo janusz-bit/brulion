@@ -355,6 +355,76 @@ private Q_SLOTS:
         QCOMPARE(e->plan, QString());
     }
 
+    void describeInput_data()
+    {
+        QTest::addColumn<QJsonValue>("input");
+        QTest::addColumn<QString>("action");
+        QTest::addColumn<QString>("description");
+        QTest::addColumn<QString>("command");
+        QTest::addColumn<QStringList>("fields"); // "Name: value"
+        QTest::newRow("a command with its description")
+                << QJsonValue(QJsonObject{{u"command"_s, u"python3 -m unittest -q"_s}, {u"description"_s, u"run the unit tests"_s}})
+                << u"execute"_s << u"Run the unit tests"_s << u"python3 -m unittest -q"_s << QStringList();
+        QTest::newRow("a command's words, quoted where needed")
+                << QJsonValue(QJsonObject{{u"command"_s, QJsonArray{u"git"_s, u"commit"_s, u"-m"_s, u"Zażółć gęślą"_s}},
+                                          {u"cwd"_s, u"/home/ola/projekt"_s}, {u"timeout"_s, 120000}})
+                << u"execute"_s << QString() << u"git commit -m 'Zażółć gęślą'"_s
+                << QStringList{u"Cwd: /home/ola/projekt"_s, u"Timeout: 120000"_s};
+        QTest::newRow("a script on one line")
+                << QJsonValue(QJsonObject{{u"cmd"_s, u"cd src\r\nmake -j4\n\nctest"_s}}) << u"execute"_s << QString()
+                << u"cd src ; make -j4 ; ctest"_s << QStringList();
+        QTest::newRow("an edit: the file first, texts by their first line")
+                << QJsonValue(QJsonObject{{u"old_string"_s, u"    \"tsp\": 4.93,\n"_s},
+                                          {u"new_string"_s, u"    \"tsp\": 4.93,\n    \"tbsp\": 14.79,\n"_s},
+                                          {u"file_path"_s, u"/repo/pantry/units.py"_s}, {u"replace_all"_s, false}})
+                << u"edit"_s << QString() << QString()
+                << QStringList{u"File path: /repo/pantry/units.py"_s, u"New string: \"tsp\": 4.93, …"_s,
+                               u"Old string: \"tsp\": 4.93,"_s, u"Replace all: no"_s};
+        QTest::newRow("a read") << QJsonValue(QJsonObject{{u"filePath"_s, u"Dom/Łódź.md"_s}}) << u"read"_s << QString() << QString()
+                                << QStringList{u"File path: Dom/Łódź.md"_s};
+        QTest::newRow("a fetch") << QJsonValue(QJsonObject{{u"url"_s, u"https://example.org/żaba"_s}, {u"prompt"_s, u"streść"_s}})
+                                 << u"fetch"_s << QString() << QString()
+                                 << QStringList{u"Url: https://example.org/żaba"_s, u"Prompt: streść"_s};
+        QTest::newRow("a search, a list of words")
+                << QJsonValue(QJsonObject{{u"pattern"_s, u"TODO"_s}, {u"globs"_s, QJsonArray{u"*.cpp"_s, u"*.h"_s}}})
+                << u"search"_s << QString() << QString() << QStringList{u"Pattern: TODO"_s, u"Globs: *.cpp, *.h"_s};
+        QTest::newRow("objects inside are left to Details")
+                << QJsonValue(QJsonObject{{u"options"_s, QJsonObject{{u"a"_s, 1}}}, {u"items"_s, QJsonArray{QJsonObject()}}})
+                << QString() << QString() << QString() << QStringList();
+        QTest::newRow("not an object") << QJsonValue(u"rm -rf ~"_s) << QString() << QString() << QString() << QStringList();
+        QTest::newRow("an empty command") << QJsonValue(QJsonObject{{u"command"_s, u"  "_s}}) << QString() << QString() << QString()
+                                          << QStringList();
+    }
+
+    void describeInput()
+    {
+        QFETCH(QJsonValue, input);
+        QFETCH(QString, action);
+        QFETCH(QString, description);
+        QFETCH(QString, command);
+        QFETCH(QStringList, fields);
+        const InputSummary s = acp::describeInput(input);
+        QCOMPARE(s.action, action);
+        QCOMPARE(s.description, description);
+        QCOMPARE(s.command, command);
+        QStringList got;
+        for (const auto &[name, value] : s.fields)
+            got << QString(name + u": "_s + value).trimmed();
+        QCOMPARE(got, fields);
+    }
+
+    void describeInputCapped()
+    {
+        // At most MaxInputFields fields; a long value cut.
+        QJsonObject many;
+        for (int i = 0; i < 20; ++i)
+            many.insert(u"k%1"_s.arg(i, 2, 10, QChar(u'0')), u"ż"_s.repeated(500));
+        const InputSummary s = acp::describeInput(many);
+        QCOMPARE(s.fields.size(), MaxInputFields);
+        QCOMPARE(s.fields.first().second.size(), 201);
+        QVERIFY(s.fields.first().second.endsWith(u'…'));
+    }
+
     void toolCallPaths()
     {
         // The files a call works on: its locations and its diffs' paths, each once.

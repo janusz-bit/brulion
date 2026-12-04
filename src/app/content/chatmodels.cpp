@@ -16,6 +16,8 @@
 #include "workspace.h"
 #include "workspacechats.h"
 
+#include <QDir>
+#include <QFileInfo>
 #include <QRegularExpression>
 
 #include <algorithm>
@@ -92,11 +94,11 @@ void ChatMessageModel::setBudget(int budget)
 namespace {
 
 /// A table block of a message as a rich-text table: the header row bold, each cell's text
-/// rendered (escaped) as a paragraph's, the columns aligned as the delimiter row says, thin
-/// borders in the muted colour. Empty when `body` is no table (it is shown as written then).
+/// rendered (escaped) as a paragraph's, the columns aligned as the delimiter row says, the header
+/// row on `tint` (the code's background), no box and no rules. Empty when `body` is no table (it is shown as written then).
 /// QTextDocument lays the columns out in the bubble's width, wrapping a long cell.
-QString renderTable(const QString &body, const markdown::InlineRenderer &renderer, const QString &border, int below,
-                    int indent)
+QString renderTable(const QString &body, const markdown::InlineRenderer &renderer, const QString &tint, int below,
+                    int indent, int top)
 {
     // (In a list item the rows after the first are indented.)
     QStringList lines = body.split(u'\n');
@@ -111,13 +113,15 @@ QString renderTable(const QString &body, const markdown::InlineRenderer &rendere
                                   : align == calc::TableAlign::Center ? u"center"_s
                                                                       : u"left"_s;
         const QString html = renderer.renderBlock(text, BlockKind::Paragraph);
-        return header ? u"<th align=\"%1\"><b>%2</b></th>"_s.arg(alignment, html)
+        // (No box and no rules — QTextDocument draws no cell's own border —: the header row on a
+        // tint, the columns apart by their padding.)
+        return header ? u"<th align=\"%1\" bgcolor=\"%3\"><b>%2</b></th>"_s.arg(alignment, html, tint)
                       : u"<td align=\"%1\">%2</td>"_s.arg(alignment, html);
     };
-    QString out = u"<table border=\"1\" cellspacing=\"0\" cellpadding=\"4\" style=\"border-collapse:collapse; "
-                  "border-color:%1; margin-top:0px; margin-bottom:%2px; margin-left:%3px;\"><tr>"_s.arg(border)
-                          .arg(below)
-                          .arg(indent);
+    QString out = u"<table border=\"0\" cellspacing=\"0\" cellpadding=\"5\" style=\"border-collapse:collapse; "
+                  "margin-top:%3px; margin-bottom:%1px; margin-left:%2px;\"><tr>"_s.arg(below)
+                          .arg(indent)
+                          .arg(top);
     for (int c = 0; c < table->header.size(); ++c)
         out += cell(true, table->header.at(c), c);
     out += u"</tr>"_s;
@@ -217,13 +221,48 @@ std::optional<QVariantMap> messageChart(const QString &markdown, int line, const
 
 /// A segment of a message: every key every kind has (the delegates read them all).
 QVariantMap segment(const QString &kind, const QString &html, const QString &code = QString(),
-                    const QString &source = QString(), const QVariantMap &chartData = QVariantMap())
+                    const QString &source = QString(), const QVariantMap &chartData = QVariantMap(),
+                    const QString &lang = QString())
 {
     return QVariantMap{{u"kind"_s, kind}, {u"html"_s, html}, {u"code"_s, code}, {u"source"_s, source},
-                       {u"chartData"_s, chartData}};
+                       {u"chartData"_s, chartData}, {u"lang"_s, lang}};
 }
 
-Rendered renderParts(const QString &markdown, const markdown::RenderContext &context)
+/// `html` with each code span that names a file of `folder` (a thread's: docs/CODE-FILES.md) as a
+/// link to it — `pantry/units.py`, `src/main.cpp:12` —, opened in Code mode's viewer
+/// (ChatView.followLink); "" `folder`: as it is.
+QString linkFilePaths(const QString &html, const QString &folder, const QString &color)
+{
+    if (folder.isEmpty() || !html.contains(u"<code"_s))
+        return html;
+    static const QRegularExpression span(u"<code style=\"[^\"]*\">([A-Za-z0-9_./@+~-]+?)(:\\d+)?</code>"_s);
+    static const QRegularExpression shaped(u"^(?:[A-Za-z0-9_@+~.-]+/)*[A-Za-z0-9_@+~-][A-Za-z0-9_@+~.-]*$"_s);
+    const QDir root(folder);
+    QString out;
+    qsizetype from = 0;
+    for (auto it = span.globalMatch(html); it.hasNext();) {
+        const QRegularExpressionMatch m = it.next();
+        const QString path = m.captured(1);
+        // (A path: with a folder or an extension, inside the folder, there.)
+        const bool named = (path.contains(u'/') || path.lastIndexOf(u'.') > 0) && !path.startsWith(u"../"_s)
+                           && !path.contains(u"/../"_s) && shaped.match(path).hasMatch();
+        if (!named || !QFileInfo::exists(root.filePath(path)))
+            continue;
+        out += QStringView(html).sliced(from, m.capturedStart() - from);
+        // (The link's colour on the code's text, no underline: as the renderer's links.)
+        QString code = m.captured(0);
+        code.insert(code.indexOf(u"\">"_s), u"; color:"_s + color);
+        out += u"<a href=\""_s + QString(path + m.captured(2)).toHtmlEscaped() + u"\" style=\"color:"_s + color
+               + u";text-decoration:none\">"_s + code + u"</a>"_s;
+        from = m.capturedEnd();
+    }
+    if (from == 0)
+        return html;
+    out += QStringView(html).sliced(from);
+    return out;
+}
+
+Rendered renderParts(const QString &markdown, const markdown::RenderContext &context, const QString &filesFolder = QString())
 {
     const markdown::BlockDocument doc(markdown);
     const markdown::InlineRenderer renderer(context);
@@ -246,7 +285,8 @@ Rendered renderParts(const QString &markdown, const markdown::RenderContext &con
         const int below = b.trailing.contains(u'\n') ? 10 : b.kind == BlockKind::ListItem ? 2 : 6;
         QString part;
         if (b.kind == BlockKind::Table)
-            part = renderTable(b.body, renderer, context.palette.muted, below, indent);
+            part = renderTable(b.body, renderer, context.palette.codeBackground, below, indent,
+                               parts.isEmpty() ? 0 : 6);
         if (!part.isEmpty()) {
             // (A table.)
         } else if (b.kind == BlockKind::Code || b.kind == BlockKind::Table || b.kind == BlockKind::Html
@@ -257,15 +297,29 @@ Rendered renderParts(const QString &markdown, const markdown::RenderContext &con
         } else if (b.kind == BlockKind::Rule) {
             part = u"<hr/>"_s;
         } else {
-            QString html = renderer.renderBlock(b.body, b.kind);
-            if (b.kind == BlockKind::Heading)
-                html = u"<b>"_s + html + u"</b>"_s;
+            QString html = linkFilePaths(renderer.renderBlock(b.body, b.kind), filesFolder, context.palette.link.toHtmlEscaped());
+            int top = 0;
+            int hanging = 0; // a list item's marker hangs left of its text (its lines wrap under the text)
+            if (b.kind == BlockKind::Heading) {
+                // A title of the answer: a step larger for # and ##, more room above it than under.
+                qsizetype level = 0;
+                while (level < b.body.size() && b.body.at(level) == u'#')
+                    ++level;
+                html = level >= 1 && level <= 2 ? u"<span style=\"font-size:large;\"><b>"_s + html + u"</b></span>"_s
+                                                : u"<b>"_s + html + u"</b>"_s;
+                top = parts.isEmpty() ? 0 : 6;
+            }
             if (b.kind == BlockKind::ListItem && !b.taskStatus) {
                 const auto number = ordered.match(b.prefix);
-                html = (number.hasMatch() ? number.captured(1) + u"&nbsp;"_s : u"•&nbsp;"_s) + html;
+                html = (number.hasMatch() ? number.captured(1) + u"&nbsp;"_s : u"•&nbsp;&nbsp;"_s) + html;
+                hanging = number.hasMatch() ? 18 : 12;
             }
             if (!html.isEmpty())
-                part = u"<p style=\"margin-top:0px; margin-bottom:%1px; margin-left:%2px;\">%3</p>"_s.arg(below).arg(indent).arg(html);
+                part = u"<p style=\"margin-top:%4px; margin-bottom:%1px; margin-left:%2px; text-indent:%5px;\">%3</p>"_s.arg(below)
+                               .arg(indent + hanging)
+                               .arg(html)
+                               .arg(top)
+                               .arg(-hanging);
         }
         if (part.isEmpty())
             continue;
@@ -289,6 +343,10 @@ Rendered renderParts(const QString &markdown, const markdown::RenderContext &con
                     if (const QString formula = markdown::renderMath(*inner, true); !formula.isEmpty())
                         visual = segment(u"math"_s, formula, *inner, b.body);
                 }
+                // Any other closed block of code (and a drawing that cannot be drawn): a code
+                // block with its language and Copy (ChatSegment), not a run of preformatted text.
+                if (visual.isEmpty())
+                    visual = segment(u"code"_s, joinParts({part}), *inner, b.body, {}, b.lang);
             }
         } else if (b.kind == BlockKind::Paragraph) {
             if (const std::optional<QString> latex = displayFormula(b.body)) {
@@ -314,14 +372,25 @@ Rendered renderParts(const QString &markdown, const markdown::RenderContext &con
 
 } // namespace
 
-QString ChatMessageModel::renderMessage(const QString &markdown, const markdown::RenderContext &context)
+QString ChatMessageModel::renderMessage(const QString &markdown, const markdown::RenderContext &context,
+                                       const QString &filesFolder)
 {
-    return renderParts(markdown, context).html;
+    return renderParts(markdown, context, filesFolder).html;
 }
 
-QVariantList ChatMessageModel::renderSegments(const QString &markdown, const markdown::RenderContext &context)
+QVariantList ChatMessageModel::renderSegments(const QString &markdown, const markdown::RenderContext &context,
+                                              const QString &filesFolder)
 {
-    return renderParts(markdown, context).segments;
+    return renderParts(markdown, context, filesFolder).segments;
+}
+
+void ChatMessageModel::setFilesFolder(const QString &folder)
+{
+    if (m_filesFolder == folder)
+        return;
+    m_filesFolder = folder;
+    Q_EMIT filesFolderChanged();
+    scheduleRefresh();
 }
 
 markdown::RenderContext ChatMessageModel::messageContext() const
@@ -338,7 +407,7 @@ QString ChatMessageModel::render(const QString &markdown) const
     shell::Workspace *ws = workspace();
     if (markdown.isEmpty() || !ws || !ws->isOpen())
         return QString();
-    return renderMessage(markdown, messageContext());
+    return renderMessage(markdown, messageContext(), m_filesFolder);
 }
 
 QVariantList ChatMessageModel::segments(const QString &markdown) const
@@ -346,7 +415,7 @@ QVariantList ChatMessageModel::segments(const QString &markdown) const
     shell::Workspace *ws = workspace();
     if (markdown.isEmpty() || !ws || !ws->isOpen())
         return {};
-    return renderSegments(markdown, messageContext());
+    return renderSegments(markdown, messageContext(), m_filesFolder);
 }
 
 void ChatMessageModel::refresh()
@@ -380,7 +449,7 @@ void ChatMessageModel::refresh()
             // (The pictures are shown apart: the bubble's text is the rest.)
             const QString words = m.pictures.isEmpty() ? m.text : chat::withoutPictures(m.text);
             if (!words.trimmed().isEmpty() || m.pictures.isEmpty()) {
-                Rendered rendered = renderParts(words, context);
+                Rendered rendered = renderParts(words, context, m_filesFolder);
                 r.html = std::move(rendered.html);
                 r.segments = std::move(rendered.segments);
             }

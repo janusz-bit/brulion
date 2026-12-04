@@ -316,6 +316,10 @@ for what you measure — three voices with three jobs, never mixed inside one ro
   yesterday and older at `ink-muted`.
 - **Reading** (Literata 400, the editor size: 16 px desktop, 17 px touch; line spacing Normal
   1.65; measure 680 px ≈ 70–85 characters): the note, the chat's messages, quoted blocks.
+- **Transcript** (Inter 400, 15 px / 16 px, 1.5): an agent's messages in a thread of Agenci and the
+  answer being written — work the agent reports, not what the user wrote (UX round 1: the judges
+  read a serif answer beside the sans interface as a mix of voices); its `#`/`##` headings a step
+  larger (Inter 600), code in mono.
 - **Title** (Inter 600, 17 px / 18 px, 1.25): view titles in the app bar, dialog titles.
 - **Body** (Inter 400, 14 px / 15 px, 1.5): rows, menus, settings, fields, buttons (500).
 - **Label** (Inter 500, 12 px / 13 px): section labels in sentence case ("Strony", "Agenci"), chips,
@@ -326,8 +330,9 @@ for what you measure — three voices with three jobs, never mixed inside one ro
   size and font settings ("Serif" becomes the default editor font in the new look).
 
 ### Named Rules
-**The Three Voices Rule.** Literata never labels a control, Inter never sets a note's paragraph,
-mono never decorates: only numbers, times, code and paths.
+**The Three Voices Rule.** Literata never labels a control, Inter never sets a note's paragraph
+(an agent's transcript in Agenci is no note: Inter), mono never decorates: only numbers, times, code
+and paths.
 
 **The Sentence Case Rule.** No uppercase tracked labels and no eyebrows above headings; a section
 is named in sentence case at Label size.
@@ -453,7 +458,25 @@ where it applies selected, error (Crimson text + icon under the field), empty.
 - **Messages:** the user's in a Layer 3 bubble (paper: coral at 10 %), the AI's as plain reading
   text with a small header (icon, "Asystent", time in meta); every message selectable (selection
   handles and the system's copy bar on touch); **change cards** on Layer 2: what changed (old line
-  struck through, the new one with its chips) with "Pokaż zmiany" and "Cofnij".
+  struck through, the new one with its chips) with "Pokaż zmiany" and "Cofnij". **In a thread of
+  Agenci** the agent's messages are Transcript text with no header, the turns 20 px apart, a
+  message's time in meta shown on hover; a block of code is a **code block** (Layer 1, radius 10,
+  its language in meta at the top left, a ghost "Copy" at the top right, the text in mono at Label
+  size, scrolling sideways); a table has no box and no rules, its header row on Layer 1; a code span naming a file of the thread is a link.
+- **Progress block** (a running agent turn, above the answer being written): Layer 2, radius 14;
+  "Working for 12 s" (Inter 600 at Label size, a calm spinner — a still coral dot while words
+  stream) and what it does in ink muted; the plan's count ("Plan: 1 of 3 done") and its steps as a
+  checklist (a ring; in progress: coral ring, ink, 600; done: green tick, ink muted; failed: red);
+  the finished calls as the work-log line, the running call open (mono title, its files as links,
+  the last six lines of its output). Once answered it becomes the **work-log line** in the same
+  place: no surface, a chevron and "Worked for 17 s · Read 1 file · edited 1 file" in ink muted,
+  opening onto the block.
+- **Approval card:** Layer 2, radius 14, a 1-px coral border (the focus ring, 2 px, while it has
+  the keyboard); a line icon of the action and the request as a sentence (Inter 600: "Agent wants
+  to run a command"), its reason in ink muted, the command on one Layer 1 line in mono after "$ ",
+  other values as name (ink muted) – value (mono) rows, "Details" (a chevron) over the raw input;
+  the options as buttons — the first filled coral, the second secondary, the rest ghost — each
+  with its key cap (1…, Alt+1… from the field).
 - **Agent row** (tree's Agenci, Code mode's threads): spinner or state icon in violet, title, project
   · state · files changed; waiting for you shows a violet "Czeka na Ciebie" chip.
 - **Menus and sheets:** Layer 3 (menus) / Layer 2 (sheets) with Float, rows as above; bottom sheets

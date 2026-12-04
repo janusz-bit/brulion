@@ -78,6 +78,8 @@ class ChatMessageModel : public WorkspaceListModel {
     Q_PROPERTY(int omitted READ omitted NOTIFY loaded FINAL)
     /// Only a side chat's own messages are rows (those from its `side-from:` on): its pane.
     Q_PROPERTY(bool ownOnly READ ownOnly WRITE setOwnOnly NOTIFY ownOnlyChanged FINAL)
+    /// A Code thread's folder ("" none): code spans naming its files are links to them.
+    Q_PROPERTY(QString filesFolder READ filesFolder WRITE setFilesFolder NOTIFY filesFolderChanged FINAL)
 
 public:
     enum Role {
@@ -115,6 +117,8 @@ public:
     int omitted() const { return m_omitted; }
     bool ownOnly() const { return m_ownOnly; }
     void setOwnOnly(bool own);
+    QString filesFolder() const { return m_filesFolder; }
+    void setFilesFolder(const QString &folder);
 
     QVariant data(const QModelIndex &index, int role) const override;
     QHash<int, QByteArray> roleNames() const override;
@@ -150,8 +154,11 @@ public:
 
     /// A message's Markdown as the bubble shows it: its blocks as rich text, one paragraph each —
     /// indented by their depth, a list item after its bullet or number (a task's box from the
-    /// renderer), a heading in bold, code and tables as preformatted text. Static for tests.
-    static QString renderMessage(const QString &markdown, const markdown::RenderContext &context);
+    /// renderer; its marker hanging left of its lines), a heading in bold (# and ## a step larger,
+    /// room above it), code and tables as preformatted text; with `filesFolder` (a Code thread's)
+    /// code spans naming its files as links to them. Static for tests.
+    static QString renderMessage(const QString &markdown, const markdown::RenderContext &context,
+                                 const QString &filesFolder = QString());
     /// A message with a drawing in parts shown one under another (docs/UI.md "AI chat"): the runs
     /// of its other blocks as renderMessage's rich text ("text": `html`), and each drawing — a
     /// closed ```chart block whose table or calc block is in the message ("chart": `chartData`, as
@@ -160,8 +167,11 @@ public:
     /// the formula) — with `code` (what it draws), `source` (the block as written: Copy source) and
     /// `html` (the block as renderMessage shows it: shown when the diagram cannot be drawn). A
     /// drawing that cannot be drawn (a chart's mistake, a query, an unterminated fence, a Mermaid
-    /// type not drawn) stays in its text. [] when there is no drawing. Static for tests.
-    static QVariantList renderSegments(const QString &markdown, const markdown::RenderContext &context);
+    /// type not drawn) stays in its text. Every other closed fence is a part too ("code": `code` its
+    /// text, `lang` its language, `source` the block as written): a code block with Copy. [] when
+    /// there is neither. Static for tests.
+    static QVariantList renderSegments(const QString &markdown, const markdown::RenderContext &context,
+                                       const QString &filesFolder = QString());
 
 Q_SIGNALS:
     void pathChanged();
@@ -169,6 +179,7 @@ Q_SIGNALS:
     void localeChanged();
     void budgetChanged();
     void ownOnlyChanged();
+    void filesFolderChanged();
     /// The conversation was read again (page, title, exists may have changed).
     void loaded();
 
@@ -206,6 +217,7 @@ private:
     int m_budget = 0;
     int m_omitted = 0;
     bool m_ownOnly = false;
+    QString m_filesFolder;
 };
 
 class ChatListModel : public WorkspaceListModel {

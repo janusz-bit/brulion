@@ -157,6 +157,25 @@ FocusScope {
     readonly property var questionDiff: root.asking ? root.chats.questionDiff(root.path, root.questionSerial) : root.noDiff
     readonly property var noDiff: ({})
     readonly property bool questionHasDiff: AppController.routeText(root.questionDiff, "path") !== ""
+    /// An agent's question in words when its details are the tool call's input ({action,
+    /// description, command, fields}; {} else): the approval card's sentence, command and fields,
+    /// the raw details behind "Details".
+    readonly property var questionInput: root.asking ? root.chats.questionInput(root.path, root.questionSerial) : root.noDiff
+    readonly property string questionAction: AppController.routeText(root.questionInput, "action")
+    readonly property string questionCommand: AppController.routeText(root.questionInput, "command")
+    readonly property string questionDescription: AppController.routeText(root.questionInput, "description")
+    readonly property list<var> questionFields: AppController.routeList(root.questionInput, "fields")
+    readonly property bool questionInWords: root.questionAction !== "" || root.questionCommand !== ""
+                                            || root.questionDescription !== "" || root.questionFields.length > 0
+    /// The card's "Details" (the raw input) is open.
+    property bool questionDetailsOpen: false
+    onQuestionTextChanged: root.questionDetailsOpen = false
+    /// How long this conversation's turn has worked (ChatTurn.elapsedSeconds, asked every second).
+    property int workingSeconds: 0
+    /// The reading text of the messages: Literata, in a Code thread of Agenci Inter (DESIGN.md
+    /// "Messages": an agent's transcript is work, not what the user wrote).
+    readonly property string readingFont: root.t3Look ? Theme.fontUi : Theme.fontEditor
+    readonly property int readingSize: root.t3Look ? Theme.textMd : Theme.textBase
     readonly property list<string> noStrings: []
     readonly property list<var> noVars: []
     readonly property var noMap: ({})
@@ -853,7 +872,7 @@ FocusScope {
     /// Something to send (Stop shows with an empty field while a turn runs; written then, it waits).
     readonly property bool hasText: Js.trim(input.typedText) !== "" || root.attached.length > 0
     readonly property bool sendStops: root.busyHere && !root.hasText
-    readonly property string sendLabel: root.sendStops ? qsTr("Stop") : root.busyHere ? qsTr("Send after the answer") : qsTr("Send")
+    readonly property string sendLabel: root.sendStops ? qsTr("Stop (Esc)") : root.busyHere ? qsTr("Send after the answer") : qsTr("Send")
     function sendOrStop(): void {
         if (root.sendStops)
             root.chats.stop(root.path)
@@ -1325,6 +1344,16 @@ FocusScope {
                 list.positionViewAtEnd() // (drawn by Atrament: its list keeps to its end itself)
         }
     }
+    // "Working for 12 s": the running turn's time, asked once a second while it is shown.
+    Timer {
+        id: workingClock
+        interval: 1000
+        repeat: true
+        triggeredOnStart: true
+        running: root.busyHere && !root.queuedHere && root.visible
+        onTriggered: root.workingSeconds = root.turn !== null ? root.turn.elapsedSeconds() : 0
+        onRunningChanged: if (!workingClock.running) root.workingSeconds = root.turn !== null ? root.turn.elapsedSeconds() : 0
+    }
     Timer {
         id: foundTimer
         interval: 2500
@@ -1333,11 +1362,43 @@ FocusScope {
 
     // Alt+1…9: the list's first nine conversations; the find command's key (Ctrl+F): the search
     // field (docs/UI.md "AI chat").
+    // While the AI asks (a question card): Alt+1… its options instead.
     Keys.onPressed: (event) => {
         if (event.modifiers === Qt.AltModifier && event.key >= Qt.Key_1 && event.key <= Qt.Key_9) {
-            root.openRow(event.key - Qt.Key_1)
+            if (root.asking && event.key - Qt.Key_1 < root.questionOptions.length)
+                root.answerQuestion(event.key - Qt.Key_1)
+            else
+                root.openRow(event.key - Qt.Key_1)
             event.accepted = true
         }
+    }
+    /// The question card's heading: what the agent wants, in a sentence (its first line when its
+    /// details say nothing in words).
+    function questionHeading(): string {
+        const title = root.questionTitleEnd >= 0 ? Js.slice(root.questionText, 0, root.questionTitleEnd) : root.questionText
+        if (root.questionHasDiff || root.planHere !== "" || !root.questionInWords)
+            return title
+        const name = root.partnerName(root.partnerHere)
+        if (root.questionAction === "execute")
+            return qsTr("%1 wants to run a command").arg(name)
+        if (root.questionAction === "edit")
+            return qsTr("%1 wants to change a file").arg(name)
+        if (root.questionAction === "read")
+            return qsTr("%1 wants to read a file").arg(name)
+        if (root.questionAction === "fetch")
+            return qsTr("%1 wants to open a web address").arg(name)
+        if (root.questionAction === "search")
+            return qsTr("%1 wants to search").arg(name)
+        return title
+    }
+    /// Answers the question with its option `index`; the focus back in the field.
+    function answerQuestion(index: int): void {
+        if (index < 0 || index >= root.questionOptions.length)
+            return
+        const option = root.questionOptions[index]
+        root.chats.answer(root.path, option)
+        if (!Theme.touchUi)
+            focusLater.restart()
     }
     Shortcut {
         sequence: ShortcutMap.sequences["page.find"] || ""
@@ -1407,6 +1468,8 @@ FocusScope {
         path: root.path
         locale: DatesHelper.locale
         budget: root.chats.historyBudget
+        // (A thread's answers: code spans naming its files link to them.)
+        filesFolder: root.codeThread ? root.filesFolder : ""
         palette: ({
             link: Theme.link, unresolved: Theme.linkMissing, muted: Theme.fgMuted,
             codeBackground: Theme.bgSunken, highlightBackground: Theme.mark,
@@ -2070,8 +2133,9 @@ FocusScope {
                     visible: !atramentMessages.active
                     clip: true
                     model: root.messagesAtrament ? null : messages
-                    spacing: Theme.space2
-                    topMargin: Theme.space3
+                    // (Agenci: the turns apart — a user's message, the answer under it.)
+                    spacing: root.t3Look ? Theme.space5 : Theme.space2
+                    topMargin: root.t3Look ? Theme.space5 : Theme.space3
                     bottomMargin: Theme.space3
                     // (Agenci: one centred column, as wide as the composer under it.)
                     leftMargin: root.t3Look ? Math.max(Theme.narrow ? Theme.space3 : Theme.space5, Math.floor((list.width - root.columnWidth) / 2))
@@ -2391,8 +2455,8 @@ FocusScope {
                                             visible: message.messageHtml !== "" && !message.inParts
                                             html: message.inParts ? "" : message.messageHtml
                                             hoveredLink: message.hoveredLink
-                                            font.family: Theme.fontEditor
-                                            font.pixelSize: Theme.textBase
+                                            font.family: root.readingFont
+                                            font.pixelSize: root.readingSize
                                             color: Theme.fg
                                         }
                                         // A message with a chart, a diagram or a formula: its parts.
@@ -2405,6 +2469,8 @@ FocusScope {
                                             hoveredLink: message.hoveredLink
                                             english: DatesHelper.locale === "en"
                                             selectable: true
+                                            fontFamily: root.readingFont
+                                            fontPixelSize: root.readingSize
                                             onLinkActivated: (link) => message.followLink(link)
                                         }
                                     }
@@ -2487,17 +2553,20 @@ FocusScope {
                                 }
                             }
 
-                            // When it was written.
+                            // When it was written (Agenci: in meta, shown while the pointer is
+                            // over the message — its room kept, nothing moves).
                             BText {
                                 objectName: "chatTime"
                                 width: parent.width
                                 visible: message.time !== ""
+                                opacity: !root.t3Look || Theme.touchUi || hover.hovered ? 1 : 0
                                 horizontalAlignment: message.mine ? Text.AlignRight : Text.AlignLeft
                                 leftPadding: message.mine ? 0 : message.padX
                                 rightPadding: message.mine ? Theme.space3 : 0
                                 text: message.time
                                 variant: "caption"
                                 color: Theme.fgFaint
+                                font.family: root.t3Look ? Theme.fontMono : Theme.fontUi
                             }
                         }
                     }
@@ -2530,6 +2599,26 @@ FocusScope {
                                 onOpenFile: (file) => AppController.openPage(file)
                                 onUndo: root.undoChanges()
                                 onDismiss: root.chats.forgetChanges(root.path)
+                            }
+
+                            // What the AI does while it works (above the answer as it is written, where
+                            // its work log stays once it answered): "Working for 12 s", the plan as it
+                            // goes, the calls that ended folded, the running one open.
+                            ChatActivity {
+                                id: activity
+                                objectName: "chatActivity"
+                                Layout.fillWidth: true
+                                Layout.maximumWidth: root.t3Look ? footerColumn.width : 640
+                                working: root.busyHere && !root.queuedHere
+                                seconds: root.workingSeconds
+                                status: root.busyHere ? root.turn.status : ""
+                                // (No spinner's frames while the words come: they show it, and the
+                                // model on the device needs the processor.)
+                                animate: !live.writing
+                                tools: root.busyHere && !root.queuedHere ? root.turn.tools : root.noVars
+                                plan: root.busyHere && !root.queuedHere ? root.turn.plan : root.noVars
+                                filesFolder: root.codeThread ? root.filesFolder : ""
+                                onFileActivated: (path) => root.fileLinkActivated(path, 0)
                             }
 
                             // The answer as the model writes it — above it, what the model thinks.
@@ -2642,8 +2731,8 @@ FocusScope {
                                             visible: liveSettled.html !== ""
                                             html: live.writing && root.turn.partialSettled !== "" && live.settledParts.length === 0
                                                   ? messages.render(root.turn.partialSettled) : ""
-                                            font.family: Theme.fontEditor
-                                            font.pixelSize: Theme.textBase
+                                            font.family: root.readingFont
+                                            font.pixelSize: root.readingSize
                                             color: Theme.fg
                                         }
                                         // A finished chart, diagram or formula: drawn (not while its block is written).
@@ -2654,6 +2743,8 @@ FocusScope {
                                             visible: live.settledParts.length > 0
                                             segments: live.settledParts
                                             english: DatesHelper.locale === "en"
+                                            fontFamily: root.readingFont
+                                            fontPixelSize: root.readingSize
                                         }
                                         BRichText {
                                             id: liveTail
@@ -2662,8 +2753,8 @@ FocusScope {
                                             width: parent.width
                                             html: live.writing ? messages.render(root.turn.partialTail) : ""
                                             mutability: Item.DynamicMutabilityGroup
-                                            font.family: Theme.fontEditor
-                                            font.pixelSize: Theme.textBase
+                                            font.family: root.readingFont
+                                            font.pixelSize: root.readingSize
                                             color: Theme.fg
                                         }
                                     }
@@ -2681,25 +2772,12 @@ FocusScope {
                                 Accessible.name: qsTr("The AI writes %1").arg(text)
                             }
 
-                            // What an AI agent does: its plan, its tool calls with their output.
-                            ChatActivity {
-                                id: activity
-                                objectName: "chatActivity"
-                                Layout.fillWidth: true
-                                Layout.maximumWidth: 640
-                                tools: root.busyHere && !root.queuedHere ? root.turn.tools : root.noVars
-                                plan: root.busyHere && !root.queuedHere ? root.turn.plan : root.noVars
-                                filesFolder: root.codeThread ? root.filesFolder : ""
-                                onFileActivated: (path) => root.fileLinkActivated(path, 0)
-                            }
-
-                            // What the AI does now (not while its words come: they show it, and a
-                            // spinner's frames would take the processor from a model on the
-                            // device), or its place in line for the model on the device.
+                            // Its place in line for the model on the device (what it does once it
+                            // runs: the activity's header above).
                             RowLayout {
                                 objectName: "chatWorking"
                                 Layout.fillWidth: true
-                                visible: root.busyHere && !root.asking && (root.queuedHere || root.turn.status !== "" || !root.liveShown)
+                                visible: root.queuedHere && !root.asking
                                 spacing: Theme.space2
                                 Rectangle {
                                     Layout.maximumWidth: Math.min(parent.width, 520)
@@ -2745,27 +2823,134 @@ FocusScope {
                                 Item { Layout.fillWidth: true }
                             }
 
-                            // A change to allow: the question of this conversation's turn.
+                            // A change to allow: the question of this conversation's turn — what the
+                            // agent wants in a sentence (its command on one line, its other values as
+                            // fields), the raw input behind Details, the options as buttons with
+                            // their keys (1…, Enter: the first; Alt+1… from the field).
                             Rectangle {
+                                id: questionCard
                                 objectName: "chatQuestion"
                                 Layout.fillWidth: true
-                                Layout.maximumWidth: 640
+                                Layout.maximumWidth: root.t3Look ? footerColumn.width : 640
                                 visible: root.asking
                                 implicitHeight: questionColumn.implicitHeight + 2 * Theme.space3
                                 radius: Theme.radiusLg
                                 color: Theme.bgElevated
-                                border.color: Theme.accent
+                                border.color: questionCard.activeFocus ? Theme.focusRing : Theme.accent
+                                border.width: questionCard.activeFocus ? 2 : 1
+                                activeFocusOnTab: true
+                                // (Shown with nothing being written: the keyboard answers it at once.)
+                                onVisibleChanged: if (questionCard.visible && !Theme.touchUi && input.length === 0 && root.visible)
+                                    questionCard.forceActiveFocus()
+                                Accessible.role: Accessible.Dialog
+                                Accessible.name: questionTitle.text
+                                Accessible.description: root.questionDescription !== "" ? root.questionDescription : root.questionCommand
+                                // (Its keys: 1… an option, Enter the first; Esc back to the field.)
+                                Keys.onPressed: (event) => {
+                                    const index = event.key === Qt.Key_Return || event.key === Qt.Key_Enter ? 0
+                                                  : event.modifiers === Qt.NoModifier && event.key >= Qt.Key_1 && event.key <= Qt.Key_9
+                                                    ? event.key - Qt.Key_1 : -1
+                                    if (index >= 0 && index < root.questionOptions.length) {
+                                        event.accepted = true
+                                        root.answerQuestion(index)
+                                    } else if (event.key === Qt.Key_Escape) {
+                                        event.accepted = true
+                                        input.forceActiveFocus()
+                                    }
+                                }
                                 ColumnLayout {
                                     id: questionColumn
                                     x: Theme.space3
                                     y: Theme.space3
                                     width: parent.width - 2 * Theme.space3
                                     spacing: Theme.space2
-                                    BText {
+                                    RowLayout {
                                         Layout.fillWidth: true
-                                        text: root.questionTitleEnd >= 0 ? Js.slice(root.questionText, 0, root.questionTitleEnd) : root.questionText
-                                        font.weight: Font.DemiBold
+                                        spacing: Theme.space2
+                                        BIcon {
+                                            Layout.alignment: Qt.AlignTop
+                                            Layout.topMargin: 1
+                                            name: root.questionAction === "execute" ? "terminal"
+                                                  : root.questionAction === "fetch" ? "globe"
+                                                  : root.questionAction === "search" ? "search"
+                                                  : root.questionAction === "read" || root.questionAction === "edit" ? "file-text"
+                                                  : "shield-check"
+                                            size: Theme.iconSize
+                                            color: Theme.accentText
+                                        }
+                                        BText {
+                                            id: questionTitle
+                                            objectName: "chatQuestionTitle"
+                                            Layout.fillWidth: true
+                                            text: root.questionHeading()
+                                            font.weight: Font.DemiBold
+                                            wrapMode: Text.Wrap
+                                        }
+                                    }
+                                    // What it says it does, in its words.
+                                    BText {
+                                        objectName: "chatQuestionDescription"
+                                        Layout.fillWidth: true
+                                        visible: root.questionDescription !== ""
+                                        text: root.questionDescription
+                                        textFormat: Text.PlainText
+                                        variant: "muted"
                                         wrapMode: Text.Wrap
+                                    }
+                                    // The command it would run, on one line (it wraps when long).
+                                    Rectangle {
+                                        Layout.fillWidth: true
+                                        visible: root.questionCommand !== ""
+                                        implicitHeight: questionCommandText.implicitHeight + 2 * Theme.space2
+                                        radius: Theme.radius
+                                        color: Theme.bgSunken
+                                        TextEdit {
+                                            id: questionCommandText
+                                            objectName: "chatQuestionCommand"
+                                            x: Theme.space3
+                                            y: Theme.space2
+                                            width: parent.width - 2 * Theme.space3
+                                            readOnly: true
+                                            selectByMouse: !Theme.touchUi
+                                            textFormat: TextEdit.PlainText
+                                            wrapMode: TextEdit.WrapAnywhere
+                                            text: "$ " + root.questionCommand
+                                            color: Theme.fg
+                                            selectionColor: Theme.selection
+                                            selectedTextColor: Theme.selectionFg
+                                            font.family: Theme.fontMono
+                                            font.pixelSize: Theme.textSm
+                                            Accessible.role: Accessible.StaticText
+                                            Accessible.name: root.questionCommand
+                                        }
+                                    }
+                                    // Its other values: one line each.
+                                    GridLayout {
+                                        Layout.fillWidth: true
+                                        visible: root.questionFields.length > 0 && !root.questionHasDiff
+                                        columns: 2
+                                        columnSpacing: Theme.space3
+                                        rowSpacing: 2
+                                        Repeater {
+                                            model: root.questionFields.length > 0 && !root.questionHasDiff ? root.questionFields.length * 2 : 0
+                                            delegate: BText {
+                                                id: fieldCell
+                                                required property int index
+                                                readonly property var field: root.questionFields[Math.floor(fieldCell.index / 2)]
+                                                readonly property bool isName: fieldCell.index % 2 === 0
+                                                objectName: fieldCell.isName ? "chatQuestionFieldName" : "chatQuestionFieldValue"
+                                                Layout.fillWidth: !fieldCell.isName
+                                                Layout.alignment: Qt.AlignTop
+                                                text: AppController.routeText(fieldCell.field, fieldCell.isName ? "name" : "value")
+                                                textFormat: Text.PlainText
+                                                variant: fieldCell.isName ? "muted" : "body"
+                                                font.pixelSize: Theme.textSm
+                                                font.family: fieldCell.isName ? Theme.fontUi : Theme.fontMono
+                                                wrapMode: fieldCell.isName ? Text.NoWrap : Text.WrapAnywhere
+                                                maximumLineCount: 3
+                                                elide: Text.ElideRight
+                                            }
+                                        }
                                     }
                                     // A file's change: as a diff (an AI agent's question).
                                     BDiffView {
@@ -2796,8 +2981,8 @@ FocusScope {
                                             y: Theme.space3
                                             width: parent.width - 2 * Theme.space3
                                             html: root.planHere !== "" ? messages.render(root.planHere) : ""
-                                            font.family: Theme.fontEditor
-                                            font.pixelSize: Theme.textBase
+                                            font.family: root.readingFont
+                                            font.pixelSize: root.readingSize
                                             color: Theme.fg
                                         }
                                     }
@@ -2816,9 +3001,43 @@ FocusScope {
                                                 AppController.toast(qsTr("Saved as “%1”").arg(Workspace.pageTitle(saved)), "success")
                                         }
                                     }
+                                    // The input as the agent sent it: behind Details when it is said in
+                                    // words above, else shown.
+                                    Item {
+                                        id: detailsToggle
+                                        objectName: "chatQuestionDetailsToggle"
+                                        Layout.fillWidth: true
+                                        visible: root.questionInWords && root.questionTitleEnd >= 0 && !root.questionHasDiff && root.planHere === ""
+                                        implicitHeight: detailsToggleRow.implicitHeight
+                                        Accessible.role: Accessible.Button
+                                        Accessible.name: root.questionDetailsOpen ? qsTr("Hide details") : qsTr("Details")
+                                        Row {
+                                            id: detailsToggleRow
+                                            spacing: Theme.space1
+                                            BIcon {
+                                                anchors.verticalCenter: parent.verticalCenter
+                                                name: root.questionDetailsOpen ? "chevron-down" : "chevron-right"
+                                                size: Theme.iconSizeSm
+                                                color: Theme.fgMuted
+                                            }
+                                            BText {
+                                                text: qsTr("Details")
+                                                variant: "muted"
+                                                font.pixelSize: Theme.textSm
+                                            }
+                                        }
+                                        TapHandler {
+                                            onTapped: root.questionDetailsOpen = !root.questionDetailsOpen
+                                        }
+                                        HoverHandler {
+                                            enabled: !Theme.touchUi
+                                            cursorShape: Qt.PointingHandCursor
+                                        }
+                                    }
                                     Rectangle {
                                         Layout.fillWidth: true
                                         visible: root.questionTitleEnd >= 0 && !root.questionHasDiff && root.planHere === ""
+                                                 && (root.questionDetailsOpen || !detailsToggle.visible)
                                         implicitHeight: questionDetails.implicitHeight + 2 * Theme.space2
                                         radius: Theme.radius
                                         color: Theme.bgSunken
@@ -2840,17 +3059,30 @@ FocusScope {
                                     }
                                     Flow {
                                         Layout.fillWidth: true
+                                        Layout.topMargin: 2
                                         spacing: Theme.space2
                                         Repeater {
                                             model: root.questionOptions
-                                            delegate: BButton {
+                                            delegate: Row {
                                                 id: option
                                                 required property int index
                                                 required property string modelData
-                                                objectName: "chatQuestionOption"
-                                                text: option.modelData
-                                                variant: option.index === 0 ? "primary" : option.index === 1 ? "secondary" : "ghost"
-                                                onClicked: root.chats.answer(root.path, option.modelData)
+                                                spacing: Theme.space1
+                                                BButton {
+                                                    objectName: "chatQuestionOption"
+                                                    anchors.verticalCenter: parent.verticalCenter
+                                                    text: option.modelData
+                                                    variant: option.index === 0 ? "primary" : option.index === 1 ? "secondary" : "ghost"
+                                                    onClicked: root.answerQuestion(option.index)
+                                                }
+                                                // Its key: the card's own digit when it has the focus, Alt+digit from the field.
+                                                BKbd {
+                                                    objectName: "chatQuestionKey"
+                                                    anchors.verticalCenter: parent.verticalCenter
+                                                    visible: option.index < 9 && !Theme.touchUi
+                                                    small: true
+                                                    sequence: questionCard.activeFocus ? "" + (option.index + 1) : "Alt+" + (option.index + 1)
+                                                }
                                             }
                                         }
                                     }
@@ -3588,6 +3820,11 @@ FocusScope {
                                                     root.cancelDictation()
                                                 else if (root.chats.listening)
                                                     root.chats.stopDictation()
+                                            } else if (key === Qt.Key_Escape && root.busyHere
+                                                       && mentionList.pages.length === 0 && hashList.rows.length === 0) {
+                                                // Esc stops the answer (as Stop).
+                                                event.accepted = true
+                                                root.chats.stop(root.path)
                                             } else if ((key === Qt.Key_Return || key === Qt.Key_Enter) && control && root.busyHere) {
                                                 event.accepted = true
                                                 root.steer()
