@@ -27,7 +27,7 @@ local function targetsOf(text: string): { string }
             line = line:gsub("`[^`]*`", "")
             for inner in line:gmatch("%[%[([^%[%]]+)%]%]") do
                 local target = inner:match("^([^|#]*)"):match("^%s*(.-)%s*$")
-                local key = b.fold(target)
+                local key = brulion.fold(target)
                 if target ~= "" and not seen[key] then
                     seen[key] = true
                     table.insert(found, target)
@@ -61,12 +61,12 @@ local BUDGET_SECONDS = 1
 -- read one of them), and a source is named by its path when its name is another page's too.
 local function scan()
     local started = os.clock()
-    local paths = b.pages({ paths = true })
+    local paths = brulion.pages({ paths = true })
     local titles, named = {}, {}
     for i, path in paths do
-        local page = b.page(path)
+        local page = brulion.page(path)
         titles[i] = if page then page.name else path
-        named[b.fold(titles[i])] = (named[b.fold(titles[i])] or 0) + 1
+        named[brulion.fold(titles[i])] = (named[brulion.fold(titles[i])] or 0) + 1
     end
     local exists = {}
     local missing, order = {}, {}
@@ -76,13 +76,13 @@ local function scan()
             break
         end
         scanned += 1
-        local name = if named[b.fold(titles[i])] == 1 then titles[i] else path
-        for _, target in targetsOf(b.read(path) or "") do
+        local name = if named[brulion.fold(titles[i])] == 1 then titles[i] else path
+        for _, target in targetsOf(brulion.read(path) or "") do
             links += 1
             if not isFile(target) and not isDate(target) then
-                local key = b.fold(target)
+                local key = brulion.fold(target)
                 if exists[key] == nil then
-                    exists[key] = b.page(target) ~= nil
+                    exists[key] = brulion.page(target) ~= nil
                 end
                 if not exists[key] then
                     if not missing[key] then
@@ -95,16 +95,16 @@ local function scan()
         end
     end
     local list = {}
-    for _, target in b.sorted(order) do
-        table.insert(list, missing[b.fold(target)])
+    for _, target in brulion.sorted(order) do
+        table.insert(list, missing[brulion.fold(target)])
     end
     return { missing = list, scanned = scanned, pages = #paths, links = links }
 end
 
 -- A page that exists and may be what `target` meant: the best full-text hit for its words.
 local function similar(target: string): string?
-    local hit = b.search(target, 1)[1]
-    if hit and b.fold(hit.page) ~= b.fold(target) then
+    local hit = brulion.search(target, 1)[1]
+    if hit and brulion.fold(hit.page) ~= brulion.fold(target) then
         return hit.page
     end
     return nil
@@ -116,42 +116,42 @@ end
 ```luau
 local MAX_SHOWN = 50
 
-b.view("broken", function(params)
+brulion.view("broken", function(params)
     local result = scan()
-    local nodes = { b.ui.heading(`Broken links: {#result.missing}`) }
+    local nodes = { brulion.ui.heading(`Broken links: {#result.missing}`) }
     if result.scanned < result.pages then
-        table.insert(nodes, b.ui.text(`Checked {result.scanned} of {result.pages} pages: the notebook is too big for one pass.`, true))
+        table.insert(nodes, brulion.ui.text(`Checked {result.scanned} of {result.pages} pages: the notebook is too big for one pass.`, true))
     else
-        table.insert(nodes, b.ui.text(`{result.links} links on {result.pages} pages.`, true))
+        table.insert(nodes, brulion.ui.text(`{result.links} links on {result.pages} pages.`, true))
     end
     if #result.missing == 0 then
-        table.insert(nodes, b.ui.empty("Every link leads somewhere", "No link names a page that does not exist."))
-        return b.ui.column(nodes)
+        table.insert(nodes, brulion.ui.empty("Every link leads somewhere", "No link names a page that does not exist."))
+        return brulion.ui.column(nodes)
     end
     for i, entry in result.missing do
         if i > MAX_SHOWN then
-            table.insert(nodes, b.ui.text(`… and {#result.missing - MAX_SHOWN} more: the command prints all of them.`, true))
+            table.insert(nodes, brulion.ui.text(`… and {#result.missing - MAX_SHOWN} more: the command prints all of them.`, true))
             break
         end
-        local row = { b.ui.link(entry.target), b.ui.text("on", true) }
+        local row = { brulion.ui.link(entry.target), brulion.ui.text("on", true) }
         for n, source in entry.sources do
             if n > 5 then
-                table.insert(row, b.ui.text(`+{#entry.sources - 5}`, true))
+                table.insert(row, brulion.ui.text(`+{#entry.sources - 5}`, true))
                 break
             end
-            table.insert(row, b.ui.link(source))
+            table.insert(row, brulion.ui.link(source))
         end
         local guess = similar(entry.target)
         if guess then
-            table.insert(row, b.ui.text("search:", true))
-            table.insert(row, b.ui.link(guess))
+            table.insert(row, brulion.ui.text("search:", true))
+            table.insert(row, brulion.ui.link(guess))
         end
-        table.insert(nodes, b.ui.row(row))
+        table.insert(nodes, brulion.ui.row(row))
     end
-    return b.ui.column(nodes)
+    return brulion.ui.column(nodes)
 end, nil, { label = "Broken links", icon = "link" })
 
-b.command("report", function(ctx)
+brulion.command("report", function(ctx)
     local result = scan()
     for _, entry in result.missing do
         print(`[[{entry.target}]] ← {table.concat(entry.sources, ", ")}`)

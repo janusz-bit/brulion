@@ -358,7 +358,7 @@ private Q_SLOTS:
 
     void picturesForAModel()
     {
-        // b.ai's `images`: a picture named as the notes name it, found in the notebook, scaled
+        // brulion.ai's `images`: a picture named as the notes name it, found in the notebook, scaled
         // down and written again as a JPEG; what is no picture of the notebook is refused.
         const QString root = m_tmp.filePath(u"Model"_s);
         QImage photo(4000, 3000, QImage::Format_RGB32);

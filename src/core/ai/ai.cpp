@@ -129,13 +129,13 @@ bool Settings::usable(QString *why) const
     if (provider == kLocal) {
         // The model's file is the app's to check (it may still be downloading).
         if (!localModel(model.trimmed()))
-            problem = u"no such model on this device: \"%1\" (Settings → Extensions → AI)"_s.arg(model.trimmed());
+            problem = u"no such model on this device: \"%1\" (Settings → AI)"_s.arg(model.trimmed());
     } else if (provider != kAnthropic && provider != u"openai")
         problem = u"unknown provider \"%1\""_s.arg(provider);
     else if (provider == kAnthropic && apiKey.trimmed().isEmpty() && baseUrl.trimmed().isEmpty())
-        problem = u"no API key (Settings → Extensions → AI)"_s;
+        problem = u"no API key (Settings → AI)"_s;
     else if (provider == u"openai" && model.trimmed().isEmpty())
-        problem = u"no model (Settings → Extensions → AI)"_s;
+        problem = u"no model (Settings → AI)"_s;
     if (why)
         *why = problem;
     return problem.isEmpty();

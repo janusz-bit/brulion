@@ -201,7 +201,7 @@ Workspace::Workspace(QObject *parent) : EditorHost(parent)
         m_notifications->record(NotificationCenter::Kind::Reminder, QString(), n.value(u"title"_s).toString(),
                                 n.value(u"body"_s).toString(), n.value(u"path"_s).toString());
     });
-    // b.notify: an extension's own notification, through the centre (the user's setting, its hourly
+    // brulion.notify: an extension's own notification, through the centre (the user's setting, its hourly
     // count, its name in the title); `page` what a click opens.
     m_extensions->setNotifyHandler([this](const QString &id, const QString &extension, const QString &title,
                                           const QString &text, const QString &page) -> QString {

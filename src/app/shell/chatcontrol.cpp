@@ -938,7 +938,7 @@ void ChatControl::notify(const QJsonObject &params, const Caller &caller, const 
     const QString why = m_workspace->notifications()->post(post, &retryMs);
     if (why == u"off")
         return reply.fail(Refused,
-                          u"The user turned notifications from AI agents off (Settings → Extensions → AI): tell them "
+                          u"The user turned notifications from AI agents off (Settings → AI): tell them "
                           u"in your answer instead"_s,
                           {{u"reason"_s, u"off"_s}});
     if (why == u"limit")

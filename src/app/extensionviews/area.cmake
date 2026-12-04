@@ -1,7 +1,7 @@
 # Extension views drawn by Atrament (docs/EXTENSIONS.md "Views drawn by Atrament", docs/ATRAMENT.md
 # "Extension views (stream 8)"; included by src/app/CMakeLists.txt in its scope, so paths are
 # relative to src/app): the brulion_extensionviews_atrament library — ExtensionPageView, an
-# extension's view (b.view, b.ui) over the shell's ExtensionViewModel — where the block editor and
+# extension's view (brulion.view, brulion.ui) over the shell's ExtensionViewModel — where the block editor and
 # the views drawn by Atrament are built (it draws with their task box, icons and rendered spans).
 # AtramentView (ui/atramentviews.cpp) shows it as `view: "extension"`
 # (BRULION_HAS_EXTENSION_VIEWS_ATRAMENT); ShellExtensionView.qml loads

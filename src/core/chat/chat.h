@@ -279,7 +279,7 @@ std::pair<QString, QString> splitTitle(QStringView title);
 /// The line the day's journal gets for a new conversation: "- 🤖 [[AI/2026-11-15 …]]".
 QString journalEntry(QStringView title);
 
-/// The conversation as b.ai's `messages` ({role = "user" | "assistant", content, images?}), from
+/// The conversation as brulion.ai's `messages` ({role = "user" | "assistant", content, images?}), from
 /// the message `from` on (firstSent()): messages of one role in a row joined into one, the AI's
 /// messages before the user's first left out, so the list starts with the user's turn; empty
 /// messages skipped. The pictures of the newest user's messages (MaxPictures at most, of

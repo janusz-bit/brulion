@@ -3232,7 +3232,7 @@ GGML_CUDA_ENABLE_UNIFIED_MEMORY=1 llama serve -m Ternary-Bonsai-2-27B-PTQ1_0.ggu
 
     void slashContributions()
     {
-        // An extension's slash item (b.app.contribute("slash", …), SuggestionModel's "ext:" rows):
+        // An extension's slash item (brulion.app.contribute("slash", …), SuggestionModel's "ext:" rows):
         // one line of Markdown in place of the typed "/…" at the caret, in one undo step.
         const auto item = [](const QString &id, const QString &insert) {
             return QVariantMap{{u"kind"_s, u"command"_s},

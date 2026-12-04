@@ -3,7 +3,7 @@
 // commits and its diff against the base, a new worktree's branch name from the thread's first
 // message, and a thread's title from its messages ("Regenerate title"). GUI-free and pure: the
 // questions as ai::Request, the answers read into what the app uses. The app sends the requests
-// (AiAsk, WorkspaceExtensions::sendAi: the AI of Settings → Extensions → AI) and checks what the
+// (AiAsk, WorkspaceExtensions::sendAi: the AI of Settings → AI) and checks what the
 // readers give back against its own rules (a branch name's prefix and git's rules: CodeProjects).
 //
 //   const ai::Request request = codeai::pullRequest({base, head, commits, stat, patch});

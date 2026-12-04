@@ -1,7 +1,7 @@
 // The model runner over llama.cpp (src/core/ai/llamarunner.h) with a real model: skipped unless
 // BRULION_LOCAL_MODEL names an LFM3 GGUF file (BRULION_LOCAL_PROJECTOR its picture part, for the
 // tests with pictures; BRULION_LOCAL_ADAPTER a LoRA adapter over it, for the test with one), e.g.
-// the files Settings → Extensions → AI downloads:
+// the files Settings → AI downloads:
 //
 //   export BRULION_LOCAL_MODEL=~/…/LFM3-VL-2B-QAD-Q4_0.gguf
 //   export BRULION_LOCAL_PROJECTOR=~/…/mmproj-LFM3-VL-2B-Q8_0.gguf

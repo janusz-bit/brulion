@@ -2,7 +2,7 @@
 // WritingSession — one request of the editor's AI assistant (docs/UI.md "AI in the editor"; QML:
 // `WritingSession { workspace: Workspace }`, BlockEditor's WritingDialog): the text the editor
 // took — the selection, or the block or paragraph at the caret — rewritten after an instruction or
-// a preset, continued or summed up by the model of Settings → Extensions → AI (core writing/
+// a preset, continued or summed up by the model of Settings → AI (core writing/
 // writing.h; sent through WorkspaceExtensions::sendAi, the model on the device too). The answer
 // shows as it is written (`result`, cleaned for the note as it comes), with the change word by
 // word (changesHtml); nothing goes into the note but by the editor on Accept (edit(): where the

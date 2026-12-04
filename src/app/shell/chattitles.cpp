@@ -1,5 +1,5 @@
 // WorkspaceChats: T3 Code's "Regenerate title" (docs/CODE.md "Threads") — the AI of Settings →
-// Extensions → AI names a conversation anew from its messages and its name now (codeai: the
+// AI names a conversation anew from its messages and its name now (codeai: the
 // question, the answer read), and the page is renamed when the name it gives is another. One
 // question of a conversation at a time; the notebook closed stops them (reset()).
 #include "workspacechats.h"

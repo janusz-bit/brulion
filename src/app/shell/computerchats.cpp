@@ -516,7 +516,7 @@ QString ComputerChats::errorText(const QString &host, const acp::RemoteError &er
     case Kind::Network:
         return tr("%1 cannot be reached: %2").arg(host, error.detail);
     case Kind::Unauthorized:
-        return tr("This device is no longer paired with %1: pair it again in Settings → Extensions → AI agents.")
+        return tr("This device is no longer paired with %1: pair it again in Settings → AI → AI agents.")
                 .arg(host);
     case Kind::Version:
         return tr("%1 runs another version of Brulion: update Brulion there and here.").arg(host);

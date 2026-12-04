@@ -15,13 +15,13 @@
 //       "source" — a whole file (fenced code, frontmatter and %% comments span lines);
 //       "code"   — code/calc/query content: only comments (# and //) are dimmed — unless
 //                  `language` is Luau ("luau", "lua": a ```luau block, syntax/luau.h), whose
-//                  keywords, names of the library and of `b`, numbers, strings and comments
+//                  keywords, names of the library and of `brulion`, numbers, strings and comments
 //                  are coloured; "source" colours the ```luau fences of a file the same way.
 // palette (QML colors or colour strings): heading, marker (list/quote/heading marks, brackets),
 // link, url, tag, code, codeBackground, highlightBackground, muted (properties, block ids),
 // faint (comments, fences), due, scheduled, reminder, alarm, recurrence, done, priority, text (the
 // plain text's colour: misspelled words take it with their underline, see spellCheck); Luau's
-// keyword, constant, builtin (also `b`'s fields), function, number, string (also the braces of an
+// keyword, constant, builtin (also `brulion`'s fields), function, number, string (also the braces of an
 // interpolation).
 // monoFamily: font family of inline code. lineHeight (px, > 0): every paragraph of the document
 // gets this fixed line height (QTextBlockFormat::FixedHeight) — the same layout QML `Text` uses

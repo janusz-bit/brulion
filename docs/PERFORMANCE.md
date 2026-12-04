@@ -853,16 +853,16 @@ every ```query block of the open pages, the Android widgets. Now:
 * **Habits** were added later in C++ with the same log (`habits/habitcache.h`: a `NoteCache` of each
   note's definitions and checks, a revision per habit, `HabitListModel` computing a habit's row
   again only when its revision moved). Since they became the built-in Luau extension `nawyki`
-  (docs/EXTENSIONS.md) that code is gone: the extension reads the definitions (`b.pages` /
-  `b.blocks` by property) and every check (`b.blocks` by tag) once, keeps what it read while
-  `b.revision()` is the same — a change anywhere, its own tick too, reads it all again —, and computes each habit's streaks and month grid
+  (docs/EXTENSIONS.md) that code is gone: the extension reads the definitions (`brulion.pages` /
+  `brulion.blocks` by property) and every check (`brulion.blocks` by tag) once, keeps what it read while
+  `brulion.revision()` is the same — a change anywhere, its own tick too, reads it all again —, and computes each habit's streaks and month grid
   from that on every draw. Statistics walk at most the last 3660 days of a habit. Measured in
   `tst_extensions_habits` bigNotebook (2000 daily notes × 8 habits and 1000 other pages, a Debug
   build): the first draw ≈ 0.3 s, a draw from the cache ≈ 10 ms; the test holds the first draw and
   the one after a tick under 1.5 s, the cached one under 0.2 s.
 * **Flashcards** (the built-in Luau extension `fiszki`, docs/SYNTAX.md §15) read the deck pages
-  (`b.query("type:pages tag:…")`, then `b.lines` of each) and parse their cards once per
-  `b.revision()`; a deck page whose text (`b.read`) is the one parsed before keeps its cards, so a
+  (`brulion.query("type:pages tag:…")`, then `brulion.lines` of each) and parse their cards once per
+  `brulion.revision()`; a deck page whose text (`brulion.read`) is the one parsed before keeps its cards, so a
   change elsewhere reads only the pages' texts again. The decks view counts every deck in one pass
   over the cards. The sidebar's due count (`WorkspaceExtensions::refreshFlashcardsDue`, the
   extension's command `count`) runs 1.5 s after notes stop changing and every five minutes.
@@ -1310,7 +1310,7 @@ and that opening Tasks shows that view with the keyboard in it. Not measured on 
 
 ### Extensions in the notebook, and one count per page opened (2026-11-12)
 
-Extension pages, the Luau console and `b.ai` (docs/EXTENSIONS.md) cost nothing in a notebook
+Extension pages, the Luau console and `brulion.ai` (docs/EXTENSIONS.md) cost nothing in a notebook
 without them: no VM is made until an extension or the console runs; a save looks up its path in
 a hash of the extension pages (hashing the text only for those); the changed notes are looked at
 after the event (`WorkspaceExtensions::processPages`, a zero timer); the one full scan — the

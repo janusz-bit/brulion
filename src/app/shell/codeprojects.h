@@ -321,7 +321,7 @@ public:
     /// (from its HEAD, named as that computer names it).
     Q_INVOKABLE bool createWorktree(const QString &id, const QString &title, const QString &base = QString());
     /// What asks the AI for a new worktree's branch name (T3 Code's AI-made name; Workspace: the AI
-    /// of Settings → Extensions → AI, codeai::branchName): `namer(message, done)` calls `done` once
+    /// of Settings → AI, codeai::branchName): `namer(message, done)` calls `done` once
     /// with the AI's answer ("" none: no AI set up, a failure) — at once or later — and gives back
     /// what stops the question (or nothing). Unset: the message's slug at once.
     using BranchNamer = std::function<std::function<void()>(const QString &message,

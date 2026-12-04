@@ -1125,7 +1125,7 @@ FocusScope {
         Workspace.extensions.runBlockCommand(name, path, line, selection)
         return true
     }
-    /// An extension's button of the keyboard's toolbar (b.app.contribute("keyboardToolbar", …)) on
+    /// An extension's button of the keyboard's toolbar (brulion.app.contribute("keyboardToolbar", …)) on
     /// the edited block: saved first, its command reads the line as shown (ctx.block) and gets the
     /// selection (ctx.selection).
     function runToolbarItem(extension: string, id: string): void {
@@ -1914,7 +1914,7 @@ FocusScope {
         const line = controller.savedLineAt(row)
         if (!AppController.speech.transcribe(path, controller.path, target, line))
             notice(AppController.speech.ready ? qsTr("It is being transcribed already.")
-                                              : qsTr("Download a speech model first: Settings → Extensions → Speech."), "info", null)
+                                              : qsTr("Download a speech model first: Settings → AI → Speech."), "info", null)
     }
     /// Text to the clipboard with a toast ("Copied …").
     function copyPlainText(text: string): void {
@@ -3607,7 +3607,7 @@ FocusScope {
         now: DatesHelper.fixedNow
         currentPath: editor.controller ? editor.controller.path : ""
         limit: 12
-        // The extensions' items of the `/` menu (b.app.contribute("slash", …)), live.
+        // The extensions' items of the `/` menu (brulion.app.contribute("slash", …)), live.
         extensionItems: editor.slashKey !== "" ? Workspace.extensions.contributions("slash", editor.slashKey.length)
                                                : editor.noSlashItems
     }
@@ -4844,7 +4844,7 @@ FocusScope {
         if (!controller)
             return false
         if (!AppSettings.assistantEnabled) {
-            notice(qsTr("Switch the AI assistant on first: Settings → Extensions → AI"), "info", null)
+            notice(qsTr("Switch the AI assistant on first: Settings → AI"), "info", null)
             return false
         }
         if (controller.readOnly) {

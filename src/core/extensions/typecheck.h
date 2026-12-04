@@ -1,9 +1,9 @@
 #pragma once
 // Luau's type checker over an extension's code (docs/EXTENSIONS.md "Types"): what is wrong before
-// it runs — an unknown global, a function of `b` that is not there (`b.raed`), a call with too few
-// arguments, `b:today()` for `b.today()`, a syntax error; with `--!strict` every type that does not
+// it runs — an unknown global, a function of `brulion` that is not there (`brulion.raed`), a call with too few
+// arguments, `brulion:today()` for `brulion.today()`, a syntax error; with `--!strict` every type that does not
 // fit — and lint warnings (code that cannot be reached, a local used before it is given a value …),
-// each with the page's line. Checked against the declarations of `b` (builtin/b.d.luau,
+// each with the page's line. Checked against the declarations of `brulion` (builtin/brulion.d.luau,
 // apiDefinitions()). Nonstrict code (no `--!strict`) gets only what is a mistake whatever it
 // means: Luau's nonstrict mode also reports annotated code that works (a `string?` returned as
 // `string`), which is no warning for a page that never asked for types.
@@ -40,7 +40,7 @@ bool typeCheckerAvailable();
 /// kMaxTypeProblems. Nothing when the build has no type checker.
 QList<TypeProblem> typeCheck(const QString &source, int timeLimitMs = 2000);
 
-/// The declarations of `b` the checker reads (a Luau definition file).
+/// The declarations of `brulion` the checker reads (a Luau definition file).
 QString apiDefinitions();
 
 /// "14:5: Unknown global 'x'" lines of `problems`, as the console and the command line show them.

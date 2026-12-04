@@ -178,7 +178,7 @@ public:
     Q_INVOKABLE QString colorText(double r, double g, double b, double a) const;
 };
 
-/// The theme's overrides in force (docs/EXTENSIONS.md "The app (`b.app`)": extensions' b.app.theme
+/// The theme's overrides in force (docs/EXTENSIONS.md "The app (`brulion.app`)": extensions' brulion.app.theme
 /// and live clients', merged by the app's AppScripting): tokens by Theme.qml's names, for each
 /// mode — colours as "#rrggbb" / "#aarrggbb", sizes as numbers, fonts as family names. One per
 /// process (instance()); every ThemeColors follows it, and Theme.qml's tokens read it through

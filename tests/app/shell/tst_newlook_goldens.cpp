@@ -126,7 +126,7 @@ void TestNewLookGoldens::shot_data()
     QTest::addRow("agents-desktop-light-devices-old")
             << u"code"_s << desktop + QStringList{u"--theme"_s, u"light"_s, u"--old-look"_s} + sample;
     // Settings → AI → Devices on a phone (its computers' devices), in both looks.
-    const QString devicesSettings = uR"({"view":"settings","section":"extensions","group":"devices"})"_s;
+    const QString devicesSettings = uR"({"view":"settings","section":"ai","group":"devices"})"_s;
     QTest::addRow("settings-devices-phone-dark")
             << devicesSettings << phone + QStringList{u"--theme"_s, u"dark"_s, u"--as-phone"_s} + sample;
     QTest::addRow("settings-devices-phone-light-old")
@@ -188,7 +188,7 @@ void TestNewLookGoldens::shot_data()
     QTest::addRow("journals-phone-light-lines-atrament-editor")
             << journals << phone + QStringList{u"--theme"_s, u"light"_s, u"--outline-style"_s, u"lines"_s} + atramentEditor;
     // The command palette (Ctrl K, a command typed) and the switcher (Ctrl O) over the journal, and
-    // the extensions' pages (b.ui: the habits' month, the flashcards' decks), drawn by Atrament.
+    // the extensions' pages (brulion.ui: the habits' month, the flashcards' decks), drawn by Atrament.
     QTest::addRow("palette-desktop-dark-atrament")
             << journals << desktop + QStringList{u"--theme"_s, u"dark"_s, u"--popup"_s, u"palette:zad"_s} + atrament;
     QTest::addRow("switcher-phone-light-atrament")

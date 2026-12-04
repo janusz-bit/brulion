@@ -190,7 +190,7 @@ private Q_SLOTS:
         open({{kDeck, kDeckText}});
         ExtensionViewModel model;
         draw(model, u"review"_s);
-        // The session's progress first: b.ui.progress(done, total, label) on a line of its own — a
+        // The session's progress first: brulion.ui.progress(done, total, label) on a line of its own — a
         // row of that one control without a card, as a lone progress bar of any view.
         QCOMPARE(types(model).first(), u"row"_s);
         QVERIFY(role(model, 0, ExtensionViewModel::BareRole).toBool());

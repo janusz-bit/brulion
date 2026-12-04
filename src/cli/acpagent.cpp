@@ -82,13 +82,13 @@ QString aiProblemForCli(const ai::Settings &settings)
 {
     if (settings.provider == u"local")
         return tr("The model on this device runs only in the Brulion app: for brulion-cli choose Claude or an "
-                  "OpenAI-compatible API in Brulion → Settings → Extensions → AI");
+                  "OpenAI-compatible API in Brulion → Settings → AI");
     QString why;
     if (settings.usable(&why))
         return {};
     if (settings.provider == u"openai")
-        return tr("Brulion's AI names no model: set it in Brulion → Settings → Extensions → AI");
-    return tr("Brulion's AI has no API key: set it in Brulion → Settings → Extensions → AI");
+        return tr("Brulion's AI names no model: set it in Brulion → Settings → AI");
+    return tr("Brulion's AI has no API key: set it in Brulion → Settings → AI");
 }
 
 // ---- AcpAgent ---------------------------------------------------------------------------------------
@@ -370,7 +370,7 @@ void AcpAgent::handle(const QString &session, const ext::Result &r)
     } else if (kind == u"choose") {
         askPermission(session, question);
     } else {
-        // b.ask, b.form: an editor shows no such question — answered with nothing.
+        // brulion.ask, brulion.form: an editor shows no such question — answered with nothing.
         const int call = r.call;
         run(session, [this, call] { return m_engine->resume(call, QVariant()); });
     }
@@ -488,7 +488,7 @@ void AcpAgent::permissionAnswered(const QString &session, quint64 serial, const 
     Turn *t = turnOf(session, serial);
     if (!t)
         return; // (cancelled meanwhile)
-    QVariant answer; // nothing chosen: b.choose gives nil (the change is not made)
+    QVariant answer; // nothing chosen: brulion.choose gives nil (the change is not made)
     bool allowed = false;
     const QJsonObject outcome = result.toObject().value(u"outcome"_s).toObject();
     if (error.code == 0 && outcome.value(u"outcome"_s).toString() == u"selected") {
@@ -560,10 +560,10 @@ void AcpAgent::finish(const QString &session, const ext::Result &r)
     case ext::Status::Timeout: why = tr("The AI assistant took too long and was stopped."); break;
     case ext::Status::OutOfMemory: why = tr("The AI assistant needed too much memory and was stopped."); break;
     default: {
-        // The model's or the provider's own words ("b.ai: no connection: …") without the
+        // The model's or the provider's own words ("brulion.ai: no connection: …") without the
         // script's line before them.
         const QString first = r.error.section(u'\n', 0, 0);
-        const qsizetype at = first.indexOf(u"b.ai: "_s);
+        const qsizetype at = first.indexOf(u"brulion.ai: "_s);
         why = at >= 0 ? tr("AI: %1").arg(first.mid(at + 6)) : tr("The AI assistant failed: %1").arg(first);
     }
     }
@@ -598,7 +598,7 @@ void addAcpAgentCommands(QList<Command> &out)
             "brulion::cli",
             "The editor starts it and talks the Agent Client Protocol over standard input and output: each "
             "conversation is one with the app's AI assistant over the notebook, asking the model of the app's "
-            "Settings → Extensions → AI (its key from the app's secrets). A change of a note waits for the editor's "
+            "Settings → AI (its key from the app's secrets). A change of a note waits for the editor's "
             "yes. Logs on standard error."));
     c.run = acpAgentCommand;
     c.needsVault = false; // (a missing notebook is said in the editor, at its first session)

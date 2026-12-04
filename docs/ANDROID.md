@@ -199,7 +199,7 @@ rings like an alarm clock. Syntax: `docs/SYNTAX.md`.
   to 24 hours back) appear at once as "Missed".
 * **Time zone change**: reminders stick to local time — "09:00" stays at 09:00 in the new zone
   (snoozes are not moved).
-* **Timers of extensions** (`b.timer`: the gym's rest between sets, a focus timer;
+* **Timers of extensions** (`brulion.timer`: the gym's rest between sets, a focus timer;
   docs/EXTENSIONS.md "Timers"): the end is set as an exact alarm when the timer starts
   (`AndroidBridge::scheduleTimer` → `TimerAlarms.kt`), moved when the extension starts another,
   taken back when it stops (`cancelTimer`). They are kept apart from the reminders (their own
@@ -348,7 +348,7 @@ How it works:
   no longer asks (denied "for good" or notifications turned off by hand), asking again opens
   Brulion's notification settings. Reminders need it, and the notification of an AI agent on
   another computer at work shows only with it ([An AI agent on another computer](#an-ai-agent-on-another-computer);
-  Settings → Extensions → AI agents asks for it too).
+  Settings → AI → AI agents asks for it too).
 * **Foreground service** (`FOREGROUND_SERVICE`, `FOREGROUND_SERVICE_DATA_SYNC`: granted at install,
   no prompt): while an AI agent on another computer answers.
 * **Alarms & reminders** (exact alarms):
@@ -1216,7 +1216,7 @@ with none installed (GrapheneOS).
 
 ## A model on the phone
 
-**Settings → Extensions → AI → On this device** runs a small AI model inside the app
+**Settings → AI → On this device** runs a small AI model inside the app
 (docs/EXTENSIONS.md "AI"): no key, no account, nothing sent anywhere. Choose Brulion Assistant 1.7B
 (the default: LFM3 1.7B trained for the assistant; its file and 92 MB more), LFM3 1.7B (text only;
 1.0 GB) or LFM3-VL 2B (it sees pictures; 1.2 GB) and press **Download** — over Wi-Fi: the files
@@ -1353,7 +1353,7 @@ kept the screen on, and an answer the app lost came only when Brulion ran again)
   "AI chat") — and under it the computer and the conversation; **Stop** stops those turns (on the computer too), a tap brings Brulion to the front.
   Android 12+ shows a foreground service's notification after a few seconds, so a short turn shows
   none. Without the notification permission (Android 13+: [Permissions](#permissions), Settings →
-  Extensions → AI agents → Notifications) the service runs all the same, its notification only in
+  AI → AI agents → Notifications) the service runs all the same, its notification only in
   the system's list of running apps.
 * **What keeps it going**: the service's priority (Android does not end the process, and its
   network works in Doze), Qt's event loop running in the background (`android.app.background_running`
@@ -2524,7 +2524,7 @@ loading QML (so that the tap that started the app reaches the UI); as long as no
   links sent to it make it call the app's live tools through the server's tunnel, answered in
   process ([An AI agent on another computer](#an-ai-agent-on-another-computer)): with the app in
   front the list of its tools, its state and a screenshot (written on the host, the phone's
-  1080×2400), Luau's type checker on the phone (`b.checkExtension` through `brulion_app_eval`:
+  1080×2400), Luau's type checker on the phone (`brulion.checkExtension` through `brulion_app_eval`:
   "Key 'raed' not found…", line 5) and a live extension it loads (`brulion_app_load`) whose
   buttons are tapped — one on the bottom navigation opens its page (made), one on the keyboard's
   editing toolbar marks the edited block (`#oznaczone` in today's journal); behind the home screen — the agent's notification on the

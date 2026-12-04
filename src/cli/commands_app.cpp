@@ -1286,7 +1286,7 @@ void addAppCommands(QList<Command> &out)
              appEval,
              {stdinable(positional(u"code"_s, ArgType::Text,
                                    QT_TRANSLATE_NOOP("brulion::cli",
-                                                     "Luau: an expression gives its value (b.app.state(), #b.pages()), "
+                                                     "Luau: an expression gives its value (brulion.app.state(), #brulion.pages()), "
                                                      "statements run"),
                                    true, true)),
               option(u"extension"_s, ArgType::String,
@@ -1295,9 +1295,9 @@ void addAppCommands(QList<Command> &out)
                                        "the console's"))});
     c.help = cliText(QT_TRANSLATE_NOOP(
             "brulion::cli",
-            "The code runs in the app with the notebook's b and every permission (b.app changes the app at once: "
-            "settings, theme, UI items; b.write changes notes). Its value comes back as plain data, with "
-            "`printed` (print, b.log). It cannot wait for a question or b.ai. Exit 6 extension_error when the code "
+            "The code runs in the app with the notebook's b and every permission (brulion.app changes the app at once: "
+            "settings, theme, UI items; brulion.write changes notes). Its value comes back as plain data, with "
+            "`printed` (print, brulion.log). It cannot wait for a question or brulion.ai. Exit 6 extension_error when the code "
             "fails (the error, its line and traceback in the details)."));
     c.writes = true;
     out.append(c);
@@ -1328,7 +1328,7 @@ void addAppCommands(QList<Command> &out)
                                        "What it may do besides reading: write, ai, app (comma-separated)"))});
     c.help = cliText(QT_TRANSLATE_NOOP(
             "brulion::cli",
-            "The code is an extension page's Luau (b.command, b.view, b.on, b.app.contribute, b.app.theme …) and "
+            "The code is an extension page's Luau (brulion.command, brulion.view, brulion.on, brulion.app.contribute, brulion.app.theme …) and "
             "runs at once. Loading the same id again replaces it; while it is loaded it replaces the page or "
             "built-in extension of that id, which runs again after app unload. The user sees it among the live "
             "changes and can undo it (app revert). Exit 6 extension_error when it does not load (the error and its "
@@ -1350,7 +1350,7 @@ void addAppCommands(QList<Command> &out)
     out.append(c);
     c = make(u"app.console"_s,
              QT_TRANSLATE_NOOP("brulion::cli",
-                               "The Luau console's lines of the running app: evaluations, results, print and b.log of "
+                               "The Luau console's lines of the running app: evaluations, results, print and brulion.log of "
                                "every extension, errors"),
              appConsole,
              {option(u"since"_s, ArgType::Int,
@@ -1394,7 +1394,7 @@ void addAppCommands(QList<Command> &out)
     c.help = cliText(QT_TRANSLATE_NOOP(
             "brulion::cli",
             "Colours are \"#rgb\", \"#rrggbb\" or \"#aarrggbb\"; `dark` and `light` hold tokens for one mode only. "
-            "New tokens replace this client's earlier ones, over the extensions' (b.app.theme). The answer has the "
+            "New tokens replace this client's earlier ones, over the extensions' (brulion.app.theme). The answer has the "
             "layers and the tokens in force in each mode. The user can undo it (app revert)."));
     c.writes = true;
     out.append(c);
@@ -1830,7 +1830,7 @@ void addAppCommands(QList<Command> &out)
             "404 for an unknown token or one that is off; 429 more than once a minute or while its conversation still "
             "answers; 400 / 413 for a body not UTF-8 or over 1 MiB). The body goes into the run's message as untrusted "
             "data, cut at 16 KiB. Needs the app's grant (BRULION_APP_HOOK_TOKEN): the app starts it while Settings → "
-            "Extensions → Scheduled conversations → Webhooks is on. Prints one JSON line when it listens, logs one "
+            "AI → Scheduled conversations → Webhooks is on. Prints one JSON line when it listens, logs one "
             "line per request on standard error (tokens masked) and serves until stopped."));
     out.append(c);
 }

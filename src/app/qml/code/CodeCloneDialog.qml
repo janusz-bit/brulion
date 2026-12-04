@@ -7,7 +7,7 @@ import Brulion
 // CodeCloneDialog — "Clone a repository…" (docs/CODE.md "Cloning a repository"; T3 Code's Add
 // project → clone): CodeClonePicker first (your repositories on GitHub, or what is typed), then this
 // dialog — the repository, its address, the folder it goes into (<clonesRoot>/<name> by default:
-// Settings → Extensions → Code mode → "Cloned repositories"; another one typed or chosen, the
+// Settings → AI → Code mode → "Cloned repositories"; another one typed or chosen, the
 // repository's folder made inside it) — and the clone's progress (CodeProjects.cloneRepository: git
 // in the background). Closing the dialog leaves the clone running (CodeSidebar lists it, a toast
 // says when it is done); done while shown, the dialog closes and added() opens the new project.

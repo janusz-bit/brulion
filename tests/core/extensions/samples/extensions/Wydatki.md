@@ -16,49 +16,49 @@ dwukropku — opis.
 
 Widok „Wydatki” sumuje miesiąc według kategorii i pokazuje ostatnie pół roku; „Wydatki: dodaj”
 dopisuje wydatek do dzisiejszej notatki. Rozszerzenie mówi po polsku i po angielsku: napisy bierze z
-języka interfejsu (`b.uiLang`), a słowa wpisywane do notatek z języka notatnika (`b.lang`).
+języka interfejsu (`brulion.uiLang`), a słowa wpisywane do notatek z języka notatnika (`brulion.lang`).
 
 ## Ustawienia i słowa
 
 Właściwość `waluta` tej strony (albo `currency`) to waluta nowych wpisów w całym notatniku:
 rozszerzenie czyta ją z własnej strony, więc zmienia się ją bez dotykania kodu. Na tym urządzeniu
 można ją zmienić też w ustawieniach rozszerzenia (Ustawienia → Rozszerzenia → Wydatki → Ustawienia,
-`b.settings`): ustawienie urządzenia wygrywa z właściwością strony. Nazwy miesięcy daje
-`b.monthName`, miesiące przesuwa `b.addMonths`.
+`brulion.settings`): ustawienie urządzenia wygrywa z właściwością strony. Nazwy miesięcy daje
+`brulion.monthName`, miesiące przesuwa `brulion.addMonths`.
 
 ```luau
-local polish = b.uiLang() == "pl"
+local polish = brulion.uiLang() == "pl"
 local function t(pl: string, en: string): string
     return polish and pl or en
 end
 
 local TAGS = { "wydatek", "expense" } -- both are read
-local WRITTEN_TAG = b.lang() == "pl" and "wydatek" or "expense"
+local WRITTEN_TAG = brulion.lang() == "pl" and "wydatek" or "expense"
 local OTHER = t("inne", "other")
-local w = b.require("Wspólne funkcje")
+local w = brulion.require("Wspólne funkcje")
 local trim = w.trim
 
 -- The notebook's currency: this page's property, for every device of the notebook.
 local function pageCurrency(): string
     for _, name in { "Wydatki", "Expenses" } do
-        local page = b.page(name)
+        local page = brulion.page(name)
         local value = page and (page.props.waluta or page.props.currency)
         if value and value ~= "" then
             return trim(value)
         end
     end
-    return b.lang() == "pl" and "zł" or "USD"
+    return brulion.lang() == "pl" and "zł" or "USD"
 end
 
 -- This device's choice, the page's property until one is made (Settings → Extensions → Wydatki).
-b.settings({
+brulion.settings({
     { key = "waluta", label = t("Waluta nowych wpisów", "The currency of new entries"), value = "",
       placeholder = pageCurrency(), description = t("Pusta: ta z właściwości strony (waluta::).",
                                                      "Empty: the one of the page's property (currency::).") },
 })
 
 local function currency(): string
-    local chosen = trim(b.setting("waluta") or "")
+    local chosen = trim(brulion.setting("waluta") or "")
     return if chosen ~= "" then chosen else pageCurrency()
 end
 ```
@@ -94,23 +94,23 @@ end
 
 -- "2026-11" and 1 → "2026-12"; month 13 rolls into the next year.
 local function shiftMonth(month: string, n: number): string
-    return b.addMonths(month .. "-01", n):sub(1, 7)
+    return brulion.addMonths(month .. "-01", n):sub(1, 7)
 end
 
 local function lastDay(month: string): string
-    return b.addDays(b.addMonths(month .. "-01", 1), -1)
+    return brulion.addDays(brulion.addMonths(month .. "-01", 1), -1)
 end
 
 local function monthName(month: string): string
     local y, m = month:match("^(%d+)-(%d+)$")
-    return `{b.monthName(tonumber(m))} {y}`
+    return `{brulion.monthName(tonumber(m))} {y}`
 end
 
 -- The expenses of the daily notes from `from` to `to`, oldest first.
 local function expenses(from: string, to: string)
     local list, seen = {}, {}
     for _, tag in TAGS do
-        for _, block in b.blocks({ tag = tag, from = from, to = to }) do
+        for _, block in brulion.blocks({ tag = tag, from = from, to = to }) do
             local expense = not seen[block.ref] and parse(block.text)
             if expense then
                 seen[block.ref] = true
@@ -127,13 +127,13 @@ local function expenses(from: string, to: string)
 end
 
 local function money(amount: number, unit: string): string
-    return `{b.formatNumber(amount, 2)} {unit}`
+    return `{brulion.formatNumber(amount, 2)} {unit}`
 end
 ```
 
 ## Widok miesiąca
 
-Miesiąc przychodzi w `params` — strzałki to `b.ui.open` z innym miesiącem; z palety jest nim bieżący.
+Miesiąc przychodzi w `params` — strzałki to `brulion.ui.open` z innym miesiącem; z palety jest nim bieżący.
 
 ```luau
 -- "2026-11" when the text is a month of a year Brulion's dates know, else nil.
@@ -148,8 +148,8 @@ local function validMonth(text): string?
     return nil
 end
 
-b.view("miesiac", function(params)
-    local month = validMonth(params.month) or b.today():sub(1, 7)
+brulion.view("miesiac", function(params)
+    local month = validMonth(params.month) or brulion.today():sub(1, 7)
     local first = shiftMonth(month, -5)
     local list = expenses(first .. "-01", lastDay(month))
 
@@ -160,7 +160,7 @@ b.view("miesiac", function(params)
         local key = expense.date:sub(1, 7)
         byMonth[key] = (byMonth[key] or 0) + expense.amount
         if key == month then
-            local folded = b.fold(expense.category)
+            local folded = brulion.fold(expense.category)
             local sum = byCategory[folded]
             if not sum then
                 sum = { name = expense.category, amount = 0, n = 0 }
@@ -177,14 +177,14 @@ b.view("miesiac", function(params)
 
     local previous, following = shiftMonth(month, -1), shiftMonth(month, 1)
     local nodes = {
-        b.ui.heading(t("Wydatki: ", "Expenses: ") .. monthName(month)),
-        b.ui.row({
-            b.ui.open("← " .. monthName(previous), "", { month = previous }),
-            b.ui.open(monthName(following) .. " →", "", { month = following }),
+        brulion.ui.heading(t("Wydatki: ", "Expenses: ") .. monthName(month)),
+        brulion.ui.row({
+            brulion.ui.open("← " .. monthName(previous), "", { month = previous }),
+            brulion.ui.open(monthName(following) .. " →", "", { month = following }),
         }),
     }
     if count == 0 then
-        table.insert(nodes, b.ui.empty(
+        table.insert(nodes, brulion.ui.empty(
             t("Brak wydatków", "No expenses"),
             t("W tym miesiącu nie ma wiersza z tagiem #wydatek.", "No line of this month is tagged #expense.")
         ))
@@ -195,11 +195,11 @@ b.view("miesiac", function(params)
         local rows = {}
         for _, folded in names do
             local sum = byCategory[folded]
-            local share = b.formatNumber(100 * sum.amount / total, 0)
+            local share = brulion.formatNumber(100 * sum.amount / total, 0)
             table.insert(rows, { `{share}%`, sum.name, money(sum.amount, unit), tostring(sum.n) })
         end
-        table.insert(nodes, b.ui.text(t("Razem: ", "Total: ") .. money(total, unit)))
-        table.insert(nodes, b.ui.table(
+        table.insert(nodes, brulion.ui.text(t("Razem: ", "Total: ") .. money(total, unit)))
+        table.insert(nodes, brulion.ui.table(
             { t("Udział", "Share"), t("Kategoria", "Category"), t("Kwota", "Amount"), t("Wpisy", "Entries") },
             rows
         ))
@@ -211,14 +211,14 @@ b.view("miesiac", function(params)
         table.insert(labels, key)
         table.insert(totals, byMonth[key] or 0)
     end
-    table.insert(nodes, b.ui.chart({
+    table.insert(nodes, brulion.ui.chart({
         kind = "bar",
         title = t("Ostatnie pół roku", "The last six months"),
         labels = labels,
         series = { { name = t("Wydatki", "Expenses"), values = totals } },
     }))
-    table.insert(nodes, b.ui.run(t("Dodaj wydatek", "Add an expense"), "dodaj"))
-    return b.ui.column(nodes)
+    table.insert(nodes, brulion.ui.run(t("Dodaj wydatek", "Add an expense"), "dodaj"))
+    return brulion.ui.column(nodes)
 end, nil, { label = t("Wydatki", "Expenses"), icon = "calculator" })
 ```
 
@@ -228,10 +228,10 @@ Kategorie do wyboru to te z ostatnich trzech miesięcy, najczęstsze najpierw.
 
 ```luau
 local function categories(): { string }
-    local today = b.today()
+    local today = brulion.today()
     local counts, names, order = {}, {}, {}
     for _, expense in expenses(shiftMonth(today:sub(1, 7), -2) .. "-01", today) do
-        local folded = b.fold(expense.category)
+        local folded = brulion.fold(expense.category)
         if not counts[folded] then
             counts[folded] = 0
             names[folded] = expense.category
@@ -252,9 +252,9 @@ local function categories(): { string }
     return out
 end
 
-b.command("dodaj", function(ctx)
+brulion.command("dodaj", function(ctx)
     local unit = currency()
-    local form = b.form(t("Nowy wydatek", "A new expense"), {
+    local form = brulion.form(t("Nowy wydatek", "A new expense"), {
         { key = "amount", label = t("Kwota", "Amount"), value = 0, step = 1, unit = unit },
     })
     if form == nil then
@@ -266,22 +266,22 @@ b.command("dodaj", function(ctx)
     local another = t("Inna…", "Another…")
     local options = categories()
     table.insert(options, another)
-    local category = b.choose(t("Kategoria", "Category"), options)
+    local category = brulion.choose(t("Kategoria", "Category"), options)
     if category == nil then
         return nil
     end
     if category == another then
-        category = trim(b.ask(t("Nazwa kategorii", "The category's name")):gsub(":", " "):gsub("%s+", " "))
+        category = trim(brulion.ask(t("Nazwa kategorii", "The category's name")):gsub(":", " "):gsub("%s+", " "))
         if category == "" then
             return nil
         end
     end
-    local note = trim(b.ask(t("Opis (Anuluj: bez opisu)", "A note (Cancel: none)")))
+    local note = trim(brulion.ask(t("Opis (Anuluj: bez opisu)", "A note (Cancel: none)")))
     local line = `- {money(form.amount, unit)} {category}`
     if note ~= "" then
         line ..= `: {note}`
     end
-    b.appendToJournal(b.today(), `{line} #{WRITTEN_TAG}`)
+    brulion.appendToJournal(brulion.today(), `{line} #{WRITTEN_TAG}`)
     return t("Dopisano: ", "Added: ") .. `{money(form.amount, unit)}, {category}`
 end, { label = t("Wydatki: dodaj", "Expenses: add") })
 ```

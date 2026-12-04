@@ -24,7 +24,7 @@ import Brulion
 // tab and Close other tabs (docs/UI.md "Tabs, split view and windows").
 // On a picture attachment (`picture`) the menu's "Markdown source" is the picture bar's "Show as
 // text" / "Show picture" (Ctrl+E there too), and the note mode is not offered (no note to switch).
-// Extensions (docs/UI.md "Extension items in the UI"): their buttons (b.app.contribute("toolbar", …))
+// Extensions (docs/UI.md "Extension items in the UI"): their buttons (brulion.app.contribute("toolbar", …))
 // before More — on phones the first items of More —, their page items (`pageMenu`) in More while a
 // page shows; the "Live" chip (ShellLiveIndicator) after the title while an AI agent or another
 // live client changed the app.
@@ -100,7 +100,7 @@ Rectangle {
     readonly property bool tasksIgnored: onPage && Workspace.propertiesRevision >= 0 && Workspace.tasksIgnored(bar.pagePath)
 
     ShellRouteTitles { id: titles }
-    /// A model is answering (b.ai: the assistant or another extension).
+    /// A model is answering (brulion.ai: the assistant or another extension).
     readonly property bool aiBusy: Workspace.extensions !== null && Workspace.extensions.aiPending > 0
     /// The chat on screen shows what the AI does (its words as they come): the ✨ does not spin —
     /// every frame of it would be the whole window drawn again, the model's processor time.
@@ -416,7 +416,7 @@ Rectangle {
             checked: AppController.sidePanelVisible
             onClicked: AppController.sidePanelVisible = !AppController.sidePanelVisible
         }
-        // The extensions' buttons (b.app.contribute("toolbar", …)); phones: at the top of More.
+        // The extensions' buttons (brulion.app.contribute("toolbar", …)); phones: at the top of More.
         Repeater {
             model: bar.toolbarKey !== "" ? Workspace.extensions.contributions("toolbar", bar.toolbarKey.length) : bar.noRows
             delegate: BIconButton {
@@ -455,7 +455,7 @@ Rectangle {
     /// made again only when they change, not with every other slot's change.
     readonly property string toolbarKey: !Theme.narrow && Workspace.extensions !== null
                                          ? Workspace.extensions.contributionsKey("toolbar", Workspace.extensions.appRevision) : ""
-    /// The text colour of an extension item's `tone` (b.app.contribute): accent, success, danger,
+    /// The text colour of an extension item's `tone` (brulion.app.contribute): accent, success, danger,
     /// warning, info.
     function toneColor(tone: string): color {
         switch (tone) {
@@ -655,7 +655,7 @@ Rectangle {
                 objectName: "aiSettings"
                 text: qsTr("AI settings…")
                 iconName: "settings"
-                onTriggered: AppController.navigate({ view: "settings", section: "extensions" })
+                onTriggered: AppController.navigate({ view: "settings", section: "ai" })
             }
         }
     }
@@ -691,7 +691,7 @@ Rectangle {
             objectName: "topBarMoreMenu"
             sheet: true
 
-            // ---- Phones: the extensions' top bar buttons (b.app.contribute("toolbar", …)) ------
+            // ---- Phones: the extensions' top bar buttons (brulion.app.contribute("toolbar", …)) ------
             ShellContributionItems {
                 id: toolbarItems
                 menu: moreMenu
@@ -963,7 +963,7 @@ Rectangle {
                 iconName: "external-link"
                 onTriggered: Workspace.openInOtherApp(bar.pagePath)
             }
-            // The extensions' items of a page's menu (b.app.contribute("pageMenu", …): ctx.page).
+            // The extensions' items of a page's menu (brulion.app.contribute("pageMenu", …): ctx.page).
             ShellContributionItems {
                 menu: moreMenu
                 after: openInOtherAppItem

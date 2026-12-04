@@ -3,7 +3,7 @@ import QtQuick
 import QtQuick.Layouts
 import Brulion
 
-// ShellShareActions — the extensions' share actions (b.app.contribute("share", …), docs/UI.md
+// ShellShareActions — the extensions' share actions (brulion.app.contribute("share", …), docs/UI.md
 // "Extension items in the UI"): under a "With an extension" label, one button per item (its icon,
 // else "puzzle"; its label), in the items' order. In both share dialogs: "Save to Brulion"
 // (ShellShareDialog: what another app shared) and "Export page" (ContentExportDialog: a page shared

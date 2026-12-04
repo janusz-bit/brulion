@@ -1903,7 +1903,7 @@
 <context>
     <name>SettingsView</name>
     <message numerus="yes">
-        <location filename="../src/app/qml/views/SettingsView.qml" line="5701"/>
+        <location filename="../src/app/qml/views/SettingsView.qml" line="5740"/>
         <source>%n warning(s) or error(s)</source>
         <translation>
             <numerusform>%n warning or error</numerusform>
@@ -1911,7 +1911,7 @@
         </translation>
     </message>
     <message numerus="yes">
-        <location filename="../src/app/qml/views/SettingsView.qml" line="376"/>
+        <location filename="../src/app/qml/views/SettingsView.qml" line="378"/>
         <source>Last check %1: %n reminder(s), the sync failed.</source>
         <translation>
             <numerusform>Last check %1: %n reminder, the sync failed.</numerusform>
@@ -1919,7 +1919,7 @@
         </translation>
     </message>
     <message numerus="yes">
-        <location filename="../src/app/qml/views/SettingsView.qml" line="1942"/>
+        <location filename="../src/app/qml/views/SettingsView.qml" line="1944"/>
         <source>%n command(s)</source>
         <translation>
             <numerusform>%n command</numerusform>
@@ -1927,7 +1927,7 @@
         </translation>
     </message>
     <message numerus="yes">
-        <location filename="../src/app/qml/views/SettingsView.qml" line="1942"/>
+        <location filename="../src/app/qml/views/SettingsView.qml" line="1944"/>
         <source>%n view(s)</source>
         <translation>
             <numerusform>%n view</numerusform>
@@ -1935,7 +1935,7 @@
         </translation>
     </message>
     <message numerus="yes">
-        <location filename="../src/app/qml/views/SettingsView.qml" line="1943"/>
+        <location filename="../src/app/qml/views/SettingsView.qml" line="1945"/>
         <source>%n reaction(s)</source>
         <translation>
             <numerusform>%n reaction</numerusform>
@@ -1943,8 +1943,8 @@
         </translation>
     </message>
     <message numerus="yes">
-        <location filename="../src/app/qml/views/SettingsView.qml" line="1450"/>
-        <location filename="../src/app/qml/views/SettingsView.qml" line="2961"/>
+        <location filename="../src/app/qml/views/SettingsView.qml" line="1452"/>
+        <location filename="../src/app/qml/views/SettingsView.qml" line="2960"/>
         <source>%n word(s), kept in this notebook and synced with it.</source>
         <translation>
             <numerusform>%n word, kept in this notebook and synced with it.</numerusform>
@@ -1952,7 +1952,7 @@
         </translation>
     </message>
     <message numerus="yes">
-        <location filename="../src/app/qml/views/SettingsView.qml" line="4332"/>
+        <location filename="../src/app/qml/views/SettingsView.qml" line="4493"/>
         <source>%n device(s) paired. Another one scans a code.</source>
         <translation>
             <numerusform>%n device paired. Another one scans a code.</numerusform>
@@ -1960,7 +1960,7 @@
         </translation>
     </message>
     <message numerus="yes">
-        <location filename="../src/app/qml/views/SettingsView.qml" line="5143"/>
+        <location filename="../src/app/qml/views/SettingsView.qml" line="3816"/>
         <source>Type check: %n warning(s), %1</source>
         <translation>
             <numerusform>Type check: %n warning, %1</numerusform>
@@ -1968,7 +1968,7 @@
         </translation>
     </message>
     <message numerus="yes">
-        <location filename="../src/app/qml/views/SettingsView.qml" line="378"/>
+        <location filename="../src/app/qml/views/SettingsView.qml" line="380"/>
         <source>Last check %1: %n reminder(s).</source>
         <translation>
             <numerusform>Last check %1: %n reminder.</numerusform>
@@ -3291,7 +3291,7 @@
         </translation>
     </message>
     <message numerus="yes">
-        <location filename="../src/app/shell/workspaceextensions.cpp" line="2555"/>
+        <location filename="../src/app/shell/workspaceextensions.cpp" line="2572"/>
         <source>%1 copied to %2 (%n page(s)).</source>
         <translation>
             <numerusform>%1 copied to %2 (%n page).</numerusform>

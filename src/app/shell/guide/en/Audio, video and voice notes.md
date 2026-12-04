@@ -38,7 +38,7 @@ The recording is an ordinary file in the attachments folder, named by its time: 
 ## Turning speech into text
 Brulion can write down what was said — in Polish, English and many other languages — **on the device**: no sound leaves it, and no account or internet is needed once the model is downloaded. It uses OpenAI's Whisper (MIT licence).
 
-1. Open *Settings → Extensions → Speech* and choose a model:
+1. Open *Settings → AI → Speech* and choose a model:
    - **Small** (252 MB) — Polish heard well enough to edit, a minute of speech in seconds on a computer; the default;
    - **Base** (78 MB) — fast on any device, but rough in Polish;
    - **Large Turbo** (547 MB) — the most accurate, also with names and numbers; slower, on a phone a minute of speech takes a while.

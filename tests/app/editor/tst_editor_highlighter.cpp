@@ -168,7 +168,7 @@ private Q_SLOTS:
         // A ```luau block (CodeBlockView: "code" mode, the block's language): Luau's colours, a
         // long comment carried across lines; another language keeps the plain code colours.
         QTextDocument doc;
-        doc.setPlainText(u"local n = 0 -- licznik\n--[[ długi\nkomentarz ]] b.command(\"x\", f)\n# not a comment"_s);
+        doc.setPlainText(u"local n = 0 -- licznik\n--[[ długi\nkomentarz ]] brulion.command(\"x\", f)\n# not a comment"_s);
         MarkdownHighlighter h;
         h.setMode(u"code"_s);
         h.setLanguage(u"luau"_s);
@@ -180,7 +180,7 @@ private Q_SLOTS:
         QCOMPARE(nameAt(doc, 0, at(doc, 0, u"licznik"_s)), u"luau.comment"_s);
         QCOMPARE(nameAt(doc, 1, 0), u"luau.comment"_s);
         QCOMPARE(nameAt(doc, 2, 0), u"luau.comment"_s); // still inside --[[ … ]]
-        QCOMPARE(nameAt(doc, 2, at(doc, 2, u"b.command"_s)), u"luau.builtin"_s);
+        QCOMPARE(nameAt(doc, 2, at(doc, 2, u"brulion.command"_s)), u"luau.builtin"_s);
         QCOMPARE(nameAt(doc, 2, at(doc, 2, u"command"_s)), u"luau.api"_s);
         QCOMPARE(nameAt(doc, 2, at(doc, 2, u"\"x\""_s)), u"luau.string"_s);
         QCOMPARE(formatAt(doc, 2, at(doc, 2, u"\"x\""_s)).foreground().color(), QColor(u"#445566"_s));

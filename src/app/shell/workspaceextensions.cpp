@@ -451,7 +451,7 @@ bool WorkspaceExtensions::ensureEngine()
     options.now = m_clock;
     options.language = m_language;
     options.uiLanguage = m_language;
-    // b.require takes the code of a page only as this device runs pages: approved, not off.
+    // brulion.require takes the code of a page only as this device runs pages: approved, not off.
     options.moduleAllowed = [this](const QString &path, const QString &hash) -> QString {
         if (!isApproved(hash))
             return u"waits for approval on this device (Settings → Extensions, or Run on its page)"_s;
@@ -467,12 +467,12 @@ bool WorkspaceExtensions::ensureEngine()
         else
             stopTimer(extension);
     };
-    // A setting changed (its dialog, b.setSetting): the extension's macros are computed again.
+    // A setting changed (its dialog, brulion.setSetting): the extension's macros are computed again.
     m_host->onSettingChanged = [this](const QString &extension) {
         if (!m_macros.extensionChanged(extension).isEmpty())
             scheduleMacros();
     };
-    // b.app: the app answers (AppScripting through AppController); the UI items and themes the
+    // brulion.app: the app answers (AppScripting through AppController); the UI items and themes the
     // engine keeps are shown after the call.
     m_host->onApp = [this](const QString &extension, const QString &operation, const QVariantMap &args,
                            QString *error) -> QVariant {
@@ -483,7 +483,7 @@ bool WorkspaceExtensions::ensureEngine()
         return m_appHandler(extension, operation, args, error);
     };
     m_host->onAppChanged = [this](const QString &) { scheduleAppChanged(); };
-    // b.notify: the app's notification center shows it, titled with the extension's name.
+    // brulion.notify: the app's notification center shows it, titled with the extension's name.
     m_host->onNotify = [this](const QString &extension, const extensions::NotifySpec &spec) -> QString {
         if (!m_notifyHandler)
             return u"not available here"_s;
@@ -495,7 +495,7 @@ bool WorkspaceExtensions::ensureEngine()
         qCInfo(lcApp, "extension %s: %s", qUtf8Printable(extension), qUtf8Printable(text));
         m_console->append(u"print"_s, text, extension == kConsole ? QString() : title(extension));
     };
-    // b.aiModel: the model this device's b.ai asks (the assistant gives a small one on the device
+    // brulion.aiModel: the model this device's brulion.ai asks (the assistant gives a small one on the device
     // fewer tools) — of the provider on the network, or the model on the device with its facts.
     m_host->onAiModel = [this]() -> QVariantMap {
         if (m_aiSettings.provider != u"local")
@@ -508,7 +508,7 @@ bool WorkspaceExtensions::ensureEngine()
         return ai::modelInfo(m_aiSettings, model ? &*model : nullptr,
                              model && m_localAi ? m_localAi->contextTokens(*model) : 0);
     };
-    // b.status: the chat shows what its turn does; other calls say nothing that way (yet).
+    // brulion.status: the chat shows what its turn does; other calls say nothing that way (yet).
     m_host->onStatus = [this](const QString &, const QString &text) {
         if (!m_statusChat.isEmpty())
             Q_EMIT chatStatus(m_statusChat, text);
@@ -523,8 +523,8 @@ bool WorkspaceExtensions::ensureEngine()
     }
     m_loadedKeys.clear();
     m_hookFailures.clear();
-    // The catalogs b.data() read (the gym's exercises and instructions: megabytes once parsed) go
-    // while the app is away; the next b.data() reads them again.
+    // The catalogs brulion.data() read (the gym's exercises and instructions: megabytes once parsed) go
+    // while the app is away; the next brulion.data() reads them again.
     if (ui::MemoryPolicy *policy = ui::MemoryPolicy::instance(); policy && !m_dropsData) {
         m_dropsData = true;
         connect(policy, &ui::MemoryPolicy::letGo, this, [this] {
@@ -941,7 +941,7 @@ void WorkspaceExtensions::handleResult(const extensions::Result &r)
         if (ctx.hook) {
             m_engine->cancel(r.call);
             m_calls.remove(r.call);
-            hookResult(ctx, {extensions::Status::Error, {}, u"b.on(\"%1\"): a hook cannot ask a question"_s.arg(ctx.hookEvent)});
+            hookResult(ctx, {extensions::Status::Error, {}, u"brulion.on(\"%1\"): a hook cannot ask a question"_s.arg(ctx.hookEvent)});
             return;
         }
         ask(r.call, ctx.chat, request);
@@ -987,7 +987,7 @@ void WorkspaceExtensions::setLimits(const extensions::Limits &limits)
         m_engine->setLimits(limits);
 }
 
-/// The client of b.ai's requests: the network for the providers there, the app's model runner
+/// The client of brulion.ai's requests: the network for the providers there, the app's model runner
 /// for the model on the device.
 ai::Client *WorkspaceExtensions::aiClient()
 {
@@ -1131,7 +1131,7 @@ bool WorkspaceExtensions::runChat(const QString &path, const QVariantList &messa
                            });
     if (!loaded) {
         if (extension == u"asystent")
-            Q_EMIT chatFailed(path, tr("The AI assistant is off: switch it on in Settings → Extensions → AI."));
+            Q_EMIT chatFailed(path, tr("The AI assistant is off: switch it on in Settings → AI."));
         else
             Q_EMIT chatFailed(
                     path,
@@ -1139,9 +1139,9 @@ bool WorkspaceExtensions::runChat(const QString &path, const QVariantList &messa
                             .arg(partner));
         return false;
     }
-    // (The conversation's own page by its name, as b.read names pages: its tools leave it out.)
+    // (The conversation's own page by its name, as brulion.read names pages: its tools leave it out.)
     const QString conversation = path.endsWith(u".md"_s, Qt::CaseInsensitive) ? path.chopped(3) : path;
-    // ctx.appTools: the app is here (b.app works) and the model is on the network — the built-in
+    // ctx.appTools: the app is here (brulion.app works) and the model is on the network — the built-in
     // assistant then offers its tools for the app itself; never to the model on the device, which
     // gets the tools it was trained on (docs/FINETUNE.md).
     const QVariantMap ctx{{u"page"_s, page},         {u"selection"_s, QString()},
@@ -1209,7 +1209,7 @@ void WorkspaceExtensions::chatResult(const QString &path, const extensions::Resu
         break;
     }
     case extensions::Status::NotFound:
-        Q_EMIT chatFailed(path, tr("The AI assistant is off: switch it on in Settings → Extensions → AI."));
+        Q_EMIT chatFailed(path, tr("The AI assistant is off: switch it on in Settings → AI."));
         break;
     case extensions::Status::Timeout:
         Q_EMIT chatFailed(path, tr("The extension took too long and was stopped."));
@@ -1220,10 +1220,10 @@ void WorkspaceExtensions::chatResult(const QString &path, const extensions::Resu
     default: {
         qCWarning(lcApp, "AI chat: %s", qUtf8Printable(r.error));
         m_console->append(u"error"_s, r.error);
-        // The model's or the provider's own words ("b.ai: no connection: …") without the script's
+        // The model's or the provider's own words ("brulion.ai: no connection: …") without the script's
         // line before them.
         const QString first = r.error.section(u'\n', 0, 0);
-        const qsizetype ai = first.indexOf(u"b.ai: "_s);
+        const qsizetype ai = first.indexOf(u"brulion.ai: "_s);
         Q_EMIT chatFailed(path, ai >= 0 ? tr("AI: %1").arg(first.mid(ai + 6)) : tr("The extension failed: %1").arg(first));
     }
     }
@@ -1345,7 +1345,7 @@ void WorkspaceExtensions::reconcile()
             }
         }
         for (auto it = want.cbegin(); it != want.cend(); ++it) {
-            // Loaded again when its code changed, or a page it requires (b.require) did; one that
+            // Loaded again when its code changed, or a page it requires (brulion.require) did; one that
             // failed to load is tried again whenever extension pages changed (a page it requires
             // may be there now).
             const QString key = loadKey(it.value()) + u'#' + moduleKey(it.key());
@@ -1859,7 +1859,7 @@ QVariantMap WorkspaceExtensions::render(const QString &extension, const QString 
         return {};
     const extensions::Result r = m_engine->render(extension, view, withSettings(extension, params));
     if (r.status == extensions::Status::Suspended) {
-        m_engine->cancel(r.call); // a view never waits (b.ask, b.ai)
+        m_engine->cancel(r.call); // a view never waits (brulion.ask, brulion.ai)
         if (error)
             *error = tr("A view cannot wait for a question or for AI: ask in a command or an action.");
         return {};
@@ -2043,7 +2043,7 @@ void WorkspaceExtensions::consoleResult(const extensions::Result &result, bool t
     if (toast && !shown.isEmpty())
         Q_EMIT message(result.ok() ? u"Luau: "_s + shown.left(300) : tr("Luau: %1").arg(shown.left(300)),
                        result.ok() ? u"info"_s : u"error"_s);
-    // The console may have registered commands, views or hooks (b.command typed in it).
+    // The console may have registered commands, views or hooks (brulion.command typed in it).
     refreshList();
     Q_EMIT commandsChanged();
     Q_EMIT changed();
@@ -2447,6 +2447,16 @@ QVariantList WorkspaceExtensions::settingsOf(const QString &extension) const
                            {u"unit"_s, field.value(u"unit"_s).toString()},
                            {u"options"_s, field.value(u"options"_s).toStringList()},
                            {u"placeholder"_s, field.value(u"placeholder"_s).toString()},
+                           {u"multiline"_s, field.value(u"multiline"_s).toBool()},
+                           {u"secret"_s, field.value(u"secret"_s).toBool()},
+                           {u"hasMin"_s, field.contains(u"min"_s)},
+                           {u"hasMax"_s, field.contains(u"max"_s)},
+                           {u"min"_s, field.value(u"min"_s).toDouble()},
+                           {u"max"_s, field.value(u"max"_s).toDouble()},
+                           {u"command"_s, field.value(u"command"_s).toString()},
+                           {u"buttonText"_s, field.value(u"button"_s).toString()},
+                           {u"icon"_s, field.value(u"icon"_s).toString()},
+                           {u"tone"_s, field.value(u"tone"_s).toString()},
                            {u"currentText"_s, current.toString()},
                            {u"currentNumber"_s, current.toDouble()},
                            {u"currentOn"_s, current.toBool()},
@@ -2476,6 +2486,8 @@ bool WorkspaceExtensions::setSetting(const QString &extension, const QString &ke
         if (field.value(u"key"_s).toString() != key)
             continue;
         const QString kind = field.value(u"kind"_s).toString();
+        if (kind == u"button" || kind == u"heading")
+            return false; // (no value)
         QVariant stored;
         if (kind == u"number") {
             bool ok = value.metaType().id() != QMetaType::QString;
@@ -2488,6 +2500,11 @@ bool WorkspaceExtensions::setSetting(const QString &extension, const QString &ke
             }
             if (!ok || !std::isfinite(number))
                 return false;
+            // (Within its bounds: a value typed past one is that bound.)
+            if (field.contains(u"min"_s))
+                number = std::max(number, field.value(u"min"_s).toDouble());
+            if (field.contains(u"max"_s))
+                number = std::min(number, field.value(u"max"_s).toDouble());
             stored = number == std::floor(number) && std::fabs(number) < 1e15 ? QVariant(qint64(number))
                                                                               : QVariant(number);
         } else if (kind == u"toggle") {

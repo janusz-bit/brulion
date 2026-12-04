@@ -141,7 +141,7 @@ private Q_SLOTS:
         QVERIFY(!f.item->drawable());
     }
 
-    /// A block with a styled tag (b.app.tagStyle): the editor's rows draw its tint
+    /// A block with a styled tag (brulion.app.tagStyle): the editor's rows draw its tint
     /// (BlockPartTagTint), so the day is theirs while a style tints one of its blocks.
     void tintedBlockIsTheEditors()
     {

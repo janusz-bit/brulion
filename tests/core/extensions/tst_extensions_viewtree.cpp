@@ -1,5 +1,5 @@
 // The typed tree of a view (extensions/viewtree.h, docs/EXTENSIONS.md "Views drawn by Atrament"):
-// views written with b.ui as extensions write them, rendered by the engine, parsed into lines and
+// views written with brulion.ui as extensions write them, rendered by the engine, parsed into lines and
 // controls of their own kinds — what both drawers read.
 #include "extensions/engine.h"
 #include "extensions/host.h"
@@ -90,7 +90,7 @@ class TestExtensionsViewTree : public QObject
     // The lines of a view whose render function returns `expression` (Luau, `params` in scope).
     QList<vt::Line> view(const QString &expression, const QVariantMap &params = {})
     {
-        const QString source = u"b.view(\"v\", function(params)\n    return "_s + expression + u"\nend, {})\n"_s;
+        const QString source = u"brulion.view(\"v\", function(params)\n    return "_s + expression + u"\nend, {})\n"_s;
         const Result loaded = engine->load({u"t"_s, source, {}, {}, {}});
         if (!loaded.ok()) {
             qWarning().noquote() << loaded.error;
@@ -115,11 +115,11 @@ private Q_SLOTS:
     {
         // A column's children one under another, a column in a column going on as the outer one;
         // a card's lines stay lines, each with its part of the card; a nil is left out.
-        const QList<vt::Line> lines = view(uR"(b.ui.column({
-            b.ui.heading("Dziś"),
-            b.ui.column({ b.ui.text("pierwsza"), b.ui.text("druga", true) }),
-            b.ui.card({ b.ui.text("góra"), b.ui.divider(), b.ui.text("środek"), b.ui.text("dół") }),
-            b.ui.card({ b.ui.text("sama") }),
+        const QList<vt::Line> lines = view(uR"(brulion.ui.column({
+            brulion.ui.heading("Dziś"),
+            brulion.ui.column({ brulion.ui.text("pierwsza"), brulion.ui.text("druga", true) }),
+            brulion.ui.card({ brulion.ui.text("góra"), brulion.ui.divider(), brulion.ui.text("środek"), brulion.ui.text("dół") }),
+            brulion.ui.card({ brulion.ui.text("sama") }),
             nil,
         }))"_s);
         QCOMPARE(kinds(lines), (QStringList{u"heading"_s, u"text"_s, u"text"_s, u"text"_s, u"divider"_s, u"text"_s,
@@ -138,11 +138,11 @@ private Q_SLOTS:
     void wordsWithTheirLooks()
     {
         const QList<vt::Line> lines = view(uR"({
-            b.ui.text("Seria 5 dni", { icon = "flame", tone = "success" }),
-            b.ui.text("nieznany ton", { tone = "purple" }),
-            b.ui.empty("Nic", "Nie ma zadań.", "inbox"),
-            b.ui.markdown("**Zażółć**", { size = "large", align = "center", muted = true }),
-            b.ui.markdown("zwykły", { size = "huge" }),
+            brulion.ui.text("Seria 5 dni", { icon = "flame", tone = "success" }),
+            brulion.ui.text("nieznany ton", { tone = "purple" }),
+            brulion.ui.empty("Nic", "Nie ma zadań.", "inbox"),
+            brulion.ui.markdown("**Zażółć**", { size = "large", align = "center", muted = true }),
+            brulion.ui.markdown("zwykły", { size = "huge" }),
         })"_s);
         QCOMPARE(kinds(lines), (QStringList{u"text"_s, u"text"_s, u"empty"_s, u"markdown"_s, u"markdown"_s}));
         const auto &text = as<vt::Text>(lines[0]);
@@ -164,13 +164,13 @@ private Q_SLOTS:
     void buttonsAndTheirTargets()
     {
         const QList<vt::Line> lines = view(uR"({
-            b.ui.button("Ocena", "grade", { card = 3 }, { key = " Space ", primary = true, tone = "danger", hint = "4 d", icon = "play" }),
-            b.ui.button("Bez akcji"),
-            b.ui.open("Lista", "lista", { tag = "książki" }),
-            b.ui.open("Wróć", "", {}, { icon = "arrow-left", key = "escape" }),
-            b.ui.run("Zacznij", "start", { icon = "plus" }),
-            b.ui.link("Przysiad", "Siad", 12),
-            b.ui.link("Bez linii"),
+            brulion.ui.button("Ocena", "grade", { card = 3 }, { key = " Space ", primary = true, tone = "danger", hint = "4 d", icon = "play" }),
+            brulion.ui.button("Bez akcji"),
+            brulion.ui.open("Lista", "lista", { tag = "książki" }),
+            brulion.ui.open("Wróć", "", {}, { icon = "arrow-left", key = "escape" }),
+            brulion.ui.run("Zacznij", "start", { icon = "plus" }),
+            brulion.ui.link("Przysiad", "Siad", 12),
+            brulion.ui.link("Bez linii"),
         })"_s);
         QCOMPARE(kinds(lines),
                  (QStringList{u"button"_s, u"button"_s, u"open"_s, u"open"_s, u"run"_s, u"link"_s, u"link"_s}));
@@ -213,7 +213,7 @@ private Q_SLOTS:
     {
         // An item is a view's action, another view, a page at its line or a day's journal — the
         // first of them it names; one without a label or a target is left out.
-        const QList<vt::Line> lines = view(uR"(b.ui.menu({
+        const QList<vt::Line> lines = view(uR"(brulion.ui.menu({
             { label = "Usuń", action = "remove", args = { id = 7 }, icon = "trash" },
             { label = "Inny widok", view = "lista", params = { a = "b" } },
             { label = "Strona", page = "Zadania", line = 5 },
@@ -242,16 +242,16 @@ private Q_SLOTS:
 
     void aRowsControls()
     {
-        const QList<vt::Line> lines = view(uR"(b.ui.row({
-            b.ui.check("skipped", "set", { ref = "a" }, { label = "Czytanie", menu = { { label = "Otwórz", page = "A" } } }),
-            b.ui.check(true, "set"),
-            b.ui.check(false, "set"),
-            b.ui.stepper({ value = 82.5, step = 0, unit = "kg", action = "weight", args = { set = 1 } }),
-            b.ui.text("× 5"),
-            b.ui.heading("nie w rzędzie"),
-            b.ui.row({ b.ui.link("Siad") }),
-            b.ui.column({ b.ui.run("Start", "start") }),
-            b.ui.menu({ { label = "A", action = "a" } }),
+        const QList<vt::Line> lines = view(uR"(brulion.ui.row({
+            brulion.ui.check("skipped", "set", { ref = "a" }, { label = "Czytanie", menu = { { label = "Otwórz", page = "A" } } }),
+            brulion.ui.check(true, "set"),
+            brulion.ui.check(false, "set"),
+            brulion.ui.stepper({ value = 82.5, step = 0, unit = "kg", action = "weight", args = { set = 1 } }),
+            brulion.ui.text("× 5"),
+            brulion.ui.heading("nie w rzędzie"),
+            brulion.ui.row({ brulion.ui.link("Siad") }),
+            brulion.ui.column({ brulion.ui.run("Start", "start") }),
+            brulion.ui.menu({ { label = "A", action = "a" } }),
         }))"_s);
         QCOMPARE(kinds(lines), (QStringList{u"row"_s}));
         const auto &row = as<vt::Row>(lines[0]);
@@ -279,8 +279,8 @@ private Q_SLOTS:
     {
         const QList<vt::Line> lines = view(uR"((function()
             local controls = {}
-            for i = 1, 40 do table.insert(controls, b.ui.text(tostring(i))) end
-            return b.ui.row(controls)
+            for i = 1, 40 do table.insert(controls, brulion.ui.text(tostring(i))) end
+            return brulion.ui.row(controls)
         end)())"_s);
         QCOMPARE(as<vt::Row>(lines.value(0)).controls.size(), vt::kMaxControls);
     }
@@ -290,13 +290,13 @@ private Q_SLOTS:
         // An input, a select, a slider, a date, a toggle or a progress bar alone: a row of one
         // without a card.
         const QList<vt::Line> lines = view(uR"({
-            b.ui.input({ value = "x", placeholder = "Co?", label = "Notatka", action = "note", multiline = true, submit = "Zapisz", keep = true }),
-            b.ui.select({ options = { { label = "Słońce", value = "sun" }, "Deszcz", { value = 3 } }, value = "Deszcz", label = "Pogoda", action = "weather", args = { day = 1 } }),
-            b.ui.slider({ value = 12, min = 2, max = 1, step = -1, unit = "°", label = "Ciepło", action = "level" }),
-            b.ui.date({ value = "2026-11-21", label = "Dzień", action = "day" }),
-            b.ui.toggle(true, "walked", nil, { label = "Spacer" }),
-            b.ui.progress(12, 10, "12 z 10"),
-            b.ui.progress({ value = -3, max = 0, label = "nic", tone = "warning" }),
+            brulion.ui.input({ value = "x", placeholder = "Co?", label = "Notatka", action = "note", multiline = true, submit = "Zapisz", keep = true }),
+            brulion.ui.select({ options = { { label = "Słońce", value = "sun" }, "Deszcz", { value = 3 } }, value = "Deszcz", label = "Pogoda", action = "weather", args = { day = 1 } }),
+            brulion.ui.slider({ value = 12, min = 2, max = 1, step = -1, unit = "°", label = "Ciepło", action = "level" }),
+            brulion.ui.date({ value = "2026-11-21", label = "Dzień", action = "day" }),
+            brulion.ui.toggle(true, "walked", nil, { label = "Spacer" }),
+            brulion.ui.progress(12, 10, "12 z 10"),
+            brulion.ui.progress({ value = -3, max = 0, label = "nic", tone = "warning" }),
         })"_s);
         QCOMPARE(kinds(lines), QStringList(7, u"row"_s));
         QStringList controls;
@@ -378,12 +378,12 @@ private Q_SLOTS:
     void aMonthsDays()
     {
         const QList<vt::Line> lines = view(uR"({
-            b.ui.month({ month = "2026-02", label = "Luty", days = {
+            brulion.ui.month({ month = "2026-02", label = "Luty", days = {
                 ["2026-02-03"] = { state = "done", action = "toggle", args = { d = 3 }, menu = { { label = "Dziennik", journal = "2026-02-03" } } },
                 ["2026-02-04"] = { state = "weird" },
                 ["2026-02-05"] = { state = "skipped" },
             } }),
-            b.ui.month({ month = "luty" }),
+            brulion.ui.month({ month = "luty" }),
         })"_s);
         QCOMPARE(kinds(lines), (QStringList{u"month"_s})); // a month that names no month is left out
         const auto &month = as<vt::Month>(lines[0]);
@@ -405,9 +405,9 @@ private Q_SLOTS:
     void chartsAndTables()
     {
         const QList<vt::Line> lines = view(uR"({
-            b.ui.chart({ kind = "bar", title = "Ciężar", labels = { "pn", "wt", "śr" }, series = { { name = "kg", values = { 80, nil, 82.5 } } } }),
-            b.ui.chart({ labels = { "a", "b" }, series = { { name = "x", values = { 1 } } } }),
-            b.ui.table({ "Ćwiczenie", "Seria", "kg" }, { { "Siad", 5, 100 }, { "Martwy", nil, 140 } }),
+            brulion.ui.chart({ kind = "bar", title = "Ciężar", labels = { "pn", "wt", "śr" }, series = { { name = "kg", values = { 80, nil, 82.5 } } } }),
+            brulion.ui.chart({ labels = { "a", "b" }, series = { { name = "x", values = { 1 } } } }),
+            brulion.ui.table({ "Ćwiczenie", "Seria", "kg" }, { { "Siad", 5, 100 }, { "Martwy", nil, 140 } }),
         })"_s);
         QCOMPARE(kinds(lines), (QStringList{u"chart"_s, u"chart"_s, u"tableHead"_s, u"tableRow"_s, u"tableRow"_s}));
         const auto &bar = as<vt::Chart>(lines[0]);
@@ -429,7 +429,7 @@ private Q_SLOTS:
     {
         // Each cell a level 0 … 4 against its row's largest value (or the map's: scale "all"),
         // its text its own or its number; a row's note keeps every line's column.
-        const QList<vt::Line> rowScale = view(uR"(b.ui.heatmap({ columns = { "1", "2", "3", "4" }, label = "Objętość", rows = {
+        const QList<vt::Line> rowScale = view(uR"(brulion.ui.heatmap({ columns = { "1", "2", "3", "4" }, label = "Objętość", rows = {
             { label = "Nogi", values = { 0, 25, 50, 100 }, note = "100" },
             { label = "Plecy", values = { 2, nil, 1, 0 }, texts = { "dwa" } },
         } }))"_s);
@@ -454,23 +454,23 @@ private Q_SLOTS:
         QCOMPARE(levels(back), (QList<int>{4, 0, 2, 0}));
         QCOMPARE(back.cells[0].text, u"dwa"_s);
 
-        const QList<vt::Line> allScale = view(uR"(b.ui.heatmap({ columns = { "1", "2" }, scale = "all", rows = {
+        const QList<vt::Line> allScale = view(uR"(brulion.ui.heatmap({ columns = { "1", "2" }, scale = "all", rows = {
             { label = "a", values = { 100, 50 } }, { label = "b", values = { 10, 1 } },
         } }))"_s);
         QCOMPARE(levels(as<vt::HeatmapRow>(allScale[2])), (QList<int>{1, 1}));
         QVERIFY(!as<vt::HeatmapHead>(allScale[0]).notes);
         // A heat map without columns is left out.
-        QVERIFY(view(u"b.ui.heatmap({ columns = {}, rows = { { label = \"a\", values = { 1 } } } })"_s).isEmpty());
+        QVERIFY(view(u"brulion.ui.heatmap({ columns = {}, rows = { { label = \"a\", values = { 1 } } } })"_s).isEmpty());
     }
 
     void picturesAndStats()
     {
         // (A web address in a plain literal: moc reads one in a raw string as a comment.)
         const QString web = u"{ src = \" https://example.org/a.png \", alt = \"Pies\", caption = \"Burek\" }"_s;
-        const QList<vt::Line> lines = view(u"{ b.ui.pictures({ \"assets/kot.jpg\", "_s + web + uR"(, { alt = "bez źródła" } }, { label = "Zwierzęta" }),
-            b.ui.pictures({}),
-            b.ui.stats({ { label = "Zrobione", value = 3, tone = "success" }, { label = "Średnio", value = 2.346 }, {}, { value = "dużo" } }),
-            b.ui.stats({}),
+        const QList<vt::Line> lines = view(u"{ brulion.ui.pictures({ \"assets/kot.jpg\", "_s + web + uR"(, { alt = "bez źródła" } }, { label = "Zwierzęta" }),
+            brulion.ui.pictures({}),
+            brulion.ui.stats({ { label = "Zrobione", value = 3, tone = "success" }, { label = "Średnio", value = 2.346 }, {}, { value = "dużo" } }),
+            brulion.ui.stats({}),
         })"_s);
         QCOMPARE(kinds(lines), (QStringList{u"pictures"_s, u"stats"_s}));
         const auto &pictures = as<vt::Pictures>(lines[0]);
@@ -497,23 +497,23 @@ private Q_SLOTS:
         // A header with its line and button (only a button, a run or an open), tabs of the
         // extension's views (none without a label or a view), the extension's timer.
         const QList<vt::Line> lines = view(uR"({
-            b.ui.header("Siłownia", { text = "Treningi w dzienniku", button = b.ui.run("Zacznij trening", "start") }),
-            b.ui.header("Bez przycisku", { button = b.ui.text("nie przycisk") }),
-            b.ui.tabs({
+            brulion.ui.header("Siłownia", { text = "Treningi w dzienniku", button = brulion.ui.run("Zacznij trening", "start") }),
+            brulion.ui.header("Bez przycisku", { button = brulion.ui.text("nie przycisk") }),
+            brulion.ui.tabs({
                 { label = "Dziś", view = "today", icon = "dumbbell" },
                 { label = "Postęp", view = "progress", params = { weeks = 12 }, selected = true },
                 { label = "Bez widoku" },
                 { view = "bez-etykiety" },
             }, { selected = "progress", label = "Widoki siłowni" }),
-            b.ui.tabs({}),
-            b.ui.timer({ stop = "Pomiń" }),
-            b.ui.timer(),
-            b.ui.pager("listopad 2026", {
+            brulion.ui.tabs({}),
+            brulion.ui.timer({ stop = "Pomiń" }),
+            brulion.ui.timer(),
+            brulion.ui.pager("listopad 2026", {
                 previous = { label = "Poprzedni miesiąc", params = { month = "2026-10" } },
                 next = { label = "Następny miesiąc", params = { month = "2026-12" } },
                 reset = { label = "Ten miesiąc", params = {} },
             }),
-            b.ui.pager("sam tytuł", { previous = { label = "bez params" } }),
+            brulion.ui.pager("sam tytuł", { previous = { label = "bez params" } }),
         })"_s);
         QCOMPARE(kinds(lines),
                  (QStringList{u"header"_s, u"header"_s, u"tabs"_s, u"timer"_s, u"timer"_s, u"pager"_s, u"pager"_s}));
@@ -548,8 +548,8 @@ private Q_SLOTS:
     {
         const QList<vt::Line> lines = view(uR"((function()
             local lines = {}
-            for i = 1, 2500 do table.insert(lines, b.ui.text(tostring(i))) end
-            return b.ui.column(lines)
+            for i = 1, 2500 do table.insert(lines, brulion.ui.text(tostring(i))) end
+            return brulion.ui.column(lines)
         end)())"_s);
         QCOMPARE(lines.size(), vt::kMaxLines);
     }

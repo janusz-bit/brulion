@@ -7,7 +7,7 @@
 // (saveToDownloads: MediaStore), every activated() tap and every "Done" tap (reminders 101 and
 // 104 are on tasks: their notifications have the button; takeDoneRequests()). 104 comes due in
 // 200 s, after the script killed the process: its tap waits in the queue for the next start.
-// Timers' ends (scheduleTimer, TimerAlarms.kt — b.timer's notification with the app closed): 201 in
+// Timers' ends (scheduleTimer, TimerAlarms.kt — brulion.timer's notification with the app closed): 201 in
 // 60 s armed before the two scheduleReminders() rounds (which must not drop it), 202 cancelled,
 // one in the past refused, 203 in 240 s, after the script killed the process. A PDF
 // page through Android's PdfRenderer (pdfpages.h: a 1-page PDF written here with a red square, its

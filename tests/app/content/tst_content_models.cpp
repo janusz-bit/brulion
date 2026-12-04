@@ -883,11 +883,11 @@ private Q_SLOTS:
     {
         const QString extension = u"Rozszerzenia/Licznik.md"_s;
         auto ws = open({{extension, u"---\ntags: [rozszerzenie]\n---\n```luau\n"
-                                    "b.macro(\"waga\", function(ctx)\n"
-                                    "    local text = b.read(\"Waga\") or \"\"\n"
-                                    "    return b.ui.heading((text:match(\"(%d+) kg\") or \"?\") .. \" kg\")\n"
+                                    "brulion.macro(\"waga\", function(ctx)\n"
+                                    "    local text = brulion.read(\"Waga\") or \"\"\n"
+                                    "    return brulion.ui.heading((text:match(\"(%d+) kg\") or \"?\") .. \" kg\")\n"
                                     "end)\n"
-                                    "b.macro(\"znaki\", function(ctx) return \"<i>a & b</i>\" end)\n"
+                                    "brulion.macro(\"znaki\", function(ctx) return \"<i>a & b</i>\" end)\n"
                                     "```\n"_s},
                         {u"Waga.md"_s, u"- 82 kg\n"_s},
                         {u"Cel.md"_s, u"- strona celu\n"_s},

@@ -590,7 +590,7 @@ std::optional<QJsonValue> jsonArg(Call &call, const QString &name, bool array)
     return array ? QJsonValue(doc.array()) : QJsonValue(doc.object());
 }
 
-/// A call run to its end: questions answered from `answers` in order, b.ai declined (it would cost
+/// A call run to its end: questions answered from `answers` in order, brulion.ai declined (it would cost
 /// money and needs the app's key) — the script sees an error it can pcall.
 struct Outcome {
     ext::Result result;
@@ -608,7 +608,7 @@ Outcome finish(Sandbox &box, ext::Result r, const QJsonArray &answers)
         const QString kind = q.value(u"kind"_s).toString();
         if (kind == u"ai") {
             ++out.aiRequests;
-            r = box.engine.resume(r.call, QVariantMap{{u"error"_s, u"b.ai does not run in brulion-cli (no model is "
+            r = box.engine.resume(r.call, QVariantMap{{u"error"_s, u"brulion.ai does not run in brulion-cli (no model is "
                                                                    u"asked from the command line): try it in the app"_s}});
             continue;
         }
@@ -645,12 +645,12 @@ Result report(Call &call, Sandbox &box, const Outcome &out, QJsonObject o, const
     o.insert(u"printed"_s, box.printed);
     if (!box.timers.isEmpty())
         o.insert(u"timers"_s, box.timers);
-    // What it would have changed in the app (b.app.navigate, b.app.set …: none runs here).
+    // What it would have changed in the app (brulion.app.navigate, brulion.app.set …: none runs here).
     if (const QVariantList app = box.host->dryApp(); !app.isEmpty())
         o.insert(u"app"_s, QJsonArray::fromVariantList(app));
     if (out.aiRequests > 0) {
         o.insert(u"aiRequests"_s, out.aiRequests);
-        call.warn(u"ai_not_run"_s, tr("b.ai was called: brulion-cli asks no model, the call got an error"));
+        call.warn(u"ai_not_run"_s, tr("brulion.ai was called: brulion-cli asks no model, the call got an error"));
     }
     if (out.waiting) {
         call.warn(u"question_unanswered"_s,
@@ -1034,7 +1034,7 @@ Result extensionDiff(Call &call)
     return call.ok(o, text.join(u'\n') + u'\n');
 }
 
-/// The settings an extension declares (b.settings) with their values on this device; --set
+/// The settings an extension declares (brulion.settings) with their values on this device; --set
 /// key=value changes one, --reset puts them all back. The extension's code is loaded in a sandbox
 /// to know them (its writes only computed); the values go into the notebook's device state as the
 /// app keeps them.
@@ -1133,7 +1133,7 @@ Result extensionSettings(Call &call)
     o.insert(u"settings"_s, list);
     o.insert(u"changed"_s, changed);
     if (fields.isEmpty())
-        call.warn(u"no_settings"_s, tr("The extension declares no settings (b.settings)"));
+        call.warn(u"no_settings"_s, tr("The extension declares no settings (brulion.settings)"));
     return call.ok(o, text.isEmpty() ? QString() : text.join(u'\n') + u'\n');
 }
 
@@ -1209,8 +1209,8 @@ void addExtensionCommands(QList<Command> &out)
     const Arg answers = option(
             u"answers"_s, ArgType::String,
             QT_TRANSLATE_NOOP("brulion::cli",
-                              "Answers to its questions in order, a JSON list: text for b.ask and b.choose, an "
-                              "object for b.form, null to cancel"));
+                              "Answers to its questions in order, a JSON list: text for brulion.ask and brulion.choose, an "
+                              "object for brulion.form, null to cancel"));
     Command c = make(
             u"extension.docs"_s,
             QT_TRANSLATE_NOOP("brulion::cli", "The reference for writing extensions (Luau, the b API, recipes)"),
@@ -1286,7 +1286,7 @@ void addExtensionCommands(QList<Command> &out)
              answers},
             QT_TRANSLATE_NOOP("brulion::cli",
                               "A fresh engine each run, as the app's limits (2 s a call). Writes go to `writes` as "
-                              "diffs, and later reads of the run see them; b.ai gets an error. Exit 6 when it "
+                              "diffs, and later reads of the run see them; brulion.ai gets an error. Exit 6 when it "
                               "fails.")));
     out.append(make(
             u"extension.eval"_s,
@@ -1294,8 +1294,8 @@ void addExtensionCommands(QList<Command> &out)
             extensionEval,
             {stdinable(positional(u"code"_s, ArgType::Text,
                                   QT_TRANSLATE_NOOP("brulion::cli",
-                                                    "Luau: an expression gives its value (b.today(), "
-                                                    "#b.pages()), statements run"),
+                                                    "Luau: an expression gives its value (brulion.today(), "
+                                                    "#brulion.pages()), statements run"),
                                   true, true)),
              option(u"extension"_s, ArgType::String,
                     QT_TRANSLATE_NOOP("brulion::cli", "Run it inside this extension, after loading it (its globals)")),
@@ -1341,7 +1341,7 @@ void addExtensionCommands(QList<Command> &out)
                               "What the app's \"Read and run\" shows: the lines added and removed since the "
                               "approval (all of them when nothing was approved here). Approves nothing.")));
     c = make(u"extension.settings"_s,
-             QT_TRANSLATE_NOOP("brulion::cli", "An extension's settings (b.settings) and their values on this device"),
+             QT_TRANSLATE_NOOP("brulion::cli", "An extension's settings (brulion.settings) and their values on this device"),
              extensionSettings,
              {name,
               option(u"set"_s, ArgType::String, QT_TRANSLATE_NOOP("brulion::cli", "Change one: key=value (rest=90)")),

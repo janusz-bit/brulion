@@ -5,7 +5,7 @@ import Brulion
 // HabitsView — route "habits" ({month?, open?}, docs/UI.md "Habits"): the built-in habits extension
 // (src/core/extensions/builtin/nawyki.luau, docs/SYNTAX.md §5 "Habits") through its view "month",
 // drawn by ShellExtensionView (place "page"): the view's header — "Add habit" — and the month's
-// pager (b.ui.header, b.ui.pager), a summary of today, then a card per habit — today's check (a
+// pager (brulion.ui.header, brulion.ui.pager), a summary of today, then a card per habit — today's check (a
 // tap ticks it, again opens it; a right-click or a long press: done / skipped / no check), its
 // name, its schedule, the "⋯" menu, the streaks and the month grid, whose past days are ticked the
 // same way. Every check is written into the day's journal by the extension's action "set" (a task

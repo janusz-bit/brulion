@@ -4,9 +4,9 @@ import QtQuick.Layouts
 import Brulion
 
 // ConsoleView — route "console" (docs/UI.md "Extensions"): the Luau console. A line of Luau runs
-// in an environment of its own with the notebook's API (`b`, docs/EXTENSIONS.md): an expression
-// shows its value ("b.today()", "#b.pages({ tag = "projekt" })"), statements run, globals stay
-// for the next line (a REPL, Emacs' ielm). Below the input come print() and b.log of every
+// in an environment of its own with the notebook's API (`brulion`, docs/EXTENSIONS.md): an expression
+// shows its value ("brulion.today()", "#brulion.pages({ tag = "projekt" })"), statements run, globals stay
+// for the next line (a REPL, Emacs' ielm). Below the input come print() and brulion.log of every
 // extension and their errors (Emacs' *Messages*), and "Run Luau block" (a ```luau block of a
 // page). Up / Down go through what was typed; Copy and Clear.
 //
@@ -162,7 +162,7 @@ FocusScope {
                 variant: "muted"
                 horizontalAlignment: Text.AlignHCenter
                 wrapMode: Text.Wrap
-                text: qsTr("Type Luau below and press Enter, for example:\nb.today()\n#b.pages({})\nb.blocks({ tag = \"projekt\" })\nprint() of your extensions shows up here too.")
+                text: qsTr("Type Luau below and press Enter, for example:\nbrulion.today()\n#brulion.pages({})\nbrulion.blocks({ tag = \"projekt\" })\nprint() of your extensions shows up here too.")
             }
         }
 
@@ -174,7 +174,7 @@ FocusScope {
                 objectName: "consoleInput"
                 Layout.fillWidth: true
                 font.family: Theme.fontMono
-                placeholderText: qsTr("Luau, e.g. b.today()")
+                placeholderText: qsTr("Luau, e.g. brulion.today()")
                 inputMethodHints: Qt.ImhNoAutoUppercase | Qt.ImhNoPredictiveText
                 onAccepted: root.run()
                 Keys.onUpPressed: (event) => {

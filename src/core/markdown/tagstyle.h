@@ -1,4 +1,4 @@
-// Styles of blocks by tag (an extension's b.app.tagStyle, docs/EXTENSIONS.md "Styles of blocks by
+// Styles of blocks by tag (an extension's brulion.app.tagStyle, docs/EXTENSIONS.md "Styles of blocks by
 // tag"): which style a block gets from its tags — one decision for the editor's rows
 // (BlockListModel) and the exports (io's HTML renderer, and through it PDF and DOCX).
 //

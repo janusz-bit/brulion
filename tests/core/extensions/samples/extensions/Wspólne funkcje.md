@@ -1,11 +1,11 @@
 ---
 tags: [rozszerzenie]
-opis: Funkcje, których używa kilka rozszerzeń tego notatnika — każde bierze je przez b.require("Wspólne funkcje").
+opis: Funkcje, których używa kilka rozszerzeń tego notatnika — każde bierze je przez brulion.require("Wspólne funkcje").
 ---
 # Wspólne funkcje
 
 Ta strona nie dodaje poleceń ani widoków: jej kod kończy się przez `return M` — tabelę funkcji —, a
-rozszerzenia, które ich potrzebują, biorą ją przez `b.require("Wspólne funkcje")`, zamiast nosić
+rozszerzenia, które ich potrzebują, biorą ją przez `brulion.require("Wspólne funkcje")`, zamiast nosić
 każde własną kopię. Każde rozszerzenie dostaje własny egzemplarz tych funkcji i wykonuje je ze
 swoimi uprawnieniami: ta strona sama nie potrzebuje żadnych. Gdy się zmieni, rozszerzenia, które
 jej używają, wczytują się od nowa; zmieniona gdzie indziej czeka na zatwierdzenie jak każdy kod — a

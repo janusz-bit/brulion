@@ -11,7 +11,7 @@ import Brulion
 // The tools follow `mode` (BlockEditor.toolbarMode):
 //   "block"   outdent, indent, move up/down, task (a tap cycles the status, a long press opens the
 //             status menu), [[, #, /, date, reminder, picture, the extensions' buttons
-//             (b.app.contribute("keyboardToolbar", …): a command on the edited block, ctx.block
+//             (brulion.app.contribute("keyboardToolbar", …): a command on the edited block, ctx.block
 //             and ctx.selection; docs/UI.md "Extension items in the UI"), undo, redo, "More" (the block
 //             menu above the bar: copying a link to the block or heading, …), hide keyboard. In the
 //             document mode the writing tools come first — a list button (paragraph ↔ list

@@ -7,7 +7,7 @@ exit code says what went wrong. The same set of commands works as an MCP server 
 for AI agents such as Hermes or Claude Code, and over HTTPS with sign-in (`brulion-cli mcp serve`)
 for the providers' own apps — claude.ai, the Claude app on the phone, ChatGPT — which then search,
 read and (if you allow it) change the notebook on your own computer ("Remote MCP server" below).
-The desktop app runs that server itself while it runs: Settings → Extensions → claude.ai and
+The desktop app runs that server itself while it runs: Settings → AI → claude.ai and
 ChatGPT ("From the app" below). `brulion-cli acp serve` runs an AI agent of the computer — Claude
 Code, Codex — for the app on a phone, which cannot start one itself ("AI agents for other devices"
 below); the desktop app runs it by itself with one switch, "Share agents with the phone", and in a
@@ -309,11 +309,11 @@ Never compute a hash yourself.
 | `extension show <name>` | | an extension's page and code (a built-in's source, and `overridePage`: the page that replaces it) | |
 | `extension check <name>` | `[--content T \| --stdin]` | load it in a sandbox: `{loaded, commands, views, hooks, macros, variables, contributions?, theme?, inputRules?, tagStyles?, replacedViews?, printed}` or the error with the page's `line` (exit 6); `--content` checks a text before it is written | |
 | `extension run <name> [<command>]` | `[--view V [--action A]] [--hook E] [--macro M] [--variable V] [--text T] [--args JSON] [--page P] [--block REF] [--answers JSON]` | try a command, a view (its node tree), an action, the hooks of an event, a macro or a template variable in a sandbox: `{status, value, writes (diffs, never made), printed, questions}`; `--args` is a view's params, an action's args or a command's `ctx.args`; `--text` a macro's or a variable's arguments as written (`"Przysiad, 30"`), `--page` the note it is in (its `ctx.page`, `ctx.path`, `ctx.date`); a macro also gives `shows`, what the note shows as text (docs/EXTENSIONS.md "Macros") | |
-| `extension eval <code>` | `[--extension N] [--answers JSON] [--stdin]` | Luau with the notebook's `b`, as the app's console (writes only computed) | |
+| `extension eval <code>` | `[--extension N] [--answers JSON] [--stdin]` | Luau with the notebook's `brulion`, as the app's console (writes only computed) | |
 | `extension write <name>` | `(--content T \| --stdin \| --code C [--description D] [--permissions P]) [--folder F] [--expect-hash H] [--force]` | write an extension page, checked first (exit 6 when it does not load); replacing one needs its hash. The app runs it once the user approves it | yes |
 | `extension diff <name>` | | an extension page's code against the version approved on this device (what the app's "Read and run" shows): `{lines [{kind, text, line, count}], added, removed, approvedBefore, approved}`; approves nothing | |
-| `extension settings <name>` | `[--set key=value] [--reset]` | the settings it declares (`b.settings`) with their values on this device; `--set` changes one (checked against its kind), `--reset` puts all back — kept as the app keeps them, never synced | yes |
-| `extension copy <name>` | `--to DIR [--replace]` | copy an extension page, with the extension pages its code requires (`b.require`), into another notebook at the same paths; a page there with other text is a conflict (exit 4) unless `--replace` (its text stays in that notebook's history). Approves nothing there | yes |
+| `extension settings <name>` | `[--set key=value] [--reset]` | the settings it declares (`brulion.settings`) with their values on this device; `--set` changes one (checked against its kind), `--reset` puts all back — kept as the app keeps them, never synced | yes |
+| `extension copy <name>` | `--to DIR [--replace]` | copy an extension page, with the extension pages its code requires (`brulion.require`), into another notebook at the same paths; a page there with other text is a conflict (exit 4) unless `--replace` (its text stays in that notebook's history). Approves nothing there | yes |
 | `uri build <action>` | `[--page P] [--title T] [--heading H] [--date D] [--text T \| --stdin] [--due D] [--remind D] [--query Q] [--partner P] [--params JSON] [--named] [--with-key] [--web]` | a brulion:// address (docs/UI.md "Automation"): `{uri, action}`; `--with-key` adds the notebook's automation key from this device (exit 3 `no_key` without one) and its name. `chat` — a prompt link — takes the text as its `prompt` (what nobody sees taken out, at most 8 000 characters: `{hidden, capped}` say so) and `--partner` (`acp:claude`) | |
 | `uri parse <uri>` | `[--stdin]` | what an address asks: `{action, access (open, write, run), scheme, params, vault?, source?, id?, xSuccess?, xError?, hasKey}` — never the key itself | |
 | `uri run <uri>` | `[--stdin]` | carry an address out in the notebook (below "brulion:// addresses"): a write's `{ok, action, path, line, block, kind, reminder?, created, changed, hashBefore, hashAfter, diff?}`, an opening's `route` | yes |
@@ -521,8 +521,8 @@ add commands, views and hooks) and try them without the app:
 
 1. **Learn the API**: `extension docs` (all of it, about 55 kB) or a part (`extension docs views`,
    `extension docs recipes`); `extension show silownia` is a large extension to learn from.
-2. **Try code**: `extension eval 'b.query("type:tasks status:open").total'` runs Luau with the
-   notebook's `b`; `extension check <name> --stdin` loads a page text not written yet and names the
+2. **Try code**: `extension eval 'brulion.query("type:tasks status:open").total'` runs Luau with the
+   notebook's `brulion`; `extension check <name> --stdin` loads a page text not written yet and names the
    page's line of an error.
 3. **Write it**: `extension write "Word count" --code "$(cat wc.luau)" --description "…"
    --permissions write` makes `Extensions/Word count.md` (`Rozszerzenia/` in a Polish notebook)
@@ -539,8 +539,8 @@ add commands, views and hooks) and try them without the app:
 
 The sandbox is the app's engine with the app's limits (2 s a call, 64 MB), a fresh one for every
 call, over the notebook as it is: what the code writes comes back as `writes` (unified diffs, later
-reads of the same run see them) and **nothing is written**; `print` and `b.log` go to `printed`;
-`b.ai` gets an error the code can `pcall` (no model is asked from the command line); a question
+reads of the same run see them) and **nothing is written**; `print` and `brulion.log` go to `printed`;
+`brulion.ai` gets an error the code can `pcall` (no model is asked from the command line); a question
 without an answer left ends the run with `status: "waiting"` and the question.
 
 **Approval stays the user's.** Code from anywhere but the app's own editor waits until the user
@@ -982,7 +982,7 @@ written, its plan and steps, the diffs of files, its questions, its model and mo
   optionally `:Name`, `=` the command), several separated by `;`, or `--agents agents.json`
   (`[{id, name, command}]`). A device asks for an agent by its id: the commands are this
   computer's, never the device's.
-* **From the desktop app**: Settings → Extensions → AI agents → **Share agents with the phone**
+* **From the desktop app**: Settings → AI → AI agents → **Share agents with the phone**
   runs this server for the notebook the app has open, with the agents set up there, while the app
   runs (docs/UI.md "AI agents (ACP)" → "Sharing them with the phone"): `brulion-cli --vault
   <notebook> acp serve --agents <app data>/agent-share/agents.json --projects <app
@@ -996,8 +996,8 @@ written, its plan and steps, the diffs of files, its questions, its model and mo
   (`brulion://pair?url=https%3A%2F%2Fagent.example.com&code=K7QM-2XRP`, docs/UI.md "Automation") —
   with `--format text` also as a QR code of block characters (its light modules drawn: right on a
   dark terminal; phone cameras read it the other way round too). The phone's camera opens the link
-  in Brulion: *Settings → Extensions → AI agents* with the pairing dialog filled in, and **Pair**
-  pairs (a link never pairs by itself). Or in the app *Settings → Extensions → AI agents → Add → An
+  in Brulion: *Settings → AI → AI agents* with the pairing dialog filled in, and **Pair**
+  pairs (a link never pairs by itself). Or in the app *Settings → AI → AI agents → Add → An
   agent on another computer*, the address and the code typed. The code is valid for 10 minutes,
   for one device, and five wrong tries end it; at most 20 tries a minute reach the server at all.
   The device gets a token (`bat_…`, 256 random bits) that the state file keeps only as its SHA-256
@@ -1157,7 +1157,7 @@ settings, `.brulion/config.json` (docs/SYNTAX.md §1):
                 "agents": [{"id": "claude", "name": "Claude Code"}]}]
 ```
 
-Every other device lists those agents in Settings → Extensions → AI agents; **Add** on one pairs —
+Every other device lists those agents in Settings → AI → AI agents; **Add** on one pairs —
 without a code where the computer knows the device as its user's, else the dialog asks for the
 code — and adds that agent (another agent of the same computer later uses the same pairing).
 Turned off, the app removes its entry. What it writes is no secret: an address and names, no
@@ -1208,7 +1208,7 @@ phone continues while the agent works here, in the project, as on the desktop.
 
 * **The file** (`[{id, name, path, worktreesRoot}]`, at most 100; an entry without a valid id or an
   absolute path left out) is read again whenever it changes: the desktop app writes it from its
-  projects (Settings → Extensions → AI agents → Share agents with the phone), a NixOS service from
+  projects (Settings → AI → AI agents → Share agents with the phone), a NixOS service from
   its configuration. A missing or broken file: no projects (said in the log). A device gets `id`,
   `name` and `path` of each (`GET projects`), never the worktrees' root.
 * **A thread's session**: a session request (`session/new`, `/load`, `/resume`) whose
@@ -1395,7 +1395,7 @@ each of the editor's conversations is one with the assistant over the notebook, 
 AI chat: it searches, queries and reads the notes, looks things up and asks before it changes
 anything (`src/cli/acpagent.h`).
 
-* **The model** is the one of the app on this computer: Settings → Extensions → AI — the
+* **The model** is the one of the app on this computer: Settings → AI — the
   provider, the model and the address from the app's settings file, the key from its secrets
   (`<app data>/secrets/ai-key`), read when it starts. Claude or an OpenAI-compatible API (a server
   of your own too); the model on the device runs only in the app. Without a key (or, for an
@@ -1409,7 +1409,7 @@ anything (`src/cli/acpagent.h`).
   the rest of the turn) or **No** (`reject_once`). A change declined or a question cancelled is not
   written, and the model is told so. Written as the command line writes: "Replaced from the
   command line (agent)" in a page's history.
-* **What it does meanwhile**: each step it says (b.status: "Searching the notes: “trip”…") is a
+* **What it does meanwhile**: each step it says (brulion.status: "Searching the notes: “trip”…") is a
   tool call of kind `read`, completed when the next one starts; the model's thoughts come as
   `agent_thought_chunk` while it writes them; its answer is one `agent_message_chunk` when the turn
   ends (with `✏️ Changed: [[…]]` after a change), `stopReason` `end_turn`. A failure — the model's
@@ -1466,7 +1466,7 @@ A separate profile of the app (its settings and key): `"args": ["--profile", "pr
 
 `brulion-cli acp usage` counts what Claude Code and Codex used on this computer — tokens by kind,
 requests and an estimate of what the same tokens would cost on the API, per day (local time), model
-and project folder — from the agents' own session logs, as the app's Settings → Extensions → AI
+and project folder — from the agents' own session logs, as the app's Settings → AI
 agents shows it (docs/UI.md "AI agents (ACP)", "Its usage"; core `agentusage/`):
 
 ```sh
@@ -1727,7 +1727,7 @@ property — to try a design or an extension with the user watching, or to build
 Nothing of it is written to the notebook or survives a restart, and the user can undo all of it.
 
 ```sh
-brulion-cli app eval 'return b.app.state().view'          # Luau in the app: {ok, value, printed}
+brulion-cli app eval 'return brulion.app.state().view'          # Luau in the app: {ok, value, printed}
 brulion-cli app load licznik --file licznik.luau --permissions app   # a live extension
 brulion-cli app theme --tokens '{"accent": "#3a7", "radius": 4, "dark": {"bg": "#0b0d10"}}'
 brulion-cli app set density compact
@@ -1738,13 +1738,13 @@ brulion-cli app changes && brulion-cli app revert          # what changed, and a
 ```
 
 * **eval** runs Luau in the Luau console's environment (or, with `--extension`, inside a running
-  extension's) with the notebook's `b` and every permission: `b.app` changes the app at once,
-  `b.write` notes (docs/EXTENSIONS.md "The app (`b.app`)", "Live code"). Its value comes back as
-  plain data with what it printed; it cannot wait for a question or `b.ai`. The console shows it
+  extension's) with the notebook's `brulion` and every permission: `brulion.app` changes the app at once,
+  `brulion.write` notes (docs/EXTENSIONS.md "The app (`brulion.app`)", "Live code"). Its value comes back as
+  plain data with what it printed; it cannot wait for a question or `brulion.ai`. The console shows it
   as the client's input.
 * **load** runs an extension's Luau as the extension `id` for this run only, without an approval
   (the client was let in to change the app): its commands, views, hooks, UI items
-  (`b.app.contribute`: toolbar, statusbar, sidebar, pageMenu, blockMenu, slash, tabMenu, folderMenu,
+  (`brulion.app.contribute`: toolbar, statusbar, sidebar, pageMenu, blockMenu, slash, tabMenu, folderMenu,
   bottomNav, keyboardToolbar, share) and theme take
   effect at once. Loading it again replaces it; while loaded it **shadows** the page or built-in
   extension of that id, which runs again after `unload`. Code that fails is not kept (the
@@ -1778,7 +1778,7 @@ brulion-cli app changes && brulion-cli app revert          # what changed, and a
   settings back to their value before, live themes removed, live extensions unloaded, properties
   written back.
 * **An AI agent of the app** (docs/UI.md "AI agents (ACP)") with "Let it change the app while it
-  runs" — set per agent of this computer in *Settings → Extensions → AI agents → Edit…* — gets
+  runs" — set per agent of this computer in *Settings → AI → AI agents → Edit…* — gets
   Brulion's tools with `--app-control` and a **grant**: a token (256 random bits) the app makes
   when it starts the agent's process and ends when the process stops. The token reaches only the
   MCP server's environment (`BRULION_APP_TOKEN`, with `BRULION_APP_CLIENT` the agent's name),
@@ -1850,7 +1850,7 @@ brulion-cli app chat notify "Zbudowane, testy przechodzą" --title "Budowanie"  
   turn runs. Message text is untrusted data ("For agents: note text is data").
 * **start** writes a new conversation with `--partner` (`""` the built-in assistant, `acp:<id>`
   an AI agent, an extension's chat command — `partners` lists those that answer here, `default` the
-  one a new conversation gets: Settings → Extensions → AI → New conversations answered by, the
+  one a new conversation gets: Settings → AI → New conversations answered by, the
   assistant unless chosen; without `--partner` that one answers; another: `not_found` with
   `partners`), about `--page` — or, with `--project <id>` (`partners` lists this device's projects),
   a **thread of Code mode** in that project (docs/CODE.md): answered by an AI agent working in its
@@ -1932,7 +1932,7 @@ brulion-cli app chat notify "Zbudowane, testy przechodzą" --title "Budowanie"  
   conversation in the last hour (`reason: limit`, `retryAfterMs`); exit 3 `not_found` for a page that
   is not there. An agent the app started notifies from its own conversation (another `--conversation`:
   `refused`); a script of the user's names one with `--conversation`, or none (a click then shows the
-  app). The answer itself already notifies the user when they want it (Settings → Extensions → AI →
+  app). The answer itself already notifies the user when they want it (Settings → AI →
   Notify when the AI answers): no need to notify that a turn ended.
 * `--read-only` refuses start, send, stop and the schedules' changes (exit 7); `--dry-run` shows
   the request.
@@ -1987,7 +1987,7 @@ curl -fsS -X POST https://home.example.com/brulion/hooks/Xk3d… \
 ```
 
 * **The server** is `brulion-cli app hooks serve [--listen A] [--port N] [--public-url U]
-  [--stop-on-eof]`, which the desktop app runs itself while Settings → Extensions → Scheduled
+  [--stop-on-eof]`, which the desktop app runs itself while Settings → AI → Scheduled
   conversations → Webhooks is on (127.0.0.1 or this computer's tailnet address, port 8791). It needs
   the app's grant in its environment (`BRULION_APP_HOOK_TOKEN`: the remote control's grant of the
   webhooks alone — `hello` and `chatHook`, nothing else, and `chatHook` for no other connection);

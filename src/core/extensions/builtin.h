@@ -4,8 +4,8 @@
 //
 //   for (const BuiltinExtension &b : builtinExtensions()) engine.load(b.extension);
 //
-// silownia — the gym (docs/SYNTAX.md §5 "Gym"): silownia.luau + exercises.json (b.data("exercises")).
-// asystent — the AI assistant (docs/EXTENSIONS.md "AI"): asystent.luau, b.ai about the page on screen.
+// silownia — the gym (docs/SYNTAX.md §5 "Gym"): silownia.luau + exercises.json (brulion.data("exercises")).
+// asystent — the AI assistant (docs/EXTENSIONS.md "AI"): asystent.luau, brulion.ai about the page on screen.
 // nawyki   — the habits (docs/SYNTAX.md §5 "Habits"): nawyki.luau — the month view, checks written
 //            into daily notes, and the commands `brulion-cli habit …` runs (list, set, schedule).
 // fiszki   — the flashcards (docs/SYNTAX.md "Flashcards"): fiszki.luau — cards of the Obsidian

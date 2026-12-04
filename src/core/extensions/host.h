@@ -1,5 +1,5 @@
 #pragma once
-// What an extension may ask of Brulion (the `b` API's functions that need the notebook or the
+// What an extension may ask of Brulion (the `brulion` API's functions that need the notebook or the
 // device): the app implements it over its Workspace, tests over a fake, the engine (engine.h)
 // calls it. Every function is called on the engine's thread, inside an extension's call; writes
 // return an error message ("" = done) that the extension sees as a script error.
@@ -32,7 +32,7 @@ struct BlockQuery
     QStringList props;
 };
 
-/// b.pages: the pages whose own tags have `tag` ("" = any) and, when `props` is not empty, whose
+/// brulion.pages: the pages whose own tags have `tag` ("" = any) and, when `props` is not empty, whose
 /// page properties (frontmatter or leading `key:: value` lines) have one of these keys.
 struct PageQuery
 {
@@ -43,7 +43,7 @@ struct PageQuery
     bool paths = false;
 };
 
-/// b.require: the code of an extension page another extension uses (docs/EXTENSIONS.md "Shared
+/// brulion.require: the code of an extension page another extension uses (docs/EXTENSIONS.md "Shared
 /// code"), or why there is none (`error`).
 struct ModuleSource {
     QString id;     ///< the page's extension id ("wspolne-funkcje")
@@ -54,21 +54,21 @@ struct ModuleSource {
     QString error;  ///< "" or why it cannot be used ("waits for approval on this device")
 };
 
-/// b.timer: an extension's own timer (one per extension: a new one replaces it).
+/// brulion.timer: an extension's own timer (one per extension: a new one replaces it).
 struct TimerSpec {
     int seconds = 0; ///< 1 … 86 400
     QString label;   ///< what it times ("Herbata"), at most 100 characters; "" = the app's word
     QString message; ///< what its end says ("Herbata gotowa."), at most 300 characters; "" = the app's
 };
 
-/// b.notify: a notification an extension shows the user (the app cleans and limits it further).
+/// brulion.notify: a notification an extension shows the user (the app cleans and limits it further).
 struct NotifySpec {
     QString title; ///< what it is about, one line of at most 80 characters; "" = none given
     QString text;  ///< what it says, trimmed, never empty; at most 1000 characters
     QString page;  ///< "" or the page a tap on it opens, as a link names it
 };
 
-/// Where b.insertBlock puts new lines (blockedit.h Placement).
+/// Where brulion.insertBlock puts new lines (blockedit.h Placement).
 enum class InsertAt { Before, After, Child };
 
 class Host
@@ -110,7 +110,7 @@ public:
     /// A number that changes whenever the notes change (the index's version and the host's own
     /// writes): a script may keep what it computed until it differs.
     virtual qint64 revision() { return 0; }
-    /// b.checkExtension: `content` loaded as the extension page `page` would be, in a sandbox of its
+    /// brulion.checkExtension: `content` loaded as the extension page `page` would be, in a sandbox of its
     /// own (sandbox.h: {ok, error, line, commands, views, hooks, …}). A host without a notebook
     /// cannot: the default says so.
     virtual QVariantMap checkExtension(const QString &page, const QString &content)
@@ -119,8 +119,8 @@ public:
         Q_UNUSED(content);
         return {{QStringLiteral("ok"), false}, {QStringLiteral("error"), QStringLiteral("extensions cannot be checked here")}};
     }
-    /// b.require: the extension page `name` (a page name as in a link) whose code `requester` runs
-    /// in an environment of its own, with the requester's `b` — its permissions, never the page's.
+    /// brulion.require: the extension page `name` (a page name as in a link) whose code `requester` runs
+    /// in an environment of its own, with the requester's `brulion` — its permissions, never the page's.
     /// Only an extension page, and only one this device lets run (approved, not switched off).
     virtual ModuleSource module(const QString &requester, const QString &name)
     {
@@ -130,7 +130,7 @@ public:
         return none;
     }
 
-    // An extension's own settings (b.settings, b.setting, b.setSetting): its values on this
+    // An extension's own settings (brulion.settings, brulion.setting, brulion.setSetting): its values on this
     // device, by key — booleans, numbers, texts. The default keeps nothing.
     virtual QVariantMap settings(const QString &extension)
     {
@@ -219,7 +219,7 @@ public:
         return {};
     }
 
-    // Lines as written (b.lines, b.replaceLine, b.insertLine, b.removeLine: flashcards' scheduling
+    // Lines as written (brulion.lines, brulion.replaceLine, brulion.insertLine, brulion.removeLine: flashcards' scheduling
     // comments, any line that is no block's first line)
     /// The page's lines as written, without their line endings: {text, ref} each, ref naming that
     /// line as a block's ref does (stale after a change). nullopt for a page that does not exist.
@@ -266,14 +266,14 @@ public:
     virtual QString language() = 0; ///< the notebook's language for written text: "pl" | "en"
     virtual QString uiLanguage() = 0; ///< the app's interface language: "pl" | "en"
     virtual void timer(const QString &extension, int seconds, const QString &label) = 0;
-    /// b.timer with what its end says; the default is timer() (a host that shows no message).
+    /// brulion.timer with what its end says; the default is timer() (a host that shows no message).
     virtual void startTimer(const QString &extension, const TimerSpec &spec)
     {
         timer(extension, spec.seconds, spec.label);
     }
-    /// b.stopTimer: the extension's timer ends without a word.
+    /// brulion.stopTimer: the extension's timer ends without a word.
     virtual void stopTimer(const QString &extension) { Q_UNUSED(extension); }
-    /// b.notify: shows `spec` to the user as a notification from `extension` — "" when it was
+    /// brulion.notify: shows `spec` to the user as a notification from `extension` — "" when it was
     /// shown, else why not, in a few English words ("turned off", "too many: at most 10 an hour").
     /// A host without the app (the command line, the tests) shows none.
     virtual QString notify(const QString &extension, const NotifySpec &spec)
@@ -283,7 +283,7 @@ public:
         return QStringLiteral("not available here");
     }
     virtual void log(const QString &extension, const QString &message) = 0;
-    /// b.status: what the running call does now ("" = nothing to say), for the user to see while
+    /// brulion.status: what the running call does now ("" = nothing to say), for the user to see while
     /// it waits (the chat shows it under the AI's dots). A host that shows nothing ignores it.
     virtual void status(const QString &extension, const QString &text)
     {
@@ -291,12 +291,12 @@ public:
         Q_UNUSED(text);
     }
 
-    /// b.aiModel: the model that answers b.ai on this device — {provider, model, name, onDevice,
+    /// brulion.aiModel: the model that answers brulion.ai on this device — {provider, model, name, onDevice,
     /// small, trained, sees?, own?, contextTokens?} (ai::modelInfo) — or {} where none is set up (the
     /// command line without the app's settings). Nothing secret: no key, no address.
     virtual QVariantMap aiModel() { return {}; }
 
-    // The app (b.app, docs/EXTENSIONS.md "The app (`b.app`)"; appapi.h appOperations())
+    // The app (brulion.app, docs/EXTENSIONS.md "The app (`brulion.app`)"; appapi.h appOperations())
     /// One of appOperations() with its arguments, asked by `extension`: its value, or `*error`
     /// set (an unknown setting, a route that is none …). The engine checked the permission "app"
     /// for the operations that change the app (isAppChange()); the app shows what they change
@@ -309,8 +309,8 @@ public:
         *error = QStringLiteral("the app is not running here (%1 needs Brulion's window)").arg(operation);
         return {};
     }
-    /// The theme's overrides or the UI items of `extension` changed (b.app.theme, b.app.contribute,
-    /// b.app.remove, or the extension loaded again or went): Engine::themes() and
+    /// The theme's overrides or the UI items of `extension` changed (brulion.app.theme, brulion.app.contribute,
+    /// brulion.app.remove, or the extension loaded again or went): Engine::themes() and
     /// Engine::contributions() have them now. Called after the change, inside the call.
     virtual void appChanged(const QString &extension) { Q_UNUSED(extension); }
 };

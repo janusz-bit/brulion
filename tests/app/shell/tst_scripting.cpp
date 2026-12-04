@@ -1,9 +1,9 @@
-// AppScripting (appscripting.h; docs/EXTENSIONS.md "The app (`b.app`)", "Live code") on a real
+// AppScripting (appscripting.h; docs/EXTENSIONS.md "The app (`brulion.app`)", "Live code") on a real
 // AppController and notebook: the registry of settings (every key names a real property), a setting
-// set, refused and journalled, an extension page's b.app over the app (a setting, a route, a toast
+// set, refused and journalled, an extension page's brulion.app over the app (a setting, a route, a toast
 // with its button, the theme into ThemeOverrides, UI items and their activation), the "route" hook,
 // live code that shadows a page and falls back, an evaluation for a client, and revert(); the
-// notebook's own settings beside the device's (b.app.settings(), .brulion/config.json); theme pages
+// notebook's own settings beside the device's (brulion.app.settings(), .brulion/config.json); theme pages
 // (ThemePages: listed, picked as the notebook's or this device's, applied in both modes, applied
 // again after an edit, their ignored lines, a page gone, a page renamed, the look exported).
 #include "appcontroller.h"
@@ -45,21 +45,21 @@ const QByteArray kExtension = QByteArrayLiteral(
         "uprawnienia: [aplikacja, zapis]\n"
         "---\n"
         "```luau\n"
-        "b.app.theme({ accent = \"#1f8a80\", light = { bg = \"#f4ecd8\" } })\n"
-        "b.view(\"tydzien\", function(params) return b.ui.text(\"Tydzień\") end)\n"
-        "b.command(\"zwarty\", function(ctx)\n"
-        "    b.app.set(\"density\", \"compact\")\n"
-        "    b.app.navigate(\"calendar\")\n"
-        "    b.app.toast(\"Zwarty układ\", { tone = \"success\", button = { label = \"Cofnij\", command = \"luzny\" } })\n"
-        "    return b.app.get(\"density\")\n"
+        "brulion.app.theme({ accent = \"#1f8a80\", light = { bg = \"#f4ecd8\" } })\n"
+        "brulion.view(\"tydzien\", function(params) return brulion.ui.text(\"Tydzień\") end)\n"
+        "brulion.command(\"zwarty\", function(ctx)\n"
+        "    brulion.app.set(\"density\", \"compact\")\n"
+        "    brulion.app.navigate(\"calendar\")\n"
+        "    brulion.app.toast(\"Zwarty układ\", { tone = \"success\", button = { label = \"Cofnij\", command = \"luzny\" } })\n"
+        "    return brulion.app.get(\"density\")\n"
         "end)\n"
-        "b.command(\"luzny\", function(ctx) b.app.set(\"density\", \"comfortable\") end)\n"
-        "b.command(\"strona\", function(ctx) b.appendToJournal(b.today(), \"- ze strony \" .. ctx.page) end)\n"
-        "b.app.contribute(\"toolbar\", { id = \"tydzien\", label = \"Tydzień\", icon = \"calendar\", view = \"tydzien\" })\n"
-        "b.app.contribute(\"pageMenu\", { id = \"strona\", label = \"Zapisz w dzienniku\", command = \"strona\" })\n"
-        "b.app.contribute(\"sidebar\", { id = \"kal\", label = \"Kalendarz\", run = \"go.calendar\" })\n"
-        "b.on(\"route\", function(e)\n"
-        "    b.app.contribute(\"statusbar\", { id = \"widok\", label = \"Widok: \" .. e.view .. \" po \" .. e.previous })\n"
+        "brulion.command(\"luzny\", function(ctx) brulion.app.set(\"density\", \"comfortable\") end)\n"
+        "brulion.command(\"strona\", function(ctx) brulion.appendToJournal(brulion.today(), \"- ze strony \" .. ctx.page) end)\n"
+        "brulion.app.contribute(\"toolbar\", { id = \"tydzien\", label = \"Tydzień\", icon = \"calendar\", view = \"tydzien\" })\n"
+        "brulion.app.contribute(\"pageMenu\", { id = \"strona\", label = \"Zapisz w dzienniku\", command = \"strona\" })\n"
+        "brulion.app.contribute(\"sidebar\", { id = \"kal\", label = \"Kalendarz\", run = \"go.calendar\" })\n"
+        "brulion.on(\"route\", function(e)\n"
+        "    brulion.app.contribute(\"statusbar\", { id = \"widok\", label = \"Widok: \" .. e.view .. \" po \" .. e.previous })\n"
         "end)\n"
         "```\n");
 
@@ -72,8 +72,8 @@ const QByteArray kReplacingPage = QByteArrayLiteral(
         "uprawnienia: [aplikacja]\n"
         "---\n"
         "```luau\n"
-        "b.view(\"tablica\", function(params) return b.ui.text(\"Zadania: \" .. (params.query or \"\")) end)\n"
-        "b.app.replaceView(\"tasks\", \"tablica\", { kolumny = 3 })\n"
+        "brulion.view(\"tablica\", function(params) return brulion.ui.text(\"Zadania: \" .. (params.query or \"\")) end)\n"
+        "brulion.app.replaceView(\"tasks\", \"tablica\", { kolumny = 3 })\n"
         "```\n");
 
 const QString kTheme = u"Motywy/Sepia.md"_s;
@@ -244,12 +244,12 @@ private Q_SLOTS:
         QCOMPARE(scripting()->setting(u"flashcards.clozeHighlights"_s, &error).toBool(), true);
         // From Luau, as an extension with the permission "app" (the console's: the user's own).
         const QVariantMap r = extensions()->evaluateFor(
-                u"b.app.set(\"journalsFolder\", \"Dziennik\")\n"
-                "b.app.set(\"weekStartsOn\", \"sunday\")\n"
-                "b.app.set(\"flashcards.tags\", \"fiszki, słówka\")\n"
+                u"brulion.app.set(\"journalsFolder\", \"Dziennik\")\n"
+                "brulion.app.set(\"weekStartsOn\", \"sunday\")\n"
+                "brulion.app.set(\"flashcards.tags\", \"fiszki, słówka\")\n"
                 "local n = 0\n"
-                "for _, s in b.app.settings() do if s.scope == \"notebook\" then n += 1 end end\n"
-                "return `{b.app.get(\"journalsFolder\")} {n}`"_s);
+                "for _, s in brulion.app.settings() do if s.scope == \"notebook\" then n += 1 end end\n"
+                "return `{brulion.app.get(\"journalsFolder\")} {n}`"_s);
         QVERIFY2(r.value(u"ok"_s).toBool(), qPrintable(r.value(u"error"_s).toString()));
         QCOMPARE(r.value(u"value"_s).toString(),
                  u"Dziennik %1"_s.arg(AppScripting::notebookSettingSpecs().size()));
@@ -331,7 +331,7 @@ private Q_SLOTS:
         themes()->setDeviceOnly(false);
         QCOMPARE(overridden(false, u"accent"_s), u"#c4422f"_s);
 
-        // The notebook's choice from Luau's b.app.set: none.
+        // The notebook's choice from Luau's brulion.app.set: none.
         QVERIFY(scripting()->setSetting(u"test"_s, u"themePage"_s, QString(), &error));
         QVERIFY(themes()->current().isEmpty());
         QVERIFY(overridden(false, u"accent"_s).isEmpty());
@@ -542,7 +542,7 @@ private Q_SLOTS:
         QTRY_VERIFY(brulion::ui::ThemeOverrides::instance()->tokens(false).isEmpty());
     }
 
-    // A built-in view an extension replaced (b.app.replaceView): the route stays the built-in's,
+    // A built-in view an extension replaced (brulion.app.replaceView): the route stays the built-in's,
     // the shell shows the extension's view for it — the built-in when asked for, or once the
     // extension goes.
     void builtInViewsReplaced()
@@ -585,7 +585,7 @@ private Q_SLOTS:
         // (No # in a raw literal here: moc reads this file.)
         const QVariantMap loaded = extensions()->loadLive(
                 u"sloty"_s,
-                u"b.command(\"opisz\", function(ctx)\n"
+                u"brulion.command(\"opisz\", function(ctx)\n"
                 "    local s = ctx.shared\n"
                 "    local files = if s and s.files then tostring(#s.files) else \"-\"\n"
                 "    return `page={ctx.page} folder={ctx.folder or \"-\"} path={ctx.path or \"-\"} `\n"
@@ -593,13 +593,13 @@ private Q_SLOTS:
                 "        .. `shared={if s then s.text else \"-\"} in={if s then tostring(s.incoming) else \"-\"} `\n"
                 "        .. `title={if s then s.title else \"-\"} files={files}`\n"
                 "end)\n"
-                "b.app.contribute(\"tabMenu\", { id = \"t\", label = \"Karta\", command = \"opisz\" })\n"
-                "b.app.contribute(\"folderMenu\", { id = \"f\", label = \"Folder\", command = \"opisz\" })\n"
-                "b.app.contribute(\"bottomNav\", { id = \"n\", label = \"Opis\", icon = \"info\", command = \"opisz\" "
+                "brulion.app.contribute(\"tabMenu\", { id = \"t\", label = \"Karta\", command = \"opisz\" })\n"
+                "brulion.app.contribute(\"folderMenu\", { id = \"f\", label = \"Folder\", command = \"opisz\" })\n"
+                "brulion.app.contribute(\"bottomNav\", { id = \"n\", label = \"Opis\", icon = \"info\", command = \"opisz\" "
                 "})\n"
-                "b.app.contribute(\"keyboardToolbar\", { id = \"k\", label = \"Opis\", icon = \"info\", command = "
+                "brulion.app.contribute(\"keyboardToolbar\", { id = \"k\", label = \"Opis\", icon = \"info\", command = "
                 "\"opisz\" })\n"
-                "b.app.contribute(\"share\", { id = \"s\", label = \"Opisz\", command = \"opisz\" })\n"_s,
+                "brulion.app.contribute(\"share\", { id = \"s\", label = \"Opisz\", command = \"opisz\" })\n"_s,
                 {u"app"_s}, u"Sloty"_s, u"live:test"_s);
         QVERIFY2(loaded.value(u"ok"_s).toBool(), qPrintable(loaded.value(u"error"_s).toString()));
         // (A command's returned text is its message: the toast.)
@@ -663,8 +663,8 @@ private Q_SLOTS:
         QSignalSpy liveChanged(extensions(), &WorkspaceExtensions::liveChanged);
         const QVariantMap loaded = extensions()->loadLive(
                 id,
-                u"b.command(\"zwarty\", function() return \"na żywo\" end)\n"
-                "b.app.contribute(\"toolbar\", { id = \"na-zywo\", label = \"Na żywo\", icon = \"radio\", command = \"zwarty\" })\n"_s,
+                u"brulion.command(\"zwarty\", function() return \"na żywo\" end)\n"
+                "brulion.app.contribute(\"toolbar\", { id = \"na-zywo\", label = \"Na żywo\", icon = \"radio\", command = \"zwarty\" })\n"_s,
                 {u"app"_s}, u"Wygląd na żywo"_s, u"live:Claude Code"_s);
         QVERIFY2(loaded.value(u"ok"_s).toBool(), qPrintable(loaded.value(u"error"_s).toString()));
         QCOMPARE(loaded.value(u"commands"_s).toList().size(), 1);
@@ -702,7 +702,7 @@ private Q_SLOTS:
     {
         openApp(false);
         const QVariantMap loaded = extensions()->loadLive(
-                u"pomocnik"_s, u"b.command(\"zwarty\", function() b.app.set(\"density\", \"compact\") end)"_s,
+                u"pomocnik"_s, u"brulion.command(\"zwarty\", function() brulion.app.set(\"density\", \"compact\") end)"_s,
                 {u"app"_s}, {}, u"live:Claude Code"_s);
         QVERIFY2(loaded.value(u"ok"_s).toBool(), qPrintable(loaded.value(u"error"_s).toString()));
         extensions()->runCommand(u"pomocnik"_s, u"zwarty"_s);
@@ -717,7 +717,7 @@ private Q_SLOTS:
     void evaluationsForAClient()
     {
         openApp(false);
-        const QVariantMap r = extensions()->evaluateFor(u"print(\"zażółć\")\nreturn b.app.state().view"_s);
+        const QVariantMap r = extensions()->evaluateFor(u"print(\"zażółć\")\nreturn brulion.app.state().view"_s);
         QVERIFY2(r.value(u"ok"_s).toBool(), qPrintable(r.value(u"error"_s).toString()));
         QCOMPARE(r.value(u"value"_s).toString(), m_app->currentView());
         QCOMPARE(r.value(u"printed"_s).toStringList(), QStringList{u"zażółć"_s});
@@ -728,7 +728,7 @@ private Q_SLOTS:
         QVERIFY(!error.value(u"ok"_s).toBool());
         QCOMPARE(error.value(u"line"_s).toInt(), 2);
         // A question cannot be answered by a client: an error, and nothing waits.
-        const QVariantMap asked = extensions()->evaluateFor(u"return b.ask(\"Imię?\")"_s);
+        const QVariantMap asked = extensions()->evaluateFor(u"return brulion.ask(\"Imię?\")"_s);
         QVERIFY(!asked.value(u"ok"_s).toBool());
         QVERIFY(!extensions()->isWaiting());
         QVERIFY(!extensions()->evaluateFor(u"x"_s, u"nie-ma"_s).value(u"ok"_s).toBool());

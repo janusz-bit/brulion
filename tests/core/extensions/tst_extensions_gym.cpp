@@ -330,7 +330,7 @@ private Q_SLOTS:
                          .value(u"rest"_s)
                          .toInt(),
                  90);
-        QVERIFY(m_engine->evaluate(u"silownia"_s, u"b.setSetting(\"rest\", nil)"_s, u"t"_s).ok());
+        QVERIFY(m_engine->evaluate(u"silownia"_s, u"brulion.setSetting(\"rest\", nil)"_s, u"t"_s).ok());
         QCOMPARE(control(cardOf(render(u"today"_s), u"Przysiad"_s), u"button"_s)
                          .value(u"args"_s)
                          .toMap()
@@ -570,7 +570,7 @@ private Q_SLOTS:
     // the other — written in Polish (diacritics), none left empty.
     void polishInstructionsMatchTheEnglish()
     {
-        // (Files, read when asked for: resolvedData() is what b.data() gives.)
+        // (Files, read when asked for: resolvedData() is what brulion.data() gives.)
         const QVariantMap data = builtinExtension(u"silownia"_s).data;
         const QVariantMap polish = resolvedData(data.value(u"instructions-pl"_s)).toMap();
         const QVariantMap english = resolvedData(data.value(u"instructions"_s)).toMap();
@@ -856,7 +856,7 @@ private Q_SLOTS:
         QCOMPARE(report.value(u"muscles"_s).toList().value(0).toMap().value(u"id"_s).toString(), u"quadriceps"_s);
 
         // In pounds: the same numbers in the setting's unit.
-        QVERIFY(m_engine->evaluate(u"silownia"_s, u"b.setSetting(\"unit\", \"lb\")"_s, u"test"_s).ok());
+        QVERIFY(m_engine->evaluate(u"silownia"_s, u"brulion.setSetting(\"unit\", \"lb\")"_s, u"test"_s).ok());
         const QVariantMap pounds =
                 command(u"volume-report"_s, {{u"page"_s, QString()}, {u"args"_s, QVariantMap{{u"weeks"_s, 2}}}})
                         .value.toMap();
@@ -864,7 +864,7 @@ private Q_SLOTS:
         QCOMPARE(pounds.value(u"totals"_s).toList().value(0).toDouble(), 11331.8); // 5140 kg
 
         // The view: this week against the average, the heat map of every muscle, the table.
-        QVERIFY(m_engine->evaluate(u"silownia"_s, u"b.setSetting(\"unit\", \"kg\")"_s, u"test"_s).ok());
+        QVERIFY(m_engine->evaluate(u"silownia"_s, u"brulion.setSetting(\"unit\", \"kg\")"_s, u"test"_s).ok());
         const QVariantMap view = render(u"volume"_s, {{u"weeks"_s, u"2"_s}});
         QVariantMap heat;
         for (const QVariant &c : view.value(u"children"_s).toList())

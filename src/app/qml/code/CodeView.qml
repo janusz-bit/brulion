@@ -203,7 +203,7 @@ FocusScope {
     function openInEditorAt(path: string): void {
         const abs = CodeFiles.absolutePath(root.folder, path)
         if (abs === "" || !Workspace.projects.openInEditor(abs))
-            AppController.toast(qsTr("The editor could not be started: set its command in Settings → Extensions → Code mode."), "error")
+            AppController.toast(qsTr("The editor could not be started: set its command in Settings → AI → Code mode."), "error")
     }
     /// The project search (Ctrl+Shift+F), its field focused.
     function openSearch(): void {
@@ -752,7 +752,7 @@ FocusScope {
             visible: !Workspace.chats.agentsAvailable || AppSettings.acpAgents.length === 0
             iconName: "sparkles"
             text: qsTr("Set up an AI agent")
-            onClicked: AppController.navigate({ view: "settings", section: "extensions" })
+            onClicked: AppController.navigate({ view: "settings", section: "ai" })
         }
     }
 
@@ -1071,7 +1071,7 @@ FocusScope {
                             if (CodeFiles.relativePath(root.folder, path) !== "")
                                 root.openFileInViewer(path, line)
                             else if (!Workspace.projects.openInEditor(path, line))
-                                AppController.toast(qsTr("The editor could not be started: set its command in Settings → Extensions → Code mode."), "error")
+                                AppController.toast(qsTr("The editor could not be started: set its command in Settings → AI → Code mode."), "error")
                         }
                         onAddToChat: (text) => chat.addToComposer(text)
                     }
@@ -1158,7 +1158,7 @@ FocusScope {
                         aiAvailable: commitWriter.available
                         onWriteWithAi: (system, prompt) => {
                             if (!commitWriter.ask(system, prompt))
-                                changes.aiWritten(false, qsTr("Set up the AI first (Settings → Extensions → AI)."))
+                                changes.aiWritten(false, qsTr("Set up the AI first (Settings → AI)."))
                         }
                     }
                     Loader {

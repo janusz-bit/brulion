@@ -54,7 +54,7 @@ inline QVariantMap pageIconMap(const markdown::PageIcon &icon)
     return {{QStringLiteral("kind"), kind}, {QStringLiteral("name"), kind.isEmpty() ? QString() : icon.name}};
 }
 
-/// How blocks carrying a tag are drawn (an extension's b.app.tagStyle; docs/UI.md "Styles of
+/// How blocks carrying a tag are drawn (an extension's brulion.app.tagStyle; docs/UI.md "Styles of
 /// blocks by tag"): core's markdown::TagStyle, which the exports draw too.
 using BlockTagStyle = markdown::TagStyle;
 
@@ -359,14 +359,14 @@ public:
     }
 
     // --- Input rules and styles of blocks by tag of extensions (docs/UI.md "Input rules") -----
-    /// The text replaced as it is typed (b.app.inputRule), in the order declared: asked after
+    /// The text replaced as it is typed (brulion.app.inputRule), in the order declared: asked after
     /// every keystroke, so a plain list the host keeps (no Luau runs). None by default.
     virtual const QList<editor::InputRule> &inputRules() const
     {
         static const QList<editor::InputRule> none;
         return none;
     }
-    /// How blocks carrying a tag are drawn (b.app.tagStyle), by the tag in lower case (NFC,
+    /// How blocks carrying a tag are drawn (brulion.app.tagStyle), by the tag in lower case (NFC,
     /// without '#'); tagStylesChanged() when they change. None by default.
     virtual const QHash<QString, editor::BlockTagStyle> &tagStyles() const
     {

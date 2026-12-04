@@ -2,7 +2,7 @@ pragma ComponentBehavior: Bound
 import QtQuick
 import Brulion
 
-// ShellContributionItems — the items extensions put into a menu (b.app.contribute; docs/UI.md
+// ShellContributionItems — the items extensions put into a menu (brulion.app.contribute; docs/UI.md
 // "Extension items in the UI"): one BMenuItem per item of `slot` ("pageMenu", "blockMenu",
 // "tabMenu", "folderMenu", the top bar's "toolbar" on phones), inserted into `menu` right after `after` (an item of the menu;
 // null: at its top), in the items' order. They follow Workspace.extensions.appRevision: an item an

@@ -12,7 +12,7 @@ Brulion has two modes (`AppSettings.appMode`, key `ui/mode`, a device setting):
 
 The mode switches on the rail's top button (`modeSwitch`; in the new look the rail's Agenci,
 docs/UI.md), in the palette ("Code mode" `mode.code`, "Notes mode" `mode.notes`) and in Settings →
-Extensions → Code mode. Switching navigates to the mode's home: Code mode's route `code`, Notes
+AI → Code mode. Switching navigates to the mode's home: Code mode's route `code`, Notes
 mode's journal. A notebook opened in Code mode starts in route `code` (AppController's first route),
 unless a link or a notification asks for another.
 
@@ -40,7 +40,7 @@ an agent at a folder.
   folder), `setDefaults(id, agent, env)`: the agent of its new threads ("" the device's default) and
   where they work ("" the device's default, `local`, `worktree`).
 * `newThreadEnv(id)` — where a new thread works unless its header chooses otherwise: the project's own
-  `env`, else the device's `newThreadEnvDefault` (Settings → Extensions → Code mode → "New threads
+  `env`, else the device's `newThreadEnvDefault` (Settings → AI → Code mode → "New threads
   work"), else t3.json's `defaultThreadEnvMode`, else `local` (T3 Code's order: the project's override,
   the device's setting, the repository's file, the built-in default).
 * `worktreesRoot` (default `~/.brulion/worktrees`; Windows `%USERPROFILE%\.brulion\worktrees`), `branchPrefix` (default `brulion/`; only what a
@@ -79,7 +79,7 @@ yet. `codeclones.cpp` over core `gitcli` (`clone.cpp`):
   private ones), and `cloneOffers()`: "Clone “x”" for what is typed when it names a repository none of
   them is; `cloneProblem()` says why it is none when it looks like an address (a `/`, `:` or `@`).
 * **The folder** (`CodeCloneDialog`): `cloneFolder(source, parent)` — `<clonesRoot>/<name>`
-  (`clonesRoot` default `~/.brulion/projects`, Settings → Extensions → Code mode → "Cloned
+  (`clonesRoot` default `~/.brulion/projects`, Settings → AI → Code mode → "Cloned
   repositories", `codeClonesSetting`), `-2`, `-3` … while the folder is taken (not empty, a file, a
   clone running into it); a folder chosen in the picker gets `<chosen>/<name>`, unless it is an empty
   folder of the repository's name itself. A clone goes only into a missing or empty folder.
@@ -161,7 +161,7 @@ Everything through `gitcli::Client` (QProcess argument lists, never a shell; doc
   `worktreeCreated(project, folder, branch, error)` follows only then, so a thread's first message
   waits for them; one that cannot be fetched keeps the worktree and says so (`submodulesFailed(folder,
   message)`: CodeView's toast).
-* **The AI names the branch** (T3 Code's AI-made branch name), when the AI of Settings → Extensions → AI
+* **The AI names the branch** (T3 Code's AI-made branch name), when the AI of Settings → AI
   is set up: before the worktree is made, the thread's first message (`title`) goes to it
   (`setBranchNamer()`; Workspace's asks `codeai::branchName()`: a few lowercase words joined by hyphens,
   no prefix), and `worktreeName(answer, title, prefix)` makes the name of the answer — its first line
@@ -170,7 +170,7 @@ Everything through `gitcli::Client` (QProcess argument lists, never a shell; doc
   `branchPrefix` + it is a valid branch name (`gitcli::isValidBranchName`). Anything else — no AI, a
   failure, no answer within 20 seconds (`BranchNameTimeoutMs`; the question is stopped then), an answer
   that is no name — gives today's name, the message's slug. T3 Code's naming modes (Settings →
-  Extensions → Code mode, device settings): `semanticBranches` — the AI starts the name with one of
+  AI → Code mode, device settings): `semanticBranches` — the AI starts the name with one of
   `codeai::SemanticTypes` (`fix/cart-total`: kept by `readBranchName(answer, true)`, each part a slug,
   the branch `brulion/fix/cart-total`, its folder `fix-cart-total`) — and `branchInstructions` — the
   user's own rules for names, in the question as data (`codeai::BranchNaming`, at most 2000
@@ -276,7 +276,7 @@ sub-conversations, scheduled conversations, notifications, unread marks, search.
   `agentPartners()` lists the agents. `pullRequest` ("#123 Title") is its page's `pr:` and the
   agent's first context names it ("The branch checked out there is that of the pull request …").
 * **"Regenerate title"** (T3 Code's; the sidebar's thread menu — docs/UI.md "Code mode"):
-  `regenerateTitle(path)` (`shell/chattitles.cpp`) asks the AI of Settings → Extensions → AI
+  `regenerateTitle(path)` (`shell/chattitles.cpp`) asks the AI of Settings → AI
   (`canRegenerateTitles`) for a title from the thread's messages and its name now —
   `codeai::titleContext()`: "USER:" / "ASSISTANT:" sections, its first question, then the newest
   questions, then the newest answers, each at most 2,000 characters (a longer one keeps its start and
@@ -410,7 +410,7 @@ auto-settle: never
   unfolds them; a settled row has a check, a snoozed one an alarm clock with its time.
 * **By itself**: every hour and when the notebook gets ready (`settleUntouched()`), a thread whose last
   message (its time, else the page's last change) is `autoSettleDays` old settles — Settings →
-  Extensions → Code mode → "Settle threads untouched for" (`AppSettings.codeAutoSettle`, key
+  AI → Code mode → "Settle threads untouched for" (`AppSettings.codeAutoSettle`, key
   `code/autoSettle`: 1, 3, 7 — the default, T3 Code's —, 30 days or never; a device setting), never in
   the documentation notebook — unless `WorkspaceChats::heldBack()` holds it (its turn runs, asks or
   failed, it is unread, on screen, has queued messages, a draft, a sub-conversation that will wake it)
@@ -421,7 +421,7 @@ auto-settle: never
   → `gh pr view <branch> --json …`); merged or closed, the thread settles (T3 Code's second auto-settle
   rule; `codethreads::settlesFromPullRequest()`: not held, not `auto-settle: never`) — `autoSettled(paths,
   0)`. Then, settled, its worktree is removed (`git worktree remove`, never `--force`: the branch and its
-  commits stay) when Settings → Extensions → Code mode → "Remove the worktrees of settled threads"
+  commits stay) when Settings → AI → Code mode → "Remove the worktrees of settled threads"
   (`AppSettings.codeWorktreeCleanup`, key `code/worktreeCleanup`: never — the default —, merged — its
   pull request merged —, 7 or 30 days after it settled, or merged) says so, it has no uncommitted change
   (`CodeProjects::worktreeChanges()`, untracked files counted) and no other thread that is not settled
@@ -438,7 +438,7 @@ auto-settle: never
   Wake, "Never settle by itself"; settling and snoozing show a toast whose Undo puts it back
   (`AppController.toastUndoChatMark(…, "settled" | "snoozed", on)`).
 
-**Worktrees untouched for long** (Settings → Extensions → Code mode → *Remove worktrees untouched for*:
+**Worktrees untouched for long** (Settings → AI → Code mode → *Remove worktrees untouched for*:
 never — the default —, 30 or 90 days; AppSettings `code/worktreeIdle`, `CodeThreads.worktreeIdleDays`)
 go whatever their threads, settled or not, at the same hourly tidy (`codethreads::removesIdleWorktree()`):
 no uncommitted change, no turn running in it, and the newest message of the threads that work in it

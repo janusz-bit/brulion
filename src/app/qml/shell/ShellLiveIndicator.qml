@@ -6,7 +6,7 @@ import Brulion
 // ShellLiveIndicator — the top bar's "Live" chip (docs/UI.md "Extension items in the UI", "Live
 // changes"): shown while someone changed the running app live and has not been undone —
 // AppScripting.liveClients, an AI agent over MCP or ACP, the remote control, an extension's
-// b.app.set. An accent pill with a bolt and "Live" (a phone's narrow bar: the bolt alone); its
+// brulion.app.set. An accent pill with a bolt and "Live" (a phone's narrow bar: the bolt alone); its
 // tooltip says who and how much. A click, a tap or Space open its menu: one row per client ("Claude Code — 3 changes", for reading), "Undo changes
 // of <name>" per client when there are several, "Undo all live changes" (AppScripting.revert("")),
 // and "Open the console" (route "console": what the agents ran, the Luau console).

@@ -11,7 +11,7 @@
 #      notification taps reach C++ (cold start and while running, Polish path), "Done" in a
 #      task reminder's notification removes it and reaches C++ with the day of the tap — at once
 #      with the app on screen, at the next start when the app's process was gone (queued); the
-#      ends of extensions' timers (b.timer: scheduleTimer, TimerAlarms.kt) armed apart from the
+#      ends of extensions' timers (brulion.timer: scheduleTimer, TimerAlarms.kt) armed apart from the
 #      reminders — the reminder rounds keep them —, ringing with "OK" alone, a cancelled one never,
 #      one with the app's process gone; an AI agent on another computer at work (AgentService.kt):
 #      a foreground service of type dataSync with its notification on the channel "agents", Qt's
@@ -198,7 +198,7 @@
 # lib/x86_64). The default model's files on the host — BRULION_LOCAL_MODEL and
 # BRULION_LOCAL_PROJECTOR, as for ctest's tst_ai_llama (1.3 GB; the test downloads nothing) — are
 # copied into the app's storage (files/models) as a download leaves them; the emulator runs with
-# 6 GB of memory (the AVD's 2 GB hold Android and little more). Settings → Extensions → AI: "On
+# 6 GB of memory (the AVD's 2 GB hold Android and little more). Settings → AI: "On
 # this device" ("Na tym urządzeniu") is offered and chosen, the model's files are found ("Remove"
 # ("Usuń") in place of "Download"), and the app's start loaded nothing of the model runner (the
 # libraries Android's loader was asked for, in the log: Qt's, none of llama.cpp's — they are in
@@ -1051,12 +1051,12 @@ if ((LOCALAI)); then
     return 1
   }
 
-  # Settings → Extensions, where the AI's settings are.
-  start_app "--demo --locale pl --route $(json_arg '{"view":"settings","section":"extensions"}')"
+  # Settings → AI, where the AI's settings are.
+  start_app "--demo --locale pl --route $(json_arg '{"view":"settings","section":"ai"}')"
   wait_for 60 ui_has 'Asystent AI, [^"]*' || true
   adb logcat -d | { grep -oE 'nativeloader: Load [^ ]+\.so' || true; } | sed 's#.*/##' | sort -u >"$OUT/local-ai-loaded-at-start.txt"
   app_shot la-1-extensions
-  check "the settings' Extensions section is on screen" ui_has 'Asystent AI, [^"]*'
+  check "the settings' AI section is on screen" ui_has 'Asystent AI, [^"]*'
   # The provider's choices are under the assistant's switch: up the page until they show.
   la_show() { # <ERE>: the page dragged up until the item so named is on screen, clear of the bottom navigation
     local _ y
@@ -1606,11 +1606,11 @@ print(f"    {path}: {width}x{height}")
 sys.exit(0 if ok and (width, height) in ((w, h), (w // 2, h // 2)) else 1)
 PY
 }
-# An extension page whose function calls b.raed (called at once it would stop the page loading),
-# checked in the app on the phone (`b.checkExtension`: its `types`, Luau's Analysis against
-# b.d.luau: "Key 'raed' not found in table …", line 5). Single quotes: the JSON's \" and \n reach the agent.
+# An extension page whose function calls brulion.raed (called at once it would stop the page loading),
+# checked in the app on the phone (`brulion.checkExtension`: its `types`, Luau's Analysis against
+# brulion.d.luau: "Key 'raed' not found in table …", line 5). Single quotes: the JSON's \" and \n reach the agent.
 # shellcheck disable=SC2016 # (the backquotes are the page's code fence, not a command)
-RA_TYPES='aplikacja brulion_app_eval {"code": "local r = b.checkExtension(\"Próba typów\", [=[---\ntags: [extension]\n---\n```luau\nlocal function later() return b.raed(1) end\n```\n]=]) return r.types"}'
+RA_TYPES='aplikacja brulion_app_eval {"code": "local r = brulion.checkExtension(\"Próba typów\", [=[---\ntags: [extension]\n---\n```luau\nlocal function later() return brulion.raed(1) end\n```\n]=]) return r.types"}'
 ra_toolbar_show() { # <ERE>: the keyboard's editing toolbar swiped sideways (it scrolls: the extensions'
   # buttons come after its insert tools) until the item so named is on it
   local _ bar_y
@@ -1631,7 +1631,7 @@ ra_answer_notified() { # the answer's notification (the chat's), its text the ag
 }
 # A live extension the agent loads into the app on the phone: a button of the bottom navigation
 # opening a page, one of the keyboard's toolbar marking the edited block (Luau in JSON).
-RA_LOAD='aplikacja brulion_app_load {"id": "telefon", "permissions": "write,app", "title": "Telefon", "code": "b.command(\"oznacz\", function(ctx)\n  b.replaceBlock(ctx.block.ref, ctx.block.text .. \" #oznaczone\")\nend, { label = \"Oznacz blok\" })\nb.app.contribute(\"bottomNav\", { id = \"zakladki\", label = \"Zakładki\", icon = \"bookmark\", page = \"Zakładki\" })\nb.app.contribute(\"keyboardToolbar\", { id = \"flaga\", label = \"Oznacz blok\", icon = \"flag\", command = \"oznacz\" })\n"}'
+RA_LOAD='aplikacja brulion_app_load {"id": "telefon", "permissions": "write,app", "title": "Telefon", "code": "brulion.command(\"oznacz\", function(ctx)\n  brulion.replaceBlock(ctx.block.ref, ctx.block.text .. \" #oznaczone\")\nend, { label = \"Oznacz blok\" })\nbrulion.app.contribute(\"bottomNav\", { id = \"zakladki\", label = \"Zakładki\", icon = \"bookmark\", page = \"Zakładki\" })\nbrulion.app.contribute(\"keyboardToolbar\", { id = \"flaga\", label = \"Oznacz blok\", icon = \"flag\", command = \"oznacz\" })\n"}'
 RA_FIRST_BLOCK='Pierwszy dzień z Brulionem #przewodnik' # (today's first block of the sample notebook)
 ra_vault_has() { [[ -n $(adb shell run-as "$PKG" find files -name "'$1'" 2>/dev/null | tr -d '\r') ]]; } # <file name>
 ra_journal_has() { # <text>: today's journal of the sample notebook holds it
@@ -1690,14 +1690,14 @@ if ((REMOTEAGENT)); then
   check "… with the app's live tools" grep -q 'Aplikacja: .*brulion_app_state' "$OUT/ra-conversation.md"
   check "… and its state" grep -q '"ok":true,"result":{.*"ready":true' "$OUT/ra-conversation.md"
   check "the screenshot is the phone's window" ra_png "$OUT/ra-front.png" "$SCREEN_W" "$SCREEN_H"
-  # Luau's type checker on the phone: the agent's eval of b.checkExtension on a page that calls b.raed.
+  # Luau's type checker on the phone: the agent's eval of brulion.checkExtension on a page that calls brulion.raed.
   check "the prompt is sent to the agent" ra_prompt "$RA_TYPES"
   check "the agent checked an extension on the phone" wait_for 90 ra_answered 2
   ra_chat >"$OUT/ra-conversation.md"
-  check "… Luau's type checker found b.raed (line 5)" \
+  check "… Luau's type checker found brulion.raed (line 5)" \
     grep -q '"kind":"type","line":5,"message":"[^"]*raed' "$OUT/ra-conversation.md"
   # The app as code from the agent: a live extension (for this run of the app) with a button on the
-  # bottom navigation and one on the keyboard's editing toolbar (b.app.contribute), tapped here.
+  # bottom navigation and one on the keyboard's editing toolbar (brulion.app.contribute), tapped here.
   check "the prompt is sent to the agent" ra_prompt "$RA_LOAD"
   check "the agent loaded a live extension on the phone" wait_for 90 ra_answered 3
   ra_chat >"$OUT/ra-conversation.md"
@@ -1755,7 +1755,7 @@ if ((REMOTEAGENT)); then
   sleep 3
   app_shot ra-4-after
   # A question of the agent while the phone is in a pocket (behind the home screen) rings as an
-  # alarm with "Ring like an alarm when the AI asks" (Settings → Extensions → AI): asked 10 s after
+  # alarm with "Ring like an alarm when the AI asks" (Settings → AI): asked 10 s after
   # the prompt (the fake agent's "pozwolenie za chwilę").
   start_app '--demo --locale pl --route chat'
   wait_for 20 running || true
@@ -4157,7 +4157,7 @@ started=$SECONDS
 check "scheduleReminders round 1: 3 armed (past one skipped)" wait_for 20 log_has "SELFTEST schedule round=1 ok=1 scheduled=3 exact=1"
 check "scheduleReminders round 2: idempotent" wait_for 10 log_has "SELFTEST schedule round=2 ok=1 scheduled=3 exact=1"
 check "permissions reported (notifications granted, exact alarms)" wait_for 10 log_has "SELFTEST permissions(start) allFiles=0 notifications=1 exact=1"
-# The timers' ends (b.timer's notification with the app closed): armed apart from the reminders.
+# The timers' ends (brulion.timer's notification with the app closed): armed apart from the reminders.
 check "timer 201 armed exactly" wait_for 10 log_has "SELFTEST timer id=201 ok=1 armed=1 exact=1"
 check "a timer in the past is not armed" wait_for 10 log_has "SELFTEST timer id=204 ok=1 armed=0"
 check "timer 202 cancelled" wait_for 10 log_has "SELFTEST timer-cancel id=202 ok=1"

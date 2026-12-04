@@ -359,7 +359,7 @@ QVariantList SuggestionModel::slashItems() const
         out.append(it);
         ranks.append(slashCommandRank(*c, m_filter));
     }
-    // The extensions' own items (b.app.contribute("slash", …)): by their labels, ranked as the
+    // The extensions' own items (brulion.app.contribute("slash", …)): by their labels, ranked as the
     // commands' names are (at the start, at a word's start, anywhere), or by the extension's title
     // — the subtitle — as a command's keyword; among the commands of the same rank, after them.
     // Accepting one inserts its Markdown or runs its command on the block

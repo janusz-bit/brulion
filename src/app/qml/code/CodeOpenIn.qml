@@ -22,7 +22,7 @@ RowLayout {
     }
     function open(editor: string): void {
         if (!Workspace.projects.openWith(editor, openIn.folder, -1))
-            AppController.toast(qsTr("The editor could not be started: choose one in Settings → Extensions → Code mode."), "error")
+            AppController.toast(qsTr("The editor could not be started: choose one in Settings → AI → Code mode."), "error")
     }
 
     spacing: 0

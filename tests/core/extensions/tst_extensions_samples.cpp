@@ -1,8 +1,8 @@
 // Ten extensions as people write them (tests/core/extensions/samples/extensions: pages of a
 // notebook, Polish and English, each with its prose and several ```luau blocks) at work on a
 // notebook of their own (samples/notebook): a vault, its index, the NotebookHost and one engine
-// with all ten loaded, as the app runs them. The test plays the user (answers to b.ask / b.choose /
-// b.form, taps in views, saves in the editor) and the model (b.ai):
+// with all ten loaded, as the app runs them. The test plays the user (answers to brulion.ask / brulion.choose /
+// brulion.form, taps in views, saves in the editor) and the model (brulion.ai):
 //
 //   Licznik słów      read-only commands, a block command, a table of every page
 //   Przegląd zadań    a view of tasks with checkboxes, buttons and a stepper; stale lines
@@ -10,10 +10,10 @@
 //   Wydatki           amounts with a decimal comma, months through view params, both languages
 //   Indeks projektów  hooks ("change", "save") that keep a page written
 //   Pomodoro          the timer, a block command, the journal
-//   Quick entries     an extension that writes extensions (b.checkExtension, b.write)
-//   Fiszki proste     a review that moves through view params and b.replaceBlock
+//   Quick entries     an extension that writes extensions (brulion.checkExtension, brulion.write)
+//   Fiszki proste     a review that moves through view params and brulion.replaceBlock
 //   Link check        every page read in one call, the search, a time budget
-//   Action items      b.ai with a tool, questions inside the conversation
+//   Action items      brulion.ai with a tool, questions inside the conversation
 //
 // Every view's tree is held to what docs/EXTENSIONS.md "Views" says a node is (checkNode), so a
 // sample that draws nothing in the app fails here.
@@ -339,7 +339,7 @@ class TestExtensionsSamples : public QObject {
     std::unique_ptr<NotebookHost> m_host;
     std::unique_ptr<Engine> m_engine;
     QHash<QString, PageExtension> m_pages; ///< the extension pages, by id
-    QStringList m_printed;                 ///< print / b.log, "extension: text"
+    QStringList m_printed;                 ///< print / brulion.log, "extension: text"
     QList<Timer> m_timers;
     QStringList m_written;      ///< the paths extensions wrote, in order
     QList<HookRun> m_hooks;     ///< every hook the test fired, with its result
@@ -447,8 +447,8 @@ class TestExtensionsSamples : public QObject {
     }
 
     /// Answers what a call waits for until it ends: the questions with `answers` in order (a
-    /// QString for b.ask and b.choose, a QVariantMap for b.form, an invalid QVariant to cancel; none
-    /// left: cancelled), b.ai with `model` (none: the provider's error).
+    /// QString for brulion.ask and brulion.choose, a QVariantMap for brulion.form, an invalid QVariant to cancel; none
+    /// left: cancelled), brulion.ai with `model` (none: the provider's error).
     Outcome drive(Result r, QVariantList answers, const Model &model)
     {
         Outcome out;
@@ -459,7 +459,7 @@ class TestExtensionsSamples : public QObject {
             QVariant answer;
             if (kind == u"ai")
                 answer = model ? model(question.value(u"request"_s).toMap())
-                               : QVariantMap{{u"error"_s, u"no API key is set (Settings → Extensions → AI)"_s}};
+                               : QVariantMap{{u"error"_s, u"no API key is set (Settings → AI)"_s}};
             else if (!answers.isEmpty())
                 answer = answers.takeFirst();
             else if (kind == u"ask")
@@ -569,7 +569,7 @@ class TestExtensionsSamples : public QObject {
         return {};
     }
 
-    /// The rows of the view (b.ui.row) that have a text or a link saying `what`.
+    /// The rows of the view (brulion.ui.row) that have a text or a link saying `what`.
     static QList<QVariantMap> rowsWith(const QVariant &tree, const QString &what)
     {
         QList<QVariantMap> out;
@@ -630,7 +630,7 @@ private Q_SLOTS:
                                     << QStringList{u"broken"_s} << none << none;
         QTest::newRow("action-items") << u"action-items"_s << u"Action items"_s << QStringList{u"ai"_s, u"write"_s}
                                       << QStringList{u"extract"_s} << none << none << none;
-        // The code the others share (b.require): an extension with nothing of its own to offer.
+        // The code the others share (brulion.require): an extension with nothing of its own to offer.
         QTest::newRow("wspolne-funkcje") << u"wspolne-funkcje"_s << u"Wspólne funkcje"_s << none << none << none << none
                                          << none;
     }
@@ -760,7 +760,7 @@ private Q_SLOTS:
         for (const ViewInfo &v : m_engine->views()) {
             QString failure = exercise(v, {});
             QVERIFY2(failure.isEmpty(), qPrintable(u"%1/%2: %3"_s.arg(v.extension, v.name, failure)));
-            // And where its b.ui.open nodes lead: this view (or another) with their params.
+            // And where its brulion.ui.open nodes lead: this view (or another) with their params.
             const Result r = view(v.extension, v.name);
             for (const QVariantMap &node : nodesOf(r.value, u"open"_s)) {
                 const QString target = node.value(u"view"_s).toString();
@@ -837,10 +837,10 @@ private Q_SLOTS:
         QCOMPARE(textsOf(r.value, u"link"_s), QStringList{rows[0].toStringList().value(1)});
         QCOMPARE(nodesOf(r.value, u"run"_s).value(0).value(u"command"_s).toString(), u"ranking"_s);
 
-        // It has no permission: its `b` cannot write, whatever the code.
-        const Result denied = m_engine->evaluate(id, u"b.write(\"Lalka\", \"\")"_s, u"proba"_s);
+        // It has no permission: its `brulion` cannot write, whatever the code.
+        const Result denied = m_engine->evaluate(id, u"brulion.write(\"Lalka\", \"\")"_s, u"proba"_s);
         QCOMPARE(denied.status, Status::Error);
-        QVERIFY2(denied.error.contains(u"b.write: permission denied: write"_s), qPrintable(denied.error));
+        QVERIFY2(denied.error.contains(u"brulion.write: permission denied: write"_s), qPrintable(denied.error));
         QVERIFY(m_written.isEmpty());
     }
 
@@ -886,7 +886,7 @@ private Q_SLOTS:
         QVERIFY(userSaves(u"Dom.md"_s, dom));
         out = tap(id, name, staleCheck);
         QCOMPARE(out.result.status, Status::Error);
-        QVERIFY2(out.result.error.contains(u"b.replaceBlock: stale:"_s), qPrintable(out.result.error));
+        QVERIFY2(out.result.error.contains(u"brulion.replaceBlock: stale:"_s), qPrintable(out.result.error));
         QVERIFY2(out.result.error.startsWith(u"Przegląd zadań:"_s), qPrintable(out.result.error));
         QCOMPARE(disk(u"Dom.md"_s), dom);
 
@@ -1049,7 +1049,7 @@ private Q_SLOTS:
         QCOMPARE(totals.mid(0, 4), (QVariantList{0, 0, 0, 0}));
         QVERIFY(qAbs(totals.value(4).toDouble() - 155.5) < 1e-9 && qAbs(totals.value(5).toDouble() - 1361.4) < 1e-9);
 
-        // The arrows are b.ui.open nodes of this view with another month.
+        // The arrows are brulion.ui.open nodes of this view with another month.
         const QList<QVariantMap> arrows = nodesOf(r.value, u"open"_s);
         QCOMPARE(arrows.size(), 2);
         QCOMPARE(arrows[0].value(u"label"_s).toString(), u"← październik 2026"_s);
@@ -1339,7 +1339,7 @@ private Q_SLOTS:
         // Text that looks like code — a quote that would end the string, a call, a fence — stays
         // the text of the line in the page the extension generates.
         const QString id = u"quick-entries"_s;
-        const QString hostile = u"\"; b.write(\"Dom\", \"\") -- ``` ]] \\\" {time}"_s;
+        const QString hostile = u"\"; brulion.write(\"Dom\", \"\") -- ``` ]] \\\" {time}"_s;
         Outcome out = command(id, u"new"_s, {}, -1, {u"Zły"_s, hostile});
         QVERIFY2(out.result.ok(), qPrintable(out.result.error));
         const QString path = kFolder + u"/Quick entry Zły.md"_s;
@@ -1352,7 +1352,7 @@ private Q_SLOTS:
         QCOMPARE(disk(u"Dom.md"_s), dom);
         const QString last = disk(kJournal).trimmed().section(u'\n', -1);
         static const QRegularExpression time(u"\\d\\d:\\d\\d$"_s);
-        QVERIFY2(last.startsWith(u"- \"; b.write(\"Dom\", \"\") -- ``` ]] \\\" "_s) && time.match(last).hasMatch(),
+        QVERIFY2(last.startsWith(u"- \"; brulion.write(\"Dom\", \"\") -- ``` ]] \\\" "_s) && time.match(last).hasMatch(),
                  qPrintable(last));
     }
 
@@ -1613,7 +1613,7 @@ private Q_SLOTS:
         QCOMPARE(out.message(), u"Nie ma tu nic do zrobienia."_s);
         out = command(id, u"extract"_s, u"Peru"_s);
         QVERIFY2(out.result.ok(), qPrintable(out.result.error));
-        QCOMPARE(out.message(), u"AI is not available: no API key is set (Settings → Extensions → AI)"_s);
+        QCOMPARE(out.message(), u"AI is not available: no API key is set (Settings → AI)"_s);
         int turns = 0;
         out = command(id, u"extract"_s, u"Peru"_s, -1, {}, [&turns](const QVariantMap &) {
             ++turns;

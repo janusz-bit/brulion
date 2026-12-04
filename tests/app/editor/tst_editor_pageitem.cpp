@@ -364,7 +364,7 @@ private Q_SLOTS:
         QVERIFY(m_page->rowItem(m_page->firstShownRow()));
     }
 
-    /// A row with a styled tag (b.app.tagStyle) is hosted: the editor's delegate draws its tint
+    /// A row with a styled tag (brulion.app.tagStyle) is hosted: the editor's delegate draws its tint
     /// (BlockPartTagTint); the item draws it again once the style is gone.
     void hostsTintedRows()
     {

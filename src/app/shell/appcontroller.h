@@ -319,7 +319,7 @@ public:
     media::Transcriber *speech() const { return m_speech.get(); }
     AppLockController *appLock() const { return m_appLock.get(); }
     McpServerSupervisor *mcpServer() const { return m_mcpServer.get(); }
-    /// The app as extensions and live clients change it (b.app; appscripting.h). QML: AppScripting.
+    /// The app as extensions and live clients change it (brulion.app; appscripting.h). QML: AppScripting.
     AppScripting *scripting() const { return m_scripting.get(); }
     /// The notebook's theme pages (Settings → Appearance; themepages.h). QML: ThemePages.
     ThemePages *themePages() const { return m_themePages.get(); }

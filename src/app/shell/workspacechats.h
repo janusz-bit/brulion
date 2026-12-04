@@ -98,7 +98,7 @@ class ChatTurn : public QObject {
     /// (1: next).
     Q_PROPERTY(bool queued READ queued NOTIFY stateChanged FINAL)
     Q_PROPERTY(int place READ place NOTIFY stateChanged FINAL)
-    /// What it does now (b.status: "Czytam „Dom”…"), "" while the model thinks.
+    /// What it does now (brulion.status: "Czytam „Dom”…"), "" while the model thinks.
     Q_PROPERTY(QString status READ status NOTIFY stateChanged FINAL)
     /// Why its last turn failed ("" none): shown in the conversation, with Try again.
     Q_PROPERTY(QString failure READ failure NOTIFY stateChanged FINAL)
@@ -254,7 +254,7 @@ class WorkspaceChats : public QObject {
     Q_PROPERTY(brulion::shell::ChatSecrets *secrets READ secrets CONSTANT FINAL)
     /// The webhooks of scheduled conversations: their server (hookserver.h).
     Q_PROPERTY(brulion::shell::HookServer *hooks READ hooks CONSTANT FINAL)
-    /// The AI of Settings → Extensions → AI is set up: regenerateTitle() can ask it.
+    /// The AI of Settings → AI is set up: regenerateTitle() can ask it.
     Q_PROPERTY(bool canRegenerateTitles READ canRegenerateTitles NOTIFY titlesChanged FINAL)
     /// Changes whenever a title's regeneration starts or ends (regeneratingTitle() asks again).
     Q_PROPERTY(int titleSerial READ titleSerial NOTIFY titlesChanged FINAL)
@@ -482,7 +482,7 @@ public:
     /// not be written.
     Q_INVOKABLE bool setPinned(const QString &path, bool on);
     Q_INVOKABLE bool setArchived(const QString &path, bool on);
-    /// T3 Code's "Regenerate title" (chattitles.cpp): the AI of Settings → Extensions → AI names the
+    /// T3 Code's "Regenerate title" (chattitles.cpp): the AI of Settings → AI names the
     /// conversation `path` anew from its messages (codeai::titleContext: its first and newest ones)
     /// and its name now — kept when it fits, the page renamed (rename(): its date kept) when the AI
     /// gives another: titleRegenerated(). False when nothing was asked: no AI set up, no
@@ -535,7 +535,7 @@ public:
     Q_INVOKABLE bool wakesParent(const QString &child) const;
 
     // ---- conversations untouched for a while, archived by themselves (T3 Code's auto-settle) ------
-    /// Settings → Extensions → AI → "Archive conversations untouched for" (AppSettings, 0: never):
+    /// Settings → AI → "Archive conversations untouched for" (AppSettings, 0: never):
     /// when the notebook is ready and every hour after it, archiveUntouched().
     void setAutoArchiveDays(int days);
     int autoArchiveDays() const { return m_autoArchiveDays; }

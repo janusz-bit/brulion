@@ -3,7 +3,7 @@
 // lines and fenced code in them, a Logseq outline with tabs, CRLF, a line typed between messages,
 // look-alikes that are no messages), the page a conversation is about, a message written into a
 // page and appended to one byte for byte (reminders kept quiet, code untouched, a fence left open
-// closed), the first lines of a new page, its name, the journal's line, the history b.ai gets and
+// closed), the first lines of a new page, its name, the journal's line, the history brulion.ai gets and
 // the previews of the list; the time of each message (its `czas::` / `time::` line, old pages
 // without one), pictures sent with a message (embeds, the newest of them as the model's images),
 // who answers (the frontmatter's `partner:`), the conversation a sub-conversation was started from

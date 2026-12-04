@@ -2,7 +2,7 @@
 // WorkspaceAgents — AI agents of the user's own as partners of the AI chat (docs/UI.md "AI agents
 // (ACP)"; Workspace.chats): programs that speak the Agent Client Protocol (core acp/acp.h) —
 // Claude Code through @agentclientprotocol/claude-agent-acp, Codex through codex-acp, Gemini CLI
-// with `--acp`, OpenCode with `acp`, or any other — set up on this device in Settings → Extensions
+// with `--acp`, OpenCode with `acp`, or any other — set up on this device in Settings → AI
 // → AI agents (AppSettings::acpAgents: a name and a command line; never from the notebook, which
 // comes from anywhere). A conversation whose page says `partner: acp:<id>` is answered by the
 // agent `id`.

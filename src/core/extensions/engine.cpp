@@ -42,7 +42,7 @@ constexpr int kRaise = -1; // the implementation pushed an error message
 constexpr int kYield = -2; // the implementation pushed a question: suspend the call
 
 
-// b.ui: the components a view is made of (docs/EXTENSIONS.md "Views"). Trusted code, compiled once
+// brulion.ui: the components a view is made of (docs/EXTENSIONS.md "Views"). Trusted code, compiled once
 // per VM; the tables it returns are plain data the app's QML draws.
 const char kUiPrelude[] = R"luau(
 local ui = {}
@@ -68,7 +68,7 @@ end
 function ui.column(children) return { type = "column", children = present(children) } end
 function ui.row(children) return { type = "row", children = present(children) } end
 function ui.heading(text) return { type = "heading", text = text } end
--- b.ui.text(text, true) or b.ui.text(text, { muted = true, icon = "flame", tone = "success" })
+-- brulion.ui.text(text, true) or brulion.ui.text(text, { muted = true, icon = "flame", tone = "success" })
 function ui.text(text, options)
     if type(options) == "table" then
         return { type = "text", text = text, muted = options.muted == true, icon = options.icon, tone = options.tone }
@@ -144,7 +144,7 @@ function ui.table(columns, rows)
     return { type = "table", columns = columns, rows = rows }
 end
 function ui.empty(title, text, icon) return { type = "empty", title = title, text = text, icon = icon } end
--- options as b.ui.button's: { primary = true, icon = "play", key = "enter", tone = … } — a button
+-- options as brulion.ui.button's: { primary = true, icon = "play", key = "enter", tone = … } — a button
 -- rather than a link
 function ui.open(label, view, params, options)
     local node = { type = "open", label = label, view = view, params = params }
@@ -174,24 +174,24 @@ local function spec(value, name)
 end
 -- A text field: Enter (Ctrl+Enter when multiline) or its button gives the text to the action.
 function ui.input(s)
-    s = spec(s, "b.ui.input")
+    s = spec(s, "brulion.ui.input")
     return { type = "input", value = s.value, placeholder = s.placeholder, label = s.label, action = s.action,
              args = s.args, multiline = s.multiline == true, submit = s.submit, keep = s.keep == true }
 end
 -- A list to choose from: options are texts or { label = …, value = … }.
 function ui.select(s)
-    s = spec(s, "b.ui.select")
+    s = spec(s, "brulion.ui.select")
     return { type = "select", options = present(s.options), value = s.value, label = s.label, action = s.action,
              args = s.args }
 end
 function ui.slider(s)
-    s = spec(s, "b.ui.slider")
+    s = spec(s, "brulion.ui.slider")
     return { type = "slider", value = s.value, min = s.min, max = s.max, step = s.step, unit = s.unit,
              label = s.label, action = s.action, args = s.args }
 end
 -- A day ("YYYY-MM-DD"; "" or nil: none), picked from a calendar.
 function ui.date(s)
-    s = spec(s, "b.ui.date")
+    s = spec(s, "brulion.ui.date")
     return { type = "date", value = s.value, label = s.label, action = s.action, args = s.args }
 end
 -- A switch; its action gets value = true or false.
@@ -206,7 +206,7 @@ end
 -- and week): { columns = { "3.11", … }, rows = { { label, values = { n | nil, … }, texts?, note? } },
 -- scale = "row" (every row against its own largest value, the default) | "all", label? }
 function ui.heatmap(s)
-    s = spec(s, "b.ui.heatmap")
+    s = spec(s, "brulion.ui.heatmap")
     return { type = "heatmap", columns = s.columns, rows = present(s.rows), scale = s.scale, label = s.label }
 end
 -- Pictures side by side: each the path of a picture of the notebook ("assets/kot.jpg") or the
@@ -221,7 +221,7 @@ function ui.pictures(items, options)
     return node
 end
 -- A bar filled to value / max (max 1 by default), its label above it, a tone: written
--- b.ui.progress(3, 10, "3 of 10") or b.ui.progress({ value = 3, max = 10, label = …, tone = … }).
+-- brulion.ui.progress(3, 10, "3 of 10") or brulion.ui.progress({ value = 3, max = 10, label = …, tone = … }).
 function ui.progress(value, max, label)
     if type(value) == "table" then
         local s = value
@@ -230,9 +230,9 @@ function ui.progress(value, max, label)
     return { type = "progress", value = value, max = max, label = label }
 end
 -- A page's own parts (docs/EXTENSIONS.md "Views drawn by Atrament", "Pages of their own"): its
--- header — the title, a muted line under it, a button (b.ui.button, run or open) at its end —, the
+-- header — the title, a muted line under it, a button (brulion.ui.button, run or open) at its end —, the
 -- extension's views as tabs ({ { label, view, params?, icon?, selected? } }, the `selected` one raised), and
--- the extension's running timer (b.timer) with a button that stops it.
+-- the extension's running timer (brulion.timer) with a button that stops it.
 function ui.header(title, options)
     local node = { type = "header", title = title }
     if type(options) == "table" then
@@ -270,25 +270,25 @@ end
 return table.freeze(ui)
 )luau";
 
-// b.ai: the host's answer comes back as a table; the wrapper turns {error} into an error at the
+// brulion.ai: the host's answer comes back as a table; the wrapper turns {error} into an error at the
 // script's line and returns the text (and the whole reply).
 const char kAiPrelude[] = R"luau(
 return function(raw)
     return function(request)
         local reply = raw(request)
         if type(reply) ~= "table" then
-            error("b.ai: no answer", 2)
+            error("brulion.ai: no answer", 2)
         end
         if reply.error ~= nil then
-            error("b.ai: " .. tostring(reply.error), 2)
+            error("brulion.ai: " .. tostring(reply.error), 2)
         end
         return reply.text, reply
     end
 end
 )luau";
 
-// b.require: the raw function resolves the page and gives back either the module's value (it was
-// required before), or its chunk — loaded in an environment of its own whose `b` is the
+// brulion.require: the raw function resolves the page and gives back either the module's value (it was
+// required before), or its chunk — loaded in an environment of its own whose `brulion` is the
 // requester's — which the wrapper runs here, in Luau: a long module is stopped by the time limit
 // as any code is, and its errors reach the script. `done` keeps the value for the next require.
 const char kRequirePrelude[] = R"luau(
@@ -785,7 +785,7 @@ bool Engine::start(Host *host, const Limits &limits, QString *error)
     Unlimited unlimited(&m_unlimited);
     luaL_openlibs(m_L);
     // The standard library is sandbox-safe (no io, os.execute, loadstring, require; debug has only
-    // info and traceback); print writes to stdout, so each extension gets its own (b.log).
+    // info and traceback); print writes to stdout, so each extension gets its own (brulion.log).
     lua_pushnil(m_L);
     lua_setglobal(m_L, "print");
     luaL_sandbox(m_L); // every library table, the string metatable and the globals: read-only
@@ -794,11 +794,11 @@ bool Engine::start(Host *host, const Limits &limits, QString *error)
     options.optimizationLevel = 1;
     size_t size = 0;
     char *bytecode = luau_compile(kUiPrelude, sizeof(kUiPrelude) - 1, &options, &size);
-    const int rc = luau_load(m_L, "=b.ui", bytecode, size, 0);
+    const int rc = luau_load(m_L, "=brulion.ui", bytecode, size, 0);
     std::free(bytecode);
     if (rc != 0 || lua_pcall(m_L, 0, 1, 0) != 0) {
         if (error)
-            *error = u"b.ui: "_s + toQString(m_L, -1);
+            *error = u"brulion.ui: "_s + toQString(m_L, -1);
         stop();
         return false;
     }
@@ -806,11 +806,11 @@ bool Engine::start(Host *host, const Limits &limits, QString *error)
     lua_pop(m_L, 1);
 
     bytecode = luau_compile(kAiPrelude, sizeof(kAiPrelude) - 1, &options, &size);
-    const int aiRc = luau_load(m_L, "=b.ai", bytecode, size, 0);
+    const int aiRc = luau_load(m_L, "=brulion.ai", bytecode, size, 0);
     std::free(bytecode);
     if (aiRc != 0 || lua_pcall(m_L, 0, 1, 0) != 0) {
         if (error)
-            *error = u"b.ai: "_s + toQString(m_L, -1);
+            *error = u"brulion.ai: "_s + toQString(m_L, -1);
         stop();
         return false;
     }
@@ -818,11 +818,11 @@ bool Engine::start(Host *host, const Limits &limits, QString *error)
     lua_pop(m_L, 1);
 
     bytecode = luau_compile(kRequirePrelude, sizeof(kRequirePrelude) - 1, &options, &size);
-    const int requireRc = luau_load(m_L, "=b.require", bytecode, size, 0);
+    const int requireRc = luau_load(m_L, "=brulion.require", bytecode, size, 0);
     std::free(bytecode);
     if (requireRc != 0 || lua_pcall(m_L, 0, 1, 0) != 0) {
         if (error)
-            *error = u"b.require: "_s + toQString(m_L, -1);
+            *error = u"brulion.require: "_s + toQString(m_L, -1);
         stop();
         return false;
     }
@@ -892,7 +892,7 @@ void Engine::pushEnvironment(const QString &extension)
     lua_setreadonly(L, -1, true);
     lua_setmetatable(L, -2);
 
-    lua_createtable(L, 0, 48); // b
+    lua_createtable(L, 0, 48); // brulion
     const auto set = [&](const char *name, lua_CFunction f) {
         lua_pushlstring(L, id.constData(), size_t(id.size()));
         lua_pushcclosure(L, f, name, 1);
@@ -959,7 +959,7 @@ void Engine::pushEnvironment(const QString &extension)
     set("stopTimer", &Engine::apiStopTimer);
     set("notify", &Engine::apiNotify);
     set("aiModel", &Engine::apiAiModel);
-    // b.require = factory(raw, done): the module's chunk runs in the Luau wrapper (prelude).
+    // brulion.require = factory(raw, done): the module's chunk runs in the Luau wrapper (prelude).
     lua_getref(L, m_requireFactoryRef);
     lua_pushlstring(L, id.constData(), size_t(id.size()));
     lua_pushcclosure(L, &Engine::apiRequire, "require", 1);
@@ -967,7 +967,7 @@ void Engine::pushEnvironment(const QString &extension)
     lua_pushcclosure(L, &Engine::apiRequireDone, "require", 1);
     lua_call(L, 2, 1);
     lua_setfield(L, -2, "require");
-    // b.ai = factory(raw): the raw C function yields; the Luau wrapper raises its errors.
+    // brulion.ai = factory(raw): the raw C function yields; the Luau wrapper raises its errors.
     lua_getref(L, m_aiFactoryRef);
     lua_pushlstring(L, id.constData(), size_t(id.size()));
     lua_pushcclosure(L, &Engine::apiAi, "ai", 1);
@@ -975,7 +975,7 @@ void Engine::pushEnvironment(const QString &extension)
     lua_setfield(L, -2, "ai");
     lua_getref(L, m_uiRef);
     lua_setfield(L, -2, "ui");
-    // b.app: the app as extensions see and change it (appapi.h); each function knows its
+    // brulion.app: the app as extensions see and change it (appapi.h); each function knows its
     // extension (upvalue 1) and the generic ones their operation (upvalue 2).
     lua_createtable(L, 0, 16);
     for (const QString &operation : appOperations()) {
@@ -998,7 +998,10 @@ void Engine::pushEnvironment(const QString &extension)
     lua_setreadonly(L, -1, true);
     lua_setfield(L, -2, "app");
     lua_setreadonly(L, -1, true);
-    lua_setfield(L, -2, "b");
+    // `b` is the old, short name of the same table: pages written before keep working.
+    lua_pushvalue(L, -1);
+    lua_setfield(L, -3, "b");
+    lua_setfield(L, -2, "brulion");
 
     lua_pushlstring(L, id.constData(), size_t(id.size()));
     lua_pushcclosure(L, &Engine::apiPrint, "print", 1);
@@ -1098,7 +1101,7 @@ Result Engine::load(const Extension &extension)
         return {Status::Error, {}, message};
     }
     lua_remove(m_L, -2); // the environment (the chunk keeps it)
-    // (Its top level may return what b.require gives others — functions too —: nothing to convert.)
+    // (Its top level may return what brulion.require gives others — functions too —: nothing to convert.)
     m_loading = true;
     Result r = run(extension.id, {});
     m_loading = false;
@@ -1250,13 +1253,13 @@ Result Engine::finish(int status)
     lua_State *co = m_running;
     disarm();
     // A call that ends (not one that waits for an answer) leaves no module half-required: the
-    // next b.require of a module it was running when it stopped is no cycle.
+    // next brulion.require of a module it was running when it stopped is no cycle.
     if (!(status == LUA_YIELD && m_asking && !m_timedOut && !m_outOfMemory)) {
         if (const auto it = m_loaded.find(m_runningExtension); it != m_loaded.end())
             it->requiring.clear();
     }
     // The call is over: the limits' sticky flags end with it (host-side Luau — the environment's
-    // b.ai wrapper — must run before the next call is armed).
+    // brulion.ai wrapper — must run before the next call is armed).
     const bool timedOut = std::exchange(m_timedOut, false);
     const bool outOfMemory = std::exchange(m_outOfMemory, false);
     if (timedOut) {
@@ -1343,18 +1346,18 @@ Result Engine::render(const QString &extension, const QString &view, const QVari
     Result r = call(extension, it->ref, {params});
     if (!r.ok())
         return r;
-    // What a view returns is a node of b.ui; a list of nodes is a column of them. Anything else —
+    // What a view returns is a node of brulion.ui; a list of nodes is a column of them. Anything else —
     // nothing, a text, a table that is no node — would be drawn as an empty view without a word.
     if (r.value.metaType().id() == QMetaType::QVariantList) {
         r.value = QVariantMap{{u"type"_s, u"column"_s}, {u"children"_s, r.value}};
     } else if (r.value.toMap().value(u"type"_s).metaType().id() != QMetaType::QString) {
-        QString got = u"a value that is no b.ui node"_s;
+        QString got = u"a value that is no brulion.ui node"_s;
         if (!r.value.isValid() || r.value.isNull())
             got = u"nothing"_s;
         else if (r.value.metaType().id() == QMetaType::QVariantMap)
-            got = u"a table that is no b.ui node"_s;
+            got = u"a table that is no brulion.ui node"_s;
         const QString message =
-                u"%1: the view \"%2\" returned %3 (return b.ui.column({ … }) or another node of b.ui)"_s;
+                u"%1: the view \"%2\" returned %3 (return brulion.ui.column({ … }) or another node of brulion.ui)"_s;
         r = {Status::Error, {}, message.arg(m_loaded.value(extension).name, view, got), r.call};
     }
     return r;
@@ -1411,7 +1414,7 @@ Result Engine::resume(const QVariant &answer)
     return {Status::Error, {}, u"nothing is waiting for an answer"_s};
 }
 
-// ---- the `b` API -------------------------------------------------------------------------------
+// ---- the `brulion` API -------------------------------------------------------------------------------
 
 int Engine::apiCommand(lua_State *L) { return finishApi(L, self(L)->commandImpl(L)); }
 int Engine::apiView(lua_State *L) { return finishApi(L, self(L)->viewImpl(L)); }
@@ -1613,10 +1616,10 @@ int Engine::commandImpl(lua_State *L)
 {
     const QString extension = extensionOf(L);
     QString name;
-    if (!argString(L, 1, "b.command", &name))
+    if (!argString(L, 1, "brulion.command", &name))
         return kRaise;
     if (lua_type(L, 2) != LUA_TFUNCTION)
-        return failWith(L, u"b.command: argument 2 must be a function"_s);
+        return failWith(L, u"brulion.command: argument 2 must be a function"_s);
     QString label, shortcut;
     bool needsBlock = false;
     bool palette = true;
@@ -1655,14 +1658,14 @@ int Engine::viewImpl(lua_State *L)
 {
     const QString extension = extensionOf(L);
     QString name;
-    if (!argString(L, 1, "b.view", &name))
+    if (!argString(L, 1, "brulion.view", &name))
         return kRaise;
     if (lua_type(L, 2) != LUA_TFUNCTION)
-        return failWith(L, u"b.view: argument 2 must be a function"_s);
+        return failWith(L, u"brulion.view: argument 2 must be a function"_s);
     if (!lua_isnoneornil(L, 3) && lua_type(L, 3) != LUA_TTABLE)
-        return failWith(L, u"b.view: argument 3 must be a table of actions"_s);
+        return failWith(L, u"brulion.view: argument 3 must be a table of actions"_s);
     if (!lua_isnoneornil(L, 4) && lua_type(L, 4) != LUA_TTABLE)
-        return failWith(L, u"b.view: argument 4 must be a table ({label = …, icon = …})"_s);
+        return failWith(L, u"brulion.view: argument 4 must be a table ({label = …, icon = …})"_s);
     Handler h{extension, 0, 0, {}, false, {}, true, {}, {}, false};
     if (lua_type(L, 4) == LUA_TTABLE) {
         lua_rawgetfield(L, 4, "label");
@@ -1681,7 +1684,7 @@ int Engine::viewImpl(lua_State *L)
             const QString where = toQString(L, -1);
             if (where != u"page" && where != u"journal" && where != u"all" && where != u"sidebar") {
                 lua_pop(L, 1);
-                return failWith(L, u"b.view: panel is true, \"page\", \"journal\" or \"sidebar\""_s);
+                return failWith(L, u"brulion.view: panel is true, \"page\", \"journal\" or \"sidebar\""_s);
             }
             h.panel = where;
         }
@@ -1717,25 +1720,25 @@ int Engine::viewImpl(lua_State *L)
 
 int Engine::pagesImpl(lua_State *L)
 {
-    // b.pages("project") would silently list every page: the filter is a table, its tag a text.
+    // brulion.pages("project") would silently list every page: the filter is a table, its tag a text.
     PageQuery query;
     if (lua_type(L, 1) == LUA_TTABLE) {
         QVariant value;
-        if (!argValue(L, 1, "b.pages", &value))
+        if (!argValue(L, 1, "brulion.pages", &value))
             return kRaise;
         const QVariantMap map = value.toMap();
         const QVariant tag = map.value(u"tag"_s);
         if (tag.isValid() && tag.metaType().id() != QMetaType::QString)
-            return failWith(L, u"b.pages: tag must be a text"_s);
+            return failWith(L, u"brulion.pages: tag must be a text"_s);
         query.tag = tagName(tag.toString());
         if (!propsFrom(map.value(u"prop"_s), &query.props))
-            return failWith(L, u"b.pages: prop must be a text or a list of texts"_s);
+            return failWith(L, u"brulion.pages: prop must be a text or a list of texts"_s);
         const QVariant paths = map.value(u"paths"_s);
         if (paths.isValid() && paths.metaType().id() != QMetaType::Bool)
-            return failWith(L, u"b.pages: paths must be true or false"_s);
+            return failWith(L, u"brulion.pages: paths must be true or false"_s);
         query.paths = paths.toBool();
     } else if (!lua_isnoneornil(L, 1)) {
-        return failWith(L, u"b.pages: argument 1 must be a table ({ tag = … }), not %1"_s.arg(
+        return failWith(L, u"brulion.pages: argument 1 must be a table ({ tag = … }), not %1"_s.arg(
                                    QString::fromUtf8(luaL_typename(L, 1))));
     }
     noteReadAll();
@@ -1749,7 +1752,7 @@ int Engine::pagesImpl(lua_State *L)
 int Engine::readImpl(lua_State *L)
 {
     QString name;
-    if (!argString(L, 1, "b.read", &name))
+    if (!argString(L, 1, "brulion.read", &name))
         return kRaise;
     noteRead(name);
     const auto content = m_host->read(name);
@@ -1764,7 +1767,7 @@ int Engine::readImpl(lua_State *L)
 int Engine::pageImpl(lua_State *L)
 {
     QString name;
-    if (!argString(L, 1, "b.page", &name))
+    if (!argString(L, 1, "brulion.page", &name))
         return kRaise;
     noteRead(name);
     const QVariantMap page = m_host->page(name);
@@ -1779,9 +1782,9 @@ int Engine::pageImpl(lua_State *L)
 int Engine::blocksImpl(lua_State *L)
 {
     if (lua_type(L, 1) != LUA_TTABLE)
-        return failWith(L, u"b.blocks: argument 1 must be a query table"_s);
+        return failWith(L, u"brulion.blocks: argument 1 must be a query table"_s);
     QVariant value;
-    if (!argValue(L, 1, "b.blocks", &value))
+    if (!argValue(L, 1, "brulion.blocks", &value))
         return kRaise;
     const QVariantMap map = value.toMap();
     BlockQuery query;
@@ -1791,14 +1794,14 @@ int Engine::blocksImpl(lua_State *L)
     query.from = map.value(u"from"_s).toString().trimmed();
     query.to = map.value(u"to"_s).toString().trimmed();
     if (!propsFrom(map.value(u"prop"_s), &query.props))
-        return failWith(L, u"b.blocks: prop must be a text or a list of texts"_s);
+        return failWith(L, u"brulion.blocks: prop must be a text or a list of texts"_s);
     if (query.page.isEmpty() && query.tag.isEmpty() && query.props.isEmpty())
-        return failWith(L, u"b.blocks: the query needs a page, a tag or a prop"_s);
+        return failWith(L, u"brulion.blocks: the query needs a page, a tag or a prop"_s);
     // A day that is none ("2026-11-31", "yesterday") must not read as "no limit": the script would
     // get the blocks of every day and never know.
     for (const QString &day : {query.from, query.to})
         if (!day.isEmpty() && !QDate::fromString(day, Qt::ISODate).isValid())
-            return failWith(L, u"b.blocks: invalid date: "_s + day);
+            return failWith(L, u"brulion.blocks: invalid date: "_s + day);
     if (!query.page.isEmpty())
         noteRead(query.page);
     else
@@ -1813,7 +1816,7 @@ int Engine::searchImpl(lua_State *L)
 {
     QString text;
     double limit = 20;
-    if (!argString(L, 1, "b.search", &text) || (!lua_isnoneornil(L, 2) && !argNumber(L, 2, "b.search", &limit)))
+    if (!argString(L, 1, "brulion.search", &text) || (!lua_isnoneornil(L, 2) && !argNumber(L, 2, "brulion.search", &limit)))
         return kRaise;
     noteReadAll();
     const QVariantList hits = m_host->search(text, countFrom(limit, 1, 200, 20));
@@ -1827,8 +1830,8 @@ int Engine::queryImpl(lua_State *L)
     QString source;
     double limit = 50;
     double offset = 0;
-    if (!argString(L, 1, "b.query", &source) || (!lua_isnoneornil(L, 2) && !argNumber(L, 2, "b.query", &limit))
-        || (!lua_isnoneornil(L, 3) && !argNumber(L, 3, "b.query", &offset)))
+    if (!argString(L, 1, "brulion.query", &source) || (!lua_isnoneornil(L, 2) && !argNumber(L, 2, "brulion.query", &limit))
+        || (!lua_isnoneornil(L, 3) && !argNumber(L, 3, "brulion.query", &offset)))
         return kRaise;
     QString error;
     noteReadAll();
@@ -1836,7 +1839,7 @@ int Engine::queryImpl(lua_State *L)
     const QVariantMap result = first > 0 ? m_host->queryPage(source, countFrom(limit, 1, 1000, 50), first, &error)
                                          : m_host->query(source, countFrom(limit, 1, 1000, 50), &error);
     if (!error.isEmpty())
-        return failWith(L, u"b.query: "_s + error);
+        return failWith(L, u"brulion.query: "_s + error);
     Unlimited unlimited(&m_unlimited);
     pushVariant(L, result);
     return 1;
@@ -1865,10 +1868,10 @@ bool Engine::mayWrite(lua_State *L, const QString &extension, const char *functi
 int Engine::checkImpl(lua_State *L)
 {
     QString name, content;
-    if (!argString(L, 1, "b.checkExtension", &name) || !argString(L, 2, "b.checkExtension", &content))
+    if (!argString(L, 1, "brulion.checkExtension", &name) || !argString(L, 2, "brulion.checkExtension", &content))
         return kRaise;
     if (name.trimmed().isEmpty())
-        return failWith(L, u"b.checkExtension: the page's name is empty"_s);
+        return failWith(L, u"brulion.checkExtension: the page's name is empty"_s);
     const QVariantMap report = m_host->checkExtension(name.trimmed(), content);
     Unlimited unlimited(&m_unlimited);
     pushVariant(L, report);
@@ -1879,13 +1882,13 @@ int Engine::writeImpl(lua_State *L)
 {
     const QString extension = extensionOf(L);
     QString name, content;
-    if (!argString(L, 1, "b.write", &name) || !argString(L, 2, "b.write", &content))
+    if (!argString(L, 1, "brulion.write", &name) || !argString(L, 2, "brulion.write", &content))
         return kRaise;
-    if (!mayWrite(L, extension, "b.write"))
+    if (!mayWrite(L, extension, "brulion.write"))
         return kRaise;
     const QString error = m_host->write(extension, name, content);
     if (!error.isEmpty())
-        return failWith(L, u"b.write: "_s + error);
+        return failWith(L, u"brulion.write: "_s + error);
     lua_pushboolean(L, 1);
     return 1;
 }
@@ -1894,15 +1897,15 @@ int Engine::appendImpl(lua_State *L)
 {
     const QString extension = extensionOf(L);
     QString date, markdown;
-    if (!argString(L, 1, "b.appendToJournal", &date) || !argString(L, 2, "b.appendToJournal", &markdown))
+    if (!argString(L, 1, "brulion.appendToJournal", &date) || !argString(L, 2, "brulion.appendToJournal", &markdown))
         return kRaise;
     if (!QDate::fromString(date, Qt::ISODate).isValid())
-        return failWith(L, u"b.appendToJournal: invalid date: "_s + date);
-    if (!mayWrite(L, extension, "b.appendToJournal"))
+        return failWith(L, u"brulion.appendToJournal: invalid date: "_s + date);
+    if (!mayWrite(L, extension, "brulion.appendToJournal"))
         return kRaise;
     const QString error = m_host->appendToJournal(extension, date, markdown);
     if (!error.isEmpty())
-        return failWith(L, u"b.appendToJournal: "_s + error);
+        return failWith(L, u"brulion.appendToJournal: "_s + error);
     return 0;
 }
 
@@ -1910,20 +1913,20 @@ int Engine::replaceImpl(lua_State *L)
 {
     const QString extension = extensionOf(L);
     QString ref, text, task;
-    if (!argString(L, 1, "b.replaceBlock", &ref) || !argString(L, 2, "b.replaceBlock", &text)
-        || !argOptString(L, 3, "b.replaceBlock", &task))
+    if (!argString(L, 1, "brulion.replaceBlock", &ref) || !argString(L, 2, "brulion.replaceBlock", &text)
+        || !argOptString(L, 3, "brulion.replaceBlock", &task))
         return kRaise;
     if (text.contains(u'\n') || text.contains(u'\r'))
-        return failWith(L, u"b.replaceBlock: the text must be one line"_s);
+        return failWith(L, u"brulion.replaceBlock: the text must be one line"_s);
     if (!lua_isnoneornil(L, 3) && task.size() != 1)
-        return failWith(L, u"b.replaceBlock: the task status must be one character"_s);
-    if (!mayWrite(L, extension, "b.replaceBlock"))
+        return failWith(L, u"brulion.replaceBlock: the task status must be one character"_s);
+    if (!mayWrite(L, extension, "brulion.replaceBlock"))
         return kRaise;
     QString newRef;
     const std::optional<QString> status = lua_isnoneornil(L, 3) ? std::nullopt : std::optional<QString>(task);
     const QString error = m_host->replaceBlock(extension, ref, text, status, &newRef);
     if (!error.isEmpty())
-        return failWith(L, u"b.replaceBlock: "_s + error);
+        return failWith(L, u"brulion.replaceBlock: "_s + error);
     Unlimited unlimited(&m_unlimited);
     pushString(L, newRef);
     return 1;
@@ -1932,11 +1935,11 @@ int Engine::replaceImpl(lua_State *L)
 int Engine::daysImpl(lua_State *L)
 {
     QString a, b;
-    if (!argString(L, 1, "b.daysBetween", &a) || !argString(L, 2, "b.daysBetween", &b))
+    if (!argString(L, 1, "brulion.daysBetween", &a) || !argString(L, 2, "brulion.daysBetween", &b))
         return kRaise;
     const QDate from = QDate::fromString(a, Qt::ISODate), to = QDate::fromString(b, Qt::ISODate);
     if (!from.isValid() || !to.isValid())
-        return failWith(L, u"b.daysBetween: invalid date: %1 / %2"_s.arg(a, b));
+        return failWith(L, u"brulion.daysBetween: invalid date: %1 / %2"_s.arg(a, b));
     lua_pushnumber(L, double(from.daysTo(to)));
     return 1;
 }
@@ -1944,16 +1947,16 @@ int Engine::daysImpl(lua_State *L)
 int Engine::sortedImpl(lua_State *L)
 {
     if (lua_type(L, 1) != LUA_TTABLE)
-        return failWith(L, u"b.sorted: argument 1 must be a list of strings"_s);
+        return failWith(L, u"brulion.sorted: argument 1 must be a list of strings"_s);
     QStringList list;
     const int n = lua_objlen(L, 1);
     if (n > 100000)
-        return failWith(L, u"b.sorted: at most 100000 strings"_s);
+        return failWith(L, u"brulion.sorted: at most 100000 strings"_s);
     for (int i = 1; i <= n; ++i) {
         lua_rawgeti(L, 1, i);
         if (lua_type(L, -1) != LUA_TSTRING) {
             lua_pop(L, 1);
-            return failWith(L, u"b.sorted: item %1 is not a string"_s.arg(i));
+            return failWith(L, u"brulion.sorted: item %1 is not a string"_s.arg(i));
         }
         list << toQString(L, -1);
         lua_pop(L, 1);
@@ -1967,7 +1970,7 @@ int Engine::sortedImpl(lua_State *L)
 int Engine::foldImpl(lua_State *L)
 {
     QString s;
-    if (!argString(L, 1, "b.fold", &s))
+    if (!argString(L, 1, "brulion.fold", &s))
         return kRaise;
     Unlimited unlimited(&m_unlimited);
     pushString(L, text::foldKey(s).simplified());
@@ -1977,10 +1980,10 @@ int Engine::foldImpl(lua_State *L)
 int Engine::formatImpl(lua_State *L)
 {
     double value = 0;
-    if (!argNumber(L, 1, "b.formatNumber", &value))
+    if (!argNumber(L, 1, "brulion.formatNumber", &value))
         return kRaise;
     double decimals = 2;
-    if (!lua_isnoneornil(L, 2) && !argNumber(L, 2, "b.formatNumber", &decimals))
+    if (!lua_isnoneornil(L, 2) && !argNumber(L, 2, "brulion.formatNumber", &decimals))
         return kRaise;
     const bool comma = dates::decimalComma(dates::uiLocaleOr(m_host->language()));
     Unlimited unlimited(&m_unlimited);
@@ -1991,7 +1994,7 @@ int Engine::formatImpl(lua_State *L)
 int Engine::logImpl(lua_State *L)
 {
     QString message;
-    if (!argString(L, 1, "b.log", &message))
+    if (!argString(L, 1, "brulion.log", &message))
         return kRaise;
     m_host->log(extensionOf(L), message.left(4000));
     return 0;
@@ -2000,7 +2003,7 @@ int Engine::logImpl(lua_State *L)
 int Engine::statusImpl(lua_State *L)
 {
     QString text;
-    if (!argOptString(L, 1, "b.status", &text))
+    if (!argOptString(L, 1, "brulion.status", &text))
         return kRaise;
     m_host->status(extensionOf(L), text.simplified().left(300));
     return 0;
@@ -2027,27 +2030,27 @@ int Engine::timerImpl(lua_State *L)
 {
     double seconds = 0;
     TimerSpec spec;
-    if (!argNumber(L, 1, "b.timer", &seconds))
+    if (!argNumber(L, 1, "brulion.timer", &seconds))
         return kRaise;
     if (lua_type(L, 2) == LUA_TTABLE) {
-        // b.timer(seconds, { label = …, message = … })
+        // brulion.timer(seconds, { label = …, message = … })
         QVariant options;
-        if (!argValue(L, 2, "b.timer", &options))
+        if (!argValue(L, 2, "brulion.timer", &options))
             return kRaise;
         const QVariantMap map = options.toMap();
         for (const QString &key : {u"label"_s, u"message"_s}) {
             const QVariant v = map.value(key);
             if (v.isValid() && v.metaType().id() != QMetaType::QString)
-                return failWith(L, u"b.timer: %1 must be a text"_s.arg(key));
+                return failWith(L, u"brulion.timer: %1 must be a text"_s.arg(key));
         }
         spec.label = map.value(u"label"_s).toString();
         spec.message = map.value(u"message"_s).toString();
-    } else if (!argOptString(L, 2, "b.timer", &spec.label)) {
+    } else if (!argOptString(L, 2, "brulion.timer", &spec.label)) {
         return kRaise;
     }
     if (!std::isfinite(seconds) || seconds < 1 || seconds > 24 * 3600)
-        return failWith(L, u"b.timer: seconds must be between 1 and 86400"_s);
-    if (!mayChange(L, "b.timer"))
+        return failWith(L, u"brulion.timer: seconds must be between 1 and 86400"_s);
+    if (!mayChange(L, "brulion.timer"))
         return kRaise;
     spec.seconds = int(std::lround(seconds));
     // What a notification and a banner show: one line each, of a length they have room for.
@@ -2064,7 +2067,7 @@ int Engine::apiStopTimer(lua_State *L)
 
 int Engine::stopTimerImpl(lua_State *L)
 {
-    if (!mayChange(L, "b.stopTimer"))
+    if (!mayChange(L, "brulion.stopTimer"))
         return kRaise;
     QString extension;
     {
@@ -2082,23 +2085,23 @@ int Engine::apiNotify(lua_State *L)
 
 int Engine::notifyImpl(lua_State *L)
 {
-    // b.notify(text) or b.notify(text, { title = …, page = … }): true, or false and why not. Only
+    // brulion.notify(text) or brulion.notify(text, { title = …, page = … }): true, or false and why not. Only
     // arguments of the wrong kind raise; a notification that is not shown is an answer.
     NotifySpec spec;
-    if (!argString(L, 1, "b.notify", &spec.text))
+    if (!argString(L, 1, "brulion.notify", &spec.text))
         return kRaise;
     if (!lua_isnoneornil(L, 2)) {
         if (lua_type(L, 2) != LUA_TTABLE)
             return failWith(
-                    L, u"b.notify: argument 2 must be a table, not %1"_s.arg(QString::fromUtf8(luaL_typename(L, 2))));
+                    L, u"brulion.notify: argument 2 must be a table, not %1"_s.arg(QString::fromUtf8(luaL_typename(L, 2))));
         QVariant options;
-        if (!argValue(L, 2, "b.notify", &options))
+        if (!argValue(L, 2, "brulion.notify", &options))
             return kRaise;
         const QVariantMap map = options.toMap();
         for (const QString &key : {u"title"_s, u"page"_s}) {
             const QVariant v = map.value(key);
             if (v.isValid() && v.metaType().id() != QMetaType::QString)
-                return failWith(L, u"b.notify: %1 must be a text"_s.arg(key));
+                return failWith(L, u"brulion.notify: %1 must be a text"_s.arg(key));
         }
         spec.title = map.value(u"title"_s).toString();
         spec.page = map.value(u"page"_s).toString();
@@ -2143,7 +2146,7 @@ int Engine::dataImpl(lua_State *L)
 {
     QString name;
     QString key;
-    if (!argString(L, 1, "b.data", &name) || (!lua_isnoneornil(L, 2) && !argString(L, 2, "b.data", &key)))
+    if (!argString(L, 1, "brulion.data", &name) || (!lua_isnoneornil(L, 2) && !argString(L, 2, "brulion.data", &key)))
         return kRaise;
     QVariant value = m_loaded.value(extensionOf(L)).data.value(name);
     // A file: read and parsed when first asked for, kept until dropData().
@@ -2154,7 +2157,7 @@ int Engine::dataImpl(lua_State *L)
             held = m_dataFiles.insert(path, resolvedData(value));
         value = *held;
     }
-    // b.data(name, key): one entry of a record (the gym's instructions of one exercise), without
+    // brulion.data(name, key): one entry of a record (the gym's instructions of one exercise), without
     // crossing the whole record into the script.
     if (!lua_isnoneornil(L, 2))
         value = value.toMap().value(key);
@@ -2172,14 +2175,14 @@ int Engine::onImpl(lua_State *L)
 {
     const QString extension = extensionOf(L);
     QString event;
-    if (!argString(L, 1, "b.on", &event))
+    if (!argString(L, 1, "brulion.on", &event))
         return kRaise;
     if (!hookEvents().contains(event))
-        return failWith(L, u"b.on: unknown event \"%1\" (%2)"_s.arg(event, hookEvents().join(u", "_s)));
+        return failWith(L, u"brulion.on: unknown event \"%1\" (%2)"_s.arg(event, hookEvents().join(u", "_s)));
     if (lua_type(L, 2) != LUA_TFUNCTION)
-        return failWith(L, u"b.on: argument 2 must be a function"_s);
+        return failWith(L, u"brulion.on: argument 2 must be a function"_s);
     if (m_hooks.size() >= 256)
-        return failWith(L, u"b.on: too many hooks"_s);
+        return failWith(L, u"brulion.on: too many hooks"_s);
     lua_pushvalue(L, 2);
     const int ref = lua_ref(L, -1);
     lua_pop(L, 1);
@@ -2228,7 +2231,7 @@ Result Engine::evaluate(const QString &extension, const QString &code, const QSt
     lua_CompileOptions options = {};
     options.optimizationLevel = 1;
     options.debugLevel = 1;
-    // An expression first ("1 + 1", "b.today()"): its value is the result. "return " shares the
+    // An expression first ("1 + 1", "brulion.today()"): its value is the result. "return " shares the
     // first line, so the line numbers stay those of the code.
     size_t size = 0;
     const QByteArray expression = "return " + code.toUtf8();
@@ -2257,7 +2260,7 @@ Result Engine::evaluate(const QString &extension, const QString &code, const QSt
 
 int Engine::questionImpl(lua_State *L, const char *kind)
 {
-    const QString function = u"b."_s + QString::fromLatin1(kind);
+    const QString function = u"brulion."_s + QString::fromLatin1(kind);
     QVariantMap question{{u"kind"_s, QString::fromLatin1(kind)}};
     const QByteArray fn = function.toLatin1();
     if (qstrcmp(kind, "form") == 0) {
@@ -2332,20 +2335,20 @@ int Engine::aiImpl(lua_State *L)
 {
     const QString extension = extensionOf(L);
     if (!m_loaded.value(extension).permissions.contains(u"ai"_s))
-        return failWith(L, u"b.ai: permission denied: ai (the page needs `uprawnienia:: ai`)"_s);
+        return failWith(L, u"brulion.ai: permission denied: ai (the page needs `uprawnienia:: ai`)"_s);
     QVariant request;
     if (lua_type(L, 1) == LUA_TSTRING) {
         request = QVariantMap{{u"prompt"_s, toQString(L, 1)}};
     } else if (lua_type(L, 1) == LUA_TTABLE) {
-        if (!argValue(L, 1, "b.ai", &request))
+        if (!argValue(L, 1, "brulion.ai", &request))
             return kRaise;
         if (request.metaType().id() != QMetaType::QVariantMap)
-            return failWith(L, u"b.ai: the request must be a text or a table {prompt = …}"_s);
+            return failWith(L, u"brulion.ai: the request must be a text or a table {prompt = …}"_s);
     } else {
-        return failWith(L, u"b.ai: argument 1 must be a text or a table {prompt = …}"_s);
+        return failWith(L, u"brulion.ai: argument 1 must be a text or a table {prompt = …}"_s);
     }
     if (L != m_running || !lua_isyieldable(L))
-        return failWith(L, u"b.ai: cannot wait for an answer here (inside a coroutine or a library callback)"_s);
+        return failWith(L, u"brulion.ai: cannot wait for an answer here (inside a coroutine or a library callback)"_s);
     {
         Unlimited unlimited(&m_unlimited);
         lua_settop(L, 0);
@@ -2360,7 +2363,7 @@ int Engine::aiModelImpl(lua_State *L)
 {
     const QString extension = extensionOf(L);
     if (!m_loaded.value(extension).permissions.contains(u"ai"_s))
-        return failWith(L, u"b.aiModel: permission denied: ai (the page needs `uprawnienia:: ai`)"_s);
+        return failWith(L, u"brulion.aiModel: permission denied: ai (the page needs `uprawnienia:: ai`)"_s);
     const QVariantMap model = m_host->aiModel();
     Unlimited unlimited(&m_unlimited);
     if (model.isEmpty())
@@ -2383,7 +2386,7 @@ int Engine::attachmentsImpl(lua_State *L)
 
 int Engine::addDaysImpl(lua_State *L, bool months)
 {
-    const char *function = months ? "b.addMonths" : "b.addDays";
+    const char *function = months ? "brulion.addMonths" : "brulion.addDays";
     QString date;
     double n = 0;
     if (!argString(L, 1, function, &date) || !argNumber(L, 2, function, &n))
@@ -2404,18 +2407,18 @@ int Engine::addDaysImpl(lua_State *L, bool months)
 int Engine::weekdayImpl(lua_State *L)
 {
     QString date;
-    if (!argString(L, 1, "b.weekday", &date))
+    if (!argString(L, 1, "brulion.weekday", &date))
         return kRaise;
     const QDate day = QDate::fromString(date, Qt::ISODate);
     if (!day.isValid())
-        return failWith(L, u"b.weekday: invalid date: "_s + date);
+        return failWith(L, u"brulion.weekday: invalid date: "_s + date);
     lua_pushnumber(L, day.dayOfWeek());
     return 1;
 }
 
 int Engine::nameImpl(lua_State *L, bool month)
 {
-    const char *function = month ? "b.monthName" : "b.weekdayName";
+    const char *function = month ? "brulion.monthName" : "brulion.weekdayName";
     double n = 0;
     QString form;
     if (!argNumber(L, 1, function, &n) || !argOptString(L, 2, function, &form))
@@ -2440,7 +2443,7 @@ int Engine::nameImpl(lua_State *L, bool month)
 int Engine::lowerImpl(lua_State *L)
 {
     QString s;
-    if (!argString(L, 1, "b.lower", &s))
+    if (!argString(L, 1, "brulion.lower", &s))
         return kRaise;
     Unlimited unlimited(&m_unlimited);
     pushString(L, unicode::nfc(s).toCaseFolded());
@@ -2450,7 +2453,7 @@ int Engine::lowerImpl(lua_State *L)
 int Engine::plainImpl(lua_State *L)
 {
     QString s;
-    if (!argString(L, 1, "b.plain", &s))
+    if (!argString(L, 1, "brulion.plain", &s))
         return kRaise;
     Unlimited unlimited(&m_unlimited);
     pushString(L, plainWords(s));
@@ -2460,7 +2463,7 @@ int Engine::plainImpl(lua_State *L)
 int Engine::parseRecurrenceImpl(lua_State *L)
 {
     QString s;
-    if (!argString(L, 1, "b.parseRecurrence", &s))
+    if (!argString(L, 1, "brulion.parseRecurrence", &s))
         return kRaise;
     const std::optional<dates::RecurrenceRule> rule = dates::parseRecurrence(s);
     Unlimited unlimited(&m_unlimited);
@@ -2474,7 +2477,7 @@ int Engine::parseRecurrenceImpl(lua_State *L)
 int Engine::parseWeekdaysImpl(lua_State *L)
 {
     QString s;
-    if (!argString(L, 1, "b.parseWeekdays", &s))
+    if (!argString(L, 1, "brulion.parseWeekdays", &s))
         return kRaise;
     const QList<int> days = dates::parseWeekdayList(s);
     Unlimited unlimited(&m_unlimited);
@@ -2494,16 +2497,16 @@ int Engine::formatRecurrenceImpl(lua_State *L)
     QVariant value;
     QString language;
     if (lua_type(L, 1) != LUA_TTABLE)
-        return failWith(L, u"b.formatRecurrence: argument 1 must be a rule ({ every = \"week\", … })"_s);
-    if (!argValue(L, 1, "b.formatRecurrence", &value) || !argOptString(L, 2, "b.formatRecurrence", &language))
+        return failWith(L, u"brulion.formatRecurrence: argument 1 must be a rule ({ every = \"week\", … })"_s);
+    if (!argValue(L, 1, "brulion.formatRecurrence", &value) || !argOptString(L, 2, "brulion.formatRecurrence", &language))
         return kRaise;
     dates::RecurrenceRule rule;
     if (const QString error = ruleFrom(value.toMap(), &rule); !error.isEmpty())
-        return failWith(L, u"b.formatRecurrence: "_s + error);
+        return failWith(L, u"brulion.formatRecurrence: "_s + error);
     if (language.isEmpty())
         language = m_host->uiLanguage();
     else if (!dates::uiLocaleFor(language))
-        return failWith(L, u"b.formatRecurrence: the language is one of the app's: %1"_s.arg(languageCodes()));
+        return failWith(L, u"brulion.formatRecurrence: the language is one of the app's: %1"_s.arg(languageCodes()));
     Unlimited unlimited(&m_unlimited);
     pushString(L, dates::formatRecurrence(rule, dates::uiLocaleOr(language)));
     return 1;
@@ -2513,15 +2516,15 @@ int Engine::appendToPageImpl(lua_State *L)
 {
     const QString extension = extensionOf(L);
     QString page, markdown;
-    if (!argString(L, 1, "b.appendToPage", &page) || !argString(L, 2, "b.appendToPage", &markdown))
+    if (!argString(L, 1, "brulion.appendToPage", &page) || !argString(L, 2, "brulion.appendToPage", &markdown))
         return kRaise;
     if (page.trimmed().isEmpty())
-        return failWith(L, u"b.appendToPage: the page's name is empty"_s);
-    if (!mayWrite(L, extension, "b.appendToPage"))
+        return failWith(L, u"brulion.appendToPage: the page's name is empty"_s);
+    if (!mayWrite(L, extension, "brulion.appendToPage"))
         return kRaise;
     const QString error = m_host->appendToPage(extension, page.trimmed(), markdown);
     if (!error.isEmpty())
-        return failWith(L, u"b.appendToPage: "_s + error);
+        return failWith(L, u"brulion.appendToPage: "_s + error);
     return 0;
 }
 
@@ -2529,8 +2532,8 @@ int Engine::insertBlockImpl(lua_State *L)
 {
     const QString extension = extensionOf(L);
     QString ref, markdown, where;
-    if (!argString(L, 1, "b.insertBlock", &ref) || !argString(L, 2, "b.insertBlock", &markdown)
-        || !argOptString(L, 3, "b.insertBlock", &where))
+    if (!argString(L, 1, "brulion.insertBlock", &ref) || !argString(L, 2, "brulion.insertBlock", &markdown)
+        || !argOptString(L, 3, "brulion.insertBlock", &where))
         return kRaise;
     InsertAt at = InsertAt::After;
     if (where == u"before")
@@ -2538,15 +2541,15 @@ int Engine::insertBlockImpl(lua_State *L)
     else if (where == u"child")
         at = InsertAt::Child;
     else if (!where.isEmpty() && where != u"after")
-        return failWith(L, u"b.insertBlock: argument 3 is \"after\", \"before\" or \"child\""_s);
+        return failWith(L, u"brulion.insertBlock: argument 3 is \"after\", \"before\" or \"child\""_s);
     if (markdown.trimmed().isEmpty())
-        return failWith(L, u"b.insertBlock: nothing to insert"_s);
-    if (!mayWrite(L, extension, "b.insertBlock"))
+        return failWith(L, u"brulion.insertBlock: nothing to insert"_s);
+    if (!mayWrite(L, extension, "brulion.insertBlock"))
         return kRaise;
     QString newRef;
     const QString error = m_host->insertBlock(extension, ref, markdown, at, &newRef);
     if (!error.isEmpty())
-        return failWith(L, u"b.insertBlock: "_s + error);
+        return failWith(L, u"brulion.insertBlock: "_s + error);
     Unlimited unlimited(&m_unlimited);
     pushString(L, newRef);
     return 1;
@@ -2556,13 +2559,13 @@ int Engine::removeBlockImpl(lua_State *L)
 {
     const QString extension = extensionOf(L);
     QString ref;
-    if (!argString(L, 1, "b.removeBlock", &ref))
+    if (!argString(L, 1, "brulion.removeBlock", &ref))
         return kRaise;
-    if (!mayWrite(L, extension, "b.removeBlock"))
+    if (!mayWrite(L, extension, "brulion.removeBlock"))
         return kRaise;
     const QString error = m_host->removeBlock(extension, ref);
     if (!error.isEmpty())
-        return failWith(L, u"b.removeBlock: "_s + error);
+        return failWith(L, u"brulion.removeBlock: "_s + error);
     return 0;
 }
 
@@ -2570,16 +2573,16 @@ int Engine::setTaskImpl(lua_State *L)
 {
     const QString extension = extensionOf(L);
     QString ref, status;
-    if (!argString(L, 1, "b.setTask", &ref) || !argString(L, 2, "b.setTask", &status))
+    if (!argString(L, 1, "brulion.setTask", &ref) || !argString(L, 2, "brulion.setTask", &status))
         return kRaise;
     if (status.size() != 1)
-        return failWith(L, u"b.setTask: the task status must be one character"_s);
-    if (!mayWrite(L, extension, "b.setTask"))
+        return failWith(L, u"brulion.setTask: the task status must be one character"_s);
+    if (!mayWrite(L, extension, "brulion.setTask"))
         return kRaise;
     QString newRef;
     const QString error = m_host->setTask(extension, ref, status, &newRef);
     if (!error.isEmpty())
-        return failWith(L, u"b.setTask: "_s + error);
+        return failWith(L, u"brulion.setTask: "_s + error);
     Unlimited unlimited(&m_unlimited);
     pushString(L, newRef);
     return 1;
@@ -2589,21 +2592,21 @@ int Engine::setPropertyImpl(lua_State *L)
 {
     const QString extension = extensionOf(L);
     QString ref, key, value;
-    if (!argString(L, 1, "b.setProperty", &ref) || !argString(L, 2, "b.setProperty", &key))
+    if (!argString(L, 1, "brulion.setProperty", &ref) || !argString(L, 2, "brulion.setProperty", &key))
         return kRaise;
     if (lua_type(L, 3) == LUA_TNUMBER) {
         value = numberToVariant(lua_tonumber(L, 3)).toString();
-    } else if (!argOptString(L, 3, "b.setProperty", &value)) {
+    } else if (!argOptString(L, 3, "brulion.setProperty", &value)) {
         return kRaise;
     }
     if (value.contains(u'\n') || value.contains(u'\r'))
-        return failWith(L, u"b.setProperty: the value must be one line"_s);
-    if (!mayWrite(L, extension, "b.setProperty"))
+        return failWith(L, u"brulion.setProperty: the value must be one line"_s);
+    if (!mayWrite(L, extension, "brulion.setProperty"))
         return kRaise;
     QString newRef;
     const QString error = m_host->setProperty(extension, ref, key.trimmed(), value, &newRef);
     if (!error.isEmpty())
-        return failWith(L, u"b.setProperty: "_s + error);
+        return failWith(L, u"brulion.setProperty: "_s + error);
     Unlimited unlimited(&m_unlimited);
     pushString(L, newRef);
     return 1;
@@ -2612,7 +2615,7 @@ int Engine::setPropertyImpl(lua_State *L)
 int Engine::linesImpl(lua_State *L)
 {
     QString name;
-    if (!argString(L, 1, "b.lines", &name))
+    if (!argString(L, 1, "brulion.lines", &name))
         return kRaise;
     noteRead(name);
     const std::optional<QVariantList> lines = m_host->lines(name);
@@ -2628,16 +2631,16 @@ int Engine::replaceLineImpl(lua_State *L)
 {
     const QString extension = extensionOf(L);
     QString ref, text;
-    if (!argString(L, 1, "b.replaceLine", &ref) || !argString(L, 2, "b.replaceLine", &text))
+    if (!argString(L, 1, "brulion.replaceLine", &ref) || !argString(L, 2, "brulion.replaceLine", &text))
         return kRaise;
     if (text.contains(u'\n') || text.contains(u'\r'))
-        return failWith(L, u"b.replaceLine: the text must be one line"_s);
-    if (!mayWrite(L, extension, "b.replaceLine"))
+        return failWith(L, u"brulion.replaceLine: the text must be one line"_s);
+    if (!mayWrite(L, extension, "brulion.replaceLine"))
         return kRaise;
     QString newRef;
     const QString error = m_host->replaceLine(extension, ref, text, &newRef);
     if (!error.isEmpty())
-        return failWith(L, u"b.replaceLine: "_s + error);
+        return failWith(L, u"brulion.replaceLine: "_s + error);
     Unlimited unlimited(&m_unlimited);
     pushString(L, newRef);
     return 1;
@@ -2647,17 +2650,17 @@ int Engine::insertLineImpl(lua_State *L)
 {
     const QString extension = extensionOf(L);
     QString ref, text, where;
-    if (!argString(L, 1, "b.insertLine", &ref) || !argString(L, 2, "b.insertLine", &text)
-        || !argOptString(L, 3, "b.insertLine", &where))
+    if (!argString(L, 1, "brulion.insertLine", &ref) || !argString(L, 2, "brulion.insertLine", &text)
+        || !argOptString(L, 3, "brulion.insertLine", &where))
         return kRaise;
     if (!where.isEmpty() && where != u"after" && where != u"before")
-        return failWith(L, u"b.insertLine: argument 3 is \"after\" or \"before\""_s);
-    if (!mayWrite(L, extension, "b.insertLine"))
+        return failWith(L, u"brulion.insertLine: argument 3 is \"after\" or \"before\""_s);
+    if (!mayWrite(L, extension, "brulion.insertLine"))
         return kRaise;
     QString newRef;
     const QString error = m_host->insertLines(extension, ref, text, where == u"before", &newRef);
     if (!error.isEmpty())
-        return failWith(L, u"b.insertLine: "_s + error);
+        return failWith(L, u"brulion.insertLine: "_s + error);
     Unlimited unlimited(&m_unlimited);
     pushString(L, newRef);
     return 1;
@@ -2667,13 +2670,13 @@ int Engine::removeLineImpl(lua_State *L)
 {
     const QString extension = extensionOf(L);
     QString ref;
-    if (!argString(L, 1, "b.removeLine", &ref))
+    if (!argString(L, 1, "brulion.removeLine", &ref))
         return kRaise;
-    if (!mayWrite(L, extension, "b.removeLine"))
+    if (!mayWrite(L, extension, "brulion.removeLine"))
         return kRaise;
     const QString error = m_host->removeLine(extension, ref);
     if (!error.isEmpty())
-        return failWith(L, u"b.removeLine: "_s + error);
+        return failWith(L, u"brulion.removeLine: "_s + error);
     return 0;
 }
 
@@ -2682,17 +2685,17 @@ int Engine::setPropertiesImpl(lua_State *L)
     const QString extension = extensionOf(L);
     QString ref;
     QVariant value;
-    if (!argString(L, 1, "b.setProperties", &ref))
+    if (!argString(L, 1, "brulion.setProperties", &ref))
         return kRaise;
     if (lua_type(L, 2) != LUA_TTABLE)
-        return failWith(L, u"b.setProperties: argument 2 must be a list of { key, value } pairs"_s);
-    if (!argValue(L, 2, "b.setProperties", &value))
+        return failWith(L, u"brulion.setProperties: argument 2 must be a list of { key, value } pairs"_s);
+    if (!argValue(L, 2, "brulion.setProperties", &value))
         return kRaise;
     QList<std::pair<QString, QString>> props;
     for (const QVariant &v : value.toList()) {
         const QVariantList pair = v.toList();
         if (pair.isEmpty() || pair.size() > 2 || pair.at(0).metaType().id() != QMetaType::QString)
-            return failWith(L, u"b.setProperties: argument 2 must be a list of { key, value } pairs"_s);
+            return failWith(L, u"brulion.setProperties: argument 2 must be a list of { key, value } pairs"_s);
         QString text;
         if (pair.size() == 2) {
             const QVariant &x = pair.at(1);
@@ -2702,20 +2705,20 @@ int Engine::setPropertiesImpl(lua_State *L)
             else if (type == QMetaType::QString)
                 text = x.toString();
             else if (x.isValid())
-                return failWith(L, u"b.setProperties: a value must be a text or a number"_s);
+                return failWith(L, u"brulion.setProperties: a value must be a text or a number"_s);
         }
         if (text.contains(u'\n') || text.contains(u'\r'))
-            return failWith(L, u"b.setProperties: the value must be one line"_s);
+            return failWith(L, u"brulion.setProperties: the value must be one line"_s);
         props.append({pair.at(0).toString().trimmed(), text});
     }
     if (props.size() > 64)
-        return failWith(L, u"b.setProperties: at most 64 properties at once"_s);
-    if (!mayWrite(L, extension, "b.setProperties"))
+        return failWith(L, u"brulion.setProperties: at most 64 properties at once"_s);
+    if (!mayWrite(L, extension, "brulion.setProperties"))
         return kRaise;
     QString newRef;
     const QString error = props.isEmpty() ? QString() : m_host->setProperties(extension, ref, props, &newRef);
     if (!error.isEmpty())
-        return failWith(L, u"b.setProperties: "_s + error);
+        return failWith(L, u"brulion.setProperties: "_s + error);
     Unlimited unlimited(&m_unlimited);
     pushString(L, props.isEmpty() ? ref : newRef);
     return 1;
@@ -2724,7 +2727,7 @@ int Engine::setPropertiesImpl(lua_State *L)
 int Engine::toUtcImpl(lua_State *L)
 {
     QString text;
-    if (!argString(L, 1, "b.toUtc", &text))
+    if (!argString(L, 1, "brulion.toUtc", &text))
         return kRaise;
     const QString t = text.trimmed();
     const QDate date = QDate::fromString(t.left(10), Qt::ISODate);
@@ -2735,7 +2738,7 @@ int Engine::toUtcImpl(lua_State *L)
             time = QTime::fromString(t.mid(11).trimmed(), u"H:mm:ss"_s);
     }
     if (!date.isValid() || !time.isValid() || (t.size() > 10 && t.at(10) != u' ' && t.at(10) != u'T'))
-        return failWith(L, u"b.toUtc: not a date and time: "_s + text);
+        return failWith(L, u"brulion.toUtc: not a date and time: "_s + text);
     const QDateTime local(date, time, QTimeZone::LocalTime);
     Unlimited unlimited(&m_unlimited);
     pushString(L, local.toUTC().toString(u"yyyy-MM-dd'T'HH:mm:ss.zzz'Z'"_s));
@@ -2745,7 +2748,7 @@ int Engine::toUtcImpl(lua_State *L)
 int Engine::fromUtcImpl(lua_State *L)
 {
     QString text;
-    if (!argString(L, 1, "b.fromUtc", &text))
+    if (!argString(L, 1, "brulion.fromUtc", &text))
         return kRaise;
     QDateTime at = QDateTime::fromString(text.trimmed(), Qt::ISODateWithMs);
     if (!at.isValid())
@@ -2777,7 +2780,7 @@ int Engine::apiVariable(lua_State *L)
 int Engine::contributionImpl(lua_State *L, bool variable)
 {
     const QString extension = extensionOf(L);
-    const char *function = variable ? "b.variable" : "b.macro";
+    const char *function = variable ? "brulion.variable" : "brulion.macro";
     const QString fn = QString::fromLatin1(function);
     QString name;
     if (!argString(L, 1, function, &name))
@@ -2948,12 +2951,12 @@ void Engine::noteRead(const QString &page)
 
 namespace {
 
-// What b.require's raw function gives back when it cannot: nil and the message (the wrapper raises
+// What brulion.require's raw function gives back when it cannot: nil and the message (the wrapper raises
 // it at the script's line).
 int requireFailed(lua_State *L, const QString &message)
 {
     lua_pushnil(L);
-    pushString(L, QString(u"b.require: "_s + message));
+    pushString(L, QString(u"brulion.require: "_s + message));
     return 2;
 }
 
@@ -2973,8 +2976,15 @@ bool isNumber(const QVariant &v)
 bool fitsSetting(const QVariantMap &field, const QVariant &value)
 {
     const QString kind = field.value(u"kind"_s).toString();
-    if (kind == u"number")
-        return isNumber(value) && std::isfinite(value.toDouble());
+    if (kind == u"button" || kind == u"heading")
+        return false; // (no value: a button runs a command, a heading titles the settings below it)
+    if (kind == u"number") {
+        if (!isNumber(value) || !std::isfinite(value.toDouble()))
+            return false;
+        const double number = value.toDouble();
+        return (!field.contains(u"min"_s) || number >= field.value(u"min"_s).toDouble())
+               && (!field.contains(u"max"_s) || number <= field.value(u"max"_s).toDouble());
+    }
     if (kind == u"toggle")
         return value.metaType().id() == QMetaType::Bool;
     if (kind == u"choice")
@@ -2983,7 +2993,24 @@ bool fitsSetting(const QVariantMap &field, const QVariant &value)
     return value.metaType().id() == QMetaType::QString && value.toString().size() <= QuestionLimits::settingText;
 }
 
-// A setting as b.settings declares it, checked and normalized; "" or the error.
+// What a declared setting holds, for an error: "a number from 1 to 10", "one of its options".
+QString settingWants(const QVariantMap &field)
+{
+    const QString kind = field.value(u"kind"_s).toString();
+    if (kind == u"number") {
+        if (!field.contains(u"min"_s) && !field.contains(u"max"_s))
+            return u"a number"_s;
+        const auto bound = [&](const QString &name, const QString &none) {
+            return field.contains(name) ? QString::number(field.value(name).toDouble()) : none;
+        };
+        return u"a number from %1 to %2"_s.arg(bound(u"min"_s, u"−∞"_s), bound(u"max"_s, u"∞"_s));
+    }
+    return kind == u"toggle"   ? u"true or false"_s
+           : kind == u"choice" ? u"one of its options"_s
+                               : u"a text"_s;
+}
+
+// A setting as brulion.settings declares it, checked and normalized; "" or the error.
 QString settingField(const QVariant &value, int index, QVariantMap *out)
 {
     if (value.metaType().id() != QMetaType::QVariantMap)
@@ -2997,21 +3024,65 @@ QString settingField(const QVariant &value, int index, QVariantMap *out)
     if (kind.isEmpty())
         kind = map.contains(u"options"_s)                   ? u"choice"_s
                : initial.metaType().id() == QMetaType::Bool ? u"toggle"_s
-               : isNumber(initial)                          ? u"number"_s
-                                                            : u"text"_s;
-    if (kind != u"number" && kind != u"text" && kind != u"toggle" && kind != u"choice")
-        return u"the setting \"%1\": kind is \"number\", \"text\", \"toggle\" or \"choice\""_s.arg(key);
+               : isNumber(initial) || (!initial.isValid() && (map.contains(u"min"_s) || map.contains(u"max"_s)))
+                       ? u"number"_s
+                       : u"text"_s;
+    if (kind != u"number" && kind != u"text" && kind != u"toggle" && kind != u"choice" && kind != u"button"
+        && kind != u"heading")
+        return u"the setting \"%1\": kind is \"number\", \"text\", \"toggle\", \"choice\", \"button\" or "
+               "\"heading\""_s.arg(key);
     QVariantMap field{{u"key"_s, key}, {u"kind"_s, kind}};
     const QString label = map.value(u"label"_s).toString().simplified();
     field.insert(u"label"_s, cutText(label.isEmpty() ? key : label, QuestionLimits::label));
     field.insert(u"description"_s, cutText(map.value(u"description"_s).toString().simplified(), 300));
-    if (kind == u"number") {
+    const auto flag = [&](const QString &name, bool *on) {
+        const QVariant v = map.value(name);
+        *on = v.toBool();
+        return !v.isValid() || v.metaType().id() == QMetaType::Bool;
+    };
+    if (kind == u"heading") {
+        // (A title over the settings that follow it: nothing else.)
+    } else if (kind == u"button") {
+        // A button that runs one of the extension's commands (checked once its top level has run:
+        // the command may come further down).
+        const QVariant command = map.value(u"command"_s);
+        if (command.metaType().id() != QMetaType::QString || command.toString().isEmpty())
+            return u"the setting \"%1\": a button needs the name of one of the extension's commands (command = …)"_s
+                    .arg(key);
+        field.insert(u"command"_s, command.toString());
+        field.insert(u"button"_s, cutText(map.value(u"button"_s).toString().simplified(), 60));
+        static const QRegularExpression icon(u"^[a-z0-9-]{1,40}$"_s);
+        const QString iconName = map.value(u"icon"_s).toString();
+        if (!iconName.isEmpty() && !icon.match(iconName).hasMatch())
+            return u"the setting \"%1\": icon names one of the app's icons (\"play\", \"trash-2\")"_s.arg(key);
+        field.insert(u"icon"_s, iconName);
+        const QString tone = map.value(u"tone"_s).toString();
+        if (!tone.isEmpty() && tone != u"accent" && tone != u"danger")
+            return u"the setting \"%1\": tone is \"accent\" or \"danger\""_s.arg(key);
+        field.insert(u"tone"_s, tone);
+    } else if (kind == u"number") {
         if (initial.isValid() && !isNumber(initial))
             return u"the setting \"%1\": its value must be a number"_s.arg(key);
         double step = map.value(u"step"_s, 1).toDouble();
         if (!std::isfinite(step) || step <= 0)
             step = 1;
-        field.insert(u"value"_s, initial.isValid() ? initial : QVariant(qint64(0)));
+        for (const QString &bound : {u"min"_s, u"max"_s}) {
+            const QVariant v = map.value(bound);
+            if (!v.isValid())
+                continue;
+            if (!isNumber(v) || !std::isfinite(v.toDouble()))
+                return u"the setting \"%1\": %2 must be a number"_s.arg(key, bound);
+            field.insert(bound, v.toDouble());
+        }
+        if (field.contains(u"min"_s) && field.contains(u"max"_s)
+            && field.value(u"min"_s).toDouble() > field.value(u"max"_s).toDouble())
+            return u"the setting \"%1\": min is more than max"_s.arg(key);
+        const QVariant start = initial.isValid()          ? initial
+                               : field.contains(u"min"_s) ? QVariant(field.value(u"min"_s).toDouble())
+                                                          : QVariant(qint64(0));
+        field.insert(u"value"_s, start);
+        if (!fitsSetting(field, start))
+            return u"the setting \"%1\": its value must be between min and max"_s.arg(key);
         field.insert(u"step"_s, step);
         field.insert(u"unit"_s, cutText(map.value(u"unit"_s).toString().simplified(), 20));
     } else if (kind == u"toggle") {
@@ -3039,6 +3110,13 @@ QString settingField(const QVariant &value, int index, QVariantMap *out)
         field.insert(u"value"_s, cutText(initial.toString(), QuestionLimits::settingText));
         field.insert(u"placeholder"_s,
                      cutText(map.value(u"placeholder"_s).toString().simplified(), QuestionLimits::label));
+        bool multiline = false, secret = false;
+        if (!flag(u"multiline"_s, &multiline) || !flag(u"secret"_s, &secret))
+            return u"the setting \"%1\": multiline and secret are true or false"_s.arg(key);
+        if (multiline && secret)
+            return u"the setting \"%1\": a secret is one line (not multiline)"_s.arg(key);
+        field.insert(u"multiline"_s, multiline);
+        field.insert(u"secret"_s, secret);
     }
     *out = field;
     return {};
@@ -3094,7 +3172,7 @@ int Engine::requireImpl(lua_State *L)
         if (!module.hash.isEmpty())
             m_moduleCode.insert(module.hash, code);
     }
-    // Its own globals, the requester's `b` and print: its code does what the requester may.
+    // Its own globals, the requester's `brulion` and print: its code does what the requester may.
     lua_createtable(L, 0, 4);
     lua_createtable(L, 0, 2);
     lua_pushvalue(L, LUA_GLOBALSINDEX);
@@ -3104,8 +3182,10 @@ int Engine::requireImpl(lua_State *L)
     lua_setreadonly(L, -1, true);
     lua_setmetatable(L, -2);
     lua_getref(L, loaded->envRef);
-    lua_rawgetfield(L, -1, "b");
-    lua_setfield(L, -3, "b");
+    lua_rawgetfield(L, -1, "brulion");
+    lua_pushvalue(L, -1);
+    lua_setfield(L, -4, "b");
+    lua_setfield(L, -3, "brulion");
     lua_rawgetfield(L, -1, "print");
     lua_setfield(L, -3, "print");
     lua_pop(L, 1);
@@ -3169,6 +3249,9 @@ QVariantMap Engine::settingValues(const QString &extension) const
     for (const QVariant &f : m_loaded.value(extension).settings) {
         const QVariantMap field = f.toMap();
         const QString key = field.value(u"key"_s).toString();
+        const QString kind = field.value(u"kind"_s).toString();
+        if (kind == u"button" || kind == u"heading")
+            continue; // (no value of its own)
         if (!fitsSetting(field, values.value(key)))
             values.insert(key, field.value(u"value"_s));
     }
@@ -3180,30 +3263,34 @@ int Engine::settingsImpl(lua_State *L)
     const QString extension = extensionOf(L);
     const auto loaded = m_loaded.find(extension);
     if (loaded == m_loaded.end())
-        return failWith(L, u"b.settings: no such extension"_s);
+        return failWith(L, u"brulion.settings: no such extension"_s);
     if (!lua_isnoneornil(L, 1)) {
-        if (!mayChange(L, "b.settings"))
+        if (!mayChange(L, "brulion.settings"))
             return kRaise;
         if (lua_type(L, 1) != LUA_TTABLE)
-            return failWith(L, u"b.settings: argument 1 must be a list of settings"_s);
+            return failWith(L, u"brulion.settings: argument 1 must be a list of settings"_s);
         QVariant value;
-        if (!argValue(L, 1, "b.settings", &value))
+        if (!argValue(L, 1, "brulion.settings", &value))
             return kRaise;
         if (value.metaType().id() != QMetaType::QVariantList && !value.toMap().isEmpty())
-            return failWith(L, u"b.settings: argument 1 must be a list of settings"_s);
+            return failWith(L, u"brulion.settings: argument 1 must be a list of settings"_s);
         const QVariantList list = value.toList();
         if (list.size() > QuestionLimits::settings)
-            return failWith(L, u"b.settings: at most %1 settings"_s.arg(QuestionLimits::settings));
+            return failWith(L, u"brulion.settings: at most %1 settings"_s.arg(QuestionLimits::settings));
         QVariantList fields;
         QStringList keys;
         for (qsizetype i = 0; i < list.size(); ++i) {
             QVariantMap field;
             if (const QString error = settingField(list[i], int(i + 1), &field); !error.isEmpty())
-                return failWith(L, u"b.settings: "_s + error);
+                return failWith(L, u"brulion.settings: "_s + error);
             const QString key = field.value(u"key"_s).toString();
             if (keys.contains(key))
-                return failWith(L, u"b.settings: the key \"%1\" is there twice"_s.arg(key));
+                return failWith(L, u"brulion.settings: the key \"%1\" is there twice"_s.arg(key));
             keys << key;
+            const QString command = field.value(u"command"_s).toString();
+            if (!command.isEmpty() && !m_loading && !m_commands.contains(extension + u'/' + command))
+                return failWith(L, u"brulion.settings: the button \"%1\" runs \"%2\", which is no command of this "
+                                   "extension"_s.arg(key, command));
             fields << field;
         }
         loaded->settings = fields;
@@ -3217,7 +3304,7 @@ int Engine::settingsImpl(lua_State *L)
 int Engine::settingImpl(lua_State *L)
 {
     QString key;
-    if (!argString(L, 1, "b.setting", &key))
+    if (!argString(L, 1, "brulion.setting", &key))
         return kRaise;
     const QVariant value = settingValues(extensionOf(L)).value(key);
     Unlimited unlimited(&m_unlimited);
@@ -3229,41 +3316,40 @@ int Engine::setSettingImpl(lua_State *L)
 {
     const QString extension = extensionOf(L);
     QString key;
-    if (!argString(L, 1, "b.setSetting", &key))
+    if (!argString(L, 1, "brulion.setSetting", &key))
         return kRaise;
     if (!isSettingKey(key))
-        return failWith(L, u"b.setSetting: a key is letters, digits, - and _ (at most 64)"_s);
-    if (!mayChange(L, "b.setSetting"))
+        return failWith(L, u"brulion.setSetting: a key is letters, digits, - and _ (at most 64)"_s);
+    if (!mayChange(L, "brulion.setSetting"))
         return kRaise;
     const int type = lua_type(L, 2);
     if (type != LUA_TNIL && type != LUA_TNONE && type != LUA_TBOOLEAN && type != LUA_TNUMBER && type != LUA_TSTRING)
-        return failWith(L, u"b.setSetting: a setting is a text, a number or true / false, not %1"_s.arg(
+        return failWith(L, u"brulion.setSetting: a setting is a text, a number or true / false, not %1"_s.arg(
                                    QString::fromUtf8(luaL_typename(L, 2))));
     QVariant value;
-    if (type != LUA_TNONE && !argValue(L, 2, "b.setSetting", &value))
+    if (type != LUA_TNONE && !argValue(L, 2, "brulion.setSetting", &value))
         return kRaise;
     if (value.metaType().id() == QMetaType::QString && value.toString().size() > QuestionLimits::settingText)
-        return failWith(L, u"b.setSetting: a text of at most %1 characters"_s.arg(QuestionLimits::settingText));
+        return failWith(L, u"brulion.setSetting: a text of at most %1 characters"_s.arg(QuestionLimits::settingText));
     if (value.isValid() && value.metaType().id() == QMetaType::Double && !std::isfinite(value.toDouble()))
-        return failWith(L, u"b.setSetting: the number is none"_s);
+        return failWith(L, u"brulion.setSetting: the number is none"_s);
     for (const QVariant &f : m_loaded.value(extension).settings) {
         const QVariantMap field = f.toMap();
         if (field.value(u"key"_s).toString() != key || !value.isValid() || fitsSetting(field, value))
             continue;
         const QString kind = field.value(u"kind"_s).toString();
-        const QString what = kind == u"number"   ? u"a number"_s
-                             : kind == u"toggle" ? u"true or false"_s
-                             : kind == u"choice" ? u"one of its options"_s
-                                                 : u"a text"_s;
-        return failWith(L, u"b.setSetting: \"%1\" is %2"_s.arg(key, what));
+        if (kind == u"button" || kind == u"heading")
+            return failWith(L, u"brulion.setSetting: \"%1\" is a %2: it has no value"_s.arg(key, kind));
+        const QString what = settingWants(field);
+        return failWith(L, u"brulion.setSetting: \"%1\" is %2"_s.arg(key, what));
     }
     const QString error = m_host->setSetting(extension, key, value);
     if (!error.isEmpty())
-        return failWith(L, u"b.setSetting: "_s + error);
+        return failWith(L, u"brulion.setSetting: "_s + error);
     return 0;
 }
 
-// ---- b.app (appapi.h; docs/EXTENSIONS.md "The app (`b.app`)") --------------------------------------
+// ---- brulion.app (appapi.h; docs/EXTENSIONS.md "The app (`brulion.app`)") --------------------------------------
 
 bool Engine::mayChangeApp(lua_State *L, const QString &extension, const QString &function, bool notWhileLoading)
 {
@@ -3286,7 +3372,7 @@ int Engine::appImpl(lua_State *L)
 {
     const QString extension = extensionOf(L);
     const QString operation = toQString(L, lua_upvalueindex(2));
-    const QString function = u"b.app."_s + operation;
+    const QString function = u"brulion.app."_s + operation;
     const QByteArray fn = function.toUtf8();
     QVariantMap args;
     if (operation == u"get" || operation == u"set") {
@@ -3398,19 +3484,19 @@ int Engine::appImpl(lua_State *L)
 int Engine::appThemeImpl(lua_State *L)
 {
     const QString extension = extensionOf(L);
-    if (!mayChangeApp(L, extension, u"b.app.theme"_s, false))
+    if (!mayChangeApp(L, extension, u"brulion.app.theme"_s, false))
         return kRaise;
     ThemeLayer layer;
     if (!lua_isnoneornil(L, 1)) {
         if (lua_type(L, 1) != LUA_TTABLE)
-            return failWith(L, u"b.app.theme: argument 1 is a table of tokens ({ accent = \"#3a7\", dark = { … } }) "
+            return failWith(L, u"brulion.app.theme: argument 1 is a table of tokens ({ accent = \"#3a7\", dark = { … } }) "
                                "or nil"_s);
         QVariant table;
-        if (!argValue(L, 1, "b.app.theme", &table))
+        if (!argValue(L, 1, "brulion.app.theme", &table))
             return kRaise;
         QString error;
         if (!themeLayerFrom(table.toMap(), &layer, &error))
-            return failWith(L, u"b.app.theme: "_s + error);
+            return failWith(L, u"brulion.app.theme: "_s + error);
     }
     qsizetype at = -1;
     for (qsizetype i = 0; i < m_themes.size(); ++i)
@@ -3434,24 +3520,24 @@ int Engine::appContributeImpl(lua_State *L)
 {
     const QString extension = extensionOf(L);
     QString slot;
-    if (!argString(L, 1, "b.app.contribute", &slot))
+    if (!argString(L, 1, "brulion.app.contribute", &slot))
         return kRaise;
-    if (!mayChangeApp(L, extension, u"b.app.contribute"_s, false))
+    if (!mayChangeApp(L, extension, u"brulion.app.contribute"_s, false))
         return kRaise;
     if (lua_type(L, 2) != LUA_TTABLE)
-        return failWith(L, u"b.app.contribute: argument 2 is the item ({ id = …, label = …, command = … })"_s);
+        return failWith(L, u"brulion.app.contribute: argument 2 is the item ({ id = …, label = …, command = … })"_s);
     QVariant table;
-    if (!argValue(L, 2, "b.app.contribute", &table))
+    if (!argValue(L, 2, "brulion.app.contribute", &table))
         return kRaise;
     Contribution item;
     QString error;
     if (!contributionFrom(slot, table.toMap(), &item, &error))
-        return failWith(L, u"b.app.contribute: "_s + error);
+        return failWith(L, u"brulion.app.contribute: "_s + error);
     item.extension = extension;
     if (!item.command.isEmpty() && !m_commands.contains(extension + u'/' + item.command) && !m_loading)
-        return failWith(L, u"b.app.contribute: the extension has no command “%1”"_s.arg(item.command));
+        return failWith(L, u"brulion.app.contribute: the extension has no command “%1”"_s.arg(item.command));
     if (!item.view.isEmpty() && !m_views.contains(extension + u'/' + item.view) && !m_loading)
-        return failWith(L, u"b.app.contribute: the extension has no view “%1”"_s.arg(item.view));
+        return failWith(L, u"brulion.app.contribute: the extension has no view “%1”"_s.arg(item.view));
     int own = 0, all = 0;
     for (qsizetype i = 0; i < m_contributions.size(); ++i) {
         Contribution &c = m_contributions[i];
@@ -3472,9 +3558,9 @@ int Engine::appContributeImpl(lua_State *L)
     const ContributionLimits limits = contributionLimits(slot);
     if (own >= limits.perExtension)
         return failWith(
-                L, u"b.app.contribute: at most %1 items of one extension in “%2”"_s.arg(limits.perExtension).arg(slot));
+                L, u"brulion.app.contribute: at most %1 items of one extension in “%2”"_s.arg(limits.perExtension).arg(slot));
     if (all >= limits.all)
-        return failWith(L, u"b.app.contribute: “%1” is full (%2 items of all extensions)"_s.arg(slot).arg(limits.all));
+        return failWith(L, u"brulion.app.contribute: “%1” is full (%2 items of all extensions)"_s.arg(slot).arg(limits.all));
     m_contributions.append(item);
     ++m_appRevision;
     m_host->appChanged(extension);
@@ -3485,17 +3571,17 @@ int Engine::appRemoveImpl(lua_State *L)
 {
     const QString extension = extensionOf(L);
     QString slot, id;
-    if (!argString(L, 1, "b.app.remove", &slot) || !argOptString(L, 2, "b.app.remove", &id))
+    if (!argString(L, 1, "brulion.app.remove", &slot) || !argOptString(L, 2, "brulion.app.remove", &id))
         return kRaise;
     if (slot == u"inputRule" || slot == u"tagStyle" || slot == u"replaceView") {
-        if (!mayChangeApp(L, extension, u"b.app.remove"_s, false))
+        if (!mayChangeApp(L, extension, u"brulion.app.remove"_s, false))
             return kRaise;
         return appRemoveDeclarationImpl(L, extension, slot, id);
     }
     if (!isContributionSlot(slot))
-        return failWith(L, u"b.app.remove: unknown slot “%1” (%2, or inputRule, tagStyle, replaceView)"_s.arg(
+        return failWith(L, u"brulion.app.remove: unknown slot “%1” (%2, or inputRule, tagStyle, replaceView)"_s.arg(
                                    slot, contributionSlots().join(u", "_s)));
-    if (!mayChangeApp(L, extension, u"b.app.remove"_s, false))
+    if (!mayChangeApp(L, extension, u"brulion.app.remove"_s, false))
         return kRaise;
     const qsizetype removed = m_contributions.removeIf([&](const Contribution &c) {
         return c.extension == extension && c.slot == slot && (id.isEmpty() || c.id == id);
@@ -3511,11 +3597,11 @@ int Engine::appRemoveImpl(lua_State *L)
 int Engine::appContributionsImpl(lua_State *L)
 {
     QString slot;
-    if (!argOptString(L, 1, "b.app.contributions", &slot))
+    if (!argOptString(L, 1, "brulion.app.contributions", &slot))
         return kRaise;
     if (!slot.isEmpty() && !isContributionSlot(slot))
         return failWith(L,
-                        u"b.app.contributions: unknown slot “%1” (%2)"_s.arg(slot, contributionSlots().join(u", "_s)));
+                        u"brulion.app.contributions: unknown slot “%1” (%2)"_s.arg(slot, contributionSlots().join(u", "_s)));
     QVariantList out;
     for (const Contribution &c : contributions(slot))
         out << contributionTable(c);
@@ -3527,17 +3613,17 @@ int Engine::appContributionsImpl(lua_State *L)
 int Engine::appInputRuleImpl(lua_State *L)
 {
     const QString extension = extensionOf(L);
-    if (!mayChangeApp(L, extension, u"b.app.inputRule"_s, false))
+    if (!mayChangeApp(L, extension, u"brulion.app.inputRule"_s, false))
         return kRaise;
     if (lua_type(L, 1) != LUA_TTABLE)
-        return failWith(L, u"b.app.inputRule: argument 1 is the rule ({ match = \"->\", replace = \"→\" })"_s);
+        return failWith(L, u"brulion.app.inputRule: argument 1 is the rule ({ match = \"->\", replace = \"→\" })"_s);
     QVariant table;
-    if (!argValue(L, 1, "b.app.inputRule", &table))
+    if (!argValue(L, 1, "brulion.app.inputRule", &table))
         return kRaise;
     InputRule rule;
     QString error;
     if (!inputRuleFrom(table.toMap(), &rule, &error))
-        return failWith(L, u"b.app.inputRule: "_s + error);
+        return failWith(L, u"brulion.app.inputRule: "_s + error);
     rule.extension = extension;
     int own = 0;
     for (InputRule &r : m_inputRules) {
@@ -3554,9 +3640,9 @@ int Engine::appInputRuleImpl(lua_State *L)
         ++own;
     }
     if (own >= MaxInputRulesPerExtension)
-        return failWith(L, u"b.app.inputRule: at most %1 rules of one extension"_s.arg(MaxInputRulesPerExtension));
+        return failWith(L, u"brulion.app.inputRule: at most %1 rules of one extension"_s.arg(MaxInputRulesPerExtension));
     if (m_inputRules.size() >= MaxInputRules)
-        return failWith(L, u"b.app.inputRule: at most %1 rules of all extensions"_s.arg(MaxInputRules));
+        return failWith(L, u"brulion.app.inputRule: at most %1 rules of all extensions"_s.arg(MaxInputRules));
     m_inputRules.append(rule);
     ++m_appRevision;
     m_host->appChanged(extension);
@@ -3566,17 +3652,17 @@ int Engine::appInputRuleImpl(lua_State *L)
 int Engine::appTagStyleImpl(lua_State *L)
 {
     const QString extension = extensionOf(L);
-    if (!mayChangeApp(L, extension, u"b.app.tagStyle"_s, false))
+    if (!mayChangeApp(L, extension, u"brulion.app.tagStyle"_s, false))
         return kRaise;
     if (lua_type(L, 1) != LUA_TTABLE)
-        return failWith(L, u"b.app.tagStyle: argument 1 is the style ({ tag = \"pilne\", tint = \"danger\" })"_s);
+        return failWith(L, u"brulion.app.tagStyle: argument 1 is the style ({ tag = \"pilne\", tint = \"danger\" })"_s);
     QVariant table;
-    if (!argValue(L, 1, "b.app.tagStyle", &table))
+    if (!argValue(L, 1, "brulion.app.tagStyle", &table))
         return kRaise;
     TagStyle style;
     QString error;
     if (!tagStyleFrom(table.toMap(), &style, &error))
-        return failWith(L, u"b.app.tagStyle: "_s + error);
+        return failWith(L, u"brulion.app.tagStyle: "_s + error);
     style.extension = extension;
     const QString key = tagStyleKey(style.tag);
     qsizetype at = -1;
@@ -3594,9 +3680,9 @@ int Engine::appTagStyleImpl(lua_State *L)
             return 0;
         m_tagStyles.removeAt(at); // declared again: last, so it wins the tag
     } else if (own >= MaxTagStylesPerExtension) {
-        return failWith(L, u"b.app.tagStyle: at most %1 styles of one extension"_s.arg(MaxTagStylesPerExtension));
+        return failWith(L, u"brulion.app.tagStyle: at most %1 styles of one extension"_s.arg(MaxTagStylesPerExtension));
     } else if (m_tagStyles.size() >= MaxTagStyles) {
-        return failWith(L, u"b.app.tagStyle: at most %1 styles of all extensions"_s.arg(MaxTagStyles));
+        return failWith(L, u"brulion.app.tagStyle: at most %1 styles of all extensions"_s.arg(MaxTagStyles));
     }
     m_tagStyles.append(style);
     ++m_appRevision;
@@ -3607,26 +3693,26 @@ int Engine::appTagStyleImpl(lua_State *L)
 int Engine::appReplaceViewImpl(lua_State *L)
 {
     const QString extension = extensionOf(L);
-    if (!mayChangeApp(L, extension, u"b.app.replaceView"_s, false))
+    if (!mayChangeApp(L, extension, u"brulion.app.replaceView"_s, false))
         return kRaise;
     QString builtin, view;
-    if (!argString(L, 1, "b.app.replaceView", &builtin) || !argString(L, 2, "b.app.replaceView", &view))
+    if (!argString(L, 1, "brulion.app.replaceView", &builtin) || !argString(L, 2, "brulion.app.replaceView", &view))
         return kRaise;
     QVariant params;
     if (!lua_isnoneornil(L, 3)) {
         if (lua_type(L, 3) != LUA_TTABLE)
-            return failWith(L, u"b.app.replaceView: argument 3 is the view's params (a table)"_s);
-        if (!argValue(L, 3, "b.app.replaceView", &params))
+            return failWith(L, u"brulion.app.replaceView: argument 3 is the view's params (a table)"_s);
+        if (!argValue(L, 3, "brulion.app.replaceView", &params))
             return kRaise;
     }
     ViewReplacement replacement;
     QString error;
     if (!viewReplacementFrom(builtin, view, params.toMap(), &replacement, &error))
-        return failWith(L, u"b.app.replaceView: "_s + error);
+        return failWith(L, u"brulion.app.replaceView: "_s + error);
     replacement.extension = extension;
     // At the top level the view may come later in the file; once loaded it must be there.
     if (!m_views.contains(extension + u'/' + view) && !m_loading)
-        return failWith(L, u"b.app.replaceView: the extension has no view “%1”"_s.arg(view));
+        return failWith(L, u"brulion.app.replaceView: the extension has no view “%1”"_s.arg(view));
     qsizetype at = 0;
     while (at < m_viewReplacements.size()
            && (m_viewReplacements[at].extension != extension || m_viewReplacements[at].builtin != builtin))
@@ -3637,7 +3723,7 @@ int Engine::appReplaceViewImpl(lua_State *L)
         m_viewReplacements.removeAt(at); // declared again: last, so it wins the view
     } else if (m_viewReplacements.size() >= MaxViewReplacements) {
         return failWith(L,
-                        u"b.app.replaceView: at most %1 views replaced by all extensions"_s.arg(MaxViewReplacements));
+                        u"brulion.app.replaceView: at most %1 views replaced by all extensions"_s.arg(MaxViewReplacements));
     }
     m_viewReplacements.append(replacement);
     ++m_appRevision;

@@ -599,7 +599,7 @@ private Q_SLOTS:
 
     void htmlTagTints()
     {
-        // Extensions' styles of blocks by tag (b.app.tagStyle) drawn as the editor draws them:
+        // Extensions' styles of blocks by tag (brulion.app.tagStyle) drawn as the editor draws them:
         // a light background and / or a bar at the left edge, from the first styled tag or a parent.
         ExportInput in;
         in.files = {iotest::text(u"Zadania.md"_s, u"# Plan #pilne\n\n"

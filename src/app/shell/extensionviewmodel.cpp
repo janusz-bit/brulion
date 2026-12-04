@@ -1021,7 +1021,7 @@ QList<ExtensionViewModel::PictureShown> ExtensionViewModel::resolvePictures(cons
 
 QVariantMap ExtensionViewModel::notebookPicture(const QString &src, const VaultIndex *index) const
 {
-    // Only a picture file the index knows, as b.attachments() names it (never a path out of the
+    // Only a picture file the index knows, as brulion.attachments() names it (never a path out of the
     // notebook, a hidden folder, a note).
     const VaultPath path = paths::normalize(src);
     const QUrl url = m_pictureHost && index && paths::isPicturePath(path) && index->contains(path)

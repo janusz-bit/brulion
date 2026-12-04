@@ -63,7 +63,7 @@ Item {
     }
     /// The list's groups of sections (narrow windows): their sections' keys (comma-separated, in
     /// order). Keyboard shortcuts only with a keyboard (not on touch UIs).
-    readonly property list<string> homeGroupKeys: ["appearance,editor", "reminders,search,extensions", "sync,backups,privacy",
+    readonly property list<string> homeGroupKeys: ["appearance,editor", "reminders,search,extensions,ai", "sync,backups,privacy",
                                                   Theme.touchUi ? "general,automation,app" : "general,shortcuts,automation,app"]
     /// Section `i`'s `field` ("" for none).
     function sectionField(i: int, field: string): string {
@@ -87,6 +87,7 @@ Item {
         { key: "search", title: qsTr("Search"), iconName: "search" },
         { key: "reminders", title: qsTr("Reminders"), iconName: "bell" },
         { key: "extensions", title: qsTr("Extensions"), iconName: "puzzle" },
+        { key: "ai", title: qsTr("AI"), iconName: "sparkles" },
         { key: "sync", title: qsTr("Sync"), iconName: "folder-sync" },
         { key: "backups", title: qsTr("Backups"), iconName: "hard-drive" },
         { key: "privacy", title: qsTr("Privacy"), iconName: "shield-check" },
@@ -103,6 +104,7 @@ Item {
         case "reminders": return root.settingsAtrament ? remindersAtramentSection : remindersSection
         case "search": return searchSection
         case "extensions": return extensionsSection
+        case "ai": return aiSection
         case "sync": return syncSection
         case "backups": return backupsSection
         case "privacy": return privacySection
@@ -2102,6 +2104,12 @@ Item {
         }
     }
 
+    /// The settings and buttons `extension` declared (brulion.settings) as ShellExtensionSettingRow
+    /// takes them, while it is `shown` (none otherwise).
+    function extensionSettingRows(extension: string, shown: bool): list<var> {
+        return shown && Workspace.extensions.revision >= 0 ? Workspace.extensions.settingsOf(extension) : root.noSettingRows
+    }
+
     /// A built-in extension's code as a page of the notebook (TiddlyWiki's shadow tiddlers): "Edit
     /// the code" writes it into a page, which then runs instead of the built-in code; "Restore"
     /// puts that page in the trash. `pageText` says so with the page's title (%1), `restoredText`
@@ -2135,16 +2143,7 @@ Item {
                     AppController.toast(sourceRow.restoredText, "success")
             }
         }
-        // Its own settings (b.settings), when it declares some.
-        BButton {
-            objectName: "builtinSettings"
-            visible: Workspace.extensions.revision >= 0 && Workspace.extensions.settingsCount(sourceRow.builtin) > 0
-            size: "small"
-            variant: "ghost"
-            iconName: "settings"
-            text: qsTr("Settings")
-            onClicked: AppController.requestUiAction("extensionSettings:" + sourceRow.builtin)
-        }
+        // (Its own settings, brulion.settings, are the rows after it: extensionSettingRows().)
     }
 
     // ---- Layout -----------------------------------------------------------------------------
@@ -3347,7 +3346,7 @@ Item {
                 heading: qsTr("Extensions")
                 note: qsTr("Extensions add views, commands and reactions to Brulion. They read and write only the open notebook, in plain Markdown that other apps read too.")
 
-                // Extensions' own notifications (b.notify → NotificationCenter::post; docs/EXTENSIONS.md).
+                // Extensions' own notifications (brulion.notify → NotificationCenter::post; docs/EXTENSIONS.md).
                 SettingSwitch {
                     objectName: "extensionsNotifySetting"
                     text: qsTr("Let extensions send notifications")
@@ -3372,6 +3371,11 @@ Item {
                     pageText: qsTr("Habits run from their page in this notebook (%1): change the code there. Restore puts the page in the trash, and the built-in code runs again.")
                     restoredText: qsTr("The built-in habits run again; their page is in the trash.")
                 }
+                // Its own settings and buttons (brulion.settings), under its code's row.
+                Repeater {
+                    model: root.extensionSettingRows("nawyki", AppSettings.habitsEnabled)
+                    delegate: ShellExtensionSettingRow { extension: "nawyki" }
+                }
                 SettingSwitch {
                     objectName: "gymSetting"
                     text: qsTr("Gym")
@@ -3387,6 +3391,11 @@ Item {
                     title: qsTr("The gym's code")
                     pageText: qsTr("The gym runs from its page in this notebook (%1): change the code there. Restore puts the page in the trash, and the built-in code runs again.")
                     restoredText: qsTr("The built-in gym runs again; its page is in the trash.")
+                }
+                // Its own settings and buttons (brulion.settings), under its code's row.
+                Repeater {
+                    model: root.extensionSettingRows("silownia", AppSettings.gymEnabled)
+                    delegate: ShellExtensionSettingRow { extension: "silownia" }
                 }
                 SettingSwitch {
                     objectName: "flashcardsSetting"
@@ -3732,9 +3741,156 @@ Item {
                     pageText: qsTr("Flashcards run from their page in this notebook (%1): change the code there. Restore puts the page in the trash, and the built-in code runs again.")
                     restoredText: qsTr("The built-in flashcards run again; their page is in the trash.")
                 }
+                // Its own settings and buttons (brulion.settings), under its code's row.
+                Repeater {
+                    model: root.extensionSettingRows("fiszki", AppSettings.flashcardsEnabled)
+                    delegate: ShellExtensionSettingRow { extension: "fiszki" }
+                }
             }
 
-            // AI for extensions (b.ai) on this device: the provider, the key, the model — or a
+            SettingsGroup {
+                heading: qsTr("In this notebook")
+                note: qsTr("Your extensions are pages tagged #rozszerzenie (or #extension). Code from another device, a sync or an import runs only after you approve it.")
+
+                ShellSettingRow {
+                    objectName: "extensionsTools"
+                    title: qsTr("Write an extension")
+                    description: qsTr("A new page with an example: a command, a view and a reaction. The Luau console evaluates code and shows what extensions print.")
+                    BButton {
+                        objectName: "newExtension"
+                        size: "small"
+                        iconName: "plus"
+                        text: qsTr("New extension")
+                        onClicked: {
+                            const path = Workspace.extensions.createExtension()
+                            if (path !== "")
+                                AppController.openPage(path)
+                        }
+                    }
+                    BButton {
+                        size: "small"
+                        variant: "ghost"
+                        iconName: "terminal"
+                        text: qsTr("Console")
+                        onClicked: AppController.navigate({ view: "console" })
+                    }
+                }
+
+                Repeater {
+                    model: Workspace.extensions.list
+                    // The extension's row, and its own settings and buttons (brulion.settings) under it.
+                    delegate: ColumnLayout {
+                        id: extRow
+                        required property string extId
+                        required property string extTitle
+                        required property string extKind
+                        required property string extState
+                        required property string extMessage
+                        required property string extPath
+                        required property string extPermissions
+                        required property string extDescription
+                        required property int extCommands
+                        required property int extViews
+                        required property int extHooks
+                        required property int extErrorLine
+                        required property int extSettings
+                        required property string extModules
+                        required property int extTypes
+                        required property string extTypeMessage
+                        /// Live code an AI agent (a live client) loaded for this run of the app
+                        /// (docs/EXTENSIONS.md "Live code"): its description is who sent it.
+                        readonly property bool live: extRow.extKind === "live"
+                        /// Its settings and buttons (none while it does not run).
+                        readonly property list<var> settingRows: root.extensionSettingRows(extRow.extId, extRow.extState === "running")
+                        visible: extRow.extKind === "page" || extRow.live
+                        Layout.fillWidth: true
+                        spacing: Theme.compact ? Theme.space6 : Theme.space8
+
+                        ShellSettingRow {
+                            objectName: extRow.live ? "extensionLiveRow" : "extensionRow"
+                            title: extRow.extTitle
+                            description: root.extensionStateText(extRow.extState, extRow.extMessage, extRow.extErrorLine,
+                                                                 extRow.extCommands, extRow.extViews, extRow.extHooks)
+                                         + (extRow.extPermissions !== "" ? "\n" + qsTr("May: %1").arg(extRow.extPermissions) : "")
+                                         + (extRow.extModules !== "" ? "\n" + qsTr("Uses the code of: %1").arg(extRow.extModules) : "")
+                                         + (extRow.extTypes > 0 ? "\n" + qsTr("Type check: %n warning(s), %1", "", extRow.extTypes).arg(extRow.extTypeMessage) : "")
+                                         + (extRow.extDescription === "" ? ""
+                                            : extRow.live ? "\n" + qsTr("From %1 — for this run of the app only").arg(extRow.extDescription)
+                                            : "\n" + extRow.extDescription)
+                            BBadge {
+                                objectName: "extensionLiveBadge"
+                                visible: extRow.live
+                                text: qsTr("Live")
+                                variant: "accent"
+                            }
+                            BButton {
+                                objectName: "extensionLiveRemove"
+                                visible: extRow.live
+                                size: "small"
+                                iconName: "x"
+                                text: qsTr("Remove")
+                                onClicked: Workspace.extensions.unloadLive(extRow.extId)
+                            }
+                            BButton {
+                                visible: !extRow.live
+                                size: "small"
+                                variant: "ghost"
+                                iconName: "code"
+                                text: extRow.extState === "error" && extRow.extErrorLine >= 0 ? qsTr("Line %1").arg(extRow.extErrorLine + 1)
+                                                                                             : qsTr("Code")
+                                onClicked: AppController.openPage(extRow.extPath, extRow.extState === "error" ? extRow.extErrorLine : -1)
+                            }
+                            BButton {
+                                objectName: "approveExtension"
+                                visible: extRow.extState === "approval"
+                                size: "small"
+                                variant: "primary"
+                                iconName: "shield-check"
+                                text: qsTr("Read and run")
+                                onClicked: AppController.requestUiAction("approveExtension:" + extRow.extPath)
+                            }
+                            BIconButton {
+                                objectName: "extensionCopyButton"
+                                visible: !extRow.live
+                                size: "small"
+                                iconName: "copy"
+                                label: qsTr("Copy to another notebook")
+                                onClicked: AppController.requestUiAction("copyExtension:" + extRow.extPath)
+                            }
+                            BButton {
+                                visible: !extRow.live && (extRow.extState === "running" || extRow.extState === "error" || extRow.extState === "off")
+                                size: "small"
+                                text: extRow.extState === "off" ? qsTr("Switch on") : qsTr("Switch off")
+                                onClicked: Workspace.extensions.setPageOn(extRow.extPath, extRow.extState === "off")
+                            }
+                        }
+                        // Its settings and buttons, set in under its row.
+                        ColumnLayout {
+                            objectName: "extensionOwnSettings"
+                            Layout.fillWidth: true
+                            Layout.leftMargin: Theme.space5
+                            visible: extRow.settingRows.length > 0
+                            spacing: Theme.space4
+                            Repeater {
+                                model: extRow.settingRows
+                                delegate: ShellExtensionSettingRow { extension: extRow.extId }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // AI: the AI for extensions on this device (the provider, the key, the model, the assistant),
+    // AI agents, the devices that steer them, Code mode, scheduled conversations, the remote MCP
+    // server and speech recognition — a section of their own (Settings → AI).
+    Component {
+        id: aiSection
+        ColumnLayout {
+            spacing: Theme.space8
+
+            // AI for extensions (brulion.ai) on this device: the provider, the key, the model — or a
             // model that runs on the device itself (AppController.localAi), in builds that have one.
             // Drawn by Atrament (settingsAtrament): the AI group's rows from aiRows().
             SettingsAtramentSlot {
@@ -3742,7 +3898,7 @@ Item {
                 active: root.settingsAtrament
                 Layout.fillWidth: true
                 settingsView: root
-                heading: qsTr("AI")
+                heading: qsTr("Assistant and model")
                 note: aiGroup.note
                 rows: root.aiRows()
                 // (Its self-test: ctest tst_views_qml_atrament_ai_settings.)
@@ -3753,7 +3909,7 @@ Item {
                 id: aiGroup
                 objectName: "aiSettings"
                 visible: !root.settingsAtrament
-                heading: qsTr("AI")
+                heading: qsTr("Assistant and model")
                 note: qsTr("Extensions with the “ai” permission can ask a model about your notes. An API key is billed by use; your own server or the model on this device needs none. The key stays on this device.") + (AppSettings.acpProgramsAvailable ? " " + qsTr("A subscription works with an AI agent on this computer: see “AI agents” below.") : AppSettings.acpAvailable ? " " + qsTr("A subscription works with an AI agent on a computer of yours: see “AI agents” below.") : "")
 
                 SettingSwitch {
@@ -3771,6 +3927,11 @@ Item {
                     title: qsTr("The assistant's code")
                     pageText: qsTr("The AI assistant runs from its page in this notebook (%1): change its tools and instructions there. Restore puts the page in the trash, and the built-in code runs again.")
                     restoredText: qsTr("The built-in AI assistant runs again; its page is in the trash.")
+                }
+                // Its own settings and buttons (brulion.settings), under its code's row.
+                Repeater {
+                    model: root.extensionSettingRows("asystent", AppSettings.assistantEnabled)
+                    delegate: ShellExtensionSettingRow { extension: "asystent" }
                 }
                 ShellSettingRow {
                     title: qsTr("Provider")
@@ -4138,7 +4299,7 @@ Item {
                         return
                     hostAddressField.text = url
                     hostCodeField.text = AppController.routeText(root.route, "pairCode")
-                    AppController.replaceRoute({ view: "settings", section: "extensions" })
+                    AppController.replaceRoute({ view: "settings", section: "ai" })
                     hostDialog.open()
                     pairScroll.start() // (the agents in view: the one paired appears there)
                 }
@@ -5080,128 +5241,6 @@ Item {
 
             // Speech recognition on this device for voice notes (qml/media/MediaSpeechSettings).
             MediaSpeechSettings {}
-
-            SettingsGroup {
-                heading: qsTr("In this notebook")
-                note: qsTr("Your extensions are pages tagged #rozszerzenie (or #extension). Code from another device, a sync or an import runs only after you approve it.")
-
-                ShellSettingRow {
-                    objectName: "extensionsTools"
-                    title: qsTr("Write an extension")
-                    description: qsTr("A new page with an example: a command, a view and a reaction. The Luau console evaluates code and shows what extensions print.")
-                    BButton {
-                        objectName: "newExtension"
-                        size: "small"
-                        iconName: "plus"
-                        text: qsTr("New extension")
-                        onClicked: {
-                            const path = Workspace.extensions.createExtension()
-                            if (path !== "")
-                                AppController.openPage(path)
-                        }
-                    }
-                    BButton {
-                        size: "small"
-                        variant: "ghost"
-                        iconName: "terminal"
-                        text: qsTr("Console")
-                        onClicked: AppController.navigate({ view: "console" })
-                    }
-                }
-
-                Repeater {
-                    model: Workspace.extensions.list
-                    delegate: ShellSettingRow {
-                        id: extRow
-                        required property string extId
-                        required property string extTitle
-                        required property string extKind
-                        required property string extState
-                        required property string extMessage
-                        required property string extPath
-                        required property string extPermissions
-                        required property string extDescription
-                        required property int extCommands
-                        required property int extViews
-                        required property int extHooks
-                        required property int extErrorLine
-                        required property int extSettings
-                        required property string extModules
-                        required property int extTypes
-                        required property string extTypeMessage
-                        /// Live code an AI agent (a live client) loaded for this run of the app
-                        /// (docs/EXTENSIONS.md "Live code"): its description is who sent it.
-                        readonly property bool live: extRow.extKind === "live"
-                        objectName: extRow.live ? "extensionLiveRow" : "extensionRow"
-                        visible: extRow.extKind === "page" || extRow.live
-                        Layout.fillWidth: true
-                        title: extRow.extTitle
-                        description: root.extensionStateText(extRow.extState, extRow.extMessage, extRow.extErrorLine,
-                                                             extRow.extCommands, extRow.extViews, extRow.extHooks)
-                                     + (extRow.extPermissions !== "" ? "\n" + qsTr("May: %1").arg(extRow.extPermissions) : "")
-                                     + (extRow.extModules !== "" ? "\n" + qsTr("Uses the code of: %1").arg(extRow.extModules) : "")
-                                     + (extRow.extTypes > 0 ? "\n" + qsTr("Type check: %n warning(s), %1", "", extRow.extTypes).arg(extRow.extTypeMessage) : "")
-                                     + (extRow.extDescription === "" ? ""
-                                        : extRow.live ? "\n" + qsTr("From %1 — for this run of the app only").arg(extRow.extDescription)
-                                        : "\n" + extRow.extDescription)
-                        BBadge {
-                            objectName: "extensionLiveBadge"
-                            visible: extRow.live
-                            text: qsTr("Live")
-                            variant: "accent"
-                        }
-                        BButton {
-                            objectName: "extensionLiveRemove"
-                            visible: extRow.live
-                            size: "small"
-                            iconName: "x"
-                            text: qsTr("Remove")
-                            onClicked: Workspace.extensions.unloadLive(extRow.extId)
-                        }
-                        BButton {
-                            visible: !extRow.live
-                            size: "small"
-                            variant: "ghost"
-                            iconName: "code"
-                            text: extRow.extState === "error" && extRow.extErrorLine >= 0 ? qsTr("Line %1").arg(extRow.extErrorLine + 1)
-                                                                                         : qsTr("Code")
-                            onClicked: AppController.openPage(extRow.extPath, extRow.extState === "error" ? extRow.extErrorLine : -1)
-                        }
-                        BButton {
-                            objectName: "approveExtension"
-                            visible: extRow.extState === "approval"
-                            size: "small"
-                            variant: "primary"
-                            iconName: "shield-check"
-                            text: qsTr("Read and run")
-                            onClicked: AppController.requestUiAction("approveExtension:" + extRow.extPath)
-                        }
-                        BButton {
-                            objectName: "extensionSettingsButton"
-                            visible: extRow.extSettings > 0
-                            size: "small"
-                            variant: "ghost"
-                            iconName: "settings"
-                            text: qsTr("Settings")
-                            onClicked: AppController.requestUiAction("extensionSettings:" + extRow.extId)
-                        }
-                        BIconButton {
-                            objectName: "extensionCopyButton"
-                            visible: !extRow.live
-                            size: "small"
-                            iconName: "copy"
-                            label: qsTr("Copy to another notebook")
-                            onClicked: AppController.requestUiAction("copyExtension:" + extRow.extPath)
-                        }
-                        BButton {
-                            visible: !extRow.live && (extRow.extState === "running" || extRow.extState === "error" || extRow.extState === "off")
-                            size: "small"
-                            text: extRow.extState === "off" ? qsTr("Switch on") : qsTr("Switch off")
-                            onClicked: Workspace.extensions.setPageOn(extRow.extPath, extRow.extState === "off")
-                        }
-                    }
-                }
-            }
         }
     }
 

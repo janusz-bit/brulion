@@ -5,17 +5,17 @@
 // Connection). Each session is a conversation with the built-in assistant (asystent.luau's
 // `chat`), run without the app in an extension engine over the notebook:
 //
-// * its b.ai asks the model the app's Settings → Extensions → AI name — ai/provider, ai/model,
+// * its brulion.ai asks the model the app's Settings → AI name — ai/provider, ai/model,
 //   ai/baseUrl of the app's settings file, the key from its secrets (aiSettingsOfApp()) —, and
 //   nothing is asked without one (a prompt then fails with what is missing);
-// * a change of a note it wants (b.choose: Allow, Allow every change of this question, No) goes to
+// * a change of a note it wants (brulion.choose: Allow, Allow every change of this question, No) goes to
 //   the editor as session/request_permission (the options' kinds allow_once, allow_always,
 //   reject_once), the change shown as a tool call of kind "edit";
-// * what it does meanwhile (b.status: "Searching the notes: …") is a tool call of its own, the
+// * what it does meanwhile (brulion.status: "Searching the notes: …") is a tool call of its own, the
 //   model's thoughts agent_thought_chunk updates as they are written, its answer one
 //   agent_message_chunk at the turn's end ("✏️ Changed: [[…]]" with it);
 // * session/cancel stops the model's request, drops the engine's call and ends the turn with
-//   stopReason "cancelled"; b.ask and b.form, which an editor cannot show, are answered "nothing".
+//   stopReason "cancelled"; brulion.ask and brulion.form, which an editor cannot show, are answered "nothing".
 //
 // The conversation is kept in memory per session (no session/load): the user's prompts — text,
 // embedded files as text, links to files as [[page]] links when they are the notebook's — and the
@@ -57,7 +57,7 @@ namespace brulion::cli {
 
 class Context;
 
-/// The model the app on this device asks (Settings → Extensions → AI): its settings file's
+/// The model the app on this device asks (Settings → AI): its settings file's
 /// ai/provider, ai/model, ai/baseUrl (ai/localModel for "local") and the key in
 /// `<app data>/secrets/ai-key`.
 ai::Settings aiSettingsOfApp(const Context &context);
@@ -71,7 +71,7 @@ struct AcpAgentOptions {
     QString aiProblem;
     /// The assistant's language: what it writes into notes and what it asks ("pl" | "en").
     QString language = QStringLiteral("en");
-    /// Local wall-clock time (the engine's b.today, b.now); unset: the system's.
+    /// Local wall-clock time (the engine's brulion.today, brulion.now); unset: the system's.
     std::function<QDateTime()> now;
     QString version; ///< agentInfo's
     extensions::Limits limits;
@@ -83,7 +83,7 @@ class AcpAgent : public QObject {
     Q_DECLARE_TR_FUNCTIONS(brulion::cli)
 public:
     /// `notebook` nullptr: none could be opened (`notebookProblem` says why; sessions are refused).
-    /// `transport` carries b.ai's requests (not owned); `send` writes a line to the editor.
+    /// `transport` carries brulion.ai's requests (not owned); `send` writes a line to the editor.
     AcpAgent(notebook::Notebook *notebook, const QString &notebookProblem, AcpAgentOptions options,
              sync::HttpTransport *transport, acp::Connection::Send send, QObject *parent = nullptr);
     ~AcpAgent() override;
@@ -106,7 +106,7 @@ private:
         quint64 serial = 0;   // its own number: an answer of another turn's is stale
         int call = 0;         // the engine's call while it waits
         std::optional<ai::Pending> ai;
-        QString statusId;     // the tool call that shows b.status now ("" none)
+        QString statusId;     // the tool call that shows brulion.status now ("" none)
         QString status;
         QString requestThoughts; // what the model's current request thought, as sent
         bool newRequest = false;

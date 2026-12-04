@@ -64,7 +64,7 @@ local BODYWEIGHT_WORDS: { [string]: boolean } = { mc = true, bw = true }
 -- (patterns work on bytes: each emoji on its own, never in a [set])
 local TASK_FIELDS = { "✅", "❌", "➕", "📅", "⏳", "🛫" }
 
--- Words written into notes: the notebook's language (b.lang). Both languages are always read.
+-- Words written into notes: the notebook's language (brulion.lang). Both languages are always read.
 local WRITTEN = {
     pl = {
         workoutTags = { "trening", "workout" },
@@ -103,7 +103,7 @@ local WRITTEN = {
     },
 }
 
--- The interface's words: the app's language (b.uiLang).
+-- The interface's words: the app's language (brulion.uiLang).
 local INTERFACE = {
     pl = {
         pageTitle = "Siłownia",
@@ -532,24 +532,24 @@ local function counted(forms: { string }, n: number): string
     return string.format(form, n)
 end
 
-local W = if b.lang() == "pl" then WRITTEN.pl else WRITTEN.en
-local T = if b.uiLang() == "pl" then INTERFACE.pl elseif b.uiLang() == "de" then INTERFACE.de else INTERFACE.en
+local W = if brulion.lang() == "pl" then WRITTEN.pl else WRITTEN.en
+local T = if brulion.uiLang() == "pl" then INTERFACE.pl elseif brulion.uiLang() == "de" then INTERFACE.de else INTERFACE.en
 
 -- The gym's own settings (Settings → Extensions → Gym → Settings), kept on the device.
-b.settings({
+brulion.settings({
     { key = "rest", label = T.restSetting, description = T.restSettingNote, value = 120, step = 15, unit = "s" },
     { key = "unit", label = T.unitSetting, description = T.unitSettingNote, options = { "kg", "lb" } },
 })
 
 -- "kg" or "lb": what body weight and volume are shown in, the weight of a line without a unit.
 local function unit(): string
-    return if b.setting("unit") == "lb" then "lb" else "kg"
+    return if brulion.setting("unit") == "lb" then "lb" else "kg"
 end
 
 -- A count that may be a half ("4,5 serii": the secondary muscles' half sets) in words.
 local function countedNumber(forms: { string }, n: number): string
     if n ~= math.floor(n) then
-        return string.format(forms[3], b.formatNumber(n, 1))
+        return string.format(forms[3], brulion.formatNumber(n, 1))
     end
     local form = forms[3]
     if n == 1 then
@@ -557,7 +557,7 @@ local function countedNumber(forms: { string }, n: number): string
     elseif n % 10 >= 2 and n % 10 <= 4 and (n % 100 < 12 or n % 100 > 14) then
         form = forms[2]
     end
-    return string.format(form, b.formatNumber(n))
+    return string.format(form, brulion.formatNumber(n))
 end
 
 local function trim(s: string): string
@@ -852,9 +852,9 @@ end
 
 local function formatDuration(seconds: number): string
     if seconds >= 120 and seconds % 60 == 0 then
-        return `{b.formatNumber(seconds / 60)} min`
+        return `{brulion.formatNumber(seconds / 60)} min`
     end
-    return `{b.formatNumber(seconds)} s`
+    return `{brulion.formatNumber(seconds)} s`
 end
 
 local function formatClock(seconds: number): string
@@ -868,21 +868,21 @@ end
 
 local function formatDistance(meters: number): string
     if meters >= 1000 then
-        return `{b.formatNumber(meters / 1000, 2)} km`
+        return `{brulion.formatNumber(meters / 1000, 2)} km`
     end
-    return `{b.formatNumber(meters)} m`
+    return `{brulion.formatNumber(meters)} m`
 end
 
 local function formatLoad(set: Set): string
     if set.bodyweight then
         local w = set.weight
         if w and w ~= 0 then
-            return `{W.bodyweight}{if w > 0 then "+" else "-"}{b.formatNumber(math.abs(w))} {set.unit or unit()}`
+            return `{W.bodyweight}{if w > 0 then "+" else "-"}{brulion.formatNumber(math.abs(w))} {set.unit or unit()}`
         end
         return W.bodyweight
     end
     if set.weight then
-        return `{b.formatNumber(set.weight :: number)} {set.unit or unit()}`
+        return `{brulion.formatNumber(set.weight :: number)} {set.unit or unit()}`
     end
     return ""
 end
@@ -931,7 +931,7 @@ local function formatGroup(group: { Set }): string
         table.insert(parts, if #group > 1 then `{#group}×{d}` else d)
     end
     if first.rpe then
-        table.insert(parts, "@" .. b.formatNumber(first.rpe :: number))
+        table.insert(parts, "@" .. brulion.formatNumber(first.rpe :: number))
     end
     return table.concat(parts, " ")
 end
@@ -1023,7 +1023,7 @@ local function allSessions(): { Session }
     local out: { Session } = {}
     local seen: { [string]: boolean } = {}
     for _, tag in W.workoutTags do
-        for _, workout in b.blocks({ tag = tag, journal = true }) do
+        for _, workout in brulion.blocks({ tag = tag, journal = true }) do
             local date = workout.date
             if date == nil or seen[workout.ref] then
                 continue
@@ -1054,11 +1054,11 @@ local function allSessions(): { Session }
     return out
 end
 
--- The history read once per change of the notebook (b.revision): the views, a page of many macros
+-- The history read once per change of the notebook (brulion.revision): the views, a page of many macros
 -- and the volume of many weeks read it once.
 local sessionsCache = { revision = -1, sessions = {} :: { Session } }
 local function cachedSessions(): { Session }
-    local revision = b.revision()
+    local revision = brulion.revision()
     if sessionsCache.revision ~= revision then
         sessionsCache = { revision = revision, sessions = allSessions() }
     end
@@ -1066,10 +1066,10 @@ local function cachedSessions(): { Session }
 end
 
 local function sessionsOf(exercise: string): { Session }
-    local key = b.fold(exercise)
+    local key = brulion.fold(exercise)
     local out: { Session } = {}
     for _, s in cachedSessions() do
-        if b.fold(s.entry.exercise) == key then
+        if brulion.fold(s.entry.exercise) == key then
             table.insert(out, s)
         end
     end
@@ -1131,14 +1131,14 @@ local function planPages(): { string }
     local names: { string } = {}
     local seen: { [string]: boolean } = {}
     for _, tag in W.planTags do
-        for _, name in b.pages({ tag = tag }) do
+        for _, name in brulion.pages({ tag = tag }) do
             if not seen[name] then
                 seen[name] = true
                 table.insert(names, name)
             end
         end
     end
-    return b.sorted(names)
+    return brulion.sorted(names)
 end
 
 -- "+2,5 kg", "+5 lb", "2.5"; nil when the text is not a step.
@@ -1192,7 +1192,7 @@ end
 
 local function workoutText(plan: string): string
     local lines = { `- {plan} #{W.tag}`, `  plan:: [[{plan}]]` }
-    for _, block in b.blocks({ page = plan }) do
+    for _, block in brulion.blocks({ page = plan }) do
         local item = parseEntry(block.text)
         if item then
             local step = parseStep(block.props["progresja"] or block.props["progression"])
@@ -1211,7 +1211,7 @@ local function restSeconds(props: { [string]: string }?): number
             return sets[1].seconds :: number
         end
     end
-    return math.clamp(tonumber(b.setting("rest")) or 120, 1, 86400)
+    return math.clamp(tonumber(brulion.setting("rest")) or 120, 1, 86400)
 end
 
 -- A workout's rest: its own property, else its plan page's (`plan:: [[Trening A]]`).
@@ -1222,7 +1222,7 @@ local function workoutRest(workout: Block): number
     end
     local plan = workout.props["plan"] -- "[[Trening A]]", or "Trening A" as the index reads a link
     local target = if plan then (plan:match("%[%[([^%]|]+)") or trim(plan)) else nil
-    local page = if target then b.page(target) else nil
+    local page = if target then brulion.page(target) else nil
     return restSeconds(if page then page.props else nil)
 end
 
@@ -1261,7 +1261,7 @@ local function parseWeighing(text: string): (number?, string, number?, string, s
     local tag = ""
     local tags: { string } = {}
     for word in t:gmatch("%s(#[^%s#]+)") do
-        if tag == "" and WEIGHT_TAGS[b.lower(word:sub(2))] then
+        if tag == "" and WEIGHT_TAGS[brulion.lower(word:sub(2))] then
             tag = word
         else
             table.insert(tags, word)
@@ -1315,9 +1315,9 @@ end
 
 -- The line of a weigh-in in Brulion's spelling: "82,5 kg 18 % rano #waga".
 local function formatWeighing(weight: number, weightUnit: string, fat: number?, notes: string, tag: string?): string
-    local parts = { `{b.formatNumber(weight)} {weightUnit}` }
+    local parts = { `{brulion.formatNumber(weight)} {weightUnit}` }
     if fat then
-        table.insert(parts, b.formatNumber(fat :: number, 1) .. W.percent)
+        table.insert(parts, brulion.formatNumber(fat :: number, 1) .. W.percent)
     end
     if notes ~= "" then
         table.insert(parts, notes)
@@ -1333,14 +1333,14 @@ type WeightDay = { date: string, kg: number, fat: number?, trend: number }
 -- days without a weigh-in too. Read again only when a note changed.
 local weightCache = { revision = -1, entries = {} :: { Weighing }, days = {} :: { WeightDay } }
 local function weightLog(): ({ Weighing }, { WeightDay })
-    local revision = b.revision()
+    local revision = brulion.revision()
     if weightCache.revision == revision then
         return weightCache.entries, weightCache.days
     end
     local entries: { Weighing } = {}
     local seen: { [string]: boolean } = {}
     for tag in WEIGHT_TAGS do
-        for _, block in b.blocks({ tag = tag, journal = true }) do
+        for _, block in brulion.blocks({ tag = tag, journal = true }) do
             local date = block.date
             if date == nil or seen[block.ref] then
                 continue
@@ -1383,7 +1383,7 @@ local function weightLog(): ({ Weighing }, { WeightDay })
     local previous: WeightDay? = nil
     for _, day in days do
         if previous then
-            local gap = math.max(1, b.daysBetween(previous.date, day.date))
+            local gap = math.max(1, brulion.daysBetween(previous.date, day.date))
             day.trend = previous.trend + (1 - 0.9 ^ gap) * (day.kg - previous.trend)
         end
         previous = day
@@ -1455,7 +1455,7 @@ local function catalog(): Catalog
     if catalogData then
         return catalogData :: Catalog
     end
-    local data = b.data("exercises") :: Catalog?
+    local data = brulion.data("exercises") :: Catalog?
     if data == nil or type(data.exercises) ~= "table" then
         data = { muscles = {}, equipment = {}, categories = {}, levels = {}, exercises = {} }
     end
@@ -1463,7 +1463,7 @@ local function catalog(): Catalog
     for i, item in loaded.exercises do
         catalogById[item.id] = item
         catalogOrder[item.id] = i
-        local pl, en = b.fold(item.pl), b.fold(item.en)
+        local pl, en = brulion.fold(item.pl), brulion.fold(item.en)
         catalogNames[item.id] = { pl = pl, en = en }
         for _, key in { pl, en } do
             if catalogByName[key] == nil then
@@ -1474,7 +1474,7 @@ local function catalog(): Catalog
     for _, item in loaded.exercises do
         local words = { catalogNames[item.id].pl, catalogNames[item.id].en }
         for _, alias in item.aliases do
-            local key = b.fold(alias)
+            local key = brulion.fold(alias)
             table.insert(words, key)
             if catalogByName[key] == nil then
                 catalogByName[key] = item
@@ -1483,11 +1483,11 @@ local function catalog(): Catalog
         catalogText[item.id] = " " .. table.concat(words, " ")
     end
     for id, names in loaded.muscles do
-        muscleByName[b.fold(id)] = id
-        muscleByName[b.fold(names.pl)] = id
-        muscleByName[b.fold(names.en)] = id
+        muscleByName[brulion.fold(id)] = id
+        muscleByName[brulion.fold(names.pl)] = id
+        muscleByName[brulion.fold(names.en)] = id
         for _, name in names.names or {} do
-            muscleByName[b.fold(name)] = id
+            muscleByName[brulion.fold(name)] = id
         end
     end
     catalogData = loaded
@@ -1519,7 +1519,7 @@ end
 -- The catalog's exercise a note's name means ("Przysiad", "squat", "Wyciskanie leżąc"), or nil.
 local function catalogItemOf(name: string): CatalogItem?
     catalog()
-    return catalogByName[b.fold(name)]
+    return catalogByName[brulion.fold(name)]
 end
 
 type Filters = { muscle: string?, equipment: string?, category: string? }
@@ -1530,12 +1530,12 @@ type Filters = { muscle: string?, equipment: string?, category: string? }
 -- language, then alphabetically.
 local function searchCatalog(query: string, filters: Filters): { CatalogItem }
     local data = catalog()
-    local q = b.fold(query)
+    local q = brulion.fold(query)
     local words: { string } = {}
     for word in q:gmatch("%S+") do
         table.insert(words, word)
     end
-    local lang = b.uiLang()
+    local lang = brulion.uiLang()
     local exact = catalogByName[q]
     local found: { CatalogItem } = {}
     local score: { [string]: number } = {}
@@ -1581,7 +1581,7 @@ local function searchCatalog(query: string, filters: Filters): { CatalogItem }
     for _, item in found do
         table.insert(sortedNames, exerciseName(item, lang))
     end
-    for i, name in b.sorted(sortedNames) do
+    for i, name in brulion.sorted(sortedNames) do
         if byName[name] == nil then
             byName[name] = i
         end
@@ -1602,7 +1602,7 @@ end
 -- An exercise's instructions in `lang`: exercise-instructions-pl.json in Polish (every exercise
 -- with English instructions has them: tst_extensions_gym), else free-exercise-db's English.
 local function instructionsOf(id: string, lang: string): { string }?
-    local steps = b.data(if lang == "pl" then "instructions-pl" else "instructions", id)
+    local steps = brulion.data(if lang == "pl" then "instructions-pl" else "instructions", id)
     if type(steps) == "table" and #steps > 0 then
         return steps :: { string }
     end
@@ -1613,7 +1613,7 @@ end
 -- catalog id, muscles, equipment, kind and level as properties, the instructions under them.
 local function exercisePageText(item: CatalogItem): string
     local data = catalog()
-    local lang = b.lang()
+    local lang = brulion.lang()
     local lines = { `{W.catalog}:: {item.id}`, `{W.muscles}:: {muscleNames(item.primary, lang)}` }
     if #item.secondary > 0 then
         table.insert(lines, `{W.secondaryMuscles}:: {muscleNames(item.secondary, lang)}`)
@@ -1657,7 +1657,7 @@ type Muscles = { primary: { string }, secondary: { string } }
 -- properties (a key is ASCII): the exercise pages the catalog wrote before 0.24 have them.
 local function oldMuscleLines(exercise: string): { [string]: string }
     local out: { [string]: string } = {}
-    local lines = b.lines(exercise)
+    local lines = brulion.lines(exercise)
     if lines == nil then
         return out
     end
@@ -1681,7 +1681,7 @@ end
 -- Names a page gives the catalog does not know are muscle groups of their own.
 local function musclesOf(exercise: string): Muscles
     catalog()
-    local page = b.page(exercise)
+    local page = brulion.page(exercise)
     local props: { [string]: string } = if page then page.props else {}
     if page and props["miesnie"] == nil and props["muscles"] == nil then
         local old = oldMuscleLines(exercise)
@@ -1695,13 +1695,13 @@ local function musclesOf(exercise: string): Muscles
         local primary: { string } = {}
         local secondary: { string } = {}
         for _, name in splitList(own) do
-            local id = muscleByName[b.fold(name)] or b.lower(name)
+            local id = muscleByName[brulion.fold(name)] or brulion.lower(name)
             if not table.find(primary, id) then
                 table.insert(primary, id)
             end
         end
         for _, name in splitList(props["miesnie-pomocnicze"] or props["secondary-muscles"] or "") do
-            local id = muscleByName[b.fold(name)] or b.lower(name)
+            local id = muscleByName[brulion.fold(name)] or brulion.lower(name)
             if not table.find(primary, id) and not table.find(secondary, id) then
                 table.insert(secondary, id)
             end
@@ -1709,7 +1709,7 @@ local function musclesOf(exercise: string): Muscles
         return { primary = primary, secondary = secondary }
     end
     local id = props["katalog"] or props["catalog"]
-    local item = (if id then catalogById[trim(id)] else nil) or catalogByName[b.fold(exercise)]
+    local item = (if id then catalogById[trim(id)] else nil) or catalogByName[brulion.fold(exercise)]
     if item then
         return { primary = item.primary, secondary = item.secondary }
     end
@@ -1718,7 +1718,7 @@ end
 
 -- The first day of the week `date` is in (the notebook's first day of the week).
 local function weekOf(date: string): string
-    return b.addDays(date, -((b.weekday(date) - b.weekStart() + 7) % 7))
+    return brulion.addDays(date, -((brulion.weekday(date) - brulion.weekStart() + 7) % 7))
 end
 
 type MuscleWeeks = { id: string, volume: { number }, sets: { number } }
@@ -1736,14 +1736,14 @@ type VolumeReport = {
 -- of both; a bodyweight set counts with the body weight of the log (bodyWeightOn), a timed set
 -- or a distance as a set without volume.
 local function volumeReport(weeks: number): VolumeReport
-    local current = weekOf(b.today())
-    local first = b.addDays(current, -7 * (weeks - 1))
+    local current = weekOf(brulion.today())
+    local first = brulion.addDays(current, -7 * (weeks - 1))
     local weekList: { string } = {}
     local index: { [string]: number } = {}
     local totals: { number } = {}
     local setCounts: { number } = {}
     for i = 1, weeks do
-        weekList[i] = b.addDays(first, 7 * (i - 1))
+        weekList[i] = brulion.addDays(first, 7 * (i - 1))
         index[weekList[i]] = i
         totals[i] = 0
         setCounts[i] = 0
@@ -1785,7 +1785,7 @@ local function volumeReport(weeks: number): VolumeReport
             continue -- a day after today
         end
         firstWeek = math.min(firstWeek, week)
-        local key = b.fold(s.entry.exercise)
+        local key = brulion.fold(s.entry.exercise)
         local m = known[key]
         if m == nil then
             m = musclesOf(s.entry.exercise)
@@ -1828,7 +1828,7 @@ local function volumeReport(weeks: number): VolumeReport
         totals = totals,
         sets = setCounts,
         first = firstWeek,
-        unassigned = b.sorted(unassigned),
+        unassigned = brulion.sorted(unassigned),
     }
 end
 
@@ -1848,37 +1848,37 @@ end
 
 -- Commands --------------------------------------------------------------------------------------
 
-b.command("start", function(ctx)
+brulion.command("start", function(ctx)
     local plans = planPages()
     if #plans == 0 then
         return T.noPlans
     end
-    local plan = b.choose(T.whichPlan, plans)
+    local plan = brulion.choose(T.whichPlan, plans)
     if plan == nil then
         return T.cancelled
     end
-    b.appendToJournal(b.today(), workoutText(plan))
+    brulion.appendToJournal(brulion.today(), workoutText(plan))
     return string.format(T.started, plan)
 end, { label = T.start })
 
-b.command("tidy", function(ctx)
+brulion.command("tidy", function(ctx)
     local block = ctx.block
     local entry = if block and type(block.text) == "string" then parseEntry(block.text) else nil
     if block == nil or entry == nil then
         return T.notExercise
     end
-    b.replaceBlock(block.ref, formatEntry(entry), block.task)
+    brulion.replaceBlock(block.ref, formatEntry(entry), block.task)
     return nil
 end, { label = T.tidy, block = true })
 
-b.command("add-set", function(ctx)
+brulion.command("add-set", function(ctx)
     local block = ctx.block
     local entry = if block and type(block.text) == "string" then parseEntry(block.text) else nil
     if block == nil or entry == nil then
         return T.notExercise
     end
     local last = entry.sets[#entry.sets]
-    local answer = b.form(T.set, {
+    local answer = brulion.form(T.set, {
         { key = "weight", label = T.weight, kind = "number", value = last.weight or 0, step = if (last.unit or unit()) == "lb" then 5 else 2.5, unit = last.unit or unit() },
         { key = "reps", label = T.reps, kind = "number", value = last.reps or 0, step = 1 },
     })
@@ -1894,44 +1894,44 @@ b.command("add-set", function(ctx)
         set.unit = set.unit or unit()
     end
     table.insert(entry.sets, set)
-    b.replaceBlock(block.ref, formatEntry(entry), block.task)
-    b.timer(restSeconds(block.props), { label = T.rest, message = T.nextSet })
+    brulion.replaceBlock(block.ref, formatEntry(entry), block.task)
+    brulion.timer(restSeconds(block.props), { label = T.rest, message = T.nextSet })
     return nil
 end, { label = T.addSet, block = true })
 
 -- An exercise page from the catalog, named as the notes' language names the exercise; an
 -- existing page is kept.
 local function createExercisePage(item: CatalogItem): string
-    local name = exerciseName(item, b.lang())
-    if b.read(name) ~= nil then
+    local name = exerciseName(item, brulion.lang())
+    if brulion.read(name) ~= nil then
         return string.format(T.exists, name)
     end
-    b.write(name, exercisePageText(item))
+    brulion.write(name, exercisePageText(item))
     return string.format(T.created, name)
 end
 
 -- The exercise as an open line of today's workout: under today's last workout block (one with
 -- exercise lines, or a title of its own), else in a new one. Its sets as a plan writes them.
 local function addToToday(item: CatalogItem): string
-    local name = exerciseName(item, b.lang())
+    local name = exerciseName(item, brulion.lang())
     local sets = if item.category == "cardio" then "20 min" elseif item.category == "stretching" then "2×30 s" else "3×10"
     local line = `- [ ] [[{name}]] {sets}`
-    local today = b.today()
+    local today = brulion.today()
     for _, tag in W.workoutTags do
-        local workouts = b.blocks({ tag = tag, journal = true, from = today, to = today })
+        local workouts = brulion.blocks({ tag = tag, journal = true, from = today, to = today })
         local workout = workouts[#workouts]
         -- (a tagged exercise line without children is a workout of its own: left as it is)
         if workout and (#workout.children > 0 or parseEntry(workout.text) == nil) then
-            b.insertBlock(workout.ref, line, "child")
+            brulion.insertBlock(workout.ref, line, "child")
             return name
         end
     end
-    b.appendToJournal(today, `- {W.workout} #{W.tag}\n  {line}`)
+    brulion.appendToJournal(today, `- {W.workout} #{W.tag}\n  {line}`)
     return name
 end
 
-b.command("from-catalog", function(ctx)
-    local query = b.ask(T.whichExercise)
+brulion.command("from-catalog", function(ctx)
+    local query = brulion.ask(T.whichExercise)
     if trim(query) == "" then
         return T.cancelled
     end
@@ -1940,7 +1940,7 @@ b.command("from-catalog", function(ctx)
         return T.nothingFound
     end
     -- the best 50, best first
-    local lang = b.lang()
+    local lang = brulion.lang()
     local names: { string } = {}
     local byName: { [string]: CatalogItem } = {}
     for _, item in found do
@@ -1953,7 +1953,7 @@ b.command("from-catalog", function(ctx)
             break
         end
     end
-    local chosen = if #names == 1 then names[1] else b.choose(T.pickExercise, names)
+    local chosen = if #names == 1 then names[1] else brulion.choose(T.pickExercise, names)
     if chosen == nil then
         return T.cancelled
     end
@@ -1965,7 +1965,7 @@ end, { label = T.newExercise })
 -- A weigh-in in Brulion's spelling at the end of the day's note; returns the line.
 local function writeWeighing(date: string, weight: number, weightUnit: string, fat: number?, notes: string): string
     local line = formatWeighing(weight, weightUnit, fat, notes, nil)
-    b.appendToJournal(date, "- " .. line)
+    brulion.appendToJournal(date, "- " .. line)
     return line
 end
 
@@ -1984,7 +1984,7 @@ local function weightSummary(days: { WeightDay }): WeightSummary
         return {}
     end
     local function change(n: number): number?
-        local before = dayOnOrBefore(days, b.addDays(last.date, -n))
+        local before = dayOnOrBefore(days, brulion.addDays(last.date, -n))
         return if before and before ~= last then last.trend - before.trend else nil
     end
     local fat, fatDate = nil :: number?, nil :: string?
@@ -1999,13 +1999,13 @@ end
 
 -- "82,5 kg" in the unit of the setting.
 local function formatMass(kg: number, decimals: number?): string
-    return `{b.formatNumber(shown(kg), decimals or 1)} {unit()}`
+    return `{brulion.formatNumber(shown(kg), decimals or 1)} {unit()}`
 end
 
 local function signed(kg: number): string
     local value = shown(kg)
-    local text = b.formatNumber(math.abs(value), 1)
-    if text == b.formatNumber(0) then
+    local text = brulion.formatNumber(math.abs(value), 1)
+    if text == brulion.formatNumber(0) then
         return `±0 {unit()}`
     end
     return `{if value > 0 then "+" else "−"}{text} {unit()}`
@@ -2013,10 +2013,10 @@ end
 
 -- ctx.args { weight, unit?, fat?, notes?, date? } or { text = "82,5 kg 18 %" } (the command line);
 -- without them a form (the palette), with the last weigh-in in it.
-b.command("weight", function(ctx)
+brulion.command("weight", function(ctx)
     local args = ctx.args or {}
-    local date = if type(args.date) == "string" and args.date ~= "" then args.date else b.today()
-    if not pcall(b.weekday, date) then
+    local date = if type(args.date) == "string" and args.date ~= "" then args.date else brulion.today()
+    if not pcall(brulion.weekday, date) then
         return { message = `{date}?`, tone = "error" }
     end
     local weight = tonumber(args.weight)
@@ -2031,7 +2031,7 @@ b.command("weight", function(ctx)
     if weight == nil and args.weight == nil and args.text == nil then
         local _, days = weightLog()
         local last = days[#days]
-        local answer = b.form(T.bodyWeight, {
+        local answer = brulion.form(T.bodyWeight, {
             { key = "weight", label = T.weightField, value = if last then round(shown(last.kg), 1) else (if unit() == "lb" then 180 else 80), step = 0.1, unit = unit() },
             { key = "fat", label = T.fatField, value = if last and last.fat then last.fat else 0, step = 0.5, unit = "%" },
         })
@@ -2058,9 +2058,9 @@ local function idNamed(table_: { [string]: Names }, text: any, synonyms: { [stri
     if type(text) ~= "string" or trim(text) == "" then
         return nil
     end
-    local key = b.fold(text)
+    local key = brulion.fold(text)
     for id, names in table_ do
-        if b.fold(id) == key or b.fold(names.pl) == key or b.fold(names.en) == key then
+        if brulion.fold(id) == key or brulion.fold(names.pl) == key or brulion.fold(names.en) == key then
             return id
         end
     end
@@ -2072,7 +2072,7 @@ end
 
 local function catalogRow(item: CatalogItem)
     local data = catalog()
-    local lang = b.lang()
+    local lang = brulion.lang()
     return {
         id = item.id,
         name = exerciseName(item, lang),
@@ -2094,7 +2094,7 @@ end
 
 -- { query?, muscle?, equipment?, category?, limit?, id? } → { total, exercises = { … } } (with
 -- `id`: that exercise and its instructions), or { error, unknown = "muscle" | … }.
-b.command("catalog-search", function(ctx)
+brulion.command("catalog-search", function(ctx)
     local args = ctx.args or {}
     local data = catalog()
     if type(args.id) == "string" then
@@ -2103,7 +2103,7 @@ b.command("catalog-search", function(ctx)
             return { error = T.unknownExercise, unknown = "id" }
         end
         local row = catalogRow(item)
-        row.instructions = instructionsOf(item.id, b.lang()) or {}
+        row.instructions = instructionsOf(item.id, brulion.lang()) or {}
         return { total = 1, exercises = { row } }
     end
     local filters: Filters = {}
@@ -2125,11 +2125,11 @@ b.command("catalog-search", function(ctx)
 end, { palette = false })
 
 -- { weeks? } → the weekly volume in the setting's unit, every muscle's weeks (docs/CLI.md).
-b.command("volume-report", function(ctx)
+brulion.command("volume-report", function(ctx)
     local args = ctx.args or {}
     local weeks = math.clamp(math.floor(tonumber(args.weeks) or 12), 1, 104)
     local r = volumeReport(weeks)
-    local lang = b.uiLang()
+    local lang = brulion.uiLang()
     local muscles = {}
     for _, row in r.muscles do
         local volumes = {}
@@ -2165,7 +2165,7 @@ b.command("volume-report", function(ctx)
 end, { palette = false })
 
 -- { from?, to? } → the weigh-ins (their own units and kg), the trend, the changes (docs/CLI.md).
-b.command("weights", function(ctx)
+brulion.command("weights", function(ctx)
     local args = ctx.args or {}
     local from = if type(args.from) == "string" then args.from else ""
     local to = if type(args.to) == "string" and args.to ~= "" then args.to else "9999-12-31"
@@ -2209,29 +2209,29 @@ local function cachedSessionsOf(exercise: string): { Session }
     return sessionsOf(exercise)
 end
 
-b.macro("rekord", function(ctx)
+brulion.macro("rekord", function(ctx)
     local exercise = trim(ctx.args[1] or "")
     if exercise == "" then
-        return b.ui.text(T.macroNoExercise, { muted = true })
+        return brulion.ui.text(T.macroNoExercise, { muted = true })
     end
     local best = bestOf(daysFrom(cachedSessionsOf(exercise)))
     if best == nil then
-        return b.ui.text(T.noHistory, { muted = true })
+        return brulion.ui.text(T.noHistory, { muted = true })
     end
     return {
-        b.ui.heading(`{formatLoad(best.set)} × {best.set.reps}`),
-        b.ui.text(` (1RM ≈ {formatMass(best.estimate)}, {best.date})`, { muted = true }),
+        brulion.ui.heading(`{formatLoad(best.set)} × {best.set.reps}`),
+        brulion.ui.text(` (1RM ≈ {formatMass(best.estimate)}, {best.date})`, { muted = true }),
     }
 end, { description = T.macroRecord, args = { T.macroExercise }, example = T.macroExample })
 
 -- {{ext:silownia/sesje Przysiad, 30}}: the sessions of an exercise, of the last 30 days or all.
-b.macro("sesje", function(ctx)
+brulion.macro("sesje", function(ctx)
     local exercise = trim(ctx.args[1] or "")
     if exercise == "" then
-        return b.ui.text(T.macroNoExercise, { muted = true })
+        return brulion.ui.text(T.macroNoExercise, { muted = true })
     end
     local days = tonumber(ctx.args[2] or "")
-    local from = if days and days > 0 then b.addDays(b.today(), -math.floor(days) + 1) else ""
+    local from = if days and days > 0 then brulion.addDays(brulion.today(), -math.floor(days) + 1) else ""
     local count = 0
     for _, day in daysFrom(cachedSessionsOf(exercise)) do
         if day.date >= from then
@@ -2242,26 +2242,26 @@ b.macro("sesje", function(ctx)
 end, { description = T.macroSessions, args = { T.macroExercise, T.macroDays }, example = T.macroExample .. ", 30" })
 
 -- {{ext:silownia/waga}}: the latest weigh-in and the trend.
-b.macro("waga", function(ctx)
+brulion.macro("waga", function(ctx)
     local _, days = weightLog()
     local summary = weightSummary(days)
     local last = summary.last
     if last == nil then
-        return b.ui.text(T.noHistory, { muted = true })
+        return brulion.ui.text(T.noHistory, { muted = true })
     end
     return {
-        b.ui.heading(formatMass(last.kg)),
-        b.ui.text(` ({string.format(T.trendNote, formatMass(last.trend))}, {last.date})`, { muted = true }),
+        brulion.ui.heading(formatMass(last.kg)),
+        brulion.ui.text(` ({string.format(T.trendNote, formatMass(last.trend))}, {last.date})`, { muted = true }),
     }
 end, { description = T.macroWeight, args = {}, example = "" })
 
 -- Template variables (docs/TEMPLATES.md "Variables of extensions"): {{silownia/plan Nogi}} writes a
 -- plan's workout where the template puts it, as "Start a workout" adds it (the first plan by name
 -- without an argument; nothing without plans).
-b.variable("plan", function(ctx)
-    local wanted = b.fold(ctx.args[1] or "")
+brulion.variable("plan", function(ctx)
+    local wanted = brulion.fold(ctx.args[1] or "")
     for _, plan in planPages() do
-        if wanted == "" or b.fold(plan) == wanted then
+        if wanted == "" or brulion.fold(plan) == wanted then
             return workoutText(plan)
         end
     end
@@ -2307,23 +2307,23 @@ local function progressView(exercise: string)
         })
     end
     local items: { Node } = {
-        b.ui.open(T.allExercises, "progress", {}),
-        b.ui.heading(exercise),
+        brulion.ui.open(T.allExercises, "progress", {}),
+        brulion.ui.heading(exercise),
     }
     local record = recordOf(days)
     if record then
-        table.insert(items, b.ui.text(record, true))
+        table.insert(items, brulion.ui.text(record, true))
     end
     if #labels >= 2 then
-        table.insert(items, b.ui.chart({
+        table.insert(items, brulion.ui.chart({
             kind = "line",
             labels = labels,
             series = { { name = T.estimated, values = estimates }, { name = T.heaviest, values = tops } },
         }))
     end
-    table.insert(items, b.ui.table({ T.date, T.sets, T.volume, T.estimated }, rows))
-    table.insert(items, b.ui.link(exercise, T.openPage))
-    return b.ui.column(items)
+    table.insert(items, brulion.ui.table({ T.date, T.sets, T.volume, T.estimated }, rows))
+    table.insert(items, brulion.ui.link(exercise, T.openPage))
+    return brulion.ui.column(items)
 end
 
 -- Every exercise from one pass over the history (not one pass per exercise: the list of a
@@ -2335,7 +2335,7 @@ local function exercisesView()
     for _, s in cachedSessions() do
         local key = keyOf[s.entry.exercise]
         if key == nil then
-            key = b.fold(s.entry.exercise)
+            key = brulion.fold(s.entry.exercise)
             keyOf[s.entry.exercise] = key
         end
         if byKey[key] == nil then
@@ -2345,19 +2345,19 @@ local function exercisesView()
         table.insert(byKey[key], s)
     end
     if #names == 0 then
-        return b.ui.column({ b.ui.empty(T.noExercises, T.noExercisesText), b.ui.run(T.startButton, "start") })
+        return brulion.ui.column({ brulion.ui.empty(T.noExercises, T.noExercisesText), brulion.ui.run(T.startButton, "start") })
     end
     local items: { Node } = {}
-    for _, name in b.sorted(names) do
+    for _, name in brulion.sorted(names) do
         local days = daysFrom(byKey[keyOf[name]])
         local record = recordOf(days)
         local count = counted(T.sessions, #days)
-        table.insert(items, b.ui.row({
-            b.ui.open(name, "progress", { exercise = name }),
-            b.ui.text(if record then `{record} · {count}` else count, true),
+        table.insert(items, brulion.ui.row({
+            brulion.ui.open(name, "progress", { exercise = name }),
+            brulion.ui.text(if record then `{record} · {count}` else count, true),
         }))
     end
-    return b.ui.column(items)
+    return brulion.ui.column(items)
 end
 
 -- On its own page (the gym's route: params.shown == "page") a view begins with the gym's header —
@@ -2368,21 +2368,21 @@ local function page(tab: string, render: (params: { [string]: any }) -> any)
         if params.shown ~= "page" then
             return view
         end
-        return b.ui.column({
-            b.ui.header(T.pageTitle, { text = T.pageSummary, button = b.ui.run(T.startWorkout, "start") }),
-            b.ui.tabs({
+        return brulion.ui.column({
+            brulion.ui.header(T.pageTitle, { text = T.pageSummary, button = brulion.ui.run(T.startWorkout, "start") }),
+            brulion.ui.tabs({
                 { label = T.tabToday, view = "today", icon = "dumbbell" },
                 { label = T.tabProgress, view = "progress", icon = "chart-column" },
                 { label = T.tabVolume, view = "volume", icon = "grid-3x3" },
                 { label = T.tabWeight, view = "weight", icon = "weight" },
             }, { selected = tab, label = T.pageTabs }),
-            b.ui.timer({ stop = T.skip }),
+            brulion.ui.timer({ stop = T.skip }),
             view,
         })
     end
 end
 
-b.view("progress", page("progress", function(params)
+brulion.view("progress", page("progress", function(params)
     local exercise = params.exercise
     if type(exercise) == "string" and exercise ~= "" then
         return progressView(exercise)
@@ -2396,7 +2396,7 @@ local function todayView()
     local items: { Node } = {}
     local seen: { [string]: boolean } = {}
     for _, tag in W.workoutTags do
-        for _, workout in b.blocks({ tag = tag, journal = true, from = b.today(), to = b.today() }) do
+        for _, workout in brulion.blocks({ tag = tag, journal = true, from = brulion.today(), to = brulion.today() }) do
             if seen[workout.ref] then
                 continue
             end
@@ -2414,32 +2414,32 @@ local function todayView()
                 -- A card of the same lines in every card, however long its texts: the exercise,
                 -- the last set's steppers, the set buttons.
                 local cardLines: { Node } = {
-                    b.ui.row({
-                        b.ui.check(line.task == "x" or line.task == "X" or line.task == nil, "toggle", args),
-                        b.ui.link(entry.exercise, entry.label),
-                        b.ui.text(trim(formatEntry({ exercise = "", linked = false, sets = entry.sets, notes = "" })), true),
+                    brulion.ui.row({
+                        brulion.ui.check(line.task == "x" or line.task == "X" or line.task == nil, "toggle", args),
+                        brulion.ui.link(entry.exercise, entry.label),
+                        brulion.ui.text(trim(formatEntry({ exercise = "", linked = false, sets = entry.sets, notes = "" })), true),
                     }),
                 }
                 if last.reps then
                     local steppers: { Node } = {}
                     if not last.bodyweight then
-                        table.insert(steppers, b.ui.stepper({
+                        table.insert(steppers, brulion.ui.stepper({
                             value = last.weight or 0, step = if (last.unit or unit()) == "lb" then 5 else 2.5,
                             unit = last.unit or unit(), action = "weight", args = args,
                         }))
                     end
-                    table.insert(steppers, b.ui.stepper({ value = last.reps :: number, step = 1, action = "reps", args = args }))
-                    table.insert(cardLines, b.ui.row(steppers))
+                    table.insert(steppers, brulion.ui.stepper({ value = last.reps :: number, step = 1, action = "reps", args = args }))
+                    table.insert(cardLines, brulion.ui.row(steppers))
                 end
-                local buttons: { Node } = { b.ui.button(T.addSetButton, "addSet", args) }
+                local buttons: { Node } = { brulion.ui.button(T.addSetButton, "addSet", args) }
                 if #entry.sets > 1 then
-                    table.insert(buttons, b.ui.button(T.removeSetButton, "removeSet", args))
+                    table.insert(buttons, brulion.ui.button(T.removeSetButton, "removeSet", args))
                 end
-                table.insert(cardLines, b.ui.row(buttons))
-                table.insert(rows, b.ui.card(cardLines))
+                table.insert(cardLines, brulion.ui.row(buttons))
+                table.insert(rows, brulion.ui.card(cardLines))
             end
             if #rows > 0 then
-                table.insert(items, b.ui.heading(trim((" " .. workout.text):gsub("%s#[^%s#]+", ""))))
+                table.insert(items, brulion.ui.heading(trim((" " .. workout.text):gsub("%s#[^%s#]+", ""))))
                 for _, row in rows do
                     table.insert(items, row)
                 end
@@ -2447,14 +2447,14 @@ local function todayView()
         end
     end
     if #items == 0 then
-        return b.ui.column({
-            b.ui.empty(T.noWorkout, T.noWorkoutText),
-            b.ui.run(T.startButton, "start"),
-            b.ui.open(T.catalog, "catalog", {}, { icon = "search" }),
+        return brulion.ui.column({
+            brulion.ui.empty(T.noWorkout, T.noWorkoutText),
+            brulion.ui.run(T.startButton, "start"),
+            brulion.ui.open(T.catalog, "catalog", {}, { icon = "search" }),
         })
     end
-    table.insert(items, b.ui.open(T.catalog, "catalog", {}, { icon = "search" }))
-    return b.ui.column(items)
+    table.insert(items, brulion.ui.open(T.catalog, "catalog", {}, { icon = "search" }))
+    return brulion.ui.column(items)
 end
 
 local function editLine(args: { [string]: any }, change: (Entry) -> ())
@@ -2464,14 +2464,14 @@ local function editLine(args: { [string]: any }, change: (Entry) -> ())
     end
     change(entry)
     local task = args.task :: string
-    b.replaceBlock(args.ref :: string, formatEntry(entry), if task == "" then nil else task)
+    brulion.replaceBlock(args.ref :: string, formatEntry(entry), if task == "" then nil else task)
 end
 
-b.view("today", page("today", function(params) return todayView() end), {
+brulion.view("today", page("today", function(params) return todayView() end), {
     toggle = function(args)
         local task = args.task :: string
         local done = task == "x" or task == "X" or task == "" -- a plain line counts as done
-        b.replaceBlock(args.ref :: string, args.text :: string, if done then " " else "x")
+        brulion.replaceBlock(args.ref :: string, args.text :: string, if done then " " else "x")
     end,
     weight = function(args)
         editLine(args, function(entry)
@@ -2501,7 +2501,7 @@ b.view("today", page("today", function(params) return todayView() end), {
             set.rpe = nil
             table.insert(entry.sets, set)
         end)
-        b.timer(tonumber(args.rest) or restSeconds(nil), { label = T.rest, message = T.nextSet })
+        brulion.timer(tonumber(args.rest) or restSeconds(nil), { label = T.rest, message = T.nextSet })
     end,
     removeSet = function(args)
         editLine(args, function(entry)
@@ -2515,12 +2515,12 @@ b.view("today", page("today", function(params) return todayView() end), {
 -- "17.11" (Polish), "17.11." (German), "Nov 17": a week's or a day's label on a chart's axis.
 local function shortDate(date: string): string
     local day = tonumber(date:sub(9, 10)) or 0
-    if b.uiLang() == "pl" then
+    if brulion.uiLang() == "pl" then
         return `{day}.{date:sub(6, 7)}`
-    elseif b.uiLang() == "de" then
+    elseif brulion.uiLang() == "de" then
         return `{day}.{date:sub(6, 7)}.`
     end
-    return `{b.monthName(tonumber(date:sub(6, 7)) or 1, "short")} {day}`
+    return `{brulion.monthName(tonumber(date:sub(6, 7)) or 1, "short")} {day}`
 end
 
 -- Weekly volume: this week against the average, the weeks' totals, every muscle's weeks as a
@@ -2532,19 +2532,19 @@ local function volumeView(params: { [string]: any })
     local weeks = math.clamp(math.floor(tonumber(params.weeks) or volumeState.weeks), 2, 104)
     local r = volumeReport(weeks)
     local muscles = catalog().muscles
-    local lang = b.uiLang()
+    local lang = brulion.uiLang()
     local options = {}
     for _, n in WEEK_CHOICES do
         table.insert(options, { label = counted(T.weeksCount, n), value = tostring(n) })
     end
     local items: { Node } = {
-        b.ui.heading(T.volumeTitle),
-        b.ui.text(T.volumeNote, true),
-        b.ui.select({ options = options, value = tostring(weeks), label = T.period, action = "weeks" }),
+        brulion.ui.heading(T.volumeTitle),
+        brulion.ui.text(T.volumeNote, true),
+        brulion.ui.select({ options = options, value = tostring(weeks), label = T.period, action = "weeks" }),
     }
     if r.first > weeks then
-        table.insert(items, b.ui.empty(T.noVolume, T.noVolumeText, "chart-column"))
-        return b.ui.column(items)
+        table.insert(items, brulion.ui.empty(T.noVolume, T.noVolumeText, "chart-column"))
+        return brulion.ui.column(items)
     end
     local current = r.totals[weeks]
     local average = averageBefore(r.totals, r.first)
@@ -2554,24 +2554,24 @@ local function volumeView(params: { [string]: any })
             label = string.format(T.averageOf, counted(T.weeksCount, math.max(1, weeks - r.first))),
             value = if average then formatMass(average, 0) else "—",
         },
-        { label = T.setsThisWeek, value = b.formatNumber(r.sets[weeks]) },
+        { label = T.setsThisWeek, value = brulion.formatNumber(r.sets[weeks]) },
     }
     if average and average > 0 then
         local change = (current / average - 1) * 100
         table.insert(stats, {
             label = T.againstAverage,
-            value = `{if change >= 0 then "+" else "−"}{b.formatNumber(math.abs(change), 0)}{W.percent}`,
+            value = `{if change >= 0 then "+" else "−"}{brulion.formatNumber(math.abs(change), 0)}{W.percent}`,
             tone = if change >= 0 then "success" else "warning",
         })
     end
-    table.insert(items, b.ui.stats(stats))
+    table.insert(items, brulion.ui.stats(stats))
     local labels: { string } = {}
     local totals: { number } = {}
     for i, week in r.weeks do
         labels[i] = shortDate(week)
         totals[i] = round(shown(r.totals[i]), 0)
     end
-    table.insert(items, b.ui.chart({ kind = "bar", labels = labels, series = { { name = T.volume, values = totals } } }))
+    table.insert(items, brulion.ui.chart({ kind = "bar", labels = labels, series = { { name = T.volume, values = totals } } }))
     if #r.muscles > 0 then
         local rows = {}
         local tableRows: { { string } } = {}
@@ -2594,30 +2594,30 @@ local function volumeView(params: { [string]: any })
             table.insert(rows, { label = name, values = values, texts = texts, note = note })
             local avg = averageBefore(row.volume, r.first)
             table.insert(tableRows, {
-                b.formatNumber(row.sets[weeks], 1),
+                brulion.formatNumber(row.sets[weeks], 1),
                 name,
                 formatMass(row.volume[weeks], 0),
                 if avg then formatMass(avg, 0) else "—",
             })
         end
-        table.insert(items, b.ui.heatmap({ columns = labels, rows = rows, scale = "row", label = T.volumeTitle }))
-        table.insert(items, b.ui.table({ T.setsColumn, T.muscleColumn, T.thisWeek, T.averageColumn }, tableRows))
+        table.insert(items, brulion.ui.heatmap({ columns = labels, rows = rows, scale = "row", label = T.volumeTitle }))
+        table.insert(items, brulion.ui.table({ T.setsColumn, T.muscleColumn, T.thisWeek, T.averageColumn }, tableRows))
     end
     if #r.unassigned > 0 then
-        table.insert(items, b.ui.text(string.format(T.unassigned, table.concat(r.unassigned, ", ")), { muted = true, icon = "info" }))
+        table.insert(items, brulion.ui.text(string.format(T.unassigned, table.concat(r.unassigned, ", ")), { muted = true, icon = "info" }))
         local links: { Node } = {}
         for i, name in r.unassigned do
             if i > 12 then
                 break
             end
-            table.insert(links, b.ui.link(name))
+            table.insert(links, brulion.ui.link(name))
         end
-        table.insert(items, b.ui.row(links))
+        table.insert(items, brulion.ui.row(links))
     end
-    return b.ui.column(items)
+    return brulion.ui.column(items)
 end
 
-b.view("volume", page("volume", volumeView), {
+brulion.view("volume", page("volume", volumeView), {
     weeks = function(args)
         volumeState.weeks = math.clamp(math.floor(tonumber(args.value) or 12), 2, 104)
     end,
@@ -2631,12 +2631,12 @@ local function weightView(params: { [string]: any })
     local range = if type(params.range) == "string" and params.range ~= "" then params.range else weightState.range
     local entries, days = weightLog()
     local items: { Node } = {
-        b.ui.heading(T.bodyWeight),
-        b.ui.input({ label = T.weighIn, placeholder = T.weighInPlaceholder, action = "add", submit = T.save }),
+        brulion.ui.heading(T.bodyWeight),
+        brulion.ui.input({ label = T.weighIn, placeholder = T.weighInPlaceholder, action = "add", submit = T.save }),
     }
     if #days == 0 then
-        table.insert(items, b.ui.empty(T.noWeights, T.noWeightsText, "weight"))
-        return b.ui.column(items)
+        table.insert(items, brulion.ui.empty(T.noWeights, T.noWeightsText, "weight"))
+        return brulion.ui.column(items)
     end
     local s = weightSummary(days)
     local last = s.last :: WeightDay
@@ -2647,10 +2647,10 @@ local function weightView(params: { [string]: any })
         { label = T.change30, value = if s.change30 then signed(s.change30 :: number) else "—" },
     }
     if s.fat then
-        table.insert(stats, { label = T.bodyFat, value = b.formatNumber(s.fat :: number, 1) .. W.percent })
+        table.insert(stats, { label = T.bodyFat, value = brulion.formatNumber(s.fat :: number, 1) .. W.percent })
     end
-    table.insert(items, b.ui.stats(stats))
-    local from = if range == "all" then "" else b.addDays(b.today(), -((tonumber(range) or 90) - 1))
+    table.insert(items, brulion.ui.stats(stats))
+    local from = if range == "all" then "" else brulion.addDays(brulion.today(), -((tonumber(range) or 90) - 1))
     local labels: { string } = {}
     local weights: { number? } = {}
     local trends: { number? } = {}
@@ -2671,30 +2671,30 @@ local function weightView(params: { [string]: any })
     for _, o in T.ranges do
         table.insert(options, { label = o.label, value = o.value })
     end
-    table.insert(items, b.ui.select({ options = options, value = range, label = T.range, action = "range" }))
+    table.insert(items, brulion.ui.select({ options = options, value = range, label = T.range, action = "range" }))
     if #labels >= 1 then
-        table.insert(items, b.ui.chart({
+        table.insert(items, brulion.ui.chart({
             kind = "line",
             labels = labels,
             series = { { name = T.bodyWeight, values = weights }, { name = T.trend, values = trends } },
         }))
     end
     if fatCount >= 2 then
-        table.insert(items, b.ui.chart({ kind = "line", title = T.bodyFat, labels = labels, series = { { name = T.bodyFat, values = fats } } }))
+        table.insert(items, brulion.ui.chart({ kind = "line", title = T.bodyFat, labels = labels, series = { { name = T.bodyFat, values = fats } } }))
     end
-    table.insert(items, b.ui.heading(T.history))
+    table.insert(items, brulion.ui.heading(T.history))
     local shown_ = 0
     for i = #entries, 1, -1 do
         local e = entries[i]
-        local text = `{b.formatNumber(e.weight)} {e.unit}`
+        local text = `{brulion.formatNumber(e.weight)} {e.unit}`
         if e.fat then
-            text ..= " · " .. b.formatNumber(e.fat :: number, 1) .. W.percent
+            text ..= " · " .. brulion.formatNumber(e.fat :: number, 1) .. W.percent
         end
-        table.insert(items, b.ui.row({
-            b.ui.text(e.date, true),
-            b.ui.text(text),
-            if e.notes ~= "" then b.ui.text(e.notes, true) else nil,
-            b.ui.menu({
+        table.insert(items, brulion.ui.row({
+            brulion.ui.text(e.date, true),
+            brulion.ui.text(text),
+            if e.notes ~= "" then brulion.ui.text(e.notes, true) else nil,
+            brulion.ui.menu({
                 { label = T.openDay, journal = e.date },
                 { label = T.remove, action = "remove", args = { ref = e.ref, date = e.date }, icon = "trash-2" },
             }),
@@ -2704,10 +2704,10 @@ local function weightView(params: { [string]: any })
             break
         end
     end
-    return b.ui.column(items)
+    return brulion.ui.column(items)
 end
 
-b.view("weight", page("weight", weightView), {
+brulion.view("weight", page("weight", weightView), {
     add = function(args)
         local weight, weightUnit, fat, notes = parseWeighing(tostring(args.value or ""))
         if weight == nil or weight > 2000 then
@@ -2716,12 +2716,12 @@ b.view("weight", page("weight", weightView), {
         if fat and (fat <= 0 or fat >= 100) then
             fat = nil
         end
-        local line = writeWeighing(b.today(), weight, weightUnit, fat, notes)
+        local line = writeWeighing(brulion.today(), weight, weightUnit, fat, notes)
         -- its ref, for Undo: the last weigh-in of today with this text
         local entries = weightLog()
         local undo = nil
         for i = #entries, 1, -1 do
-            if entries[i].date == b.today() and entries[i].text == line then
+            if entries[i].date == brulion.today() and entries[i].text == line then
                 undo = { label = T.undo, action = "remove", args = { ref = entries[i].ref, date = entries[i].date } }
                 break
             end
@@ -2729,7 +2729,7 @@ b.view("weight", page("weight", weightView), {
         return { message = string.format(T.weightSaved, line), tone = "success", button = undo }
     end,
     remove = function(args)
-        b.removeBlock(args.ref :: string)
+        brulion.removeBlock(args.ref :: string)
         return { message = string.format(T.removed, tostring(args.date)), tone = "success" }
     end,
     range = function(args)
@@ -2750,7 +2750,7 @@ local function choices(table_: { [string]: Names }, any: string, lang: string): 
         byName[name] = id
     end
     local out: { any } = { { label = any, value = "" } }
-    for _, name in b.sorted(names) do
+    for _, name in brulion.sorted(names) do
         table.insert(out, { label = name, value = byName[name] })
     end
     return out
@@ -2758,8 +2758,8 @@ end
 
 local function catalogView(params: { [string]: any })
     local data = catalog()
-    local lang = b.uiLang()
-    local notes = b.lang()
+    local lang = brulion.uiLang()
+    local notes = brulion.lang()
     -- a ```view block's params set the filters it starts with
     local query = catalogState.query
     local filters: Filters = {}
@@ -2774,27 +2774,27 @@ local function catalogView(params: { [string]: any })
     end
     local found = searchCatalog(query, filters)
     local items: { Node } = {
-        b.ui.heading(T.catalog),
-        b.ui.text(T.catalogNote, true),
-        b.ui.input({
+        brulion.ui.heading(T.catalog),
+        brulion.ui.text(T.catalogNote, true),
+        brulion.ui.input({
             label = T.searchLabel, placeholder = T.searchPlaceholder, value = query, keep = true,
             action = "search", submit = T.search,
         }),
-        b.ui.row({
-            b.ui.select({ options = choices(data.muscles, T.anyMuscle, lang), value = filters.muscle or "", label = T.muscle, action = "filter", args = { key = "muscle" } }),
-            b.ui.select({ options = choices(data.equipment, T.anyEquipment, lang), value = filters.equipment or "", label = T.equipmentLabel, action = "filter", args = { key = "equipment" } }),
-            b.ui.select({ options = choices(data.categories, T.anyKind, lang), value = filters.category or "", label = T.kind, action = "filter", args = { key = "category" } }),
+        brulion.ui.row({
+            brulion.ui.select({ options = choices(data.muscles, T.anyMuscle, lang), value = filters.muscle or "", label = T.muscle, action = "filter", args = { key = "muscle" } }),
+            brulion.ui.select({ options = choices(data.equipment, T.anyEquipment, lang), value = filters.equipment or "", label = T.equipmentLabel, action = "filter", args = { key = "equipment" } }),
+            brulion.ui.select({ options = choices(data.categories, T.anyKind, lang), value = filters.category or "", label = T.kind, action = "filter", args = { key = "category" } }),
         }),
     }
     local filtered = query ~= "" or filters.muscle ~= nil or filters.equipment ~= nil or filters.category ~= nil
     if #found == 0 then
-        table.insert(items, b.ui.empty(T.nothingMatches, T.nothingMatchesText, "search"))
-        table.insert(items, b.ui.button(T.clearFilters, "clear", {}))
-        return b.ui.column(items)
+        table.insert(items, brulion.ui.empty(T.nothingMatches, T.nothingMatchesText, "search"))
+        table.insert(items, brulion.ui.button(T.clearFilters, "clear", {}))
+        return brulion.ui.column(items)
     end
-    table.insert(items, b.ui.text(counted(T.exercisesCount, #found), true))
+    table.insert(items, brulion.ui.text(counted(T.exercisesCount, #found), true))
     if filtered then
-        table.insert(items, b.ui.button(T.clearFilters, "clear", {}, { icon = "x" }))
+        table.insert(items, brulion.ui.button(T.clearFilters, "clear", {}, { icon = "x" }))
     end
     -- a card per exercise: its name (opens it) and its menu, its muscles and equipment under them
     for i = 1, math.min(#found, catalogState.limit) do
@@ -2803,22 +2803,22 @@ local function catalogView(params: { [string]: any })
         if item.equipment then
             what ..= " · " .. nameIn(data.equipment, item.equipment :: string, lang)
         end
-        table.insert(items, b.ui.card({
-            b.ui.row({
-                b.ui.open(exerciseName(item, notes), "exercise", { id = item.id }),
-                b.ui.menu({
+        table.insert(items, brulion.ui.card({
+            brulion.ui.row({
+                brulion.ui.open(exerciseName(item, notes), "exercise", { id = item.id }),
+                brulion.ui.menu({
                     { label = T.addToToday, action = "addToToday", args = { id = item.id }, icon = "plus" },
                     { label = T.createPage, action = "createPage", args = { id = item.id }, icon = "file-text" },
                     { label = T.details, view = "exercise", params = { id = item.id } },
                 }),
             }),
-            b.ui.text(what, true),
+            brulion.ui.text(what, true),
         }))
     end
     if #found > catalogState.limit then
-        table.insert(items, b.ui.button(T.showMore, "more", {}))
+        table.insert(items, brulion.ui.button(T.showMore, "more", {}))
     end
-    return b.ui.column(items)
+    return brulion.ui.column(items)
 end
 
 local catalogActions = {
@@ -2854,17 +2854,17 @@ local catalogActions = {
         if item == nil then
             return { message = T.unknownExercise, tone = "warning" }
         end
-        local name = exerciseName(item, b.lang())
+        local name = exerciseName(item, brulion.lang())
         return { message = createExercisePage(item), button = { label = T.openPage, page = name } }
     end,
 }
 
-b.view("catalog", page("catalog", catalogView), catalogActions, { label = T.catalogView, icon = "search" })
+brulion.view("catalog", page("catalog", catalogView), catalogActions, { label = T.catalogView, icon = "search" })
 
 -- One exercise of the catalog: its muscles, equipment, kind and level, its instructions, its
 -- page (made from the catalog when missing) and its sessions in the journal.
 -- The exercise's pictures in free-exercise-db (usually two: where the movement starts and where it
--- ends), as b.ui.pictures shows them — from the device's cache, fetched as a note's pictures from
+-- ends), as brulion.ui.pictures shows them — from the device's cache, fetched as a note's pictures from
 -- the internet are; none for an exercise of Brulion's own without an upstream one.
 local function exercisePictures(data: Catalog, item: CatalogItem, name: string): { { [string]: string } }
     local base = if data.source then data.source.pictures else nil
@@ -2888,18 +2888,18 @@ local function exerciseView(params: { [string]: any })
     local data = catalog()
     local item = catalogById[tostring(params.id or "")]
     if item == nil then
-        return b.ui.column({ b.ui.empty(T.unknownExercise, "", "search"), b.ui.open(T.catalog, "catalog", {}) })
+        return brulion.ui.column({ brulion.ui.empty(T.unknownExercise, "", "search"), brulion.ui.open(T.catalog, "catalog", {}) })
     end
-    local lang = b.uiLang()
-    local name = exerciseName(item, b.lang())
-    local other = if b.lang() == "pl" then item.en else item.pl
-    local items: { Node } = { b.ui.open(T.catalog, "catalog", {}, { icon = "arrow-left" }), b.ui.heading(name) }
+    local lang = brulion.uiLang()
+    local name = exerciseName(item, brulion.lang())
+    local other = if brulion.lang() == "pl" then item.en else item.pl
+    local items: { Node } = { brulion.ui.open(T.catalog, "catalog", {}, { icon = "arrow-left" }), brulion.ui.heading(name) }
     if other ~= name then
-        table.insert(items, b.ui.text(other, true))
+        table.insert(items, brulion.ui.text(other, true))
     end
-    table.insert(items, b.ui.text(`{T.primaryMuscles}: {muscleNames(item.primary, lang)}`, { icon = "dumbbell" }))
+    table.insert(items, brulion.ui.text(`{T.primaryMuscles}: {muscleNames(item.primary, lang)}`, { icon = "dumbbell" }))
     if #item.secondary > 0 then
-        table.insert(items, b.ui.text(`{T.secondaryMuscles}: {muscleNames(item.secondary, lang)}`, true))
+        table.insert(items, brulion.ui.text(`{T.secondaryMuscles}: {muscleNames(item.secondary, lang)}`, true))
     end
     local facts: { string } = {}
     if item.equipment then
@@ -2909,33 +2909,33 @@ local function exerciseView(params: { [string]: any })
     if item.level then
         table.insert(facts, `{T.level}: {nameIn(data.levels, item.level :: string, lang)}`)
     end
-    table.insert(items, b.ui.text(table.concat(facts, " · "), true))
+    table.insert(items, brulion.ui.text(table.concat(facts, " · "), true))
     local pictures = exercisePictures(data, item, name)
     if #pictures > 0 then
-        table.insert(items, b.ui.pictures(pictures, { label = T.picturesSource }))
+        table.insert(items, brulion.ui.pictures(pictures, { label = T.picturesSource }))
     end
-    table.insert(items, b.ui.row({
-        b.ui.button(T.addToToday, "addToToday", { id = item.id }, { primary = true, icon = "plus" }),
-        if b.read(name) ~= nil then b.ui.link(name, T.openPage) else b.ui.button(T.createPage, "createPage", { id = item.id }, { icon = "file-text" }),
+    table.insert(items, brulion.ui.row({
+        brulion.ui.button(T.addToToday, "addToToday", { id = item.id }, { primary = true, icon = "plus" }),
+        if brulion.read(name) ~= nil then brulion.ui.link(name, T.openPage) else brulion.ui.button(T.createPage, "createPage", { id = item.id }, { icon = "file-text" }),
     }))
     local days = daysOf(name)
     if #days > 0 then
         local record = recordOf(days)
-        table.insert(items, b.ui.open(record or counted(T.sessions, #days), "progress", { exercise = name }, { icon = "chart-column" }))
+        table.insert(items, brulion.ui.open(record or counted(T.sessions, #days), "progress", { exercise = name }, { icon = "chart-column" }))
     end
-    table.insert(items, b.ui.divider())
-    table.insert(items, b.ui.heading(T.instructions))
-    local steps = instructionsOf(item.id, b.uiLang())
+    table.insert(items, brulion.ui.divider())
+    table.insert(items, brulion.ui.heading(T.instructions))
+    local steps = instructionsOf(item.id, brulion.uiLang())
     if steps ~= nil then
         local lines: { string } = {}
         for i, step in steps do
             table.insert(lines, `{i}. {step}`)
         end
-        table.insert(items, b.ui.markdown(table.concat(lines, "\n")))
+        table.insert(items, brulion.ui.markdown(table.concat(lines, "\n")))
     else
-        table.insert(items, b.ui.text(T.noInstructions, true))
+        table.insert(items, brulion.ui.text(T.noInstructions, true))
     end
-    return b.ui.column(items)
+    return brulion.ui.column(items)
 end
 
-b.view("exercise", page("exercise", exerciseView), catalogActions)
+brulion.view("exercise", page("exercise", exerciseView), catalogActions)

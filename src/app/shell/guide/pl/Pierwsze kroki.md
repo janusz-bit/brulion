@@ -87,7 +87,7 @@ ciemny:
 ```
 ````
 
-Zmień stronę, a motyw od razu za nią pójdzie. Wiersz, którego Brulion nie może użyć — nazwa z literówką, kolor, który nim nie jest, czcionka, której nie ma na tym urządzeniu — zostaje pominięty, a reszta działa; stonowana notka na dole strony mówi, który wiersz i dlaczego. **Zapisz wygląd jako stronę motywu** zapisuje obecny wygląd na nowej stronie: żeby podzielić się motywem, skopiuj plik jego strony do innego notatnika albo go wyślij. Nazwy kolorów są te same co w [[API rozszerzeń#Aplikacja|b.app.theme]].
+Zmień stronę, a motyw od razu za nią pójdzie. Wiersz, którego Brulion nie może użyć — nazwa z literówką, kolor, który nim nie jest, czcionka, której nie ma na tym urządzeniu — zostaje pominięty, a reszta działa; stonowana notka na dole strony mówi, który wiersz i dlaczego. **Zapisz wygląd jako stronę motywu** zapisuje obecny wygląd na nowej stronie: żeby podzielić się motywem, skopiuj plik jego strony do innego notatnika albo go wyślij. Nazwy kolorów są te same co w [[API rozszerzeń#Aplikacja|brulion.app.theme]].
 
 Na komputerze wzdłuż dołu okna biegnie cienki **pasek stanu**: po lewej stan synchronizacji (zielone „zsynchronizowano”; kliknięcie otwiera centrum synchronizacji), po prawej edytowany blok („Blok 3 z 12”), liczba słów i klawisz palety poleceń.
 

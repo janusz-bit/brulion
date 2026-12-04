@@ -289,7 +289,7 @@ AppController::AppController(const Options &options, QObject *parent)
     connect(m_appLock.get(), &AppLockController::changed, this, hideNoteText);
     m_shortcuts = std::make_unique<ShortcutMap>(m_settings.get());
     m_commands = std::make_unique<CommandModel>(this);
-    // b.app (docs/EXTENSIONS.md "The app (`b.app`)"): the extensions ask AppScripting; their themes
+    // brulion.app (docs/EXTENSIONS.md "The app (`brulion.app`)"): the extensions ask AppScripting; their themes
     // and the live clients' go to the theme, the main view's route to the "route" hooks.
     m_scripting = std::make_unique<AppScripting>(this);
     {
@@ -320,12 +320,12 @@ AppController::AppController(const Options &options, QObject *parent)
                 },
                 Qt::QueuedConnection);
     }
-    // The notebook's theme pages: the one picked is the theme's bottom layer; b.app.set("themePage")
+    // The notebook's theme pages: the one picked is the theme's bottom layer; brulion.app.set("themePage")
     // takes only one of them.
     m_themePages = std::make_unique<ThemePages>(this);
     m_scripting->setThemePageCheck(
             [pages = m_themePages.get()](const QString &path) { return pages->isThemePageOrNone(path); });
-    // The remote MCP server (Settings → Extensions → claude.ai and ChatGPT): the notebook open now
+    // The remote MCP server (Settings → AI → claude.ai and ChatGPT): the notebook open now
     // — while the documentation is on screen, the user's own last one — with its settings.
     m_mcpServer = std::make_unique<McpServerSupervisor>();
     const auto mcpConfig = [this] {
@@ -361,7 +361,7 @@ AppController::AppController(const Options &options, QObject *parent)
         Q_EMIT notebookPathsChanged();
     });
     // The built-in extensions the settings switch on (the gym, habits, the AI assistant), their messages
-    // as toasts; the model b.ai asks on this device.
+    // as toasts; the model brulion.ai asks on this device.
     m_workspace->extensions()->setEnabled(m_settings->enabledExtensions());
     // "Copy to another notebook": each notebook's device state, where its approvals are kept.
     m_workspace->extensions()->setDeviceStates([this](const QString &root) { return deviceStatePath(root); });
@@ -531,7 +531,7 @@ AppController::AppController(const Options &options, QObject *parent)
     connect(m_settings.get(), &AppSettings::aiDefaultPartnerChanged, this, chatChoices);
     connect(m_settings.get(), &AppSettings::aiAgentNotifyChanged, this, chatChoices);
     connect(m_settings.get(), &AppSettings::extensionsNotifyChanged, this, chatChoices);
-    // Conversations untouched for a while, archived by themselves (Settings → Extensions → AI;
+    // Conversations untouched for a while, archived by themselves (Settings → AI;
     // WorkspaceChats::setAutoArchiveDays): never in the documentation; a toast says how many, its
     // Undo brings them all back.
     const auto autoArchive = [this] {
@@ -560,7 +560,7 @@ AppController::AppController(const Options &options, QObject *parent)
     };
     connect(m_workspace.get(), &Workspace::configChanged, this, notebookLayout);
     connect(m_settings.get(), &AppSettings::layoutFollowsNotebookChanged, this, notebookLayout);
-    // Code mode's threads untouched for a while, settled by themselves (Settings → Extensions → Code
+    // Code mode's threads untouched for a while, settled by themselves (Settings → AI → Code
     // mode; CodeThreads::setAutoSettleDays): never in the documentation; a toast with Undo.
     const auto autoSettle = [this] {
         const bool mine = m_workspace->isOpen() && !inDocsVault();
@@ -591,7 +591,7 @@ AppController::AppController(const Options &options, QObject *parent)
                 m_worktreeToasts.insert(id, {place.value(u"project"_s).toString(), folder,
                                              place.value(u"branch"_s).toString()});
             });
-    // The model chosen in the settings is the one Settings → Extensions → AI downloads and removes.
+    // The model chosen in the settings is the one Settings → AI downloads and removes.
     m_localAi->setChosen(m_settings->aiLocalModel());
     connect(m_settings.get(), &AppSettings::aiChanged, this,
             [this] { m_localAi->setChosen(m_settings->aiLocalModel()); });
@@ -1305,7 +1305,7 @@ void AppController::openNamedPage(const QString &name, int line)
 {
     if (name.trimmed().isEmpty() || !m_workspace)
         return;
-    // A note's path (a block's `path` from b.blocks) as it is, else a [[link]] target.
+    // A note's path (a block's `path` from brulion.blocks) as it is, else a [[link]] target.
     QString path = paths::isMarkdown(name) && m_workspace->exists(name) ? name : m_workspace->resolveLink(name, QString());
     if (path.isEmpty())
         path = m_workspace->createPage(name);

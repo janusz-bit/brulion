@@ -3,13 +3,13 @@ import QtQuick
 import Brulion
 
 // ExtensionRouteView — route "extension" ({extension, name, title?, …params}, docs/UI.md
-// "Extensions"): one view of an extension written in the notebook (b.view with a label: the
+// "Extensions"): one view of an extension written in the notebook (brulion.view with a label: the
 // palette offers it), drawn by ShellExtensionView like the gym's; the route's other keys are the
 // view's params. Its title is the view's label (also kept in the route for tabs and the history).
 //
-// A built-in view the extension replaced (b.app.replaceView: the route's `replaces`) offers the
+// A built-in view the extension replaced (brulion.app.replaceView: the route's `replaces`) offers the
 // built-in one in its header ("Built-in view": the same route with `builtin`). A view that begins
-// with its own header (b.ui.header on its page: the gym's, the flashcards') shows no title here.
+// with its own header (brulion.ui.header on its page: the gym's, the flashcards') shows no title here.
 //
 // Contract with the shell (qml/shell/ShellRouteView.qml): `route`, optional `title`.
 FocusScope {

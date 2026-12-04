@@ -56,16 +56,16 @@ with the model on the device — without `ctx.appTools`, so the assistant offers
 the notes and never its tools for the app itself (those go only to a model on the network:
 docs/EXTENSIONS.md "AI"), and what the model learnt is what it gets in the app:
 
-* every `b.ai` request goes, through `ai::requestFrom()`, to a **responder**: the model on the device
+* every `brulion.ai` request goes, through `ai::requestFrom()`, to a **responder**: the model on the device
   (`brulion-assistantbench`, `ai::answerLocally()` — the request cut to fit, the model's own
   sampling, exactly as the app answers) or the task's own solution (`SolutionResponder`);
-* every change the assistant asks to make (`b.choose`: yes, yes to all, no) gets the task's answer
+* every change the assistant asks to make (`brulion.choose`: yes, yes to all, no) gets the task's answer
   (`answers`, "yes" when the list runs out — so a change tried again after a "no" is made, and
   fails the task);
 * any other question fails the run;
-* `b.aiModel()` is nil, as for a provider on the network: every model gets the assistant's whole
+* `brulion.aiModel()` is nil, as for a provider on the network: every model gets the assistant's whole
   tool set, its system text and results of 12 000 characters — the very requests the app sends
-  Brulion Assistant 1.7B, which `b.aiModel()` marks `trained` (docs/EXTENSIONS.md "AI": "What each
+  Brulion Assistant 1.7B, which `brulion.aiModel()` marks `trained` (docs/EXTENSIONS.md "AI": "What each
   model is given"), and what every run that writes training data uses. **`--as-app`** tells the
   assistant the model as the app does instead (`Responder::aiModel()`: `ai::modelInfo` of
   `--model-id`): a small model on the device that was not trained on it — LFM3 1.7B, a model of
@@ -174,7 +174,7 @@ written otherwise (the next bin day, "the coming week through 2027-01-27", "12�
 some were made up (a recipe's amounts never read, "(2026-09-08?)").
 
 A solution argument `{{ref Samochód.md#L6}}` becomes the block's ref as a tool result of the
-conversation gave it (`Samochód.md#L6@1a2b3c4d`): `b.replaceBlock` takes only refs with the line's
+conversation gave it (`Samochód.md#L6@1a2b3c4d`): `brulion.replaceBlock` takes only refs with the line's
 hash, which a solution — like the model — learns from a search. A solution that never searched
 keeps the placeholder, and the tool refuses it.
 
@@ -295,7 +295,7 @@ written and the time. The exit code is 0 only when every task passed.
 `ungrounded` (a model's facts the run never showed, not counted), `said`, `tools`, `toolErrors`, `unknownTools`, `toolFailures`, `confirmations`, `changed` (path →
 text after, `null` for a removed note), `rounds` (per request: calls, stop reason, error, tokens
 read, kept, written, times) and `ms`. `--traces` writes the conversation of each task — its last
-request as `b.ai` had it (system text, tools, messages with the model's earlier turns as `raw`) and
+request as `brulion.ai` had it (system text, tools, messages with the model's earlier turns as `raw`) and
 the reply to it — the material for training data.
 
 ## Training data
@@ -441,7 +441,7 @@ What goes wrong — what training has to change (eight tasks failed with both mo
 * **Changing a task's line instead of its status**: `update_block` given a new text — "Done: Send
   the moodboard to Julia", "📅 2026-12-02: Set up the staging server", the tags and the date gone.
   Half of it was the app's: a status alone wiped the line's text, a date before a tag was lost —
-  both fixed (`update_block` keeps the text, `b.replaceBlock` the dates), and `b.search` now gives
+  both fixed (`update_block` keeps the text, `brulion.replaceBlock` the dates), and `brulion.search` now gives
   the line with most of the words asked for.
 * **The query language and the task markers**: `type:` twice in one query (refused); the query
   `{"query": "overdue"}` — JSON inside the query — and so "Is anything overdue?" answered "No" with

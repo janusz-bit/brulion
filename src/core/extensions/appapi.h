@@ -1,5 +1,5 @@
 #pragma once
-// The app as extensions change it (`b.app`, docs/EXTENSIONS.md "The app (`b.app`)"): what the
+// The app as extensions change it (`brulion.app`, docs/EXTENSIONS.md "The app (`brulion.app`)"): what the
 // engine checks before the app sees it — the theme's tokens an extension may override and their
 // kinds, the places in the app's UI where an extension may put an item ("slots") and what such an
 // item holds. GUI-free: the app (src/app/shell/appscripting.h) applies what passes, the remote
@@ -47,7 +47,7 @@ QString nearestThemeToken(QStringView name);
 /// a number a double, a font trimmed); false and `*error` (English) when it does not fit.
 bool themeTokenValue(const ThemeToken &token, const QVariant &value, QVariant *out, QString *error);
 
-/// One extension's overrides of the theme (b.app.theme): tokens for both modes, and tokens for
+/// One extension's overrides of the theme (brulion.app.theme): tokens for both modes, and tokens for
 /// the dark or the light mode only (those win over `both` in their mode). Values are normalized
 /// (colours lower case "#rrggbb" / "#aarrggbb", numbers as doubles, fonts trimmed).
 struct ThemeLayer {
@@ -63,7 +63,7 @@ struct ThemeLayer {
 /// At most this many tokens in one layer (both, light and dark together).
 inline constexpr int MaxThemeTokens = 200;
 
-/// A table of b.app.theme as a layer: tokens by name, and `dark` / `light` tables of tokens. An
+/// A table of brulion.app.theme as a layer: tokens by name, and `dark` / `light` tables of tokens. An
 /// unknown token (with the nearest name), a value of the wrong kind or out of its range is an
 /// error; nothing is kept then. An empty or missing table is an empty layer (the overrides gone).
 bool themeLayerFrom(const QVariantMap &table, ThemeLayer *layer, QString *error);
@@ -74,9 +74,9 @@ QVariantMap mergedTheme(const QList<ThemeLayer> &layers, bool darkMode);
 /// A layer as a table (the remote control's `theme`, the console): {…both, dark = {…}, light = {…}}.
 QVariantMap themeLayerTable(const ThemeLayer &layer);
 
-// ---- Slots: where an extension puts items into the app's UI (b.app.contribute) --------------------
+// ---- Slots: where an extension puts items into the app's UI (brulion.app.contribute) --------------------
 
-/// The slots, as b.app.contribute names them:
+/// The slots, as brulion.app.contribute names them:
 ///   toolbar    a button of the top bar (desktop; in the More menu on phones): icon, label (its
 ///              name and tooltip), and what it does
 ///   statusbar  a text in the status bar (desktop): label, optionally icon, tone and what a click does
@@ -108,8 +108,8 @@ struct Contribution {
     QString icon;    ///< one of the app's icons ("dumbbell"), "" = the slot's default
     QString tooltip; ///< "" = the label
     QString tone;    ///< "" | "accent" | "success" | "danger" | "warning" | "info"
-    QString command; ///< one of the extension's commands (b.command): run as from the palette
-    QString view;    ///< one of the extension's views (b.view), opened with `params`
+    QString command; ///< one of the extension's commands (brulion.command): run as from the palette
+    QString view;    ///< one of the extension's views (brulion.view), opened with `params`
     QVariantMap params;
     QString page;     ///< a page opened (made when missing, as a link)
     QString run;      ///< a command of the palette ("go.calendar", "theme.toggle", "ext.<id>.<name>")
@@ -141,17 +141,17 @@ struct ContributionLimits {
 };
 ContributionLimits contributionLimits(QStringView slot);
 
-/// An item table of b.app.contribute in `slot` as a Contribution (its extension left empty): `id`
+/// An item table of brulion.app.contribute in `slot` as a Contribution (its extension left empty): `id`
 /// (letters, digits, - and _, at most 64), `label`, `icon`, `tooltip`, `tone`, `order` and one
 /// of `command`, `view` (+ `params`), `page`, `run`, `insert` — the slot decides which it needs
 /// (`insert` only in "slash", only `command` in "share", an `icon` in "bottomNav" and
 /// "keyboardToolbar": their buttons show nothing else). Unknown keys are errors (a misspelt
 /// `comand` must not pass silently).
 bool contributionFrom(const QString &slot, const QVariantMap &item, Contribution *out, QString *error);
-/// A Contribution as a table (b.app.contributions(), the remote control's `contributions`).
+/// A Contribution as a table (brulion.app.contributions(), the remote control's `contributions`).
 QVariantMap contributionTable(const Contribution &item);
 
-// ---- Input rules: text replaced as it is typed (b.app.inputRule) ----------------------------------
+// ---- Input rules: text replaced as it is typed (brulion.app.inputRule) ----------------------------------
 
 /// A replacement the block editor makes as the user types (`->` → `→`): declared once, kept by the
 /// app, applied without Luau (docs/EXTENSIONS.md "Input rules"). The editor's matcher:
@@ -169,14 +169,14 @@ inline constexpr int MaxInputRuleReplace = 200;
 inline constexpr int MaxInputRulesPerExtension = 64;
 inline constexpr int MaxInputRules = 256;
 
-/// A table of b.app.inputRule ({ match, replace, word? }) as an InputRule (its extension left
+/// A table of brulion.app.inputRule ({ match, replace, word? }) as an InputRule (its extension left
 /// empty): `match` a non-empty text of one line with no surrounding spaces when `word`, `replace`
 /// one line, `word` a boolean. Unknown fields are errors.
 bool inputRuleFrom(const QVariantMap &table, InputRule *out, QString *error);
-/// An InputRule as a table (b.app.inputRules()): {extension, match, replace, word}.
+/// An InputRule as a table (brulion.app.inputRules()): {extension, match, replace, word}.
 QVariantMap inputRuleTable(const InputRule &rule);
 
-// ---- Styles of blocks by tag (b.app.tagStyle) -------------------------------------------------------
+// ---- Styles of blocks by tag (brulion.app.tagStyle) -------------------------------------------------------
 
 /// Blocks carrying a tag drawn tinted (`#pilne` on a red band): the editor gives such a block a
 /// background and a bar at its left edge in the tint, in the light and the dark theme.
@@ -197,23 +197,23 @@ QStringList tagTints();
 /// A tag as tag styles compare it: without '#' (and `[[…]]`), NFC, lower case; "" when no tag
 /// can be written so (docs/SYNTAX.md §3).
 QString tagStyleKey(const QString &tag);
-/// A table of b.app.tagStyle ({ tag, tint, fill?, bar? }) as a TagStyle (its extension left empty):
+/// A table of brulion.app.tagStyle ({ tag, tint, fill?, bar? }) as a TagStyle (its extension left empty):
 /// `tag` a tag's name ("pilne", "#pilne", "#[[Jan Kowalski]]"), `tint` one of tagTints() or a
 /// colour "#rgb" / "#rrggbb" (kept as "#rrggbb"; no alpha), `fill` / `bar` booleans, not both false.
 bool tagStyleFrom(const QVariantMap &table, TagStyle *out, QString *error);
-/// A TagStyle as a table (b.app.tagStyles()): {extension, tag, tint, fill, bar}.
+/// A TagStyle as a table (brulion.app.tagStyles()): {extension, tag, tint, fill, bar}.
 QVariantMap tagStyleTable(const TagStyle &style);
 
-// ---- Built-in views replaced (b.app.replaceView) ---------------------------------------------------
+// ---- Built-in views replaced (brulion.app.replaceView) ---------------------------------------------------
 
 /// A built-in view shown as an extension's own — TiddlyWiki's shadow tiddlers: the journal or the
 /// Tasks view drawn by the extension. The route stays the built-in's (history, tabs, links and
-/// b.app.state() keep it); the app shows the extension's view `view` in its place, with `params`
+/// brulion.app.state() keep it); the app shows the extension's view `view` in its place, with `params`
 /// and the route's own parameters over them. The built-in is back when the extension goes.
 struct ViewReplacement {
     QString extension;
     QString builtin;    ///< one of replaceableViews()
-    QString view;       ///< one of the extension's views (b.view)
+    QString view;       ///< one of the extension's views (brulion.view)
     QVariantMap params; ///< what the view's render gets (the route's parameters win)
     bool operator==(const ViewReplacement &other) const = default;
 };
@@ -226,12 +226,12 @@ inline constexpr int MaxViewReplacementParams = 16 * 1024;
 /// "graph", "allPages", "tags", "search" (not a page, a day, the settings, the console or the
 /// extensions' own views: the way to switch an extension off stays the app's).
 QStringList replaceableViews();
-/// b.app.replaceView's arguments as a ViewReplacement (its extension left empty): `builtin` one
+/// brulion.app.replaceView's arguments as a ViewReplacement (its extension left empty): `builtin` one
 /// of replaceableViews(), `view` a view's name (1 … 100 characters), `params` at most
 /// MaxViewReplacementParams as JSON.
 bool viewReplacementFrom(const QString &builtin, const QString &view, const QVariantMap &params, ViewReplacement *out,
                          QString *error);
-/// A ViewReplacement as a table (b.app.replacedViews()): {extension, builtin, view, params}.
+/// A ViewReplacement as a table (brulion.app.replacedViews()): {extension, builtin, view, params}.
 QVariantMap viewReplacementTable(const ViewReplacement &replacement);
 /// The route the app shows for `route` when `replacement` replaced its view: the extension's
 /// view {view: "extension", extension, name, replaces: the built-in's name, …params, …the route's
@@ -239,13 +239,13 @@ QVariantMap viewReplacementTable(const ViewReplacement &replacement);
 /// (`builtin = true`).
 QVariantMap replacedRoute(const QVariantMap &route, const ViewReplacement &replacement);
 
-// ---- The notebook's settings (b.app.settings / get / set, scope "notebook") ------------------------
+// ---- The notebook's settings (brulion.app.settings / get / set, scope "notebook") ------------------------
 
-/// A setting of the notebook (.brulion/config.json, synced), not of a device: the app's b.app lists
+/// A setting of the notebook (.brulion/config.json, synced), not of a device: the app's brulion.app lists
 /// them after the device's while a notebook is open, and `brulion-cli extension run`, which has no
 /// app, reads them from the notebook itself.
 struct NotebookSetting {
-    QString key;         ///< b.app.get's name, its key in the config ("journalsFolder"; "flashcards.tags"
+    QString key;         ///< brulion.app.get's name, its key in the config ("journalsFolder"; "flashcards.tags"
                          ///< inside the "flashcards" object)
     QString kind;        ///< "path" | "text" | "choice" | "toggle"
     QStringList options; ///< choice: its values
@@ -262,13 +262,13 @@ QVariant notebookSettingValue(const NotebookSetting &setting, const QVariantMap 
 /// `value` (checked already) as the change of the config Workspace::setConfig takes:
 /// {"journalsFolder": "Dziennik"}, {"flashcards": {"tags": "fiszki"}}, {"weekStartsOn": 1}.
 QVariantMap notebookSettingChange(const NotebookSetting &setting, const QVariant &value);
-/// b.app.settings()'s rows of the notebook's settings: {key, scope = "notebook", group = "notebook",
+/// brulion.app.settings()'s rows of the notebook's settings: {key, scope = "notebook", group = "notebook",
 /// kind, label, value, options?}.
 QVariantList notebookSettingRows(const QVariantMap &config);
 
 // ---- The app's operations (Host::app) -------------------------------------------------------------
 
-/// The operations b.app asks of the app through Host::app(), each with its arguments:
+/// The operations brulion.app asks of the app through Host::app(), each with its arguments:
 ///   state                       → {view, route, page?, path?, date?, sidePanel, platform, touch,
 ///                                  narrow, dark, width, height, language, version}
 ///   commands                    → [{id, title, subtitle, shortcut, enabled}]

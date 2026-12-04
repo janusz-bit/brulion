@@ -15,7 +15,7 @@ import Brulion
 // The tree (FolderTreeModel): a tap on a folder opens or closes it, on a page opens it; the
 // context menu (right-click, press-and-hold, the Menu key, and on touch screens the row's "⋯"
 // button) has the folder's and the page's actions — Move to…, Show folder pages, Search in
-// folder, Export folder…, Copy link, …, then the extensions' items (b.app.contribute("folderMenu",
+// folder, Export folder…, Copy link, …, then the extensions' items (brulion.app.contribute("folderMenu",
 // …): a command gets the row as ctx.path, ctx.folder or ctx.page); the "Pages" header's "+" a menu with a new page or
 // folder at the root, "Collapse all", "Show attachments" and "Show the open page" (reveal:
 // the open page or daily note is shown and highlighted in the tree on every route change,
@@ -96,7 +96,7 @@ Rectangle {
     readonly property int pagesSectionAt: AppSettings.sidebarSections.indexOf("pages")
     readonly property list<string> sectionsBefore: AppSettings.sidebarSections.slice(0, Math.max(0, pagesSectionAt))
     readonly property list<string> sectionsAfter: AppSettings.sidebarSections.slice(pagesSectionAt + 1)
-    /// The extensions' sections of this panel (b.view's meta.panel = "sidebar", docs/EXTENSIONS.md
+    /// The extensions' sections of this panel (brulion.view's meta.panel = "sidebar", docs/EXTENSIONS.md
     /// "View blocks and panels"), after the others: {extension, view, title, icon}.
     readonly property list<var> extensionPanels: Workspace.extensions.revision < 0 ? sidebar.noPanels
                                                  : Workspace.extensions.panels("sidebar")
@@ -193,7 +193,7 @@ Rectangle {
     function openPageHere(path: string): void {
         sidebar.openPage(path, OpenIn.clickTarget(Qt.LeftButton, EditorInput.keyboardModifiers()))
     }
-    /// An extension's item of the row menu (b.app.contribute("folderMenu", …)) on the row `path`.
+    /// An extension's item of the row menu (brulion.app.contribute("folderMenu", …)) on the row `path`.
     /// (Kept in a property: compiled code passed the map built in the call empty.)
     property var _treeItemContext: ({})
     function runTreeItem(extension: string, id: string, path: string, isDir: bool, page: bool): void {
@@ -1230,7 +1230,7 @@ Rectangle {
                 iconName: "history"
                 onTriggered: sidebar.go({ view: "history", path: contextMenu.path })
             }
-            // The extensions' items (b.app.contribute("folderMenu", …)): their commands get the
+            // The extensions' items (brulion.app.contribute("folderMenu", …)): their commands get the
             // row (ctx.path; ctx.folder for a folder, ctx.page for a page).
             BMenuSeparator {
                 id: treeExtensionsAt

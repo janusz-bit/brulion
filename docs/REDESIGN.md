@@ -303,7 +303,7 @@ detailed mockups in `design/remake/detail/`, and adds the view's goldens in both
 | Settings | Settings | two columns, the menu-sheet rows, Wygląd's new rows |
 | The shell | rail, page tree, tabs, inspector, status bar, pill, drawers, palette, toasts | Agenci as a destination, counters and the Agenci section in the tree, the inspector's segments, the status bar's items, the phone's pill with names and the capture button, one bar at the bottom |
 | Stream 7 views | All pages, Tags, Graph, media, Bases, canvas, drawings, file viewers | the system folders' names, one-row filters, the graph's labels inside the view |
-| Extension views (stream 8) | `b.view` / `b.ui` pages | the elements in the new tokens (they read the same looks), the gym, flashcards and habits as their pages move |
+| Extension views (stream 8) | `brulion.view` / `brulion.ui` pages | the elements in the new tokens (they read the same looks), the gym, flashcards and habits as their pages move |
 
 The shell is Atrament's last stream; until it lands, the shell's structural changes that the
 phone needs most (the pill with names and the capture button, one bar at the bottom, Agenci as a

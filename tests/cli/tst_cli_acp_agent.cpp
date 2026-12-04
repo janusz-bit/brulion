@@ -1,5 +1,5 @@
 // `brulion-cli acp agent` (src/cli/acpagent.h): Brulion's assistant as an ACP agent, talked to by the
-// app's own ACP client (core acp/acp.h) as an editor would, its b.ai answered by an OpenAI-compatible
+// app's own ACP client (core acp/acp.h) as an editor would, its brulion.ai answered by an OpenAI-compatible
 // fake (tests/app/fakeaiserver.h). In process: a conversation (the history sent again), what the
 // assistant does shown as tool calls, the model's thoughts as thought chunks, a change of a note
 // asked as session/request_permission — allowed (written, with the command line's history reason),
@@ -231,7 +231,7 @@ private Q_SLOTS:
         QTRY_VERIFY_WITH_TIMEOUT(p->done(u"s"_s), kTimeoutMs);
         QVERIFY(!p->heard[u"s"_s].failure);
         QCOMPARE(p->heard[u"s"_s].answer, u"Masło jest na liście [[Zakupy]]."_s);
-        // The assistant's b.status as a tool call of the turn, in the app's language, completed.
+        // The assistant's brulion.status as a tool call of the turn, in the app's language, completed.
         QVERIFY2(p->heard[u"s"_s].statuses.contains(u"Szukam w notatkach: „masło”…"_s),
                  qPrintable(p->heard[u"s"_s].statuses.join(u" | "_s)));
         const QList<QJsonObject> calls = p->updates(u"tool_call"_s);

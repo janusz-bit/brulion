@@ -63,7 +63,7 @@ struct Settings : Luau::ConfigResolver {
     }
 };
 
-/// A thread's checker: the builtins and the declarations of `b`, read once.
+/// A thread's checker: the builtins and the declarations of `brulion`, read once.
 struct Checker {
     OneSource source;
     Settings settings;
@@ -97,7 +97,7 @@ QString text(const std::string &s)
 }
 
 /// Whether an error of nonstrict code is a mistake whatever the code means: a name that is not
-/// there, a syntax error, a call with too few arguments, `b:today()` for `b.today()`. The rest —
+/// there, a syntax error, a call with too few arguments, `brulion:today()` for `brulion.today()`. The rest —
 /// a value that may be nil, a type that does not fit an annotation — Luau reports for annotated
 /// code that works (a `string?` of `string.match` returned as `string`), and only `--!strict` asks
 /// for that.
@@ -122,7 +122,7 @@ bool typeCheckerAvailable()
 
 QString apiDefinitions()
 {
-    QFile f(u":/extensions/b.d.luau"_s);
+    QFile f(u":/extensions/brulion.d.luau"_s);
     return f.open(QIODevice::ReadOnly) ? QString::fromUtf8(f.readAll()) : QString();
 }
 

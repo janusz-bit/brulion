@@ -1,4 +1,4 @@
-// SourceInputRules: extensions' input rules (b.app.inputRule, docs/UI.md "Input rules") in source
+// SourceInputRules: extensions' input rules (brulion.app.inputRule, docs/UI.md "Input rules") in source
 // mode's TextEdit — the text typed before the caret replaced as a step of the text's own undo (one
 // undo brings the typed text back), never on a paste, an edit made by code, in code, math, a comment,
 // a link's target, a URL or the frontmatter. The TextEdit here is a QObject that edits its

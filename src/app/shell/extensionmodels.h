@@ -1,7 +1,7 @@
 #pragma once
 // The lists of Workspace.extensions (docs/UI.md "Extensions"): ExtensionListModel — every
 // extension of the open notebook with its state (Settings → Extensions), ExtensionConsoleModel —
-// the Luau console's lines (the console view: what was evaluated, results, print() and b.log of
+// the Luau console's lines (the console view: what was evaluated, results, print() and brulion.log of
 // every extension, errors), Emacs' *Messages* and *ielm* in one. Each line has a number that only
 // grows (also over clear() and the oldest lines dropped): the remote control's `console` and
 // `events` read the lines after one (docs/CLI.md "Live changes").
@@ -30,8 +30,8 @@ struct ExtensionRow
     QString description;
     int commands = 0, views = 0, hooks = 0;
     int errorLine = -1; ///< 0-based line of the page the error names, -1 none
-    int settings = 0;   ///< the settings it declared (b.settings): Settings → Extensions shows them
-    QStringList modules; ///< the extension pages it requires (b.require), their titles
+    int settings = 0;   ///< the settings it declared (brulion.settings): Settings → Extensions shows them
+    QStringList modules; ///< the extension pages it requires (brulion.require), their titles
     int types = 0;       ///< warnings of Luau's type checker (typecheck.h)
     QString typeMessage; ///< the first one: "line 14: Unknown global 'x'"
 
@@ -93,7 +93,7 @@ public:
     int count() const { return int(m_lines.size()); }
     int inputCount() const { return int(m_inputs.size()); }
 
-    /// `kind`: "input" (evaluated), "result", "print" (print / b.log), "error", "info".
+    /// `kind`: "input" (evaluated), "result", "print" (print / brulion.log), "error", "info".
     void append(const QString &kind, const QString &text, const QString &source = QString());
     Q_INVOKABLE void clear();
     /// The `back`-th latest input (0 = the last), "" outside the history.

@@ -5,10 +5,10 @@ brulion: document
 ---
 # AI
 
-Brulion potrafi pytać model AI o Twoje notatki — tak samo na komputerze, jak na telefonie. Robi to za Ciebie **Asystent AI**, a Twoje własne [[Rozszerzenia]] mogą to robić przez `b.ai`.
+Brulion potrafi pytać model AI o Twoje notatki — tak samo na komputerze, jak na telefonie. Robi to za Ciebie **Asystent AI**, a Twoje własne [[Rozszerzenia]] mogą to robić przez `brulion.ai`.
 
 ## Jaki model i ile to kosztuje
-Otwórz **Ustawienia → Rozszerzenia → AI** i wybierz:
+Otwórz **Ustawienia → AI** i wybierz:
 
 - **Claude** — klucz z platform.claude.com (**API keys**). Bez podanego modelu Brulion pyta `claude-opus-5-5`; `claude-haiku-5-5` jest szybszy i dużo tańszy.
 - **Zgodne z OpenAI** — OpenAI, OpenRouter albo własny serwer: Ollama lub LM Studio na Twoim komputerze (adres, np. `http://192.168.1.10:11434/v1`, i nazwa modelu). Własny serwer nie potrzebuje klucza i nic nie kosztuje; telefon dosięgnie go w domu albo przez Tailscale. Adres `http://` nie jest szyfrowany — ustawienia o tym mówią: w domowej sieci to w porządku, poza nią użyj `https://`.
@@ -17,7 +17,7 @@ Otwórz **Ustawienia → Rozszerzenia → AI** i wybierz:
 Naciśnij **Sprawdź**: model odpowie „OK” albo zobaczysz, co jest nie tak.
 
 > [!note] Subskrypcje
-> Subskrypcja Claude Pro/Max albo ChatGPT Plus działa tylko w aplikacjach tych firm; inne programy używają klucza API, rozliczanego osobno, za użycie. Pytanie o jedną notatkę kosztuje ułamek grosza. Z subskrypcją możesz zamiast tego dać tym aplikacjom dostęp do notatek — na komputerze robi to **Ustawienia → Rozszerzenia → claude.ai i ChatGPT**: [[Wiersz poleceń i agenci AI#Twoje notatki w claude.ai i ChatGPT]] — albo pozwolić ich własnemu agentowi odpowiadać w czacie z AI, na komputerze albo, przez Twój komputer, na telefonie: [[#Własny agent AI (ACP)]].
+> Subskrypcja Claude Pro/Max albo ChatGPT Plus działa tylko w aplikacjach tych firm; inne programy używają klucza API, rozliczanego osobno, za użycie. Pytanie o jedną notatkę kosztuje ułamek grosza. Z subskrypcją możesz zamiast tego dać tym aplikacjom dostęp do notatek — na komputerze robi to **Ustawienia → AI → claude.ai i ChatGPT**: [[Wiersz poleceń i agenci AI#Twoje notatki w claude.ai i ChatGPT]] — albo pozwolić ich własnemu agentowi odpowiadać w czacie z AI, na komputerze albo, przez Twój komputer, na telefonie: [[#Własny agent AI (ACP)]].
 
 Klucz zostaje **tylko na tym urządzeniu** (nie w notatniku, nie w synchronizacji, nie w dziennikach zdarzeń). Notatki trafiają do dostawcy tylko wtedy, gdy o to poprosisz, albo gdy zrobi to rozszerzenie zatwierdzone przez Ciebie z uprawnieniem `ai`.
 
@@ -44,10 +44,10 @@ Modele należą do Liquid AI, mają własną licencję (LFM Open License v1.0) i
 
 Brulion pisze do niego w jego własnym formacie czatu (ChatML, Llama 3, Gemma, Phi, Mistral, DeepSeek), pozwala myśleć modelowi, który myśli (albo odpowiedzieć od razu), i trzyma jego wywołania narzędzi przy narzędziach asystenta. Własnego modelu nikt nie trenował do pracy z asystentem, więc to loteria: w naszych testach Qwen3 4B zrobił dwie trzecie zadań asystenta, które zrobił LFM3 1.7B, a Gemma 3 4B i Llama 3.2 3B — jedną trzecią; pracę asystenta najlepiej wykonują trzy modele na urządzeniu. Niczego w pliku się nie sprawdza — używaj plików od twórców, którym ufasz.
 
-**Krótsze wyniki dla innych modeli.** Model na urządzeniu inny niż Brulion Assistant (który wytrenowano na narzędziach asystenta) dostaje od asystenta krótsze wyniki narzędzi — długą stronę w częściach — żeby w nich nie utonął. **Ustawienia → Rozszerzenia → AI → Kod asystenta → Ustawienia → Mniej narzędzi dla małych modeli** daje do tego małemu modelowi 8 narzędzi zamiast 12 i krótsze instrukcje: mniej czyta przy pierwszym pytaniu, ale w naszych testach LFM3 1.7B robił tak mniej zadań, więc to jest wyłączone.
+**Krótsze wyniki dla innych modeli.** Model na urządzeniu inny niż Brulion Assistant (który wytrenowano na narzędziach asystenta) dostaje od asystenta krótsze wyniki narzędzi — długą stronę w częściach — żeby w nich nie utonął. **Ustawienia → AI → Kod asystenta → Ustawienia → Mniej narzędzi dla małych modeli** daje do tego małemu modelowi 8 narzędzi zamiast 12 i krótsze instrukcje: mniej czyta przy pierwszym pytaniu, ale w naszych testach LFM3 1.7B robił tak mniej zadań, więc to jest wyłączone.
 
 ## Asystent AI
-Włącz go w **Ustawieniach → Rozszerzenia → AI → Asystent AI**. Rozmawiasz z nim w **czacie z AI**, jak w komunikatorze: Twoje wiadomości po prawej, odpowiedzi AI po lewej, i możesz pytać dalej — „A w przyszłym tygodniu?”, „Przesuń czynsz na piątek”. Górny pasek ma przycisk **✨** — także na telefonie — z pozycjami:
+Włącz go w **Ustawieniach → AI → Asystent AI**. Rozmawiasz z nim w **czacie z AI**, jak w komunikatorze: Twoje wiadomości po prawej, odpowiedzi AI po lewej, i możesz pytać dalej — „A w przyszłym tygodniu?”, „Przesuń czynsz na piątek”. Górny pasek ma przycisk **✨** — także na telefonie — z pozycjami:
 
 - **Nowa rozmowa** — zapytaj o cokolwiek w notatkach albo poproś, żeby coś w nich zrobiło. Strona na ekranie idzie razem z pytaniem (w dzienniku: dzisiejsza notatka); zanim wyślesz pierwszą wiadomość, możesz ją zabrać (× na jej etykiecie). Na start są podpowiedzi: „Co mam do zrobienia w tym tygodniu?”, „Zaplanuj mi jutro”.
 - **Nowa rozmowa obok strony** — to samo w panelu bocznym, obok strony, którą czytasz (w szerokim oknie).
@@ -75,13 +75,13 @@ AI **samo przeszukuje i czyta cały notatnik** — strony, dziennik, zadania z t
 
 **Zmień nazwę, przypnij, zarchiwizuj albo usuń** rozmowę z jej menu na liście (prawy przycisk albo długie przytrzymanie na telefonie): data zostaje przed nazwą, **Przypnij** trzyma ją na górze listy, **Zarchiwizuj** odkłada ją do zwiniętego **Archiwum** na dole (dotknij go, by je zobaczyć), a **Cofnij** w komunikacie odwraca każdą z tych zmian. Przypięcie i archiwum są zapisane na stronie rozmowy (`przypięta: tak`, `zarchiwizowana: tak`), więc Twoje inne urządzenia układają ją tak samo.
 
-**Archiwizowane same.** **Ustawienia → Rozszerzenia → AI → Archiwizuj rozmowy nieruszane przez**: **1 dzień**, **3 dni**, **Tydzień** albo **30 dni** (domyślnie **Nigdy**) odkłada każdą rozmowę, której ostatnia wiadomość jest starsza — sprawdzane co godzinę na tym urządzeniu. Przypięte zostają, tak samo jak te, które właśnie odpowiadają, o coś pytają, nie powiodły się, mają nieprzeczytaną odpowiedź, czekającą wiadomość albo szkic; komunikat mówi, ile trafiło do **Archiwum**, z przyciskiem **Cofnij**.
+**Archiwizowane same.** **Ustawienia → AI → Archiwizuj rozmowy nieruszane przez**: **1 dzień**, **3 dni**, **Tydzień** albo **30 dni** (domyślnie **Nigdy**) odkłada każdą rozmowę, której ostatnia wiadomość jest starsza — sprawdzane co godzinę na tym urządzeniu. Przypięte zostają, tak samo jak te, które właśnie odpowiadają, o coś pytają, nie powiodły się, mają nieprzeczytaną odpowiedź, czekającą wiadomość albo szkic; komunikat mówi, ile trafiło do **Archiwum**, z przyciskiem **Cofnij**.
 
 **Najpierw to, co czeka na Ciebie.** Rozmowa, która o coś pyta (czy może zmienić stronę, zalogować się), ma znak zapytania i treść pytania; nieudana — powód na czerwono; z nieprzeczytaną odpowiedzią — kropkę, którą otwarcie rozmowy gasi. Takie rozmowy wędrują na górę listy. **Szukaj** nad listą znajduje rozmowy po nazwach i po tym, co w nich padło: wiersz pokazuje pasującą linię, a otwarta rozmowa — tę wiadomość (Ctrl+F, ↑ ↓ i Enter, Alt+1…9 dla pierwszych dziewięciu, F2 zmienia nazwę: [[Skróty klawiszowe#Czat z AI]]).
 
-**Powiadomienia.** Gdy rozmowa dostanie odpowiedź, nie powiedzie się albo o coś pyta, a Brulion jest w tle, powiadomienie o tym mówi; kliknięcie otwiera rozmowę. **Ustawienia → Rozszerzenia → AI → Powiadamiaj o odpowiedziach AI**: **Zawsze** (także gdy jesteś gdzie indziej w Brulionie), **W tle** (domyślnie) albo **Nigdy** — nigdy o rozmowie, którą masz na ekranie.
+**Powiadomienia.** Gdy rozmowa dostanie odpowiedź, nie powiedzie się albo o coś pyta, a Brulion jest w tle, powiadomienie o tym mówi; kliknięcie otwiera rozmowę. **Ustawienia → AI → Powiadamiaj o odpowiedziach AI**: **Zawsze** (także gdy jesteś gdzie indziej w Brulionie), **W tle** (domyślnie) albo **Nigdy** — nigdy o rozmowie, którą masz na ekranie.
 
-**Kto odpowiada w nowej rozmowie.** Asystent AI, chyba że wybierzesz kogoś innego: **Ustawienia → Rozszerzenia → AI → W nowych rozmowach odpowiada** — Twój agent AI (Claude Code, Codex …) albo rozmówca z rozszerzenia. Odpowiada też w linkach z promptem, które nikogo nie wskazują, i jest pierwszym wyborem nowej rozmowy według harmonogramu; każdą rozmowę można nadal oddać komuś innemu chipem **Odpowiada: …**. Ktoś, kogo nie ma na tym urządzeniu: do tego czasu odpowiada asystent.
+**Kto odpowiada w nowej rozmowie.** Asystent AI, chyba że wybierzesz kogoś innego: **Ustawienia → AI → W nowych rozmowach odpowiada** — Twój agent AI (Claude Code, Codex …) albo rozmówca z rozszerzenia. Odpowiada też w linkach z promptem, które nikogo nie wskazują, i jest pierwszym wyborem nowej rozmowy według harmonogramu; każdą rozmowę można nadal oddać komuś innemu chipem **Odpowiada: …**. Ktoś, kogo nie ma na tym urządzeniu: do tego czasu odpowiada asystent.
 
 **Pisz dalej, gdy odpowiada.** Wiadomość wysłana w międzyczasie czeka pod odpowiedzią i idzie sama, gdy odpowiedź zostanie zapisana — kilka idzie po kolei. **Wyślij teraz** (albo Ctrl+Enter) przerywa odpowiedź i najpierw pyta o tę wiadomość; **Edytuj** wkłada ją z powrotem do pola, **×** ją zabiera. Gdy zatrzymasz odpowiedź, czekające wiadomości zostają, z przyciskiem **Wznów**. **Strzałka w górę** w pustym polu przywraca wcześniejsze pytania. Wpisz **@** i początek nazwy strony (albo `[[`), żeby ją wskazać: stuknij ją wśród podpowiedzi (albo naciśnij Tab) — Twój własny agent AI dostaje wskazane strony razem z wiadomością.
 
@@ -108,11 +108,11 @@ Znajdziesz je w menu zaznaczonego tekstu (prawy przycisk), w menu bloku, w palec
 W czacie z AI zamiast Asystenta AI może odpowiadać rozszerzenie: polecenie z `chat = true` dostaje rozmowę (`ctx.messages`) i zwraca swoją odpowiedź. Gdy takie jest, czat pozwala wybrać, **kto odpowiada** w rozmowie (nad jej wiadomościami albo „Odpowiada: …” przed pierwszą); strona rozmowy to zapamiętuje.
 
 ```luau
-b.command("pirat", function(ctx)
+brulion.command("pirat", function(ctx)
     if type(ctx.messages) ~= "table" or #ctx.messages == 0 then
         return "Porozmawiaj ze mną w czacie z AI."
     end
-    return b.ai({
+    return brulion.ai({
         system = "Jesteś wesołym piratem. Odpowiadaj najwyżej dwoma zdaniami.",
         messages = ctx.messages,
         maxTokens = 400,
@@ -123,14 +123,14 @@ end, { label = "Pirat", chat = true })
 ## Własny agent AI (ACP)
 Na komputerze w czacie z AI może też odpowiadać agent AI, którego uruchamiasz sam — **Claude Code**, **Codex**, **Gemini CLI**, **OpenCode** albo dowolny program mówiący protokołem **Agent Client Protocol** (ACP), tym samym, przez który łączą się z nimi edytory takie jak Zed. Agent loguje się sam, więc **działa Twoja subskrypcja**: Claude Code korzysta z logowania do Claude Pro/Max, Codex — do ChatGPT.
 
-1. **Ustawienia → Rozszerzenia → Agenci AI → Dodaj**: Claude Code, Codex, Gemini CLI albo OpenCode — uruchamiane przez `npx`, więc potrzebny jest Node.js — albo **Inny agent…** z własnym poleceniem. **Sprawdź** uruchamia go w folderze notatnika i mówi, czy odpowiada i jakim modelem.
-2. W czacie z AI wybierz go jako tego, **kto odpowiada** w rozmowie — albo w każdej nowej: **Ustawienia → Rozszerzenia → AI → W nowych rozmowach odpowiada**.
+1. **Ustawienia → AI → Agenci AI → Dodaj**: Claude Code, Codex, Gemini CLI albo OpenCode — uruchamiane przez `npx`, więc potrzebny jest Node.js — albo **Inny agent…** z własnym poleceniem. **Sprawdź** uruchamia go w folderze notatnika i mówi, czy odpowiada i jakim modelem.
+2. W czacie z AI wybierz go jako tego, **kto odpowiada** w rozmowie — albo w każdej nowej: **Ustawienia → AI → W nowych rozmowach odpowiada**.
 
-Agent pracuje w folderze notatnika: czyta i zmienia notatki przez Brulion — zmienioną stronę od razu widać w edytorze i w **historii** strony — i uruchamia polecenia, których wynik widać w rozmowie, razem z jego planem i każdym krokiem. Kroki są podsumowane w jednym wierszu — „Przeczytano 3 pliki · uruchomiono 2 polecenia” — który rozwija i zwija ich listę; **Ustawienia → Rozszerzenia → Agenci AI → Wywołania narzędzi w czacie** pokazuje **Wszystkie**, **Bez gotowych** (nieudane zostają) albo **Żadne** (rozmowa mówi wtedy tylko, że agent pracuje; nieudane i tak widać). Z włączonymi **Narzędziami Brulionu** (domyślnie) dostaje też `brulion-cli mcp` — szukanie, zapytania, zadania, dzienniki ([[Wiersz poleceń i agenci AI]]). Zanim zmieni plik albo uruchomi polecenie, pyta — tak, jak każą jego własne ustawienia — a pytanie pojawia się w rozmowie, zmiana pliku jako porównanie wersji, z odpowiedziami (**Allow**, **Reject** …); gdy jesteś gdzie indziej w Brulionie, mówi o tym komunikat z przyciskiem **Otwórz**. Gdy agent prosi o zalogowanie, też pyta w rozmowie; logowanie w terminalu jest nazwane w komunikacie (np. uruchom `claude` i wpisz `/login`). **Zatrzymaj** przerywa jego turę.
+Agent pracuje w folderze notatnika: czyta i zmienia notatki przez Brulion — zmienioną stronę od razu widać w edytorze i w **historii** strony — i uruchamia polecenia, których wynik widać w rozmowie, razem z jego planem i każdym krokiem. Kroki są podsumowane w jednym wierszu — „Przeczytano 3 pliki · uruchomiono 2 polecenia” — który rozwija i zwija ich listę; **Ustawienia → AI → Agenci AI → Wywołania narzędzi w czacie** pokazuje **Wszystkie**, **Bez gotowych** (nieudane zostają) albo **Żadne** (rozmowa mówi wtedy tylko, że agent pracuje; nieudane i tak widać). Z włączonymi **Narzędziami Brulionu** (domyślnie) dostaje też `brulion-cli mcp` — szukanie, zapytania, zadania, dzienniki ([[Wiersz poleceń i agenci AI]]). Zanim zmieni plik albo uruchomi polecenie, pyta — tak, jak każą jego własne ustawienia — a pytanie pojawia się w rozmowie, zmiana pliku jako porównanie wersji, z odpowiedziami (**Allow**, **Reject** …); gdy jesteś gdzie indziej w Brulionie, mówi o tym komunikat z przyciskiem **Otwórz**. Gdy agent prosi o zalogowanie, też pyta w rozmowie; logowanie w terminalu jest nazwane w komunikacie (np. uruchom `claude` i wpisz `/login`). **Zatrzymaj** przerywa jego turę.
 
 **Zgody.** Chip z tarczą nad rozmową mówi, jak odpowiadać na pytania agenta: **Najpierw pytaj** (każde czeka na Ciebie), **Pozwól zmieniać notatki** (zmiany notatek idą same, polecenia dalej pytają) albo **Pozwól na wszystko**. Plan, który agent prosi zatwierdzić (tryb planowania Claude Code), zawsze czeka: widać go jako czytelny plan z przyciskiem **Zapisz plan jako stronę**. Po turze, która zmieniła notatki, karta je wymienia — przy każdej **Pokaż zmianę**, a **Cofnij te zmiany** przywraca je takie, jakie były (notatka zmieniona w międzyczasie zostaje bez zmian).
 
-Nad rozmową jego **model**, **tryb** (ile może zrobić bez pytania), **wysiłek** i reszta to chipy: stuknij, żeby wybrać — agent zapamięta wybór na kolejne rozmowy, także przed ich pierwszą wiadomością. Obok widać, ile jego pamięci zajmuje rozmowa i ile kosztowała — a przy Claude Code i Codeksie na tym komputerze także, ile **limitów subskrypcji** już zużyto: „5 h: 12 % · tydzień: 68 %”, na pomarańczowo powyżej 80 %, na czerwono przy 100 %. Po najechaniu widać każde okno i kiedy się odnawia (także tygodniowy limit samego modelu, np. Opus); kliknięcie otwiera je z **Odśwież**. Brulion odczytuje je z logowania na tym komputerze (`~/.claude`, `~/.codex`) najwyżej co pięć minut i tylko u samego Anthropic albo OpenAI; gdy logowanie wygasło, mówi, jak je odnowić. **Ustawienia → Rozszerzenia → Agenci AI** pokazują je też w wierszu agenta. Wiersz mówi też, ile agent zużył — „Dziś 1,2 mln tokenów · ≈ 4,10 USD · 30 dni ≈ 61 USD” — a **Zużycie…** pokazuje to dzień po dniu za 7, 30 albo 90 dni, dla każdego modelu, w tym notatniku albo we wszystkich projektach. Brulion liczy to z własnych logów sesji agenta na tym komputerze; koszt to szacunek, ile te same tokeny kosztowałyby w API dostawcy — subskrypcja nie płaci za nie nic więcej. Liczą się też logi, które Codex skompresował, a jego automatyczne przeglądy zgód są wyceniane jak model, którego Codex używa do nich z kluczem API (GPT-5.6-Luna). Wpisz `/` w polu, żeby zobaczyć polecenia agenta (`/review`, `/compact` …). Rozmowa toczy się dalej w tej samej sesji agenta także po ponownym uruchomieniu Brulionu; rozmowa zmieniona w międzyczasie (pisana na telefonie, z odpowiedzią asystenta) zaczyna nową sesję, która dostaje całą jej treść.
+Nad rozmową jego **model**, **tryb** (ile może zrobić bez pytania), **wysiłek** i reszta to chipy: stuknij, żeby wybrać — agent zapamięta wybór na kolejne rozmowy, także przed ich pierwszą wiadomością. Obok widać, ile jego pamięci zajmuje rozmowa i ile kosztowała — a przy Claude Code i Codeksie na tym komputerze także, ile **limitów subskrypcji** już zużyto: „5 h: 12 % · tydzień: 68 %”, na pomarańczowo powyżej 80 %, na czerwono przy 100 %. Po najechaniu widać każde okno i kiedy się odnawia (także tygodniowy limit samego modelu, np. Opus); kliknięcie otwiera je z **Odśwież**. Brulion odczytuje je z logowania na tym komputerze (`~/.claude`, `~/.codex`) najwyżej co pięć minut i tylko u samego Anthropic albo OpenAI; gdy logowanie wygasło, mówi, jak je odnowić. **Ustawienia → AI → Agenci AI** pokazują je też w wierszu agenta. Wiersz mówi też, ile agent zużył — „Dziś 1,2 mln tokenów · ≈ 4,10 USD · 30 dni ≈ 61 USD” — a **Zużycie…** pokazuje to dzień po dniu za 7, 30 albo 90 dni, dla każdego modelu, w tym notatniku albo we wszystkich projektach. Brulion liczy to z własnych logów sesji agenta na tym komputerze; koszt to szacunek, ile te same tokeny kosztowałyby w API dostawcy — subskrypcja nie płaci za nie nic więcej. Liczą się też logi, które Codex skompresował, a jego automatyczne przeglądy zgód są wyceniane jak model, którego Codex używa do nich z kluczem API (GPT-5.6-Luna). Wpisz `/` w polu, żeby zobaczyć polecenia agenta (`/review`, `/compact` …). Rozmowa toczy się dalej w tej samej sesji agenta także po ponownym uruchomieniu Brulionu; rozmowa zmieniona w międzyczasie (pisana na telefonie, z odpowiedzią asystenta) zaczyna nową sesję, która dostaje całą jej treść.
 
 > [!warning] Agent to Twój program
 > Działa z Twoimi uprawnieniami na tym komputerze, a to, co może zrobić bez pytania, jest jego własnym ustawieniem (jego trybem). Aplikacja na komputer uruchamia agentów sama; na telefonie i w przeglądarce odpowiada zamiast tego agent na innym Twoim komputerze (niżej).
@@ -138,12 +138,12 @@ Nad rozmową jego **model**, **tryb** (ile może zrobić bez pytania), **wysiłe
 ### Agent na innym komputerze
 Telefon nie uruchamia programów, ale może to zrobić za niego Twój komputer — laptop, stacjonarny, domowy serwer — w notatniku, który ma otwarty, a Brulion na telefonie z nim rozmawia. Subskrypcja działa tak samo: agent loguje się na tamtym komputerze.
 
-1. **Na komputerze**: **Ustawienia → Rozszerzenia → Agenci AI → Udostępnij agentów telefonowi**. Brulion uruchamia swoich agentów dla Twoich innych urządzeń, dopóki działa; wiersz pod przełącznikiem mówi gdzie (np. `http://laptop.tail1ea20e.ts.net:8790`).
-2. **Na telefonie**, z tym samym notatnikiem (synchronizowanym): **Ustawienia → Rozszerzenia → Agenci AI** pokazuje agentów komputera („Claude Code — Na laptop”); **Dodaj** jednego. W czacie z AI jest wtedy wśród tych, **kto odpowiada**.
+1. **Na komputerze**: **Ustawienia → AI → Agenci AI → Udostępnij agentów telefonowi**. Brulion uruchamia swoich agentów dla Twoich innych urządzeń, dopóki działa; wiersz pod przełącznikiem mówi gdzie (np. `http://laptop.tail1ea20e.ts.net:8790`).
+2. **Na telefonie**, z tym samym notatnikiem (synchronizowanym): **Ustawienia → AI → Agenci AI** pokazuje agentów komputera („Claude Code — Na laptop”); **Dodaj** jednego. W czacie z AI jest wtedy wśród tych, **kto odpowiada**.
 
 To wszystko, gdy oba są w Twoim **tailnecie** (Tailscale albo headscale): komputer sam znajduje tam swoją nazwę, zapisuje ją w ustawieniach notatnika, żeby telefon go znalazł, i pozwala **Twoim własnym urządzeniom** sparować się bez kodu — Tailscale mówi mu, kto pyta. Poza tailnetem komputer używa swojego adresu w Twojej sieci (bez szyfrowania po drodze: w domu w porządku), a telefon paruje się raz kodem: **Sparuj urządzenie → Pokaż kod** na komputerze pokazuje kod QR — zeskanuj go aparatem telefonu, Brulion otworzy wypełnione parowanie, stuknij **Sparuj** (albo wpisz adres i kod w **Dodaj → Agent na innym komputerze…**). **Odłącz wszystkie** kończy każde parowanie.
 
-Wszystko opisane wyżej działa tak samo — plan i kroki, porównania zmian, pytania, chipy — ale pliki, które czyta i zmienia, polecenia, które uruchamia, i narzędzia Brulionu są **tamtego komputera**: notatnika, który ma otwarty, synchronizowanego z telefonem (Syncthing albo Nextcloud: na serwerze `acp serve --nextcloud …` synchronizuje go przed każdą turą i po niej). Telefon może zasnąć, a Ty możesz przejść do innej aplikacji, gdy agent pracuje: ciche powiadomienie („Claude Code odpowiada…”, z przyciskiem **Zatrzymaj**) sprawia, że Brulion dalej pobiera to, co agent mówi, więc odpowiedź czeka w rozmowie, gdy wrócisz (aby je widzieć, zezwól na powiadomienia w **Ustawienia → Rozszerzenia → Agenci AI**). Nawet gdy telefon w tym czasie zamknie Brulion, agent kończy pracę tam, a komputer przechowuje jego odpowiedź: przy następnym uruchomieniu Brulionu rozmowa pokazuje „… nadal pracuje na …”, a potem odpowiedź. Na Ciebie czeka tam też **pytanie** agenta (czy może zmienić plik, uruchomić polecenie): Brulion uruchomiony ponownie pokazuje je w rozmowie, a Twoja odpowiedź trafia na komputer — odrzucone zostaje tam tylko pytanie, na które nikt nie odpowiedział przez godzinę. `brulion-cli acp revoke` od razu odłącza telefon ([[Wiersz poleceń i agenci AI#Twój agent dla telefonu]]).
+Wszystko opisane wyżej działa tak samo — plan i kroki, porównania zmian, pytania, chipy — ale pliki, które czyta i zmienia, polecenia, które uruchamia, i narzędzia Brulionu są **tamtego komputera**: notatnika, który ma otwarty, synchronizowanego z telefonem (Syncthing albo Nextcloud: na serwerze `acp serve --nextcloud …` synchronizuje go przed każdą turą i po niej). Telefon może zasnąć, a Ty możesz przejść do innej aplikacji, gdy agent pracuje: ciche powiadomienie („Claude Code odpowiada…”, z przyciskiem **Zatrzymaj**) sprawia, że Brulion dalej pobiera to, co agent mówi, więc odpowiedź czeka w rozmowie, gdy wrócisz (aby je widzieć, zezwól na powiadomienia w **Ustawienia → AI → Agenci AI**). Nawet gdy telefon w tym czasie zamknie Brulion, agent kończy pracę tam, a komputer przechowuje jego odpowiedź: przy następnym uruchomieniu Brulionu rozmowa pokazuje „… nadal pracuje na …”, a potem odpowiedź. Na Ciebie czeka tam też **pytanie** agenta (czy może zmienić plik, uruchomić polecenie): Brulion uruchomiony ponownie pokazuje je w rozmowie, a Twoja odpowiedź trafia na komputer — odrzucone zostaje tam tylko pytanie, na które nikt nie odpowiedział przez godzinę. `brulion-cli acp revoke` od razu odłącza telefon ([[Wiersz poleceń i agenci AI#Twój agent dla telefonu]]).
 
 **Może też zmieniać aplikację na telefonie.** Z włączonym **Pozwól mu zmieniać działającą aplikację** w **Edytuj…** agenta (domyślnie wyłączone) jego narzędzia na komputerze mogą też zmieniać Brulion na tym urządzeniu, gdy odpowiada — motyw, ustawienia, rozszerzenia na tę sesję, elementy okna — i oglądać go na zrzutach ekranu: poproś na telefonie „zrób zielony akcent”, a zrobi to tam. Chip **Na żywo** na górnym pasku pokazuje każdą zmianę („Claude Code na laptop”) i ją cofa. Nigdy nie zamyka aplikacji i działa, dopóki Brulion działa (na telefonie powiadomienie opisane wyżej utrzymuje go, gdy agent odpowiada).
 
@@ -163,10 +163,10 @@ Czasem agent potrzebuje czegoś, co możesz dać tylko Ty — tokenu, hasła, PI
 To, co wyślesz, trafia do agenta jako **plik, który możesz przeczytać tylko Ty**, usuwany, gdy kończy się jego odpowiedź (najwyżej po 15 minutach) — nigdy do rozmowy, rejestru zdarzeń ani powiadomienia. Agent, który nie umie użyć pliku, może poprosić o samą wartość; karta ostrzega wtedy, że trafi ona do jego dostawcy AI. **Anuluj** — albo Zatrzymaj — i agent dowie się, że jej nie dostał.
 
 ### Powiadomienia od agenta
-Asystent AI z modelem w sieci też to potrafi. Poproś agenta „daj znać, gdy skończysz”, a powie Ci to własnym powiadomieniem, z jego nazwą w tytule („Claude Code: Budowanie”) — także na telefonie, gdy agent działa na innym komputerze. Kliknięcie otwiera jego rozmowę albo stronę, którą wskazał; gdy jesteś w Brulionie, pokazuje się jako komunikat z **Otwórz**. Najwyżej 10 na godzinę z jednej rozmowy; każde trafia na [[Przypomnienia i alarmy#Lista powiadomień|listę powiadomień]]. **Ustawienia → Rozszerzenia → AI → Pozwól agentom AI wysyłać powiadomienia** je wyłącza: agent mówi to wtedy w odpowiedzi.
+Asystent AI z modelem w sieci też to potrafi. Poproś agenta „daj znać, gdy skończysz”, a powie Ci to własnym powiadomieniem, z jego nazwą w tytule („Claude Code: Budowanie”) — także na telefonie, gdy agent działa na innym komputerze. Kliknięcie otwiera jego rozmowę albo stronę, którą wskazał; gdy jesteś w Brulionie, pokazuje się jako komunikat z **Otwórz**. Najwyżej 10 na godzinę z jednej rozmowy; każde trafia na [[Przypomnienia i alarmy#Lista powiadomień|listę powiadomień]]. **Ustawienia → AI → Pozwól agentom AI wysyłać powiadomienia** je wyłącza: agent mówi to wtedy w odpowiedzi.
 
 ## Rozmowy według harmonogramu
-**Ustawienia → Rozszerzenia → Rozmowy według harmonogramu** wysyła wiadomość asystentowi albo agentowi wtedy, kiedy powiesz — „Zaplanuj mi dzień” w dni robocze o 7:30, „Co się zmieniło w notatkach w tym tygodniu?” w piątki. **Dodaj…**, wpisz wiadomość i **kiedy** słowami — `codziennie o 7:30`, `w poniedziałki o 9:00`, `co 3 godziny`, `jutro o 8` (albo po angielsku: `every day at 7:30`) —, wybierz, kto odpowiada, i czy za każdym razem to **nowa rozmowa**, czy **ta sama rozmowa** ciągnięta dalej. Reguła wraca słowami, z pierwszym uruchomieniem, już przy pisaniu; każdy wiersz mówi, kiedy będzie następne, z **Uruchom teraz**, **Edytuj…** i **Usuń**.
+**Ustawienia → AI → Rozmowy według harmonogramu** wysyła wiadomość asystentowi albo agentowi wtedy, kiedy powiesz — „Zaplanuj mi dzień” w dni robocze o 7:30, „Co się zmieniło w notatkach w tym tygodniu?” w piątki. **Dodaj…**, wpisz wiadomość i **kiedy** słowami — `codziennie o 7:30`, `w poniedziałki o 9:00`, `co 3 godziny`, `jutro o 8` (albo po angielsku: `every day at 7:30`) —, wybierz, kto odpowiada, i czy za każdym razem to **nowa rozmowa**, czy **ta sama rozmowa** ciągnięta dalej. Reguła wraca słowami, z pierwszym uruchomieniem, już przy pisaniu; każdy wiersz mówi, kiedy będzie następne, z **Uruchom teraz**, **Edytuj…** i **Usuń**.
 
 **Tylko gdy to ważne.** Wpisz warunek w wiadomość — „codziennie o 7: jeśli jakieś zadanie jest zaległe, powiadom mnie” — a asystent (z modelem w sieci) albo agent wyśle Ci [[#Powiadomienia od agenta|powiadomienie]] tylko wtedy, z jego nazwą w tytule; w inne dni odpowiedź po prostu czeka w swojej rozmowie.
 
@@ -195,15 +195,15 @@ tags: [rozszerzenie]
 uprawnienia: [zapis, ai]
 ---
 ```luau
-b.command("haiku", function(ctx)
-    local wiersz = b.ai({ prompt = "Napisz haiku o dniu " .. b.today(), effort = "low" })
-    b.appendToJournal(b.today(), "- " .. wiersz:gsub("\n", " / "))
+brulion.command("haiku", function(ctx)
+    local wiersz = brulion.ai({ prompt = "Napisz haiku o dniu " .. brulion.today(), effort = "low" })
+    brulion.appendToJournal(brulion.today(), "- " .. wiersz:gsub("\n", " / "))
     return wiersz
 end, { label = "Haiku na dziś" })
 ```
 ````
 
-`b.ai("pytanie")` zwraca tekst; tabela dodaje `system`, `model`, `maxTokens`, `effort`, `thoughts = true` (to, co model myślał, w polu `thoughts` odpowiedzi), `images` (obrazki z notatnika, nazwane tak, jak osadzają je notatki: `images = { "paragon.jpg" }`) albo `messages` dla rozmowy. Gdy model pisze, Brulion działa dalej. W **konsoli Luau** spróbuj `b.ai("Ile to 2 + 2?")`. Gdy modelu nie da się zapytać — brak klucza, brak połączenia — polecenie zatrzymuje się z podaniem powodu; `pcall(b.ai, "…")` to łapie.
+`brulion.ai("pytanie")` zwraca tekst; tabela dodaje `system`, `model`, `maxTokens`, `effort`, `thoughts = true` (to, co model myślał, w polu `thoughts` odpowiedzi), `images` (obrazki z notatnika, nazwane tak, jak osadzają je notatki: `images = { "paragon.jpg" }`) albo `messages` dla rozmowy. Gdy model pisze, Brulion działa dalej. W **konsoli Luau** spróbuj `brulion.ai("Ile to 2 + 2?")`. Gdy modelu nie da się zapytać — brak klucza, brak połączenia — polecenie zatrzymuje się z podaniem powodu; `pcall(brulion.ai, "…")` to łapie.
 
 ## Narzędzia: model, który sam sprawdza
 Dzięki `tools` model może wywoływać funkcje Twojego kodu — przeszukać notatki, przeczytać stronę — zanim odpowie; tak działa Asystent AI. Narzędzie ma nazwę, opis mówiący, kiedy je wywołać, i kształt danych wejściowych. Odpowiedź, która wywołuje narzędzia, ma `toolCalls`: Twój kod je wykonuje i pyta ponownie, z turą modelu (`raw`, bez zmian) i wszystkimi wynikami w jednej wiadomości, aż przyjdzie odpowiedź bez wywołań.
@@ -222,14 +222,14 @@ local narzedzia = {
     },
 }
 
-b.command("zapytaj-notatki", function(ctx)
-    local pytanie = b.ask("Zapytaj swoje notatki")
+brulion.command("zapytaj-notatki", function(ctx)
+    local pytanie = brulion.ask("Zapytaj swoje notatki")
     if pytanie == "" then
         return nil
     end
     local wiadomosci = { { role = "user", content = pytanie } }
     for tura = 1, 6 do
-        local tekst, odpowiedz = b.ai({ messages = wiadomosci, tools = narzedzia })
+        local tekst, odpowiedz = brulion.ai({ messages = wiadomosci, tools = narzedzia })
         if not odpowiedz.toolCalls then
             return tekst
         end
@@ -237,7 +237,7 @@ b.command("zapytaj-notatki", function(ctx)
         local wyniki = {}
         for _, wywolanie in odpowiedz.toolCalls do
             local znalezione = {}
-            for _, trafienie in b.search(tostring(wywolanie.input.query), 10) do
+            for _, trafienie in brulion.search(tostring(wywolanie.input.query), 10) do
                 table.insert(znalezione, `[[{trafienie.page}]]: {trafienie.excerpt}`)
             end
             local tresc = #znalezione > 0 and table.concat(znalezione, "\n") or "Nic nie znaleziono."

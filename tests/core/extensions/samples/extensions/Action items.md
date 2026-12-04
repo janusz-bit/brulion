@@ -5,8 +5,7 @@ description: Asks the model for the action items of the note on screen and adds 
 ---
 # Action items
 
-"AI: tasks from this note" sends the note on screen to the model chosen in Settings → Extensions →
-AI. The model proposes tasks through a tool; each one is shown and waits for a yes ("Add all"
+"AI: tasks from this note" sends the note on screen to the model chosen in Settings → AI. The model proposes tasks through a tool; each one is shown and waits for a yes ("Add all"
 accepts the rest), and the accepted ones are added to today's note under a line that links back:
 
 ```markdown
@@ -61,7 +60,7 @@ local function taskText(value): string?
 end
 
 local function dueDate(value): string?
-    if type(value) == "string" and value:match("^%d%d%d%d%-%d%d%-%d%d$") and pcall(b.daysBetween, b.today(), value) then
+    if type(value) == "string" and value:match("^%d%d%d%d%-%d%d%-%d%d$") and pcall(brulion.daysBetween, brulion.today(), value) then
         return value
     end
     return nil
@@ -74,11 +73,11 @@ end
 the loop like anywhere else in a command.
 
 ```luau
-b.command("extract", function(ctx)
+brulion.command("extract", function(ctx)
     if ctx.page == "" then
         return "Open a note first."
     end
-    local note = b.read(ctx.page)
+    local note = brulion.read(ctx.page)
     if not note or note:match("^%s*$") then
         return "This note is empty."
     end
@@ -88,15 +87,15 @@ b.command("extract", function(ctx)
     end
 
     local messages = {
-        { role = "user", content = `Today is {b.today()}. The note "{ctx.page}":\n\n{note}` },
+        { role = "user", content = `Today is {brulion.today()}. The note "{ctx.page}":\n\n{note}` },
     }
     local accepted = {}
     local proposed, acceptAll, said = 0, false, ""
     for turn = 1, MAX_TURNS do
-        local ok, text, reply = pcall(b.ai, { system = SYSTEM, messages = messages, tools = TOOLS, maxTokens = 2000 })
+        local ok, text, reply = pcall(brulion.ai, { system = SYSTEM, messages = messages, tools = TOOLS, maxTokens = 2000 })
         if not ok then
-            -- "b.ai: no connection: …": the words after the function's name are for people.
-            return "AI is not available: " .. tostring(text):gsub("^.-b%.ai: ", "", 1)
+            -- "brulion.ai: no connection: …": the words after the function's name are for people.
+            return "AI is not available: " .. tostring(text):gsub("^.-brulion%.ai: ", "", 1)
         end
         said = text or ""
         if not reply.toolCalls then
@@ -118,7 +117,7 @@ b.command("extract", function(ctx)
                 local due = dueDate(input.due)
                 local line = if due then `{task} 📅 {due}` else task
                 proposed += 1
-                local choice = if acceptAll then "Add" else b.choose(`Add this task?\n{line}`, { "Add", "Add all", "Skip" })
+                local choice = if acceptAll then "Add" else brulion.choose(`Add this task?\n{line}`, { "Add", "Add all", "Skip" })
                 if choice == "Add all" then
                     acceptAll = true
                 end
@@ -143,7 +142,7 @@ b.command("extract", function(ctx)
     for _, line in accepted do
         table.insert(lines, `  - [ ] {line}`)
     end
-    b.appendToJournal(b.today(), table.concat(lines, "\n"))
+    brulion.appendToJournal(brulion.today(), table.concat(lines, "\n"))
     local count = if #accepted == 1 then "1 task" else `{#accepted} tasks`
     return `{count} added to today's note`
 end, { label = "AI: tasks from this note" })

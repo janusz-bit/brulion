@@ -61,7 +61,7 @@ QStringList macroArguments(QStringView arguments);
 /// A macro as written: `{{ext:silownia/rekord Przysiad}}` (`{{ext:a/b}}` without arguments).
 QString macroSource(const QString &extension, const QString &name, const QString &arguments);
 
-/// True for a name b.macro (and b.variable) accepts: 1 … 64 letters, digits, `-`, `_`, `.`, the
+/// True for a name brulion.macro (and brulion.variable) accepts: 1 … 64 letters, digits, `-`, `_`, `.`, the
 /// first a letter or a digit.
 bool isMacroName(QStringView name);
 

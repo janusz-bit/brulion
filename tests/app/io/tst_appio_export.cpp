@@ -363,10 +363,10 @@ private Q_SLOTS:
 
     void tagTints()
     {
-        // An extension's styles of blocks by tag reach the documents (b.app.tagStyle).
+        // An extension's styles of blocks by tag reach the documents (brulion.app.tagStyle).
         QHash<QString, QByteArray> files = sampleVault();
         files.insert(u"Rozszerzenia/Kolory.md"_s,
-                     "---\ntags: [rozszerzenie]\npermissions: [app]\n---\n```luau\nb.app.tagStyle({ tag = \"pilne\", "
+                     "---\ntags: [rozszerzenie]\npermissions: [app]\n---\n```luau\nbrulion.app.tagStyle({ tag = \"pilne\", "
                      "tint = \"danger\" })\n```\n");
         files.insert(u"Zadania.md"_s, "- Zapłacić czynsz #pilne\n- Zwykły blok\n");
         auto ws = open(files);

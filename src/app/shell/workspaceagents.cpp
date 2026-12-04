@@ -455,7 +455,7 @@ QString WorkspaceAgents::remoteEndText(const QString &host, acp::RemoteStream::E
     switch (why) {
     case End::AgentEnded: return detail.isEmpty() ? tr("it ended on %1").arg(host) : tr("%1 (on %2)").arg(detail, host);
     case End::Unauthorized:
-        return tr("this device is no longer paired with %1 — pair it again in Settings → Extensions → AI agents")
+        return tr("this device is no longer paired with %1 — pair it again in Settings → AI → AI agents")
                 .arg(host);
     case End::Gone:
         return tr("%1 no longer knows this conversation's agent (it was started again) — try again").arg(host);
@@ -768,7 +768,7 @@ void WorkspaceAgents::appCall(Process *p, const QJsonValue &id, const QString &m
     if (token.isEmpty()) {
         answer(acp::AppAnswer::failure(u"unauthorized"_s,
                                        control ? u"The user did not let this agent change the app (Settings → "
-                                                 u"Extensions → AI agents → Edit… → Let it change the app while it "
+                                                 u"AI → AI agents → Edit… → Let it change the app while it "
                                                  u"runs), or this is a sub-conversation's agent"_s
                                                : u"This conversation's agent has no grant of the app's chat"_s));
         return;
@@ -1340,7 +1340,7 @@ void WorkspaceAgents::run(const QString &path, const QString &partner, const QVa
     const QString id = agent ? agent->id : asked;
     if (!code.project.isEmpty() && code.remote && !agent) {
         Q_EMIT failed(path, tr("The project “%1” is on %2: pair this device with an AI agent shared there (Settings → "
-                               "Extensions → AI agents).")
+                               "AI → AI agents).")
                                     .arg(code.name, code.host));
         return;
     }
@@ -1353,7 +1353,7 @@ void WorkspaceAgents::run(const QString &path, const QString &partner, const QVa
         return;
     }
     if (!agent) {
-        Q_EMIT failed(path, tr("The AI agent “%1” is not set up on this device: add it in Settings → Extensions → AI "
+        Q_EMIT failed(path, tr("The AI agent “%1” is not set up on this device: add it in Settings → AI → AI "
                                "agents, or choose another partner.")
                                     .arg(id));
         return;
@@ -1364,11 +1364,11 @@ void WorkspaceAgents::run(const QString &path, const QString &partner, const QVa
                               ? tr("An AI agent on another computer cannot be reached from here: choose another "
                                    "partner for this conversation.")
                               : tr("AI agents run only in the desktop app: on this device an agent on another computer "
-                                   "can answer (Settings → Extensions → AI agents), or choose another partner."));
+                                   "can answer (Settings → AI → AI agents), or choose another partner."));
         return;
     }
     if (!agent->isRemote() && splitCommand(agent->command).isEmpty()) {
-        Q_EMIT failed(path, tr("The AI agent “%1” has no command: set it in Settings → Extensions → AI agents.").arg(agent->name));
+        Q_EMIT failed(path, tr("The AI agent “%1” has no command: set it in Settings → AI → AI agents.").arg(agent->name));
         return;
     }
     if (history.isEmpty() || m_turns.contains(path) || m_recovering.contains(path)) {
@@ -2142,7 +2142,7 @@ void WorkspaceAgents::check(const QString &id)
 {
     const AgentConfig *agent = config(id);
     if (!agent || !runs(*agent) || (!agent->isRemote() && splitCommand(agent->command).isEmpty())) {
-        Q_EMIT checked(id, false, tr("The AI agent “%1” has no command: set it in Settings → Extensions → AI agents.")
+        Q_EMIT checked(id, false, tr("The AI agent “%1” has no command: set it in Settings → AI → AI agents.")
                                           .arg(agent ? agent->name : id));
         return;
     }

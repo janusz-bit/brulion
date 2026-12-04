@@ -1,4 +1,4 @@
-# ai — AI for extensions (docs/EXTENSIONS.md "AI"): b.ai's requests to a model the user chose on
+# ai — AI for extensions (docs/EXTENSIONS.md "AI"): brulion.ai's requests to a model the user chose on
 # the device — Anthropic's Messages API (Claude), any OpenAI-compatible chat API (OpenAI, a server
 # of the user's own: Ollama, llama.cpp, LM Studio …) or a model that runs on the device itself
 # (local.h: which models there are, their prompts and answers; localfiles.h: downloading their

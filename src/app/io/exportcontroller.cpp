@@ -707,7 +707,7 @@ io::ExportInput ExportController::exportInput()
     input.paperSize = m_paperSize;
     // What the macros of extensions show goes into the documents (docs/SYNTAX.md §13 "Macros").
     input.macroTexts = m_workspace->extensions()->macroTexts(input.files);
-    // Blocks tinted by their tags as in the editor (b.app.tagStyle, docs/EXTENSIONS.md).
+    // Blocks tinted by their tags as in the editor (brulion.app.tagStyle, docs/EXTENSIONS.md).
     input.tagStyles = m_workspace->tagStyles();
     // Inline calculations show their results in the UI language.
     input.calcLocale = dates::uiLocaleOr(m_workspace->uiLanguage());

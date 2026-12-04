@@ -51,7 +51,7 @@ local function stats(text: string)
 end
 
 -- 1 słowo, 2–4 słowa (but 12–14 słów), the rest słów.
-local plural = b.require("Wspólne funkcje").plural
+local plural = brulion.require("Wspólne funkcje").plural
 
 local function wordsOf(n: number): string
     return plural(n, "słowo", "słowa", "słów")
@@ -66,11 +66,11 @@ end
 ## Polecenia
 
 ```luau
-b.command("policz", function(ctx)
+brulion.command("policz", function(ctx)
     if ctx.page == "" then
         return "Otwórz najpierw stronę."
     end
-    local text = b.read(ctx.page)
+    local text = brulion.read(ctx.page)
     if not text then
         return `Nie ma strony „{ctx.page}”.`
     end
@@ -86,7 +86,7 @@ local function collect(block, parts)
     return parts
 end
 
-b.command("policz-blok", function(ctx)
+brulion.command("policz-blok", function(ctx)
     local block = ctx.block
     if not block then
         return "Ustaw kursor w bloku."
@@ -109,8 +109,8 @@ sekundy, a liczby zawsze są aktualne.
 -- Every page with its numbers, the longest first; equal ones stay in alphabetical order.
 local function ranking()
     local rows = {}
-    for order, name in b.pages() do
-        local text = b.read(name)
+    for order, name in brulion.pages() do
+        local text = brulion.read(name)
         if text then
             local s = stats(withoutFrontmatter(text))
             table.insert(rows, { name = name, words = s.words, chars = s.chars, order = order })
@@ -125,7 +125,7 @@ local function ranking()
     return rows
 end
 
-b.command("ranking", function(ctx)
+brulion.command("ranking", function(ctx)
     local rows = ranking()
     local total = 0
     for place, row in rows do
@@ -138,10 +138,10 @@ b.command("ranking", function(ctx)
     return `{pages}, razem {wordsOf(total)}. Ranking jest w konsoli Luau.`
 end, { label = "Najdłuższe strony" })
 
-b.view("statystyki", function(params)
+brulion.view("statystyki", function(params)
     local rows = ranking()
     if #rows == 0 then
-        return b.ui.empty("Pusty notatnik", "Nie ma jeszcze żadnej strony.")
+        return brulion.ui.empty("Pusty notatnik", "Nie ma jeszcze żadnej strony.")
     end
     local words, chars = 0, 0
     for _, row in rows do
@@ -151,16 +151,16 @@ b.view("statystyki", function(params)
     local top = {}
     for place = 1, math.min(#rows, 15) do
         local row = rows[place]
-        table.insert(top, { `{place}.`, row.name, b.formatNumber(row.words, 0), b.formatNumber(row.chars, 0) })
+        table.insert(top, { `{place}.`, row.name, brulion.formatNumber(row.words, 0), brulion.formatNumber(row.chars, 0) })
     end
     local pages = plural(#rows, "strona", "strony", "stron")
-    local average = b.formatNumber(words / #rows, 1)
-    return b.ui.column({
-        b.ui.heading("Statystyki notatnika"),
-        b.ui.text(`{pages}, {wordsOf(words)}, średnio {average} na stronę.`),
-        b.ui.table({ "Nr", "Strona", "Słowa", "Znaki" }, top),
-        b.ui.row({ b.ui.text("Najdłuższa:", true), b.ui.link(rows[1].name) }),
-        b.ui.run("Wypisz ranking w konsoli", "ranking"),
+    local average = brulion.formatNumber(words / #rows, 1)
+    return brulion.ui.column({
+        brulion.ui.heading("Statystyki notatnika"),
+        brulion.ui.text(`{pages}, {wordsOf(words)}, średnio {average} na stronę.`),
+        brulion.ui.table({ "Nr", "Strona", "Słowa", "Znaki" }, top),
+        brulion.ui.row({ brulion.ui.text("Najdłuższa:", true), brulion.ui.link(rows[1].name) }),
+        brulion.ui.run("Wypisz ranking w konsoli", "ranking"),
     })
 end, nil, { label = "Statystyki notatnika", icon = "chart-column" })
 ```

@@ -12,7 +12,7 @@ import Brulion
 // again"), what to do in its tooltip. Read when shown — at most every five minutes per account —,
 // again every five minutes while it stays shown. Hidden for any other partner (and where no
 // programs run). Beside the session's usage in ChatAgentOptions, and on the agent's row in
-// Settings → Extensions → AI agents. The tooltip ends with what the agent used today, from its own
+// Settings → AI → AI agents. The tooltip ends with what the agent used today, from its own
 // session logs (Workspace.chats.usage, shell/agentusage.h: "Used today: 1.2 M tokens · ≈ 4.10 USD at
 // API prices"), read when the pill is.
 T.AbstractButton {

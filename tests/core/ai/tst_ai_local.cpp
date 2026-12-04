@@ -312,7 +312,7 @@ private Q_SLOTS:
         QVERIFY(!assistant->sees());
         QVERIFY(!assistant->thinks);
         QVERIFY(text->thinks && !text->adapted());
-        // Trained on the assistant's own work: it gets exactly its tools (b.aiModel().trained).
+        // Trained on the assistant's own work: it gets exactly its tools (brulion.aiModel().trained).
         QVERIFY(assistant->trained && !text->trained && !ai::localModel(u"lfm3-vl-2b"_s)->trained);
         QVERIFY(ai::isSmall(*assistant) && ai::isSmall(*text) && !assistant->own);
         QCOMPARE(&ai::localModels().first(), assistant); // the default: the best with the assistant

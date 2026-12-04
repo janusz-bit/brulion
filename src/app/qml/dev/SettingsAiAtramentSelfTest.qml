@@ -6,7 +6,7 @@ import Brulion
 // SettingsAiAtramentSelfTest — dev: Settings' AI group drawn by Atrament (docs/ATRAMENT.md "The
 // views in Atrament (M3)", step 9; qml/shell/SettingsAtramentGroup.qml over
 // views/atrament/settingsview.h) in the real app, headless (`brulion --demo --route
-// '{"view":"settings","section":"extensions"}' --editor-script ai-settings-atrament-selftest
+// '{"view":"settings","section":"ai"}' --editor-script ai-settings-atrament-selftest
 // --atrament-views`, ctest tst_views_qml_atrament_ai_settings). With real clicks and keys through
 // the window: the OpenAI-compatible provider, a model's name typed and saved, the chat's
 // notifications never. (No key is typed: it would go to this device's key store.)

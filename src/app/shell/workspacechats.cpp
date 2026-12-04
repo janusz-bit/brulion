@@ -1017,7 +1017,7 @@ QString WorkspaceChats::startThreadFrom(const QString &project, const QString &t
     const QString who = partner.trimmed().isEmpty() ? threadPartner() : partner.trimmed();
     if (!WorkspaceAgents::isAgent(who)) {
         setFailure(turn(QString()), tr("A thread is answered by an AI agent such as Claude Code or Codex: add one in "
-                                       "Settings → Extensions → AI agents."));
+                                       "Settings → AI → AI agents."));
         return {};
     }
     const ThreadPlace place{project, QString(), QString()};
@@ -1038,7 +1038,7 @@ QString WorkspaceChats::startThread(const QString &project, const QString &text,
         who = threadPartner();
     if (!WorkspaceAgents::isAgent(who)) {
         setFailure(turn(QString()), tr("A thread is answered by an AI agent such as Claude Code or Codex: add one in "
-                                       "Settings → Extensions → AI agents."));
+                                       "Settings → AI → AI agents."));
         return {};
     }
     // (Another computer's project: answered by an agent of that computer.)
@@ -1046,7 +1046,7 @@ QString WorkspaceChats::startThread(const QString &project, const QString &text,
         who = m_agents->threadPartnerFor(project, who);
     if (who.isEmpty()) {
         setFailure(turn(QString()), tr("No AI agent of the computer that has this project is paired with this device: "
-                                       "pair one in Settings → Extensions → AI agents."));
+                                       "pair one in Settings → AI → AI agents."));
         return {};
     }
     const ThreadPlace place{project, worktree.trimmed(), branch.trimmed(), pullRequest.simplified().left(200)};
@@ -1630,7 +1630,7 @@ QString WorkspaceChats::sendMessage(const QString &path, const QString &text, co
     const QString language = m_extensions->language();
     const QString who = path.isEmpty() ? partner.trimmed() : partnerOf(path);
     if (who.isEmpty() && !m_extensions->enabled().contains(u"asystent"_s)) {
-        setFailure(turn(path), tr("The AI assistant is off: switch it on in Settings → Extensions → AI."));
+        setFailure(turn(path), tr("The AI assistant is off: switch it on in Settings → AI."));
         return {};
     }
     const QString markdown = chat::withPictures(message, sent);
@@ -3208,7 +3208,7 @@ QString WorkspaceChats::askAside(const QString &path, const QString &question, c
     if (!ok || conversation.messages.isEmpty())
         return {};
     if (conversation.partner.isEmpty() && !m_extensions->enabled().contains(u"asystent"_s)) {
-        setFailure(turn(QString()), tr("The AI assistant is off: switch it on in Settings → Extensions → AI."));
+        setFailure(turn(QString()), tr("The AI assistant is off: switch it on in Settings → AI."));
         return {};
     }
     const QString language = m_extensions->language();

@@ -12,7 +12,7 @@
 //
 // What is a span: keywords (`local`, `function`, `if` … `continue`), the constants `nil`, `true`,
 // `false`, the standard library's globals (`string`, `table`, `print`, `pairs` …) and Brulion's
-// `b`, a field of `b` (`b.command`: "command"), the name a `function` statement defines, numbers
+// `brulion`, a field of `brulion` (`brulion.command`: "command"), the name a `function` statement defines, numbers
 // (`42`, `0x1F`, `0b1010`, `1_000`, `2.5e-3`), strings (quoted, long, backtick — the `{…}` of an
 // interpolation is code again, its braces their own span), and comments (`--` to the end of the
 // line, long comments). Everything else (names, operators, punctuation) has no span. Malformed
@@ -29,8 +29,8 @@ namespace brulion::syntax {
 enum class LuauToken : quint8 {
     Keyword,
     Constant, ///< nil, true, false
-    Builtin,  ///< a global of the standard library, and `b`
-    Api,      ///< a field of `b`: the "command" of b.command, the "ui" of b.ui.text
+    Builtin,  ///< a global of the standard library, and `brulion`
+    Api,      ///< a field of `brulion`: the "command" of brulion.command, the "ui" of brulion.ui.text
     Function, ///< the name a `function` statement defines (`local function walk`, `function M.go`)
     Number,
     String,

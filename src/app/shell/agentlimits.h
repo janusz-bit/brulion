@@ -2,7 +2,7 @@
 // AgentLimits — the subscription limits of the AI agents of this computer that are Claude Code or
 // Codex (docs/UI.md "AI agents (ACP)", "Its limits"; QML: Workspace.chats.limits): the chat's chip
 // beside the session's context usage ("5 h: 12 % · week: 68 %", ChatAgentLimits.qml) and the agent's
-// row in Settings → Extensions → AI agents. The agent is recognized by its command (core
+// row in Settings → AI → AI agents. The agent is recognized by its command (core
 // agentlimits::providerOf(): the presets, claude-agent-acp, codex-acp …) or what its program said it
 // is; its account is its sign-in file (CLAUDE_CONFIG_DIR / CODEX_HOME as its command or the app's
 // environment sets them, else ~/.claude, ~/.codex), read when the limits are read — the token only

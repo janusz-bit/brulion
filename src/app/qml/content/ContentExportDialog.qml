@@ -14,7 +14,7 @@ import Brulion
 // The file is made by an ExportController of the page (scope "page": the attachments it links
 // to come along) in the background; folders, the whole notebook and the other formats are in
 // Import and export ("More export options…"). The extensions' share actions follow
-// (ShellShareActions, b.app.contribute("share", …)): one gets the page as ctx.shared and the dialog
+// (ShellShareActions, brulion.app.contribute("share", …)): one gets the page as ctx.shared and the dialog
 // closes.
 //
 //   ContentExportDialog { id: exportDialog; tools: tools }

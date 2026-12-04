@@ -140,7 +140,7 @@ Pandoc Markdown document for Word, LibreOffice, PDF or EPUB).
   the notebook's API and shows what extensions print. Everything a script can call, with recipes
   to copy, is in the documentation notebook (**Extension API**, **Extension recipes**) and in
   [docs/EXTENSIONS.md](docs/EXTENSIONS.md); the examples there are run by the tests.
-* **AI in extensions**, also on the phone: `b.ai` asks Claude, any OpenAI-compatible API, a
+* **AI in extensions**, also on the phone: `brulion.ai` asks Claude, any OpenAI-compatible API, a
   server of your own (Ollama) or a small model that runs **on the device itself** (Liquid AI's
   LFM3-VL and LFM3, Brulion's own model trained for the assistant, or a GGUF file of your own —
   Qwen, Llama, Gemma, Phi …: no key, no internet, nothing sent anywhere; Linux — Nix and the
@@ -206,7 +206,7 @@ Pandoc Markdown document for Word, LibreOffice, PDF or EPUB).
   `brulion-cli mcp` serves the same commands as MCP tools — and `brulion-cli mcp serve` over HTTPS
   with sign-in, so that claude.ai, the Claude app on the phone and ChatGPT reach the notebook on
   your own computer as a custom connector, reading only or also writing as you allow (the desktop
-  app runs that server for you: Settings → Extensions → claude.ai and ChatGPT);
+  app runs that server for you: Settings → AI → claude.ai and ChatGPT);
   `brulion-cli acp serve` runs an AI agent of the computer (Claude Code with your subscription)
   for the app on your phone, paired once with a code and reached in your own network — let it
   change the app, and its tools there theme and script the app on the phone live; and
@@ -393,7 +393,7 @@ przykładowym notatnikiem.
   pokazuje, co wypisują rozszerzenia. Wszystko, co skrypt może wywołać, i gotowe przepisy do
   skopiowania są w notatniku z dokumentacją (**API rozszerzeń**, **Przepisy na rozszerzenia**) i
   w [docs/EXTENSIONS.md](docs/EXTENSIONS.md); tamtejsze przykłady uruchamiają testy.
-  **AI w rozszerzeniach**, także na telefonie: `b.ai` pyta
+  **AI w rozszerzeniach**, także na telefonie: `brulion.ai` pyta
   Claude'a, dowolne API zgodne z OpenAI, własny serwer (Ollama) albo mały model działający
   **na samym urządzeniu** (LFM3-VL i LFM3 firmy Liquid AI, własny model Bruliona wytrenowany
   dla asystenta albo Twój własny plik GGUF — Qwen, Llama, Gemma, Phi …: bez klucza, bez
@@ -580,7 +580,7 @@ przykładowym notatnikiem.
   aplikacja — a `brulion-cli mcp` udostępnia to samo agentom AI (MCP), także przez HTTPS
   z logowaniem (`brulion-cli mcp serve`): claude.ai, aplikacja Claude na telefonie i ChatGPT
   dostają wtedy notatnik z Twojego komputera jako własny łącznik (aplikacja na komputerze sama
-  uruchamia ten serwer: Ustawienia → Rozszerzenia → claude.ai i ChatGPT), `brulion-cli acp serve`
+  uruchamia ten serwer: Ustawienia → AI → claude.ai i ChatGPT), `brulion-cli acp serve`
   uruchamia agenta AI komputera (Claude Code z Twoją subskrypcją) dla aplikacji na telefonie,
   sparowanej raz kodem i łączącej się w Twojej własnej sieci (gdy pozwolisz mu zmieniać
   aplikację, jego narzędzia na komputerze zmieniają na żywo motyw i skrypty aplikacji na

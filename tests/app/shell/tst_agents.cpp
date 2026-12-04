@@ -922,7 +922,7 @@ private Q_SLOTS:
     // Code mode (docs/CODE.md): a thread of a project — its page names the project, no journal line,
     // its session in the project's folder with the app's tools but not the notebook's, its own
     // context; the project's files read and written there; a worktree that is gone fails the turn.
-    // A new thread named by the AI by itself (T3 Code's), when the AI of Settings → Extensions → AI is
+    // A new thread named by the AI by itself (T3 Code's), when the AI of Settings → AI is
     // set up: its first message asked about, its page renamed — the running turn following it.
     void codeThreadTitledByTheAi()
     {

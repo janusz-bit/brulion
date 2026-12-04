@@ -2635,7 +2635,7 @@ Files in `templatesFolder`. Variables: `{{date}}` (yyyy-MM-dd), `{{date:FORMAT}}
 genitive "listopada"), `{{week}}` (the ISO week number of the date), `{{end}}` / `{{end:FORMAT}}`
 (the last day of a weekly or monthly note's period; elsewhere the date itself), `{{cursor}}`
 (removed; `applyTemplate` returns its offset, the editor does not place the caret there yet),
-`{{<extension>/<name> arguments}}` — a variable an extension offers (`b.variable`, docs/EXTENSIONS.md
+`{{<extension>/<name> arguments}}` — a variable an extension offers (`brulion.variable`, docs/EXTENSIONS.md
 "Template variables"; an id of letters, digits, `-` and `_`, a name as a macro's, arguments up to
 the `}}` of the line), filled when the app's editor inserts the template or starts a page or a day
 from it, left as written where no extension runs (`brulion-cli`, quick capture, the widgets) and
@@ -2669,8 +2669,8 @@ opis: Liczy słowa dzisiejszej notatki.
 Polecenie w palecie: „Policz słowa”.
 
 ```luau
-b.command("policz", function(ctx)
-    local tekst = b.read(b.today()) or ""
+brulion.command("policz", function(ctx)
+    local tekst = brulion.read(brulion.today()) or ""
     local n = 0
     for _ in tekst:gmatch("%S+") do n += 1 end
     return `Dziś: {n} słów`
@@ -2682,7 +2682,7 @@ end, { label = "Policz słowa" })
   values in either language): `uprawnienia::` / `permissions::` — a list or words separated by
   commas or spaces: `zapis` / `write` (it may change notes; reading is always allowed, and `odczyt`
   / `read` may be written), `ai`, `aplikacja` / `app` (it may change the app: its settings, theme,
-  UI items, what it shows — docs/EXTENSIONS.md "The app (`b.app`)"); `opis::` / `description::` — shown in Settings → Extensions;
+  UI items, what it shows — docs/EXTENSIONS.md "The app (`brulion.app`)"); `opis::` / `description::` — shown in Settings → Extensions;
   `zastępuje::` / `overrides::` — the id of a built-in extension the page replaces (`silownia`,
   `nawyki`, `asystent`). Unknown permission words are reported, not granted.
 * **Id**: the page's title folded — lower case, no diacritics, what is no letter or digit a `-`
@@ -2697,13 +2697,13 @@ end, { label = "Policz słowa" })
   ```` ````markdown ```` example) are text, and so is a leading frontmatter block.
 * A page with the tag but no ```` ```luau ```` block is an extension without code (Settings says
   so); a `#rozszerzenie` inside a block does not make a page an extension.
-* What the code may call (the `b` API), when it runs and how a device approves it:
+* What the code may call (the `brulion` API), when it runs and how a device approves it:
   docs/EXTENSIONS.md.
 
 ### Macros
 
 `{{ext:<extension>/<macro> arguments}}` anywhere in a note's text shows what an extension's macro
-computes (`b.macro`, docs/EXTENSIONS.md "Macros"); the file keeps the macro as written, and every
+computes (`brulion.macro`, docs/EXTENSIONS.md "Macros"); the file keeps the macro as written, and every
 other app shows it as text.
 
 ```markdown
@@ -2754,7 +2754,7 @@ Every other app shows the block as code.
 ### Theme pages
 
 A page tagged `motyw` or `theme` at page level is a **theme**: its ```` ```theme ```` blocks
-declare tokens of the app's look — the tokens of `b.app.theme` (docs/EXTENSIONS.md "Theme"), as
+declare tokens of the app's look — the tokens of `brulion.app.theme` (docs/EXTENSIONS.md "Theme"), as
 data: nothing on the page runs. Settings → Appearance → Themes lists the notebook's theme pages and
 applies the one picked, in the light and the dark mode, over the appearance settings (docs/UI.md
 "Look & feel"); the choice is the notebook's (`themePage` in `.brulion/config.json`, §1), so every
@@ -2787,7 +2787,7 @@ dark:
   is not; blank lines and lines starting with `//` or `#` are skipped. A token named outside a mode
   is for both modes; a mode's own wins in that mode. Of a token set twice in one mode the last
   wins; several blocks on a page add up in order.
-* **Tokens** (any letter case: `BG` is `bg`): the colours of `b.app.theme` — `"#rgb"`, `"#rrggbb"`
+* **Tokens** (any letter case: `BG` is `bg`): the colours of `brulion.app.theme` — `"#rgb"`, `"#rrggbb"`
   or `"#aarrggbb"` (alpha first) —, the radii `radiusXs` … `radiusXl` and `focusRingWidth`, the
   spacing unit `space` (3 … 6 px, 4 by default: every gap of the app is a multiple of it), each a
   number in its range (`9` or `9px`), and the fonts `fontUi`, `fontSans`, `fontSerif`, `fontMono`

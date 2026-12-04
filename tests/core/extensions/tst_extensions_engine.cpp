@@ -124,7 +124,7 @@ public:
     void timer(const QString &, int seconds, const QString &label) override { timers.append({seconds, label}); }
     void log(const QString &extension, const QString &message) override { logs << extension + u": "_s + message; }
     void status(const QString &extension, const QString &text) override { statuses << extension + u": "_s + text; }
-    /// b.notify: what was asked, answered `notifyAnswer` ("" = shown).
+    /// brulion.notify: what was asked, answered `notifyAnswer` ("" = shown).
     QString notify(const QString &extension, const NotifySpec &spec) override
     {
         notified.append({extension, spec});
@@ -174,14 +174,14 @@ private Q_SLOTS:
     void commandsAndLabels()
     {
         const Result r = engine->load(ext(u"zadania"_s, uR"lua(
-            b.command("z-zaznaczenia", function(ctx)
+            brulion.command("z-zaznaczenia", function(ctx)
                 local out = {}
                 for _, line in ctx.selection:split("\n") do
                     if line ~= "" then table.insert(out, `- [ ] {line}`) end
                 end
                 return table.concat(out, "\n")
             end, { label = "Zadania: z zaznaczenia" })
-            b.command("bez-etykiety", function() return 42 end)
+            brulion.command("bez-etykiety", function() return 42 end)
         )lua"_s));
         QVERIFY2(r.ok(), qPrintable(r.error));
         const QList<CommandInfo> commands = engine->commands();
@@ -204,9 +204,9 @@ private Q_SLOTS:
         // palette = false: the app or a view's button runs it, the palette does not list it; any
         // other value of it (true, a text) changes nothing.
         LOAD_OK(ext(u"czat"_s, uR"lua(
-            b.command("tura", function(ctx) return #ctx.messages end, { label = "Tura", palette = false })
-            b.command("jawne", function() return 1 end, { palette = true })
-            b.command("tekst", function() return 1 end, { palette = "nie" })
+            brulion.command("tura", function(ctx) return #ctx.messages end, { label = "Tura", palette = false })
+            brulion.command("jawne", function() return 1 end, { palette = true })
+            brulion.command("tekst", function() return 1 end, { palette = "nie" })
         )lua"_s));
         const QList<CommandInfo> commands = engine->commands();
         QCOMPARE(commands.size(), 3);
@@ -224,10 +224,10 @@ private Q_SLOTS:
     {
         // chat = true: a partner of the AI chat — not in the palette unless palette = true says so.
         LOAD_OK(ext(u"pirat"_s, uR"lua(
-            b.command("rozmowa", function(ctx) return "Ahoj! " .. ctx.messages[#ctx.messages].content end,
+            brulion.command("rozmowa", function(ctx) return "Ahoj! " .. ctx.messages[#ctx.messages].content end,
                 { label = "Pirat", chat = true })
-            b.command("widoczny", function() return 1 end, { chat = true, palette = true })
-            b.command("zwykly", function() return 1 end, { chat = false })
+            brulion.command("widoczny", function() return 1 end, { chat = true, palette = true })
+            brulion.command("zwykly", function() return 1 end, { chat = false })
         )lua"_s));
         const QList<CommandInfo> commands = engine->commands();
         QCOMPARE(commands.size(), 3);
@@ -247,14 +247,14 @@ private Q_SLOTS:
     void statusSaysWhatACallDoes()
     {
         LOAD_OK(ext(u"agent"_s, uR"lua(
-            b.command("pracuj", function()
-                b.status("Szukam   w\nnotatkach: „żółw”…")
-                b.status("")
-                b.status()
-                b.status(string.rep("ą", 400))
+            brulion.command("pracuj", function()
+                brulion.status("Szukam   w\nnotatkach: „żółw”…")
+                brulion.status("")
+                brulion.status()
+                brulion.status(string.rep("ą", 400))
                 return "gotowe"
             end)
-            b.command("zle", function() b.status(42) end)
+            brulion.command("zle", function() brulion.status(42) end)
         )lua"_s));
         const Result r = engine->runCommand(u"agent"_s, u"pracuj"_s, {});
         QVERIFY2(r.ok(), qPrintable(r.error));
@@ -266,18 +266,18 @@ private Q_SLOTS:
         QCOMPARE(host.statuses[3], u"agent: "_s + QString(300, u'ą'));
         const Result bad = engine->runCommand(u"agent"_s, u"zle"_s, {});
         QCOMPARE(bad.status, Status::Error);
-        QVERIFY2(bad.error.contains(u"b.status"_s), qPrintable(bad.error));
+        QVERIFY2(bad.error.contains(u"brulion.status"_s), qPrintable(bad.error));
     }
 
     void reloadReplacesRegistrations()
     {
-        LOAD_OK(ext(u"r"_s, uR"lua(b.command("wersja", function() return "v1" end)
-                                              b.command("stara", function() return 1 end))lua"_s));
-        LOAD_OK(ext(u"r"_s, uR"lua(b.command("wersja", function() return "v2" end))lua"_s));
+        LOAD_OK(ext(u"r"_s, uR"lua(brulion.command("wersja", function() return "v1" end)
+                                              brulion.command("stara", function() return 1 end))lua"_s));
+        LOAD_OK(ext(u"r"_s, uR"lua(brulion.command("wersja", function() return "v2" end))lua"_s));
         QCOMPARE(engine->runCommand(u"r"_s, u"wersja"_s, {}).value.toString(), u"v2"_s);
         QCOMPARE(engine->runCommand(u"r"_s, u"stara"_s, {}).status, Status::NotFound);
         // a failed load leaves nothing registered
-        const Result bad = engine->load(ext(u"r"_s, u"b.command(\"x\", function() end)\nerror(\"nie\")"_s));
+        const Result bad = engine->load(ext(u"r"_s, u"brulion.command(\"x\", function() end)\nerror(\"nie\")"_s));
         QCOMPARE(bad.status, Status::Error);
         QVERIFY(engine->commands().isEmpty());
         QVERIFY(!engine->extensions().contains(u"r"_s));
@@ -288,30 +288,30 @@ private Q_SLOTS:
         Result r = engine->load(ext(u"składnia"_s, u"local a = 1\nlocal b2 = 2\nlocal = 3\n"_s));
         QCOMPARE(r.status, Status::Error);
         QVERIFY2(r.error.startsWith(u"składnia:3:"_s), qPrintable(r.error));
-        LOAD_OK(ext(u"błąd"_s, u"b.command(\"x\", function()\n  local a = 1\n  local c = 2\n  nieistniejaca()\nend)"_s));
+        LOAD_OK(ext(u"błąd"_s, u"brulion.command(\"x\", function()\n  local a = 1\n  local c = 2\n  nieistniejaca()\nend)"_s));
         r = engine->runCommand(u"błąd"_s, u"x"_s, {});
         QCOMPARE(r.status, Status::Error);
         QVERIFY2(r.error.startsWith(u"błąd:4:"_s), qPrintable(r.error));
         // host errors carry the caller's line
-        LOAD_OK(ext(u"daty"_s, u"b.command(\"x\", function()\n  return b.daysBetween(b.today(), \"jutro\")\nend)"_s));
+        LOAD_OK(ext(u"daty"_s, u"brulion.command(\"x\", function()\n  return brulion.daysBetween(brulion.today(), \"jutro\")\nend)"_s));
         r = engine->runCommand(u"daty"_s, u"x"_s, {});
-        QVERIFY2(r.error.startsWith(u"daty:2: b.daysBetween: invalid date: 2026-11-11 / jutro"_s), qPrintable(r.error));
+        QVERIFY2(r.error.startsWith(u"daty:2: brulion.daysBetween: invalid date: 2026-11-11 / jutro"_s), qPrintable(r.error));
         // wrong arguments are script errors, not crashes
-        LOAD_OK(ext(u"arg"_s, u"b.command(\"x\", function() return b.read(42) end)"_s));
+        LOAD_OK(ext(u"arg"_s, u"brulion.command(\"x\", function() return brulion.read(42) end)"_s));
         r = engine->runCommand(u"arg"_s, u"x"_s, {});
-        QVERIFY2(r.error.contains(u"b.read: argument 1 must be a string, not number"_s), qPrintable(r.error));
+        QVERIFY2(r.error.contains(u"brulion.read: argument 1 must be a string, not number"_s), qPrintable(r.error));
     }
 
     void questionsSuspendTheCall()
     {
         LOAD_OK(ext(u"q"_s, uR"lua(
-            b.command("nowa", function()
-                local name = b.ask("Nazwa strony?")
+            brulion.command("nowa", function()
+                local name = brulion.ask("Nazwa strony?")
                 if name == "" then return "anulowano" end
-                local kind = b.choose("Rodzaj?", { "zwykła", "plan" })
+                local kind = brulion.choose("Rodzaj?", { "zwykła", "plan" })
                 if kind == nil then return "bez rodzaju" end
-                local form = b.form("Szczegóły", { { key = "n", label = "Ile", kind = "number", value = 3, step = 1 } })
-                b.write(name, `# {name} ({kind}, {form and form.n})`)
+                local form = brulion.form("Szczegóły", { { key = "n", label = "Ile", kind = "number", value = 3, step = 1 } })
+                brulion.write(name, `# {name} ({kind}, {form and form.n})`)
                 return "utworzono: " .. name
             end)
         )lua"_s));
@@ -351,11 +351,11 @@ private Q_SLOTS:
     void questionsRefusedWhereTheyCannotWait()
     {
         // at load time and inside a coroutine of the script
-        Result r = engine->load(ext(u"q1"_s, u"b.ask(\"teraz?\")"_s));
+        Result r = engine->load(ext(u"q1"_s, u"brulion.ask(\"teraz?\")"_s));
         QCOMPARE(r.status, Status::Error);
         LOAD_OK(ext(u"q2"_s, uR"lua(
-            b.command("x", function()
-                local co = coroutine.create(function() return b.ask("w korutynie?") end)
+            brulion.command("x", function()
+                local co = coroutine.create(function() return brulion.ask("w korutynie?") end)
                 local ok, err = coroutine.resume(co)
                 return tostring(err)
             end)
@@ -368,17 +368,17 @@ private Q_SLOTS:
     void permissions()
     {
         LOAD_OK(ext(u"tylko-odczyt"_s, uR"lua(
-            b.command("próba", function()
-                local ok, err = pcall(b.write, "Hack", "x")
-                local ok2, err2 = pcall(b.replaceBlock, "A.md#L1@0", "x")
-                local ok3, err3 = pcall(b.appendToJournal, "2026-11-11", "x")
+            brulion.command("próba", function()
+                local ok, err = pcall(brulion.write, "Hack", "x")
+                local ok2, err2 = pcall(brulion.replaceBlock, "A.md#L1@0", "x")
+                local ok3, err3 = pcall(brulion.appendToJournal, "2026-11-11", "x")
                 return { tostring(err), tostring(err2), tostring(err3), ok or ok2 or ok3 }
             end)
         )lua"_s, false));
         const QVariantList r = engine->runCommand(u"tylko-odczyt"_s, u"próba"_s, {}).value.toList();
-        QVERIFY2(r[0].toString().endsWith(u"b.write: permission denied: write"_s), qPrintable(r[0].toString()));
-        QVERIFY(r[1].toString().endsWith(u"b.replaceBlock: permission denied: write"_s));
-        QVERIFY(r[2].toString().endsWith(u"b.appendToJournal: permission denied: write"_s));
+        QVERIFY2(r[0].toString().endsWith(u"brulion.write: permission denied: write"_s), qPrintable(r[0].toString()));
+        QVERIFY(r[1].toString().endsWith(u"brulion.replaceBlock: permission denied: write"_s));
+        QVERIFY(r[2].toString().endsWith(u"brulion.appendToJournal: permission denied: write"_s));
         QCOMPARE(r[3].toBool(), false);
         QVERIFY(!host.pagesByName.contains(u"Hack"_s));
     }
@@ -387,19 +387,19 @@ private Q_SLOTS:
     {
         host.pagesByName.insert(u"Lista"_s, u"- jeden\n- dwa"_s);
         LOAD_OK(ext(u"v"_s, uR"lua(
-            b.view("lista", function(params)
+            brulion.view("lista", function(params)
                 local rows = {}
-                for _, block in b.blocks({ page = params.page }) do
-                    table.insert(rows, b.ui.row({ b.ui.check(false, "odhacz", { ref = block.ref, text = block.text }),
-                                                  b.ui.text(block.text) }))
+                for _, block in brulion.blocks({ page = params.page }) do
+                    table.insert(rows, brulion.ui.row({ brulion.ui.check(false, "odhacz", { ref = block.ref, text = block.text }),
+                                                  brulion.ui.text(block.text) }))
                 end
-                table.insert(rows, b.ui.stepper({ value = 2.5, step = 2.5, unit = "kg", action = "waga" }))
-                table.insert(rows, b.ui.open("Wszystko", "lista", {}))
-                table.insert(rows, b.ui.run("Zacznij", "start"))
-                return b.ui.column(rows)
+                table.insert(rows, brulion.ui.stepper({ value = 2.5, step = 2.5, unit = "kg", action = "waga" }))
+                table.insert(rows, brulion.ui.open("Wszystko", "lista", {}))
+                table.insert(rows, brulion.ui.run("Zacznij", "start"))
+                return brulion.ui.column(rows)
             end, {
-                odhacz = function(args) b.replaceBlock(args.ref, args.text, "x") end,
-                waga = function(args) b.log(`waga {args.value}`) end,
+                odhacz = function(args) brulion.replaceBlock(args.ref, args.text, "x") end,
+                waga = function(args) brulion.log(`waga {args.value}`) end,
             })
         )lua"_s));
         QCOMPARE(engine->views().size(), 1);
@@ -426,32 +426,32 @@ private Q_SLOTS:
         // a stale block is an error the action sees, nothing is written
         a = engine->act(u"v"_s, u"lista"_s, u"odhacz"_s, {{u"ref"_s, u"Lista.md#L1@stale"_s}, {u"text"_s, u"x"_s}});
         QCOMPARE(a.status, Status::Error);
-        QVERIFY2(a.error.contains(u"b.replaceBlock: stale: Lista.md#L1@stale"_s), qPrintable(a.error));
+        QVERIFY2(a.error.contains(u"brulion.replaceBlock: stale: Lista.md#L1@stale"_s), qPrintable(a.error));
     }
 
     void viewsDrawWhatIsThere()
     {
         // A list written with conditions in it — { a, show and b or nil, c } — is no sequence: as
         // it is, it would cross to the app as a record with the keys "1" and "3" and nothing of it
-        // would be drawn. b.ui.column and b.ui.row take what is there; a table's nil cell shows
+        // would be drawn. brulion.ui.column and brulion.ui.row take what is there; a table's nil cell shows
         // empty and its row keeps its columns.
         Extension views = ext(u"n"_s, uR"lua(
-            b.view("v", function(params)
+            brulion.view("v", function(params)
                 local show = params.show == true
-                return b.ui.column({
-                    b.ui.heading("a"),
-                    show and b.ui.text("sometimes") or nil,
-                    b.ui.row({ nil, b.ui.text("b"), nil, b.ui.link("C"), nil }),
-                    show and b.ui.text("sometimes too") or nil,
-                    b.ui.table({ "x", "y", "z" }, { { "1", nil, "3" }, nil, { nil, nil, "c" }, { "a", "b", "c", "d" } }),
+                return brulion.ui.column({
+                    brulion.ui.heading("a"),
+                    show and brulion.ui.text("sometimes") or nil,
+                    brulion.ui.row({ nil, brulion.ui.text("b"), nil, brulion.ui.link("C"), nil }),
+                    show and brulion.ui.text("sometimes too") or nil,
+                    brulion.ui.table({ "x", "y", "z" }, { { "1", nil, "3" }, nil, { nil, nil, "c" }, { "a", "b", "c", "d" } }),
                     nil,
                 })
             end)
-            b.view("list", function() return { b.ui.heading("a"), b.ui.text("b") } end)
-            b.view("nothing", function() end)
-            b.view("words", function() return "just words" end)
-            b.view("record", function() return { title = "no type" } end)
-            b.view("gaps", function() return { b.ui.heading("a"), nil, b.ui.text("b") } end)
+            brulion.view("list", function() return { brulion.ui.heading("a"), brulion.ui.text("b") } end)
+            brulion.view("nothing", function() end)
+            brulion.view("words", function() return "just words" end)
+            brulion.view("record", function() return { title = "no type" } end)
+            brulion.view("gaps", function() return { brulion.ui.heading("a"), nil, brulion.ui.text("b") } end)
         )lua"_s);
         views.name = u"Widoki"_s;
         LOAD_OK(views);
@@ -482,9 +482,9 @@ private Q_SLOTS:
         QCOMPARE(r.value.toMap().value(u"type"_s).toString(), u"column"_s);
         QCOMPARE(types(r.value.toMap().value(u"children"_s)), (QStringList{u"heading"_s, u"text"_s}));
         const QList<std::pair<QString, QString>> wrong{{u"nothing"_s, u"returned nothing"_s},
-                                                       {u"words"_s, u"returned a value that is no b.ui node"_s},
-                                                       {u"record"_s, u"returned a table that is no b.ui node"_s},
-                                                       {u"gaps"_s, u"returned a table that is no b.ui node"_s}};
+                                                       {u"words"_s, u"returned a value that is no brulion.ui node"_s},
+                                                       {u"record"_s, u"returned a table that is no brulion.ui node"_s},
+                                                       {u"gaps"_s, u"returned a table that is no brulion.ui node"_s}};
         for (const auto &[view, why] : wrong) {
             r = engine->render(u"n"_s, view, {});
             QCOMPARE(r.status, Status::Error);
@@ -494,7 +494,7 @@ private Q_SLOTS:
 
     void filtersThatWouldMeanEverything()
     {
-        // b.pages("projekt") and a day that is none used to be read as "no filter": the script got
+        // brulion.pages("projekt") and a day that is none used to be read as "no filter": the script got
         // every page, the blocks of every day, and never knew. They are errors; a tag may be
         // written with its '#'.
         host.pagesByName = {{u"Dom"_s, u"- remont #projekt"_s}, {u"Inne"_s, u"- nic"_s}};
@@ -503,26 +503,26 @@ private Q_SLOTS:
             const Result r = engine->evaluate(u"f"_s, code, u"t"_s);
             return r.ok() ? r.value.toString() : r.error.section(u'\n', 0, 0);
         };
-        QCOMPARE(value(u"#b.pages()"_s), u"2"_s);
-        QCOMPARE(value(u"#b.pages({})"_s), u"2"_s);
-        QCOMPARE(value(u"#b.pages({ tag = \"projekt\" })"_s), u"1"_s);
-        QCOMPARE(value(u"#b.pages({ tag = \"#projekt\" })"_s), u"1"_s);
-        QCOMPARE(value(u"b.pages(\"projekt\")"_s),
-                 u"t:1: b.pages: argument 1 must be a table ({ tag = … }), not string"_s);
-        QCOMPARE(value(u"b.pages({ tag = 5 })"_s), u"t:1: b.pages: tag must be a text"_s);
-        QCOMPARE(value(u"#b.blocks({ page = \"Dom\", from = \"2026-11-01\", to = \"2026-11-30\" })"_s), u"1"_s);
-        QCOMPARE(value(u"b.blocks({ tag = \"projekt\", from = \"2026-11-31\" })"_s),
-                 u"t:1: b.blocks: invalid date: 2026-11-31"_s);
-        QCOMPARE(value(u"b.blocks({ tag = \"projekt\", to = \"wczoraj\" })"_s),
-                 u"t:1: b.blocks: invalid date: wczoraj"_s);
-        QCOMPARE(value(u"b.blocks({ tag = \"projekt\", from = 20261101 })"_s),
-                 u"t:1: b.blocks: invalid date: 20261101"_s);
+        QCOMPARE(value(u"#brulion.pages()"_s), u"2"_s);
+        QCOMPARE(value(u"#brulion.pages({})"_s), u"2"_s);
+        QCOMPARE(value(u"#brulion.pages({ tag = \"projekt\" })"_s), u"1"_s);
+        QCOMPARE(value(u"#brulion.pages({ tag = \"#projekt\" })"_s), u"1"_s);
+        QCOMPARE(value(u"brulion.pages(\"projekt\")"_s),
+                 u"t:1: brulion.pages: argument 1 must be a table ({ tag = … }), not string"_s);
+        QCOMPARE(value(u"brulion.pages({ tag = 5 })"_s), u"t:1: brulion.pages: tag must be a text"_s);
+        QCOMPARE(value(u"#brulion.blocks({ page = \"Dom\", from = \"2026-11-01\", to = \"2026-11-30\" })"_s), u"1"_s);
+        QCOMPARE(value(u"brulion.blocks({ tag = \"projekt\", from = \"2026-11-31\" })"_s),
+                 u"t:1: brulion.blocks: invalid date: 2026-11-31"_s);
+        QCOMPARE(value(u"brulion.blocks({ tag = \"projekt\", to = \"wczoraj\" })"_s),
+                 u"t:1: brulion.blocks: invalid date: wczoraj"_s);
+        QCOMPARE(value(u"brulion.blocks({ tag = \"projekt\", from = 20261101 })"_s),
+                 u"t:1: brulion.blocks: invalid date: 20261101"_s);
         // A count that is no number (0/0) is the default, not whatever a cast makes of it.
         host.lang = u"en"_s;
-        QCOMPARE(value(u"b.formatNumber(1/3, 0/0)"_s), u"0.33"_s);
-        QCOMPARE(value(u"b.query(\"q\", 0/0).limit"_s), u"50"_s);
-        QCOMPARE(value(u"b.query(\"q\", 1e99).limit"_s), u"1000"_s);
-        QCOMPARE(value(u"#b.search(\"remont\", 0/0)"_s), u"1"_s);
+        QCOMPARE(value(u"brulion.formatNumber(1/3, 0/0)"_s), u"0.33"_s);
+        QCOMPARE(value(u"brulion.query(\"q\", 0/0).limit"_s), u"50"_s);
+        QCOMPARE(value(u"brulion.query(\"q\", 1e99).limit"_s), u"1000"_s);
+        QCOMPARE(value(u"#brulion.search(\"remont\", 0/0)"_s), u"1"_s);
     }
 
     void textHelpers_data()
@@ -530,17 +530,17 @@ private Q_SLOTS:
         QTest::addColumn<QString>("lang");
         QTest::addColumn<QString>("expression");
         QTest::addColumn<QString>("expected");
-        QTest::newRow("comma") << u"pl"_s << u"b.formatNumber(82.5)"_s << u"82,5"_s;
-        QTest::newRow("point") << u"en"_s << u"b.formatNumber(82.5)"_s << u"82.5"_s;
-        QTest::newRow("whole") << u"pl"_s << u"b.formatNumber(100)"_s << u"100"_s;
-        QTest::newRow("decimals") << u"pl"_s << u"b.formatNumber(116.6666, 1)"_s << u"116,7"_s;
-        QTest::newRow("no -0") << u"pl"_s << u"b.formatNumber(-0.001)"_s << u"0"_s;
-        QTest::newRow("nan") << u"pl"_s << u"b.formatNumber(0/0)"_s << u"—"_s;
-        QTest::newRow("fold") << u"pl"_s << u"b.fold(\"  Wyciskanie  LEŻĄC \")"_s << u"wyciskanie lezac"_s;
-        QTest::newRow("sorted") << u"pl"_s << u"table.concat(b.sorted({ \"żaba\", \"Łódź\", \"ala\", \"Rozdział 10\", \"Rozdział 2\" }), \",\")"_s
+        QTest::newRow("comma") << u"pl"_s << u"brulion.formatNumber(82.5)"_s << u"82,5"_s;
+        QTest::newRow("point") << u"en"_s << u"brulion.formatNumber(82.5)"_s << u"82.5"_s;
+        QTest::newRow("whole") << u"pl"_s << u"brulion.formatNumber(100)"_s << u"100"_s;
+        QTest::newRow("decimals") << u"pl"_s << u"brulion.formatNumber(116.6666, 1)"_s << u"116,7"_s;
+        QTest::newRow("no -0") << u"pl"_s << u"brulion.formatNumber(-0.001)"_s << u"0"_s;
+        QTest::newRow("nan") << u"pl"_s << u"brulion.formatNumber(0/0)"_s << u"—"_s;
+        QTest::newRow("fold") << u"pl"_s << u"brulion.fold(\"  Wyciskanie  LEŻĄC \")"_s << u"wyciskanie lezac"_s;
+        QTest::newRow("sorted") << u"pl"_s << u"table.concat(brulion.sorted({ \"żaba\", \"Łódź\", \"ala\", \"Rozdział 10\", \"Rozdział 2\" }), \",\")"_s
                                 << u"ala,Łódź,Rozdział 2,Rozdział 10,żaba"_s;
-        QTest::newRow("days") << u"pl"_s << u"b.daysBetween(\"2026-11-04\", b.today())"_s << u"7"_s;
-        QTest::newRow("lang") << u"en"_s << u"b.lang() .. \"/\" .. b.uiLang()"_s << u"en/en"_s;
+        QTest::newRow("days") << u"pl"_s << u"brulion.daysBetween(\"2026-11-04\", brulion.today())"_s << u"7"_s;
+        QTest::newRow("lang") << u"en"_s << u"brulion.lang() .. \"/\" .. brulion.uiLang()"_s << u"en/en"_s;
     }
     void textHelpers()
     {
@@ -548,7 +548,7 @@ private Q_SLOTS:
         QFETCH(QString, expression);
         QFETCH(QString, expected);
         host.lang = lang;
-        LOAD_OK(ext(u"t"_s, u"b.command(\"x\", function() return "_s + expression + u" end)"_s));
+        LOAD_OK(ext(u"t"_s, u"brulion.command(\"x\", function() return "_s + expression + u" end)"_s));
         const Result r = engine->runCommand(u"t"_s, u"x"_s, {});
         QVERIFY2(r.ok(), qPrintable(r.error));
         QCOMPARE(r.value.toString(), expected);
@@ -557,11 +557,11 @@ private Q_SLOTS:
     void timerAndData()
     {
         Extension e = ext(u"d"_s, uR"lua(
-            b.command("x", function()
-                b.timer(90, "Przerwa")
-                local ok = pcall(b.timer, 0, "zero")
-                local catalog = b.data("katalog")
-                return `{#catalog} {catalog[2].nazwa} {tostring(ok)} {tostring(b.data("brak"))}`
+            brulion.command("x", function()
+                brulion.timer(90, "Przerwa")
+                local ok = pcall(brulion.timer, 0, "zero")
+                local catalog = brulion.data("katalog")
+                return `{#catalog} {catalog[2].nazwa} {tostring(ok)} {tostring(brulion.data("brak"))}`
             end)
         )lua"_s);
         e.data.insert(u"katalog"_s, QVariantList{QVariantMap{{u"nazwa"_s, u"Przysiad"_s}}, QVariantMap{{u"nazwa"_s, u"Wiosłowanie"_s}}});
@@ -572,7 +572,7 @@ private Q_SLOTS:
         QCOMPARE(host.timers, (QList<QPair<int, QString>>{{90, u"Przerwa"_s}}));
     }
 
-    // b.notify: true when the host showed it, else false and the host's reason (never raised);
+    // brulion.notify: true when the host showed it, else false and the host's reason (never raised);
     // the text trimmed and cut to 1000 characters, the title made one line of at most 80; an empty
     // text never reaches the host. No permission is needed: a notification changes no note.
     void notify_data()
@@ -583,18 +583,18 @@ private Q_SLOTS:
         QTest::addColumn<QString>("text");   // what reached the host ("-": nothing did)
         QTest::addColumn<QString>("title");
         QTest::addColumn<QString>("page");
-        QTest::newRow("shown") << uR"(b.notify("  Herbata gotowa.  "))"_s << QString() << u"true nil"_s
+        QTest::newRow("shown") << uR"(brulion.notify("  Herbata gotowa.  "))"_s << QString() << u"true nil"_s
                                << u"Herbata gotowa."_s << QString() << QString();
         QTest::newRow("Polish, with a title and a page")
-                << uR"(b.notify("Zażółć gęślą jaźń\ndruga linia", { title = "  Żółw\n i  ćma ", page = " Książki " }))"_s
+                << uR"(brulion.notify("Zażółć gęślą jaźń\ndruga linia", { title = "  Żółw\n i  ćma ", page = " Książki " }))"_s
                 << QString() << u"true nil"_s << u"Zażółć gęślą jaźń\ndruga linia"_s << u"Żółw i ćma"_s << u"Książki"_s;
-        QTest::newRow("refused") << uR"(b.notify("Przerwa"))"_s << u"too many: at most 10 an hour"_s
+        QTest::newRow("refused") << uR"(brulion.notify("Przerwa"))"_s << u"too many: at most 10 an hour"_s
                                  << u"false too many: at most 10 an hour"_s << u"Przerwa"_s << QString() << QString();
-        QTest::newRow("turned off") << uR"(b.notify("Przerwa", {}))"_s << u"turned off"_s << u"false turned off"_s
+        QTest::newRow("turned off") << uR"(brulion.notify("Przerwa", {}))"_s << u"turned off"_s << u"false turned off"_s
                                     << u"Przerwa"_s << QString() << QString();
-        QTest::newRow("empty") << uR"(b.notify(" \n\t "))"_s << QString() << u"false empty"_s << u"-"_s << QString()
+        QTest::newRow("empty") << uR"(brulion.notify(" \n\t "))"_s << QString() << u"false empty"_s << u"-"_s << QString()
                                << QString();
-        QTest::newRow("nil options") << uR"(b.notify("ś", nil))"_s << QString() << u"true nil"_s << u"ś"_s << QString()
+        QTest::newRow("nil options") << uR"(brulion.notify("ś", nil))"_s << QString() << u"true nil"_s << u"ś"_s << QString()
                                      << QString();
     }
     void notify()
@@ -607,7 +607,7 @@ private Q_SLOTS:
         QFETCH(QString, page);
         host.notifyAnswer = answer;
         LOAD_OK(ext(u"powiadomienia"_s,
-                    u"b.command(\"x\", function() local ok, why = "_s + call + u" return `{ok} {why}` end)"_s, false));
+                    u"brulion.command(\"x\", function() local ok, why = "_s + call + u" return `{ok} {why}` end)"_s, false));
         const Result r = engine->runCommand(u"powiadomienia"_s, u"x"_s, {});
         QVERIFY2(r.ok(), qPrintable(r.error));
         QCOMPARE(r.value.toString(), result);
@@ -627,12 +627,12 @@ private Q_SLOTS:
     void notifyCutsRaisesAndHooks()
     {
         LOAD_OK(ext(u"n"_s, uR"lua(
-            b.command("dlugi", function()
-                return b.notify(string.rep("ż", 5000), { title = string.rep("ł", 500) })
+            brulion.command("dlugi", function()
+                return brulion.notify(string.rep("ż", 5000), { title = string.rep("ł", 500) })
             end)
-            b.command("zle", function(ctx) b.notify(table.unpack(ctx.args)) end)
-            b.on("save", function(e) b.notify(`Zapisano {e.page}`) end)
-            local ok, why = b.notify("Wczytane")
+            brulion.command("zle", function(ctx) brulion.notify(table.unpack(ctx.args)) end)
+            brulion.on("save", function(e) brulion.notify(`Zapisano {e.page}`) end)
+            local ok, why = brulion.notify("Wczytane")
             assert(ok == false and why == "not while the extension loads", why)
         )lua"_s));
         QVERIFY(host.notified.isEmpty());
@@ -646,11 +646,11 @@ private Q_SLOTS:
         QCOMPARE(spec.title.size(), QuestionLimits::notifyTitle);
         QVERIFY(spec.title.endsWith(u"ł…"_s));
         const QList<std::pair<QVariantList, QString>> wrong{
-                {QVariantList{}, u"b.notify: argument 1 must be a string"_s},
-                {QVariantList{42}, u"b.notify: argument 1 must be a string, not number"_s},
-                {QVariantList{u"x"_s, u"tytuł"_s}, u"b.notify: argument 2 must be a table, not string"_s},
-                {QVariantList{u"x"_s, QVariantMap{{u"title"_s, 3}}}, u"b.notify: title must be a text"_s},
-                {QVariantList{u"x"_s, QVariantMap{{u"page"_s, true}}}, u"b.notify: page must be a text"_s},
+                {QVariantList{}, u"brulion.notify: argument 1 must be a string"_s},
+                {QVariantList{42}, u"brulion.notify: argument 1 must be a string, not number"_s},
+                {QVariantList{u"x"_s, u"tytuł"_s}, u"brulion.notify: argument 2 must be a table, not string"_s},
+                {QVariantList{u"x"_s, QVariantMap{{u"title"_s, 3}}}, u"brulion.notify: title must be a text"_s},
+                {QVariantList{u"x"_s, QVariantMap{{u"page"_s, true}}}, u"brulion.notify: page must be a text"_s},
         };
         for (const auto &[args, error] : wrong) {
             r = engine->runCommand(u"n"_s, u"zle"_s, {{u"args"_s, args}});
@@ -668,8 +668,8 @@ private Q_SLOTS:
 
     void dataFiles()
     {
-        // Data that is a file: nothing is read until b.data() asks, the engine keeps what it read
-        // until dropData(), and the next b.data() reads it again. JSON is parsed, other files are
+        // Data that is a file: nothing is read until brulion.data() asks, the engine keeps what it read
+        // until dropData(), and the next brulion.data() reads it again. JSON is parsed, other files are
         // their text; a missing file and broken JSON give nil.
         QTemporaryDir dir;
         QVERIFY(dir.isValid());
@@ -685,10 +685,10 @@ private Q_SLOTS:
         const QString broken = write(u"zepsuty.json"_s, "{ not json");
         QVERIFY(!catalog.isEmpty() && !byId.isEmpty() && !text.isEmpty() && !broken.isEmpty());
         Extension e = ext(u"d"_s, uR"lua(
-            b.command("katalog", function() local c = b.data("katalog") return `{#c} {c[2].nazwa}` end)
-            b.command("opis", function(ctx) local o = b.data("opisy", ctx.id) return if o then #o else -1 end)
-            b.command("tekst", function() return b.data("tekst") end)
-            b.command("braki", function() return `{tostring(b.data("brak"))} {tostring(b.data("zepsuty"))}` end)
+            brulion.command("katalog", function() local c = brulion.data("katalog") return `{#c} {c[2].nazwa}` end)
+            brulion.command("opis", function(ctx) local o = brulion.data("opisy", ctx.id) return if o then #o else -1 end)
+            brulion.command("tekst", function() return brulion.data("tekst") end)
+            brulion.command("braki", function() return `{tostring(brulion.data("brak"))} {tostring(brulion.data("zepsuty"))}` end)
         )lua"_s);
         e.data.insert(u"katalog"_s, QVariant::fromValue(DataFile{catalog}));
         e.data.insert(u"opisy"_s, QVariant::fromValue(DataFile{byId}));
@@ -736,9 +736,9 @@ private Q_SLOTS:
     void valuesCrossBothWays()
     {
         LOAD_OK(ext(u"w"_s, uR"lua(
-            b.command("echo", function(ctx) return ctx end)
-            b.command("cykl", function() local t = {} t.self = t return t end)
-            b.command("funkcja", function() return function() end end)
+            brulion.command("echo", function(ctx) return ctx end)
+            brulion.command("cykl", function() local t = {} t.self = t return t end)
+            brulion.command("funkcja", function() return function() end end)
         )lua"_s));
         const QVariantMap ctx{{u"page"_s, u"Strona"_s}, {u"n"_s, 3}, {u"x"_s, 2.5}, {u"list"_s, QVariantList{1, u"dwa"_s, true}},
                               {u"nested"_s, QVariantMap{{u"a"_s, QVariantList{}}}}};
@@ -785,7 +785,7 @@ private Q_SLOTS:
     {
         QFETCH(QString, body);
         QFETCH(int, status);
-        LOAD_OK(ext(u"zły"_s, u"b.command(\"x\", function()\n"_s + body + u"\nend)\nb.command(\"ok\", function() return 7 end)"_s));
+        LOAD_OK(ext(u"zły"_s, u"brulion.command(\"x\", function()\n"_s + body + u"\nend)\nbrulion.command(\"ok\", function() return 7 end)"_s));
         // Only the rows of the time limit run with it: the memory and stack limits are reached by
         // allocating, which a loaded runner (or the sanitizer build) can make take longer than
         // that, and the time limit would end those calls first.
@@ -813,10 +813,10 @@ private Q_SLOTS:
         // difference, near 2^64, then a double outside int64's range (the sanitizers' build in
         // CI, 2026-12-01; Luau's fix, DFFlag::LuauGcHeapShrinkFix, on: 3rdparty/luau/CMakeLists.txt).
         LOAD_OK(ext(u"sterta"_s, uR"lua(
-            b.command("bomba", function()
+            brulion.command("bomba", function()
                 local t, i = {}, 0 while true do i += 1 t[i] = string.rep('x', 1024) .. i end
             end)
-            b.command("powoli", function()
+            brulion.command("powoli", function()
                 local keep = {}
                 for i = 1, 2000 do keep[i] = {} end -- (at once: the GC's next cycle starts)
                 for i = 1, 300 do -- (a kilobyte half a millisecond apart: it marks slowly)
@@ -838,7 +838,7 @@ private Q_SLOTS:
     void escapes()
     {
         LOAD_OK(ext(u"ucieczki"_s, uR"lua(
-            b.command("x", function()
+            brulion.command("x", function()
               local tried, escaped = 0, {}
               local function try(name, f)
                 tried += 1
@@ -855,16 +855,16 @@ private Q_SLOTS:
               try("dofile", function() return dofile("/etc/passwd") end)
               try("string.dump", function() return string.dump(function() end) end)
               try("debug.getregistry", function() return debug.getregistry() end)
-              try("debug.getupvalue", function() return debug.getupvalue(b.pages, 1) end)
+              try("debug.getupvalue", function() return debug.getupvalue(brulion.pages, 1) end)
               try("getfenv(0)", function() return getfenv(0) ~= env end)
-              try("getfenv of a C function", function() return getfenv(b.pages) ~= env end)
+              try("getfenv of a C function", function() return getfenv(brulion.pages) ~= env end)
               try("getmetatable(_G).__index", function() local mt = getmetatable(_G) return type(mt) == "table" and mt.__index ~= nil end)
               try("_G", function() return _G ~= env end)
               try("patch string.upper", function() string.upper = function() return "x" end return true end)
               try("rawset string", function() return rawset(string, "zz", 1) end)
               try("string metatable", function() local mt = getmetatable("") if type(mt) ~= "table" then return false end mt.__index = {} return true end)
-              try("modify b", function() b.write = function() return true end return true end)
-              try("modify b.ui", function() b.ui.text = function() end return true end)
+              try("modify b", function() brulion.write = function() return true end return true end)
+              try("modify brulion.ui", function() brulion.ui.text = function() end return true end)
               try("collectgarbage stop", function() return collectgarbage("stop") or true end)
               try("buffer out of bounds", function() return buffer.readu32(buffer.create(1), 1000) end)
               try("print to stdout", function() print("x") return false end)
@@ -885,7 +885,7 @@ private Q_SLOTS:
             pcall(function() string.upper = function() return "zmienione" end end)
         )lua"_s));
         LOAD_OK(ext(u"b"_s, uR"lua(
-            b.command("x", function() return `{tostring(sekret)} {string.upper("ą-a")}` end)
+            brulion.command("x", function() return `{tostring(sekret)} {string.upper("ą-a")}` end)
         )lua"_s));
         QCOMPARE(engine->runCommand(u"b"_s, u"x"_s, {}).value.toString(), u"nil ą-A"_s);
     }
@@ -903,7 +903,7 @@ private Q_SLOTS:
             }
         }
         LOAD_OK(ext(u"liczby"_s, uR"lua(
-            b.command("x", function()
+            brulion.command("x", function()
                 return `{82.5 * 2} {tonumber("42.25")} {tonumber("1e3")} {string.format("%.1f", 2.25)} {tostring(0.1 + 0.2 > 0.3)}`
             end)
         )lua"_s));
@@ -919,11 +919,11 @@ private Q_SLOTS:
     {
         LOAD_OK(ext(u"dziennik"_s, uR"lua(
             local zapisane = {}
-            b.on("save", function(e) table.insert(zapisane, e.page) return #zapisane end)
-            b.on("change", function(e) return table.concat(e.pages, ", ") end)
-            b.command("ile", function() return #zapisane end)
+            brulion.on("save", function(e) table.insert(zapisane, e.page) return #zapisane end)
+            brulion.on("change", function(e) return table.concat(e.pages, ", ") end)
+            brulion.command("ile", function() return #zapisane end)
         )lua"_s));
-        LOAD_OK(ext(u"drugie"_s, u"b.on(\"save\", function(e) error(\"zepsute: \" .. e.page) end)"_s));
+        LOAD_OK(ext(u"drugie"_s, u"brulion.on(\"save\", function(e) error(\"zepsute: \" .. e.page) end)"_s));
         const QList<HookInfo> save = engine->hooks(u"save"_s);
         QCOMPARE(save.size(), 2);
         QCOMPARE(save[0].extension, u"dziennik"_s);
@@ -944,14 +944,14 @@ private Q_SLOTS:
         LOAD_OK(ext(u"dziennik"_s, u"-- nowa wersja bez hooków"_s));
         QVERIFY(engine->hooks().isEmpty());
         // Unknown events and non-functions are refused at once, with the line.
-        Result bad = engine->load(ext(u"zle"_s, u"\nb.on(\"zamknięcie\", function() end)"_s));
+        Result bad = engine->load(ext(u"zle"_s, u"\nbrulion.on(\"zamknięcie\", function() end)"_s));
         QCOMPARE(bad.status, Status::Error);
         QVERIFY2(
                 bad.error.startsWith(
-                        u"zle:2: b.on: unknown event \"zamknięcie\" (save, change, task, journal, open, day, timer, route)"_s),
+                        u"zle:2: brulion.on: unknown event \"zamknięcie\" (save, change, task, journal, open, day, timer, route)"_s),
                 qPrintable(bad.error));
-        bad = engine->load(ext(u"zle"_s, u"b.on(\"save\", 42)"_s));
-        QVERIFY2(bad.error.contains(u"b.on: argument 2 must be a function"_s), qPrintable(bad.error));
+        bad = engine->load(ext(u"zle"_s, u"brulion.on(\"save\", 42)"_s));
+        QVERIFY2(bad.error.contains(u"brulion.on: argument 2 must be a function"_s), qPrintable(bad.error));
     }
 
     void evaluate()
@@ -967,7 +967,7 @@ private Q_SLOTS:
         QCOMPARE(engine->evaluate(u"*console*"_s, u"licznik"_s, u"console"_s).value.toInt(), 42);
         QVERIFY(engine->evaluate(u"*console*"_s, u"print(\"zażółć\", licznik)"_s, u"console"_s).ok());
         QCOMPARE(host.logs.last(), u"*console*: zażółć\t42"_s);
-        QCOMPARE(engine->evaluate(u"*console*"_s, u"b.today()"_s, u"console"_s).value.toString(), u"2026-11-11"_s);
+        QCOMPARE(engine->evaluate(u"*console*"_s, u"brulion.today()"_s, u"console"_s).value.toString(), u"2026-11-11"_s);
         // Errors and syntax errors name the code's lines.
         r = engine->evaluate(u"*console*"_s, u"\n\nerror(\"nie\")"_s, u"Strona"_s);
         QCOMPARE(r.status, Status::Error);
@@ -984,7 +984,7 @@ private Q_SLOTS:
         QVERIFY(!engine->evaluate(u"*console*"_s, u"sekret"_s, u"console"_s).value.isValid());
         QCOMPARE(engine->evaluate(u"inne"_s, u"sekret"_s, u"x"_s).value.toInt(), 7);
         // A question waits like a command's.
-        r = engine->evaluate(u"*console*"_s, u"b.ask(\"Imię?\")"_s, u"console"_s);
+        r = engine->evaluate(u"*console*"_s, u"brulion.ask(\"Imię?\")"_s, u"console"_s);
         QCOMPARE(r.status, Status::Suspended);
         r = engine->resume(u"Ala"_s);
         QCOMPARE(r.value.toString(), u"Ala"_s);
@@ -992,16 +992,16 @@ private Q_SLOTS:
 
     void aiWaitsForTheHost()
     {
-        // b.ai needs the permission "ai"; it suspends the call with the request, the host resumes
-        // it with {text} (b.ai returns the text) or {error} (an error at the script's line).
+        // brulion.ai needs the permission "ai"; it suspends the call with the request, the host resumes
+        // it with {text} (brulion.ai returns the text) or {error} (an error at the script's line).
         Extension e = ext(u"asystent"_s, uR"lua(
-            b.command("zapytaj", function(ctx)
-                local text, reply = b.ai({ prompt = "Streść: " .. ctx.page, system = "Krótko.", maxTokens = 300 })
+            brulion.command("zapytaj", function(ctx)
+                local text, reply = brulion.ai({ prompt = "Streść: " .. ctx.page, system = "Krótko.", maxTokens = 300 })
                 return text .. " (" .. reply.model .. ")"
             end)
-            b.command("krotko", function() return b.ai("Ile to 2 + 2?") end)
-            b.command("blad", function()
-                return b.ai("x")
+            brulion.command("krotko", function() return brulion.ai("Ile to 2 + 2?") end)
+            brulion.command("blad", function()
+                return brulion.ai("x")
             end)
         )lua"_s);
         e.permissions = {u"ai"_s};
@@ -1021,7 +1021,7 @@ private Q_SLOTS:
         QVERIFY(second.call != r.call);
         QCOMPARE(second.value.toMap().value(u"request"_s).toMap().value(u"prompt"_s).toString(), u"Ile to 2 + 2?"_s);
         QCOMPARE(engine->waitingCalls(), (QList<int>{r.call, second.call}));
-        LOAD_OK(ext(u"inne"_s, u"b.command(\"x\", function() return 7 end)"_s));
+        LOAD_OK(ext(u"inne"_s, u"brulion.command(\"x\", function() return 7 end)"_s));
         QCOMPARE(engine->runCommand(u"inne"_s, u"x"_s, {}).value.toInt(), 7);
         // Answered in any order.
         Result done = engine->resume(second.call, QVariantMap{{u"text"_s, u"4"_s}, {u"model"_s, u"m"_s}});
@@ -1037,39 +1037,39 @@ private Q_SLOTS:
         QCOMPARE(r.status, Status::Suspended);
         done = engine->resume(r.call, QVariantMap{{u"error"_s, u"invalid API key"_s}});
         QCOMPARE(done.status, Status::Error);
-        QVERIFY2(done.error.startsWith(u"asystent:8: b.ai: invalid API key"_s), qPrintable(done.error));
+        QVERIFY2(done.error.startsWith(u"asystent:8: brulion.ai: invalid API key"_s), qPrintable(done.error));
         // Loading the extension again drops its waiting calls.
         r = engine->runCommand(u"asystent"_s, u"krotko"_s, {});
         QCOMPARE(r.status, Status::Suspended);
         LOAD_OK(e);
         QVERIFY(engine->waitingCalls().isEmpty());
         // Without the permission: refused at once.
-        LOAD_OK(ext(u"bez"_s, u"b.command(\"x\", function() return b.ai(\"hej\") end)"_s));
+        LOAD_OK(ext(u"bez"_s, u"brulion.command(\"x\", function() return brulion.ai(\"hej\") end)"_s));
         const Result denied = engine->runCommand(u"bez"_s, u"x"_s, {});
         QCOMPARE(denied.status, Status::Error);
-        QVERIFY2(denied.error.contains(u"b.ai: permission denied: ai"_s), qPrintable(denied.error));
+        QVERIFY2(denied.error.contains(u"brulion.ai: permission denied: ai"_s), qPrintable(denied.error));
         // Not from a coroutine of the script; not with a function as the request.
         LOAD_OK(e);
-        QVERIFY(engine->evaluate(u"asystent"_s, u"coroutine.wrap(function() return b.ai(\"x\") end)()"_s, u"t"_s)
+        QVERIFY(engine->evaluate(u"asystent"_s, u"coroutine.wrap(function() return brulion.ai(\"x\") end)()"_s, u"t"_s)
                         .error.contains(u"cannot wait for an answer here"_s));
-        QVERIFY(engine->evaluate(u"asystent"_s, u"b.ai(print)"_s, u"t"_s).error.contains(u"argument 1 must be"_s));
+        QVERIFY(engine->evaluate(u"asystent"_s, u"brulion.ai(print)"_s, u"t"_s).error.contains(u"argument 1 must be"_s));
     }
 
     void searchAndQuery()
     {
-        // b.search and b.query: the host's full-text search and its query language, no permission
-        // needed (reading, as b.read).
+        // brulion.search and brulion.query: the host's full-text search and its query language, no permission
+        // needed (reading, as brulion.read).
         host.pagesByName.insert(u"Dom"_s, u"- [ ] Zapłacić czynsz 📅 2026-11-13\n- Żółw w ogrodzie"_s);
         LOAD_OK(ext(u"szukaj"_s, uR"lua(
-            b.command("s", function()
-                local hits = b.search("Żółw", 5)
+            brulion.command("s", function()
+                local hits = brulion.search("Żółw", 5)
                 return #hits .. " " .. hits[1].page .. ":" .. hits[1].line .. " " .. hits[1].ref
             end)
-            b.command("q", function()
-                local r = b.query("type:tasks status:todo")
+            brulion.command("q", function()
+                local r = brulion.query("type:tasks status:todo")
                 return r.total .. " " .. r.items[1].text .. " " .. r.items[1].due .. " " .. r.limit
             end)
-            b.command("zla", function() return b.query("zła") end)
+            brulion.command("zla", function() return brulion.query("zła") end)
         )lua"_s,
                     false));
         QCOMPARE(engine->runCommand(u"szukaj"_s, u"s"_s, {}).value.toString(), u"1 Dom:2 Dom.md#L2@0"_s);
@@ -1078,29 +1078,29 @@ private Q_SLOTS:
         QCOMPARE(host.queried, QStringList{u"type:tasks status:todo"_s});
         const Result bad = engine->runCommand(u"szukaj"_s, u"zla"_s, {});
         QCOMPARE(bad.status, Status::Error);
-        QVERIFY2(bad.error.contains(u"b.query: unknown filter"_s), qPrintable(bad.error));
-        QVERIFY(engine->evaluate(u"szukaj"_s, u"b.search(5)"_s, u"t"_s)
+        QVERIFY2(bad.error.contains(u"brulion.query: unknown filter"_s), qPrintable(bad.error));
+        QVERIFY(engine->evaluate(u"szukaj"_s, u"brulion.search(5)"_s, u"t"_s)
                         .error.contains(u"argument 1 must be a string"_s));
-        QVERIFY(engine->evaluate(u"szukaj"_s, u"b.query(\"x\", \"dużo\")"_s, u"t"_s)
+        QVERIFY(engine->evaluate(u"szukaj"_s, u"brulion.query(\"x\", \"dużo\")"_s, u"t"_s)
                         .error.contains(u"argument 2 must be a number"_s));
     }
 
     void aiWithTools()
     {
-        // An agent's loop in a script: b.ai offers tools; a reply's toolCalls are run and their
+        // An agent's loop in a script: brulion.ai offers tools; a reply's toolCalls are run and their
         // results sent with the turn back as it came (raw), until an answer without calls.
         Extension e = ext(u"agent"_s, uR"lua(
             local tools = {{ name = "search_notes", description = "Szuka.",
                              input = { type = "object", properties = { query = { type = "string" } }, required = { "query" } } }}
-            b.command("ask", function()
+            brulion.command("ask", function()
                 local messages = {{ role = "user", content = "Co o żółwiach?" }}
                 for round = 1, 4 do
-                    local text, reply = b.ai({ messages = messages, tools = tools })
+                    local text, reply = brulion.ai({ messages = messages, tools = tools })
                     table.insert(messages, { role = "assistant", raw = reply.raw })
                     if not reply.toolCalls then return text end
                     local results = {}
                     for _, call in reply.toolCalls do
-                        local hits = b.search(call.input.query)
+                        local hits = brulion.search(call.input.query)
                         table.insert(results, { id = call.id, content = #hits .. " trafień" })
                     end
                     table.insert(messages, { role = "user", results = results })
@@ -1144,9 +1144,9 @@ private Q_SLOTS:
     void viewMetaAndNames()
     {
         Extension e = ext(u"licznik-slow"_s, uR"lua(
-            b.view("projekty", function() return b.ui.text("x") end, nil, { label = "Projekty", icon = "folder" })
-            b.view("bez", function() return b.ui.text("y") end)
-            b.command("blad", function() local t = nil; return t.pole end)
+            brulion.view("projekty", function() return brulion.ui.text("x") end, nil, { label = "Projekty", icon = "folder" })
+            brulion.view("bez", function() return brulion.ui.text("y") end)
+            brulion.command("blad", function() local t = nil; return t.pole end)
         )lua"_s);
         e.name = u"Licznik słów"_s;
         LOAD_OK(e);
@@ -1160,13 +1160,13 @@ private Q_SLOTS:
         const Result r = engine->runCommand(u"licznik-slow"_s, u"blad"_s, {});
         QVERIFY2(r.error.startsWith(u"Licznik słów:4: attempt to index nil"_s), qPrintable(r.error));
         QVERIFY(engine->isLoaded(u"licznik-slow"_s));
-        const Result bad = engine->load(ext(u"z"_s, u"b.view(\"v\", function() end, nil, 5)"_s));
-        QVERIFY2(bad.error.contains(u"b.view: argument 4 must be a table"_s), qPrintable(bad.error));
+        const Result bad = engine->load(ext(u"z"_s, u"brulion.view(\"v\", function() end, nil, 5)"_s));
+        QVERIFY2(bad.error.contains(u"brulion.view: argument 4 must be a table"_s), qPrintable(bad.error));
     }
 
     void restartAndStop()
     {
-        LOAD_OK(ext(u"x"_s, u"b.command(\"y\", function() return 1 end)"_s));
+        LOAD_OK(ext(u"x"_s, u"brulion.command(\"y\", function() return 1 end)"_s));
         engine->stop();
         QVERIFY(!engine->isStarted());
         QCOMPARE(engine->runCommand(u"x"_s, u"y"_s, {}).status, Status::Error);

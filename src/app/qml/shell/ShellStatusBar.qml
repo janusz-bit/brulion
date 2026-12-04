@@ -9,7 +9,7 @@ import Brulion
 // failed, grey: only on this device) and its words, a click opens the sync center —, Vim's mode or
 // command line while the view's editor has Vim's keys (ShellRouteView.viewStatusVim); on the right
 // what the view reports (ShellRouteView.viewStatusPosition / viewStatusText: the edited block, the
-// word count), the extensions' texts (b.app.contribute("statusbar", …): an icon, the label in its
+// word count), the extensions' texts (brulion.app.contribute("statusbar", …): an icon, the label in its
 // tone; one that does something is a button — hover, focus ring, Enter / Space, a click runs it:
 // docs/UI.md "Extension items in the UI") and the command palette's key. Only what there is: an
 // empty part leaves no gap. With Atrament's views on (Settings → Editor, AppSettings.viewsAtrament,

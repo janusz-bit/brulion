@@ -1,6 +1,6 @@
 #pragma once
 // Macros of extensions as the app shows them (docs/EXTENSIONS.md "Macros"): what a macro's value
-// becomes in the text (macroViewFrom: a text, a number, b.ui.text / b.ui.link nodes or a list of
+// becomes in the text (macroViewFrom: a text, a number, brulion.ui.text / brulion.ui.link nodes or a list of
 // them — bounded, never HTML), and the cache of computed macros (MacroCache): each value with what
 // its call read of the notebook (Engine's Reads), stale when one of those notes changes, its
 // extension loads again or switches off — shown as it was until its new value is there. GUI-free:
@@ -33,9 +33,9 @@ inline constexpr int MacroTimeoutMs = 250;     ///< per call
 inline constexpr int MaxMacrosPerPage = 200;   ///< distinct macros a note computes; the rest say "too many"
 inline constexpr int MacroBudgetMs = 2000;     ///< macro calls per page and round of changes, all together
 
-/// What a macro's value shows: a text, a number (as b.formatNumber writes it: `comma` in a
-/// Polish notebook), a boolean, b.ui.text (muted, tone), b.ui.link (page, label), b.ui.heading
-/// (bold), or a list or b.ui.row of those; nil shows nothing. Anything else — a table of
+/// What a macro's value shows: a text, a number (as brulion.formatNumber writes it: `comma` in a
+/// Polish notebook), a boolean, brulion.ui.text (muted, tone), brulion.ui.link (page, label), brulion.ui.heading
+/// (bold), or a list or brulion.ui.row of those; nil shows nothing. Anything else — a table of
 /// another kind, a node of another kind — is an Error view with `error` saying so. Line breaks
 /// are blanks; at most MaxMacroPieces pieces and MaxMacroCharacters characters.
 markdown::MacroView macroViewFrom(const QVariant &value, bool comma, QString *error = nullptr);

@@ -60,7 +60,7 @@ struct ExportInput {
     /// Brulion on <now>"). Publishing gives one without the time, so that a page that did not
     /// change stays the same bytes.
     QString footer;
-    /// Extensions' styles of blocks by tag (b.app.tagStyle; docs/EXTENSIONS.md "Styles of blocks
+    /// Extensions' styles of blocks by tag (brulion.app.tagStyle; docs/EXTENSIONS.md "Styles of blocks
     /// by tag"): "html-site", "html-single", "pdf" and "docx" tint the blocks as the editor does
     /// (a light background, a bar at the left edge in HTML; the paper documents the background).
     /// Empty: no tints.

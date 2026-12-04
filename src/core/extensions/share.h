@@ -1,7 +1,7 @@
 #pragma once
 // Extensions shared between notebooks (docs/EXTENSIONS.md "Sharing between notebooks"): an
 // extension page is copied into another notebook at the same path — with the extension pages its
-// code requires (b.require with a page's name written out), so that it runs there as here. The
+// code requires (brulion.require with a page's name written out), so that it runs there as here. The
 // copy is a page of that notebook from then on: synced, edited and versioned with it. Settings →
 // Extensions → "Copy to another notebook" (the app approves the copy there for this device: the
 // user chose to run that code) and `brulion-cli extension copy` (which approves nothing).
@@ -26,7 +26,7 @@ class VaultIndex;
 
 namespace brulion::extensions {
 
-/// The pages `code` requires with a literal name: b.require("Wspólne") and b.require 'Wspólne'
+/// The pages `code` requires with a literal name: brulion.require("Wspólne") and brulion.require 'Wspólne'
 /// (a name computed at run time is not found), each once, in order.
 QStringList requiredNames(const QString &code);
 

@@ -1,5 +1,5 @@
 #pragma once
-// AiAsk — one question to the AI of the user's settings (b.ai's model: Settings → Extensions → AI),
+// AiAsk — one question to the AI of the user's settings (brulion.ai's model: Settings → AI),
 // answered as text: what the app asks the AI for by itself outside a conversation — Code mode's
 // commit message written from the changes and a pull request's title and description written from
 // the branch (CodeView hands the questions of GitChangesPanel's commit and pull request dialogs to it,

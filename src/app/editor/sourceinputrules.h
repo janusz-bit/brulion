@@ -1,4 +1,4 @@
-// SourceInputRules — extensions' input rules (b.app.inputRule, docs/UI.md "Input rules") in source
+// SourceInputRules — extensions' input rules (brulion.app.inputRule, docs/UI.md "Input rules") in source
 // mode's TextEdit (SourceEditor.qml; QML type `SourceInputRules` of the module Brulion, registered
 // in editorforeign.h).
 //

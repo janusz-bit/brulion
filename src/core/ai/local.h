@@ -1,5 +1,5 @@
 #pragma once
-// A model on the device itself (the provider "local", docs/EXTENSIONS.md "AI"): the same b.ai
+// A model on the device itself (the provider "local", docs/EXTENSIONS.md "AI"): the same brulion.ai
 // requests answered by a small model that runs inside the app — no key, no server, no network once
 // its file is downloaded. This header is the part without a model runner, built and tested
 // everywhere: which models there are (their files, sizes, licenses), how a request is written for
@@ -79,13 +79,13 @@ struct LocalModel {
     /// gets is taken as one of the effort "low".
     bool thinks = true;
     /// Trained on the built-in assistant's own work — its tools and instructions as they are
-    /// (docs/FINETUNE.md): b.aiModel() says so, and the assistant gives it exactly those.
+    /// (docs/FINETUNE.md): brulion.aiModel() says so, and the assistant gives it exactly those.
     bool trained = false;
-    /// A GGUF file of the user's own (Settings → Extensions → AI → Add a model file…: ai/ownmodels.h),
+    /// A GGUF file of the user's own (Settings → AI → Add a model file…: ai/ownmodels.h),
     /// not one the app downloads: `file.path` says where it is, and nothing about it is checked
     /// against a known checksum.
     bool own = false;
-    /// Its parameters (1.7e9; 0: not known) — what tells a small model (b.aiModel()'s `small`).
+    /// Its parameters (1.7e9; 0: not known) — what tells a small model (brulion.aiModel()'s `small`).
     qint64 parameters = 0;
     /// The most tokens it was trained to hold at once (its GGUF's context length; 0: not known):
     /// the app's context is never more than that.
@@ -121,13 +121,13 @@ const QList<LocalModel> &localModels();
 /// The model `id` names ("": the default); nullptr for an unknown one.
 const LocalModel *localModel(const QString &id);
 
-/// A model of at most this many parameters is a small one (b.aiModel()'s `small`: the assistant
+/// A model of at most this many parameters is a small one (brulion.aiModel()'s `small`: the assistant
 /// gives it fewer tools and shorter instructions). Without a count, a file of at most SmallBytes.
 inline constexpr qint64 SmallParameters = 4500000000LL;
 inline constexpr qint64 SmallBytes = 3LL * 1024 * 1024 * 1024;
 bool isSmall(const LocalModel &model);
 
-/// What b.aiModel() tells a script of the model that answers its requests on this device:
+/// What brulion.aiModel() tells a script of the model that answers its requests on this device:
 /// {provider, model, name, onDevice, small, trained, sees?, contextTokens?} — `model` the settings'
 /// (or the provider's default), `local` the model on the device it names (nullptr: none, or another
 /// provider). Nothing secret: no key, no address.

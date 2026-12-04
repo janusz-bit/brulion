@@ -125,8 +125,8 @@ private Q_SLOTS:
                                      << u"keyword:@media property:max-width number:600px property:width function:calc number:1px"_s;
         QTest::newRow("gitignore") << u"gitignore"_s << u"# c\n!keep\nbuild/"_s << u"comment:# c / keyword:! / "_s;
         // Luau: core syntax's lexer, in this module's kinds.
-        QTest::newRow("luau") << u"luau"_s << u"local x = b.command(\"a\") -- c"_s
-                              << u"keyword:local builtin:b function:command string:\"a\" comment:-- c"_s;
+        QTest::newRow("luau") << u"luau"_s << u"local x = brulion.command(\"a\") -- c"_s
+                              << u"keyword:local builtin:brulion function:command string:\"a\" comment:-- c"_s;
         QTest::newRow("luau long string") << u"lua"_s << u"local s = [[a\nb]] .. 1"_s
                                           << u"keyword:local string:[[a / string:b]] number:1"_s;
         // Unknown languages and plain text: no spans.

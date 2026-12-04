@@ -55,7 +55,7 @@ internal object Actions {
  * notebook [vault] (its id in Brulion; empty when armed by an older version). [provisional] marks a
  * reminder a widget's quick add armed with the app closed ([QuickAdd]; a negative id): the app's
  * next set has the line it wrote, so `scheduleReminders` drops it rather than keeping it. [timer]
- * marks the end of an extension's timer (`b.timer`: the gym's rest), armed by [TimerAlarms] apart
+ * marks the end of an extension's timer (`brulion.timer`: the gym's rest), armed by [TimerAlarms] apart
  * from the reminders: its notification has no "Snooze" and no "Done".
  */
 internal data class Reminder(

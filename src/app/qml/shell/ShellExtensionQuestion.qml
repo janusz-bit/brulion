@@ -5,8 +5,8 @@ import QtQml.Models
 import Brulion
 
 // ShellExtensionQuestion — the question an extension's command or action waits on
-// (Workspace.extensions, docs/EXTENSIONS.md "Questions"): b.ask a line of text, b.choose one of a
-// list, b.form labelled fields — numbers with steppers (the gym's weight and reps) and text fields
+// (Workspace.extensions, docs/EXTENSIONS.md "Questions"): brulion.ask a line of text, brulion.choose one of a
+// list, brulion.form labelled fields — numbers with steppers (the gym's weight and reps) and text fields
 // (kind "text": a habit's name and schedule, with an example as the placeholder). Cancelling gives the extension ""
 // (ask) or nil (choose, form), and its command ends itself. A question that follows right after
 // (choose a plan, then a form) opens the dialog again. A question of the AI chat's turn
@@ -28,7 +28,7 @@ BDialog {
         dialog.extensions.answerChoice(option)
     }
 
-    /// The question's first line is the title; the lines after it (b.choose's preview of a change
+    /// The question's first line is the title; the lines after it (brulion.choose's preview of a change
     /// the AI assistant wants to make, say) show under it, as plain text: they quote notes.
     readonly property string questionText: extensions.questionTitle
     readonly property int titleEnd: Js.indexOf(questionText, "\n")

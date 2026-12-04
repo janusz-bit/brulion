@@ -48,9 +48,9 @@ public:
         bool updateIndex = false;
         int maxBlocks = 20000; ///< blocks() returns at most this many (each with its subtree)
         bool dryRun = false; ///< write nothing: dryWrites() has what would have been written
-        /// b.require: whether this device lets the extension page `path` with the code `hash` run
+        /// brulion.require: whether this device lets the extension page `path` with the code `hash` run
         /// — "" when it does, else why not ("waits for approval on this device"). Unset: every
-        /// extension page may (a sandbox: `brulion-cli extension …`, b.checkExtension).
+        /// extension page may (a sandbox: `brulion-cli extension …`, brulion.checkExtension).
         std::function<QString(const QString &path, const QString &hash)> moduleAllowed;
     };
 
@@ -66,33 +66,33 @@ public:
     NotebookHost(Vault &vault, VaultIndex &index, Options options);
 
     std::function<void(const QString &extension, int seconds, const QString &label)> onTimer;
-    /// b.timer with its message, b.stopTimer (a spec with 0 seconds); unset: onTimer.
+    /// brulion.timer with its message, brulion.stopTimer (a spec with 0 seconds); unset: onTimer.
     std::function<void(const QString &extension, const TimerSpec &spec)> onExtensionTimer;
-    /// b.notify (Host::notify): "" when shown, else why not. Unset: "not available here".
+    /// brulion.notify (Host::notify): "" when shown, else why not. Unset: "not available here".
     std::function<QString(const QString &extension, const NotifySpec &spec)> onNotify;
     std::function<void(const QString &extension, const QString &message)> onLog;
     std::function<void(const QString &extension, const QString &text)> onStatus;
     /// Called after every write the host made (the path written).
     std::function<void(const QString &extension, const QString &path)> onWritten;
-    /// Called after b.setSetting stored (or removed) a value of `extension`'s (never in a dry run):
+    /// Called after brulion.setSetting stored (or removed) a value of `extension`'s (never in a dry run):
     /// what follows from its settings is out of date (the app's macros of it).
     std::function<void(const QString &extension)> onSettingChanged;
-    /// b.app's operations (Host::app): the app answers them. Unset: a dry run answers the ones
+    /// brulion.app's operations (Host::app): the app answers them. Unset: a dry run answers the ones
     /// that read with a state of no app ({view = "", platform = "cli"}, no commands, of the settings
-    /// the notebook's own from its config — b.app.get("journalsFolder") — and no device's) and notes
+    /// the notebook's own from its config — brulion.app.get("journalsFolder") — and no device's) and notes
     /// the ones that change it (dryApp()); a host that is no dry run says the app is not there.
     std::function<QVariant(const QString &extension, const QString &operation, const QVariantMap &args, QString *error)>
             onApp;
     /// The theme or the UI items of an extension changed (Host::appChanged).
     std::function<void(const QString &extension)> onAppChanged;
-    /// b.aiModel (Host::aiModel): the model the app's b.ai asks. Unset: {} (b.aiModel() is nil).
+    /// brulion.aiModel (Host::aiModel): the model the app's brulion.ai asks. Unset: {} (brulion.aiModel() is nil).
     std::function<QVariantMap()> onAiModel;
 
     void setLanguages(const QString &language, const QString &uiLanguage);
     /// The pages a dry run would have written, in the order first written.
     QList<DryWrite> dryWrites() const { return m_dryWrites; }
     /// What a dry run's calls asked of the app that would change it, in order: [{extension,
-    /// operation, …args}] (b.app.navigate, b.app.set …).
+    /// operation, …args}] (brulion.app.navigate, brulion.app.set …).
     QVariantList dryApp() const { return m_dryApp; }
     /// The note a page name ([[link]] target) names, or "".
     VaultPath pathOf(const QString &page) const;
@@ -139,7 +139,7 @@ public:
     void startTimer(const QString &extension, const TimerSpec &spec) override;
     void stopTimer(const QString &extension) override;
     QString notify(const QString &extension, const NotifySpec &spec) override;
-    /// The extension page `name` as b.require takes it (Options::moduleAllowed decides whether).
+    /// The extension page `name` as brulion.require takes it (Options::moduleAllowed decides whether).
     ModuleSource module(const QString &requester, const QString &name) override;
     /// The extension's settings on this device: the notebook's device state (LocalStore
     /// `extensions/settings/<id>`, settingsStoreKey()); a dry run keeps its changes to itself.
@@ -165,7 +165,7 @@ private:
     VaultIndex &m_index;
     Options m_options;
     QList<DryWrite> m_dryWrites;
-    QHash<QString, VaultPath> m_dryPages; // a dry run's new pages by the name b.write was given
+    QHash<QString, VaultPath> m_dryPages; // a dry run's new pages by the name brulion.write was given
     QHash<QString, QVariantMap> m_drySettings; // a dry run's settings by extension
     QVariantList m_dryApp;                     // a dry run's changes of the app (dryApp())
     qint64 m_writes = 0; // writes made (revision(): the index may follow them later)

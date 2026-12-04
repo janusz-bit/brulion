@@ -4,10 +4,10 @@
 // Workspace's vault and index; the built-in extensions the settings switch on (the gym) and the
 // extensions written in the notebook (pages tagged #rozszerzenie, pageextension.h) — each page's
 // code approved per device (a hash in the vault's LocalStore) and loaded again whenever its page
-// changes; their palette commands, views and hooks (b.on "save" / "change"); the question a
-// command or an action waits on (b.ask / b.choose / b.form, shown by ShellExtensionQuestion.qml);
+// changes; their palette commands, views and hooks (brulion.on "save" / "change"); the question a
+// command or an action waits on (brulion.ask / brulion.choose / brulion.form, shown by ShellExtensionQuestion.qml);
 // the Luau console (evaluate(), "Run Luau block"); messages (toasts) and the rest timer
-// (b.timer: a countdown in the app and a notification when it ends — armed on the platform when it
+// (brulion.timer: a countdown in the app and a notification when it ends — armed on the platform when it
 // starts, so it comes with the app closed where the platform can: Android's alarms).
 //
 //   extensions->runCommand(u"silownia"_s, u"start"_s);                 // the palette
@@ -19,14 +19,14 @@
 // The AI chat (WorkspaceChats): runChat() runs the conversation's partner — the assistant's command
 // "chat", or an extension's chat command (meta.chat, chatPartners()) — with a conversation's
 // messages; its value arrives as chatAnswered(), an error or a missing partner as chatFailed(),
-// what it says it does (b.status) as chatStatus(). Several conversations' turns may wait at once,
+// what it says it does (brulion.status) as chatStatus(). Several conversations' turns may wait at once,
 // each its own call. Their questions (a change to confirm) are the usual question, with
 // questionChat naming the conversation, so the chat shows it in the conversation instead of the
 // dialog; a turn's question while another one is shown waits behind it (chatQuestion() of its
 // conversation shows it there all the same, answerChat() answers it) — a chat's question is never
 // cancelled by another one, and a command's question that comes meanwhile is shown first.
 //
-// sendAi(): the app's own requests to the model of b.ai (the editor's writing assistant), with
+// sendAi(): the app's own requests to the model of brulion.ai (the editor's writing assistant), with
 // the same settings, client and count of requests on their way.
 //
 // The Workspace tells it about the notebook: indexReady() (scan every page once), notesChanged()
@@ -86,7 +86,7 @@ struct FileEntry;
 
 namespace brulion::shell {
 
-/// The fields of a b.form question (roles key, label, kind — "number" | "text" —, value, step, unit,
+/// The fields of a brulion.form question (roles key, label, kind — "number" | "text" —, value, step, unit,
 /// text — a text field's —, display — a number as shown —, placeholder — a text field's example).
 class ExtensionFormModel : public QAbstractListModel {
     Q_OBJECT
@@ -165,17 +165,17 @@ class WorkspaceExtensions : public QObject {
     Q_PROPERTY(int revision READ revision NOTIFY revisionChanged FINAL)
     /// Extension pages waiting for approval on this device.
     Q_PROPERTY(int waitingApproval READ waitingApproval NOTIFY revisionChanged FINAL)
-    /// b.ai requests on their way (the console shows that it waits).
+    /// brulion.ai requests on their way (the console shows that it waits).
     Q_PROPERTY(int aiPending READ aiPending NOTIFY aiPendingChanged FINAL)
     /// The conversation (its path) whose turn asks the waiting question, "" for any other's.
     Q_PROPERTY(QString questionChat READ questionChat NOTIFY questionChanged FINAL)
-    /// The extensions' timers running (b.timer): [{extension, title, label, remaining, total,
+    /// The extensions' timers running (brulion.timer): [{extension, title, label, remaining, total,
     /// text}], the one ending first first — the app's banner shows them (the gym's in its view).
     Q_PROPERTY(QVariantList timers READ timers NOTIFY timersChanged FINAL)
     /// Changes when a turn's question waits behind another one or stops waiting.
     Q_PROPERTY(int chatQuestionSerial READ chatQuestionSerial NOTIFY chatQuestionsChanged FINAL)
-    /// Counts the changes of the extensions' UI items and theme overrides (b.app.contribute,
-    /// b.app.theme): bindings that call contributions() read it to follow them.
+    /// Counts the changes of the extensions' UI items and theme overrides (brulion.app.contribute,
+    /// brulion.app.theme): bindings that call contributions() read it to follow them.
     Q_PROPERTY(int appRevision READ appRevision NOTIFY appRevisionChanged FINAL)
 
 public:
@@ -198,14 +198,14 @@ public:
     /// The id of the notification of the timer of `extension` in this notebook
     /// ("brulion-timer:<notebook>:<extension>").
     QString timerNotificationId(const QString &extension) const;
-    /// The model b.ai asks on this device (AppSettings: provider, key, model, address).
+    /// The model brulion.ai asks on this device (AppSettings: provider, key, model, address).
     void setAi(const ai::Settings &settings);
     /// What answers the provider "local" (the app's LocalAi; not owned, nullptr: none).
     void setLocalAi(ai::LocalBackend *backend);
     ai::LocalBackend *localAi() const { return m_localAi; }
-    /// Loads the pictures a request names (b.ai's `images`): Workspace's, from the notebook.
+    /// Loads the pictures a request names (brulion.ai's `images`): Workspace's, from the notebook.
     void setAiPictures(ai::ImageLoader loader);
-    /// What shows the views' pictures (b.ui.pictures; ExtensionViewModel): the notebook's by
+    /// What shows the views' pictures (brulion.ui.pictures; ExtensionViewModel): the notebook's by
     /// EditorHost::assetUrl(), those from the internet as notes show them (webPicture(),
     /// loadWebPicture(), webPictureChanged()) — the Workspace; nullptr (tests): none is shown.
     void setPictureHost(EditorHost *host) { m_pictureHost = host; }
@@ -216,9 +216,9 @@ public:
     int aiPending() const { return m_aiPending; }
     /// Asks the model "Say OK." with the settings as they are: the answer or the error as a message.
     Q_INVOKABLE void testAi();
-    /// The model b.ai asks, as set.
+    /// The model brulion.ai asks, as set.
     const ai::Settings &aiSettings() const { return m_aiSettings; }
-    /// A request of the app itself to that model (the editor's writing assistant): sent as b.ai's
+    /// A request of the app itself to that model (the editor's writing assistant): sent as brulion.ai's
     /// are (the device's model, the network's provider), counted in aiPending until it ends;
     /// `done` once, from the event loop. Stop it with the Pending.
     ai::Pending sendAi(const ai::Request &request, std::function<void(const ai::Reply &)> done,
@@ -305,12 +305,13 @@ public:
     Q_INVOKABLE bool restoreBuiltin(const QString &builtin);
     /// A fresh VM, every extension loaded again ("Reload extensions").
     Q_INVOKABLE void reloadAll();
-    /// The label of a view (b.view's meta.label), else its name.
+    /// The label of a view (brulion.view's meta.label), else its name.
     Q_INVOKABLE QString viewTitle(const QString &extension, const QString &view) const;
 
-    // ---- an extension's own settings (b.settings; Settings → Extensions → its Settings) ----------
+    // ---- an extension's own settings (brulion.settings; Settings → Extensions → its Settings) ----------
     /// The settings `extension` declared, each with every key (key, label, kind, description, step,
-    /// unit, options, placeholder) and its value on this device as currentText, currentNumber,
+    /// unit, options, placeholder, multiline, secret, hasMin, min, hasMax, max; a button's command,
+    /// buttonText, icon and tone) and its value on this device as currentText, currentNumber,
     /// currentOn and display (a number as shown).
     Q_INVOKABLE QVariantList settingsOf(const QString &extension) const;
     /// How many settings `extension` declared (0: none, or it does not run).
@@ -414,25 +415,25 @@ public:
     int restTotal() const { return m_restTotal; }
     QString restLabel() const { return m_restLabel; }
     QString restText() const;
-    /// The gym's timer (silownia's b.timer: GymView's banner).
+    /// The gym's timer (silownia's brulion.timer: GymView's banner).
     Q_INVOKABLE void startRest(int seconds, const QString &label);
     Q_INVOKABLE void stopRest();
     QVariantList timers() const;
     /// Ends the timer of `extension` without a word (the banner's ×).
     Q_INVOKABLE void stopTimer(const QString &extension);
-    /// What shows b.notify's notifications (docs/EXTENSIONS.md "Notifications"): called with the
+    /// What shows brulion.notify's notifications (docs/EXTENSIONS.md "Notifications"): called with the
     /// extension's id and its title as the user knows it (title()), the notification's title ("" =
     /// none given), text and page ("" = none); answers "" when it showed it, else why not in a few
-    /// English words ("turned off", "too many: at most 10 an hour") — b.notify's second value. The
-    /// app's notification center sets it; unset, b.notify says "not available here".
+    /// English words ("turned off", "too many: at most 10 an hour") — brulion.notify's second value. The
+    /// app's notification center sets it; unset, brulion.notify says "not available here".
     using NotifyHandler = std::function<QString(const QString &extensionId, const QString &extensionTitle,
                                                 const QString &title, const QString &text, const QString &page)>;
     void setNotifyHandler(NotifyHandler handler) { m_notifyHandler = std::move(handler); }
 
-    // ---- the app (b.app; appscripting.h, docs/EXTENSIONS.md "The app (`b.app`)") ---------------
+    // ---- the app (brulion.app; appscripting.h, docs/EXTENSIONS.md "The app (`brulion.app`)") ---------------
     using AppHandler = std::function<QVariant(const QString &extension, const QString &operation,
                                               const QVariantMap &args, QString *error)>;
-    /// What answers b.app's operations (AppController: AppScripting::call); unset, b.app says the
+    /// What answers brulion.app's operations (AppController: AppScripting::call); unset, brulion.app says the
     /// app is not there.
     void setAppHandler(AppHandler handler) { m_appHandler = std::move(handler); }
     int appRevision() const { return m_appRevision; }
@@ -457,7 +458,7 @@ public:
     QList<extensions::InputRule> inputRules() const;
     QList<extensions::TagStyle> tagStyles() const;
     /// The route the shell shows for `route` (docs/EXTENSIONS.md "Built-in views replaced"): the
-    /// extension's view where one replaced the route's built-in view (b.app.replaceView; core's
+    /// extension's view where one replaced the route's built-in view (brulion.app.replaceView; core's
     /// replacedRoute()), else `route` — also when it asks for the built-in (`builtin = true`).
     /// viewReplacementsChanged() when what it gives changes.
     Q_INVOKABLE QVariantMap shownRoute(const QVariantMap &route) const;
@@ -481,7 +482,7 @@ public:
     QString liveOwner(const QString &extension) const;
     /// The console's evaluation for a client: `code` in the console's environment (or the
     /// extension `extension`'s), its value as plain data, what it printed: {ok, value?, printed,
-    /// error?, line?}. Waits for nothing (a question or b.ai there is an error).
+    /// error?, line?}. Waits for nothing (a question or brulion.ai there is an error).
     QVariantMap evaluateFor(const QString &code, const QString &extension = QString());
 
     // ---- macros, template variables, panels (workspacemacros.cpp; docs/EXTENSIONS.md "Macros") ---
@@ -524,7 +525,7 @@ public:
     /// What a view drawn beside or in the note `path` gets of it (a ```view block's, a panel's):
     /// {page, path, date (a daily note's)}.
     Q_INVOKABLE QVariantMap noteParams(const QString &path) const;
-    /// The views the extensions offer as sections of the side panel (b.view's meta.panel) beside
+    /// The views the extensions offer as sections of the side panel (brulion.view's meta.panel) beside
     /// a `kind` of note ("page" | "journal"), or of the pages panel ("sidebar"): rows {extension,
     /// view, title, icon}, by title.
     Q_INVOKABLE QVariantList panels(const QString &kind) const;
@@ -558,7 +559,7 @@ Q_SIGNALS:
     void chatAnswered(const QString &path, const QString &text);
     /// A turn of runChat() failed: why, for the user.
     void chatFailed(const QString &path, const QString &error);
-    /// What the conversation's turn does now (b.status; "" = nothing to say).
+    /// What the conversation's turn does now (brulion.status; "" = nothing to say).
     void chatStatus(const QString &path, const QString &text);
     /// What the model has written so far of its answer and its thoughts in the conversation's
     /// turn (each of its requests starts with ""), as it writes; `tokens` written in `writingMs`
@@ -640,7 +641,7 @@ private:
     /// A command's or an action's value: a text, or a table { message, tone, button } — a message.
     void showResult(const QVariant &value, const CallContext &ctx);
     void chatResult(const QString &path, const extensions::Result &result);
-    /// resume() of `call` with the conversation it belongs to known to b.status.
+    /// resume() of `call` with the conversation it belongs to known to brulion.status.
     extensions::Result resumeCall(int call, const QVariant &value);
     void dispatchAi(int call, const QVariantMap &request);
     void finishAi(int call, const QVariantMap &reply, quint64 generation);
@@ -731,7 +732,7 @@ private:
     };
     QList<WaitingQuestion> m_waitingQuestions;
     int m_chatQuestionSerial = 0;
-    // b.app (the app's handler, the revision of the UI items and themes, a route's hooks).
+    // brulion.app (the app's handler, the revision of the UI items and themes, a route's hooks).
     AppHandler m_appHandler;
     NotifyHandler m_notifyHandler; // setNotifyHandler()
     int m_appRevision = 0;
@@ -763,7 +764,7 @@ private:
     /// Before a command, an action or the console runs: an open question of a command goes
     /// unanswered (cancelled) — a chat's stays.
     void cancelCommandQuestion();
-    QString m_statusChat; // the conversation of the call running now (b.status goes there)
+    QString m_statusChat; // the conversation of the call running now (brulion.status goes there)
     bool m_reconcilePending = false; // pages changed while a question waited
     QStringList m_pendingPaths; // changed notes not looked at yet (processPages())
     QTimer m_pagesTimer;

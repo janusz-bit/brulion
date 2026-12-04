@@ -1155,7 +1155,7 @@ private Q_SLOTS:
         const Result r = act({{u"name"_s, name}, {u"page"_s, false}, {u"date"_s, date}, {u"state"_s, u"done"_s}});
         QVERIFY2(r.ok(), qPrintable(r.error));
         if (QTest::currentDataTag() == QByteArrayLiteral("a link with an alias")) {
-            // b.plain("[[Bieganie|Bieg]] rano") is "Bieg rano": the written line reads back so.
+            // brulion.plain("[[Bieganie|Bieg]] rano") is "Bieg rano": the written line reads back so.
             QCOMPARE(onDisk(path), "- notatka\r\n- [x] [[Bieganie|Bieg]] rano #nawyk ✅ 2026-11-03\r\n"_ba);
             return;
         }

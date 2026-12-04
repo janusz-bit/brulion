@@ -596,7 +596,7 @@ FocusScope {
                 // (Its file loaded only then: docs/PERFORMANCE.md "QML files loaded when first used".)
                 source: Qt.resolvedUrl("ShellUpdateBanner.qml")
             }
-            // The extensions' timers (b.timer): every view but the one that shows its own (the
+            // The extensions' timers (brulion.timer): every view but the one that shows its own (the
             // gym's rest in the Gym view).
             Loader {
                 id: timerBanner

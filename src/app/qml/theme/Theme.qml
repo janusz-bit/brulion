@@ -31,7 +31,7 @@ import Brulion
 // (today, the current tab, drop targets) — it never means "destructive": that is `danger*`,
 // red whatever the accent.
 //
-// Overrides (docs/EXTENSIONS.md "The app (`b.app`)": an extension's b.app.theme, an AI agent's live
+// Overrides (docs/EXTENSIONS.md "The app (`brulion.app`)": an extension's brulion.app.theme, an AI agent's live
 // theme, a theme page picked in Settings → Appearance): every token of the catalog (core
 // extensions/appapi.cpp themeTokens(): the colours below, radiusXs … radiusXl, focusRingWidth, the
 // spacing unit `space`, fontUi/fontSans/fontSerif/fontMono) can be replaced. The
@@ -402,7 +402,7 @@ QtObject {
     // Literata for note text (serif), JetBrains Mono for code, dates and meta text — the system's
     // when one did not load. A chosen family missing on this device (chosen elsewhere,
     // uninstalled) gives the default.
-    // The theme's overrides (b.app.theme: fontUi, fontSans, fontSerif, fontMono) win over these,
+    // The theme's overrides (brulion.app.theme: fontUi, fontSans, fontSerif, fontMono) win over these,
     // when installed (_pickFont).
     readonly property string _fontUiBase: uiFontFamily !== "" && DeviceInfo.hasFontFamily(uiFontFamily)
                                           ? uiFontFamily : DeviceInfo.defaultUiFamily

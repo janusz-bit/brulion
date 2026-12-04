@@ -413,7 +413,7 @@ bool AppScripting::setSetting(const QString &whoSet, const QString &key, const Q
     const QString live = isLive(whoSet) ? whoSet : (m_liveOwner ? m_liveOwner(whoSet) : QString());
     const auto apply = [this, spec, v] {
         if (!write(*spec, v))
-            qCWarning(lcApp, "b.app.set: %s was not written", qUtf8Printable(spec->key));
+            qCWarning(lcApp, "brulion.app.set: %s was not written", qUtf8Printable(spec->key));
     };
     if (spec->notebook) {
         // The notebook checks its own (a date format that names one file for every day, a time):
@@ -430,7 +430,7 @@ bool AppScripting::setSetting(const QString &whoSet, const QString &key, const Q
         ++m_liveRevision;
         Q_EMIT liveChanged();
     }
-    qCInfo(lcApp, "b.app.set %s by %s", qUtf8Printable(key), qUtf8Printable(whoSet));
+    qCInfo(lcApp, "brulion.app.set %s by %s", qUtf8Printable(key), qUtf8Printable(whoSet));
     return true;
 }
 

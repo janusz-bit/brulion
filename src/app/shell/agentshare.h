@@ -1,5 +1,5 @@
 #pragma once
-// AgentShare — "Share agents with the phone" (Settings → Extensions → AI agents; docs/UI.md "AI
+// AgentShare — "Share agents with the phone" (Settings → AI → AI agents; docs/UI.md "AI
 // agents (ACP)" → "Sharing them with the phone"; Workspace.chats.share): the AI agents set up on
 // this computer (Claude Code, Codex …) for the app on the user's other devices, with one switch.
 //

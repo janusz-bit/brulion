@@ -3,7 +3,7 @@
 // on a real notebook — a vault, its index and the NotebookHost, the user and the model played by
 // the test: it loads, its commands run (a chat partner's in a turn of a conversation), its views
 // draw and their actions work, its hooks fire —
-// and the references name every function of `b` and every hook event, in every language.
+// and the references name every function of `brulion` and every hook event, in every language.
 //
 // An example is code as an extension page has it (statements that register commands, views and
 // hooks) or as the Luau console takes it (an expression, statements with a question): both run.
@@ -69,7 +69,7 @@ const QHash<QString, QString> &sampleNotes()
             {u"journals/2026-11-10.md"_s,
              u"- Spotkanie z Anią ⏰ 2026-11-12 18:00\n- Pomysł na prezent #pomysł #idea\n"_s},
             {u"journals/2026-11-11.md"_s, u"- Poranny spacer nad rzeką\n- [ ] Kupić bilety 📅 2026-11-14\n"_s},
-            // The shared code the examples require (b.require), in both languages.
+            // The shared code the examples require (brulion.require), in both languages.
             {u"Extensions/Shared helpers.md"_s, kSharedHelpers.arg(u"extension"_s)},
             {u"Rozszerzenia/Wspólne funkcje.md"_s, kSharedHelpers.arg(u"rozszerzenie"_s)},
     };
@@ -241,8 +241,8 @@ class TestExtensionsDocs : public QObject {
         options.uiLanguage = language;
         options.updateIndex = true;
         m_host = std::make_unique<NotebookHost>(*m_vault, *m_index, options);
-        // b.app: an app that shows the journal, knows a few commands and settings and takes every
-        // change (docs/EXTENSIONS.md "The app (`b.app`)").
+        // brulion.app: an app that shows the journal, knows a few commands and settings and takes every
+        // change (docs/EXTENSIONS.md "The app (`brulion.app`)").
         m_host->onApp = [](const QString &, const QString &operation, const QVariantMap &args,
                            QString *error) -> QVariant {
             static QVariantMap settings{{u"theme"_s, u"system"_s}, {u"density"_s, u"comfortable"_s},
@@ -357,7 +357,7 @@ class TestExtensionsDocs : public QObject {
             if (!r.ok())
                 return u"view %1: %2"_s.arg(v.name, r.error);
             if (r.value.toMap().value(u"type"_s).toString().isEmpty())
-                return u"view %1 returns no b.ui node"_s.arg(v.name);
+                return u"view %1 returns no brulion.ui node"_s.arg(v.name);
             QMap<QString, QVariantMap> actions;
             collectActions(r.value, &actions);
             for (const QString &action : v.actions) {
@@ -569,8 +569,8 @@ private Q_SLOTS:
     }
     void referencesNameEverything()
     {
-        // A function added to `b` (or to b.ui), or a new hook event, fails here until each
-        // reference names it: `b.search`, `b.ui.chart`, "change".
+        // A function added to `brulion` (or to brulion.ui), or a new hook event, fails here until each
+        // reference names it: `brulion.search`, `brulion.ui.chart`, "change".
         QFETCH(QString, file);
         const QString content = readSource(file);
         QVERIFY2(!content.isEmpty(), qPrintable(file));
@@ -578,13 +578,13 @@ private Q_SLOTS:
         QVERIFY2(empty.ok(), qPrintable(empty.error));
         const Result names = m_engine->evaluate(kExtension, uR"lua(
             local names = { "print" }
-            for name, value in b do
+            for name, value in brulion do
                 if type(value) == "table" then
                     for inner in value do
-                        table.insert(names, "b." .. name .. "." .. inner)
+                        table.insert(names, "brulion." .. name .. "." .. inner)
                     end
                 else
-                    table.insert(names, "b." .. name)
+                    table.insert(names, "brulion." .. name)
                 end
             end
             table.sort(names)
@@ -593,7 +593,7 @@ private Q_SLOTS:
                                                 u"names"_s);
         QVERIFY2(names.ok(), qPrintable(names.error));
         const QStringList all = names.value.toStringList();
-        QVERIFY2(all.contains(u"b.replaceBlock"_s) && all.contains(u"b.ui.stepper"_s) && all.size() >= 40,
+        QVERIFY2(all.contains(u"brulion.replaceBlock"_s) && all.contains(u"brulion.ui.stepper"_s) && all.size() >= 40,
                  qPrintable(all.join(u' ')));
         QStringList missing;
         for (const QString &name : all) {

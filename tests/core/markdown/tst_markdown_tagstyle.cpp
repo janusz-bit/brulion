@@ -1,4 +1,4 @@
-// markdown::tagStyleOf: the style a block gets from its tags (an extension's b.app.tagStyle,
+// markdown::tagStyleOf: the style a block gets from its tags (an extension's brulion.app.tagStyle,
 // docs/EXTENSIONS.md "Styles of blocks by tag") — the first tag that has one, itself or a parent
 // (`#projekt/dom` by `projekt`), in any case; never for code, the frontmatter, HTML or a rule. One
 // decision for the editor's rows and the exports.

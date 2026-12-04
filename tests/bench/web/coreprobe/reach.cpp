@@ -62,7 +62,7 @@ int reachTheCore()
     extensions::NotebookHost host(nb.vault(), index, {});
     extensions::Engine engine;
     engine.start(&host, {});
-    engine.load({u"sonda"_s, u"b.command(\"ile\", function(ctx) return #b.pages() end)"_s, {}, {}, {}});
+    engine.load({u"sonda"_s, u"brulion.command(\"ile\", function(ctx) return #brulion.pages() end)"_s, {}, {}, {}});
     const extensions::Result r = engine.runCommand(u"sonda"_s, u"ile"_s, {});
 
     std::printf("pages %d, blocks %d, html %d chars, calc %s, luau %s\n", int(index.paths().size()), blocks,

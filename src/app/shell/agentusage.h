@@ -3,7 +3,7 @@
 // their own session logs (docs/UI.md "AI agents (ACP)", "Its usage"; QML: Workspace.chats.usage):
 // tokens by kind, requests and what they would cost on the API, per day, model and project folder
 // (core agentusage: the logs, the price table, the incremental cache in the app's cache folder,
-// UsageReader on a thread of its own). Shown on the agent's row in Settings → Extensions → AI
+// UsageReader on a thread of its own). Shown on the agent's row in Settings → AI
 // agents ("Today 1.2 M tokens · ≈ 4.10 USD · 30 days ≈ 61 USD"), in its Usage… dialog
 // (AgentUsageDialog.qml: the days as bars, a table per model, this notebook or all projects, 7 / 30
 // / 90 days) and in the chat's limits pill's tooltip (today). The agent is recognized as for its

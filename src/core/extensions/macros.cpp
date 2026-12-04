@@ -19,7 +19,7 @@ constexpr int kMaxDepth = 8;
 constexpr int kMaxTimeouts = 2;
 constexpr qsizetype kMaxVariableText = 20000;
 
-/// A number as b.formatNumber writes it by default: at most two decimals, no trailing zeros.
+/// A number as brulion.formatNumber writes it by default: at most two decimals, no trailing zeros.
 QString numberText(double value, bool comma)
 {
     return std::isfinite(value) ? ui::formatNumber(value, comma) : u"—"_s;
@@ -152,7 +152,7 @@ struct Builder {
                 }
                 return true;
             }
-            error = type.isEmpty() ? u"a table that is no b.ui node"_s : u"the node b.ui.%1"_s.arg(type.left(40));
+            error = type.isEmpty() ? u"a table that is no brulion.ui node"_s : u"the node brulion.ui.%1"_s.arg(type.left(40));
             return false;
         }
         error = u"a value of type %1"_s.arg(QString::fromLatin1(value.metaType().name()));
@@ -169,7 +169,7 @@ markdown::MacroView macroViewFrom(const QVariant &value, bool comma, QString *er
     if (!b.walk(value, 0)) {
         markdown::MacroView failed;
         failed.state = markdown::MacroView::State::Error;
-        failed.message = u"a macro returns a text, a number, b.ui.text, b.ui.link or a list of them, not "_s + b.error;
+        failed.message = u"a macro returns a text, a number, brulion.ui.text, brulion.ui.link or a list of them, not "_s + b.error;
         if (error)
             *error = failed.message;
         return failed;

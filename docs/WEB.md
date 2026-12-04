@@ -838,7 +838,7 @@ serve`, and names this site's origin, e.g. `--allowed-origin https://janusz-bit.
 hosted app (on NixOS `services.brulion-acp.allowedOrigins`) — otherwise it refuses every request
 with an `Origin`, as any web page's. Its address must be `https://` (a page served over HTTPS calls
 no `http://` address), and Chrome asks once whether the site may reach a device of your network
-(Private Network Access: the server answers its preflight). Then *Settings → Extensions → AI agents
+(Private Network Access: the server answers its preflight). Then *Settings → AI → AI agents
 → Add → An agent on another computer* pairs as in the app; the token is kept in the app data
 folder (IndexedDB) of this browser.
 

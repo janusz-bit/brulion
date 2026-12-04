@@ -11,12 +11,12 @@ najbliższych dni. Zadanie można w nim odhaczyć albo przesunąć na jutro lub 
 
 ## Daty
 
-Daty to tekst `RRRR-MM-DD`; dni dodaje `b.addDays` (kalendarzowe dni: zmiana czasu niczego nie
+Daty to tekst `RRRR-MM-DD`; dni dodaje `brulion.addDays` (kalendarzowe dni: zmiana czasu niczego nie
 przesuwa). Tekst zadania bez dat daje strona [[Wspólne funkcje]].
 
 ```luau
 local DUE = "📅 %d%d%d%d%-%d%d%-%d%d"
-local w = b.require("Wspólne funkcje")
+local w = brulion.require("Wspólne funkcje")
 
 -- The task's text with the due date `due`: its 📅 replaced, or added at the end.
 local function withDue(text: string, due: string): string
@@ -29,17 +29,17 @@ end
 
 -- "jutro", "dziś", "3" or "+3" (days from today), or a date.
 local function parseDue(answer: string): string?
-    local s = b.fold(answer)
+    local s = brulion.fold(answer)
     if s == "dzis" or s == "dzisiaj" then
-        return b.today()
+        return brulion.today()
     elseif s == "jutro" then
-        return b.addDays(b.today(), 1)
+        return brulion.addDays(brulion.today(), 1)
     end
     local days = s:match("^%+?(%d%d?%d?)$")
     if days then
-        return b.addDays(b.today(), tonumber(days))
+        return brulion.addDays(brulion.today(), tonumber(days))
     end
-    if s:match("^%d%d%d%d%-%d%d%-%d%d$") and pcall(b.daysBetween, b.today(), s) then
+    if s:match("^%d%d%d%d%-%d%d%-%d%d$") and pcall(brulion.daysBetween, brulion.today(), s) then
         return s
     end
     return nil
@@ -55,44 +55,44 @@ zmienił się w międzyczasie, zapis jest odrzucany (`stale:`), a nie nadpisuje 
 local horizon = 7 -- how many days ahead the view shows; kept until the code is loaded again
 
 local function section(lines, title: string, query: string): number
-    local result = b.query(query, 200)
+    local result = brulion.query(query, 200)
     if #result.items == 0 then
         return 0
     end
-    table.insert(lines, b.ui.heading(`{title} ({result.total})`))
+    table.insert(lines, brulion.ui.heading(`{title} ({result.total})`))
     for _, task in result.items do
-        table.insert(lines, b.ui.row({
-            b.ui.check(false, "zrobione", { ref = task.ref, text = task.text }),
-            b.ui.text(w.withoutDates(task.text)),
-            b.ui.text(task.due, true),
-            b.ui.link(task.page),
-            b.ui.button("jutro", "przesun", { ref = task.ref, text = task.text, days = 1 }),
-            b.ui.button("+7 dni", "przesun", { ref = task.ref, text = task.text, days = 7 }),
+        table.insert(lines, brulion.ui.row({
+            brulion.ui.check(false, "zrobione", { ref = task.ref, text = task.text }),
+            brulion.ui.text(w.withoutDates(task.text)),
+            brulion.ui.text(task.due, true),
+            brulion.ui.link(task.page),
+            brulion.ui.button("jutro", "przesun", { ref = task.ref, text = task.text, days = 1 }),
+            brulion.ui.button("+7 dni", "przesun", { ref = task.ref, text = task.text, days = 7 }),
         }))
     end
     return result.total
 end
 
-b.view("przeglad", function(params)
+brulion.view("przeglad", function(params)
     local lines = {}
     local shown = section(lines, "Zaległe", "type:tasks status:open due:overdue sort:due")
         + section(lines, "Na dziś", "type:tasks status:open due:today sort:-priority")
         + section(lines, `Najbliższe dni: {horizon}`, `type:tasks status:open due:tomorrow..+{horizon}d sort:due`)
     if shown == 0 then
-        table.insert(lines, b.ui.empty("Nic pilnego", "Żadne otwarte zadanie nie ma terminu w tych dniach."))
+        table.insert(lines, brulion.ui.empty("Nic pilnego", "Żadne otwarte zadanie nie ma terminu w tych dniach."))
     end
-    table.insert(lines, b.ui.row({
-        b.ui.text("Dni naprzód:", true),
-        b.ui.stepper({ value = horizon, step = 1, unit = "dni", action = "horyzont" }),
+    table.insert(lines, brulion.ui.row({
+        brulion.ui.text("Dni naprzód:", true),
+        brulion.ui.stepper({ value = horizon, step = 1, unit = "dni", action = "horyzont" }),
     }))
-    return b.ui.column(lines)
+    return brulion.ui.column(lines)
 end, {
     zrobione = function(args)
-        b.replaceBlock(args.ref, args.text, "x")
+        brulion.replaceBlock(args.ref, args.text, "x")
     end,
     przesun = function(args)
-        local due = b.addDays(b.today(), args.days)
-        b.replaceBlock(args.ref, withDue(args.text, due))
+        local due = brulion.addDays(brulion.today(), args.days)
+        brulion.replaceBlock(args.ref, withDue(args.text, due))
         return `Nowy termin: {due}`
     end,
     horyzont = function(args)
@@ -104,21 +104,21 @@ end, {
 ## Polecenia
 
 ```luau
-b.command("na-dzis", function(ctx)
-    local overdue = b.query("type:tasks status:open due:overdue sort:due", 1000)
+brulion.command("na-dzis", function(ctx)
+    local overdue = brulion.query("type:tasks status:open due:overdue sort:due", 1000)
     if overdue.total == 0 then
         return "Nie ma zaległych zadań."
     end
-    local answer = b.choose(`Przesunąć zaległe zadania ({overdue.total}) na dziś?`, { "Przesuń", "Zostaw" })
+    local answer = brulion.choose(`Przesunąć zaległe zadania ({overdue.total}) na dziś?`, { "Przesuń", "Zostaw" })
     if answer ~= "Przesuń" then
         return nil
     end
-    local today = b.today()
+    local today = brulion.today()
     local moved, skipped = 0, 0
     for _, task in overdue.items do
         -- A date written another way (a Logseq DEADLINE line) or a line that changed: left alone.
         local found = task.text:find(DUE) ~= nil
-        if found and pcall(b.replaceBlock, task.ref, withDue(task.text, today)) then
+        if found and pcall(brulion.replaceBlock, task.ref, withDue(task.text, today)) then
             moved += 1
         else
             skipped += 1
@@ -130,12 +130,12 @@ b.command("na-dzis", function(ctx)
     return `Przesunięte na dziś: {moved}`
 end, { label = "Przesuń zaległe zadania na dziś" })
 
-b.command("termin", function(ctx)
+brulion.command("termin", function(ctx)
     local block = ctx.block
     if not block or not block.task then
         return "Ustaw kursor w zadaniu."
     end
-    local answer = b.ask("Termin: RRRR-MM-DD, „jutro” albo liczba dni od dziś")
+    local answer = brulion.ask("Termin: RRRR-MM-DD, „jutro” albo liczba dni od dziś")
     if answer == "" then
         return nil
     end
@@ -143,7 +143,7 @@ b.command("termin", function(ctx)
     if not due then
         return `Nie rozumiem terminu „{answer}”.`
     end
-    b.replaceBlock(block.ref, withDue(block.text, due))
+    brulion.replaceBlock(block.ref, withDue(block.text, due))
     return `Termin: {due}`
 end, { label = "Ustaw termin zadania", block = true })
 ```

@@ -385,7 +385,7 @@ public:
     markdown::MacroView macroView(const markdown::MacroSpan &macro, const QString &path) const override;
     QVariantList suggestMacros(const QString &prefix, int limit = 20) const override;
     QVariantList embeddableViews() const override;
-    /// The extensions' input rules and styles of blocks by tag (b.app.inputRule, b.app.tagStyle),
+    /// The extensions' input rules and styles of blocks by tag (brulion.app.inputRule, brulion.app.tagStyle),
     /// kept as the editor reads them and made again when the extensions change the app.
     const QList<editor::InputRule> &inputRules() const override { return m_inputRules; }
     const QHash<QString, editor::BlockTagStyle> &tagStyles() const override { return m_tagStyles; }
@@ -414,7 +414,7 @@ public:
     /// The file system path of the vault path `path` ("" without a notebook or a path): the
     /// drawing editor's PDF pages (DrawingBackdrops' path resolver).
     Q_INVOKABLE QString absoluteFilePath(const QString &path) const;
-    /// A picture of the notebook ready for a model (b.ai's `images`, workspacepictures.cpp):
+    /// A picture of the notebook ready for a model (brulion.ai's `images`, workspacepictures.cpp):
     /// named as in the notes ("paragon.jpg", "assets/skan.png"), decoded by Qt, scaled down to
     /// AiPictureSide on its longer side, the photo's own turn applied, and written again as a
     /// JPEG — no model reader and no provider sees a picture file as a sync or an import left it.
@@ -925,7 +925,7 @@ private:
                        const std::function<std::optional<QByteArray>(const QByteArray &, QString *)> &change);
     /// The attachments' index's pages of `file`, in order (Make searchable).
     QList<std::pair<int, attachments::Page>> recordPages(const QString &file) const;
-    /// CodeProjects' branch namer: the AI of Settings → Extensions → AI asked for a new worktree's
+    /// CodeProjects' branch namer: the AI of Settings → AI asked for a new worktree's
     /// branch name from the thread's first `message` (codeai::branchName) — done(its answer), or
     /// done("") at once when it is not set up; what stops the question.
     std::function<void()> askBranchName(const QString &message, std::function<void(const QString &)> done);

@@ -1,14 +1,14 @@
 #pragma once
-// AI for extensions (docs/EXTENSIONS.md "AI"): the requests of b.ai to a model the user chose on
+// AI for extensions (docs/EXTENSIONS.md "AI"): the requests of brulion.ai to a model the user chose on
 // this device — Anthropic's Messages API (Claude), any OpenAI-compatible chat API (OpenAI, or a
 // server of the user's own: Ollama, llama.cpp, LM Studio, OpenRouter …), or a model that runs on
 // the device itself (the provider "local": ai/local.h, no network). The key is the user's
-// (Settings → Extensions → AI, kept with the app's secrets, never in the notebook). A consumer
+// (Settings → AI, kept with the app's secrets, never in the notebook). A consumer
 // subscription (Claude Pro/Max, ChatGPT Plus) is not an API key: the providers bill the API
 // separately; a server of one's own and the model on the device need no key.
 //
 //   QString error;
-//   const std::optional<ai::Request> request = ai::requestFrom(table, &error);   // b.ai's argument
+//   const std::optional<ai::Request> request = ai::requestFrom(table, &error);   // brulion.ai's argument
 //   ai::Client client(&transport);
 //   client.send(settings, *request, [](const ai::Reply &reply) { … reply.toVariant() … });
 //
@@ -16,7 +16,7 @@
 // sync::HttpTransport (NetworkHttpTransport in the app, a fake in the tests), and hands a request
 // of the provider "local" to a LocalBackend (the app's model runner; a fake in the tests).
 //
-// Pictures: a user's message may carry pictures of the notebook (b.ai's `images`, named as in the
+// Pictures: a user's message may carry pictures of the notebook (brulion.ai's `images`, named as in the
 // notes). The app loads each one through an ImageLoader — found in the notebook, decoded by Qt,
 // scaled down and written again as a JPEG — so no provider and no model reader ever sees a
 // picture file as it came from a sync or an import.
@@ -138,7 +138,7 @@ struct Request
     int maxTokens = 0; ///< 0 = the provider's default (Anthropic: DefaultMaxTokens)
     QString effort; ///< "" | "low" | "medium" | "high" | "xhigh" | "max" (Anthropic's output_config.effort)
     QList<Tool> tools;
-    /// The model's thinking shown where it can be (b.ai's `thoughts = true`): Claude's models
+    /// The model's thinking shown where it can be (brulion.ai's `thoughts = true`): Claude's models
     /// that think anyway and take `thinking.display` send a summary of it (showsThinking()); a
     /// server's reasoning and the model on the device's thoughts come without asking.
     bool thoughts = false;
@@ -171,7 +171,7 @@ struct Reply
     /// thinking blocks, a server's reasoning_content, the model on the device's): "" none.
     QString thoughts;
 
-    /// b.ai's answer: {text, model, stopReason, inputTokens, outputTokens, raw, toolCalls = {{id,
+    /// brulion.ai's answer: {text, model, stopReason, inputTokens, outputTokens, raw, toolCalls = {{id,
     /// name, input}} (only when there are some), thoughts (only when there are some)} or {error}.
     QVariantMap toVariant() const;
 };
@@ -213,7 +213,7 @@ private:
 /// names one) for an OpenAI-compatible API, the first LocalModel's id for "local".
 QString defaultModel(const QString &provider);
 
-/// A request from b.ai's argument: {prompt = "…"} or {messages = {…}}, with system, model,
+/// A request from brulion.ai's argument: {prompt = "…"} or {messages = {…}}, with system, model,
 /// maxTokens (1–128000), effort, thoughts (a boolean) and tools ({{name, description, input =
 /// schema}}); nothing when it
 /// is not one (`error` says why). A message is {role, content}, an assistant's {role = "assistant",

@@ -405,7 +405,7 @@ changes / only the checked files as they are), the message (`gitCommitMessage`; 
 the checked files' changes from `CodeGit.requestPatch(paths)` → `patchReady(text)` (`git diff HEAD`
 of the tracked ones with two lines of context, a new file's first lines, at most
 `MaxPatchChars`), a question of them (`CodeGit.commitQuestion`) to the owner (`writeRequested(system,
-prompt)` → the panel's `writeWithAi`; CodeView's `AiAsk`, the AI of Settings → Extensions → AI,
+prompt)` → the panel's `writeWithAi`; CodeView's `AiAsk`, the AI of Settings → AI,
 src/app/shell/aiask.h) whose answer fills the field (`aiWritten(ok, text)`; a failure under it:
 `gitCommitAiError`); while it is written the files and the field wait and the dialog is `busy`). **The
 field left empty** — T3 Code's way — with the AI there: a note says so (`gitCommitAiNote`: "Left empty,

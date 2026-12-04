@@ -24,7 +24,7 @@ local SCHEDULE = "%s*%(powtórka (%d%d%d%d%-%d%d%-%d%d), co (%d+) dni%)"
 local LEARNED = 16 -- days: a card repeated this rarely counts as known
 local LONGEST = 3650 -- days: no interval grows past ten years, whatever a line says
 
-local trim = b.require("Wspólne funkcje").trim -- (dni dodaje b.addDays)
+local trim = brulion.require("Wspólne funkcje").trim -- (dni dodaje brulion.addDays)
 
 -- A card from a block, or nil when the block only mentions the tag.
 local function cardOf(block)
@@ -55,9 +55,9 @@ end
 
 -- Every card; those to repeat today first (new ones, then the longest overdue).
 local function cards()
-    local today = b.today()
+    local today = brulion.today()
     local all, due = {}, {}
-    for _, block in b.blocks({ tag = TAG }) do
+    for _, block in brulion.blocks({ tag = TAG }) do
         local card = cardOf(block)
         if card then
             table.insert(all, card)
@@ -96,10 +96,10 @@ local GRADES = {
     end,
 }
 
-b.view("powtorka", function(params)
+brulion.view("powtorka", function(params)
     local all, due = cards()
     if #all == 0 then
-        return b.ui.empty("Brak fiszek", "Fiszka to wiersz: pytanie >> odpowiedź #fiszka.")
+        return brulion.ui.empty("Brak fiszek", "Fiszka to wiersz: pytanie >> odpowiedź #fiszka.")
     end
     local learned = 0
     for _, card in all do
@@ -108,26 +108,26 @@ b.view("powtorka", function(params)
         end
     end
     local nodes = {
-        b.ui.heading(`Fiszki: {#due} do powtórki`),
-        b.ui.text(`Wszystkich: {#all}, opanowanych: {learned}.`, true),
+        brulion.ui.heading(`Fiszki: {#due} do powtórki`),
+        brulion.ui.text(`Wszystkich: {#all}, opanowanych: {learned}.`, true),
     }
     local card = due[1]
     if not card then
-        table.insert(nodes, b.ui.empty("Na dziś wszystko", "Kolejne powtórki pokażą się w swoim terminie."))
-        return b.ui.column(nodes)
+        table.insert(nodes, brulion.ui.empty("Na dziś wszystko", "Kolejne powtórki pokażą się w swoim terminie."))
+        return brulion.ui.column(nodes)
     end
-    table.insert(nodes, b.ui.heading(card.question))
+    table.insert(nodes, brulion.ui.heading(card.question))
     if params.show ~= card.ref then
-        table.insert(nodes, b.ui.open("Pokaż odpowiedź", "", { show = card.ref }))
+        table.insert(nodes, brulion.ui.open("Pokaż odpowiedź", "", { show = card.ref }))
     else
-        table.insert(nodes, b.ui.text(card.answer))
+        table.insert(nodes, brulion.ui.text(card.answer))
         local function grade(label: string, name: string)
-            return b.ui.button(label, "ocen", { ref = card.ref, text = card.text, grade = name })
+            return brulion.ui.button(label, "ocen", { ref = card.ref, text = card.text, grade = name })
         end
-        table.insert(nodes, b.ui.row({ grade("Jeszcze raz", "again"), grade("Umiem", "good"), grade("Łatwe", "easy") }))
+        table.insert(nodes, brulion.ui.row({ grade("Jeszcze raz", "again"), grade("Umiem", "good"), grade("Łatwe", "easy") }))
     end
-    table.insert(nodes, b.ui.row({ b.ui.text("Ze strony", true), b.ui.link(card.page) }))
-    return b.ui.column(nodes)
+    table.insert(nodes, brulion.ui.row({ brulion.ui.text("Ze strony", true), brulion.ui.link(card.page) }))
+    return brulion.ui.column(nodes)
 end, {
     ocen = function(args)
         local step = GRADES[args.grade]
@@ -136,9 +136,9 @@ end, {
         end
         local _, interval = args.text:match(SCHEDULE)
         local days = math.min(step(math.min(tonumber(interval) or 0, LONGEST)), LONGEST)
-        local due = b.addDays(b.today(), days)
+        local due = brulion.addDays(brulion.today(), days)
         local body = trim((args.text:gsub(SCHEDULE, "")))
-        b.replaceBlock(args.ref, `{body} (powtórka {due}, co {days} dni)`)
+        brulion.replaceBlock(args.ref, `{body} (powtórka {due}, co {days} dni)`)
         return `Następna powtórka: {due}`
     end,
 }, { label = "Fiszki", icon = "book-open" })
@@ -147,16 +147,16 @@ end, {
 ## Dopisywanie
 
 ```luau
-b.command("dodaj", function(ctx)
-    local question = trim(b.ask("Pytanie"))
+brulion.command("dodaj", function(ctx)
+    local question = trim(brulion.ask("Pytanie"))
     if question == "" then
         return nil
     end
-    local answer = trim(b.ask("Odpowiedź"))
+    local answer = trim(brulion.ask("Odpowiedź"))
     if answer == "" then
         return nil
     end
-    b.appendToJournal(b.today(), `- {question} >> {answer} #{TAG}`)
+    brulion.appendToJournal(brulion.today(), `- {question} >> {answer} #{TAG}`)
     return "Fiszka dopisana do dzisiejszej notatki"
 end, { label = "Fiszki: dodaj" })
 ```

@@ -231,7 +231,7 @@ Item {
     readonly property bool otherInSidePanel: otherView === "page" || otherView === "chat" || otherView === "drawing"
                                              || otherView === "canvas"
     /// Show the view of `route`: its route first (a view made now starts with it), then the view.
-    /// A built-in view an extension replaced (b.app.replaceView) shows as the extension's view:
+    /// A built-in view an extension replaced (brulion.app.replaceView) shows as the extension's view:
     /// `shown` is that view's route (Workspace.extensions.shownRoute; the route itself stays).
     function showRoute(): void {
         const shown = Workspace.extensions.shownRoute(root.route)
