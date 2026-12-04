@@ -295,7 +295,7 @@ pub struct QueryGroup {
     /// The translatable label ("No date", a status, a priority); `None` for a value as written.
     pub label_tr: Option<Tr>,
     pub items: Vec<QueryItem>,
-    /// group:<property>: the value as written in a note.
+    /// `group:<property>`: the value as written in a note.
     pub value: String,
 }
 
