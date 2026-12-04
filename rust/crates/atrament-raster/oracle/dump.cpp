@@ -177,6 +177,12 @@ void uiFrame()
     target.resize(kWidth, kHeight);
     RasterRenderer renderer;
     RasterStats stats = renderer.render(scene, atlas, target, white());
+    // ATRAMENT_UIFRAME_FRAMES=n: n more frames and nothing else, for perf stat's counts.
+    if (const int frames = qEnvironmentVariableIntValue("ATRAMENT_UIFRAME_FRAMES"); frames > 0) {
+        for (int i = 0; i < frames; ++i)
+            renderer.render(scene, atlas, target, white());
+        return;
+    }
     double fastest = 1e9;
     for (int i = 0; i < 15; ++i) {
         const auto t0 = std::chrono::steady_clock::now();
@@ -203,6 +209,10 @@ int main(int argc, char **argv)
         return 2;
     }
     g_dir = argv[1];
+    if (qEnvironmentVariableIntValue("ATRAMENT_UIFRAME_FRAMES") > 0) {
+        uiFrame();
+        return 0;
+    }
     std::remove((g_dir + "/tolerances.txt").c_str());
     gpucases::quads(dumping("quads"));
     gpucases::borders(dumping("borders"));

@@ -21,7 +21,7 @@ use atrament_scene::{
 };
 
 use crate::pixelmath::*;
-use wide::{f32x8, i16x8, i32x8, u8x16, u16x8, u64x2};
+use wide::{f32x8, i16x8, i32x8, u8x16, u16x8};
 
 /// Pixels the renderer draws into without owning them (a window's buffer): `height` rows of
 /// `width` pixels, each row `stride` pixels after the one before (stride ≥ width; the padding after
@@ -278,9 +278,23 @@ fn scale_v(x: u16x8, m: u16x8) -> u16x8 {
     (t + t.unbounded_shr_scalar(8)).unbounded_shr_scalar(8)
 }
 
-/// Each pixel's alpha in its four lanes.
+/// Each pixel's alpha in its four lanes: on x86-64 two shuffles, as the C++'s shufflevector
+/// compiles (pshuflw, pshufhw; SSE2 is x86-64's baseline).
+#[cfg(target_arch = "x86_64")]
 #[inline(always)]
 fn alpha_v(s: u16x8) -> u16x8 {
+    use safe_arch::{m128i, shuffle_ai_i16_h64all_m128i, shuffle_ai_i16_l64all_m128i};
+    let v: m128i = bytemuck::cast(s);
+    bytemuck::cast(shuffle_ai_i16_h64all_m128i::<0xff>(
+        shuffle_ai_i16_l64all_m128i::<0xff>(v),
+    ))
+}
+
+/// Each pixel's alpha in its four lanes.
+#[cfg(not(target_arch = "x86_64"))]
+#[inline(always)]
+fn alpha_v(s: u16x8) -> u16x8 {
+    use wide::u64x2;
     let a: u64x2 = bytemuck::cast::<u16x8, u64x2>(s).unbounded_shr_scalar(48);
     let b = a | a.unbounded_shl_scalar(16);
     bytemuck::cast(b | b.unbounded_shl_scalar(32))
@@ -290,6 +304,32 @@ fn alpha_v(s: u16x8) -> u16x8 {
 #[inline(always)]
 fn over_v(d: u16x8, s: u16x8) -> u16x8 {
     s + scale_v(d, u16x8::splat(255) - alpha_v(s))
+}
+
+/// Four coverages spread over two pixels' lanes each: [c0 ×4, c1 ×4] and [c2 ×4, c3 ×4]. On
+/// x86-64 by unpacking in registers, as the C++'s vector literal compiles (a literal of eight lanes
+/// is eight stores and a load, which stalls).
+#[cfg(target_arch = "x86_64")]
+#[inline(always)]
+fn spread4(cov: [u8; 4]) -> (u16x8, u16x8) {
+    use safe_arch::*;
+    let v = set_i32_m128i_s(i32::from_le_bytes(cov));
+    let w = unpack_low_i8_m128i(v, zeroed_m128i());
+    let d = unpack_low_i16_m128i(w, w);
+    (
+        bytemuck::cast(unpack_low_i32_m128i(d, d)),
+        bytemuck::cast(unpack_high_i32_m128i(d, d)),
+    )
+}
+
+#[cfg(not(target_arch = "x86_64"))]
+#[inline(always)]
+fn spread4(cov: [u8; 4]) -> (u16x8, u16x8) {
+    let [c0, c1, c2, c3] = cov.map(u16::from);
+    (
+        u16x8::new([c0, c0, c0, c0, c1, c1, c1, c1]),
+        u16x8::new([c2, c2, c2, c2, c3, c3, c3, c3]),
+    )
 }
 
 /// Four pixels as sixteen bytes, the two halves of eight lanes each, and back.
@@ -368,21 +408,32 @@ fn blend_coverage8(dst: &mut [Pixel], paint: u32, coverage: &[u8]) {
     let bytes: &mut [u8] = bytemuck::cast_slice_mut(&mut dst[..n]);
     let (chunks, rest) = bytes.as_chunks_mut::<16>();
     let (covers, cover_rest) = coverage[..n].as_chunks::<4>();
-    if !chunks.is_empty() {
-        let source = twice(paint);
-        for (c, cov) in chunks.iter_mut().zip(covers) {
-            let [c0, c1, c2, c3] = cov.map(u16::from);
-            let m_lo = u16x8::new([c0, c0, c0, c0, c1, c1, c1, c1]);
-            let m_hi = u16x8::new([c2, c2, c2, c2, c3, c3, c3, c3]);
-            four(c, |lo, hi| {
-                (
-                    over_v(lo, scale_v(source, m_lo)),
-                    over_v(hi, scale_v(source, m_hi)),
-                )
-            });
-        }
+    let source = twice(paint);
+    let blend = |c: &mut [u8; 16], cov: &[u8; 4]| {
+        let (m_lo, m_hi) = spread4(*cov);
+        four(c, |lo, hi| {
+            (
+                over_v(lo, scale_v(source, m_lo)),
+                over_v(hi, scale_v(source, m_hi)),
+            )
+        });
+    };
+    for (c, cov) in chunks.iter_mut().zip(covers) {
+        blend(c, cov);
     }
-    for (p, &c) in rest.as_chunks_mut::<4>().0.iter_mut().zip(cover_rest) {
+    // The last one to three pixels (a glyph's row is short: its tail is much of it): two at a
+    // time as the C++ does, then one.
+    let (pairs, last) = rest.as_chunks_mut::<8>();
+    let (cover_pairs, cover_last) = cover_rest.as_chunks::<2>();
+    for (p, cov) in pairs.iter_mut().zip(cover_pairs) {
+        let mut b = [0u8; 16];
+        b[..8].copy_from_slice(p);
+        let d = u16x8::from_u8x16_low(u8x16::new(b));
+        let (m, _) = spread4([cov[0], cov[1], 0, 0]);
+        let r: i16x8 = bytemuck::cast(over_v(d, scale_v(source, m)));
+        p.copy_from_slice(&u8x16::narrow_i16x8(r, r).to_array()[..8]);
+    }
+    for (p, &c) in last.as_chunks_mut::<4>().0.iter_mut().zip(cover_last) {
         *p = over_packed(u32::from_le_bytes(*p), scale(paint, c as u32)).to_le_bytes();
     }
 }
@@ -734,10 +785,14 @@ fn band_last_row(outer: &RoundedRect, inner: Option<&RoundedRect>, first: i32, l
 
 /// A run of a gradient fill, each pixel `wf` of the fill and `wb` of the border.
 fn gradient_span(row: &mut [Pixel], a: i32, b: i32, p: &QuadPaint, row_t: f32, wf: f32, wb: f32) {
+    if a >= b {
+        return;
+    }
+    let (from, to, gx) = (p.fill, p.fill2, p.gx);
     let border = p.border * wb;
-    for x in a..b {
-        let f = lerp(&p.fill, &p.fill2, clamp01(p.gx * (x as f32 + 0.5) + row_t));
-        row[x as usize] = over(row[x as usize], &(f * wf + border));
+    for (x, px) in (a..b).zip(&mut row[a as usize..b as usize]) {
+        let f = lerp(&from, &to, clamp01(gx * (x as f32 + 0.5) + row_t));
+        *px = over(*px, &(f * wf + border));
     }
 }
 
@@ -793,7 +848,7 @@ impl QuadRow<'_> {
             wb,
         );
     }
-    #[inline]
+    #[inline(always)]
     fn inner_edge(&mut self, x: i32, co: f32) {
         let ci = fmin(co, coverage(self.inner.sdf(x as f32 + 0.5)));
         self.pixel(x, co, ci);
@@ -801,7 +856,7 @@ impl QuadRow<'_> {
 }
 
 impl RowVisitor for QuadRow<'_> {
-    #[inline]
+    #[inline(always)]
     fn edge(&mut self, x: i32, co: f32) {
         if !(co > 0.0) {
             return;
@@ -817,6 +872,7 @@ impl RowVisitor for QuadRow<'_> {
         self.pixel(x, co, ci);
     }
 
+    #[inline(always)]
     fn span(&mut self, a: i32, b: i32, co: f32) {
         if !self.border {
             self.run(a, b, co, co);

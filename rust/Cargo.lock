@@ -433,6 +433,7 @@ dependencies = [
  "atrament-scene",
  "bytemuck",
  "png",
+ "safe_arch",
  "wide",
 ]
 

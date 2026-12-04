@@ -55,6 +55,7 @@ bumpalo = { version = "3.19", features = ["collections", "boxed"] }
 png = "0.18"
 bytemuck = { version = "1.24", features = ["derive"] }
 wide = "1.7"
+safe_arch = "1.2"
 harfrust = "0.16"
 read-fonts = "0.47"
 wgpu = "30"
