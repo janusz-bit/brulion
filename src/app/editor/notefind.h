@@ -8,7 +8,8 @@
 //
 // A target says where a match is: { row, from, to (in that row's edit text), editable (the block's
 // inline editor can select it; false for a table, a list marker or a task marker, a fence line: the
-// view shows the whole block instead), sourceFrom, sourceTo (positions in source mode's TextEdit, whose line breaks are one "\n" each) }.
+// view shows the whole block instead), cellRow, cellColumn (a match in a table's cell: its row, -1
+// the header, and column — the view marks that cell; cellRow -2 elsewhere), sourceFrom, sourceTo (positions in source mode's TextEdit, whose line breaks are one "\n" each) }.
 //
 // Replacing goes through the PageController: one undo step, other blocks' bytes untouched, the usual
 // save and merge. In source mode the text belongs to the TextEdit, with its own undo:

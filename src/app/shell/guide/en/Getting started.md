@@ -29,8 +29,9 @@ While you type, the toolbar sits right above the keyboard — in the journal and
 - Dialogs that slide up from the bottom (quick capture, reminder, rename), suggestions while typing and form fields (e.g. in the settings) also always stay above the keyboard.
 
 ## New page
-- **Ctrl+N**, the pencil button next to the notebook's name, or “+” next to the **Pages** section in the sidebar (→ “New page”). When you are on a page inside a folder, the new page goes into the same folder — the dialog shows it as “In folder: Projects”; the × next to it or “Change…” picks another place. The name can also contain `/`, and then the page goes into a folder: `Projects/Home`.
-- In the dialog you choose the mode: document or outline (see [[Document and outline|Document and outline]]).
+- **Ctrl+N**, the pencil button next to the notebook's name, or “+” next to the **Pages** section in the sidebar (→ “New page”) make the page at once: “Untitled”, its title selected — type the name and press Enter to go on into the page. When you are on a page inside a folder, the new page goes into the same folder. It gets the mode you chose last (document or outline, see [[Document and outline|Document and outline]]).
+- Faster still: **Ctrl+K**, type `new page Ideas`, Enter — the page “Ideas” is made and opened with the caret in it.
+- To choose the folder and the mode first: **New page in a folder…** in the command palette (or New page with Shift+Enter). The dialog shows the folder as “In folder: Projects”; the × next to it or “Change…” picks another place. The name can also contain `/`, and then the page goes into a folder: `Projects/Home`.
 - Shortcut: type `[[Name of a new page]]` in any note and click the link — the page is created.
 
 ## Quick capture

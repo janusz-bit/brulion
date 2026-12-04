@@ -454,7 +454,9 @@ where it applies selected, error (Crimson text + icon under the field), empty.
   opened), blue (a sync conflict in it); the edited block a 9-px coral dot ringed in Ground. Desktop
   shows a meta label beside a tick ("17:30", "−1 d", "agent"); the phone shows ticks only, a long
   press names them. Nothing in the margin is unexplained: the pointer resting on a tick names its
-  states, on the dot "Editing this block" (the judges of round 1 read the bare dot as noise). A click on a tick opens its subject (the reminder's dialog, the task's date
+  states, on the dot "Editing this block" (the judges of round 1 read the bare dot as noise), and on
+  the desktop the dot carries a quiet "editing" label in ink faint where a tick's label would stand
+  (round 2: still unexplained in screenshots, read as an alarm). A click on a tick opens its subject (the reminder's dialog, the task's date
   menu, the agent's change, the conflict). Each tick is in the accessibility tree as the block's
   state. Reading mode keeps the margin (it is how a read note shows what needs you); focus mode
   hides it.
@@ -465,6 +467,12 @@ where it applies selected, error (Crimson text + icon under the field), empty.
   line at true scale with a "teraz" dot, overdue stops crimson, alarms amber.
 - **Buttons:** primary (coral fill, one per view), secondary (Layer 3), ghost (text, hover Layer 3),
   danger (crimson tint, word + icon), icon buttons 32 px (44 px touch) with a tooltip.
+- **Inline title:** a page's title is renamed where it stands, in its own type — no boxed field: a
+  1-px rule under it, 2-px Focus Blue while it has the caret, crimson with an error; a text selected
+  to type over (the "Untitled" of a page just made) is solid coral with on-coral ink, not the
+  translucent selection (round 2 of the UX benchmark: "dark red on black, poor contrast").
+- **Calendar pills:** 12-px text (Label size), a title one line would cut gets a second line while
+  its day's cell has room, the first entries first; on hover the whole title.
 - **Fields:** Layer 3, no border at rest, the focus ring on focus, the error line below; search
   fields as capsules with the key cap at their end on desktop.
 - **Chips and tags:** capsules; due (Layer 3, ink muted, calendar icon), reminder / alarm (amber,

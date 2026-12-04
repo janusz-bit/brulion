@@ -872,11 +872,24 @@ FocusScope {
     }
     function clearFindSelection(): void {
         setFindSelection(-1, 0, 0)
+        setFindCell(-1, -2, -1)
+    }
+    /// The table cell holding the match on show (TableBlockView marks it): its block `findCellBlock`
+    /// (-1 none), row (-1 the header) and column.
+    property int findCellBlock: -1
+    property int findCellRow: -2
+    property int findCellColumn: -1
+    function setFindCell(block: int, row: int, column: int): void {
+        findCellBlock = block
+        findCellRow = row
+        findCellColumn = column
     }
 
     /// Show a match (NoteFind.targetRequested): out of folds and zooms, scrolled to, selected in its
-    /// block's inline editor — or, where that cannot select it (a table, a list marker), the block
-    /// selected and flashed. Source mode: selected in the text.
+    /// block's inline editor — in a table its cell marked (the matched words tinted in every cell,
+    /// nothing selected or flashed: the judges of round 2 read the whole table framed in amber as a
+    /// glitch, docs/UX-BENCHMARK.md "Round 2") —, or, where neither can show it (a list marker), the
+    /// block selected and flashed. Source mode: selected in the text.
     function showFindTarget(target: var, keepKeyboard: bool): void {
         if (!controller)
             return
@@ -899,20 +912,30 @@ FocusScope {
             controller.clearSelection()
             controller.startEditing(row, findTarget.map.from)
             setFindSelection(row, findTarget.map.from, findTarget.map.to)
+            setFindCell(-1, -2, -1)
         } else {
             findKeepsKeyboard = false
             clearFindSelection()
             controller.stopEditing()
-            controller.selectedRow = row
+            const cellRow = findTarget.cellRowOf()
+            if (cellRow >= -1) {
+                controller.clearSelection()
+                setFindCell(row, cellRow, findTarget.cellColumnOf())
+            } else {
+                controller.selectedRow = row
+            }
         }
         findTargetLater.row = row
-        findTargetLater.editable = editable
+        // (A marked cell is the match shown: no flash of the whole block.)
+        findTargetLater.editable = editable || findCellBlock === row
         findTargetLater.restart()
     }
     /// The match showFindTarget() was asked for (NoteFind.targetRequested's map).
     MapHolder {
         id: findTarget
         function rowOf(): int { return findTarget.map.row }
+        function cellRowOf(): int { return AppController.routeInt(findTarget.map, "cellRow", -2) }
+        function cellColumnOf(): int { return AppController.routeInt(findTarget.map, "cellColumn", -1) }
     }
     Later {
         id: findTargetLater

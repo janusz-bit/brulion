@@ -29,8 +29,9 @@ Gdy piszesz, pasek narzędzi leży tuż nad klawiaturą — w dzienniku i na ka�
 - Okna wyświetlane od dołu (szybka notatka, przypomnienie, zmiana nazwy), podpowiedzi przy pisaniu i pola formularzy (np. w ustawieniach) też zawsze leżą nad klawiaturą.
 
 ## Nowa strona
-- **Ctrl+N**, przycisk z ołówkiem obok nazwy notatnika albo „+” przy sekcji **Strony** w pasku bocznym (→ „Nowa strona”). Gdy jesteś na stronie w folderze, nowa strona trafi do tego samego folderu — widać to w oknie jako „W folderze: Projekty”; krzyżyk przy nim albo „Zmień…” wybiera inne miejsce. Nazwa może też zawierać `/`, wtedy strona trafi do folderu: `Projekty/Dom`.
-- W oknie wybierasz tryb: dokument albo konspekt (zobacz [[Dokument i konspekt|Dokument i konspekt]]).
+- **Ctrl+N**, przycisk z ołówkiem obok nazwy notatnika albo „+” przy sekcji **Strony** w pasku bocznym (→ „Nowa strona”) od razu tworzą stronę: „Bez tytułu”, z zaznaczonym tytułem — wpisz nazwę i naciśnij Enter, by pisać dalej w stronie. Gdy jesteś na stronie w folderze, nowa strona trafi do tego samego folderu. Dostaje tryb wybrany ostatnio (dokument albo konspekt, zobacz [[Dokument i konspekt|Dokument i konspekt]]).
+- Jeszcze szybciej: **Ctrl+K**, wpisz `nowa strona Pomysły`, Enter — strona „Pomysły” powstaje i otwiera się z kursorem w środku.
+- Żeby najpierw wybrać folder i tryb: **Nowa strona w folderze…** w palecie poleceń (albo Nowa strona z Shift+Enter). Okno pokazuje folder jako „W folderze: Projekty”; krzyżyk przy nim albo „Zmień…” wybiera inne miejsce. Nazwa może też zawierać `/`, wtedy strona trafi do folderu: `Projekty/Dom`.
 - Skrót: wpisz w dowolnej notatce `[[Nazwa nowej strony]]` i kliknij link — strona powstanie.
 
 ## Szybka notatka

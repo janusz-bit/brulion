@@ -46,6 +46,13 @@ Item {
     final property BlockDelegate block: blockItem as BlockDelegate
     /// The block's row (read once here: the delegate's `index` is no final property).
     readonly property int blockIndex: block ? block.index : -1
+    /// The find bar of the editor (null without one) and its query applied ("" none).
+    readonly property NoteFind find: block && block.editor ? block.editor.find : null
+    readonly property string findQuery: find !== null ? find.appliedQuery : ""
+    readonly property bool findCase: find !== null && find.matchCase
+    readonly property bool findDiacritics: find !== null && find.matchDiacritics
+    readonly property bool findWord: find !== null && find.wholeWord
+    readonly property string findColor: block && block.editor ? block.editor.findHitColor.toString() : ""
     readonly property list<string> header: root.block.rowData.tableData.header
     readonly property list<string> aligns: root.block.rowData.tableData.aligns
     readonly property list<var> rows: root.block.rowData.tableData.rows
@@ -760,8 +767,16 @@ Item {
                             readonly property bool formula: cellRecord.map.formula === true
                             readonly property string error: cellRecord.map.error
                             readonly property string shown: cellRecord.map.display
-                            /// Rendered cell (escaped rich text from the core renderer).
-                            readonly property string shownHtml: cellRecord.map.html
+                            /// Rendered cell (escaped rich text from the core renderer), the find bar's
+                            /// matches tinted as in a block's text (BlockText.findHtml).
+                            readonly property string shownHtml: root.findQuery !== ""
+                                ? TextHelper.findHighlightedHtml(cellRecord.map.html, root.findQuery, root.findCase,
+                                                                 root.findDiacritics, root.findWord, root.findColor)
+                                : cellRecord.map.html
+                            /// The find bar's match on show is in this cell (BlockEditor.findCell…).
+                            readonly property bool findHit: root.block.editor.findCellBlock === root.blockIndex
+                                                            && root.block.editor.findCellRow === rowItem.r
+                                                            && root.block.editor.findCellColumn === c
                             readonly property string align: root.alignOf(c)
                             /// The cell's { text, display, html, plain, error, formula }.
                             MapHolder {
@@ -799,6 +814,18 @@ Item {
                                 anchors.fill: parent
                                 anchors.margins: 1
                                 color: Theme.alpha(Theme.info, Theme.dark ? 0.07 : 0.06)
+                            }
+                            // The find bar's match on show: its cell outlined (the words tinted in it),
+                            // not the whole table framed.
+                            Rectangle {
+                                objectName: "tableFindHit"
+                                visible: cell.findHit
+                                anchors.fill: parent
+                                anchors.margins: 1
+                                radius: 2
+                                color: root.block.editor.findHitColor
+                                border.width: 2
+                                border.color: Theme.focusRing
                             }
                             // The selected cells (a rectangle), the cursor cell outlined.
                             Rectangle {

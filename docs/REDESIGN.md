@@ -119,10 +119,16 @@ critique.md`, its P-tags).
 
 ### Calendar
 
-* Month, week, agenda, day as today. The month grid shows dots and counts in a cell, never
-  truncated titles ("Wybrać k…", P2); titles live in the day's panel (the inspector's place on the
-  desktop, a sheet on the phone). Today coral, the selected day Layer 4, week numbers in meta.
-* The week grid places events at their true length; reminders amber, alarms with the bell.
+* Month, week, agenda, day as today. Narrow month cells (the phone, under 96 px on touch, 72 px
+  with a mouse) show an icon per kind of open entry, never truncated titles ("Wybrać k…", P2);
+  the titles live in the day's panel (the inspector's place on the desktop, a sheet on the phone).
+  Wide cells list the entries as pills in 12-px text, and a title one line would cut takes a
+  second line while the cell has room for it, the first entries first (UX benchmark round 2: the
+  judges read "Water the pl…" in 11-px one-line pills as unreadable; most days have room to
+  spare); a title still cut shows in full on hover and in the day's panel. Today coral, the
+  selected day Layer 4, week numbers in meta.
+* The week grid places events at their true length; reminders amber, alarms with the bell; an
+  event's title wraps over the lines its height holds, a cut one shows in full on hover.
 
 ### Search and the palette
 
@@ -138,7 +144,13 @@ critique.md`, its P-tags).
   their other words too (keywords: "theme" finds the light/dark switch), strong matches first, a
   weak guess never preselected; commands are titled by what they give ("Switch to light theme");
   "New page" makes the page at once with its title ready to type, Shift+Enter the dialog (UX
-  benchmark round 1, gaps 9 and 11).
+  benchmark round 1, gaps 9 and 11). A command typed with its argument runs with it: "new page
+  Ideas" (or "nowa strona …", "neue Seite …") lists "New page “Ideas”" first, preselected, and
+  Enter makes "Ideas" and opens it with the caret in its body — three steps, Ctrl K, the words,
+  Enter (round 2: T3 Code's palette made a thread in 3, Brulion a named page in 5). The title of
+  a page just made ("Untitled") is edited in place, no boxed field (a 2-px focus underline), its
+  text selected in solid coral with on-coral ink (round 2: the translucent selection read as dark
+  red on black).
 * **Keyboard sheet** (Ctrl /): every shortcut at a glance, filtered by typing — the keyboard-only
   flow had no map of its keys (UX benchmark round 1).
 
@@ -246,6 +258,13 @@ mode" → "Notes in Agenci".)
 
 ### Start and first run
 
+* **First start: one welcome, then the work.** The intro (language, look, permissions, notes) is
+  the only welcome on the desktop: its last step names the notebook folder ("Your notebook folder",
+  the suggested one, with "Choose another…" for the start screen) and its primary button "Start
+  writing" opens that folder as the notebook, straight into today's journal with the caret ready
+  (UX benchmark round 2: the judges read the start screen after the intro as a second "Welcome
+  to Brulion"). Android (its folders and permissions) and the browser keep "Choose a notebook",
+  the start screen after the intro.
 * One screen: the notebook mark, "Utwórz nowy brulion" (primary), "Otwórz folder…",
   "Przykładowy brulion", the recent notebooks as rows (name, path in meta, sync state). Two
   sentences at most (P2 walls of text). The intro's pages keep their content in the new type.
@@ -297,7 +316,16 @@ Each flow names its taps; the target is fewer than today, with no dead end.
    puts the thread under "Czeka na Ciebie" with a notification; the approval card's "Zezwól raz";
    then Changes → review the diff → "Zatwierdź" → "Otwórz PR". The notes stay one click away all
    along.
-7. **A sync conflict:** the status bar's (phone: the drawer's) sync state turns crimson with "1
+7. **A new page (Ctrl N):** Ctrl+N, the top bar's and the sidebar's pencils make the page at once:
+   "Untitled" in the folder of the page shown (else the notebook's folder for new pages), in the
+   note mode chosen last (the new-page dialog's last choice, else the notebook's default for new
+   pages, Settings → Notebook), opened with its title selected to type over; Enter goes on into
+   the body. The mode is changed in the page (the palette's "Switch to outline / document", the
+   page's menu). The dialog that asks for the folder and the mode is there when wanted: the
+   palette's "New page in a folder…" (a key can be given to it in Settings → Shortcuts; Ctrl+Alt+N
+   would be AltGr+N, "ń" on a Polish keyboard) and "New page" with Shift+Enter (UX benchmark round
+   2: the judges of the keyboard scenario named the mode asked on every new page).
+8. **A sync conflict:** the status bar's (phone: the drawer's) sync state turns crimson with "1
    konflikt" → the sync center → the conflict → "Scal" (the preview) → done; the margin's blue tick
    goes.
 
