@@ -35,6 +35,7 @@ pub mod fake_host;
 pub mod host;
 pub mod inputrules;
 pub mod model;
+pub mod notefind;
 pub mod picture;
 pub mod sourceinputrules;
 pub mod taskhelpers;
