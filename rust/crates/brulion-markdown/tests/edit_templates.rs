@@ -181,6 +181,16 @@ fn template_periods() {
     assert_eq!(text("{{month:x}}", &month), "{{month:x}}");
 }
 
+/// Qt writes a null string for a format of a lone `'`: the variable stays as written (found by
+/// the differential check against the C++).
+#[test]
+fn template_empty_format_kept() {
+    assert_eq!(
+        text("{{date:'}} {{time: ' }} {{end:'}} {{date:''}}", &pl()),
+        "{{date:'}} {{time: ' }} {{end:'}} '"
+    );
+}
+
 #[test]
 fn end_to_end_template_part() {
     // The template step of tst_markdown_edit.cpp's endToEnd (the parsing steps come with

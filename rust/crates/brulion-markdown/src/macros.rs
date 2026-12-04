@@ -337,7 +337,7 @@ fn link_text(page: &str, label: &str) -> String {
 }
 
 /// A view as one line of text (a test's, a log's): the pieces' texts, a link as `[[page|label]]`,
-/// code in backticks; a placeholder as "<state>: message".
+/// code in backticks; a placeholder as "`<state>: message`".
 pub fn macro_view_text(view: &MacroView) -> String {
     match view.state {
         MacroViewState::Ok => {}

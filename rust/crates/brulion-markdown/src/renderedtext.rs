@@ -95,7 +95,7 @@ pub struct RenderedElement {
     pub to: usize,
     /// Anchor: `href` (decoded).
     pub href: String,
-    /// Anchor: `name` (an app icon: "brulion-icon:<name>").
+    /// Anchor: `name` (an app icon: `brulion-icon:<name>`).
     pub name: String,
     /// The `style` attribute as written ("" without one).
     pub style: String,

@@ -75,6 +75,13 @@ fn qt_locale_of(locale: UiLocale) -> QtLocale {
 /// ss`, `z zzz`, `AP ap A a Ap aP`, `'quoted'` text; `t` writes nothing; every other character is
 /// itself.
 pub fn format_date_time(dt: DateTime, format: &str, locale: QtLocale) -> String {
+    format_qt(dt, format, locale).unwrap_or_default()
+}
+
+/// [`format_date_time`] as Qt gives it: `None` for Qt's null string, when the format wrote
+/// nothing at all (a lone `'` at its end is all it holds) — a template keeps such a variable as
+/// written.
+fn format_qt(dt: DateTime, format: &str, locale: QtLocale) -> Option<String> {
     let chars: Vec<char> = format.chars().collect();
     let has_ap = contains_ap(&chars);
     let date = dt.date();
@@ -84,13 +91,18 @@ pub fn format_date_time(dt: DateTime, format: &str, locale: QtLocale) -> String 
         i64::from(dt.day()),
     );
     let mut out = String::new();
+    let mut wrote = false;
     let mut i = 0;
     while i < chars.len() {
         let c = chars[i];
         if c == '\'' {
-            out.push_str(&read_quoted(&chars, &mut i));
+            if let Some(text) = read_quoted(&chars, &mut i) {
+                out.push_str(&text);
+                wrote = true;
+            }
             continue;
         }
+        wrote = true;
         let mut repeat = chars[i..].iter().take_while(|&&x| x == c).count();
         match c {
             'y' => {
@@ -195,19 +207,20 @@ pub fn format_date_time(dt: DateTime, format: &str, locale: QtLocale) -> String 
         }
         i += repeat;
     }
-    out
+    wrote.then_some(out)
 }
 
-/// Qt's `qt_readEscapedFormatString`: the text of a quoted part starting at `chars[*i] == '\''`.
-fn read_quoted(chars: &[char], i: &mut usize) -> String {
+/// Qt's `qt_readEscapedFormatString`: the text of a quoted part starting at `chars[*i] == '\''`
+/// (`None`: Qt's null string, for a `'` at the end).
+fn read_quoted(chars: &[char], i: &mut usize) -> Option<String> {
     *i += 1;
     if *i == chars.len() {
-        return String::new();
+        return None;
     }
     if chars[*i] == '\'' {
         // '' outside a quoted string
         *i += 1;
-        return "'".to_string();
+        return Some("'".to_string());
     }
     let mut out = String::new();
     while *i < chars.len() {
@@ -226,7 +239,7 @@ fn read_quoted(chars: &[char], i: &mut usize) -> String {
     if *i < chars.len() {
         *i += 1;
     }
-    out
+    Some(out)
 }
 
 /// Qt's `timeFormatContainsAP`: an `a` / `A` outside quotes.
@@ -248,17 +261,12 @@ fn contains_ap(chars: &[char]) -> bool {
 /// Replacement for one variable; `None` keeps the placeholder as written.
 fn resolve_var(name: &str, arg: &str, vars: &TemplateVars<'_>) -> Option<String> {
     let locale = qt_locale_of(vars.locale);
-    let format = |dt: DateTime| {
-        format_date_time(dt, if arg.is_empty() { "yyyy-MM-dd" } else { arg }, locale)
-    };
+    let format =
+        |dt: DateTime| format_qt(dt, if arg.is_empty() { "yyyy-MM-dd" } else { arg }, locale);
     let today = vars.now.date();
     match name {
-        "date" => Some(format(vars.now)),
-        "time" => Some(format_date_time(
-            vars.now,
-            if arg.is_empty() { "HH:mm" } else { arg },
-            locale,
-        )),
+        "date" => format(vars.now),
+        "time" => format_qt(vars.now, if arg.is_empty() { "HH:mm" } else { arg }, locale),
         "title" => Some(vars.title.to_string()),
         "weekday" => Some(
             weekday_name(
@@ -277,7 +285,7 @@ fn resolve_var(name: &str, arg: &str, vars: &TemplateVars<'_>) -> Option<String>
                 Some(end) => end.to_datetime(vars.now.time()),
                 None => vars.now,
             };
-            Some(format(end))
+            format(end)
         }
         _ => None,
     }
