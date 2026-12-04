@@ -14,4 +14,5 @@ impl LocalStore {
     pub fn keys(&self, prefix: &str) -> Vec<String> { self.map.keys().filter(|k| k.starts_with(prefix)).cloned().collect() }
     pub fn values(&self, _prefix: &str) -> Object { Object::new() }
     pub fn flush(&mut self) -> bool { true }
+    pub fn is_persistent(&self) -> bool { false }
 }

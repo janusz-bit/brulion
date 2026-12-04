@@ -16,4 +16,6 @@ impl History {
     pub fn rename(&self, _f: &str, _t: &str) -> bool { true }
     pub fn remove_leftovers(&self, _now: i64) -> i32 { 0 }
     pub fn error_string(&self) -> String { String::new() }
+    pub fn paths(&self) -> Vec<String> { Vec::new() }
+    pub fn read_bytes(&self, _id: &str) -> Option<Vec<u8>> { None }
 }
