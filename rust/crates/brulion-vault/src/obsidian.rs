@@ -17,8 +17,15 @@ pub struct ObsidianAdoption {
     pub adopted_keys: Vec<String>,
     pub warnings: Vec<String>,
 }
-pub fn adopt_obsidian_settings(_f: &ObsidianVaultFiles, _t: &[String], base: &VaultConfig) -> ObsidianAdoption {
-    ObsidianAdoption { config: base.clone(), ..Default::default() }
+pub fn adopt_obsidian_settings(
+    _f: &ObsidianVaultFiles,
+    _t: &[String],
+    base: &VaultConfig,
+) -> ObsidianAdoption {
+    ObsidianAdoption {
+        config: base.clone(),
+        ..Default::default()
+    }
 }
 pub fn obsidian_adoption_depends_on(_path: &str, _base: &VaultConfig) -> bool {
     false

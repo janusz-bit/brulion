@@ -10,20 +10,23 @@ use brulion_qtjson::{Object, Value};
 use brulion_util::paths;
 
 use crate::config::{
-    ParsedVaultConfig, VAULT_CONFIG_PATH, VaultConfig, is_notebook_settings_file, parse_vault_config,
-    same_vault_config, serialize_vault_config,
+    ParsedVaultConfig, VAULT_CONFIG_PATH, VaultConfig, is_notebook_settings_file,
+    parse_vault_config, same_vault_config, serialize_vault_config,
 };
 use crate::contentcache::ContentCache;
 use crate::fs::{VaultClock, VaultFs, VaultWatcher, local_time};
 use crate::history::History;
 use crate::localstore::LocalStore;
 use crate::obsidian::{
-    OBSIDIAN_APP_PATH, OBSIDIAN_CORE_PLUGINS_PATH, OBSIDIAN_DAILY_NOTES_PATH, OBSIDIAN_TEMPLATES_PATH,
-    ObsidianVaultFiles, adopt_obsidian_settings, obsidian_adoption_depends_on,
+    OBSIDIAN_APP_PATH, OBSIDIAN_CORE_PLUGINS_PATH, OBSIDIAN_DAILY_NOTES_PATH,
+    OBSIDIAN_TEMPLATES_PATH, ObsidianVaultFiles, adopt_obsidian_settings,
+    obsidian_adoption_depends_on,
 };
 use crate::scan::{DiskListing, ScanScope};
 use crate::settingsnote;
-use crate::types::{ChangeSource, ChangeType, FileStat, VaultChange, VaultPath, change_source_name, qstring_cmp};
+use crate::types::{
+    ChangeSource, ChangeType, FileStat, VaultChange, VaultPath, change_source_name, qstring_cmp,
+};
 use crate::util::{self, ContentRead, ReadMark, StampedSave, UTF8_BOM};
 use crate::writes::WriteJob;
 
@@ -124,17 +127,29 @@ pub enum Timer {
 pub enum VaultEvent {
     /// Tracked files changed; `ticket`: the async write whose changes these are (the C++'s
     /// `reportingWrite()` while `changed()` reports them), 0 otherwise.
-    Changed { changes: Vec<VaultChange>, ticket: u64 },
+    Changed {
+        changes: Vec<VaultChange>,
+        ticket: u64,
+    },
     /// `config()` or `config_adopted_from_obsidian()` changed.
     ConfigChanged,
     /// `scan_status()` changed.
     ScanStatusChanged,
     /// An async write's outcome (its `done`), right before the `Changed` reporting it; `error`:
     /// `errorString()` for a failure.
-    WriteDone { ticket: u64, outcome: WriteOutcome, error: String },
+    WriteDone {
+        ticket: u64,
+        outcome: WriteOutcome,
+        error: String,
+    },
     /// Start (or restart) `timer`: after `ms` (single-shot), or every `ms` (Rescan).
-    StartTimer { timer: Timer, ms: i32 },
-    StopTimer { timer: Timer },
+    StartTimer {
+        timer: Timer,
+        ms: i32,
+    },
+    StopTimer {
+        timer: Timer,
+    },
 }
 
 /// Obsidian's settings files as last read and the problems reading them.
@@ -330,7 +345,8 @@ pub(crate) fn fs_within(path: &str, dir: &str) -> bool {
     if dir.ends_with('/') {
         return path.starts_with(dir);
     }
-    path == dir || (path.len() > dir.len() && path.as_bytes()[dir.len()] == b'/' && path.starts_with(dir))
+    path == dir
+        || (path.len() > dir.len() && path.as_bytes()[dir.len()] == b'/' && path.starts_with(dir))
 }
 
 /// Stat of a file system entry under the vault path `path`.
@@ -368,12 +384,22 @@ impl Vault {
     /// `root`: the vault folder (absolute). `device_state`: this vault's AppData folder (History
     /// in `<dir>/history`, LocalStore in `<dir>/store.json`); "" for none (no History, an
     /// in-memory LocalStore).
-    pub fn new(root: &str, device_state: &str, fs: Arc<dyn VaultFs>, clock: Arc<dyn VaultClock>) -> Self {
+    pub fn new(
+        root: &str,
+        device_state: &str,
+        fs: Arc<dyn VaultFs>,
+        clock: Arc<dyn VaultClock>,
+    ) -> Self {
         let root = clean_absolute(root);
         let root_prefix = with_trailing_slash(&root);
         let state_path = clean_absolute(device_state);
-        let history = (!state_path.is_empty())
-            .then(|| Arc::new(History::new(fs.clone(), clock.clone(), &format!("{state_path}/history"))));
+        let history = (!state_path.is_empty()).then(|| {
+            Arc::new(History::new(
+                fs.clone(),
+                clock.clone(),
+                &format!("{state_path}/history"),
+            ))
+        });
         let store_path = if state_path.is_empty() {
             String::new()
         } else {
@@ -605,7 +631,9 @@ impl Vault {
         let mut respelled: Vec<(String, String)> = listing
             .dirs
             .values()
-            .filter(|e| self.dirs.contains_key(&e.stat.path) && self.disk_rel(&e.stat.path) != e.disk_rel)
+            .filter(|e| {
+                self.dirs.contains_key(&e.stat.path) && self.disk_rel(&e.stat.path) != e.disk_rel
+            })
             .map(|e| (e.stat.path.clone(), e.disk_rel.clone()))
             .collect();
         respelled.sort_by(|a, b| qstring_cmp(&a.0, &b.0));
@@ -617,7 +645,9 @@ impl Vault {
         let files: Vec<(String, String)> = listing
             .files
             .values()
-            .filter(|e| self.files.contains_key(&e.stat.path) && self.disk_rel(&e.stat.path) != e.disk_rel)
+            .filter(|e| {
+                self.files.contains_key(&e.stat.path) && self.disk_rel(&e.stat.path) != e.disk_rel
+            })
             .map(|e| (e.stat.path.clone(), e.disk_rel.clone()))
             .collect();
         for (path, rel) in files {
@@ -627,12 +657,16 @@ impl Vault {
 
     pub(crate) fn disk_stat(&self, path: &str) -> Option<FileStat> {
         let meta = self.fs.metadata(&self.abs_path(path))?;
-        if !meta.exists() || (!meta.is_dir() && !meta.is_file()) || self.behind_unfollowed_link(path) {
+        if !meta.exists()
+            || (!meta.is_dir() && !meta.is_file())
+            || self.behind_unfollowed_link(path)
+        {
             return None;
         }
         if meta.is_symlink
             && !path.is_empty()
-            && (!meta.is_dir() || !self.follows_link(&self.abs_path(path), &self.disk_rel(paths::dirname(path))))
+            && (!meta.is_dir()
+                || !self.follows_link(&self.abs_path(path), &self.disk_rel(paths::dirname(path))))
         {
             return None;
         }
@@ -654,13 +688,19 @@ impl Vault {
             if self.exists_on_disk(&cur) {
                 continue;
             }
-            if util::is_tracked(&cur) && !self.files.contains_key(&cur) && !self.dirs.contains_key(&cur) {
+            if util::is_tracked(&cur)
+                && !self.files.contains_key(&cur)
+                && !self.dirs.contains_key(&cur)
+            {
                 return;
             }
             let Ok(names) = self.fs.read_dir(&self.abs_path(&parent)) else {
                 return;
             };
-            let Some(found) = names.into_iter().find(|name| brulion_util::unicode::nfc(name) == segment) else {
+            let Some(found) = names
+                .into_iter()
+                .find(|name| brulion_util::unicode::nfc(name) == segment)
+            else {
                 return;
             };
             let parent_rel = self.disk_rel(&parent);
@@ -679,7 +719,9 @@ impl Vault {
             return false;
         };
         meta.is_dir()
-            && (path.is_empty() || !meta.is_symlink || self.follows_link(&abs, &self.disk_rel(paths::dirname(path))))
+            && (path.is_empty()
+                || !meta.is_symlink
+                || self.follows_link(&abs, &self.disk_rel(paths::dirname(path))))
             && !self.behind_unfollowed_link(path)
     }
 
@@ -891,7 +933,9 @@ impl Vault {
                 let spelled = |entries: &HashMap<VaultPath, FileStat>| {
                     entries
                         .keys()
-                        .filter(|k| brulion_util::strings::utf16_len(k) == len && lower(k) == lowered)
+                        .filter(|k| {
+                            brulion_util::strings::utf16_len(k) == len && lower(k) == lowered
+                        })
                         .min_by(|a, b| qstring_cmp(a, b))
                         .cloned()
                 };
@@ -913,7 +957,10 @@ impl Vault {
     }
 
     pub(crate) fn known_stat(&self, path: &str) -> Option<FileStat> {
-        self.files.get(path).or_else(|| self.dirs.get(path)).cloned()
+        self.files
+            .get(path)
+            .or_else(|| self.dirs.get(path))
+            .cloned()
     }
 
     pub(crate) fn stored_case_variant(&self, path: &str, disk: &FileStat) -> Option<VaultPath> {
@@ -921,7 +968,11 @@ impl Vault {
             return None;
         }
         let lowered = lower(path);
-        let mut keys: Vec<&String> = self.files.keys().filter(|k| *k != path && lower(k) == lowered).collect();
+        let mut keys: Vec<&String> = self
+            .files
+            .keys()
+            .filter(|k| *k != path && lower(k) == lowered)
+            .collect();
         keys.sort_by(|a, b| qstring_cmp(a, b));
         keys.into_iter()
             .find(|k| self.disk_stat(k).is_some_and(|st| same_stat(&st, disk)))
@@ -935,8 +986,18 @@ impl Vault {
             gone_files.push(path.to_string());
         }
         if self.dirs.contains_key(path) || !util::is_tracked(path) {
-            gone_files.extend(self.files.keys().filter(|k| util::is_strictly_within(k, path)).cloned());
-            gone_dirs.extend(self.dirs.keys().filter(|k| util::is_within(k, path)).cloned());
+            gone_files.extend(
+                self.files
+                    .keys()
+                    .filter(|k| util::is_strictly_within(k, path))
+                    .cloned(),
+            );
+            gone_dirs.extend(
+                self.dirs
+                    .keys()
+                    .filter(|k| util::is_within(k, path))
+                    .cloned(),
+            );
         }
         gone_files.sort_by(|a, b| qstring_cmp(a, b));
         let mut out = Vec::new();
@@ -1038,14 +1099,21 @@ impl Vault {
     pub(crate) fn read_failure(read: &ContentRead) -> String {
         match read {
             ContentRead::Link => "links to files are not followed".to_string(),
-            ContentRead::TooBig => tr("it is larger than %1 MB", &[&(MAX_READ_BYTES / (1024 * 1024)).to_string()]),
+            ContentRead::TooBig => tr(
+                "it is larger than %1 MB",
+                &[&(MAX_READ_BYTES / (1024 * 1024)).to_string()],
+            ),
             ContentRead::Failed(error) => error.clone(),
             ContentRead::Ok(_) => String::new(),
         }
     }
 
     /// The bytes of a file (and its text when `as_text`); `None` with [`Self::error_string`].
-    pub(crate) fn read_file(&mut self, path: &str, as_text: bool) -> Option<(Vec<u8>, Option<Arc<str>>)> {
+    pub(crate) fn read_file(
+        &mut self,
+        path: &str,
+        as_text: bool,
+    ) -> Option<(Vec<u8>, Option<Arc<str>>)> {
         if !self.require_open() {
             return None;
         }
@@ -1066,9 +1134,16 @@ impl Vault {
             return None;
         }
         let before = if tracked { self.disk_stat(path) } else { None };
-        let read = util::read_content(self.fs.as_ref(), &self.abs_path(path), MAX_READ_BYTES as u64);
+        let read = util::read_content(
+            self.fs.as_ref(),
+            &self.abs_path(path),
+            MAX_READ_BYTES as u64,
+        );
         let ContentRead::Ok(bytes) = read else {
-            self.fail(tr("Cannot read %1: %2", &[path, &Self::read_failure(&read)]));
+            self.fail(tr(
+                "Cannot read %1: %2",
+                &[path, &Self::read_failure(&read)],
+            ));
             if self.files.contains_key(path) {
                 self.schedule_check(path);
             }
@@ -1077,7 +1152,15 @@ impl Vault {
         let text: Option<Arc<str>> = as_text.then(|| Arc::from(util::decode_utf8(&bytes)));
         if tracked {
             let hash = brulion_text::fnv1a64_hex(&bytes);
-            self.take_read(path, before.as_ref(), &bytes, as_text, &hash, text.clone(), None);
+            self.take_read(
+                path,
+                before.as_ref(),
+                &bytes,
+                as_text,
+                &hash,
+                text.clone(),
+                None,
+            );
         }
         Some((bytes, text))
     }
@@ -1121,12 +1204,18 @@ impl Vault {
 
     /// `stat` (the file's, just recorded with its content) as written by the vault itself
     /// (`own_write`: its stamp is now) or found: unsettled while its time is coarse and recent.
-    pub(crate) fn note_unsettled(&mut self, stat: &FileStat, own_write: bool, fine_stamp: Option<bool>) {
+    pub(crate) fn note_unsettled(
+        &mut self,
+        stat: &FileStat,
+        own_write: bool,
+        fine_stamp: Option<bool>,
+    ) {
         const MAX_UNSETTLED: usize = 4096;
         let path = &stat.path;
         let now_ms = self.now_ms();
         let recent = own_write || (now_ms - stat.mtime).abs() < util::SETTLE_MS;
-        let fine = fine_stamp.unwrap_or_else(|| util::fine_mtime(self.fs.as_ref(), &self.abs_path(path)).is_some());
+        let fine = fine_stamp
+            .unwrap_or_else(|| util::fine_mtime(self.fs.as_ref(), &self.abs_path(path)).is_some());
         if !recent || !self.compares_content(stat) || fine {
             self.unsettled.remove(path);
             return;
@@ -1300,28 +1389,38 @@ impl Vault {
             self.resolve_spelling(path);
         }
         let disk = self.disk_stat(path);
-        let changed_since_read = |vault: &mut Vault, changes: &mut Vec<VaultChange>, flag: &mut bool| {
-            *flag = true;
-            if util::is_tracked(path) {
-                if vault.files.contains_key(path) {
-                    vault.stale_content.insert(path.to_string());
+        let changed_since_read =
+            |vault: &mut Vault, changes: &mut Vec<VaultChange>, flag: &mut bool| {
+                *flag = true;
+                if util::is_tracked(path) {
+                    if vault.files.contains_key(path) {
+                        vault.stale_content.insert(path.to_string());
+                    }
+                    let scope = ScanScope {
+                        files: [path.to_string()].into(),
+                        ..Default::default()
+                    };
+                    changes.extend(vault.reconcile(&scope, ChangeSource::External));
                 }
-                let scope = ScanScope {
-                    files: [path.to_string()].into(),
-                    ..Default::default()
-                };
-                changes.extend(vault.reconcile(&scope, ChangeSource::External));
-            }
-            vault.fail(tr("Cannot write %1: %2", &[path, util::CHANGED_MEANWHILE]))
-        };
+                vault.fail(tr("Cannot write %1: %2", &[path, util::CHANGED_MEANWHILE]))
+            };
         let mut read = read.filter(|r| {
-            disk.as_ref().is_some_and(|d| same_stat(d, &r.stat)) && r.bytes.len() as i64 <= ContentCache::MAX_ITEM_BYTES
+            disk.as_ref().is_some_and(|d| same_stat(d, &r.stat))
+                && r.bytes.len() as i64 <= ContentCache::MAX_ITEM_BYTES
         });
         if self.dirs.contains_key(path) || disk.as_ref().is_some_and(|d| d.is_dir) {
             return self.fail(tr("Cannot write %1: it is a folder", &[path]));
         }
-        if disk.is_none() && self.fs.metadata(&self.abs_path(path)).is_some_and(|m| m.is_symlink) {
-            return self.fail(tr("Cannot write %1: it is a link that does not lead to a file", &[path]));
+        if disk.is_none()
+            && self
+                .fs
+                .metadata(&self.abs_path(path))
+                .is_some_and(|m| m.is_symlink)
+        {
+            return self.fail(tr(
+                "Cannot write %1: it is a link that does not lead to a file",
+                &[path],
+            ));
         }
         if let Some(expect) = expect {
             let differs = if expect.absent {
@@ -1371,13 +1470,14 @@ impl Vault {
         }
         // Text written to a file that has a byte order mark keeps it.
         let mut data: Vec<u8>;
-        let data_ref: &[u8] = if staged.is_none() && as_text && !bytes.starts_with(UTF8_BOM) && self.uses_bom(path) {
-            data = UTF8_BOM.to_vec();
-            data.extend_from_slice(bytes);
-            &data
-        } else {
-            bytes
-        };
+        let data_ref: &[u8] =
+            if staged.is_none() && as_text && !bytes.starts_with(UTF8_BOM) && self.uses_bom(path) {
+                data = UTF8_BOM.to_vec();
+                data.extend_from_slice(bytes);
+                &data
+            } else {
+                bytes
+            };
         let data_hash = if !tracked {
             String::new()
         } else if let Some(staged) = staged {
@@ -1415,10 +1515,22 @@ impl Vault {
         let probe = self.probes_folder_clock(&dir);
         let abs = self.abs_path(path);
         let save = match staged {
-            Some(staged) => {
-                util::commit_staged_stamped(self.fs.as_ref(), &abs, &staged.file, &mut before_rename, expect, probe)
-            }
-            None => util::save_atomically_stamped(self.fs.as_ref(), &abs, data_ref, &mut before_rename, expect, probe),
+            Some(staged) => util::commit_staged_stamped(
+                self.fs.as_ref(),
+                &abs,
+                &staged.file,
+                &mut before_rename,
+                expect,
+                probe,
+            ),
+            None => util::save_atomically_stamped(
+                self.fs.as_ref(),
+                &abs,
+                data_ref,
+                &mut before_rename,
+                expect,
+                probe,
+            ),
         };
         if save.changed {
             return changed_since_read(self, changes, changed_meanwhile);
@@ -1512,7 +1624,16 @@ impl Vault {
             false,
         );
         let mut changed = false;
-        if self.write(&target, bytes, source, as_text, None, None, &mut changed, staged) {
+        if self.write(
+            &target,
+            bytes,
+            source,
+            as_text,
+            None,
+            None,
+            &mut changed,
+            staged,
+        ) {
             target
         } else {
             String::new()
@@ -1573,7 +1694,11 @@ impl Vault {
 
     // --- config and change delivery ---------------------------------------------------------
 
-    pub(crate) fn read_obsidian_setting(&self, path: &str, warnings: &mut Vec<String>) -> Option<Vec<u8>> {
+    pub(crate) fn read_obsidian_setting(
+        &self,
+        path: &str,
+        warnings: &mut Vec<String>,
+    ) -> Option<Vec<u8>> {
         let meta = self.fs.metadata(&self.abs_path(path))?;
         if !meta.is_file() || meta.is_symlink {
             return None;
@@ -1642,15 +1767,20 @@ impl Vault {
         } else if known.is_some() {
             match self.read_disk(VAULT_CONFIG_PATH, MAX_CONFIG_BYTES) {
                 Some(bytes) => parsed = parse_vault_config(&bytes),
-                None => parsed.warnings.push(format!("Cannot read {VAULT_CONFIG_PATH}")),
+                None => parsed
+                    .warnings
+                    .push(format!("Cannot read {VAULT_CONFIG_PATH}")),
             }
         } else if obsidian_vault {
             if reread_obsidian {
                 let mut read = ObsidianRead::default();
-                read.files.daily_notes = self.read_obsidian_setting(OBSIDIAN_DAILY_NOTES_PATH, &mut read.warnings);
+                read.files.daily_notes =
+                    self.read_obsidian_setting(OBSIDIAN_DAILY_NOTES_PATH, &mut read.warnings);
                 read.files.app = self.read_obsidian_setting(OBSIDIAN_APP_PATH, &mut read.warnings);
-                read.files.templates = self.read_obsidian_setting(OBSIDIAN_TEMPLATES_PATH, &mut read.warnings);
-                read.files.core_plugins = self.read_obsidian_setting(OBSIDIAN_CORE_PLUGINS_PATH, &mut read.warnings);
+                read.files.templates =
+                    self.read_obsidian_setting(OBSIDIAN_TEMPLATES_PATH, &mut read.warnings);
+                read.files.core_plugins =
+                    self.read_obsidian_setting(OBSIDIAN_CORE_PLUGINS_PATH, &mut read.warnings);
                 self.obsidian_files = Some(read);
             }
             let read = self.obsidian_files.clone().unwrap_or_default();
@@ -1694,7 +1824,8 @@ impl Vault {
             && changes.iter().any(|c| {
                 c.kind != ChangeType::Modified
                     && (obsidian_adoption_depends_on(&c.path, &base)
-                        || (!c.old_path.is_empty() && obsidian_adoption_depends_on(&c.old_path, &base)))
+                        || (!c.old_path.is_empty()
+                            && obsidian_adoption_depends_on(&c.old_path, &base)))
             });
         let config_differs = if config_touched {
             self.load_config(false, true)
@@ -1817,7 +1948,8 @@ impl Vault {
         let Some(meta) = self.fs.metadata(&abs) else {
             return true;
         };
-        !meta.is_symlink || (meta.is_dir() && self.follows_link(&abs, &self.disk_rel(paths::dirname(&p))))
+        !meta.is_symlink
+            || (meta.is_dir() && self.follows_link(&abs, &self.disk_rel(paths::dirname(&p))))
     }
 
     /// Follow symlinked folders that point outside the vault (default off). Takes effect at
@@ -1876,7 +2008,16 @@ impl Vault {
                         note = settingsnote::with_setting(&note, key.as_str(), value);
                     }
                     let mut flag = false;
-                    if !self.write(&note_path, note.as_bytes(), ChangeSource::User, true, None, None, &mut flag, None) {
+                    if !self.write(
+                        &note_path,
+                        note.as_bytes(),
+                        ChangeSource::User,
+                        true,
+                        None,
+                        None,
+                        &mut flag,
+                        None,
+                    ) {
                         return false;
                     }
                 }
@@ -1884,7 +2025,16 @@ impl Vault {
         }
         let bytes = serialize_vault_config(config, &self.raw_config);
         let mut flag = false;
-        self.write(VAULT_CONFIG_PATH, &bytes, ChangeSource::User, true, None, None, &mut flag, None)
+        self.write(
+            VAULT_CONFIG_PATH,
+            &bytes,
+            ChangeSource::User,
+            true,
+            None,
+            None,
+            &mut flag,
+            None,
+        )
     }
 
     /// The settings note config() reads over config.json ("" none).
@@ -1908,7 +2058,12 @@ impl Vault {
     pub fn files(&self) -> Vec<FileStat> {
         let mut sorted = self.sorted_files.borrow_mut();
         if sorted.is_none() {
-            let mut list: Vec<FileStat> = self.files.values().filter(|s| !paths::is_ignored(&s.path)).cloned().collect();
+            let mut list: Vec<FileStat> = self
+                .files
+                .values()
+                .filter(|s| !paths::is_ignored(&s.path))
+                .cloned()
+                .collect();
             crate::types::sort_by_path(&mut list);
             *sorted = Some(list);
         }
@@ -1918,7 +2073,11 @@ impl Vault {
     /// Markdown files (.md, .markdown), sorted by path.
     pub fn markdown_files(&self) -> Vec<FileStat> {
         if self.sorted_markdown.borrow().is_none() {
-            let list: Vec<FileStat> = self.files().into_iter().filter(|s| paths::is_markdown(&s.path)).collect();
+            let list: Vec<FileStat> = self
+                .files()
+                .into_iter()
+                .filter(|s| paths::is_markdown(&s.path))
+                .collect();
             *self.sorted_markdown.borrow_mut() = Some(list);
         }
         self.sorted_markdown.borrow().clone().unwrap_or_default()
@@ -2032,26 +2191,51 @@ impl Vault {
 
     pub fn read_binary(&mut self, path: &str) -> Option<Vec<u8>> {
         self.settle_writes();
-        self.read_file(&paths::normalize(path), false).map(|(bytes, _)| bytes)
+        self.read_file(&paths::normalize(path), false)
+            .map(|(bytes, _)| bytes)
     }
 
     /// Atomic write; see the semantics. Reports Created or Modified with `source`.
     pub fn write_text(&mut self, path: &str, content: &str, source: ChangeSource) -> bool {
         self.wait_for_writes();
         let mut flag = false;
-        self.write(&paths::normalize(path), content.as_bytes(), source, true, None, None, &mut flag, None)
+        self.write(
+            &paths::normalize(path),
+            content.as_bytes(),
+            source,
+            true,
+            None,
+            None,
+            &mut flag,
+            None,
+        )
     }
 
     pub fn write_binary(&mut self, path: &str, data: &[u8], source: ChangeSource) -> bool {
         self.wait_for_writes();
         let mut flag = false;
-        self.write(&paths::normalize(path), data, source, false, None, None, &mut flag, None)
+        self.write(
+            &paths::normalize(path),
+            data,
+            source,
+            false,
+            None,
+            None,
+            &mut flag,
+            None,
+        )
     }
 
     /// Compare-and-swap: writes `content` like write_text() only when the file's text on disk
     /// equals `expected` — or when the file does not exist. Otherwise the other program's change
     /// is taken in and Changed returned.
-    pub fn write_text_if_unchanged(&mut self, raw_path: &str, content: &str, expected: &str, source: ChangeSource) -> WriteOutcome {
+    pub fn write_text_if_unchanged(
+        &mut self,
+        raw_path: &str,
+        content: &str,
+        expected: &str,
+        source: ChangeSource,
+    ) -> WriteOutcome {
         self.wait_for_writes();
         if !self.require_open() || !self.require_storage() {
             return WriteOutcome::Failed;
@@ -2130,7 +2314,10 @@ impl Vault {
 
     /// A file to write `path`'s next content into piece by piece before write_staged() or
     /// create_staged() puts it in place: its absolute path and the open file, or `None`.
-    pub fn new_staging_file(&mut self, raw_path: &str) -> Option<(String, Box<dyn crate::fs::FsWriter>)> {
+    pub fn new_staging_file(
+        &mut self,
+        raw_path: &str,
+    ) -> Option<(String, Box<dyn crate::fs::FsWriter>)> {
         self.wait_for_writes();
         if !self.require_open() || !self.require_storage() {
             return None;
@@ -2169,14 +2356,28 @@ impl Vault {
         let staged = self.read_staged(staged_file);
         let mut flag = false;
         let ok = staged.as_ref().is_some_and(|staged| {
-            self.write(&paths::normalize(path), &[], source, false, None, None, &mut flag, Some(staged))
+            self.write(
+                &paths::normalize(path),
+                &[],
+                source,
+                false,
+                None,
+                None,
+                &mut flag,
+                Some(staged),
+            )
         });
         self.fs.remove_file(staged_file);
         ok
     }
 
     /// create_binary() of the content of a staged file; the staged file is gone afterwards.
-    pub fn create_staged(&mut self, path: &str, staged_file: &str, source: ChangeSource) -> VaultPath {
+    pub fn create_staged(
+        &mut self,
+        path: &str,
+        staged_file: &str,
+        source: ChangeSource,
+    ) -> VaultPath {
         self.wait_for_writes();
         let staged = self.read_staged(staged_file);
         let used = match &staged {
@@ -2189,7 +2390,12 @@ impl Vault {
 
     /// create_binary() of the bytes of the file `source_file` (anywhere, left as it is), copied
     /// in pieces into a staging file of `path`.
-    pub fn create_binary_from(&mut self, path: &str, source_file: &str, source: ChangeSource) -> VaultPath {
+    pub fn create_binary_from(
+        &mut self,
+        path: &str,
+        source_file: &str,
+        source: ChangeSource,
+    ) -> VaultPath {
         let reader = match self.fs.open_read(source_file) {
             Ok(r) => r,
             Err(error) => {
@@ -2244,7 +2450,10 @@ impl Vault {
         let abs = self.abs_path(&path);
         let meta = self.fs.metadata(&abs);
         if meta.as_ref().is_some_and(|m| m.is_symlink) {
-            self.fail(tr("Cannot read %1: %2", &[&path, "links to files are not followed"]));
+            self.fail(tr(
+                "Cannot read %1: %2",
+                &[&path, "links to files are not followed"],
+            ));
             return None;
         }
         if meta.as_ref().is_some_and(|m| m.is_dir()) {
@@ -2271,7 +2480,10 @@ impl Vault {
             return self.fail("Cannot create a folder with an empty name".to_string());
         }
         if self.files.contains_key(&p) {
-            return self.fail(tr("Cannot create the folder %1: a file with that name exists", &[&p]));
+            return self.fail(tr(
+                "Cannot create the folder %1: a file with that name exists",
+                &[&p],
+            ));
         }
         let mut changes = Vec::new();
         let ok = self.ensure_dirs(&p, &mut changes);

@@ -66,11 +66,23 @@ impl Meta {
     }
     /// `QFileInfo::isDir()`.
     pub fn is_dir(&self) -> bool {
-        matches!(self.target, Some(Target { kind: Kind::Dir, .. }))
+        matches!(
+            self.target,
+            Some(Target {
+                kind: Kind::Dir,
+                ..
+            })
+        )
     }
     /// `QFileInfo::isFile()`.
     pub fn is_file(&self) -> bool {
-        matches!(self.target, Some(Target { kind: Kind::File, .. }))
+        matches!(
+            self.target,
+            Some(Target {
+                kind: Kind::File,
+                ..
+            })
+        )
     }
 }
 

@@ -46,6 +46,8 @@ struct Node {
     readable: bool,
     writable: bool,
     executable: bool,
+    /// A sparse file's size: its content reads as that many zero bytes (none held in memory).
+    sparse: Option<u64>,
 }
 
 #[derive(Debug, Default)]
@@ -90,7 +92,9 @@ impl Default for MemFs {
 }
 
 fn split(path: &str) -> Vec<&str> {
-    path.split('/').filter(|s| !s.is_empty() && *s != ".").collect()
+    path.split('/')
+        .filter(|s| !s.is_empty() && *s != ".")
+        .collect()
 }
 
 fn parent_of(path: &str) -> &str {
@@ -227,12 +231,16 @@ impl State {
             readable: true,
             writable: true,
             executable: true,
+            sparse: None,
         }
     }
     fn target_of(&self, id: usize) -> Target {
         let n = self.node(id);
         let (kind, size) = match &n.kind {
-            NodeKind::File(bytes) => (Kind::File, bytes.len() as i64),
+            NodeKind::File(bytes) => (
+                Kind::File,
+                n.sparse.map_or(bytes.len() as i64, |l| l as i64),
+            ),
             NodeKind::Dir(_) => (Kind::Dir, 0),
             NodeKind::Link(_) => (Kind::Other, 0),
         };
@@ -252,7 +260,11 @@ impl State {
         for w in &self.watchers {
             if let Some(w) = w.upgrade() {
                 let mut w = w.lock().unwrap();
-                let watched = if is_dir { w.dirs.contains(path) } else { w.files.contains(path) };
+                let watched = if is_dir {
+                    w.dirs.contains(path)
+                } else {
+                    w.files.contains(path)
+                };
                 if watched {
                     w.events.push((path.to_string(), is_dir));
                 }
@@ -278,6 +290,7 @@ impl MemFs {
             readable: true,
             writable: true,
             executable: true,
+            sparse: None,
         };
         Self {
             state: Arc::new(Mutex::new(State {
@@ -331,7 +344,28 @@ impl MemFs {
     }
     /// The storage identity of `folder` and everything below it ("" none).
     pub fn set_storage(&self, folder: &str, id: &str) {
-        self.lock().storage.insert(folder.to_string(), id.to_string());
+        self.lock()
+            .storage
+            .insert(folder.to_string(), id.to_string());
+    }
+    /// The file system's clock now, ms since the epoch (the times of what is written now).
+    pub fn now_ms(&self) -> i64 {
+        self.lock().clock_ns.div_euclid(1_000_000)
+    }
+    /// A sparse file of `size` zero bytes at `path` (its folder there): `truncate -s`, nothing held
+    /// in memory until it is read.
+    pub fn write_sparse(&self, path: &str, size: u64) -> bool {
+        if !self.write_file(path, b"", None) {
+            return false;
+        }
+        let mut s = self.lock();
+        match s.resolve(path, true, 0) {
+            Some((id, _)) => {
+                s.node_mut(id).sparse = Some(size);
+                true
+            }
+            None => false,
+        }
     }
     /// The waits asked for ([`VaultFs::sleep_ms`]).
     pub fn sleeps(&self) -> Vec<u64> {
@@ -363,6 +397,7 @@ impl MemFs {
                 match &mut n.kind {
                     NodeKind::File(content) => {
                         *content = bytes.to_vec();
+                        n.sparse = None;
                         n.mtime_ns = stamp;
                         n.ctime_ns = stamp;
                     }
@@ -444,7 +479,13 @@ impl MemFs {
         true
     }
     /// Sets the entry's permissions (`chmod`).
-    pub fn set_permissions(&self, path: &str, readable: bool, writable: bool, executable: bool) -> bool {
+    pub fn set_permissions(
+        &self,
+        path: &str,
+        readable: bool,
+        writable: bool,
+        executable: bool,
+    ) -> bool {
         let mut s = self.lock();
         let Some((dir, dir_real, name)) = s.parent(path) else {
             return false;
@@ -472,7 +513,11 @@ impl MemFs {
         while let Some((id, rel)) = todo.pop() {
             if let NodeKind::Dir(entries) = &s.node(id).kind {
                 for (name, &child) in entries {
-                    let r = if rel.is_empty() { name.clone() } else { format!("{rel}/{name}") };
+                    let r = if rel.is_empty() {
+                        name.clone()
+                    } else {
+                        format!("{rel}/{name}")
+                    };
                     match s.node(child).kind {
                         NodeKind::Dir(_) => todo.push((child, r)),
                         _ => out.push(r),
@@ -564,7 +609,9 @@ impl VaultFs for MemFs {
 
     fn read_dir(&self, path: &str) -> Result<Vec<String>, String> {
         let s = self.lock();
-        let (id, _) = s.resolve(path, true, 0).ok_or("No such file or directory")?;
+        let (id, _) = s
+            .resolve(path, true, 0)
+            .ok_or("No such file or directory")?;
         let n = s.node(id);
         let NodeKind::Dir(entries) = &n.kind else {
             return Err("Not a directory".to_string());
@@ -577,11 +624,17 @@ impl VaultFs for MemFs {
 
     fn read(&self, path: &str, limit: u64) -> Result<Option<Vec<u8>>, String> {
         let mut s = self.lock();
-        let (id, _) = s.resolve(path, true, 0).ok_or("No such file or directory")?;
+        let (id, _) = s
+            .resolve(path, true, 0)
+            .ok_or("No such file or directory")?;
         s.reads += 1;
         let n = s.node(id);
         match &n.kind {
             NodeKind::File(_) if !n.readable => Err("Permission denied".to_string()),
+            NodeKind::File(_) if n.sparse.is_some_and(|l| l > limit) => Ok(None),
+            NodeKind::File(_) if n.sparse.is_some() => {
+                Ok(Some(vec![0; n.sparse.unwrap_or(0) as usize]))
+            }
             NodeKind::File(bytes) if bytes.len() as u64 > limit => Ok(None),
             NodeKind::File(bytes) => Ok(Some(bytes.clone())),
             NodeKind::Dir(_) => Err("Is a directory".to_string()),
@@ -600,7 +653,9 @@ impl VaultFs for MemFs {
             exists,
             message: message.to_string(),
         };
-        let (dir, dir_real, name) = s.parent(path).ok_or_else(|| err(false, "No such file or directory"))?;
+        let (dir, dir_real, name) = s
+            .parent(path)
+            .ok_or_else(|| err(false, "No such file or directory"))?;
         if s.find(dir, &name).is_some() {
             return Err(err(true, "File exists"));
         }
@@ -649,7 +704,8 @@ impl VaultFs for MemFs {
 
     fn sync_file(&self, path: &str) -> Result<(), String> {
         let s = self.lock();
-        s.resolve(path, true, 0).ok_or("No such file or directory")?;
+        s.resolve(path, true, 0)
+            .ok_or("No such file or directory")?;
         if s.fail_syncs {
             return Err("Input/output error".to_string());
         }
@@ -658,7 +714,8 @@ impl VaultFs for MemFs {
 
     fn copy_permissions(&self, from: &str, to: &str) {
         let mut s = self.lock();
-        let (Some((f, _)), Some((t, _))) = (s.resolve(from, true, 0), s.resolve(to, true, 0)) else {
+        let (Some((f, _)), Some((t, _))) = (s.resolve(from, true, 0), s.resolve(to, true, 0))
+        else {
             return;
         };
         let (r, w, x) = {
@@ -673,7 +730,9 @@ impl VaultFs for MemFs {
 
     fn rename(&self, from: &str, to: &str) -> bool {
         let mut s = self.lock();
-        let (Some((fdir, freal, fname)), Some((tdir, treal, tname))) = (s.parent(from), s.parent(to)) else {
+        let (Some((fdir, freal, fname)), Some((tdir, treal, tname))) =
+            (s.parent(from), s.parent(to))
+        else {
             return false;
         };
         let Some((fstored, id)) = s.find(fdir, &fname) else {
@@ -710,7 +769,9 @@ impl VaultFs for MemFs {
             s.busy_replaces -= 1;
             return Replaced::Busy("Permission denied".to_string());
         }
-        let (Some((fdir, freal, fname)), Some((tdir, treal, tname))) = (s.parent(from), s.parent(to)) else {
+        let (Some((fdir, freal, fname)), Some((tdir, treal, tname))) =
+            (s.parent(from), s.parent(to))
+        else {
             return Replaced::Failed("No such file or directory".to_string());
         };
         let Some((fstored, id)) = s.find(fdir, &fname) else {
@@ -783,7 +844,9 @@ impl VaultFs for MemFs {
             Ok(names) => names,
             Err(_) => return self.metadata(path).is_none(),
         };
-        let real = self.canonical_path(path).unwrap_or_else(|| path.to_string());
+        let real = self
+            .canonical_path(path)
+            .unwrap_or_else(|| path.to_string());
         let mut ok = true;
         for name in names {
             let child = join_abs(&real, &name);

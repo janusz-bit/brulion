@@ -11,7 +11,9 @@ use common::*;
 use unicode_normalization::UnicodeNormalization;
 
 fn disk_mtime(fs: &MemFs, abs: &str) -> i64 {
-    fs.metadata(abs).and_then(|m| m.target).map_or(0, |t| t.mtime_ms)
+    fs.metadata(abs)
+        .and_then(|m| m.target)
+        .map_or(0, |t| t.mtime_ms)
 }
 
 fn nfd(s: &str) -> String {
@@ -76,7 +78,12 @@ fn lists_tracked_files() {
 fn open_creates_the_folder() {
     let fs = MemFs::new();
     let root = "/tmp/x/nowy/Mój skarbiec";
-    let mut vault = Vault::new(&format!("{root}/"), "", Arc::new(fs.clone()), TestClock::new());
+    let mut vault = Vault::new(
+        &format!("{root}/"),
+        "",
+        Arc::new(fs.clone()),
+        TestClock::new(),
+    );
     assert!(vault.open().is_ok());
     assert!(fs.metadata(root).unwrap().is_dir());
     assert_eq!(vault.root_path(), root);
@@ -110,7 +117,12 @@ fn stable_id() {
     let clock = TestClock::new();
     let root = "/tmp/x/Notatki";
     let mut a = Vault::new(root, "", Arc::new(fs.clone()), clock.clone());
-    let mut b = Vault::new(&format!("{root}/./"), "", Arc::new(fs.clone()), clock.clone());
+    let mut b = Vault::new(
+        &format!("{root}/./"),
+        "",
+        Arc::new(fs.clone()),
+        clock.clone(),
+    );
     let mut c = Vault::new("/tmp/x/Inne", "", Arc::new(fs.clone()), clock.clone());
     assert!(a.open().is_ok());
     assert!(b.open().is_ok());
@@ -162,7 +174,10 @@ fn nfd_file_names() {
     assert_eq!(f.disk_files(), vec![nfd_name.clone()]);
     assert_eq!(f.read(&nfd_name), b"- druga wersja");
     assert_eq!(f.history_contents(nfc), strings(&["- pierwsza wersja"]));
-    assert!(f.v().rename(nfc, "Spotkania/Zielona kartka.md", ChangeSource::User));
+    assert!(
+        f.v()
+            .rename(nfc, "Spotkania/Zielona kartka.md", ChangeSource::User)
+    );
     assert_eq!(f.disk_files(), strings(&["Spotkania/Zielona kartka.md"]));
     assert_eq!(
         f.changes(),
@@ -182,13 +197,19 @@ fn nfd_folder_names() {
     assert!(f.open());
     assert_eq!(f.files(), strings(&["Książki/Lalka.md"]));
     assert_eq!(f.folders(), strings(&["Książki"]));
-    assert!(f.v().write_text("Książki/Potop.md", "Sienkiewicz", ChangeSource::User));
+    assert!(
+        f.v()
+            .write_text("Książki/Potop.md", "Sienkiewicz", ChangeSource::User)
+    );
     assert_eq!(
         f.disk_files(),
         vec![format!("{nfd_dir}/Lalka.md"), format!("{nfd_dir}/Potop.md")]
     );
     assert!(f.v().rescan().is_empty());
-    assert!(f.v().rename("Książki", "Biblioteka/Polska", ChangeSource::User));
+    assert!(
+        f.v()
+            .rename("Książki", "Biblioteka/Polska", ChangeSource::User)
+    );
     assert_eq!(
         f.disk_files(),
         strings(&["Biblioteka/Polska/Lalka.md", "Biblioteka/Polska/Potop.md"])
@@ -206,9 +227,15 @@ fn read_text_and_binary() {
     f.write("bom.md", "\u{feff}# Tytuł\n");
     f.write("img.png", b"\x89PNG\x00\x01");
     assert!(f.open());
-    assert_eq!(f.v().read_text("crlf.md").unwrap(), "linia 1\r\nlinia 2\r\n");
+    assert_eq!(
+        f.v().read_text("crlf.md").unwrap(),
+        "linia 1\r\nlinia 2\r\n"
+    );
     assert_eq!(f.text("bom.md"), "# Tytuł\n");
-    assert_eq!(f.v().read_binary("bom.md").unwrap(), "\u{feff}# Tytuł\n".as_bytes());
+    assert_eq!(
+        f.v().read_binary("bom.md").unwrap(),
+        "\u{feff}# Tytuł\n".as_bytes()
+    );
     assert_eq!(f.v().read_binary("img.png").unwrap(), b"\x89PNG\x00\x01");
     assert!(f.v().read_text("missing.md").is_none());
     assert!(!f.v().error_string().is_empty());
@@ -226,8 +253,14 @@ fn read_text_and_binary() {
 fn write_emits_create_then_modify() {
     let mut f = Fixture::new();
     assert!(f.open());
-    assert!(f.v().write_text("Notatki/Żółw.md", "pierwsza", ChangeSource::User));
-    assert!(f.v().write_text("Notatki/Żółw.md", "druga", ChangeSource::Sync));
+    assert!(
+        f.v()
+            .write_text("Notatki/Żółw.md", "pierwsza", ChangeSource::User)
+    );
+    assert!(
+        f.v()
+            .write_text("Notatki/Żółw.md", "druga", ChangeSource::Sync)
+    );
     assert_eq!(
         f.changes(),
         strings(&["create:Notatki/Żółw.md@user", "modify:Notatki/Żółw.md@sync"])
@@ -295,7 +328,10 @@ fn works_without_history() {
 fn writes_to_ignored_paths_silently() {
     let mut f = Fixture::new();
     assert!(f.open());
-    assert!(f.v().write_text(".obsidian/workspace.json", "{}", ChangeSource::User));
+    assert!(
+        f.v()
+            .write_text(".obsidian/workspace.json", "{}", ChangeSource::User)
+    );
     assert_eq!(f.read(".obsidian/workspace.json"), b"{}");
     assert!(f.changes().is_empty());
     assert!(f.files().is_empty());
@@ -313,7 +349,10 @@ fn unknown_file_on_disk_is_taken_in_first() {
         strings(&["create:surprise.md@external", "modify:surprise.md@user"])
     );
     assert_eq!(f.reports(), 1);
-    assert_eq!(f.history_contents("surprise.md"), strings(&["from Syncthing"]));
+    assert_eq!(
+        f.history_contents("surprise.md"),
+        strings(&["from Syncthing"])
+    );
 }
 
 #[test]
@@ -330,10 +369,20 @@ fn write_never_overwrites_an_unseen_external_change() {
     assert_eq!(f.read("a.md"), b"moje zmiany");
     assert_eq!(
         f.changes(),
-        strings(&["modify:a.md@user", "modify:a.md@external", "modify:a.md@user"])
+        strings(&[
+            "modify:a.md@user",
+            "modify:a.md@external",
+            "modify:a.md@user"
+        ])
     );
-    assert_eq!(f.history_contents("a.md"), strings(&["z Syncthinga", "v1", "v0"]));
-    assert_eq!(f.history_reasons("a.md"), strings(&["user", "external", "user"]));
+    assert_eq!(
+        f.history_contents("a.md"),
+        strings(&["z Syncthinga", "v1", "v0"])
+    );
+    assert_eq!(
+        f.history_reasons("a.md"),
+        strings(&["user", "external", "user"])
+    );
 }
 
 // readDetached() + adoptRead() (the index loader's workers): readText() split in two, with
@@ -345,7 +394,11 @@ fn detached_read_is_read_text() {
         ("bom.md", b"\xEF\xBB\xBF- a\r\n", "- a\r\n"),
         ("pusta.md", b"", ""),
         ("zły.md", b"- \xff\xfe z\n", "- \u{fffd}\u{fffd} z\n"),
-        ("Dziennik/2026-10-28 środa.md", "- dziś\n".as_bytes(), "- dziś\n"),
+        (
+            "Dziennik/2026-10-28 środa.md",
+            "- dziś\n".as_bytes(),
+            "- dziś\n",
+        ),
     ];
     for (path, bytes, text) in rows {
         let mut f = Fixture::new();
@@ -368,7 +421,11 @@ fn detached_read_is_read_text() {
         f.write(path, "- nowa treść\n");
         assert_eq!(f.v().rescan().len(), 1);
         let old = bytes.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(bytes);
-        assert_eq!(f.history_contents(path), vec![brulion_qt::from_utf8(old)], "{path}");
+        assert_eq!(
+            f.history_contents(path),
+            vec![brulion_qt::from_utf8(old)],
+            "{path}"
+        );
     }
 }
 
@@ -392,7 +449,10 @@ fn detached_read_of_a_changed_file() {
     let b = Vault::read_detached(&f.fs, "b.md", &abs);
     f.v().adopt_read(&b);
     f.v().process_pending_events();
-    assert_eq!(sorted(f.changes()), strings(&["modify:a.md@external", "modify:b.md@external"]));
+    assert_eq!(
+        sorted(f.changes()),
+        strings(&["modify:a.md@external", "modify:b.md@external"])
+    );
     assert_eq!(f.history_contents("b.md"), strings(&["aaaa"]));
     // A failed read of a file deleted meanwhile: a check reports the deletion.
     f.write("c.md", "c");
@@ -429,7 +489,8 @@ fn write_if_unchanged_writes_over_the_expected_text() {
     f.write("a.md", "- żółw\n");
     assert!(f.open());
     assert_eq!(
-        f.v().write_text_if_unchanged("a.md", "- żółw\n- jeż\n", "- żółw\n", ChangeSource::User),
+        f.v()
+            .write_text_if_unchanged("a.md", "- żółw\n- jeż\n", "- żółw\n", ChangeSource::User),
         WriteOutcome::Written
     );
     assert_eq!(f.read("a.md"), "- żółw\n- jeż\n".as_bytes());
@@ -437,7 +498,12 @@ fn write_if_unchanged_writes_over_the_expected_text() {
     assert_eq!(f.history_contents("a.md"), strings(&["- żółw\n"]));
     // The same text again: nothing to write, still "Written" (the file holds it).
     assert_eq!(
-        f.v().write_text_if_unchanged("a.md", "- żółw\n- jeż\n", "- żółw\n- jeż\n", ChangeSource::User),
+        f.v().write_text_if_unchanged(
+            "a.md",
+            "- żółw\n- jeż\n",
+            "- żółw\n- jeż\n",
+            ChangeSource::User
+        ),
         WriteOutcome::Written
     );
     assert_eq!(f.reports(), 1);
@@ -452,7 +518,8 @@ fn write_if_unchanged_keeps_an_external_change() {
     // An agent appends a line; the watcher has not reported it yet.
     f.write("a.md", "v0\n- od agenta\n");
     assert_eq!(
-        f.v().write_text_if_unchanged("a.md", "v0 edytowane\n", "v0\n", ChangeSource::User),
+        f.v()
+            .write_text_if_unchanged("a.md", "v0 edytowane\n", "v0\n", ChangeSource::User),
         WriteOutcome::Changed
     );
     assert_eq!(f.read("a.md"), b"v0\n- od agenta\n"); // nothing overwritten
@@ -466,7 +533,8 @@ fn write_if_unchanged_keeps_an_external_change() {
     assert_eq!(f.text("b.md"), "aaaa");
     f.write_at("b.md", "bbbb", mtime);
     assert_eq!(
-        f.v().write_text_if_unchanged("b.md", "cccc", "aaaa", ChangeSource::User),
+        f.v()
+            .write_text_if_unchanged("b.md", "cccc", "aaaa", ChangeSource::User),
         WriteOutcome::Changed
     );
     assert_eq!(f.read("b.md"), b"bbbb");
@@ -479,18 +547,21 @@ fn write_if_unchanged_creates_a_missing_file() {
     assert!(f.open());
     // Missing: written whatever was expected (a page deleted behind an editor comes back).
     assert_eq!(
-        f.v().write_text_if_unchanged("Nowe/strona.md", "treść", "", ChangeSource::User),
+        f.v()
+            .write_text_if_unchanged("Nowe/strona.md", "treść", "", ChangeSource::User),
         WriteOutcome::Written
     );
     assert_eq!(f.read("Nowe/strona.md"), "treść".as_bytes());
     assert_eq!(
-        f.v().write_text_if_unchanged("c.md", "x", "była treść", ChangeSource::User),
+        f.v()
+            .write_text_if_unchanged("c.md", "x", "była treść", ChangeSource::User),
         WriteOutcome::Written
     );
     // Another program created it meanwhile: not overwritten.
     f.write("d.md", "czyjeś");
     assert_eq!(
-        f.v().write_text_if_unchanged("d.md", "moje", "", ChangeSource::User),
+        f.v()
+            .write_text_if_unchanged("d.md", "moje", "", ChangeSource::User),
         WriteOutcome::Changed
     );
     assert_eq!(f.read("d.md"), "czyjeś".as_bytes());
@@ -504,12 +575,14 @@ fn write_if_unchanged_keeps_the_bom_and_line_endings() {
     assert!(f.open());
     // The expected text is what read_text() gives: without the BOM.
     assert_eq!(
-        f.v().write_text_if_unchanged("bom.md", "- a\r\n- ą\r\n", "- a\r\n", ChangeSource::User),
+        f.v()
+            .write_text_if_unchanged("bom.md", "- a\r\n- ą\r\n", "- a\r\n", ChangeSource::User),
         WriteOutcome::Written
     );
     assert_eq!(f.read("bom.md"), "\u{feff}- a\r\n- ą\r\n".as_bytes());
     assert_eq!(
-        f.v().write_text_if_unchanged("bom.md", "x", "- a\n- ą\n", ChangeSource::User),
+        f.v()
+            .write_text_if_unchanged("bom.md", "x", "- a\n- ą\n", ChangeSource::User),
         WriteOutcome::Changed
     );
 }
@@ -522,7 +595,8 @@ fn write_if_unchanged_after_a_write() {
     f.write(path, "- rano\n");
     assert!(f.open());
     assert_eq!(
-        f.v().write_text_if_unchanged(path, "- rano\n- południe\n", "- rano\n", ChangeSource::User),
+        f.v()
+            .write_text_if_unchanged(path, "- rano\n- południe\n", "- rano\n", ChangeSource::User),
         WriteOutcome::Written
     );
     assert_eq!(
@@ -539,29 +613,40 @@ fn write_if_unchanged_after_a_write() {
     let agent = "- rano\n- południe\n- wieczór\n- od agenta ąę\n";
     f.write(path, agent);
     assert_eq!(
-        f.v().write_text_if_unchanged(path, "moje", "- rano\n- południe\n- wieczór\n", ChangeSource::User),
+        f.v().write_text_if_unchanged(
+            path,
+            "moje",
+            "- rano\n- południe\n- wieczór\n",
+            ChangeSource::User
+        ),
         WriteOutcome::Changed
     );
     assert_eq!(f.read(path), agent.as_bytes());
-    assert_eq!(f.changes().last().unwrap(), "modify:Dziennik/2026-11-18.md@external");
+    assert_eq!(
+        f.changes().last().unwrap(),
+        "modify:Dziennik/2026-11-18.md@external"
+    );
     assert_eq!(f.text(path), agent);
     // Behind the very stat of the vault's own last save: the bytes decide, not the stat.
     assert_eq!(
-        f.v().write_text_if_unchanged(path, "- v1 ż\n", agent, ChangeSource::User),
+        f.v()
+            .write_text_if_unchanged(path, "- v1 ż\n", agent, ChangeSource::User),
         WriteOutcome::Written
     );
     let mtime = f.v().stat(path).unwrap().mtime;
     f.write_at(path, "- v2 ż\n", mtime);
     assert_eq!(f.v().stat(path).unwrap().size, "- v2 ż\n".len() as i64);
     assert_eq!(
-        f.v().write_text_if_unchanged(path, "- v3 ż\n", "- v1 ż\n", ChangeSource::User),
+        f.v()
+            .write_text_if_unchanged(path, "- v3 ż\n", "- v1 ż\n", ChangeSource::User),
         WriteOutcome::Changed
     );
     assert_eq!(f.read(path), "- v2 ż\n".as_bytes());
     assert_eq!(f.text(path), "- v2 ż\n");
     assert_eq!(f.history_contents(path)[0], "- v1 ż\n"); // what it replaced
     assert_eq!(
-        f.v().write_text_if_unchanged(path, "- v3 ż\n", "- v2 ż\n", ChangeSource::User),
+        f.v()
+            .write_text_if_unchanged(path, "- v3 ż\n", "- v2 ż\n", ChangeSource::User),
         WriteOutcome::Written
     );
     assert_eq!(f.read(path), "- v3 ż\n".as_bytes());
@@ -577,7 +662,8 @@ fn write_if_unchanged_keeps_the_bom_across_saves() {
     for i in 0..3 {
         let next = format!("{content}- ą {i}\r\n");
         assert_eq!(
-            f.v().write_text_if_unchanged(path, &next, &content, ChangeSource::User),
+            f.v()
+                .write_text_if_unchanged(path, &next, &content, ChangeSource::User),
             WriteOutcome::Written
         );
         assert_eq!(f.read(path), format!("\u{feff}{next}").as_bytes());
@@ -627,12 +713,21 @@ fn sorted_lists_match_a_fresh_scan() {
         let held_files = f.v().files();
         let held_markdown = f.v().markdown_files();
         let held_folders = f.v().folders();
-        let before = [described(&held_files), described(&held_markdown), described(&held_folders)].concat();
+        let before = [
+            described(&held_files),
+            described(&held_markdown),
+            described(&held_folders),
+        ]
+        .concat();
         for round in 0..3usize {
             let n = round.to_string();
             let src = ChangeSource::User;
             match step {
-                "writeText" => assert!(f.v().write_text("Ąb/zeszyt.md", &format!("zeszyt ę {}", n.repeat(round + 1)), src)),
+                "writeText" => assert!(f.v().write_text(
+                    "Ąb/zeszyt.md",
+                    &format!("zeszyt ę {}", n.repeat(round + 1)),
+                    src
+                )),
                 "writeBinary" => {
                     let mut bytes = b"\x89PNG".to_vec();
                     bytes.extend(n.repeat(round + 2).bytes());
@@ -641,7 +736,12 @@ fn sorted_lists_match_a_fresh_scan() {
                 "writeTextIfUnchanged" => {
                     let current = f.text("Zadania/Dom/łódź.md");
                     assert_eq!(
-                        f.v().write_text_if_unchanged("Zadania/Dom/łódź.md", &format!("{current}ń"), &current, src),
+                        f.v().write_text_if_unchanged(
+                            "Zadania/Dom/łódź.md",
+                            &format!("{current}ń"),
+                            &current,
+                            src
+                        ),
                         WriteOutcome::Written
                     );
                 }
@@ -653,11 +753,17 @@ fn sorted_lists_match_a_fresh_scan() {
                 }
                 "renameFile" => {
                     let chain = ["Żółw.md", "Ąb/Żółw.md", "Żółw 2.md", "Zadania/Dom/żółw.md"];
-                    assert!(f.v().rename(chain[round], chain[round + 1], src), "{step} {round}");
+                    assert!(
+                        f.v().rename(chain[round], chain[round + 1], src),
+                        "{step} {round}"
+                    );
                 }
                 "renameFolder" => {
                     let chain = ["Zadania", "Projekty", "Ąb/Projekty", "Ćwiczenia"];
-                    assert!(f.v().rename(chain[round], chain[round + 1], src), "{step} {round}");
+                    assert!(
+                        f.v().rename(chain[round], chain[round + 1], src),
+                        "{step} {round}"
+                    );
                 }
                 _ => {
                     f.write("ab.md", format!("zmienione {n}"));
@@ -667,12 +773,29 @@ fn sorted_lists_match_a_fresh_scan() {
             }
             let mut fresh = Vault::new(&f.root(), "", Arc::new(f.fs.clone()), f.clock.clone());
             assert!(fresh.open().is_ok());
-            assert_eq!(described(&f.v().files()), described(&fresh.files()), "{step} {round}");
-            assert_eq!(described(&f.v().markdown_files()), described(&fresh.markdown_files()), "{step} {round}");
-            assert_eq!(stat_paths(&f.v().folders()), stat_paths(&fresh.folders()), "{step} {round}");
+            assert_eq!(
+                described(&f.v().files()),
+                described(&fresh.files()),
+                "{step} {round}"
+            );
+            assert_eq!(
+                described(&f.v().markdown_files()),
+                described(&fresh.markdown_files()),
+                "{step} {round}"
+            );
+            assert_eq!(
+                stat_paths(&f.v().folders()),
+                stat_paths(&fresh.folders()),
+                "{step} {round}"
+            );
         }
         assert_eq!(
-            [described(&held_files), described(&held_markdown), described(&held_folders)].concat(),
+            [
+                described(&held_files),
+                described(&held_markdown),
+                described(&held_folders)
+            ]
+            .concat(),
             before
         );
     }
@@ -683,10 +806,21 @@ fn write_if_unchanged_failures() {
     let mut f = Fixture::new();
     f.write("F/a.md", "x");
     assert!(f.open());
-    assert_eq!(f.v().write_text_if_unchanged("", "x", "", ChangeSource::User), WriteOutcome::Failed);
-    assert_eq!(f.v().write_text_if_unchanged("F", "x", "", ChangeSource::User), WriteOutcome::Failed); // a folder
+    assert_eq!(
+        f.v()
+            .write_text_if_unchanged("", "x", "", ChangeSource::User),
+        WriteOutcome::Failed
+    );
+    assert_eq!(
+        f.v()
+            .write_text_if_unchanged("F", "x", "", ChangeSource::User),
+        WriteOutcome::Failed
+    ); // a folder
     let mut closed = Vault::new(&f.root(), "", Arc::new(f.fs.clone()), f.clock.clone());
-    assert_eq!(closed.write_text_if_unchanged("F/a.md", "y", "x", ChangeSource::User), WriteOutcome::Failed);
+    assert_eq!(
+        closed.write_text_if_unchanged("F/a.md", "y", "x", ChangeSource::User),
+        WriteOutcome::Failed
+    );
 }
 
 #[test]
@@ -700,8 +834,14 @@ fn history_reason_of_own_writes() {
     f.write("a.md", "z innego programu");
     assert!(f.v().write_text("a.md", "v2", ChangeSource::User));
     // Its own writes say "cli"; what another program replaced stays "external".
-    assert_eq!(f.history_reasons("a.md"), strings(&["cli", "external", "cli"]));
-    assert_eq!(f.history_contents("a.md"), strings(&["z innego programu", "v1", "v0"]));
+    assert_eq!(
+        f.history_reasons("a.md"),
+        strings(&["cli", "external", "cli"])
+    );
+    assert_eq!(
+        f.history_contents("a.md"),
+        strings(&["z innego programu", "v1", "v0"])
+    );
 }
 
 #[test]
@@ -712,7 +852,10 @@ fn write_after_an_unseen_delete() {
     assert_eq!(f.text("a.md"), "stara treść");
     assert!(f.remove_behind("a.md"));
     assert!(f.v().write_text("a.md", "nowa treść", ChangeSource::User));
-    assert_eq!(f.changes(), strings(&["delete:a.md@external", "create:a.md@user"]));
+    assert_eq!(
+        f.changes(),
+        strings(&["delete:a.md@external", "create:a.md@user"])
+    );
     assert_eq!(f.history_contents("a.md"), strings(&["stara treść"]));
 }
 
@@ -754,7 +897,11 @@ fn atomic_writes_leave_no_temporary_files() {
     let mut f = Fixture::new();
     assert!(f.open());
     for i in 0..20 {
-        assert!(f.v().write_text("Dziennik/2026-10-14.md", &format!("- wersja {i}\r\n"), ChangeSource::User));
+        assert!(f.v().write_text(
+            "Dziennik/2026-10-14.md",
+            &format!("- wersja {i}\r\n"),
+            ChangeSource::User
+        ));
     }
     assert_eq!(f.disk_files(), strings(&["Dziennik/2026-10-14.md"]));
     assert_eq!(f.read("Dziennik/2026-10-14.md"), b"- wersja 19\r\n");
@@ -765,8 +912,12 @@ fn atomic_writes_leave_no_temporary_files() {
 fn content_is_preserved_byte_for_byte() {
     let mut f = Fixture::new();
     assert!(f.open());
-    let content = "# Zażółć gęślą jaźń\r\n- [ ] zadanie ⏰ 2026-10-15 09:00\r\n\r\n\tkod\rstary mac\n";
-    assert!(f.v().write_text("Dziennik/2026-10-14 środa.md", content, ChangeSource::User));
+    let content =
+        "# Zażółć gęślą jaźń\r\n- [ ] zadanie ⏰ 2026-10-15 09:00\r\n\r\n\tkod\rstary mac\n";
+    assert!(
+        f.v()
+            .write_text("Dziennik/2026-10-14 środa.md", content, ChangeSource::User)
+    );
     assert_eq!(f.read("Dziennik/2026-10-14 środa.md"), content.as_bytes());
     assert_eq!(f.text("Dziennik/2026-10-14 środa.md"), content);
     let created = f.v().create("Ćwiczenia ąę.md", content, ChangeSource::User);
@@ -795,10 +946,22 @@ fn byte_order_mark_is_kept() {
 fn write_binary_reports_changes_and_skips_identical_bytes() {
     let mut f = Fixture::new();
     assert!(f.open());
-    assert!(f.v().write_binary("assets/a.bin", b"\x01\x02", ChangeSource::User));
-    assert!(f.v().write_binary("assets/a.bin", b"\x01\x02", ChangeSource::User));
-    assert!(f.v().write_binary("assets/a.bin", b"\x03", ChangeSource::Import));
-    assert_eq!(f.changes(), strings(&["create:assets/a.bin@user", "modify:assets/a.bin@import"]));
+    assert!(
+        f.v()
+            .write_binary("assets/a.bin", b"\x01\x02", ChangeSource::User)
+    );
+    assert!(
+        f.v()
+            .write_binary("assets/a.bin", b"\x01\x02", ChangeSource::User)
+    );
+    assert!(
+        f.v()
+            .write_binary("assets/a.bin", b"\x03", ChangeSource::Import)
+    );
+    assert_eq!(
+        f.changes(),
+        strings(&["create:assets/a.bin@user", "modify:assets/a.bin@import"])
+    );
     assert_eq!(f.v().read_binary("assets/a.bin").unwrap(), b"\x03");
 }
 
@@ -808,13 +971,22 @@ fn write_binary_snapshots_the_text_of_a_note() {
     f.write("Notatka.md", "lokalna wersja — zażółć");
     f.write("ćma.md", "ćma");
     assert!(f.open());
-    assert!(f.v().write_binary("Notatka.md", "zdalna wersja".as_bytes(), ChangeSource::Sync));
+    assert!(
+        f.v()
+            .write_binary("Notatka.md", "zdalna wersja".as_bytes(), ChangeSource::Sync)
+    );
     assert_eq!(f.history_reasons("Notatka.md"), strings(&["sync"]));
-    assert_eq!(f.history_contents("Notatka.md"), strings(&["lokalna wersja — zażółć"]));
+    assert_eq!(
+        f.history_contents("Notatka.md"),
+        strings(&["lokalna wersja — zażółć"])
+    );
     assert_eq!(f.text("Notatka.md"), "zdalna wersja");
     let abs = f.abs("ćma.md");
     let before = disk_mtime(&f.fs, &abs);
-    assert!(f.v().write_binary("ćma.md", "ćma".as_bytes(), ChangeSource::Sync)); // same bytes
+    assert!(
+        f.v()
+            .write_binary("ćma.md", "ćma".as_bytes(), ChangeSource::Sync)
+    ); // same bytes
     assert_eq!(disk_mtime(&f.fs, &abs), before);
     assert_eq!(f.changes(), strings(&["modify:Notatka.md@sync"]));
 }
@@ -832,22 +1004,38 @@ fn staged_write_replaces_the_file_in_one_step() {
     let mut f = Fixture::new();
     f.write("Wakacje/łódź.mp4", "stara wersja");
     assert!(f.open());
-    let film: Vec<u8> = (0..3 * brulion_vault::PIECE_BYTES + 17).map(|i| ((i * 31 + 7) & 0xff) as u8).collect();
+    let film: Vec<u8> = (0..3 * brulion_vault::PIECE_BYTES + 17)
+        .map(|i| ((i * 31 + 7) & 0xff) as u8)
+        .collect();
     let file = staged(&mut f, "Wakacje/łódź.mp4", &film);
     // Next to the file, with a name no listing, sync or backup takes in.
     assert_eq!(brulion_vault::util::parent_dir(&file), f.abs("Wakacje"));
-    assert!(file.rsplit('/').next().unwrap().starts_with(".brulion-tmp-"));
+    assert!(
+        file.rsplit('/')
+            .next()
+            .unwrap()
+            .starts_with(".brulion-tmp-")
+    );
     assert_eq!(f.read("Wakacje/łódź.mp4"), b"stara wersja"); // untouched while it is written
     f.v().rescan();
     assert_eq!(f.files(), strings(&["Wakacje/łódź.mp4"]));
-    assert!(f.v().write_staged("Wakacje/łódź.mp4", &file, ChangeSource::Sync));
+    assert!(
+        f.v()
+            .write_staged("Wakacje/łódź.mp4", &file, ChangeSource::Sync)
+    );
     assert_eq!(f.read("Wakacje/łódź.mp4"), film);
     assert!(f.fs.metadata(&file).is_none());
     assert_eq!(f.changes(), strings(&["modify:Wakacje/łódź.mp4@sync"]));
-    assert_eq!(f.v().stat("Wakacje/łódź.mp4").unwrap().size, film.len() as i64);
+    assert_eq!(
+        f.v().stat("Wakacje/łódź.mp4").unwrap().size,
+        film.len() as i64
+    );
     // The vault knows what it wrote: the same bytes staged again change nothing.
     let again = staged(&mut f, "Wakacje/łódź.mp4", &film);
-    assert!(f.v().write_staged("Wakacje/łódź.mp4", &again, ChangeSource::Sync));
+    assert!(
+        f.v()
+            .write_staged("Wakacje/łódź.mp4", &again, ChangeSource::Sync)
+    );
     assert!(f.fs.metadata(&again).is_none());
     assert_eq!(f.changes().len(), 1);
     f.v().rescan();
@@ -861,7 +1049,10 @@ fn staged_write_makes_its_folder_and_takes_in_a_change_behind_its_back() {
     f.write("skan.pdf", "pierwsza");
     assert!(f.open());
     let nested = staged(&mut f, "Nowy folder/Żółw.pdf", b"nowy plik");
-    assert!(f.v().write_staged("Nowy folder/Żółw.pdf", &nested, ChangeSource::User));
+    assert!(
+        f.v()
+            .write_staged("Nowy folder/Żółw.pdf", &nested, ChangeSource::User)
+    );
     assert_eq!(f.read("Nowy folder/Żółw.pdf"), b"nowy plik");
     // Another program wrote the file meanwhile: taken in first (External), then replaced.
     f.write("skan.pdf", "druga, z innego programu");
@@ -884,7 +1075,11 @@ fn staged_create_finds_a_free_name() {
     f.write("Projekt/plan.pdf", "jest");
     assert!(f.open());
     let file = staged(&mut f, "Projekt/plan.pdf", b"kopia");
-    assert_eq!(f.v().create_staged("Projekt/plan.pdf", &file, ChangeSource::Sync), "Projekt/plan 2.pdf");
+    assert_eq!(
+        f.v()
+            .create_staged("Projekt/plan.pdf", &file, ChangeSource::Sync),
+        "Projekt/plan 2.pdf"
+    );
     assert_eq!(f.read("Projekt/plan 2.pdf"), b"kopia");
     assert_eq!(f.read("Projekt/plan.pdf"), b"jest");
     assert!(f.fs.metadata(&file).is_none());
@@ -916,12 +1111,16 @@ fn create_binary_from_copies_a_file_in_pieces() {
     let photo = vec![b'j'; 2 * brulion_vault::PIECE_BYTES + 5];
     assert!(f.fs.write_file(&source, &photo, None));
     assert_eq!(
-        f.v().create_binary_from("assets/Import/zdjęcie.jpg", &source, ChangeSource::Import),
+        f.v()
+            .create_binary_from("assets/Import/zdjęcie.jpg", &source, ChangeSource::Import),
         "assets/Import/zdjęcie.jpg"
     );
     assert_eq!(f.read("assets/Import/zdjęcie.jpg"), photo);
     assert!(f.fs.metadata(&source).is_some()); // the source stays
-    assert_eq!(f.changes(), strings(&["create:assets/Import/zdjęcie.jpg@import"]));
+    assert_eq!(
+        f.changes(),
+        strings(&["create:assets/Import/zdjęcie.jpg@import"])
+    );
     assert!(
         f.v()
             .create_binary_from("brak.jpg", &format!("{TMP}/nie-ma.jpg"), ChangeSource::User)
@@ -945,7 +1144,11 @@ fn open_for_reading_refuses_links_and_folders() {
     assert!(f.v().open_for_reading("folder").is_none());
     assert!(f.v().open_for_reading("brak.bin").is_none());
     assert!(f.v().open_for_reading("link.bin").is_none());
-    assert!(f.v().error_string().contains("link"), "{}", f.v().error_string());
+    assert!(
+        f.v().error_string().contains("link"),
+        "{}",
+        f.v().error_string()
+    );
 }
 
 #[test]
@@ -956,7 +1159,10 @@ fn write_onto_a_folder_or_empty_path_fails() {
     assert!(!f.v().write_text("folder", "x", ChangeSource::User));
     assert!(f.v().error_string().contains("folder"));
     assert!(!f.v().write_text("", "x", ChangeSource::User));
-    assert!(!f.v().write_text("folder/a.md/x.md", "x", ChangeSource::User)); // a file is in the way
+    assert!(
+        !f.v()
+            .write_text("folder/a.md/x.md", "x", ChangeSource::User)
+    ); // a file is in the way
     assert!(f.changes().is_empty());
     assert_eq!(f.disk_files(), strings(&["folder/a.md"]));
 }
@@ -968,7 +1174,10 @@ fn write_to_a_distinct_case_variant() {
     f.write("Notatka.md", "duża");
     assert!(f.open());
     f.write("notatka.md", "mała, inna");
-    assert!(f.v().write_text("notatka.md", "mała, nowa", ChangeSource::User));
+    assert!(
+        f.v()
+            .write_text("notatka.md", "mała, nowa", ChangeSource::User)
+    );
     assert_eq!(f.read("Notatka.md"), "duża".as_bytes());
     assert_eq!(f.read("notatka.md"), "mała, nowa".as_bytes());
     assert_eq!(f.files(), strings(&["Notatka.md", "notatka.md"]));
@@ -986,7 +1195,10 @@ fn create_picks_unique_paths() {
     assert_eq!(f.v().create("Inna.md", "a", u), "Inna.md");
     assert_eq!(f.v().create("Nowa notatka.md", "b", u), "Nowa notatka 2.md");
     assert_eq!(f.v().create("Nowa notatka.md", "c", u), "Nowa notatka 3.md");
-    assert_eq!(f.v().create("folder/Strona.md", "d", u), "folder/Strona 2.md"); // case-insensitive
+    assert_eq!(
+        f.v().create("folder/Strona.md", "d", u),
+        "folder/Strona 2.md"
+    ); // case-insensitive
     assert_eq!(f.text("Nowa notatka.md"), "x");
     assert_eq!(f.text("Nowa notatka 3.md"), "c");
     assert_eq!(
@@ -1008,8 +1220,14 @@ fn create_uses_folders_as_spelled() {
     f.write("Projekty/Łąki/Żółw.md", "żółw");
     assert!(f.open());
     let u = ChangeSource::User;
-    assert_eq!(f.v().create("projekty/Ogród.md", "a", u), "Projekty/Ogród.md");
-    assert_eq!(f.v().create("PROJEKTY/łąki/Nowa.md", "b", u), "Projekty/Łąki/Nowa.md");
+    assert_eq!(
+        f.v().create("projekty/Ogród.md", "a", u),
+        "Projekty/Ogród.md"
+    );
+    assert_eq!(
+        f.v().create("PROJEKTY/łąki/Nowa.md", "b", u),
+        "Projekty/Łąki/Nowa.md"
+    );
     assert_eq!(f.v().create("projekty/dom.md", "c", u), "Projekty/dom 2.md"); // the file is taken
     assert_eq!(
         f.v().create_binary("projekty/nowy/zdjęcie.png", b"\x01", u),
@@ -1026,8 +1244,14 @@ fn create_uses_folders_as_spelled() {
             "Projekty/Łąki/Żółw.md"
         ])
     );
-    assert_eq!(f.v().existing_case("projekty/łąki/żółw.md"), "Projekty/Łąki/Żółw.md");
-    assert_eq!(f.v().existing_case("projekty/inne/x.md"), "Projekty/inne/x.md");
+    assert_eq!(
+        f.v().existing_case("projekty/łąki/żółw.md"),
+        "Projekty/Łąki/Żółw.md"
+    );
+    assert_eq!(
+        f.v().existing_case("projekty/inne/x.md"),
+        "Projekty/inne/x.md"
+    );
     assert_eq!(f.v().existing_case("Projekty/Dom.md"), "Projekty/Dom.md");
     assert_eq!(f.v().existing_case(""), "");
 }
@@ -1037,7 +1261,10 @@ fn create_never_overwrites_an_unknown_file() {
     let mut f = Fixture::new();
     assert!(f.open());
     f.write("Pomysł.md", "cudzy");
-    assert_eq!(f.v().create("Pomysł.md", "mój", ChangeSource::User), "Pomysł 2.md");
+    assert_eq!(
+        f.v().create("Pomysł.md", "mój", ChangeSource::User),
+        "Pomysł 2.md"
+    );
     assert_eq!(f.read("Pomysł.md"), "cudzy".as_bytes());
 }
 
@@ -1049,11 +1276,20 @@ fn create_avoids_folders_and_keeps_extension_case() {
     assert!(f.open());
     let u = ChangeSource::User;
     assert_eq!(f.v().create("Projekt", "x", u), "Projekt 2");
-    assert_eq!(f.v().create_binary("Raport.PDF", b"\x02", u), "Raport 2.PDF");
+    assert_eq!(
+        f.v().create_binary("Raport.PDF", b"\x02", u),
+        "Raport 2.PDF"
+    );
     assert_eq!(f.v().create("Szkic.Md", "a", u), "Szkic.Md");
     assert_eq!(f.v().create("szkic.md", "b", u), "szkic 2.md");
-    assert_eq!(f.v().create_binary("assets/img.png", b"\x01", u), "assets/img.png");
-    assert_eq!(f.v().create_binary("assets/img.png", b"\x02", u), "assets/img 2.png");
+    assert_eq!(
+        f.v().create_binary("assets/img.png", b"\x01", u),
+        "assets/img.png"
+    );
+    assert_eq!(
+        f.v().create_binary("assets/img.png", b"\x02", u),
+        "assets/img 2.png"
+    );
 }
 
 #[test]
@@ -1081,7 +1317,10 @@ fn create_folder() {
     let mut f = Fixture::new();
     assert!(f.open());
     assert!(f.v().create_folder("Projekty/Dom/Łazienka"));
-    assert_eq!(f.folders(), strings(&["Projekty", "Projekty/Dom", "Projekty/Dom/Łazienka"]));
+    assert_eq!(
+        f.folders(),
+        strings(&["Projekty", "Projekty/Dom", "Projekty/Dom/Łazienka"])
+    );
     let abs = f.abs("Projekty/Dom/Łazienka");
     assert!(f.fs.metadata(&abs).unwrap().is_dir());
     assert!(f.v().create_folder("Projekty")); // exists already: fine
@@ -1104,7 +1343,10 @@ fn remove_moves_to_the_trash() {
     assert_eq!(f.changes(), strings(&["delete:Projekty/Dom.md@user"]));
     assert!(!f.v().exists("Projekty/Dom.md"));
     assert_eq!(f.read(".trash/Projekty/Dom.md"), b"dom");
-    assert_eq!(stat_paths(&f.v().trash()), strings(&[".trash/Projekty/Dom.md"]));
+    assert_eq!(
+        stat_paths(&f.v().trash()),
+        strings(&[".trash/Projekty/Dom.md"])
+    );
     assert!(f.v().read_text("Projekty/Dom.md").is_none());
     assert_eq!(f.folders(), strings(&["Projekty"])); // the folder stays
 }
@@ -1137,10 +1379,16 @@ fn remove_folders_recursively() {
     f.write("P2/c.md", "c");
     assert!(f.open());
     assert!(f.v().remove("P", ChangeSource::User));
-    assert_eq!(sorted(f.changes()), strings(&["delete:P/a.md@user", "delete:P/sub/b.md@user"]));
+    assert_eq!(
+        sorted(f.changes()),
+        strings(&["delete:P/a.md@user", "delete:P/sub/b.md@user"])
+    );
     assert_eq!(f.reports(), 1);
     assert_eq!(f.folders(), strings(&["P2"]));
-    assert_eq!(f.disk_files(), strings(&[".trash/P/a.md", ".trash/P/sub/b.md", "P2/c.md"]));
+    assert_eq!(
+        f.disk_files(),
+        strings(&[".trash/P/a.md", ".trash/P/sub/b.md", "P2/c.md"])
+    );
 }
 
 #[test]
@@ -1166,11 +1414,17 @@ fn restore_to_the_original_path() {
     let info = f.v().trash_info(".trash/Książki/Lalka.md");
     assert_eq!(info.original, "Książki/Lalka.md");
     assert_eq!(info.deleted_at_ms, Some(CLOCK_START_MS));
-    assert_eq!(f.v().restore(".trash/Książki/Lalka.md", ChangeSource::User), "Książki/Lalka.md");
+    assert_eq!(
+        f.v().restore(".trash/Książki/Lalka.md", ChangeSource::User),
+        "Książki/Lalka.md"
+    );
     assert_eq!(f.text("Książki/Lalka.md"), "Prus");
     assert_eq!(
         f.changes(),
-        strings(&["delete:Książki/Lalka.md@user", "create:Książki/Lalka.md@user"])
+        strings(&[
+            "delete:Książki/Lalka.md@user",
+            "create:Książki/Lalka.md@user"
+        ])
     );
     assert!(f.v().trash().is_empty());
     assert!(!f.exists_behind(".trash/Książki")); // emptied trash folders go
@@ -1211,7 +1465,11 @@ fn restore_folders_and_files_of_trashed_folders() {
     assert_eq!(f.v().restore(".trash/F", u), "F");
     assert_eq!(
         sorted(f.changes()),
-        strings(&["create:F/a.md@user", "create:F/b.md@user", "create:G/c.md@user"])
+        strings(&[
+            "create:F/a.md@user",
+            "create:F/b.md@user",
+            "create:G/c.md@user"
+        ])
     );
     assert_eq!(f.files(), strings(&["F/a.md", "F/b.md", "G/c.md"]));
     assert_eq!(f.folders(), strings(&["F", "G"]));
@@ -1257,7 +1515,11 @@ fn restore_rejects_bad_paths() {
     assert!(f.open());
     assert!(f.v().restore("a.md", ChangeSource::User).is_empty());
     assert!(!f.v().error_string().is_empty());
-    assert!(f.v().restore(".trash/missing.md", ChangeSource::User).is_empty());
+    assert!(
+        f.v()
+            .restore(".trash/missing.md", ChangeSource::User)
+            .is_empty()
+    );
     assert!(f.v().restore(".trash", ChangeSource::User).is_empty());
     assert!(f.v().trash_info("a.md").original.is_empty());
 }
@@ -1274,12 +1536,18 @@ fn deleting_inside_the_trash_is_permanent() {
     assert!(f.v().remove(".trash/a.md", u));
     assert!(!f.exists_behind(".trash/a.md"));
     assert_eq!(f.read(".trash/b.md"), b"b");
-    assert_eq!(f.v().store_ref().keys("trash/"), strings(&["trash/.trash/b.md"]));
+    assert_eq!(
+        f.v().store_ref().keys("trash/"),
+        strings(&["trash/.trash/b.md"])
+    );
     assert!(f.v().empty_trash());
     assert!(f.v().trash().is_empty());
     assert!(f.v().store_ref().keys("trash/").is_empty());
     assert!(!f.exists_behind(".trash"));
-    assert_eq!(f.changes(), strings(&["delete:a.md@user", "delete:b.md@user"]));
+    assert_eq!(
+        f.changes(),
+        strings(&["delete:a.md@user", "delete:b.md@user"])
+    );
 }
 
 #[test]
@@ -1291,7 +1559,10 @@ fn remove_permanently() {
     assert!(f.v().remove_permanently("a.md", ChangeSource::User));
     assert!(f.v().remove_permanently("F", ChangeSource::User));
     assert!(f.disk_files().is_empty());
-    assert_eq!(f.changes(), strings(&["delete:a.md@user", "delete:F/b.md@user"]));
+    assert_eq!(
+        f.changes(),
+        strings(&["delete:a.md@user", "delete:F/b.md@user"])
+    );
     assert!(f.v().trash().is_empty());
     assert!(f.folders().is_empty());
 }
@@ -1309,11 +1580,15 @@ fn trash_folder_name_taken_by_a_trashed_file() {
     assert!(f.v().remove("Zakupy/Lista ż.md", u));
     assert_eq!(
         f.disk_files(),
-        strings(&[".trash/Zakupy", ".trash/Zakupy (20261014-101113)/Lista ż.md"])
+        strings(&[
+            ".trash/Zakupy",
+            ".trash/Zakupy (20261014-101113)/Lista ż.md"
+        ])
     );
     assert!(f.files().is_empty());
     assert_eq!(
-        f.v().restore(".trash/Zakupy (20261014-101113)/Lista ż.md", u),
+        f.v()
+            .restore(".trash/Zakupy (20261014-101113)/Lista ż.md", u),
         "Zakupy/Lista ż.md"
     );
     assert_eq!(f.text("Zakupy/Lista ż.md"), "- masło");
@@ -1327,7 +1602,10 @@ fn trash_folder_name_taken_without_metadata() {
     let u = ChangeSource::User;
     assert!(f.v().remove("Projekt", u));
     f.clock.advance_ms(1000);
-    assert!(f.v().write_text("Projekt/Etap 1/zadania.md", "- [ ] ćwiczenie", u));
+    assert!(
+        f.v()
+            .write_text("Projekt/Etap 1/zadania.md", "- [ ] ćwiczenie", u)
+    );
     assert!(f.v().remove("Projekt/Etap 1", u));
     let trashed = ".trash/Projekt (20261014-101113)/Etap 1/zadania.md";
     assert_eq!(f.disk_files(), strings(&[".trash/Projekt", trashed]));
@@ -1343,8 +1621,14 @@ fn restore_into_a_free_folder_when_the_original_is_now_a_file() {
     let u = ChangeSource::User;
     assert!(f.v().remove("Przepisy", u));
     assert!(f.v().write_text("Przepisy", "teraz to plik", u));
-    assert_eq!(f.v().restore(".trash/Przepisy/Żurek.md", u), "Przepisy 2/Żurek.md");
-    assert_eq!(f.disk_files(), strings(&["Przepisy", "Przepisy 2/Żurek.md"]));
+    assert_eq!(
+        f.v().restore(".trash/Przepisy/Żurek.md", u),
+        "Przepisy 2/Żurek.md"
+    );
+    assert_eq!(
+        f.disk_files(),
+        strings(&["Przepisy", "Przepisy 2/Żurek.md"])
+    );
     assert_eq!(f.files(), strings(&["Przepisy", "Przepisy 2/Żurek.md"]));
 }
 
@@ -1361,7 +1645,10 @@ fn rename_a_file_keeps_content_and_history() {
     assert!(f.v().rename("stara.md", "Archiwum/nowa.md", u));
     assert_eq!(
         f.changes(),
-        strings(&["modify:stara.md@user", "rename:stara.md->Archiwum/nowa.md@user"])
+        strings(&[
+            "modify:stara.md@user",
+            "rename:stara.md->Archiwum/nowa.md@user"
+        ])
     );
     assert_eq!(f.text("Archiwum/nowa.md"), "v1");
     assert_eq!(f.history_contents("Archiwum/nowa.md"), strings(&["v0"]));
@@ -1379,7 +1666,10 @@ fn rename_a_folder_emits_one_change_per_file() {
     f.write("Projekty/img.png", b"\x01");
     f.write("Inne/c.md", "c");
     assert!(f.open());
-    assert!(f.v().rename("Projekty", "Archiwum/Projekty 2025", ChangeSource::User));
+    assert!(
+        f.v()
+            .rename("Projekty", "Archiwum/Projekty 2025", ChangeSource::User)
+    );
     assert_eq!(
         sorted(f.changes()),
         strings(&[
@@ -1391,7 +1681,12 @@ fn rename_a_folder_emits_one_change_per_file() {
     assert_eq!(f.reports(), 1);
     assert_eq!(
         f.folders(),
-        strings(&["Archiwum", "Archiwum/Projekty 2025", "Archiwum/Projekty 2025/Dom", "Inne"])
+        strings(&[
+            "Archiwum",
+            "Archiwum/Projekty 2025",
+            "Archiwum/Projekty 2025/Dom",
+            "Inne"
+        ])
     );
     assert_eq!(f.text("Archiwum/Projekty 2025/Dom/b.md"), "b");
     assert!(f.v().rescan().is_empty());
@@ -1430,10 +1725,17 @@ fn rename_onto_another_spelling_is_refused() {
     assert!(f.open());
     let u = ChangeSource::User;
     assert!(!f.v().rename("Inne.md", "dom.md", u));
-    assert!(f.v().error_string().contains("Dom.md"), "{}", f.v().error_string());
+    assert!(
+        f.v().error_string().contains("Dom.md"),
+        "{}",
+        f.v().error_string()
+    );
     assert!(!f.v().rename("Stare", "projekty", u));
     assert!(f.v().rename("Inne.md", "inne.md", u)); // its own spelling
-    assert_eq!(f.disk_files(), strings(&["Dom.md", "Projekty/a.md", "Stare/b.md", "inne.md"]));
+    assert_eq!(
+        f.disk_files(),
+        strings(&["Dom.md", "Projekty/a.md", "Stare/b.md", "inne.md"])
+    );
 }
 
 #[test]
@@ -1446,7 +1748,10 @@ fn case_only_renames() {
     assert!(f.v().rename("zakupy", "Zakupy", ChangeSource::User));
     assert_eq!(
         f.changes(),
-        strings(&["rename:notatka.md->Notatka.md@user", "rename:zakupy/lista.md->Zakupy/lista.md@user"])
+        strings(&[
+            "rename:notatka.md->Notatka.md@user",
+            "rename:zakupy/lista.md->Zakupy/lista.md@user"
+        ])
     );
     assert_eq!(f.disk_files(), strings(&["Notatka.md", "Zakupy/lista.md"]));
     assert_eq!(f.folders(), strings(&["Zakupy"]));
@@ -1490,7 +1795,10 @@ fn moving_into_an_ignored_folder_reports_a_delete() {
     let mut f = Fixture::new();
     f.write("a.md", "a");
     assert!(f.open());
-    assert!(f.v().rename("a.md", ".archive/../.obsidian/a.md", ChangeSource::User));
+    assert!(
+        f.v()
+            .rename("a.md", ".archive/../.obsidian/a.md", ChangeSource::User)
+    );
     assert_eq!(f.changes(), strings(&["delete:a.md@user"]));
     assert_eq!(f.disk_files(), strings(&[".obsidian/a.md"]));
 }
@@ -1501,7 +1809,10 @@ fn moving_in_from_an_ignored_folder_reports_creates() {
     f.write(".stversions/Old/a.md", "a");
     f.write(".stversions/Old/b/c.md", "c");
     assert!(f.open());
-    assert!(f.v().rename(".stversions/Old", "Odzyskane", ChangeSource::User));
+    assert!(
+        f.v()
+            .rename(".stversions/Old", "Odzyskane", ChangeSource::User)
+    );
     assert_eq!(
         sorted(f.changes()),
         strings(&["create:Odzyskane/a.md@user", "create:Odzyskane/b/c.md@user"])
@@ -1517,8 +1828,16 @@ fn symlinked_folders() {
     let mut f = Fixture::new();
     f.follow_outside_links = true; // the device allows it (vault_edge: by default it does not)
     let outside = format!("{TMP}/Zdjęcia");
-    assert!(f.fs.write_file(&format!("{outside}/lato.png"), b"\x01", Some(next_fake_mtime())));
-    assert!(f.fs.write_file(&format!("{outside}/Góry/szczyt.png"), b"\x02", Some(next_fake_mtime())));
+    assert!(f.fs.write_file(
+        &format!("{outside}/lato.png"),
+        b"\x01",
+        Some(next_fake_mtime())
+    ));
+    assert!(f.fs.write_file(
+        &format!("{outside}/Góry/szczyt.png"),
+        b"\x02",
+        Some(next_fake_mtime())
+    ));
     assert!(f.fs.symlink(&outside, &format!("{outside}/Góry/pętla"))); // a loop outside the vault
     assert!(f.fs.symlink(TMP, &format!("{outside}/w górę"))); // contains the vault: a loop too
     f.write("Projekty/a.md", "a");
@@ -1530,7 +1849,10 @@ fn symlinked_folders() {
         strings(&["Projekty/a.md", "assets/Góry/szczyt.png", "assets/lato.png"])
     );
     assert_eq!(f.folders(), strings(&["Projekty", "assets", "assets/Góry"]));
-    assert!(f.v().write_binary("assets/nowe.png", b"\x03", ChangeSource::User));
+    assert!(
+        f.v()
+            .write_binary("assets/nowe.png", b"\x03", ChangeSource::User)
+    );
     assert!(f.fs.metadata(&format!("{outside}/nowe.png")).is_some());
     assert!(!f.v().write_text("kopia/b.md", "b", ChangeSource::User));
     assert!(f.v().rescan().is_empty());

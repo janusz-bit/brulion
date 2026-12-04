@@ -23,15 +23,16 @@ mod writes;
 
 pub use contentcache::ContentCache;
 pub use fs::{
-    CreateError, FsWriter, Kind, Meta, RecordingWatcher, Replaced, SystemClock, Target, VaultClock, VaultFs,
-    VaultWatcher,
+    CreateError, FsWriter, Kind, Meta, RecordingWatcher, Replaced, SystemClock, Target, VaultClock,
+    VaultFs, VaultWatcher,
 };
 pub use memfs::{MemFs, MemWatchHandle, MemWatcher, Stamps};
 #[cfg(feature = "std-fs")]
 pub use stdfs::StdFs;
 pub use types::*;
 pub use vault::{
-    DetachedRead, MAX_READ_BYTES, PIECE_BYTES, ScanState, StorageProbe, TRASH_FOLDER, Timer, TrashInfo, Vault,
-    VaultEvent, VaultScanStatus, WatcherFactory, WriteExecutor, WriteOutcome, WriteWaker,
+    DetachedRead, MAX_READ_BYTES, PIECE_BYTES, ScanState, StorageProbe, TRASH_FOLDER, Timer,
+    TrashInfo, Vault, VaultEvent, VaultScanStatus, WatcherFactory, WriteExecutor, WriteOutcome,
+    WriteWaker,
 };
 pub use writes::AsyncTextWrite;

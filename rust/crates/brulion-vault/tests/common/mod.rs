@@ -7,7 +7,8 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicI64, Ordering};
 
 use brulion_vault::{
-    ChangeType, FileStat, MemFs, Stamps, Vault, VaultChange, VaultClock, VaultEvent, VaultFs, change_source_name,
+    ChangeType, FileStat, MemFs, Stamps, Vault, VaultChange, VaultClock, VaultEvent, VaultFs,
+    change_source_name,
 };
 
 pub fn type_name(kind: ChangeType) -> &'static str {
@@ -131,10 +132,16 @@ impl Fixture {
     /// Writes `bytes` to `root/rel` like another program would (folders are created), with a
     /// fresh distinct modification time.
     pub fn write(&self, rel: &str, bytes: impl AsRef<[u8]>) {
-        assert!(self.fs.write_file(&self.abs(rel), bytes.as_ref(), Some(next_fake_mtime())));
+        assert!(
+            self.fs
+                .write_file(&self.abs(rel), bytes.as_ref(), Some(next_fake_mtime()))
+        );
     }
     pub fn write_at(&self, rel: &str, bytes: impl AsRef<[u8]>, mtime_ms: i64) {
-        assert!(self.fs.write_file(&self.abs(rel), bytes.as_ref(), Some(mtime_ms)));
+        assert!(
+            self.fs
+                .write_file(&self.abs(rel), bytes.as_ref(), Some(mtime_ms))
+        );
     }
     /// Touches a file behind the vault's back (a new modification time).
     pub fn touch(&self, rel: &str) {
@@ -160,7 +167,8 @@ impl Fixture {
     /// rename(2) like another program would (keeps the modification time).
     pub fn rename_behind(&self, from: &str, to: &str) -> bool {
         let target = self.abs(to);
-        self.fs.mkdir_p(&brulion_vault::util::parent_dir(&target)) && self.fs.rename(&self.abs(from), &target)
+        self.fs.mkdir_p(&brulion_vault::util::parent_dir(&target))
+            && self.fs.rename(&self.abs(from), &target)
     }
     /// Every file under the root (ignored ones too) relative to it, sorted.
     pub fn disk_files(&self) -> Vec<String> {
@@ -168,8 +176,17 @@ impl Fixture {
     }
 
     fn make(&self, with_history: bool) -> Vault {
-        let state = if with_history { self.state() } else { String::new() };
-        let mut vault = Vault::new(&self.root(), &state, Arc::new(self.fs.clone()), self.clock.clone());
+        let state = if with_history {
+            self.state()
+        } else {
+            String::new()
+        };
+        let mut vault = Vault::new(
+            &self.root(),
+            &state,
+            Arc::new(self.fs.clone()),
+            self.clock.clone(),
+        );
         if let Some(probe) = &self.storage_probe {
             let probe = probe.clone();
             vault.set_storage_probe(Box::new(move |p| probe(p)));
@@ -236,7 +253,10 @@ impl Fixture {
 
     pub fn config_changed_count(&mut self) -> usize {
         self.pump();
-        self.events.iter().filter(|e| matches!(e, VaultEvent::ConfigChanged)).count()
+        self.events
+            .iter()
+            .filter(|e| matches!(e, VaultEvent::ConfigChanged))
+            .count()
     }
 
     pub fn clear(&mut self) {
@@ -257,7 +277,10 @@ impl Fixture {
     /// Contents of the snapshots of `path`, newest first.
     pub fn history_contents(&mut self, path: &str) -> Vec<String> {
         let h = self.v().history().expect("history").clone();
-        h.list(path).iter().map(|e| h.read(&e.id).unwrap_or_default()).collect()
+        h.list(path)
+            .iter()
+            .map(|e| h.read(&e.id).unwrap_or_default())
+            .collect()
     }
     pub fn history_reasons(&mut self, path: &str) -> Vec<String> {
         let h = self.v().history().expect("history").clone();
@@ -289,11 +312,50 @@ impl Fixture {
             }
         }
         // (Only timer events since the last firing count: drop them.)
-        self.events.retain(|e| !matches!(e, VaultEvent::StartTimer { .. } | VaultEvent::StopTimer { .. }));
+        self.events.retain(|e| {
+            !matches!(
+                e,
+                VaultEvent::StartTimer { .. } | VaultEvent::StopTimer { .. }
+            )
+        });
         if armed {
             self.v().on_timer(brulion_vault::Timer::Batch);
             self.pump();
         }
         armed
+    }
+}
+
+/// Watching with a [`brulion_vault::MemWatcher`]: the vault's watcher watches the file system in
+/// memory, and [`Fixture::deliver`] hands its events to the vault as the event loop would.
+pub struct MemWatching {
+    slot: Arc<std::sync::Mutex<Option<brulion_vault::MemWatchHandle>>>,
+}
+
+impl Fixture {
+    /// Makes the vault's watcher a [`brulion_vault::MemWatcher`] (call before `start_watching()`;
+    /// kept across `open()` only when called again).
+    pub fn use_mem_watcher(&mut self) -> MemWatching {
+        let slot: Arc<std::sync::Mutex<Option<brulion_vault::MemWatchHandle>>> = Arc::default();
+        let fs = self.fs.clone();
+        let inner = slot.clone();
+        self.v().set_watcher_factory(Box::new(move || {
+            let watcher = fs.watcher();
+            *inner.lock().unwrap() = Some(watcher.handle());
+            Box::new(watcher)
+        }));
+        MemWatching { slot }
+    }
+
+    /// The watcher's events since the last call, handed to the vault, then the batch timer fired
+    /// (QTRY_* in the C++ tests). True when a batch ran.
+    pub fn deliver(&mut self, watching: &MemWatching) -> bool {
+        let handle = watching.slot.lock().unwrap().clone();
+        if let Some(handle) = handle {
+            for (path, is_dir) in handle.take_events() {
+                self.v().on_watcher_event(&path, is_dir);
+            }
+        }
+        self.fire_batch()
     }
 }

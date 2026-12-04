@@ -65,7 +65,11 @@ impl VaultChange {
         }
     }
 
-    pub fn renamed(path: impl Into<String>, old_path: impl Into<String>, source: ChangeSource) -> Self {
+    pub fn renamed(
+        path: impl Into<String>,
+        old_path: impl Into<String>,
+        source: ChangeSource,
+    ) -> Self {
         Self {
             kind: ChangeType::Renamed,
             path: path.into(),

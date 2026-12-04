@@ -81,7 +81,11 @@ impl ContentCache {
         if bytes.starts_with(UTF8_BOM) != item.bom {
             return false;
         }
-        let body = if item.bom { &bytes[UTF8_BOM.len()..] } else { bytes };
+        let body = if item.bom {
+            &bytes[UTF8_BOM.len()..]
+        } else {
+            bytes
+        };
         text.as_bytes() == body
     }
 
@@ -129,8 +133,17 @@ impl ContentCache {
 
     /// `bytes` and the text they decode to: kept as the text when encoding it gives the bytes
     /// back. `key`: FNV-1a 64 of the bytes. `encodes_back`: [`Self::encodes_back`], when known.
-    pub fn put_text(&mut self, path: &str, bytes: &[u8], text: Arc<str>, key: u64, encodes_back: Option<bool>) {
-        if bytes.len() as i64 > Self::MAX_ITEM_BYTES || !encodes_back.unwrap_or_else(|| Self::encodes_back(bytes, &text)) {
+    pub fn put_text(
+        &mut self,
+        path: &str,
+        bytes: &[u8],
+        text: Arc<str>,
+        key: u64,
+        encodes_back: Option<bool>,
+    ) {
+        if bytes.len() as i64 > Self::MAX_ITEM_BYTES
+            || !encodes_back.unwrap_or_else(|| Self::encodes_back(bytes, &text))
+        {
             self.put_bytes(path, bytes);
             return;
         }
@@ -195,7 +208,11 @@ impl ContentCache {
         if self.bytes <= self.limit {
             return;
         }
-        let mut order: Vec<(u64, String)> = self.items.iter().map(|(p, i)| (i.tick, p.clone())).collect();
+        let mut order: Vec<(u64, String)> = self
+            .items
+            .iter()
+            .map(|(p, i)| (i.tick, p.clone()))
+            .collect();
         order.sort();
         for (_, path) in order {
             if self.bytes <= self.limit / 4 * 3 {

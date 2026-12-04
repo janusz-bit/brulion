@@ -19,7 +19,9 @@ pub const UTF8_BOM: &[u8] = b"\xef\xbb\xbf";
 
 /// Ancestor folders, outermost first: "a/b/c.md" → ["a", "a/b"]; "c.md" → [].
 pub fn ancestors(path: &str) -> Vec<String> {
-    path.match_indices('/').map(|(i, _)| path[..i].to_string()).collect()
+    path.match_indices('/')
+        .map(|(i, _)| path[..i].to_string())
+        .collect()
 }
 
 /// True if `path` equals `dir` or lies inside it. The root ("") contains everything.
@@ -41,7 +43,11 @@ pub fn rebase(path: &str, from: &str, to: &str) -> VaultPath {
     if path == from {
         return to.to_string();
     }
-    let rest = if from.is_empty() { path } else { &path[from.len() + 1..] };
+    let rest = if from.is_empty() {
+        path
+    } else {
+        &path[from.len() + 1..]
+    };
     if to.is_empty() {
         return rest.to_string();
     }
@@ -112,18 +118,25 @@ pub fn strip_trash_stamp(segment: &str) -> String {
 
 /// The end of a trash stamp match at `at`, if one starts there (the lookahead included).
 fn trash_stamp_at(b: &[u8], at: usize) -> Option<usize> {
-    let digits = |from: usize, n: usize| from + n <= b.len() && b[from..from + n].iter().all(u8::is_ascii_digit);
+    let digits = |from: usize, n: usize| {
+        from + n <= b.len() && b[from..from + n].iter().all(u8::is_ascii_digit)
+    };
     let mut i = at;
     if b.get(i) != Some(&b' ') || b.get(i + 1) != Some(&b'(') {
         return None;
     }
     i += 2;
-    if !digits(i, 8) || b.get(i + 8) != Some(&b'-') || !digits(i + 9, 6) || b.get(i + 15) != Some(&b')') {
+    if !digits(i, 8)
+        || b.get(i + 8) != Some(&b'-')
+        || !digits(i + 9, 6)
+        || b.get(i + 15) != Some(&b')')
+    {
         return None;
     }
     i += 16;
     // (?: \d+)? is greedy, then backtracks: try the longest run first, then none.
-    let lookahead = |pos: usize| pos == b.len() || (b[pos] == b'.' && !b[pos + 1..].contains(&b'.'));
+    let lookahead =
+        |pos: usize| pos == b.len() || (b[pos] == b'.' && !b[pos + 1..].contains(&b'.'));
     if b.get(i) == Some(&b' ') {
         let mut j = i + 1;
         while j < b.len() && b[j].is_ascii_digit() {
@@ -179,7 +192,8 @@ pub fn is_text_path(path: &str) -> bool {
 /// Paths the vault tracks: everything `paths::is_ignored()` lets through, plus the notebook's
 /// settings files and its comments.
 pub fn is_tracked(path: &str) -> bool {
-    !path.is_empty() && (is_notebook_settings_file(path) || is_comment_path(path) || !paths::is_ignored(path))
+    !path.is_empty()
+        && (is_notebook_settings_file(path) || is_comment_path(path) || !paths::is_ignored(path))
 }
 
 /// UTF-8 bytes to text with a leading byte order mark removed (`QString::fromUtf8()` drops a
@@ -292,7 +306,12 @@ pub const LEFTOVER_AGE_MS: i64 = 24 * 60 * 60 * 1000;
 /// True when an unchanged size and modification time prove that a file is still what `mark`
 /// read: its time is fine-grained and was already old when it was read — more than [`RACY_NS`]
 /// plus the time since `mark` before `now_stamp`.
-pub fn stamps_vouch(fs: &dyn VaultFs, mark: &ReadMark, fine: Option<i64>, now_stamp: Option<i64>) -> bool {
+pub fn stamps_vouch(
+    fs: &dyn VaultFs,
+    mark: &ReadMark,
+    fine: Option<i64>,
+    now_stamp: Option<i64>,
+) -> bool {
     let since = match mark.since_ns {
         Some(start) => fs.monotonic_ns().saturating_sub(start) as i64,
         None => i64::MAX / 2,
@@ -313,7 +332,11 @@ pub fn still_as_read(fs: &dyn VaultFs, abs: &str, mark: &ReadMark, now_stamp: Op
     let Some(meta) = meta else {
         return false;
     };
-    let Some(t) = meta.target.as_ref().filter(|_| !meta.is_symlink && meta.is_file()) else {
+    let Some(t) = meta
+        .target
+        .as_ref()
+        .filter(|_| !meta.is_symlink && meta.is_file())
+    else {
         return false;
     };
     if t.size != mark.size || t.mtime_ms != mark.mtime_ms || t.fine_mtime != mark.fine_mtime {
@@ -718,12 +741,25 @@ pub fn commit_staged_stamped(
             }
         };
     }
-    if fs.metadata(staged).is_none_or(|m| m.is_symlink || !m.is_file()) {
+    if fs
+        .metadata(staged)
+        .is_none_or(|m| m.is_symlink || !m.is_file())
+    {
         out.error = "No such file or directory".to_string();
         fs.remove_file(staged);
         return out;
     }
-    replace_with_temp(fs, out, staged, None, abs, &dir, Fill::Staged, before_rename, expect)
+    replace_with_temp(
+        fs,
+        out,
+        staged,
+        None,
+        abs,
+        &dir,
+        Fill::Staged,
+        before_rename,
+        expect,
+    )
 }
 
 /// The name of a temporary file one of Brulion's own atomic writes leaves behind when it is
@@ -734,12 +770,18 @@ pub fn is_leftover_temp_name(name: &str) -> bool {
     let Some(rest) = name.strip_prefix(".brulion-tmp-") else {
         return false;
     };
-    let hex = |s: &str| s.bytes().all(|c| c.is_ascii_digit() || (b'a'..=b'f').contains(&c));
+    let hex = |s: &str| {
+        s.bytes()
+            .all(|c| c.is_ascii_digit() || (b'a'..=b'f').contains(&c))
+    };
     if rest.len() == 16 && hex(rest) {
         return true;
     }
     let groups: Vec<&str> = rest.split('-').collect();
-    if groups.len() == 5 && groups.iter().map(|g| g.len()).eq([8, 4, 4, 4, 12]) && groups.iter().all(|g| hex(g)) {
+    if groups.len() == 5
+        && groups.iter().map(|g| g.len()).eq([8, 4, 4, 4, 12])
+        && groups.iter().all(|g| hex(g))
+    {
         return true;
     }
     rest.strip_prefix("CaseProbe-")
@@ -757,7 +799,10 @@ pub fn remove_leftover_temp(fs: &dyn VaultFs, abs: &str, now_ms: i64) -> bool {
         return false;
     }
     let t = meta.target.expect("a file");
-    let newest = [Some(t.mtime_ms), t.ctime_ms, t.birth_ms].into_iter().flatten().max();
+    let newest = [Some(t.mtime_ms), t.ctime_ms, t.birth_ms]
+        .into_iter()
+        .flatten()
+        .max();
     // (No time at all, or one from the future: kept.)
     match newest {
         Some(newest) if now_ms - newest >= LEFTOVER_AGE_MS => fs.remove_file(abs),
@@ -766,7 +811,11 @@ pub fn remove_leftover_temp(fs: &dyn VaultFs, abs: &str, now_ms: i64) -> bool {
 }
 
 /// Reads all of `reader` in pieces of `piece` bytes, giving each to `each`.
-pub fn read_pieces(mut reader: impl Read, piece: usize, mut each: impl FnMut(&[u8])) -> Result<u64, String> {
+pub fn read_pieces(
+    mut reader: impl Read,
+    piece: usize,
+    mut each: impl FnMut(&[u8]),
+) -> Result<u64, String> {
     let mut buf = vec![0u8; piece];
     let mut total = 0u64;
     loop {
