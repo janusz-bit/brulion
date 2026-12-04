@@ -59,10 +59,13 @@ use crate::undostack::{UndoCommand, UndoStack};
 
 pub mod attachments;
 pub mod blocks;
+pub mod completion;
 pub mod find;
+pub mod links;
 pub mod properties;
 pub mod selection;
 pub mod tables;
+pub mod tokens;
 
 /// A three-way merge's result (`MergeOutcome`).
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -366,6 +369,7 @@ pub struct PageController {
     pub(crate) props: properties::PropertiesState,
     pub(crate) tables: tables::TablesState,
     pub(crate) attachments: attachments::AttachmentsState,
+    pub(crate) tokens: tokens::TokensState,
     pub(crate) command_depth: u32,
     command_before: Version,
     pub(crate) command_focus_before: Focus,
@@ -549,6 +553,7 @@ impl PageController {
             props: properties::PropertiesState::default(),
             tables: tables::TablesState::default(),
             attachments: attachments::AttachmentsState::default(),
+            tokens: tokens::TokensState::default(),
             command_depth: 0,
             command_before: Version::default(),
             command_focus_before: Focus::default(),

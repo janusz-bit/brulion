@@ -15,7 +15,9 @@
 //!   new), page icons are read from the target note's properties, property keys and values are
 //!   counted from the files as `VaultIndex::propertyKeys()` / `propertyValues()` count them
 //!   (index/properties.cpp ported: spellings and types by note, most used first, ties in
-//!   `compare_names` order), and the
+//!   `compare_names` order), the task questions of the index are answered from the files
+//!   (`taskRelations` gives `isTask`, `id` and `blocked` only), a test may set link targets and
+//!   parts ([`FakeEditorHost::set_link_target`], [`FakeEditorHost::set_link_part`]), and the
 //!   host runs no queries ([`EditorHost::queries_available`] is false; task statuses of other
 //!   files are written).
 //! * `indexChanged()` once per event-loop turn is [`HostEvent::IndexChanged`] queued once until
@@ -42,7 +44,8 @@ use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use brulion_markdown::{
-    BlockKind, MacroSpan, MacroView, MacroViewState, PageIcon, StatusLogOptions, TagStyle, Value,
+    BlockKind, LinkPartTarget, MacroSpan, MacroView, MacroViewState, PageIcon, StatusLogOptions,
+    TagStyle, TaskStatus, Value,
 };
 use jiff::civil::DateTime;
 use jiff::tz::TimeZone;
@@ -50,8 +53,8 @@ use jiff::tz::TimeZone;
 use crate::blocktext;
 use crate::host::{
     AsyncWrite, BlockSuggestion, EditorHost, EmbeddableView, HostEvent, MacroSuggestion,
-    PageSuggestion, PdfThumbnail, PropertyKeyInfo, PropertyValueCount, TagSuggestion, TemplateInfo,
-    ValueMap, WebPicture, WriteResult,
+    PageSuggestion, PdfThumbnail, PropertyKeyInfo, PropertyValueCount, TagSuggestion, TaskPlace,
+    TemplateInfo, ValueMap, WebPicture, WriteResult,
 };
 use crate::inputrules::InputRule;
 
@@ -115,9 +118,20 @@ pub struct FakeEditorHost {
     browser: Cell<bool>,
     picks: RefCell<Vec<u64>>,
     downloads: RefCell<Vec<(String, Vec<u8>)>>,
+    /// The token, link and task stream's controls (navigations counted, the index's answers).
+    controls: IndexControls,
     /// The index the C++ fake keeps (`currentIndex()`): what it indexed, its version and the log
     /// of what each version changed.
     index: RefCell<FakeIndex>,
+}
+
+/// What the C++ fake's real `VaultIndex` answers that the tests give as plain data, and the
+/// `navigated` signal's count.
+#[derive(Debug, Default)]
+struct IndexControls {
+    navigations: Cell<usize>,
+    link_targets: RefCell<HashMap<String, String>>,
+    link_parts: RefCell<HashMap<(String, usize), LinkPartTarget>>,
 }
 
 #[derive(Debug, Default)]
@@ -153,6 +167,10 @@ fn match_rank(folded: &str, key: &str) -> i32 {
     } else {
         -1
     }
+}
+
+fn closed(status: TaskStatus) -> bool {
+    status == TaskStatus::Done || status == TaskStatus::Cancelled
 }
 
 fn is_md(path: &str) -> bool {
@@ -282,6 +300,7 @@ impl FakeEditorHost {
             browser: Cell::new(false),
             picks: RefCell::new(Vec::new()),
             downloads: RefCell::new(Vec::new()),
+            controls: IndexControls::default(),
             index: RefCell::new(FakeIndex::default()),
         }
     }
@@ -456,6 +475,56 @@ impl FakeEditorHost {
         self.opened_urls.borrow().clone()
     }
 
+    /// How many times [`EditorHost::navigate`] was called (the `navigated` signal's count).
+    pub fn navigation_count(&self) -> usize {
+        self.controls.navigations.get()
+    }
+
+    /// The index's shortest link target of `path` (`VaultIndex::linkTarget`, which the fake does
+    /// not compute: by default the title when it resolves to the page, else the path without
+    /// `.md`, and "" for a page that is not there).
+    pub fn set_link_target(&self, path: &str, target: &str) {
+        self.controls
+            .link_targets
+            .borrow_mut()
+            .insert(path.to_owned(), target.to_owned());
+    }
+
+    /// What part `part` of the link target `target` opens (`VaultIndex::resolveLinkPart`, not
+    /// computed by the fake: unknown parts are `None`).
+    pub fn set_link_part(&self, target: &str, part: usize, opens: LinkPartTarget) {
+        self.controls
+            .link_parts
+            .borrow_mut()
+            .insert((target.to_owned(), part), opens);
+    }
+
+    /// The tasks of the notebook's notes in path order: (path, block line, task).
+    fn all_tasks(&self) -> Vec<(String, usize, std::sync::Arc<brulion_markdown::Task>)> {
+        let mut out = Vec::new();
+        for (path, content) in self.files.borrow().iter() {
+            if !is_md(path) {
+                continue;
+            }
+            for b in self.parse(path, content).blocks {
+                if let Some(t) = b.task {
+                    out.push((path.clone(), b.line, t));
+                }
+            }
+        }
+        out
+    }
+
+    fn first_task(
+        &self,
+        id: &str,
+    ) -> Option<(String, usize, std::sync::Arc<brulion_markdown::Task>)> {
+        if id.is_empty() {
+            return None;
+        }
+        self.all_tasks().into_iter().find(|(_, _, t)| t.id == id)
+    }
+
     /// The fixed clock "YYYY-MM-DD HH:mm" ("": a fixed default, 2026-10-14 09:00).
     pub fn set_now(&self, now: &str) {
         *self.now.borrow_mut() = now.to_owned();
@@ -506,10 +575,14 @@ impl FakeEditorHost {
         self.macros_on.set(on);
     }
 
+    /// What the macro `extension/name[ arguments]` shows; the host computes macros from now on
+    /// and says so (`macrosChanged`).
     pub fn set_macro_view(&self, macro_name: &str, view: MacroView) {
+        self.macros_on.set(true);
         self.macro_views
             .borrow_mut()
             .insert(macro_name.to_owned(), view);
+        self.emit(HostEvent::MacrosChanged);
     }
 
     pub fn macro_asks(&self) -> usize {
@@ -1163,6 +1236,11 @@ impl EditorHost for FakeEditorHost {
     }
 
     fn link_target(&self, path: &str, _from_path: &str) -> String {
+        // (A test's answer first: what the real index would say of folders the fake's rule
+        // does not know.)
+        if let Some(target) = self.controls.link_targets.borrow().get(path) {
+            return target.clone();
+        }
         let path = brulion_util::paths::normalize(path);
         let mut indexed: Vec<String> = self.files.borrow().keys().cloned().collect();
         indexed.extend(self.assets.borrow().keys().cloned());
@@ -1255,6 +1333,14 @@ impl EditorHost for FakeEditorHost {
         String::new()
     }
 
+    fn link_part(&self, target: &str, part: usize, _from_path: &str) -> Option<LinkPartTarget> {
+        self.controls
+            .link_parts
+            .borrow()
+            .get(&(target.to_owned(), part))
+            .cloned()
+    }
+
     fn page_icon(&self, path: &str) -> PageIcon {
         if !is_md(path) {
             return PageIcon::default();
@@ -1331,6 +1417,97 @@ impl EditorHost for FakeEditorHost {
 
     fn task_status_history(&self) -> bool {
         self.task_status_history.get()
+    }
+
+    fn has_task_id(&self, id: &str) -> bool {
+        self.first_task(id).is_some()
+    }
+
+    fn first_task_with_id(&self, id: &str) -> Option<TaskPlace> {
+        self.first_task(id)
+            .map(|(path, line, _)| TaskPlace { path, line })
+    }
+
+    fn running_clock_paths(&self) -> Vec<String> {
+        let mut out: Vec<String> = self
+            .all_tasks()
+            .into_iter()
+            .filter(|(_, _, t)| t.clock_start.is_some())
+            .map(|(p, _, _)| p)
+            .collect();
+        out.dedup();
+        out
+    }
+
+    /// Only `isTask`, `id` and `blocked` (a task it waits for is open) of the C++'s map.
+    fn task_relations(&self, path: &str, line: usize) -> ValueMap {
+        let mut m = ValueMap::new();
+        let Some(content) = self.files.borrow().get(path).cloned() else {
+            return m;
+        };
+        let note = self.parse(path, &content);
+        let Some(task) =
+            brulion_markdown::block_at_line(&note, line).and_then(|b| note.blocks[b].task.clone())
+        else {
+            m.insert("isTask".into(), Value::Bool(false));
+            return m;
+        };
+        let blocked = task.depends_on.iter().any(|id| {
+            self.first_task(id)
+                .is_some_and(|(_, _, t)| !closed(t.status))
+        });
+        m.insert("isTask".into(), Value::Bool(true));
+        m.insert("id".into(), Value::String(task.id.clone()));
+        m.insert("blocked".into(), Value::Bool(blocked));
+        m
+    }
+
+    /// `notebook::dependencyCandidates` over the files (sorted by path, then line).
+    fn dependency_candidates(
+        &self,
+        text: &str,
+        exclude_path: &str,
+        exclude_line: Option<usize>,
+        limit: usize,
+    ) -> Vec<ValueMap> {
+        let query = brulion_text::fold_key(&brulion_qt::simplified(text));
+        let words: Vec<&str> = query.split(' ').filter(|w| !w.is_empty()).collect();
+        let tasks = self.all_tasks();
+        let waits_for: Vec<String> = tasks
+            .iter()
+            .find(|(p, l, _)| p == exclude_path && Some(*l) == exclude_line)
+            .map(|(_, _, t)| t.depends_on.clone())
+            .unwrap_or_default();
+        let mut found: Vec<(bool, ValueMap)> = Vec::new();
+        for (path, line, t) in tasks {
+            if closed(t.status) || (path == exclude_path && Some(line) == exclude_line) {
+                continue;
+            }
+            if !t.id.is_empty() && waits_for.contains(&t.id) {
+                continue;
+            }
+            let folded = brulion_text::fold_key(&t.text);
+            if !words.iter().all(|w| folded.contains(w)) {
+                continue;
+            }
+            let mut m = ValueMap::new();
+            m.insert("path".into(), Value::String(path.clone()));
+            m.insert("line".into(), Value::Int(line as i64));
+            m.insert("text".into(), Value::String(t.text.clone()));
+            m.insert(
+                "title".into(),
+                Value::String(brulion_util::paths::page_title(&path).to_owned()),
+            );
+            m.insert("id".into(), Value::String(t.id.clone()));
+            m.insert(
+                "status".into(),
+                Value::String(blocktext::task_status_name(Some(t.status)).to_owned()),
+            );
+            m.insert("open".into(), Value::Bool(true));
+            found.push((!query.is_empty() && folded.starts_with(&query), m));
+        }
+        found.sort_by_key(|f| !f.0);
+        found.into_iter().take(limit).map(|f| f.1).collect()
     }
 
     fn has_task_index(&self) -> bool {
@@ -1691,17 +1868,23 @@ impl EditorHost for FakeEditorHost {
         self.embeddable_views.borrow().clone()
     }
 
+    /// The text set for the variable, `{args}` and `{date}` (the context's) filled in.
     fn template_variable(
         &self,
         extension: &str,
         name: &str,
-        _arguments: &str,
-        _context: &ValueMap,
+        arguments: &str,
+        context: &ValueMap,
     ) -> Option<String> {
-        self.variables
+        let text = self
+            .variables
             .borrow()
             .get(&format!("{extension}/{name}"))
-            .cloned()
+            .cloned()?;
+        Some(
+            text.replace("{args}", arguments)
+                .replace("{date}", &crate::host::map_str(context, "date")),
+        )
     }
 
     fn input_rules(&self) -> Vec<InputRule> {
@@ -1713,6 +1896,9 @@ impl EditorHost for FakeEditorHost {
     }
 
     fn navigate(&self, route: &ValueMap, new_pane: bool) {
+        self.controls
+            .navigations
+            .set(self.controls.navigations.get() + 1);
         *self.last_route.borrow_mut() = Some((route.clone(), new_pane));
     }
 

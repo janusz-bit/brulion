@@ -347,6 +347,7 @@ fn url_to_picture_and_copying_its_address() {
     );
     assert!(f.edit(1).ends_with("![](https://example.com/b.png)"));
     // The clipboard.
+    set_clipboard(None); // (the fixture's)
     assert!(!f.page.copy_web_picture_url(url)); // no clipboard
     let clipboard = Rc::new(MemoryClipboard::new());
     set_clipboard(Some(clipboard.clone()));

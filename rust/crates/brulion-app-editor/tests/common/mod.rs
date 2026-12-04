@@ -5,6 +5,7 @@
 
 use std::rc::Rc;
 
+use brulion_app_editor::clipboard::{self, MemoryClipboard};
 use brulion_app_editor::controller::{ControllerEvent, MergeOutcome, PageController};
 use brulion_app_editor::fake_host::FakeEditorHost;
 use brulion_app_editor::host::EditorHost;
@@ -17,6 +18,8 @@ pub const NOW: &str = "2026-10-15 10:00";
 pub struct Fixture {
     pub host: Rc<FakeEditorHost>,
     pub page: PageController,
+    /// This thread's clipboard, a fresh one for each fixture.
+    pub clipboard: Rc<MemoryClipboard>,
 }
 
 impl Fixture {
@@ -38,6 +41,7 @@ impl Fixture {
         for other in others {
             host.set_file(other, "- inna strona o tej nazwie\n");
         }
+        let clipboard = install_clipboard();
         let mut page = PageController::new();
         page.set_now(NOW);
         page.set_save_delay(save_delay);
@@ -45,7 +49,11 @@ impl Fixture {
         page.set_path(path);
         host.take_events();
         page.take_events();
-        Fixture { host, page }
+        Fixture {
+            host,
+            page,
+            clipboard,
+        }
     }
 
     /// Hands the host's signals to the page (as the C++'s connections deliver them).
@@ -63,6 +71,21 @@ impl Fixture {
 
     pub fn count(&self) -> usize {
         self.page.blocks().count()
+    }
+
+    /// The `html` role of `row`.
+    pub fn html(&self, row: usize) -> String {
+        self.page.blocks().html_at(row)
+    }
+
+    /// The `view` role of `row`.
+    pub fn view(&self, row: usize) -> &'static str {
+        self.page.blocks().view_at(row)
+    }
+
+    /// The body of block `row`.
+    pub fn body(&self, row: usize) -> String {
+        self.page.blocks().document().at(row).body.clone()
     }
 
     /// Another program writes the page's file and the host reports it.
@@ -83,6 +106,25 @@ pub fn pump(host: &FakeEditorHost, page: &mut PageController) {
             page.handle_host_event(e);
         }
     }
+}
+
+/// A fresh clipboard in memory as this thread's (`platform::clipboard()`).
+pub fn install_clipboard() -> Rc<MemoryClipboard> {
+    let board = Rc::new(MemoryClipboard::new());
+    clipboard::set_clipboard(Some(board.clone() as Rc<dyn clipboard::Clipboard>));
+    board
+}
+
+/// The text on this thread's clipboard.
+pub fn clipboard_text() -> String {
+    clipboard::clipboard()
+        .map(|c| c.text(clipboard::ClipboardMode::Clipboard))
+        .unwrap_or_default()
+}
+
+/// The byte offset in `text` of the C++ row's UTF-16 position `units`.
+pub fn u8at(text: &str, units: usize) -> usize {
+    brulion_text_offsets::utf8_offset(text, units)
 }
 
 /// A host for `page`.
