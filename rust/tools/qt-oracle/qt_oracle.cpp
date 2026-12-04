@@ -23,6 +23,9 @@
 //   strtoll <utf8>         QString::toLongLong(&ok): "OK <n>" or "ERR"
 //   icase <utf8 a\nb>      QString::compare(a, b, Qt::CaseInsensitive) == 0: "1" or "0"
 //   simplified <utf8>      QString::simplified(), as hex UTF-8
+//   number <utf8 "f|g|e prec value">  QString::number(value, f, prec) of the value read by toDouble()
+//   strtod <utf8>          QString::toDouble(&ok): "OK <%.17g>" or "ERR"
+//   strtoint <utf8>        QString::toInt(&ok): "OK <n>" or "ERR"
 //   fixed2 <ascii>         QByteArray::number(QByteArray::toDouble(), 'f', 2)
 //   double <ascii>   QByteArray::toDouble: "OK|ERR <QByteArray::number(d, 'g', shortest) as hex>"
 #include <QByteArray>
@@ -37,6 +40,7 @@
 #include <QUrlQuery>
 #include <QStringDecoder>
 
+#include <cstdio>
 #include <iostream>
 #include <string>
 
@@ -109,6 +113,20 @@ int main(int argc, char **argv)
             std::cout << int(parts.value(0).compare(parts.value(1), Qt::CaseInsensitive) == 0) << "\n";
         } else if (mode == "simplified") {
             std::cout << hex(QString::fromUtf8(input).simplified().toUtf8()) << "\n";
+        } else if (mode == "number") {
+            const QStringList parts = QString::fromUtf8(input).split(u' ');
+            const double v = parts.value(2).toDouble();
+            std::cout << QString::number(v, parts.value(0).at(0).toLatin1(), parts.value(1).toInt()).toStdString() << "\n";
+        } else if (mode == "strtod") {
+            bool ok = false;
+            const double v = QString::fromUtf8(input).toDouble(&ok);
+            char buffer[64];
+            std::snprintf(buffer, sizeof buffer, "%.17g", v);
+            std::cout << (ok ? std::string("OK ") + buffer : std::string("ERR")) << "\n";
+        } else if (mode == "strtoint") {
+            bool ok = false;
+            const int v = QString::fromUtf8(input).toInt(&ok);
+            std::cout << (ok ? "OK " + std::to_string(v) : std::string("ERR")) << "\n";
         } else if (mode == "fixed2") {
             std::cout << QByteArray::number(input.toDouble(), 'f', 2).toStdString() << "\n";
         } else if (mode == "double") {
