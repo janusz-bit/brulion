@@ -13,6 +13,10 @@ atrament-scene = { path = "../atrament-scene" }
 bytemuck = { workspace = true }
 wide = { workspace = true }
 
+# The few SSE2 shuffles `wide` has no name for (wide's own safe wrappers of the intrinsics).
+[target.'cfg(target_arch = "x86_64")'.dependencies]
+safe_arch = { workspace = true }
+
 [dev-dependencies]
 png = { workspace = true }
 bytemuck = { workspace = true }

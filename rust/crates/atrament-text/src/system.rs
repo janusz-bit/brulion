@@ -18,6 +18,7 @@ use atrament_scene::{Atlas, AtlasBitmap, AtlasKind, AtlasTile};
 use harfrust::GlyphId;
 use read_fonts::model::glyph::outline::{DrawMemory, DrawOptions, PathSink};
 
+use crate::color::rasterize_color_glyph;
 use crate::fonts::{FaceId, FontCollection};
 use crate::layout::{FontRun, ParagraphStyle, TextLayout, layout_paragraph, rewrap_paragraph};
 
@@ -435,6 +436,21 @@ impl TextSystem {
         let offset = subpixel_x as f32 / 4.0;
         let fonts = &self.fonts;
         let mut made = None;
+        if fonts.has_color_glyphs(face)
+            && let Some(bitmap) = rasterize_color_glyph(fonts, face, glyph, size, offset)
+        {
+            let placement = (bitmap.left, bitmap.top);
+            let tile = atlas.get_or_insert(key, AtlasKind::Color, || {
+                Some(AtlasBitmap {
+                    width: bitmap.width,
+                    height: bitmap.height,
+                    bytes_per_pixel: 4,
+                    pixels: bitmap.rgba,
+                })
+            })?;
+            self.placements.insert(key, placement);
+            return Some(image_of(tile, placement));
+        }
         let tile = atlas.get_or_insert(key, AtlasKind::Alpha, || {
             let bitmap = rasterize_glyph(fonts, face, glyph, size, offset);
             made = Some((bitmap.left, bitmap.top));

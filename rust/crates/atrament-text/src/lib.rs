@@ -8,19 +8,22 @@
 // `!(x < y)` is deliberate where the C++ engine's comparisons are: NaN takes the same path.
 #![allow(clippy::neg_cmp_op_on_partial_ord)]
 
+pub mod color;
 pub mod fonts;
 pub mod layout;
 pub mod segmentation;
 pub mod system;
 pub mod unicode;
 
+pub use color::{ColorBitmap, rasterize_color_glyph};
 pub use fonts::{
     FaceId, FaceInfo, FontBytes, FontCollection, FontMetrics, FontSource, FontStyle, FontWeight,
     NO_FACE,
 };
 pub use layout::{
     CaretAffinity, FontRun, InlineBox, LaidOutRun, LineRect, ParagraphStyle, PlacedInlineBox,
-    PositionedGlyph, TextAlign, TextLayout, TextLine, layout_paragraph, rewrap_paragraph,
+    PositionedGlyph, TextAlign, TextLayout, TextLine, VisualRun, layout_paragraph,
+    rewrap_paragraph,
 };
 pub use segmentation::{
     BreakKind, is_grapheme_boundary, line_breaks, next_grapheme_boundary, next_word_end,

@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cstdio>
+#include <cstdlib>
 #include <vector>
 
 using namespace brulion::atrament;
@@ -68,7 +69,7 @@ double fastestMs(int runs, F &&f)
 
 } // namespace
 
-int main()
+int main(int argc, char **argv)
 {
     LayoutEngine e;
     e.setMemoEnabled(false); // the frame laid out each time, as the Rust engine does
@@ -97,13 +98,25 @@ int main()
     };
     NodeId root = build();
     e.compute(root, Size{800, 600});
+    // `build` or `compute` and a count: that part alone, for perf stat's counts.
+    if (argc == 3) {
+        const int n = std::atoi(argv[2]);
+        for (int i = 0; i < n; ++i) {
+            if (argv[1][0] == 'b')
+                root = build();
+            else
+                e.compute(root, Size{800, 600});
+        }
+        return 0;
+    }
     const Rect last = e.layout(rows.back()).rect;
     const double compute = fastestMs(10, [&] { e.compute(root, Size{800, 600}); });
+    const double buildOnly = fastestMs(10, [&] { root = build(); });
     const double frame = fastestMs(10, [&] {
         root = build();
         e.compute(root, Size{800, 600});
     });
-    std::printf("C++ 10 001 nodes: compute %.3f ms, build + compute %.3f ms, %zu measure calls; last row at %g, %g %g x %g\n",
-                compute, frame, e.measureCalls(), last.left(), last.top(), last.width(), last.height());
+    std::printf("C++ 10 001 nodes: compute %.3f ms, build + compute %.3f ms (build %.3f ms), %zu measure calls; last row at %g, %g %g x %g\n",
+                compute, frame, buildOnly, e.measureCalls(), last.left(), last.top(), last.width(), last.height());
     return 0;
 }

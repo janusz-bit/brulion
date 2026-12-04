@@ -259,7 +259,13 @@ pub(crate) struct Node {
     own_percentages: bool,
     /// It has a width, height, min-*, max-* or aspect ratio: the sizing mode is part of its key.
     sized_by_style: bool,
-    print: Fingerprint,
+    /// Every measured leaf of its subtree has a key: the memo may keep the subtree's layout.
+    keyed: bool,
+    /// A measured leaf's key (new_leaf_keyed).
+    measure_key: u64,
+    /// The subtree's fingerprint, made when a root asks the memo for it (compute_root): a frame
+    /// whose roots the memo cannot keep (it is off, or a measured leaf has no key) hashes nothing.
+    print: Option<Fingerprint>,
 }
 
 /// The node's own box for one layout input.
@@ -699,8 +705,12 @@ impl Engine {
     /// A root laid out, or its layout from the memo when its subtree and space are the same as a
     /// frame's before (checked against laying it out again in the checking mode).
     fn compute_root(&mut self, top: NodeId, width: AvailableSpace, height: AvailableSpace) {
-        let print = self.nodes[top as usize].print;
-        let keep = self.memo_on && print.keyed;
+        let keep = self.memo_on && self.nodes[top as usize].keyed;
+        let print = if keep {
+            self.fingerprint(top)
+        } else {
+            Fingerprint::default()
+        };
         let kept = if keep {
             self.memo.find(&print, width, height).cloned()
         } else {
@@ -722,6 +732,31 @@ impl Engine {
             self.collect(top, &mut layouts);
             self.memo.store(print, width, height, layouts);
         }
+    }
+
+    /// The fingerprint of the subtree under `id` (made once a build: its style, its children's in
+    /// order, a measured leaf's key).
+    fn fingerprint(&mut self, id: NodeId) -> Fingerprint {
+        if let Some(print) = self.nodes[id as usize].print {
+            return print;
+        }
+        let node = &self.nodes[id as usize];
+        let mut print = Fingerprint::of_style(&node.style);
+        let (first, count) = (node.first_child as usize, node.child_count as usize);
+        print.add(count as u64);
+        for i in first..first + count {
+            let child = self.fingerprint(self.child_ids[i]);
+            print.add_child(&child);
+        }
+        let node = &mut self.nodes[id as usize];
+        if node.measure.is_some() {
+            print.keyed = node.keyed;
+            if node.keyed {
+                print.add(node.measure_key);
+            }
+        }
+        node.print = Some(print);
+        print
     }
 
     fn lay_out(&mut self, top: NodeId, width: AvailableSpace, height: AvailableSpace) {
@@ -849,13 +884,9 @@ impl LayoutEngine {
         } else {
             NO_CACHE
         };
-        let mut print = Fingerprint::of_style(style);
-        print.add(child_count as u64);
-        for i in 0..child_count as usize {
-            let child = d.child_ids[first_child as usize + i];
-            let child_print = d.nodes[child as usize].print;
-            print.add_child(&child_print);
-        }
+        let keyed = d.child_ids[first_child as usize..]
+            .iter()
+            .all(|&c| d.nodes[c as usize].keyed);
         d.nodes.push(Node {
             style: style.clone(),
             measure: None,
@@ -866,7 +897,9 @@ impl LayoutEngine {
             cache,
             own_percentages: uses_own_percentages(style),
             sized_by_style: sized_by_style(style),
-            print,
+            keyed,
+            measure_key: 0,
+            print: None,
         });
         id
     }
@@ -882,7 +915,7 @@ impl LayoutEngine {
             let node = &mut d.nodes[id as usize];
             node.measure = Some(measure);
             node.cache = cache;
-            node.print.keyed = false;
+            node.keyed = false;
         }
         id
     }
@@ -897,9 +930,9 @@ impl LayoutEngine {
         measure_key: u64,
     ) -> NodeId {
         let id = self.new_leaf(style, Some(measure));
-        let print = &mut self.d.nodes[id as usize].print;
-        print.add(measure_key);
-        print.keyed = true;
+        let node = &mut self.d.nodes[id as usize];
+        node.measure_key = measure_key;
+        node.keyed = true;
         id
     }
 

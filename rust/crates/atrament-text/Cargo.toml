@@ -11,8 +11,10 @@ publish.workspace = true
 atrament-base = { path = "../atrament-base" }
 atrament-scene = { path = "../atrament-scene" }
 harfrust.workspace = true
+png.workspace = true
 read-fonts.workspace = true
 unicode-general-category.workspace = true
+unicode-bidi.workspace = true
 
 [lints]
 workspace = true

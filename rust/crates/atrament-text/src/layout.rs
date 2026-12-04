@@ -233,6 +233,25 @@ pub struct TextLayout {
     break_widths: Vec<f32>,
     runs: Vec<LaidOutRun>,
     inline_boxes: Vec<PlacedInlineBox>,
+    /// The lines' visual runs of a paragraph with right-to-left text (none: all left to right).
+    bidi: Option<Box<BidiLines>>,
+}
+
+/// A piece of a line of one direction, where it is drawn: logical bytes `start..end`, from `x`
+/// (the layout's coordinates), `width` wide; right to left when `rtl`.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct VisualRun {
+    pub start: usize,
+    pub end: usize,
+    pub rtl: bool,
+    pub x: f32,
+    pub width: f32,
+}
+
+/// Per line: its visual runs in visual order (empty: a line all left to right).
+#[derive(Clone, Debug, Default)]
+struct BidiLines {
+    lines: Vec<Vec<VisualRun>>,
 }
 
 // ─── Runs and itemization ───────────────────────────────────────────────────────────────────────
@@ -402,6 +421,8 @@ struct Item {
     face: FaceId,
     script: Script,
     inline_box: bool,
+    /// Shaped right to left (an odd bidi level).
+    rtl: bool,
 }
 
 /// An inline box is one cluster with no break inside: its own ends become grapheme boundaries,
@@ -473,6 +494,7 @@ fn shaping_char(c: char) -> u32 {
 
 /// Shapes the text: glyphs with their unwrapped pen x (position.x) and their offset from the
 /// baseline (position.y, down), and the caret x of every offset.
+#[allow(clippy::too_many_arguments)] // the paragraph's parts and the bidi levels, as one pass
 fn shape(
     fonts: &FontCollection,
     text: &str,
@@ -480,6 +502,8 @@ fn shape(
     graphemes: &[usize],
     glyphs: &mut Vec<PositionedGlyph>,
     offset_x: &mut Vec<f32>,
+    levels: Option<&[u8]>,
+    advances: &mut Vec<f32>,
 ) {
     let s = text.as_bytes();
     let n = s.len();
@@ -503,6 +527,7 @@ fn shape(
                     face: run.face,
                     script: Script::COMMON,
                     inline_box: true,
+                    rtl: false,
                 });
             }
             continue;
@@ -533,10 +558,12 @@ fn shape(
             };
             let script = script_of(c);
             let real = is_real_script(script);
+            let rtl = levels.is_some_and(|l| l[pos] % 2 == 1);
             match items.last_mut() {
                 Some(last)
                     if same_run
                         && last.face == face
+                        && last.rtl == rtl
                         && (!real || last.script == Script::COMMON || last.script == script) =>
                 {
                     last.end = end;
@@ -551,6 +578,7 @@ fn shape(
                     face,
                     script: if real { script } else { Script::COMMON },
                     inline_box: false,
+                    rtl,
                 }),
             }
             pos = end;
@@ -559,7 +587,16 @@ fn shape(
 
     SHAPING_BUFFER.with_borrow_mut(|buffer| {
         shape_items(
-            fonts, text, runs, graphemes, &items, buffer, glyphs, offset_x,
+            fonts,
+            text,
+            runs,
+            graphemes,
+            &items,
+            buffer,
+            glyphs,
+            offset_x,
+            advances,
+            levels.is_some(),
         )
     });
 }
@@ -594,7 +631,10 @@ fn shape_items(
     buffer: &mut Buffer,
     glyphs: &mut Vec<PositionedGlyph>,
     offset_x: &mut [f32],
+    advances: &mut Vec<f32>,
+    bidi: bool,
 ) {
+    advances.clear();
     let s = text.as_bytes();
     let n = s.len();
     let mut shapers: Vec<(FaceId, ShaperFont)> = Vec::new();
@@ -646,7 +686,11 @@ fn shape_items(
         for (i, c) in text[item.start..item.end].char_indices() {
             buffer.push(shaping_char(c), (item.start + i) as u32);
         }
-        buffer.set_direction(Direction::LeftToRight);
+        buffer.set_direction(if item.rtl {
+            Direction::RightToLeft
+        } else {
+            Direction::LeftToRight
+        });
         if item.script != Script::COMMON {
             buffer.set_script(Some(item.script));
         }
@@ -686,15 +730,26 @@ fn shape_items(
                 &shapers[shapers.len() - 1].1
             }
         };
+        // (The cached plans are left to right: a right-to-left item is shaped with its own.)
         let options = ShapeOptions::new()
-            .plan(plan.as_deref())
+            .plan(if item.rtl { None } else { plan.as_deref() })
             .features(&features);
         if harfrust::shape(shaper, buffer, options).is_err() {
             buffer.clear();
         }
 
-        let info = buffer.glyph_infos();
-        let positions = buffer.glyph_positions();
+        // Right to left, the shaper gives the glyphs in visual order: taken back to the text's
+        // order here (clusters ascending), the line mirrors them where it is drawn (apply_bidi).
+        let reversed: (Vec<harfrust::GlyphInfo>, Vec<harfrust::GlyphPosition>);
+        let (info, positions): (&[harfrust::GlyphInfo], &[harfrust::GlyphPosition]) = if item.rtl {
+            reversed = (
+                buffer.glyph_infos().iter().rev().copied().collect(),
+                buffer.glyph_positions().iter().rev().copied().collect(),
+            );
+            (&reversed.0, &reversed.1)
+        } else {
+            (buffer.glyph_infos(), buffer.glyph_positions())
+        };
         let count = info.len().min(positions.len());
         let upem = fonts.units_per_em(item.face);
         let scale = if upem > 0 {
@@ -727,6 +782,9 @@ fn shape_items(
                         style_index: run.style_index,
                         cluster,
                     });
+                    if bidi {
+                        advances.push(glyph_advance);
+                    }
                     advance += glyph_advance;
                 }
                 j += 1;
@@ -1283,6 +1341,8 @@ pub fn layout_paragraph(
     let (graphemes, breaks) = segment(text, &resolved);
     let mut glyphs = Vec::new();
     let mut offset_x = Vec::new();
+    let levels = bidi_levels(text);
+    let mut advances = Vec::new();
     shape(
         fonts,
         text,
@@ -1290,6 +1350,8 @@ pub fn layout_paragraph(
         &graphemes,
         &mut glyphs,
         &mut offset_x,
+        levels.as_deref(),
+        &mut advances,
     );
     layout.offset_x = offset_x;
     wrap(
@@ -1301,7 +1363,101 @@ pub fn layout_paragraph(
         &breaks,
         style,
     );
+    if levels.is_some() {
+        apply_bidi(&mut layout, &advances);
+    }
     layout
+}
+
+// ─── Bidirectional text ─────────────────────────────────────────────────────────────────────────
+//
+// UAX #9 through unicode-bidi: a paragraph with a right-to-left character (Hebrew, Arabic, an RLE,
+// RLO or RLI) gets its embedding levels; its items are shaped in their direction (a right-to-left
+// item's glyphs kept in the text's order, clusters ascending), lines are broken in the text's
+// order as any paragraph's, and each line's runs are then put in visual order (L1, L2) and its
+// glyphs moved there — a right-to-left run mirrored in its place. Carets, hit tests and
+// selections ask the line's visual runs. A paragraph all left to right never comes here.
+
+/// The paragraph's embedding levels by byte; none when it has no right-to-left character.
+fn bidi_levels(text: &str) -> Option<Vec<u8>> {
+    use unicode_bidi::BidiClass as C;
+    let rtl = text.chars().any(|c| {
+        matches!(
+            unicode_bidi::bidi_class(c),
+            C::R | C::AL | C::RLE | C::RLO | C::RLI
+        )
+    });
+    if !rtl {
+        return None;
+    }
+    let info = unicode_bidi::BidiInfo::new(text, None);
+    Some(info.levels.iter().map(|l| l.number()).collect())
+}
+
+/// Each line's runs in visual order, its glyphs where they go.
+fn apply_bidi(layout: &mut TextLayout, advances: &[f32]) {
+    let info = unicode_bidi::BidiInfo::new(&layout.text, None);
+    let x = &layout.offset_x;
+    let mut lines = Vec::with_capacity(layout.lines.len());
+    for line in &layout.lines {
+        let Some(para) = info
+            .paragraphs
+            .iter()
+            .find(|p| p.range.contains(&line.start))
+        else {
+            lines.push(Vec::new());
+            continue;
+        };
+        let end = line.end.min(para.range.end);
+        if end <= line.start {
+            lines.push(Vec::new());
+            continue;
+        }
+        let (levels, runs) = info.visual_runs(para, line.start..end);
+        if runs.len() == 1 && levels[runs[0].start].is_ltr() {
+            lines.push(Vec::new());
+            continue;
+        }
+        let mut pen = line.x;
+        let visual: Vec<VisualRun> = runs
+            .iter()
+            .map(|r| {
+                let width = x[r.end] - x[r.start];
+                let v = VisualRun {
+                    start: r.start,
+                    end: r.end,
+                    rtl: levels[r.start].is_rtl(),
+                    x: pen,
+                    width,
+                };
+                pen += width;
+                v
+            })
+            .collect();
+        // The glyphs: each into its run's place (by the cluster it came from).
+        let origin = x[line.start] - line.x;
+        let first = line.first_glyph as usize;
+        let last = (first + line.glyph_count as usize).min(layout.glyphs.len());
+        for gi in first..last {
+            let g = &mut layout.glyphs[gi];
+            let Some(r) = visual
+                .iter()
+                .find(|r| r.start <= g.cluster && g.cluster < r.end)
+            else {
+                continue; // (hanging spaces: where they were)
+            };
+            let logical = g.position.x + origin; // the unwrapped x
+            let into = logical - x[r.start];
+            g.position.x = if r.rtl {
+                let advance = advances.get(gi).copied().unwrap_or(0.0);
+                r.x + r.width - into - advance
+            } else {
+                r.x + into
+            };
+        }
+        lines.push(visual);
+    }
+    layout.bidi = Some(Box::new(BidiLines { lines }));
 }
 
 /// Wraps an existing layout at another width without shaping again.
@@ -1313,7 +1469,11 @@ pub fn rewrap_paragraph(
 ) -> TextLayout {
     let text = layout.text.as_str();
     // (A truncated layout lacks the glyphs it left out: shaped again.)
-    if layout.offset_x.len() != text.len() + 1 || layout.lines.is_empty() || layout.truncated {
+    if layout.offset_x.len() != text.len() + 1
+        || layout.lines.is_empty()
+        || layout.truncated
+        || layout.bidi.is_some()
+    {
         return layout_paragraph(fonts, text, runs, style);
     }
     let mut out = TextLayout {
@@ -1400,6 +1560,42 @@ impl TextLayout {
         self.offset_x.get(offset).copied().unwrap_or(0.0)
     }
 
+    /// A line's runs in visual order when the paragraph has right-to-left text and the line is not
+    /// all left to right; empty otherwise.
+    pub fn visual_runs(&self, line: usize) -> &[VisualRun] {
+        self.bidi
+            .as_ref()
+            .and_then(|b| b.lines.get(line))
+            .map_or(&[], Vec::as_slice)
+    }
+
+    /// Whether the paragraph has right-to-left text (its lines' visual runs).
+    pub fn is_bidi(&self) -> bool {
+        self.bidi.is_some()
+    }
+
+    /// x of offset `o` in visual run `r`.
+    fn run_x(&self, r: &VisualRun, o: usize) -> f32 {
+        let into = self.x(o.clamp(r.start, r.end)) - self.x(r.start);
+        if r.rtl {
+            r.x + r.width - into
+        } else {
+            r.x + into
+        }
+    }
+
+    /// The visual run of a line a caret at `o` is drawn in: the one `o` is inside, at a boundary
+    /// the one starting there (Downstream) or ending there (Upstream).
+    fn run_of(runs: &[VisualRun], o: usize, affinity: CaretAffinity) -> Option<&VisualRun> {
+        let inside = runs.iter().find(|r| r.start < o && o < r.end);
+        let starts = runs.iter().find(|r| r.start == o);
+        let ends = runs.iter().find(|r| r.end == o);
+        inside.or(match affinity {
+            CaretAffinity::Downstream => starts.or(ends),
+            CaretAffinity::Upstream => ends.or(starts),
+        })
+    }
+
     /// The line an offset is on; at a wrap point Downstream gives the next line, Upstream this
     /// one.
     pub fn line_index(&self, offset: usize, affinity: CaretAffinity) -> usize {
@@ -1423,8 +1619,13 @@ impl TextLayout {
         if self.lines.is_empty() {
             return 0.0;
         }
-        let line = &self.lines[self.line_index(offset, affinity)];
+        let li = self.line_index(offset, affinity);
+        let line = &self.lines[li];
         let o = offset.clamp(line.start, line.end);
+        let runs = self.visual_runs(li);
+        if let Some(r) = Self::run_of(runs, o, affinity) {
+            return self.run_x(r, o);
+        }
         line.x + self.x(o) - self.x(line.start)
     }
 
@@ -1449,6 +1650,28 @@ impl TextLayout {
         } else {
             line.end
         };
+        if !self.visual_runs(li).is_empty() {
+            // Right to left in it: the stop whose caret is nearest, wherever it is drawn.
+            let mut best = line.start;
+            let mut best_distance = f32::INFINITY;
+            let mut o = line.start;
+            loop {
+                for affinity in [CaretAffinity::Downstream, CaretAffinity::Upstream] {
+                    if let Some(r) = Self::run_of(self.visual_runs(li), o, affinity) {
+                        let d = (self.run_x(r, o) - at).abs();
+                        if d < best_distance {
+                            best = o;
+                            best_distance = d;
+                        }
+                    }
+                }
+                if o >= end {
+                    break;
+                }
+                o = self.next_caret_stop(o).min(end);
+            }
+            return best;
+        }
         let origin = self.x(line.start);
         let mut best = line.start;
         let mut best_distance = px.abs();
@@ -1511,6 +1734,32 @@ impl TextLayout {
             if !last && a >= line.next {
                 continue;
             }
+            let runs = self.visual_runs(li);
+            if !runs.is_empty() {
+                for r in runs {
+                    let (from, to) = (a.max(r.start), b.min(r.end));
+                    if from >= to {
+                        continue;
+                    }
+                    let (p, q) = (self.run_x(r, from), self.run_x(r, to));
+                    rects.push(Rect::from_ltrb(
+                        p.min(q),
+                        line.top,
+                        p.max(q),
+                        line.top + line.height,
+                    ));
+                }
+                if b > line.end && line.next > line.end {
+                    let x = line.x + line.width;
+                    rects.push(Rect::from_ltrb(
+                        x,
+                        line.top,
+                        x + self.break_widths[li],
+                        line.top + line.height,
+                    ));
+                }
+                continue;
+            }
             let origin = self.x(line.start) - line.x;
             let x0 = self.x(a.clamp(line.start, line.end)) - origin;
             let x1 = if b > line.end {
@@ -1555,6 +1804,39 @@ impl TextLayout {
             if from >= to {
                 continue;
             }
+            let extent = |from: usize, to: usize| {
+                let (mut ascent, mut descent) = (0.0f32, 0.0f32);
+                let first = self.runs.partition_point(|r| r.end <= from);
+                for run in self.runs[first..].iter().take_while(|r| r.start < to) {
+                    ascent = ascent.max(run.ascent);
+                    descent = descent.max(run.descent);
+                }
+                (ascent, descent)
+            };
+            let runs = self.visual_runs(li);
+            if !runs.is_empty() {
+                for r in runs {
+                    let (f, t) = (from.max(r.start), to.min(r.end));
+                    if f >= t {
+                        continue;
+                    }
+                    let (p, q) = (self.run_x(r, f), self.run_x(r, t));
+                    if (q - p).abs() < 0.5 {
+                        continue;
+                    }
+                    let (ascent, descent) = extent(f, t);
+                    rects.push(LineRect {
+                        line: li,
+                        rect: Rect::from_ltrb(
+                            p.min(q),
+                            line.baseline - ascent,
+                            p.max(q),
+                            line.baseline + descent,
+                        ),
+                    });
+                }
+                continue;
+            }
             let origin = self.x(line.start) - line.x;
             let x0 = self.x(from) - origin;
             // Hanging spaces at a wrap are not shown: the piece ends at the line's visible end.
@@ -1562,12 +1844,7 @@ impl TextLayout {
             if x1 - x0 < 0.5 {
                 continue;
             }
-            let (mut ascent, mut descent) = (0.0f32, 0.0f32);
-            let first = self.runs.partition_point(|r| r.end <= from);
-            for run in self.runs[first..].iter().take_while(|r| r.start < to) {
-                ascent = ascent.max(run.ascent);
-                descent = descent.max(run.descent);
-            }
+            let (ascent, descent) = extent(from, to);
             rects.push(LineRect {
                 line: li,
                 rect: Rect::from_ltrb(x0, line.baseline - ascent, x1, line.baseline + descent),

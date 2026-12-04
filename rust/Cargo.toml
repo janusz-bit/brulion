@@ -55,6 +55,7 @@ subtle = "2.6.1"
 zeroize = "1.8.1"
 # Text
 unicode-general-category = "1.1"
+unicode-bidi = "0.3.18"
 # Tests
 quick-xml = "0.37.5"
 # atrament-rs (docs/RUST.md Phase 8)
@@ -62,11 +63,13 @@ bumpalo = { version = "3.19", features = ["collections", "boxed"] }
 png = "0.18"
 bytemuck = { version = "1.24", features = ["derive"] }
 wide = "1.7"
+safe_arch = "1.2"
 harfrust = "0.16"
 read-fonts = "0.47"
 wgpu = "30"
 pollster = "0.4"
-accesskit = "0.24"
+accesskit = "0.25"
+accesskit_winit = "0.34"
 winit = "0.30"
 
 [workspace.lints.rust]

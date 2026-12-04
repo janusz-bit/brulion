@@ -1516,8 +1516,9 @@ pub(crate) fn compute_flex(e: &mut Engine, id: NodeId, input: &LayoutInput) -> S
     let depth = e.depth;
     let mut level = std::mem::take(&mut e.scratch[depth]);
     e.depth += 1;
-    let content_sized = FlexAlgorithm::new(e, id, *input, &mut level).content_sized_column();
-    let sz = if content_sized {
+    // Built once (its own box resolved once), as the C++ does, unless the column is content-sized.
+    let mut flex = FlexAlgorithm::new(e, id, *input, &mut level);
+    let sz = if flex.content_sized_column() {
         // As browsers lay out a shrink-to-fit box: its width first (its content's), then itself at
         // that width — its stretched children's heights at the width they get, not at their own.
         let sizing = LayoutInput {
@@ -1529,7 +1530,7 @@ pub(crate) fn compute_flex(e: &mut Engine, id: NodeId, input: &LayoutInput) -> S
         at_width.known.width = Some(width);
         FlexAlgorithm::new(e, id, at_width, &mut level).run()
     } else {
-        FlexAlgorithm::new(e, id, *input, &mut level).run()
+        flex.run()
     };
     e.depth -= 1;
     e.scratch[depth] = level;

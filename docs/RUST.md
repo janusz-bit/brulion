@@ -266,8 +266,9 @@ arithmetic (no fused multiply-add; `std::max`/`std::min`'s NaN rules kept in `fm
 8-bit blending exact, the vector paths' SIMD through [`wide`](https://docs.rs/wide) (safe) — so the
 tolerance is 0, not 2: the 34 scenes the GPU renderers are checked with (`gpucases.h`), whole and
 within a damage rectangle, are the C++ renderer's bytes, and so is the synthetic UI frame of
-`tst_atrament_raster` (1280×800, 7013 primitives, 6124 drawn): 4.19–4.22 ms against the C++'s
-3.93–3.99 ms (+6 %). The four SVG goldens in `tests/atrament/raster/goldens` are within 2 levels.
+`tst_atrament_raster` (1280×800, 7013 primitives, 6124 drawn): first 4.19–4.22 ms against the
+C++'s 3.93–3.99 ms (+6 %), now level ("The two benchmarks" below). The four SVG goldens in
+`tests/atrament/raster/goldens` are within 2 levels.
 
 **Layout: a port of `layout/flexbox.cpp`, not Taffy.** D9 kept Taffy out for being Rust; that
 reason is gone, so Taffy 0.15 was tried first behind the C++ engine's API (commit `54d48a8c3`):
@@ -284,8 +285,8 @@ percentage basis in an auto row, text stretched to a max-width, a `display: none
 fit-content row in a column, a wrapping column under a max-height, margins in the content size,
 huge flex factors; and its cache lives across computes while Atrament's tree is rebuilt every
 frame, so a keyed root's memo across frames (`memo.cpp`) has no place in it. The port keeps all
-of it; the five memo tests pass. Its 18 % over the C++ is in building the nodes (the fingerprint,
-copies of `FlexItem`) and is left for later.
+of it; the five memo tests pass. Its 18 % over the C++ was in building the nodes (the fingerprint)
+and in building each container's flex algorithm twice; both are gone ("The two benchmarks" below).
 
 **Text: HarfRust and skrifa under Atrament's own paragraph layout, not parley.** The oracle lays
 out 1000 paragraphs of Polish text with numbers, URLs and emoji (Inter, Brulion Emoji and Math as
@@ -322,7 +323,98 @@ height, glyph count and the sum of its glyphs' x (`tests/corpus.rs`) — and a r
 takes 405 M instructions / 118 M cycles to lay out (C++ 447 M / 115 M, +3 % cycles) and
 56 M / 18 M to rewrap (C++ 79 M / 21 M).
 
-#### Phase 8's state (2026-12-04, branch `t3/atrament-rs-phase-8`)
+**The interface: GPUI's ownership in Rust, the C++'s behaviour.** `atrament-ui` is a port of
+`ui/` with the C++ tests as the oracle, but its ownership follows GPUI rather than the C++'s
+pointers: the `App` owns every entity in a slot map (generational ids, counted `Entity<T>`
+handles, `WeakEntity`); an update leases the entity out of its slot, so `Context<T>` derefs to the
+`App` and `cx.listener(|this, event, window, cx| …)` borrows nothing across a callback; notify,
+emit, observe/subscribe, defer and released entities are effects flushed when the outermost update
+ends; a `Subscription` is a guard. Listeners are `Rc<dyn Fn>` cloned per dispatch; element state
+(`Rc<RefCell<S>>`) is keyed by the element-id path and its type and dropped when a frame does not
+use it, as the C++'s. The platform holds no reference into the app: it posts task ids
+(`Platform::post`, `post_delayed`, `now`, the clipboard and the primary selection) that the host
+gives back to `App::run_task`; a window's platform half (`PlatformWindow`: present, frames, the
+cursor, accessibility, drags, maximize) belongs to its `Window`. `InputHandler` (the input method's
+side) takes UTF-8 byte offsets and a `Selection { anchor, focus }` (R5); the hosts convert at their
+edge. Beyond the C++: overlays (`anchored`, menus) and tooltips are deferred draws (`defer_draw`)
+over everything, so a popup is never clipped by its parent.
+
+**Windows: winit 0.30 on wgpu 30, AccessKit 0.25 through `accesskit_winit` 0.34.**
+`atrament-winit` is the desktop host: winit's event loop drives the `App` (`run_task`, input,
+frames), wgpu presents the GPU renderer's frames, keys become keystrokes through winit's logical
+key and text (dead keys, compose and AltGr give `ą`, `ł`, `ż` as text; the binding sees the
+keystroke), `Ime` events become the input handler's calls (preedit as marked text, commit, the
+cursor area from `bounds_for_range`), and the semantic tree goes to AccessKit's adapter as tree
+updates diffed per frame (`accesskit_bridge.rs`: roles, names, values, text runs and the text
+selection of fields; actions back as clicks, focus and selection). AccessKit is the one adapter for
+AT-SPI, UIA and NSAccessibility, so the C++'s own AT-SPI bridge is not ported. The IME is tested
+by streams of winit `Ime` events (`tests/ime.rs`: Polish composition, a preedit replaced, a
+commit over a selection, the cursor area). Headless weston cannot drive it: weston implements
+`zwp_text_input_v1` while winit speaks `text-input-v3`, and its headless backend has no seat —
+so a compositor-level test waits for a compositor that has both (next wave, with the phones).
+The system clipboard in this host is still the test platform's in-memory one (next wave, with
+the platform services).
+
+**Bidirectional text: unicode-bidi levels under the same layout.** A paragraph with a
+right-to-left character (R, AL, RLE, RLO, RLI) gets UAX #9 levels from
+[`unicode-bidi`](https://docs.rs/unicode-bidi) 0.3; items split at level changes, right-to-left
+items shaped right to left by HarfRust (without the cached left-to-right plan), the glyphs kept in
+the text's order, lines broken in the text's order as before; then each line's runs are put in
+visual order (`visual_runs`) and a right-to-left run's glyphs mirrored in its place. Carets, hit
+tests, selection and background rectangles go through the runs, so a selection across a direction
+change is several rectangles. A paragraph without such characters takes none of it (no levels, no
+runs: the same layout and the same cost as before). Left approximate: a right-to-left mark's
+x offset (a few hundredths of a pixel), and the advances of a truncated bidi line.
+
+**Colour glyphs: read-fonts' colour model, Atrament's own painter.** `atrament-text/src/color.rs`
+paints a `COLR` glyph through read-fonts' `PaintSink` — version 0's layers and version 1's graph:
+transforms, glyph and box clips, layers composited by Porter-Duff, plus, screen and multiply, and
+solid, linear, two-point radial and sweep brushes with pad, repeat and reflect — onto premultiplied
+RGBA with the coverage rasterizer, palette 0 (the foreground colour as black: a tile is shared by
+every text). `CBDT` and `sbix` glyphs are PNGs (read-fonts' `bitmap_strikes`, the `png` crate)
+scaled to the size and placed by their outer and inner bearings. `TextSystem::glyph` puts a colour
+face's glyphs into the atlas's Color pages, which the window already draws as colour sprites.
+Brulion's bundled emoji font is monochrome, so this serves fonts the user adds; the tests use a
+generated COLR font (`tests/data/make-color-fonts.py`) and Noto Color Emoji's CBDT through
+`ATRAMENT_CBDT_FONT`.
+
+**The two benchmarks** — the UI frame's raster and the 10 001-node layout — are level with the C++
+or better. Counted with `perf stat` (user space, one P-core) as each frame's share: 40 frames less
+10 frames (or builds, or computes), the lowest cycles of 7–11 interleaved runs, while the machine
+also ran other builds (the raster's counts at a quiet moment, the layout's under load, so compare
+within a block)
+(`examples/uiframe.rs` and `oracle/dump.cpp` take `ATRAMENT_UIFRAME_FRAMES=n`; the layout bench and
+`oracle/bench.cpp` take `build n` or `compute n`):
+
+| | instructions | cycles | fastest frame (quiet moment) |
+|---|---|---|---|
+| raster, C++ | 59.1 M | 18.4 M | 4.05–4.15 ms |
+| raster, Rust before | 62.1 M | 19.4 M (+6 %) | 4.19–4.22 ms |
+| raster, Rust now | 56.7 M | 18.3 M (−0.6 %) | 4.05–4.09 ms |
+| layout build, C++ | 11.2 M | 4.4 M | 0.58–0.63 ms |
+| layout build, Rust before | 11.6 M | 4.7 M (+7 %) | |
+| layout build, Rust now | 4.6 M | 1.7 M (−60 %) | 0.25 ms |
+| layout compute, C++ | 32.8 M | 13.4 M | 1.46 ms |
+| layout compute, Rust before | 33.7 M | 15.3 M (+14 %) | 1.62 ms |
+| layout compute, Rust now | 31.2 M | 14.4 M (+7 %) | 1.67 ms |
+| layout frame (build + compute), C++ | | | 2.06–2.14 ms |
+| layout frame, Rust before / now | | | 2.26 ms / 1.99–2.00 ms |
+
+The raster was spending its extra cycles where `wide` has no name for a shuffle: each pixel's
+alpha spread to its lanes by five 64-bit shifts, and a glyph's coverages made into lanes through an
+eight-lane literal (eight stores and a load that stalls). On x86-64 both are now the C++'s
+`pshuflw`/`pshufhw` and `punpck` sequences through `safe_arch` (wide's own safe wrappers, already
+in the lock; other targets keep the portable code); a glyph row's last pixels are blended in pairs
+as the C++ does. The bytes are the same (the 34 scenes and the UI frame). The layout was building
+each container's flex algorithm twice (the C++ once) and hashed every style into the memo's
+fingerprint while building; the fingerprint is now made when a root asks the memo for it, and
+only for a root the memo may keep (its measured leaves all have keys), so a frame the memo cannot
+keep hashes nothing and building is 2.5 times faster than the C++. Laying out alone still takes
+7 % more cycles (14 % more time at a quiet moment) with 5 % fewer instructions: the profiles match
+function for function, and the difference is in the front end (instruction fetch, `perf stat`'s
+top-down slots), not in the work.
+
+#### Phase 8's state (2026-12-04, branch `t3/atrament-rs-ui-text-input-ime`)
 
 | Crate | What | Its tests |
 |---|---|---|
@@ -330,14 +422,16 @@ takes 405 M instructions / 118 M cycles to lay out (C++ 447 M / 115 M, +3 % cycl
 | `atrament-scene` | the flat scene and its damage, the atlas, vector paths, SVG icons and documents, the ATSC scene file of the oracles | 33 + 2 |
 | `atrament-raster` | the CPU renderer, byte-exact against the C++ (`oracle/`: 34 scenes + their damage variants, the 1280×800 UI frame) | 39 + 18 + goldens |
 | `atrament-layout` | `flexbox.cpp`, `layout.cpp`, `memo.cpp` | 33 + 5 + 54 browser scenes |
-| `atrament-text` | segmentation, fonts, paragraph layout, the TextSystem's caches and glyph rasterizer | 96, all of `tst_atrament_text_*` but lone surrogates and negative offsets |
+| `atrament-text` | segmentation, fonts, paragraph layout (bidirectional through unicode-bidi), the TextSystem's caches, the glyph rasterizer, colour glyphs (COLRv0/v1, CBDT/sbix) | 108: all of `tst_atrament_text_*` but lone surrogates and negative offsets, 6 bidi, 6 colour |
 | `atrament-gpu` | `gpuframe.cpp` and a wgpu 30 renderer with the C++'s `atrament.wgsl` | the 17 gpucases scenes offscreen within 2 per channel of the C++ CPU renderer (largest 2; lavapipe and the Intel iGPU) |
-| `atrament-ui` | the first slice of `ui/`: elements (div, text), a Window with click listeners, focus by click and Tab, the semantic tree and its AccessKit update; a gallery; the gallery in a winit window | 6, among them the gallery drawn by both renderers (largest difference 1); `check-window.sh` presents it on X11 (Xvfb) and Wayland (headless weston) |
+| `atrament-ui` | `ui/`: the App and its entities (notify, events, observers, timers, subscriptions), views, the Window (frames, hitboxes, element state, focus handles and traversal, actions and keymaps in key contexts, the input handler, touch gestures and flings, drag and drop, scroll frames, the semantic tree and its diff), `div` (styles, listeners, tooltips, scroll bars), text (spans, links, inline objects), `uniform_list` and measured `list()` with anchors, edge scrolling, `anchored` overlays, `TextInput` (editing, selection, undo grouping, clipboard and primary selection, passwords, the input method), the gallery's controls (switch, check box, segmented choice, slider, title bar, window edges, spinner), the AccessKit tree update, the gallery | 124 (ui 37, list 14, touch 17, scroll bars 10, drag 9, text input 23, controls 10, the gallery 1, 3 inside): the gallery's four sections against the C++ gallery's frames at 1280×800, largest difference 0 (the statistics footer left out) |
+| `atrament-winit` | the desktop host on winit 0.30 and wgpu: the event loop, keys (dead keys, compose, AltGr), the input method (`Ime` → `InputHandler`), AccessKit through `accesskit_winit` 0.34; the gallery and a demo as examples | 9 (IME streams, keystrokes); `check-window.sh` presents the gallery on X11 (Xvfb) and Wayland (headless weston), GPU against CPU largest difference 1; `check-atspi.sh` reads its tree over AT-SPI with pyatspi on a private bus, clicks "Zapisz" and focuses "Szukaj" through it |
 
-Not yet: the rest of `ui/` (lists, text input with input methods, controls, keymaps and actions,
-the app's entities, touch gestures, edge scrolling), AccessKit wired to a platform adapter, colour
-emoji (COLRv1), bidirectional text, Windows, Android and the web — Phase 8's gate. Measured but
-not yet level with the C++: the UI frame's raster (+6 %) and a 10 001-node layout (+18 %).
+Not yet: Windows, Android and the web (the next wave: Phase 8's gate), the system clipboard and
+the platform services (share, open URL, pickers) in the winit host, an input method through a
+real compositor (weston has no `text-input-v3`), `Img` and the C++'s accessibility, inline-object,
+alignment and platform-service test files beyond what the ported cases cover. Layout compute alone
+is 7 % over the C++ in cycles (a frame, build and compute, is faster: "The two benchmarks").
 
 ### Phase 9 — the interface on `atrament-rs`, Qt out
 

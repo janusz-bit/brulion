@@ -18,7 +18,7 @@ use crate::style::{AvailableSpace, LayoutStyle, Length};
 /// The second hash's own seed: the two never mix the same way.
 const SECOND_SEED: u64 = 0x6c61796f75746d6d; // "layoutmm"
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct Fingerprint {
     a: u64,
     b: u64,
@@ -71,28 +71,21 @@ impl Fingerprint {
             overflow_x,
             overflow_y,
         } = s;
-        let mut f = Fingerprint {
-            a: HASH_SEED,
-            b: SECOND_SEED,
-            keyed: true,
-        };
-        f.add(
-            (*display as u64) << 56
-                | (*position as u64) << 48
-                | (*flex_direction as u64) << 40
-                | (*flex_wrap as u64) << 32
-                | (*justify_content as u64) << 24
-                | (*align_items as u64) << 16
-                | (*align_self as u64) << 8
-                | *align_content as u64,
-        );
-        f.add(
-            (*overflow_x as u64) << 40 | (*overflow_y as u64) << 32 | aspect_ratio.is_some() as u64,
-        );
-        f.add(pair(*flex_grow, *flex_shrink));
-        f.add(pair(aspect_ratio.unwrap_or(0.0), *row_gap));
-        f.add(pair(*column_gap, 0.0));
-        for l in [
+        let mut words = [0u64; 28];
+        words[0] = (*display as u64) << 56
+            | (*position as u64) << 48
+            | (*flex_direction as u64) << 40
+            | (*flex_wrap as u64) << 32
+            | (*justify_content as u64) << 24
+            | (*align_items as u64) << 16
+            | (*align_self as u64) << 8
+            | *align_content as u64;
+        words[1] =
+            (*overflow_x as u64) << 40 | (*overflow_y as u64) << 32 | aspect_ratio.is_some() as u64;
+        words[2] = pair(*flex_grow, *flex_shrink);
+        words[3] = pair(aspect_ratio.unwrap_or(0.0), *row_gap);
+        words[4] = pair(*column_gap, 0.0);
+        let lengths = [
             *flex_basis,
             *width,
             *height,
@@ -100,17 +93,43 @@ impl Fingerprint {
             *min_height,
             *max_width,
             *max_height,
-        ] {
-            f.add(length_word(l));
+            margin.top,
+            margin.right,
+            margin.bottom,
+            margin.left,
+            inset.top,
+            inset.right,
+            inset.bottom,
+            inset.left,
+        ];
+        for (w, l) in words[5..20].iter_mut().zip(lengths) {
+            *w = length_word(l);
         }
-        for e in [margin, inset] {
-            for l in [e.top, e.right, e.bottom, e.left] {
-                f.add(length_word(l));
+        for (i, e) in [padding, border].into_iter().enumerate() {
+            words[20 + 2 * i] = pair(e.top, e.right);
+            words[21 + 2 * i] = pair(e.bottom, e.left);
+        }
+        // Four lanes hashed side by side (a style's 28 words are most of a frame's node building:
+        // one chain of multiplications through all of them was), then folded into the two hashes.
+        let mut lanes = [
+            HASH_SEED,
+            SECOND_SEED,
+            HASH_SEED.rotate_left(17),
+            SECOND_SEED.rotate_left(31),
+        ];
+        for chunk in words.as_chunks::<4>().0 {
+            for (lane, &w) in lanes.iter_mut().zip(chunk) {
+                *lane = (*lane ^ w).wrapping_mul(0x9e3779b97f4a7c15);
+                *lane ^= *lane >> 29;
             }
         }
-        for e in [padding, border] {
-            f.add(pair(e.top, e.right));
-            f.add(pair(e.bottom, e.left));
+        let mut f = Fingerprint {
+            a: HASH_SEED,
+            b: SECOND_SEED,
+            keyed: true,
+        };
+        for lane in lanes {
+            f.add(lane);
         }
         f
     }
