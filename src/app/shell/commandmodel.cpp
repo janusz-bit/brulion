@@ -1013,6 +1013,21 @@ QStringList CommandModel::ids() const
     return out;
 }
 
+QString CommandModel::newThreadProject(const QVariantMap &route) const
+{
+    Q_UNUSED(route) // (the current route, read below: a binding's dependency only)
+    // (The project shown — a thread's too —, else the last one used.)
+    QString project = codeProject(m_app);
+    if (project.isEmpty())
+        project = m_app->currentRoute().value(u"project"_s).toString();
+    // (A conversation about the notebook shown in Agenci: a new one of those.)
+    const QString shown = m_app->currentRoute().value(u"path"_s).toString();
+    if (project.isEmpty() && !shown.isEmpty() && m_app->currentView() == u"code"
+        && m_app->workspace()->chats()->threadPlace(shown).isEmpty())
+        project = CodeProjects::NotesId.toString();
+    return project;
+}
+
 bool CommandModel::run(const QString &id)
 {
     const QList<Command> all = allCommands(m_app);
@@ -1053,15 +1068,7 @@ bool CommandModel::run(const QString &id)
     } else if (id == u"mode.code" || id == u"mode.notes") {
         m_app->settings()->setAppMode(id.mid(5));
     } else if (id == u"code.newThread" || id == u"code.newLocalThread") {
-        // (The project shown — a thread's too —, else the last one used.)
-        QString project = codeProject(m_app);
-        if (project.isEmpty())
-            project = m_app->currentRoute().value(u"project"_s).toString();
-        // (A conversation about the notebook shown in Agenci: a new one of those.)
-        const QString shown = m_app->currentRoute().value(u"path"_s).toString();
-        if (project.isEmpty() && !shown.isEmpty() && m_app->currentView() == u"code"
-            && m_app->workspace()->chats()->threadPlace(shown).isEmpty())
-            project = CodeProjects::NotesId.toString();
+        const QString project = newThreadProject(m_app->currentRoute());
         m_app->settings()->setAppMode(u"code"_s);
         QVariantMap route{{u"view"_s, u"code"_s}, {u"new"_s, true}, {u"project"_s, project}};
         if (id == u"code.newLocalThread")

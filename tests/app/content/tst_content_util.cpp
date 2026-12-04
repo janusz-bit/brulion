@@ -163,6 +163,43 @@ private Q_SLOTS:
         QCOMPARE(oneLine(u"abcdefghij"_s, 5), u"abcd…"_s);
     }
 
+    // A thread row's corner (CodeThreadRow): how long ago, short, in each UI language.
+    void shortAges_data()
+    {
+        QTest::addColumn<qint64>("agoSeconds");
+        QTest::addColumn<int>("locale");
+        QTest::addColumn<QString>("expected");
+        const int en = int(dates::UiLocale::English), pl = int(dates::UiLocale::Polish), de = int(dates::UiLocale::German);
+        QTest::newRow("seconds") << qint64(30) << en << u"now"_s;
+        QTest::newRow("seconds pl") << qint64(30) << pl << u"teraz"_s;
+        QTest::newRow("seconds de") << qint64(30) << de << u"jetzt"_s;
+        QTest::newRow("the future") << qint64(-600) << en << u"now"_s;
+        QTest::newRow("minutes") << qint64(5 * 60 + 59) << en << u"5 min"_s;
+        QTest::newRow("minutes de") << qint64(59 * 60) << de << u"59 Min."_s;
+        QTest::newRow("hours") << qint64(3 * 3600 + 10) << en << u"3 h"_s;
+        QTest::newRow("hours pl") << qint64(23 * 3600) << pl << u"23 godz."_s;
+        QTest::newRow("hours de") << qint64(2 * 3600) << de << u"2 Std."_s;
+        QTest::newRow("a day") << qint64(25 * 3600) << en << u"1 d"_s;
+        QTest::newRow("a day pl") << qint64(25 * 3600) << pl << u"1 dzień"_s;
+        QTest::newRow("days pl") << qint64(6 * 86400) << pl << u"6 dni"_s;
+        QTest::newRow("days de") << qint64(3 * 86400) << de << u"3 T."_s;
+        // (now: 2026-12-04 12:00 — a week back is 27 November, this year.)
+        QTest::newRow("a week") << qint64(7 * 86400) << en << u"Nov 27"_s;
+        QTest::newRow("a week pl") << qint64(7 * 86400) << pl << u"27 lis"_s;
+        QTest::newRow("a week de") << qint64(7 * 86400) << de << u"27. Nov."_s;
+        QTest::newRow("last year") << qint64(340 * 86400) << en << u"Dec 29, 2025"_s;
+        QTest::newRow("last year pl") << qint64(340 * 86400) << pl << u"29 gru 2025"_s;
+    }
+    void shortAges()
+    {
+        QFETCH(qint64, agoSeconds);
+        QFETCH(int, locale);
+        QFETCH(QString, expected);
+        const QDateTime now(QDate(2026, 12, 4), QTime(12, 0));
+        QCOMPARE(shortAge(now.addSecs(-agoSeconds).toMSecsSinceEpoch(), now, dates::UiLocale(locale)), expected);
+        QCOMPARE(shortAge(0, now, dates::UiLocale(locale)), QString());
+    }
+
     // Linked references and tag pages split a path link too, its parts coloured by the index as
     // seen from the referencing note (page and folder: link colour; nothing: unresolved).
     void pathPartsInReferences_data()

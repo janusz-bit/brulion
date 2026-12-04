@@ -27,7 +27,8 @@
 //   ChatListModel { workspace: Workspace; locale: DatesHelper.locale; query: field.text;
 //                   showArchived: false }
 //   // roles: path, title (the name without its date), date ("2026-11-15", "" without one),
-//   // dateLabel ("today 09:12": the page's last change), preview (its last message as one line;
+//   // dateLabel ("today 09:12": the page's last change), ageLabel ("5 min": how long ago, short —
+//   // shortAge()), preview (its last message as one line;
 //   // "Reported response" / "Hidden response" for one the user reported or hid),
 //   // fromAi (the last message is the AI's), messages (how many), running / queued (its turn runs,
 //   // waits for the model on the device), pinned / archived (its frontmatter's marks), section
@@ -263,7 +264,9 @@ public:
         /// A thread's settling time / snooze's end ("yyyy-MM-dd HH:mm"; "" none, or a snooze that
         /// ended or that a question or failure broke).
         SettledRole,
-        SnoozedUntilRole
+        SnoozedUntilRole,
+        /// How long ago it last changed, short ("5 min", "3 h": shortAge()) — a thread row's corner.
+        AgeLabelRole
     };
     explicit ChatListModel(QObject *parent = nullptr);
     QString project() const { return m_project; }

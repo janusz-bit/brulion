@@ -495,7 +495,7 @@ AppController::AppController(const Options &options, QObject *parent)
             return;
         if (m_settings->appMode() == u"code") {
             if (currentView() != u"code")
-                navigate({{u"view"_s, u"code"_s}});
+                navigate(agentsHome());
         } else if (currentView() == u"code") {
             navigate(m_tabs.home());
         }
@@ -513,8 +513,13 @@ AppController::AppController(const Options &options, QObject *parent)
             replaceRoute(currentRoute());
             return;
         }
-        if (view == u"code")
+        if (view == u"code") {
             m_settings->setAppMode(u"code"_s);
+            // (Agenci opens where it was left: agentsHome().)
+            const QString path = currentRoute().value(u"path"_s).toString();
+            if (!path.isEmpty() && m_settings->value(u"code/lastThread"_s).toString() != path)
+                m_settings->setValue(u"code/lastThread"_s, path);
+        }
         else if (notes.contains(view))
             m_settings->setAppMode(u"notes"_s);
     });
@@ -956,6 +961,14 @@ void AppController::endTabs(const TabsSnapshot &before, bool pageOpened)
         Q_EMIT historyChanged();
     if (m_tabsSaveTimer && !m_tabsVault.isEmpty())
         m_tabsSaveTimer->start();
+}
+
+QVariantMap AppController::agentsHome() const
+{
+    const QString last = m_settings->value(u"code/lastThread"_s).toString();
+    if (!last.isEmpty() && m_workspace->isOpen() && m_workspace->exists(last))
+        return {{u"view"_s, u"code"_s}, {u"path"_s, last}};
+    return {{u"view"_s, u"code"_s}};
 }
 
 void AppController::navigate(const QVariantMap &route, bool newPane)

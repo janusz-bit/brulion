@@ -30,6 +30,11 @@ public:
     QVariantList commands() const;
     /// Run the command `id`; false when unknown or disabled.
     Q_INVOKABLE bool run(const QString &id);
+    /// Where "code.newThread" starts a thread now: the project shown (a thread's too), else the last
+    /// one used, else the first; Notes (CodeProjects::NotesId) for a conversation about the notebook
+    /// shown in Agenci; "" none. `route` is the current route (only a binding's dependency: Agenci's
+    /// "New thread in <project>" follows it).
+    Q_INVOKABLE QString newThreadProject(const QVariantMap &route) const;
     /// Ids of all commands (tests).
     QStringList ids() const;
     /// The actions ShortcutMap offers: the palette, then every command with its default shortcut —

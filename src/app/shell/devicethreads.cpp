@@ -90,16 +90,21 @@ void DeviceThreads::setDevices(const QList<DeviceSnapshot> &devices)
     m_devices = devices;
     m_rows = deviceRows(m_devices);
     endResetModel();
-    int running = 0, waiting = 0, others = 0;
+    int running = 0, waiting = 0, others = 0, elsewhereRunning = 0, elsewhereWaiting = 0;
     for (const DeviceSnapshot &d : std::as_const(m_devices)) {
         running += runningOf(d);
         waiting += waitingOf(d);
         others += d.thisDevice ? 0 : 1;
+        elsewhereRunning += d.thisDevice ? 0 : runningOf(d);
+        elsewhereWaiting += d.thisDevice ? 0 : waitingOf(d);
     }
-    if (running != m_running || waiting != m_waiting || others != m_others) {
+    if (running != m_running || waiting != m_waiting || others != m_others || elsewhereRunning != m_elsewhereRunning
+        || elsewhereWaiting != m_elsewhereWaiting) {
         m_running = running;
         m_waiting = waiting;
         m_others = others;
+        m_elsewhereRunning = elsewhereRunning;
+        m_elsewhereWaiting = elsewhereWaiting;
         Q_EMIT countsChanged();
     }
 }

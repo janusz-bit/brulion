@@ -64,6 +64,10 @@ class DeviceThreads : public QAbstractListModel {
     Q_PROPERTY(int waitingCount READ waitingCount NOTIFY countsChanged FINAL)
     /// The devices listed other than this one (Agenci's "Urządzenia" shown while there is one).
     Q_PROPERTY(int otherDevices READ otherDevices NOTIFY countsChanged FINAL)
+    /// runningCount / waitingCount of the other devices alone: Agenci's "Waiting for you" and
+    /// "Working" list only theirs — this device's threads show their state on their own rows, once.
+    Q_PROPERTY(int elsewhereRunning READ elsewhereRunning NOTIFY countsChanged FINAL)
+    Q_PROPERTY(int elsewhereWaiting READ elsewhereWaiting NOTIFY countsChanged FINAL)
 
 public:
     enum Role {
@@ -100,6 +104,8 @@ public:
     int runningCount() const { return m_running; }
     int waitingCount() const { return m_waiting; }
     int otherDevices() const { return m_others; }
+    int elsewhereRunning() const { return m_elsewhereRunning; }
+    int elsewhereWaiting() const { return m_elsewhereWaiting; }
 
     int rowCount(const QModelIndex &parent = {}) const override;
     QVariant data(const QModelIndex &index, int role) const override;
@@ -135,6 +141,8 @@ private:
     int m_running = 0;
     int m_waiting = 0;
     int m_others = 0;
+    int m_elsewhereRunning = 0;
+    int m_elsewhereWaiting = 0;
 };
 
 /// The running, queued and asking threads of every device (no device rows): the tree's Agents

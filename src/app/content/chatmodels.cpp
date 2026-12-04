@@ -916,6 +916,10 @@ QVariant ChatListModel::data(const QModelIndex &index, int role) const
     case WorktreeRole: return r.worktree;
     case SettledRole: return r.settled;
     case SnoozedUntilRole: return r.snoozedUntil;
+    case AgeLabelRole: {
+        const shell::Workspace *ws = workspace();
+        return shortAge(r.modified, ws ? ws->now() : QDateTime::currentDateTime(), dates::uiLocaleOr(m_locale));
+    }
     default: return {};
     }
 }
@@ -946,7 +950,8 @@ QHash<int, QByteArray> ChatListModel::roleNames() const
             {BranchRole, "branch"},
             {WorktreeRole, "worktree"},
             {SettledRole, "settled"},
-            {SnoozedUntilRole, "snoozedUntil"}};
+            {SnoozedUntilRole, "snoozedUntil"},
+            {AgeLabelRole, "ageLabel"}};
 }
 
 int ChatListModel::rowOf(const QString &path) const

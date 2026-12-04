@@ -351,6 +351,10 @@ public:
     void setSourceModeShown(bool shown);
 
     Q_INVOKABLE void navigate(const QVariantMap &route, bool newPane = false);
+    /// Where Agenci (Code mode, the rail's Agents) opens: the thread shown there last while its page
+    /// is still there ({view: code, path}), else a new thread ({view: code}: CodeView takes the last
+    /// project used, else the first project — docs/CODE.md "Agenci opens where it was left").
+    Q_INVOKABLE QVariantMap agentsHome() const;
     Q_INVOKABLE void replaceRoute(const QVariantMap &route);
     /// Back / forward in tab `tab` (0: the active tab).
     Q_INVOKABLE bool back(int tab = 0);

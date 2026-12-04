@@ -412,6 +412,35 @@ QString humanTime(qint64 msecsSinceEpoch, QDate today, dates::UiLocale locale)
     return dates::formatHuman(DateSpec{ t.date(), QTime(t.time().hour(), t.time().minute()) }, locale, today);
 }
 
+QString shortAge(qint64 msecsSinceEpoch, const QDateTime &now, dates::UiLocale locale)
+{
+    if (msecsSinceEpoch <= 0)
+        return {};
+    using dates::UiLocale;
+    const qint64 minutes = std::max<qint64>(0, (now.toMSecsSinceEpoch() - msecsSinceEpoch) / 60000);
+    if (minutes < 1)
+        return locale == UiLocale::Polish ? u"teraz"_s : locale == UiLocale::German ? u"jetzt"_s : u"now"_s;
+    if (minutes < 60)
+        return (locale == UiLocale::German ? u"%1 Min."_s : u"%1 min"_s).arg(minutes);
+    const qint64 hours = minutes / 60;
+    if (hours < 24)
+        return (locale == UiLocale::Polish ? u"%1 godz."_s : locale == UiLocale::German ? u"%1 Std."_s : u"%1 h"_s).arg(hours);
+    const qint64 days = hours / 24;
+    if (days < 7) {
+        if (locale == UiLocale::Polish)
+            return days == 1 ? u"1 dzień"_s : u"%1 dni"_s.arg(days);
+        return (locale == UiLocale::German ? u"%1 T."_s : u"%1 d"_s).arg(days);
+    }
+    const QDate d = QDateTime::fromMSecsSinceEpoch(msecsSinceEpoch).date();
+    const QString month = dates::monthName(d.month(), locale, dates::NameForm::Short);
+    QString text = locale == UiLocale::English ? u"%1 %2"_s.arg(month).arg(d.day())
+                   : locale == UiLocale::German ? u"%1. %2"_s.arg(d.day()).arg(month)
+                   : u"%1 %2"_s.arg(d.day()).arg(month);
+    if (d.year() != now.date().year())
+        text += locale == UiLocale::English ? u", %1"_s.arg(d.year()) : u" %1"_s.arg(d.year());
+    return text;
+}
+
 QString normalizeTag(const QString &tag)
 {
     QString t = tag.trimmed();

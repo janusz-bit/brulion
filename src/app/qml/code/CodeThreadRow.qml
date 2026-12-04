@@ -18,7 +18,8 @@ Item {
 
     required property string path
     required property string title
-    required property string dateLabel
+    /// How long ago it changed, short ("5 min", "3 h": ChatListModel's ageLabel).
+    required property string ageLabel
     required property bool running
     required property bool queued
     required property bool asking
@@ -156,12 +157,16 @@ Item {
                 color: Theme.accent
             }
         }
+        // The title first: the corner keeps to a short age, the whole title on hover when cut.
         BText {
+            id: titleText
+            objectName: "codeThreadTitle"
             Layout.fillWidth: true
             text: thread.title
             color: thread.archived || thread.settled !== "" || thread.snoozedUntil !== "" ? Theme.fgMuted : Theme.fg
             font.weight: thread.unread || thread.current ? Theme.weightSemiBold : Theme.weightNormal
             elide: Text.ElideRight
+            BToolTip { visible: threadHover.hovered && titleText.truncated; text: thread.title }
         }
         BIcon {
             objectName: "codeThreadSettled"
@@ -205,12 +210,13 @@ Item {
             BToolTip { visible: branchHover.hovered; text: thread.branch }
             HoverHandler { id: branchHover; enabled: !Theme.touchUi }
         }
-        // What needs the user in a word (in the state's colour), else when it changed — and "⋯" on
-        // hover.
+        // What needs the user in a word (in the state's colour), else how long ago it changed, muted
+        // and short ("5 min") — and "⋯" on hover.
         BText {
+            objectName: "codeThreadAge"
             visible: !threadHover.hovered || Theme.touchUi
             text: thread.kind === "plan" ? qsTr("Plan") : thread.kind === "approval" ? qsTr("Approve")
-                  : thread.kind === "failed" ? qsTr("Failed") : thread.dateLabel
+                  : thread.kind === "failed" ? qsTr("Failed") : thread.ageLabel
             variant: "small"
             color: thread.kind === "failed" ? Theme.dangerText
                    : thread.kind === "plan" || thread.kind === "approval" || thread.kind === "unread" ? Theme.accentText
