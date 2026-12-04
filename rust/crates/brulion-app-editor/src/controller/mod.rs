@@ -1121,7 +1121,7 @@ impl PageController {
     }
 
     fn on_index_changed(&mut self) {
-        self.props.notebook_types = None;
+        self.props.notebook_types.take();
         self.index_stale = !self.active || self.source_mode;
         if !self.active {
             return;
