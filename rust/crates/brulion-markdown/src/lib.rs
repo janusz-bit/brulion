@@ -24,6 +24,10 @@
 //! | [`renderedtext`] (`renderedtext.h`) | [`RenderedText`], [`rendered_text_from_html`], [`runs_to_html`], [`TracedHtml`] |
 //! | [`inlines`] (`inline.h`, `inline_p.h`) | [`extract_inline`], [`find_tags`], [`tag_syntax`], [`unique_tags`], [`markdown_destination`], [`link_path_parts`]; the lexer [`inlines::lex_inline`] |
 //! | [`tagstyle`] (`tagstyle.h`) | [`TagStyle`], [`tag_style_of`] |
+//! | [`structure`] (`structure_p.h`) | the block structure parser (internal): [`structure::parse_structure`], [`structure::Structure`], [`structure::Node`], [`structure::node_at_line`], [`structure::pre_order`], the line scanners (`match_list_marker`, `is_thematic_break`, `match_atx_heading`, `setext_level`, `quote_marker_length`, `match_callout_header`, `is_table_start`, `is_property_line`) |
+//! | [`parse`] (`parse.h`, `parse_p.h`) | [`parse_note`], [`parse_note_shared`], [`parse_note_with`] with [`ParseOptions`], [`block_at_line`], [`PARSER_VERSION`], [`NoteTag`], [`TagForm`] |
+//! | [`notetags`] (`notetags.cpp`) | [`find_note_tags`]; internal [`notetags::property_tag_items`], [`notetags::frontmatter_tag_items`] |
+//! | [`logbook`] (`logbook.h`) | [`Logbook`], [`ClockEntry`], [`StatusChange`], [`read_logbook`], [`clocked_seconds`], [`clocked_seconds_by_day`], the formats, [`start_task_clock`], [`stop_task_clock`], [`log_status_change`], [`task_logbook`], [`task_block_line`] (not `setTaskStatusLogged` / `toggleTaskLogged`: they need `edit.h`) |
 //! | [`pagelook`] (`pagelook.h`) | [`PageIcon`], [`PageCover`], [`page_look`], [`parse_page_icon`], [`parse_page_cover`], [`parse_cover_position`] and the values written |
 //!
 //! # Differences from the C++ (pinned by tests)
@@ -35,6 +39,9 @@
 //! * Maps (`QMap`) are `BTreeMap`s ordered by UTF-8 bytes; `QMap` orders by UTF-16 units, which
 //!   differs only between characters U+E000…U+FFFF and astral ones at the same position.
 //! * Lone surrogates cannot reach Rust (a facade gives U+FFFD).
+//! * Local wall-clock times of `:LOGBOOK:` clocks are measured in a [`jiff::tz::TimeZone`] passed
+//!   in (the system's where none is: [`ParseOptions::time_zone`]), where the C++ reads the
+//!   process's local zone.
 
 #![forbid(unsafe_code)]
 
@@ -47,11 +54,15 @@ pub mod inlineexpr;
 pub mod inlines;
 pub mod journal;
 pub mod lines;
+pub mod logbook;
 pub mod macros;
 pub mod math;
 pub mod mathrender;
+pub mod notetags;
 pub mod pagelook;
+pub mod parse;
 pub mod properties;
+pub mod structure;
 pub mod tagstyle;
 pub mod tasks;
 pub mod tokens;
@@ -81,12 +92,23 @@ pub use inlines::{
 };
 pub use journal::{journal_date_from_link_target, journal_date_from_path, journal_path_for_date};
 pub use lines::mask_inline_code;
+pub use logbook::{
+    ClockEntry, Logbook, MAX_CLOCK_SECONDS, StatusChange, clocked_seconds, clocked_seconds_by_day,
+    format_clock_duration, format_clock_line, format_clock_timestamp, format_spent_time,
+    format_status_change, log_status_change, read_logbook, read_logbook_in, start_task_clock,
+    stop_task_clock, task_block_line, task_logbook,
+};
 pub use math::{MathSpan, find_math_spans};
 pub use mathrender::render_math;
+pub use notetags::find_note_tags;
 pub use pagelook::{
     PageCover, PageCoverKind, PageIcon, PageIconKind, PageLook, cover_position_value,
     page_cover_value, page_icon_value, page_look, parse_cover_position, parse_page_cover,
     parse_page_icon,
+};
+pub use parse::{
+    NoteTag, PARSER_VERSION, ParseOptions, TagForm, block_at_line, parse_note, parse_note_shared,
+    parse_note_with,
 };
 pub use properties::{
     PropertyLine, frontmatter_get, frontmatter_properties, match_property_line, names_from,
