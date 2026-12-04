@@ -1,0 +1,29 @@
+[package]
+name = "brulion-index"
+description = "Brulion's notebook index (src/core/index): VaultIndex (link resolution, backlinks, tags, tasks, reminders, journals, search, suggestions, graph, relocation plans), the query language, the full-text index and the index cache"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+brulion-canvas.workspace = true
+brulion-dates.workspace = true
+brulion-markdown.workspace = true
+brulion-qt.workspace = true
+brulion-text.workspace = true
+brulion-text-offsets = { path = "../brulion-text-offsets" }
+brulion-util.workspace = true
+jiff.workspace = true
+regex.workspace = true
+
+[dev-dependencies]
+flate2.workspace = true
+sha2.workspace = true
+jiff = { workspace = true, features = ["tzdb-bundle-always"] }
+proptest.workspace = true
+unicode-normalization.workspace = true
+
+[lints]
+workspace = true

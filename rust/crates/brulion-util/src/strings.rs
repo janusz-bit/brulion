@@ -43,7 +43,23 @@ pub fn utf16_cmp(a: &str, b: &str) -> Ordering {
     while !a.is_char_boundary(i) {
         i -= 1;
     }
-    a[i..].encode_utf16().cmp(b[i..].encode_utf16())
+    // The first characters that differ decide: by their first UTF-16 unit (a character above
+    // U+FFFF by its high surrogate), then — two characters above U+FFFF — by code point.
+    let (c, d) = (a[i..].chars().next(), b[i..].chars().next());
+    match (c, d) {
+        (Some(c), Some(d)) if c != d => {
+            let unit = |c: char| {
+                let c = u32::from(c);
+                if c < 0x10000 {
+                    c
+                } else {
+                    0xD800 + ((c - 0x10000) >> 10)
+                }
+            };
+            unit(c).cmp(&unit(d)).then(c.cmp(&d))
+        }
+        _ => a[i..].encode_utf16().cmp(b[i..].encode_utf16()),
+    }
 }
 
 /// How many bytes of `text` to keep when it is cut to at most `max` UTF-16 units — the C++'s

@@ -741,6 +741,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "brulion-canvas"
+version = "0.36.8"
+dependencies = [
+ "brulion-markdown",
+ "brulion-qt",
+ "brulion-qtjson",
+ "brulion-qurl",
+ "brulion-text",
+ "brulion-util",
+ "flate2",
+ "proptest",
+ "regex",
+ "sha2",
+]
+
+[[package]]
 name = "brulion-chart"
 version = "0.36.8"
 dependencies = [
@@ -915,6 +931,25 @@ dependencies = [
  "brulion-util",
  "proptest",
  "regex",
+]
+
+[[package]]
+name = "brulion-index"
+version = "0.36.8"
+dependencies = [
+ "brulion-canvas",
+ "brulion-dates",
+ "brulion-markdown",
+ "brulion-qt",
+ "brulion-text",
+ "brulion-text-offsets",
+ "brulion-util",
+ "flate2",
+ "jiff",
+ "proptest",
+ "regex",
+ "sha2",
+ "unicode-normalization",
 ]
 
 [[package]]

@@ -1,0 +1,25 @@
+[package]
+name = "brulion-canvas"
+description = "Brulion's canvases (src/core/canvas): JSON Canvas files read and written back byte for byte, pure edits, geometry, merges, the text the index reads, the SVG picture"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+brulion-markdown.workspace = true
+brulion-qt.workspace = true
+brulion-qtjson.workspace = true
+brulion-qurl.workspace = true
+brulion-text.workspace = true
+brulion-util.workspace = true
+regex.workspace = true
+
+[dev-dependencies]
+flate2.workspace = true
+proptest.workspace = true
+sha2.workspace = true
+
+[lints]
+workspace = true
