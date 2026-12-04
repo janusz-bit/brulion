@@ -10,6 +10,11 @@ Brulion has two modes (`AppSettings.appMode`, key `ui/mode`, a device setting):
   beside the conversation, a terminal under it, commits, pushes and pull requests — and Brulion's
   notifications when an agent answers, fails, asks something or tells the user something itself.
 
+In the new look the two meet in **Agenci**, the one place of AI (docs/UI.md "Code mode" → "Notes in
+Agenci"): the AI chat's conversations are listed there as **Notes** beside the projects, and a new
+conversation chooses where it goes — Notes, a helper with the notebook's tools, or a project, an agent
+in its folder that never sees the notebook.
+
 The mode switches on the rail's top button (`modeSwitch`; in the new look the rail's Agenci,
 docs/UI.md), in the palette ("Code mode" `mode.code`, "Notes mode" `mode.notes`) and in Settings →
 AI → Code mode. Switching navigates to the mode's home: Code mode's route `code`, Notes

@@ -11669,27 +11669,47 @@ void checkAppearance(QQmlApplicationEngine *engine, QQuickWindow *window, AppCon
                           && shownItem(u"sidebarNav_calendar"_s) != nullptr,
                   "Agenci opens Code mode, the rail's views stay");
             // Agenci's panel (the remake's review; mockup desktop-agents/chat-dark): named Agenci, not
-            // Projects, its one main action a new conversation — a new thread's route, or with no
-            // project yet the menu to add one.
+            // Projects, its one main action a new conversation — Notes' or a project's: the AI's one
+            // place (docs/UI.md "Code mode" → "Notes in Agenci"), no project needed.
             {
                 QQuickItem *newConversation = shownItem(u"codeNewConversation"_s);
                 const QString agentsName = QCoreApplication::translate("CodeSidebar", "Agents");
                 QQuickItem *panelName = shownItem(u"codePanelName"_s);
                 check(newConversation && panelName && panelName->property("text").toString() == agentsName,
                       "Agenci's panel is named Agenci, with a new conversation as its main action");
-                const bool projects = app->workspace()->projects()->count() > 0;
-                check(newConversation && activate(newConversation) && waitFor([&] {
-                          return projects ? app->currentRoute().value(u"new"_s).toBool()
-                                          : openMenus(window) > 0; // (the add-project menu)
-                      }),
-                      "a new conversation opens a new thread (or, with no project, the menu to add one)");
-                if (!(projects ? app->currentRoute().value(u"new"_s).toBool() : openMenus(window) > 0))
+                check(newConversation && activate(newConversation)
+                              && waitFor([&] { return app->currentRoute().value(u"new"_s).toBool(); }),
+                      "a new conversation opens a new one, with or without a project");
+                if (!app->currentRoute().value(u"new"_s).toBool())
                     std::fprintf(
                             stderr, "selftest: new conversation: %d projects, route %s, %d menus\n",
                             int(app->workspace()->projects()->count()),
                             qPrintable(QString::fromUtf8(QJsonDocument(QJsonObject::fromVariantMap(app->currentRoute()))
                                                                  .toJson(QJsonDocument::Compact))),
                             openMenus(window));
+                closeMenus(window);
+                // The AI chat is Agenci's: its conversations are the panel's Notes, its routes Agenci's
+                // — a new one about a page there (the page goes along), with Notes or a project to
+                // choose where it goes (Notes: a helper with the notebook; a project: an agent).
+                const QString notesId = app->workspace()->projects()->notesId();
+                check(waitFor([&] { return shownItem(u"codeProject_"_s + notesId) != nullptr; }),
+                      "Agenci's panel lists Notes, the conversations about the notebook");
+                app->navigate({{u"view"_s, u"chat"_s}, {u"new"_s, true}, {u"page"_s, u"Przepisy"_s}});
+                check(waitFor([&] {
+                          return app->currentView() == u"code"_s && settings->appMode() == u"code"_s
+                                 && app->currentRoute().value(u"project"_s).toString() == notesId
+                                 && app->currentRoute().value(u"page"_s).toString() == u"Przepisy"_s;
+                      }),
+                      "a new conversation of the AI chat opens in Agenci, about the notebook, its page kept");
+                QQuickItem *page = nullptr;
+                check(waitFor([&] {
+                          page = shownItem(u"chatPage"_s);
+                          return page && page->property("text").toString() == u"Przepisy"_s;
+                      }),
+                      "the page that goes along is in Agenci's composer");
+                QQuickItem *where = shownItem(u"codeProjectChip"_s);
+                check(where && activate(where) && waitFor([&] { return shownItem(u"codeProjectPickNotes"_s) != nullptr; }),
+                      "a new conversation's place offers Notes beside the projects");
                 closeMenus(window);
                 app->navigate({{u"view"_s, u"code"_s}});
                 waitFor([&] { return app->currentView() == u"code"_s; });

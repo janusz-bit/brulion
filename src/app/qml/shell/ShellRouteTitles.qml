@@ -60,7 +60,8 @@ QtObject {
         case "history": return qsTranslate("AppShell", "History of %1").arg(pageLabel(path))
         case "trash": return qsTranslate("AppShell", "Trash")
         case "notifications": return qsTranslate("AppShell", "Notifications")
-        case "code": return path !== "" ? chatTitle(path) : qsTranslate("AppShell", "Code")
+        // (The new look: Agenci, every conversation with AI.)
+        case "code": return path !== "" ? chatTitle(path) : Theme.newLook ? qsTranslate("AppShell", "Agents") : qsTranslate("AppShell", "Code")
         case "cleanup": return qsTranslate("AppShell", "Clean up")
         case "replace": return qsTranslate("AppShell", "Replace in notebook")
         case "logs": return qsTranslate("AppShell", "Event log")
@@ -94,7 +95,7 @@ QtObject {
         case "history": return "history"
         case "trash": return "trash-2"
         case "notifications": return "bell"
-        case "code": return "code"
+        case "code": return Theme.newLook ? "sparkles" : "code"
         case "cleanup": return "sparkles"
         case "replace": return "repeat"
         case "logs": return "scroll-text"

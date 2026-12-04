@@ -499,7 +499,7 @@
 <context>
     <name>ChatView</name>
     <message numerus="yes">
-        <location filename="../src/app/qml/views/ChatView.qml" line="783"/>
+        <location filename="../src/app/qml/views/ChatView.qml" line="787"/>
         <source>This prompt came from a link with %n hidden character(s), taken out now: they can hide instructions. Read it before you send it.</source>
         <translation>
             <numerusform>This prompt came from a link with %n hidden character, taken out now: it can hide instructions. Read it before you send it.</numerusform>
@@ -507,7 +507,7 @@
         </translation>
     </message>
     <message numerus="yes">
-        <location filename="../src/app/qml/views/ChatView.qml" line="193"/>
+        <location filename="../src/app/qml/views/ChatView.qml" line="197"/>
         <source>The model on this device does not get the %n message(s) above: too long for it</source>
         <translation>
             <numerusform>The model on this device does not get the %n message above: too long for it</numerusform>
@@ -515,7 +515,7 @@
         </translation>
     </message>
     <message numerus="yes">
-        <location filename="../src/app/qml/views/ChatView.qml" line="194"/>
+        <location filename="../src/app/qml/views/ChatView.qml" line="198"/>
         <source>The AI does not get the %n message(s) above: too long</source>
         <translation>
             <numerusform>The AI does not get the %n message above: too long</numerusform>
@@ -523,7 +523,7 @@
         </translation>
     </message>
     <message numerus="yes">
-        <location filename="../src/app/qml/views/ChatView.qml" line="2912"/>
+        <location filename="../src/app/qml/views/ChatView.qml" line="2916"/>
         <source>%n message(s) wait: the answer before them stopped.</source>
         <translation>
             <numerusform>%n message waits: the answer before it stopped.</numerusform>
@@ -531,7 +531,7 @@
         </translation>
     </message>
     <message numerus="yes">
-        <location filename="../src/app/qml/views/ChatView.qml" line="2961"/>
+        <location filename="../src/app/qml/views/ChatView.qml" line="2965"/>
         <source>[%n picture(s)]</source>
         <translation>
             <numerusform>[%n picture]</numerusform>
@@ -539,7 +539,7 @@
         </translation>
     </message>
     <message numerus="yes">
-        <location filename="../src/app/qml/views/ChatView.qml" line="2911"/>
+        <location filename="../src/app/qml/views/ChatView.qml" line="2915"/>
         <source>%n message(s) from sub-conversations wait for you.</source>
         <translation>
             <numerusform>%n message from a sub-conversation waits for you.</numerusform>
@@ -626,7 +626,7 @@
 <context>
     <name>CodeProjectSection</name>
     <message numerus="yes">
-        <location filename="../src/app/qml/code/CodeProjectSection.qml" line="70"/>
+        <location filename="../src/app/qml/code/CodeProjectSection.qml" line="77"/>
         <source>%n settled</source>
         <translation>
             <numerusform>%n settled</numerusform>
@@ -634,11 +634,19 @@
         </translation>
     </message>
     <message numerus="yes">
-        <location filename="../src/app/qml/code/CodeProjectSection.qml" line="71"/>
+        <location filename="../src/app/qml/code/CodeProjectSection.qml" line="78"/>
         <source>%n snoozed</source>
         <translation>
             <numerusform>%n snoozed</numerusform>
             <numerusform>%n snoozed</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <location filename="../src/app/qml/code/CodeProjectSection.qml" line="79"/>
+        <source>%n archived</source>
+        <translation>
+            <numerusform>%n archived</numerusform>
+            <numerusform>%n archived</numerusform>
         </translation>
     </message>
 </context>
@@ -694,7 +702,7 @@
 <context>
     <name>CodeSidebar</name>
     <message numerus="yes">
-        <location filename="../src/app/qml/code/CodeSidebar.qml" line="733"/>
+        <location filename="../src/app/qml/code/CodeSidebar.qml" line="771"/>
         <source>The worktree has uncommitted changes in %n file(s): deleting it loses them.</source>
         <translation>
             <numerusform>The worktree has uncommitted changes in %n file: deleting it loses them.</numerusform>
@@ -3081,8 +3089,8 @@
         </translation>
     </message>
     <message numerus="yes">
-        <location filename="../src/app/shell/appcontroller.cpp" line="548"/>
-        <location filename="../src/app/shell/appcontroller.cpp" line="581"/>
+        <location filename="../src/app/shell/appcontroller.cpp" line="553"/>
+        <location filename="../src/app/shell/appcontroller.cpp" line="586"/>
         <source>%n day(s)</source>
         <comment>untouched for …</comment>
         <translation>
@@ -3091,7 +3099,7 @@
         </translation>
     </message>
     <message numerus="yes">
-        <location filename="../src/app/shell/appcontroller.cpp" line="550"/>
+        <location filename="../src/app/shell/appcontroller.cpp" line="555"/>
         <source>Archived %n conversation(s) untouched for %1</source>
         <translation>
             <numerusform>Archived %n conversation untouched for %1</numerusform>
@@ -3099,7 +3107,7 @@
         </translation>
     </message>
     <message numerus="yes">
-        <location filename="../src/app/shell/appcontroller.cpp" line="578"/>
+        <location filename="../src/app/shell/appcontroller.cpp" line="583"/>
         <source>Settled %n thread(s): the pull request was merged or closed</source>
         <translation>
             <numerusform>Settled %n thread: its pull request was merged or closed</numerusform>
@@ -3107,7 +3115,7 @@
         </translation>
     </message>
     <message numerus="yes">
-        <location filename="../src/app/shell/appcontroller.cpp" line="580"/>
+        <location filename="../src/app/shell/appcontroller.cpp" line="585"/>
         <source>Settled %n thread(s) untouched for %1</source>
         <translation>
             <numerusform>Settled %n thread untouched for %1</numerusform>
@@ -3137,7 +3145,7 @@
 <context>
     <name>brulion::shell::CommandModel</name>
     <message numerus="yes">
-        <location filename="../src/app/shell/commandmodel.cpp" line="716"/>
+        <location filename="../src/app/shell/commandmodel.cpp" line="717"/>
         <source>%n card(s) to study now</source>
         <translation>
             <numerusform>%n card to study now</numerusform>

@@ -115,6 +115,8 @@ class CodeProjects : public QObject {
     Q_PROPERTY(QVariantList clones READ clones NOTIFY clonesChanged FINAL)
     /// git and gh are on this computer (branches, worktrees, pull requests).
     Q_PROPERTY(bool gitAvailable READ gitAvailable CONSTANT FINAL)
+    /// NotesId, for QML.
+    Q_PROPERTY(QString notesId READ notesId CONSTANT FINAL)
     Q_PROPERTY(bool ghAvailable READ ghAvailable CONSTANT FINAL)
 
 public:
@@ -189,6 +191,13 @@ public:
     /// project"): never kept, last in list(); each new thread a folder of its own under scratchRoot().
     static constexpr QStringView ScratchId = u"scratch";
     Q_INVOKABLE bool isScratch(const QString &id) const { return id == ScratchId; }
+    /// Agenci's conversations about the notebook (the new look; docs/CODE.md "Notes in Agenci"): no
+    /// project of the device's but a place a new conversation is started in, as a project is — its
+    /// conversations are the AI chat's (no `project:`), answered with the notebook's tools. A colon
+    /// no project's id has (slug()), never kept, never in list().
+    static constexpr QStringView NotesId = u":notes";
+    QString notesId() const { return NotesId.toString(); }
+    Q_INVOKABLE bool isNotes(const QString &id) const { return id == NotesId; }
     /// Where scratch threads' folders go (default ~/.brulion/scratch).
     QString scratchRoot() const;
     void setScratchRoot(const QString &root) { m_scratchRoot = root; }

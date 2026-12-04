@@ -9,7 +9,9 @@ import Brulion
 // of a new thread when one was written and not sent, its threads (CodeThreadRow; ChatListModel with
 // the sidebar's filter and order), "No threads yet". The sidebar owns the menus and dialogs: the
 // section asks for them by its signals. Another computer's project (`remote`): a laptop icon, "on
-// <computer>", no menu and no drag — only "+" and its threads.
+// <computer>", no menu and no drag — only "+" and its threads. Notes (`notes`, the new look's
+// CodeProjects.notesId): the conversations about the notebook — the AI chat's, no project —, "+" a
+// new one, its archived ones folded with the settled.
 ColumnLayout {
     id: section
 
@@ -26,6 +28,10 @@ ColumnLayout {
     readonly property bool remote: AppController.routeFlag(section.modelData, "remote")
     /// The threads without a project (CodeProjects.ScratchId): no menu, no drag, its own icon.
     readonly property bool scratch: AppController.routeFlag(section.modelData, "scratch")
+    /// The conversations about the notebook (CodeProjects.notesId): no menu, no drag.
+    readonly property bool notes: AppController.routeFlag(section.modelData, "notes")
+    /// No project's menu or drag: another computer's, the threads without one, Notes.
+    readonly property bool fixed: section.remote || section.scratch || section.notes
     readonly property string host: AppController.routeText(section.modelData, "host")
     /// Shown unfolded; the sidebar's filter words and order.
     property bool open: true
@@ -36,8 +42,9 @@ ColumnLayout {
     property bool newShown: false
     /// Being dragged (drawn faded).
     property bool dragging: false
-    /// The draft of a new thread of it (ChatView keeps it as "code:<id>").
-    readonly property string draft: Workspace.chats.draftSerial >= 0 ? Workspace.chats.draft("code:" + section.projectId) : ""
+    /// The draft of a new thread of it (ChatView keeps it as "code:<id>"; a new conversation of the
+    /// AI chat's as "").
+    readonly property string draft: Workspace.chats.draftSerial >= 0 ? Workspace.chats.draft(section.notes ? "" : "code:" + section.projectId) : ""
     readonly property int threadCount: threads.count
     readonly property real rowHeight: projectRow.height
 
@@ -65,11 +72,13 @@ ColumnLayout {
         return threads.paths()
     }
 
-    /// "3 settled · 1 snoozed".
+    /// "3 settled · 1 snoozed · 2 archived".
     function settledText(): string {
         const settled = threads.settledCount > 0 ? qsTr("%n settled", "", threads.settledCount) : ""
         const snoozed = threads.snoozedCount > 0 ? qsTr("%n snoozed", "", threads.snoozedCount) : ""
-        return settled !== "" && snoozed !== "" ? settled + " · " + snoozed : settled + snoozed
+        const archived = threads.archivedCount > 0 ? qsTr("%n archived", "", threads.archivedCount) : ""
+        const two = settled !== "" && snoozed !== "" ? settled + " · " + snoozed : settled + snoozed
+        return two !== "" && archived !== "" ? two + " · " + archived : two + archived
     }
 
     Layout.fillWidth: true
@@ -80,7 +89,8 @@ ColumnLayout {
         id: threads
         workspace: Workspace
         locale: DatesHelper.locale
-        project: section.projectId
+        // (Notes: the notebook's conversations, those of no project.)
+        project: section.notes ? "" : section.projectId
         filter: section.filter
         sortBy: section.sortBy
     }
@@ -104,13 +114,13 @@ ColumnLayout {
         TapHandler {
             acceptedButtons: Qt.LeftButton
             onTapped: section.toggleRequested()
-            onLongPressed: if (!section.remote && !section.scratch) section.menuRequested(projectRow, projectRow.width / 2, projectRow.height)
+            onLongPressed: if (!section.fixed) section.menuRequested(projectRow, projectRow.width / 2, projectRow.height)
         }
         TapHandler {
             acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
             acceptedButtons: Qt.RightButton
             onTapped: (point) => {
-                if (!section.remote && !section.scratch)
+                if (!section.fixed)
                     section.menuRequested(projectRow, point.position.x, point.position.y)
             }
         }
@@ -118,7 +128,7 @@ ColumnLayout {
         DragHandler {
             id: drag
             objectName: "codeProjectDrag"
-            enabled: !section.remote && !section.scratch
+            enabled: !section.fixed
             target: null
             acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
             xAxis.enabled: false
@@ -167,7 +177,7 @@ ColumnLayout {
                 BIcon {
                     anchors.centerIn: parent
                     visible: section.projectIcon === "" && !picture.visible
-                    name: section.remote ? "laptop" : section.scratch ? "notebook-pen" : "folder"
+                    name: section.remote ? "laptop" : section.notes ? "notebook-pen" : section.scratch ? "square-dashed" : "folder"
                     size: Theme.iconSize
                     color: Theme.fgMuted
                 }
@@ -199,14 +209,15 @@ ColumnLayout {
                 objectName: "codeNewThread_" + section.projectId
                 size: "small"
                 iconName: "plus"
-                label: qsTr("New thread in %1").arg(section.projectName)
+                label: section.notes ? qsTr("New conversation about your notes") : qsTr("New thread in %1").arg(section.projectName)
                 onClicked: section.navigate({ view: "code", new: true, project: section.projectId })
             }
             BIconButton {
                 id: projectMore
                 objectName: "codeProjectMore_" + section.projectId
-                // (Another computer's project, the threads without one: nothing but a new thread, the "+" before it.)
-                visible: !section.remote && !section.scratch
+                // (Another computer's project, the threads without one, Notes: nothing but a new
+                // thread, the "+" before it.)
+                visible: !section.fixed
                 size: "small"
                 iconName: "ellipsis"
                 label: qsTr("More: %1").arg(section.projectName)
@@ -261,6 +272,7 @@ ColumnLayout {
         model: section.open ? threads : null
         delegate: CodeThreadRow {
             projectId: section.projectId
+            notes: section.notes
             projectPath: section.projectPath
             routePath: section.routePath
             onNavigate: (route) => section.navigate(route)
@@ -273,7 +285,7 @@ ColumnLayout {
     // Its settled and snoozed threads, folded under one row (T3 Code's Settled and Snoozed sections).
     Item {
         objectName: "codeSettledToggle_" + section.projectId
-        visible: section.open && threads.settledCount + threads.snoozedCount > 0
+        visible: section.open && threads.settledCount + threads.snoozedCount + threads.archivedCount > 0
         Layout.fillWidth: true
         Layout.preferredHeight: Theme.listItemHeight
         Accessible.role: Accessible.Button
@@ -286,7 +298,12 @@ ColumnLayout {
             color: settledHover.hovered ? Theme.bgHover : "transparent"
         }
         HoverHandler { id: settledHover; enabled: !Theme.touchUi }
-        TapHandler { onTapped: threads.showSettled = !threads.showSettled }
+        TapHandler {
+            onTapped: {
+                threads.showSettled = !threads.showSettled
+                threads.showArchived = threads.showSettled
+            }
+        }
         RowLayout {
             anchors.fill: parent
             anchors.leftMargin: Theme.space8
@@ -311,7 +328,8 @@ ColumnLayout {
         Layout.fillWidth: true
         Layout.leftMargin: Theme.space8 + Theme.space2
         Layout.bottomMargin: Theme.space1
-        text: section.filter !== "" ? qsTr("No thread matches") : qsTr("No threads yet")
+        text: section.notes ? (section.filter !== "" ? qsTr("No conversation matches") : qsTr("No conversations yet"))
+              : section.filter !== "" ? qsTr("No thread matches") : qsTr("No threads yet")
         variant: "small"
         color: Theme.fgFaint
     }

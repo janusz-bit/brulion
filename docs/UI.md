@@ -1484,7 +1484,7 @@ mode (`AppSettings.appMode`: "notes" | "code") switches on the rail's first butt
 "Code" / "Notes"; in the new look none: Agenci, `railAgents`, after the views opens Code mode and
 is selected there, the views staying in both modes — one clicked in Code mode goes back to Notes
 mode; its panel is named Agents, its one main action New conversation, `codeNewConversation`: the
-palette's New thread, with no project yet the menu to add one), the palette's `mode.code` / `mode.notes` and Settings → AI → Code mode
+palette's New thread — in Notes or a project, "Notes in Agenci" below), the palette's `mode.code` / `mode.notes` and Settings → AI → Code mode
 (`codeSettings`: the mode `appModeSetting`, "Open in" `codePreferredEditorSetting` — the editors found,
 the custom command, the file manager —, the custom command `codeEditorSetting`, "New threads work"
 `codeNewThreadEnvSetting` (As t3.json says / Local / New worktree), the branch prefix
@@ -1637,6 +1637,27 @@ docs/CODE-TERMINAL.md "Drawn by Atrament"); shown where agents run).
   made, on the right the branch or a new worktree's base (`codeBaseBranch`); a thread's folder
   (`codeWhereKind`: Local / Worktree, the folder in its tooltip) and branch (`codeWhere`: the branch
   picker). The new thread's empty state stands in the column above the card.
+* **Notes in Agenci** (the new look; `CodeView.notesShown`, `CodeSidebar.notesShown`): Agenci is the
+  one place of AI — the AI chat's conversations are its too, under **Notes** (`CodeProjects.notesId`,
+  `":notes"`: no project of the device's — a colon no project's id has —, never kept nor in `list()`).
+  The panel lists Notes first (`codeProject_:notes`: a CodeProjectSection with `notes`, no menu or drag,
+  its "+" a new conversation, its rows `ChatListModel { project: "" }` — the notebook's conversations —
+  with CodeThreadRow's `notes`: no folder, worktree, editor or file drop), then the projects. A new
+  conversation's **Where** (the breadcrumb's first part, `codeProjectPick`) chooses what it may reach:
+  **Notes** (`codeProjectPickNotes`, "a helper with your notes") — the AI chat's conversation: any
+  partner (the built-in assistant, an extension's chat command, an AI agent with the notebook's tools
+  — Brulion's MCP server with the notes), the page that goes along (`chatPage` in the composer's
+  foot), "@" the notebook's pages — or a **project** ("an agent, without your notes": its folder, the
+  MCP server with `--no-notes`, docs/CODE.md "Threads"). A conversation of Notes has no changes,
+  terminal, scripts, "Open in" or strip under the composer (ChatView's `notes`: not a `codeThread`,
+  in `t3Look`). The last place used (`code/lastProject`, Notes too) is where a new conversation starts,
+  else Notes; the palette's New thread (`code.newThread`) works without a project. **The AI chat's
+  routes are Agenci's** (`AppController::agentsRoute()`): `{view: "chat", path}` opens as `{view:
+  "code", path}`, a new one (`new`, `page`, `prompt`, a prompt link's `draft` …) and the list as
+  `{view: "code", new: true, project: ":notes", …}` — the ✨ menu, the palette's AI chat, a scheduled
+  conversation, a notification, a tab or a step of the history from before (`currentRouteChanged`);
+  the side panel keeps ChatView (a conversation beside a page). The old look keeps the AI chat and
+  Code mode apart.
 * **Narrow** (CodeView's `narrow`: under 640 px — a phone, a narrow window): the header keeps the
   project, where the thread works and the toggles — no title (the top bar has it), no "Open in…", the
   scripts only in their menu (`codeScriptsMenuButton`) —; the changes' toggle (and Ctrl+D) shows the
@@ -1714,6 +1735,9 @@ or "Mark all as read".
   "Brulion" — "Something new: open Brulion to see it".
 
 ## AI chat
+
+(In the new look the AI chat's conversations are Agenci's: "Code mode" → "Notes in Agenci" — its routes
+open there, the side panel keeps this view.)
 
 `qml/views/ChatView.qml`, route `chat` (the palette's "AI chat", `go.chat`, and "AI: new conversation",
 `ai.newChat`, while the assistant is on; the ✨ menu, "Top bar" and "Extensions" above; icon
