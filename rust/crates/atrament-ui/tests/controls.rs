@@ -147,7 +147,12 @@ impl H {
             .iter()
             .find(|n| n.role == role && n.name.contains(name))
             .cloned()
-            .unwrap_or_else(|| panic!("no {role:?} {name:?} in\n{}", self.h.window(&self.tw).accessibility_tree().dump()))
+            .unwrap_or_else(|| {
+                panic!(
+                    "no {role:?} {name:?} in\n{}",
+                    self.h.window(&self.tw).accessibility_tree().dump()
+                )
+            })
     }
     fn near(&self, c: Color, p: Point, d: i32) -> bool {
         let px = self.tw.pixel(p.x as i32, p.y as i32);
@@ -156,8 +161,10 @@ impl H {
             && ((c.b * 255.0) as i32 - px.b as i32).abs() <= d
     }
     fn any_in(&self, c: Color, r: Rect) -> bool {
-        (r.top() as i32..r.bottom() as i32)
-            .any(|y| (r.left() as i32..r.right() as i32).any(|x| self.near(c, pt(x as f32 + 0.5, y as f32 + 0.5), 20)))
+        (r.top() as i32..r.bottom() as i32).any(|y| {
+            (r.left() as i32..r.right() as i32)
+                .any(|x| self.near(c, pt(x as f32 + 0.5, y as f32 + 0.5), 20))
+        })
     }
     fn click(&mut self, p: Point) {
         self.tw.clone().simulate_click(&mut self.h.app, p);
@@ -167,7 +174,8 @@ impl H {
     }
     fn act(&mut self, node: AccessNodeId, r: AccessibilityActionRequest) -> bool {
         let tw = self.tw.clone();
-        self.h.with_window(&tw, |w, cx| w.perform_accessibility_action(node, &r, cx))
+        self.h
+            .with_window(&tw, |w, cx| w.perform_accessibility_action(node, &r, cx))
     }
 }
 
@@ -179,7 +187,10 @@ fn switch_toggles() {
     assert!(sw.states.checkable && !sw.states.checked);
     assert!(sw.has_action(AccessibilityAction::Click));
     let row = sw.bounds;
-    assert!(h.any_in(l.track_off, Rect::from_ltrb(row.right() - 40.0, row.top(), row.right(), row.bottom())));
+    assert!(h.any_in(
+        l.track_off,
+        Rect::from_ltrb(row.right() - 40.0, row.top(), row.right(), row.bottom())
+    ));
     assert!(!h.any_in(l.track_on, row));
     h.click(row.center());
     assert_eq!(h.state().toggles, 1);
@@ -195,7 +206,10 @@ fn switch_toggles() {
     assert!(!h.keys("a"));
     assert_eq!(h.state().toggles, 3);
     let id = h.node(Role::Switch, "Synchronizacja").id;
-    assert!(h.act(id, AccessibilityActionRequest::new(AccessibilityAction::Click)));
+    assert!(h.act(
+        id,
+        AccessibilityActionRequest::new(AccessibilityAction::Click)
+    ));
     assert!(!h.state().on);
 }
 
@@ -210,14 +224,24 @@ fn switch_shows_its_state_beyond_colour() {
             .primitives()
             .iter()
             .filter_map(|p| match p {
-                Primitive::Path(path) if path.color == c && off.contains(path.bounds.center()) => Some(path.bounds),
+                Primitive::Path(path) if path.color == c && off.contains(path.bounds.center()) => {
+                    Some(path.bounds)
+                }
                 _ => None,
             })
             .reduce(|a, b| a.united(&b))
     };
     let cross = marks(&h, l.track_off).expect("a cross");
-    let knob_off = Rect::from_ltrb(off.right() - 32.0, off.center().y - 8.0, off.right() - 16.0, off.center().y + 8.0);
-    assert!(knob_off.contains(cross.origin) && knob_off.contains(cross.bottom_right()), "{cross:?}");
+    let knob_off = Rect::from_ltrb(
+        off.right() - 32.0,
+        off.center().y - 8.0,
+        off.right() - 16.0,
+        off.center().y + 8.0,
+    );
+    assert!(
+        knob_off.contains(cross.origin) && knob_off.contains(cross.bottom_right()),
+        "{cross:?}"
+    );
     assert!((cross.width() - cross.height()).abs() < 1.0);
     assert!(h.near(l.knob, pt(off.right() - 34.0 + 4.5, off.center().y), 12));
     assert!(!h.near(l.knob, pt(off.right() - 4.5, off.center().y), 12));
@@ -239,8 +263,14 @@ fn switch_with_a_description() {
     let row = sw.bounds;
     assert!(row.height() > plain.bounds.height() + 4.0);
     let text = Rect::from_ltrb(row.left(), row.top(), row.right() - 50.0, row.bottom());
-    assert!(h.any_in(l.muted, Rect::from_ltrb(text.left(), text.center().y, text.right(), text.bottom())));
-    assert!(!h.any_in(l.muted, Rect::from_ltrb(text.left(), text.top(), text.right(), text.top() + 8.0)));
+    assert!(h.any_in(
+        l.muted,
+        Rect::from_ltrb(text.left(), text.center().y, text.right(), text.bottom())
+    ));
+    assert!(!h.any_in(
+        l.muted,
+        Rect::from_ltrb(text.left(), text.top(), text.right(), text.top() + 8.0)
+    ));
     h.click(pt(text.left() + 10.0, text.bottom() - 6.0));
     assert!(h.state().motion);
 }
@@ -257,9 +287,17 @@ fn segmented_picks() {
     assert_eq!(h.state().choice, 1);
     let dark = h.node(Role::Tab, "Ciemny");
     assert!(dark.states.selected);
-    assert!(h.near(l.raised, pt(dark.bounds.left() + 6.0, dark.bounds.center().y), 12));
+    assert!(h.near(
+        l.raised,
+        pt(dark.bounds.left() + 6.0, dark.bounds.center().y),
+        12
+    ));
     let light = h.node(Role::Tab, "Jasny");
-    assert!(h.near(l.band, pt(light.bounds.left() + 6.0, light.bounds.center().y), 12));
+    assert!(h.near(
+        l.band,
+        pt(light.bounds.left() + 6.0, light.bounds.center().y),
+        12
+    ));
     h.keys("right");
     assert_eq!(h.state().choice, 2);
     let picks = h.state().picks;
@@ -286,9 +324,33 @@ fn slider_press_drag_and_keys() {
     let mut h = H::new();
     let l = look();
     let track = h.node(Role::Slider, "Rozmiar").bounds;
-    assert!(h.any_in(l.fill, Rect::from_ltrb(track.left(), track.top(), track.left() + track.width() * 0.3, track.bottom())));
-    assert!(h.any_in(l.rail, Rect::from_ltrb(track.left() + track.width() * 0.6, track.top(), track.right() - 4.0, track.bottom())));
-    assert!(!h.any_in(l.fill, Rect::from_ltrb(track.left() + track.width() * 0.6, track.top(), track.right() - 4.0, track.bottom())));
+    assert!(h.any_in(
+        l.fill,
+        Rect::from_ltrb(
+            track.left(),
+            track.top(),
+            track.left() + track.width() * 0.3,
+            track.bottom()
+        )
+    ));
+    assert!(h.any_in(
+        l.rail,
+        Rect::from_ltrb(
+            track.left() + track.width() * 0.6,
+            track.top(),
+            track.right() - 4.0,
+            track.bottom()
+        )
+    ));
+    assert!(!h.any_in(
+        l.fill,
+        Rect::from_ltrb(
+            track.left() + track.width() * 0.6,
+            track.top(),
+            track.right() - 4.0,
+            track.bottom()
+        )
+    ));
     let y = track.center().y;
     let at = |s: f32| pt(track.left() + track.width() * s, y);
     let tw = h.tw.clone();
@@ -336,10 +398,16 @@ fn slider_for_screen_readers() {
     let r = s.range.unwrap();
     assert_eq!((r.value, r.min, r.max, r.step), (40.0, 0.0, 100.0, 5.0));
     assert!(s.has_action(AccessibilityAction::Increment));
-    assert!(h.act(s.id, AccessibilityActionRequest::new(AccessibilityAction::Increment)));
+    assert!(h.act(
+        s.id,
+        AccessibilityActionRequest::new(AccessibilityAction::Increment)
+    ));
     assert_eq!(h.state().value, 45.0);
     let id = h.node(Role::Slider, "Rozmiar").id;
-    assert!(h.act(id, AccessibilityActionRequest::new(AccessibilityAction::Decrement)));
+    assert!(h.act(
+        id,
+        AccessibilityActionRequest::new(AccessibilityAction::Decrement)
+    ));
     assert_eq!(h.state().value, 40.0);
     let mut set = AccessibilityActionRequest::new(AccessibilityAction::SetValue);
     set.number = 72.0;
@@ -348,7 +416,10 @@ fn slider_for_screen_readers() {
     assert_eq!(h.state().value, 70.0);
     assert_eq!(h.node(Role::Slider, "Rozmiar").value_text, "70");
     let dump = h.h.window(&h.tw).accessibility_tree().dump();
-    assert!(dump.contains("slider \"Rozmiar tekstu\" = 70 valueText=\"70\""), "{dump}");
+    assert!(
+        dump.contains("slider \"Rozmiar tekstu\" = 70 valueText=\"70\""),
+        "{dump}"
+    );
     h.view.update(&mut h.h.app, |v, cx| {
         v.value_text = Some("70 % — średni".into());
         cx.notify();
@@ -366,20 +437,26 @@ fn check_box_toggles() {
     }
     impl Render for Box {
         fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-            div().w(300.0).h(100.0).p(20.0).bg(WHITE).font_family("Brulion Inter").child(
-                check_box(
-                    "zadania",
-                    self.checked,
-                    "Zadania",
-                    cx.listener(|b: &mut Box, on: &bool, _, cx| {
-                        b.checked = *on;
-                        b.asked += 1;
-                        cx.notify();
-                    }),
-                    &look(),
+            div()
+                .w(300.0)
+                .h(100.0)
+                .p(20.0)
+                .bg(WHITE)
+                .font_family("Brulion Inter")
+                .child(
+                    check_box(
+                        "zadania",
+                        self.checked,
+                        "Zadania",
+                        cx.listener(|b: &mut Box, on: &bool, _, cx| {
+                            b.checked = *on;
+                            b.asked += 1;
+                            cx.notify();
+                        }),
+                        &look(),
+                    )
+                    .track_focus(&self.focus),
                 )
-                .track_focus(&self.focus),
-            )
         }
     }
     let mut h = Harness::new();
@@ -390,7 +467,13 @@ fn check_box_toggles() {
     });
     let tw = h.open(&view, 300.0, 100.0);
     h.with_window(&tw, |w, _| w.set_accessibility_enabled(true));
-    let node = |h: &Harness| h.window(&tw).accessibility_tree().find_by(Role::CheckBox, "Zadania").cloned().unwrap();
+    let node = |h: &Harness| {
+        h.window(&tw)
+            .accessibility_tree()
+            .find_by(Role::CheckBox, "Zadania")
+            .cloned()
+            .unwrap()
+    };
     let filled = |h: &Harness, r: Rect| {
         h.window(&tw).scene().primitives().iter().any(
             |p| matches!(p, Primitive::Quad(q) if q.background.color == look().track_on && r.contains(q.bounds.center())),
@@ -443,7 +526,16 @@ fn pure_functions() {
     ] {
         assert_eq!(slider_value_at(x, track, min, max, step), e);
     }
-    assert_eq!(slider_value_at(200.0, Rect::from_ltrb(200.0, 0.0, 200.0, 20.0), 4.0, 10.0, 1.0), 4.0);
+    assert_eq!(
+        slider_value_at(
+            200.0,
+            Rect::from_ltrb(200.0, 0.0, 200.0, 20.0),
+            4.0,
+            10.0,
+            1.0
+        ),
+        4.0
+    );
     for (k, v, s, e) in [
         ("left", 1.0, 0.5, 0.5),
         ("down", 1.0, 0.5, 0.5),
@@ -522,9 +614,9 @@ struct ClientFrame {
 
 impl Render for ClientFrame {
     fn render(&mut self, w: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let (buttons, maximized) = w
-            .platform_window()
-            .map_or_else(Default::default, |p| (p.title_bar_buttons(), p.is_maximized()));
+        let (buttons, maximized) = w.platform_window().map_or_else(Default::default, |p| {
+            (p.title_bar_buttons(), p.is_maximized())
+        });
         window_edges(
             div()
                 .size_full()
@@ -556,16 +648,33 @@ fn title_bar_moves_maximizes_and_closes() {
     h.with_window(&tw, |w, _| w.set_accessibility_enabled(true));
     let tree = h.window(&tw).accessibility_tree();
     let close = tree.find_by(Role::Button, "Close").expect("close").bounds;
-    let maximize = tree.find_by(Role::Button, "Maximize").expect("maximize").bounds;
-    let minimize = tree.find_by(Role::Button, "Minimize").expect("minimize").bounds;
+    let maximize = tree
+        .find_by(Role::Button, "Maximize")
+        .expect("maximize")
+        .bounds;
+    let minimize = tree
+        .find_by(Role::Button, "Minimize")
+        .expect("minimize")
+        .bounds;
     assert!(minimize.left() < maximize.left() && maximize.left() < close.left());
     // A press on the bar moves the window; a double click maximizes it.
     tw.simulate_click(&mut h.app, pt(200.0, 23.0));
     assert_eq!(tw.state().moves, 1);
-    tw.simulate_click_with(&mut h.app, pt(200.0, 23.0), MouseButton::Left, Modifiers::NONE, 2);
+    tw.simulate_click_with(
+        &mut h.app,
+        pt(200.0, 23.0),
+        MouseButton::Left,
+        Modifiers::NONE,
+        2,
+    );
     assert!(tw.state().maximized);
     tw.settle(&mut h.app);
-    assert!(h.window(&tw).accessibility_tree().find_by(Role::Button, "Restore").is_some());
+    assert!(
+        h.window(&tw)
+            .accessibility_tree()
+            .find_by(Role::Button, "Restore")
+            .is_some()
+    );
     tw.simulate_click(&mut h.app, minimize.center());
     assert_eq!(tw.state().minimizes, 1);
     let moves = tw.state().moves;

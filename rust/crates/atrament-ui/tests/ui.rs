@@ -1352,3 +1352,44 @@ fn a_timer_of_an_entity() {
     platform.advance_clock(&mut app, ms(1));
     assert!(blink.read(&app).on);
 }
+
+#[test]
+fn colour_glyphs_drawn_in_colour() {
+    // atrament-text's COLR test font: "A" a red square, "C" blue with a red middle — whatever
+    // the text's colour (black here).
+    struct Emoji;
+    impl Render for Emoji {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            div()
+                .size_full()
+                .bg(WHITE)
+                .p(10.0)
+                .font_family("Atrament Color Test")
+                .text_size(50.0)
+                .text_color(BLACK)
+                .child("AC")
+        }
+    }
+    let mut h = Harness::new();
+    let font = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../atrament-text/tests/data/atrament-color-test.ttf");
+    assert_eq!(h.app.add_font_file(font), 1);
+    let view = h.app.new_entity(|_| Emoji);
+    let tw = h.open(&view, 200.0, 100.0);
+    let sprites = h
+        .window(&tw)
+        .scene()
+        .primitives()
+        .iter()
+        .filter(|p| matches!(p, atrament_scene::Primitive::ColorSprite(_)))
+        .count();
+    assert_eq!(sprites, 2);
+    // The squares (40 px, the em 50 px) on the baseline: "A" from x 10, "C" from x 60.
+    let baseline = (0..100)
+        .rev()
+        .find(|&y| tw.pixel(30, y).r > 200 && tw.pixel(30, y).g < 50);
+    let y = baseline.expect("the red square") - 20;
+    assert!(common::near(tw.pixel(30, y), RED), "{:?}", tw.pixel(30, y));
+    assert!(common::near(tw.pixel(62, y), BLUE), "{:?}", tw.pixel(62, y));
+    assert!(common::near(tw.pixel(80, y), RED), "{:?}", tw.pixel(80, y));
+}

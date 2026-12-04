@@ -10,7 +10,8 @@ use atrament_base::{TextRange, hash_combine};
 use atrament_text::{CaretAffinity, TextLayout};
 
 use crate::accessibility::{
-    AccessNodeId, AccessibilityAction, AccessibilityActionRequest, AccessibilityNode, AccessibilityTree, Live, Role,
+    AccessNodeId, AccessibilityAction, AccessibilityActionRequest, AccessibilityNode,
+    AccessibilityTree, Live, Role,
 };
 
 fn role(r: Role) -> accesskit::Role {
@@ -60,11 +61,20 @@ fn run_id(node: AccessNodeId, line: usize) -> accesskit::NodeId {
 }
 
 /// The text runs of a node with laid-out text (a text input): one per line.
-fn text_runs(n: &AccessibilityNode, layout: &TextLayout, scale: f32, out: &mut Vec<(accesskit::NodeId, accesskit::Node)>) -> Vec<accesskit::NodeId> {
+fn text_runs(
+    n: &AccessibilityNode,
+    layout: &TextLayout,
+    scale: f32,
+    out: &mut Vec<(accesskit::NodeId, accesskit::Node)>,
+) -> Vec<accesskit::NodeId> {
     let text = layout.text();
     let mut ids = Vec::new();
     for (i, line) in layout.lines().iter().enumerate() {
-        let end = if i + 1 < layout.lines().len() { line.next } else { text.len() };
+        let end = if i + 1 < layout.lines().len() {
+            line.next
+        } else {
+            text.len()
+        };
         let piece = &text[line.start..end];
         let mut node = accesskit::Node::new(accesskit::Role::TextRun);
         node.set_value(piece);
@@ -95,7 +105,11 @@ fn text_runs(n: &AccessibilityNode, layout: &TextLayout, scale: f32, out: &mut V
 }
 
 /// A byte offset of a node's text as an AccessKit text position (its line's run, the character).
-fn position(n: &AccessibilityNode, layout: &TextLayout, offset: usize) -> Option<accesskit::TextPosition> {
+fn position(
+    n: &AccessibilityNode,
+    layout: &TextLayout,
+    offset: usize,
+) -> Option<accesskit::TextPosition> {
     let lines = layout.lines();
     if lines.is_empty() {
         return None;
@@ -103,7 +117,11 @@ fn position(n: &AccessibilityNode, layout: &TextLayout, offset: usize) -> Option
     let li = layout.line_index(offset, CaretAffinity::Downstream);
     let line = lines[li];
     let text = layout.text();
-    let end = if li + 1 < lines.len() { line.next } else { text.len() };
+    let end = if li + 1 < lines.len() {
+        line.next
+    } else {
+        text.len()
+    };
     let at = offset.clamp(line.start, end);
     let character_index = text[line.start..at].chars().count();
     Some(accesskit::TextPosition {
@@ -113,20 +131,38 @@ fn position(n: &AccessibilityNode, layout: &TextLayout, offset: usize) -> Option
 }
 
 /// The byte offset of an AccessKit text position in a node's text.
-fn offset_of(n: &AccessibilityNode, layout: &TextLayout, p: &accesskit::TextPosition) -> Option<usize> {
+fn offset_of(
+    n: &AccessibilityNode,
+    layout: &TextLayout,
+    p: &accesskit::TextPosition,
+) -> Option<usize> {
     let lines = layout.lines();
     let li = (0..lines.len()).find(|&i| run_id(n.id, i) == p.node)?;
     let line = lines[li];
     let text = layout.text();
-    let end = if li + 1 < lines.len() { line.next } else { text.len() };
+    let end = if li + 1 < lines.len() {
+        line.next
+    } else {
+        text.len()
+    };
     let piece = &text[line.start..end];
-    Some(line.start + piece.char_indices().nth(p.character_index).map_or(piece.len(), |(k, _)| k))
+    Some(
+        line.start
+            + piece
+                .char_indices()
+                .nth(p.character_index)
+                .map_or(piece.len(), |(k, _)| k),
+    )
 }
 
 /// The tree as AccessKit's update: the whole tree (AccessKit keeps what did not change), bounds in
 /// device pixels (`scale`), the focus on the focused node (else the root); `window_name` names the
 /// root (the window's title) when it has no name of its own.
-pub fn tree_update(tree: &AccessibilityTree, scale: f32, window_name: &str) -> accesskit::TreeUpdate {
+pub fn tree_update(
+    tree: &AccessibilityTree,
+    scale: f32,
+    window_name: &str,
+) -> accesskit::TreeUpdate {
     let id = |n: &AccessibilityNode| accesskit::NodeId(n.id);
     let root = tree.root().map_or(accesskit::NodeId(1), id);
     let mut nodes = Vec::with_capacity(tree.len());
@@ -150,7 +186,8 @@ pub fn tree_update(tree: &AccessibilityTree, scale: f32, window_name: &str) -> a
             node.set_value(n.name.as_str());
         }
         node.set_bounds(rect(n.bounds, scale));
-        let mut children: Vec<accesskit::NodeId> = n.children.iter().map(|&c| id(&tree.nodes()[c])).collect();
+        let mut children: Vec<accesskit::NodeId> =
+            n.children.iter().map(|&c| id(&tree.nodes()[c])).collect();
         let st = &n.states;
         if st.focusable {
             node.add_action(accesskit::Action::Focus);
@@ -159,11 +196,23 @@ pub fn tree_update(tree: &AccessibilityTree, scale: f32, window_name: &str) -> a
             (AccessibilityAction::Click, accesskit::Action::Click),
             (AccessibilityAction::Increment, accesskit::Action::Increment),
             (AccessibilityAction::Decrement, accesskit::Action::Decrement),
-            (AccessibilityAction::ScrollIntoView, accesskit::Action::ScrollIntoView),
+            (
+                AccessibilityAction::ScrollIntoView,
+                accesskit::Action::ScrollIntoView,
+            ),
             (AccessibilityAction::SetValue, accesskit::Action::SetValue),
-            (AccessibilityAction::SetSelection, accesskit::Action::SetTextSelection),
-            (AccessibilityAction::ReplaceText, accesskit::Action::ReplaceSelectedText),
-            (AccessibilityAction::ScrollTo, accesskit::Action::SetScrollOffset),
+            (
+                AccessibilityAction::SetSelection,
+                accesskit::Action::SetTextSelection,
+            ),
+            (
+                AccessibilityAction::ReplaceText,
+                accesskit::Action::ReplaceSelectedText,
+            ),
+            (
+                AccessibilityAction::ScrollTo,
+                accesskit::Action::SetScrollOffset,
+            ),
         ] {
             if n.has_action(a) {
                 node.add_action(b);
@@ -321,7 +370,10 @@ pub fn action_request(
         }
         Some(accesskit::ActionData::SetTextSelection(s)) => {
             let layout = node.text_layout.as_ref()?;
-            r.range = TextRange::new(offset_of(node, layout, &s.anchor)?, offset_of(node, layout, &s.focus)?);
+            r.range = TextRange::new(
+                offset_of(node, layout, &s.anchor)?,
+                offset_of(node, layout, &s.focus)?,
+            );
         }
         _ => {}
     }

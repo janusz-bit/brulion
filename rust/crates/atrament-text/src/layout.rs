@@ -494,6 +494,7 @@ fn shaping_char(c: char) -> u32 {
 
 /// Shapes the text: glyphs with their unwrapped pen x (position.x) and their offset from the
 /// baseline (position.y, down), and the caret x of every offset.
+#[allow(clippy::too_many_arguments)] // the paragraph's parts and the bidi levels, as one pass
 fn shape(
     fonts: &FontCollection,
     text: &str,
@@ -1380,9 +1381,12 @@ pub fn layout_paragraph(
 /// The paragraph's embedding levels by byte; none when it has no right-to-left character.
 fn bidi_levels(text: &str) -> Option<Vec<u8>> {
     use unicode_bidi::BidiClass as C;
-    let rtl = text
-        .chars()
-        .any(|c| matches!(unicode_bidi::bidi_class(c), C::R | C::AL | C::RLE | C::RLO | C::RLI));
+    let rtl = text.chars().any(|c| {
+        matches!(
+            unicode_bidi::bidi_class(c),
+            C::R | C::AL | C::RLE | C::RLO | C::RLI
+        )
+    });
     if !rtl {
         return None;
     }
@@ -1396,7 +1400,11 @@ fn apply_bidi(layout: &mut TextLayout, advances: &[f32]) {
     let x = &layout.offset_x;
     let mut lines = Vec::with_capacity(layout.lines.len());
     for line in &layout.lines {
-        let Some(para) = info.paragraphs.iter().find(|p| p.range.contains(&line.start)) else {
+        let Some(para) = info
+            .paragraphs
+            .iter()
+            .find(|p| p.range.contains(&line.start))
+        else {
             lines.push(Vec::new());
             continue;
         };
@@ -1432,7 +1440,10 @@ fn apply_bidi(layout: &mut TextLayout, advances: &[f32]) {
         let last = (first + line.glyph_count as usize).min(layout.glyphs.len());
         for gi in first..last {
             let g = &mut layout.glyphs[gi];
-            let Some(r) = visual.iter().find(|r| r.start <= g.cluster && g.cluster < r.end) else {
+            let Some(r) = visual
+                .iter()
+                .find(|r| r.start <= g.cluster && g.cluster < r.end)
+            else {
                 continue; // (hanging spaces: where they were)
             };
             let logical = g.position.x + origin; // the unwrapped x
@@ -1566,7 +1577,11 @@ impl TextLayout {
     /// x of offset `o` in visual run `r`.
     fn run_x(&self, r: &VisualRun, o: usize) -> f32 {
         let into = self.x(o.clamp(r.start, r.end)) - self.x(r.start);
-        if r.rtl { r.x + r.width - into } else { r.x + into }
+        if r.rtl {
+            r.x + r.width - into
+        } else {
+            r.x + into
+        }
     }
 
     /// The visual run of a line a caret at `o` is drawn in: the one `o` is inside, at a boundary
@@ -1727,11 +1742,21 @@ impl TextLayout {
                         continue;
                     }
                     let (p, q) = (self.run_x(r, from), self.run_x(r, to));
-                    rects.push(Rect::from_ltrb(p.min(q), line.top, p.max(q), line.top + line.height));
+                    rects.push(Rect::from_ltrb(
+                        p.min(q),
+                        line.top,
+                        p.max(q),
+                        line.top + line.height,
+                    ));
                 }
                 if b > line.end && line.next > line.end {
                     let x = line.x + line.width;
-                    rects.push(Rect::from_ltrb(x, line.top, x + self.break_widths[li], line.top + line.height));
+                    rects.push(Rect::from_ltrb(
+                        x,
+                        line.top,
+                        x + self.break_widths[li],
+                        line.top + line.height,
+                    ));
                 }
                 continue;
             }
@@ -1802,7 +1827,12 @@ impl TextLayout {
                     let (ascent, descent) = extent(f, t);
                     rects.push(LineRect {
                         line: li,
-                        rect: Rect::from_ltrb(p.min(q), line.baseline - ascent, p.max(q), line.baseline + descent),
+                        rect: Rect::from_ltrb(
+                            p.min(q),
+                            line.baseline - ascent,
+                            p.max(q),
+                            line.baseline + descent,
+                        ),
                     });
                 }
                 continue;

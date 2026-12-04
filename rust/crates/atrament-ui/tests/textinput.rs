@@ -12,7 +12,9 @@ use std::rc::Rc;
 use atrament_base::{Rect, TextRange, pt, rgb, rgba};
 use atrament_ui::platform::{InputPurpose, Platform, Selection};
 use atrament_ui::testplatform::{TestWindow, ms};
-use atrament_ui::textinput::{CaretShape, Changed, SelectionChanged, Submitted, TextInput, TextInputOptions};
+use atrament_ui::textinput::{
+    CaretShape, Changed, SelectionChanged, Submitted, TextInput, TextInputOptions,
+};
 use atrament_ui::*;
 use common::Harness;
 
@@ -38,7 +40,9 @@ impl Form {
         });
         let subs = vec![
             cx.subscribe(&field, |f: &mut Form, _: &Changed, _| f.changes += 1),
-            cx.subscribe(&field, |f: &mut Form, s: &Submitted, _| f.submitted.push(s.text.clone())),
+            cx.subscribe(&field, |f: &mut Form, s: &Submitted, _| {
+                f.submitted.push(s.text.clone())
+            }),
         ];
         Form {
             field,
@@ -72,7 +76,9 @@ impl H {
     }
     fn with(multiline: bool, purpose: InputPurpose) -> H {
         let mut h = Harness::new();
-        let form = h.app.new_entity(move |cx| Form::new(cx, multiline, purpose));
+        let form = h
+            .app
+            .new_entity(move |cx| Form::new(cx, multiline, purpose));
         let tw = h.open(&form, 300.0, 200.0);
         tw.simulate_click(&mut h.app, pt(20.0, 20.0)); // focus the field
         H { h, tw, form }
@@ -103,9 +109,16 @@ impl H {
         assert!(self.tw.clone().simulate_commit(&mut self.h.app, t));
     }
     fn compose(&mut self, t: &str) {
-        assert!(self.tw.clone().simulate_composition(&mut self.h.app, t, None));
+        assert!(
+            self.tw
+                .clone()
+                .simulate_composition(&mut self.h.app, t, None)
+        );
     }
-    fn handler<R>(&mut self, f: impl FnOnce(&mut dyn InputHandler, &mut Window, &mut App) -> R) -> Option<R> {
+    fn handler<R>(
+        &mut self,
+        f: impl FnOnce(&mut dyn InputHandler, &mut Window, &mut App) -> R,
+    ) -> Option<R> {
         let id = self.tw.id;
         let r = self.h.app.update_window(id, |w, cx| {
             let h = w.input_handler()?;
@@ -180,12 +193,20 @@ fn shift_selects_and_typing_replaces() {
 
 #[test]
 fn the_purpose_is_the_fields_own() {
-    for purpose in [InputPurpose::Search, InputPurpose::Url, InputPurpose::Email, InputPurpose::Number] {
+    for purpose in [
+        InputPurpose::Search,
+        InputPurpose::Url,
+        InputPurpose::Email,
+        InputPurpose::Number,
+    ] {
         let mut h = H::with(false, purpose);
         assert_eq!(h.handler(|ih, _, cx| ih.purpose(cx)), Some(purpose));
     }
     let mut lines = H::with(true, InputPurpose::Text);
-    assert_eq!(lines.handler(|ih, _, cx| ih.purpose(cx)), Some(InputPurpose::Multiline));
+    assert_eq!(
+        lines.handler(|ih, _, cx| ih.purpose(cx)),
+        Some(InputPurpose::Multiline)
+    );
 }
 
 #[test]
@@ -193,7 +214,10 @@ fn clipboard_round_trip() {
     let mut h = H::new();
     h.commit("kopiuj mnie");
     h.keys("ctrl-a ctrl-c");
-    assert_eq!(h.h.platform.read_clipboard().as_deref(), Some("kopiuj mnie"));
+    assert_eq!(
+        h.h.platform.read_clipboard().as_deref(),
+        Some("kopiuj mnie")
+    );
     h.keys("ctrl-x");
     assert_eq!(h.text(), "");
     h.keys("ctrl-v ctrl-v");
@@ -210,11 +234,20 @@ fn selection_is_the_primary_selection() {
     h.commit("zażółć gęślą jaźń");
     assert!(h.h.platform.read_primary_selection().is_none());
     h.keys("shift-left shift-left shift-left shift-left");
-    assert_eq!(h.h.platform.read_primary_selection().as_deref(), Some("jaźń"));
+    assert_eq!(
+        h.h.platform.read_primary_selection().as_deref(),
+        Some("jaźń")
+    );
     h.keys("right");
-    assert_eq!(h.h.platform.read_primary_selection().as_deref(), Some("jaźń"));
+    assert_eq!(
+        h.h.platform.read_primary_selection().as_deref(),
+        Some("jaźń")
+    );
     h.keys("ctrl-a");
-    assert_eq!(h.h.platform.read_primary_selection().as_deref(), Some("zażółć gęślą jaźń"));
+    assert_eq!(
+        h.h.platform.read_primary_selection().as_deref(),
+        Some("zażółć gęślą jaźń")
+    );
     let mut secret = H::with(false, InputPurpose::Password);
     secret.commit("sk-ant-tajne");
     secret.keys("ctrl-a");
@@ -227,8 +260,13 @@ fn middle_click_pastes_the_primary_selection() {
     h.commit("ab");
     h.h.platform.write_primary_selection("ść");
     let middle = |h: &mut H, x: f32| {
-        h.tw.clone()
-            .simulate_click_with(&mut h.h.app, pt(x, 20.0), MouseButton::Middle, Modifiers::NONE, 1)
+        h.tw.clone().simulate_click_with(
+            &mut h.h.app,
+            pt(x, 20.0),
+            MouseButton::Middle,
+            Modifiers::NONE,
+            1,
+        )
     };
     middle(&mut h, 200.0);
     assert_eq!(h.text(), "abść");
@@ -256,20 +294,24 @@ fn password_shown_as_dots_never_copied() {
     h.commit("sk-ant-tajne");
     assert_eq!(h.text(), "sk-ant-tajne");
     // Every glyph drawn the same: the dot.
-    let tiles: Vec<(u32, u32)> = h
-        .h
-        .window(&h.tw)
-        .scene()
-        .primitives()
-        .iter()
-        .filter_map(|p| match p {
-            atrament_scene::Primitive::MonochromeSprite(s) => Some((s.tile.x as u32, s.tile.y as u32)),
-            _ => None,
-        })
-        .collect();
+    let tiles: Vec<(u32, u32)> =
+        h.h.window(&h.tw)
+            .scene()
+            .primitives()
+            .iter()
+            .filter_map(|p| match p {
+                atrament_scene::Primitive::MonochromeSprite(s) => {
+                    Some((s.tile.x as u32, s.tile.y as u32))
+                }
+                _ => None,
+            })
+            .collect();
     assert_eq!(tiles.len(), 12);
     assert!(tiles.iter().all(|t| *t == tiles[0]));
-    assert_eq!(h.handler(|ih, _, cx| ih.purpose(cx)), Some(InputPurpose::Password));
+    assert_eq!(
+        h.handler(|ih, _, cx| ih.purpose(cx)),
+        Some(InputPurpose::Password)
+    );
     h.h.platform.write_clipboard("przedtem");
     h.keys("ctrl-a ctrl-c");
     assert_eq!(h.h.platform.read_clipboard().as_deref(), Some("przedtem"));
@@ -282,8 +324,12 @@ fn password_shown_as_dots_never_copied() {
     h.commit("żółw");
     h.keys("left");
     assert_eq!(h.sel().focus, "żół".len());
-    let caret = h.handler(|ih, _, cx| ih.bounds_for_range(TextRange::new(2, 2), cx)).flatten();
-    let end = h.handler(|ih, _, cx| ih.bounds_for_range(TextRange::new(7, 7), cx)).flatten();
+    let caret = h
+        .handler(|ih, _, cx| ih.bounds_for_range(TextRange::new(2, 2), cx))
+        .flatten();
+    let end = h
+        .handler(|ih, _, cx| ih.bounds_for_range(TextRange::new(7, 7), cx))
+        .flatten();
     assert!(caret.unwrap().left() < end.unwrap().left());
 }
 
@@ -421,11 +467,19 @@ fn caret_blinks_only_when_focused() {
 #[test]
 fn ime_bounds_follow_the_caret() {
     let mut h = H::new();
-    let start = h.handler(|ih, _, cx| ih.bounds_for_range(TextRange::new(0, 0), cx)).flatten();
+    let start = h
+        .handler(|ih, _, cx| ih.bounds_for_range(TextRange::new(0, 0), cx))
+        .flatten();
     h.typing("wwww");
-    let end = h.handler(|ih, _, cx| ih.bounds_for_range(TextRange::new(4, 4), cx)).flatten();
+    let end = h
+        .handler(|ih, _, cx| ih.bounds_for_range(TextRange::new(4, 4), cx))
+        .flatten();
     assert!(end.unwrap().left() > start.unwrap().left() + 20.0);
-    assert_eq!(h.handler(|ih, _, cx| ih.text_for_range(TextRange::new(1, 3), cx)).as_deref(), Some("ww"));
+    assert_eq!(
+        h.handler(|ih, _, cx| ih.text_for_range(TextRange::new(1, 3), cx))
+            .as_deref(),
+        Some("ww")
+    );
     assert_eq!(h.handler(|ih, _, cx| ih.text_length(cx)), Some(4));
 }
 
@@ -473,7 +527,12 @@ fn caret_stays_in_view() {
     tw.resize(&mut h.app, atrament_base::size(300.0, 80.0));
     assert!(scroll.offset().y > 60.0, "{}", scroll.offset().y);
     let caret = h
-        .with_window(&tw, |w, cx| w.input_handler().unwrap().borrow_mut().bounds_for_range(TextRange::new(0, 0), cx))
+        .with_window(&tw, |w, cx| {
+            w.input_handler()
+                .unwrap()
+                .borrow_mut()
+                .bounds_for_range(TextRange::new(0, 0), cx)
+        })
         .unwrap();
     assert!(caret.top() >= 0.0 && caret.bottom() <= 80.0, "{caret:?}");
     scroll.set_offset(pt(0.0, 0.0));
@@ -497,7 +556,16 @@ fn finger_drags_no_selection() {
         }),
     );
     assert!(h.sel().focus < 6);
-    h.handler(|ih, w, cx| ih.set_selection(Selection { anchor: 0, focus: 6 }, w, cx));
+    h.handler(|ih, w, cx| {
+        ih.set_selection(
+            Selection {
+                anchor: 0,
+                focus: 6,
+            },
+            w,
+            cx,
+        )
+    });
     tw.simulate_input(
         h.app(),
         PlatformInput::MouseMove(MouseMoveEvent {
@@ -507,7 +575,13 @@ fn finger_drags_no_selection() {
             ..Default::default()
         }),
     );
-    assert_eq!(h.sel(), Selection { anchor: 0, focus: 6 });
+    assert_eq!(
+        h.sel(),
+        Selection {
+            anchor: 0,
+            focus: 6
+        }
+    );
     tw.simulate_input(
         h.app(),
         PlatformInput::MouseUp(MouseUpEvent {
@@ -516,7 +590,13 @@ fn finger_drags_no_selection() {
             ..Default::default()
         }),
     );
-    assert_eq!(h.sel(), Selection { anchor: 0, focus: 6 });
+    assert_eq!(
+        h.sel(),
+        Selection {
+            anchor: 0,
+            focus: 6
+        }
+    );
     let (l, n) = (MouseButton::Left, Modifiers::NONE);
     tw.simulate_mouse_down(h.app(), pt(20.0, 20.0), l, n, 1);
     tw.simulate_mouse_move(h.app(), pt(120.0, 20.0), Some(l));
@@ -587,7 +667,8 @@ fn caret_shapes() {
     let bar = h.input().caret_box().unwrap();
     assert!(bar.width() > 0.0 && bar.width() < 2.0);
     let layout = h.input().layout().unwrap().clone();
-    let z = layout.caret_x(1, atrament_text::CaretAffinity::Downstream) - layout.caret_x(0, atrament_text::CaretAffinity::Downstream);
+    let z = layout.caret_x(1, atrament_text::CaretAffinity::Downstream)
+        - layout.caret_x(0, atrament_text::CaretAffinity::Downstream);
     h.update(|t, cx| t.set_caret(CaretShape::Block, false, cx));
     let block = h.input().caret_box().unwrap();
     assert!((block.width() - z).abs() < 0.01, "{} vs {z}", block.width());
@@ -633,7 +714,11 @@ fn accessibility_of_a_text_input() {
     let tw = h.tw.clone();
     h.h.with_window(&tw, |w, _| w.set_accessibility_enabled(true));
     let tree = h.h.window(&tw).accessibility_tree();
-    let field = tree.nodes().iter().find(|n| n.role == Role::TextInput).expect("a text input");
+    let field = tree
+        .nodes()
+        .iter()
+        .find(|n| n.role == Role::TextInput)
+        .expect("a text input");
     assert_eq!(field.name, "Szukaj");
     assert_eq!(field.value, "Zażółć");
     assert!(field.states.focused && field.states.editable && !field.states.multiline);

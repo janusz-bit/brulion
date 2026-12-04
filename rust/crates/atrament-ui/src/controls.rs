@@ -151,7 +151,12 @@ pub fn switch_control(
         .text_color(look.text)
         .child(text(label))
         .when_some(description, |d, desc| {
-            d.child(div().text_size(look.small_size).text_color(look.muted).child(text(desc)))
+            d.child(
+                div()
+                    .text_size(look.small_size)
+                    .text_color(look.muted)
+                    .child(text(desc)),
+            )
         });
     div()
         .id(id)
@@ -182,7 +187,11 @@ pub fn switch_control(
                         .size(knob)
                         .rounded_full()
                         .bg(look.knob)
-                        .child(canvas(move |b, w, _| paint_switch_mark(on, b, track, w)).absolute().inset(0.0)),
+                        .child(
+                            canvas(move |b, w, _| paint_switch_mark(on, b, track, w))
+                                .absolute()
+                                .inset(0.0),
+                        ),
                 ),
         )
 }
@@ -199,8 +208,11 @@ pub fn check_box(
     let knob = look.knob;
     let mut b = div().size(side).flex_shrink_0().rounded(4.0).relative();
     b = if checked {
-        b.bg(look.track_on)
-            .child(canvas(move |r, w, _| paint_switch_mark(true, r, knob, w)).absolute().inset(0.0))
+        b.bg(look.track_on).child(
+            canvas(move |r, w, _| paint_switch_mark(true, r, knob, w))
+                .absolute()
+                .inset(0.0),
+        )
     } else {
         b.border(1.5).border_color(look.track_off)
     };
@@ -216,7 +228,14 @@ pub fn check_box(
         .checked(checked)
         .on_click(move |_, w, cx| on_change(&!checked, w, cx))
         .child(b)
-        .child(div().flex_1().min_w(0.0).text_size(look.text_size).text_color(look.text).child(text(label)))
+        .child(
+            div()
+                .flex_1()
+                .min_w(0.0)
+                .text_size(look.text_size)
+                .text_color(look.text)
+                .child(text(label)),
+        )
 }
 
 /// The segment a key picks from `selected` of `count`; none: not one of those keys.
@@ -324,7 +343,11 @@ pub fn stepped_value(value: f32, min: f32, max: f32, step: f32) -> f32 {
 /// The value a key asks for ("left" / "down" a step, "right" / "up" one more, "pagedown" /
 /// "pageup" ten, "home" / "end" the ends); none: not one of those keys.
 pub fn slider_after_key(key: &str, value: f32, min: f32, max: f32, step: f32) -> Option<f32> {
-    let unit = if step > 0.0 { step } else { (max - min) / 100.0 };
+    let unit = if step > 0.0 {
+        step
+    } else {
+        (max - min) / 100.0
+    };
     let to = match key {
         "left" | "down" => value - unit,
         "right" | "up" => value + unit,
@@ -449,7 +472,14 @@ pub fn slider(
     let frame = Rc::new(RefCell::new(SliderFrame::default()));
     let words = value_text.map_or_else(|| slider_value_text(value, step), str::to_string);
     let look = *look;
-    let (a1, a2, a3, a4, a5, a6) = (ask.clone(), ask.clone(), ask.clone(), ask.clone(), ask.clone(), ask);
+    let (a1, a2, a3, a4, a5, a6) = (
+        ask.clone(),
+        ask.clone(),
+        ask.clone(),
+        ask.clone(),
+        ask.clone(),
+        ask,
+    );
     let (f1, f2, f3, f4) = (frame.clone(), frame.clone(), frame.clone(), frame);
     div()
         .id(id)
@@ -480,7 +510,9 @@ pub fn slider(
             };
             a2(slider_value_at(e.position.x, track, min, max, step), w, cx);
         })
-        .on_mouse_up(MouseButton::Left, move |_, _, _| f3.borrow().set_active(false))
+        .on_mouse_up(MouseButton::Left, move |_, _, _| {
+            f3.borrow().set_active(false)
+        })
         .on_key_down(move |e, w, cx| {
             if e.keystroke.modifiers.any() {
                 return;
@@ -491,17 +523,30 @@ pub fn slider(
             }
         })
         .on_accessibility_action(AccessibilityAction::Increment, move |_, w, cx| {
-            a4(slider_after_key("right", value, min, max, step).unwrap_or(value), w, cx)
+            a4(
+                slider_after_key("right", value, min, max, step).unwrap_or(value),
+                w,
+                cx,
+            )
         })
         .on_accessibility_action(AccessibilityAction::Decrement, move |_, w, cx| {
-            a5(slider_after_key("left", value, min, max, step).unwrap_or(value), w, cx)
+            a5(
+                slider_after_key("left", value, min, max, step).unwrap_or(value),
+                w,
+                cx,
+            )
         })
         .on_accessibility_action(AccessibilityAction::SetValue, move |r, w, cx| {
             a6(stepped_value(r.number, min, max, step), w, cx)
         })
         .child(
             canvas(move |b, w, _| {
-                let track = Rect::from_ltrb(b.left() + thumb / 2.0, b.top(), b.right() - thumb / 2.0, b.bottom());
+                let track = Rect::from_ltrb(
+                    b.left() + thumb / 2.0,
+                    b.top(),
+                    b.right() - thumb / 2.0,
+                    b.bottom(),
+                );
                 let y = b.center().y;
                 let x = track.left() + share * track.width();
                 w.paint_quad(
@@ -528,7 +573,12 @@ pub fn slider(
             })
             .on_prepaint(move |b, w, _| {
                 let mut f = f4.borrow_mut();
-                f.track = Rect::from_ltrb(b.left() + thumb / 2.0, b.top(), b.right() - thumb / 2.0, b.bottom());
+                f.track = Rect::from_ltrb(
+                    b.left() + thumb / 2.0,
+                    b.top(),
+                    b.right() - thumb / 2.0,
+                    b.bottom(),
+                );
                 f.drag = Some(w.element_state::<SliderDrag>());
             })
             .absolute()
@@ -556,7 +606,13 @@ impl Default for TitleBarWords {
     }
 }
 
-fn paint_title_glyph(button: TitleButton, maximized: bool, b: Rect, colour: Color, window: &mut Window) {
+fn paint_title_glyph(
+    button: TitleButton,
+    maximized: bool,
+    b: Rect,
+    colour: Color,
+    window: &mut Window,
+) {
     let mut path = VectorPath::new();
     let s = b.width().min(b.height());
     let o = Point {
@@ -593,7 +649,13 @@ fn paint_title_glyph(button: TitleButton, maximized: bool, b: Rect, colour: Colo
     window.stroke_path(&path, &PathTransform::default(), &stroke(1.4), colour);
 }
 
-fn title_button(button: TitleButton, maximized: bool, on_close: CloseListener, words: &TitleBarWords, look: &ControlLook) -> Div {
+fn title_button(
+    button: TitleButton,
+    maximized: bool,
+    on_close: CloseListener,
+    words: &TitleBarWords,
+    look: &ControlLook,
+) -> Div {
     let name = match button {
         TitleButton::Minimize => &words.minimize,
         TitleButton::Close => &words.close,
@@ -626,7 +688,9 @@ fn title_button(button: TitleButton, maximized: bool, on_close: CloseListener, w
                 }
             }
         })
-        .child(canvas(move |b, w, _| paint_title_glyph(button, maximized, b, colour, w)).size_full())
+        .child(
+            canvas(move |b, w, _| paint_title_glyph(button, maximized, b, colour, w)).size_full(),
+        )
 }
 
 /// A window's own title bar where the system draws none: `title` centred, `buttons` on their
@@ -643,7 +707,11 @@ pub fn title_bar(
 ) -> Div {
     let on_close: CloseListener = Rc::new(on_close);
     let side = |list: &[TitleButton], trailing: bool| {
-        let mut s = div().flex_1().flex_row().items_center().gap(look.title_button_gap);
+        let mut s = div()
+            .flex_1()
+            .flex_row()
+            .items_center()
+            .gap(look.title_button_gap);
         if trailing {
             s = s.justify_end();
         }
@@ -689,12 +757,15 @@ pub fn title_bar(
 }
 
 fn resize_edge(edge: ResizeEdge, cursor: CursorStyle) -> Div {
-    div().absolute().cursor(cursor).on_mouse_down(MouseButton::Left, move |_, w, _| {
-        if let Some(p) = w.platform_window() {
-            p.start_resize(edge);
-        }
-        w.stop_propagation();
-    })
+    div()
+        .absolute()
+        .cursor(cursor)
+        .on_mouse_down(MouseButton::Left, move |_, w, _| {
+            if let Some(p) = w.platform_window() {
+                p.start_resize(edge);
+            }
+            w.stop_propagation();
+        })
 }
 
 /// The window's edges and corners around `content`: a press there starts the system's resize.
@@ -705,14 +776,53 @@ pub fn window_edges(content: Div, width: f32, corner: f32) -> Div {
         .relative()
         .size_full()
         .child(content)
-        .child(resize_edge(E::Top, ud).top(0.0).left(corner).right(corner).h(width))
-        .child(resize_edge(E::Bottom, ud).bottom(0.0).left(corner).right(corner).h(width))
-        .child(resize_edge(E::Left, lr).left(0.0).top(corner).bottom(corner).w(width))
-        .child(resize_edge(E::Right, lr).right(0.0).top(corner).bottom(corner).w(width))
+        .child(
+            resize_edge(E::Top, ud)
+                .top(0.0)
+                .left(corner)
+                .right(corner)
+                .h(width),
+        )
+        .child(
+            resize_edge(E::Bottom, ud)
+                .bottom(0.0)
+                .left(corner)
+                .right(corner)
+                .h(width),
+        )
+        .child(
+            resize_edge(E::Left, lr)
+                .left(0.0)
+                .top(corner)
+                .bottom(corner)
+                .w(width),
+        )
+        .child(
+            resize_edge(E::Right, lr)
+                .right(0.0)
+                .top(corner)
+                .bottom(corner)
+                .w(width),
+        )
         .child(resize_edge(E::TopLeft, ud).top(0.0).left(0.0).size(corner))
-        .child(resize_edge(E::TopRight, ud).top(0.0).right(0.0).size(corner))
-        .child(resize_edge(E::BottomLeft, ud).bottom(0.0).left(0.0).size(corner))
-        .child(resize_edge(E::BottomRight, ud).bottom(0.0).right(0.0).size(corner))
+        .child(
+            resize_edge(E::TopRight, ud)
+                .top(0.0)
+                .right(0.0)
+                .size(corner),
+        )
+        .child(
+            resize_edge(E::BottomLeft, ud)
+                .bottom(0.0)
+                .left(0.0)
+                .size(corner),
+        )
+        .child(
+            resize_edge(E::BottomRight, ud)
+                .bottom(0.0)
+                .right(0.0)
+                .size(corner),
+        )
 }
 
 /// A faint ring and an arc of 100° on it turning once in 850 ms, `size` across, centred at `c`,
@@ -726,7 +836,12 @@ pub fn paint_spinner(w: &mut Window, c: Point, size: f32, color: Color, now: Dur
     };
     let mut ring = VectorPath::new();
     ring.add_ellipse(c, r, r);
-    w.stroke_path(&ring, &PathTransform::default(), &line, color.faded_by(0.22));
+    w.stroke_path(
+        &ring,
+        &PathTransform::default(),
+        &line,
+        color.faded_by(0.22),
+    );
     let ms = if w.appearance().reduced_motion {
         0
     } else {

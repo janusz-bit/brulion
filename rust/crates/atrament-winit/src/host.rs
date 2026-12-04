@@ -20,11 +20,13 @@ use atrament_text::FontCollection;
 use atrament_ui::platform::{Appearance, CursorStyle, Platform, PlatformWindow, TaskId};
 use atrament_ui::{
     AccessibilityEvent, AccessibilityTree, AnyView, App, MouseButton as AButton, MouseDownEvent,
-    MouseExitEvent, MouseMoveEvent, MouseUpEvent, PinchEvent, PlatformInput, PointerKind, ScrollWheelEvent,
-    TouchPhase as ATouchPhase, WindowId as AWindowId,
+    MouseExitEvent, MouseMoveEvent, MouseUpEvent, PinchEvent, PlatformInput, PointerKind,
+    ScrollWheelEvent, TouchPhase as ATouchPhase, WindowId as AWindowId,
 };
 use winit::application::ApplicationHandler;
-use winit::event::{ElementState, MouseButton, MouseScrollDelta, StartCause, TouchPhase, WindowEvent};
+use winit::event::{
+    ElementState, MouseButton, MouseScrollDelta, StartCause, TouchPhase, WindowEvent,
+};
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop, EventLoopProxy};
 use winit::keyboard::{Key, ModifiersState, NamedKey};
 use winit::window::{CursorIcon, Window as OsWindow, WindowId};
@@ -88,7 +90,9 @@ impl Platform for WinitPlatform {
         let _ = self.proxy.send_event(UserEvent::Wake);
     }
     fn post_delayed(&self, delay: Duration, id: TaskId) {
-        self.timers.borrow_mut().insert((Instant::now() + delay, id), ());
+        self.timers
+            .borrow_mut()
+            .insert((Instant::now() + delay, id), ());
         let _ = self.proxy.send_event(UserEvent::Wake);
     }
     fn cancel(&self, id: TaskId) {
@@ -181,7 +185,8 @@ impl PlatformWindow for HostWindow {
         let frame = gpu.builder.build(scene, atlas, w, h);
         std::mem::swap(gpu.builder.path_atlas_mut(), &mut gpu.paths);
         let texture = match gpu.surface.get_current_texture() {
-            wgpu::CurrentSurfaceTexture::Success(t) | wgpu::CurrentSurfaceTexture::Suboptimal(t) => t,
+            wgpu::CurrentSurfaceTexture::Success(t)
+            | wgpu::CurrentSurfaceTexture::Suboptimal(t) => t,
             _ => {
                 // (Outdated, lost, occluded: configured again at the next frame.)
                 gpu.config.width = 0;
@@ -209,7 +214,8 @@ impl PlatformWindow for HostWindow {
                 .iter()
                 .zip(&cpu.pixels)
                 .flat_map(|(a, b)| {
-                    [(a.r, b.r), (a.g, b.g), (a.b, b.b), (a.a, b.a)].map(|(x, y)| (x as i32 - y as i32).abs())
+                    [(a.r, b.r), (a.g, b.g), (a.b, b.b), (a.a, b.a)]
+                        .map(|(x, y)| (x as i32 - y as i32).abs())
                 })
                 .max()
                 .unwrap_or(0);
@@ -246,7 +252,9 @@ impl PlatformWindow for HostWindow {
         let scale = self.os.scale_factor() as f32;
         let title = &self.title;
         if let Some(adapter) = self.adapter.borrow_mut().as_mut() {
-            adapter.update_if_active(|| atrament_ui::accesskit_bridge::tree_update(tree, scale, title));
+            adapter.update_if_active(|| {
+                atrament_ui::accesskit_bridge::tree_update(tree, scale, title)
+            });
         }
     }
 }
@@ -300,23 +308,29 @@ impl Host {
             .with_visible(false);
         let os = Arc::new(event_loop.create_window(attributes).expect("a window"));
         // AccessKit's adapter before the window is shown (accesskit_winit's rule).
-        let adapter = accesskit_winit::Adapter::with_event_loop_proxy(event_loop, &os, self.proxy.clone());
+        let adapter =
+            accesskit_winit::Adapter::with_event_loop_proxy(event_loop, &os, self.proxy.clone());
         let adapter = Rc::new(RefCell::new(Some(adapter)));
         os.set_visible(true);
-        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle_from_env());
+        let instance =
+            wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle_from_env());
         let surface = instance.create_surface(os.clone()).expect("a surface");
-        let gpu_adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
-            compatible_surface: Some(&surface),
-            ..Default::default()
-        }))
-        .expect("an adapter for the surface");
+        let gpu_adapter =
+            pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
+                compatible_surface: Some(&surface),
+                ..Default::default()
+            }))
+            .expect("an adapter for the surface");
         let context = GpuContext::with_adapter(&gpu_adapter).expect("a device");
         let caps = surface.get_capabilities(&gpu_adapter);
         // The scene's colours are sRGB bytes already: a format that stores them as they are.
-        let format = [wgpu::TextureFormat::Bgra8Unorm, wgpu::TextureFormat::Rgba8Unorm]
-            .into_iter()
-            .find(|f| caps.formats.contains(f))
-            .unwrap_or(caps.formats[0]);
+        let format = [
+            wgpu::TextureFormat::Bgra8Unorm,
+            wgpu::TextureFormat::Rgba8Unorm,
+        ]
+        .into_iter()
+        .find(|f| caps.formats.contains(f))
+        .unwrap_or(caps.formats[0]);
         let size = os.inner_size();
         let config = wgpu::SurfaceConfiguration {
             usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
@@ -369,7 +383,10 @@ impl Host {
     }
 
     fn shared(&mut self, id: WindowId) -> Option<&mut Shared> {
-        self.windows.iter_mut().find(|(w, _)| *w == id).map(|(_, s)| s)
+        self.windows
+            .iter_mut()
+            .find(|(w, _)| *w == id)
+            .map(|(_, s)| s)
     }
 
     /// Runs the tasks posted and the timers due; when the next timer is.
@@ -378,7 +395,11 @@ impl Host {
             let task = self.platform.tasks.borrow_mut().pop_front();
             let task = task.or_else(|| {
                 let mut timers = self.platform.timers.borrow_mut();
-                let due = timers.keys().next().copied().filter(|(at, _)| *at <= Instant::now());
+                let due = timers
+                    .keys()
+                    .next()
+                    .copied()
+                    .filter(|(at, _)| *at <= Instant::now());
                 due.map(|k| {
                     timers.remove(&k);
                     k.1
@@ -389,7 +410,12 @@ impl Host {
                 None => break,
             }
         }
-        self.platform.timers.borrow().keys().next().map(|(at, _)| *at)
+        self.platform
+            .timers
+            .borrow()
+            .keys()
+            .next()
+            .map(|(at, _)| *at)
     }
 
     /// The input method told where the focused element is, whether it takes text.
@@ -450,14 +476,19 @@ impl ApplicationHandler<UserEvent> for Host {
         }
         match e.window_event {
             accesskit_winit::WindowEvent::InitialTreeRequested => {
-                self.app.update_window(aid, |w, _| w.set_accessibility_enabled(true));
+                self.app
+                    .update_window(aid, |w, _| w.set_accessibility_enabled(true));
             }
             accesskit_winit::WindowEvent::AccessibilityDeactivated => {
-                self.app.update_window(aid, |w, _| w.set_accessibility_enabled(false));
+                self.app
+                    .update_window(aid, |w, _| w.set_accessibility_enabled(false));
             }
             accesskit_winit::WindowEvent::ActionRequested(request) => {
                 self.app.update_window(aid, |w, cx| {
-                    let found = atrament_ui::accesskit_bridge::action_request(w.accessibility_tree(), &request);
+                    let found = atrament_ui::accesskit_bridge::action_request(
+                        w.accessibility_tree(),
+                        &request,
+                    );
                     if let Some((node, r)) = found {
                         w.perform_accessibility_action(node, &r, cx);
                     }
@@ -516,9 +547,13 @@ impl ApplicationHandler<UserEvent> for Host {
                 );
             }
             WindowEvent::KeyboardInput { event, .. } => {
-                let mods = self.shared(id).map_or(ModifiersState::empty(), |s| s.modifiers);
-                let tab = matches!(event.logical_key, Key::Named(NamedKey::Tab)) && event.state == ElementState::Pressed;
-                let taken = keys::key_input(&event, mods).is_some_and(|input| self.dispatch(id, input));
+                let mods = self
+                    .shared(id)
+                    .map_or(ModifiersState::empty(), |s| s.modifiers);
+                let tab = matches!(event.logical_key, Key::Named(NamedKey::Tab))
+                    && event.state == ElementState::Pressed;
+                let taken =
+                    keys::key_input(&event, mods).is_some_and(|input| self.dispatch(id, input));
                 if tab && !taken {
                     // Tab nothing took moves the focus (Shift+Tab back), in paint order.
                     self.app.update_window(aid, |w, _| {
@@ -555,7 +590,9 @@ impl ApplicationHandler<UserEvent> for Host {
                 );
             }
             WindowEvent::CursorLeft { .. } => {
-                let mods = self.shared(id).map_or(ModifiersState::empty(), |s| s.modifiers);
+                let mods = self
+                    .shared(id)
+                    .map_or(ModifiersState::empty(), |s| s.modifiers);
                 self.dispatch(
                     id,
                     PlatformInput::MouseExit(MouseExitEvent {
@@ -564,7 +601,9 @@ impl ApplicationHandler<UserEvent> for Host {
                     }),
                 );
             }
-            WindowEvent::MouseInput { state, button: b, .. } => {
+            WindowEvent::MouseInput {
+                state, button: b, ..
+            } => {
                 let Some(b) = button(b) else {
                     return;
                 };

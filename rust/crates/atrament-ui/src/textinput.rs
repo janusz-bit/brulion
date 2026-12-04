@@ -35,15 +35,18 @@ use atrament_base::{Color, Corners, Edges, Point, Rect, Size, TRANSPARENT, TextR
 use atrament_layout::{AvailableSpace, LayoutStyle, NodeId};
 use atrament_scene::Background;
 use atrament_text::{
-    CaretAffinity, FontRun, InlineBox, ParagraphStyle, TextAlign, TextLayout, next_grapheme_boundary,
-    next_word_end, previous_grapheme_boundary, previous_word_start, word_at,
+    CaretAffinity, FontRun, InlineBox, ParagraphStyle, TextAlign, TextLayout,
+    next_grapheme_boundary, next_word_end, previous_grapheme_boundary, previous_word_start,
+    word_at,
 };
 
 use crate::accessibility::{AccessibilityAction, AccessibilityActionRequest, Role};
 use crate::app::{App, Context, EntityId, FocusHandle, Render, Subscription};
 use crate::div::div;
 use crate::element::{Element, ElementId, IntoElement};
-use crate::events::{KeyDownEvent, Keystroke, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PointerKind};
+use crate::events::{
+    KeyDownEvent, Keystroke, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PointerKind,
+};
 use crate::platform::{InputHandler, InputPurpose, Selection};
 use crate::style::{Styled, TextPaintStyle, TextStyle, WhiteSpace};
 use crate::text::{InlineObject, TextSpan, resolve_face};
@@ -262,12 +265,15 @@ impl TextInput {
         }
         self.text[..self.clamp(offset)].chars().count() * DOT.len_utf8()
     }
-    fn from_shown(&self, offset: usize) -> usize {
+    fn text_offset_of_shown(&self, offset: usize) -> usize {
         if !self.is_password() {
             return offset;
         }
         let k = offset / DOT.len_utf8();
-        self.text.char_indices().nth(k).map_or(self.text.len(), |(i, _)| i)
+        self.text
+            .char_indices()
+            .nth(k)
+            .map_or(self.text.len(), |(i, _)| i)
     }
 
     /// The layout of this text (not one of a text since changed).
@@ -291,7 +297,11 @@ impl TextInput {
             cx.notify();
         }
     }
-    pub fn set_styler(&mut self, styler: impl Fn(&str) -> Vec<TextSpan> + 'static, cx: &mut Context<TextInput>) {
+    pub fn set_styler(
+        &mut self,
+        styler: impl Fn(&str) -> Vec<TextSpan> + 'static,
+        cx: &mut Context<TextInput>,
+    ) {
         self.styler = Some(Rc::new(styler));
         *self.spans.borrow_mut() = (0, Vec::new());
         cx.notify();
@@ -333,7 +343,10 @@ impl TextInput {
         if s.0 != self.text_revision {
             *s = (
                 self.text_revision,
-                self.styler.as_ref().map(|f| f(&self.text)).unwrap_or_default(),
+                self.styler
+                    .as_ref()
+                    .map(|f| f(&self.text))
+                    .unwrap_or_default(),
             );
         }
         s.1.clone()
@@ -367,7 +380,10 @@ impl TextInput {
         let l = self.layout.as_ref()?;
         let (a, b) = (self.to_shown(range.start), self.to_shown(range.end));
         if a >= b {
-            return Some(l.caret_rect(a, CaretAffinity::Downstream).translated(self.origin));
+            return Some(
+                l.caret_rect(a, CaretAffinity::Downstream)
+                    .translated(self.origin),
+            );
         }
         let mut total: Option<Rect> = None;
         for r in l.selection_rects(TextRange::new(a, b)) {
@@ -377,7 +393,7 @@ impl TextInput {
     }
     pub fn offset_for_point(&self, point: Point) -> Option<usize> {
         let l = self.layout.as_ref()?;
-        Some(self.from_shown(l.offset_at(point - self.origin).0))
+        Some(self.text_offset_of_shown(l.offset_at(point - self.origin).0))
     }
 
     /// Whether the caret is to be scrolled into view in this frame.
@@ -401,8 +417,13 @@ impl TextInput {
         let shape = self.options.caret_shape;
         if shape == CaretShape::Bar {
             return Some(
-                Rect::from_xywh(caret.left() - 0.5, caret.top() + 1.0, 1.5, (caret.height() - 2.0).max(2.0))
-                    .translated(self.origin),
+                Rect::from_xywh(
+                    caret.left() - 0.5,
+                    caret.top() + 1.0,
+                    1.5,
+                    (caret.height() - 2.0).max(2.0),
+                )
+                .translated(self.origin),
             );
         }
         if !self.selection.range().is_empty() {
@@ -426,10 +447,16 @@ impl TextInput {
             width = (em / 2.0).max(2.0);
         }
         if shape == CaretShape::Block {
-            return Some(Rect::from_xywh(caret.left(), caret.top(), width, caret.height()).translated(self.origin));
+            return Some(
+                Rect::from_xywh(caret.left(), caret.top(), width, caret.height())
+                    .translated(self.origin),
+            );
         }
         let y = line.top + line.baseline + (line.descent * 0.6).max(1.0);
-        Some(Rect::from_xywh(caret.left(), y.min(caret.bottom() - 2.0), width, 2.0).translated(self.origin))
+        Some(
+            Rect::from_xywh(caret.left(), y.min(caret.bottom() - 2.0), width, 2.0)
+                .translated(self.origin),
+        )
     }
 
     fn push_undo(&mut self) {
@@ -763,7 +790,12 @@ impl TextInput {
     }
 
     /// Commits text in place of the composition (or the selection): the composition's undo step.
-    pub fn commit_text(&mut self, range: Option<TextRange>, text: &str, cx: &mut Context<TextInput>) {
+    pub fn commit_text(
+        &mut self,
+        range: Option<TextRange>,
+        text: &str,
+        cx: &mut Context<TextInput>,
+    ) {
         let Some(marked) = self.marked else {
             let r = range.unwrap_or(self.selection.range());
             let t = self.normalized(text);
@@ -796,7 +828,17 @@ impl TextInput {
     pub fn handle_key(&mut self, k: &Keystroke, cx: &mut Context<TextInput>) -> bool {
         let m = k.modifiers;
         // A key the field acts on while an input method composes ends the composition first.
-        const ENDS: [&str; 9] = ["left", "right", "home", "end", "up", "down", "backspace", "delete", "enter"];
+        const ENDS: [&str; 9] = [
+            "left",
+            "right",
+            "home",
+            "end",
+            "up",
+            "down",
+            "backspace",
+            "delete",
+            "enter",
+        ];
         if self.marked.is_some() && (m.secondary() || ENDS.contains(&k.key.as_str())) {
             self.marked = None;
             self.composition_undo = false;
@@ -841,8 +883,9 @@ impl TextInput {
                     && let Some(l) = self.current_layout()
                     && !l.lines().is_empty()
                 {
-                    let line = l.lines()[l.line_index(self.to_shown(focus), CaretAffinity::Downstream)];
-                    target = self.from_shown(if home { line.start } else { line.end });
+                    let line =
+                        l.lines()[l.line_index(self.to_shown(focus), CaretAffinity::Downstream)];
+                    target = self.text_offset_of_shown(if home { line.start } else { line.end });
                 }
                 self.move_caret(target, m.shift, cx);
                 self.preferred_x = None;
@@ -863,7 +906,7 @@ impl TextInput {
                 };
                 match target {
                     Some(t) => {
-                        let t = self.from_shown(t);
+                        let t = self.text_offset_of_shown(t);
                         self.move_caret(t, m.shift, cx);
                     }
                     None => {
@@ -969,7 +1012,11 @@ impl Render for TextInput {
             } else {
                 self.text.clone()
             },
-            spans: if self.is_password() { Vec::new() } else { self.spans() },
+            spans: if self.is_password() {
+                Vec::new()
+            } else {
+                self.spans()
+            },
             placeholder: self.options.placeholder.clone(),
             multiline: self.options.multiline,
             runs: Rc::new(Vec::new()),
@@ -992,32 +1039,36 @@ impl Render for TextInput {
             .key_context("TextInput")
             .role(Role::TextInput)
             .cursor_text()
-            .on_key_down(cx.listener(|t: &mut TextInput, e: &KeyDownEvent, w: &mut Window, cx| {
-                if t.handle_key(&e.keystroke, cx) {
-                    w.stop_propagation();
-                }
-            }))
+            .on_key_down(
+                cx.listener(|t: &mut TextInput, e: &KeyDownEvent, w: &mut Window, cx| {
+                    if t.handle_key(&e.keystroke, cx) {
+                        w.stop_propagation();
+                    }
+                }),
+            )
             .on_mouse_down(
                 MouseButton::Left,
-                cx.listener(|t: &mut TextInput, e: &MouseDownEvent, w: &mut Window, cx| {
-                    let Some(at) = t.offset_for_point(e.position) else {
-                        return;
-                    };
-                    w.focus(&t.focus);
-                    // A press ends the composition as it stands.
-                    t.unmark(cx);
-                    if e.click_count >= 3 {
-                        t.select_all(cx);
-                    } else if e.click_count == 2 {
-                        let r = word_at(&t.text, at);
-                        t.set_selection(r.start, r.end, cx);
-                    } else {
-                        t.move_caret(at, e.modifiers.shift, cx);
-                    }
-                    // A finger or a pen drags no selection — its drag scrolls.
-                    t.dragging = e.pointer == PointerKind::Mouse;
-                    t.drag_anchor = t.selection.anchor;
-                }),
+                cx.listener(
+                    |t: &mut TextInput, e: &MouseDownEvent, w: &mut Window, cx| {
+                        let Some(at) = t.offset_for_point(e.position) else {
+                            return;
+                        };
+                        w.focus(&t.focus);
+                        // A press ends the composition as it stands.
+                        t.unmark(cx);
+                        if e.click_count >= 3 {
+                            t.select_all(cx);
+                        } else if e.click_count == 2 {
+                            let r = word_at(&t.text, at);
+                            t.set_selection(r.start, r.end, cx);
+                        } else {
+                            t.move_caret(at, e.modifiers.shift, cx);
+                        }
+                        // A finger or a pen drags no selection — its drag scrolls.
+                        t.dragging = e.pointer == PointerKind::Mouse;
+                        t.drag_anchor = t.selection.anchor;
+                    },
+                ),
             )
             .on_mouse_move(cx.listener(|t: &mut TextInput, e: &MouseMoveEvent, _, cx| {
                 if !t.dragging || e.pressed_button != Some(MouseButton::Left) {
@@ -1034,9 +1085,11 @@ impl Render for TextInput {
             )
             .on_mouse_down(
                 MouseButton::Middle,
-                cx.listener(|t: &mut TextInput, e: &MouseDownEvent, w: &mut Window, cx| {
-                    t.paste_primary(e.position, w, cx)
-                }),
+                cx.listener(
+                    |t: &mut TextInput, e: &MouseDownEvent, w: &mut Window, cx| {
+                        t.paste_primary(e.position, w, cx)
+                    },
+                ),
             )
             .child(element)
     }
@@ -1063,9 +1116,18 @@ struct TextInputElement {
     measured: Rc<RefCell<Option<Arc<TextLayout>>>>,
 }
 
-fn paragraph(white_space: WhiteSpace, line_height: f32, align: TextAlign, wrap: Option<f32>) -> ParagraphStyle {
+fn paragraph(
+    white_space: WhiteSpace,
+    line_height: f32,
+    align: TextAlign,
+    wrap: Option<f32>,
+) -> ParagraphStyle {
     ParagraphStyle {
-        wrap_width: if white_space == WhiteSpace::NoWrap { None } else { wrap },
+        wrap_width: if white_space == WhiteSpace::NoWrap {
+            None
+        } else {
+            wrap
+        },
         line_height,
         align,
         align_width: if align != TextAlign::Left { wrap } else { None },
@@ -1101,7 +1163,10 @@ impl TextInputElement {
             let r = clamp(s.range);
             if let Some(o) = &s.object
                 && !r.is_empty()
-                && !self.objects.iter().any(|(_, x)| x.start < r.end && r.start < x.end)
+                && !self
+                    .objects
+                    .iter()
+                    .any(|(_, x)| x.start < r.end && r.start < x.end)
             {
                 self.objects.push((o.clone(), r));
             }
@@ -1114,7 +1179,10 @@ impl TextInputElement {
         }
         cuts.sort_unstable();
         cuts.dedup();
-        cuts.retain(|&c| self.text.is_char_boundary(c) && !self.objects.iter().any(|(_, o)| o.start < c && c < o.end));
+        cuts.retain(|&c| {
+            self.text.is_char_boundary(c)
+                && !self.objects.iter().any(|(_, o)| o.start < c && c < o.end)
+        });
         let mut next_object = 0;
         for w in cuts.windows(2) {
             let (a, b) = (w[0], w[1]);
@@ -1174,8 +1242,12 @@ impl Element for TextInputElement {
             flex_grow: 1.0,
             ..LayoutStyle::default()
         };
-        let (system, text, runs, measured) =
-            (cx.text_system().clone(), self.text.clone(), self.runs.clone(), self.measured.clone());
+        let (system, text, runs, measured) = (
+            cx.text_system().clone(),
+            self.text.clone(),
+            self.runs.clone(),
+            self.measured.clone(),
+        );
         let (ws, lh, align) = (self.white_space(), self.line_height, self.align);
         window.request_measured_layout(
             &style,
@@ -1185,9 +1257,10 @@ impl Element for TextInputElement {
                     AvailableSpace::MinContent => Some(0.0),
                     AvailableSpace::MaxContent => None,
                 });
-                let layout = system
-                    .borrow_mut()
-                    .layout(&text, &runs, &paragraph(ws, lh, align, wrap));
+                let layout =
+                    system
+                        .borrow_mut()
+                        .layout(&text, &runs, &paragraph(ws, lh, align, wrap));
                 let mut s = layout.size();
                 *measured.borrow_mut() = Some(layout);
                 s.width = known_width.unwrap_or(s.width.max(2.0));
@@ -1203,9 +1276,17 @@ impl Element for TextInputElement {
         let layout = cx.text_system().borrow_mut().layout(
             &self.text,
             &self.runs,
-            &paragraph(self.white_space(), self.line_height, self.align, Some(bounds.width())),
+            &paragraph(
+                self.white_space(),
+                self.line_height,
+                self.align,
+                Some(bounds.width()),
+            ),
         );
-        let focused = window.is_focused(cx.read_entity::<TextInput>(self.id).map_or(0, |t| t.focus.id()));
+        let focused = window.is_focused(
+            cx.read_entity::<TextInput>(self.id)
+                .map_or(0, |t| t.focus.id()),
+        );
         let viewport = window.viewport_size();
         let font_size = self.base_run.font_size;
         let l = layout.clone();
@@ -1240,18 +1321,27 @@ impl Element for TextInputElement {
             return;
         };
         let focused = input.focus.is_focused(window);
-        let range = TextRange::new(input.to_shown(input.selection.range().start), input.to_shown(input.selection.range().end));
+        let range = TextRange::new(
+            input.to_shown(input.selection.range().start),
+            input.to_shown(input.selection.range().end),
+        );
         let marked = input
             .marked
             .map(|m| TextRange::new(input.to_shown(m.start), input.to_shown(m.end)));
         let empty = input.text.is_empty();
-        let caret = (focused && input.caret_visible).then(|| input.caret_box()).flatten();
+        let caret = (focused && input.caret_visible)
+            .then(|| input.caret_box())
+            .flatten();
         let options = input.options.clone();
         let read_only = input.options.read_only;
         let focus = input.focus;
         let selection = input.selection;
         let password = input.is_password();
-        let value = if password { dots_of(&input.text) } else { input.text.clone() };
+        let value = if password {
+            dots_of(&input.text)
+        } else {
+            input.text.clone()
+        };
         if !empty {
             window.paint_text_backgrounds(&layout, bounds.origin, &self.paint);
         }
@@ -1273,7 +1363,12 @@ impl Element for TextInputElement {
             let placeholder = cx.text_system().borrow_mut().layout(
                 &self.placeholder,
                 &[run],
-                &paragraph(WhiteSpace::Normal, self.line_height, self.align, Some(bounds.width())),
+                &paragraph(
+                    WhiteSpace::Normal,
+                    self.line_height,
+                    self.align,
+                    Some(bounds.width()),
+                ),
             );
             let style = TextPaintStyle {
                 color: self.text_color.faded_by(0.45),
@@ -1284,7 +1379,8 @@ impl Element for TextInputElement {
             window.paint_text_glyphs(&layout, bounds.origin, &self.paint, cx);
             // Inline objects after the glyphs.
             for b in layout.inline_boxes() {
-                let Some((object, r)) = self.objects.iter().find(|(_, r)| r.start == b.start) else {
+                let Some((object, r)) = self.objects.iter().find(|(_, r)| r.start == b.start)
+                else {
                     continue;
                 };
                 let Some(painter) = object.paint.clone() else {
@@ -1306,7 +1402,8 @@ impl Element for TextInputElement {
             if let Some(m) = marked {
                 for r in layout.selection_rects(m) {
                     window.paint_quad(
-                        Rect::from_xywh(r.left(), r.bottom() - 2.0, r.width(), 1.0).translated(bounds.origin),
+                        Rect::from_xywh(r.left(), r.bottom() - 2.0, r.width(), 1.0)
+                            .translated(bounds.origin),
                         Some(Background::solid(self.text_color)),
                         Edges::default(),
                         TRANSPARENT,
@@ -1327,7 +1424,11 @@ impl Element for TextInputElement {
                 Some(Background::solid(color)),
                 Edges::default(),
                 TRANSPARENT,
-                if block { Corners::all(1.0) } else { Corners::default() },
+                if block {
+                    Corners::all(1.0)
+                } else {
+                    Corners::default()
+                },
             );
         }
         if focused && !read_only {
@@ -1366,8 +1467,10 @@ impl Element for TextInputElement {
                     | AccessibilityAction::ReplaceText.bit();
                 let id = self.id;
                 node.handler = Some(Rc::new(move |r, w, cx| {
-                    cx.update_entity::<TextInput, _>(id, |t, cx| t.perform_accessibility_action(r, w, cx))
-                        .unwrap_or(false)
+                    cx.update_entity::<TextInput, _>(id, |t, cx| {
+                        t.perform_accessibility_action(r, w, cx)
+                    })
+                    .unwrap_or(false)
                 }));
             }
         }
@@ -1387,7 +1490,8 @@ impl InputHandler for Handler {
         t.text[a..b].to_string()
     }
     fn text_length(&mut self, cx: &mut App) -> usize {
-        cx.read_entity::<TextInput>(self.0).map_or(0, |t| t.text.len())
+        cx.read_entity::<TextInput>(self.0)
+            .map_or(0, |t| t.text.len())
     }
     fn selection(&mut self, cx: &mut App) -> Option<Selection> {
         cx.read_entity::<TextInput>(self.0).map(|t| t.selection)
@@ -1406,7 +1510,9 @@ impl InputHandler for Handler {
         _: &mut Window,
         cx: &mut App,
     ) {
-        cx.update_entity::<TextInput, _>(self.0, |t, cx| t.set_marked_text(range, text, selected, cx));
+        cx.update_entity::<TextInput, _>(self.0, |t, cx| {
+            t.set_marked_text(range, text, selected, cx)
+        });
     }
     fn unmark_text(&mut self, _: &mut Window, cx: &mut App) {
         cx.update_entity::<TextInput, _>(self.0, |t, cx| t.unmark(cx));

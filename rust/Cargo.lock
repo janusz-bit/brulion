@@ -450,6 +450,7 @@ dependencies = [
  "atrament-base",
  "atrament-scene",
  "harfrust",
+ "png",
  "read-fonts",
  "unicode-bidi",
  "unicode-general-category",

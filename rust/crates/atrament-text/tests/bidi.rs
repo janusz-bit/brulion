@@ -69,14 +69,26 @@ fn a_hebrew_phrase_in_a_polish_line() {
     assert!(runs[0].x < runs[1].x && runs[1].x < runs[2].x);
     // Inside the Hebrew, carets go leftwards as the text goes on.
     let xs = carets(&l, he..he_end, D);
-    for w in xs.windows(2).skip(0).take(xs.len() - 2) {
+    for w in xs.windows(2).take(xs.len() - 2) {
         assert!(w[1] < w[0], "{xs:?}");
     }
     // Its first letter's glyph at the run's right end, its last at the left.
-    let g = |cluster: usize| l.glyphs().iter().find(|g| g.cluster == cluster).unwrap().position.x;
+    let g = |cluster: usize| {
+        l.glyphs()
+            .iter()
+            .find(|g| g.cluster == cluster)
+            .unwrap()
+            .position
+            .x
+    };
     let last_letter = text[..he_end].char_indices().last().unwrap().0;
     assert!(g(he) > g(last_letter));
-    assert!((g(last_letter) - runs[1].x).abs() < 0.5, "{} {}", g(last_letter), runs[1].x);
+    assert!(
+        (g(last_letter) - runs[1].x).abs() < 0.5,
+        "{} {}",
+        g(last_letter),
+        runs[1].x
+    );
     // At the boundary before the Hebrew: Upstream after "Zażółć ", Downstream at the Hebrew's
     // right end.
     assert!((l.caret_x(he, U) - runs[1].x).abs() < 0.01);
@@ -98,7 +110,9 @@ fn hit_tests_find_the_offsets_back() {
             let x = l.caret_x(o, affinity);
             let (back, _) = l.offset_at(pt(x, mid));
             // Two offsets may share a place (a run's boundary): the caret there is the same.
-            let same = [D, U].iter().any(|&a| (l.caret_x(back, a) - x).abs() < 0.01);
+            let same = [D, U]
+                .iter()
+                .any(|&a| (l.caret_x(back, a) - x).abs() < 0.01);
             assert!(same, "{o} at {x} came back as {back}");
         }
         if o >= text.len() {
@@ -175,7 +189,10 @@ fn wrapping_in_the_texts_order() {
         let first = line.first_glyph as usize;
         for g in &narrow.glyphs()[first..first + line.glyph_count as usize] {
             if g.cluster < line.end {
-                assert!(g.position.x >= line.x - 0.5 && g.position.x <= right, "{g:?} in {line:?}");
+                assert!(
+                    g.position.x >= line.x - 0.5 && g.position.x <= right,
+                    "{g:?} in {line:?}"
+                );
             }
         }
     }
@@ -196,4 +213,3 @@ fn wrapping_in_the_texts_order() {
     );
     assert_eq!(again.lines(), narrow.lines());
 }
-

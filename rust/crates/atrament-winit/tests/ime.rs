@@ -56,7 +56,15 @@ fn harness(purpose: InputPurpose) -> H {
         }),
     });
     let field = form.read(&app).field.clone();
-    let tw = platform.open_window(&mut app, Size { width: 300.0, height: 100.0 }, 1.0, form.view());
+    let tw = platform.open_window(
+        &mut app,
+        Size {
+            width: 300.0,
+            height: 100.0,
+        },
+        1.0,
+        form.view(),
+    );
     tw.simulate_click(&mut app, pt(20.0, 20.0));
     H {
         app,
@@ -89,14 +97,20 @@ fn a_composition_and_its_commit() {
     for (i, s) in ["ż", "żó", "żół", "żółw"].iter().enumerate() {
         h.ime(preedit(s, Some((s.len(), s.len()))));
         assert_eq!(h.text(), *s, "step {i}");
-        assert_eq!(h.field.read(&h.app).marked_range(), Some(TextRange::new(0, s.len())));
+        assert_eq!(
+            h.field.read(&h.app).marked_range(),
+            Some(TextRange::new(0, s.len()))
+        );
     }
     h.ime(preedit("", None));
     assert_eq!(h.text(), "");
     h.ime(Ime::Commit("żółw".into()));
     assert_eq!(h.text(), "żółw");
     assert!(h.field.read(&h.app).marked_range().is_none());
-    assert_eq!(h.field.read(&h.app).selection(), Selection::caret("żółw".len()));
+    assert_eq!(
+        h.field.read(&h.app).selection(),
+        Selection::caret("żółw".len())
+    );
     // One undo step for the whole word.
     h.tw.simulate_keystrokes(&mut h.app, "ctrl-z");
     assert_eq!(h.text(), "");
@@ -109,7 +123,10 @@ fn a_cursor_inside_the_preedit() {
     // A Japanese-style input method keeps its cursor inside the composition.
     h.ime(preedit("źdźbło", Some((2, 2))));
     assert_eq!(h.text(), "Gęś źdźbło");
-    assert_eq!(h.field.read(&h.app).selection(), Selection::caret("Gęś ".len() + 2));
+    assert_eq!(
+        h.field.read(&h.app).selection(),
+        Selection::caret("Gęś ".len() + 2)
+    );
     // A selection inside it (the segment being converted).
     h.ime(preedit("źdźbło", Some((0, 5))));
     assert_eq!(
@@ -176,7 +193,10 @@ fn a_password_asks_for_one() {
     let mut h = harness(InputPurpose::Password);
     let s = ime_state(&mut h.app, h.tw.id);
     assert_eq!(s.purpose, InputPurpose::Password);
-    assert_eq!(atrament_winit::ime::ime_purpose(s.purpose), winit::window::ImePurpose::Password);
+    assert_eq!(
+        atrament_winit::ime::ime_purpose(s.purpose),
+        winit::window::ImePurpose::Password
+    );
     h.ime(Ime::Commit("hasło".into()));
     assert_eq!(h.text(), "hasło");
 }
@@ -191,11 +211,19 @@ fn dead_keys_type_through_the_keymap() {
         (winit::keyboard::Key::Character("o".into()), Some("ó")),
         (winit::keyboard::Key::Character("ą".into()), Some("ą")),
     ] {
-        let Some(k) = atrament_winit::keys::keystroke(&key, text, winit::keyboard::ModifiersState::empty()) else {
+        let Some(k) =
+            atrament_winit::keys::keystroke(&key, text, winit::keyboard::ModifiersState::empty())
+        else {
             assert_eq!(key_name(&key), None);
             continue;
         };
-        h.tw.simulate_input(&mut h.app, PlatformInput::KeyDown(KeyDownEvent { keystroke: k, is_repeat: false }));
+        h.tw.simulate_input(
+            &mut h.app,
+            PlatformInput::KeyDown(KeyDownEvent {
+                keystroke: k,
+                is_repeat: false,
+            }),
+        );
     }
     assert_eq!(h.text(), "óą");
 }

@@ -16,7 +16,10 @@ use atrament_winit::{HostOptions, run};
 
 fn arg(name: &str) -> Option<String> {
     let args: Vec<String> = std::env::args().collect();
-    args.iter().position(|a| a == name).and_then(|i| args.get(i + 1)).cloned()
+    args.iter()
+        .position(|a| a == name)
+        .and_then(|i| args.get(i + 1))
+        .cloned()
 }
 
 fn main() {
@@ -30,7 +33,9 @@ fn main() {
                 height: 800.0,
             },
             check: std::env::args().any(|a| a == "--check"),
-            run_for: arg("--run-for").and_then(|s| s.parse().ok()).map(Duration::from_secs_f64),
+            run_for: arg("--run-for")
+                .and_then(|s| s.parse().ok())
+                .map(Duration::from_secs_f64),
         },
         fonts,
         move |app| {

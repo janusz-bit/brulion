@@ -269,6 +269,8 @@ struct Face {
     key: String,
     metrics: FontMetrics,
     upem: i32,
+    /// A `COLR` table or colour bitmaps (colour emoji).
+    color: bool,
 }
 
 /// match()'s answers (the few families, weights and styles a UI asks for, each asked for every
@@ -424,6 +426,7 @@ impl FontCollection {
             let info = read_face_info(&font);
             let key = family_key(&info.family);
             let metrics = read_metrics(&font, upem as f32);
+            let color = crate::color::has_color_glyphs(&font);
             added.push(self.faces.len() as FaceId);
             self.faces.push(Face {
                 font,
@@ -431,6 +434,7 @@ impl FontCollection {
                 key,
                 metrics,
                 upem,
+                color,
             });
         }
         if !added.is_empty() {
@@ -616,6 +620,11 @@ impl FontCollection {
 
     pub fn units_per_em(&self, face: FaceId) -> i32 {
         self.face(face).map_or(0, |f| f.upem)
+    }
+
+    /// Whether the face has colour glyphs (colour emoji: `COLR`, `CBDT` or `sbix`).
+    pub fn has_color_glyphs(&self, face: FaceId) -> bool {
+        self.face(face).is_some_and(|f| f.color)
     }
 
     /// The face's font: for the shaper and the glyph rasterizer (outlines in font units, no

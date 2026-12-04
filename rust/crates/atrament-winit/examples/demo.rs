@@ -24,7 +24,16 @@ impl Render for Demo {
             .font_family("Brulion Inter")
             .text_size(15.0)
             .child(div().text_size(20.0).font_bold().child("Atrament na winit"))
-            .child(div().w(320.0).p(6.0).border(1.0).border_color(rgb(0xc8ccd4)).rounded(6.0).bg(rgb(0xffffff)).child(self.field.clone()))
+            .child(
+                div()
+                    .w(320.0)
+                    .p(6.0)
+                    .border(1.0)
+                    .border_color(rgb(0xc8ccd4))
+                    .rounded(6.0)
+                    .bg(rgb(0xffffff))
+                    .child(self.field.clone()),
+            )
             .child(
                 div()
                     .id("count")
@@ -46,7 +55,11 @@ impl Render for Demo {
 fn main() {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../assets/fonts");
     let mut fonts = FontCollection::new();
-    for f in ["ui/BrulionInter-Regular.ttf", "ui/BrulionInter-Bold.ttf", "BrulionEmoji.ttf"] {
+    for f in [
+        "ui/BrulionInter-Regular.ttf",
+        "ui/BrulionInter-Bold.ttf",
+        "BrulionEmoji.ttf",
+    ] {
         fonts.add_font_file(dir.join(f));
     }
     fonts.set_fallback_families(&["Brulion Emoji"]);
@@ -54,7 +67,10 @@ fn main() {
     let report = run(
         HostOptions {
             title: "Atrament — demo".into(),
-            size: Size { width: 480.0, height: 260.0 },
+            size: Size {
+                width: 480.0,
+                height: 260.0,
+            },
             check,
             run_for: None,
         },
@@ -62,7 +78,13 @@ fn main() {
         |app| {
             app.new_entity(|cx| Demo {
                 field: cx.new_entity(|cx| {
-                    TextInput::new(cx, TextInputOptions { placeholder: "Zażółć gęślą jaźń".into(), ..Default::default() })
+                    TextInput::new(
+                        cx,
+                        TextInputOptions {
+                            placeholder: "Zażółć gęślą jaźń".into(),
+                            ..Default::default()
+                        },
+                    )
                 }),
                 clicks: 0,
             })

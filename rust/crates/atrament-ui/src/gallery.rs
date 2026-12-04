@@ -126,7 +126,12 @@ fn heading(title: &str, subtitle: &str) -> Div {
                 .text_color(t.text)
                 .child(title.to_string()),
         )
-        .child(div().text_size(13.0).text_color(t.muted).child(subtitle.to_string()))
+        .child(
+            div()
+                .text_size(13.0)
+                .text_color(t.muted)
+                .child(subtitle.to_string()),
+        )
 }
 
 fn number(v: f64, decimals: usize) -> String {
@@ -152,7 +157,9 @@ pub struct Gallery {
 
 impl std::fmt::Debug for Gallery {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("Gallery").field("section", &self.section).finish()
+        f.debug_struct("Gallery")
+            .field("section", &self.section)
+            .finish()
     }
 }
 
@@ -234,10 +241,17 @@ impl Gallery {
                             .text_color(if selected { t.accent } else { t.faint })
                             .child(SECTION_ICONS[i]),
                     )
-                    .when(!compact, |d| d.child(div().font_medium().child(SECTIONS[i])))
+                    .when(!compact, |d| {
+                        d.child(div().font_medium().child(SECTIONS[i]))
+                    })
             })
             .collect();
-        let tabs = div().flex_col().gap(4.0).role(Role::TabList).aria_label("Sekcje").children(items);
+        let tabs = div()
+            .flex_col()
+            .gap(4.0)
+            .role(Role::TabList)
+            .aria_label("Sekcje")
+            .children(items);
         if compact {
             return div()
                 .w(48.0)
@@ -268,17 +282,21 @@ impl Gallery {
                     .px(8.0)
                     .pb(18.0)
                     .pt(4.0)
-                    .child(
-                        div()
-                            .size(30.0)
-                            .rounded(9.0)
-                            .background(Background::linear(135.0, t.accent, rgb(0xc58bff))),
-                    )
+                    .child(div().size(30.0).rounded(9.0).background(Background::linear(
+                        135.0,
+                        t.accent,
+                        rgb(0xc58bff),
+                    )))
                     .child(
                         div()
                             .flex_col()
                             .child(div().text_size(16.0).font_bold().child("Atrament"))
-                            .child(div().text_size(11.0).text_color(t.faint).child("Brulion UI · M0")),
+                            .child(
+                                div()
+                                    .text_size(11.0)
+                                    .text_color(t.faint)
+                                    .child("Brulion UI · M0"),
+                            ),
                     ),
             )
             .child(tabs)
@@ -337,7 +355,8 @@ przyciskami poniżej; tekst kształtuje HarfBuzz, a glify rysuje własny rastery
             color: Some(t.muted),
             ..Default::default()
         };
-        let rich = "Pogrubienie, link, błont ortograficzny, zakreślenie i skreślenie w jednym akapicie.";
+        let rich =
+            "Pogrubienie, link, błont ortograficzny, zakreślenie i skreślenie w jednym akapicie.";
         // The C++ gallery's UTF-16 ranges as the text's byte ranges.
         let utf16 = |a: usize, b: usize| {
             let byte = |u: usize| {
@@ -400,27 +419,38 @@ w środku, a na koniec\u{00a0}spotkanie z całym zespołem w czwartek\u{00a0}—
             })),
             ..Default::default()
         };
-        let checkbox = std::rc::Rc::new(|p: &InlineObjectPaint, w: &mut Window, _: &mut crate::app::App| {
-            let th = THEME;
-            let b = p.bounds;
-            w.paint_quad(b, Some(Background::solid(th.accent)), Edges::default(), TRANSPARENT, Corners::all(3.0));
-            w.paint_path(th.accent_text, |path| {
-                let s = b.width();
-                let at = |x: f32, y: f32| Point {
-                    x: b.left() + s * x,
-                    y: b.top() + s * y,
-                };
-                path.move_to(at(0.22, 0.52));
-                path.line_to(at(0.42, 0.72));
-                path.line_to(at(0.80, 0.30));
-                path.line_to(at(0.70, 0.20));
-                path.line_to(at(0.42, 0.52));
-                path.line_to(at(0.32, 0.42));
-                path.close();
-            });
-        });
+        let checkbox = std::rc::Rc::new(
+            |p: &InlineObjectPaint, w: &mut Window, _: &mut crate::app::App| {
+                let th = THEME;
+                let b = p.bounds;
+                w.paint_quad(
+                    b,
+                    Some(Background::solid(th.accent)),
+                    Edges::default(),
+                    TRANSPARENT,
+                    Corners::all(3.0),
+                );
+                w.paint_path(th.accent_text, |path| {
+                    let s = b.width();
+                    let at = |x: f32, y: f32| Point {
+                        x: b.left() + s * x,
+                        y: b.top() + s * y,
+                    };
+                    path.move_to(at(0.22, 0.52));
+                    path.line_to(at(0.42, 0.72));
+                    path.line_to(at(0.80, 0.30));
+                    path.line_to(at(0.70, 0.20));
+                    path.line_to(at(0.42, 0.52));
+                    path.line_to(at(0.32, 0.42));
+                    path.close();
+                });
+            },
+        );
         let column = self.column_width;
-        let (narrower, wider) = (width_button("− węziej", -40.0, cx), width_button("+ szerzej", 40.0, cx));
+        let (narrower, wider) = (
+            width_button("− węziej", -40.0, cx),
+            width_button("+ szerzej", 40.0, cx),
+        );
         div()
             .flex_col()
             .gap(20.0)
@@ -527,7 +557,12 @@ w środku, a na koniec\u{00a0}spotkanie z całym zespołem w czwartek\u{00a0}—
         };
         let scale = format!("{} %", self.text_scale as i32);
         card()
-            .child(div().text_size(12.0).text_color(t.faint).child("Ustawienia: przełącznik, wybór, suwak (controls.h)"))
+            .child(
+                div()
+                    .text_size(12.0)
+                    .text_color(t.faint)
+                    .child("Ustawienia: przełącznik, wybór, suwak (controls.h)"),
+            )
             .child(
                 switch_control(
                     "sync",
@@ -557,7 +592,11 @@ w środku, a na koniec\u{00a0}spotkanie z całym zespołem w czwartek\u{00a0}—
                 )
                 .track_focus(&self.choice_focus),
             )
-            .child(div().text_color(t.muted).child(format!("Rozmiar tekstu: {scale}")))
+            .child(
+                div()
+                    .text_color(t.muted)
+                    .child(format!("Rozmiar tekstu: {scale}")),
+            )
             .child(
                 slider(
                     "scale",
@@ -596,7 +635,15 @@ w środku, a na koniec\u{00a0}spotkanie z całym zespołem w czwartek\u{00a0}—
                 .role(Role::Button)
                 .child(label.to_string())
         };
-        let tags = ["#praca", "#dom", "#pomysły", "#zdrowie", "#książki", "#podróże", "#kod"];
+        let tags = [
+            "#praca",
+            "#dom",
+            "#pomysły",
+            "#zdrowie",
+            "#książki",
+            "#podróże",
+            "#kod",
+        ];
         let chips: Vec<Div> = tags
             .iter()
             .enumerate()
@@ -625,7 +672,10 @@ w środku, a na koniec\u{00a0}spotkanie z całym zespołem w czwartek\u{00a0}—
         div()
             .flex_col()
             .gap(20.0)
-            .child(heading("Kontrolki", "Najechanie, naciśnięcie, fokus i klawiatura — bez QML"))
+            .child(heading(
+                "Kontrolki",
+                "Najechanie, naciśnięcie, fokus i klawiatura — bez QML",
+            ))
             .child(settings)
             .child(
                 card()
@@ -634,35 +684,69 @@ w środku, a na koniec\u{00a0}spotkanie z całym zespołem w czwartek\u{00a0}—
                             .flex_row()
                             .gap(10.0)
                             .flex_wrap()
-                            .child(button("primary", "Zapisz", t.accent, t.accent_text, t.accent_hover).on_click(
-                                cx.listener(|g: &mut Gallery, _: &ClickEvent, _, cx| {
-                                    g.counter += 1;
-                                    cx.notify();
-                                }),
+                            .child(
+                                button(
+                                    "primary",
+                                    "Zapisz",
+                                    t.accent,
+                                    t.accent_text,
+                                    t.accent_hover,
+                                )
+                                .on_click(cx.listener(
+                                    |g: &mut Gallery, _: &ClickEvent, _, cx| {
+                                        g.counter += 1;
+                                        cx.notify();
+                                    },
+                                )),
+                            )
+                            .child(
+                                button("secondary", "Anuluj", t.raised, t.text, t.hover)
+                                    .border(1.0)
+                                    .border_color(t.border),
+                            )
+                            .child(button(
+                                "danger",
+                                "Usuń",
+                                rgba(0xf0716b26),
+                                t.danger,
+                                rgba(0xf0716b40),
                             ))
-                            .child(button("secondary", "Anuluj", t.raised, t.text, t.hover).border(1.0).border_color(t.border))
-                            .child(button("danger", "Usuń", rgba(0xf0716b26), t.danger, rgba(0xf0716b40)))
                             .child(
                                 button(
                                     "like",
                                     "❤ Lubię",
-                                    if self.liked { rgba(0xf0716b33) } else { t.raised },
+                                    if self.liked {
+                                        rgba(0xf0716b33)
+                                    } else {
+                                        t.raised
+                                    },
                                     if self.liked { t.danger } else { t.text },
                                     t.hover,
                                 )
                                 .checked(self.liked)
                                 .aria_label("Lubię")
-                                .on_click(cx.listener(|g: &mut Gallery, _: &ClickEvent, _, cx| {
-                                    g.liked = !g.liked;
-                                    cx.notify();
-                                })),
+                                .on_click(cx.listener(
+                                    |g: &mut Gallery, _: &ClickEvent, _, cx| {
+                                        g.liked = !g.liked;
+                                        cx.notify();
+                                    },
+                                )),
                             ),
                     )
-                    .child(div().text_color(t.muted).child(format!("Zapisano {} razy", self.counter))),
+                    .child(
+                        div()
+                            .text_color(t.muted)
+                            .child(format!("Zapisano {} razy", self.counter)),
+                    ),
             )
             .child(
                 card()
-                    .child(div().text_size(12.0).text_color(t.faint).child("Fokus i klawisze: kliknij pole, potem Enter lub spacja"))
+                    .child(
+                        div()
+                            .text_size(12.0)
+                            .text_color(t.faint)
+                            .child("Fokus i klawisze: kliknij pole, potem Enter lub spacja"),
+                    )
                     .child(
                         div()
                             .id("focusable")
@@ -680,12 +764,21 @@ w środku, a na koniec\u{00a0}spotkanie z całym zespołem w czwartek\u{00a0}—
                                     cx.notify();
                                 }
                             }))
-                            .child(if focused { "Ma fokus — Enter dodaje" } else { "Bez fokusu" }),
+                            .child(if focused {
+                                "Ma fokus — Enter dodaje"
+                            } else {
+                                "Bez fokusu"
+                            }),
                     ),
             )
             .child(
                 card()
-                    .child(div().text_size(12.0).text_color(t.faint).child("Pola tekstowe (IME, schowek, cofanie)"))
+                    .child(
+                        div()
+                            .text_size(12.0)
+                            .text_color(t.faint)
+                            .child("Pola tekstowe (IME, schowek, cofanie)"),
+                    )
                     .child(
                         div()
                             .px(12.0)
@@ -710,7 +803,12 @@ w środku, a na koniec\u{00a0}spotkanie z całym zespołem w czwartek\u{00a0}—
             )
             .child(
                 card()
-                    .child(div().text_size(12.0).text_color(t.faint).child("Etykiety (zawijanie flex-wrap)"))
+                    .child(
+                        div()
+                            .text_size(12.0)
+                            .text_color(t.faint)
+                            .child("Etykiety (zawijanie flex-wrap)"),
+                    )
                     .child(div().flex_row().flex_wrap().gap(8.0).children(chips)),
             )
             .child(
@@ -728,8 +826,19 @@ w środku, a na koniec\u{00a0}spotkanie z całym zespołem w czwartek\u{00a0}—
                             .p(18.0)
                             .flex_col()
                             .justify_end()
-                            .child(div().text_size(18.0).font_bold().text_color(WHITE).child("Gradient"))
-                            .child(div().text_size(12.0).text_color(rgba(0xffffffcc)).child("135° · cień lg")),
+                            .child(
+                                div()
+                                    .text_size(18.0)
+                                    .font_bold()
+                                    .text_color(WHITE)
+                                    .child("Gradient"),
+                            )
+                            .child(
+                                div()
+                                    .text_size(12.0)
+                                    .text_color(rgba(0xffffffcc))
+                                    .child("135° · cień lg"),
+                            ),
                     )
                     .child(
                         div()
@@ -747,14 +856,23 @@ w środku, a na koniec\u{00a0}spotkanie z całym zespołem w czwartek\u{00a0}—
                                 div()
                                     .size(56.0)
                                     .rounded_full()
-                                    .background(Background::linear(200.0, t.success, rgb(0x3aa0ff))),
+                                    .background(Background::linear(
+                                        200.0,
+                                        t.success,
+                                        rgb(0x3aa0ff),
+                                    )),
                             )
                             .child(
                                 div()
                                     .flex_col()
                                     .gap(2.0)
                                     .child(div().font_semibold().child("Janek Brulion"))
-                                    .child(div().text_size(12.0).text_color(t.muted).child("zalogowany · 3 urządzenia")),
+                                    .child(
+                                        div()
+                                            .text_size(12.0)
+                                            .text_color(t.muted)
+                                            .child("zalogowany · 3 urządzenia"),
+                                    ),
                             ),
                     ),
             )
@@ -768,7 +886,10 @@ w środku, a na koniec\u{00a0}spotkanie z całym zespołem w czwartek\u{00a0}—
             .flex_col()
             .gap(20.0)
             .h(620.0)
-            .child(heading("Długa lista", "100 000 wierszy — w klatce istnieją tylko widoczne"))
+            .child(heading(
+                "Długa lista",
+                "100 000 wierszy — w klatce istnieją tylko widoczne",
+            ))
             .child(
                 uniform_list("rows", 100_000, move |i, _, _| {
                     let th = THEME;
@@ -804,13 +925,23 @@ w środku, a na koniec\u{00a0}spotkanie z całym zespołem w czwartek\u{00a0}—
                         })
                         .child(marker)
                         .child(
-                            div().flex_1().min_w_0().whitespace_nowrap().overflow_hidden().child(format!(
-                                "{}{} — jutro o 9 zadzwonić do Łucji w sprawie żółwia",
-                                if task { "Zadanie " } else { "Notatka " },
-                                i + 1
-                            )),
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .whitespace_nowrap()
+                                .overflow_hidden()
+                                .child(format!(
+                                    "{}{} — jutro o 9 zadzwonić do Łucji w sprawie żółwia",
+                                    if task { "Zadanie " } else { "Notatka " },
+                                    i + 1
+                                )),
                         )
-                        .child(div().text_size(12.0).text_color(th.faint).child(format!("{} lis", i % 28 + 1)))
+                        .child(
+                            div()
+                                .text_size(12.0)
+                                .text_color(th.faint)
+                                .child(format!("{} lis", i % 28 + 1)),
+                        )
                         .into_any()
                 })
                 .item_height(40.0)
@@ -941,7 +1072,10 @@ z antyaliasingiem pokrycia — tym samym kodem, którym rasteryzujemy glify.",
             .child(format!("{} prymitywów", s.primitives))
             .child(format!("{} węzłów układu", s.layout_nodes))
             .child(format!("budowa {} ms", number(s.build_micros / 1000.0, 2)))
-            .child(format!("raster {} ms", number(s.present_micros / 1000.0, 2)))
+            .child(format!(
+                "raster {} ms",
+                number(s.present_micros / 1000.0, 2)
+            ))
     }
 }
 

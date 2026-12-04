@@ -1987,7 +1987,14 @@ impl Window {
                             layout.caret_x(a, CaretAffinity::Downstream),
                             layout.caret_x(b, CaretAffinity::Upstream),
                         );
-                        segments.push((r.style_index, p.min(q), p.max(q), r.face, r.font_size, r.baseline_shift));
+                        segments.push((
+                            r.style_index,
+                            p.min(q),
+                            p.max(q),
+                            r.face,
+                            r.font_size,
+                            r.baseline_shift,
+                        ));
                     }
                 }
             }

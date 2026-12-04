@@ -115,11 +115,22 @@ mod tests {
         assert_eq!((k.key.as_str(), k.key_char.as_str()), ("a", "A"));
         assert!(k.modifiers.shift);
         let k = keystroke(&ch("s"), Some("s"), ModifiersState::CONTROL).unwrap();
-        assert_eq!((k.to_string().as_str(), k.key_char.as_str()), ("ctrl-s", ""));
+        assert_eq!(
+            (k.to_string().as_str(), k.key_char.as_str()),
+            ("ctrl-s", "")
+        );
         let k = keystroke(&Key::Named(NamedKey::Space), Some(" "), none).unwrap();
         assert_eq!(k.key_char, " ");
-        assert_eq!(keystroke(&Key::Named(NamedKey::Shift), None, ModifiersState::SHIFT), None);
-        assert_eq!(keystroke(&Key::Named(NamedKey::F5), None, none).unwrap().key, "f5");
+        assert_eq!(
+            keystroke(&Key::Named(NamedKey::Shift), None, ModifiersState::SHIFT),
+            None
+        );
+        assert_eq!(
+            keystroke(&Key::Named(NamedKey::F5), None, none)
+                .unwrap()
+                .key,
+            "f5"
+        );
     }
 
     #[test]
