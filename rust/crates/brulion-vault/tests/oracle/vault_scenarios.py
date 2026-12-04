@@ -4,7 +4,7 @@
 Writes one scenario per line (the hex of its operations' UTF-8, operations joined by U+001E, fields
 by U+001F) to stdout; run them through the C++ oracle and keep "<scenario>\t<answer>" lines:
 
-    python3 -I vault_scenarios.py 1500 > /tmp/in.txt
+    python3 -I vault_scenarios.py 3000 > /tmp/in.txt
     TZ=UTC ./vault-oracle < /tmp/in.txt > /tmp/out.txt
     paste /tmp/in.txt /tmp/out.txt | gzip -9n > ../qt_vault_scenarios.txt.gz
 """
