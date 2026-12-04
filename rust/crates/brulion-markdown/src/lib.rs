@@ -47,9 +47,7 @@ pub mod inlineexpr;
 pub mod inlines;
 pub mod journal;
 pub mod lines;
-pub mod lines;
 pub mod macros;
-pub mod math;
 pub mod math;
 pub mod mathrender;
 pub mod pagelook;
@@ -84,8 +82,6 @@ pub use inlines::{
 pub use journal::{journal_date_from_link_target, journal_date_from_path, journal_path_for_date};
 pub use lines::mask_inline_code;
 pub use math::{MathSpan, find_math_spans};
-pub use math::{MathSpan, find_math_spans};
-pub use math::{MathSpan, find_math_spans};
 pub use mathrender::render_math;
 pub use pagelook::{
     PageCover, PageCoverKind, PageIcon, PageIconKind, PageLook, cover_position_value,
@@ -104,16 +100,11 @@ pub use tokens::{
     reminder_chip_label, standalone_block_id, strip_tokens,
 };
 pub mod renderedtext;
-pub mod tasks;
 pub mod templates;
-pub mod types;
-pub mod value;
 
 pub use highlight::*;
 pub use macros::*;
-pub use math::{MathSpan, find_math_spans};
 pub use renderedtext::*;
-pub use tasks::*;
 pub use templates::*;
 pub use types::*;
 pub use value::{Value, qt_number};
