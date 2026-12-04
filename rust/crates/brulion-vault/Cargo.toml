@@ -13,6 +13,7 @@ publish.workspace = true
 std-fs = []
 
 [dependencies]
+brulion-dates = { workspace = true }
 brulion-fsrsfit = { workspace = true }
 brulion-markdown = { workspace = true }
 brulion-periodic = { workspace = true }
