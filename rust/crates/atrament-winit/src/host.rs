@@ -126,6 +126,8 @@ type Report = Rc<RefCell<Option<Result<String, String>>>>;
 /// A winit window as Atrament's platform window.
 struct HostWindow {
     os: Arc<OsWindow>,
+    /// (winit cannot read a title back on X11 or Wayland.)
+    title: String,
     gpu: Gpu,
     adapter: Rc<RefCell<Option<accesskit_winit::Adapter>>>,
     check: Option<Report>,
@@ -231,6 +233,7 @@ impl PlatformWindow for HostWindow {
         }
     }
     fn set_title(&mut self, title: &str) {
+        self.title = title.to_string();
         self.os.set_title(title);
     }
     fn appearance(&self) -> Appearance {
@@ -241,8 +244,9 @@ impl PlatformWindow for HostWindow {
     }
     fn accessibility_changed(&mut self, _events: &[AccessibilityEvent], tree: &AccessibilityTree) {
         let scale = self.os.scale_factor() as f32;
+        let title = &self.title;
         if let Some(adapter) = self.adapter.borrow_mut().as_mut() {
-            adapter.update_if_active(|| atrament_ui::accesskit_bridge::tree_update(tree, scale));
+            adapter.update_if_active(|| atrament_ui::accesskit_bridge::tree_update(tree, scale, title));
         }
     }
 }
@@ -329,6 +333,7 @@ impl Host {
         let renderer = GpuRenderer::new(&context, format);
         let window = HostWindow {
             os: os.clone(),
+            title: self.options.title.clone(),
             gpu: Gpu {
                 surface,
                 config,
@@ -440,6 +445,9 @@ impl ApplicationHandler<UserEvent> for Host {
         let Some(aid) = self.shared(e.window_id).map(|s| s.id) else {
             return;
         };
+        if std::env::var_os("ATRAMENT_DEBUG").is_some() {
+            eprintln!("accesskit: {:?}", e.window_event);
+        }
         match e.window_event {
             accesskit_winit::WindowEvent::InitialTreeRequested => {
                 self.app.update_window(aid, |w, _| w.set_accessibility_enabled(true));

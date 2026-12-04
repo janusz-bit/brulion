@@ -124,8 +124,9 @@ fn offset_of(n: &AccessibilityNode, layout: &TextLayout, p: &accesskit::TextPosi
 }
 
 /// The tree as AccessKit's update: the whole tree (AccessKit keeps what did not change), bounds in
-/// device pixels (`scale`), the focus on the focused node (else the root).
-pub fn tree_update(tree: &AccessibilityTree, scale: f32) -> accesskit::TreeUpdate {
+/// device pixels (`scale`), the focus on the focused node (else the root); `window_name` names the
+/// root (the window's title) when it has no name of its own.
+pub fn tree_update(tree: &AccessibilityTree, scale: f32, window_name: &str) -> accesskit::TreeUpdate {
     let id = |n: &AccessibilityNode| accesskit::NodeId(n.id);
     let root = tree.root().map_or(accesskit::NodeId(1), id);
     let mut nodes = Vec::with_capacity(tree.len());
@@ -134,6 +135,8 @@ pub fn tree_update(tree: &AccessibilityTree, scale: f32) -> accesskit::TreeUpdat
         let mut node = accesskit::Node::new(role(n.role));
         if !n.name.is_empty() {
             node.set_label(n.name.as_str());
+        } else if n.role == Role::Window && !window_name.is_empty() {
+            node.set_label(window_name);
         }
         if !n.description.is_empty() {
             node.set_description(n.description.as_str());
@@ -142,6 +145,9 @@ pub fn tree_update(tree: &AccessibilityTree, scale: f32) -> accesskit::TreeUpdat
             node.set_value(n.value_text.as_str());
         } else if !n.value.is_empty() {
             node.set_value(n.value.as_str());
+        } else if n.role == Role::Text && !n.name.is_empty() {
+            // Static text's words are its value to AccessKit (its name on AT-SPI, UIA).
+            node.set_value(n.name.as_str());
         }
         node.set_bounds(rect(n.bounds, scale));
         let mut children: Vec<accesskit::NodeId> = n.children.iter().map(|&c| id(&tree.nodes()[c])).collect();
@@ -259,7 +265,11 @@ pub fn tree_update(tree: &AccessibilityTree, scale: f32) -> accesskit::TreeUpdat
     nodes.extend(runs);
     accesskit::TreeUpdate {
         nodes,
-        tree: Some(accesskit::TreeInfo::new(root)),
+        tree: Some(accesskit::TreeInfo {
+            toolkit_name: Some("Atrament".into()),
+            toolkit_version: Some(env!("CARGO_PKG_VERSION").into()),
+            ..accesskit::TreeInfo::new(root)
+        }),
         tree_id: accesskit::TreeId::ROOT,
         focus: tree.focused().map_or(root, id),
     }
