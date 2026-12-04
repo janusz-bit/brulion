@@ -93,6 +93,20 @@ fn from_release_qt_specifics() {
         "1.2.3"
     );
     assert_eq!(version_from_release(br#"{"tag_name":"v1.2.3"} x"#), "");
+    // Qt reads a lone surrogate escape elsewhere in the answer, a byte order mark before it, and
+    // keeps the last of a key written twice.
+    assert_eq!(
+        version_from_release(br#"{"tag_name":"v1.2.3","name":"\ud800"}"#),
+        "1.2.3"
+    );
+    assert_eq!(
+        version_from_release(b"\xef\xbb\xbf{\"tag_name\":\"v1.2.3\"}"),
+        "1.2.3"
+    );
+    assert_eq!(
+        version_from_release(br#"{"tag_name":"v1.2.3","tag_name":"v2.0.0"}"#),
+        "2.0.0"
+    );
 }
 
 #[test]

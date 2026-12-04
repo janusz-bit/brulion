@@ -22,11 +22,9 @@
 //!
 //! * `\d` in the version's pattern was PCRE2's ASCII digit: Arabic-Indic digits are no version.
 //! * `QVersionNumber::toString()` drops leading zeros ("v01.02.003" → "1.2.3").
-//! * `QJsonValue::toBool()` is true only for JSON `true`, `toString()` empty for anything but a
+//! * The answer is read by `brulion-qtjson`, as `QJsonDocument::fromJson()` reads it;
+//!   `QJsonValue::toBool()` is true only for JSON `true`, `toString()` empty for anything but a
 //!   string; a document that is not an object names no version.
-//!
-//! Known difference: `serde_json` refuses a document with a lone surrogate escape (`"\ud800"`),
-//! which `QJsonDocument` reads; such an answer names no version here.
 
 #![forbid(unsafe_code)]
 
@@ -80,23 +78,14 @@ pub fn is_newer_version(candidate: &str, current: &str) -> bool {
 /// The version in GitHub's answer about a release; "" when the answer is malformed, the release
 /// is a draft or a pre-release, or its tag is no plain version.
 pub fn version_from_release(json: &[u8]) -> String {
-    let Ok(serde_json::Value::Object(release)) = serde_json::from_slice::<serde_json::Value>(json)
-    else {
+    let Ok(release) = brulion_qtjson::parse(json) else {
         return String::new();
     };
-    let flag = |key: &str| {
-        release
-            .get(key)
-            .and_then(serde_json::Value::as_bool)
-            .unwrap_or(false)
-    };
-    if flag("draft") || flag("prerelease") {
+    if !release.is_object() || release.get("draft").to_bool() || release.get("prerelease").to_bool()
+    {
         return String::new();
     }
-    release
-        .get("tag_name")
-        .and_then(serde_json::Value::as_str)
-        .map_or_else(String::new, normalized_version)
+    normalized_version(&release.get("tag_name").to_qstring())
 }
 
 /// What the host sends for a check: a GET of `url` with these headers, no cookies loaded or saved,
