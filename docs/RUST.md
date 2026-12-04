@@ -349,9 +349,9 @@ updates diffed per frame (`accesskit_bridge.rs`: roles, names, values, text runs
 selection of fields; actions back as clicks, focus and selection). AccessKit is the one adapter for
 AT-SPI, UIA and NSAccessibility, so the C++'s own AT-SPI bridge is not ported. The IME is tested
 by streams of winit `Ime` events (`tests/ime.rs`: Polish composition, a preedit replaced, a
-commit over a selection, the cursor area). Headless weston cannot drive it: weston implements
-`zwp_text_input_v1` while winit speaks `text-input-v3`, and its headless backend has no seat —
-so a compositor-level test waits for a compositor that has both (next wave, with the phones).
+commit over a selection, the cursor area), and through a real compositor by `tests/sway.rs`
+(`check-ime.sh`): a headless sway (wlroots has `text-input-v3`, `input-method-v2` and a seat;
+weston has `text-input-v1` and, headless, no seat) and the test as the seat's input method.
 The clipboard and the primary selection in this host are the system's (`src/clipboard.rs`:
 smithay-clipboard on Wayland, x11-clipboard on X11; the app's memory only with no display), and
 `check-services.sh` checks both ways on X11 (xclip) and on a headless sway (wl-clipboard).
@@ -428,11 +428,41 @@ top-down slots), not in the work.
 | `atrament-ui` | `ui/`: the App and its entities (notify, events, observers, timers, subscriptions), views, the Window (frames, hitboxes, element state, focus handles and traversal, actions and keymaps in key contexts, the input handler, touch gestures and flings, drag and drop, scroll frames, the semantic tree and its diff), `div` (styles, listeners, tooltips, scroll bars), text (spans, links, inline objects), `uniform_list` and measured `list()` with anchors, edge scrolling, `anchored` overlays, `TextInput` (editing, selection, undo grouping, clipboard and primary selection, passwords, the input method), the gallery's controls (switch, check box, segmented choice, slider, title bar, window edges, spinner), the AccessKit tree update, the gallery | 124 (ui 37, list 14, touch 17, scroll bars 10, drag 9, text input 23, controls 10, the gallery 1, 3 inside): the gallery's four sections against the C++ gallery's frames at 1280×800, largest difference 0 (the statistics footer left out) |
 | `atrament-winit` | the desktop host on winit 0.30 and wgpu: the event loop, keys (dead keys, compose, AltGr), the input method (`Ime` → `InputHandler`), AccessKit through `accesskit_winit` 0.34; the gallery and a demo as examples | 9 (IME streams, keystrokes); `check-window.sh` presents the gallery on X11 (Xvfb) and Wayland (headless weston), GPU against CPU largest difference 1; `check-atspi.sh` reads its tree over AT-SPI with pyatspi on a private bus, clicks "Zapisz" and focuses "Szukaj" through it |
 
-Not yet: Windows, Android and the web (the next wave: Phase 8's gate), the platform services
-(share, open URL, pickers) in the winit host, an input method through a
-real compositor (weston has no `text-input-v3`), `Img` and the C++'s accessibility, inline-object,
-alignment and platform-service test files beyond what the ported cases cover. Layout compute alone
-is 7 % over the C++ in cycles (a frame, build and compute, is faster: "The two benchmarks").
+Layout compute alone is 7 % over the C++ in cycles (a frame, build and compute, is faster: "The two
+benchmarks"). Every C++ Atrament test function against its Rust counterpart, or why it has none:
+[ATRAMENT-RS-TESTS.md](ATRAMENT-RS-TESTS.md).
+
+#### Phase 8's wave 3: the platforms (2026-12-04, branch `t3/atrament-rs-platforms`)
+
+The winit host (`atrament-winit`) runs on Linux, the web, Windows and Android; each is checked
+by a script that never touches anyone's screen or phone.
+
+| Platform | What | Checked by |
+|---|---|---|
+| Linux (Wayland, X11) | the system clipboard and primary selection (smithay-clipboard on winit's own `wl_display`, x11-clipboard); decorations — on Wayland the app's own title bar and edges when the compositor offers no `zxdg_decoration_manager_v1` (GNOME, weston), moves and resizes through winit; xdg-open for a URL (`atrament-freedesktop`, a detached child reaped by a thread); the portal's appearance and GNOME's button layout over zbus; `CursorStyle::None` hides the pointer; pictures decoded by `atrament-image` | `check-window.sh` (the gallery GPU against CPU on Xvfb and weston, largest difference 1), `check-services.sh` (copy and paste and the primary selection both ways with xclip on Xvfb and wl-clipboard on a headless sway, xdg-open, the decoder, the decorations on sway and weston), `check-ime.sh` (`tests/sway.rs`: an input-method-v2 composes and commits Polish into the field), `check-atspi.sh` |
+| The web (wasm32) | winit's web backend (`spawn_app`), wgpu on WebGPU or else WebGL2 (`?renderer=webgl2`), the device asked for without blocking; a hidden textarea while an element takes text (winit's web backend has none): its keys as keystrokes, its `input` and composition events as edits of the field through a mirror of the text around the caret (`webinput.rs`, the pure part of `web/webinput.cpp`), `paste` events, copies to the async Clipboard API, the page's media queries as the appearance | `web/check-web.sh` in headless Chromium: the four sections on WebGPU (SwiftShader's Vulkan) and WebGL2 against the C++ gallery's frames — largest difference 2, no pixel over 2; a click focusing the field, keys, `insertText`, an IME composition and its commit, Backspace and a paste; `tests/webinput.rs` (12) natively |
+| Windows | the clipboard (clipboard-win), ShellExecuteW for a URL (a file: URL as its path), the appearance from the registry and SystemParametersInfo, the double-click time (`windows.rs`; the pure parts in `winpure.rs`, `tests/windows.rs`); AccessKit's UIA adapter and winit's IMM32 input method build | `check-windows.sh`: cross-built for `x86_64-pc-windows-gnu` (mingw-w64 from Nix) and run under Wine — the framework's tests (471), the gallery on Vulkan (winevulkan on lavapipe) and on D3D12 (vkd3d) GPU against CPU largest difference 1, the clipboard round trip; `.github/workflows/atrament-rs-windows.yml` does the same with MSVC (by hand) |
+| Android | winit's NativeActivity backend (android-activity, no Java), wgpu on Vulkan or GLES, the surface dropped on `suspended` and made again on `resumed`; the APK built without Gradle (`android/build-apk.sh`: the NDK r27c's clang, aapt2, zipalign, apksigner) | `android/check-emulator.sh` on a headless emulator (API 36, a private AVD and port): the first frame on Vulkan (SwiftShader) at 1080×2400, scale 2.625, GPU against CPU largest difference 2; a drawn gallery, a tap changing the section, no crash. The APK (x86_64) is 4.1 MB |
+
+The pictures decoder (`atrament-image`) is PNG, JPEG and WebP in safe Rust for every platform (the
+C++ took the system's libraries): PNG and WebP decode exactly as libpng and libwebp do, JPEG within
+2 levels of libjpeg-turbo (`tests/decode.rs`, references from Pillow through those libraries).
+The platform's services the app asks for (`Platform::image_decoder`, `pick_files`,
+`open_media`, `probe_media`) answer later through `Answer<T>` (the app's task, posted) and wake
+the app through `Waker`s (a player's callbacks: none once the waker is gone). A COLR glyph's
+foreground is the text's colour (its tile keyed by the colour only when it uses it).
+
+Left for wave 4: on Android, AccessKit (`accesskit_winit`'s adapter needs GameActivity's view, so
+the NativeActivity build has none; the GameActivity build needs its Java library in the APK) and
+the input method (winit 0.30's Android backend gives keys only: no composition, no Gboard), the
+clipboard, a URL and the share sheet (JNI); on the web, accessibility (no AccessKit adapter for the
+browser: the C++'s hidden DOM mirror, `web/webaccessibility.cpp`, to port), a file picker and
+decoding through `createImageBitmap`; winit 0.30 sends an input method no surrounding text and
+drops `delete_surrounding_text` (an autocorrection inserts instead of replacing; pinned by
+`tests/sway.rs`); drag and drop between applications (winit has file drops only); the share sheet
+and pickers on the desktop (the portal's FileChooser); a CPU-only fallback where no GPU adapter
+exists; Windows' input method and UIA checked on Windows itself (Wine has neither), and an MSVC run
+of the workflow.
 
 ### Phase 9 — the interface on `atrament-rs`, Qt out
 

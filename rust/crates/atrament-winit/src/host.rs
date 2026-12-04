@@ -53,9 +53,15 @@ pub struct HostOptions {
     pub check: bool,
     /// Keeps running this long, then exits (a test that reads the window from outside: AT-SPI).
     pub run_for: Option<Duration>,
+    /// The check's report written here (the first frame's GPU against CPU) while the app keeps
+    /// running: Android's, where nobody reads a phone's standard output.
+    pub report_to: Option<std::path::PathBuf>,
     /// Who draws the window's frame: None asks the system (on Wayland, whether the compositor
     /// offers server-side decorations; elsewhere the system's).
     pub decorations: Option<Decorations>,
+    /// Android: the activity the app runs in (android_main's argument).
+    #[cfg(target_os = "android")]
+    pub android_app: Option<winit::platform::android::activity::AndroidApp>,
 }
 
 impl Default for HostOptions {
@@ -68,7 +74,10 @@ impl Default for HostOptions {
             },
             check: false,
             run_for: None,
+            report_to: None,
             decorations: None,
+            #[cfg(target_os = "android")]
+            android_app: None,
         }
     }
 }
@@ -354,6 +363,8 @@ impl PlatformWindow for HostWindow {
 struct Shared {
     id: AWindowId,
     os: Arc<OsWindow>,
+    /// The window's GPU (dropped while the app is suspended: Android takes the surface away).
+    gpu: Rc<RefCell<Option<Gpu>>>,
     adapter: Rc<RefCell<Option<accesskit_winit::Adapter>>>,
     mouse: Point,
     pressed: Option<AButton>,
@@ -368,6 +379,7 @@ type Build = Box<dyn FnOnce(&mut App) -> AnyView>;
 struct Host {
     app: App,
     platform: Rc<WinitPlatform>,
+    #[cfg_attr(target_os = "android", allow(dead_code))]
     proxy: EventLoopProxy<UserEvent>,
     build: Option<Build>,
     options: HostOptions,
@@ -442,10 +454,17 @@ impl Host {
             });
         }
         self.platform.clipboards.attach(&os);
-        // AccessKit's adapter before the window is shown (accesskit_winit's rule).
-        let adapter =
-            accesskit_winit::Adapter::with_event_loop_proxy(event_loop, &os, self.proxy.clone());
-        let adapter = Rc::new(RefCell::new(Some(adapter)));
+        // AccessKit's adapter before the window is shown (accesskit_winit's rule). (On Android it
+        // needs GameActivity's view; the NativeActivity build has none.)
+        #[cfg(not(target_os = "android"))]
+        let adapter = Some(accesskit_winit::Adapter::with_event_loop_proxy(
+            event_loop,
+            &os,
+            self.proxy.clone(),
+        ));
+        #[cfg(target_os = "android")]
+        let adapter: Option<accesskit_winit::Adapter> = None;
+        let adapter = Rc::new(RefCell::new(adapter));
         os.set_visible(true);
         let gpu: Rc<RefCell<Option<Gpu>>> = Rc::default();
         let ready = make_gpu(os.clone());
@@ -470,12 +489,14 @@ impl Host {
                 os.request_redraw();
             });
         }
+        let window_gpu = gpu.clone();
         let window = HostWindow {
             os: os.clone(),
             title: self.options.title.clone(),
             gpu,
             adapter: adapter.clone(),
-            check: self.options.check.then(|| self.report.clone()),
+            check: (self.options.check || self.options.report_to.is_some())
+                .then(|| self.report.clone()),
             cursor: CursorStyle::Arrow,
             decorations,
             desktop: self.desktop.clone(),
@@ -486,6 +507,7 @@ impl Host {
             Shared {
                 id,
                 os: os.clone(),
+                gpu: window_gpu,
                 adapter,
                 mouse: pt(-1e9, -1e9),
                 pressed: None,
@@ -727,6 +749,24 @@ impl ApplicationHandler<UserEvent> for Host {
         if let Some(build) = self.build.take() {
             let root = build(&mut self.app);
             self.open(event_loop, root);
+            return;
+        }
+        // Back from the background (Android): a new surface for each window.
+        #[cfg(not(target_arch = "wasm32"))]
+        for (_, s) in &self.windows {
+            if s.gpu.borrow().is_none() {
+                *s.gpu.borrow_mut() = pollster::block_on(make_gpu(s.os.clone()));
+                s.os.request_redraw();
+            }
+        }
+    }
+
+    fn suspended(&mut self, _: &ActiveEventLoop) {
+        // Android takes the windows' surfaces away until the app is resumed.
+        if cfg!(target_os = "android") {
+            for (_, s) in &self.windows {
+                s.gpu.borrow_mut().take();
+            }
         }
     }
 
@@ -809,6 +849,16 @@ impl ApplicationHandler<UserEvent> for Host {
             WindowEvent::RedrawRequested => {
                 self.app.draw_window(aid);
                 self.update_ime(id);
+                if self.options.report_to.is_some() && self.report.borrow().is_some() {
+                    let line = match &*self.report.borrow() {
+                        Some(Ok(l)) => format!("ok {l}\n"),
+                        Some(Err(l)) => format!("FAIL {l}\n"),
+                        None => String::new(),
+                    };
+                    if let Some(path) = self.options.report_to.take() {
+                        let _ = std::fs::write(&path, line);
+                    }
+                }
                 if self.options.check && self.report.borrow().is_some() {
                     event_loop.exit();
                 }
@@ -1143,7 +1193,16 @@ pub fn run(
     fonts: FontCollection,
     build: impl FnOnce(&mut App) -> AnyView + 'static,
 ) -> Option<Result<String, String>> {
-    let event_loop = EventLoop::<UserEvent>::with_user_event()
+    #[cfg_attr(not(target_os = "android"), allow(unused_mut))]
+    let mut builder = EventLoop::<UserEvent>::with_user_event();
+    #[cfg(target_os = "android")]
+    {
+        use winit::platform::android::EventLoopBuilderExtAndroid;
+        if let Some(app) = options.android_app.clone() {
+            builder.with_android_app(app);
+        }
+    }
+    let event_loop = builder
         .build()
         .expect("an event loop (a Wayland or X11 session)");
     let proxy = event_loop.create_proxy();

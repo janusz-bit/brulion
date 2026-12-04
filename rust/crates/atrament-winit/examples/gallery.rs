@@ -68,48 +68,15 @@ fn arg(name: &str) -> Option<String> {
         .cloned()
 }
 
-/// The gallery's fonts in the page itself (the web has no folder to read): the same files in the
-/// order `gallery_fonts` reads them.
 #[cfg(target_arch = "wasm32")]
-fn web_fonts() -> atrament_text::FontCollection {
-    macro_rules! font {
-        ($f:literal) => {
-            include_bytes!(concat!(
-                env!("CARGO_MANIFEST_DIR"),
-                "/../../../assets/fonts/",
-                $f
-            )) as &'static [u8]
-        };
-    }
-    let files: [&'static [u8]; 14] = [
-        font!("ui/BrulionInter-Bold.ttf"),
-        font!("ui/BrulionInter-BoldItalic.ttf"),
-        font!("ui/BrulionInter-Italic.ttf"),
-        font!("ui/BrulionInter-Medium.ttf"),
-        font!("ui/BrulionInter-Regular.ttf"),
-        font!("ui/BrulionInter-SemiBold.ttf"),
-        font!("ui/BrulionJetBrainsMono-Bold.ttf"),
-        font!("ui/BrulionJetBrainsMono-Regular.ttf"),
-        font!("ui/BrulionLiterata-Bold.ttf"),
-        font!("ui/BrulionLiterata-BoldItalic.ttf"),
-        font!("ui/BrulionLiterata-Italic.ttf"),
-        font!("ui/BrulionLiterata-Regular.ttf"),
-        font!("BrulionEmoji.ttf"),
-        font!("BrulionMath.otf"),
-    ];
-    let mut collection = atrament_text::FontCollection::new();
-    for f in files {
-        collection.add_font_data(std::sync::Arc::new(f.to_vec()));
-    }
-    collection.set_fallback_families(&["Brulion Emoji", "Brulion Math", "Brulion Inter"]);
-    collection
-}
+#[path = "common/embedded_fonts.rs"]
+mod embedded_fonts;
 
 fn main() {
     #[cfg(not(target_arch = "wasm32"))]
     let fonts = gallery_fonts(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../assets/fonts"));
     #[cfg(target_arch = "wasm32")]
-    let fonts = web_fonts();
+    let fonts = embedded_fonts::gallery_fonts();
     #[cfg(target_arch = "wasm32")]
     let arg = |name: &str| atrament_winit::page_param(name.trim_start_matches('-'));
     let section: usize = arg("--section").and_then(|s| s.parse().ok()).unwrap_or(0);
@@ -137,6 +104,7 @@ fn main() {
                 Some("server") => Some(Decorations::Server),
                 _ => None,
             },
+            ..HostOptions::default()
         },
         fonts,
         move |app| {

@@ -28,15 +28,15 @@ Mapped at commit `304f647da` (branch `t3/atrament-rs-platforms`); the framework'
 | [freedesktop](#freedesktop) | 80 | 18 | 12 | 50 |
 | [wayland](#wayland) | 33 | 1 | 11 | 21 |
 | [x11](#x11) | 22 | 0 | 4 | 18 |
-| [web](#web) | 36 | 0 | 0 | 36 |
-| [win32](#win32) | 63 | 0 | 0 | 63 |
+| [web](#web) | 36 | 11 | 4 | 21 |
+| [win32](#win32) | 63 | 0 | 4 | 59 |
 | [android](#android) | 26 | 0 | 0 | 26 |
 | [qt](#qt) | 65 | 0 | 0 | 65 |
 | [qtloop](#qtloop) | 6 | 0 | 0 | 6 |
 | [editor](#editor) | 324 | 0 | 0 | 324 |
 | [views](#views) | 425 | 0 | 0 | 425 |
 | *framework (base … ui) without the WebGL2 renderer and the GPU hook* | *490* | *479* | *1* | *10* |
-| **all** | **1595** | **498** | **28** | **1069** |
+| **all** | **1595** | **509** | **36** | **1050** |
 
 The framework (base, scene, raster, layout, text, gpu, ui) is meant to be ported whole. Its 10 *not ported* rows outside the WebGL2 renderer and the GPU hook (the platforms still to come) are each not portable by design, for the reason in its row: the C++ arena's `Fn` (base), three features of wgpu-native's and the browser's that wgpu has otherwise (gpu), the frame arena, a re-entrant draw the borrow rules prevent, and four of the thread-safe task queue the Rust platforms do not share (ui). The other directories are the C++'s own platforms, the Qt host and the app built on Atrament: replaced (winit, AccessKit), not yet in Rust (wave 3/4) or Phase 9.
 
@@ -1127,48 +1127,48 @@ The browser platform.
 
 ### tst_atrament_web.cpp
 
-`tests/atrament/web/tst_atrament_web.cpp` — 36 functions: 0 ported, 0 covered by, 36 not ported.
+`tests/atrament/web/tst_atrament_web.cpp` — 36 functions: 11 ported, 4 covered by, 21 not ported.
 
 The browser platform (WebAssembly): DOM keys, pointers and wheel, the input mirror, ARIA, the clipboard and drag and drop through the DOM.
 
 | C++ test | Rust counterpart | Status | Reason / note |
 |---|---|---|---|
-| `namedKeys` | — | not ported | Platform not yet in Rust: wave 3/4 (the web) |
-| `lettersAndTheirText` | — | not ported | Platform not yet in Rust: wave 3/4 (the web) |
-| `modifierOnlyKeysAreNone` | — | not ported | Platform not yet in Rust: wave 3/4 (the web) |
-| `altGraphTypesItsLetter` | — | not ported | Platform not yet in Rust: wave 3/4 (the web) |
-| `controlOnAnotherLayoutUsesTheKeyPosition` | — | not ported | Platform not yet in Rust: wave 3/4 (the web) |
-| `buttons` | — | not ported | Platform not yet in Rust: wave 3/4 (the web) |
-| `wheelModes` | — | not ported | Platform not yet in Rust: wave 3/4 (the web) |
-| `cursors` | — | not ported | Platform not yet in Rust: wave 3/4 (the web) |
-| `mouseClicksCountedByTheBrowser` | — | not ported | Platform not yet in Rust: wave 3/4 (the web) |
-| `mouseMovesCarryThePressedButton` | — | not ported | Platform not yet in Rust: wave 3/4 (the web) |
-| `fingerIsATouchPointer` | — | not ported | Platform not yet in Rust: wave 3/4 (the web) |
-| `wheelAndKeyReleases` | — | not ported | Platform not yet in Rust: wave 3/4 (the web) |
-| `keysTypeIntoTheFocusedField` | — | not ported | Platform not yet in Rust: wave 3/4 (the web) |
-| `compositionMarksThenCommits` | — | not ported | Platform not yet in Rust: wave 3/4 (the web) |
-| `compositionCancelledLeavesNothing` | — | not ported | Platform not yet in Rust: wave 3/4 (the web) |
-| `androidTextAndBackspace` | — | not ported | Platform not yet in Rust: wave 3/4 (the web) |
-| `pasteSetsTheClipboardThenPastes` | — | not ported | Platform not yet in Rust: wave 3/4 (the web) |
-| `ariaRoles` | — | not ported | Platform not yet in Rust: wave 3/4 (the web) |
-| `snapshotDescribesTheTree` | — | not ported | Platform not yet in Rust: wave 3/4 (the web) |
-| `nodeIdsRoundTrip` | — | not ported | Platform not yet in Rust: wave 3/4 (the web) |
-| `galleryFontsAndOptions` | — | not ported | Platform not yet in Rust: wave 3/4 (the web) |
-| `mirrorIsTheTextAroundTheCaret` | — | not ported | Platform not yet in Rust: wave 3/4 (the web) |
-| `mirrorEditsReplaceTheirRange` | — | not ported | Platform not yet in Rust: wave 3/4 (the web) |
-| `mirrorCompositionOverAWord` | — | not ported | Platform not yet in Rust: wave 3/4 (the web) |
-| `mirrorSentinelIsBackspace` | — | not ported | Platform not yet in Rust: wave 3/4 (the web) |
-| `appearanceFromMediaQueries` | — | not ported | Platform not yet in Rust: wave 3/4 (the web) |
-| `damageToPut` | — | not ported | Platform not yet in Rust: wave 3/4 (the web) |
-| `touchpadPinchFromCtrlWheel` | — | not ported | Platform not yet in Rust: wave 3/4 (the web) |
-| `twoFingersPinch` | — | not ported | Platform not yet in Rust: wave 3/4 (the web) |
-| `fileInputFromAPickRequest` | — | not ported | Platform not yet in Rust: wave 3/4 (the web) |
-| `decodedSizeAndPremultiplied` | — | not ported | Platform not yet in Rust: wave 3/4 (the web) |
-| `dropEffectsFromTheDom` | — | not ported | Platform not yet in Rust: wave 3/4 (the web) |
-| `dragTypesAndLines` | — | not ported | Platform not yet in Rust: wave 3/4 (the web) |
-| `dragOverTheWindow` | — | not ported | Platform not yet in Rust: wave 3/4 (the web) |
-| `dropTextsAndFiles` | — | not ported | Platform not yet in Rust: wave 3/4 (the web) |
-| `dropRefusedOrLeft` | — | not ported | Platform not yet in Rust: wave 3/4 (the web) |
+| `namedKeys` | `rust/crates/atrament-winit/tests/webinput.rs::named_keys` | ported |  |
+| `lettersAndTheirText` | `rust/crates/atrament-winit/tests/webinput.rs::letters_and_their_text` | ported |  |
+| `modifierOnlyKeysAreNone` | `rust/crates/atrament-winit/tests/webinput.rs::modifier_only_keys_are_none` | ported |  |
+| `altGraphTypesItsLetter` | `rust/crates/atrament-winit/tests/webinput.rs::alt_graph_types_its_letter` | ported |  |
+| `controlOnAnotherLayoutUsesTheKeyPosition` | `rust/crates/atrament-winit/tests/webinput.rs::control_on_another_layout_uses_the_key_position` | ported |  |
+| `buttons` | — | not ported | winit's web backend translates the DOM's pointer, wheel, touch and cursor (the host's translation is the desktop's); a click on the canvas is checked by `web/check-web.sh` |
+| `wheelModes` | — | not ported | winit's web backend translates the DOM's pointer, wheel, touch and cursor (the host's translation is the desktop's); a click on the canvas is checked by `web/check-web.sh` |
+| `cursors` | — | not ported | winit's web backend translates the DOM's pointer, wheel, touch and cursor (the host's translation is the desktop's); a click on the canvas is checked by `web/check-web.sh` |
+| `mouseClicksCountedByTheBrowser` | — | not ported | winit's web backend translates the DOM's pointer, wheel, touch and cursor (the host's translation is the desktop's); a click on the canvas is checked by `web/check-web.sh` |
+| `mouseMovesCarryThePressedButton` | — | not ported | winit's web backend translates the DOM's pointer, wheel, touch and cursor (the host's translation is the desktop's); a click on the canvas is checked by `web/check-web.sh` |
+| `fingerIsATouchPointer` | — | not ported | winit's web backend translates the DOM's pointer, wheel, touch and cursor (the host's translation is the desktop's); a click on the canvas is checked by `web/check-web.sh` |
+| `wheelAndKeyReleases` | — | not ported | winit's web backend translates the DOM's pointer, wheel, touch and cursor (the host's translation is the desktop's); a click on the canvas is checked by `web/check-web.sh` |
+| `keysTypeIntoTheFocusedField` | `rust/crates/atrament-winit/web/check-web.sh` | covered by | keys typed into the focused field in headless Chromium |
+| `compositionMarksThenCommits` | `rust/crates/atrament-winit/tests/webinput.rs::composition_marks_then_commits` | ported |  |
+| `compositionCancelledLeavesNothing` | `rust/crates/atrament-winit/tests/webinput.rs::composition_cancelled_leaves_nothing` | ported |  |
+| `androidTextAndBackspace` | `rust/crates/atrament-winit/tests/webinput.rs::android_text_and_backspace` | ported |  |
+| `pasteSetsTheClipboardThenPastes` | `rust/crates/atrament-winit/web/check-web.sh` | covered by | a `paste` event in headless Chromium |
+| `ariaRoles` | — | not ported | wave 4: the web's accessibility (no AccessKit adapter for the browser; the C++'s hidden DOM mirror to port) |
+| `snapshotDescribesTheTree` | — | not ported | wave 4: the web's accessibility (no AccessKit adapter for the browser; the C++'s hidden DOM mirror to port) |
+| `nodeIdsRoundTrip` | — | not ported | wave 4: the web's accessibility (no AccessKit adapter for the browser; the C++'s hidden DOM mirror to port) |
+| `galleryFontsAndOptions` | `rust/crates/atrament-winit/web/check-web.sh` | covered by | the gallery's fonts in the module, `?section=`/`?size=` in the page |
+| `mirrorIsTheTextAroundTheCaret` | `rust/crates/atrament-winit/tests/webinput.rs::mirror_is_the_text_around_the_caret` | ported |  |
+| `mirrorEditsReplaceTheirRange` | `rust/crates/atrament-winit/tests/webinput.rs::mirror_edits_replace_their_range` | ported |  |
+| `mirrorCompositionOverAWord` | — | not ported | the composition path is ported (`webinput::mirror_edited`); this row's word taken back by the input method: wave 4 |
+| `mirrorSentinelIsBackspace` | `rust/crates/atrament-winit/tests/webinput.rs::mirror_sentinel_is_backspace` | ported |  |
+| `appearanceFromMediaQueries` | `rust/crates/atrament-winit/tests/webinput.rs::appearance_and_utf16_offsets` | covered by | the mask's mapping; the page's queries read in `web.rs` |
+| `damageToPut` | — | not ported | the Rust web host draws with wgpu only (no putImageData CPU path) |
+| `touchpadPinchFromCtrlWheel` | — | not ported | wave 4 (the web: pinches, the file input, createImageBitmap, drag and drop through the DOM) |
+| `twoFingersPinch` | — | not ported | wave 4 (the web: pinches, the file input, createImageBitmap, drag and drop through the DOM) |
+| `fileInputFromAPickRequest` | — | not ported | wave 4 (the web: pinches, the file input, createImageBitmap, drag and drop through the DOM) |
+| `decodedSizeAndPremultiplied` | — | not ported | wave 4 (the web: pinches, the file input, createImageBitmap, drag and drop through the DOM) |
+| `dropEffectsFromTheDom` | — | not ported | wave 4 (the web: pinches, the file input, createImageBitmap, drag and drop through the DOM) |
+| `dragTypesAndLines` | — | not ported | wave 4 (the web: pinches, the file input, createImageBitmap, drag and drop through the DOM) |
+| `dragOverTheWindow` | — | not ported | wave 4 (the web: pinches, the file input, createImageBitmap, drag and drop through the DOM) |
+| `dropTextsAndFiles` | — | not ported | wave 4 (the web: pinches, the file input, createImageBitmap, drag and drop through the DOM) |
+| `dropRefusedOrLeft` | — | not ported | wave 4 (the web: pinches, the file input, createImageBitmap, drag and drop through the DOM) |
 
 ## win32
 
@@ -1176,7 +1176,7 @@ The Windows platform.
 
 ### tst_atrament_win32.cpp
 
-`tests/atrament/win32/tst_atrament_win32.cpp` — 63 functions: 0 ported, 0 covered by, 63 not ported.
+`tests/atrament/win32/tst_atrament_win32.cpp` — 63 functions: 0 ported, 4 covered by, 59 not ported.
 
 The Windows platform: Win32 messages, UI Automation, TSF and IMM input methods, OLE drag and drop, WIC decoding. This file uses its own `TEST(name)` macro instead of QtTest slots; each `TEST` is a row.
 
@@ -1192,7 +1192,7 @@ The Windows platform: Win32 messages, UI Automation, TSF and IMM input methods, 
 | `clickCounts` | — | not ported | Platform not yet in Rust: wave 3/4 (Windows) |
 | `pixelsIntoDib` | — | not ported | Platform not yet in Rust: wave 3/4 (Windows) |
 | `cursors` | — | not ported | Platform not yet in Rust: wave 3/4 (Windows) |
-| `appearance` | — | not ported | Platform not yet in Rust: wave 3/4 (Windows) |
+| `appearance` | `rust/crates/atrament-winit/tests/windows.rs::appearance_from_the_settings` | covered by | `winpure::appearance_from` |
 | `pointers` | — | not ported | Platform not yet in Rust: wave 3/4 (Windows) |
 | `dropEffects` | — | not ported | Platform not yet in Rust: wave 3/4 (Windows) |
 | `fittedSizes` | — | not ported | Platform not yet in Rust: wave 3/4 (Windows) |
@@ -1233,7 +1233,7 @@ The Windows platform: Win32 messages, UI Automation, TSF and IMM input methods, 
 | `uiAutomationTextOfAParagraph` | — | not ported | Platform not yet in Rust: wave 3/4 (Windows) |
 | `uiAutomationExpandSelectScroll` | — | not ported | Platform not yet in Rust: wave 3/4 (Windows) |
 | `uiAutomationReadsAndActs` | — | not ported | Platform not yet in Rust: wave 3/4 (Windows) |
-| `appearanceFollowsWindowsSettings` | — | not ported | Platform not yet in Rust: wave 3/4 (Windows) |
+| `appearanceFollowsWindowsSettings` | `rust/crates/atrament-winit/tests/windows.rs::appearance_from_the_settings` | covered by | read from the registry and SPI in `windows.rs`; a change notification: wave 4 |
 | `dragAndDropThroughOle` | — | not ported | Platform not yet in Rust: wave 3/4 (Windows) |
 | `dragOutDropsIntoAWindow` | — | not ported | Platform not yet in Rust: wave 3/4 (Windows) |
 | `picturesDecodedByWic` | — | not ported | Platform not yet in Rust: wave 3/4 (Windows) |
@@ -1242,9 +1242,9 @@ The Windows platform: Win32 messages, UI Automation, TSF and IMM input methods, 
 | `tasksAndTimers` | — | not ported | Platform not yet in Rust: wave 3/4 (Windows) |
 | `timersUnderAnotherLoop` | — | not ported | Platform not yet in Rust: wave 3/4 (Windows) |
 | `lastWindowClosedQuitsAnotherLoop` | — | not ported | Platform not yet in Rust: wave 3/4 (Windows) |
-| `clipboard` | — | not ported | Platform not yet in Rust: wave 3/4 (Windows) |
+| `clipboard` | `rust/crates/atrament-winit/check-windows.sh` | covered by | a round trip through Win32's clipboard under Wine (and the MSVC workflow) |
 | `closeEndsTheLoop` | — | not ported | Platform not yet in Rust: wave 3/4 (Windows) |
-| `galleryWithoutQt` | — | not ported | Platform not yet in Rust: wave 3/4 (Windows) |
+| `galleryWithoutQt` | `rust/crates/atrament-winit/check-windows.sh` | covered by | the gallery through the winit host under Wine, Vulkan and D3D12, GPU against CPU |
 
 ## android
 
