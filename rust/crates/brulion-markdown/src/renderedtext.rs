@@ -35,10 +35,10 @@
 //!
 //! * Byte offsets (above). A source segment is linear (character by character) when its display
 //!   and source ranges have the same length in bytes. The renderer writes a space after a
-//!   one-letter word as U+00A0 (one byte in the source, two shown): a verbatim stretch longer
-//!   than its source by exactly its number of U+00A0s is split into linear segments and one
-//!   segment per U+00A0, so it maps character by character as in the C++. (When the source also
-//!   held a U+00A0 of its own, the stretch maps as a whole.)
+//!   one-letter word as U+00A0 (one byte in the source, two shown): it gives such a U+00A0 an
+//!   anchor of its own (`crate::InlineRenderer`), so the verbatim text around it stays linear
+//!   and maps character by character as in the C++ (where it is one segment). An anchor is one
+//!   segment, never split.
 //! * No lone surrogates: an entity can only stand for a whole character.
 
 use std::borrow::Cow;
@@ -834,7 +834,12 @@ impl<'a> Reader<'a> {
             let from = self.display_at[a.html_from];
             let to = self.display_at[a.html_to];
             if to > from {
-                push_segments(&mut self.out.source, &self.out.text, from, to, a);
+                self.out.source.push(RenderedSourceSegment {
+                    display_from: from,
+                    display_to: to,
+                    source_from: a.source_from,
+                    source_to: a.source_to,
+                });
             }
         }
         self.out.source.sort_by_key(|s| s.display_from);
@@ -983,65 +988,6 @@ fn same_look(a: &RenderedRun, b: &RenderedRun) -> bool {
         && a.href == b.href
         && a.icon == b.icon
         && a.tint_element == b.tint_element
-}
-
-/// The source segments of display range `[from, to)` shown by anchor `a` (see the module docs:
-/// a verbatim stretch with no-break spaces for spaces is split).
-fn push_segments(
-    source: &mut Vec<RenderedSourceSegment>,
-    text: &str,
-    from: usize,
-    to: usize,
-    a: &HtmlSourceAnchor,
-) {
-    let whole = RenderedSourceSegment {
-        display_from: from,
-        display_to: to,
-        source_from: a.source_from,
-        source_to: a.source_to,
-    };
-    let (shown, written) = (to - from, a.source_to.saturating_sub(a.source_from));
-    let nbsp = text[from..to].matches('\u{A0}').count();
-    if shown <= written || nbsp == 0 || shown - written != nbsp {
-        source.push(whole);
-        return;
-    }
-    let mut display = from;
-    let mut src = a.source_from;
-    let mut stretch = (from, src); // the linear stretch being collected
-    for (k, c) in text[from..to].char_indices() {
-        let at = from + k;
-        if c != '\u{A0}' {
-            display = at + c.len_utf8();
-            src += c.len_utf8();
-            continue;
-        }
-        if at > stretch.0 {
-            source.push(RenderedSourceSegment {
-                display_from: stretch.0,
-                display_to: at,
-                source_from: stretch.1,
-                source_to: src,
-            });
-        }
-        source.push(RenderedSourceSegment {
-            display_from: at,
-            display_to: at + 2,
-            source_from: src,
-            source_to: src + 1,
-        });
-        display = at + 2;
-        src += 1;
-        stretch = (display, src);
-    }
-    if display > stretch.0 {
-        source.push(RenderedSourceSegment {
-            display_from: stretch.0,
-            display_to: display,
-            source_from: stretch.1,
-            source_to: src,
-        });
-    }
 }
 
 /// The renderer's HTML read into a [`RenderedText`] (see the module docs); `anchors` (from a

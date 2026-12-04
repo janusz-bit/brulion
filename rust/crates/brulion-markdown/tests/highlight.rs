@@ -1,14 +1,17 @@
-//! `tst_markdown_highlight.cpp` without the InlineRenderer: names, styles (+ data), classes,
-//! tags (+ data), pairs, manyTagsStayLinear (its findMarkPairs part), findSpans, setHighlight
-//! (+ data). Left for the renderer's port: render (+ data), renderedColoursArePaletteOnly,
-//! wrappedTextRendersHighlighted, and manyTagsStayLinear's render step.
+//! `tst_markdown_highlight.cpp`: names, styles (+ data), classes, tags (+ data), pairs, render
+//! (+ data), renderedColoursArePaletteOnly, manyTagsStayLinear, findSpans, setHighlight (+ data),
+//! wrappedTextRendersHighlighted. Every rendering goes through the render-parity check
+//! (`render_common`).
+
+mod render_common;
 
 use std::time::Instant;
 
 use brulion_markdown::{
-    HIGHLIGHT_COLOR_COUNT, HighlightColor, find_highlights, find_mark_pairs,
-    highlight_color_from_class, highlight_color_from_style, highlight_color_name, highlight_tint,
-    highlight_written_color, mark_tag_at, parse_highlight_color_name, set_highlight,
+    HIGHLIGHT_COLOR_COUNT, HighlightColor, InlineRenderer, Palette, RenderContext, find_highlights,
+    find_mark_pairs, highlight_color_from_class, highlight_color_from_style, highlight_color_name,
+    highlight_tint, highlight_written_color, mark_tag_at, parse_highlight_color_name,
+    set_highlight,
 };
 use brulion_text_offsets::utf8_offset;
 
@@ -247,6 +250,7 @@ fn many_tags_stay_linear() {
     let text = format!("{}{}", "<mark>a ".repeat(20000), "</mark ".repeat(20000));
     let start = Instant::now();
     assert_eq!(find_mark_pairs(&text).len(), 0); // "</mark " is no tag
+    let _ = render(&text);
     assert!(start.elapsed().as_secs() < 5, "{:?}", start.elapsed());
 }
 
@@ -484,4 +488,137 @@ fn set_highlight_offsets_inside_characters() {
     assert_eq!(edit.text, "==ża== ba");
     let edit = set_highlight(text, 4, 100, Some(HighlightColor::Default));
     assert_eq!(edit.text, "ża ==ba==");
+}
+
+// --- the renderer's spans ----------------------------------------------------------------------
+
+fn render(text: &str) -> String {
+    let r = InlineRenderer::new(RenderContext {
+        palette: Palette {
+            highlight_background: "H".into(),
+            link: "L".into(),
+            code_background: "C".into(),
+            ..Palette::default()
+        },
+        ..RenderContext::default()
+    });
+    render_common::render(&r, text)
+}
+
+fn span(color: HighlightColor, html: &str) -> String {
+    let tint = if color == HighlightColor::Default {
+        "H"
+    } else {
+        highlight_tint(color)
+    };
+    format!("<span style=\"background-color:{tint}\">{html}</span>")
+}
+
+#[test]
+fn render_rows() {
+    use HighlightColor as C;
+    let rows: Vec<(&str, &str, String)> = vec![
+        ("equals", "==ważne==", span(C::Default, "ważne")),
+        ("bare mark", "<mark>ważne</mark>", span(C::Default, "ważne")),
+        (
+            "highlightr red",
+            "Zażółć <mark style=\"background: #FF5582A6;\">gęślą</mark> jaźń",
+            format!("Zażółć {} jaźń", span(C::Red, "gęślą")),
+        ),
+        (
+            "class",
+            "<mark class=\"hltr-blue\">niebieski</mark>",
+            span(C::Blue, "niebieski"),
+        ),
+        (
+            "markdown inside",
+            "<mark style=\"background:#BBFABB\">**pogrubione** i [[Dom]]</mark>",
+            span(
+                C::Green,
+                "<b>pogrubione</b> i\u{a0}<a href=\"page:Dom\" style=\"color:L;text-decoration:none\">Dom</a>",
+            ),
+        ),
+        (
+            "nested",
+            "<mark>a <mark style=\"background:red\">b</mark> c</mark>",
+            span(C::Default, &format!("a {} c", span(C::Red, "b"))),
+        ),
+        (
+            "equals inside mark",
+            "<mark class=hltr-pink>==a==</mark>",
+            span(C::Pink, &span(C::Default, "a")),
+        ),
+        // Unpaired or not a highlight: text.
+        ("unclosed", "<mark>otwarte", "&lt;mark&gt;otwarte".into()),
+        ("lone closing", "tekst</mark>", "tekst&lt;/mark&gt;".into()),
+        (
+            "in code",
+            "`<mark>x</mark>`",
+            "<code style=\"background-color:C\">&lt;mark&gt;x&lt;/mark&gt;</code>".into(),
+        ),
+        ("in comment", "a %%<mark>x</mark>%% b", "a  b".into()),
+        (
+            "partner inside a link",
+            "<mark>a [b</mark>](https://e.pl)",
+            "&lt;mark&gt;a <a href=\"ext:https://e.pl\" style=\"color:L;text-decoration:none\">b&lt;/mark&gt;</a>".into(),
+        ),
+        (
+            "marker tag",
+            "<marker>x</marker>",
+            "&lt;marker&gt;x&lt;/marker&gt;".into(),
+        ),
+        // Hostile CSS and HTML: never passed on, only the palette.
+        (
+            "css injection",
+            "<mark style=\"background:red;position:fixed;top:0\">x</mark>",
+            span(C::Red, "x"),
+        ),
+        (
+            "quote breakout",
+            "<mark style='background:red\" onmouseover=\"alert(1)'>x</mark>",
+            span(C::Red, "x"),
+        ),
+        (
+            "url background",
+            "<mark style=\"background:url(https://t.example/p.gif)\">x</mark>",
+            span(C::Default, "x"),
+        ),
+        (
+            "script inside",
+            "<mark><script>alert(1)</script></mark>",
+            span(C::Default, "&lt;script&gt;alert(1)&lt;/script&gt;"),
+        ),
+        (
+            "event handler",
+            "<mark onclick=\"alert(1)\">x</mark>",
+            span(C::Default, "x"),
+        ),
+    ];
+    for (name, input, expected) in rows {
+        assert_eq!(render(input), expected, "{name}");
+    }
+}
+
+#[test]
+fn rendered_colours_are_palette_only() {
+    // Whatever a note writes, the only colours in the output are the palette's.
+    let html = render(
+        "<mark style=\"background: #123456; color: #fff\">a</mark><mark style=\"background: rgb(1,2,3)\">b</mark>",
+    );
+    assert!(!html.contains("#123456"));
+    assert!(!html.contains("#fff"));
+    assert!(!html.contains("rgb"));
+    assert!(html.contains(highlight_tint(HighlightColor::Blue)));
+}
+
+#[test]
+fn wrapped_text_renders_highlighted() {
+    for &color in &HighlightColor::ALL[1..] {
+        let edit = set_highlight("jeden dwa trzy", 6, 9, Some(color));
+        assert_eq!(
+            render(&edit.text),
+            format!("jeden {} trzy", span(color, "dwa")),
+            "{color:?}"
+        );
+    }
 }

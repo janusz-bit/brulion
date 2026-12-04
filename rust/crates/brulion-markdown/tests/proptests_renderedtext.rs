@@ -233,17 +233,30 @@ proptest! {
         words in proptest::collection::vec(proptest::sample::select(&["Zażółć", "w", "i", "📅", "a&b", "x<y"][..]), 1..8)
     ) {
         // The renderer writes a source text escaped, a space after a one-letter word as U+00A0;
-        // one anchor covers it.
+        // its anchors cover the text, such a U+00A0 apart.
         let source = words.join(" ");
         let mut html = String::new();
+        let mut anchors = Vec::new();
+        let mut stretch = (0, 0); // (html, source) where the current anchor starts
+        let mut src = 0;
         for (k, w) in words.iter().enumerate() {
             if k > 0 {
-                html.push(if words[k - 1].chars().count() == 1 && words[k - 1].is_ascii() { '\u{A0}' } else { ' ' });
+                if words[k - 1].chars().count() == 1 && words[k - 1].is_ascii() {
+                    anchors.push(HtmlSourceAnchor { html_from: stretch.0, html_to: html.len(), source_from: stretch.1, source_to: src });
+                    anchors.push(HtmlSourceAnchor { html_from: html.len(), html_to: html.len() + 2, source_from: src, source_to: src + 1 });
+                    html.push('\u{A0}');
+                    src += 1;
+                    stretch = (html.len(), src);
+                } else {
+                    html.push(' ');
+                    src += 1;
+                }
             }
             html.push_str(&w.replace('&', "&amp;").replace('<', "&lt;"));
+            src += w.len();
         }
-        let anchor = HtmlSourceAnchor { html_from: 0, html_to: html.len(), source_from: 0, source_to: source.len() };
-        let t = rendered_text_from_html(&html, &[anchor]);
+        anchors.push(HtmlSourceAnchor { html_from: stretch.0, html_to: html.len(), source_from: stretch.1, source_to: src });
+        let t = rendered_text_from_html(&html, &anchors);
         prop_assert_eq!(runs_to_html(&t), html);
         for (k, _) in source.char_indices() {
             let display = t.display_at(k).unwrap();

@@ -4,10 +4,11 @@
 //! `<script>` into the editor's rich text or the HTML export), deep nesting needs a bounded stack
 //! and time, and `find_math_spans` stays linear with well-formed spans.
 //!
-//! Carries the C++ functions injection, everyDelimiterCharacterIsEscaped,
-//! randomFormulasEmitOnlyOwnMarkup, deepNesting, nestingPastTheLimitShowsTheSource,
-//! spansAreOrderedAndInRange and spansInLinearTime. Left for the InlineRenderer's port:
-//! deepNestingInANote, injectionThroughTheEditor.
+//! Carries every C++ function: injection, everyDelimiterCharacterIsEscaped,
+//! randomFormulasEmitOnlyOwnMarkup, deepNesting, deepNestingInANote,
+//! nestingPastTheLimitShowsTheSource, spansAreOrderedAndInRange, spansInLinearTime and
+//! injectionThroughTheEditor (the renderings of the InlineRenderer through the render-parity
+//! check, `render_common`).
 //!
 //! Differences: the random tests draw from their own generator (not `QRandomGenerator`'s
 //! sequence), and the C++'s lone surrogate tokens (U+D800, U+DC00) cannot exist in Rust text —
@@ -15,7 +16,9 @@
 
 use std::time::{Duration, Instant};
 
-use brulion_markdown::{find_math_spans, render_math};
+use brulion_markdown::{InlineRenderer, find_math_spans, render_math};
+
+mod render_common;
 
 mod math_common;
 use math_common::foreign_markup;
@@ -318,4 +321,43 @@ fn spans_in_linear_time() {
         assert!(elapsed < Duration::from_secs(1), "{name}: {elapsed:?}");
         assert!(spans.len() <= text.len(), "{name}");
     }
+}
+
+#[test]
+fn deep_nesting_in_a_note() {
+    // The same through the editor's renderer: a journal note opened at start must not crash.
+    let note = format!(
+        "Notatka $${}$$ koniec",
+        nested("\\frac{", "x", "}{y}", 20_000)
+    );
+    let html = run_on_a_small_stack(move || InlineRenderer::default().render(&note));
+    assert!(
+        html.starts_with("Notatka ") && html.ends_with(" koniec"),
+        "{}",
+        html.chars().take(100).collect::<String>()
+    );
+    // (The parity check on the default stack.)
+    let note = format!(
+        "Notatka $${}$$ koniec",
+        nested("\\frac{", "x", "}{y}", 20_000)
+    );
+    assert_eq!(
+        render_common::render(&InlineRenderer::default(), &note),
+        html
+    );
+}
+
+#[test]
+fn injection_through_the_editor() {
+    // The same formula in a note's text, as the editor renders it: no element of the note's own,
+    // so nothing is loaded and no link is made.
+    let html = render_common::render(
+        &InlineRenderer::default(),
+        "Wzór: $\\left<\\text{img src=https://example.invalid/ślad.png}\\right>$ koniec",
+    );
+    assert!(!html.contains("<img"), "{html}");
+    assert!(
+        html.contains("⟨img src=https://example.invalid/ślad.png⟩"),
+        "{html}"
+    );
 }

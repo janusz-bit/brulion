@@ -1,15 +1,24 @@
-//! `tst_markdown_renderedtext.cpp` without the InlineRenderer: text (+ data), nestingOrderKept,
-//! notWellFormed (the renderer's HTML of its first part written out, the rest as is),
-//! hostileInputStaysLinear. Left for the renderer's port: runs, notDrawable, otherRenderings,
-//! sourceMap, sourceMapOfBlocks (+ data) — `source_map_of_hand_made_anchors` below checks the
-//! source map's functions with the anchors the renderer gives for sourceMap's text.
+//! `tst_markdown_renderedtext.cpp`: text (+ data), runs, nestingOrderKept, notWellFormed (the
+//! renderer's HTML of its first part written out, the rest as is), notDrawable, otherRenderings,
+//! sourceMap, sourceMapOfBlocks (+ data), hostileInputStaysLinear. Every rendering goes through
+//! the render-parity check (`render_common`). Display positions are bytes (the C++'s UTF-16
+//! units): a no-break space is two bytes, so the tag's pill starts two bytes before its '#' and the
+//! app icon's three no-break spaces are six bytes. `source_map_of_hand_made_anchors` below checks
+//! the source map's functions with hand-made anchors.
 
+mod render_common;
+
+use std::rc::Rc;
 use std::time::Instant;
 
+use brulion_dates::UiLocale;
 use brulion_markdown::{
-    HtmlSourceAnchor, RenderedBackground, RenderedObjectKind, RenderedRole, RenderedRun,
+    BlockKind, ChipColors, HtmlSourceAnchor, InlineRenderer, PageIcon, PageIconKind, Palette,
+    RenderContext, RenderedBackground, RenderedObjectKind, RenderedRole, RenderedRun,
     RenderedSourceSegment, RenderedTag, TracedHtml, rendered_text_from_html, runs_to_html,
+    task_chips_html,
 };
+use jiff::civil::date;
 
 fn shown(text: &str) -> String {
     text.replace('\u{A0}', "~")
@@ -264,17 +273,23 @@ fn source_map_of_hand_made_anchors() {
 fn source_map_in_bytes() {
     let text = "Zażółć w domu";
     let html = "Zażółć w\u{A0}domu";
+    // (The renderer's anchors: the U+00A0 it wrote for a space apart.)
+    let nbsp = html.find('\u{A0}').unwrap();
+    let anchor = |hf: usize, ht: usize, sf: usize, st: usize| HtmlSourceAnchor {
+        html_from: hf,
+        html_to: ht,
+        source_from: sf,
+        source_to: st,
+    };
     let t = rendered_text_from_html(
         html,
-        &[HtmlSourceAnchor {
-            html_from: 0,
-            html_to: html.len(),
-            source_from: 0,
-            source_to: text.len(),
-        }],
+        &[
+            anchor(0, nbsp, 0, nbsp),
+            anchor(nbsp, nbsp + 2, nbsp, nbsp + 1),
+            anchor(nbsp + 2, html.len(), nbsp + 1, text.len()),
+        ],
     );
     assert_eq!(t.text, html);
-    let nbsp = t.text.find('\u{A0}').unwrap();
     assert_eq!(
         t.source,
         vec![
@@ -308,7 +323,7 @@ fn source_map_in_bytes() {
         t.text.find("domu")
     );
     assert_eq!(t.source_at(t.text.len()), Some(text.len()));
-    // A stretch with a no-break space of its own as well maps as a whole.
+    // An anchor maps as a whole, never split (here: one with a no-break space of its own).
     let html = "w\u{A0}a\u{A0}b";
     let t = rendered_text_from_html(
         html,
@@ -379,4 +394,234 @@ fn traced_html_append() {
             source_to: 14,
         }
     );
+}
+
+// --- the renderer's renderings (runs, notDrawable, otherRenderings, sourceMap, sourceMapOfBlocks)
+
+fn renderer_context() -> RenderContext<'static> {
+    RenderContext {
+        today: Some(date(2026, 10, 14)),
+        palette: Palette {
+            link: "L".into(),
+            unresolved: "U".into(),
+            muted: "M".into(),
+            code_background: "C".into(),
+            highlight_background: "H".into(),
+            tag: ChipColors::new("TF", "TB"),
+            due: ChipColors::new("DF", "DB"),
+            overdue: ChipColors::new("OF", "OB"),
+            reminder: ChipColors::new("RF", "RB"),
+            neutral: ChipColors::new("NF", "NB"),
+            done: ChipColors::new("XF", "XB"),
+            ..Palette::default()
+        },
+        page_icon: Some(Rc::new(|target: &str| {
+            if target == "Dom" {
+                PageIcon {
+                    kind: PageIconKind::App,
+                    name: "home".into(),
+                }
+            } else {
+                PageIcon::default()
+            }
+        })),
+        ..RenderContext::default()
+    }
+}
+
+#[test]
+fn runs() {
+    let r = InlineRenderer::new(renderer_context());
+    let text = "**gruby** i `kod` #tag [[Dom]] ==żółty==";
+    let html = render_common::render(&r, text);
+    let t = r.render_runs(text);
+    assert_eq!(runs_to_html(&t), html);
+    assert!(t.valid);
+    assert!(t.drawable);
+    assert_eq!(shown(&t.text), "gruby i~kod ~#tag~ ~~~~Dom żółty");
+    let at = |piece: &str| {
+        t.run_at(t.text.find(piece).unwrap())
+            .cloned()
+            .unwrap_or_default()
+    };
+    assert_eq!(at("gruby").style, RenderedRun::BOLD);
+    assert_eq!(at("gruby").role, RenderedRole::Text);
+    let code = at("kod");
+    assert_eq!(code.style, RenderedRun::CODE);
+    assert_eq!(code.background, RenderedBackground::Box);
+    assert_eq!(code.background_color, "C");
+    assert_eq!(code.role, RenderedRole::Code);
+    let tag = at("#tag");
+    assert_eq!(tag.background, RenderedBackground::Pill);
+    assert_eq!(tag.foreground, "TF");
+    assert_eq!(tag.href, "tag:tag");
+    assert_eq!(tag.role, RenderedRole::Tag);
+    // The tag's pill is one run with its padding (a U+00A0, two bytes, on each side).
+    assert_eq!(tag.from, t.text.find("#tag").unwrap() - 2);
+    assert_eq!(tag.to, t.text.find("#tag").unwrap() + 4 + 2);
+    let link = at("Dom");
+    assert_eq!(link.href, "page:Dom");
+    assert_eq!(link.foreground, "L");
+    assert_eq!(link.role, RenderedRole::Link);
+    assert_eq!(link.background, RenderedBackground::None);
+    let mark = at("żółty");
+    assert_eq!(mark.background, RenderedBackground::Box);
+    assert_eq!(mark.role, RenderedRole::Highlight);
+    // The page's app icon: three no-break spaces (six bytes) in front of the link.
+    assert_eq!(t.objects.len(), 1);
+    assert_eq!(t.objects[0].kind, RenderedObjectKind::Icon);
+    assert_eq!(t.objects[0].name, "home");
+    assert_eq!(t.objects[0].color, "L");
+    assert_eq!(t.objects[0].to - t.objects[0].from, 6);
+    assert_eq!(t.run_at(t.objects[0].from).unwrap().icon, "home");
+    assert_eq!(
+        t.run_at(t.objects[0].from).unwrap().role,
+        RenderedRole::Icon
+    );
+}
+
+#[test]
+fn not_drawable() {
+    let r = InlineRenderer::new(renderer_context());
+    render_common::render_block(&r, "---", BlockKind::Rule);
+    assert!(!r.render_block_runs("---", BlockKind::Rule).drawable);
+    render_common::render_block(&r, "```\nkod\n```", BlockKind::Code);
+    assert!(
+        !r.render_block_runs("```\nkod\n```", BlockKind::Code)
+            .drawable
+    );
+    // A formula with fonts of its own; a plain one is drawable.
+    render_common::render(&r, "$\\mathtt{x}$");
+    assert!(!r.render_runs("$\\mathtt{x}$").drawable);
+    render_common::render(&r, "$x^2$");
+    assert!(r.render_runs("$x^2$").drawable);
+    // Exactly the HTML back, also for those.
+    assert_eq!(
+        runs_to_html(&r.render_block_runs("```\nkod <a>\n```", BlockKind::Code)),
+        render_common::render_block(&r, "```\nkod <a>\n```", BlockKind::Code)
+    );
+}
+
+#[test]
+fn other_renderings() {
+    // The task chips, the hovered link, the find bar's highlights round-trip too.
+    let r = InlineRenderer::new(renderer_context());
+    let chips = task_chips_html(
+        2,
+        5,
+        3900,
+        None,
+        &renderer_context().palette,
+        UiLocale::Polish,
+    );
+    assert_eq!(runs_to_html(&rendered_text_from_html(&chips, &[])), chips);
+    let html = render_common::render(&r, "[[Dom]] i [[Inna|inna strona]] #a/b");
+    let hovered = InlineRenderer::with_hovered_link(&html, "page:Dom");
+    let h = rendered_text_from_html(&hovered, &[]);
+    assert!(h.valid);
+    assert_eq!(runs_to_html(&h), hovered);
+    assert!(h.run_at(h.text.find("Dom").unwrap()).unwrap().style & RenderedRun::UNDERLINE != 0);
+    let found = InlineRenderer::with_find_highlight(&html, "strona", false, false, false, "#ff0");
+    let f = rendered_text_from_html(&found, &[]);
+    assert_eq!(runs_to_html(&f), found);
+    let run = f.run_at(f.text.find("strona").unwrap()).unwrap();
+    assert_eq!(run.background_color, "#ff0");
+    assert_eq!(run.background, RenderedBackground::Pill); // in a link
+}
+
+#[test]
+fn source_map() {
+    let r = InlineRenderer::new(renderer_context());
+    let text = "Ala **ma** [[Kot|kota]] & psa";
+    render_common::render(&r, text);
+    let t = r.render_runs(text);
+    assert_eq!(t.text, "Ala ma kota & psa");
+    let find = |s: &str, w: &str| s.find(w).unwrap();
+    // Verbatim text character by character.
+    assert_eq!(t.source_at(0), Some(0));
+    assert_eq!(t.source_at(2), Some(2));
+    assert_eq!(t.source_at(find(&t.text, "ma")), Some(find(text, "ma")));
+    assert_eq!(
+        t.source_at(find(&t.text, "psa") + 1),
+        Some(find(text, "psa") + 1)
+    );
+    assert_eq!(t.source_at(find(&t.text, "&")), Some(find(text, "&")));
+    // A link as a whole: its start.
+    assert_eq!(
+        t.source_at(find(&t.text, "kota") + 2),
+        Some(find(text, "[["))
+    );
+    assert_eq!(t.source_at(t.text.len()), Some(text.len()));
+    assert_eq!(t.display_at(find(text, "psa")), Some(find(&t.text, "psa")));
+    assert_eq!(t.display_at(find(text, "Kot")), Some(find(&t.text, "kota")));
+    // The display range of a source range: the bold word, the whole link.
+    let ma = find(text, "ma");
+    assert_eq!(
+        t.display_range(ma, ma + 2),
+        Some((find(&t.text, "ma"), find(&t.text, "ma") + 2))
+    );
+    let link = find(text, "[[");
+    assert_eq!(
+        t.display_range(link + 3, link + 4),
+        Some((find(&t.text, "kota"), find(&t.text, "kota") + 4))
+    );
+}
+
+#[test]
+fn source_map_of_blocks() {
+    // (name, body, kind, a word shown verbatim)
+    let rows: &[(&str, &str, BlockKind, &str)] = &[
+        (
+            "heading",
+            "## Tytuł rozdziału",
+            BlockKind::Heading,
+            "rozdziału",
+        ),
+        ("setext", "Tytuł\nnowy\n===", BlockKind::Heading, "nowy"),
+        (
+            "quote",
+            "> pierwsza\n> druga linia",
+            BlockKind::Quote,
+            "linia",
+        ),
+        (
+            "quote list",
+            "> - punkt pierwszy",
+            BlockKind::Quote,
+            "pierwszy",
+        ),
+        (
+            "callout",
+            "> [!note] Uwaga\n> treść notatki",
+            BlockKind::Callout,
+            "notatki",
+        ),
+        (
+            "callout title",
+            "> [!note] Ważna uwaga\n> treść",
+            BlockKind::Callout,
+            "uwaga",
+        ),
+        ("task", "[ ] zadanie na jutro", BlockKind::ListItem, "jutro"),
+        ("crlf", "pierwsza\r\ndruga", BlockKind::Paragraph, "druga"),
+        ("html", "<div>\nx & y</div>", BlockKind::Html, "y</div>"),
+    ];
+    let r = InlineRenderer::new(renderer_context());
+    for &(name, body, kind, word) in rows {
+        let t = r.render_block_runs(body, kind);
+        assert_eq!(
+            runs_to_html(&t),
+            render_common::render_block(&r, body, kind),
+            "{name}"
+        );
+        let display = t
+            .text
+            .find(word)
+            .unwrap_or_else(|| panic!("{name}: {}", t.text));
+        let source = body.find(word).unwrap();
+        for (k, _) in word.char_indices() {
+            assert_eq!(t.source_at(display + k), Some(source + k), "{name} {k}");
+        }
+        assert_eq!(t.display_at(source), Some(display), "{name}");
+    }
 }

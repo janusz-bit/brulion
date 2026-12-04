@@ -1,16 +1,20 @@
 // tests/core/markdown/tst_markdown_pagelook.cpp — the functions that need only pagelook / inline:
-// icons, iconValues, covers, positions, positionValues. Left for the agents porting parseNote,
-// pageprops and the InlineRenderer: propertyRoundTrips (pageprops,
-// parseNote), renderedLinkIcons (InlineRenderer). looks is in tests/pagelook_parse.rs.
+// icons, iconValues, covers, positions, positionValues, and renderedLinkIcons (the InlineRenderer,
+// through the render-parity check `render_common`). Left for the agents porting parseNote and
+// pageprops: propertyRoundTrips. looks is in tests/pagelook_parse.rs.
 //
 // page_look_from_properties and web_urls are not in the C++ test (page_look without parseNote;
 // the hand-written check that stands in for QUrl).
 
+mod render_common;
+
+use std::rc::Rc;
+
 use brulion_markdown::pagelook::is_web_url;
 use brulion_markdown::{
-    PageCover, PageCoverKind, PageIcon, PageIconKind, Properties, Value, cover_position_value,
-    page_cover_value, page_icon_value, page_look, parse_cover_position, parse_page_cover,
-    parse_page_icon,
+    InlineRenderer, PageCover, PageCoverKind, PageIcon, PageIconKind, Palette, Properties,
+    RenderContext, Value, cover_position_value, page_cover_value, page_icon_value, page_look,
+    parse_cover_position, parse_page_cover, parse_page_icon,
 };
 
 #[test]
@@ -359,4 +363,58 @@ fn emoji_graphemes_as_qt() {
             "{value}"
         );
     }
+}
+
+#[test]
+fn rendered_link_icons() {
+    let mut c = RenderContext {
+        palette: Palette {
+            link: "L".into(),
+            unresolved: "U".into(),
+            ..Palette::default()
+        },
+        ..RenderContext::default()
+    };
+    c.resolve_page = Some(Rc::new(|target: &str| {
+        (target != "Brak").then(|| format!("{target}.md"))
+    }));
+    c.page_icon = Some(Rc::new(|target: &str| match target {
+        "Dom" | "Brak" => PageIcon::emoji("🏠"),
+        "Książki" => PageIcon {
+            kind: PageIconKind::App,
+            name: "book-open".into(),
+        },
+        _ => PageIcon::default(),
+    }));
+    let r = InlineRenderer::new(c);
+    let render = |text: &str| render_common::render(&r, text);
+    let dom = "<a href=\"page:Dom\" style=\"color:L;text-decoration:none\">";
+    assert_eq!(render("[[Dom]]"), format!("{dom}🏠</a>&nbsp;{dom}Dom</a>"));
+    assert_eq!(
+        render("[[Dom|mój dom]]"),
+        format!("{dom}🏠</a>&nbsp;{dom}mój dom</a>")
+    );
+    assert_eq!(render("[x](Dom)"), format!("{dom}🏠</a>&nbsp;{dom}x</a>"));
+    let books = "page:Ksi%C4%85%C5%BCki";
+    assert_eq!(
+        render("[[Książki]]"),
+        format!(
+            "<a href=\"{books}\" name=\"brulion-icon:book-open\" style=\"color:L;text-decoration:none;background-color:transparent\">&nbsp;&nbsp;&nbsp;</a>&nbsp;<a href=\"{books}\" style=\"color:L;text-decoration:none\">Książki</a>"
+        )
+    );
+    // No icon: a page without one, a missing page, a link to a site.
+    assert_eq!(
+        render("[[Inna]]"),
+        "<a href=\"page:Inna\" style=\"color:L;text-decoration:none\">Inna</a>"
+    );
+    assert_eq!(
+        render("[[Brak]]"),
+        "<a href=\"page:Brak\" style=\"color:U;text-decoration:none\">Brak</a>"
+    );
+    assert!(!render("[x](https://example.com/Dom)").contains('🏠'));
+    // The hover underline still finds the link's own anchor.
+    assert!(
+        InlineRenderer::with_hovered_link(&render("[[Książki]]"), books)
+            .contains("underline\">Książki")
+    );
 }

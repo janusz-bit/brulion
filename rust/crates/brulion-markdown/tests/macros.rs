@@ -1,15 +1,20 @@
-//! `tst_markdown_macros.cpp` without the InlineRenderer: find (+ data), arguments (+ data), names,
-//! source, viewText, hostileInput (its findMacros part), viewBlock (+ data), inNote,
-//! markdownOfView. Left for the renderer's port: render (+ data), placeholderRanges,
-//! unsetShowsSource, and hostileInput's render step.
+//! `tst_markdown_macros.cpp`: find (+ data), arguments (+ data), names, source, render (+ data),
+//! placeholderRanges, unsetShowsSource, viewText, hostileInput, viewBlock (+ data), inNote,
+//! markdownOfView. Every rendering goes through the render-parity check (`render_common`); the
+//! `macro:<from>-<to>` ranges of the HTML stay UTF-16 units, as the C++ writes them.
+
+mod render_common;
 
 use std::collections::BTreeMap;
+use std::rc::Rc;
 use std::time::Instant;
 
+use brulion_dates::UiLocale;
 use brulion_markdown::{
-    MacroPiece, MacroPieceKind, MacroView, MacroViewState, Value, find_macros, find_macros_in_note,
-    is_macro_name, macro_arguments, macro_markdown, macro_source, macro_view_text,
-    parse_view_block, replace_macros,
+    ChipColors, InlineRenderer, MacroPiece, MacroPieceKind, MacroSpan, MacroView, MacroViewState,
+    Palette, RenderContext, Value, find_macros, find_macros_in_note, is_macro_name,
+    macro_arguments, macro_markdown, macro_source, macro_view_text, parse_view_block,
+    replace_macros,
 };
 use brulion_text_offsets::utf16_offset;
 
@@ -246,6 +251,7 @@ fn hostile_input() {
     let start = Instant::now();
     assert_eq!(find_macros(&text).len(), 1);
     assert!(start.elapsed().as_secs() < 5, "{:?}", start.elapsed());
+    assert!(!render(&text, &context()).is_empty());
 }
 
 fn params(pairs: &[(&str, &str)]) -> BTreeMap<String, Value> {
@@ -395,4 +401,168 @@ fn markdown_of_view() {
     );
     v.state = MacroViewState::Pending;
     assert_eq!(macro_markdown(&v), "");
+}
+
+// --- how the InlineRenderer shows them ----------------------------------------------------------
+
+fn context() -> RenderContext<'static> {
+    let mut c = RenderContext {
+        today: Some(jiff::civil::date(2026, 11, 20)),
+        palette: Palette {
+            link: "L".into(),
+            unresolved: "U".into(),
+            muted: "M".into(),
+            code_background: "C".into(),
+            overdue: ChipColors::new("OF", "OB"),
+            reminder: ChipColors::new("RF", "RB"),
+            recurrence: ChipColors::new("EF", "EB"),
+            neutral: ChipColors::new("NF", "NB"),
+            due: ChipColors::new("DF", "DB"),
+            ..Palette::default()
+        },
+        ..RenderContext::default()
+    };
+    c.resolve_page = Some(Rc::new(|target: &str| {
+        (target != "Brak").then(|| format!("{target}.md"))
+    }));
+    // The macros of the tests' notebook: silownia/rekord, a few placeholders, hostile output.
+    c.macro_view = Some(Rc::new(|m: &MacroSpan| {
+        let mut v = MacroView::default();
+        if m.extension == "silownia" && m.name == "rekord" {
+            v.pieces = vec![
+                piece(MacroPieceKind::Text, "120 kg × 3", "", "", true),
+                piece(MacroPieceKind::Text, " (", "", "muted", false),
+                piece(MacroPieceKind::Link, &m.arguments, &m.arguments, "", false),
+                piece(MacroPieceKind::Text, ")", "", "muted", false),
+            ];
+        } else if m.name == "zly" {
+            v.pieces = vec![
+                piece(
+                    MacroPieceKind::Text,
+                    "<script>alert(1)</script> & \"x\"",
+                    "",
+                    "danger",
+                    false,
+                ),
+                piece(MacroPieceKind::Link, "<b>", "Brak", "", false),
+                piece(MacroPieceKind::Code, "a<b", "", "", false),
+            ];
+        } else if m.name == "pusty" {
+            // nothing to show
+        } else if m.extension == "nowe" {
+            v.state = MacroViewState::Unapproved;
+        } else if m.extension == "wylaczone" {
+            v.state = MacroViewState::Off;
+        } else if m.name == "blad" {
+            v.state = MacroViewState::Error;
+            v.message = "blad:3: attempt to index nil with 'x'".into();
+        } else if m.name == "liczy" {
+            v.state = MacroViewState::Pending;
+        } else if m.name == "duzo" {
+            v.state = MacroViewState::TooMany;
+            v.message = "200+".into();
+        } else {
+            v.state = MacroViewState::Unknown;
+        }
+        v
+    }));
+    c
+}
+
+fn render(text: &str, ctx: &RenderContext<'_>) -> String {
+    render_common::render(&InlineRenderer::new(ctx.clone()), text)
+}
+
+#[test]
+fn render_rows() {
+    let rows: &[(&str, &str, &str)] = &[
+        (
+            "pieces",
+            "Rekord: {{ext:silownia/rekord Przysiad}}",
+            "Rekord: <b>120 kg × 3</b><span style=\"color:M\"> (</span><a href=\"page:Przysiad\" style=\"color:L;text-decoration:none\">Przysiad</a><span style=\"color:M\">)</span>",
+        ),
+        (
+            "escaped",
+            "{{ext:x/zly}}",
+            "<span style=\"color:OF\">&lt;script&gt;alert(1)&lt;/script&gt; &amp; &quot;x&quot;</span><a href=\"page:Brak\" style=\"color:U;text-decoration:none\">&lt;b&gt;</a><code style=\"background-color:C\">a&lt;b</code>",
+        ),
+        (
+            "nothing to show",
+            "{{ext:x/pusty}}",
+            "<span style=\"color:M\">—</span>",
+        ),
+        (
+            "pending",
+            "{{ext:x/liczy}}",
+            "<span style=\"color:M\">…</span>",
+        ),
+        (
+            "in code it is code",
+            "`{{ext:silownia/rekord}}`",
+            "<code style=\"background-color:C\">{{ext:silownia/rekord}}</code>",
+        ),
+        (
+            "in a comment it is hidden",
+            "a %%{{ext:silownia/rekord}}%% b",
+            "a  b",
+        ),
+        (
+            "escaped brace",
+            "\\{{ext:silownia/rekord}}",
+            "{{ext:silownia/rekord}}",
+        ),
+        (
+            "in a link's label",
+            "[{{ext:x/pusty}}](Dom.md)",
+            "<a href=\"page:Dom.md\" style=\"color:L;text-decoration:none\"><span style=\"color:M\">—</span></a>",
+        ),
+        (
+            "logseq macro stays text",
+            "{{query (todo)}}",
+            "{{query (todo)}}",
+        ),
+    ];
+    for &(name, text, html) in rows {
+        assert_eq!(render(text, &context()), html, "{name}");
+    }
+}
+
+#[test]
+fn placeholder_ranges() {
+    // A placeholder is a macro: link naming the macro's range in the body (UTF-16 units).
+    let text = "Zadanie {{ext:nowe/x}} i {{ext:wylaczone/y}} oraz {{ext:a/blad}}";
+    let html = render(text, &context());
+    assert!(html.contains("href=\"macro:8-22\""), "{html}");
+    assert!(
+        html.contains(&"🔒 nowe/x · uruchomić?".replace(' ', "&nbsp;"))
+            || html.contains("uruchomić?")
+    );
+    assert!(html.contains("href=\"macro:25-44\""), "{html}");
+    assert!(html.contains("wyłączone"));
+    assert!(html.contains("href=\"macro:50-64\""), "{html}");
+    assert!(html.contains("attempt"));
+    assert!(html.contains("OB")); // the error in the overdue colours
+    assert_eq!(&text[8..22], "{{ext:nowe/x}}");
+    // English labels.
+    let mut en = context();
+    en.locale = UiLocale::English;
+    assert!(render("{{ext:nowe/x}}", &en).contains("run?"));
+    assert!(render("{{ext:nieznane/x}}", &en).contains("nieznane/\u{2060}x?"));
+    assert!(render("{{ext:a/duzo}}", &en).contains("200+"));
+    // In a task's text, after its checkbox and before its date chip, the ranges stay the body's.
+    let task = "[ ] Trening {{ext:nowe/x}} 📅 2026-11-21";
+    let html = render(task, &context());
+    assert!(html.contains("href=\"macro:12-26\""), "{html}");
+}
+
+#[test]
+fn unset_shows_source() {
+    // Exports, the clipboard, brulion-cli: no macro callback, the macro as written.
+    let mut plain = context();
+    plain.macro_view = None;
+    assert_eq!(
+        render("x {{ext:silownia/rekord Przysiad}} y", &plain),
+        "x {{ext:silownia/rekord Przysiad}} y"
+    );
+    assert_eq!(render("{{ext:a/b <i>}}", &plain), "{{ext:a/b &lt;i&gt;}}");
 }

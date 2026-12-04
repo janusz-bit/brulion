@@ -35,6 +35,7 @@
 //! | [`edit`] (`edit.h`) | [`set_task_status`], [`toggle_task`], [`remove_task_marker`], [`ensure_block_id`] / [`ensure_block_id_with`] → [`EnsuredBlockId`], [`generate_block_id`], [`list_item_range`] → [`TextRange`] |
 //! | [`taskdeps`] (`taskdeps.h`) | [`is_valid_task_id`], [`generate_task_id`], [`set_task_id`], [`add_task_dependency`], [`remove_task_dependency`], [`SubtaskProgress`], [`subtask_progress`] |
 //! | [`rename`] (`rename.h`) | [`rename_links`], [`rename_tags`], [`tags_to_rename`], [`retarget_links`] with [`LinkEdit`], [`retarget_tags`], [`TagFilter`] |
+//! | [`inlinerenderer`] (`inlinerenderer.h`) | [`InlineRenderer`] (render, render_block, traced, runs, `link_url_at`, `with_hovered_link`, `with_find_highlight`), [`RenderContext`], [`Palette`], [`ChipColors`], [`TaskDependencyView`], [`InlineQueryView`], [`journal_link_title`], [`link_part_url`], [`parse_link_part_url`], [`task_time_label`], [`task_chips_html`]; HTML byte for byte the C++'s, href ranges in UTF-16 units |
 //! | [`blockclipboard`] (`blockclipboard.h`: `stripInlineMarkup` only) | [`strip_inline_markup`] |
 //! | [`notemode`] (`notemode.h`) | [`NoteModeSource`], [`ResolvedNoteMode`], [`resolve_note_mode`], [`frontmatter_note_mode`], [`heuristic_note_mode`], [`set_note_mode_key`], [`with_note_mode_choice`], [`note_mode_name`], [`parse_note_mode`], [`NOTE_MODE_KEY`] |
 //! | [`pageprops`] (`pageprops.h`) | [`PropertyType`], [`PropertySource`], [`infer_property_type`], [`property_value_texts`], [`read_page_properties`] → [`PageProperties`] / [`PageProperty`] / [`PagePropertyBlock`], the verified edits [`set_page_property`], [`add_page_property`], [`remove_page_property`], [`rename_page_property`], [`add_page_list_item`], [`remove_page_list_item`] → [`PropertyEditResult`], [`page_list_items`], [`convert_property_value`], [`parse_number_input`], [`check_property_key`], [`clean_list_item`], the names |
@@ -66,6 +67,7 @@ pub mod encrypted;
 pub mod frontmatter;
 pub mod highlight;
 pub mod inlineexpr;
+pub mod inlinerenderer;
 pub mod inlines;
 pub mod journal;
 pub mod lines;
@@ -118,6 +120,11 @@ pub use frontmatter::{
 };
 pub use inlineexpr::{
     InlineExpression, escaped_markdown_text, find_inline_expressions, replace_inline_expressions,
+};
+pub use inlinerenderer::{
+    ChipColors, INLINE_CALC_ERROR, InlineQueryView, InlineRenderer, LinkPartUrl, Palette,
+    RenderContext, TaskDependencyView, journal_link_title, link_part_url, parse_link_part_url,
+    task_chips_html, task_time_label,
 };
 pub use inlines::{
     InlineScan, LinkPartTarget, LinkPartTargetKind, LinkPathPart, MAX_LINK_PATH_PARTS,
