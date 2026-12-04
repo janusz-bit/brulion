@@ -2255,3 +2255,967 @@ fn collapsed_property_folds_initially() {
     assert_eq!(f.visible(), [true, false, true]);
     assert!(!f.row(0).html.contains("collapsed"));
 }
+
+// --- code blocks typed in ----------------------------------------------------------------------------
+
+#[test]
+fn editing_code_blocks_with_fence_lines_inside() {
+    // Two code blocks one after another, edited from the block view: the fence lines are hidden,
+    // so ``` typed as content must not close either block (a reload would split it into extra
+    // blocks and swallow the text after it).
+    let mut f = Fixture::new("```\nfirst\n```\n\n```\nsecond\n```\n\nPo\n");
+    assert_eq!(f.count(), 3);
+    assert_eq!(f.row(0).view, "code");
+    assert_eq!(f.row(1).view, "code");
+    f.page.set_edit_text(0, "first\n```\nstill code", -1);
+    assert_eq!(
+        f.text(),
+        "````\nfirst\n```\nstill code\n````\n\n```\nsecond\n```\n\nPo\n"
+    );
+    assert_eq!(f.count(), 3);
+    // The widened fences are part of the edit and undo as one step.
+    f.page.undo();
+    assert_eq!(f.text(), "```\nfirst\n```\n\n```\nsecond\n```\n\nPo\n");
+    f.page.redo();
+    assert_eq!(
+        f.text(),
+        "````\nfirst\n```\nstill code\n````\n\n```\nsecond\n```\n\nPo\n"
+    );
+    f.page.set_edit_text(1, "second\n```\nstill code too", -1);
+    assert_eq!(
+        f.text(),
+        "````\nfirst\n```\nstill code\n````\n\n````\nsecond\n```\nstill code too\n````\n\nPo\n"
+    );
+    assert_eq!(f.count(), 3);
+    // A fresh parse (reopening the page) sees exactly the same blocks.
+    let reloaded = BlockDocument::new(&f.text());
+    assert_eq!(reloaded.count(), 3);
+    assert_eq!(reloaded.at(0).kind, BlockKind::Code);
+    assert_eq!(reloaded.at(1).kind, BlockKind::Code);
+    assert_eq!(reloaded.at(2).kind, BlockKind::Paragraph);
+    assert_eq!(reloaded.at(2).body, "Po");
+    assert_eq!(f.edit(0), "first\n```\nstill code");
+    assert_eq!(f.edit(1), "second\n```\nstill code too");
+    // Fences are enough of a separator themselves: no blank line between two code blocks is not a
+    // reason to merge them or insert one when one of them is edited.
+    let mut adjacent = Fixture::new("```\nfirst\n```\n```\nsecond\n```\n\nPo\n");
+    assert_eq!(adjacent.count(), 3);
+    assert_eq!(adjacent.row(0).view, "code");
+    assert_eq!(adjacent.row(1).view, "code");
+    adjacent.page.set_edit_text(0, "first\n```\nstill code", -1);
+    assert_eq!(
+        adjacent.text(),
+        "````\nfirst\n```\nstill code\n````\n```\nsecond\n```\n\nPo\n"
+    );
+    assert_eq!(adjacent.count(), 3);
+    assert_view_current(&f);
+    assert_view_current(&adjacent);
+}
+
+/// One keystroke in the code of a code block followed by its block id, properties or more text of
+/// its list item changes that character in the file and nothing else: the tasks, ids, links and
+/// reminders after the code stay in the index, and a reload sees the blocks the editor has.
+#[test]
+fn typing_in_code_keeps_what_follows_it() {
+    for (name, content, row, edit_text) in [
+        (
+            "code with id, task after",
+            "```js\nlet a = 1;\n```\n^kod123\n\n- [ ] Zadzwonić do mamy #praca ⏰ 2026-10-22 09:00\n- Spotkanie [[Inna]]\n",
+            0,
+            "let a = 1;",
+        ),
+        (
+            "id after a blank line",
+            "```js\nlet a = 1;\n```\n\n^kod123\n\n- [ ] zadanie ⏰ 2026-10-22 09:00\n",
+            0,
+            "let a = 1;",
+        ),
+        (
+            "logseq id:: and a child task",
+            "- ```js\n  let a = 1;\n  ```\n  id:: 650f1c2a-0000-4000-8000-000000000001\n  - [ ] dziecko #ważne ⏰ 2026-10-22 09:00\n- dalej [[Inna]]\n",
+            0,
+            "let a = 1;",
+        ),
+        (
+            "item with id and a child",
+            "- ```js\n  let a = 1;\n  ```\n  ^kod123\n  - [ ] dziecko #ważne\n- dalej\n",
+            0,
+            "let a = 1;",
+        ),
+        (
+            "item text after code",
+            "- ```js\n  let a = 1;\n  ```\n  opis [[Inna]] #tag\n  - [ ] dziecko ⏰ 2026-10-22 09:00\n- dalej\n",
+            0,
+            "let a = 1;\n```\nopis [[Inna]] #tag",
+        ),
+        (
+            "item with two fences",
+            "- ```js\n  let a = 1;\n  ```\n  #tag\n  ```py\n  b = 2\n  ```\n  - [ ] dziecko\n- dalej\n",
+            0,
+            "let a = 1;\n```\n#tag\n```py\nb = 2\n```",
+        ),
+        (
+            "crlf",
+            "```js\r\nlet a = 1;\r\n```\r\n^kod123\r\n\r\n- [ ] zadanie #praca\r\n- [[Inna]]\r\n",
+            0,
+            "let a = 1;",
+        ),
+        (
+            "tabs",
+            "- rodzic\n\t- ```js\n\t  let a = 1;\n\t  ```\n\t  ^kod123\n\t\t- [ ] wnuk #praca\n\t- dalej [[Inna]]\n",
+            1,
+            "let a = 1;",
+        ),
+        (
+            "tildes with info",
+            "~~~python {.numberLines}\nlet a = 1;\n~~~\n^kod123\n\n- [ ] zadanie\n",
+            0,
+            "let a = 1;",
+        ),
+    ] {
+        let mut f = Fixture::new(content);
+        let indexed = indexed_of(content);
+        assert!(!parse(content).tasks.is_empty(), "{name}");
+        f.page.start_editing(row, 9);
+        let typed = f.edit(row as usize).replace("let a = 1;", "let a = 2;");
+        f.page.set_edit_text(row, &typed, 9);
+        assert_eq!(
+            f.text(),
+            content.replace("let a = 1;", "let a = 2;"),
+            "{name}"
+        );
+        assert_eq!(indexed_of(&f.text()), indexed, "{name}");
+        verify_reload(&mut f);
+        // The code editor shows the code: no fence lines, no block id or properties.
+        assert_eq!(
+            f.edit(row as usize),
+            edit_text.replace("1;", "2;"),
+            "{name}"
+        );
+        assert_view_current(&f);
+    }
+}
+
+#[test]
+fn display_formula_left_open_keeps_the_items_after_it() {
+    // Deleting the closing `$$` of a formula in an outline (or Enter inside it) saved a page whose
+    // `$$` line ran on to the `$$` line of a later item: reopened, the items between were formula
+    // text, their task and reminder gone from the index.
+    let content = "- Wzór:\n  $$\n  a^2\n  $$\n- [ ] Zadanie ąę ⏰ 2026-10-22 09:00\n- Drugi:\n  $$\n  b\n  $$\n";
+    let mut f = Fixture::new(content);
+    assert_eq!(f.count(), 3);
+    let indexed = indexed_of(content);
+    f.page.start_editing(0, 0);
+    let t = "Wzór:\n$$\na^2";
+    f.page.set_edit_text(0, t, u8at(t, 12));
+    assert_eq!(f.count(), 3);
+    assert_eq!(indexed_of(&f.text()), indexed);
+    verify_reload(&mut f);
+    let t = "Wzór:\n$$\na^2\n$$";
+    f.page.set_edit_text(0, t, u8at(t, 15));
+    assert_eq!(indexed_of(&f.text()), indexed);
+    verify_reload(&mut f);
+    // Enter inside the second formula: two items, the formula's lines as text.
+    f.page.start_editing(2, 0);
+    f.page.split(2, 10);
+    assert_eq!(f.count(), 4);
+    assert_eq!(indexed_of(&f.text()), indexed);
+    verify_reload(&mut f);
+    assert_view_current(&f);
+}
+
+/// `codeBlockReferenceThenTyping`: "Copy block reference" (`ensureBlockRef`, the links stream's)
+/// writes the id on its own line after the closing fence; here the page has it already. Typing in
+/// the code afterwards — a fence-like line too — keeps it and the task after the block.
+#[test]
+fn code_block_reference_then_typing() {
+    let id = "a1b2c3";
+    let mut f = Fixture::new(&format!(
+        "```js\nlet a = 1;\n```\n^{id}\n\n- [ ] zadanie ąę ⏰ 2026-10-22 09:00\n"
+    ));
+    let typed = format!("// komentarz\n{}", f.edit(0));
+    f.page.set_edit_text(0, &typed, -1);
+    assert_eq!(
+        f.text(),
+        format!(
+            "```js\n// komentarz\nlet a = 1;\n```\n^{id}\n\n- [ ] zadanie ąę ⏰ 2026-10-22 09:00\n"
+        )
+    );
+    assert_eq!(f.edit(0), "// komentarz\nlet a = 1;");
+    f.page.set_edit_text(0, "// komentarz\nlet a = 1;\n```", -1);
+    assert_eq!(
+        f.text(),
+        format!(
+            "````js\n// komentarz\nlet a = 1;\n```\n````\n^{id}\n\n- [ ] zadanie ąę ⏰ 2026-10-22 09:00\n"
+        )
+    );
+    assert_eq!(f.edit(0), "// komentarz\nlet a = 1;\n```");
+    let n = parse(&f.text());
+    assert!(n.block_ids.contains_key(id));
+    assert_eq!(n.tasks.len(), 1);
+    assert_eq!(n.reminders.len(), 1);
+    verify_reload(&mut f);
+    assert_view_current(&f);
+}
+
+#[test]
+fn typed_closing_fence_closes_unclosed_code() {
+    // A code block whose fence was never closed (a file written elsewhere) runs on over the task
+    // after it; typing the closing fence closes it, as before widening existed.
+    let mut f = Fixture::new("Akapit\n\n```js\nkod\n\n- [ ] zadanie\n");
+    assert_eq!(f.count(), 2);
+    assert_eq!(f.edit(1), "kod\n\n- [ ] zadanie");
+    f.page.set_edit_text(1, "kod\n```\n\n- [ ] zadanie", -1);
+    assert_eq!(f.text(), "Akapit\n\n```js\nkod\n```\n\n- [ ] zadanie\n");
+    let reloaded = BlockDocument::new(&f.text());
+    assert_eq!(reloaded.count(), 3);
+    assert_eq!(reloaded.at(2).kind, BlockKind::ListItem);
+    assert_eq!(parse(&f.text()).tasks.len(), 1);
+    // At the end of the page: the typed fence becomes the hidden closing fence.
+    let mut end = Fixture::new("Akapit\n\n```js\nkod\n");
+    end.page.start_editing(1, 3);
+    end.page.set_edit_text(1, "kod\n```", 7);
+    assert_eq!(end.text(), "Akapit\n\n```js\nkod\n```\n");
+    assert_eq!(end.edit(1), "kod");
+    assert_eq!(end.page.cursor_position(), 3);
+    verify_reload(&mut end);
+    // In a list item (where the fence ended at the next item).
+    let mut item = Fixture::new("- ```\n  code\n- next\n");
+    item.page.set_edit_text(0, "code\n```", -1);
+    assert_eq!(item.text(), "- ```\n  code\n  ```\n- next\n");
+    assert_eq!(item.edit(0), "code");
+    verify_reload(&mut item);
+    for f in [&f, &end, &item] {
+        assert_view_current(f);
+    }
+}
+
+#[test]
+fn fence_like_line_in_a_display_formula_is_no_fence() {
+    // A ``` or ~~~ line typed inside a formula between `$$` lines got a closing fence after the
+    // formula, and that one opened a code block running over every block after it.
+    let content = "$$\na\nb\n$$\n\n- [ ] Zadanie ąę ⏰ 2026-10-22 09:00\n";
+    let mut f = Fixture::new(content);
+    let indexed = indexed_of(content);
+    f.page.start_editing(0, 4);
+    f.page.set_edit_text(0, "$$\na\n~~~\nb\n$$", 7);
+    assert_eq!(
+        f.text(),
+        "$$\na\n~~~\nb\n$$\n\n- [ ] Zadanie ąę ⏰ 2026-10-22 09:00\n"
+    );
+    assert_eq!(indexed_of(&f.text()), indexed);
+    verify_reload(&mut f);
+    // In a list item too: the task after it stays a task.
+    let mut item = Fixture::new("- Wzór:\n  $$\n  a\n  $$\n- [ ] Zadanie ⏰ 2026-10-22 09:00\n");
+    item.page.start_editing(0, 0);
+    let t = "Wzór:\n$$\na\n```\n$$";
+    item.page.set_edit_text(0, t, u8at(t, 14));
+    assert_eq!(
+        item.text(),
+        "- Wzór:\n  $$\n  a\n  ```\n  $$\n- [ ] Zadanie ⏰ 2026-10-22 09:00\n"
+    );
+    assert_eq!(parse(&item.text()).tasks.len(), 1);
+    verify_reload(&mut item);
+    assert_view_current(&f);
+    assert_view_current(&item);
+}
+
+/// `fenceTypedInTextBlockIsClosed`; its last two parts (fenced text pasted, `pasteText`) are the
+/// clipboard stream's.
+#[test]
+fn fence_typed_in_text_block_is_closed() {
+    // ``` typed on a new line of a paragraph (Shift+Enter) opens a fence: its closing fence is
+    // added at the end of the block, so the task after it stays a task in the file.
+    let mut f = Fixture::new("Akapit\n\n- [ ] zadanie ⏰ 2026-10-22 09:00\n");
+    f.page.take_events();
+    f.page.start_editing(0, 6);
+    f.page.set_edit_text(0, "Akapit\n```", 10);
+    assert_eq!(
+        f.text(),
+        "Akapit\n```\n```\n\n- [ ] zadanie ⏰ 2026-10-22 09:00\n"
+    );
+    assert_eq!(f.edit(0), "Akapit\n```\n```");
+    // The caret stays where the user typed, before the added fence.
+    let resets = text_resets(&f.page.take_events());
+    assert_eq!(resets.len(), 1);
+    assert_eq!(resets[0].1, "Akapit\n```\n```");
+    assert_eq!(resets[0].2, 10);
+    assert_eq!(f.page.cursor_position(), 10);
+    // The pair follows the opening fence: one backtick more, then Backspace over all three.
+    f.page.set_edit_text(0, "Akapit\n````\n```", 11);
+    assert_eq!(f.edit(0), "Akapit\n````\n````");
+    assert_eq!(f.page.cursor_position(), 11);
+    f.page.set_edit_text(0, "Akapit\n```\n````", 10);
+    f.page.set_edit_text(0, "Akapit\n``\n````", 9);
+    assert_eq!(f.edit(0), "Akapit\n``");
+    assert_eq!(f.page.cursor_position(), 9);
+    f.page.set_edit_text(0, "Akapit\n```", 10);
+    assert_eq!(f.edit(0), "Akapit\n```\n```");
+    f.page.set_edit_text(0, "Akapit\n```js\n```", 12);
+    assert_eq!(
+        f.text(),
+        "Akapit\n```js\n```\n\n- [ ] zadanie ⏰ 2026-10-22 09:00\n"
+    );
+    let n = parse(&f.text());
+    assert_eq!(n.tasks.len(), 1);
+    assert_eq!(n.reminders.len(), 1);
+    assert_eq!(BlockDocument::new(&f.text()).count(), 3);
+    // A whole block typed as a fenced snippet becomes a code block.
+    let mut code = Fixture::new("Akapit\n\n- [ ] zadanie\n");
+    code.page.set_edit_text(0, "```js\nkod", -1);
+    assert_eq!(code.text(), "```js\nkod\n```\n\n- [ ] zadanie\n");
+    assert_eq!(code.row(0).view, "code");
+    assert_eq!(code.edit(0), "kod");
+    verify_reload(&mut code);
+    // A lone opening fence stays text while it is typed; the next line makes it a code block.
+    let mut lone = Fixture::new("Akapit\n\n- [ ] zadanie\n");
+    lone.page.set_edit_text(0, "```js", -1);
+    assert_eq!(lone.text(), "```js\n\n- [ ] zadanie\n");
+    assert_eq!(lone.row(0).view, "text");
+    lone.page.set_edit_text(0, "```js\n", -1);
+    assert_eq!(lone.text(), "```js\n\n```\n\n- [ ] zadanie\n");
+    assert_eq!(lone.row(0).view, "code");
+    verify_reload(&mut lone);
+    // In a list item the fence would take the item's children.
+    let mut item = Fixture::new("- a\n  - [ ] dziecko ⏰ 2026-10-22 09:00\n- b\n");
+    item.page.set_edit_text(0, "a\n```", -1);
+    assert_eq!(
+        item.text(),
+        "- a\n  ```\n  ```\n  - [ ] dziecko ⏰ 2026-10-22 09:00\n- b\n"
+    );
+    assert_eq!(parse(&item.text()).reminders.len(), 1);
+    assert_eq!(blocks_of(&BlockDocument::new(&item.text())).len(), 3);
+    for f in [&f, &code, &lone, &item] {
+        assert_view_current(f);
+    }
+}
+
+/// `enterBetweenFenceLinesOfTextBlock`; the snippet pasted between the fence lines (`pasteText`)
+/// is the clipboard stream's.
+#[test]
+fn enter_between_fence_lines_of_text_block() {
+    // Shift+Enter, ```js (its closing fence is added), then Enter: a line break between the fence
+    // lines, as in a code block.
+    let mut f = Fixture::new("Akapit\n\n- [ ] zadanie ⏰ 2026-10-22 09:00\n");
+    f.page.start_editing(0, 6);
+    f.page.set_edit_text(0, "Akapit\n```", 10);
+    f.page.set_edit_text(0, "Akapit\n```js\n```", 12);
+    let r = f.page.split(0, 12);
+    assert_eq!((r.row, r.cursor), (0, 13));
+    assert_eq!(f.count(), 2);
+    assert_eq!(f.edit(0), "Akapit\n```js\n\n```");
+    assert_eq!(f.page.cursor_position(), 13);
+    f.page.set_edit_text(0, "Akapit\n```js\nkod\n```", 16);
+    // Enter in the code adds a line too.
+    f.page.split(0, 16);
+    assert_eq!(f.edit(0), "Akapit\n```js\nkod\n\n```");
+    let t = "Akapit\n```js\nkod\nżółw\n```";
+    f.page.set_edit_text(0, t, u8at(t, 21));
+    assert_eq!(
+        f.text(),
+        "Akapit\n```js\nkod\nżółw\n```\n\n- [ ] zadanie ⏰ 2026-10-22 09:00\n"
+    );
+    assert_eq!(parse(&f.text()).reminders.len(), 1);
+    // Enter after the closing fence starts the next block.
+    assert_eq!(f.page.split(0, f.edit(0).len() as isize).row, 1);
+    assert_eq!(f.count(), 3);
+    assert_eq!(parse(&f.text()).reminders.len(), 1);
+    // Each Enter is one undo step.
+    f.page.undo(); // the new block
+    f.page.undo(); // "żółw"
+    assert_eq!(
+        f.text(),
+        "Akapit\n```js\nkod\n\n```\n\n- [ ] zadanie ⏰ 2026-10-22 09:00\n"
+    );
+    f.page.undo(); // the line break
+    assert_eq!(
+        f.text(),
+        "Akapit\n```js\nkod\n```\n\n- [ ] zadanie ⏰ 2026-10-22 09:00\n"
+    );
+    // Enter before the opening fence splits the code off into a code block of its own.
+    let mut start = Fixture::new("Akapit\n");
+    start.page.set_edit_text(0, "Akapit\n```js\nkod\n```", -1);
+    start.page.split(0, 7);
+    assert_eq!(start.count(), 2);
+    assert_eq!(start.row(1).view, "code");
+    assert_eq!(start.edit(1), "kod");
+    verify_reload(&mut start);
+    // In a list item the child task stays a child.
+    let mut item = Fixture::new("- Przykład:\n  - [ ] dziecko ⏰ 2026-10-22 09:00\n- dalej #tag\n");
+    item.page.start_editing(0, u8at("Przykład:", 9));
+    let t = "Przykład:\n```";
+    item.page.set_edit_text(0, t, u8at(t, 13));
+    let t = "Przykład:\n```js\n```";
+    item.page.set_edit_text(0, t, u8at(t, 15));
+    assert_eq!(item.page.split(0, u8at(t, 15)).row, 0);
+    let t = "Przykład:\n```js\nkod\n```";
+    item.page.set_edit_text(0, t, u8at(t, 19));
+    assert_eq!(
+        item.text(),
+        "- Przykład:\n  ```js\n  kod\n  ```\n  - [ ] dziecko ⏰ 2026-10-22 09:00\n- dalej #tag\n"
+    );
+    assert_eq!(parse(&item.text()).reminders.len(), 1);
+    verify_reload(&mut item);
+    // Between the fence lines Enter adds a line (what the snippet pasted next needs).
+    let mut paste = Fixture::new("- Przykład:\n- dalej\n");
+    paste.page.start_editing(0, u8at("Przykład:", 9));
+    let t = "Przykład:\n```py\n```";
+    paste.page.set_edit_text(0, t, u8at(t, 15));
+    paste.page.split(0, u8at(t, 15));
+    assert_eq!(paste.page.cursor_position(), u8at(t, 16));
+    assert_eq!(paste.edit(0), "Przykład:\n```py\n\n```");
+    // A fence that was open in the file already (it ends at the next item): Enter splits.
+    let mut open = Fixture::new("- a\n  ```\n  b\n- c\n");
+    assert_eq!(open.page.split(0, 7).row, 1);
+    assert_eq!(open.count(), 3);
+    for f in [&f, &start, &item, &paste, &open] {
+        assert_view_current(f);
+    }
+}
+
+#[test]
+fn lone_fence_closed_when_left() {
+    // "```js" typed in a block without Enter stays text while the block has the caret, but the
+    // saved file never leaves it open. Leaving the block gives it its closing fence.
+    let task = "- [ ] zadanie ⏰ 2026-10-22 09:00\n";
+    let mut f = Fixture::new(&format!("Akapit\n\n{task}"));
+    f.page.start_editing(0, 6);
+    f.page.set_edit_text(0, "```js", 5);
+    assert_eq!(f.edit(0), "```js");
+    assert_eq!(f.row(0).view, "text");
+    f.page.set_edit_text(0, "```json", 7);
+    assert_eq!(f.edit(0), "```json");
+    assert_eq!(f.text(), format!("```json\n\n{task}"));
+    // Saved while it is edited (save timer, the app going to the background): closed.
+    assert!(f.page.save());
+    assert_eq!(f.host.file(PAGE), format!("```json\n```\n\n{task}"));
+    assert_eq!(parse(&f.host.file(PAGE)).reminders.len(), 1);
+    // The caret moves on: the block itself gets the closing fence.
+    f.page.start_editing(1, 0);
+    assert_eq!(f.page.editing_row(), 1);
+    assert_eq!(f.count(), 2);
+    assert_eq!(f.row(0).view, "code");
+    assert_eq!(f.text(), format!("```json\n```\n\n{task}"));
+    verify_reload(&mut f);
+    // One undo step with the typing: the text before it, with the caret there; redo gives the
+    // closed fence.
+    f.page.undo();
+    assert_eq!(f.text(), format!("Akapit\n\n{task}"));
+    assert_eq!(f.page.editing_row(), 0);
+    assert_eq!(parse(&f.host.file(PAGE)).reminders.len(), 1);
+    f.page.redo();
+    assert_eq!(f.text(), format!("```json\n```\n\n{task}"));
+    assert_eq!(f.count(), 2);
+    assert_eq!(parse(&f.host.file(PAGE)).reminders.len(), 1);
+
+    // A list item: its children would become code. Editing stopped closes it too, with the
+    // children kept.
+    let mut item = Fixture::new("- a\n  - [ ] dziecko ⏰ 2026-10-22 09:00\n- c\n");
+    item.page.start_editing(0, 1);
+    item.page.set_edit_text(0, "```py", 5);
+    assert!(item.page.save());
+    assert_eq!(
+        item.host.file(PAGE),
+        "- ```py\n  ```\n  - [ ] dziecko ⏰ 2026-10-22 09:00\n- c\n"
+    );
+    item.page.stop_editing();
+    assert_eq!(
+        item.text(),
+        "- ```py\n  ```\n  - [ ] dziecko ⏰ 2026-10-22 09:00\n- c\n"
+    );
+    assert_eq!(parse(&item.text()).reminders.len(), 1);
+    verify_reload(&mut item);
+
+    // Followed by a sibling only: nothing runs on, the file keeps the line while it is edited;
+    // leaving the edited block still closes it.
+    let mut sibling = Fixture::new("- a\n- b ⏰ 2026-10-22 09:00\n");
+    sibling.page.start_editing(0, 1);
+    sibling.page.set_edit_text(0, "~~~", 3);
+    assert!(sibling.page.save());
+    assert_eq!(sibling.host.file(PAGE), "- ~~~\n- b ⏰ 2026-10-22 09:00\n");
+    assert_eq!(parse(&sibling.host.file(PAGE)).reminders.len(), 1);
+    sibling.page.start_editing(1, 0);
+    assert_eq!(sibling.text(), "- ~~~\n  ~~~\n- b ⏰ 2026-10-22 09:00\n");
+    verify_reload(&mut sibling);
+
+    // At the end of the page: typed and left, it is closed; a fence line that came with the file
+    // and was only looked at stays as it is.
+    let mut last = Fixture::new("Akapit\n");
+    last.page.start_editing(0, 6);
+    last.page.set_edit_text(0, "```", 3);
+    last.page.stop_editing();
+    assert_eq!(last.text(), "```\n```\n");
+    verify_reload(&mut last);
+    let mut file = Fixture::new("Akapit\n\n```js\n");
+    file.page.start_editing(1, 2);
+    file.page.start_editing(0, 0);
+    file.page.stop_editing();
+    assert_eq!(file.text(), "Akapit\n\n```js\n");
+    assert!(file.page.save());
+    assert_eq!(file.host.file(PAGE), "Akapit\n\n```js\n");
+
+    // A task's text that starts with a fence is no fence.
+    let mut task_text = Fixture::new("- [ ] a\n- b\n");
+    task_text.page.start_editing(0, 1);
+    task_text.page.set_edit_text(0, "```js", 5);
+    task_text.page.start_editing(1, 0);
+    assert_eq!(task_text.text(), "- [ ] ```js\n- b\n");
+    for f in [&f, &item, &sibling, &last, &file, &task_text] {
+        assert_view_current(f);
+    }
+}
+
+#[test]
+fn lone_fence_compared_and_merged_as_saved() {
+    // While "```js" is typed the page's text is compared with the file, merged with an external
+    // change and offered to the merge dialog as it is saved: closed.
+    let task = "- [ ] zadanie ⏰ 2026-10-22 09:00\n";
+    let mut f = Fixture::with_delay(&format!("Akapit\n\n{task}- c\n"), 10000);
+    let merged_local = Rc::new(std::cell::RefCell::new(String::new()));
+    let seen = merged_local.clone();
+    f.page.set_merge_function(Some(Box::new(
+        move |_base: &str, local: &str, remote: &str| {
+            *seen.borrow_mut() = local.to_owned();
+            brulion_app_editor::controller::MergeOutcome {
+                text: local.replace("- c\n", "- c zdalnie\n"),
+                clean: remote.ends_with("- c zdalnie\n"),
+            }
+        },
+    )));
+    f.page.start_editing(0, 6);
+    f.page.set_edit_text(0, "```js", 5);
+    assert!(f.page.save());
+    let saved = format!("```js\n```\n\n{task}- c\n");
+    assert_eq!(f.host.file(PAGE), saved);
+    assert_eq!(f.page.source_text(), saved);
+    // Typed away from the saved text and back: nothing to save.
+    f.page.set_edit_text(0, "```jsx", 6);
+    assert!(f.page.dirty());
+    f.page.set_edit_text(0, "```js", 5);
+    assert!(!f.page.dirty());
+    // Dirty when the other device's change comes in: merged closed.
+    f.page.set_edit_text(0, "```json", 7);
+    assert!(f.page.dirty());
+    f.external_write(PAGE, &format!("```js\n```\n\n{task}- c zdalnie\n"));
+    assert!(!f.page.conflict());
+    assert_eq!(
+        *merged_local.borrow(),
+        format!("```json\n```\n\n{task}- c\n")
+    );
+    assert_eq!(f.text(), format!("```json\n```\n\n{task}- c zdalnie\n"));
+    assert_eq!(parse(&f.text()).reminders.len(), 1);
+    assert!(f.page.save());
+    assert_eq!(
+        f.host.file(PAGE),
+        format!("```json\n```\n\n{task}- c zdalnie\n")
+    );
+    assert_view_current(&f);
+}
+
+#[test]
+fn merge_keeps_closing_fence_on_its_line() {
+    // Backspace at the start of the block after code written in a text block: the text goes on
+    // the line after the closing fence ("```b" closes nothing: the task after it would become code).
+    let mut f = Fixture::new("Akapit\n\nb\n\n- [ ] zadanie ⏰ 2026-10-22 09:00\n");
+    f.page.start_editing(0, 6);
+    f.page.set_edit_text(0, "Akapit\n```js\nkod\n```", 20);
+    f.page.start_editing(1, 0);
+    let r = f.page.merge_with_previous(1);
+    assert_eq!((r.row, r.cursor), (0, 21));
+    assert_eq!(f.edit(0), "Akapit\n```js\nkod\n```\nb");
+    assert_eq!(f.page.cursor_position(), 21);
+    assert_eq!(
+        f.text(),
+        "Akapit\n```js\nkod\n```\nb\n\n- [ ] zadanie ⏰ 2026-10-22 09:00\n"
+    );
+    assert_eq!(parse(&f.text()).reminders.len(), 1);
+    f.page.undo(); // one step
+    assert_eq!(
+        f.text(),
+        "Akapit\n```js\nkod\n```\n\nb\n\n- [ ] zadanie ⏰ 2026-10-22 09:00\n"
+    );
+    // Delete at the end of a list item whose code (from the file) ends it.
+    let mut item =
+        Fixture::new("- a\n  ```\n  kod\n  ```\n- b\n  - [ ] dziecko ⏰ 2026-10-22 09:00\n- c\n");
+    item.page.start_editing(0, 13);
+    assert_eq!(item.page.merge_next(0).cursor, 14);
+    assert_eq!(item.edit(0), "a\n```\nkod\n```\nb");
+    assert_eq!(parse(&item.text()).reminders.len(), 1);
+    verify_reload(&mut item);
+    // Other text joins as before.
+    let mut plain = Fixture::new("- a ```\n- b\n");
+    plain.page.merge_with_previous(1);
+    assert_eq!(plain.text(), "- a ```b\n");
+    for f in [&f, &item, &plain] {
+        assert_view_current(f);
+    }
+}
+
+// --- the title row, calculations, rendering ------------------------------------------------------------
+
+#[test]
+fn title_row() {
+    let mut f = Fixture::new("---\ntags: [a]\n---\n# Strona\n\nTreść\n");
+    assert_eq!(f.page.title_row(), 1);
+    f.page.take_events();
+    f.page.set_body(1, "# Inny tytuł");
+    assert_eq!(f.page.title_row(), -1);
+    f.page.undo();
+    assert_eq!(f.page.title_row(), 1);
+    assert!(count_of(&f.page.take_events(), &ControllerEvent::TitleRowChanged) >= 2);
+    // Diacritics and case do not matter, a Logseq "- # Title" item counts; a level-2 heading or a
+    // heading after other blocks is no title.
+    let folded = Fixture::new("# STRONA\n- a\n");
+    assert_eq!(folded.page.title_row(), 0);
+    let h2 = Fixture::new("---\na: 1\n---\n## Strona\n");
+    assert_eq!(h2.page.title_row(), -1);
+    let item = Fixture::new("---\na: 1\n---\n- # Strona\n\t- dziecko\n");
+    assert_eq!(item.page.title_row(), 1);
+    let later = Fixture::new("Wstęp\n\n# Strona\n");
+    assert_eq!(later.page.title_row(), -1);
+    let mut polish = Fixture::new("# zazolc gesla\n- treść\n");
+    assert_eq!(polish.page.title_row(), -1);
+    polish.page.follow_rename(PAGE, "Notatki/Zażółć gęślą.md"); // diacritics folded
+    assert_eq!(polish.page.title_row(), 0);
+    // While zoomed there is no title row.
+    let mut zoom = Fixture::new("---\na: 1\n---\n# Strona\n- rodzic\n\t- dziecko\n");
+    assert_eq!(zoom.page.title_row(), 1);
+    zoom.page.zoom_into(2);
+    assert_eq!(zoom.page.title_row(), -1);
+    zoom.page.zoom_out();
+    assert_eq!(zoom.page.title_row(), 1);
+}
+
+#[test]
+fn calc_results_follow_edits() {
+    let mut f = Fixture::new("```calc\na = 2\nb = a * 3\n```\n\n```calc\nb + 1\n```\n");
+    assert_eq!(f.row(1).calc_results[0].value, "7");
+    f.page.set_edit_text(0, "a = 5\nb = a * 3", 5);
+    assert_eq!(f.row(0).calc_results[1].value, "15");
+    assert_eq!(f.row(1).calc_results[0].value, "16");
+    assert_eq!(
+        f.text(),
+        "```calc\na = 5\nb = a * 3\n```\n\n```calc\nb + 1\n```\n"
+    );
+    assert_view_current(&f);
+}
+
+#[test]
+fn raw_html_is_never_rendered() {
+    // Notes come from anywhere: markup in a note is shown as text, never interpreted by Text.
+    let evil = "<img src=\"https://tracker.example/p.png\"> <b>pogrubione</b> <a href=\"javascript:alert(1)\">x</a>";
+    for content in [
+        format!("- {evil}\n"),
+        format!("- [ ] {evil}\n"),
+        format!("{evil}\n"),
+        format!("# {evil}\n"),
+        format!("- ## {evil}\n  druga linia {evil}\n"),
+        format!("> {evil}\n"),
+        format!("> [!warning] {evil}\n> {evil}\n"),
+        format!("<div>\n{evil}\n</div>\n"),
+        "- [<img src=x onerror=alert(1)>](https://example.com) [[<b>strona</b>]]\n".to_owned(),
+    ] {
+        let f = Fixture::new(&content);
+        for r in 0..f.count() {
+            let html = f.row(r).html;
+            let lower = html.to_lowercase();
+            assert!(!lower.contains("<img"), "{html}");
+            assert!(!html.contains("<b>pogrubione"), "{html}");
+            assert!(!lower.contains("<div"), "{html}");
+            assert!(
+                !lower.contains("javascript:") || html.contains("&lt;a href=&quot;javascript:"),
+                "{html}"
+            );
+            assert!(
+                !html.contains("onerror=alert") || html.contains("&lt;img"),
+                "{html}"
+            );
+        }
+    }
+}
+
+/// `cursorsNeverSplitSurrogatePairs`: positions inside a character (a stale position after the
+/// text changed, a computed one) never cut it — here every byte inside the emoji's four. The paste
+/// inside the pair (`pasteText`) is the clipboard stream's.
+#[test]
+fn cursors_never_split_surrogate_pairs() {
+    let content = "- a😀b\n- 📅 jutro\n";
+    let mut f = Fixture::new(content);
+    assert_eq!(f.edit(0), "a😀b");
+    for inside in [2, 3, 4] {
+        f.page.split(0, inside); // inside the emoji
+        assert!(
+            f.text() == "- a😀\n- b\n- 📅 jutro\n" || f.text() == "- a\n- 😀b\n- 📅 jutro\n",
+            "{}",
+            f.text()
+        );
+        f.page.undo();
+        assert_eq!(f.text(), content);
+        f.page.replace_range(0, inside, inside, "X");
+        assert!(
+            f.text().starts_with("- a😀X") || f.text().starts_with("- aX😀"),
+            "{}",
+            f.text()
+        );
+        f.page.undo();
+        f.page.insert_token(1, inside - 1, "⏰ 2026-10-16 09:00");
+        assert!(f.text().contains("📅"), "{}", f.text());
+        f.page.undo();
+        assert_eq!(f.text(), content);
+        f.page.start_editing(0, inside);
+        let c = f.page.cursor_position();
+        assert!(c == 1 || c == 5, "{c}");
+    }
+    // Every row's text is valid (Rust strings are: they would not split otherwise).
+    for r in 0..f.count() {
+        assert!(std::str::from_utf8(f.edit(r).as_bytes()).is_ok());
+    }
+    assert_view_current(&f);
+}
+
+#[test]
+fn tracked_blocks_follow_changes() {
+    // A dialog opened for a block acts on that block even when the page changed meanwhile.
+    let mut f = Fixture::with_delay("- a\n- b ąę\n- c\n", 10000);
+    let handle = f.page.track_block(1);
+    assert!(handle > 0);
+    assert_eq!(f.page.tracked_row(handle), 1);
+    f.external_write(PAGE, "- nowy z telefonu\n- a\n- b ąę\n- c\n"); // reload (not dirty)
+    assert_eq!(f.page.tracked_row(handle), 2);
+    f.page.split(0, -1);
+    assert_eq!(f.page.tracked_row(handle), 3);
+    f.page.undo();
+    assert_eq!(f.page.tracked_row(handle), 2);
+    // Undo and redo of a change to the tracked block keep it: the same block.
+    f.page
+        .set_edit_text(2, "b ąę zmienione", "b ąę zmienione".len() as isize);
+    assert_eq!(f.page.tracked_row(handle), 2);
+    f.page.undo();
+    assert_eq!(f.page.tracked_row(handle), 2);
+    assert_eq!(f.edit(2), "b ąę");
+    f.page.redo();
+    assert_eq!(f.page.tracked_row(handle), 2);
+    f.page.undo();
+    assert!(f.page.save());
+    f.external_write(PAGE, "- nowy z telefonu\n- a\n- c\n"); // the block is gone
+    assert_eq!(f.page.tracked_row(handle), -1);
+    let other = f.page.track_block(2);
+    assert_eq!(f.page.tracked_row(other), 2);
+    f.page.set_path("Inna.md");
+    assert_eq!(f.page.tracked_row(other), -1);
+    f.page.untrack(other);
+    assert_eq!(f.page.tracked_row(other), -1);
+    assert_eq!(f.page.track_block(99), 0);
+}
+
+// --- what undo and typing cost ------------------------------------------------------------------------
+
+#[test]
+fn undo_stores_changes_not_pages() {
+    // Every undo step used to keep two copies of the whole page: on a long page a few hundred
+    // commands held hundreds of megabytes. Steps store the change.
+    let mut content = String::new();
+    for i in 0..3000 {
+        content += &format!("- Blok numer {i} z tekstem zażółć gęślą jaźń\n");
+    }
+    let mut f = Fixture::without_tester(&content, 100000);
+    for k in 0..60 {
+        f.page.start_editing(k * 10, -1);
+        f.page.split(k * 10, -1);
+        let t = format!("nowy {k}");
+        f.page.set_edit_text(k * 10 + 1, &t, 6);
+    }
+    assert!(f.page.can_undo());
+    let held = f.page.undo_history_size();
+    assert!(
+        held < content.len() / 4,
+        "the undo history holds {held} bytes for a {} byte page",
+        content.len()
+    );
+    while f.page.can_undo() {
+        f.page.undo();
+    }
+    assert_eq!(f.text(), content);
+    while f.page.can_redo() {
+        f.page.redo();
+    }
+    assert!(f.text().contains("- nowy 59\n"));
+    assert_eq!(f.count(), 3000 + 60);
+}
+
+#[test]
+fn large_page_touches_one_row() {
+    // 5000 blocks (with calc and table blocks and inline calculations that depend on the page):
+    // typing in one block changes only that row — no resets, no inserts/removes, no dataChanged
+    // for other rows.
+    let mut content = "# Dziennik budowy\n\n".to_owned();
+    for i in 0..5000 {
+        if i % 1000 == 500 {
+            content += &format!("- ```calc\n  cena = {i} zł\n  cena * 2\n  ```\n");
+        } else if i % 1000 == 700 {
+            content += "- Koszt `= cena * 3` łącznie #budowa\n";
+        } else {
+            content += &format!(
+                "- Wpis {i}: zażółć gęślą jaźń [[Strona {}]] #tag{} 📅 2026-10-{}\n",
+                i % 50,
+                i % 7,
+                10 + i % 18
+            );
+        }
+    }
+    let mut f = Fixture::without_tester(&content, 100000);
+    let row = 2500usize;
+    assert!(f.edit(row).starts_with("Wpis"));
+    f.page.start_editing(row as isize, -1);
+    f.clear_model_events();
+    let mut text = f.edit(row);
+    let letters: Vec<char> = "ąćęłńóśźż".chars().collect();
+    for k in 0..50 {
+        text.push(letters[k % 9]);
+        f.page
+            .set_edit_text(row as isize, &text, text.len() as isize);
+    }
+    for e in f.model_events() {
+        match e {
+            ModelEvent::Changed { first, last, .. } => assert_eq!((first, last), (row, row)),
+            ModelEvent::Reset | ModelEvent::Inserted { .. } | ModelEvent::Removed { .. } => {
+                panic!("{e:?}")
+            }
+            _ => {}
+        }
+    }
+    f.page.split(row as isize, -1);
+    f.page.indent(row as isize + 1);
+    let edited = f.uid(row);
+    let inserted = |events: &[ModelEvent]| {
+        events
+            .iter()
+            .filter(|e| matches!(e, ModelEvent::Inserted { .. }))
+            .count()
+    };
+    assert_eq!(inserted(&f.model_events()), 1); // the block Enter made
+    f.page.undo();
+    f.page.undo();
+    // Undo keeps the rows of the blocks it changes: only the block Enter made goes.
+    let events = f.model_events();
+    assert_eq!(inserted(&events), 0);
+    let removed: Vec<usize> = events
+        .iter()
+        .filter_map(|e| match e {
+            ModelEvent::Removed { first, .. } => Some(*first),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(removed, [row + 1]);
+    assert_eq!(f.uid(row), edited);
+    // (The rows below learn their new file lines, the calculations their results.)
+    use brulion_app_editor::model::Role;
+    for e in &events {
+        if let ModelEvent::Changed { first, last, roles } = *e {
+            let own = roles.is_all()
+                || roles
+                    .roles()
+                    .iter()
+                    .any(|r| !matches!(r, Role::Line | Role::CalcResults | Role::Html));
+            if own {
+                assert!(first >= row && last <= row + 1, "{e:?}");
+            }
+        }
+    }
+    f.page.undo();
+    assert_eq!(f.text(), content);
+    assert!(!f.model_events().contains(&ModelEvent::Reset));
+
+    // Undo and redo cost about what the command costs (they used to read the whole page again):
+    // medians of five, compared as a ratio.
+    let (mut splits, mut undos, mut redos) = (Vec::new(), Vec::new(), Vec::new());
+    for _ in 0..5 {
+        let t = std::time::Instant::now();
+        f.page.split(row as isize, -1);
+        splits.push(t.elapsed());
+        let t = std::time::Instant::now();
+        f.page.undo();
+        undos.push(t.elapsed());
+        let t = std::time::Instant::now();
+        f.page.redo();
+        redos.push(t.elapsed());
+        f.page.undo();
+    }
+    assert_eq!(f.text(), content);
+    let median = |mut v: Vec<std::time::Duration>| {
+        v.sort();
+        v[v.len() / 2]
+    };
+    let enter = median(splits);
+    let slack = std::time::Duration::from_millis(2);
+    assert!(
+        median(undos) <= 3 * enter + slack,
+        "undo costs much more than the command"
+    );
+    assert!(
+        median(redos) <= 3 * enter + slack,
+        "redo costs much more than the command"
+    );
+    assert!(!f.model_events().contains(&ModelEvent::Reset));
+}
+
+#[test]
+fn typing_after_a_far_change_is_a_step_of_its_own() {
+    // A keystroke that also changed a block far away (typing at the top of a page renumbers a
+    // loose ordered list at its end) is a step of its own: typing on merges into the next one, so
+    // a keystroke costs its block, not the blocks in between.
+    let mut filler = String::new();
+    for i in 0..300 {
+        filler += &format!("Akapit {i} zażółć\n\n");
+    }
+    let content = format!("Początek\n\n{filler}1. jeden\n2. dwa\n\n1. trzy\n");
+    let mut f = Fixture::without_tester(&content, 100000);
+    f.page.start_editing(0, -1);
+    f.page.set_edit_text(0, "Początekx", "Początekx".len() as isize);
+    let first = f.text();
+    assert!(first.ends_with("\n\n3. trzy\n"));
+    for t in ["Początekxy", "Początekxyż"] {
+        f.page.set_edit_text(0, t, t.len() as isize);
+    }
+    assert!(
+        f.page.undo_history_size() < 100,
+        "{}",
+        f.page.undo_history_size()
+    );
+    f.page.undo();
+    assert_eq!(f.text(), first);
+    f.page.undo();
+    assert_eq!(f.text(), content);
+    assert!(!f.page.can_undo());
+    f.page.redo();
+    f.page.redo();
+    assert!(f.text().starts_with("Początekxyż\n"));
+    assert!(f.text().ends_with("\n\n3. trzy\n"));
+}
+
+#[test]
+fn external_reload_keeps_uids_of_kept_blocks() {
+    // Another device changed one block: the others stay the same blocks (rows, folds, tracked).
+    let mut f = Fixture::with_delay("- a\n\t- a1\n- b ąę\n- c\n", 10000);
+    let a = f.uid(0);
+    let c = f.uid(3);
+    let handle = f.page.track_block(3);
+    f.page.set_folded(0, true);
+    f.clear_model_events();
+    f.external_write(PAGE, "- a\n\t- a1\n- b zmienione na telefonie\n- c\n");
+    assert_eq!(f.text(), "- a\n\t- a1\n- b zmienione na telefonie\n- c\n");
+    assert_eq!(f.uid(0), a);
+    assert_eq!(f.uid(3), c);
+    assert_eq!(f.page.tracked_row(handle), 3);
+    assert!(f.row(0).collapsed);
+    let removed: Vec<usize> = f
+        .model_events()
+        .iter()
+        .filter_map(|e| match e {
+            ModelEvent::Removed { first, .. } => Some(*first),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(removed, [2]); // the changed block only
+    assert_view_current(&f);
+}
