@@ -17,6 +17,7 @@ mod app;
 pub mod controls;
 mod div;
 pub mod edgescroll;
+pub mod gallery;
 mod element;
 mod events;
 mod keymap;
