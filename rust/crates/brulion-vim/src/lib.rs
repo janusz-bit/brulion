@@ -39,6 +39,20 @@
 //! ([`Pattern`]). Commands are read from the character a key types, not its place on the keyboard
 //! (Vim's way): with a Polish layout the letters are Latin, and ą ę ó … are only arguments (fą,
 //! rź, /żółw).
+//!
+//! ## Against the C++ engine
+//!
+//! The port's tests carry every row of `tst_vim` and `tst_vim_pattern`; `scripts/vim-oracle.py`
+//! runs its row table (`tests/rows/keys.rs`) through Vim itself and `scripts/vim-differential.py`
+//! compares it with the C++ engine on generated rows. Where it differs (`tests/vim.rs`,
+//! `known_differences`):
+//!
+//! * text cannot hold a lone surrogate (the bridge makes one U+FFFD);
+//! * C++'s `gi` after an edit before the insert's end can put its caret inside a surrogate pair and
+//!   type into it; here the caret stands before that character.
+//!
+//! Kept as the C++ has it (it is the source of truth until the facade replaces it): `%` and the
+//! bracket text objects count a bracket in column 0 of a following line twice.
 
 #![forbid(unsafe_code)]
 

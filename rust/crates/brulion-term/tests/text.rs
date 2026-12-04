@@ -68,6 +68,7 @@ fn logical_line_maps_cells() {
     assert_eq!(l.index_at(CellPos::new(0, 2)), Some(1));
     assert_eq!(l.index_at(CellPos::new(0, 3)), Some(4));
     assert_eq!(l.index_at(CellPos::new(0, 6)), Some(11));
+    assert_eq!(l.index_at(CellPos::new(0, 5)), Some(7)); // 😀's right half: its first byte
     assert_eq!(l.index_at(CellPos::new(0, 10)), None);
     assert_eq!(l.index_at(CellPos::new(1, 0)), None);
 }

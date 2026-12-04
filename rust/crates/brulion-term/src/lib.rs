@@ -21,6 +21,19 @@
 //!
 //! Grid positions are rows and columns of cells (no text offsets); positions in text (a logical
 //! line's, a link's) are UTF-8 byte offsets (docs/RUST.md R5).
+//!
+//! ## Against the C++ terminal
+//!
+//! The port's tests carry every row of `tst_term`, `tst_term_keys`, `tst_term_text` and
+//! `tst_term_fuzz`; `scripts/term-differential.py` compares the whole state with the C++
+//! terminal's on generated streams. Where it differs (each pinned by a test):
+//!
+//! * no I/O: the Qt signals are [`Event`]s, [`resolve_path`] asks the host whether a file is there;
+//! * [`LogicalLine::index_at`] on an astral character's second cell gives the character's first
+//!   byte (the C++ its low surrogate's index);
+//! * a title cut at 256 UTF-16 units never splits a surrogate pair;
+//! * OSC 7's `file:` URL is read by an own parser doing what `QUrl`'s strict mode does with the
+//!   URLs shells send (and with generated garbage: no difference on 50 000 streams).
 
 #![forbid(unsafe_code)]
 

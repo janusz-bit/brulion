@@ -921,6 +921,10 @@ fn osc() {
     assert_eq!(term.t.title(), "abc");
     term.feed(format!("\x1b]2;{}\x07", "x".repeat(10000)));
     assert_eq!(units(term.t.title()), 256);
+    // A cut never splits a surrogate pair (the C++ cut can leave a lone high surrogate).
+    let mut cut = Term::new(80, 24);
+    cut.feed(format!("\x1b]2;{}😀\x07", "x".repeat(255)));
+    assert_eq!(cut.t.title(), "x".repeat(255));
     // An icon name is not the title.
     term.feed("\x1b]1;icon\x07");
     assert_eq!(units(term.t.title()), 256);

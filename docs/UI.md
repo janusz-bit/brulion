@@ -3304,7 +3304,8 @@ input), `tst_vim_pattern` (vim::Pattern alone, hostile patterns in linear time),
 `scripts/vim-oracle.py` (real Vim as the oracle: `nix shell nixpkgs#vim -c scripts/vim-oracle.py
 tests/core/vim/tst_vim.cpp` prints the rows whose result in Vim 9 differs — the ones that do are
 listed in its comment: the oracle's own (:normal), and the app's on purpose; `--rows` gives Vim's
-result for rows of one's own, the way the visual block rows were written), `tst_editor_vim` (VimSession over a PageController and over a source TextEdit: blocks as
+result for rows of one's own, the way the visual block rows were written; given the Rust port's
+table, `rust/crates/brulion-vim/tests/rows/keys.rs`, it reads those rows — docs/RUST.md), `tst_editor_vim` (VimSession over a PageController and over a source TextEdit: blocks as
 lines, one undo step per change, visual selections, folds, tables and the frontmatter, block ids,
 registers across pages, `:w` `:q`, macros, `:g` and sentences over blocks and over source text, H M L
 with the view's answer, a key's cost on a 5000-block page against a keystroke's), the

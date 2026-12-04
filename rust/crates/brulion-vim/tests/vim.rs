@@ -914,3 +914,17 @@ fn characters() {
     h.run("w");
     assert_eq!(h.buffer.cursor().column, 3);
 }
+
+/// Where the port gives another result than the C++ engine, or keeps one of its bugs on purpose
+/// (docs/RUST.md "Ported before the bridge").
+#[test]
+fn known_differences() {
+    // C++'s gi after an edit before the insert's end puts its caret inside a surrogate pair (and
+    // types into it); here the caret stands before the character.
+    let mut f = Fixture::new("😀 emoj|i");
+    assert_eq!(f.run("^is{<Esc><Del>gi^<Esc>"), "s|^😀 emoji");
+    // Kept as the C++ has it: % counts a bracket in column 0 of a following line twice (Vim goes
+    // on to the last line).
+    let mut g = Fixture::new("|(\n  (\n)\n)");
+    assert_eq!(g.run("%"), "(\n  (\n|)\n)");
+}

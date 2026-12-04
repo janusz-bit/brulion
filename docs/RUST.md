@@ -303,6 +303,36 @@ tests before Phase 0's bridge exists. It is not "moved" (Progress) until its fac
 C++ implementation behind the differential tests (R6); until then the C++ stays the source of
 truth, and a C++ fix to it is mirrored in the crate.
 
+#### Ported before the bridge
+
+One row per crate (keep it a plain table: several streams add rows). "Tests" counts the C++
+test functions (not `_data()`) whose rows the crate's tests carry (ported / total); "known
+differences" are the places where the Rust gives another result than the C++, each pinned by a
+test and listed in the crate's documentation.
+
+| Crate | Ports | Tests | Known differences |
+|---|---|---|---|
+| `brulion-vim` | `vim`: the engine (modes, motions, operators, text objects, sentences, numbers, macros, registers, marks, the jump list, visual block, the command line and Ex commands), `Pattern` (the Pike VM), `TextBuffer` | 32/32 (tst_vim 26 with its 883 rows — 754 key rows —, tst_vim_pattern 6 with 126) + proptests; `scripts/vim-oracle.py` reads the Rust rows too (Vim's verdict: the same 41 rows as the C++'s); `scripts/vim-differential.py`: 500 000 generated rows, no difference | byte offsets (R5), but the wanted column, `'<` `'>`, TextBuffer's marks and redo caret, the insert's start and a block's start are kept in UTF-16 units as the C++ keeps them (a caret carried to another line, or over an edit of the bytes before it, lands where it did); lone surrogates cannot reach Rust (U+FFFD at the bridge); C++'s `gi` after an edit before the insert's end can put its caret inside a surrogate pair (a C++ bug: the Rust stands before the character); the engine owns neither the buffer nor `Shared` (each call is given them), marks are `Anchor([u64; 3])` instead of a `QVariant` |
+| `brulion-term` | `term`: the parser, the screen with its scrollback and reflow, the sequences' meaning, keys / paste / mouse / focus encodings, logical lines and the search, links | 51/51 (tst_term 28 with 159 rows, tst_term_keys 5 with 104, tst_term_text 15 with 45, tst_term_fuzz 3: 10 MB of random bytes and of random sequences with resizes) + proptests; `scripts/term-differential.py`: 50 000 generated streams, the whole state (every cell, the scrollback, cursor, modes, title, replies) the same | no I/O: the signals are `Event`s the host takes, `resolve_path` asks the host whether a file is there; positions in text are bytes (a logical line maps each byte to its cell; `index_at` on a wide character's right half gives its first byte, the C++ an astral character's low surrogate); OSC 7's URL is read by an own parser that does what `QUrl`'s strict mode does with shells' URLs (no difference on 50 000 streams); a title cut at 256 UTF-16 units never splits a surrogate pair |
+
+Found while porting, kept as the C++ has it (the C++ is the source of truth until the facade): `%`
+and the bracket text objects (`i(` `a{` …) count a bracket in column 0 of a following line twice,
+so `%` on the first `(` of `(`, `  (`, `)`, `)` (four lines) stops on the third line where Vim goes
+to the fourth.
+
+The terminal's throughput, C++ -O2 against Rust's release profile on the same workloads (fed to a
+120 × 40 terminal with a 5000-line scrollback in 4 KB reads; `scripts/term-bench.py`, medians of
+15 runs in rounds alternating the two, 2026-12-04 on the x86_64 desktop shared with other sessions):
+
+| Workload | MB | C++ ms | Rust ms | C++ MB/s | Rust MB/s | Rust / C++ |
+|---|---|---|---|---|---|---|
+| random bytes | 10.0 | 327.0 | 209.1 | 31 | 48 | 0.64 |
+| random sequences (tst_term_fuzz's mix) | 10.0 | 539.9 | 194.3 | 19 | 51 | 0.36 |
+| `yes`, 100 000 lines | 0.3 | 55.2 | 26.3 | 5 | 11 | 0.48 |
+| coloured Polish output | 10.0 | 152.6 | 89.3 | 66 | 112 | 0.59 |
+| full-screen redraws | 10.0 | 113.6 | 78.1 | 88 | 128 | 0.69 |
+| plain ASCII log | 10.0 | 149.0 | 76.9 | 67 | 130 | 0.52 |
+
 ## Rules while the move runs
 
 These go into CLAUDE.md when Phase 0 lands:
