@@ -47,6 +47,7 @@ subtle = "2.6.1"
 zeroize = "1.8.1"
 # Text
 unicode-general-category = "1.1"
+unicode-bidi = "0.3.18"
 # Tests
 quick-xml = "0.37.5"
 # atrament-rs (docs/RUST.md Phase 8)

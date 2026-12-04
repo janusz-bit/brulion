@@ -20,7 +20,7 @@ pub use fonts::{
 };
 pub use layout::{
     CaretAffinity, FontRun, InlineBox, LaidOutRun, LineRect, ParagraphStyle, PlacedInlineBox,
-    PositionedGlyph, TextAlign, TextLayout, TextLine, layout_paragraph, rewrap_paragraph,
+    PositionedGlyph, TextAlign, TextLayout, TextLine, VisualRun, layout_paragraph, rewrap_paragraph,
 };
 pub use segmentation::{
     BreakKind, is_grapheme_boundary, line_breaks, next_grapheme_boundary, next_word_end,

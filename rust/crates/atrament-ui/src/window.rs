@@ -1975,8 +1975,24 @@ impl Window {
                     segments.push((g.style_index, x, x, g.face, g.font_size, shift));
                 }
             }
+            let visual = layout.visual_runs(line_index);
+            if !visual.is_empty() {
+                // Right-to-left text in the line: each style's pieces where its visual runs are.
+                segments.clear();
+                for v in visual {
+                    let from = runs.partition_point(|r| r.end <= v.start);
+                    for r in runs[from..].iter().take_while(|r| r.start < v.end) {
+                        let (a, b) = (r.start.max(v.start), r.end.min(v.end));
+                        let (p, q) = (
+                            layout.caret_x(a, CaretAffinity::Downstream),
+                            layout.caret_x(b, CaretAffinity::Upstream),
+                        );
+                        segments.push((r.style_index, p.min(q), p.max(q), r.face, r.font_size, r.baseline_shift));
+                    }
+                }
+            }
             let clamped = layout.truncated() && line_index + 1 == lines.len();
-            if let Some(s) = segments.last_mut() {
+            if let Some(s) = segments.last_mut().filter(|_| visual.is_empty()) {
                 let x1 = if clamped {
                     line.x + line.width
                 } else {
