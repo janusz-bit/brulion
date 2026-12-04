@@ -32,6 +32,11 @@
   runtimeShell,
   unzip,
   gnugrep,
+  makeRustPlatform,
+
+  # The Rust the flake pins (rust/rust-toolchain.toml), with the standard library of this ABI's
+  # target (flake.nix): CMake builds the core's Rust half for it (cmake/BrulionRust.cmake).
+  rustToolchain,
 
   # Brulion's version (the desktop package's, kept in sync by scripts/release.sh).
   version,
@@ -159,6 +164,11 @@ let
     "libggml-cpu-haswell.so"
     "libggml-cpu-sse42.so"
   ];
+  # rust/Cargo.lock's crates, vendored as in nix/package.nix (no network in the sandbox).
+  rustPlatform = makeRustPlatform {
+    cargo = rustToolchain;
+    rustc = rustToolchain;
+  };
   androidBuildDir = "build/src/app/android-build";
   qtAndroidView = "$TMPDIR/qt-android";
 in
@@ -182,6 +192,8 @@ stdenvNoCC.mkDerivation (finalAttrs: {
       ../assets
       ../android
       ../3rdparty
+      # The Rust half (docs/RUST.md): the Cargo workspace CMake builds.
+      ../rust
       # Built into the core as a resource (src/core/extensions: the extensions reference).
       ../docs/EXTENSIONS.md
     ];
@@ -192,7 +204,12 @@ stdenvNoCC.mkDerivation (finalAttrs: {
     gradle
     jdk
     unzip
+    rustToolchain
+    rustPlatform.cargoSetupHook
   ];
+
+  cargoDeps = rustPlatform.importCargoLock { lockFile = ../rust/Cargo.lock; };
+  cargoRoot = "rust";
 
   # Gradle's dependencies (AGP, Kotlin, androidx…), served by mitm-cache's proxy in the build.
   # Shared by all ABIs; recorded by `nix build .#brulion-android.mitmCache.updateScript && ./result`
@@ -452,6 +469,7 @@ stdenvNoCC.mkDerivation (finalAttrs: {
       whisperSrc
       qtAndroid
       qtHost
+      rustToolchain
       androidComposition
       androidOpenssl
       gradle

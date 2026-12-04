@@ -23,7 +23,12 @@ stdenv.mkDerivation (finalAttrs: {
     cmake
     ninja
     qt6.qttools
+    # The core's Rust half and its vendored crates, as in nix/package.nix.
+    brulion.rustToolchain
+    brulion.rustPlatform.cargoSetupHook
   ];
+
+  inherit (brulion) cargoDeps cargoRoot;
 
   buildInputs = [ qt6.qtbase ];
 
