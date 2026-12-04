@@ -124,7 +124,15 @@ struct WinitPlatform {
     #[cfg(target_os = "android")]
     android: Option<Rc<crate::android::Jni>>,
     /// The file pickers asked for, by their request's id.
+    #[cfg_attr(
+        not(any(freedesktop, target_os = "android", target_arch = "wasm32")),
+        allow(dead_code)
+    )]
     picks: RefCell<std::collections::HashMap<u64, atrament_ui::platform::Answer<Vec<String>>>>,
+    #[cfg_attr(
+        not(any(freedesktop, target_os = "android", target_arch = "wasm32")),
+        allow(dead_code)
+    )]
     next_pick: Cell<u64>,
     /// The page's event queue (the textarea's: a picker's answer joins it), once there is a page.
     #[cfg(target_arch = "wasm32")]
@@ -1236,6 +1244,7 @@ impl ApplicationHandler<UserEvent> for Host {
         if cfg!(target_os = "android") {
             for (_, s) in &self.windows {
                 s.gpu.borrow_mut().take();
+                #[cfg(not(target_arch = "wasm32"))]
                 s.cpu.borrow_mut().take();
             }
         }
