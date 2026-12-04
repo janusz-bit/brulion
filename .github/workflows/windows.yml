@@ -135,8 +135,12 @@ jobs:
           key: ccache-windows-msvc-${{ env.QT_VERSION }}-${{ github.sha }}
           restore-keys: ccache-windows-msvc-${{ env.QT_VERSION }}-
 
+      # Its own limit under the job's: a build that runs out of time (a cold compiler cache, the
+      # first run on a branch whose main cache is gone: 2026-12-04, over two hours) still saves
+      # the cache below, so the next run is warm.
       - name: Build (CMake, Ninja, Release)
         id: build
+        timeout-minutes: 120
         run: |
           $ccache = Get-Command ccache -ErrorAction SilentlyContinue
           if ($ccache) { ccache -z }
