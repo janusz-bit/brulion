@@ -41,6 +41,7 @@ pub mod sourceinputrules;
 pub mod sourcetextsync;
 pub mod streamfind;
 pub mod suggestions;
+pub mod tableio;
 pub mod taskhelpers;
 pub mod undostack;
 pub mod utf16;

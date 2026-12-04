@@ -25,6 +25,10 @@
 //!   [`HostEvent::WritesCompleted`].
 //! * `taskIndex()` (a `VaultIndex *`) is the questions the editor asks it:
 //!   [`EditorHost::task_dependency`], [`EditorHost::has_task_index`].
+//! * Files outside the notebook that the C++ editor opens itself (`QFile` for a table's CSV) and
+//!   the browser's file picker and download (`platform::wasm`) are the host's (R7):
+//!   [`EditorHost::write_user_file`], [`EditorHost::read_user_file`],
+//!   [`EditorHost::download_file`], [`EditorHost::pick_file`] with [`HostEvent::FilesPicked`].
 
 use std::collections::{BTreeMap, HashMap};
 
@@ -80,6 +84,9 @@ pub enum HostEvent {
     /// Writes of [`EditorHost::write_if_unchanged_async`] finished: their results wait in
     /// [`EditorHost::take_write_result`].
     WritesCompleted,
+    /// The browser's picker of [`EditorHost::pick_file`] (`ticket`) closed: the files picked,
+    /// none when cancelled (the C++: the `openFiles` callback).
+    FilesPicked { ticket: u64, files: Vec<PickedFile> },
 }
 
 /// What changed in the index since a version (`IndexChanges`).
@@ -485,6 +492,39 @@ pub trait EditorHost {
     fn set_task_status(&self, _path: &str, _line: usize, _status: &str) -> bool {
         false
     }
+
+    // --- Files the user picks (outside the notebook) -----------------------------------------
+    /// Write `data` to a file the user chose (a local file's URL, or a `content://` document on
+    /// Android: the C++ opens `QFile` on the local path or the URL itself): the table's "Save as
+    /// CSV…". False when it could not be written whole.
+    fn write_user_file(&self, _url: &str, _data: &[u8]) -> bool {
+        false
+    }
+    /// The bytes of a file the user chose (as above): the editor's "/Table from CSV…". `None` when
+    /// it cannot be opened or holds more than `max_bytes`.
+    fn read_user_file(&self, _url: &str, _max_bytes: u64) -> Option<Vec<u8>> {
+        None
+    }
+    /// The browser only: `data` to the user as a file named `file_name` (its save picker or a
+    /// download: `platform::wasm::saveFile`). False elsewhere.
+    fn download_file(&self, _data: &[u8], _file_name: &str) -> bool {
+        false
+    }
+    /// The browser only: its file picker for one file (`filter`: Qt's "Name (*.a *.b)"), a file
+    /// above `max_bytes` not read (`platform::wasm::openFiles`). A ticket the answer names
+    /// ([`HostEvent::FilesPicked`], once the user picked or cancelled); `None` elsewhere.
+    fn pick_file(&self, _filter: &str, _max_bytes: u64) -> Option<u64> {
+        None
+    }
+}
+
+/// A file the browser's picker gave (`platform::PickedFile`).
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct PickedFile {
+    /// As the browser reports it.
+    pub name: String,
+    /// Its bytes; `None` when it was not read (too large: `tooLarge` / `overTotal`).
+    pub data: Option<Vec<u8>>,
 }
 
 /// A string value of a [`ValueMap`] ("" when missing or not text: `QVariant::toString()`).

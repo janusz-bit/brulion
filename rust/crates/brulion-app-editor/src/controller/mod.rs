@@ -61,6 +61,7 @@ pub mod blocks;
 pub mod find;
 pub mod properties;
 pub mod selection;
+pub mod tables;
 
 /// A three-way merge's result (`MergeOutcome`).
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -362,6 +363,7 @@ pub struct PageController {
     index_stale: bool,
     macros_stale: bool,
     pub(crate) props: properties::PropertiesState,
+    pub(crate) tables: tables::TablesState,
     pub(crate) command_depth: u32,
     command_before: Version,
     pub(crate) command_focus_before: Focus,
@@ -543,6 +545,7 @@ impl PageController {
             index_stale: false,
             macros_stale: false,
             props: properties::PropertiesState::default(),
+            tables: tables::TablesState::default(),
             command_depth: 0,
             command_before: Version::default(),
             command_focus_before: Focus::default(),
@@ -649,6 +652,7 @@ impl PageController {
             HostEvent::MacrosChanged => self.on_macros_changed(),
             HostEvent::TagStylesChanged => self.model.follow_tag_styles(),
             HostEvent::WritesCompleted => self.poll_writes(),
+            HostEvent::FilesPicked { ticket, files } => self.on_files_picked(*ticket, files),
         }
         self.sync_model();
     }
