@@ -2,10 +2,9 @@
 // (tests/oracle/history_localstore.py). Build (inside `nix develop`, after
 // `scripts/dev-build.sh brulion_core_vault` made build-clang):
 //   clang++ -std=c++20 -O1 -DQT_NO_CAST_FROM_ASCII -DQT_NO_CAST_TO_ASCII -DQT_NO_KEYWORDS -fPIC \
-//       $(pkg-config --cflags Qt6Core) -I src/core -I build-clang/src/core/log \
-//       rust/crates/brulion-vault/tests/oracle/history_localstore.cpp \
-//       build-clang/src/core/vault/libbrulion_core_vault.a <its dependencies' .a> \
-//       -o oracle $(pkg-config --libs Qt6Core)
+//       $(pkg-config --cflags Qt6Core) -I src/core rust/crates/brulion-vault/tests/oracle/history_localstore.cpp \
+//       -Wl,--start-group build-clang/src/core/{vault,markdown,periodic,dates,fsrsfit,log,text,util}/*.a \
+//       -Wl,--end-group -o oracle $(pkg-config --libs Qt6Core Qt6Network)
 // Each stdin line is one case: the hex of its operations' UTF-8 (operations joined by U+001E,
 // their fields by U+001F); each output line the hex of the dump's UTF-8 (the format
 // tests/history_localstore_oracle.rs writes too). Every case runs in a fresh temporary folder.

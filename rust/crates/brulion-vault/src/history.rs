@@ -722,7 +722,7 @@ mod tests {
         assert_eq!(base36_4(5), "0005");
         assert_eq!(id_time("10-xxxx"), Some(36));
         assert_eq!(id_time("Z-x"), Some(35)); // (Qt reads capitals too)
-        assert_eq!(id_time("not"), Some(30_881));
+        assert_eq!(id_time("not"), Some(30_701));
         assert_eq!(id_time("a!b"), None);
     }
 }
