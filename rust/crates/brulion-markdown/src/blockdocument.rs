@@ -42,10 +42,6 @@
 //! ([`BlockDocument::is_typing_in`], [`BlockDocument::set_typing_shortcut`]) — with the same result
 //! as the long way.
 //!
-//! Not here yet (they need `edit.rs`): `toggleTask`, `setTaskStatus` and `ensureBlockId`; their
-//! bodies past the call into `edit.h` are [`BlockDocument::apply_task_edit`] and
-//! [`BlockDocument::apply_block_id`].
-//!
 //! # Differences from the C++
 //!
 //! * Body positions (a split's cursor, a result's caret) are byte offsets of the body; a cursor
@@ -64,8 +60,10 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, LazyLock};
 
 use brulion_text::{Eol, Line, detect_eol, split_lines};
+use jiff::civil::Date;
 use jiff::tz::TimeZone;
 
+use crate::edit;
 use crate::frontmatter::find_frontmatter;
 use crate::lines::{
     chars_for_columns, columns_of, doc_comment_ranges, indent_of, is_blank, is_space_or_tab,
@@ -2813,6 +2811,60 @@ impl BlockDocument {
     /// Alt+Down: see [`BlockDocument::move_up`].
     pub fn move_down(&mut self, i: usize) -> EditResult {
         self.move_range_down(i, i)
+    }
+
+    /// Toggle the status of the task on line `line_in_block` of block `i` with the semantics of
+    /// [`edit::toggle_task`] (✅ dates, a non-task becomes a task); completing a recurring list
+    /// item inserts its next occurrence as a new block before it (inside a quote or callout the
+    /// copy stays in that block).
+    pub fn toggle_task(&mut self, i: usize, today: Date, line_in_block: usize) -> EditResult {
+        if i >= self.count() {
+            return EditResult::default();
+        }
+        let own = edit::toggle_task(&self.items[i].own, line_in_block, today);
+        self.apply_task_edit(i, line_in_block, &own)
+    }
+
+    /// Set the status of the task on line `line_in_block` of block `i` ([`edit::set_task_status`];
+    /// see [`BlockDocument::toggle_task`]).
+    pub fn set_task_status(
+        &mut self,
+        i: usize,
+        status: TaskStatus,
+        today: Date,
+        line_in_block: usize,
+    ) -> EditResult {
+        if i >= self.count() {
+            return EditResult::default();
+        }
+        let own = edit::set_task_status(&self.items[i].own, line_in_block, status, today);
+        self.apply_task_edit(i, line_in_block, &own)
+    }
+
+    /// The block id of `i`, adding one (` ^abc123`, see [`edit::ensure_block_id`]) when missing;
+    /// ids already used in this document, and those for which `is_taken` returns true (e.g. ids
+    /// used elsewhere in the vault — `((id))` references resolve vault-wide), are avoided.
+    pub fn ensure_block_id(
+        &mut self,
+        i: usize,
+        is_taken: Option<&dyn Fn(&str) -> bool>,
+    ) -> BlockIdResult {
+        if i >= self.count() {
+            return BlockIdResult::default();
+        }
+        if !self.at(i).block_id.is_empty() {
+            return BlockIdResult {
+                id: self.at(i).block_id.clone(),
+                edit: EditResult::default(),
+            };
+        }
+        let r = {
+            let used = self.block_ids();
+            edit::ensure_block_id_with(&self.items[i].own, 0, |id| {
+                used.contains(id) || is_taken.is_some_and(|f| f(id))
+            })
+        };
+        self.apply_block_id(i, r.id, &r.content)
     }
 
     /// Internal: the rest of `toggleTask` / `setTaskStatus` once `edit.h` has written block `i`'s

@@ -3,57 +3,17 @@
 //! versions and undo, the typing shortcut and the Locator. Carries every function of the C++ file
 //! (data-driven ones with their `_data` rows); `typingMatchesTheLongWay` and its
 //! `_tookTheShortWay` check are one test here.
-//!
-//! The operations that call `edit.h` (`toggleTask`, `setTaskStatus`, `ensureBlockId`) are not in
-//! the crate yet: the tests that need them — displayMathGetsNoTaskStatus,
-//! typingChangesTheBlockOnly, toggleTasks, recurringTaskInsertsBlock,
-//! recurringTaskInQuoteStaysOneBlock, tasksInsideCallouts, ensureBlockIds — are ignored and call
-//! them through the `NeedsEdit` shim below; the random operations of operationsFuzz and
-//! deltaOperations() leave them out (marked "needs edit.rs").
 
 use std::collections::HashSet;
 use std::time::{Duration, Instant};
 
 use brulion_dates::Date;
 use brulion_markdown::{
-    BlankBlock, BlockChange, BlockChangeType, BlockDocument, BlockEntry, BlockIdResult, BlockKind,
-    Delta, EditResult, Locator, RowRange, TaskStatus, VaultConfig, fenced_code, find_frontmatter,
+    BlankBlock, BlockChange, BlockChangeType, BlockDocument, BlockEntry, BlockKind, Delta,
+    EditResult, Locator, RowRange, TaskStatus, VaultConfig, fenced_code, find_frontmatter,
     parse_note,
 };
 use brulion_text_offsets::{utf8_offset, utf16_len};
-
-// --- needs edit.rs (coordinator): delete this shim once BlockDocument has these methods ----------
-
-/// The three operations that call `edit.h`, until `edit.rs` exists (inherent methods of the same
-/// names take precedence over these).
-#[allow(dead_code)]
-trait NeedsEdit {
-    fn toggle_task(&mut self, i: usize, today: Date, line_in_block: usize) -> EditResult;
-    fn set_task_status(
-        &mut self,
-        i: usize,
-        status: TaskStatus,
-        today: Date,
-        line_in_block: usize,
-    ) -> EditResult;
-    fn ensure_block_id(
-        &mut self,
-        i: usize,
-        is_taken: Option<&dyn Fn(&str) -> bool>,
-    ) -> BlockIdResult;
-}
-
-impl NeedsEdit for BlockDocument {
-    fn toggle_task(&mut self, _: usize, _: Date, _: usize) -> EditResult {
-        unimplemented!("needs edit.rs (coordinator)")
-    }
-    fn set_task_status(&mut self, _: usize, _: TaskStatus, _: Date, _: usize) -> EditResult {
-        unimplemented!("needs edit.rs (coordinator)")
-    }
-    fn ensure_block_id(&mut self, _: usize, _: Option<&dyn Fn(&str) -> bool>) -> BlockIdResult {
-        unimplemented!("needs edit.rs (coordinator)")
-    }
-}
 
 // --- helpers -------------------------------------------------------------------------------------
 
@@ -362,10 +322,11 @@ fn delta_operations() -> Vec<(&'static str, Operation)> {
         ("outdent", |d, i| d.outdent(ix(i))),
         ("up", |d, i| d.move_up(ix(i))),
         ("down", |d, i| d.move_down(ix(i))),
-        // needs edit.rs (coordinator):
-        // ("toggle task", |d, i| d.toggle_task(ix(i), today(), 0)),
-        // ("done", |d, i| d.set_task_status(ix(i), TaskStatus::Done, today(), 0)),
-        // ("block id", |d, i| d.ensure_block_id(ix(i), None).edit),
+        ("toggle task", |d, i| d.toggle_task(ix(i), today(), 0)),
+        ("done", |d, i| {
+            d.set_task_status(ix(i), TaskStatus::Done, today(), 0)
+        }),
+        ("block id", |d, i| d.ensure_block_id(ix(i), None).edit),
         ("to list", |d, i| d.convert_to_list(ix(i))),
         ("to paragraph", |d, i| d.convert_to_paragraph(ix(i))),
         ("remove range", |d, i| {
@@ -626,9 +587,8 @@ fn operations_fuzz() {
                 6 => doc.outdent(i),
                 7 => doc.move_up(i),
                 8 => doc.move_down(i),
-                // needs edit.rs (coordinator): 9 => doc.toggle_task(i, today(), 0),
-                // 10 => doc.ensure_block_id(i, None).edit,
-                9 | 10 => EditResult::default(),
+                9 => doc.toggle_task(i, today(), 0),
+                10 => doc.ensure_block_id(i, None).edit,
                 11 => doc.convert_to_list(i),
                 12 => doc.convert_to_paragraph(i),
                 13 => doc.remove_range(lo, hi),
@@ -1370,7 +1330,6 @@ fn display_math_never_swallows_later_blocks() {
 // opens no formula: its lines that look like list items became blocks of their own when the page
 // was read again.
 #[test]
-#[ignore = "needs edit.rs (coordinator)"]
 fn display_math_gets_no_task_status() {
     let src = "- Zadanie\n- $$\n  a\n  + b\n  $$\n\n$$\nf(x)\n- c\n$$\n";
     let mut doc = BlockDocument::new(src);
@@ -1495,7 +1454,6 @@ fn set_body_on_empty_item() {
 // --- typing: set_body of the same block again ----------------------------------------------------
 
 #[test]
-#[ignore = "needs edit.rs (coordinator)"]
 fn typing_changes_the_block_only() {
     let mut doc = BlockDocument::new("- pierwszy\n\t- drugi\n\t- trzeci\n- czwarty\n\nAkapit\n");
     assert!(!doc.is_typing_in(1)); // nothing typed yet
@@ -3044,7 +3002,6 @@ fn split_drops_empty_edge_lines() {
 // --- tasks ---------------------------------------------------------------------------------------
 
 #[test]
-#[ignore = "needs edit.rs (coordinator)"]
 fn toggle_tasks() {
     let mut doc = BlockDocument::new("- [ ] a\n- b\n");
     let r = doc.toggle_task(0, today(), 0);
@@ -3067,7 +3024,6 @@ fn toggle_tasks() {
 }
 
 #[test]
-#[ignore = "needs edit.rs (coordinator)"]
 fn recurring_task_inserts_block() {
     let mut doc = BlockDocument::new("- [ ] Podlać 🔁 every day 📅 2026-10-14\n- inne\n");
     let r = doc.toggle_task(0, today(), 0);
@@ -3082,7 +3038,6 @@ fn recurring_task_inserts_block() {
 }
 
 #[test]
-#[ignore = "needs edit.rs (coordinator)"]
 fn recurring_task_in_quote_stays_one_block() {
     let mut doc = BlockDocument::new("> - [ ] x 🔁 every day 📅 2026-10-14\n");
     assert_eq!(doc.at(0).kind, BlockKind::Quote);
@@ -3095,7 +3050,6 @@ fn recurring_task_in_quote_stays_one_block() {
 }
 
 #[test]
-#[ignore = "needs edit.rs (coordinator)"]
 fn tasks_inside_callouts() {
     let mut doc = BlockDocument::new("> [!todo] Dziś\n> - [ ] a\n");
     assert!(!doc.toggle_task(0, today(), 0).changed());
@@ -3106,7 +3060,6 @@ fn tasks_inside_callouts() {
 // --- block ids / conversion ----------------------------------------------------------------------
 
 #[test]
-#[ignore = "needs edit.rs (coordinator)"]
 fn ensure_block_ids() {
     let mut doc = BlockDocument::new("- a\n- b ^istn\n");
     assert_eq!(doc.ensure_block_id(1, None).id, "istn");

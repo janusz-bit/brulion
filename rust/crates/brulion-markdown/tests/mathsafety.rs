@@ -252,7 +252,7 @@ fn deep_nesting() {
         });
         assert!(!html.is_empty(), "{name}");
         assert_eq!(foreign_markup(&html), None, "{name}");
-        assert!(elapsed < Duration::from_secs(5), "{name}: {elapsed:?}");
+        assert!(elapsed < budget(5), "{name}: {elapsed:?}");
     }
 }
 
@@ -318,7 +318,7 @@ fn spans_in_linear_time() {
         let start = Instant::now();
         let spans = find_math_spans(&text);
         let elapsed = start.elapsed();
-        assert!(elapsed < Duration::from_secs(1), "{name}: {elapsed:?}");
+        assert!(elapsed < budget(1), "{name}: {elapsed:?}");
         assert!(spans.len() <= text.len(), "{name}");
     }
 }
@@ -360,4 +360,10 @@ fn injection_through_the_editor() {
         html.contains("⟨img src=https://example.invalid/ślad.png⟩"),
         "{html}"
     );
+}
+
+/// The C++'s time limit (CPU seconds of an optimised build), here in wall-clock time: ten times as
+/// much in unoptimised builds (a debug build renders about 12 times slower) on a shared machine.
+fn budget(secs: u64) -> Duration {
+    Duration::from_secs(secs * if cfg!(debug_assertions) { 10 } else { 2 })
 }
