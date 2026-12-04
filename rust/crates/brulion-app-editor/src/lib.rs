@@ -7,3 +7,5 @@
 //! converted only in a facade (`brulion-text-offsets`).
 
 #![forbid(unsafe_code)]
+
+pub mod undostack;
