@@ -152,6 +152,9 @@
             stdenv = brulionStdenv pkgs;
           };
           brulion-android-sign = pkgs.callPackage ./nix/android/sign.nix { };
+          # The dev shell's Rust (every target): what scripts/android-build.sh and
+          # scripts/wasm-build.sh take on NixOS (`nix shell .#rust-toolchain`).
+          rust-toolchain = rustToolchain pkgs rustDevTargets;
         }
         // lib.optionalAttrs (pkgs.stdenv.hostPlatform.system == "x86_64-linux") (
           androidPackages pkgs.stdenv.hostPlatform.system
@@ -191,7 +194,7 @@
             with pkgs;
             [
               # (First: it wins over the package's own Rust, which has the host's target only.)
-              (rustToolchain pkgs rustDevTargets)
+              self.packages.${pkgs.stdenv.hostPlatform.system}.rust-toolchain
               # Crates' licenses and sources (rust/deny.toml; ctest's rust_deny, CI's lint job).
               cargo-deny
               ccache

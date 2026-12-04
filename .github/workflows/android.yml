@@ -1,5 +1,6 @@
 # Signed Android APK (artifact "brulion-android-apk") built with scripts/android-build.sh
-# (Qt 6.12.0 for Android via aqt, NDK r27c, JDK 21, Kotlin unit tests + Android lint; R8 and
+# (Qt 6.12.0 for Android via aqt, NDK r27c, the Rust of rust/rust-toolchain.toml for every ABI
+# through rustup, JDK 21, Kotlin unit tests + Android lint; R8 and
 # OpenSSL 3 for HTTPS, which CMake downloads from KDAB/android_openssl at the commit and SHA-256
 # sums pinned in src/app/CMakeLists.txt) — see docs/ANDROID.md. Runs by hand, for a push to main
 # with "[ci]" in a commit message (and changes in the paths below; see the job's `if`), and from
@@ -28,6 +29,8 @@ on:
       - cmake/**
       - CMakeLists.txt
       - scripts/android-build.sh
+      - scripts/rust-setup.sh
+      - rust/**
       - .github/workflows/android.yml
   workflow_dispatch:
     inputs:
@@ -169,6 +172,30 @@ jobs:
           sudo apt-get update -qq
           sudo apt-get install -y -qq --no-install-recommends libegl1 libopengl0 libglx0 \
             libxkbcommon0 libfontconfig1 libfreetype6 libdbus-1-3 libx11-6
+
+      # The Rust half (docs/RUST.md): the version rust/rust-toolchain.toml names with the standard
+      # libraries of Android's three ABIs (scripts/rust-setup.sh); CMake builds it for the APK's ABI
+      # with the NDK's Clang.
+      - name: Rust
+        run: scripts/rust-setup.sh aarch64-linux-android armv7-linux-androideabi x86_64-linux-android
+
+      # Every ABI builds the Rust static library with the NDK r27c the APK uses (the APK itself is
+      # arm64-v8a; nix/android.nix builds x86_64's): the crates and cxx's C++ for each.
+      - name: Rust for every Android ABI
+        env:
+          NDK: ${{ steps.sdk.outputs.ndk }}
+        run: |
+          llvm=$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin
+          for target in aarch64-linux-android armv7-linux-androideabi x86_64-linux-android; do
+            clang=$target
+            [ "$target" = armv7-linux-androideabi ] && clang=armv7a-linux-androideabi
+            t=${target//-/_}
+            env "CC_$t=$llvm/${clang}28-clang" "CXX_$t=$llvm/${clang}28-clang++" "AR_$t=$llvm/llvm-ar" \
+              CARGO_TARGET_DIR="$RUNNER_TEMP/cargo-android" \
+              cargo build --manifest-path rust/Cargo.toml --package brulion-bridge --lib \
+              --target "$target" --release --locked
+            ls -l "$RUNNER_TEMP/cargo-android/$target/release/libbrulion_bridge.a"
+          done
 
       # The app for Google Play is signed with the upload key when its four secrets are there, all
       # of them together (never a mix of two keys' secrets), else with the release key — Play

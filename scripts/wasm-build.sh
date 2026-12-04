@@ -22,8 +22,10 @@
 #   BRULION_ATRAMENT  OFF: without Atrament, the own UI framework (docs/ATRAMENT.md) — to measure
 #                  its size [ON]
 #
-# Needs cmake >= 3.24, ninja, python3, git; --setup also uvx (or aqt) for aqtinstall. On NixOS
-# the script enters a `nix shell` with these by itself (and needs programs.nix-ld).
+# Needs cmake >= 3.24, ninja, python3, git and the Rust of rust/rust-toolchain.toml with
+# wasm32-unknown-emscripten's standard library (scripts/rust-setup.sh wasm32-unknown-emscripten;
+# docs/RUST.md); --setup also uvx (or aqt) for aqtinstall. On NixOS the script enters a
+# `nix shell` with these by itself (the flake's Rust; and needs programs.nix-ld).
 # Heavy: on the Raspberry Pi dev machine run it on the laptop (laptop-run) or in CI.
 set -euo pipefail
 script=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/$(basename "${BASH_SOURCE[0]}")
@@ -129,7 +131,8 @@ if [[ -e /etc/NIXOS && -z ${BRULION_WASM_IN_NIX_SHELL:-} && ($do_build == 1 || $
   for p in $libs; do ld_path+="$p/lib:"; done
   export NIX_LD_LIBRARY_PATH="${ld_path}${NIX_LD_LIBRARY_PATH:-/run/current-system/sw/share/nix-ld/lib}"
   export BRULION_WASM_IN_NIX_SHELL=1
-  exec nix shell nixpkgs#cmake nixpkgs#ninja nixpkgs#ccache nixpkgs#python3 nixpkgs#git \
+  # (The flake's Rust with wasm32-unknown-emscripten's standard library: docs/RUST.md.)
+  exec nix shell "$root#rust-toolchain" nixpkgs#cmake nixpkgs#ninja nixpkgs#ccache nixpkgs#python3 nixpkgs#git \
     nixpkgs#brotli --command bash "$script" "$@"
 fi
 
