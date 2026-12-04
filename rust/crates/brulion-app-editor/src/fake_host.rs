@@ -593,13 +593,59 @@ impl FakeEditorHost {
     }
 
     /// The sample pages of the playground (`populateSample()`).
+    /// Every file and asset there was goes first. The sample picture is a 1×1 PNG (the C++ paints
+    /// a sketch with QPainter).
     pub fn populate_sample(&self) {
+        self.files.borrow_mut().clear();
+        self.assets.borrow_mut().clear();
         self.set_file(Self::SAMPLE_PATH, SAMPLE_NOTE);
+        self.set_file(
+            "Budżet domowy.md",
+            "# Budżet domowy\n\n## Październik\n\n- Remont: **12 000 zł** #finanse ^bud01\n- Jedzenie: 1 800 zł\n\
+             - [ ] Opłacić czynsz 📅 2026-10-20 #finanse\n\n## Listopad\n\n- Prezenty: 400 zł\n",
+        );
+        self.set_file(
+            "Kontakty.md",
+            "---\naliases: [Telefony]\n---\n- Hydraulik: pan Marek, 600 100 200 #telefon ^hydr\n- Elektryk: pani Ewa #telefon\n",
+        );
+        self.set_file(
+            "Projekty/Ogród.md",
+            "- [ ] Przyciąć żywopłot #ogród\n- Pomysły na wiosnę #pomysły\n",
+        );
+        self.set_file("Projekty/Remont kuchni.md", "- Zrobione w 2025 #dom\n");
+        self.set_file(
+            "Zakupy.md",
+            "- [ ] Mleko #zakupy\n- [ ] Śrubki do półki #zakupy\n- [ ] Żarówki LED #zakupy\n",
+        );
+        self.set_file(
+            "Praca/Spotkania.md",
+            "- Spotkanie zespołu w poniedziałek #praca\n",
+        );
+        self.set_file(
+            "journals/2026-10-15.md",
+            "- Rano: przegląd zadań\n- Zadzwonić do mamy ⏰ 2026-10-15 19:00 #rodzina\n",
+        );
+        self.set_file("journals/2026-10-14.md", "- Odebrać paczkę #zakupy\n");
+        self.set_file(
+            "templates/Spotkanie.md",
+            "- Spotkanie {{date}} — {{title}}\n\t- Uczestnicy:: \n\t- Ustalenia\n\t\t- {{cursor}}\n\t- [ ] Wysłać notatkę\n",
+        );
+        self.set_file(
+            "templates/Zakupy tygodniowe.md",
+            "- [ ] Pieczywo\n- [ ] Warzywa\n- [ ] Owoce\n",
+        );
+        self.set_file(Self::RECIPE_PATH, RECIPE_NOTE);
         self.set_file(Self::DOCUMENT_PATH, DOCUMENT_NOTE);
+        self.assets
+            .borrow_mut()
+            .insert("assets/łazienka-szkic.png".into(), SAMPLE_PNG.to_vec());
+        self.emit(HostEvent::IndexChanged);
     }
 
     pub const SAMPLE_PATH: &'static str = "Projekty/Remont łazienki.md";
     pub const DOCUMENT_PATH: &'static str = "Podróże/Wyjazd w Tatry.md";
+    /// The sample recipe (page properties, then "# Title"): [`RECIPE_NOTE`].
+    pub const RECIPE_PATH: &'static str = "Przepisy/Pierogi ruskie.md";
 
     /// The notes the C++ fake's index holds: every `.md` file, parsed, in path order.
     fn indexed_notes(&self) -> Vec<brulion_markdown::ParsedNote> {
@@ -715,6 +761,10 @@ impl EditorHost for FakeEditorHost {
 
     fn wait_for_writes(&self) {
         self.complete_all_writes();
+    }
+
+    fn request_save_open_editors(&self) {
+        self.emit(HostEvent::SaveOpenEditorsRequested);
     }
 
     fn editor_opened(&self, path: &str) {
@@ -1380,8 +1430,28 @@ impl EditorHost for FakeEditorHost {
             })
     }
 
-    fn suggest_macros(&self, _prefix: &str, _limit: usize) -> Vec<MacroSuggestion> {
-        Vec::new()
+    fn suggest_macros(&self, prefix: &str, limit: usize) -> Vec<MacroSuggestion> {
+        // The macros with a view set, by name (the C++'s QHash order is arbitrary: sorted here).
+        let views = self.macro_views.borrow();
+        let mut keys: Vec<&String> = views.keys().collect();
+        keys.sort();
+        let mut out = Vec::new();
+        for key in keys {
+            if out.len() >= limit {
+                break;
+            }
+            let name = key.split(' ').next().unwrap_or_default();
+            if brulion_qt::starts_with_ignoring_case(name, prefix) {
+                out.push(MacroSuggestion {
+                    title: name.to_owned(),
+                    subtitle: "Makro".into(),
+                    insert_text: format!("ext:{key}"),
+                    hint: String::new(),
+                    icon: "puzzle".into(),
+                });
+            }
+        }
+        out
     }
 
     fn embeddable_views(&self) -> Vec<EmbeddableView> {
@@ -1453,3 +1523,14 @@ impl EditorHost for FakeEditorHost {
 pub const SAMPLE_NOTE: &str = include_str!("fake_host/sample.md");
 /// The playground's document-mode page (`FakeEditorHost::documentNote()`).
 pub const DOCUMENT_NOTE: &str = include_str!("fake_host/document.md");
+/// The sample recipe (`FakeEditorHost::recipeNote()`).
+pub const RECIPE_NOTE: &str = include_str!("fake_host/recipe.md");
+
+/// A transparent 1×1 PNG: the sample picture's bytes.
+const SAMPLE_PNG: &[u8] = &[
+    0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44, 0x52,
+    0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x06, 0x00, 0x00, 0x00, 0x1f, 0x15, 0xc4,
+    0x89, 0x00, 0x00, 0x00, 0x0a, 0x49, 0x44, 0x41, 0x54, 0x78, 0x9c, 0x63, 0x00, 0x01, 0x00, 0x00,
+    0x05, 0x00, 0x01, 0x0d, 0x0a, 0x2d, 0xb4, 0x00, 0x00, 0x00, 0x00, 0x49, 0x45, 0x4e, 0x44, 0xae,
+    0x42, 0x60, 0x82,
+];

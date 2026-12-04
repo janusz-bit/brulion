@@ -149,13 +149,15 @@ pub struct TemplateInfo {
     pub title: String,
 }
 
-/// A macro the extensions offer for `{{` (`{title, subtitle, insertText, hint}`).
+/// A macro the extensions offer for `{{` (`{title, subtitle, insertText, hint, icon?}`).
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct MacroSuggestion {
     pub title: String,
     pub subtitle: String,
     pub insert_text: String,
     pub hint: String,
+    /// Lucide icon name; "": the puzzle.
+    pub icon: String,
 }
 
 /// A view of an extension a ```` ```view ```` block can show (`{source, title, icon}`).
@@ -232,6 +234,9 @@ pub trait EditorHost {
     fn holds_text(&self, _path: &str, _text: &str) -> bool {
         false
     }
+    /// `saveOpenEditorsRequested()`: editors elsewhere write what they hold now (a notebook-wide
+    /// or stream-wide replace is about to read the files). Default: nothing to tell.
+    fn request_save_open_editors(&self) {}
     /// An editor shows `path` now / no longer.
     fn editor_opened(&self, _path: &str) {}
     fn editor_closed(&self, _path: &str) {}

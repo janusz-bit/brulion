@@ -58,6 +58,7 @@ use crate::model::{BlockListModel, ModelEvent, Uid};
 use crate::undostack::{UndoCommand, UndoStack};
 
 pub mod blocks;
+pub mod find;
 pub mod properties;
 pub mod selection;
 
