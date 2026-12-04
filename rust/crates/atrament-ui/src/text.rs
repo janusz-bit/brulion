@@ -57,10 +57,22 @@ pub struct InlineObjectPaint {
 
 pub type InlineObjectPainter = Rc<dyn Fn(&InlineObjectPaint, &mut Window, &mut App)>;
 
-#[derive(Clone)]
+/// An inline object's click (any button: `up.button`), with its box in window px.
+pub type InlineObjectClick = Rc<dyn Fn(&ClickEvent, Rect, &mut Window, &mut App)>;
+/// A finger held on an inline object, with its box in window px.
+pub type InlineObjectLongPress = Rc<dyn Fn(Point, Rect, &mut Window, &mut App)>;
+
+#[derive(Clone, Default)]
 pub struct InlineObject {
     pub size: InlineObjectSize,
+    /// None: the room is reserved, nothing is drawn.
     pub paint: Option<InlineObjectPainter>,
+    /// In a TextInput's text (its styler's spans): the object takes the presses on its box — a
+    /// click and a finger held on it (also in the focused field, where a long press is otherwise
+    /// the platform's selection) — and the field's caret and selection stay where they are. A
+    /// Text's objects take none (its links do).
+    pub on_click: Option<InlineObjectClick>,
+    pub on_long_press: Option<InlineObjectLongPress>,
 }
 
 #[derive(Clone)]
@@ -282,6 +294,7 @@ impl Text {
             object: Some(InlineObject {
                 size,
                 paint: painter,
+                ..Default::default()
             }),
         });
         self

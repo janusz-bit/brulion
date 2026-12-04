@@ -19,7 +19,7 @@
 //! One thread: the App and everything it owns belong to the thread that made it.
 
 use std::any::{Any, TypeId};
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::marker::PhantomData;
 use std::ops::{Deref, DerefMut};
@@ -34,7 +34,10 @@ use atrament_text::{FontCollection, TextSystem};
 use crate::element::{AnyElement, Element, ElementId, IntoElement};
 use crate::events::PlatformInput;
 use crate::keymap::Keymap;
-use crate::platform::{Platform, PlatformWindow, ShareRequest, TaskId};
+use crate::platform::{
+    Answer, DecodedImage, FilePickRequest, MediaInfo, MediaPlayer, Platform, PlatformWindow,
+    ShareRequest, TaskId, Waker, WakerInner,
+};
 use crate::window::Window;
 
 /// Slot index in the low 32 bits, generation in the high 32; 0: none.
@@ -400,6 +403,10 @@ pub struct App {
     closed: Vec<WindowId>,
     tasks: HashMap<TaskId, Task>,
     next_task: TaskId,
+    /// The closures of the wakers handed out (`App::waker`), by their tasks.
+    wakers: HashMap<TaskId, (Weak<WakerInner>, Box<dyn FnMut(&mut App)>)>,
+    /// Wakers whose every clone is gone: their closures go at the next task.
+    dead_wakers: Rc<RefCell<Vec<TaskId>>>,
     deferred: Vec<Box<dyn FnOnce(&mut App)>>,
     defer_posted: Option<TaskId>,
     notified: Vec<EntityId>,
@@ -441,6 +448,8 @@ impl App {
             closed: Vec::new(),
             tasks: HashMap::new(),
             next_task: 1,
+            wakers: HashMap::new(),
+            dead_wakers: Rc::new(RefCell::new(Vec::new())),
             deferred: Vec::new(),
             defer_posted: None,
             notified: Vec::new(),
@@ -469,19 +478,25 @@ impl App {
         &mut self.keymap
     }
 
-    /// Fonts that come after the first frame: when they may change a text (the collection's
-    /// generation), every window draws again with them.
-    pub fn add_font_file(&mut self, path: impl AsRef<std::path::Path>) -> usize {
+    /// Fonts that come after the first frame (`App::addFonts`): when they may change a text (the
+    /// collection's generation), every window draws again with them. A font the collection has
+    /// already, bytes that are no font or no sources ask for nothing. The faces added.
+    pub fn add_fonts(&mut self, sources: &[atrament_text::FontSource]) -> usize {
         let (added, changed) = {
             let mut ts = self.text_system.borrow_mut();
             let before = ts.fonts().generation();
-            let added = ts.fonts_mut().add_font_file(path).len();
+            let added = ts.fonts_mut().add_fonts(sources).len();
             (added, ts.fonts().generation() != before)
         };
         if changed {
             self.refresh_windows();
         }
         added
+    }
+
+    /// One font file that comes after the first frame (`add_fonts`).
+    pub fn add_font_file(&mut self, path: impl AsRef<std::path::Path>) -> usize {
+        self.add_fonts(&[atrament_text::FontSource::File(path.as_ref().to_path_buf())])
     }
 
     // --- entities
@@ -672,6 +687,23 @@ impl App {
 
     /// The host's call for a task the platform was given (`Platform::post`, `post_delayed`).
     pub fn run_task(&mut self, id: TaskId) {
+        let dead = std::mem::take(&mut *self.dead_wakers.borrow_mut());
+        for t in dead {
+            self.wakers.remove(&t);
+        }
+        if let Some((inner, mut f)) = self.wakers.remove(&id) {
+            // A waker's task: its closure, once per wake, while the waker lives.
+            let Some(live) = inner.upgrade() else {
+                return;
+            };
+            live.pending.set(false);
+            drop(live);
+            self.update(|app| f(app));
+            if inner.strong_count() > 0 {
+                self.wakers.insert(id, (inner, f));
+            }
+            return;
+        }
         let Some(task) = self.tasks.remove(&id) else {
             return;
         };
@@ -694,6 +726,45 @@ impl App {
         self.tasks.len()
     }
 
+    /// A wake-up a platform's object keeps (a player's callbacks): each `Waker::wake` runs `f`
+    /// once soon, in an update; nothing once every clone of the waker is gone.
+    pub fn waker(&mut self, f: impl FnMut(&mut App) + 'static) -> Waker {
+        let task = self.next_task;
+        self.next_task += 1;
+        let inner = Rc::new(WakerInner {
+            task,
+            pending: Cell::new(false),
+            platform: Rc::downgrade(&self.platform),
+            dead: self.dead_wakers.clone(),
+        });
+        self.wakers
+            .insert(task, (Rc::downgrade(&inner), Box::new(f)));
+        Waker { inner }
+    }
+
+    /// The closures of wakers still kept (for tests).
+    pub fn live_wakers(&self) -> usize {
+        self.wakers
+            .values()
+            .filter(|(w, _)| w.strong_count() > 0)
+            .count()
+    }
+
+    /// A task that takes a platform's answer: `done` runs with it (in an update) once sent.
+    fn answer<T: 'static>(&mut self, done: impl FnOnce(T, &mut App) + 'static) -> Answer<T> {
+        let slot: Rc<RefCell<Option<T>>> = Rc::new(RefCell::new(None));
+        let kept = slot.clone();
+        let task = self.new_task(
+            None,
+            Box::new(move |app| {
+                if let Some(value) = kept.borrow_mut().take() {
+                    done(value, app);
+                }
+            }),
+        );
+        Answer::new(slot, task)
+    }
+
     // --- clipboard and services
 
     pub fn write_to_clipboard(&self, text: &str) {
@@ -713,6 +784,55 @@ impl App {
     }
     pub fn open_url(&self, url: &str) -> bool {
         self.platform.open_url(url)
+    }
+    /// The picture in `bytes` decoded by the platform now (`Platform::decode_image`).
+    pub fn decode_image(&self, bytes: &[u8], max_side: i32) -> Option<DecodedImage> {
+        self.platform.decode_image(bytes, max_side)
+    }
+    /// The picture decoded by the platform, `done` later (none: not decoded).
+    pub fn decode_image_async(
+        &mut self,
+        bytes: &[u8],
+        max_side: i32,
+        done: impl FnOnce(Option<DecodedImage>, &mut App) + 'static,
+    ) {
+        let answer = self.answer(done);
+        let platform = self.platform.clone();
+        platform.decode_image_async(bytes, max_side, answer);
+    }
+    /// Shows the system's file picker, `done` later with the choice (empty: cancelled); false:
+    /// none here (`done` never runs).
+    pub fn pick_files(
+        &mut self,
+        request: &FilePickRequest,
+        done: impl FnOnce(Vec<String>, &mut App) + 'static,
+    ) -> bool {
+        let answer = self.answer(done);
+        let task = answer.task();
+        let platform = self.platform.clone();
+        let shown = platform.pick_files(request, answer);
+        if !shown {
+            self.tasks.remove(&task);
+        }
+        shown
+    }
+    pub fn open_media(&self, source: &str) -> Option<Box<dyn MediaPlayer>> {
+        self.platform.open_media(source)
+    }
+    /// The card of `source`, `done` later; false: the platform cannot tell (`done` never runs).
+    pub fn probe_media(
+        &mut self,
+        source: &str,
+        done: impl FnOnce(Option<MediaInfo>, &mut App) + 'static,
+    ) -> bool {
+        let answer = self.answer(done);
+        let task = answer.task();
+        let platform = self.platform.clone();
+        let told = platform.probe_media(source, answer);
+        if !told {
+            self.tasks.remove(&task);
+        }
+        told
     }
 
     // --- windows

@@ -11,8 +11,10 @@ use std::rc::Rc;
 use atrament_base::{Point, pt};
 use atrament_scene::Background;
 use atrament_ui::list::uniform_list;
+use atrament_ui::platform::Platform;
 use atrament_ui::platform::{Appearance, FlingLimits};
 use atrament_ui::testplatform::{TestWindow, ms};
+use atrament_ui::textinput::{TextInput, TextInputOptions};
 use atrament_ui::*;
 use common::{BLUE, GREEN, Harness, RED};
 
@@ -670,4 +672,304 @@ fn pinch_reaches_the_element_and_ends_a_fling() {
     );
     assert!(!app.window(tw.id).unwrap().flinging());
     assert_eq!(v.read(app).scales, [1.25]);
+}
+
+/// A page with a field 60 px down (30 px tall) and 1000 px below it.
+struct Form {
+    field: Entity<TextInput>,
+    scroll: ScrollHandle,
+}
+
+impl Form {
+    fn new(cx: &mut Context<Form>) -> Form {
+        Form {
+            field: cx.new_entity(|cx| {
+                TextInput::new(
+                    cx,
+                    TextInputOptions {
+                        placeholder: "Notatka".into(),
+                        text: "Zażółć gęślą jaźń".into(),
+                        ..Default::default()
+                    },
+                )
+            }),
+            scroll: ScrollHandle::new(),
+        }
+    }
+}
+
+impl Render for Form {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .id("page")
+            .size_full()
+            .flex_col()
+            .overflow_y_scroll()
+            .hide_scrollbar()
+            .track_scroll(&self.scroll)
+            .text_size(16.0)
+            .child(div().h(60.0).flex_shrink_0())
+            .child(
+                div()
+                    .h(30.0)
+                    .flex_shrink_0()
+                    .px(10.0)
+                    .child(self.field.clone()),
+            )
+            .child(div().h(1000.0).flex_shrink_0())
+    }
+}
+
+fn form(h: &mut Harness) -> (Entity<Form>, Entity<TextInput>, TestWindow) {
+    let v = h.app.new_entity(Form::new);
+    let tw = h.open(&v, 200.0, 300.0);
+    let field = v.read(&h.app).field.clone();
+    (v, field, tw)
+}
+
+fn focused(h: &Harness, tw: &TestWindow, field: &Entity<TextInput>) -> bool {
+    field.read(&h.app).focus_handle().is_focused(h.window(tw))
+}
+
+/// A finger held on a field: the press reaches it after the tap timeout (the focus, the caret),
+/// the input method's selection stays while the finger moves on; held as long below the field,
+/// the finger still scrolls.
+#[test]
+fn long_press_in_field_selects() {
+    let mut h = Harness::new();
+    let (v, field, tw) = form(&mut h);
+    let offset = |h: &Harness| v.read(&h.app).scroll.offset().y;
+    // "Zażółć" (UTF-16 0..6).
+    let word = Selection {
+        anchor: 0,
+        focus: "Zażółć".len(),
+    };
+    tw.simulate_touch_down(&mut h.app, pt(30.0, 75.0), PointerKind::Touch);
+    tw.advance(&mut h.app, ms(500));
+    assert!(focused(&h, &tw, &field));
+    assert!(h.window(&tw).input_handler().is_some());
+    h.with_window(&tw, |w, cx| {
+        w.input_handler()
+            .unwrap()
+            .borrow_mut()
+            .set_selection(word, w, cx)
+    });
+    // The finger moving on scrolls nothing (the selection and its handles stay where they are).
+    tw.simulate_touch_move(&mut h.app, pt(30.0, 40.0), PointerKind::Touch);
+    tw.advance(&mut h.app, ms(16));
+    tw.simulate_touch_move(&mut h.app, pt(30.0, 10.0), PointerKind::Touch);
+    assert_eq!(offset(&h), 0.0);
+    assert!(!h.window(&tw).touch_scrolling());
+    assert_eq!(field.read(&h.app).selection(), word);
+    tw.simulate_touch_up(&mut h.app, pt(30.0, 10.0), PointerKind::Touch);
+    assert_eq!(field.read(&h.app).selection(), word);
+    assert!(!h.window(&tw).flinging());
+    // Held as long on the page below the field, the finger still scrolls.
+    tw.simulate_touch_down(&mut h.app, pt(100.0, 250.0), PointerKind::Touch);
+    tw.advance(&mut h.app, ms(500));
+    tw.simulate_touch_move(&mut h.app, pt(100.0, 150.0), PointerKind::Touch);
+    assert_eq!(offset(&h), 92.0);
+    tw.advance(&mut h.app, ms(100));
+    tw.simulate_touch_up(&mut h.app, pt(100.0, 150.0), PointerKind::Touch);
+    assert_eq!(field.read(&h.app).selection(), word);
+}
+
+/// A scroll that starts on a field neither focuses it (no keyboard opens) nor moves its caret; a
+/// tap on it does focus it.
+#[test]
+fn drag_over_field_does_not_focus_it() {
+    let mut h = Harness::new();
+    let (v, field, tw) = form(&mut h);
+    let before = field.read(&h.app).selection();
+    tw.simulate_touch_drag(&mut h.app, pt(30.0, 75.0), pt(30.0, 25.0), ms(60), 4, false);
+    tw.advance(&mut h.app, ms(100));
+    tw.simulate_touch_up(&mut h.app, pt(30.0, 25.0), PointerKind::Touch);
+    assert_eq!(v.read(&h.app).scroll.offset().y, 42.0);
+    assert!(!focused(&h, &tw, &field));
+    assert!(h.window(&tw).input_handler().is_none());
+    assert_eq!(field.read(&h.app).selection(), before);
+    // A tap on it does (the field is at 60 − 42 now).
+    tw.simulate_tap(&mut h.app, pt(30.0, 33.0));
+    assert!(focused(&h, &tw, &field));
+    assert!(h.window(&tw).input_handler().is_some());
+}
+
+/// A list of 30 rows of 40 px, a field in each.
+struct FieldList {
+    fields: Rc<Vec<Entity<TextInput>>>,
+    scroll: ScrollHandle,
+}
+
+impl Render for FieldList {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        let fields = self.fields.clone();
+        div().size_full().flex_col().text_size(16.0).child(
+            uniform_list("fields", fields.len(), move |i, _, _| {
+                div()
+                    .h(40.0)
+                    .px(10.0)
+                    .py(10.0)
+                    .child(fields[i].clone())
+                    .into_any()
+            })
+            .item_height(40.0)
+            .flex_1()
+            .track_scroll(&self.scroll),
+        )
+    }
+}
+
+/// A uniform list keeps its focused row: shown again when an on-screen keyboard leaves too little
+/// room, kept (unseen) while scrolled away by hand, shown when the caret moves; not kept once the
+/// focus is elsewhere.
+#[test]
+fn uniform_list_reveals_focused_field() {
+    let mut h = Harness::new();
+    let view = h.app.new_entity(|cx| FieldList {
+        fields: Rc::new(
+            (0..30)
+                .map(|_| {
+                    cx.new_entity(|cx| {
+                        TextInput::new(
+                            cx,
+                            TextInputOptions {
+                                placeholder: "…".into(),
+                                text: "Wiersz z polem".into(),
+                                ..Default::default()
+                            },
+                        )
+                    })
+                })
+                .collect(),
+        ),
+        scroll: ScrollHandle::new(),
+    });
+    let tw = h.open(&view, 200.0, 300.0);
+    let offset = |h: &Harness| view.read(&h.app).scroll.offset().y;
+    let field = view.read(&h.app).fields[6].clone();
+    // The field in row 6 (240–280) takes the focus.
+    tw.simulate_tap(&mut h.app, pt(30.0, 260.0));
+    assert!(focused(&h, &tw, &field));
+    assert_eq!(offset(&h), 0.0);
+    // An on-screen keyboard leaves 120 px: the row is out of view (and past the rows the list
+    // draws), the list keeps it and scrolls its caret into view.
+    tw.resize(&mut h.app, atrament_base::size(200.0, 120.0));
+    assert!(offset(&h) >= 120.0, "{}", offset(&h));
+    assert!(h.window(&tw).input_handler().is_some());
+    let caret = h
+        .with_window(&tw, |w, cx| {
+            w.input_handler()
+                .unwrap()
+                .borrow_mut()
+                .bounds_for_range(atrament_base::TextRange::new(0, 0), cx)
+        })
+        .expect("the caret's bounds");
+    assert!(caret.top() >= 0.0 && caret.bottom() <= 120.0, "{caret:?}");
+    // Scrolled far away by hand, it stays focused and connected to the input method (its row
+    // kept, unseen), until the caret moves: then it is shown again.
+    tw.simulate_scroll(&mut h.app, pt(100.0, 60.0), pt(0.0, 600.0), Modifiers::NONE);
+    let away = offset(&h);
+    assert!(away > 600.0, "{away}");
+    assert!(h.window(&tw).input_handler().is_some());
+    assert_eq!(offset(&h), away);
+    tw.simulate_typing(&mut h.app, "ż");
+    // (UTF-16 15 code units: 16 bytes.)
+    assert_eq!(field.read(&h.app).text().chars().count(), 15);
+    assert_eq!(field.read(&h.app).text().len(), 16);
+    assert!(offset(&h) >= 120.0 && offset(&h) <= 280.0, "{}", offset(&h));
+    // The focus elsewhere: the row is not kept any more.
+    h.with_window(&tw, |w, _| w.blur());
+    assert!(h.window(&tw).input_handler().is_none());
+}
+
+/// A press something over the window has (a hosted item: `MouseDownEvent::scroll_only`): the
+/// gesture follows it, and its drag scrolls, but no element ever gets it.
+#[test]
+fn scroll_only_press() {
+    let press_only = |tw: &TestWindow, app: &mut App, p: Point| {
+        tw.simulate_input(
+            app,
+            PlatformInput::MouseDown(MouseDownEvent {
+                position: p,
+                pointer: PointerKind::Touch,
+                scroll_only: true,
+                time: tw.platform().now(),
+                ..Default::default()
+            }),
+        )
+    };
+    let mut h = Harness::new();
+    let (rows, tw) = rows(&mut h);
+    let offset = |h: &Harness| rows.read(&h.app).scroll.offset().y;
+    // Held, then lifted: no press look, no click — the tap is the item's.
+    assert!(press_only(&tw, &mut h.app, pt(100.0, 125.0)));
+    assert!(h.window(&tw).touch_active());
+    tw.advance(&mut h.app, ms(500)); // past the tap timeout and the long press
+    assert!(!any_green(&tw));
+    tw.simulate_touch_up(&mut h.app, pt(100.0, 125.0), PointerKind::Touch);
+    assert!(!h.window(&tw).touch_active());
+    assert_eq!(rows.read(&h.app).clicks, 0);
+    assert_eq!(offset(&h), 0.0);
+    // A drag: past the slop it scrolls, 1:1, and a fling carries on.
+    assert!(press_only(&tw, &mut h.app, pt(100.0, 250.0)));
+    tw.simulate_touch_move(&mut h.app, pt(100.0, 245.0), PointerKind::Touch);
+    assert!(!h.window(&tw).touch_scrolling());
+    tw.simulate_touch_move(&mut h.app, pt(100.0, 200.0), PointerKind::Touch);
+    assert!(h.window(&tw).touch_scrolling());
+    assert_eq!(offset(&h), 50.0 - h.platform.touch_slop());
+    tw.advance(&mut h.app, ms(100));
+    tw.simulate_touch_move(&mut h.app, pt(100.0, 150.0), PointerKind::Touch);
+    tw.simulate_touch_up(&mut h.app, pt(100.0, 150.0), PointerKind::Touch);
+    assert!(h.window(&tw).touch_scrolled());
+    assert_eq!(rows.read(&h.app).clicks, 0);
+    tw.advance(&mut h.app, ms(1000));
+    // A sideways drag nothing scrolls: the gesture lets it go (it is the item's drag).
+    assert!(press_only(&tw, &mut h.app, pt(100.0, 150.0)));
+    tw.simulate_touch_move(&mut h.app, pt(160.0, 152.0), PointerKind::Touch);
+    assert!(!h.window(&tw).touch_active());
+    tw.simulate_touch_up(&mut h.app, pt(160.0, 152.0), PointerKind::Touch);
+    assert_eq!(rows.read(&h.app).clicks, 0);
+    // A field under such a press is never focused by it, held or tapped.
+    let mut still = Harness::new();
+    let (_form, field, stw) = form(&mut still);
+    press_only(&stw, &mut still.app, pt(30.0, 75.0));
+    stw.advance(&mut still.app, ms(500));
+    assert!(!focused(&still, &stw, &field));
+    stw.simulate_touch_up(&mut still.app, pt(30.0, 75.0), PointerKind::Touch);
+    assert!(!focused(&still, &stw, &field));
+}
+
+/// The gallery's long list (a list in a section that scrolls too) flung by a finger inside it:
+/// the list scrolls and flies on after the release. Under the list, on the section that fits the
+/// window: nothing scrolls, nothing flies.
+#[test]
+fn gallery_long_list_flings() {
+    let mut h = Harness::new();
+    let g = h.app.new_entity(atrament_ui::gallery::Gallery::new);
+    g.update(&mut h.app, |v, _| v.section = 2);
+    let tw = h.open(&g, 1100.0, 800.0);
+    tw.simulate_touch_drag(
+        &mut h.app,
+        pt(600.0, 600.0),
+        pt(600.0, 300.0),
+        ms(48),
+        6,
+        true,
+    );
+    assert!(h.window(&tw).flinging());
+    let mut frames = 0;
+    while frames < 100 && h.window(&tw).flinging() {
+        tw.advance(&mut h.app, ms(16));
+        frames += 1;
+    }
+    assert!(frames > 5, "{frames}");
+    tw.simulate_touch_drag(
+        &mut h.app,
+        pt(600.0, 660.0),
+        pt(600.0, 360.0),
+        ms(48),
+        6,
+        true,
+    );
+    assert!(!h.window(&tw).flinging());
 }

@@ -19,6 +19,7 @@ mod div;
 pub mod edgescroll;
 mod element;
 mod events;
+pub mod frametiming;
 pub mod gallery;
 mod keymap;
 pub mod list;
@@ -48,15 +49,19 @@ pub use events::{
     MouseUpEvent, PinchEvent, PlatformInput, PointerKind, ScrollWheelEvent, TouchPhase,
 };
 pub use keymap::{KeyBinding, KeyMatch, Keymap};
+pub use list::{Img, ObjectFit, img};
 pub use overlay::{Anchored, Corner, Fit, anchored};
-pub use platform::{CursorStyle, InputHandler, InputPurpose, Selection};
+pub use platform::{
+    Answer, CursorStyle, DecodedImage, FilePickKind, FilePickRequest, ImageDecoder, InputHandler,
+    InputPurpose, MediaCallbacks, MediaInfo, MediaPlayer, MediaState, Selection, Waker,
+};
 pub use style::{
     BoxShadow, Style, Styled, TextBackground, TextBackgroundExtent, TextPaintStyle, TextStyle,
     TextStyleRefinement, UnderlineStyle, WhiteSpace, pct, px,
 };
 pub use text::{
-    InlineObject, InlineObjectPaint, InlineObjectSize, Text, TextLayoutHandle, TextLink, TextSpan,
-    measure_text, resolve_face, text,
+    InlineObject, InlineObjectClick, InlineObjectLongPress, InlineObjectPaint, InlineObjectSize,
+    Text, TextLayoutHandle, TextLink, TextSpan, measure_text, resolve_face, text,
 };
 pub use touch::{FlingCurve, TAP_TIMEOUT, TouchTrace, TouchTraceKind, VelocityTracker};
 pub use window::{FrameStats, HitboxBehavior, HitboxId, PathPainter, Window};

@@ -1,17 +1,22 @@
 //! tst_atrament_ui's cases in Rust: entities, effects, timers, the frame, clicks, hover, cursors,
 //! focus and keys (bindings, contexts, sequences, capture), grown hit targets, drag and drop,
-//! input handlers, scrolling, text, the scale factor, element state, appearance and safe area.
+//! input handlers, scrolling, text, the scale factor, element state, appearance and safe area,
+//! fonts added later, the platform's defaults, the cursor under a still pointer, pinches, which
+//! wheels and presses the window takes.
 
 mod common;
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
+use std::sync::Arc;
 use std::time::Duration;
 
-use atrament_base::{Edges, Point, Rect, pt};
+use atrament_base::{Edges, Pixel, Point, Rect, pt, rgb};
 use atrament_scene::Background;
+use atrament_text::{FontCollection, FontSource};
 use atrament_ui::platform::{
-    Appearance, DragData, DragOffer, DropAction, ShareRequest, drop_actions,
+    Appearance, DragData, DragOffer, DropAction, Platform, PlatformWindow, ShareRequest, TaskId,
+    drop_actions,
 };
 use atrament_ui::testplatform::{TestPlatform, ms};
 use atrament_ui::*;
@@ -1392,4 +1397,419 @@ fn colour_glyphs_drawn_in_colour() {
     assert!(common::near(tw.pixel(30, y), RED), "{:?}", tw.pixel(30, y));
     assert!(common::near(tw.pixel(62, y), BLUE), "{:?}", tw.pixel(62, y));
     assert!(common::near(tw.pixel(80, y), RED), "{:?}", tw.pixel(80, y));
+}
+
+/// "Cześć 😀" in Brulion Inter, its layout tracked.
+struct Greeting {
+    handle: TextLayoutHandle,
+}
+
+impl Render for Greeting {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .size_full()
+            .bg(WHITE)
+            .text_color(BLACK)
+            .font_family("Brulion Inter")
+            .child(text("Cześć 😀").track_layout(&self.handle))
+    }
+}
+
+#[test]
+fn fonts_added_draw_the_next_frame() {
+    let dir = common::font_dir();
+    let mut fonts = FontCollection::new();
+    assert_eq!(
+        fonts
+            .add_font_file(dir.join("ui/BrulionInter-Regular.ttf"))
+            .len(),
+        1
+    );
+    fonts.set_fallback_families(&["Brulion Emoji"]);
+    let platform = TestPlatform::new();
+    let mut app = App::new(platform.clone(), fonts);
+    let size = atrament_base::Size {
+        width: 200.0,
+        height: 40.0,
+    };
+    let handle = TextLayoutHandle::new();
+    let greeting = app.new_entity({
+        let handle = handle.clone();
+        move |_| Greeting { handle }
+    });
+    let tw = platform.open_window(&mut app, size, 1.0, greeting.view());
+    let second = app.new_entity(|_| Greeting {
+        handle: TextLayoutHandle::new(),
+    });
+    let other = platform.open_window(&mut app, size, 1.0, second.view());
+    tw.settle(&mut app);
+    other.settle(&mut app);
+    let last_glyph = || *handle.layout().expect("laid out").glyphs().last().unwrap();
+    assert_eq!(last_glyph().glyph, 0); // Inter's .notdef
+    let generation = |app: &App| app.text_system().borrow().fonts().generation();
+    let before = generation(&app);
+
+    let emoji = Arc::new(std::fs::read(dir.join("BrulionEmoji.ttf")).expect("the emoji font"));
+    app.add_fonts(&[FontSource::Bytes(emoji.clone())]);
+    assert_eq!(generation(&app), before + 1);
+    assert!(tw.frame_requested());
+    assert!(other.frame_requested());
+    assert_eq!(tw.settle(&mut app), 1);
+    assert_eq!(other.settle(&mut app), 1);
+    let glyph = last_glyph();
+    let family = app
+        .text_system()
+        .borrow()
+        .fonts()
+        .face_info(glyph.face)
+        .family
+        .clone();
+    assert_eq!(family, "Brulion Emoji");
+    assert_ne!(glyph.glyph, 0);
+
+    // A font it has (as bytes or as a file), bytes that are no font, nothing: no frame.
+    app.add_fonts(&[
+        FontSource::Bytes(emoji),
+        FontSource::File(dir.join("BrulionEmoji.ttf")),
+    ]);
+    app.add_fonts(&[FontSource::Bytes(Arc::new(vec![0; 64]))]);
+    app.add_fonts(&[]);
+    assert_eq!(generation(&app), before + 1);
+    assert!(!tw.frame_requested());
+    assert!(!other.frame_requested());
+}
+
+#[test]
+fn platform_defaults_change_nothing() {
+    // A platform and a window that override none of the additions: no share sheet, Android's
+    // fling limits, the default appearance, no safe area.
+    struct Bare;
+    impl Platform for Bare {
+        fn post(&self, _: TaskId) {}
+        fn post_delayed(&self, _: Duration, _: TaskId) {}
+        fn cancel(&self, _: TaskId) {}
+        fn now(&self) -> Duration {
+            Duration::ZERO
+        }
+        fn write_clipboard(&self, _: &str) {}
+        fn read_clipboard(&self) -> Option<String> {
+            None
+        }
+    }
+    let share = ShareRequest {
+        title: "Udostępnij".into(),
+        text: "ż".into(),
+        ..Default::default()
+    };
+    assert!(!Bare.share(&share));
+    assert_eq!(Bare.fling_limits().min_velocity, 50.0);
+    assert_eq!(Bare.fling_limits().max_velocity, 8000.0);
+    struct BareWindow;
+    impl PlatformWindow for BareWindow {
+        fn content_size(&self) -> atrament_base::Size {
+            atrament_base::Size {
+                width: 10.0,
+                height: 10.0,
+            }
+        }
+        fn scale_factor(&self) -> f32 {
+            1.0
+        }
+        fn request_frame(&mut self) {}
+        fn present(&mut self, _: &atrament_scene::Scene, _: &mut atrament_scene::Atlas) {}
+    }
+    assert_eq!(BareWindow.appearance(), Appearance::default());
+    assert_eq!(
+        Appearance::default(),
+        Appearance {
+            dark: false,
+            reduced_motion: false,
+            high_contrast: false,
+            text_scale: 1.0,
+        }
+    );
+    assert_eq!(BareWindow.safe_area(), Edges::default());
+}
+
+/// Two boxes on white: a green one, and one blue or — lit — red with the pointing hand.
+#[derive(Default)]
+struct TwoBoxes {
+    lit: bool,
+}
+
+impl Render for TwoBoxes {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        let mut lit = div()
+            .absolute()
+            .left(50.0)
+            .top(10.0)
+            .size(20.0)
+            .bg(if self.lit { RED } else { BLUE });
+        if self.lit {
+            lit = lit.cursor_pointer().aria_label("lit");
+        }
+        div()
+            .size_full()
+            .bg(WHITE)
+            .child(div().absolute().left(10.0).top(10.0).size(20.0).bg(GREEN))
+            .child(lit)
+    }
+}
+
+// The element under a pointer that has not moved changes its cursor in a new frame: the
+// platform's cursor follows (each frame's).
+#[test]
+fn cursor_follows_a_frame_under_a_still_pointer() {
+    let mut h = Harness::new();
+    let boxes = h.app.new_entity(|_| TwoBoxes::default());
+    let tw = h.open(&boxes, 100.0, 50.0);
+    tw.simulate_mouse_move(&mut h.app, pt(60.0, 20.0), None);
+    assert_eq!(tw.cursor(), CursorStyle::Arrow);
+    boxes.update(&mut h.app, |b, cx| {
+        b.lit = true; // (lit: a pointing hand over it)
+        cx.notify();
+    });
+    tw.settle(&mut h.app);
+    assert_eq!(tw.cursor(), CursorStyle::PointingHand);
+}
+
+/// An outer box (60 px at 10, 10) and an inner one (20 px at 10, 10 inside it) hearing pinches.
+#[derive(Default)]
+struct Pinched {
+    inner: Rc<RefCell<Vec<f32>>>,
+    outer: Rc<RefCell<Vec<f32>>>,
+    phases: Rc<RefCell<Vec<TouchPhase>>>,
+    stop: Rc<Cell<bool>>,
+}
+
+impl Render for Pinched {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        let (inner, outer, phases, stop) = (
+            self.inner.clone(),
+            self.outer.clone(),
+            self.phases.clone(),
+            self.stop.clone(),
+        );
+        div().size_full().child(
+            div()
+                .absolute()
+                .left(10.0)
+                .top(10.0)
+                .size(60.0)
+                .on_pinch(move |e, _, _| outer.borrow_mut().push(e.scale))
+                .child(div().absolute().left(10.0).top(10.0).size(20.0).on_pinch(
+                    move |e, w, _| {
+                        inner.borrow_mut().push(e.scale);
+                        phases.borrow_mut().push(e.phase);
+                        if stop.get() {
+                            w.stop_propagation();
+                        }
+                    },
+                )),
+        )
+    }
+}
+
+// A pinch (two fingers, a touchpad's) goes to the elements under its center, innermost first, as
+// a wheel does: each step's scale relative to the one before, its phase; one stopping it keeps it
+// from those around it; outside them nobody hears it.
+#[test]
+fn pinch_to_the_element_under_its_center() {
+    let mut h = Harness::new();
+    let p = Pinched::default();
+    let (inner, outer, phases, stop) = (
+        p.inner.clone(),
+        p.outer.clone(),
+        p.phases.clone(),
+        p.stop.clone(),
+    );
+    let view = h.app.new_entity(move |_| p);
+    let tw = h.open(&view, 100.0, 100.0);
+    let pinch = |h: &mut Harness, at: f32, scale: f32, phase: TouchPhase| {
+        tw.simulate_pinch(&mut h.app, pt(at, at), scale, phase, PointerKind::Touch)
+    };
+    pinch(&mut h, 30.0, 1.0, TouchPhase::Started);
+    pinch(&mut h, 30.0, 1.25, TouchPhase::Moved);
+    pinch(&mut h, 30.0, 1.0, TouchPhase::Ended);
+    assert_eq!(*inner.borrow(), [1.0, 1.25, 1.0]);
+    assert_eq!(
+        *phases.borrow(),
+        [TouchPhase::Started, TouchPhase::Moved, TouchPhase::Ended]
+    );
+    assert_eq!(*outer.borrow(), [1.0, 1.25, 1.0]);
+    // Over the outer box only.
+    pinch(&mut h, 60.0, 0.5, TouchPhase::Moved);
+    assert_eq!(inner.borrow().len(), 3);
+    assert_eq!(outer.borrow().last(), Some(&0.5));
+    // Stopped by the inner one: the outer hears nothing.
+    stop.set(true);
+    pinch(&mut h, 30.0, 2.0, TouchPhase::Moved);
+    assert_eq!(inner.borrow().last(), Some(&2.0));
+    assert_eq!(outer.borrow().last(), Some(&0.5));
+    // Outside both: nobody.
+    pinch(&mut h, 90.0, 3.0, TouchPhase::Moved);
+    assert_eq!(outer.borrow().last(), Some(&0.5));
+}
+
+/// A blue box, red while hovered, hearing pinches.
+struct HoverBox;
+
+impl Render for HoverBox {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div().size_full().bg(WHITE).child(
+            div()
+                .absolute()
+                .left(10.0)
+                .top(10.0)
+                .size(40.0)
+                .bg(BLUE)
+                .hover(|s| s.background = Some(Background::solid(RED)))
+                .on_pinch(|_, _, _| {}),
+        )
+    }
+}
+
+// Two fingers' pinch leaves no hover where it ended (a finger is over nothing, as after a tap); a
+// touchpad's leaves it under the pointer, which is there.
+#[test]
+fn fingers_pinching_leave_no_hover() {
+    let mut h = Harness::new();
+    let view = h.app.new_entity(|_| HoverBox);
+    let tw = h.open(&view, 100.0, 100.0);
+    let at = pt(30.0, 30.0);
+    tw.simulate_pinch(&mut h.app, at, 1.0, TouchPhase::Started, PointerKind::Touch);
+    tw.simulate_pinch(&mut h.app, at, 1.5, TouchPhase::Moved, PointerKind::Touch);
+    tw.simulate_pinch(&mut h.app, at, 1.0, TouchPhase::Ended, PointerKind::Touch);
+    tw.settle(&mut h.app);
+    assert_eq!(tw.pixel(30, 30), Pixel::new(0, 0, 255, 255));
+    // (A touchpad's.)
+    tw.simulate_pinch(&mut h.app, at, 1.5, TouchPhase::Moved, PointerKind::Mouse);
+    tw.settle(&mut h.app);
+    assert_eq!(tw.pixel(30, 30), Pixel::new(255, 0, 0, 255));
+}
+
+/// A list that scrolls (50 × 50, ten rows of 20), a button that ignores wheels, and a box whose
+/// wheel listener stops the wheel when asked.
+struct WheelPlaces {
+    scroll: ScrollHandle,
+    stop: Rc<Cell<bool>>,
+}
+
+impl Render for WheelPlaces {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        let stop = self.stop.clone();
+        div()
+            .size_full()
+            .child(
+                div()
+                    .id("list")
+                    .absolute()
+                    .left(0.0)
+                    .top(0.0)
+                    .w(50.0)
+                    .h(50.0)
+                    .flex_col()
+                    .overflow_y_scroll()
+                    .track_scroll(&self.scroll)
+                    .children((0..10).map(|i| {
+                        div().h(20.0).flex_shrink_0().bg(if i % 2 == 1 {
+                            rgb(0xeeeeee)
+                        } else {
+                            rgb(0xdddddd)
+                        })
+                    })),
+            )
+            .child(
+                div()
+                    .id("button")
+                    .absolute()
+                    .left(60.0)
+                    .top(0.0)
+                    .size(30.0)
+                    .cursor_pointer()
+                    .on_click(|_, _, _| {}),
+            )
+            .child(
+                div()
+                    .absolute()
+                    .left(60.0)
+                    .top(40.0)
+                    .size(30.0)
+                    .on_scroll_wheel(move |_, w, _| {
+                        if stop.get() {
+                            w.stop_propagation();
+                        }
+                    }),
+            )
+    }
+}
+
+// A wheel is the window's only when something used it — a container scrolled, a listener stopped
+// it —, not because a hitbox is under the pointer: one nobody used goes on to what holds the
+// window (the page around an embedded view scrolls). The same for a pinch.
+#[test]
+fn wheel_taken_only_when_used() {
+    let mut h = Harness::new();
+    let (scroll, stop) = (ScrollHandle::new(), Rc::new(Cell::new(false)));
+    let view = h.app.new_entity({
+        let (scroll, stop) = (scroll.clone(), stop.clone());
+        move |_| WheelPlaces { scroll, stop }
+    });
+    let tw = h.open(&view, 100.0, 100.0);
+    let wheel = |h: &mut Harness, x: f32, y: f32, dy: f32| {
+        tw.simulate_scroll(&mut h.app, pt(x, y), pt(0.0, dy), Modifiers::NONE)
+    };
+    // Over a button (a hitbox) that does nothing with it: not taken.
+    assert!(!wheel(&mut h, 75.0, 15.0, 40.0));
+    // Over a list that scrolls: taken; at its end, not (the page around it may scroll on).
+    let taken = wheel(&mut h, 25.0, 25.0, 1000.0);
+    assert_eq!(scroll.offset().y, 150.0);
+    assert!(taken);
+    assert!(!wheel(&mut h, 25.0, 25.0, 40.0));
+    // A listener's: taken when it stops it.
+    assert!(!wheel(&mut h, 75.0, 55.0, 40.0));
+    stop.set(true);
+    assert!(wheel(&mut h, 75.0, 55.0, 40.0));
+    // A pinch nobody stopped: not taken either.
+    let at = pt(75.0, 15.0);
+    assert!(!tw.simulate_pinch(&mut h.app, at, 1.5, TouchPhase::Moved, PointerKind::Touch));
+    // A press over the button stays the window's (only a wheel and a pinch need a user).
+    assert!(tw.simulate_mouse_down(&mut h.app, at, MouseButton::Left, Modifiers::NONE, 1));
+}
+
+/// A box with a hover listener only, one with a cursor only, one with a click, one with a mouse
+/// down.
+struct PressPlaces;
+
+impl Render for PressPlaces {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        let place = |x: f32, y: f32| div().absolute().left(x).top(y).size(30.0);
+        div()
+            .size_full()
+            .child(place(0.0, 0.0).on_hover(|_, _, _| {}))
+            .child(place(40.0, 0.0).cursor_pointer())
+            .child(place(0.0, 40.0).id("click").on_click(|_, _, _| {}))
+            .child(place(40.0, 40.0).on_mouse_down(MouseButton::Left, |_, _, _| {}))
+    }
+}
+
+// A press is the window's where something takes presses — a click's element, a field, a scroll
+// container —; over an element that only follows the pointer (a hover, a cursor) it is not, and
+// goes on to what holds the window (a toast's body leaves the list under it clickable).
+#[test]
+fn press_taken_only_where_something_takes_it() {
+    let mut h = Harness::new();
+    let view = h.app.new_entity(|_| PressPlaces);
+    let tw = h.open(&view, 100.0, 100.0);
+    let (l, n) = (MouseButton::Left, Modifiers::NONE);
+    let mut press = |x: f32, y: f32| {
+        let taken = tw.simulate_mouse_down(&mut h.app, pt(x, y), l, n, 1);
+        tw.simulate_mouse_up(&mut h.app, pt(x, y), l, n, 1);
+        taken
+    };
+    assert!(!press(15.0, 15.0)); // (a hover only)
+    assert!(!press(55.0, 15.0)); // (a cursor only)
+    assert!(press(15.0, 55.0));
+    assert!(press(55.0, 55.0));
+    assert!(!press(90.0, 90.0)); // (nothing)
 }

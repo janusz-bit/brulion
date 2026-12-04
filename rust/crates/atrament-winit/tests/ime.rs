@@ -1,7 +1,7 @@
 //! winit's input method events, as text-input-v3 (Wayland) and IBus (X11) send them, into a
 //! TextInput on the test platform: Polish diacritics composed, a composition withdrawn before its
-//! commit, a cursor inside the preedit, the candidate window following the caret, a key while
-//! composing, a password asking the input method for one.
+//! commit, a cursor inside the preedit, a commit and a composition over a selection, the candidate
+//! window following the caret, a key while composing, a password asking the input method for one.
 
 use std::path::Path;
 use std::rc::Rc;
@@ -157,6 +157,40 @@ fn withdrawn_and_disabled() {
     h.ime(preedit("ę", Some((2, 2))));
     h.ime(Ime::Disabled);
     assert_eq!(h.text(), "abę");
+    assert!(h.field.read(&h.app).marked_range().is_none());
+}
+
+#[test]
+fn a_commit_over_a_selection() {
+    let mut h = harness(InputPurpose::Text);
+    h.tw.simulate_typing(&mut h.app, "Zażółć jaźń");
+    // The last word selected: a commit replaces it.
+    h.tw.simulate_keystrokes(&mut h.app, "shift-ctrl-left");
+    let start = "Zażółć ".len();
+    assert_eq!(
+        h.field.read(&h.app).selection(),
+        Selection {
+            anchor: "Zażółć jaźń".len(),
+            focus: start
+        }
+    );
+    h.ime(Ime::Commit("gęś".into()));
+    assert_eq!(h.text(), "Zażółć gęś");
+    assert_eq!(
+        h.field.read(&h.app).selection(),
+        Selection::caret("Zażółć gęś".len())
+    );
+    // A composition started over a selection replaces it too, marked from the selection's start.
+    h.tw.simulate_keystrokes(&mut h.app, "shift-ctrl-left");
+    h.ime(preedit("ż", Some((2, 2))));
+    assert_eq!(h.text(), "Zażółć ż");
+    assert_eq!(
+        h.field.read(&h.app).marked_range(),
+        Some(TextRange::new(start, start + "ż".len()))
+    );
+    h.ime(preedit("", None));
+    h.ime(Ime::Commit("żółw".into()));
+    assert_eq!(h.text(), "Zażółć żółw");
     assert!(h.field.read(&h.app).marked_range().is_none());
 }
 

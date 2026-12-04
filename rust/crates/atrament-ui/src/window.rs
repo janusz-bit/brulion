@@ -20,7 +20,7 @@ use std::collections::HashMap;
 use std::hash::{Hash, Hasher};
 use std::rc::Rc;
 use std::sync::Arc;
-use std::time::Instant;
+use web_time::Instant;
 
 use atrament_base::{
     Color, Corners, Edges, HASH_SEED, Point, Rect, Size, TRANSPARENT, TextRange, hash_combine,
@@ -41,6 +41,7 @@ use crate::app::{AnyView, App, EntityId, FocusHandle, WindowId};
 use crate::div::ScrollState;
 use crate::element::{AnyElement, ElementId, IntoElement};
 use crate::events::{DispatchPhase, Keystroke, MouseExitEvent, PlatformInput};
+use crate::frametiming::{FrameTiming, record_frame_timing};
 use crate::keymap::KeyMatch;
 use crate::platform::{
     Appearance, CursorStyle, DragData, DragOffer, DropAction, InputHandler, PlatformWindow,
@@ -511,6 +512,7 @@ impl Window {
         self.access_hidden = 0;
         let mut root = self.root.into_any();
         root.layout_as_root(self.viewport, self, cx);
+        let laid_out = Instant::now();
         root.prepaint_at(Point::default(), self, cx);
         // Overlays (anchored(), tooltips) after everything: their hitboxes on top. One may defer
         // another (a menu's submenu): until none is left.
@@ -530,6 +532,7 @@ impl Window {
         let mouse = self.mouse;
         let hits = Self::hits_at(&self.frames[build], mouse, cx.platform().minimum_hit_size());
         self.frames[build].hit_test = hits;
+        let prepainted = Instant::now();
         if self.accessibility_enabled {
             let whole = Rect::from_xywh(0.0, 0.0, self.viewport.width, self.viewport.height);
             self.begin_accessibility_node(Role::Window, whole, 0x7769_6e64_6f77);
@@ -565,10 +568,12 @@ impl Window {
             cx.atlas.collect_garbage(256);
         }
         drop(root);
-        self.present_frame(cx, started);
+        self.present_frame(cx, [started, laid_out, prepainted]);
     }
 
-    fn present_frame(&mut self, cx: &mut App, started: Instant) {
+    /// `phases`: when the draw started, the layout and the prepaint ended (the profiler's record).
+    fn present_frame(&mut self, cx: &mut App, phases: [Instant; 3]) {
+        let [started, laid_out, prepainted] = phases;
         let index = self.rendered_index;
         self.stats.primitives = self.frames[index].scene.len();
         self.stats.layout_nodes = self.layout.node_count();
@@ -594,7 +599,20 @@ impl Window {
         if let Some(p) = &mut self.platform {
             p.present(&self.frames[index].scene, &mut cx.atlas);
         }
-        self.stats.present_micros = built.elapsed().as_secs_f64() * 1e6;
+        let presented = Instant::now();
+        self.stats.present_micros = (presented - built).as_secs_f64() * 1e6;
+        // The profiler's record (frametiming.rs; it keeps it while tracing is on).
+        record_frame_timing(FrameTiming {
+            window: self.id,
+            frame: self.frame_count,
+            start: started,
+            laid_out,
+            prepainted,
+            painted: built,
+            present_start: built,
+            present_end: presented,
+            primitives: self.frames[index].scene.len(),
+        });
         if let Some(p) = &mut self.platform {
             p.input_state_changed();
         }
@@ -1810,12 +1828,13 @@ impl Window {
         let ix = device.x.floor();
         let subpixel = (((device.x - ix) * 4.0) as i32).clamp(0, 3);
         let iy = (device.y + 0.5).floor();
-        let image = cx.text_system().clone().borrow_mut().glyph(
+        let image = cx.text_system().clone().borrow_mut().glyph_in(
             &mut cx.atlas,
             face,
             glyph,
             font_size * self.scale,
             subpixel,
+            color,
         );
         if let Some(image) = image {
             let mask = self.device_mask();
@@ -2018,21 +2037,17 @@ impl Window {
                 let ix = device.x.floor();
                 let subpixel = (((device.x - ix) * 4.0) as i32).clamp(0, 3);
                 let iy = (device.y + 0.5).floor();
-                let image = text.borrow_mut().glyph(
+                let color = paint_style_of(styles, g.style_index).color;
+                let image = text.borrow_mut().glyph_in(
                     &mut cx.atlas,
                     g.face,
                     g.glyph,
                     g.font_size * self.scale,
                     subpixel,
+                    color,
                 );
                 if let Some(image) = image {
-                    self.insert_glyph(
-                        &image,
-                        ix,
-                        iy,
-                        paint_style_of(styles, g.style_index).color,
-                        glyph_mask,
-                    );
+                    self.insert_glyph(&image, ix, iy, color, glyph_mask);
                 }
             }
             for &(style, x0, x1, face, font_size, shift) in &segments {

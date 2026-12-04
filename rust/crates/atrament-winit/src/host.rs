@@ -10,14 +10,20 @@ use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, VecDeque};
 use std::rc::Rc;
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::Duration;
+
+// (std's on native; the page's clock on the web, where std's Instant has none.)
+use web_time::Instant;
 
 use atrament_base::{Point, Size, WHITE, pt};
 use atrament_gpu::{GpuContext, GpuFrameBuilder, GpuRenderer, Offscreen};
 use atrament_raster::{RasterRenderer, RasterTarget};
 use atrament_scene::{Atlas, Scene};
 use atrament_text::FontCollection;
-use atrament_ui::platform::{Appearance, CursorStyle, Platform, PlatformWindow, TaskId};
+use atrament_ui::platform::{
+    Appearance, CursorStyle, Decorations, ImageDecoder, Platform, PlatformWindow, ResizeEdge,
+    TaskId, TitleBarButtons,
+};
 use atrament_ui::{
     AccessibilityEvent, AccessibilityTree, AnyView, App, MouseButton as AButton, MouseDownEvent,
     MouseExitEvent, MouseMoveEvent, MouseUpEvent, PinchEvent, PlatformInput, PointerKind,
@@ -29,7 +35,9 @@ use winit::event::{
 };
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop, EventLoopProxy};
 use winit::keyboard::{Key, ModifiersState, NamedKey};
-use winit::window::{CursorIcon, Window as OsWindow, WindowId};
+use winit::window::{CursorIcon, ResizeDirection, Window as OsWindow, WindowId};
+
+use crate::clipboard::Clipboards;
 
 use crate::ime;
 use crate::keys;
@@ -45,6 +53,15 @@ pub struct HostOptions {
     pub check: bool,
     /// Keeps running this long, then exits (a test that reads the window from outside: AT-SPI).
     pub run_for: Option<Duration>,
+    /// The check's report written here (the first frame's GPU against CPU) while the app keeps
+    /// running: Android's, where nobody reads a phone's standard output.
+    pub report_to: Option<std::path::PathBuf>,
+    /// Who draws the window's frame: None asks the system (on Wayland, whether the compositor
+    /// offers server-side decorations; elsewhere the system's).
+    pub decorations: Option<Decorations>,
+    /// Android: the activity the app runs in (android_main's argument).
+    #[cfg(target_os = "android")]
+    pub android_app: Option<winit::platform::android::activity::AndroidApp>,
 }
 
 impl Default for HostOptions {
@@ -57,15 +74,27 @@ impl Default for HostOptions {
             },
             check: false,
             run_for: None,
+            report_to: None,
+            decorations: None,
+            #[cfg(target_os = "android")]
+            android_app: None,
         }
     }
 }
 
-/// The loop's own events: a task posted, AccessKit's requests.
+/// The loop's own events: a task posted, AccessKit's requests, the desktop's settings read.
 #[derive(Debug)]
 pub enum UserEvent {
     Wake,
     AccessKit(accesskit_winit::Event),
+    Desktop(Appearance, TitleBarButtons),
+}
+
+/// The desktop's look and title-bar layout (the portal's on Linux), shared by the windows.
+#[derive(Clone, Debug, Default)]
+struct DesktopSettings {
+    appearance: Appearance,
+    buttons: TitleBarButtons,
 }
 
 impl From<accesskit_winit::Event> for UserEvent {
@@ -79,8 +108,7 @@ struct WinitPlatform {
     start: Instant,
     tasks: RefCell<VecDeque<TaskId>>,
     timers: RefCell<BTreeMap<(Instant, TaskId), ()>>,
-    clipboard: RefCell<Option<String>>,
-    primary: RefCell<Option<String>>,
+    clipboards: Clipboards,
     proxy: EventLoopProxy<UserEvent>,
 }
 
@@ -103,16 +131,34 @@ impl Platform for WinitPlatform {
         self.start.elapsed()
     }
     fn write_clipboard(&self, text: &str) {
-        *self.clipboard.borrow_mut() = Some(text.to_string());
+        self.clipboards.write(text, false);
     }
     fn read_clipboard(&self) -> Option<String> {
-        self.clipboard.borrow().clone()
+        self.clipboards.read(false)
     }
     fn write_primary_selection(&self, text: &str) {
-        *self.primary.borrow_mut() = Some(text.to_string());
+        self.clipboards.write(text, true);
     }
     fn read_primary_selection(&self) -> Option<String> {
-        self.primary.borrow().clone()
+        self.clipboards.read(true)
+    }
+    fn open_url(&self, url: &str) -> bool {
+        #[cfg(freedesktop)]
+        return crate::desktop::open_url(url);
+        #[cfg(windows)]
+        return crate::windows::open_url(url);
+        #[cfg(not(any(freedesktop, windows)))]
+        {
+            let _ = url;
+            false
+        }
+    }
+    #[cfg(windows)]
+    fn double_click_interval(&self) -> Duration {
+        crate::windows::double_click_interval()
+    }
+    fn image_decoder(&self) -> Option<Arc<dyn ImageDecoder>> {
+        Some(Arc::new(atrament_image::Decoder))
     }
 }
 
@@ -132,10 +178,13 @@ struct HostWindow {
     os: Arc<OsWindow>,
     /// (winit cannot read a title back on X11 or Wayland.)
     title: String,
-    gpu: Gpu,
+    /// None until the device is ready (at once natively; the web's adapter answers later).
+    gpu: Rc<RefCell<Option<Gpu>>>,
     adapter: Rc<RefCell<Option<accesskit_winit::Adapter>>>,
     check: Option<Report>,
     cursor: CursorStyle,
+    decorations: Decorations,
+    desktop: Rc<RefCell<DesktopSettings>>,
 }
 
 fn cursor_icon(c: CursorStyle) -> CursorIcon {
@@ -175,7 +224,11 @@ impl PlatformWindow for HostWindow {
     }
     fn present(&mut self, scene: &Scene, atlas: &mut Atlas) {
         let size = self.os.inner_size();
-        let gpu = &mut self.gpu;
+        let mut slot = self.gpu.borrow_mut();
+        let Some(gpu) = slot.as_mut() else {
+            // (The device comes later: it asks for a frame then.)
+            return;
+        };
         if gpu.config.width != size.width.max(1) || gpu.config.height != size.height.max(1) {
             gpu.config.width = size.width.max(1);
             gpu.config.height = size.height.max(1);
@@ -234,6 +287,10 @@ impl PlatformWindow for HostWindow {
     }
     fn set_cursor(&mut self, cursor: CursorStyle) {
         if cursor != self.cursor {
+            // None: hidden (a field being typed in, a video playing).
+            if (cursor == CursorStyle::None) != (self.cursor == CursorStyle::None) {
+                self.os.set_cursor_visible(cursor != CursorStyle::None);
+            }
             self.cursor = cursor;
             self.os.set_cursor(cursor_icon(cursor));
         }
@@ -243,10 +300,53 @@ impl PlatformWindow for HostWindow {
         self.os.set_title(title);
     }
     fn appearance(&self) -> Appearance {
-        Appearance {
-            dark: self.os.theme() == Some(winit::window::Theme::Dark),
-            ..Appearance::default()
+        // The portal's (Linux), its dark from winit's theme where the system says (Windows, the
+        // web; on Linux winit asks the same portal).
+        // Windows' settings (the apps' theme, high contrast, animations, the text's scale).
+        #[cfg(windows)]
+        let mut a = crate::windows::appearance();
+        #[cfg(not(windows))]
+        let mut a = self.desktop.borrow().appearance;
+        a.dark |= self.os.theme() == Some(winit::window::Theme::Dark) && !a.high_contrast;
+        // The page's media queries (dark, reduced motion, contrast).
+        #[cfg(target_arch = "wasm32")]
+        {
+            let page = crate::webinput::appearance_from_mask(crate::web::appearance_mask());
+            a.dark |= page.dark;
+            a.reduced_motion |= page.reduced_motion;
+            a.high_contrast |= page.high_contrast;
         }
+        a
+    }
+    fn decorations(&self) -> Decorations {
+        self.decorations
+    }
+    fn start_move(&mut self) {
+        let _ = self.os.drag_window();
+    }
+    fn start_resize(&mut self, edge: ResizeEdge) {
+        let _ = self.os.drag_resize_window(match edge {
+            ResizeEdge::Top => ResizeDirection::North,
+            ResizeEdge::Bottom => ResizeDirection::South,
+            ResizeEdge::Left => ResizeDirection::West,
+            ResizeEdge::Right => ResizeDirection::East,
+            ResizeEdge::TopLeft => ResizeDirection::NorthWest,
+            ResizeEdge::TopRight => ResizeDirection::NorthEast,
+            ResizeEdge::BottomLeft => ResizeDirection::SouthWest,
+            ResizeEdge::BottomRight => ResizeDirection::SouthEast,
+        });
+    }
+    fn minimize(&mut self) {
+        self.os.set_minimized(true);
+    }
+    fn set_maximized(&mut self, on: bool) {
+        self.os.set_maximized(on);
+    }
+    fn is_maximized(&self) -> bool {
+        self.os.is_maximized()
+    }
+    fn title_bar_buttons(&self) -> TitleBarButtons {
+        self.desktop.borrow().buttons.clone()
     }
     fn accessibility_changed(&mut self, _events: &[AccessibilityEvent], tree: &AccessibilityTree) {
         let scale = self.os.scale_factor() as f32;
@@ -263,6 +363,8 @@ impl PlatformWindow for HostWindow {
 struct Shared {
     id: AWindowId,
     os: Arc<OsWindow>,
+    /// The window's GPU (dropped while the app is suspended: Android takes the surface away).
+    gpu: Rc<RefCell<Option<Gpu>>>,
     adapter: Rc<RefCell<Option<accesskit_winit::Adapter>>>,
     mouse: Point,
     pressed: Option<AButton>,
@@ -277,6 +379,7 @@ type Build = Box<dyn FnOnce(&mut App) -> AnyView>;
 struct Host {
     app: App,
     platform: Rc<WinitPlatform>,
+    #[cfg_attr(target_os = "android", allow(dead_code))]
     proxy: EventLoopProxy<UserEvent>,
     build: Option<Build>,
     options: HostOptions,
@@ -284,6 +387,10 @@ struct Host {
     report: Report,
     started: Instant,
     exit: Rc<Cell<bool>>,
+    desktop: Rc<RefCell<DesktopSettings>>,
+    /// The page's hidden textarea (the web's keyboard and input method while a field has focus).
+    #[cfg(target_arch = "wasm32")]
+    web_text: Option<crate::web::WebText>,
 }
 
 fn button(b: MouseButton) -> Option<AButton> {
@@ -298,67 +405,101 @@ fn button(b: MouseButton) -> Option<AButton> {
 }
 
 impl Host {
+    /// Who draws the frames: as asked, else on Wayland whether the compositor offers server-side
+    /// decorations (none on GNOME and weston: the app draws its title bar), else the system.
+    fn decorations(&self, event_loop: &ActiveEventLoop) -> Decorations {
+        if let Some(d) = self.options.decorations {
+            return d;
+        }
+        #[cfg(freedesktop)]
+        {
+            use winit::platform::wayland::ActiveEventLoopExtWayland;
+            if event_loop.is_wayland() && !crate::desktop::wayland_server_decorations() {
+                return Decorations::Client;
+            }
+        }
+        let _ = event_loop;
+        Decorations::Server
+    }
+
     fn open(&mut self, event_loop: &ActiveEventLoop, root: AnyView) {
+        let decorations = self.decorations(event_loop);
         let attributes = OsWindow::default_attributes()
+            .with_decorations(decorations == Decorations::Server)
             .with_title(self.options.title.clone())
             .with_inner_size(winit::dpi::LogicalSize::new(
                 self.options.size.width as f64,
                 self.options.size.height as f64,
             ))
             .with_visible(false);
-        let os = Arc::new(event_loop.create_window(attributes).expect("a window"));
-        // AccessKit's adapter before the window is shown (accesskit_winit's rule).
-        let adapter =
-            accesskit_winit::Adapter::with_event_loop_proxy(event_loop, &os, self.proxy.clone());
-        let adapter = Rc::new(RefCell::new(Some(adapter)));
-        os.set_visible(true);
-        let instance =
-            wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle_from_env());
-        let surface = instance.create_surface(os.clone()).expect("a surface");
-        let gpu_adapter =
-            pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
-                compatible_surface: Some(&surface),
-                ..Default::default()
-            }))
-            .expect("an adapter for the surface");
-        let context = GpuContext::with_adapter(&gpu_adapter).expect("a device");
-        let caps = surface.get_capabilities(&gpu_adapter);
-        // The scene's colours are sRGB bytes already: a format that stores them as they are.
-        let format = [
-            wgpu::TextureFormat::Bgra8Unorm,
-            wgpu::TextureFormat::Rgba8Unorm,
-        ]
-        .into_iter()
-        .find(|f| caps.formats.contains(f))
-        .unwrap_or(caps.formats[0]);
-        let size = os.inner_size();
-        let config = wgpu::SurfaceConfiguration {
-            usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
-            format,
-            width: size.width.max(1),
-            height: size.height.max(1),
-            present_mode: wgpu::PresentMode::Fifo,
-            desired_maximum_frame_latency: 2,
-            alpha_mode: caps.alpha_modes[0],
-            view_formats: vec![],
-            color_space: Default::default(),
+        #[cfg(target_arch = "wasm32")]
+        let attributes = {
+            use winit::platform::web::WindowAttributesExtWebSys;
+            attributes.with_append(true)
         };
-        surface.configure(&context.device, &config);
-        let renderer = GpuRenderer::new(&context, format);
+        let os = Arc::new(event_loop.create_window(attributes).expect("a window"));
+        #[cfg(target_arch = "wasm32")]
+        {
+            use wasm_bindgen::JsCast;
+            use winit::platform::web::WindowExtWebSys;
+            let canvas = os
+                .canvas()
+                .and_then(|c| c.dyn_into::<web_sys::HtmlElement>().ok());
+            if let Some(c) = &canvas {
+                let _ = c.set_attribute("id", "atrament");
+            }
+            let proxy = self.proxy.clone();
+            self.web_text = crate::web::WebText::new(canvas, move || {
+                let _ = proxy.send_event(UserEvent::Wake);
+            });
+        }
+        self.platform.clipboards.attach(&os);
+        // AccessKit's adapter before the window is shown (accesskit_winit's rule). (On Android it
+        // needs GameActivity's view; the NativeActivity build has none.)
+        #[cfg(not(target_os = "android"))]
+        let adapter = Some(accesskit_winit::Adapter::with_event_loop_proxy(
+            event_loop,
+            &os,
+            self.proxy.clone(),
+        ));
+        #[cfg(target_os = "android")]
+        let adapter: Option<accesskit_winit::Adapter> = None;
+        let adapter = Rc::new(RefCell::new(adapter));
+        os.set_visible(true);
+        let gpu: Rc<RefCell<Option<Gpu>>> = Rc::default();
+        let ready = make_gpu(os.clone());
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            *gpu.borrow_mut() =
+                Some(pollster::block_on(ready).expect("a GPU device for the window"));
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            let (slot, os) = (gpu.clone(), os.clone());
+            wasm_bindgen_futures::spawn_local(async move {
+                let made = ready.await;
+                crate::web::log(&match &made {
+                    Some(g) => format!(
+                        "atrament: {} ({:?}), surface {:?}",
+                        g.context.adapter.name, g.context.adapter.backend, g.config.format
+                    ),
+                    None => "atrament: no GPU device for the canvas".into(),
+                });
+                *slot.borrow_mut() = made;
+                os.request_redraw();
+            });
+        }
+        let window_gpu = gpu.clone();
         let window = HostWindow {
             os: os.clone(),
             title: self.options.title.clone(),
-            gpu: Gpu {
-                surface,
-                config,
-                context,
-                renderer,
-                builder: GpuFrameBuilder::new(),
-                paths: Atlas::new(1024),
-            },
+            gpu,
             adapter: adapter.clone(),
-            check: self.options.check.then(|| self.report.clone()),
+            check: (self.options.check || self.options.report_to.is_some())
+                .then(|| self.report.clone()),
             cursor: CursorStyle::Arrow,
+            decorations,
+            desktop: self.desktop.clone(),
         };
         let id = self.app.open_window(Box::new(window), root);
         self.windows.push((
@@ -366,6 +507,7 @@ impl Host {
             Shared {
                 id,
                 os: os.clone(),
+                gpu: window_gpu,
                 adapter,
                 mouse: pt(-1e9, -1e9),
                 pressed: None,
@@ -420,6 +562,12 @@ impl Host {
 
     /// The input method told where the focused element is, whether it takes text.
     fn update_ime(&mut self, id: WindowId) {
+        #[cfg(target_arch = "wasm32")]
+        {
+            self.sync_web_text(id);
+            return;
+        }
+        #[allow(unreachable_code)]
         let Some(s) = self.shared(id) else {
             return;
         };
@@ -444,6 +592,146 @@ impl Host {
         }
     }
 
+    /// The page's textarea mirrors the focused field (none: the canvas has the keyboard), at its
+    /// caret.
+    #[cfg(target_arch = "wasm32")]
+    fn sync_web_text(&mut self, id: WindowId) {
+        let Some(aid) = self.shared(id).map(|s| s.id) else {
+            return;
+        };
+        let state = ime::ime_state(&mut self.app, aid);
+        let mirror = if state.allowed {
+            self.app
+                .update_window(aid, |w, cx| crate::webinput::mirror(w, cx, 100))
+                .flatten()
+        } else {
+            None
+        };
+        if let Some(t) = &self.web_text {
+            t.sync(mirror, state.cursor_area);
+        }
+    }
+
+    /// The textarea's events since the last turn, to the focused element.
+    #[cfg(target_arch = "wasm32")]
+    fn web_events(&mut self) {
+        use crate::web::WebEvent;
+        use crate::webinput::{self, MirrorEdit};
+        let Some(events) = self.web_text.as_ref().map(|t| t.take()) else {
+            return;
+        };
+        let Some((id, aid)) = self.windows.clone_ids().first().copied() else {
+            return;
+        };
+        let stroke = |host: &mut Host, k: atrament_ui::Keystroke| {
+            host.dispatch(
+                id,
+                PlatformInput::KeyDown(atrament_ui::KeyDownEvent {
+                    keystroke: k.clone(),
+                    is_repeat: false,
+                }),
+            );
+            host.dispatch(
+                id,
+                PlatformInput::KeyUp(atrament_ui::KeyUpEvent { keystroke: k }),
+            );
+        };
+        for e in events {
+            match e {
+                WebEvent::Key {
+                    down,
+                    key,
+                    code,
+                    mask,
+                    repeat,
+                } => {
+                    let mods = webinput::modifiers_from_mask(mask);
+                    let Some(k) = webinput::keystroke_from_dom(&key, &code, mods) else {
+                        self.dispatch(
+                            id,
+                            PlatformInput::ModifiersChanged(atrament_ui::ModifiersChangedEvent {
+                                modifiers: mods,
+                            }),
+                        );
+                        continue;
+                    };
+                    let tab = down && k.key == "tab";
+                    let back = mods.shift;
+                    let input = if down {
+                        PlatformInput::KeyDown(atrament_ui::KeyDownEvent {
+                            keystroke: k,
+                            is_repeat: repeat,
+                        })
+                    } else {
+                        PlatformInput::KeyUp(atrament_ui::KeyUpEvent { keystroke: k })
+                    };
+                    if !self.dispatch(id, input) && tab {
+                        self.app.update_window(aid, |w, _| {
+                            if back {
+                                w.focus_previous();
+                            } else {
+                                w.focus_next();
+                            }
+                        });
+                    }
+                }
+                WebEvent::Edited {
+                    value,
+                    start,
+                    end,
+                    composition,
+                } => {
+                    let Some(before) = self.web_text.as_ref().and_then(|t| t.mirror()) else {
+                        continue;
+                    };
+                    let (s, e) = (
+                        webinput::utf16_to_byte(&value, start as usize),
+                        webinput::utf16_to_byte(&value, end as usize),
+                    );
+                    let edit = self
+                        .app
+                        .update_window(aid, |w, cx| {
+                            webinput::mirror_edited(
+                                w,
+                                cx,
+                                &before,
+                                &value,
+                                s,
+                                e,
+                                composition.as_deref(),
+                            )
+                        })
+                        .unwrap_or(MirrorEdit::None);
+                    if let Some(t) = &self.web_text {
+                        t.edited(&value, s, e);
+                    }
+                    if edit == MirrorEdit::Backspace {
+                        stroke(
+                            self,
+                            atrament_ui::Keystroke::parse("backspace").unwrap_or_default(),
+                        );
+                    }
+                }
+                WebEvent::Commit(text) => {
+                    self.app
+                        .update_window(aid, |w, cx| webinput::commit(w, cx, &text));
+                }
+                WebEvent::Enter => stroke(
+                    self,
+                    atrament_ui::Keystroke::parse("enter").unwrap_or_default(),
+                ),
+                WebEvent::Paste(text) => {
+                    self.platform.clipboards.paste(&text);
+                    stroke(
+                        self,
+                        atrament_ui::Keystroke::parse("ctrl-v").unwrap_or_default(),
+                    );
+                }
+            }
+        }
+        self.update_ime(id);
+    }
+
     fn dispatch(&mut self, id: WindowId, input: PlatformInput) -> bool {
         let Some(aid) = self.shared(id).map(|s| s.id) else {
             return false;
@@ -461,12 +749,52 @@ impl ApplicationHandler<UserEvent> for Host {
         if let Some(build) = self.build.take() {
             let root = build(&mut self.app);
             self.open(event_loop, root);
+            return;
+        }
+        // Back from the background (Android): a new surface for each window.
+        #[cfg(not(target_arch = "wasm32"))]
+        for (_, s) in &self.windows {
+            if s.gpu.borrow().is_none() {
+                *s.gpu.borrow_mut() = pollster::block_on(make_gpu(s.os.clone()));
+                s.os.request_redraw();
+            }
+        }
+    }
+
+    fn suspended(&mut self, _: &ActiveEventLoop) {
+        // Android takes the windows' surfaces away until the app is resumed.
+        if cfg!(target_os = "android") {
+            for (_, s) in &self.windows {
+                s.gpu.borrow_mut().take();
+            }
         }
     }
 
     fn user_event(&mut self, _: &ActiveEventLoop, event: UserEvent) {
-        let UserEvent::AccessKit(e) = event else {
-            return;
+        let e = match event {
+            UserEvent::AccessKit(e) => e,
+            UserEvent::Desktop(appearance, buttons) => {
+                let changed = {
+                    let mut d = self.desktop.borrow_mut();
+                    let changed = d.appearance != appearance || d.buttons != buttons;
+                    *d = DesktopSettings {
+                        appearance,
+                        buttons,
+                    };
+                    changed
+                };
+                if changed {
+                    for (_, aid) in self.windows.clone_ids() {
+                        self.app.update_window(aid, |w, _| w.appearance_changed());
+                    }
+                }
+                return;
+            }
+            UserEvent::Wake => {
+                #[cfg(target_arch = "wasm32")]
+                self.web_events();
+                return;
+            }
         };
         let Some(aid) = self.shared(e.window_id).map(|s| s.id) else {
             return;
@@ -521,6 +849,16 @@ impl ApplicationHandler<UserEvent> for Host {
             WindowEvent::RedrawRequested => {
                 self.app.draw_window(aid);
                 self.update_ime(id);
+                if self.options.report_to.is_some() && self.report.borrow().is_some() {
+                    let line = match &*self.report.borrow() {
+                        Some(Ok(l)) => format!("ok {l}\n"),
+                        Some(Err(l)) => format!("FAIL {l}\n"),
+                        None => String::new(),
+                    };
+                    if let Some(path) = self.options.report_to.take() {
+                        let _ = std::fs::write(&path, line);
+                    }
+                }
                 if self.options.check && self.report.borrow().is_some() {
                     event_loop.exit();
                 }
@@ -788,6 +1126,66 @@ impl WindowIds for Vec<(WindowId, Shared)> {
     }
 }
 
+/// The window's GPU: an adapter for its surface, a device, the surface configured in a format that
+/// stores the scene's sRGB bytes as they are, the renderer. On the web WebGPU where the browser has
+/// it, else WebGL2 (`?renderer=webgl2` asks for WebGL2).
+async fn make_gpu(os: Arc<OsWindow>) -> Option<Gpu> {
+    #[cfg(not(target_arch = "wasm32"))]
+    let instance =
+        wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle_from_env());
+    #[cfg(target_arch = "wasm32")]
+    let instance = {
+        let mut desc = wgpu::InstanceDescriptor::new_without_display_handle();
+        if crate::web::query_param("renderer").as_deref() == Some("webgl2") {
+            desc.backends = wgpu::Backends::GL;
+            wgpu::Instance::new(desc)
+        } else {
+            desc.backends = wgpu::Backends::BROWSER_WEBGPU | wgpu::Backends::GL;
+            wgpu::util::new_instance_with_webgpu_detection(desc).await
+        }
+    };
+    let surface = instance.create_surface(os.clone()).ok()?;
+    let gpu_adapter = instance
+        .request_adapter(&wgpu::RequestAdapterOptions {
+            compatible_surface: Some(&surface),
+            ..Default::default()
+        })
+        .await
+        .ok()?;
+    let context = GpuContext::request(&gpu_adapter).await?;
+    let caps = surface.get_capabilities(&gpu_adapter);
+    // The scene's colours are sRGB bytes already: a format that stores them as they are.
+    let format = [
+        wgpu::TextureFormat::Bgra8Unorm,
+        wgpu::TextureFormat::Rgba8Unorm,
+    ]
+    .into_iter()
+    .find(|f| caps.formats.contains(f))
+    .or_else(|| caps.formats.first().copied())?;
+    let size = os.inner_size();
+    let config = wgpu::SurfaceConfiguration {
+        usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+        format,
+        width: size.width.max(1),
+        height: size.height.max(1),
+        present_mode: wgpu::PresentMode::Fifo,
+        desired_maximum_frame_latency: 2,
+        alpha_mode: caps.alpha_modes[0],
+        view_formats: vec![],
+        color_space: Default::default(),
+    };
+    surface.configure(&context.device, &config);
+    let renderer = GpuRenderer::new(&context, format);
+    Some(Gpu {
+        surface,
+        config,
+        context,
+        renderer,
+        builder: GpuFrameBuilder::new(),
+        paths: Atlas::new(1024),
+    })
+}
+
 /// Runs an App with one window showing what `build` makes, until the window closes (or the check
 /// is done, or `run_for` is over); the check's report, if it was asked for.
 pub fn run(
@@ -795,7 +1193,16 @@ pub fn run(
     fonts: FontCollection,
     build: impl FnOnce(&mut App) -> AnyView + 'static,
 ) -> Option<Result<String, String>> {
-    let event_loop = EventLoop::<UserEvent>::with_user_event()
+    #[cfg_attr(not(target_os = "android"), allow(unused_mut))]
+    let mut builder = EventLoop::<UserEvent>::with_user_event();
+    #[cfg(target_os = "android")]
+    {
+        use winit::platform::android::EventLoopBuilderExtAndroid;
+        if let Some(app) = options.android_app.clone() {
+            builder.with_android_app(app);
+        }
+    }
+    let event_loop = builder
         .build()
         .expect("an event loop (a Wayland or X11 session)");
     let proxy = event_loop.create_proxy();
@@ -803,11 +1210,23 @@ pub fn run(
         start: Instant::now(),
         tasks: RefCell::new(VecDeque::new()),
         timers: RefCell::new(BTreeMap::new()),
-        clipboard: RefCell::new(None),
-        primary: RefCell::new(None),
+        clipboards: Clipboards::default(),
         proxy: proxy.clone(),
     });
+    // The desktop's settings on a thread of their own (a portal answers within a second; the
+    // window does not wait for it).
+    #[cfg(freedesktop)]
+    {
+        let proxy = proxy.clone();
+        let _ = std::thread::Builder::new()
+            .name("atrament-desktop".into())
+            .spawn(move || {
+                let (appearance, buttons) = crate::desktop::settings();
+                let _ = proxy.send_event(UserEvent::Desktop(appearance, buttons));
+            });
+    }
     let app = App::new(platform.clone(), fonts);
+    #[cfg_attr(target_arch = "wasm32", allow(unused_mut))]
     let mut host = Host {
         app,
         platform,
@@ -818,7 +1237,22 @@ pub fn run(
         report: Rc::new(RefCell::new(None)),
         started: Instant::now(),
         exit: Rc::new(Cell::new(false)),
+        desktop: Rc::default(),
+        #[cfg(target_arch = "wasm32")]
+        web_text: None,
     };
-    event_loop.run_app(&mut host).expect("the event loop");
-    host.report.borrow_mut().take()
+    #[cfg(target_arch = "wasm32")]
+    {
+        // The page's loop: returns at once, the app lives on in the browser's events.
+        use winit::platform::web::EventLoopExtWebSys;
+        event_loop.spawn_app(host);
+        None
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        event_loop.run_app(&mut host).expect("the event loop");
+        // The system clipboard lets go of winit's display before the loop closes it.
+        host.platform.clipboards.detach();
+        host.report.borrow_mut().take()
+    }
 }

@@ -7,6 +7,11 @@ rust-version.workspace = true
 license.workspace = true
 publish.workspace = true
 
+# The gallery as an Android app: a library android-activity's NativeActivity loads.
+[[example]]
+name = "android_gallery"
+crate-type = ["cdylib"]
+
 [dependencies]
 atrament-base = { path = "../atrament-base" }
 atrament-scene = { path = "../atrament-scene" }
@@ -19,6 +24,44 @@ accesskit_winit.workspace = true
 winit.workspace = true
 wgpu.workspace = true
 pollster.workspace = true
+web-time.workspace = true
+atrament-image = { path = "../atrament-image" }
 
-[lints]
-workspace = true
+# Android: winit's NativeActivity backend (android-activity's, pure Rust: no Java beside it).
+[target.'cfg(target_os = "android")'.dependencies]
+winit = { workspace = true, features = ["android-native-activity"] }
+
+# Windows: the clipboard (clipboard-win), the app for a URL and the appearance (windows-sys).
+[target.'cfg(windows)'.dependencies]
+clipboard-win.workspace = true
+windows-sys = { workspace = true, features = ["Win32_Foundation", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging", "Win32_UI_Accessibility", "Win32_UI_Input_KeyboardAndMouse", "Win32_System_Registry"] }
+
+# The browser (wasm32): winit's web backend, wgpu on WebGPU with WebGL2 beside it, the page's DOM
+# for the hidden text field, the clipboard and the console.
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+wgpu = { workspace = true, features = ["webgl"] }
+wasm-bindgen.workspace = true
+wasm-bindgen-futures.workspace = true
+js-sys.workspace = true
+web-sys = { workspace = true, features = ["Window", "Document", "Element", "HtmlElement", "HtmlTextAreaElement", "HtmlCanvasElement", "CssStyleDeclaration", "Location", "UrlSearchParams", "Navigator", "Clipboard", "ClipboardEvent", "DataTransfer", "CompositionEvent", "InputEvent", "KeyboardEvent", "FocusEvent", "Event", "EventTarget", "AddEventListenerOptions", "console", "MediaQueryList", "Node"] }
+
+# The Linux (and BSD) desktop: the clipboards, xdg-open, the portal, Wayland's globals.
+[target.'cfg(all(unix, not(any(target_os = "android", target_os = "macos", target_os = "ios"))))'.dependencies]
+atrament-freedesktop = { path = "../atrament-freedesktop" }
+smithay-clipboard.workspace = true
+x11-clipboard.workspace = true
+wayland-client.workspace = true
+
+[target.'cfg(all(unix, not(any(target_os = "android", target_os = "macos", target_os = "ios"))))'.dev-dependencies]
+wayland-client.workspace = true
+wayland-protocols-misc.workspace = true
+wayland-protocols-wlr.workspace = true
+
+# The workspace's lints, but `unsafe` denied rather than forbidden: a platform layer (R11) allows it
+# where a system handle crosses (each with a SAFETY comment).
+[lints.rust]
+unsafe_code = "deny"
+missing_debug_implementations = "warn"
+
+[lints.clippy]
+all = { level = "warn", priority = -1 }

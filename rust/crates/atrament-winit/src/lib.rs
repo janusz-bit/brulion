@@ -6,8 +6,23 @@
 //! window's place), and AccessKit's adapter (AT-SPI on Linux) fed with each frame's semantic tree,
 //! its actions dispatched back. Windows, Android and the browser are the next wave's.
 
+mod clipboard;
+#[cfg(freedesktop)]
+mod desktop;
 pub mod host;
 pub mod ime;
 pub mod keys;
+#[cfg(target_arch = "wasm32")]
+mod web;
+pub mod webinput;
+#[cfg(windows)]
+mod windows;
+pub mod winpure;
 
 pub use host::{HostOptions, run};
+
+/// A parameter of the page's URL (the web: `?section=1`).
+#[cfg(target_arch = "wasm32")]
+pub fn page_param(name: &str) -> Option<String> {
+    web::query_param(name)
+}

@@ -45,12 +45,13 @@ use crate::app::{App, Context, EntityId, FocusHandle, Render, Subscription};
 use crate::div::div;
 use crate::element::{Element, ElementId, IntoElement};
 use crate::events::{
-    KeyDownEvent, Keystroke, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PointerKind,
+    ClickEvent, DispatchPhase, KeyDownEvent, Keystroke, MouseButton, MouseDownEvent,
+    MouseMoveEvent, MouseUpEvent, PlatformInput, PointerKind,
 };
-use crate::platform::{InputHandler, InputPurpose, Selection};
+use crate::platform::{CursorStyle, InputHandler, InputPurpose, Selection};
 use crate::style::{Styled, TextPaintStyle, TextStyle, WhiteSpace};
-use crate::text::{InlineObject, TextSpan, resolve_face};
-use crate::window::Window;
+use crate::text::{InlineObject, InlineObjectClick, InlineObjectLongPress, TextSpan, resolve_face};
+use crate::window::{HitboxBehavior, HitboxId, Window};
 
 const BLINK: Duration = Duration::from_millis(530);
 const UNDO_LIMIT: usize = 200;
@@ -156,6 +157,8 @@ pub struct TextInput {
     dragging: bool,
     drag_anchor: usize,
     reveal_key: RevealKey,
+    /// The press on an inline object that takes clicks, until its release.
+    object_press: Option<(TextRange, MouseDownEvent)>,
 }
 
 impl std::fmt::Debug for TextInput {
@@ -201,6 +204,7 @@ impl TextInput {
             dragging: false,
             drag_anchor: 0,
             reveal_key: RevealKey::default(),
+            object_press: None,
         }
     }
 
@@ -1029,6 +1033,7 @@ impl Render for TextInput {
             align: TextAlign::Left,
             layout: None,
             measured: Rc::new(RefCell::new(None)),
+            object_hitboxes: Vec::new(),
         };
         div()
             .id(ElementId::number(id))
@@ -1114,6 +1119,19 @@ struct TextInputElement {
     align: TextAlign,
     layout: Option<Arc<TextLayout>>,
     measured: Rc<RefCell<Option<Arc<TextLayout>>>>,
+    /// The objects that take presses, as laid out in this frame.
+    object_hitboxes: Vec<ObjectHitbox>,
+}
+
+/// An inline object that takes presses: its hitbox, its text and box (window px), its handlers
+/// (copied: the field's spans may be styled anew before the events of this frame are over).
+#[derive(Clone)]
+struct ObjectHitbox {
+    hitbox: HitboxId,
+    range: TextRange,
+    bounds: Rect,
+    on_click: Option<InlineObjectClick>,
+    on_long_press: Option<InlineObjectLongPress>,
 }
 
 fn paragraph(
@@ -1136,6 +1154,76 @@ fn paragraph(
 }
 
 impl TextInputElement {
+    /// The presses of objects that take them, before the field's own (its caret stays): a click
+    /// (the press and the release over the same object, any button) and a finger held on one.
+    fn register_object_listeners(&self, window: &mut Window) {
+        if self.object_hitboxes.is_empty() {
+            return;
+        }
+        let id = self.id;
+        for h in &self.object_hitboxes {
+            let Some(on_long_press) = h.on_long_press.clone() else {
+                continue;
+            };
+            let bounds = h.bounds;
+            window.on_long_press(
+                h.hitbox,
+                Rc::new(move |at, w, cx| {
+                    cx.update_entity::<TextInput, _>(id, |t, _| t.object_press = None);
+                    on_long_press(at, bounds, w, cx);
+                }),
+            );
+        }
+        let hitboxes = Rc::new(self.object_hitboxes.clone());
+        window.on_mouse_event(move |input, phase, w, cx| {
+            if phase != DispatchPhase::Bubble {
+                return;
+            }
+            match input {
+                PlatformInput::MouseDown(down) => {
+                    if down.scroll_only {
+                        return;
+                    }
+                    if let Some(h) = hitboxes
+                        .iter()
+                        .find(|h| h.on_click.is_some() && w.is_hovered(h.hitbox))
+                    {
+                        let press = (h.range, down.clone());
+                        cx.update_entity::<TextInput, _>(id, |t, _| t.object_press = Some(press));
+                        w.stop_propagation();
+                    }
+                }
+                PlatformInput::MouseUp(up) => {
+                    let Some((range, down)) = cx
+                        .update_entity::<TextInput, _>(id, |t, _| t.object_press.take())
+                        .flatten()
+                    else {
+                        return;
+                    };
+                    if up.cancelled {
+                        return;
+                    }
+                    let Some(h) = hitboxes.iter().find(|h| {
+                        h.range.start == range.start
+                            && h.on_click.is_some()
+                            && w.is_hovered(h.hitbox)
+                    }) else {
+                        return;
+                    };
+                    let click = ClickEvent {
+                        down,
+                        up: up.clone(),
+                        ..Default::default()
+                    };
+                    let on_click = h.on_click.clone().expect("checked");
+                    w.stop_propagation();
+                    on_click(&click, h.bounds, w, cx);
+                }
+                _ => {}
+            }
+        });
+    }
+
     fn white_space(&self) -> WhiteSpace {
         if self.multiline {
             WhiteSpace::Normal
@@ -1310,6 +1398,27 @@ impl Element for TextInputElement {
                     .dilated(8.0),
             );
         }
+        // The objects that take presses: a hitbox over each one's box, the pointing hand.
+        self.object_hitboxes.clear();
+        for b in layout.inline_boxes() {
+            let Some((object, range)) = self.objects.iter().find(|(_, r)| r.start == b.start)
+            else {
+                continue;
+            };
+            if object.on_click.is_none() && object.on_long_press.is_none() {
+                continue;
+            }
+            let r = b.bounds.translated(bounds.origin);
+            let hitbox = window.insert_hitbox(r, HitboxBehavior::Normal, false, true);
+            window.set_cursor_style(hitbox, CursorStyle::PointingHand);
+            self.object_hitboxes.push(ObjectHitbox {
+                hitbox,
+                range: *range,
+                bounds: r,
+                on_click: object.on_click.clone(),
+                on_long_press: object.on_long_press.clone(),
+            });
+        }
         self.layout = Some(layout);
     }
 
@@ -1434,6 +1543,7 @@ impl Element for TextInputElement {
         if focused && !read_only {
             window.handle_input(&focus, Rc::new(RefCell::new(Handler(self.id))));
         }
+        self.register_object_listeners(window);
         // The text input's node (its div's): the text, the selection, the label and placeholder,
         // and the field's box drawn around it as its bounds.
         if let Some(n) = window.current_accessibility_node() {

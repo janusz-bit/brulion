@@ -39,13 +39,21 @@ impl GpuContext {
     }
 
     pub fn with_adapter(adapter: &wgpu::Adapter) -> Option<GpuContext> {
-        let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
-            label: Some("atrament"),
-            required_limits:
-                wgpu::Limits::downlevel_webgl2_defaults().using_resolution(adapter.limits()),
-            ..Default::default()
-        }))
-        .ok()?;
+        pollster::block_on(Self::request(adapter))
+    }
+
+    /// The device of `adapter`, asked for without blocking (the web's adapters answer later):
+    /// WebGL2's limits at the adapter's resolution, so every backend takes the same frames.
+    pub async fn request(adapter: &wgpu::Adapter) -> Option<GpuContext> {
+        let (device, queue) = adapter
+            .request_device(&wgpu::DeviceDescriptor {
+                label: Some("atrament"),
+                required_limits: wgpu::Limits::downlevel_webgl2_defaults()
+                    .using_resolution(adapter.limits()),
+                ..Default::default()
+            })
+            .await
+            .ok()?;
         Some(GpuContext {
             device,
             queue,

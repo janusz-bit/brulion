@@ -1,0 +1,18 @@
+[package]
+name = "atrament-freedesktop"
+description = "Atrament on the Linux desktop (src/atrament/freedesktop, ported): xdg-open for a URL, the portal's appearance and title-bar layout over D-Bus — what the winit host asks of the desktop beside winit"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+atrament-ui = { path = "../atrament-ui" }
+zbus.workspace = true
+
+[lints]
+workspace = true
+
+[dev-dependencies]
+zbus.workspace = true
