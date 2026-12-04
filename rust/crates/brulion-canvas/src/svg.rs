@@ -7,7 +7,7 @@
 //! hex; pictures only data: URLs of picture formats — nothing refers outside the file.
 //!
 //! Lines are wrapped and labels cut in UTF-16 units, as the C++ counts them; a cut through a
-//! surrogate pair leaves U+FFFD for each half, as Qt's `toUtf8()` writes the halves.
+//! surrogate pair drops both halves, as Qt 6.12's `toUtf8()` drops a lone surrogate.
 
 use std::fmt;
 use std::sync::LazyLock;
@@ -141,6 +141,14 @@ fn palette_for(dark: bool) -> Palette {
     }
 }
 
+/// UTF-16 units as text, a lone surrogate left out (what Qt 6.12's `QString::toUtf8()` writes of
+/// one: its error handler's '?' is overwritten by the next character).
+fn from_utf16_dropping(units: &[u16]) -> String {
+    char::decode_utf16(units.iter().copied())
+        .filter_map(Result::ok)
+        .collect()
+}
+
 fn is_space_unit(u: u16) -> bool {
     char::from_u32(u32::from(u)).is_some_and(char::is_whitespace)
 }
@@ -151,7 +159,7 @@ fn blank_units(s: &[u16]) -> bool {
 }
 
 /// Wrap one line at `width` UTF-16 units (by words; a long word is cut).
-fn wrap(line: &str, width: i32) -> Vec<String> {
+fn wrap(line: &str, width: i32) -> Vec<Vec<u16>> {
     let width = width.max(4) as usize;
     let units: Vec<u16> = line.encode_utf16().collect();
     let mut out: Vec<Vec<u16>> = Vec::new();
@@ -182,9 +190,7 @@ fn wrap(line: &str, width: i32) -> Vec<String> {
     if !current.is_empty() || out.is_empty() {
         out.push(current);
     }
-    out.into_iter()
-        .map(|l| String::from_utf16_lossy(&l))
-        .collect()
+    out
 }
 
 fn file_name(path: &str) -> &str {
@@ -200,7 +206,9 @@ pub fn plain_lines(markdown: &str, chars_per_line: i32, max_lines: i32) -> Vec<(
         Regex::new(r"^(\s*)([-*+]|\d+[.)])\s+(\[.\]\s+)?(.*)$").expect("a valid pattern")
     });
     let max_lines = usize::try_from(max_lines).unwrap_or(0);
-    let mut out: Vec<(String, i32)> = Vec::new();
+    // Lines as UTF-16 until the end: a line holding only half of a cut surrogate pair is no blank
+    // line to the C++ (its `toUtf8()` drops the half afterwards).
+    let mut out: Vec<(Vec<u16>, i32)> = Vec::new();
     let text = markdown.replace("\r\n", "\n");
     let mut fenced = false;
     for raw in text.split('\n') {
@@ -251,10 +259,12 @@ pub fn plain_lines(markdown: &str, chars_per_line: i32, max_lines: i32) -> Vec<(
             out.push((w, level));
         }
     }
-    while out.last().is_some_and(|(l, _)| l.trim().is_empty()) {
+    while out.last().is_some_and(|(l, _)| blank_units(l)) {
         out.pop();
     }
-    out
+    out.into_iter()
+        .map(|(l, level)| (from_utf16_dropping(&l), level))
+        .collect()
 }
 
 fn polygon_of(points: &[Point], attrs: &str) -> String {
@@ -483,10 +493,10 @@ struct Writer<'a> {
     out: String,
 }
 
-/// The first `n` UTF-16 units of `s` (a cut surrogate pair: U+FFFD) and their count.
+/// The first `n` UTF-16 units of `s` (a cut surrogate pair dropped) and their count.
 fn left_utf16(s: &str, n: usize) -> (String, usize) {
     let units: Vec<u16> = s.encode_utf16().take(n).collect();
-    (String::from_utf16_lossy(&units), units.len())
+    (from_utf16_dropping(&units), units.len())
 }
 
 impl Writer<'_> {

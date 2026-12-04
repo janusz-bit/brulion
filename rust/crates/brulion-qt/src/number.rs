@@ -439,29 +439,96 @@ pub fn number_g(v: f64, precision: usize) -> String {
     out
 }
 
+/// The shortest digits that read back as `|v|` (finite, not zero) and the decimal point's place
+/// (`decpt`: the value is 0.digits × 10^decpt), as double-conversion's SHORTEST mode gives them
+/// (Qt's `QLocale::FloatingPointShortest`). Rust's formatter finds the same length, but where two
+/// candidates of that length are equally near (`|v|` lies exactly halfway between them: 0.25 apart
+/// at 2^50, e.g. 1926970321485366.25) it takes the upper one; double-conversion takes the one
+/// with the even last digit ("-1926970321485366.2").
+pub fn shortest_digits(v: f64) -> (Vec<u8>, i32) {
+    let v = v.abs();
+    let (digits, decpt) = parse_scientific(&format!("{v:e}"));
+    let k = digits.len();
+    let (exact, exact_decpt) = exact_digits(v);
+    // A tie: the exact value has one digit more than the shortest form, a 5.
+    if exact.len() != k + 1 || exact[k] != 5 {
+        return (digits, decpt);
+    }
+    let down = exact[..k].to_vec();
+    let (up, longer) = round_digits(exact.clone(), k);
+    let up_decpt = exact_decpt + i32::from(longer);
+    let reads_back = |d: &[u8], p: i32| {
+        format!("0.{}e{}", text_of(d), p)
+            .parse::<f64>()
+            .is_ok_and(|x| x == v)
+    };
+    if !reads_back(&down, exact_decpt) || !reads_back(&up, up_decpt) {
+        return (digits, decpt);
+    }
+    let mut chosen = if down[k - 1] % 2 == 0 {
+        (down, exact_decpt)
+    } else {
+        (up, up_decpt)
+    };
+    while chosen.0.len() > 1 && chosen.0.last() == Some(&0) {
+        chosen.0.pop();
+    }
+    chosen
+}
+
 /// `QString::number(v, 'f', QLocale::FloatingPointShortest)`: the fewest digits that read back as
-/// `v`, in the fixed form without an exponent ("0.000001", "123.456", "-1.5",
+/// `v` ([`shortest_digits`]), in the fixed form without an exponent ("0.000001", "123.456", "-1.5",
 /// "100000000000000000000"); `nan`, `inf`, `-inf` as Qt writes them.
 pub fn number_f_shortest(v: f64) -> String {
     if !v.is_finite() {
         return not_finite(v).into();
     }
-    // Rust's `Display` writes the shortest round-trip digits (as Qt's double-conversion) in the
-    // fixed form.
-    format!("{v}")
+    if v == 0.0 {
+        return "0".into();
+    }
+    let (digits, decpt) = shortest_digits(v);
+    let mut out = String::new();
+    if v < 0.0 {
+        out.push('-');
+    }
+    let length = digits.len() as i32;
+    if decpt <= 0 {
+        out.push_str("0.");
+        out.extend(std::iter::repeat_n('0', (-decpt) as usize));
+        out.push_str(&text_of(&digits));
+    } else if decpt >= length {
+        out.push_str(&text_of(&digits));
+        out.extend(std::iter::repeat_n('0', (decpt - length) as usize));
+    } else {
+        out.push_str(&text_of(&digits[..decpt as usize]));
+        out.push('.');
+        out.push_str(&text_of(&digits[decpt as usize..]));
+    }
+    out
 }
 
 /// `QString::number(v, 'e', QLocale::FloatingPointShortest)`: the fewest digits that read back as
-/// `v`, one before the point, the exponent with its sign and at least two digits ("1.5e-07",
-/// "1e+21", "-2.5e+300").
+/// `v` ([`shortest_digits`]), one before the point, the exponent with its sign and at least two
+/// digits ("1.5e-07", "1e+21", "-2.5e+300").
 pub fn number_e_shortest(v: f64) -> String {
     if !v.is_finite() {
         return not_finite(v).into();
     }
-    let text = format!("{v:e}");
-    let (mantissa, exponent) = text.split_once('e').unwrap_or((&text, "0"));
-    let mut out = mantissa.to_owned();
-    push_exponent(&mut out, exponent.parse::<i32>().unwrap_or(0));
+    let (digits, decpt) = if v == 0.0 {
+        (vec![0], 1)
+    } else {
+        shortest_digits(v)
+    };
+    let mut out = String::new();
+    if v < 0.0 {
+        out.push('-');
+    }
+    out.push_str(&text_of(&digits[..1]));
+    if digits.len() > 1 {
+        out.push('.');
+        out.push_str(&text_of(&digits[1..]));
+    }
+    push_exponent(&mut out, decpt - 1);
     out
 }
 
@@ -470,6 +537,8 @@ mod tests {
     use super::*;
 
     #[test]
+    // The values are exact (halfway between two 17-digit forms): written out on purpose.
+    #[allow(clippy::excessive_precision)]
     fn shortest() {
         assert_eq!(number_f_shortest(1.5), "1.5");
         assert_eq!(number_f_shortest(-0.25), "-0.25");
@@ -480,6 +549,17 @@ mod tests {
         assert_eq!(number_e_shortest(1e21), "1e+21");
         assert_eq!(number_e_shortest(-2.5e300), "-2.5e+300");
         assert_eq!(number_e_shortest(f64::NAN), "nan");
+        // A tie between two shortest forms: the even last digit, as double-conversion.
+        assert_eq!(
+            number_f_shortest(-1926970321485366.25),
+            "-1926970321485366.2"
+        );
+        assert_eq!(number_f_shortest(1926970321485366.75), "1926970321485366.8");
+        assert_eq!(number_f_shortest(0.5), "0.5");
+        assert_eq!(
+            number_e_shortest(1926970321485366.25),
+            "1.9269703214853662e+15"
+        );
     }
 
     #[test]

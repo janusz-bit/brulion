@@ -17,6 +17,7 @@ brulion-util.workspace = true
 regex.workspace = true
 
 [dev-dependencies]
+flate2.workspace = true
 proptest.workspace = true
 sha2.workspace = true
 

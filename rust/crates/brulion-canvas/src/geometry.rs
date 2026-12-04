@@ -87,10 +87,9 @@ fn distance_to_segment(p: Point, a: Point, b: Point) -> f64 {
 }
 
 /// A side of a card.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Side {
     Top,
-    #[default]
     Right,
     Bottom,
     Left,
@@ -155,7 +154,7 @@ pub fn nearest_side(r: &Rect, p: Point) -> Side {
 
 /// An edge as it is drawn: a cubic Bézier from `start` to `end` (shortened where an arrowhead
 /// sits), the arrowheads' triangles (tip first) and the label's point.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone)]
 pub struct EdgeShape {
     /// Both nodes exist.
     pub valid: bool,
@@ -169,6 +168,24 @@ pub struct EdgeShape {
     pub label_point: Point,
     pub from_side: Side,
     pub to_side: Side,
+}
+
+impl Default for EdgeShape {
+    /// Invalid; from the right side to the left one (the C++'s defaults).
+    fn default() -> Self {
+        EdgeShape {
+            valid: false,
+            start: Point::default(),
+            c1: Point::default(),
+            c2: Point::default(),
+            end: Point::default(),
+            start_arrow: Vec::new(),
+            end_arrow: Vec::new(),
+            label_point: Point::default(),
+            from_side: Side::Right,
+            to_side: Side::Left,
+        }
+    }
 }
 
 /// The sides two rectangles connect by when the edge names none: the pair facing each other.

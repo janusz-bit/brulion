@@ -698,6 +698,7 @@ dependencies = [
  "brulion-qurl",
  "brulion-text",
  "brulion-util",
+ "flate2",
  "proptest",
  "regex",
  "sha2",

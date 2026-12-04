@@ -437,12 +437,12 @@ fn plain_card_lines() {
 
 #[test]
 fn wrap_counts_utf16_units() {
-    // An emoji is two UTF-16 units: a word of three of them cut at five units leaves the halves of
-    // the third as U+FFFD (Qt's toUtf8() of the lone surrogates).
+    // An emoji is two UTF-16 units: a word of three of them cut at five units splits the third,
+    // whose halves Qt's toUtf8() drops.
     let lines = plain_lines("😀😀😀", 4, 10);
     assert_eq!(lines[0].0, "😀😀");
     assert_eq!(lines[1].0, "😀");
     let lines = plain_lines("😀😀😀ąę", 5, 10);
-    assert_eq!(lines[0].0, "😀😀\u{FFFD}");
-    assert_eq!(lines[1].0, "\u{FFFD}ąę");
+    assert_eq!(lines[0].0, "😀😀");
+    assert_eq!(lines[1].0, "ąę");
 }
