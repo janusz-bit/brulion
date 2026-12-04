@@ -608,6 +608,16 @@ private Q_SLOTS:
         const QString id = app->workspace()->projects()->add(folder);
         QVERIFY(!id.isEmpty());
         QCOMPARE(app->agentsHome(), (QVariantMap{{u"view"_s, u"code"_s}})); // (nothing shown yet)
+        // The new look's main action names where a new thread starts: the project, never "No
+        // project" (the scratch place, last in the list), Notes without a project.
+        app->settings()->setNewLook(true);
+        app->navigate({{u"view"_s, u"code"_s}});
+        QCOMPARE(app->commands()->newThreadProject(app->currentRoute()), id);
+        app->workspace()->projects()->remove(id);
+        QCOMPARE(app->commands()->newThreadProject(app->currentRoute()), CodeProjects::NotesId.toString());
+        QVERIFY(!app->workspace()->projects()->add(folder).isEmpty());
+        app->navigate({{u"view"_s, u"journals"_s}});
+        app->settings()->setNewLook(false);
         const QString thread = u"AI/2026-12-04 Dodaj łyżki.md"_s;
         app->workspace()->writeFile(thread, u"---\ntasks: ignore\npartner: nikt/rozmowa\nproject: "_s + id
                                                 + u"\n---\n- 🧑 Dodaj łyżki stołowe\n- 🤖 Gotowe.\n"_s);
