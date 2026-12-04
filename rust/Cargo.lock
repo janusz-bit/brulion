@@ -969,6 +969,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "brulion-stats"
+version = "0.36.8"
+dependencies = [
+ "brulion-markdown",
+ "flate2",
+ "proptest",
+ "regex",
+ "sha2",
+ "unicode-general-category",
+ "unicode-segmentation",
+]
+
+[[package]]
 name = "brulion-syntax"
 version = "0.36.8"
 dependencies = [
