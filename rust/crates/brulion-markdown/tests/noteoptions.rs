@@ -2,13 +2,15 @@
 //! flags (+ _data), widths (+ _data), widthNamesAndPixels and names; `note_options_from_properties`
 //! (Rust only) checks `note_options` on properties built by hand.
 //!
-//! Left for the `parse_note` / `pageprops` ports (they read options from whole notes):
-//! pictureBacking (+ _data), fromNotes (+ _data), writtenValuesReadBack (+ _data).
+//! pictureBacking (+ _data), fromNotes (+ _data) and writtenValuesReadBack (+ _data) read options
+//! from whole notes (`parse_note`) and write them with `pageprops`' edits.
 
 use brulion_markdown::{
-    NoteOption, NoteOptions, NoteTextWidth, Properties, Value, note_option_key, note_option_name,
-    note_options, note_text_width_from_name, note_text_width_name, note_text_width_pixels,
-    note_text_width_value, parse_note_flag, parse_note_option_name, parse_note_text_width,
+    NoteOption, NoteOptions, NoteTextWidth, Properties, PropertyEditStatus, PropertyType, Value,
+    VaultConfig, note_option_key, note_option_name, note_options, note_text_width_from_name,
+    note_text_width_name, note_text_width_pixels, note_text_width_value, parse_note,
+    parse_note_flag, parse_note_option_name, parse_note_text_width, read_page_properties,
+    set_page_property,
 };
 
 #[test]
@@ -147,4 +149,231 @@ fn note_options_from_properties() {
     assert_eq!(o.picture_backing, Some(false));
     assert_eq!(o.line_numbers, None);
     assert!(!o.tasks_ignored);
+}
+
+fn options_of(content: &str) -> NoteOptions {
+    note_options(&parse_note("Notatka.md", content, &VaultConfig::default()).properties)
+}
+
+/// The light backing under pictures in a dark theme (`picture-backing` / `jasne-tlo`): a flag.
+#[test]
+fn picture_backing() {
+    let rows: &[(&str, &str, Option<bool>)] = &[
+        ("nothing", "# Notatka\n\n![[stos.png]]\n", None),
+        (
+            "yaml off",
+            "---\npicture-backing: false\n---\n![[stos.png]]\n",
+            Some(false),
+        ),
+        (
+            "yaml polish on",
+            "---\njasne-tlo: tak\n---\nZażółć gęślą jaźń\n",
+            Some(true),
+        ),
+        ("any case", "---\nJasne-Tlo: NIE\n---\nTekst\n", Some(false)),
+        (
+            "logseq crlf",
+            "jasne-tlo:: on\r\n\r\n- blok\r\n",
+            Some(true),
+        ),
+        (
+            "english first",
+            "---\njasne-tlo: true\npicture-backing: false\n---\n",
+            Some(false),
+        ),
+        ("no value", "---\npicture-backing: może\n---\n", None),
+        (
+            "block property",
+            "- blok\n  picture-backing:: false\n",
+            None,
+        ),
+    ];
+    for &(row, content, backing) in rows {
+        let o = options_of(content);
+        assert_eq!(o.picture_backing, backing, "row {row}");
+        // (The other options are left alone.)
+        assert_eq!(o.picture_frames, None, "row {row}");
+    }
+}
+
+#[test]
+fn from_notes() {
+    use NoteTextWidth::{Full, Narrow, Wide};
+    type Row = (
+        &'static str,
+        &'static str,
+        Option<bool>,
+        Option<bool>,
+        Option<NoteTextWidth>,
+        bool,
+    );
+    let rows: &[Row] = &[
+        ("nothing", "# Notatka\n\nTekst.", None, None, None, false),
+        (
+            "yaml",
+            "---\nline-numbers: true\npicture-frames: false\ntext-width: wide\n---\n# Kod\n",
+            Some(true),
+            Some(false),
+            Some(Wide),
+            false,
+        ),
+        (
+            "yaml polish",
+            "---\nnumery-linii: tak\nramki: nie\nszerokosc-tekstu: pełna\nzadania: ignoruj\n---\nTekst",
+            Some(true),
+            Some(false),
+            Some(Full),
+            true,
+        ),
+        (
+            "yaml keys any case",
+            "---\nLine-Numbers: false\nRAMKI: true\n---\nTekst",
+            Some(false),
+            Some(true),
+            None,
+            false,
+        ),
+        (
+            "logseq",
+            "numery-linii:: true\nszerokosc-tekstu:: wąska\ntasks:: ignore\n\n- blok",
+            Some(true),
+            None,
+            Some(Narrow),
+            true,
+        ),
+        (
+            "logseq crlf",
+            "ramki:: false\r\n\r\n- zażółć gęślą jaźń\r\n",
+            None,
+            Some(false),
+            None,
+            false,
+        ),
+        // The English key decides over the Polish one.
+        (
+            "english first",
+            "---\nnumery-linii: true\nline-numbers: false\n---\n",
+            Some(false),
+            None,
+            None,
+            false,
+        ),
+        // A value that is none of the option's is no option: the device's setting holds.
+        (
+            "no values",
+            "---\nline-numbers: może\nramki: 3\ntext-width: 960\n---\n",
+            None,
+            None,
+            None,
+            false,
+        ),
+        (
+            "empty values",
+            "---\nline-numbers:\ntext-width: \"\"\n---\n",
+            None,
+            None,
+            None,
+            false,
+        ),
+        // Block properties are no note options.
+        (
+            "block property",
+            "# Notatka\n\n- blok\n  line-numbers:: true\n",
+            None,
+            None,
+            None,
+            false,
+        ),
+        // Not at the very top: the frontmatter is the page's text.
+        (
+            "late frontmatter",
+            "Tekst\n\n---\nline-numbers: true\n---\n",
+            None,
+            None,
+            None,
+            false,
+        ),
+        (
+            "malformed yaml",
+            "---\nline-numbers: [true\n---\nTekst",
+            None,
+            None,
+            None,
+            false,
+        ),
+    ];
+    for &(row, content, line_numbers, picture_frames, text_width, tasks_ignored) in rows {
+        let o = options_of(content);
+        assert_eq!(o.line_numbers, line_numbers, "row {row}");
+        assert_eq!(o.picture_frames, picture_frames, "row {row}");
+        assert_eq!(o.text_width, text_width, "row {row}");
+        assert_eq!(o.tasks_ignored, tasks_ignored, "row {row}");
+    }
+}
+
+/// What Brulion writes (a checkbox `true`/`false`, a width's name, `ignoruj`) reads back as that
+/// option, in a frontmatter and in Logseq lines, and only the option's line changes.
+#[test]
+fn written_values_read_back() {
+    let rows: &[(&str, &str, bool)] = &[
+        ("no properties", "# Notatka\n\nZażółć gęślą jaźń.\n", true),
+        ("yaml", "---\ntags: [kod]\n---\n# Notatka\n", false),
+        ("yaml crlf", "---\r\ntags: [kod]\r\n---\r\nTekst\r\n", true),
+        ("logseq", "alias:: Kod\n\n- blok\n", true),
+    ];
+    for &(row, content, polish) in rows {
+        let mut text = content.to_string();
+        let mut set = |option: NoteOption, value: Value, kind: PropertyType| {
+            let props = read_page_properties(&text);
+            let r = set_page_property(
+                &text,
+                props.add_target(),
+                note_option_key(option, polish),
+                &value,
+                kind,
+            );
+            assert_eq!(
+                r.status,
+                PropertyEditStatus::Changed,
+                "row {row}: {option:?}"
+            );
+            text = r.content;
+        };
+        set(
+            NoteOption::LineNumbers,
+            Value::Bool(true),
+            PropertyType::Checkbox,
+        );
+        set(
+            NoteOption::PictureFrames,
+            Value::Bool(false),
+            PropertyType::Checkbox,
+        );
+        set(
+            NoteOption::PictureBacking,
+            Value::Bool(false),
+            PropertyType::Checkbox,
+        );
+        set(
+            NoteOption::TextWidth,
+            note_text_width_value(NoteTextWidth::Full, polish).into(),
+            PropertyType::Text,
+        );
+        set(
+            NoteOption::Tasks,
+            (if polish { "ignoruj" } else { "ignore" }).into(),
+            PropertyType::Text,
+        );
+        let o = options_of(&text);
+        assert_eq!(o.line_numbers, Some(true), "row {row}");
+        assert_eq!(o.picture_frames, Some(false), "row {row}");
+        assert_eq!(o.picture_backing, Some(false), "row {row}");
+        assert_eq!(o.text_width, Some(NoteTextWidth::Full), "row {row}");
+        assert!(o.tasks_ignored, "row {row}");
+        // The text after the properties stays as it was (C++: from the line break before the
+        // last one).
+        let before_last = &content[..content.len() - 1];
+        let body = &content[before_last.rfind('\n').map_or(0, |i| i + 1)..];
+        assert!(text.ends_with(body), "row {row}: {text}");
+    }
 }

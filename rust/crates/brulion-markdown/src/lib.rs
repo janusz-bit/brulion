@@ -33,6 +33,8 @@
 //! | [`noteoptions`] (`noteoptions.h`) | [`NoteOption`], [`NoteTextWidth`], [`NoteOptions`], [`note_options`], [`parse_note_flag`], [`parse_note_text_width`], the option and width names |
 //! | [`tokenedit`] (`tokenedit.h`; not `editBlockToken` / `setBlockToken`) | [`replace_token_range`], [`set_first_line_token`], [`token_at`], [`date_token_at`], [`set_token_date`], [`set_reminder_alarm`], [`shifted_spec`], [`recurrence_prefix`], [`set_recurrence_at`], [`set_block_recurrence`], [`block_recurrence`], [`block_priority`], [`priority_name`], [`set_priority_at`], [`set_block_priority`], [`journal_link_at`], [`set_journal_link_date`], [`apply_token_action`], [`TokenRef`], [`token_ref_at`], [`find_token_ref`] |
 //! | [`blockclipboard`] (`blockclipboard.h`: `stripInlineMarkup` only) | [`strip_inline_markup`] |
+//! | [`notemode`] (`notemode.h`) | [`NoteModeSource`], [`ResolvedNoteMode`], [`resolve_note_mode`], [`frontmatter_note_mode`], [`heuristic_note_mode`], [`set_note_mode_key`], [`with_note_mode_choice`], [`note_mode_name`], [`parse_note_mode`], [`NOTE_MODE_KEY`] |
+//! | [`pageprops`] (`pageprops.h`) | [`PropertyType`], [`PropertySource`], [`infer_property_type`], [`property_value_texts`], [`read_page_properties`] → [`PageProperties`] / [`PageProperty`] / [`PagePropertyBlock`], the verified edits [`set_page_property`], [`add_page_property`], [`remove_page_property`], [`rename_page_property`], [`add_page_list_item`], [`remove_page_list_item`] → [`PropertyEditResult`], [`page_list_items`], [`convert_property_value`], [`parse_number_input`], [`check_property_key`], [`clean_list_item`], the names |
 //!
 //! # Differences from the C++ (pinned by tests)
 //!
@@ -64,9 +66,11 @@ pub mod logbook;
 pub mod macros;
 pub mod math;
 pub mod mathrender;
+pub mod notemode;
 pub mod noteoptions;
 pub mod notetags;
 pub mod pagelook;
+pub mod pageprops;
 pub mod parse;
 pub mod properties;
 pub mod structure;
@@ -113,6 +117,10 @@ pub use logbook::{
 };
 pub use math::{MathSpan, find_math_spans};
 pub use mathrender::render_math;
+pub use notemode::{
+    NOTE_MODE_KEY, NoteModeSource, ResolvedNoteMode, frontmatter_note_mode, heuristic_note_mode,
+    note_mode_name, parse_note_mode, resolve_note_mode, set_note_mode_key, with_note_mode_choice,
+};
 pub use noteoptions::{
     NoteOption, NoteOptions, NoteTextWidth, note_option_key, note_option_keys, note_option_name,
     note_options, note_text_width_from_name, note_text_width_name, note_text_width_pixels,
@@ -123,6 +131,15 @@ pub use pagelook::{
     PageCover, PageCoverKind, PageIcon, PageIconKind, PageLook, cover_position_value,
     page_cover_value, page_icon_value, page_look, parse_cover_position, parse_page_cover,
     parse_page_icon,
+};
+pub use pageprops::{
+    PageProperties, PageProperty, PagePropertyBlock, PropertyEditResult, PropertyEditStatus,
+    PropertySource, PropertyType, add_page_list_item, add_page_property, check_property_key,
+    clean_list_item, convert_property_value, fixed_property_type, infer_property_type,
+    page_list_items, parse_number_input, parse_property_source, parse_property_type,
+    property_edit_status_name, property_source_name, property_type_name, property_value_texts,
+    read_page_properties, remove_page_list_item, remove_page_property, rename_page_property,
+    set_page_property,
 };
 pub use parse::{
     NoteTag, PARSER_VERSION, ParseOptions, TagForm, block_at_line, parse_note, parse_note_shared,
