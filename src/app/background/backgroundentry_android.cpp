@@ -7,6 +7,7 @@
 #include "devicefolder.h"           // a folder of the device the notebook syncs with (src/platform)
 #include "platform.h"
 
+#include "bridge/runtime.h"
 #include "log/logger.h"
 #include "sync/http.h"
 
@@ -52,6 +53,8 @@ int runBackgroundCheck(int argc, char *argv[])
     logOptions.sessionInfo =
             u"Brulion %1 background check (%2)"_s.arg(QStringLiteral(BRULION_VERSION), platform::deviceDescription());
     logging::Logger *logger = logging::Logger::install(logOptions);
+    // The Rust half (docs/RUST.md): its log records into this log.
+    bridge::installRust();
 
     const std::optional<Target> target = Target::fromJson(platform::AndroidBridge::backgroundCheckTarget());
     if (!target || !target->isValid()) {

@@ -196,6 +196,10 @@ stdenv.mkDerivation (finalAttrs: {
     # The relative relocations packed (RELR, cmake/BrulionSize.cmake): the package runs on the
     # glibc it was built with, always 2.36 or newer.
     (lib.cmakeBool "BRULION_PACK_RELOCATIONS" true)
+    # Cargo with the vendored crates only (cargoDeps); the tests run clippy, rustfmt and cargo-deny
+    # (a missing one is an error: cmake/BrulionRust.cmake).
+    (lib.cmakeBool "BRULION_RUST_OFFLINE" true)
+    (lib.cmakeFeature "BRULION_RUST_CHECKS" (if finalAttrs.finalPackage.doCheck then "ON" else "OFF"))
   ]
   ++ lib.optionals withLocalAi [
     (lib.cmakeFeature "BRULION_LLAMA_SOURCE_DIR" "${llamaSrc}")

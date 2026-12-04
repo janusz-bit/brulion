@@ -1,5 +1,6 @@
 // brulion::cli::run — the program: Qt application object, arguments, one command, output.
 #include "cli.h"
+#include "bridge/runtime.h"
 #include "cli_p.h"
 #include "clip_p.h"
 #include "clipper/nativehost.h"
@@ -132,6 +133,9 @@ int run(int argc, char **argv)
     static char *qtArgv[] = {argc > 0 ? argv[0] : fallbackName, nullptr};
     QCoreApplication app(qtArgc, qtArgv);
     QCoreApplication::setApplicationVersion(QStringLiteral(BRULION_VERSION));
+    // The Rust half (docs/RUST.md): its log records through the handler above, tr! through the
+    // translator below.
+    brulion::bridge::installRust();
     // Messages for people in the system's language (docs/CLI.md "Language"): the app's catalogue
     // (:/i18n/brulion_<lang>.qm, in brulion-cli and in the app's binary alike; English loads the
     // English plural forms).

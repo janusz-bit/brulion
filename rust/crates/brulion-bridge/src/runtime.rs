@@ -9,8 +9,6 @@ mod ffi {
         fn init();
         /// "1.100.0": the Rust this was compiled with (the log's session line).
         fn rust_version() -> &'static str;
-        /// The crate's version, Brulion's ("0.36.8").
-        fn bridge_version() -> &'static str;
         /// The Rust target this was compiled for ("x86_64-unknown-linux-gnu").
         fn rust_target() -> &'static str;
     }
@@ -27,10 +25,6 @@ fn init() {
 
 fn rust_version() -> &'static str {
     env!("BRULION_RUSTC_VERSION")
-}
-
-fn bridge_version() -> &'static str {
-    env!("CARGO_PKG_VERSION")
 }
 
 fn rust_target() -> &'static str {

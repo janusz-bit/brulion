@@ -250,6 +250,8 @@ stdenvNoCC.mkDerivation (finalAttrs: {
     # Qt's own Polish texts (qtbase_pl.qm…), bundled as resources.
     "-DBRULION_QT_TRANSLATIONS_DIR=${qt6.qttranslations}/translations"
     "-DBRULION_PLAY=${if googlePlay then "ON" else "OFF"}"
+    # Cargo with the vendored crates only (cargoDeps).
+    "-DBRULION_RUST_OFFLINE=ON"
   ]
   ++ lib.optionals (androidOpenssl != null) [
     # The pinned checkout instead of CMake's download (src/app/CMakeLists.txt).

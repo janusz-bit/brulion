@@ -40,6 +40,7 @@ stdenv.mkDerivation (finalAttrs: {
     (lib.cmakeBool "BRULION_BUILD_APP" false)
     (lib.cmakeBool "BUILD_TESTING" finalAttrs.finalPackage.doCheck)
     (lib.cmakeBool "BRULION_PACK_RELOCATIONS" true)
+    (lib.cmakeBool "BRULION_RUST_OFFLINE" true)
   ];
 
   # QtCore only: no plugins to point it at.

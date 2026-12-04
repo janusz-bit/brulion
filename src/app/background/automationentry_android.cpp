@@ -8,6 +8,7 @@
 #include "android/androidbridge.h" // src/platform
 #include "platform.h"
 
+#include "bridge/runtime.h"
 #include "log/logger.h"
 
 #include <QCoreApplication>
@@ -48,6 +49,8 @@ int runAutomationService(int argc, char *argv[])
     logOptions.sessionInfo =
             u"Brulion %1 automation (%2)"_s.arg(QStringLiteral(BRULION_VERSION), platform::deviceDescription());
     logging::Logger *logger = logging::Logger::install(logOptions);
+    // The Rust half (docs/RUST.md): its log records into this log.
+    bridge::installRust();
 
     AutomationRunner runner(QStandardPaths::writableLocation(QStandardPaths::AppDataLocation));
     QTimer poll;
