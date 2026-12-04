@@ -316,6 +316,7 @@ test and listed in the crate's documentation.
 | `brulion-text` | `text`: folding, find, words, lines, names, hashing, decoding | 36/36 (tst_text 29, tst_text_find 7) | byte offsets (R5); regexes are `fancy-regex` (`$` without PCRE's final-newline match); Qt's UTF-16 decoder keeps a lone surrogate (here U+FFFD) |
 | `brulion-dates` | `dates`: calendar (`local.h`, `DateSpec`), names, languages, natural-language dates (Polish, English, German), recurrence, query expressions, formats; `qt_format`: `QLocale`'s date formats (C, `pl_PL`) for file names | 107/107 (tst_dates 32, tst_dates_natural 47, tst_dates_recurrence 28) + proptests | `jiff` dates are always valid (the C++'s invalid `QDate` is `None`); `now` is a `Now` (wall-clock date-time + zone), not a `ZonedDateTime` (jiff's instants end hours before year 10000); byte offsets; no rule with an unknown frequency |
 | `brulion-periodic` | `periodic`: ISO weeks, weekly and monthly file names both ways, labels, typed phrases | 14/14 (tst_periodic) + proptests | settings as `PeriodicSettings` (VaultConfig's six fields) until the vault moves; monthly names read by `qt_format` (accepts what formats back, as Qt's callers do) |
+| `brulion-schedule` | `schedule`: scheduled conversations' rules in words (PL/EN/DE), next runs in wall-clock time, the kept JSON | 9/9 (tst_schedule) + proptests | `parse_when` returns `Result`; `When` is an enum; the local zone is passed in (`Now`, a `TimeZone`), not the system's; JSON through `serde_json` (sorted keys, compact, as `QJsonDocument`) |
 
 ## Rules while the move runs
 
