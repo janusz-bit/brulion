@@ -20,7 +20,9 @@ import Brulion
 // closes the palette, then emits commandIdActivated(id, alternate, argument) (its `id` as text, ""
 // without one; `alternate`: with Shift+Enter, the command's other way; `argument`: the row's
 // `argument`, "" without one). `argumentRows`: rows of a command typed with its argument ("new page
-// Ideas": CommandModel.argumentRows(query)), listed first and preselected.
+// Ideas": CommandModel.argumentRows(query)), listed first and preselected. Before anything is typed
+// it lists startGroups: the commands run from it last (AppSettings.recentCommands, the shell's
+// runPaletteCommand notes them), then a few likely ones by what they do.
 BPalette {
     id: control
 
@@ -40,6 +42,9 @@ BPalette {
     scope: qsTr("Commands")
     extraResults: control.argumentRows
     extrasFirst: true
+    // Before anything is typed it lists `startGroups` (the shell's: CommandModel.startGroups), the
+    // footer saying the rest is a word away.
+    startHint: qsTr("Type to search every command")
 
     onRowActivated: (row) => control.commandIdActivated(control.itemString(row, "id"), control.alternate,
                                                         control.itemString(row, "argument"))

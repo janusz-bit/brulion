@@ -34,6 +34,11 @@ T.Popup {
 
     property list<var> items
     property list<var> extraResults
+    /// What the palette lists before anything is typed (PaletteFilter.startGroups): [{ title, ids }],
+    /// the items with those ids under each group's title; empty: every item.
+    property list<var> startGroups
+    /// Said at the footer's end while the start's groups are shown ("" none).
+    property string startHint
     property string placeholderText: qsTr("Search…")
     property string emptyTitle: qsTr("No results")
     property string emptyDescription
@@ -107,6 +112,7 @@ T.Popup {
         defaultIcon: control.defaultIcon
         strongFirst: control.strongFirst
         extrasFirst: control.extrasFirst
+        startGroups: control.startGroups
         // A weak guess is shown, not selected: Enter never runs it (Down picks it).
         onRowsChanged: control.currentIndex = filter.firstStrong ? 0 : -1
     }
@@ -357,27 +363,56 @@ T.Popup {
                             ? T.ScrollBar.AlwaysOn : T.ScrollBar.AsNeeded
                 }
 
-                delegate: BListItem {
+                // A row; the first of a start group has the group's title above it (Label size,
+                // ink muted, sentence case: DESIGN.md "Rows").
+                delegate: Column {
                     id: row
                     required property int index
-                    required text
-                    required titleMarkup
-                    required subtitle
-                    required iconName
-                    required iconEmoji
+                    required property string text
+                    required property string titleMarkup
+                    required property string subtitle
+                    required property string iconName
+                    required property string iconEmoji
                     required property string shortcut
+                    required property string header
                     width: list.width - 12
-                    selected: index === control.currentIndex
-                    // Floating: one-line rows, the subtitle after the title (an even rhythm);
-                    // full screen (phones): two lines.
-                    subtitleInline: !control.fullScreen
-                    focusPolicy: Qt.NoFocus
-                    trailing: BKbd {
-                        sequence: row.shortcut
-                        small: true
+                    Text {
+                        objectName: "paletteGroupHead"
+                        visible: row.header !== ""
+                        width: parent.width
+                        leftPadding: Theme.space3
+                        topPadding: row.index > 0 ? Theme.space3 : Theme.space1
+                        bottomPadding: Theme.space1
+                        textFormat: Text.PlainText
+                        text: row.header
+                        elide: Text.ElideRight
+                        font.family: Theme.fontUi
+                        font.pixelSize: Theme.textSm
+                        font.weight: Theme.weightMedium
+                        color: Theme.fgMuted
+                        Accessible.role: Accessible.Heading
+                        Accessible.name: row.header
                     }
-                    onHoveredChanged: if (hovered) control.currentIndex = row.index
-                    onClicked: control.activate(row.index)
+                    BListItem {
+                        id: rowItem
+                        width: parent.width
+                        text: row.text
+                        titleMarkup: row.titleMarkup
+                        subtitle: row.subtitle
+                        iconName: row.iconName
+                        iconEmoji: row.iconEmoji
+                        selected: row.index === control.currentIndex
+                        // Floating: one-line rows, the subtitle after the title (an even rhythm);
+                        // full screen (phones): two lines.
+                        subtitleInline: !control.fullScreen
+                        focusPolicy: Qt.NoFocus
+                        trailing: BKbd {
+                            sequence: row.shortcut
+                            small: true
+                        }
+                        onHoveredChanged: if (rowItem.hovered) control.currentIndex = row.index
+                        onClicked: control.activate(row.index)
+                    }
                     Component.onCompleted: ++control._rowsCreated
                 }
             }
@@ -404,7 +439,7 @@ T.Popup {
                 id: hints
                 Layout.fillWidth: true
                 visible: !Theme.touchUi
-                implicitHeight: 34
+                implicitHeight: 36
                 Rectangle { width: parent.width; height: 1; color: Theme.border }
 
                 Row {
@@ -428,11 +463,25 @@ T.Popup {
                                 textFormat: Text.PlainText
                                 text: hint.text
                                 font.family: Theme.fontUi
-                                font.pixelSize: Theme.textXs
+                                font.pixelSize: Theme.textSm
                                 color: Theme.fgMuted
                             }
                         }
                     }
+                }
+                // Before anything is typed, under the start's groups: the rest is a word away.
+                Text {
+                    objectName: "paletteTypeHint"
+                    visible: control.startHint !== "" && control.startGroups.length > 0 && field.text === ""
+                             && filter.count > 0
+                    anchors.verticalCenter: parent.verticalCenter
+                    anchors.right: parent.right
+                    anchors.rightMargin: Theme.space4
+                    textFormat: Text.PlainText
+                    text: control.startHint
+                    font.family: Theme.fontUi
+                    font.pixelSize: Theme.textSm
+                    color: Theme.fgMuted
                 }
             }
         }

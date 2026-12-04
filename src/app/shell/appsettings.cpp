@@ -122,6 +122,8 @@ constexpr auto kSpellLanguages = "spelling/languages"_L1;
 constexpr auto kSpellWholePage = "spelling/wholePage"_L1;
 constexpr auto kSaveMemory = "performance/saveMemory"_L1;
 constexpr auto kSpellingWords = "spelling/words"_L1;
+constexpr auto kRecentCommands = "ui/palette/recent"_L1;
+constexpr qsizetype kRecentCommandsKept = 5;
 constexpr auto kAttachmentSearch = "search/attachments"_L1;
 constexpr auto kAttachmentOcr = "search/ocr"_L1;
 constexpr auto kAttachmentOcrLanguages = "search/ocrLanguages"_L1;
@@ -1963,6 +1965,27 @@ void AppSettings::setSpellingWords(const QStringList &words)
     clean.removeDuplicates();
     if (store(kSpellingWords, clean, spellingWords()))
         Q_EMIT spellingWordsChanged();
+}
+
+QStringList AppSettings::recentCommands() const
+{
+    QStringList out = storedList(m_settings->value(kRecentCommands));
+    out.removeAll(QString());
+    out.removeDuplicates();
+    return out.mid(0, kRecentCommandsKept);
+}
+
+void AppSettings::noteCommandUsed(const QString &id)
+{
+    const QString clean = id.trimmed();
+    if (clean.isEmpty() || clean.size() > 200)
+        return;
+    QStringList list = recentCommands();
+    list.removeAll(clean);
+    list.prepend(clean);
+    list = list.mid(0, kRecentCommandsKept);
+    if (store(kRecentCommands, list, recentCommands()))
+        Q_EMIT recentCommandsChanged();
 }
 
 QString AppSettings::exportWebPictures() const

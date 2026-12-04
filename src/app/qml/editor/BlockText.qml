@@ -135,6 +135,12 @@ Item {
     /// item may be the other one: the casts give null.)
     readonly property RenderedTextItem runsItem: runsHolder !== null && root.textItem ? runsHolder.text : null
     readonly property RunsText runsHolder: tintedLoader.item as RunsText
+    /// Where the shown text ends — its last line's end and that line's top (endX < 0: not known: a
+    /// tinted text, a rich text of several lines): a folded block's count follows it
+    /// (BlockPartFoldCount).
+    readonly property real endX: root.textItem && root.runsItem !== null ? root.runsItem.endRect.x
+                                 : !root.tinted && rendered.lineCount === 1 ? rendered.contentWidth : -1
+    readonly property real endY: root.textItem && root.runsItem !== null ? root.runsItem.endRect.y : 0
 
     /// The link at a point of the rendered text ("" = none).
     function linkAt(x: real, y: real): string {

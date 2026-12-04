@@ -371,10 +371,10 @@ for what you measure — three voices with three jobs, never mixed inside one ro
 - **Body** (Inter 400, 14 px / 15 px, 1.5): rows, menus, settings, fields, buttons (500).
 - **Label** (Inter 500, 12 px / 13 px): section labels in sentence case ("Strony", "Agenci"), chips,
   segmented controls, the pill's names.
-- **Meta** (JetBrains Mono 400, 11 px / 12 px, tnum): times, counts, the numbers of the margin's
-  labels ("17:30", "−1 d"; their words — "tomorrow", "agent" — in Inter 500 at the same size: a mono
-  "tomorrow 17:30" read as code, UX benchmark round 1), the status bar, word counts, the inspector's
-  timeline.
+- **Meta** (JetBrains Mono 400, 11 px / 12 px, tnum): times, counts, word counts, the inspector's
+  timeline. The numbers of the margin's labels ("17:30", "−1 d") are mono at Label size, their words
+  — "tomorrow", "agent", "editing" — Inter 500 beside them (a mono "tomorrow 17:30" read as code, UX
+  benchmark round 1; 11 px read as "tiny and dim", round 3).
 - The sizes keep `Theme.text*` and the user's text-size factor; reading follows the editor's own
   size and font settings ("Serif" becomes the default editor font in the new look).
 
@@ -382,6 +382,12 @@ for what you measure — three voices with three jobs, never mixed inside one ro
 **The Three Voices Rule.** Literata never labels a control, Inter never sets a note's paragraph
 (an agent's transcript in Agenci is no note: Inter), mono never decorates: only numbers, times, code
 and paths.
+
+**The State Label Rule.** A label that carries state — the margin's "editing" and a tick's time,
+a toggle's name, a chip, a key hint, a count the user acts on — is at Label size (12 px desktop /
+13 px touch) or larger, in ink muted or stronger, never in ink faint; ink faint and 11 px are left
+for what can be skipped (a footnote's date, a placeholder). UX benchmark round 3: accessibility was
+Brulion's lowest category, the judges naming "tiny and dim" labels that carried state.
 
 **The Sentence Case Rule.** No uppercase tracked labels and no eyebrows above headings; a section
 is named in sentence case at Label size.
@@ -459,8 +465,9 @@ where it applies selected, error (Crimson text + icon under the field), empty.
   shows a meta label beside a tick ("17:30", "−1 d", "agent"); the phone shows ticks only, a long
   press names them. Nothing in the margin is unexplained: the pointer resting on a tick names its
   states, on the dot "Editing this block" (the judges of round 1 read the bare dot as noise), and on
-  the desktop the dot carries a quiet "editing" label in ink faint where a tick's label would stand
-  (round 2: still unexplained in screenshots, read as an alarm). A click on a tick opens its subject (the reminder's dialog, the task's date
+  the desktop the dot carries a quiet "editing" label in ink muted at Label size where a tick's label
+  would stand (round 2: still unexplained in screenshots, read as an alarm; round 3: in ink faint at
+  11 px "tiny and dim" — the State Label Rule). A click on a tick opens its subject (the reminder's dialog, the task's date
   menu, the agent's change, the conflict). Each tick is in the accessibility tree as the block's
   state. Reading mode keeps the margin (it is how a read note shows what needs you); focus mode
   hides it.

@@ -6,6 +6,9 @@ the monochrome icons at run time). File names are the Lucide icon names.
 To add an icon: copy <name>.svg from lucide-static/icons, apply the same normalisation and
 re-run CMake (the directory is globbed).
 
+One icon is Brulion's own, drawn in Lucide's style (24-px grid, 2-px round strokes) where Lucide
+has none: diacritics.svg ("áa", the find bar's Match diacritics).
+
 -------------------------------------------------------------------------------------------
 
 ISC License

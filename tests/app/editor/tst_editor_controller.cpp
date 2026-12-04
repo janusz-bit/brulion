@@ -1897,6 +1897,10 @@ GGML_CUDA_ENABLE_UNIFIED_MEMORY=1 llama serve -m Ternary-Bonsai-2-27B-PTQ1_0.ggu
         f.page.toggleFold(0);
         QCOMPARE(f.visible(), QList<bool>({true, false, false, true, true}));
         QVERIFY(f.role(0, "collapsed").toBool());
+        // What the fold hides, counted (the muted "· 2" after the block's text): its descendants.
+        QCOMPARE(f.role(0, "hiddenCount").toInt(), 2);
+        QCOMPARE(f.role(3, "hiddenCount").toInt(), 0); // not collapsed
+        QCOMPARE(f.model()->get(0).value(u"hiddenCount"_s).toInt(), 2);
         QCOMPARE(f.page.editingRow(), 0); // the caret moved out of the folded subtree
         QCOMPARE(f.page.foldState(), QVariantList{0});
         QCOMPARE(f.page.nextVisibleRow(0), 3);
@@ -1914,7 +1918,9 @@ GGML_CUDA_ENABLE_UNIFIED_MEMORY=1 llama serve -m Ternary-Bonsai-2-27B-PTQ1_0.ggu
         QCOMPARE(f.model()->visibleRowAt(3), -1);
         QCOMPARE(f.model()->visibleRowAt(-1), -1);
         f.page.toggleFold(1); // hidden but has children: folds too
+        QCOMPARE(f.role(1, "hiddenCount").toInt(), 1);
         f.page.toggleFold(0);
+        QCOMPARE(f.role(0, "hiddenCount").toInt(), 0); // unfolded
         QCOMPARE(f.visible(), QList<bool>({true, true, false, true, true}));
         QCOMPARE(f.page.foldState(), QVariantList{1});
         f.page.toggleFold(4); // no children: nothing

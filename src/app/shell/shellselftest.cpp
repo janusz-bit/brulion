@@ -3,6 +3,7 @@
 #include "appcontroller.h"
 #include "applockcontroller.h"
 #include "appsettings.h"
+#include "uimodels.h"
 #include "chattools.h"
 #include "codeprojects.h"
 #include "commandmodel.h"
@@ -5834,6 +5835,12 @@ void checkFindAndReplace(QQuickWindow *window, AppController *app, const Check &
             tapOrClick(window, pointIn(item), touch);
     };
     QMetaObject::invokeMethod(controller, "toggleFold", Q_ARG(int, 0)); // the second block hidden
+    // The folded block says what it hides: "· 1" after its text (the UX benchmark's round 3).
+    check(waitFor([&] {
+              QQuickItem *count = named(u"foldCount"_s);
+              return count && count->property("text").toString() == u"· 1"_s;
+          }),
+          "the folded block counts what it hides after its text: · 1");
 
     // Ctrl+F opens the bar, the query goes to the nearest match; focus stays in the field.
     shortcut(Qt::Key_F);
@@ -5919,6 +5926,29 @@ void checkFindAndReplace(QQuickWindow *window, AppController *app, const Check &
           "the replace row warns about a match inside a link");
     QMetaObject::invokeMethod(controller, "undo");
     waitFor([&] { return text() == beforeTyping; });
+
+    // The options are icon toggles named by their tooltips, their state shown (the UX benchmark's
+    // round 3: "Aa", "ąa", "Word" read as unlabelled text with no on/off state): Match diacritics
+    // on, "zolw" no longer finds "ŻÓŁW"; off again, it does.
+    if (QQuickItem *diacritics = named(u"findMatchDiacritics"_s)) {
+        const auto counted = [&] {
+            QQuickItem *shown = named(u"findStatus"_s);
+            return shown ? shown->property("text").toString() : QString();
+        };
+        check(diacritics->property("iconName").toString() == u"diacritics"_s
+                      && diacritics->property("label").toString() != QString()
+                      && diacritics->property("checkable").toBool() && !diacritics->property("checked").toBool(),
+              "Match diacritics is an icon toggle with its name, off");
+        check(waitFor([&] { return counted().contains(u'2'); }, 3000), qPrintable(u"two matches with any letters: "_s + counted()));
+        press(u"findMatchDiacritics"_s);
+        check(waitFor([&] { return diacritics->property("checked").toBool() && !counted().contains(u'2'); }, 3000),
+              qPrintable(u"Match diacritics on: one match left, the toggle shown on: "_s + counted()));
+        press(u"findMatchDiacritics"_s);
+        check(waitFor([&] { return !diacritics->property("checked").toBool() && counted().contains(u'2'); }, 3000),
+              "off again: both matches");
+    } else {
+        check(false, "the find bar has its Match diacritics toggle");
+    }
 
     // Esc closes it and gives the keyboard back.
     if (named(u"findField"_s))
@@ -9685,6 +9715,19 @@ void checkHiddenViewFocus(QQuickWindow *window, AppController *app, const Check 
             return focus && paletteContent && paletteContent->isAncestorOf(focus);
         };
         check(waitFor(inPalette), "the palette has the keyboard");
+        // Nothing typed: a few commands under their groups' titles, not the whole list (docs/UI.md
+        // "Command palette"; the UX benchmark's round 3: "the opening list is long").
+        {
+            const auto *filter = palette->property("filterModel").value<ui::PaletteFilter *>();
+            QStringList heads;
+            if (filter)
+                for (const QVariant &row : filter->rows())
+                    if (const QString head = row.toMap().value(u"header"_s).toString(); !head.isEmpty())
+                        heads.append(head);
+            check(filter && filter->count() > 0 && filter->count() <= 15 && heads.size() >= 2
+                          && !filter->rows().constFirst().toMap().value(u"header"_s).toString().isEmpty(),
+                  qPrintable(u"the empty palette lists a few commands under group titles: "_s + heads.join(u", "_s)));
+        }
         if (dayEdit)
             dayEdit->forceActiveFocus();
         check(inPalette(), "the hidden Journal's editor given the keyboard hands it back to the open palette");

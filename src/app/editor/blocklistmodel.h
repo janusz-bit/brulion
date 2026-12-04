@@ -171,6 +171,9 @@ public:
         TagTintModeRole,
         /// The margin's ticks (blockmargin.h; computed when read).
         MarginTicksRole,
+        /// How many blocks a collapsed block hides (its descendants; 0 when it is not collapsed):
+        /// the muted "· 2" after its text (docs/UI.md "Folding").
+        HiddenCountRole,
     };
 
     /// Nested embeds rendered inside a transclusion (deeper ones become a "depth" note).
@@ -370,6 +373,7 @@ private:
         int displayDepth = 0;
         bool hasChildren = false;
         bool collapsed = false;
+        int hiddenCount = 0; ///< collapsed: its descendants
         bool visible = true;
         bool editing = false;
         bool selected = false;

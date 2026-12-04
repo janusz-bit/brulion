@@ -1096,6 +1096,18 @@ QVariantList CommandModel::commands() const
     return out;
 }
 
+QVariantList CommandModel::startGroups(const QStringList &recent) const
+{
+    const auto group = [](const QString &title, const QStringList &ids) {
+        return QVariantMap{{u"title"_s, title}, {u"ids"_s, ids}};
+    };
+    return {group(tr("Recent"), recent),
+            group(tr("Go to"),
+                  {u"journal.today"_s, u"page.switch"_s, u"go.search"_s, u"go.tasks"_s, u"go.calendar"_s}),
+            group(tr("Create"), {u"page.new"_s, u"capture"_s, u"code.newThread"_s}),
+            group(tr("Appearance"), {u"theme.toggle"_s, u"settings.appearance"_s})};
+}
+
 QList<ShortcutMap::Action> CommandModel::shortcutActions() const
 {
     // The palette itself first; titles that follow the state ("Add to favorites" / "Remove…")

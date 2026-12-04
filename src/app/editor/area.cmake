@@ -20,6 +20,7 @@ qt_target_qml_sources(brulion
         qml/editor/BlockPartEmbeds.qml
         qml/editor/BlockPartFlash.qml
         qml/editor/BlockPartFoldArrow.qml
+        qml/editor/BlockPartFoldCount.qml
         qml/editor/BlockPartFrontmatter.qml
         qml/editor/BlockPartMargin.qml
         qml/editor/BlockPartMath.qml
