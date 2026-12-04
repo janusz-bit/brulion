@@ -22,6 +22,7 @@
 //! | `QByteArray::toBase64`, `fromBase64`, `fromBase64Encoding` | [`base64::encode`], [`base64::decode_lenient`], [`base64::decode_strict`] |
 //! | `QByteArray::toPercentEncoding`, `fromPercentEncoding`; `QUrl`'s on text | [`to_percent_encoding`], [`from_percent_encoding`], [`percent_encoded`], [`percent_decoded`] |
 //! | `QDir::cleanPath` | [`clean_path`] |
+//! | `QDate::fromString`, `QDateTime::fromString` with `Qt::ISODate` | [`date_from_iso`], [`date_time_from_iso`] (`tests/qt_isodatetime.rs`) |
 //! | `QHostAddress`, `QIPAddressUtils::parseIp4` | [`HostAddress`], [`host_address::parse_ip4`] |
 //! | `QPointF`, `QSizeF`, `QRectF`, `QLineF`, `qFuzzyCompare` | [`geom`] |
 //!
@@ -30,6 +31,7 @@
 #![forbid(unsafe_code)]
 
 pub mod base64;
+mod datetime;
 mod dir;
 pub mod geom;
 pub mod host_address;
@@ -37,6 +39,7 @@ mod number;
 mod percent;
 mod text;
 
+pub use datetime::{IsoDateTime, IsoZone, date_from_iso, date_time_from_iso};
 pub use dir::clean_path;
 pub use host_address::{HostAddress, Protocol};
 pub use number::{
