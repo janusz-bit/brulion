@@ -14,7 +14,10 @@ mod clipboard;
 mod desktop;
 pub mod host;
 pub mod ime;
+pub mod imeedit;
 pub mod keys;
+#[cfg(freedesktop)]
+mod textinput;
 #[cfg(target_arch = "wasm32")]
 mod web;
 pub mod webaccessibility;

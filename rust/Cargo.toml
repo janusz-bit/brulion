@@ -112,6 +112,9 @@ softbuffer = { version = "0.4.8", default-features = false, features = ["x11", "
 smithay-clipboard = "=0.7.2"
 x11-clipboard = "0.9"
 wayland-client = "0.31"
+# The winit host's own text-input-v3 on winit's connection (its display taken as a foreign one).
+wayland-backend = { version = "0.3", features = ["client_system"] }
+wayland-protocols = { version = "0.32", features = ["client", "unstable"] }
 # The tests' virtual seat on a headless sway: a pointer and an input method.
 wayland-protocols-misc = { version = "0.3", features = ["client"] }
 wayland-protocols-wlr = { version = "0.3", features = ["client"] }

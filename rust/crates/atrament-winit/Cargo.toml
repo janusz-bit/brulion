@@ -55,6 +55,8 @@ atrament-freedesktop = { path = "../atrament-freedesktop" }
 smithay-clipboard.workspace = true
 x11-clipboard.workspace = true
 wayland-client.workspace = true
+wayland-backend.workspace = true
+wayland-protocols.workspace = true
 
 [target.'cfg(all(unix, not(any(target_os = "android", target_os = "macos", target_os = "ios"))))'.dev-dependencies]
 wayland-client.workspace = true

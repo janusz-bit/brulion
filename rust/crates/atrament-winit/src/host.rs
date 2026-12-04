@@ -650,6 +650,9 @@ struct Shared {
     last_click: Option<(Instant, Point, AButton, u32)>,
     touch: Option<u64>,
     ime: ime::ImeState,
+    /// Wayland's text input of the host's own (winit's lacks the surrounding text).
+    #[cfg(freedesktop)]
+    text_input: Option<crate::textinput::WaylandTextInput>,
 }
 
 type Build = Box<dyn FnOnce(&mut App) -> AnyView>;
@@ -846,6 +849,12 @@ impl Host {
                     purpose: atrament_ui::platform::InputPurpose::Text,
                     cursor_area: None,
                 },
+                #[cfg(freedesktop)]
+                text_input: if std::env::var_os("ATRAMENT_WINIT_IME").is_some() {
+                    None
+                } else {
+                    crate::textinput::WaylandTextInput::new(&os)
+                },
             },
         ));
         os.request_redraw();
@@ -897,6 +906,11 @@ impl Host {
         #[cfg(target_os = "android")]
         {
             self.sync_android_ime(id, false);
+            return;
+        }
+        #[cfg(freedesktop)]
+        if self.shared(id).is_some_and(|s| s.text_input.is_some()) {
+            self.sync_text_input(id);
             return;
         }
         #[allow(unreachable_code)]
@@ -1206,6 +1220,79 @@ impl Host {
             }
         }
         self.update_ime(id);
+    }
+
+    /// The host's Wayland text input told the focused element's state (`textinput.rs`).
+    #[cfg(freedesktop)]
+    fn sync_text_input(&mut self, id: WindowId) {
+        let Some(aid) = self.shared(id).map(|s| s.id) else {
+            return;
+        };
+        let ime = ime::ime_state(&mut self.app, aid);
+        let surrounding = if ime.allowed {
+            self.app
+                .update_window(aid, |w, cx| crate::imeedit::surrounding_of(w, cx, 4000))
+                .flatten()
+        } else {
+            None
+        };
+        let state = surrounding.map(|surrounding| {
+            let r = ime.cursor_area.unwrap_or_default();
+            crate::textinput::TextInputState {
+                surrounding,
+                cursor: (
+                    r.left().round() as i32,
+                    r.top().round() as i32,
+                    r.width().max(1.0).round() as i32,
+                    r.height().round() as i32,
+                ),
+                content: crate::imeedit::content_type_of(ime.purpose),
+            }
+        });
+        if let Some(t) = self.shared(id).and_then(|s| s.text_input.as_mut()) {
+            t.update(state);
+        }
+    }
+
+    /// The Wayland text inputs' events since the last turn: each done's edits applied to the
+    /// focused element (an empty done only ends a preedit shown: no reply otherwise, or the input
+    /// method and the field would answer each other forever), the reply sent from the frame
+    /// after (the caret's rectangle laid out).
+    #[cfg(freedesktop)]
+    fn text_input_turns(&mut self) {
+        for (id, aid) in self.windows.clone_ids() {
+            let Some(turn) = self
+                .shared(id)
+                .and_then(|s| s.text_input.as_mut())
+                .map(|t| t.turn())
+            else {
+                continue;
+            };
+            let mut applied = false;
+            for e in turn.done {
+                let edited = self
+                    .app
+                    .update_window(aid, |w, cx| {
+                        let marked = w
+                            .input_handler()
+                            .is_some_and(|h| h.borrow_mut().marked_range(cx).is_some());
+                        (!e.is_empty() || marked) && crate::imeedit::apply_ime_events(w, cx, &e)
+                    })
+                    .unwrap_or(false);
+                applied |= edited;
+            }
+            if let Some(s) = self.shared(id) {
+                if applied && let Some(t) = s.text_input.as_mut() {
+                    t.applied();
+                }
+                if applied {
+                    s.os.request_redraw();
+                }
+            }
+            if turn.focus_changed {
+                self.update_ime(id);
+            }
+        }
     }
 
     fn dispatch(&mut self, id: WindowId, input: PlatformInput) -> bool {
@@ -1586,6 +1673,8 @@ impl ApplicationHandler<UserEvent> for Host {
     }
 
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
+        #[cfg(freedesktop)]
+        self.text_input_turns();
         let next = self.run_due();
         for (id, _) in self.windows.clone_ids() {
             self.update_ime(id);
