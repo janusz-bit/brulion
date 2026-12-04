@@ -48,8 +48,12 @@ pub use events::{
     MouseUpEvent, PinchEvent, PlatformInput, PointerKind, ScrollWheelEvent, TouchPhase,
 };
 pub use keymap::{KeyBinding, KeyMatch, Keymap};
+pub use list::{Img, ObjectFit, img};
 pub use overlay::{Anchored, Corner, Fit, anchored};
-pub use platform::{CursorStyle, InputHandler, InputPurpose, Selection};
+pub use platform::{
+    Answer, CursorStyle, DecodedImage, FilePickKind, FilePickRequest, ImageDecoder, InputHandler,
+    InputPurpose, MediaCallbacks, MediaInfo, MediaPlayer, MediaState, Selection, Waker,
+};
 pub use style::{
     BoxShadow, Style, Styled, TextBackground, TextBackgroundExtent, TextPaintStyle, TextStyle,
     TextStyleRefinement, UnderlineStyle, WhiteSpace, pct, px,

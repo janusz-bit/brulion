@@ -18,10 +18,11 @@
 
 use std::cell::RefCell;
 use std::rc::Rc;
+use std::sync::Arc;
 
 use atrament_base::{Corners, Edges, Point, Rect, Size, TRANSPARENT, hash_combine, rgba};
 use atrament_layout::{AvailableSpace, NodeId, Overflow};
-use atrament_scene::Background;
+use atrament_scene::{Background, ImageData};
 
 use crate::accessibility::{AccessibilityAction, Role};
 use crate::app::App;
@@ -1388,5 +1389,180 @@ impl Element for MeasuredList {
 
     fn id(&self) -> Option<ElementId> {
         Some(self.id)
+    }
+}
+
+/// How a picture fills its bounds (CSS's object-fit).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ObjectFit {
+    /// Stretched to the bounds.
+    Fill,
+    /// All of it, letterboxed.
+    #[default]
+    Contain,
+    /// The bounds filled, cropped.
+    Cover,
+    /// Contain, but never larger than its own size.
+    ScaleDown,
+}
+
+/// A picture: `img(image).w(120.0).h(80.0).object_fit(ObjectFit::Cover).rounded(8.0)`. Without a
+/// size it takes its own (one image pixel per logical pixel); with one side, the other from its
+/// aspect ratio.
+pub struct Img {
+    image: Option<Arc<ImageData>>,
+    style: Style,
+    fit: ObjectFit,
+    grayscale: bool,
+    alt: String,
+}
+
+impl std::fmt::Debug for Img {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Img")
+            .field("fit", &self.fit)
+            .field("alt", &self.alt)
+            .finish()
+    }
+}
+
+pub fn img(image: Option<Arc<ImageData>>) -> Img {
+    Img {
+        image,
+        style: Style::default(),
+        fit: ObjectFit::Contain,
+        grayscale: false,
+        alt: String::new(),
+    }
+}
+
+impl Img {
+    pub fn object_fit(mut self, fit: ObjectFit) -> Self {
+        self.fit = fit;
+        self
+    }
+    pub fn grayscale(mut self, on: bool) -> Self {
+        self.grayscale = on;
+        self
+    }
+    /// What the picture shows, for a screen reader; without it the picture is decoration.
+    pub fn alt(mut self, text: &str) -> Self {
+        self.alt = text.to_string();
+        self
+    }
+
+    /// Where the image goes inside `bounds` for a fit.
+    pub fn fit_rect(image: Size, bounds: Rect, fit: ObjectFit) -> Rect {
+        if image.is_empty() || bounds.is_empty() || fit == ObjectFit::Fill {
+            return bounds;
+        }
+        let sx = bounds.width() / image.width;
+        let sy = bounds.height() / image.height;
+        let mut s = if fit == ObjectFit::Cover {
+            sx.max(sy)
+        } else {
+            sx.min(sy)
+        };
+        if fit == ObjectFit::ScaleDown {
+            s = s.min(1.0);
+        }
+        let size = Size {
+            width: image.width * s,
+            height: image.height * s,
+        };
+        Rect::new(
+            Point {
+                x: bounds.left() + (bounds.width() - size.width) / 2.0,
+                y: bounds.top() + (bounds.height() - size.height) / 2.0,
+            },
+            size,
+        )
+    }
+}
+
+impl Styled for Img {
+    fn style_mut(&mut self) -> &mut Style {
+        &mut self.style
+    }
+}
+
+impl Element for Img {
+    fn request_layout(&mut self, window: &mut Window, _cx: &mut App) -> NodeId {
+        let natural = self.image.as_ref().map_or(Size::default(), |i| Size {
+            width: i.width as f32,
+            height: i.height as f32,
+        });
+        window.request_measured_layout(
+            &self.style.layout,
+            Box::new(move |known_width, known_height, _, _| {
+                // One side known: the other from the picture's aspect ratio.
+                match (known_width, known_height) {
+                    (Some(w), Some(h)) => Size {
+                        width: w,
+                        height: h,
+                    },
+                    _ if natural.is_empty() => Size {
+                        width: known_width.unwrap_or(0.0),
+                        height: known_height.unwrap_or(0.0),
+                    },
+                    (Some(w), None) => Size {
+                        width: w,
+                        height: w * natural.height / natural.width,
+                    },
+                    (None, Some(h)) => Size {
+                        width: h * natural.width / natural.height,
+                        height: h,
+                    },
+                    (None, None) => natural,
+                }
+            }),
+        )
+    }
+
+    fn paint(&mut self, bounds: Rect, window: &mut Window, _cx: &mut App) {
+        if !self.alt.is_empty()
+            && window.accessibility_enabled()
+            && let Some(n) = window.begin_accessibility_node(Role::Image, bounds, 0)
+        {
+            if let Some(node) = window.accessibility_node_mut(n) {
+                node.name = self.alt.clone();
+            }
+            window.end_accessibility_node();
+        }
+        let Some(image) = self.image.clone() else {
+            return;
+        };
+        let fade = self.style.opacity < 1.0;
+        if fade {
+            window.push_opacity(self.style.opacity);
+        }
+        window.paint_quad(
+            bounds,
+            self.style.background,
+            self.style.layout.border,
+            self.style.border_color,
+            self.style.corner_radii,
+        );
+        let target = Img::fit_rect(
+            Size {
+                width: image.width as f32,
+                height: image.height as f32,
+            },
+            bounds,
+            self.fit,
+        );
+        // Cover crops: the bounds clip; the corners belong to the bounds, not to the larger
+        // picture.
+        window.push_content_mask(bounds);
+        let corners = if self.fit == ObjectFit::Cover {
+            Corners::default()
+        } else {
+            self.style.corner_radii
+        };
+        window.paint_picture(target, corners, image, 1.0, self.grayscale);
+        window.pop_content_mask();
+        if fade {
+            window.pop_opacity();
+        }
     }
 }

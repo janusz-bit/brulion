@@ -16,6 +16,7 @@
 use std::cell::RefCell;
 use std::collections::{BTreeMap, VecDeque};
 use std::rc::Rc;
+use std::sync::Arc;
 use std::time::Duration;
 
 use atrament_base::{Edges, Pixel, Point, Size, WHITE};
@@ -30,8 +31,10 @@ use crate::events::{
     TouchPhase,
 };
 use crate::platform::{
-    Appearance, CursorStyle, Decorations, DragData, DragOffer, DropAction, DropActions,
-    FlingLimits, Platform, PlatformWindow, ResizeEdge, ShareRequest, TaskId, TitleBarButtons,
+    Answer, Appearance, CursorStyle, DecodedImage, Decorations, DragData, DragOffer, DropAction,
+    DropActions, FilePickRequest, FlingLimits, ImageDecoder, MediaCallbacks, MediaInfo,
+    MediaPlayer, MediaState, Platform, PlatformWindow, ResizeEdge, ShareRequest, TaskId,
+    TitleBarButtons,
 };
 
 pub fn ms(n: u64) -> Duration {
@@ -54,10 +57,55 @@ struct PlatformState {
     opens_urls: bool,
 }
 
+/// A decoder a test sets (`TestPlatform::set_decoder`).
+pub type TestDecoder = dyn Fn(&[u8], i32) -> Option<DecodedImage> + Send + Sync;
+
+/// The test platform's decoder: the test's function, from any thread.
+struct TestImageDecoder {
+    decode: Arc<TestDecoder>,
+    formats: Vec<String>,
+}
+
+impl ImageDecoder for TestImageDecoder {
+    fn decode(&self, bytes: &[u8], max_side: i32) -> Option<DecodedImage> {
+        (self.decode)(bytes, max_side)
+    }
+    fn decodes_format(&self, format: &str) -> bool {
+        self.formats.iter().any(|f| f == format)
+    }
+}
+
+type Players = Box<dyn Fn(&str) -> Option<Box<dyn MediaPlayer>>>;
+type Probe = Box<dyn Fn(&str) -> Option<MediaInfo>>;
+
+/// The services a test sets up: decoders, the picker, players, and the platform's own timers
+/// (a player's end on the virtual clock).
+#[derive(Default)]
+struct Services {
+    decoder: Option<Arc<TestDecoder>>,
+    decoded_formats: Vec<String>,
+    last_pick: Option<FilePickRequest>,
+    pick_answer: Option<Answer<Vec<String>>>,
+    no_file_picker: bool,
+    players: Option<Players>,
+    probe: Option<Probe>,
+    /// (due, sequence) → what runs then (never the app: it wakes the app through a waker).
+    timers: BTreeMap<(Duration, u64), Box<dyn FnOnce()>>,
+    next_timer: u64,
+}
+
 /// The platform of tests: a virtual clock, tasks run when asked, the clipboard in memory.
-#[derive(Debug)]
 pub struct TestPlatform {
     state: RefCell<PlatformState>,
+    services: RefCell<Services>,
+}
+
+impl std::fmt::Debug for TestPlatform {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("TestPlatform")
+            .field("state", &self.state)
+            .finish()
+    }
 }
 
 impl TestPlatform {
@@ -68,6 +116,7 @@ impl TestPlatform {
                 opens_urls: true,
                 ..Default::default()
             }),
+            services: RefCell::new(Services::default()),
         })
     }
 
@@ -108,30 +157,90 @@ impl TestPlatform {
         }
     }
 
-    /// Moves the clock, running each timer when its time comes (in order).
+    /// Moves the clock, running each timer when its time comes (in order: the app's before the
+    /// platform's own at the same time).
     pub fn advance_clock(&self, app: &mut App, by: Duration) {
         let target = self.state.borrow().now + by;
         loop {
-            let next = {
-                let mut s = self.state.borrow_mut();
-                match s.timers.keys().next().copied() {
-                    Some((due, task)) if due <= target => {
-                        s.timers.remove(&(due, task));
-                        s.now = s.now.max(due);
-                        Some(task)
-                    }
-                    _ => None,
-                }
-            };
-            match next {
-                Some(task) => {
+            let app_due = self.state.borrow().timers.keys().next().copied();
+            let own_due = self.services.borrow().timers.keys().next().copied();
+            match (app_due, own_due) {
+                (Some((due, task)), own) if due <= target && own.is_none_or(|o| due <= o.0) => {
+                    let mut s = self.state.borrow_mut();
+                    s.timers.remove(&(due, task));
+                    s.now = s.now.max(due);
+                    drop(s);
                     app.run_task(task);
                     self.run_until_parked(app);
                 }
-                None => break,
+                (_, Some(key)) if key.0 <= target => {
+                    let run = self.services.borrow_mut().timers.remove(&key);
+                    {
+                        let mut s = self.state.borrow_mut();
+                        s.now = s.now.max(key.0);
+                    }
+                    if let Some(run) = run {
+                        run();
+                    }
+                    self.run_until_parked(app);
+                }
+                _ => break,
             }
         }
         self.state.borrow_mut().now = target;
+    }
+
+    /// A timer of the platform's own (a player's end): `run` when the clock reaches `delay` from
+    /// now; its id for `cancel_own_timer`.
+    pub fn own_timer(&self, delay: Duration, run: impl FnOnce() + 'static) -> (Duration, u64) {
+        let due = self.state.borrow().now + delay;
+        let mut s = self.services.borrow_mut();
+        s.next_timer += 1;
+        let key = (due, s.next_timer);
+        s.timers.insert(key, Box::new(run));
+        key
+    }
+    pub fn cancel_own_timer(&self, key: (Duration, u64)) {
+        self.services.borrow_mut().timers.remove(&key);
+    }
+
+    /// The platform's decoder: what `decoder` returns (none set: no decoder), called as a
+    /// platform's would be, from any thread.
+    pub fn set_decoder(
+        &self,
+        decoder: impl Fn(&[u8], i32) -> Option<DecodedImage> + Send + Sync + 'static,
+    ) {
+        self.services.borrow_mut().decoder = Some(Arc::new(decoder));
+    }
+    /// The formats it says it decodes (none at first).
+    pub fn set_decoded_formats(&self, formats: &[&str]) {
+        self.services.borrow_mut().decoded_formats =
+            formats.iter().map(|f| f.to_string()).collect();
+    }
+    pub fn last_pick(&self) -> Option<FilePickRequest> {
+        self.services.borrow().last_pick.clone()
+    }
+    pub fn set_file_picker(&self, available: bool) {
+        self.services.borrow_mut().no_file_picker = !available;
+    }
+    /// The user's choice in the picker shown last (empty: cancelled), posted as a platform does;
+    /// a second answer reaches nobody.
+    pub fn answer_pick(&self, chosen: Vec<String>) {
+        let answer = self.services.borrow_mut().pick_answer.take();
+        if let Some(answer) = answer {
+            answer.send(chosen, self);
+        }
+    }
+    /// What `players` makes for a source (none set: no player).
+    pub fn set_media_players(
+        &self,
+        players: impl Fn(&str) -> Option<Box<dyn MediaPlayer>> + 'static,
+    ) {
+        self.services.borrow_mut().players = Some(Box::new(players));
+    }
+    /// The probe's answer, posted (none set: the platform cannot tell).
+    pub fn set_media_probe(&self, probe: impl Fn(&str) -> Option<MediaInfo> + 'static) {
+        self.services.borrow_mut().probe = Some(Box::new(probe));
     }
 
     pub fn pending_timers(&self) -> usize {
@@ -201,6 +310,241 @@ impl Platform for TestPlatform {
         let mut s = self.state.borrow_mut();
         s.opened_urls.push(url.to_string());
         s.opens_urls
+    }
+    fn image_decoder(&self) -> Option<Arc<dyn ImageDecoder>> {
+        let s = self.services.borrow();
+        let decode = s.decoder.clone()?;
+        Some(Arc::new(TestImageDecoder {
+            decode,
+            formats: s.decoded_formats.clone(),
+        }))
+    }
+    fn decodes_image_format(&self, format: &str) -> bool {
+        self.services
+            .borrow()
+            .decoded_formats
+            .iter()
+            .any(|f| f == format)
+    }
+    fn pick_files(&self, request: &FilePickRequest, answer: Answer<Vec<String>>) -> bool {
+        let mut s = self.services.borrow_mut();
+        if s.no_file_picker {
+            return false;
+        }
+        s.last_pick = Some(request.clone());
+        s.pick_answer = Some(answer);
+        true
+    }
+    fn open_media(&self, source: &str) -> Option<Box<dyn MediaPlayer>> {
+        let s = self.services.borrow();
+        s.players.as_ref().and_then(|p| p(source))
+    }
+    fn probe_media(&self, source: &str, answer: Answer<Option<MediaInfo>>) -> bool {
+        let info = {
+            let s = self.services.borrow();
+            match &s.probe {
+                Some(probe) => probe(source),
+                None => return false,
+            }
+        };
+        answer.send(info, self);
+        true
+    }
+}
+
+/// A player whose states and frames a test sets, on the test platform's virtual clock: playing
+/// moves its position with the clock (× its rate) and ends at its duration; frames pushed reach
+/// the view only while it wants them; nothing is called back after it is dropped.
+#[derive(Debug)]
+pub struct TestMediaPlayer {
+    inner: Rc<RefCell<PlayerState>>,
+}
+
+#[derive(Debug)]
+struct PlayerState {
+    platform: Rc<TestPlatform>,
+    callbacks: MediaCallbacks,
+    state: MediaState,
+    error: String,
+    duration: Duration,
+    video_size: Size,
+    rate: f32,
+    frames_wanted: bool,
+    /// When last paused, sought or started.
+    position: Duration,
+    /// The clock when it started playing (while Playing).
+    playing_since: Duration,
+    end: Option<(Duration, u64)>,
+    frame: Option<Arc<DecodedImage>>,
+}
+
+impl PlayerState {
+    fn position(&self) -> Duration {
+        if self.state != MediaState::Playing {
+            return self.position;
+        }
+        let played = (self.platform.now() - self.playing_since).as_secs_f64() * self.rate as f64;
+        (self.position + Duration::from_secs_f64(played)).min(self.duration)
+    }
+}
+
+impl TestMediaPlayer {
+    pub fn new(platform: &Rc<TestPlatform>, duration: Duration, video_size: Size) -> Self {
+        TestMediaPlayer {
+            inner: Rc::new(RefCell::new(PlayerState {
+                platform: platform.clone(),
+                callbacks: MediaCallbacks::default(),
+                state: MediaState::Loading,
+                error: String::new(),
+                duration,
+                video_size,
+                rate: 1.0,
+                frames_wanted: false,
+                position: Duration::ZERO,
+                playing_since: Duration::ZERO,
+                end: None,
+                frame: None,
+            })),
+        }
+    }
+
+    /// The script: a state the player reaches (Ready after Loading, Buffering, Failed with its
+    /// error), told later as a platform's would be.
+    pub fn set_state(&mut self, state: MediaState, error: &str) {
+        let mut s = self.inner.borrow_mut();
+        s.state = state;
+        s.error = error.to_string();
+        if let Some(w) = &s.callbacks.state_changed {
+            w.wake();
+        }
+    }
+
+    /// A decoded frame: kept and told only while frames are wanted.
+    pub fn push_frame(&mut self, frame: Arc<DecodedImage>) {
+        let mut s = self.inner.borrow_mut();
+        if !s.frames_wanted {
+            return;
+        }
+        s.frame = Some(frame);
+        if let Some(w) = &s.callbacks.frame_ready {
+            w.wake();
+        }
+    }
+
+    pub fn frames_wanted(&self) -> bool {
+        self.inner.borrow().frames_wanted
+    }
+
+    fn schedule_end(&self) {
+        let mut s = self.inner.borrow_mut();
+        if let Some(key) = s.end.take() {
+            s.platform.cancel_own_timer(key);
+        }
+        if s.state != MediaState::Playing {
+            return;
+        }
+        let left = s.duration.saturating_sub(s.position);
+        let delay = Duration::from_secs_f64(left.as_secs_f64() / s.rate.max(1e-6) as f64);
+        let weak = Rc::downgrade(&self.inner);
+        let platform = s.platform.clone();
+        s.end = Some(platform.own_timer(delay, move || {
+            let Some(inner) = weak.upgrade() else {
+                return;
+            };
+            let mut s = inner.borrow_mut();
+            s.end = None;
+            s.position = s.duration;
+            s.state = MediaState::Ended;
+            if let Some(w) = &s.callbacks.state_changed {
+                w.wake();
+            }
+        }));
+    }
+}
+
+impl Drop for TestMediaPlayer {
+    fn drop(&mut self) {
+        let mut s = self.inner.borrow_mut();
+        if let Some(key) = s.end.take() {
+            s.platform.cancel_own_timer(key);
+        }
+        s.callbacks = MediaCallbacks::default();
+    }
+}
+
+impl MediaPlayer for TestMediaPlayer {
+    fn set_callbacks(&mut self, callbacks: MediaCallbacks) {
+        self.inner.borrow_mut().callbacks = callbacks;
+    }
+    fn state(&self) -> MediaState {
+        self.inner.borrow().state
+    }
+    fn error(&self) -> String {
+        self.inner.borrow().error.clone()
+    }
+    fn play(&mut self) {
+        {
+            let mut s = self.inner.borrow_mut();
+            // (Not before it is ready.)
+            if matches!(s.state, MediaState::Loading | MediaState::Failed) {
+                return;
+            }
+            if s.state == MediaState::Playing {
+                return;
+            }
+            if s.state == MediaState::Ended {
+                s.position = Duration::ZERO;
+            }
+            s.state = MediaState::Playing;
+            s.playing_since = s.platform.now();
+        }
+        self.schedule_end();
+    }
+    fn pause(&mut self) {
+        {
+            let mut s = self.inner.borrow_mut();
+            if s.state != MediaState::Playing {
+                return;
+            }
+            s.position = s.position();
+            s.state = MediaState::Paused;
+        }
+        self.schedule_end();
+    }
+    fn seek(&mut self, position: Duration) {
+        {
+            let mut s = self.inner.borrow_mut();
+            s.position = position.min(s.duration);
+            s.playing_since = s.platform.now();
+        }
+        self.schedule_end();
+    }
+    fn position(&self) -> Duration {
+        self.inner.borrow().position()
+    }
+    fn duration(&self) -> Duration {
+        self.inner.borrow().duration
+    }
+    fn set_rate(&mut self, rate: f32) {
+        {
+            let mut s = self.inner.borrow_mut();
+            s.position = s.position();
+            s.playing_since = s.platform.now();
+            s.rate = rate;
+        }
+        self.schedule_end();
+    }
+    fn rate(&self) -> f32 {
+        self.inner.borrow().rate
+    }
+    fn set_frames_wanted(&mut self, wanted: bool) {
+        self.inner.borrow_mut().frames_wanted = wanted;
+    }
+    fn video_size(&self) -> Size {
+        self.inner.borrow().video_size
+    }
+    fn current_frame(&self) -> Option<Arc<DecodedImage>> {
+        self.inner.borrow().frame.clone()
     }
 }
 

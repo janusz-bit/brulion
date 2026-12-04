@@ -9,6 +9,9 @@
 //! `App::run_task` when it is due. Implemented by the test platform (testplatform.rs) and the
 //! winit host (examples, the next wave's crates).
 
+use std::cell::{Cell, RefCell};
+use std::rc::{Rc, Weak};
+use std::sync::Arc;
 use std::time::Duration;
 
 use atrament_base::{Edges, Point, Rect, Size, TextRange};
@@ -333,8 +336,261 @@ pub trait Platform {
     fn share(&self, _request: &ShareRequest) -> bool {
         false
     }
-    /// Hands `url` to the system's app for it; false: not handed over.
+    /// Hands `url` (UTF-8, percent-encoded: https:, mailto:, file:// of a file or a folder) to the
+    /// system's app for it — the browser, the mail client, the file manager. The caller decides
+    /// what may be opened. False: not handed over (no way here, or nothing takes it).
     fn open_url(&self, _url: &str) -> bool {
         false
     }
+    /// The platform's own picture decoders (`ImageDecoder`'s contract), shared with the picture
+    /// cache's threads; none by default (the caller decodes itself or shows the frame).
+    fn image_decoder(&self) -> Option<Arc<dyn ImageDecoder>> {
+        None
+    }
+    /// The picture in `bytes` decoded by `image_decoder` now.
+    fn decode_image(&self, bytes: &[u8], max_side: i32) -> Option<DecodedImage> {
+        self.image_decoder()?.decode(bytes, max_side)
+    }
+    /// Whether `decode_image` (or `decode_image_async`) reads pictures of `format`.
+    fn decodes_image_format(&self, format: &str) -> bool {
+        self.image_decoder()
+            .is_some_and(|d| d.decodes_format(format))
+    }
+    /// `decode_image` for a platform whose decoders answer later (the browser's promises): the
+    /// same contract, the answer always later on the main thread. The default decodes now and
+    /// posts the answer.
+    fn decode_image_async(
+        &self,
+        bytes: &[u8],
+        max_side: i32,
+        answer: Answer<Option<DecodedImage>>,
+    ) {
+        answer.send(self.decode_image(bytes, max_side), self);
+    }
+    /// Shows the system's file picker; `answer` gets, later, what was chosen (UTF-8 paths, or URIs
+    /// where the platform has no paths — Android's content://), empty when it was cancelled.
+    /// False: no picker here (the answer is dropped).
+    fn pick_files(&self, _request: &FilePickRequest, _answer: Answer<Vec<String>>) -> bool {
+        false
+    }
+    /// A player for `source` (UTF-8: a path, a content:// URI, an https URL); none: no player
+    /// here (the view shows the file's card).
+    fn open_media(&self, _source: &str) -> Option<Box<dyn MediaPlayer>> {
+        None
+    }
+    /// The card's information about `source`, answered later (none: unreadable); false: the
+    /// platform cannot tell (the answer is dropped).
+    fn probe_media(&self, _source: &str, _answer: Answer<Option<MediaInfo>>) -> bool {
+        false
+    }
+}
+
+// --- services answered later, and the platform's own decoders and players (`ui/platform.h`'s
+// decodeImage, pickFiles, openMedia, probeMedia; docs/ATRAMENT.md "M5: Qt Quick out")
+
+/// A platform's later answer to the app (a picker's choice, a picture decoded by a promise, a
+/// probe): `send` keeps the value and posts the task that hands it to the app — always later, on
+/// the main thread, never inside the call that asked. Made by the `App` (`App::pick_files` …);
+/// sent at most once (it is consumed), so a second answer reaches nobody.
+pub struct Answer<T> {
+    slot: Rc<RefCell<Option<T>>>,
+    task: TaskId,
+}
+
+impl<T> std::fmt::Debug for Answer<T> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "Answer(task {})", self.task)
+    }
+}
+
+impl<T> Answer<T> {
+    pub(crate) fn new(slot: Rc<RefCell<Option<T>>>, task: TaskId) -> Answer<T> {
+        Answer { slot, task }
+    }
+    /// The task the answer runs (a platform that cancels a request cancels it).
+    pub fn task(&self) -> TaskId {
+        self.task
+    }
+    pub fn send<P: Platform + ?Sized>(self, value: T, platform: &P) {
+        *self.slot.borrow_mut() = Some(value);
+        platform.post(self.task);
+    }
+}
+
+/// A wake-up of the app a platform's object keeps (a player's "state changed", "a frame is
+/// ready"): each `wake` runs the app's closure once soon (a posted task; wakes before it ran are
+/// one), never inside the call. Once every clone of it is gone, nothing more runs — a wake posted
+/// just before included — so a player dropped calls nobody back. Made by `App::waker`.
+#[derive(Clone)]
+pub struct Waker {
+    pub(crate) inner: Rc<WakerInner>,
+}
+
+pub(crate) struct WakerInner {
+    pub(crate) task: TaskId,
+    pub(crate) pending: Cell<bool>,
+    pub(crate) platform: Weak<dyn Platform>,
+    pub(crate) dead: Rc<RefCell<Vec<TaskId>>>,
+}
+
+impl Drop for WakerInner {
+    fn drop(&mut self) {
+        self.dead.borrow_mut().push(self.task);
+    }
+}
+
+impl std::fmt::Debug for Waker {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "Waker(task {})", self.inner.task)
+    }
+}
+
+impl Waker {
+    pub fn wake(&self) {
+        if self.inner.pending.replace(true) {
+            return;
+        }
+        if let Some(platform) = self.inner.platform.upgrade() {
+            platform.post(self.inner.task);
+        }
+    }
+}
+
+/// A picture decoded by a platform's decoders: premultiplied RGBA8 rows of `width` pixels, no
+/// padding.
+#[derive(Clone, Default, PartialEq, Eq)]
+pub struct DecodedImage {
+    pub width: i32,
+    pub height: i32,
+    /// width × height × 4
+    pub pixels: Vec<u8>,
+}
+
+impl std::fmt::Debug for DecodedImage {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "DecodedImage({}×{}, {} bytes)",
+            self.width,
+            self.height,
+            self.pixels.len()
+        )
+    }
+}
+
+impl DecodedImage {
+    /// As the scene's picture (shared by every frame that shows it).
+    pub fn to_image_data(&self) -> Arc<atrament_scene::ImageData> {
+        let pixels = self
+            .pixels
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .map(|p| atrament_base::Pixel {
+                r: p[0],
+                g: p[1],
+                b: p[2],
+                a: p[3],
+            })
+            .collect();
+        atrament_scene::ImageData::new(self.width, self.height, pixels)
+    }
+}
+
+/// The platform's own picture decoders, the contract every platform keeps:
+/// * turned by its EXIF Orientation already (a phone's photo stands as taken);
+/// * sRGB, premultiplied alpha, RGBA8;
+/// * both sides scaled alike so the longer is at most `max_side` px (0: as it is), never enlarged;
+/// * none when the format is unknown or the bytes are broken (the caller shows the frame);
+/// * safe from any thread at once (the picture cache decodes on its workers).
+pub trait ImageDecoder: Send + Sync {
+    fn decode(&self, bytes: &[u8], max_side: i32) -> Option<DecodedImage>;
+    /// Whether it reads pictures of `format` — a file's suffix in lower case ("png", "jpeg",
+    /// "jpg", "webp", "gif"…).
+    fn decodes_format(&self, format: &str) -> bool;
+}
+
+/// What the system's file picker is asked for (Android's Storage Access Framework, the web's
+/// `<input type=file>`, the desktop portal's FileChooser, Windows' IFileDialog).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum FilePickKind {
+    #[default]
+    OpenFile,
+    OpenFiles,
+    OpenFolder,
+    SaveFile,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct FilePickRequest {
+    pub kind: FilePickKind,
+    pub title: String,
+    /// "image/*", "application/pdf"; empty: any.
+    pub mime_types: Vec<String>,
+    /// SaveFile's.
+    pub suggested_name: String,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum MediaState {
+    #[default]
+    Loading,
+    Ready,
+    Playing,
+    Buffering,
+    Paused,
+    Ended,
+    Failed,
+}
+
+/// Whom a player wakes: its state changed (the state, the duration known, an error), a new frame
+/// for `current_frame`.
+#[derive(Clone, Debug, Default)]
+pub struct MediaCallbacks {
+    pub state_changed: Option<Waker>,
+    pub frame_ready: Option<Waker>,
+}
+
+/// A player of the platform's own (Android's MediaPlayer, the browser's `<audio>`/`<video>`):
+/// audio, and video whose frames come as pictures. Its contract, for every platform:
+/// * its wakes reach the app later on the main thread, and none after the player is dropped;
+/// * frames shared, not copied (`current_frame` hands the player's latest);
+/// * frames decoded only while `set_frames_wanted(true)`.
+pub trait MediaPlayer {
+    fn set_callbacks(&mut self, callbacks: MediaCallbacks);
+    fn state(&self) -> MediaState;
+    fn error(&self) -> String {
+        String::new()
+    }
+    fn play(&mut self);
+    fn pause(&mut self);
+    fn seek(&mut self, position: Duration);
+    fn position(&self) -> Duration;
+    /// Zero: unknown (a stream).
+    fn duration(&self) -> Duration;
+    /// 0..1
+    fn set_volume(&mut self, _volume: f32) {}
+    /// 1, 1.5, 2
+    fn set_rate(&mut self, _rate: f32) {}
+    fn rate(&self) -> f32 {
+        1.0
+    }
+    fn set_frames_wanted(&mut self, _wanted: bool) {}
+    /// The video's own pixels; empty: audio.
+    fn video_size(&self) -> Size {
+        Size::default()
+    }
+    fn current_frame(&self) -> Option<Arc<DecodedImage>> {
+        None
+    }
+}
+
+/// A file's card before anything plays: its length, whether it has a picture, the video's size
+/// and its poster (the first frame; none for audio).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct MediaInfo {
+    pub duration: Duration,
+    pub has_video: bool,
+    pub size: Size,
+    pub poster: Option<Arc<DecodedImage>>,
 }
