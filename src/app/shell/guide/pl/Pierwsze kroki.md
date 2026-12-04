@@ -24,7 +24,7 @@ Strona dnia powstaje dopiero przy pierwszej zmianie — samo zaglądanie niczego
 Gdy piszesz, pasek narzędzi leży tuż nad klawiaturą — w dzienniku i na każdej stronie, także gdy przewijasz. Ma wcięcia, przenoszenie bloków, zadanie, link `[[`, tag `#`, polecenia `/`, termin, przypomnienie, obraz, cofanie i ponawianie oraz **Więcej** (⋯) — menu bloku, np. z kopiowaniem odnośnika do niego; gdy przycisków jest więcej, niż mieści się na ekranie, przesuń pasek palcem w bok. Dolna nawigacja chowa się, gdy klawiatura jest otwarta; pasek boczny otwiera okrągły przycisk notatnika (jego pierwsza litera) w lewym górnym rogu, który jest tam zawsze.
 
 - **Ukryj klawiaturę** (ostatni przycisk paska) kończy pisanie: chowa klawiaturę i pasek, a dolna nawigacja wraca.
-- Gdy klawiaturę schowasz przyciskiem Wstecz albo klawiszem na samej klawiaturze, wraca dolna nawigacja (Dziennik, Strony, Szukaj…), a pasek zostaje tuż nad nią z wszystkimi narzędziami — dotknij tekstu, a klawiatura wróci. Przycisk nawigacji kończy pisanie i otwiera swój widok, a **+** na górnym pasku kończy pisanie i otwiera szybką notatkę.
+- Gdy klawiaturę schowasz przyciskiem Wstecz albo klawiszem na samej klawiaturze, wraca dolna nawigacja (Dziennik, Strony, Szukaj…), a pasek zostaje tuż nad nią z wszystkimi narzędziami — dotknij tekstu, a klawiatura wróci. Przycisk nawigacji kończy pisanie i otwiera swój widok.
 - W komórce tabeli pasek ma Cofnij, Ponów, **Następna komórka** i Ukryj klawiaturę; w źródle Markdown (Więcej → Tryb → Źródło) — `[[`, `#`, `/`, Cofnij, Ponów i Ukryj klawiaturę.
 - Okna wyświetlane od dołu (szybka notatka, przypomnienie, zmiana nazwy), podpowiedzi przy pisaniu i pola formularzy (np. w ustawieniach) też zawsze leżą nad klawiaturą.
 
@@ -34,7 +34,7 @@ Gdy piszesz, pasek narzędzi leży tuż nad klawiaturą — w dzienniku i na ka�
 - Skrót: wpisz w dowolnej notatce `[[Nazwa nowej strony]]` i kliknij link — strona powstanie.
 
 ## Szybka notatka
-**Ctrl+Shift+N** (na telefonie **+** na górnym pasku) otwiera jedno pole tekstowe. Wpisany tekst trafia na koniec dzisiejszego dziennika (z dokumentacji Brulion najpierw wraca do Twojego notatnika). Daty w nim stają się terminami i przypomnieniami: „zadzwonić do Ani jutro o 9”.
+**Ctrl+Shift+N** albo **Szybka notatka** w palecie poleceń (na telefonie: przytrzymaj ikonę Brulionu → **Szybka notatka** albo kafelek w Szybkich ustawieniach) otwiera jedno pole tekstowe. Wpisany tekst trafia na koniec dzisiejszego dziennika (z dokumentacji Brulion najpierw wraca do Twojego notatnika). Daty w nim stają się terminami i przypomnieniami: „zadzwonić do Ani jutro o 9”.
 
 ## Szukanie i przechodzenie
 - **Ctrl+O** albo pole **Szukaj lub wpisz polecenie…** na górnym pasku — szybkie przejście do strony po kilku literach nazwy. Ostatnia pozycja listy szuka wpisanych słów w treści wszystkich notatek, a znak `>` na początku przełącza na polecenia (jak paleta poleceń).
@@ -65,7 +65,7 @@ W *Ustawienia → Wygląd* dopasujesz Brulion do siebie — osobno na każdym ur
 - **Motyw** jasny, ciemny albo zgodny z systemem; **kolor akcentu** (koralowy — domyślny —, czerwony, niebieski, zielony, morski, fioletowy, grafitowy albo **Własny…** — dowolny kolor z siatki lub wpisany jako `#3b7dd8`). Akcent wyróżnia dzisiejszy dzień, bieżącą kartę i zaznaczenia; tam, gdzie wybrany kolor byłby nieczytelny, Brulion sam bierze jego jaśniejszy albo ciemniejszy odcień. Ostrzeżenia i usuwanie zostają czerwone, przypomnienia i alarmy bursztynowe.
 - **Jasne tło**: papier albo białe; **ciemne tło**: grafit (domyślne: warstwy szarości), atrament (ciepłe, węglowe warstwy z ciepłym tekstem), granat albo czerń (oszczędza baterię na ekranach OLED).
 - **Rozmiar tekstu**, **czcionka interfejsu** (wbudowana Inter albo dowolna zainstalowana) i **gęstość** — zwarta mieści więcej na ekranie komputera (na telefonie przyciski zostają duże).
-- **Układ**: które pozycje i sekcje pokazuje pasek boczny, w jakiej kolejności są Strony, Ulubione i Ostatnie, jakie pięć widoków ma dolna nawigacja na telefonie i czy górny pasek ma przycisk szybkiej notatki **+**. Ukryte widoki zostają w palecie poleceń i pod skrótami.
+- **Układ**: które pozycje i sekcje pokazuje pasek boczny, w jakiej kolejności są Strony, Ulubione i Ostatnie, i jakie pięć widoków ma dolna nawigacja na telefonie. Ukryte widoki zostają w palecie poleceń i pod skrótami.
 
 Czcionkę notatek (bezszeryfowa — Inter, domyślna —, szeryfowa — Literata — albo **Inna…**), czcionkę kodu (JetBrains Mono), rozmiar tekstu i **odstęp między wierszami** ustawisz w *Ustawienia → Edytor*. „Przywróć domyślny wygląd” wraca do kolorów i czcionek z początku. Brulion ma te trzy czcionki w sobie, więc notatki wyglądają tak samo na każdym urządzeniu. W przeglądarce nie ma wyboru czcionek — działają tylko wbudowane.
 

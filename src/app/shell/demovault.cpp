@@ -240,7 +240,7 @@ const auto kToday = uR"md(- Pierwszy dzień z [[Witaj w Brulionie|Brulionem]] #p
 - Przeczytane dziś: 40 stron „Lalki” — [[Książki 2026]]
 - Pomysł na obiad: [[Przepisy#Pierogi ruskie|pierogi ruskie]] #pomysł
   - albo żurek, jeśli będzie zakwas
-- Szybkie notatki z telefonu (przycisk „+”) trafiają właśnie tutaj.
+- Szybkie notatki (Ctrl+Shift+N, na telefonie skrót na ikonie Brulionu) trafiają właśnie tutaj.
 )md"_s;
 
 const auto kYesterday = uR"md(- [x] Kupić taśmę malarską ✅ {yesterday}
@@ -678,7 +678,7 @@ const auto kToday = uR"md(- My first day with [[Welcome to Brulion|Brulion]] #gu
 - Read today: 40 pages of “Middlemarch” — [[Books 2026]]
 - Dinner idea: [[Recipes#Pancakes|pancakes]] #idea
   - or tomato soup, if I get fresh basil
-- Quick notes from the phone (the “+” button) land right here.
+- Quick notes (Ctrl+Shift+N, on a phone the shortcut on Brulion's icon) land right here.
 )md"_s;
 
 const auto kYesterday = uR"md(- [x] Buy masking tape ✅ {yesterday}
@@ -1113,7 +1113,7 @@ const auto kToday = uR"md(- Mein erster Tag mit [[Willkommen bei Brulion|Brulion
 - Heute gelesen: 40 Seiten „Buddenbrooks“ — [[Bücher 2026]]
 - Idee fürs Abendessen: [[Rezepte#Kartoffelpuffer|Kartoffelpuffer]] #idee
   - oder Linsensuppe, wenn es frische Würstchen gibt
-- Schnellnotizen vom Handy (der „+“-Button) landen genau hier.
+- Schnellnotizen (Ctrl+Shift+N, auf dem Handy die Verknüpfung am Symbol von Brulion) landen genau hier.
 )md"_s;
 
 const auto kYesterday = uR"md(- [x] Malerkrepp kaufen ✅ {yesterday}

@@ -371,9 +371,6 @@ FocusScope {
                 TasksQuickAdd {
                     id: quickAddField
                     objectName: "tasksQuickAdd"
-                    // (A phone in the new look adds by the pill's "+": no field here, but one a route
-                    // filled stays — decision 3 of docs/REDESIGN.md "Decided with the author".)
-                    visible: !(Theme.newLook && Theme.compact && Theme.touchUi) || text !== ""
                     Layout.fillWidth: true
                     actions: planningActions
                     onSubmitted: (line, parsed) => {

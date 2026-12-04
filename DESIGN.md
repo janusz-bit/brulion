@@ -170,11 +170,6 @@ components:
     textColor: "{colors.ink-faint}"
     rounded: "{rounded.full}"
     height: "60px"
-  capture-button:
-    backgroundColor: "{colors.coral}"
-    textColor: "{colors.on-coral}"
-    rounded: "{rounded.full}"
-    size: "56px"
   status-bar:
     backgroundColor: "{colors.layer-0}"
     textColor: "{colors.ink-faint}"
@@ -218,7 +213,7 @@ dashboard of same-size cards; coral meaning "danger"; chrome stacked on chrome o
 - The live margin left of the text; on the phone the same margin, thinner.
 - Literata for reading, Inter for operating, JetBrains Mono for measuring.
 - Desktop: rail, tree, tabs, the note, the inspector, the status bar. Phone: the note full-bleed,
-  a floating pill with the capture button, the inspector as a drawer from the right edge.
+  a floating pill, the inspector as a drawer from the right edge.
 - An optional outline style **Linie** (from direction B): bullets as stations, indent guides as
   lines, the day plan as one line at true scale.
 
@@ -231,7 +226,7 @@ every role on cool paper.
 - **Night Coral** (`#ff7a66`; text on dark `#ff8a78`; on paper `#b8461c`, text `#a63f19`): today,
   the current view's rail item and tab, the margin rule (`#ff7a66` at 42 %), the edited block's dot
   and the caret, the one primary button of a view (dark ink `#1a0703` on it, 7.6:1; white on paper's
-  `#b8461c`, 5.3:1), the capture button, drop targets. Never a warning, never destructive.
+  `#b8461c`, 5.3:1), drop targets. Never a warning, never destructive.
 
 ### Secondary
 - **Alarm Amber** (`#f2b33d`; on paper `#8f5c00`): reminders and alarms only — their chips (amber
@@ -357,7 +352,8 @@ a heading than below it.
   (`GestureInsets`, `KeyboardInsets`); an app bar 56 px (title, the day picker, ⋮); the note
   full-bleed with a 20-px side margin and the margin rule 10 px from the edge; the **pill** floating
   12 px above the gesture inset and 12 px from the sides (60 px tall, four destinations, icons with
-  short names, the coral capture button 56 px attached at its end); content scrolls under the pill
+  short names; no capture button — the author dropped it on 2026-12-04, quick capture is in the
+  palette, the launcher's shortcuts and tiles); content scrolls under the pill
   with 88 px of room at its end. The inspector is a drawer from the right edge with a visible handle
   (8 × 40 px at mid-height); the views' list is the drawer from the left.
 - **Keyboard up (phone):** the pill hides, the editing toolbar docks on the keyboard, the composer
@@ -386,8 +382,8 @@ that moves over the content does.
 
 Soft but not toy-like: `Theme.radius*` keep their values — 4 inline boxes (code, highlights), 7
 rows and small controls, 10 buttons, fields and segmented controls, 14 the note's sheet, the
-inspector's cards and menus, 22 dialogs, 28 bottom sheets, capsules for chips, tags, the pill, the
-capture button and search fields. Icons: Lucide (`assets/icons`), one stroke (1.75 px at 18–20 px,
+inspector's cards and menus, 22 dialogs, 28 bottom sheets, capsules for chips, tags, the pill and
+search fields. Icons: Lucide (`assets/icons`), one stroke (1.75 px at 18–20 px,
 2 px at 16 px), `currentColor`, never emoji as icons (a note's own ⏰ 📅 ✅ are drawn as the
 chip's icon). Bullets 5-px dots; task boxes 17 px with a 5-px radius.
 
@@ -430,8 +426,7 @@ where it applies selected, error (Crimson text + icon under the field), empty.
 - **Tabs:** 36 px, the active tab Ground-coloured joined to the sheet, the others Layer 1 with ink
   muted; a coral dot for unsaved never — saving is automatic.
 - **Nav pill (phone):** Layer 2 capsule with Float shadow; items 48 px wide, icon + 11-px name, the
-  current one a Layer 4 capsule with ink; an agent badge (violet dot). The capture button attached
-  at its end: a 56-px coral circle with "+".
+  current one a Layer 4 capsule with ink; an agent badge (violet dot).
 - **Inspector:** the segmented control, then sections with sentence-case labels; **Dzień**: the week
   strip (numerals in meta, today coral), Zaległe (crimson), Dziś, Jutro, later days, then the next
   alarm card (amber icon, mono time and countdown) and the actions "Przypomnienie" (secondary) and
