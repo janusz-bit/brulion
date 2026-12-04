@@ -1800,7 +1800,8 @@ conversation (docs/EXTENSIONS.md "Chat partners"), or an AI agent of the user's 
   of the app (`notify::isMessage()`, its id `brulion-message:<path>`: one per conversation, a newer
   one replaces it; the desktop's has **Open** and OK, no Snooze; Android shows it as a timer's
   end, "OK" alone; the browser's while the page is open); a click opens the conversation
-  (`AppController::openNotification`: a conversation goes to the chat, not the editor). **Settings →
+  (`AppController::openNotification`: a conversation goes to the chat, not the editor; an agent's
+  thread of a project to Code mode's view, `{view: "code", path}`, as the question toast's Open does). **Settings →
   AI → Notify when the AI answers** (`aiChatNotifySetting`, `AppSettings.aiChatNotify`,
   key `ai/chatNotify`): **Always** (also while the app is in front, when no chat view shows the
   conversation), **In the background** (only while the app is not active, the default) or
@@ -2582,11 +2583,14 @@ Codex 2.8 and OpenCode 1.19 (the opt-in test `tst_shell_agents realAgent`,
   (`WorkspaceAgents::plainOutput()`). "Hide all" hides the line too.
 * **Tool calls in chat** (Settings → AI → AI agents, `chatToolCallsRow` /
   `chatToolCallsSetting`; `AppSettings.chatToolCalls`, key `ai/chatToolCalls`, this device's — T3
-  Code's setting): **Show all** (`all`, the default: the list open), **Hide finished**
-  (`hideFinished`: the list closed — a call shows while it runs and stays only if it failed; the
-  summary line still opens it) and **Hide all** (`hideAll`: no summary, only failed calls, and the
-  status line says only "Claude Code is working…" instead of the call's title). Questions, failures
-  and the plan always show.
+  Code's setting): **Folded** (`folded`, the default: one small line — the summary, "Ran 18
+  commands · edited 1 file · 1 step failed", or "Plan: 2 of 5 done" before the first call — with
+  no call, output or plan under it; a tap opens them, the status line under the conversation still
+  names the running call), **Show all** (`all`: the list open), **Hide finished** (`hideFinished`:
+  the list closed — a call shows while it runs and stays only if it failed; the summary line still
+  opens it) and **Hide all** (`hideAll`: no summary, only failed calls, and the status line says
+  only "Claude Code is working…" instead of the call's title). Questions always show; failures and
+  the plan too, except behind the folded line.
 * **Sessions after a restart**: the session's id is kept in the notebook's device state (LocalStore
   `acp/sessions`: {conversation → agent, session, how many messages it has seen}); the
   conversation's next turn after the app started again resumes it (`session/resume`, else

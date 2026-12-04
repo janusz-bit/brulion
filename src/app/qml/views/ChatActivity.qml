@@ -9,8 +9,9 @@ import Brulion
 // their list: the newest few (a tap on "N earlier" shows them all), each its title with an icon of
 // its state, and a command's output (a terminal) or a result under it: its last lines, plain
 // monospace text (it quotes files and programs). Closed, the calls that run and those that failed
-// stay. "Tool calls in chat" (AppSettings.chatToolCalls, `shown`): "all" — the list open —,
-// "hideFinished" — closed —, "hideAll" — no summary, only failed calls; the plan always shows. The
+// stay. "Tool calls in chat" (AppSettings.chatToolCalls, `shown`): "folded" — the default: the
+// summary line alone, the calls, their output and the plan behind it —, "all" — the list open —,
+// "hideFinished" — closed —, "hideAll" — no summary, only failed calls; the plan shows unless folded. The
 // turn's ChatTurn.tools / ChatTurn.plan. Once the turn answered (`finished`, its work log above the
 // answer — WorkspaceChats.workLog): one folded line "Worked for 25 s · Ran 2 commands" that opens
 // the plan and the calls as they ended.
@@ -28,8 +29,11 @@ Rectangle {
     /// opens one (fileActivated: its path relative to the folder).
     property string filesFolder
     signal fileActivated(string path)
-    /// AppSettings.chatToolCalls: "all" | "hideFinished" | "hideAll".
+    /// AppSettings.chatToolCalls: "folded" | "all" | "hideFinished" | "hideAll".
     property string shown: AppSettings.chatToolCalls
+    /// "Folded": one small line until it is opened — no call, output or plan under it (a failure
+    /// is counted in the line).
+    readonly property bool folded: card.shown === "folded"
     /// The list of calls is open (else only the running and the failed ones); a tap on the summary.
     property bool listOpen: card.shown === "all" && !card.finished
     /// Every call is shown (else the newest `maxShown`).
@@ -39,15 +43,27 @@ Rectangle {
     readonly property int failedCount: card.countFailed()
     /// The calls in words ("" none); a finished turn's with how long it worked.
     readonly property string calls: card.tools.length > 0 ? Workspace.chats.toolSummary(card.tools) : ""
-    readonly property string summary: !card.finished ? card.calls
+    readonly property string summary: card.calls === "" && card.seconds < 0 && card.plan.length > 0 ? card.planText()
+                                      : !card.finished ? card.calls
                                       : card.seconds >= 0 ? (card.calls !== "" ? qsTr("Worked for %1 · %2").arg(card.durationText(card.seconds)).arg(card.calls)
                                                                                : qsTr("Worked for %1").arg(card.durationText(card.seconds)))
                                       : card.calls
-    readonly property bool summaryShown: (card.tools.length > 0 || (card.finished && card.plan.length > 0)) && card.shown !== "hideAll"
-    /// The plan shows: always while the turn runs, once it ended only with its list open.
-    readonly property bool planShown: card.plan.length > 0 && (!card.finished || card.listOpen)
+    readonly property bool summaryShown: (card.tools.length > 0 || ((card.finished || card.folded) && card.plan.length > 0)) && card.shown !== "hideAll"
+    /// The plan shows: while the turn runs (folded: only with its list open), once it ended only
+    /// with its list open.
+    readonly property bool planShown: card.plan.length > 0 && ((!card.finished && !card.folded) || card.listOpen)
 
-    visible: card.planShown || card.summaryShown || card.failedCount > 0
+    /// "Plan: 2 of 5 done" — the summary of a turn with a plan and no calls yet.
+    function planText(): string {
+        let done = 0
+        for (let i = 0; i < card.plan.length; ++i) {
+            if (AppController.routeText(card.plan[i], "status") === "completed")
+                ++done
+        }
+        return qsTr("Plan: %1 of %2 done").arg(done).arg(card.plan.length)
+    }
+
+    visible: card.planShown || card.summaryShown || (card.failedCount > 0 && !card.folded)
 
     /// "25 s", "4 min 5 s", "1 h 2 min".
     function durationText(total: int): string {
@@ -83,6 +99,8 @@ Rectangle {
     }
     /// The call `index` (its `status`) is shown.
     function callShown(status: string, index: int): bool {
+        if (card.folded && !card.listOpen)
+            return false
         if (status === "failed")
             return true
         if (card.shown === "hideAll")

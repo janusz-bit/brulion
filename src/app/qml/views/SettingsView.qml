@@ -4289,7 +4289,7 @@ Item {
                 objectName: "acpAgentsSettings"
                 visible: AppSettings.acpAvailable
                 heading: qsTr("AI agents")
-                readonly property list<var> toolCallChoices: [{ value: "all", text: qsTr("Show all") }, { value: "hideFinished", text: qsTr("Hide finished") }, { value: "hideAll", text: qsTr("Hide all") }]
+                readonly property list<var> toolCallChoices: [{ value: "folded", text: qsTr("Folded") }, { value: "all", text: qsTr("Show all") }, { value: "hideFinished", text: qsTr("Hide finished") }, { value: "hideAll", text: qsTr("Hide all") }]
 
                 // A brulion://pair link (the QR code of acp pair, opened by the camera): the pairing
                 // dialog filled in, once — the user pairs.
@@ -4390,7 +4390,7 @@ Item {
                 ShellSettingRow {
                     objectName: "chatToolCallsRow"
                     title: qsTr("Tool calls in chat")
-                    description: qsTr("What an agent reads, runs and changes, under its answer. Hide finished keeps the failed ones; questions, failures and its plan always show.")
+                    description: qsTr("What an agent reads, runs and changes, under its answer. Folded is one line that opens on a tap; Hide finished keeps the failed ones.")
                     BSegmented {
                         objectName: "chatToolCallsSetting"
                         accessibleName: qsTr("Tool calls in chat")

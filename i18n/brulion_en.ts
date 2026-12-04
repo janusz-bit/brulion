@@ -372,7 +372,7 @@
 <context>
     <name>ChatActivity</name>
     <message numerus="yes">
-        <location filename="../src/app/qml/views/ChatActivity.qml" line="182"/>
+        <location filename="../src/app/qml/views/ChatActivity.qml" line="200"/>
         <source>%n earlier step(s)</source>
         <translation>
             <numerusform>%n earlier step</numerusform>
@@ -2220,7 +2220,7 @@
     <name>ShellShareDialog</name>
     <message numerus="yes">
         <location filename="../src/app/qml/shell/ShellShareDialog.qml" line="35"/>
-        <location filename="../src/app/shell/shellselftest.cpp" line="10263"/>
+        <location filename="../src/app/shell/shellselftest.cpp" line="10287"/>
         <source>%n file(s) to save in the notebook</source>
         <translation>
             <numerusform>%n file to save in the notebook</numerusform>

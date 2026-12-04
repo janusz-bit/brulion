@@ -174,7 +174,7 @@ constexpr std::array kLineSpacingChoices{u"normal", u"compact", u"relaxed"};
 constexpr std::array kSpellLanguageChoices{u"auto", u"pl", u"en", u"pl,en", u"en,pl"};
 constexpr std::array kWebPictureExportChoices{u"link", u"include"};
 constexpr std::array kTrayClickChoices{u"calendar", u"window"};
-constexpr std::array kChatToolCallsChoices{u"all", u"hideFinished", u"hideAll"};
+constexpr std::array kChatToolCallsChoices{u"folded", u"all", u"hideFinished", u"hideAll"};
 
 QString cleanPath(const QString &path)
 {

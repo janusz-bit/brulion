@@ -1619,20 +1619,22 @@ private Q_SLOTS:
     {
         QTest::addColumn<QString>("stored");
         QTest::addColumn<QString>("expected");
+        QTest::newRow("folded") << u"folded"_s << u"folded"_s;
         QTest::newRow("all") << u"all"_s << u"all"_s;
         QTest::newRow("hide finished") << u"hideFinished"_s << u"hideFinished"_s;
         QTest::newRow("hide all") << u"hideAll"_s << u"hideAll"_s;
-        QTest::newRow("po polsku") << u"ukryj"_s << u"all"_s;
-        QTest::newRow("small letters") << u"hidefinished"_s << u"all"_s;
-        QTest::newRow("empty") << QString() << u"all"_s;
-        QTest::newRow("spaces") << u" hideAll "_s << u"all"_s;
-        QTest::newRow("zażółć") << u"zażółć"_s << u"all"_s;
+        QTest::newRow("po polsku") << u"zwinięte"_s << u"folded"_s;
+        QTest::newRow("small letters") << u"hidefinished"_s << u"folded"_s;
+        QTest::newRow("capital") << u"Folded"_s << u"folded"_s;
+        QTest::newRow("empty") << QString() << u"folded"_s;
+        QTest::newRow("spaces") << u" hideAll "_s << u"folded"_s;
+        QTest::newRow("zażółć") << u"zażółć"_s << u"folded"_s;
     }
 
     void chatToolCalls()
     {
         // "Tool calls in chat" (docs/UI.md "AI agents (ACP)"): a value in the file — another
-        // version's, a hand edit — reads as a valid one, the default "all".
+        // version's, a hand edit — reads as a valid one, the default "folded" (one line).
         QFETCH(QString, stored);
         QFETCH(QString, expected);
         const QString file = nextFile();
@@ -1648,13 +1650,13 @@ private Q_SLOTS:
         const QString set = nextFile();
         {
             AppSettings s(set, m_tmp.path());
-            QCOMPARE(s.chatToolCalls(), u"all"_s);
+            QCOMPARE(s.chatToolCalls(), u"folded"_s);
             QSignalSpy changed(&s, &AppSettings::chatToolCallsChanged);
             s.setChatToolCalls(stored);
             QCOMPARE(s.chatToolCalls(), expected);
-            QCOMPARE(changed.size(), expected == u"all" ? 0 : 1);
+            QCOMPARE(changed.size(), expected == u"folded" ? 0 : 1);
             s.setChatToolCalls(expected);
-            QCOMPARE(changed.size(), expected == u"all" ? 0 : 1);
+            QCOMPARE(changed.size(), expected == u"folded" ? 0 : 1);
         }
         AppSettings again(set, m_tmp.path());
         QCOMPARE(again.chatToolCalls(), expected);

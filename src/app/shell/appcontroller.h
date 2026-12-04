@@ -900,6 +900,9 @@ private:
     void onFolderRenamed(const QString &oldPath, const QString &newPath);
     void onPathRemoved(const QString &path);
     void applyPendingNotification();
+    /// Where conversation `path` is shown: a thread of a project in Code mode's view (docs/CODE.md),
+    /// any other conversation in the AI chat.
+    QVariantMap conversationRoute(const QString &path) const;
     /// The share dialog for the waiting share, once a user notebook is ready (appshare.cpp).
     void applyPendingShare();
     /// Forget the waiting share and remove its copies (inside shareInboxPath() only).
