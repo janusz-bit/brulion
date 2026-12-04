@@ -36,11 +36,22 @@ using namespace Qt::StringLiterals;
 
 static double measure(const std::function<void()> &f)
 {
+    // The batch size from doubling runs of at least 10 ms (an even count: the typing rows
+    // alternate two bodies, one of which changes nothing).
     QElapsedTimer t;
-    t.start();
-    f();
-    const qint64 once = std::max<qint64>(1, t.nsecsElapsed());
-    const qint64 perBatch = std::max<qint64>(1, 100'000'000 / once);
+    qint64 n = 2;
+    qint64 perBatch = 2;
+    for (;;) {
+        t.start();
+        for (qint64 k = 0; k < n; ++k)
+            f();
+        const qint64 took = t.nsecsElapsed();
+        if (took >= 10'000'000) {
+            perBatch = ((std::max<qint64>(2, n * 100'000'000 / took)) + 1) & ~qint64(1);
+            break;
+        }
+        n *= 2;
+    }
     std::vector<double> samples;
     for (int b = 0; b < 7; ++b) {
         t.restart();
@@ -54,7 +65,11 @@ static double measure(const std::function<void()> &f)
 
 static bool wanted(const QString &name, const QString &filter) { return name.contains(filter); }
 
-static void row(const QString &name, double ns) { std::printf("%s\t%.0f\n", qPrintable(name), ns); }
+static void row(const QString &name, double ns)
+{
+    std::printf("%s\t%.0f\n", qPrintable(name), ns);
+    std::fflush(stdout);
+}
 
 static QString typicalNote(int kb)
 {

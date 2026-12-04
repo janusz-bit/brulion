@@ -617,21 +617,31 @@ fn rows() -> Vec<(String, String)> {
     rows
 }
 
-/// Nanoseconds per call of `f`: the median of seven batches of about 100 ms each.
+/// Nanoseconds per call of `f`: the median of seven batches of about 100 ms each. The batch size
+/// comes from timing doubling runs of at least 10 ms (an even count: the typing rows alternate
+/// two bodies, one of which changes nothing).
 fn measure(mut f: impl FnMut()) -> f64 {
-    let once = {
+    let mut n: u64 = 2;
+    let per_batch = loop {
         let t = Instant::now();
-        f();
-        t.elapsed()
+        for _ in 0..n {
+            f();
+        }
+        let took = t.elapsed();
+        if took >= Duration::from_millis(10) {
+            let k =
+                (n as u128 * Duration::from_millis(100).as_nanos() / took.as_nanos().max(1)) as u64;
+            break (k.max(2) + 1) & !1;
+        }
+        n *= 2;
     };
-    let per_batch = (Duration::from_millis(100).as_nanos() / once.as_nanos().max(1)).max(1) as u32;
     let mut samples: Vec<f64> = Vec::new();
     for _ in 0..7 {
         let t = Instant::now();
         for _ in 0..per_batch {
             f();
         }
-        samples.push(t.elapsed().as_nanos() as f64 / f64::from(per_batch));
+        samples.push(t.elapsed().as_nanos() as f64 / per_batch as f64);
     }
     samples.sort_by(f64::total_cmp);
     samples[samples.len() / 2]

@@ -341,6 +341,54 @@ The terminal's throughput, C++ -O2 against Rust's release profile on the same wo
 | full-screen redraws | 10.0 | 113.6 | 78.1 | 88 | 128 | 0.69 |
 | plain ASCII log | 10.0 | 149.0 | 76.9 | 67 | 130 | 0.52 |
 
+The Markdown module, C++ -O2 against Rust's release profile on `tests/bench/bench_markdown.cpp`'s
+rows and `benchdata.h`'s inputs (byte-identical: the digests are compared): parse_note, BlockDocument
+(load; typing: `setBody` alternating a block's body with a longer one, the short and the long way, and
+a keystroke as PageController handles it — setBody, the whole text, the frontmatter's mode key) and
+the InlineRenderer (`scripts/markdown-bench.py`, medians of 5 rounds alternating the two, each row
+the median of seven ~100 ms batches; 2026-12-04 on the x86_64 desktop shared with other sessions,
+load 13–31). Phase 2's gate ("typing no slower") holds for the crate itself; the facade's cost
+(offsets, the C++ structures from one flat buffer) comes on top and is measured when it lands.
+
+| Row | C++ -O2 µs | Rust release µs | Rust / C++ |
+|---|---|---|---|
+| parse document 1 KB | 63.6 | 22.0 | 0.35 |
+| parse document 5 KB | 297.1 | 87.9 | 0.30 |
+| parse document 20 KB | 1092.9 | 383.3 | 0.35 |
+| parse document 50 KB | 2461.3 | 681.7 | 0.28 |
+| parse document 1 MB | 47055.5 | 22246.6 | 0.47 |
+| parse journal outline 200 blocks | 904.6 | 394.1 | 0.44 |
+| parse outline 5000 blocks | 18542.2 | 7335.0 | 0.40 |
+| parse inline html x2000 | 269.3 | 140.3 | 0.52 |
+| parse inline html x5000 | 727.9 | 342.2 | 0.47 |
+| parse inline html x20000 | 2841.0 | 1337.7 | 0.47 |
+| parse flat list 1000 items | 2159.2 | 609.6 | 0.28 |
+| parse flat list 5000 items | 9518.4 | 2571.7 | 0.27 |
+| parse flat list 20000 items | 41286.9 | 10883.2 | 0.26 |
+| parse flat list 50000 items | 80472.3 | 33157.5 | 0.41 |
+| parse links+tags 1000 lines | 2761.6 | 1370.3 | 0.50 |
+| parse links+tags 5000 lines | 24054.8 | 5804.4 | 0.24 |
+| parse links+tags 20000 lines | 99138.4 | 25277.6 | 0.25 |
+| parse one paragraph 1000 links | 965.8 | 282.2 | 0.29 |
+| parse one paragraph 5000 links | 4828.0 | 1426.1 | 0.30 |
+| parse one paragraph 5000 '<' | 325.0 | 101.6 | 0.31 |
+| parse one paragraph 20000 '<' | 997.9 | 512.8 | 0.51 |
+| blockdoc load outline 500 blocks | 3792.5 | 1769.1 | 0.47 |
+| blockdoc 500 blocks setBody | 5.4 | 1.9 | 0.36 |
+| blockdoc 500 blocks setBody the long way | 76.9 | 67.4 | 0.88 |
+| blockdoc 500 blocks keystroke | 21.2 | 5.1 | 0.24 |
+| blockdoc load outline 5000 blocks | 39702.1 | 10863.2 | 0.27 |
+| blockdoc 5000 blocks setBody | 9.0 | 2.2 | 0.25 |
+| blockdoc 5000 blocks setBody the long way | 921.5 | 665.1 | 0.72 |
+| blockdoc 5000 blocks keystroke | 235.1 | 63.2 | 0.27 |
+| renderBlock plain sentence | 2.2 | 0.7 | 0.29 |
+| renderBlock link + tag + bold | 16.4 | 4.5 | 0.27 |
+| renderBlock task with dates | 15.4 | 5.1 | 0.33 |
+| renderBlock journal link + url + code | 14.8 | 3.7 | 0.25 |
+| renderBlock paragraph 2 KB, 20 links | 161.8 | 69.5 | 0.43 |
+| renderPage 200 blocks | 1511.6 | 724.7 | 0.48 |
+| renderPage 5000 blocks | 36184.1 | 11747.8 | 0.32 |
+
 ## Rules while the move runs
 
 These go into CLAUDE.md when Phase 0 lands:
