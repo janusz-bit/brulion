@@ -269,3 +269,31 @@ impl Fixture {
         self.fs.set_stamps(Stamps::Coarse);
     }
 }
+
+impl Fixture {
+    /// The host's timers: fires the batch timer when the vault started it since the last call
+    /// (QTRY_* waits for the event loop in the C++ tests). True when it fired.
+    pub fn fire_batch(&mut self) -> bool {
+        self.pump();
+        let mut armed = false;
+        for e in &self.events {
+            match e {
+                VaultEvent::StartTimer {
+                    timer: brulion_vault::Timer::Batch,
+                    ..
+                } => armed = true,
+                VaultEvent::StopTimer {
+                    timer: brulion_vault::Timer::Batch,
+                } => armed = false,
+                _ => {}
+            }
+        }
+        // (Only timer events since the last firing count: drop them.)
+        self.events.retain(|e| !matches!(e, VaultEvent::StartTimer { .. } | VaultEvent::StopTimer { .. }));
+        if armed {
+            self.v().on_timer(brulion_vault::Timer::Batch);
+            self.pump();
+        }
+        armed
+    }
+}
