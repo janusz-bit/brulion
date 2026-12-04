@@ -38,6 +38,7 @@ brulion-crypto = { path = "crates/brulion-crypto" }
 brulion-encryption = { path = "crates/brulion-encryption" }
 brulion-diagram = { path = "crates/brulion-diagram" }
 brulion-chart = { path = "crates/brulion-chart" }
+brulion-media = { path = "crates/brulion-media" }
 flate2 = "1"
 fancy-regex = "0.21"
 jiff = { version = "1.1", default-features = false, features = ["std", "alloc", "tz-system", "tzdb-zoneinfo", "tzdb-bundle-platform"] }

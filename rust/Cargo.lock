@@ -864,6 +864,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "brulion-media"
+version = "0.36.8"
+dependencies = [
+ "brulion-markdown",
+ "brulion-qt",
+ "brulion-util",
+ "flate2",
+ "jiff",
+ "proptest",
+ "sha2",
+ "unicode-general-category",
+]
+
+[[package]]
 name = "brulion-periodic"
 version = "0.36.8"
 dependencies = [
