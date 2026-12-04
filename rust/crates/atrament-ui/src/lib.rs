@@ -12,6 +12,7 @@
 #![allow(clippy::type_complexity)]
 
 pub mod accessibility;
+pub mod accesskit_bridge;
 mod app;
 mod div;
 pub mod edgescroll;

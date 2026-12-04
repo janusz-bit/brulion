@@ -58,7 +58,8 @@ harfrust = "0.16"
 read-fonts = "0.47"
 wgpu = "30"
 pollster = "0.4"
-accesskit = "0.24"
+accesskit = "0.25"
+accesskit_winit = "0.34"
 winit = "0.30"
 
 [workspace.lints.rust]

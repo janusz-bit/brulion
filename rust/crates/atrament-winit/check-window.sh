@@ -1,11 +1,12 @@
 #!/usr/bin/env bash
 # The gallery's window on X11 (Xvfb) and Wayland (weston's headless backend), never on the screen
-# of whoever runs it: examples/gallery.rs --check opens the window, presents a frame through wgpu
+# of whoever runs it: examples/<example>.rs --check (the gallery by default) opens the window through the host, presents a frame through wgpu
 # on its surface, draws the frame again offscreen and with the CPU renderer and compares them.
-# lavapipe by default (VK_ICD_FILENAMES); run from anywhere: rust/crates/atrament-ui/check-window.sh
+# lavapipe by default (VK_ICD_FILENAMES); run from anywhere: rust/crates/atrament-winit/check-window.sh [example]
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 cd "$here/../.."
+example=${1:-gallery}
 out() { nix build "nixpkgs#$1^out" --no-link --print-out-paths 2>/dev/null | head -1; }
 libs=""
 for p in libx11 libxcursor libxrandr libxi libxcb libxkbcommon vulkan-loader wayland; do
@@ -14,8 +15,8 @@ done
 export LD_LIBRARY_PATH="${libs#:}"
 export VK_ICD_FILENAMES=${VK_ICD_FILENAMES:-/run/opengl-driver/share/vulkan/icd.d/lvp_icd.x86_64.json}
 unset WAYLAND_DISPLAY DISPLAY
-nix shell nixpkgs#cargo nixpkgs#rustc -c cargo build -q -p atrament-ui --example gallery
-gallery=$PWD/target/debug/examples/gallery
+nix shell nixpkgs#cargo nixpkgs#rustc -c cargo build -q -p atrament-winit --example "$example"
+gallery=$PWD/target/debug/examples/$example
 
 echo "X11 (Xvfb):"
 PATH="$(out xorg-server)/bin:$(out xauth)/bin:$PATH" \
