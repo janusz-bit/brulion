@@ -152,7 +152,7 @@ pub fn read_for_viewer(fs: &dyn ViewerFs, path: &str, max_bytes: i64) -> ViewerF
     } else {
         Sha1::digest(&bytes).to_vec()
     };
-    out.text = qchar::from_utf8(&bytes);
+    out.text = brulion_qt::from_utf8(&bytes);
     out
 }
 
@@ -170,24 +170,20 @@ pub fn looks_binary(head: &[u8]) -> bool {
     control * 10 > start.len()
 }
 
-fn lower(s: &str) -> String {
-    s.chars().flat_map(char::to_lowercase).collect()
-}
-
 /// A picture the viewer shows as one (by the extension): png, jpg, jpeg, gif, webp, bmp, svg,
 /// ico.
 pub fn is_picture_name(name: &str) -> bool {
     match name.rfind('.') {
         None => false,
         Some(dot) => ["png", "jpg", "jpeg", "gif", "webp", "bmp", "svg", "ico"]
-            .contains(&lower(&name[dot + 1..]).as_str()),
+            .contains(&brulion_util::unicode::to_lower(&name[dot + 1..]).as_str()),
     }
 }
 
 /// The separator a table file is shown with: a tab for ".tsv"; for ".csv" the one of ",", ";"
 /// and tab `first_line` has most of outside quotes ("," when none); `None` for any other file.
 pub fn table_separator(path: &str, first_line: &str) -> Option<char> {
-    let name = lower(&path[path.rfind('/').map_or(0, |s| s + 1)..]);
+    let name = brulion_util::unicode::to_lower(&path[path.rfind('/').map_or(0, |s| s + 1)..]);
     if name.ends_with(".tsv") {
         return Some('\t');
     }
@@ -220,7 +216,7 @@ pub fn table_separator(path: &str, first_line: &str) -> Option<char> {
 /// "json", "dockerfile", …; "" unknown).
 pub fn language_for_path(path: &str) -> &'static str {
     let name = &path[path.rfind('/').map_or(0, |s| s + 1)..];
-    let lower = lower(name);
+    let lower = brulion_util::unicode::to_lower(name);
     const NAMES: [(&str, &str); 18] = [
         ("dockerfile", "dockerfile"),
         ("containerfile", "dockerfile"),
@@ -472,7 +468,7 @@ pub fn parse_file_link(link: &str) -> Option<FileLink> {
                 return None;
             }
         }
-        s = brulion_qurl::from_percent_encoding(&s);
+        s = brulion_qt::percent_decoded(&s);
     }
     let mut su = units(&s);
     if let Some(hash) = su.iter().rposition(|&c| c == u16::from(b'#')) {
@@ -509,7 +505,7 @@ pub fn parse_file_link(link: &str) -> Option<FileLink> {
     Some(out)
 }
 
-use brulion_qurl::clean_path;
+use brulion_qt::clean_path;
 
 /// `path` — absolute, or relative to `folder` (an absolute folder: no current directory here) —
 /// as a "/"-separated path relative to `folder` when it is inside it; "" otherwise, and for the
@@ -774,9 +770,9 @@ pub fn dropped_files(folder: &str, paths: &[&str]) -> Dropped {
         }
         // QFileInfo::suffix(): after the last '.' of the file name.
         let name = path.rsplit('/').next().unwrap_or(path);
-        let suffix = name
-            .rfind('.')
-            .map_or(String::new(), |d| lower(&name[d + 1..]));
+        let suffix = name.rfind('.').map_or(String::new(), |d| {
+            brulion_util::unicode::to_lower(&name[d + 1..])
+        });
         if ["png", "jpg", "jpeg", "gif", "webp", "bmp", "svg"].contains(&suffix.as_str()) {
             if !out.pictures.iter().any(|p| p == path) {
                 out.pictures.push(path.to_owned());

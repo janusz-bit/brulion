@@ -4,6 +4,8 @@
 //! `a/src/x.h` of a diff. The view looks for them only in the line under the pointer while Ctrl is
 //! held, and opens a path only once [`resolve_path`] found the file. Positions are byte offsets.
 
+/// `QDir::cleanPath` (`brulion-qt`'s; this module had a simpler copy that lost a ".." above the root).
+pub use brulion_qt::clean_path;
 use unicode_properties::{GeneralCategoryGroup, UnicodeGeneralCategory};
 
 /// What a link is.
@@ -271,33 +273,6 @@ pub fn link_at(links: &[TextLink], index: usize) -> Option<usize> {
     links
         .iter()
         .position(|l| index >= l.start && index < l.start + l.length)
-}
-
-/// `path` with "." and ".." resolved and no doubled separators (as QDir::cleanPath).
-pub fn clean_path(path: &str) -> String {
-    let absolute = path.starts_with('/');
-    let mut parts: Vec<&str> = Vec::new();
-    for part in path.split('/') {
-        match part {
-            "" | "." => {}
-            ".." => {
-                if parts.last().is_some_and(|p| *p != "..") {
-                    parts.pop();
-                } else if !absolute {
-                    parts.push("..");
-                }
-            }
-            p => parts.push(p),
-        }
-    }
-    let joined = parts.join("/");
-    if absolute {
-        format!("/{joined}")
-    } else if joined.is_empty() {
-        ".".into()
-    } else {
-        joined
-    }
 }
 
 /// An absolute path: "/…" and, on Windows, "C:/…" or "C:\…".

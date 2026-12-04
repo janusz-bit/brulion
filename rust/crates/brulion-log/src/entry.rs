@@ -292,13 +292,13 @@ pub fn format_repeat_line(entry: &Entry, zone: &TimeZone) -> String {
     )
 }
 
-/// `"(previous message repeated 36 more times)"` → 36 (`QString::toInt`: white space around and
-/// a sign allowed; positive only).
+/// `"(previous message repeated 36 more times)"` → 36 (`QString::toInt`: ASCII white space around
+/// and a sign allowed; positive only).
 fn repeat_count(message: &str) -> Option<i32> {
     let n = message
         .strip_prefix("(previous message repeated ")?
         .strip_suffix(" more times)")?;
-    crate::qt::to_int(n).filter(|&n| n > 0)
+    brulion_qt::string_to_i32(n).filter(|&n| n > 0)
 }
 
 /// File text back into entries (seq 0). Never fails: a line that does not start with a

@@ -1,0 +1,15 @@
+[package]
+name = "brulion-qxml"
+description = "XML as Qt 6's QXmlStreamReader reads it and QXmlStreamWriter writes it (a port of Qt's parser with its LALR tables)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+brulion-qt = { workspace = true }
+brulion-util = { workspace = true }
+
+[lints]
+workspace = true

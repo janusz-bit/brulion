@@ -260,7 +260,9 @@ pub(crate) struct Embed {
 }
 
 pub(crate) fn is_picture_name(name: &str) -> bool {
-    use crate::qt::{ends_with_ci, starts_with_ci};
+    use brulion_qt::{
+        ends_with_ignoring_case as ends_with_ci, starts_with_ignoring_case as starts_with_ci,
+    };
     if name.is_empty() || name.contains("://") || starts_with_ci(name, "data:") {
         return false;
     }

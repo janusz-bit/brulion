@@ -164,7 +164,8 @@ pub fn case_fold_char(c: char) -> char {
         '\u{1C86}' => '\u{044A}',
         '\u{1C87}' => '\u{0463}',
         '\u{1C88}' => '\u{A64B}',
-        // Cherokee folds to its capital letters.
+        // Cherokee folds to its capital letters (which stay: their lower case is no folding).
+        '\u{13A0}'..='\u{13F5}' => c,
         '\u{13F8}'..='\u{13FD}' => char::from_u32(c as u32 - 8).unwrap_or(c),
         '\u{AB70}'..='\u{ABBF}' => char::from_u32(c as u32 - 0xAB70 + 0x13A0).unwrap_or(c),
         _ => {
@@ -291,6 +292,9 @@ mod tests {
         assert_eq!(case_fold("ς"), "σ");
         assert_eq!(case_fold("ŻÓŁW"), "żółw");
         assert_eq!(case_fold("\u{13F8}\u{AB70}"), "\u{13F0}\u{13A0}");
+        // (Checked against Qt 6.12: Ꭰ and ꭰ compare equal ignoring case, both fold to Ꭰ.)
+        assert_eq!(case_fold("\u{13A0}\u{13F5}"), "\u{13A0}\u{13F5}");
+        assert!(eq_ignore_case("\u{13A0}", "\u{AB70}"));
     }
 
     #[test]

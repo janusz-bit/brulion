@@ -16,10 +16,10 @@ use brulion_drawing::geom::{Point, Rect};
 use brulion_drawing::geometry::{self, *};
 use brulion_drawing::merge::{MergeBase, merge, merge_base};
 use brulion_drawing::palette::dark_color;
-use brulion_drawing::qjson::{array_eq, object_eq, value_eq};
 use brulion_drawing::svgwrite::{SvgOptions, picture_rect, to_svg};
 use brulion_drawing::*;
 use brulion_qtjson::{Object, Value};
+use brulion_qtjson::{array_eq, object_eq, value_eq};
 
 // ---- helpers (the C++ file's) ----
 

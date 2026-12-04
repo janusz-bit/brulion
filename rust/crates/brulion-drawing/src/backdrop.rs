@@ -12,7 +12,7 @@ use crate::edit::{EditStamp, random_of};
 use crate::excalidraw::element_json;
 use crate::geom::{Point, Rect, Size};
 use crate::model::*;
-use crate::qjson::{num, to_object};
+use brulion_qtjson::qt_double;
 
 /// The key of the marker in the element's customData.
 pub const BACKDROP_KEY: &str = "brulionBackdrop";
@@ -111,7 +111,7 @@ pub fn backdrop_index(d: &Drawing) -> Option<usize> {
 /// The backdrop's source (`None`: no backdrop).
 pub fn backdrop_source(d: &Drawing) -> Option<BackdropSource> {
     backdrop_index(d)?;
-    let marker = to_object(marker_of(&d.strokes[0]));
+    let marker = marker_of(&d.strokes[0]).to_object();
     Some(BackdropSource {
         path: safe_path(&marker.value("path").to_qstring()),
         page: safe_page(marker.value("page")),
@@ -171,8 +171,8 @@ pub fn set_backdrop(
     file.insert("mimeType", image.mime_type.as_str());
     file.insert("id", file_id.as_str());
     file.insert("dataURL", data_url(image));
-    file.insert("created", num(stamp.now as f64));
-    file.insert("lastRetrieved", num(stamp.now as f64));
+    file.insert("created", qt_double(stamp.now as f64));
+    file.insert("lastRetrieved", qt_double(stamp.now as f64));
     d.files.insert(file_id.as_str(), file);
     if backdrop_index(d) == Some(0) {
         let e = &mut d.strokes[0];
@@ -189,7 +189,7 @@ pub fn set_backdrop(
         };
         e.version_nonce = random_of(stamp);
         e.updated = stamp.now;
-        let mut custom = to_object(e.element.value("customData"));
+        let mut custom = e.element.value("customData").to_object();
         custom.insert(BACKDROP_KEY, marker_json(source));
         e.element.insert("customData", custom);
         e.element.insert("crop", Value::Null);

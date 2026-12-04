@@ -1,0 +1,17 @@
+[package]
+name = "brulion-qt"
+description = "Qt's value-type behaviours the Rust ports share: QString/QByteArray conversions and numbers, base64, percent-encoding, QDir::cleanPath, QHostAddress, QPointF/QRectF geometry"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+brulion-util = { workspace = true }
+
+[dev-dependencies]
+proptest = { workspace = true }
+
+[lints]
+workspace = true

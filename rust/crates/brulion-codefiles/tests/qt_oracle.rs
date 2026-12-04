@@ -29,16 +29,7 @@ fn b(v: bool) -> &'static str {
     if v { "1" } else { "0" }
 }
 
-/// `QString::fromUtf8()`: a leading byte order mark dropped, one U+FFFD per bad byte.
-fn from_utf8(bytes: &[u8]) -> String {
-    let bytes = bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(bytes);
-    let mut out = String::new();
-    for chunk in bytes.utf8_chunks() {
-        out.push_str(chunk.valid());
-        out.extend(std::iter::repeat_n('\u{fffd}', chunk.invalid().len()));
-    }
-    out
-}
+use brulion_qt::from_utf8;
 
 /// `QString::toInt()` of the corpus's numbers.
 fn int(s: &str) -> i64 {

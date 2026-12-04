@@ -9,11 +9,11 @@ use std::time::Instant;
 
 use brulion_drawing::excalidraw::*;
 use brulion_drawing::palette::*;
-use brulion_drawing::qjson::{array_eq, object_eq, value_eq};
 use brulion_drawing::svgwrite::*;
 use brulion_drawing::xml::dark_svg;
 use brulion_drawing::*;
 use brulion_qtjson::{Object, Value};
+use brulion_qtjson::{array_eq, object_eq, value_eq};
 use rand::{Rng, SeedableRng};
 
 // ---- helpers (the C++ test's anonymous namespace) ----

@@ -50,6 +50,10 @@
 //! * `QJsonDocument` is read by `brulion-qtjson`; `QJsonValue::toInt()` takes an integral number
 //!   in range only.
 //!
+//! These Qt behaviours are the shared crates' (`brulion-qt`: `fromUtf8`, the number readers,
+//! case-insensitive comparisons, percent-encoding, `QDir::cleanPath`, `parseIp4`; `brulion-util`:
+//! `toLower`, UTF-16 lengths): this crate keeps no copy of its own.
+//!
 //! # Differences
 //!
 //! * Messages for the user (a clone source's `error`) are the C++'s English source text; the
@@ -69,7 +73,6 @@ mod clone;
 mod history;
 mod parse;
 mod patch;
-mod qt;
 
 pub use clone::{
     clone_stage_name, clone_url_for_protocol, is_authentication_failure, parse_clone_progress,

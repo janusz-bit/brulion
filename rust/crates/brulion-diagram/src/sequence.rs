@@ -393,11 +393,11 @@ impl Parser {
         let Some(colon) = rest.find(':') else {
             return Err(make_error(ErrorCode::Syntax, self.line, excerpt(rest)));
         };
-        let head = qt::simplified(&rest[..colon]);
+        let head = brulion_qt::simplified(&rest[..colon]);
         let Some(m) = RE.captures(&head) else {
             return Err(make_error(ErrorCode::Syntax, self.line, excerpt(rest)));
         };
-        let place = qt::lower(&m[1]);
+        let place = brulion_util::unicode::to_lower(&m[1]);
         let place = match place.as_str() {
             "left of" => NotePlace::LeftOf,
             "right of" => NotePlace::RightOf,
@@ -433,7 +433,7 @@ impl Parser {
         // The participants and the arrow before the first colon, spaces collapsed (no
         // backtracking over long runs of them); the text after it as written.
         let colon = s.find(':');
-        let head = qt::simplified(colon.map_or(s, |c| &s[..c]));
+        let head = brulion_qt::simplified(colon.map_or(s, |c| &s[..c]));
         let Some(m) = RE.captures(&head) else {
             return Err(make_error(ErrorCode::Syntax, self.line, excerpt(s)));
         };

@@ -9,6 +9,7 @@ publish.workspace = true
 
 [dependencies]
 brulion-dates.workspace = true
+brulion-qt.workspace = true
 brulion-text.workspace = true
 brulion-util.workspace = true
 fancy-regex.workspace = true

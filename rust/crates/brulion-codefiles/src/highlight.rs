@@ -774,64 +774,6 @@ fn lex_markup(s: &LanguageSpec, line: &[u16], state: &mut CodeState, out: &mut O
     }
 }
 
-/// `QStringView::toDouble(&ok)`: white space around, a decimal number, inf or nan.
-fn to_double_ok(t: &str) -> bool {
-    let t = t.trim();
-    if t.is_empty() || !t.is_ascii() {
-        return false;
-    }
-    let lower = t.to_ascii_lowercase();
-    if matches!(lower.as_str(), "inf" | "+inf" | "-inf" | "nan") {
-        return true;
-    }
-    let b = t.as_bytes();
-    let mut i = usize::from(matches!(b[0], b'+' | b'-'));
-    let int_start = i;
-    while i < b.len() && b[i].is_ascii_digit() {
-        i += 1;
-    }
-    let int_digits = i - int_start;
-    let mut frac = 0;
-    if i < b.len() && b[i] == b'.' {
-        i += 1;
-        let s = i;
-        while i < b.len() && b[i].is_ascii_digit() {
-            i += 1;
-        }
-        frac = i - s;
-    }
-    if int_digits + frac == 0 {
-        return false;
-    }
-    let mantissa_end = i;
-    if i < b.len() && (b[i] == b'e' || b[i] == b'E') {
-        i += 1;
-        if i < b.len() && (b[i] == b'+' || b[i] == b'-') {
-            i += 1;
-        }
-        let s = i;
-        while i < b.len() && b[i].is_ascii_digit() {
-            i += 1;
-        }
-        if i == s {
-            return false;
-        }
-    }
-    if i != b.len() {
-        return false;
-    }
-    match t.parse::<f64>() {
-        Ok(v) => {
-            v.is_finite()
-                && !(v == 0.0
-                    && t[..mantissa_end]
-                        .bytes()
-                        .any(|c| (b'1'..=b'9').contains(&c)))
-        }
-        Err(_) => false,
-    }
-}
-
 fn scalar_kind(s: &LanguageSpec, word: &[u16]) -> Option<CodeToken> {
     if word.is_empty() {
         return None;
@@ -840,7 +782,7 @@ fn scalar_kind(s: &LanguageSpec, word: &[u16]) -> Option<CodeToken> {
     if s.constants.contains(&text) {
         return Some(CodeToken::Constant);
     }
-    if to_double_ok(&text)
+    if brulion_qt::to_double(&text).is_some()
         || ((text.starts_with("0x") || text.starts_with("0o") || text.starts_with("0b"))
             && word.len() > 2)
     {

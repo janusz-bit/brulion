@@ -12,10 +12,10 @@ use brulion_drawing::excalidraw::{HEAD_BYTES, scene_json};
 use brulion_drawing::excalidrawmd::*;
 use brulion_drawing::geom::{Point, Rect};
 use brulion_drawing::lzstring;
-use brulion_drawing::qjson::{array_eq, num, object_eq, value_eq};
 use brulion_drawing::svgwrite::{SvgOptions, safe_data_url, to_svg};
 use brulion_drawing::*;
 use brulion_qtjson::{Object, Value, parse};
+use brulion_qtjson::{array_eq, object_eq, qt_double, value_eq};
 use rand::{Rng, SeedableRng};
 
 fn fixture(name: &str) -> Vec<u8> {
@@ -122,8 +122,8 @@ fn plugin_text(id: &str, x: f64, y: f64, shown: &str, raw: &str, container_id: &
     let mut o = Object::new();
     o.insert("id", id);
     o.insert("type", "text");
-    o.insert("x", num(x));
-    o.insert("y", num(y));
+    o.insert("x", qt_double(x));
+    o.insert("y", qt_double(y));
     o.insert("width", 260);
     o.insert("height", 25);
     o.insert("angle", 0);
@@ -142,7 +142,7 @@ fn plugin_text(id: &str, x: f64, y: f64, shown: &str, raw: &str, container_id: &
     o.insert("versionNonce", 11);
     o.insert("isDeleted", false);
     o.insert("boundElements", Value::Null);
-    o.insert("updated", num(1761600000000.0));
+    o.insert("updated", qt_double(1761600000000.0));
     o.insert("link", Value::Null);
     o.insert("locked", false);
     o.insert("text", shown);
@@ -175,7 +175,7 @@ fn plugin_text(id: &str, x: f64, y: f64, shown: &str, raw: &str, container_id: &
     );
     o.insert("originalText", shown);
     o.insert("autoResize", true);
-    o.insert("lineHeight", num(1.25));
+    o.insert("lineHeight", qt_double(1.25));
     o
 }
 
@@ -1422,7 +1422,7 @@ fn preview_drawing_boxes() {
     let mut odd = Drawing::default();
     odd.foreign.push(frame(&[("x", Value::from("zero"))]));
     odd.foreign.push(frame(&[
-        ("x", num(1e12)),
+        ("x", qt_double(1e12)),
         ("y", Value::from(0)),
         ("width", Value::from(1)),
         ("height", Value::from(1)),
@@ -1469,7 +1469,7 @@ fn stringify_json_layout() {
                 ("d", Value::from("Zażółć gęślą jaźń")),
                 ("e", Value::Null),
                 ("f", Value::from(true)),
-                ("g", num(2.5)),
+                ("g", qt_double(2.5)),
             ]),
             b"\t",
             "{\n\t\"a\": [\n\t\t1,\n\t\t{\n\t\t\t\"b\": []\n\t\t}\n\t],\n\t\"c\": {},\n\t\"d\": \
@@ -1486,7 +1486,7 @@ fn stringify_json_layout() {
             "array of arrays",
             Value::Array(vec![
                 Value::Array(vec![Value::from(0), Value::from(0)]),
-                Value::Array(vec![num(1.5), Value::from(-2)]),
+                Value::Array(vec![qt_double(1.5), Value::from(-2)]),
             ]),
             b"  ",
             b"[\n  [\n    0,\n    0\n  ],\n  [\n    1.5,\n    -2\n  ]\n]",

@@ -1,8 +1,8 @@
 //! The plane as Qt's `QPointF`, `QSizeF`, `QRectF` and `QLineF` hold it (ported from Qt 6.12's
-//! `qpoint.h`, `qsize.h`, `qrect.h`/`qrect.cpp`): the drawing module's geometry is written in
-//! them, and some of their behaviour is not plain arithmetic — `==` of points, sizes and
-//! rectangles is Qt's fuzzy comparison, `|` ignores a null rectangle (but not an empty one),
-//! `contains` refuses a rectangle without width or height.
+//! `qpoint.h`, `qsize.h`, `qrect.h`/`qrect.cpp`): some of their behaviour is not plain arithmetic —
+//! `==` of points, sizes and rectangles is Qt's fuzzy comparison, `|` ignores a null rectangle
+//! (but not an empty one), `contains` refuses a rectangle without width or height — and
+//! [`qmin`]/[`qmax`] are `std::min`/`std::max` with NaN as C++ computes them.
 
 use std::ops::{Add, AddAssign, Div, Mul, Neg, Sub};
 

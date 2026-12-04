@@ -22,10 +22,15 @@
 //!   and Cyrillic letters come out as Qt's, rarer ones may not.
 //! * A host with white space around an IPv4 address is no address here.
 //! * Only what the ported modules use: no setters, no relative resolution, no `QUrlQuery`.
+//!
+//! `QHostAddress`, `QDir::cleanPath` (re-exported as [`clean_path`]) and the percent-decoding under
+//! [`from_percent_encoding`] are `brulion-qt`'s, shared with the other ports.
 
 #![forbid(unsafe_code)]
 
 mod idna;
 mod url;
 
-pub use url::{ParsingMode, Url, clean_path, from_percent_encoding};
+/// `QDir::cleanPath` (`brulion-qt`'s, re-exported: it lived here first).
+pub use brulion_qt::clean_path;
+pub use url::{ParsingMode, Url, from_percent_encoding};

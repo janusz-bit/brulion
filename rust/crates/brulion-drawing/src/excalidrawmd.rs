@@ -12,7 +12,7 @@ use brulion_qtjson::{JsonFormat, Object, Value, to_json};
 use crate::excalidraw::{MAX_SCENE_BYTES, find, scene_from_object, scene_object, scene_root};
 use crate::lzstring;
 use crate::model::*;
-use crate::qjson::{to_object, value_eq};
+use brulion_qtjson::value_eq;
 
 /// The frontmatter key of the Obsidian Excalidraw plugin.
 pub const EXCALIDRAW_PLUGIN_KEY: &str = "excalidraw-plugin";
@@ -248,7 +248,7 @@ fn text_entries(b: &[u8], from: usize, to: usize) -> Vec<TextEntry> {
             i += 1;
             continue;
         }
-        let id = crate::qt::from_utf8(&b[i + 2..j]);
+        let id = brulion_qt::from_utf8(&b[i + 2..j]);
         let mut end = j;
         loop {
             eol = eol_at(b, end);
@@ -419,7 +419,7 @@ pub fn read_excalidraw_markdown(bytes: &[u8]) -> Result<ExcalidrawMarkdownRead, 
         content[..=last].to_vec()
     };
     let root = scene_root(&json).ok_or(ReadError::Corrupt)?;
-    for v in crate::qjson::items(root.value("elements")) {
+    for v in root.value("elements").items() {
         if v.get("isDeleted").to_bool() {
             layout.tombstones.push(v.clone());
         } else {
@@ -515,7 +515,7 @@ pub fn embedded_files(bytes: &[u8]) -> Vec<EmbeddedFile> {
     if bytes.len() > MAX_SCENE_BYTES {
         return out;
     }
-    let text = crate::qt::from_utf8(bytes);
+    let text = brulion_qt::from_utf8(bytes);
     let Some(found_end) = embedded_files_heading(&text) else {
         return out;
     };
@@ -603,8 +603,8 @@ pub fn write_excalidraw_markdown(
     now: i64,
 ) -> Vec<u8> {
     let mut scene = scene_object(drawing);
-    let mut elements = crate::qjson::to_array(scene.value("elements"));
-    let mut files = to_object(scene.value("files"));
+    let mut elements = scene.value("elements").to_array();
+    let mut files = scene.value("files").to_object();
     if !files.is_empty() {
         let ids: Vec<String> = files.keys().map(str::to_owned).collect();
         for id in ids {
@@ -617,7 +617,7 @@ pub fn write_excalidraw_markdown(
 
     let mut read: HashMap<String, Object> = HashMap::with_capacity(layout.elements.len());
     for v in &layout.elements {
-        let e = to_object(v);
+        let e = v.to_object();
         let id = e.value("id").to_qstring();
         if !id.is_empty() {
             read.insert(id, e);
@@ -626,7 +626,7 @@ pub fn write_excalidraw_markdown(
     let mut present: HashSet<String> = HashSet::with_capacity(elements.len());
     let mut new_text: HashMap<String, String> = HashMap::new();
     for i in 0..elements.len() {
-        let mut e = to_object(&elements[i]);
+        let mut e = elements[i].to_object();
         let id = e.value("id").to_qstring();
         present.insert(id.clone());
         if e.value("type").as_str() != Some("text") {
@@ -670,7 +670,7 @@ pub fn write_excalidraw_markdown(
         buried.insert(id);
     }
     for v in &layout.elements {
-        let mut e = to_object(v);
+        let mut e = v.to_object();
         let id = e.value("id").to_qstring();
         if id.is_empty() || present.contains(&id) || buried.contains(&id) {
             continue;

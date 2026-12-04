@@ -935,7 +935,7 @@ fn limits() {
             assert!(
                 it.lines
                     .iter()
-                    .all(|line| crate::qt::utf16_len(line) <= l::MAX_LABEL_LENGTH),
+                    .all(|line| brulion_util::strings::utf16_len(line) <= l::MAX_LABEL_LENGTH),
                 "{name}"
             );
         }

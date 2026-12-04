@@ -1,8 +1,8 @@
 //! The differential test of `HostAddress`: every text of `qt_hostaddress.txt` (written by
-//! `oracle/generate.py` from what Qt 6.12's `QHostAddress` itself answered) must give Qt's
+//! `oracle/hostaddress.py` from what Qt 6.12's `QHostAddress` itself answered) must give Qt's
 //! protocol, text, loopback and IPv4 answer.
 
-use brulion_tailscale::{HostAddress, Protocol};
+use brulion_qt::{HostAddress, Protocol};
 
 fn unhex(text: &str) -> Vec<u8> {
     (0..text.len())

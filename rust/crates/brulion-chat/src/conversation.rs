@@ -10,7 +10,7 @@ use crate::frontmatter::{
     FlagEntry, flag_entries, flow_list, frontmatter_of, is_fence_line, key_pattern, language_of,
     line_at, mark_keys, mark_on, newline_of,
 };
-use crate::qt::{S, cut_at, len16, simplified, trimmed, without_md};
+use crate::qt::{S, cut_at, len16, trimmed, without_md};
 use crate::text::{
     ASSISTANT, FenceTracker, USER, common_indent, embeds_in, fence_of, is_blank, link_target,
     opens_block, pattern, plain_inline, quiet_reminders, split_lines, start_of, without_embeds,
@@ -19,6 +19,7 @@ use crate::{
     Conversation, Flag, HistoryMessage, MAX_PICTURES, MAX_WAKE_CHARS, Mark, Message, PICTURE_CHARS,
     Role, Wake, WakeHeld,
 };
+use brulion_qt::simplified;
 
 const TITLE_LENGTH: usize = 60;
 
@@ -37,7 +38,7 @@ pub fn folder() -> &'static str {
 /// The page `title` ("AI/2026-11-15 …", a vault path without ".md" or with it) is in
 /// [`folder`] (its name in any letter case).
 pub fn in_folder(title: &str) -> bool {
-    crate::qt::starts_with_ci(title, folder())
+    brulion_qt::starts_with_ignoring_case(title, folder())
         && title.chars().nth(folder().chars().count()) == Some('/')
 }
 

@@ -106,14 +106,9 @@ fn clock(time: Time) -> String {
     format!("{}:{:02}", time.hour(), time.minute())
 }
 
-/// `QString::simplified`: trimmed, every run of white space one space.
-fn simplified(text: &str) -> String {
-    text.split_whitespace().collect::<Vec<_>>().join(" ")
-}
-
 /// The text with its edges tidied: spaces simplified, a full stop at its end dropped.
 fn tidy(text: &str) -> String {
-    let out = simplified(text);
+    let out = brulion_qt::simplified(text);
     out.trim_end_matches(['.', '!']).trim().to_string()
 }
 
@@ -199,7 +194,7 @@ fn rule(text: &str, locale: UiLocale) -> Option<RecurrenceRule> {
     if let Some(r) = parse_recurrence(text) {
         return Some(r);
     }
-    let key = simplified(&fold_key(text));
+    let key = brulion_qt::simplified(&fold_key(text));
     if matches!(
         key.as_str(),
         "weekdays" | "on weekdays" | "workdays" | "dni robocze"
@@ -636,17 +631,6 @@ pub fn schedule_to_json(s: &Schedule) -> Value {
     Value::Object(out)
 }
 
-/// The first `max` UTF-16 units of `s` (`QString::left`), never half of a character.
-fn left_utf16(s: &str, max: usize) -> String {
-    let mut units = 0;
-    s.chars()
-        .take_while(|c| {
-            units += c.len_utf16();
-            units <= max
-        })
-        .collect()
-}
-
 /// A schedule read back: None for a malformed one (no id, prompt or valid rule).
 pub fn schedule_from_json(o: &Value) -> Option<Schedule> {
     let text = |k: &str| o.get(k).and_then(Value::as_str).unwrap_or("").to_string();
@@ -656,7 +640,7 @@ pub fn schedule_from_json(o: &Value) -> Option<Schedule> {
     let id_re = ID.get_or_init(|| unicode_regex(r"^[A-Za-z0-9_-]{1,64}\z"));
     let hook_re = HOOK.get_or_init(|| unicode_regex(r"^[A-Za-z0-9_-]{43}\z"));
     let id = text("id").trim().to_string();
-    let prompt = left_utf16(text("prompt").trim(), MAX_PROMPT_CHARS);
+    let prompt = brulion_qt::left(text("prompt").trim(), MAX_PROMPT_CHARS).to_owned();
     let when = when_from_json(o.get("rule").unwrap_or(&Value::Null));
     if !id_re.is_match(&id).unwrap_or(false) || prompt.is_empty() {
         return None;
@@ -666,9 +650,10 @@ pub fn schedule_from_json(o: &Value) -> Option<Schedule> {
         id,
         prompt,
         when: when?,
-        title: left_utf16(&simplified(&text("title")), MAX_TITLE_CHARS),
+        title: brulion_qt::left(&brulion_qt::simplified(&text("title")), MAX_TITLE_CHARS)
+            .to_owned(),
         partner: text("partner").trim().to_string(),
-        when_text: simplified(&text("when")),
+        when_text: brulion_qt::simplified(&text("when")),
         continues: flag("continues", false),
         conversation: text("conversation"),
         enabled: flag("enabled", true),
@@ -676,7 +661,7 @@ pub fn schedule_from_json(o: &Value) -> Option<Schedule> {
         last_run: spec_from(o.get("lastRun")),
         last_conversation: text("lastConversation"),
         last_error: text("lastError"),
-        by: left_utf16(&simplified(&text("by")), 64),
+        by: brulion_qt::left(&brulion_qt::simplified(&text("by")), 64).to_owned(),
         parent: text("parent"),
         // A webhook's secret of the right shape, else none.
         hook: if hook_re.is_match(&hook).unwrap_or(false) {

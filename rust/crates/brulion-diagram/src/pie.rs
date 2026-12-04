@@ -101,7 +101,7 @@ pub(crate) fn parse_pie(source: &str) -> Result<PieChart, Error> {
         let Some(m) = ENTRY.captures(s) else {
             return Err(make_error(ErrorCode::Syntax, statement.line, excerpt(s)));
         };
-        let Some(v) = qt::to_double(&m[2]).filter(|v| v.is_finite()) else {
+        let Some(v) = brulion_qt::to_double(&m[2]).filter(|v| v.is_finite()) else {
             return Err(make_error(
                 ErrorCode::InvalidValue,
                 statement.line,
@@ -188,7 +188,7 @@ pub(crate) fn draw_pie(chart: &PieChart, m: &Metrics) -> Scene {
             let text = if pct >= 9.95 {
                 format!("{}%", pct.round() as i64)
             } else {
-                format!("{}%", qt::number_f(pct, 1))
+                format!("{}%", brulion_qt::number_f(pct, 1))
             };
             let t = layout_text(m, &text, fs * 0.9, true, 0.0);
             let at = if chart.slices.len() == 1 {
@@ -219,11 +219,11 @@ pub(crate) fn draw_pie(chart: &PieChart, m: &Metrics) -> Scene {
         let pct = share(i);
         let mut text = s.label.clone();
         if chart.show_data {
-            text.push_str(&format!(" [{}]", qt::number_g(s.value, 12)));
+            text.push_str(&format!(" [{}]", brulion_qt::number_g(s.value, 12)));
         }
         text.push_str(&format!(
             " ({}%)",
-            qt::number_f(pct, if pct >= 9.95 { 0 } else { 1 })
+            brulion_qt::number_f(pct, if pct >= 9.95 { 0 } else { 1 })
         ));
         let row = layout_text(m, &text, fs, false, fs * 22.0);
         legend_w = legend_w.max(row.size.width);

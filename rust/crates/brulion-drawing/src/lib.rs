@@ -2,10 +2,11 @@
 //! the C++ core module `drawing` (`src/core/drawing`), every layer of it:
 //!
 //! * [`model`] — `drawing.h`: [`Element`] (the C++'s `Stroke`), [`Drawing`], the kinds and styles
-//!   of Excalidraw's elements, their names; [`geom`] — `QPointF`, `QSizeF`, `QRectF`, `QLineF`;
+//!   of Excalidraw's elements, their names; [`geom`] — `QPointF`, `QSizeF`, `QRectF`, `QLineF`
+//!   (`brulion_qt::geom`, re-exported);
 //! * [`excalidraw`] — the scene's JSON read and written, elements read from it written back as
 //!   they were read, polygons' labels, the payload embedded in an SVG (zlib as miniz writes it,
-//!   base64: [`base64`]);
+//!   base64: [`base64`], `brulion_qt`'s);
 //! * [`geometry`] — what every element draws (paths, hatching, arrowheads, text lines), bounds,
 //!   hit tests, the eraser and the lasso;
 //! * [`edit`] — the edits of a selection (move, resize, rotate, flip, duplicate, delete, style,
@@ -17,9 +18,13 @@
 //! * [`excalidrawmd`] — the Obsidian Excalidraw plugin's `*.excalidraw.md` files; [`lzstring`];
 //! * [`drawingfile`] — one API for the three formats; [`backdrop`] — a picture or a PDF page under
 //!   the ink; [`clipboard`] — Excalidraw's clipboard both ways;
-//! * [`stroke`] — the outline of a freehand line (perfect-freehand); [`xml`] — the part of Qt's
-//!   `QXmlStreamReader`/`QXmlStreamWriter` the SVG needs; [`qjson`] — `QJsonValue`'s storage and
-//!   equalities over `brulion-qtjson`.
+//! * [`stroke`] — the outline of a freehand line (perfect-freehand); [`xml`] — the first start
+//!   tag and the dark SVG over `brulion-qxml` (Qt's `QXmlStreamReader`/`QXmlStreamWriter`).
+//!
+//! The Qt behaviours it shares with the other ports live in their own crates: `brulion-qt`
+//! (`QString::fromUtf8`/`toDouble`/`number`, base64, the geometry), `brulion-qxml` (the XML
+//! stream reader and writer, Qt's LALR tables) and `brulion-qtjson` (JSON, `QJsonValue(double)`
+//! and Qt's equalities).
 //!
 //! Pure functions of their input as the C++'s: no clock, no files; random numbers and new ids
 //! come in an [`edit::EditStamp`] (or from [`edit::random_edit_stamp`]).
@@ -34,10 +39,11 @@
 //!
 //! * JSON is `QJsonDocument`'s ([`brulion_qtjson`]: keys in Qt's order, its number format). A
 //!   double put into an object is stored as `QJsonValue(double)` stores it — a whole number
-//!   within ±2^53 (−0 too) as an integer ([`qjson::num`]) — which decides the equalities: Qt's
+//!   within ±2^53 (−0 too) as an integer ([`brulion_qtjson::qt_double`]) — which decides the equalities: Qt's
 //!   `QJsonValue ==` takes an integer and a double as numbers, but objects and arrays compare
 //!   their members as `QCborValue`s (an integer is never a double, doubles by their bits): the
-//!   merge's "same content", `sameDrawing`, `containsDrawing` ([`qjson`]).
+//!   merge's "same content", `sameDrawing`, `containsDrawing` ([`brulion_qtjson::value_eq`] and
+//!   the others there).
 //! * `QPointF`, `QSizeF` and `QRectF` compare with `qFuzzyCompare` (a closed polygon's first and
 //!   last point, a frame resized to itself, a flattened path's end); `QRectF |` ignores a null
 //!   rectangle and `contains` refuses one without width or height ([`geom`]).
@@ -55,8 +61,8 @@
 //!   32 bytes or less that does not shrink written raw, as miniz does) and reads it (the Adler-32
 //!   checked, the scene limit); base64 as `QByteArray::fromBase64Encoding` with
 //!   `AbortOnBase64DecodingErrors` reads it (no padding is fine, '=' only at the end).
-//! * The XML reader and writer are Qt's ([`xml`]: its LALR tables, entity expansion, decoding
-//!   and escaping); the regular expressions (`darkCss`, the plugin's embedded files) as PCRE2
+//! * The XML reader and writer are Qt's (`brulion_qxml`: its LALR tables, entity expansion,
+//!   decoding and escaping); the regular expressions (`darkCss`, the plugin's embedded files) as PCRE2
 //!   runs them (ASCII `\w`/`\s`, `$` before a line feed).
 //! * The outline uses the same floating-point operations in the same order (libm's `sin`,
 //!   `cos`, `hypot`, `pow`); LZ-String works on UTF-16 code units, lone surrogates included.
@@ -73,32 +79,32 @@
 //!   `std::function`s boxed closures; a backdrop's `QSize` its `width` and `height`;
 //!   `svgWithScene(picture, json)` is [`svgwrite::svg_with_scene_json`]; counts are `usize`.
 //! * [`edit::random_edit_stamp`] takes its numbers from `rand`, not `QRandomGenerator`.
-//! * [`xml`]: encodings only ICU knows are not decoded (see there).
+//! * XML: encodings only ICU knows are not decoded (see `brulion_qxml`).
 
 #![forbid(unsafe_code)]
 // The C++'s `!(x > 0)` tests are kept as written: they are true for NaN too, on purpose.
 #![allow(clippy::neg_cmp_op_on_partial_ord)]
 
 pub mod backdrop;
-pub mod base64;
 pub mod clipboard;
 pub mod drawingfile;
 pub mod edit;
 pub mod excalidraw;
 pub mod excalidrawmd;
-pub mod geom;
 pub mod geometry;
 pub mod lzstring;
 pub mod merge;
 pub mod model;
 mod number;
 pub mod palette;
-pub mod qjson;
-mod qt;
 pub mod stroke;
 pub mod svgwrite;
 pub mod xml;
 
+/// `QByteArray`'s base64 (from `brulion-qt`, where it moved).
+pub use brulion_qt::base64;
+/// `QPointF`, `QSizeF`, `QRectF`, `QLineF` (from `brulion-qt`, where they moved).
+pub use brulion_qt::geom;
 pub use model::*;
 pub use number::format_number;
 pub use palette::{Ink, Rgba};

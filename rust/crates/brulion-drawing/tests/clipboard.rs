@@ -17,7 +17,7 @@ use brulion_drawing::excalidraw::{
 };
 use brulion_drawing::geom::{Point, Rect};
 use brulion_drawing::geometry::element_bounds;
-use brulion_drawing::qjson::to_object;
+
 use brulion_drawing::*;
 use brulion_qtjson::{Object, Value, parse};
 use proptest::prelude::*;
@@ -72,7 +72,7 @@ fn by_id(elements: &[Value], id: &str) -> Object {
     elements
         .iter()
         .find(|v| v.get("id").to_qstring() == id)
-        .map(to_object)
+        .map(Value::to_object)
         .unwrap_or_default()
 }
 
@@ -81,7 +81,7 @@ fn strings(list: &[&str]) -> Vec<String> {
 }
 
 fn root_of(json: &[u8]) -> Object {
-    to_object(&parse(json).unwrap_or_default())
+    parse(json).unwrap_or_default().to_object()
 }
 
 /// R (with the label L) — the arrow A → E (an ellipse); a picture P with its file; a triangle T
@@ -187,7 +187,7 @@ fn copies_as_excalidraw() {
         polygon_label_group("T")
     );
     // Only the files of the pictures copied.
-    let files = to_object(clip.value("files"));
+    let files = clip.value("files").to_object();
     assert_eq!(files.keys().collect::<Vec<_>>(), vec!["plik"]);
     assert_eq!(
         files.value("plik").get("dataURL").to_qstring(),
@@ -308,7 +308,7 @@ fn pastes_excalidraws_clipboard() {
     assert_eq!(written.len(), 3);
     for v in &written {
         assert!(v.get("frameId").is_null(), "{v:?}");
-        assert!(!to_object(v).contains_key("index"), "{v:?}");
+        assert!(!v.to_object().contains_key("index"), "{v:?}");
     }
     assert!(parse_scene(&scene_json(&d)).is_some_and(|back| editable(&back)));
 }

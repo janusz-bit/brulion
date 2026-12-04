@@ -1,8 +1,7 @@
 //! Pictures from the internet in notes (`webpicture/webpicture.h`): web URLs, private hosts, the
 //! redirect rule, the format by the bytes' signature, the attachment's and the UI's names.
 
-use brulion_tailscale::{HostAddress, Protocol};
-use brulion_util::unicode::case_fold_char;
+use brulion_qt::{HostAddress, Protocol};
 
 use brulion_qurl::{ParsingMode, Url};
 
@@ -10,15 +9,6 @@ use brulion_qurl::{ParsingMode, Url};
 pub const MAX_BYTES: i64 = 20 * 1024 * 1024;
 /// A fetch without progress for this long fails (`FetchError::Timeout`).
 pub const TIMEOUT_MS: i64 = 30 * 1000;
-
-fn starts_with_ci(s: &str, prefix: &str) -> bool {
-    let mut chars = s.chars();
-    prefix.chars().all(|p| {
-        chars
-            .next()
-            .is_some_and(|c| case_fold_char(c) == case_fold_char(p))
-    })
-}
 
 /// `target` (a Markdown picture's destination as written) is an http: or https: URL with a
 /// host — a picture from the internet. Other schemes (ftp:, data:, file:, javascript:) are not.
@@ -29,7 +19,9 @@ pub fn is_web_url(target: &str) -> bool {
 /// The URL of a web target ([`is_web_url`]): parsed strictly, else tolerantly, as QUrl does.
 pub fn web_url(target: &str) -> Option<Url> {
     let trimmed = target.trim();
-    if !starts_with_ci(trimmed, "http://") && !starts_with_ci(trimmed, "https://") {
+    if !brulion_qt::starts_with_ignoring_case(trimmed, "http://")
+        && !brulion_qt::starts_with_ignoring_case(trimmed, "https://")
+    {
         return None;
     }
     let mut url = Url::parse(trimmed, ParsingMode::Strict);

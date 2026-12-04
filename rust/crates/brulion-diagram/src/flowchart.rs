@@ -302,23 +302,25 @@ fn shape_end(s: &Chars, k: usize, o: &Opener) -> Option<ShapeEnd> {
 /// Mermaid's `A@{ shape: … }` names of the shapes Brulion draws.
 fn named_shape(name: &str) -> Option<NodeShape> {
     use NodeShape::*;
-    Some(match qt::lower(name.trim()).as_str() {
-        "rect" | "rectangle" | "proc" | "process" => Rect,
-        "rounded" | "event" => Rounded,
-        "stadium" | "pill" | "terminal" => Stadium,
-        "subproc" | "subprocess" | "subroutine" | "fr-rect" => Subroutine,
-        "cyl" | "cylinder" | "db" | "database" => Cylinder,
-        "circle" | "circ" => Circle,
-        "dbl-circ" | "double-circle" => DoubleCircle,
-        "diam" | "diamond" | "decision" | "question" => Rhombus,
-        "hex" | "hexagon" | "prepare" => Hexagon,
-        "lean-r" | "lean-right" | "in-out" => Parallelogram,
-        "lean-l" | "lean-left" | "out-in" => ParallelogramAlt,
-        "trap-b" | "trapezoid" | "priority" => Trapezoid,
-        "trap-t" | "inv-trapezoid" | "manual" => TrapezoidAlt,
-        "odd" => Asymmetric,
-        _ => return None,
-    })
+    Some(
+        match brulion_util::unicode::to_lower(name.trim()).as_str() {
+            "rect" | "rectangle" | "proc" | "process" => Rect,
+            "rounded" | "event" => Rounded,
+            "stadium" | "pill" | "terminal" => Stadium,
+            "subproc" | "subprocess" | "subroutine" | "fr-rect" => Subroutine,
+            "cyl" | "cylinder" | "db" | "database" => Cylinder,
+            "circle" | "circ" => Circle,
+            "dbl-circ" | "double-circle" => DoubleCircle,
+            "diam" | "diamond" | "decision" | "question" => Rhombus,
+            "hex" | "hexagon" | "prepare" => Hexagon,
+            "lean-r" | "lean-right" | "in-out" => Parallelogram,
+            "lean-l" | "lean-left" | "out-in" => ParallelogramAlt,
+            "trap-b" | "trapezoid" | "priority" => Trapezoid,
+            "trap-t" | "inv-trapezoid" | "manual" => TrapezoidAlt,
+            "odd" => Asymmetric,
+            _ => return None,
+        },
+    )
 }
 
 #[derive(Clone, Debug, Default)]
@@ -584,7 +586,7 @@ impl Parser {
             c.id = m[1].to_owned();
             c.title = clean_label(&m[2]);
         } else if rest.starts_with('"') {
-            if qt::utf16_len(rest) < 2 || !rest.ends_with('"') {
+            if brulion_util::strings::utf16_len(rest) < 2 || !rest.ends_with('"') {
                 return Err(make_error(ErrorCode::UnterminatedText, self.line, ""));
             }
             c.id = numbered();
@@ -646,7 +648,7 @@ impl Parser {
             return Ok(());
         }
         for n in which.split(',') {
-            let Some(index) = qt::to_int(n.trim()).filter(|&i| i >= 0) else {
+            let Some(index) = brulion_qt::string_to_i32(n.trim()).filter(|&i| i >= 0) else {
                 return Err(make_error(ErrorCode::Syntax, self.line, excerpt(rest)));
             };
             self.link_styles.push((index, style.clone()));

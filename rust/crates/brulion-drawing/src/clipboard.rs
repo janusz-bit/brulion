@@ -13,7 +13,6 @@ use crate::excalidraw::{
 use crate::geom::{Point, Rect};
 use crate::geometry::element_bounds;
 use crate::model::*;
-use crate::qjson::to_object;
 
 /// The `type` of Excalidraw's clipboard.
 pub const CLIPBOARD_TYPE: &str = "excalidraw/clipboard";
@@ -122,7 +121,7 @@ pub fn parse_clipboard(text: &[u8]) -> Option<ClipboardContent> {
     let mut scene = Object::new();
     scene.insert("type", "excalidraw");
     scene.insert("elements", Value::Array(elements));
-    scene.insert("files", to_object(root.value("files")));
+    scene.insert("files", root.value("files").to_object());
     let d = scene_from_object(&scene)?;
     out.elements = d.strokes;
     out.files = d.files;

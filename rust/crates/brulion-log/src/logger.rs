@@ -16,8 +16,8 @@ use jiff::tz::TimeZone;
 use crate::entry::{
     Entry, Level, format_line, format_repeat_line, format_time, parse_lines, truncate_message,
 };
-use crate::qt::from_utf8;
 use crate::redact::{SecretRegistry, secrets};
+use brulion_qt::from_utf8;
 
 /// The log file and the one it rotates to.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]

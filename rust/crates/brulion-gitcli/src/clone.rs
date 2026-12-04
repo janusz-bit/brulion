@@ -7,7 +7,6 @@ use std::sync::LazyLock;
 
 use regex::Regex;
 
-use crate::qt;
 use crate::{CloneProgress, CloneSource, CloneStage, HostedRepository};
 
 fn pattern(source: &str) -> Regex {
@@ -19,7 +18,11 @@ fn pattern(source: &str) -> Regex {
 fn is_safe_folder_name(name: &str) -> bool {
     static DEVICE: LazyLock<Regex> =
         LazyLock::new(|| pattern(r"(?i)^(con|prn|aux|nul|com[0-9]|lpt[0-9])( *\.| *$)"));
-    if name.is_empty() || name == "." || name == ".." || qt::utf16_len(name) > 255 {
+    if name.is_empty()
+        || name == "."
+        || name == ".."
+        || brulion_util::strings::utf16_len(name) > 255
+    {
         return false;
     }
     if name.chars().any(|c| {
@@ -42,7 +45,7 @@ fn is_safe_folder_name(name: &str) -> bool {
 fn repository_name(path: &str) -> String {
     let path = path.trim_end_matches(['/', '\\']);
     let last = path.rsplit(['/', '\\']).next().unwrap_or(path);
-    let last = qt::strip_suffix_ignoring_case(last, ".git").unwrap_or(last);
+    let last = brulion_qt::strip_suffix_ignoring_case(last, ".git").unwrap_or(last);
     if is_safe_folder_name(last) {
         last.to_owned()
     } else {
@@ -134,7 +137,7 @@ fn url_host(host: &str) -> String {
             String::new()
         };
     }
-    if let Some(ip) = qt::parse_ip4(host) {
+    if let Some(ip) = brulion_qt::host_address::parse_ip4(host) {
         return ipv4_to_string(ip);
     }
     if host.contains('%') {
@@ -152,7 +155,7 @@ fn url_host(host: &str) -> String {
         }
         return url_host(&decoded);
     }
-    let name = qt::lower(host);
+    let name = brulion_util::unicode::to_lower(host);
     if !name.is_ascii() {
         return name;
     }
@@ -170,7 +173,7 @@ fn url_host(host: &str) -> String {
     if !labels_ok {
         return String::new();
     }
-    match qt::parse_ip4(&name) {
+    match brulion_qt::host_address::parse_ip4(&name) {
         Some(ip) => ipv4_to_string(ip),
         None => name,
     }
@@ -311,7 +314,7 @@ pub fn parse_clone_source(text: &str) -> CloneSource {
     }
 
     // A repository on this computer: an absolute path or a file: URL.
-    let file_url = qt::starts_with_ignoring_case(t, "file:");
+    let file_url = brulion_qt::starts_with_ignoring_case(t, "file:");
     if file_url || is_absolute(t) {
         let path = if file_url {
             to_local_file(t)
@@ -321,7 +324,7 @@ pub fn parse_clone_source(text: &str) -> CloneSource {
         if path.is_empty() || !is_absolute(&path) {
             return failed(format!("“{t}” is no folder of this computer."));
         }
-        let url = qt::clean_path(&path);
+        let url = brulion_qt::clean_path(&path);
         let name = repository_name(&url);
         return CloneSource {
             name: if name.is_empty() {
@@ -360,7 +363,7 @@ pub fn parse_clone_source(text: &str) -> CloneSource {
     }
 
     let (scheme, rest) = match t.find("://").filter(|&at| at > 0) {
-        Some(at) => (qt::lower(&t[..at]), &t[at + 3..]),
+        Some(at) => (brulion_util::unicode::to_lower(&t[..at]), &t[at + 3..]),
         // "github.com/owner/name": a web address without its scheme.
         None if HOST_FIRST.is_match(t) => ("https".to_owned(), t),
         None => (String::new(), t),
@@ -376,7 +379,7 @@ pub fn parse_clone_source(text: &str) -> CloneSource {
         let Some((host, path)) = scp_like(t) else {
             return refused();
         };
-        if !is_host_name(host) || qt::utf16_len(host) < 2 {
+        if !is_host_name(host) || brulion_util::strings::utf16_len(host) < 2 {
             return refused();
         }
         let path = path.trim_end_matches('/');
@@ -386,7 +389,7 @@ pub fn parse_clone_source(text: &str) -> CloneSource {
             .map(str::to_owned)
             .collect();
         if let Some(last) = segments.last_mut()
-            && let Some(cut) = qt::strip_suffix_ignoring_case(last, ".git")
+            && let Some(cut) = brulion_qt::strip_suffix_ignoring_case(last, ".git")
         {
             *last = cut.to_owned();
         }
@@ -397,7 +400,7 @@ pub fn parse_clone_source(text: &str) -> CloneSource {
         let name = repository_name(&path);
         return CloneSource {
             url: t.to_owned(),
-            host: qt::lower(host),
+            host: brulion_util::unicode::to_lower(host),
             name: if name.is_empty() {
                 "repository".to_owned()
             } else {
@@ -440,7 +443,7 @@ pub fn parse_clone_source(text: &str) -> CloneSource {
     if !is_host_name(host) {
         return no_address(t);
     }
-    let host = qt::lower(host);
+    let host = brulion_util::unicode::to_lower(host);
     let web = scheme == "https" || scheme == "http";
     // A page's query and fragment are not the repository's (an ssh path keeps a literal '#').
     if web && let Some(end) = path.find(['?', '#']) {
@@ -457,14 +460,14 @@ pub fn parse_clone_source(text: &str) -> CloneSource {
     }
     let mut dot_git = false;
     if let Some(last) = segments.last_mut()
-        && let Some(cut) = qt::strip_suffix_ignoring_case(last, ".git")
+        && let Some(cut) = brulion_qt::strip_suffix_ignoring_case(last, ".git")
     {
         *last = cut.to_owned();
         dot_git = true;
     }
     if web {
         for segment in &mut segments {
-            *segment = qt::percent_decoded(segment);
+            *segment = brulion_qt::percent_decoded(segment);
         }
     }
     if !is_safe_repository_path(&segments) {
@@ -483,7 +486,10 @@ pub fn parse_clone_source(text: &str) -> CloneSource {
     let url = if web {
         // The repository's own address: the page cut off, ".git" on GitHub, a login kept (the
         // user pasted it) — never the query.
-        let encoded: Vec<String> = segments.iter().map(|s| qt::percent_encoded(s)).collect();
+        let encoded: Vec<String> = segments
+            .iter()
+            .map(|s| brulion_qt::percent_encoded(s))
+            .collect();
         format!(
             "{scheme}://{}{host}{}/{}{}",
             if user_info.is_empty() {
@@ -525,9 +531,9 @@ pub fn clone_url_for_protocol(url: &str, ssh: bool) -> String {
         return String::new();
     }
     let t = &s.url; // ("owner/name": its https address)
-    let is_ssh = !t.contains("://") || qt::starts_with_ignoring_case(t, "ssh://");
-    let is_web =
-        qt::starts_with_ignoring_case(t, "https://") || qt::starts_with_ignoring_case(t, "http://");
+    let is_ssh = !t.contains("://") || brulion_qt::starts_with_ignoring_case(t, "ssh://");
+    let is_web = brulion_qt::starts_with_ignoring_case(t, "https://")
+        || brulion_qt::starts_with_ignoring_case(t, "http://");
     if !is_ssh && !is_web {
         return String::new();
     }
@@ -543,7 +549,7 @@ pub fn clone_url_for_protocol(url: &str, ssh: bool) -> String {
     if ssh {
         return format!("git@{}:{}.git", s.host, s.path);
     }
-    let encoded: Vec<String> = s.path.split('/').map(qt::percent_encoded).collect();
+    let encoded: Vec<String> = s.path.split('/').map(brulion_qt::percent_encoded).collect();
     format!("https://{}/{}.git", s.host, encoded.join("/"))
 }
 
@@ -552,7 +558,8 @@ pub fn clone_url_for_protocol(url: &str, ssh: bool) -> String {
 pub fn without_url_credentials(url: &str) -> String {
     static WEB: LazyLock<Regex> = LazyLock::new(|| pattern(r"(?i)^(https?://)[^/?#]*@"));
     let t = url.trim();
-    if !qt::starts_with_ignoring_case(t, "http://") && !qt::starts_with_ignoring_case(t, "https://")
+    if !brulion_qt::starts_with_ignoring_case(t, "http://")
+        && !brulion_qt::starts_with_ignoring_case(t, "https://")
     {
         return t.to_owned();
     }
@@ -592,7 +599,7 @@ pub fn parse_clone_progress(err: &str) -> CloneProgress {
         let mut detail = whole[comma + 3..].trim();
         detail = detail.strip_suffix(", done.").unwrap_or(detail);
         if detail != "done." && detail != "done" {
-            p.detail = qt::left_utf16(detail, 80).to_owned();
+            p.detail = brulion_qt::left(detail, 80).to_owned();
         }
     }
     p
@@ -624,7 +631,7 @@ pub fn is_authentication_failure(error: &str) -> bool {
         "returned error: 401",
         "returned error: 403",
     ];
-    let e = qt::lower(error);
+    let e = brulion_util::unicode::to_lower(error);
     SIGNS.iter().any(|sign| e.contains(sign))
 }
 
@@ -655,8 +662,8 @@ pub fn parse_repository_list(json: &[u8]) -> Vec<HostedRepository> {
             }
             Some(HostedRepository {
                 name_with_owner,
-                description: qt::left_utf16(
-                    &qt::simplified(&o.get("description").to_qstring()),
+                description: brulion_qt::left(
+                    &brulion_qt::simplified(&o.get("description").to_qstring()),
                     300,
                 )
                 .to_owned(),

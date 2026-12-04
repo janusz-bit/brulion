@@ -8,6 +8,7 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
+brulion-qt = { workspace = true }
 brulion-qtjson = { path = "../brulion-qtjson" }
 brulion-qurl = { workspace = true }
 brulion-syntax = { path = "../brulion-syntax" }

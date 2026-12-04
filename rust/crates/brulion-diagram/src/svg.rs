@@ -11,7 +11,7 @@
 
 use crate::common::{parse_hex, to_hex};
 use crate::{
-    Align, Dash, Item, ItemKind, Paint, Palette, PathOp, PathOpKind, Role, Scene, color_of, qt,
+    Align, Dash, Item, ItemKind, Paint, Palette, PathOp, PathOpKind, Role, Scene, color_of,
 };
 use std::collections::BTreeSet;
 
@@ -58,7 +58,7 @@ fn num(v: f64) -> String {
     if !v.is_finite() {
         return "0".to_owned();
     }
-    let mut s = qt::number_f((v * 100.0).round() / 100.0, 2);
+    let mut s = brulion_qt::number_f((v * 100.0).round() / 100.0, 2);
     while s.ends_with('0') {
         s.pop();
     }

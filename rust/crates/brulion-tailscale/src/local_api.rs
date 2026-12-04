@@ -172,7 +172,7 @@ pub fn parse_http_answer(bytes: &[u8]) -> Answer {
     let status = status_line
         .split(|&c| c == b' ')
         .nth(1)
-        .and_then(qt::bytes_to_i64)
+        .and_then(brulion_qt::bytes_to_i64)
         .and_then(|s| i32::try_from(s).ok());
     let Some(status) = status.filter(|s| (100..=599).contains(s)) else {
         return Answer::failed("tailscaled's answer has no status");
@@ -185,7 +185,7 @@ pub fn parse_http_answer(bytes: &[u8]) -> Answer {
         };
         let name = trimmed(&line[..colon]);
         if name.eq_ignore_ascii_case(b"Content-Length") {
-            length = qt::bytes_to_i64(trimmed(&line[colon + 1..])).unwrap_or(0);
+            length = brulion_qt::bytes_to_i64(trimmed(&line[colon + 1..])).unwrap_or(0);
         }
         if name.eq_ignore_ascii_case(b"Transfer-Encoding") {
             // (HTTP/1.0 is asked for: tailscaled never chunks its answer then.)
@@ -211,11 +211,11 @@ pub fn parse_http_answer(bytes: &[u8]) -> Answer {
 fn trimmed(bytes: &[u8]) -> &[u8] {
     let start = bytes
         .iter()
-        .position(|&c| !qt::ascii_space(c))
+        .position(|&c| !brulion_qt::ascii_space(c))
         .unwrap_or(bytes.len());
     let end = bytes
         .iter()
-        .rposition(|&c| !qt::ascii_space(c))
+        .rposition(|&c| !brulion_qt::ascii_space(c))
         .map_or(start, |e| e + 1);
     &bytes[start..end]
 }
@@ -307,8 +307,8 @@ impl LocalApi {
             Ok(out) => {
                 let mut stdout = out.stdout;
                 stdout.truncate(MAX_ANSWER_BYTES as usize);
-                let err = qt::from_utf8(&out.stderr);
-                let err = qt::left_utf16(err.trim(), 300).to_owned();
+                let err = brulion_qt::from_utf8(&out.stderr);
+                let err = brulion_qt::left(err.trim(), 300).to_owned();
                 if out.normal_exit && out.exit_code == 0 {
                     return Answer {
                         status: 200,
@@ -317,7 +317,7 @@ impl LocalApi {
                     };
                 }
                 // (`tailscale whois` of an address it does not know: "no match for IP:port".)
-                if qt::contains_ignoring_case(&err, "no match") {
+                if brulion_qt::contains_ignoring_case(&err, "no match") {
                     return Answer {
                         status: 404,
                         body: err.into_bytes(),

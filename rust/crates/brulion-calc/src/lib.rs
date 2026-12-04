@@ -22,7 +22,8 @@
 //!
 //! * Positions (table spans, references) are UTF-8 byte offsets; limits the C++ counts in UTF-16
 //!   units (expression length, display length) are still counted in them.
-//! * `QString::number`'s ties-away-from-zero rounding is reproduced (`qtnum`); the shortest
+//! * `QString::number`'s ties-away-from-zero rounding and `QString::toDouble` are `brulion-qt`'s
+//!   (`number_f`, `number_e`, `to_double`, shared with the other ports); the shortest
 //!   round-trip digits of `round()` come from Rust's formatter (the same digits).
 //! * Graphemes for [`display_width`] come from `unicode-segmentation` (Qt's
 //!   QTextBoundaryFinder: the same UAX #29 rules).
@@ -47,7 +48,6 @@ mod lexer;
 mod numbers;
 mod pagescope;
 mod parser;
-mod qtnum;
 mod table;
 mod tableedit;
 mod tableeval;

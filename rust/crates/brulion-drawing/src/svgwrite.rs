@@ -642,7 +642,7 @@ pub fn svg_with_scene_json(picture: &[u8], scene_json: &[u8]) -> Option<Vec<u8>>
     };
     const TAG_LIMIT: usize = HEAD_BYTES - 512;
     let head = &picture[bom..picture.len().min(TAG_LIMIT).max(bom)];
-    let text: Vec<u16> = crate::qt::from_utf8(head).encode_utf16().collect();
+    let text: Vec<u16> = brulion_qt::from_utf8(head).encode_utf16().collect();
     let root = crate::xml::first_start_tag(&text)?;
     if root.name != "svg" {
         return None;
@@ -669,7 +669,7 @@ pub fn svg_with_scene_json(picture: &[u8], scene_json: &[u8]) -> Option<Vec<u8>>
             .map_or("", |(_, v)| v.as_str());
         let value = qt_trimmed(value);
         let value = value.strip_suffix("px").unwrap_or(value);
-        if let Some(v) = crate::qt::to_double(value)
+        if let Some(v) = brulion_qt::to_double(value)
             && !(v > 0.0)
         {
             return None;

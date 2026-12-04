@@ -30,6 +30,13 @@
 //   strtoint <utf8>        QString::toInt(&ok): "OK <n>" or "ERR"
 //   fixed2 <ascii>         QByteArray::number(QByteArray::toDouble(), 'f', 2)
 //   double <ascii>   QByteArray::toDouble: "OK|ERR <QByteArray::number(d, 'g', shortest) as hex>"
+//   tobase64 <bytes>       QByteArray::toBase64(), as hex
+//   frombase64 <bytes>     QByteArray::fromBase64() (tolerant), as hex
+//   frombase64strict <bytes>  fromBase64Encoding(AbortOnBase64DecodingErrors): "OK <hex>" or "ERR"
+//   bytetouint <"base bytes">  QByteArray::toUInt(&ok, base): "OK <n>" or "ERR"
+//   strtouint <"base utf8">    QString::toUInt(&ok, base): "OK <n>" or "ERR"
+//   icasestarts|icaseends|icasecontains <utf8 a\nb>  a.startsWith/endsWith/contains(b,
+//                          Qt::CaseInsensitive): "1" or "0"
 #include <QByteArray>
 #include <QCoreApplication>
 #include <QJsonDocument>
@@ -140,6 +147,27 @@ int main(int argc, char **argv)
             bool ok = false;
             const double d = input.toDouble(&ok);
             std::cout << (ok ? "OK " : "ERR ") << hex(QByteArray::number(d, 'g', QLocale::FloatingPointShortest)) << "\n";
+        } else if (mode == "tobase64") {
+            std::cout << hex(input.toBase64()) << "\n";
+        } else if (mode == "frombase64") {
+            std::cout << hex(QByteArray::fromBase64(input)) << "\n";
+        } else if (mode == "frombase64strict") {
+            const auto r = QByteArray::fromBase64Encoding(input, QByteArray::AbortOnBase64DecodingErrors);
+            std::cout << (r ? "OK " + hex(*r) : std::string("ERR")) << "\n";
+        } else if (mode == "bytetouint" || mode == "strtouint") {
+            const qsizetype space2 = input.indexOf(' ');
+            const int base = input.left(space2).toInt();
+            const QByteArray rest = input.mid(space2 + 1);
+            bool ok = false;
+            const uint v = mode == "bytetouint" ? rest.toUInt(&ok, base) : QString::fromUtf8(rest).toUInt(&ok, base);
+            std::cout << (ok ? "OK " + std::to_string(v) : std::string("ERR")) << "\n";
+        } else if (mode == "icasestarts" || mode == "icaseends" || mode == "icasecontains") {
+            const QStringList parts = QString::fromUtf8(input).split(u'\n');
+            const QString a = parts.value(0), b = parts.value(1);
+            const bool r = mode == "icasestarts" ? a.startsWith(b, Qt::CaseInsensitive)
+                    : mode == "icaseends"        ? a.endsWith(b, Qt::CaseInsensitive)
+                                                 : a.contains(b, Qt::CaseInsensitive);
+            std::cout << int(r) << "\n";
         } else {
             std::cout << "?\n";
         }

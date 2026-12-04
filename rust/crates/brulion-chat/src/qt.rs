@@ -1,8 +1,8 @@
-//! The `QString` behaviours the module relies on, as Qt 6.12 has them (the differential test
-//! `tests/qt_oracle.rs` runs them through the C++ module).
+//! The module's names for `QString` behaviours it uses often, as Qt 6.12 has them (the differential
+//! test `tests/qt_oracle.rs` runs them through the C++ module). The shared ones — `simplified()`,
+//! the case-insensitive comparisons, `toLower()` — are `brulion-qt`'s and `brulion-util`'s.
 
 use brulion_util::strings::{cut_length, utf16_len};
-use brulion_util::unicode::case_fold_char;
 
 /// ASCII white space, PCRE2's `\s` without Unicode properties (for the patterns).
 pub(crate) const S: &str = r"\t\n\x0B\x0C\r ";
@@ -12,52 +12,9 @@ pub(crate) fn trimmed(s: &str) -> &str {
     s.trim()
 }
 
-/// `QString::simplified()`.
-pub(crate) fn simplified(s: &str) -> String {
-    s.split_whitespace().collect::<Vec<_>>().join(" ")
-}
-
-/// `QString::toLower()`: each character's own lower case, without context.
-pub(crate) fn lower(s: &str) -> String {
-    s.chars().flat_map(char::to_lowercase).collect()
-}
-
-/// `QStringView::compare(…, Qt::CaseInsensitive) == 0`.
-pub(crate) fn eq_ci(a: &str, b: &str) -> bool {
-    brulion_util::unicode::eq_ignore_case(a, b)
-}
-
-/// `startsWith(prefix, Qt::CaseInsensitive)` (simple case folding, character by character).
-pub(crate) fn starts_with_ci(s: &str, prefix: &str) -> bool {
-    let mut chars = s.chars();
-    prefix.chars().all(|p| {
-        chars
-            .next()
-            .is_some_and(|c| case_fold_char(c) == case_fold_char(p))
-    })
-}
-
-/// `endsWith(suffix, Qt::CaseInsensitive)`.
-pub(crate) fn ends_with_ci(s: &str, suffix: &str) -> bool {
-    let mut chars = s.chars().rev();
-    suffix.chars().rev().all(|p| {
-        chars
-            .next()
-            .is_some_and(|c| case_fold_char(c) == case_fold_char(p))
-    })
-}
-
 /// `s` without a case-insensitive ".md" at its end.
 pub(crate) fn without_md(s: &str) -> &str {
-    if ends_with_ci(s, ".md") {
-        let mut end = s.len();
-        for _ in 0..3 {
-            end -= s[..end].chars().next_back().map_or(0, char::len_utf8);
-        }
-        &s[..end]
-    } else {
-        s
-    }
+    brulion_qt::strip_suffix_ignoring_case(s, ".md").unwrap_or(s)
 }
 
 /// `text.left(cutLength(text, max))`: at most `max` UTF-16 units, never half a surrogate pair.

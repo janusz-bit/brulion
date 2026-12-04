@@ -21,9 +21,9 @@ use brulion_drawing::excalidraw::{
 };
 use brulion_drawing::geom::{Point, Rect, Size, fuzzy_compare};
 use brulion_drawing::merge::{MergeBase, merge, merge_base};
-use brulion_drawing::qjson::{to_object, value_eq};
 use brulion_drawing::svgwrite::{SvgOptions, picture_rect, to_svg};
 use brulion_drawing::*;
+use brulion_qtjson::value_eq;
 use brulion_qtjson::{JsonFormat, Object, Value, parse, to_json};
 use proptest::prelude::*;
 
@@ -192,7 +192,7 @@ fn ids(list: &[&str]) -> HashSet<String> {
 }
 
 fn root_of(json: &[u8]) -> Object {
-    to_object(&parse(json).unwrap_or_default())
+    parse(json).unwrap_or_default().to_object()
 }
 
 fn drawing_of(strokes: Vec<Element>) -> Drawing {
@@ -298,7 +298,7 @@ fn set_replace_remove() {
             assert_eq!(d.strokes[i + 1].version, other.version, "{name}");
         }
         assert_eq!(backdrop_source(&d), Some(lecture()), "{name}");
-        let file = to_object(d.files.value(&b.file_id));
+        let file = d.files.value(&b.file_id).to_object();
         assert_eq!(file.value("mimeType").to_qstring(), "image/png", "{name}");
         assert_eq!(
             file.value("dataURL").to_qstring(),
@@ -308,19 +308,19 @@ fn set_replace_remove() {
 
         // Written: the element with the marker, only the new file (the old one dropped).
         let root = root_of(&scene_json(&d));
-        let first = to_object(root.value("elements").at(0));
+        let first = root.value("elements").at(0).to_object();
         assert_eq!(first.value("type").to_qstring(), "image", "{name}");
         assert!(first.value("locked").to_bool(), "{name}");
         assert_eq!(first.value("fileId").to_qstring(), b.file_id, "{name}");
         assert_eq!(first.value("width").to_double(), 1200.0, "{name}");
-        let marker = to_object(first.value("customData").get("brulionBackdrop"));
+        let marker = first.value("customData").get("brulionBackdrop").to_object();
         assert_eq!(
             marker.value("path").to_qstring(),
             "Załączniki/Fizyka – wykład 3.pdf",
             "{name}"
         );
         assert_eq!(marker.value("page").to_int(), 3, "{name}");
-        let files = to_object(root.value("files"));
+        let files = root.value("files").to_object();
         assert_eq!(
             files.keys().collect::<Vec<_>>(),
             vec![b.file_id.as_str()],
@@ -337,7 +337,9 @@ fn set_replace_remove() {
             "{name}"
         );
         assert!(
-            to_object(root_of(&scene_json(&d)).value("files")).is_empty(),
+            (root_of(&scene_json(&d)).value("files"))
+                .to_object()
+                .is_empty(),
             "{name}"
         );
         assert!(!remove_backdrop(&mut d), "{name}");
@@ -375,7 +377,7 @@ fn round_trip() {
     assert!(set_backdrop(&mut d, &image(), &lecture(), &stamp()));
     // A key of another program in the element's customData survives.
     {
-        let mut custom = to_object(d.strokes[0].element.value("customData"));
+        let mut custom = d.strokes[0].element.value("customData").to_object();
         custom.insert("obcy", "zażółć");
         d.strokes[0].element.insert("customData", custom);
     }

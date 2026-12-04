@@ -198,35 +198,13 @@ pub fn git_grep_arguments(options: &SearchOptions) -> Vec<String> {
     args
 }
 
-/// `QByteArray::fromBase64` (standard alphabet; anything else, '=' too, skipped).
-fn from_base64(text: &str) -> Vec<u8> {
-    let mut out = Vec::new();
-    let (mut buf, mut bits) = (0u32, 0);
-    for c in text.bytes() {
-        let d = match c {
-            b'A'..=b'Z' => c - b'A',
-            b'a'..=b'z' => c - b'a' + 26,
-            b'0'..=b'9' => c - b'0' + 52,
-            b'+' => 62,
-            b'/' => 63,
-            _ => continue,
-        };
-        buf = (buf << 6) | u32::from(d);
-        bits += 6;
-        if bits >= 8 {
-            bits -= 8;
-            out.push((buf >> bits) as u8);
-            buf &= (1 << bits) - 1;
-        }
-    }
-    out
-}
-
 /// A "data" of rg's JSON: its "text", else its "bytes" (base64).
 fn data_bytes(v: &Value) -> Vec<u8> {
     match v.as_object().and_then(|o| o.get("text")) {
         Some(text) => text.to_qstring().into_bytes(),
-        None => from_base64(v.get("bytes").as_str().unwrap_or_default()),
+        None => brulion_qt::base64::decode_lenient(
+            v.get("bytes").as_str().unwrap_or_default().as_bytes(),
+        ),
     }
 }
 
@@ -325,8 +303,12 @@ pub fn parse_ripgrep_line(line: &[u8]) -> Option<SearchMatch> {
     let path_data = data.get("path");
     let path_text = match path_data.as_object().and_then(|o| o.get("text")) {
         Some(text) => text.to_qstring(),
-        None => qchar::from_utf8(&from_base64(
-            path_data.get("bytes").as_str().unwrap_or_default(),
+        None => brulion_qt::from_utf8(&brulion_qt::base64::decode_lenient(
+            path_data
+                .get("bytes")
+                .as_str()
+                .unwrap_or_default()
+                .as_bytes(),
         )),
     };
     let path = clean_relative_path(&path_text);
@@ -335,11 +317,11 @@ pub fn parse_ripgrep_line(line: &[u8]) -> Option<SearchMatch> {
         return None;
     }
     let bytes = data_bytes(data.get("lines"));
-    let text = without_line_end(&qchar::from_utf8(&bytes)).to_owned();
+    let text = without_line_end(&brulion_qt::from_utf8(&bytes)).to_owned();
     let text_units = units(&text);
     let utf16 = |offset: i64| -> usize {
         let cut = usize::try_from(offset.clamp(0, bytes.len() as i64)).unwrap_or(0);
-        units(&qchar::from_utf8(&bytes[..cut])).len()
+        units(&brulion_qt::from_utf8(&bytes[..cut])).len()
     };
     let mut ranges = Vec::new();
     if let Some(submatches) = data.get("submatches").as_array() {
@@ -398,9 +380,9 @@ pub fn parse_git_grep(output: &[u8], options: &SearchOptions, limit: usize) -> V
         {
             text_start = c + 1;
         }
-        let path = clean_relative_path(&qchar::from_utf8(&output[at..path_end]));
+        let path = clean_relative_path(&brulion_qt::from_utf8(&output[at..path_end]));
         let line = bytes_to_int(&output[path_end + 1..line_end]);
-        let text = without_line_end(&qchar::from_utf8(
+        let text = without_line_end(&brulion_qt::from_utf8(
             &output[text_start.min(record_end)..record_end],
         ))
         .to_owned();

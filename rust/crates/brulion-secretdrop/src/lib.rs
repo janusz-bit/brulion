@@ -73,7 +73,7 @@ pub trait SecretFs {
     fn run_locks(&self, base: &str) -> Vec<String>;
 }
 
-pub use brulion_qurl::clean_path;
+pub use brulion_qt::clean_path;
 
 fn random_hex(bytes: usize) -> String {
     brulion_util::strings::random_text("0123456789abcdef", bytes * 2)

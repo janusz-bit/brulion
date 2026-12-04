@@ -31,9 +31,10 @@
 //!   local time in a gap moves on by the gap, one in a fold is the first. Years before 1 and
 //!   after 9999 are written as Qt writes them ("-0001", "+10000"), with the zone's rule
 //!   recurring beyond the instants jiff holds.
-//! * The repeat count is read by `QString::toInt` (white space around and a sign allowed).
+//! * The repeat count is read by `QString::toInt` (ASCII white space around and a sign allowed).
 //! * Files are read by `QString::fromUtf8`: a leading byte order mark dropped, one U+FFFD per
 //!   invalid byte.
+//! * These, base64 and `QUrl::toPercentEncoding` are `brulion-qt`'s, shared with the other ports.
 //! * The redaction patterns were PCRE2's without Unicode properties: `\s`, `\w` and `\b` are
 //!   ASCII, the case-insensitive ones fold as PCRE2 does in UTF mode (`ſ` is an `s`, `K` (U+212A)
 //!   a `k`). The lookarounds PCRE2 had (a character before or after the match, `(?!\*\*\*)`)
@@ -60,7 +61,6 @@ mod categories;
 mod entry;
 mod format;
 mod logger;
-mod qt;
 mod redact;
 
 pub use categories::{

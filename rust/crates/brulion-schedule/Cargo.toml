@@ -8,6 +8,7 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
+brulion-qt.workspace = true
 brulion-dates.workspace = true
 brulion-text.workspace = true
 fancy-regex.workspace = true

@@ -11,10 +11,10 @@ use brulion_drawing::edit::*;
 use brulion_drawing::excalidraw::*;
 use brulion_drawing::geom::{Point, Rect, Size};
 use brulion_drawing::geometry::*;
-use brulion_drawing::qjson::{array_eq, value_eq};
 use brulion_drawing::svgwrite::{SvgOptions, to_svg};
 use brulion_drawing::*;
 use brulion_qtjson::{JsonFormat, Object, Value};
+use brulion_qtjson::{array_eq, value_eq};
 use rand::{Rng, SeedableRng};
 
 // ---- the helpers of the C++ file ----
@@ -452,7 +452,7 @@ fn random_elements_never_crash() {
 }
 
 fn qjson_num(v: f64) -> Value {
-    brulion_drawing::qjson::num(v)
+    brulion_qtjson::qt_double(v)
 }
 
 // --- Polygons ---------------------------------------------------------------------------------

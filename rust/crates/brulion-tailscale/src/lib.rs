@@ -19,26 +19,29 @@
 //!
 //! # Where it matches Qt on purpose
 //!
-//! * Addresses are `QHostAddress`'s ([`host_address`], ported with its `inet_aton`-style IPv4,
-//!   its IPv6 form and its IPv4-mapped rules, checked against Qt).
+//! * Addresses are `QHostAddress`'s ([`HostAddress`], ported with its `inet_aton`-style IPv4,
+//!   its IPv6 form and its IPv4-mapped rules, checked against Qt; it moved to `brulion-qt`, which
+//!   `brulion-qurl` shares, and is re-exported here).
 //! * tailscaled's JSON is read by `brulion-qtjson`, as `QJsonDocument` reads it; a parse error's
 //!   text is Qt's ("not JSON: illegal value").
 //! * Names are lowered character by character (`QString::toLower()`: Σ is σ, never ς); logins
 //!   compare by simple case folding (`Qt::CaseInsensitive`: ſ is s, µ is μ, İ only itself).
 //! * A user id given as a string is read by `QString::toLongLong()`'s rules (ASCII white space,
 //!   a sign; anything else 0); `left(100)`/`left(40)` count UTF-16 units (a surrogate pair the cut
-//!   would split is left out — Qt keeps half of it).
+//!   would split is left out — Qt keeps half of it). These are `brulion-qt`'s and
+//!   `brulion-util`'s, shared with the other ports.
 //!
 //! The LocalAPI client's I/O is lent (R7): [`local_api::LocalSocket`] and
 //! [`local_api::Spawner`] — no socket and no process inside the crate.
 
 #![forbid(unsafe_code)]
 
-pub mod host_address;
 pub mod local_api;
 mod qt;
 
-pub use host_address::{HostAddress, Protocol};
+/// `QHostAddress` (`brulion-qt`'s).
+pub use brulion_qt::host_address;
+pub use brulion_qt::{HostAddress, Protocol};
 
 use brulion_qtjson::{Object, Value};
 
@@ -122,7 +125,7 @@ fn without_trailing_dot(name: &str) -> &str {
 /// A user id: tailscaled writes numbers; a string is taken too.
 fn id_of(v: &Value) -> i64 {
     match v.as_str() {
-        Some(text) => qt::string_to_i64(text).unwrap_or(0),
+        Some(text) => brulion_qt::string_to_i64(text).unwrap_or(0),
         None => v.to_integer(),
     }
 }
@@ -162,7 +165,9 @@ pub fn parse_status(json: &[u8]) -> Result<Status, String> {
     }
     let mut s = Status {
         backend_state: o.value("BackendState").to_qstring(),
-        dns_name: qt::lower(without_trailing_dot(&self_.value("DNSName").to_qstring())),
+        dns_name: brulion_util::unicode::to_lower(without_trailing_dot(
+            &self_.value("DNSName").to_qstring(),
+        )),
         host_name: self_.value("HostName").to_qstring(),
         ..Status::default()
     };
@@ -190,14 +195,16 @@ pub fn parse_status(json: &[u8]) -> Result<Status, String> {
                 break;
             }
             let p = object_of(value);
-            let dns_name = qt::lower(without_trailing_dot(&p.value("DNSName").to_qstring()));
+            let dns_name = brulion_util::unicode::to_lower(without_trailing_dot(
+                &p.value("DNSName").to_qstring(),
+            ));
             if dns_name.is_empty() {
                 continue;
             }
             s.peers.push(Peer {
                 dns_name,
-                host_name: qt::left_utf16(&p.value("HostName").to_qstring(), 100).to_owned(),
-                os: qt::left_utf16(&p.value("OS").to_qstring(), 40).to_owned(),
+                host_name: brulion_qt::left(&p.value("HostName").to_qstring(), 100).to_owned(),
+                os: brulion_qt::left(&p.value("OS").to_qstring(), 40).to_owned(),
                 online: p.value("Online").to_bool(),
                 user_id: id_of(p.value("UserID")),
             });
@@ -218,7 +225,9 @@ pub fn parse_whois(json: &[u8]) -> Result<Identity, String> {
         login: profile.value("LoginName").to_qstring(),
         display_name: profile.value("DisplayName").to_qstring(),
         user_id: id_of(profile.value("ID")),
-        node_dns_name: qt::lower(without_trailing_dot(&node.value("Name").to_qstring())),
+        node_dns_name: brulion_util::unicode::to_lower(without_trailing_dot(
+            &node.value("Name").to_qstring(),
+        )),
         node: node.value("ComputedName").to_qstring(),
         ..Identity::default()
     };
@@ -248,7 +257,7 @@ pub fn is_tailnet_address(address: &HostAddress) -> bool {
 
 /// A MagicDNS name: "<device>.<tailnet>.ts.net" (letter case aside, a trailing dot allowed).
 pub fn is_tailnet_name(host: &str) -> bool {
-    let h = qt::lower(without_trailing_dot(host.trim()));
+    let h = brulion_util::unicode::to_lower(without_trailing_dot(host.trim()));
     if !h.ends_with(".ts.net") {
         return false;
     }
@@ -283,7 +292,7 @@ pub fn is_tailnet_host(host: &str) -> bool {
 
 /// Logins compare without letter case (they are e-mail-like: "Ala@github" is "ala@github").
 pub fn same_login(a: &str, b: &str) -> bool {
-    !a.is_empty() && qt::equal_ignoring_case(a, b)
+    !a.is_empty() && brulion_qt::eq_ignoring_case(a, b)
 }
 
 /// What is known of a pairing request before tailscaled is asked.
@@ -358,7 +367,7 @@ pub fn judge<S: AsRef<str>>(
         node: identity.node.clone(),
         ..Judgement::default()
     };
-    let self_ = qt::lower(without_trailing_dot(this_node.trim()));
+    let self_ = brulion_util::unicode::to_lower(without_trailing_dot(this_node.trim()));
     if !self_.is_empty() && identity.node_dns_name == self_ {
         j.why = "a connection from this computer itself (any of its users could have made it)"
             .to_owned();

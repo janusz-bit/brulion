@@ -20,6 +20,11 @@
 //!   `\udXXX`; doubles in Qt's `'g'` shortest form (`1e+20`, `1e-05`, `0.0025`,
 //!   `1.2345678901234568e+29`), NaN and infinities as `null`.
 //!
+//! Beyond the document: `QJsonValue(double)`'s storage of a whole number as an integer
+//! ([`qt_double`]) and Qt's two equalities — `QJsonValue ==` ([`value_eq`]) and the `QCborValue`
+//! one of containers' members ([`cbor_eq`], [`array_eq`], [`object_eq`]) —, and `toObject()`,
+//! `toArray()` ([`Value::to_object`], [`Value::to_array`], [`Value::items`]).
+//!
 //! The differential test (`tests/qt_oracle.rs`) checks hundreds of documents against outputs Qt
 //! itself gave (`tests/oracle/`: the C++ oracle and the script that writes the fixture).
 //!
@@ -28,10 +33,12 @@
 
 #![forbid(unsafe_code)]
 
+mod equality;
 mod parse;
 mod value;
 mod write;
 
+pub use equality::{array_contains, array_eq, cbor_eq, object_eq, qt_double, value_eq};
 pub use parse::{ParseError, ParseErrorKind, parse};
 pub use value::{JsonString, Object, Value};
 pub use write::{JsonFormat, format_double, to_json};

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Writes tests/qt_hostaddress.txt: address texts and what Qt 6's QHostAddress made of them.
 
-    python3 -I tests/oracle/generate.py <path to the built rust/tools/qt-oracle binary>
+    python3 -I tests/oracle/hostaddress.py <path to the built rust/tools/qt-oracle binary>
 
 Each line: the text as hex, a tab, then "NULL" or "<4|6> <toString()> <isLoopback> <toIPv4Address
 ok> <toIPv4Address>". The corpus is fixed (seeded): hand-written edge cases (inet_aton forms,

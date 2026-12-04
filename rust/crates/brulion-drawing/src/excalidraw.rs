@@ -16,7 +16,16 @@ use brulion_util::strings::utf16_cmp;
 use crate::edit::holds_label;
 use crate::geom::{Rect, qmax, qmin};
 use crate::model::*;
-use crate::qjson::{num, string_or_null, to_array, to_object};
+use brulion_qtjson::qt_double;
+
+/// `text` as a JSON string, or null when it is empty (the C++'s `nullOr`).
+fn string_or_null(text: &str) -> Value {
+    if text.is_empty() {
+        Value::Null
+    } else {
+        Value::from(text)
+    }
+}
 
 /// Largest scene read (decompressed), and largest payload looked at.
 pub const MAX_SCENE_BYTES: usize = 32 * 1024 * 1024;
@@ -173,7 +182,7 @@ fn vertical_align_from(name: &str) -> VerticalAlign {
 }
 
 fn string_list(v: &Value) -> Vec<String> {
-    crate::qjson::items(v)
+    v.items()
         .iter()
         .filter_map(|item| item.as_str().map(str::to_owned))
         .collect()
@@ -194,7 +203,7 @@ fn points_from(
 ) -> Option<Vec<StrokePoint>> {
     let mut out = Vec::with_capacity(points.len());
     for (i, p) in points.iter().enumerate() {
-        let p = crate::qjson::items(p);
+        let p = p.items();
         if p.len() < 2 || !finite(&p[0]) || !finite(&p[1]) {
             return None;
         }
@@ -233,12 +242,12 @@ fn write_points(e: &mut Object, points: &[StrokePoint]) -> Vec<Value> {
         max_x = qmax(max_x, dx);
         min_y = qmin(min_y, dy);
         max_y = qmax(max_y, dy);
-        out.push(Value::Array(vec![num(dx), num(dy)]));
+        out.push(Value::Array(vec![qt_double(dx), qt_double(dy)]));
     }
-    e.insert("x", num(round2(x0)));
-    e.insert("y", num(round2(y0)));
-    e.insert("width", num(round2(max_x - min_x)));
-    e.insert("height", num(round2(max_y - min_y)));
+    e.insert("x", qt_double(round2(x0)));
+    e.insert("y", qt_double(round2(y0)));
+    e.insert("width", qt_double(round2(max_x - min_x)));
+    e.insert("height", qt_double(round2(max_y - min_y)));
     e.insert("points", Value::Array(out.clone()));
     out
 }
@@ -248,7 +257,9 @@ fn pressures_json(s: &Element) -> Value {
     let mut out = Vec::new();
     if !s.simulate_pressure {
         for p in &s.points {
-            out.push(num((qclamp(p.pressure, 0.0, 1.0) * 1000.0).round() / 1000.0));
+            out.push(qt_double(
+                (qclamp(p.pressure, 0.0, 1.0) * 1000.0).round() / 1000.0,
+            ));
         }
     }
     Value::Array(out)
@@ -298,7 +309,7 @@ pub fn element_from_json(e: &Object) -> Option<Element> {
     }
     s.locked = e.value("locked").to_bool();
     s.group_ids = string_list(e.value("groupIds"));
-    for b in crate::qjson::items(e.value("boundElements")) {
+    for b in e.value("boundElements").items() {
         let id = b.get("id").to_qstring();
         if !id.is_empty() {
             s.bound_ids.push(id);
@@ -306,12 +317,12 @@ pub fn element_from_json(e: &Object) -> Option<Element> {
     }
     match s.r#type {
         ElementType::Freedraw => {
-            let points = crate::qjson::items(e.value("points"));
+            let points = e.value("points").items();
             if points.is_empty() {
                 return None;
             }
             s.simulate_pressure = e.value("simulatePressure").to_bool_or(true);
-            let pressures = crate::qjson::items(e.value("pressures"));
+            let pressures = e.value("pressures").items();
             let real_pressure = !s.simulate_pressure && pressures.len() == points.len();
             s.points = points_from(points, x, y, pressures, real_pressure)?;
             if !real_pressure {
@@ -324,7 +335,7 @@ pub fn element_from_json(e: &Object) -> Option<Element> {
             };
         }
         ElementType::Line | ElementType::Arrow => {
-            let points = points_from(crate::qjson::items(e.value("points")), x, y, &[], false)?;
+            let points = points_from(e.value("points").items(), x, y, &[], false)?;
             if points.len() < 2 {
                 return None;
             }
@@ -351,7 +362,7 @@ pub fn element_from_json(e: &Object) -> Option<Element> {
         }
         ElementType::Image => {
             s.file_id = e.value("fileId").to_qstring();
-            let scale = crate::qjson::items(e.value("scale"));
+            let scale = e.value("scale").items();
             s.flip_x = scale.len() == 2 && scale[0].to_double_or(1.0) < 0.0;
             s.flip_y = scale.len() == 2 && scale[1].to_double_or(1.0) < 0.0;
         }
@@ -425,7 +436,7 @@ pub fn stroke_element(stroke: &Element) -> Object {
     e.insert("strokeColor", stroke.color.as_str());
     e.insert("backgroundColor", "transparent");
     e.insert("fillStyle", "solid");
-    e.insert("strokeWidth", num(stroke.width));
+    e.insert("strokeWidth", qt_double(stroke.width));
     e.insert("strokeStyle", "solid");
     e.insert("roughness", 0);
     e.insert("opacity", stroke.opacity);
@@ -437,7 +448,7 @@ pub fn stroke_element(stroke: &Element) -> Object {
     e.insert("versionNonce", stroke.version_nonce);
     e.insert("isDeleted", false);
     e.insert("boundElements", Value::Null);
-    e.insert("updated", num(stroke.updated as f64));
+    e.insert("updated", qt_double(stroke.updated as f64));
     e.insert("link", Value::Null);
     e.insert("locked", false);
     e.insert("pressures", pressures_json(stroke));
@@ -485,7 +496,7 @@ fn bound_elements_json(
         let mut entry = Object::new();
         for v in read {
             if v.get("id").to_qstring() == *id {
-                entry = to_object(v);
+                entry = v.to_object();
             }
         }
         if let Some(types) = types {
@@ -556,11 +567,11 @@ pub fn element_json(s: &Element, types: Option<&HashMap<String, ElementType>>) -
     };
     e.insert("id", s.id.as_str());
     e.insert("type", element_type_name(s.r#type));
-    e.insert("angle", num(s.angle));
+    e.insert("angle", qt_double(s.angle));
     e.insert("strokeColor", s.color.as_str());
     e.insert("backgroundColor", s.fill.as_str());
     e.insert("fillStyle", fill_style_name(s.fill_style));
-    e.insert("strokeWidth", num(s.width));
+    e.insert("strokeWidth", qt_double(s.width));
     e.insert("strokeStyle", stroke_style_name(s.stroke_style));
     e.insert("roughness", s.roughness);
     e.insert("opacity", s.opacity);
@@ -581,17 +592,13 @@ pub fn element_json(s: &Element, types: Option<&HashMap<String, ElementType>>) -
                 .collect(),
         ),
     );
-    let bound = bound_elements_json(
-        &s.bound_ids,
-        crate::qjson::items(e.value("boundElements")),
-        types,
-    );
+    let bound = bound_elements_json(&s.bound_ids, e.value("boundElements").items(), types);
     e.insert("boundElements", bound);
     e.insert("seed", s.seed);
     e.insert("version", s.version);
     e.insert("versionNonce", s.version_nonce);
     e.insert("isDeleted", false);
-    e.insert("updated", num(s.updated as f64));
+    e.insert("updated", qt_double(s.updated as f64));
     if has_points(s.r#type) {
         let points = write_points(&mut e, &s.points);
         if s.r#type == ElementType::Freedraw {
@@ -603,7 +610,7 @@ pub fn element_json(s: &Element, types: Option<&HashMap<String, ElementType>>) -
                     points.last().cloned().unwrap_or(Value::Null),
                 );
             }
-            let mut custom = to_object(e.value("customData"));
+            let mut custom = e.value("customData").to_object();
             if s.tool == Tool::Highlighter {
                 custom.insert("brulionTool", "highlighter");
             } else {
@@ -638,19 +645,19 @@ pub fn element_json(s: &Element, types: Option<&HashMap<String, ElementType>>) -
             }
         }
     } else {
-        e.insert("x", num(round2(s.r#box.x)));
-        e.insert("y", num(round2(s.r#box.y)));
-        e.insert("width", num(round2(s.r#box.w)));
-        e.insert("height", num(round2(s.r#box.h)));
+        e.insert("x", qt_double(round2(s.r#box.x)));
+        e.insert("y", qt_double(round2(s.r#box.y)));
+        e.insert("width", qt_double(round2(s.r#box.w)));
+        e.insert("height", qt_double(round2(s.r#box.h)));
     }
     if s.r#type == ElementType::Text {
         e.insert("text", s.text.as_str());
         e.insert("originalText", s.original_text.as_str());
-        e.insert("fontSize", num(s.font_size));
+        e.insert("fontSize", qt_double(s.font_size));
         e.insert("fontFamily", s.font_family);
         e.insert("textAlign", text_align_name(s.text_align));
         e.insert("verticalAlign", vertical_align_name(s.vertical_align));
-        e.insert("lineHeight", num(s.line_height));
+        e.insert("lineHeight", qt_double(s.line_height));
         e.insert("containerId", string_or_null(&s.container_id));
         e.insert("autoResize", s.auto_resize);
     } else if s.r#type == ElementType::Image {
@@ -675,7 +682,7 @@ fn has_label_marker(element: &Object) -> bool {
 
 /// `group` first in the element's groupIds (in place of the innermost one when `replace_first`).
 fn put_group_first(e: &mut Object, group: &str, replace_first: bool) {
-    let mut groups = to_array(e.value("groupIds"));
+    let mut groups = e.value("groupIds").to_array();
     if groups.first().is_some_and(|g| g.to_qstring() == group) {
         return;
     }
@@ -699,7 +706,7 @@ fn attach_polygon_labels(d: &mut Drawing) {
     }
     let mut foreign_groups: HashSet<String> = HashSet::new();
     for v in &d.foreign {
-        for g in crate::qjson::items(v.get("groupIds")) {
+        for g in v.get("groupIds").items() {
             foreign_groups.insert(g.to_qstring());
         }
     }
@@ -792,7 +799,7 @@ fn detach_polygon_labels(strokes: &[Element], written: &mut [Object]) {
             && !s.id.is_empty();
         if label {
             e.insert("containerId", Value::Null);
-            let mut custom = to_object(e.value("customData"));
+            let mut custom = e.value("customData").to_object();
             if !custom.value(LABEL_MARKER).to_bool() {
                 custom.insert(LABEL_MARKER, true);
                 e.insert("customData", custom);
@@ -800,7 +807,7 @@ fn detach_polygon_labels(strokes: &[Element], written: &mut [Object]) {
             put_group_first(e, &polygon_label_group(&s.container_id), false);
         } else if let Some(text) = label_of.get(&s.id) {
             put_group_first(e, &polygon_label_group(&s.id), false);
-            let mut bound = to_array(e.value("boundElements"));
+            let mut bound = e.value("boundElements").to_array();
             let before = bound.len();
             bound.retain(|b| b.get("id").to_qstring() != *text);
             if bound.len() != before {
@@ -817,7 +824,7 @@ fn detach_polygon_labels(strokes: &[Element], written: &mut [Object]) {
             && has_label_marker(e)
             && (s.element.is_empty() || s.element.value("version").to_int_or(1) != s.version)
         {
-            let mut custom = to_object(e.value("customData"));
+            let mut custom = e.value("customData").to_object();
             custom.remove(LABEL_MARKER);
             if custom.is_empty() {
                 e.remove("customData");
@@ -851,8 +858,8 @@ pub fn scene_from_object(root: &Object) -> Option<Drawing> {
         return None;
     }
     let mut d = Drawing::default();
-    for v in crate::qjson::items(root.value("elements")) {
-        let e = to_object(v);
+    for v in root.value("elements").items() {
+        let e = v.to_object();
         if e.value("isDeleted").to_bool() {
             continue;
         }
@@ -862,8 +869,8 @@ pub fn scene_from_object(root: &Object) -> Option<Drawing> {
         }
     }
     attach_polygon_labels(&mut d);
-    d.app_state = to_object(root.value("appState"));
-    d.files = to_object(root.value("files"));
+    d.app_state = root.value("appState").to_object();
+    d.files = root.value("files").to_object();
     let paper = d.app_state.value("viewBackgroundColor").to_qstring();
     if !paper.is_empty() {
         d.paper = paper;
@@ -906,7 +913,7 @@ pub fn scene_object(drawing: &Drawing) -> Object {
         .collect();
     detach_polygon_labels(&drawing.strokes, &mut written);
     for v in &drawing.foreign {
-        written.push(to_object(v));
+        written.push(v.to_object());
     }
     let indices: Vec<String> = written
         .iter()

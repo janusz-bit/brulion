@@ -8,7 +8,7 @@ use std::sync::{LazyLock, RwLock};
 use brulion_util::strings::{utf16_cmp, utf16_len};
 use regex::{Captures, Regex};
 
-use crate::qt::{base64, percent_encoded};
+use brulion_qt::percent_encoded;
 
 /// What a secret is replaced with.
 pub const MASK: &str = "***";
@@ -204,7 +204,7 @@ fn forms_of(secret: &str) -> Vec<String> {
     if lower_encoded != encoded && lower_encoded != secret {
         forms.push(lower_encoded);
     }
-    forms.push(base64(secret.as_bytes()));
+    forms.push(brulion_qt::base64::encode(secret.as_bytes()));
     forms
 }
 

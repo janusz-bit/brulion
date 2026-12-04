@@ -226,7 +226,9 @@ fn decode_entities(s: &str) -> String {
                         i = j + 1;
                         continue;
                     }
-                } else if let Some(&(_, value)) = NAMED.iter().find(|(n, _)| *n == qt::lower(&name))
+                } else if let Some(&(_, value)) = NAMED
+                    .iter()
+                    .find(|(n, _)| *n == brulion_util::unicode::to_lower(&name))
                 {
                     out.extend(value.encode_utf16());
                     i = j + 1;
@@ -291,9 +293,9 @@ pub(crate) fn clean_label(raw: &str) -> String {
     });
     let mut s = raw.trim();
     let mut markdown_string = false;
-    if qt::utf16_len(s) >= 2 && s.starts_with('"') && s.ends_with('"') {
+    if brulion_util::strings::utf16_len(s) >= 2 && s.starts_with('"') && s.ends_with('"') {
         s = &s[1..s.len() - 1];
-        if qt::utf16_len(s) >= 2 && s.starts_with('`') && s.ends_with('`') {
+        if brulion_util::strings::utf16_len(s) >= 2 && s.starts_with('`') && s.ends_with('`') {
             s = &s[1..s.len() - 1];
             markdown_string = true;
         }
@@ -315,7 +317,7 @@ pub(crate) fn clean_label(raw: &str) -> String {
 
 /// Text cut to limits::MAX_LABEL_LENGTH UTF-16 units ("…" at the end when cut).
 pub(crate) fn cap_length(text: &str) -> String {
-    if qt::utf16_len(text) <= limits::MAX_LABEL_LENGTH {
+    if brulion_util::strings::utf16_len(text) <= limits::MAX_LABEL_LENGTH {
         text.to_owned()
     } else {
         qt::cut_to(text, limits::MAX_LABEL_LENGTH - 1)
@@ -741,7 +743,7 @@ pub(crate) fn parse_style(text: &str) -> Style {
         let Some(colon) = part.find(':') else {
             continue;
         };
-        let key = qt::lower(part[..colon].trim());
+        let key = brulion_util::unicode::to_lower(part[..colon].trim());
         let mut value = part[colon + 1..].trim();
         if let Some(v) = value.strip_suffix("!important") {
             value = v.trim();
@@ -752,7 +754,7 @@ pub(crate) fn parse_style(text: &str) -> Style {
             "color" => s.color = parse_css_color(value),
             "stroke-width" => {
                 let v = value.strip_suffix("px").unwrap_or(value);
-                if let Some(w) = qt::to_double(v.trim())
+                if let Some(w) = brulion_qt::to_double(v.trim())
                     && w.is_finite()
                     && w >= 0.0
                 {
@@ -765,7 +767,7 @@ pub(crate) fn parse_style(text: &str) -> Style {
                 } else if value
                     .split(' ')
                     .find(|p| !p.is_empty())
-                    .map_or(0.0, |v| qt::to_double(v).unwrap_or(0.0))
+                    .map_or(0.0, |v| brulion_qt::to_double(v).unwrap_or(0.0))
                     <= 3.0
                 {
                     Dash::Dotted
@@ -803,7 +805,7 @@ impl Default for Rgba {
 /// "#rgb" and "#rgba" (one digit a channel, doubled), "#rrggbb" and "#rrggbbaa".
 pub(crate) fn parse_hex(hex: &str) -> Option<Rgba> {
     let rest = hex.strip_prefix('#')?;
-    let n = qt::utf16_len(rest);
+    let n = brulion_util::strings::utf16_len(rest);
     if !matches!(n, 3 | 4 | 6 | 8) || !rest.is_ascii() {
         return None;
     }
@@ -890,7 +892,7 @@ pub(crate) fn make_error(code: ErrorCode, line: i32, detail: impl Into<String>) 
 /// A statement's text cut for an error message.
 pub(crate) fn excerpt(text: &str) -> String {
     const MAX: usize = 60;
-    if qt::utf16_len(text) <= MAX {
+    if brulion_util::strings::utf16_len(text) <= MAX {
         text.to_owned()
     } else {
         qt::cut_to(text, MAX - 1)
@@ -985,7 +987,7 @@ pub fn parse_css_color(text: &str) -> String {
         ("limegreen", "#32cd32"),
         ("yellowgreen", "#9acd32"),
     ];
-    let t = qt::lower(text.trim());
+    let t = brulion_util::unicode::to_lower(text.trim());
     if t.is_empty() {
         return String::new();
     }
@@ -1004,7 +1006,7 @@ pub fn parse_css_color(text: &str) -> String {
             a: 1.0,
         };
         if let Some(alpha) = m.get(4).map(|a| a.as_str()).filter(|a| !a.is_empty()) {
-            let Some(mut a) = qt::to_double(alpha).filter(|a| a.is_finite()) else {
+            let Some(mut a) = brulion_qt::to_double(alpha).filter(|a| a.is_finite()) else {
                 return String::new();
             };
             if m.get(5).is_some_and(|p| !p.as_str().is_empty()) {
@@ -1125,7 +1127,7 @@ pub fn detect_kind(source: &str) -> (Kind, String) {
 /// Parses and lays out `source` (the block's text between its fences).
 pub fn render(source: &str, metrics: &Metrics) -> DiagramResult {
     let mut r = DiagramResult::default();
-    if qt::utf16_len(source) > limits::MAX_SOURCE_BYTES {
+    if brulion_util::strings::utf16_len(source) > limits::MAX_SOURCE_BYTES {
         r.error = Some(make_error(ErrorCode::TooLarge, 0, "source"));
         return r;
     }

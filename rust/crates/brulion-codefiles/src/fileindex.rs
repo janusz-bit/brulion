@@ -105,7 +105,7 @@ impl FileIndex {
         let files = output
             .split(|&b| b == 0)
             .filter(|p| !p.is_empty())
-            .map(|p| clean_relative_path(&qchar::from_utf8(p)))
+            .map(|p| clean_relative_path(&brulion_qt::from_utf8(p)))
             .filter(|c| !c.is_empty())
             .collect();
         Self::build(files, false, max_entries)

@@ -21,7 +21,7 @@ use brulion_drawing::geom::{Point, Rect};
 use brulion_drawing::geometry::*;
 use brulion_drawing::merge::*;
 use brulion_drawing::palette::*;
-use brulion_drawing::qjson::{items, to_object};
+
 use brulion_drawing::svgwrite::*;
 use brulion_drawing::*;
 use brulion_qtjson::{JsonFormat, Object, Value, to_json};
@@ -836,8 +836,8 @@ fn new_answer(mode: &str, input: &[u8]) -> Vec<u8> {
             let root = scene_root(json);
             o.yes(root.is_some()).f();
             if let Some(root) = &root {
-                for item in items(root.value("elements")) {
-                    match element_from_json(&to_object(item)) {
+                for item in root.value("elements").items() {
+                    match element_from_json(&item.to_object()) {
                         Some(e) => element(&mut o, &e),
                         None => {
                             o.c(b'-');

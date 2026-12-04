@@ -8,7 +8,6 @@
 use brulion_dates::decimal_comma;
 
 use crate::CalcLocale;
-use crate::qtnum;
 use crate::util::to_nfc;
 use crate::util::utf16_len;
 
@@ -130,7 +129,7 @@ fn trim_fraction(s: &str) -> &str {
 }
 
 fn format_exponential(value: f64, locale: CalcLocale) -> String {
-    let s = qtnum::exponential(value, SIGNIFICANT_DIGITS - 1); // "-1.250000000e-07"
+    let s = brulion_qt::number_e(value, SIGNIFICANT_DIGITS - 1); // "-1.250000000e-07"
     let (mantissa, exp) = s.split_once('e').unwrap_or((&s, "0"));
     let mantissa = trim_fraction(mantissa).replace('.', &decimal_separator(locale).to_string());
     let exponent: i32 = exp.parse().unwrap_or(0);
@@ -188,8 +187,8 @@ pub fn format_number(value: f64, locale: CalcLocale, options: NumberFormatOption
     }
     let a = value.abs();
     if !(1e-6..1e15).contains(&a) {
-        let rounded =
-            qtnum::to_double(&qtnum::exponential(value, SIGNIFICANT_DIGITS - 1)).unwrap_or(value);
+        let rounded = brulion_qt::to_double(&brulion_qt::number_e(value, SIGNIFICANT_DIGITS - 1))
+            .unwrap_or(value);
         if (1e-6..1e15).contains(&rounded.abs()) {
             return format_number(rounded, locale, options);
         }
@@ -200,7 +199,7 @@ pub fn format_number(value: f64, locale: CalcLocale, options: NumberFormatOption
     } else {
         (leading_zeros(a) + SIGNIFICANT_DIGITS).min(100)
     };
-    let text = qtnum::fixed(value, decimals);
+    let text = brulion_qt::number_f(value, decimals);
     let plain = trim_fraction(&text);
     if is_zero_text(plain) {
         return "0".into();
@@ -222,7 +221,7 @@ pub fn format_unit_number(value: f64, locale: CalcLocale, options: NumberFormatO
         leading_zeros(a) + UNIT_DECIMALS
     };
     // Rounded in decimal text (as the display), then shown without trailing zeros.
-    let rounded = qtnum::to_double(&qtnum::fixed(value, decimals)).unwrap_or(value);
+    let rounded = brulion_qt::to_double(&brulion_qt::number_f(value, decimals)).unwrap_or(value);
     format_number(rounded, locale, options)
 }
 
@@ -236,7 +235,7 @@ pub fn format_fixed(
     if !value.is_finite() || value.abs() >= 1e15 {
         return format_number(value, locale, options);
     }
-    let text = qtnum::fixed(value, fraction_digits.clamp(0, 20) as usize);
+    let text = brulion_qt::number_f(value, fraction_digits.clamp(0, 20) as usize);
     let plain = if text.starts_with('-') && is_zero_text(&text) {
         &text[1..]
     } else {
@@ -463,7 +462,7 @@ pub fn parse_locale_number(text: &str, locale: CalcLocale) -> Option<ParsedNumbe
     if !is_plain_decimal(&digits) {
         return None;
     }
-    let value = qtnum::to_double(&format!("{digits}{exponent}"))?;
+    let value = brulion_qt::to_double(&format!("{digits}{exponent}"))?;
     out.value = sign * value;
     if out.percent {
         out.value /= 100.0;

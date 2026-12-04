@@ -15,7 +15,7 @@ use crate::drawingfile::{
 use crate::excalidraw::element_json;
 use crate::excalidrawmd::ExcalidrawMarkdown;
 use crate::model::*;
-use crate::qjson::{array_contains, array_eq, object_eq};
+use brulion_qtjson::{array_contains, array_eq, object_eq};
 
 /// What both versions had in common. `known == false`: no common ancestor is known.
 #[derive(Debug, Clone, PartialEq)]

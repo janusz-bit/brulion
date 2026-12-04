@@ -1,14 +1,18 @@
-//! What the C++ does with `QJsonValue`, `QJsonObject` and `QJsonArray` beyond reading and writing
-//! (`brulion-qtjson` holds those): a double made into a value as `QJsonValue(double)` makes it, and
-//! the two equalities Qt has — `QJsonValue::operator==` between two values (an integer and a
-//! double compare as numbers) and the one inside arrays and objects, which compares their
-//! `QCborValue`s (an integer is never a double; doubles by their bits).
+//! `QJsonValue`, `QJsonObject` and `QJsonArray` beyond reading and writing (moved here from
+//! `brulion-drawing`, whose merge and edits depend on them): a double made into a value as
+//! `QJsonValue(double)` makes it ([`qt_double`]), and the two equalities Qt has —
+//! `QJsonValue::operator==` between two values (an integer and a double compare as numbers:
+//! [`value_eq`]) and the one inside arrays and objects, which compares their `QCborValue`s (an
+//! integer is never a double; doubles by their bits: [`cbor_eq`], [`array_eq`], [`object_eq`]).
+//!
+//! (`Value`'s own `==` is structural: `Integer(1) != Double(1.0)`, NaN unequal to itself.)
 
-use brulion_qtjson::{Object, Value};
+use crate::{Object, Value};
 
 /// `QJsonValue(double)`: a whole number within ±2^53 (−0 too) is stored as an integer, as Qt 6
-/// stores it (`doubleValueHelper`); any other as a double.
-pub fn num(v: f64) -> Value {
+/// stores it (`doubleValueHelper`); any other as a double. (`Value::from(f64)` always makes a
+/// double: the same JSON text, but not the same value for [`cbor_eq`].)
+pub fn qt_double(v: f64) -> Value {
     const LIMIT: f64 = 9_007_199_254_740_992.0; // 2^53
     if v.fract() == 0.0 && (-LIMIT - 1.0..=LIMIT).contains(&v) {
         Value::Integer(v as i64)
@@ -67,32 +71,20 @@ pub fn cbor_eq(a: &Value, b: &Value) -> bool {
     }
 }
 
-/// `QJsonValue::toObject()`: the object, or an empty one.
-pub fn to_object(v: &Value) -> Object {
-    v.as_object().cloned().unwrap_or_default()
-}
+impl Value {
+    /// `QJsonValue::toObject()`: the object, or an empty one.
+    pub fn to_object(&self) -> Object {
+        self.as_object().cloned().unwrap_or_default()
+    }
 
-/// `QJsonValue::toArray()`: the array, or an empty one.
-pub fn to_array(v: &Value) -> Vec<Value> {
-    v.as_array().cloned().unwrap_or_default()
-}
+    /// `QJsonValue::toArray()`: the array, or an empty one.
+    pub fn to_array(&self) -> Vec<Value> {
+        self.as_array().cloned().unwrap_or_default()
+    }
 
-/// `QJsonValue::toArray()` borrowed: the array's items, or none.
-pub fn items(v: &Value) -> &[Value] {
-    v.as_array().map(Vec::as_slice).unwrap_or(&[])
-}
-
-/// A JSON string value of `text`.
-pub fn string(text: &str) -> Value {
-    Value::from(text)
-}
-
-/// `v` (a string) or null when it is empty (the C++'s `nullOr`).
-pub fn string_or_null(text: &str) -> Value {
-    if text.is_empty() {
-        Value::Null
-    } else {
-        Value::from(text)
+    /// `QJsonValue::toArray()` borrowed: the array's items, or none.
+    pub fn items(&self) -> &[Value] {
+        self.as_array().map(Vec::as_slice).unwrap_or(&[])
     }
 }
 
@@ -102,11 +94,11 @@ mod tests {
 
     #[test]
     fn numbers_as_qt_stores_them() {
-        assert_eq!(num(3.0), Value::Integer(3));
-        assert_eq!(num(-0.0), Value::Integer(0));
-        assert_eq!(num(2.5), Value::Double(2.5));
-        assert_eq!(num(1e20), Value::Double(1e20));
-        assert!(matches!(num(f64::NAN), Value::Double(_)));
+        assert_eq!(qt_double(3.0), Value::Integer(3));
+        assert_eq!(qt_double(-0.0), Value::Integer(0));
+        assert_eq!(qt_double(2.5), Value::Double(2.5));
+        assert_eq!(qt_double(1e20), Value::Double(1e20));
+        assert!(matches!(qt_double(f64::NAN), Value::Double(_)));
     }
 
     #[test]
@@ -115,5 +107,18 @@ mod tests {
         assert!(!cbor_eq(&Value::Integer(1), &Value::Double(1.0)));
         assert!(!array_eq(&[Value::Integer(1)], &[Value::Double(1.0)]));
         assert!(!cbor_eq(&Value::Null, &Value::Undefined));
+        assert!(!value_eq(
+            &Value::Double(f64::NAN),
+            &Value::Double(f64::NAN)
+        ));
+        assert!(cbor_eq(&Value::Double(f64::NAN), &Value::Double(f64::NAN)));
+        assert!(!cbor_eq(&Value::Double(0.0), &Value::Double(-0.0)));
+        assert!(value_eq(&Value::Double(0.0), &Value::Double(-0.0)));
+        assert!(array_contains(
+            &[Value::from("żółw"), Value::Integer(2)],
+            &Value::Double(2.0)
+        ));
+        assert_eq!(Value::from("x").items(), &[] as &[Value]);
+        assert!(Value::Null.to_object().is_empty());
     }
 }

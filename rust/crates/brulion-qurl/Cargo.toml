@@ -8,7 +8,7 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
-brulion-tailscale = { path = "../brulion-tailscale" }
+brulion-qt = { workspace = true }
 brulion-util = { workspace = true }
 unicode-normalization = { workspace = true }
 unicode-properties = { workspace = true }

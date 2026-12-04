@@ -11,9 +11,10 @@
 //! * an IPv4-mapped IPv6 address (and `::`) also answers [`HostAddress::to_ipv4_address`], and is
 //!   loopback when its IPv4 address is.
 //!
-//! Checked against Qt itself: `tests/qt_hostaddress.txt` (from the Qt oracle).
+//! Checked against Qt itself: `tests/qt_hostaddress.txt` (from the Qt oracle,
+//! `tests/oracle/hostaddress.py`).
 
-use crate::qt::{simplified, strntoull};
+use crate::{simplified, strntoull};
 use std::fmt;
 
 /// The network layer of an address (`QAbstractSocket::NetworkLayerProtocol`).
@@ -271,7 +272,10 @@ fn c_len(buffer: &[u8], at: usize) -> usize {
         .unwrap_or(buffer.len() - at)
 }
 
-fn parse_ip4(text: &str) -> Option<u32> {
+/// `QIPAddressUtils::parseIp4()` (QUrl's and QHostAddress's): one to four parts, each decimal,
+/// octal (0…) or hex (0x…), as `inet_aton` reads them ("1" is 0.0.0.1, "0x7f.1" 127.0.0.1); the
+/// text must be ASCII below DEL, a NUL ends it.
+pub fn parse_ip4(text: &str) -> Option<u32> {
     let buffer = checked_to_ascii(text)?;
     parse_ip4_internal(&buffer, 0, true)
 }

@@ -400,10 +400,8 @@ pub fn point_of(p: &StrokePoint) -> Point {
     Point::new(p.x, p.y)
 }
 
-/// The number of UTF-16 code units of a text (`QString::size()`).
-pub fn utf16_len(text: &str) -> usize {
-    text.chars().map(char::len_utf16).sum()
-}
+/// The number of UTF-16 code units of a text (`QString::size()`; `brulion-util`'s).
+pub use brulion_util::strings::utf16_len;
 
 /// `QString::trimmed()`: Unicode white space off both ends.
 pub fn qt_trimmed(text: &str) -> &str {

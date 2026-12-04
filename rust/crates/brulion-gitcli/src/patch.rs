@@ -1,17 +1,16 @@
 //! One file's unified diff into hunks, the hunks that change a range of lines, a patch of some
 //! of them for `git apply`, git's conflict markers (C++ `patch.cpp`).
 
-use crate::qt;
 use crate::{FilePatch, Hunk};
 
 /// One "a[,b]" of a hunk header: the start and the count (1 without one).
 fn range(text: &[u8]) -> Option<(i32, i32)> {
     let comma = text.iter().position(|&b| b == b',');
-    let start = qt::bytes_to_i32(comma.map_or(text, |c| &text[..c])).filter(|&s| s >= 0)?;
+    let start = brulion_qt::bytes_to_i32(comma.map_or(text, |c| &text[..c])).filter(|&s| s >= 0)?;
     let Some(comma) = comma else {
         return Some((start, 1));
     };
-    let count = qt::bytes_to_i32(&text[comma + 1..]).filter(|&c| c >= 0)?;
+    let count = brulion_qt::bytes_to_i32(&text[comma + 1..]).filter(|&c| c >= 0)?;
     Some((start, count))
 }
 

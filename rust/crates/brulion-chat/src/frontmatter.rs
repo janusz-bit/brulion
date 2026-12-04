@@ -3,9 +3,11 @@
 
 use regex::Regex;
 
-use crate::qt::{S, eq_ci, lower, trimmed};
+use crate::qt::{S, trimmed};
 use crate::text::{is_blank, pattern, re, split_lines};
 use crate::{Flag, Mark};
+use brulion_qt::eq_ignoring_case as eq_ci;
+use brulion_util::unicode::to_lower as lower;
 use std::sync::LazyLock;
 
 /// A line of a page: where it starts, where the next one starts (its line break included) and

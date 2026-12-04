@@ -1,5 +1,8 @@
-//! Base64 as `QByteArray::toBase64()` writes it and `fromBase64Encoding()` reads it (Qt 6.12's
-//! `fromBase64_helper`).
+//! Base64 as `QByteArray::toBase64()` writes it and `fromBase64()` / `fromBase64Encoding()` read
+//! it (Qt 6.12's `fromBase64_helper`; the standard alphabet only, no `Base64UrlEncoding`).
+//!
+//! (`brulion-crypto` has its own base64 — canonical and strict, or as a browser's `atob()` —
+//! for formats with secrets, which C++ `crypto/base64.h` writes without Qt.)
 
 const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
 
@@ -113,5 +116,11 @@ mod tests {
         assert_eq!(decode_strict(b"YWI=="), None);
         assert_eq!(decode_strict(b"YQ=="), Some(b"a".to_vec()));
         assert_eq!(decode_strict(b"Y Q=="), None);
+        assert_eq!(decode_strict(b"YQ=a"), None);
+        assert_eq!(decode_strict(b"=YQ="), None);
+        assert_eq!(encode("jan:tajne".as_bytes()), "amFuOnRham5l");
+        assert_eq!(encode(b"a"), "YQ==");
+        assert_eq!(decode_lenient(b"Y Q=\n=x"), b"a\x0c".to_vec());
+        assert_eq!(decode_lenient("żółw".as_bytes()), b"".to_vec());
     }
 }

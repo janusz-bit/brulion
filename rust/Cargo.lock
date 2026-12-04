@@ -680,6 +680,7 @@ name = "brulion-calc"
 version = "0.36.8"
 dependencies = [
  "brulion-dates",
+ "brulion-qt",
  "brulion-text",
  "brulion-util",
  "fancy-regex",
@@ -691,6 +692,7 @@ dependencies = [
 name = "brulion-chat"
 version = "0.36.8"
 dependencies = [
+ "brulion-qt",
  "brulion-util",
  "jiff",
  "proptest",
@@ -702,6 +704,7 @@ dependencies = [
 name = "brulion-codefiles"
 version = "0.36.8"
 dependencies = [
+ "brulion-qt",
  "brulion-qtjson",
  "brulion-qurl",
  "brulion-syntax",
@@ -750,6 +753,8 @@ name = "brulion-diagram"
 version = "0.36.8"
 dependencies = [
  "brulion-crypto",
+ "brulion-qt",
+ "brulion-util",
  "proptest",
  "quick-xml 0.37.5",
  "regex",
@@ -768,7 +773,9 @@ dependencies = [
 name = "brulion-drawing"
 version = "0.36.8"
 dependencies = [
+ "brulion-qt",
  "brulion-qtjson",
+ "brulion-qxml",
  "brulion-util",
  "flate2",
  "proptest",
@@ -791,7 +798,9 @@ name = "brulion-gitcli"
 version = "0.36.8"
 dependencies = [
  "brulion-crypto",
+ "brulion-qt",
  "brulion-qtjson",
+ "brulion-util",
  "proptest",
  "regex",
 ]
@@ -800,6 +809,7 @@ dependencies = [
 name = "brulion-log"
 version = "0.36.8"
 dependencies = [
+ "brulion-qt",
  "brulion-util",
  "jiff",
  "proptest",
@@ -818,6 +828,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "brulion-qt"
+version = "0.36.8"
+dependencies = [
+ "brulion-util",
+ "proptest",
+]
+
+[[package]]
 name = "brulion-qtjson"
 version = "0.36.8"
 dependencies = [
@@ -828,10 +846,18 @@ dependencies = [
 name = "brulion-qurl"
 version = "0.36.8"
 dependencies = [
- "brulion-tailscale",
+ "brulion-qt",
  "brulion-util",
  "unicode-normalization",
  "unicode-properties",
+]
+
+[[package]]
+name = "brulion-qxml"
+version = "0.36.8"
+dependencies = [
+ "brulion-qt",
+ "brulion-util",
 ]
 
 [[package]]
@@ -839,6 +865,7 @@ name = "brulion-schedule"
 version = "0.36.8"
 dependencies = [
  "brulion-dates",
+ "brulion-qt",
  "brulion-text",
  "fancy-regex",
  "jiff",
@@ -851,7 +878,7 @@ name = "brulion-secretdrop"
 version = "0.36.8"
 dependencies = [
  "brulion-log",
- "brulion-qurl",
+ "brulion-qt",
  "brulion-util",
 ]
 
@@ -866,7 +893,9 @@ dependencies = [
 name = "brulion-tailscale"
 version = "0.36.8"
 dependencies = [
+ "brulion-qt",
  "brulion-qtjson",
+ "brulion-util",
  "proptest",
 ]
 
@@ -874,6 +903,7 @@ dependencies = [
 name = "brulion-term"
 version = "0.36.8"
 dependencies = [
+ "brulion-qt",
  "proptest",
  "unicode-properties",
 ]
@@ -936,8 +966,8 @@ dependencies = [
 name = "brulion-webpicture"
 version = "0.36.8"
 dependencies = [
+ "brulion-qt",
  "brulion-qurl",
- "brulion-tailscale",
  "brulion-util",
  "proptest",
  "sha1",

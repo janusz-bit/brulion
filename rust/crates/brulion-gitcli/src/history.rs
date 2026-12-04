@@ -2,8 +2,8 @@
 //! pull request comes from, `gh pr view --json` (C++ `history.cpp`).
 
 use crate::parse::split_nul;
-use crate::qt::{self, latin1, text};
 use crate::{Commit, ForkTarget, PullRequestInfo, Remote, RepoSlug, Stash};
+use brulion_qt::{from_latin1, from_utf8};
 
 /// The parts of `data` between `separator`s (empty ones left out).
 fn parts_of(data: &[u8], separator: u8) -> impl Iterator<Item = &[u8]> {
@@ -51,15 +51,15 @@ pub fn parse_log(data: &[u8]) -> Vec<Commit> {
                 return None;
             }
             Some(Commit {
-                oid: latin1(oid),
+                oid: from_latin1(oid),
                 parents: parts_of(f[1], b' ')
                     .filter(|p| is_hex_id(p))
-                    .map(latin1)
+                    .map(from_latin1)
                     .collect(),
-                author_name: text(f[2]),
-                author_email: text(f[3]),
-                author_time: qt::bytes_to_i64(f[4]).unwrap_or(0),
-                subject: text(f[5]),
+                author_name: from_utf8(f[2]),
+                author_email: from_utf8(f[3]),
+                author_time: brulion_qt::bytes_to_i64(f[4]).unwrap_or(0),
+                subject: from_utf8(f[5]),
             })
         })
         .collect()
@@ -85,13 +85,13 @@ pub fn parse_stashes(data: &[u8]) -> Vec<Stash> {
             continue;
         };
         // ("stash@{}", nothing between, is no index.)
-        let Some(index) = qt::bytes_to_i32(inner).filter(|&i| i >= 0) else {
+        let Some(index) = brulion_qt::bytes_to_i32(inner).filter(|&i| i >= 0) else {
             continue;
         };
         if !is_hex_id(f[1]) {
             continue;
         }
-        let message = text(f[3]);
+        let message = from_utf8(f[3]);
         // "On main: message" (stash push -m) / "WIP on main: 1a2b3c4 subject".
         let m = message
             .strip_prefix("WIP on ")
@@ -103,8 +103,8 @@ pub fn parse_stashes(data: &[u8]) -> Vec<Stash> {
         };
         out.push(Stash {
             index: index as u32,
-            oid: latin1(f[1]),
-            time: qt::bytes_to_i64(f[2]).unwrap_or(0),
+            oid: from_latin1(f[1]),
+            time: brulion_qt::bytes_to_i64(f[2]).unwrap_or(0),
             branch,
             message,
         });
@@ -123,7 +123,7 @@ pub fn parse_remotes(data: &[u8]) -> Vec<Remote> {
         let Some(tab) = line.iter().position(|&b| b == b'\t').filter(|&t| t > 0) else {
             continue;
         };
-        let name = text(&line[..tab]);
+        let name = from_utf8(&line[..tab]);
         let rest = &line[tab + 1..];
         let (rest, push) = if let Some(r) = rest.strip_suffix(b" (push)") {
             (r, true)
@@ -132,7 +132,7 @@ pub fn parse_remotes(data: &[u8]) -> Vec<Remote> {
         } else {
             continue;
         };
-        let url = text(rest);
+        let url = from_utf8(rest);
         let at = match out.iter().position(|r| r.name == name) {
             Some(at) => at,
             None => {
@@ -184,7 +184,7 @@ pub fn parse_remote_url(url: &str) -> RepoSlug {
             let Some(colon) = url.find(':') else {
                 return RepoSlug::default();
             };
-            if qt::utf16_len(&url[..colon]) <= 1 || url[..colon].contains('/') {
+            if brulion_util::strings::utf16_len(&url[..colon]) <= 1 || url[..colon].contains('/') {
                 return RepoSlug::default();
             }
             let mut authority = &url[..colon];
@@ -203,7 +203,7 @@ pub fn parse_remote_url(url: &str) -> RepoSlug {
         return RepoSlug::default();
     }
     let slug = RepoSlug {
-        host: qt::lower(host),
+        host: brulion_util::unicode::to_lower(host),
         owner: path[..last].to_owned(),
         name: path[last + 1..].to_owned(),
     };
@@ -240,7 +240,7 @@ pub fn fork_target(remotes: &[Remote], push_remote: &str, branch: &str) -> ForkT
     if !from.is_valid()
         || !to.is_valid()
         || from.host != to.host
-        || qt::equal_ignoring_case(&from.path(), &to.path())
+        || brulion_qt::eq_ignoring_case(&from.path(), &to.path())
     {
         return ForkTarget::default();
     }
@@ -264,7 +264,7 @@ pub fn parse_pull_request_view(json: &[u8]) -> PullRequestInfo {
     if !o.is_object() {
         return PullRequestInfo::default();
     }
-    let state = qt::lower(&o.get("state").to_qstring());
+    let state = brulion_util::unicode::to_lower(&o.get("state").to_qstring());
     let mut pr = PullRequestInfo {
         number: o.get("number").to_int(),
         url: o.get("url").to_qstring(),

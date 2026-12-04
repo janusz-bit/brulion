@@ -28,7 +28,7 @@
 //!   RFC 5952 as Qt does, a zone after "%25"), and `qt_ACE_do`: UTS #46 mapping, the label
 //!   checks, Punycode, and Qt's whitelist of the top-level domains shown in Unicode (".pl",
 //!   ".de", ".com" … in Unicode, ".xyz" in ACE).
-//! * `QHostAddress::setAddress` and its classification (`brulion-tailscale`'s port), also for
+//! * `QHostAddress::setAddress` and its classification (`brulion-qt`'s port), also for
 //!   IPv4-mapped IPv6 addresses.
 //!
 //! # Differences

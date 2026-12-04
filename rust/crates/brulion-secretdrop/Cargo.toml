@@ -9,7 +9,7 @@ publish.workspace = true
 
 [dependencies]
 brulion-log = { workspace = true }
-brulion-qurl = { workspace = true }
+brulion-qt = { workspace = true }
 brulion-util = { workspace = true }
 
 [lints]

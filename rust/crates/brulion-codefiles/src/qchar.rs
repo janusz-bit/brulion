@@ -131,14 +131,3 @@ pub(crate) fn index_of_unit(line: &[u16], what: u16, from: usize) -> Option<usiz
 pub(crate) fn is_letter_char(c: char) -> bool {
     u16::try_from(u32::from(c)).is_ok_and(is_letter)
 }
-
-/// `QString::fromUtf8()`: a leading byte order mark dropped, one U+FFFD per bad byte.
-pub(crate) fn from_utf8(bytes: &[u8]) -> String {
-    let bytes = bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(bytes);
-    let mut out = String::with_capacity(bytes.len());
-    for chunk in bytes.utf8_chunks() {
-        out.push_str(chunk.valid());
-        out.extend(std::iter::repeat_n('\u{fffd}', chunk.invalid().len()));
-    }
-    out
-}

@@ -6,11 +6,11 @@ use std::sync::LazyLock;
 
 use regex::Regex;
 
-use crate::qt::{self, text};
 use crate::{
     Branch, BranchStatus, Change, DiffRecords, EntryKind, NumstatEntry, PickedBranch, RawEntry,
     Status, StatusEntry, Worktree,
 };
+use brulion_qt::from_utf8;
 
 /// The NUL-terminated tokens of `data`; a last token without its NUL (a truncated output) too.
 pub(crate) fn split_nul(data: &[u8]) -> Vec<&[u8]> {
@@ -56,7 +56,7 @@ fn parse_mode(field: &[u8]) -> Option<u32> {
     if field.is_empty() || field.len() > 6 {
         return None;
     }
-    qt::bytes_to_u32(field, 8)
+    brulion_qt::bytes_to_u32(field, 8)
 }
 
 fn is_hex(field: &[u8]) -> bool {
@@ -122,17 +122,17 @@ fn parse_header(line: &[u8], status: &mut Status) {
             b.initial = true;
             b.oid.clear();
         } else if is_hex(v) {
-            b.oid = text(v);
+            b.oid = from_utf8(v);
         }
     } else if let Some(v) = value(b"# branch.head") {
         if v == b"(detached)" {
             b.detached = true;
             b.head.clear();
         } else if !v.is_empty() {
-            b.head = text(v);
+            b.head = from_utf8(v);
         }
     } else if let Some(v) = value(b"# branch.upstream") {
-        b.upstream = text(v);
+        b.upstream = from_utf8(v);
     } else if let Some(v) = value(b"# branch.ab") {
         // "+<ahead> -<behind>"
         if let Some(space) = v.iter().position(|&c| c == b' ')
@@ -141,8 +141,8 @@ fn parse_header(line: &[u8], status: &mut Status) {
             && space + 2 < v.len()
             && v[space + 1] == b'-'
             && let (Some(a), Some(behind)) = (
-                qt::bytes_to_i32(&v[1..space]),
-                qt::bytes_to_i32(&v[space + 2..]),
+                brulion_qt::bytes_to_i32(&v[1..space]),
+                brulion_qt::bytes_to_i32(&v[space + 2..]),
             )
             && a >= 0
             && behind >= 0
@@ -152,7 +152,7 @@ fn parse_header(line: &[u8], status: &mut Status) {
             b.ahead_behind_known = true;
         }
     } else if let Some(v) = value(b"# stash")
-        && let Some(n) = qt::bytes_to_i32(v)
+        && let Some(n) = brulion_qt::bytes_to_i32(v)
         && n >= 0
     {
         status.stash_count = n as u32;
@@ -192,7 +192,7 @@ pub fn parse_status(data: &[u8]) -> Status {
                             && !path.is_empty() =>
                     {
                         e.kind = EntryKind::Ordinary;
-                        e.path = text(path);
+                        e.path = from_utf8(path);
                     }
                     _ => {
                         status.skipped += 1;
@@ -218,18 +218,19 @@ pub fn parse_status(data: &[u8]) -> Status {
                     status.skipped += 1;
                     continue;
                 }
-                e.score = qt::bytes_to_i32(&score[1..]).map_or(0, |v| v.clamp(0, 100) as u32);
+                e.score =
+                    brulion_qt::bytes_to_i32(&score[1..]).map_or(0, |v| v.clamp(0, 100) as u32);
                 e.kind = if score[0] == b'R' {
                     EntryKind::Renamed
                 } else {
                     EntryKind::Copied
                 };
-                e.path = text(path);
+                e.path = from_utf8(path);
                 if i >= tokens.len() {
                     status.skipped += 1; // truncated: the original path is missing
                     continue;
                 }
-                e.old_path = text(tokens[i]);
+                e.old_path = from_utf8(tokens[i]);
                 i += 1;
             }
             b'u' => {
@@ -239,7 +240,7 @@ pub fn parse_status(data: &[u8]) -> Status {
                         if parse_record_fields(&f, &mut e, [2, 3, 5], &[6]) && !path.is_empty() =>
                     {
                         e.kind = EntryKind::Unmerged;
-                        e.path = text(path);
+                        e.path = from_utf8(path);
                     }
                     _ => {
                         status.skipped += 1;
@@ -259,7 +260,7 @@ pub fn parse_status(data: &[u8]) -> Status {
                 };
                 e.staged = char::from(kind);
                 e.unstaged = char::from(kind);
-                e.path = text(body);
+                e.path = from_utf8(body);
             }
             _ => {
                 status.skipped += 1;
@@ -364,13 +365,14 @@ pub fn parse_diff(data: &[u8]) -> DiffRecords {
             let mut e = RawEntry {
                 old_mode,
                 new_mode,
-                old_oid: text(f[2]),
-                new_oid: text(f[3]),
+                old_oid: from_utf8(f[2]),
+                new_oid: from_utf8(f[3]),
                 status: char::from(status[0]),
                 ..RawEntry::default()
             };
             if status.len() > 1 {
-                e.score = qt::bytes_to_i32(&status[1..]).map_or(0, |v| v.clamp(0, 100) as u32);
+                e.score =
+                    brulion_qt::bytes_to_i32(&status[1..]).map_or(0, |v| v.clamp(0, 100) as u32);
             }
             let two_paths = e.status == 'R' || e.status == 'C';
             // (The C++ checks i + n >= size before taking the paths, i at the header.)
@@ -378,11 +380,11 @@ pub fn parse_diff(data: &[u8]) -> DiffRecords {
                 break; // truncated
             }
             if two_paths {
-                e.old_path = text(tokens[i]);
-                e.path = text(tokens[i + 1]);
+                e.old_path = from_utf8(tokens[i]);
+                e.path = from_utf8(tokens[i + 1]);
                 i += 2;
             } else {
-                e.path = text(tokens[i]);
+                e.path = from_utf8(tokens[i]);
                 i += 1;
             }
             if !e.path.is_empty() {
@@ -410,7 +412,10 @@ pub fn parse_diff(data: &[u8]) -> DiffRecords {
         if added == b"-" && deleted == b"-" {
             e.binary = true;
         } else {
-            match (qt::bytes_to_i32(added), qt::bytes_to_i32(deleted)) {
+            match (
+                brulion_qt::bytes_to_i32(added),
+                brulion_qt::bytes_to_i32(deleted),
+            ) {
                 (Some(a), Some(d)) if a >= 0 && d >= 0 => {
                     e.additions = a as u32;
                     e.deletions = d as u32;
@@ -423,11 +428,11 @@ pub fn parse_diff(data: &[u8]) -> DiffRecords {
             if i + 1 >= tokens.len() {
                 break; // truncated
             }
-            e.old_path = text(tokens[i]);
-            e.path = text(tokens[i + 1]);
+            e.old_path = from_utf8(tokens[i]);
+            e.path = from_utf8(tokens[i + 1]);
             i += 2;
         } else {
-            e.path = text(path);
+            e.path = from_utf8(path);
         }
         if !e.path.is_empty() {
             out.numstat.push(e);
@@ -480,13 +485,13 @@ pub fn parse_worktrees(data: &[u8]) -> Vec<Worktree> {
         if key == b"worktree" {
             close(&mut open, &mut w);
             open = true;
-            w.path = text(value);
+            w.path = from_utf8(value);
         } else if !open {
             continue;
         } else if key == b"HEAD" {
-            w.head = text(value);
+            w.head = from_utf8(value);
         } else if key == b"branch" {
-            let r = text(value);
+            let r = from_utf8(value);
             w.branch = r
                 .strip_prefix("refs/heads/")
                 .map_or(r.clone(), str::to_owned);
@@ -496,10 +501,10 @@ pub fn parse_worktrees(data: &[u8]) -> Vec<Worktree> {
             w.detached = true;
         } else if key == b"locked" {
             w.locked = true;
-            w.lock_reason = text(value);
+            w.lock_reason = from_utf8(value);
         } else if key == b"prunable" {
             w.prunable = true;
-            w.prunable_reason = text(value);
+            w.prunable_reason = from_utf8(value);
         }
     }
     close(&mut open, &mut w);
@@ -529,7 +534,7 @@ pub fn parse_branches(data: &[u8]) -> Vec<Branch> {
         {
             r = rest;
         }
-        let ref_name = text(r);
+        let ref_name = from_utf8(r);
         let mut b = Branch::default();
         if let Some(name) = ref_name.strip_prefix("refs/heads/") {
             b.name = name.to_owned();
@@ -543,20 +548,22 @@ pub fn parse_branches(data: &[u8]) -> Vec<Branch> {
             continue; // a symbolic ref (origin/HEAD)
         }
         b.ref_name = ref_name;
-        b.oid = text(record[1]);
-        b.upstream = text(record[2]);
-        let track = text(record[3]);
+        b.oid = from_utf8(record[1]);
+        b.upstream = from_utf8(record[2]);
+        let track = from_utf8(record[3]);
         let track = track.trim();
         if track == "gone" {
             b.upstream_gone = true;
         } else {
             for part in track.split(',').filter(|p| !p.is_empty()) {
                 let p = part.trim();
-                if let Some(n) = p.strip_prefix("ahead ").and_then(qt::string_to_i32)
+                if let Some(n) = p.strip_prefix("ahead ").and_then(brulion_qt::string_to_i32)
                     && n >= 0
                 {
                     b.ahead = n as u32;
-                } else if let Some(n) = p.strip_prefix("behind ").and_then(qt::string_to_i32)
+                } else if let Some(n) = p
+                    .strip_prefix("behind ")
+                    .and_then(brulion_qt::string_to_i32)
                     && n >= 0
                 {
                     b.behind = n as u32;
@@ -564,7 +571,7 @@ pub fn parse_branches(data: &[u8]) -> Vec<Branch> {
             }
         }
         b.current = record[4] == b"*";
-        b.worktree_path = text(record[5]);
+        b.worktree_path = from_utf8(record[5]);
         out.push(b);
     }
     out
@@ -640,7 +647,7 @@ pub fn parse_pull_request_url(output: &str) -> String {
 /// Letters of any language are fine.
 pub fn is_valid_branch_name(name: &str) -> bool {
     if name.is_empty()
-        || qt::utf16_len(name) > 250
+        || brulion_util::strings::utf16_len(name) > 250
         || name.starts_with('-')
         || name == "@"
         || name == "HEAD"
@@ -666,7 +673,7 @@ pub fn is_valid_branch_name(name: &str) -> bool {
 /// [A-Za-z0-9_-], '/'-separated parts allowed (no empty part).
 pub fn is_valid_checkpoint_id(id: &str) -> bool {
     if id.is_empty()
-        || qt::utf16_len(id) > 200
+        || brulion_util::strings::utf16_len(id) > 200
         || id.starts_with('/')
         || id.ends_with('/')
         || id.contains("//")
@@ -696,7 +703,7 @@ pub fn is_safe_relative_path(path: &str) -> bool {
         // NTFS names .git also as ".git." / ".git " (Windows drops trailing dots and spaces)
         // and by its short name GIT~1 — git's own core.protectNTFS rule.
         let name = part.trim_end_matches(['.', ' ']);
-        !qt::equal_ignoring_case(name, ".git") && !qt::equal_ignoring_case(name, "git~1")
+        !brulion_qt::eq_ignoring_case(name, ".git") && !brulion_qt::eq_ignoring_case(name, "git~1")
     })
 }
 
@@ -705,7 +712,10 @@ pub fn is_safe_relative_path(path: &str) -> bool {
 /// control character or ':' (a revision and a path are joined with ':'), at most 250
 /// characters.
 pub fn is_safe_revision(revision: &str) -> bool {
-    if revision.is_empty() || qt::utf16_len(revision) > 250 || revision.starts_with('-') {
+    if revision.is_empty()
+        || brulion_util::strings::utf16_len(revision) > 250
+        || revision.starts_with('-')
+    {
         return false;
     }
     !revision
