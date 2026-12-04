@@ -11,7 +11,9 @@ use brulion_vault::{ChangeSource, ChangeType, Timer, VaultFs, WriteOutcome};
 use common::*;
 
 fn disk_mtime(f: &Fixture, rel: &str) -> i64 {
-    f.fs.metadata(&f.abs(rel)).and_then(|m| m.target).map_or(0, |t| t.mtime_ms)
+    f.fs.metadata(&f.abs(rel))
+        .and_then(|m| m.target)
+        .map_or(0, |t| t.mtime_ms)
 }
 
 fn tail(list: Vec<String>, from: usize) -> Vec<String> {
@@ -67,7 +69,10 @@ fn rescan_drops_vanished_folders() {
     assert_eq!(f.folders(), strings(&["E", "E/pod", "F"]));
     assert!(f.remove_behind("F"));
     assert!(f.remove_behind("E"));
-    assert_eq!(short_changes(&f.v().rescan()), strings(&["delete:F/a.md@external"]));
+    assert_eq!(
+        short_changes(&f.v().rescan()),
+        strings(&["delete:F/a.md@external"])
+    );
     assert!(f.folders().is_empty());
 }
 
@@ -77,7 +82,10 @@ fn rescan_reports_modifications_of_unread_files() {
     f.write("a.md", "a");
     assert!(f.open());
     f.write("a.md", "b");
-    assert_eq!(short_changes(&f.v().rescan()), strings(&["modify:a.md@external"]));
+    assert_eq!(
+        short_changes(&f.v().rescan()),
+        strings(&["modify:a.md@external"])
+    );
     assert!(f.v().history().unwrap().list("a.md").is_empty()); // the old content was never seen
 }
 
@@ -154,7 +162,10 @@ fn rescan_file_replaced_by_folder() {
     assert_eq!(f.files(), strings(&["Szkic/nowy.md", "inne.md"]));
     assert_eq!(f.folders(), strings(&["Szkic"]));
     assert_eq!(f.history_reasons("Szkic"), strings(&["external"]));
-    assert_eq!(f.history_contents("Szkic"), strings(&["stary plik — zażółć"]));
+    assert_eq!(
+        f.history_contents("Szkic"),
+        strings(&["stary plik — zażółć"])
+    );
 }
 
 #[test]
@@ -224,8 +235,16 @@ fn comments_are_tracked_the_rest_of_the_settings_folder_is_not() {
         sorted(short_changes(&f.v().rescan())),
         strings(&["create:.brulion/comments/20261129-101200-ania-k3f9.md@external"])
     );
-    assert!(f.v().exists(".brulion/comments/20261129-101200-ania-k3f9.md"));
-    assert!(f.v().files().iter().all(|s| !s.path.starts_with(".brulion"))); // never a page
+    assert!(
+        f.v()
+            .exists(".brulion/comments/20261129-101200-ania-k3f9.md")
+    );
+    assert!(
+        f.v()
+            .files()
+            .iter()
+            .all(|s| !s.path.starts_with(".brulion"))
+    ); // never a page
     assert!(is_comment_path(".brulion/comments"));
     assert!(is_comment_path(".brulion/comments/a.md"));
     assert!(!is_comment_path(".brulion/comments/a.txt"));
@@ -244,7 +263,10 @@ fn a_missing_vault_folder_is_not_a_mass_deletion() {
     let away = format!("{root}-odmontowany");
     assert!(f.fs.rename(&root, &away));
     assert!(f.v().rescan().is_empty());
-    assert_eq!(f.v().scan_status().state, brulion_vault::ScanState::RootMissing);
+    assert_eq!(
+        f.v().scan_status().state,
+        brulion_vault::ScanState::RootMissing
+    );
     assert_eq!(f.files(), strings(&["a.md", "b.md"]));
     assert!(f.fs.rename(&away, &root));
     assert!(f.v().rescan().is_empty());
@@ -306,7 +328,11 @@ fn watcher_reports_external_changes() {
     f.settle();
     assert_eq!(
         sorted(f.changes()),
-        strings(&["create:new.md@external", "delete:b.md@external", "modify:a.md@external"])
+        strings(&[
+            "create:new.md@external",
+            "delete:b.md@external",
+            "modify:a.md@external"
+        ])
     );
     assert_eq!(f.text("a.md"), "a zmieniona");
     assert!(!f.v().exists("b.md"));
@@ -362,7 +388,11 @@ fn watcher_suppresses_echoes_of_own_changes() {
 // at the modification time the save left it at (whatever else it holds).
 #[test]
 fn own_save_echo_lists_nothing() {
-    for path in ["Notatka źdźbło.md", "Dziennik/2026-11-18.md", "Projekty/Dom/łazienka.md"] {
+    for path in [
+        "Notatka źdźbło.md",
+        "Dziennik/2026-11-18.md",
+        "Projekty/Dom/łazienka.md",
+    ] {
         let mut f = Fixture::new();
         let folder = match path.rfind('/') {
             Some(i) => format!("{}/", &path[..i]),
@@ -380,13 +410,18 @@ fn own_save_echo_lists_nothing() {
             let listed = f.v().listed_folders();
             let next = format!("{content}- zapis {i} źdźbło\n");
             assert_eq!(
-                f.v().write_text_if_unchanged(path, &next, &content, ChangeSource::User),
+                f.v()
+                    .write_text_if_unchanged(path, &next, &content, ChangeSource::User),
                 WriteOutcome::Written
             );
             content = next;
             f.wait(200); // the echo arrives and is handled
             f.v().process_pending_events();
-            assert_eq!(f.v().listed_folders(), listed, "{path}: save {i} listed a folder");
+            assert_eq!(
+                f.v().listed_folders(),
+                listed,
+                "{path}: save {i} listed a folder"
+            );
         }
         let all = f.collected();
         assert_eq!(all.len(), 5);
@@ -404,7 +439,10 @@ fn other_programs_next_to_an_own_save_are_seen() {
     let rows = [
         ("created after", "create:Wspólny/nowa ź.md@external"),
         ("deleted after", "delete:Wspólny/b.md@external"),
-        ("renamed after", "rename:Wspólny/b.md->Wspólny/bę.md@external"),
+        (
+            "renamed after",
+            "rename:Wspólny/b.md->Wspólny/bę.md@external",
+        ),
         ("replaced after", "modify:Wspólny/c.md@external"),
         ("created before", "create:Wspólny/nowa ź.md@external"),
         ("created before, seen", "create:Wspólny/nowa ź.md@external"),
@@ -440,7 +478,12 @@ fn other_programs_next_to_an_own_save_are_seen() {
         }
         f.fs.advance_ns(20_000_000); // another clock tick
         assert_eq!(
-            f.v().write_text_if_unchanged("Wspólny/a.md", "- moja\n- dalej\n", "- moja\n", ChangeSource::User),
+            f.v().write_text_if_unchanged(
+                "Wspólny/a.md",
+                "- moja\n- dalej\n",
+                "- moja\n",
+                ChangeSource::User
+            ),
             WriteOutcome::Written
         );
         if !before {
@@ -496,13 +539,19 @@ fn watcher_detects_renames() {
     f.v().start_watching();
     assert!(f.rename_behind("a.md", "Przeniesione/ą.md"));
     f.settle();
-    assert_eq!(tail(f.changes(), 1), strings(&["rename:a.md->Przeniesione/ą.md@external"]));
+    assert_eq!(
+        tail(f.changes(), 1),
+        strings(&["rename:a.md->Przeniesione/ą.md@external"])
+    );
     assert_eq!(f.history_contents("Przeniesione/ą.md"), strings(&["v0"]));
     assert!(f.v().exists("Przeniesione"));
     // The moved file is watched under its new name.
     f.write("Przeniesione/ą.md", "v2 z zewnątrz");
     f.settle();
-    assert_eq!(tail(f.changes(), 2), strings(&["modify:Przeniesione/ą.md@external"]));
+    assert_eq!(
+        tail(f.changes(), 2),
+        strings(&["modify:Przeniesione/ą.md@external"])
+    );
     assert!(f.watched_rel().contains(&"Przeniesione/ą.md".to_string()));
 }
 
@@ -517,12 +566,18 @@ fn watcher_detects_folder_renames() {
     f.settle();
     assert_eq!(
         sorted(f.changes()),
-        strings(&["rename:F/a.md->G/a.md@external", "rename:F/sub/b.md->G/sub/b.md@external"])
+        strings(&[
+            "rename:F/a.md->G/a.md@external",
+            "rename:F/sub/b.md->G/sub/b.md@external"
+        ])
     );
     assert_eq!(f.folders(), strings(&["G", "G/sub"]));
     f.write("G/sub/c.md", "c");
     f.settle();
-    assert_eq!(tail(f.changes(), 2), strings(&["create:G/sub/c.md@external"]));
+    assert_eq!(
+        tail(f.changes(), 2),
+        strings(&["create:G/sub/c.md@external"])
+    );
 }
 
 #[test]
@@ -535,7 +590,10 @@ fn watcher_scans_and_watches_new_folders() {
     f.settle();
     assert_eq!(
         sorted(f.changes()),
-        strings(&["create:Nowy/Głęboki/b.md@external", "create:Nowy/a.md@external"])
+        strings(&[
+            "create:Nowy/Głęboki/b.md@external",
+            "create:Nowy/a.md@external"
+        ])
     );
     assert_eq!(f.folders(), strings(&["Nowy", "Nowy/Głęboki"]));
     // Syncthing writes a temporary file and renames it over the note.
@@ -545,7 +603,10 @@ fn watcher_scans_and_watches_new_folders() {
     f.settle();
     assert_eq!(
         sorted(tail(f.changes(), 2)),
-        strings(&["create:Nowy/Głęboki/c.md@external", "modify:Nowy/a.md@external"])
+        strings(&[
+            "create:Nowy/Głęboki/c.md@external",
+            "modify:Nowy/a.md@external"
+        ])
     );
 }
 
@@ -565,7 +626,10 @@ fn watcher_follows_atomic_replaces() {
         assert_eq!(f.changes().last().unwrap(), "modify:a.md@external");
         assert_eq!(f.text("a.md"), format!("wersja {i}"));
     }
-    assert_eq!(f.history_contents("a.md"), strings(&["wersja 2", "wersja 1", "v0"]));
+    assert_eq!(
+        f.history_contents("a.md"),
+        strings(&["wersja 2", "wersja 1", "v0"])
+    );
 }
 
 #[test]
@@ -608,14 +672,26 @@ fn watcher_reports_the_personal_dictionary() {
     f.v().start_watching();
     f.write(VAULT_DICTIONARY_PATH, "kot\nżółw\n");
     f.settle();
-    assert_eq!(f.changes(), strings(&["modify:.brulion/dictionary.txt@external"]));
+    assert_eq!(
+        f.changes(),
+        strings(&["modify:.brulion/dictionary.txt@external"])
+    );
     assert_eq!(f.text(VAULT_DICTIONARY_PATH), "kot\nżółw\n");
     assert!(f.remove_behind(VAULT_DICTIONARY_PATH));
     f.settle();
     assert_eq!(f.changes().len(), 2);
-    assert_eq!(f.changes().last().unwrap(), "delete:.brulion/dictionary.txt@external");
-    assert!(f.v().write_text(VAULT_DICTIONARY_PATH, "Łódź\n", ChangeSource::User));
-    assert_eq!(f.changes().last().unwrap(), "create:.brulion/dictionary.txt@user");
+    assert_eq!(
+        f.changes().last().unwrap(),
+        "delete:.brulion/dictionary.txt@external"
+    );
+    assert!(
+        f.v()
+            .write_text(VAULT_DICTIONARY_PATH, "Łódź\n", ChangeSource::User)
+    );
+    assert_eq!(
+        f.changes().last().unwrap(),
+        "create:.brulion/dictionary.txt@user"
+    );
 }
 
 #[test]
@@ -637,7 +713,10 @@ fn own_writes_racing_with_events_are_never_external() {
     assert!(f.open());
     f.v().start_watching();
     for i in 0..10 {
-        assert!(f.v().write_text("a.md", &format!("pisanie {i}"), ChangeSource::User));
+        assert!(
+            f.v()
+                .write_text("a.md", &format!("pisanie {i}"), ChangeSource::User)
+        );
         if i % 2 == 0 {
             f.wait(5); // let some events through in between
         } else {
@@ -659,7 +738,10 @@ fn many_new_folders_in_one_batch() {
     assert!(f.open());
     f.v().start_watching();
     for i in 0..20 {
-        f.write(&format!("Folder {i}/Notatka ż {i}.md"), format!("treść {i}"));
+        f.write(
+            &format!("Folder {i}/Notatka ż {i}.md"),
+            format!("treść {i}"),
+        );
     }
     f.settle();
     assert_eq!(f.files().len(), 20);
@@ -722,7 +804,11 @@ fn watches_folders_and_open_files_not_every_file() {
     let folders = strings(&["", ".brulion", "Strony 0", "Strony 1", "Strony 2"]);
     assert_eq!(
         f.watched_rel(),
-        [folders.clone(), strings(&[".brulion/config.json", "Strony 0/Notatka ż 0.md"])].concat()
+        [
+            folders.clone(),
+            strings(&[".brulion/config.json", "Strony 0/Notatka ż 0.md"])
+        ]
+        .concat()
     );
     let max = brulion_vault::Vault::max_watched_files();
     assert!((16..1000).contains(&max));
@@ -745,7 +831,10 @@ fn watches_folders_and_open_files_not_every_file() {
     f.v().unwatch_file(&oldest);
     assert!(!f.watched_rel().contains(&oldest));
     f.v().unwatch_file(".brulion/config.json"); // the config file stays watched
-    assert!(f.watched_rel().contains(&".brulion/config.json".to_string()));
+    assert!(
+        f.watched_rel()
+            .contains(&".brulion/config.json".to_string())
+    );
     // Kept across a reopen; nothing when not watching.
     let before = f.watched_rel();
     assert!(f.v().open().is_ok());
@@ -768,7 +857,10 @@ fn in_place_rewrite_of_an_open_file_is_reported_at_once() {
     f.settle();
     assert_eq!(f.changes(), strings(&["modify:Otwarta.md@external"]));
     assert_eq!(f.text("Otwarta.md"), "- druga wersja, zapisana w miejscu\n");
-    assert_eq!(f.history_contents("Otwarta.md"), strings(&["- pierwsza wersja\n"]));
+    assert_eq!(
+        f.history_contents("Otwarta.md"),
+        strings(&["- pierwsza wersja\n"])
+    );
     // Saved atomically (a new file renamed over it), then in place again: the watch follows.
     assert!(f.create_plain(".syncthing.Otwarta.md.tmp", "- trzecia\n"));
     assert!(f.replace_behind(".syncthing.Otwarta.md.tmp", "Otwarta.md"));
@@ -781,7 +873,10 @@ fn in_place_rewrite_of_an_open_file_is_reported_at_once() {
     assert_eq!(f.changes().last().unwrap(), "modify:Otwarta.md@external");
     assert_eq!(f.text("Otwarta.md"), "- czwarta, znowu w miejscu\n");
     // Our own saves keep it watched too (an own write replaces the file).
-    assert!(f.v().write_text("Otwarta.md", "- moja wersja\n", ChangeSource::User));
+    assert!(
+        f.v()
+            .write_text("Otwarta.md", "- moja wersja\n", ChangeSource::User)
+    );
     assert!(f.rewrite_in_place("Otwarta.md", "- piąta, w miejscu po naszym zapisie\n"));
     f.settle();
     assert_eq!(f.changes().len(), 5);
@@ -791,11 +886,17 @@ fn in_place_rewrite_of_an_open_file_is_reported_at_once() {
     );
     // Saved by us, the echo handled, then rewritten in place. (The C++'s variant with the old file
     // still open in another program is about inodes: the file system in memory watches paths.)
-    assert!(f.v().write_text("Otwarta.md", "- szósta, nasza\n", ChangeSource::User));
+    assert!(
+        f.v()
+            .write_text("Otwarta.md", "- szósta, nasza\n", ChangeSource::User)
+    );
     f.wait(150);
     f.v().process_pending_events();
     assert_eq!(f.changes().len(), 6);
-    assert!(f.rewrite_in_place("Otwarta.md", "- siódma, w miejscu, gdy stary plik jest otwarty\n"));
+    assert!(f.rewrite_in_place(
+        "Otwarta.md",
+        "- siódma, w miejscu, gdy stary plik jest otwarty\n"
+    ));
     f.settle();
     assert_eq!(f.changes().len(), 7);
     assert_eq!(f.changes().last().unwrap(), "modify:Otwarta.md@external");
@@ -811,24 +912,47 @@ fn watch_follows_renames_and_files_that_appear_later() {
     f.v().watch_file_itself("Nowe/jeszcze nie ma.md"); // an editor on a page not created yet
     // Renamed by the vault: watched under the new name.
     assert!(f.v().rename("a.md", "Folder/b.md", ChangeSource::User));
-    assert!(f.watched_rel().contains(&"Folder/b.md".to_string()), "{:?}", f.watched_rel());
-    assert!(!f.watched_rel().contains(&"a.md".to_string()), "{:?}", f.watched_rel());
+    assert!(
+        f.watched_rel().contains(&"Folder/b.md".to_string()),
+        "{:?}",
+        f.watched_rel()
+    );
+    assert!(
+        !f.watched_rel().contains(&"a.md".to_string()),
+        "{:?}",
+        f.watched_rel()
+    );
     // Renamed by another program: found through the folders, watched under the new name.
     assert!(f.rename_behind("Folder/b.md", "Inny/c.md"));
     f.settle();
-    assert_eq!(tail(f.changes(), 1), strings(&["rename:Folder/b.md->Inny/c.md@external"]));
+    assert_eq!(
+        tail(f.changes(), 1),
+        strings(&["rename:Folder/b.md->Inny/c.md@external"])
+    );
     assert!(f.watched_rel().contains(&"Inny/c.md".to_string()));
     assert!(f.rewrite_in_place("Inny/c.md", "c zapisane w miejscu"));
     f.settle();
-    assert_eq!(tail(f.changes(), 2), strings(&["modify:Inny/c.md@external"]));
+    assert_eq!(
+        tail(f.changes(), 2),
+        strings(&["modify:Inny/c.md@external"])
+    );
     // A watched path that appears later is watched from then on.
     assert!(f.create_plain("Nowe/jeszcze nie ma.md", "już jest"));
     f.settle();
-    assert_eq!(tail(f.changes(), 3), strings(&["create:Nowe/jeszcze nie ma.md@external"]));
-    assert!(f.watched_rel().contains(&"Nowe/jeszcze nie ma.md".to_string()));
+    assert_eq!(
+        tail(f.changes(), 3),
+        strings(&["create:Nowe/jeszcze nie ma.md@external"])
+    );
+    assert!(
+        f.watched_rel()
+            .contains(&"Nowe/jeszcze nie ma.md".to_string())
+    );
     assert!(f.rewrite_in_place("Nowe/jeszcze nie ma.md", "już jest i się zmienia"));
     f.settle();
-    assert_eq!(tail(f.changes(), 4), strings(&["modify:Nowe/jeszcze nie ma.md@external"]));
+    assert_eq!(
+        tail(f.changes(), 4),
+        strings(&["modify:Nowe/jeszcze nie ma.md@external"])
+    );
 }
 
 #[test]
@@ -843,10 +967,18 @@ fn plain_programs_are_seen_through_the_folders() {
     f.v().start_watching();
     assert!(f.create_plain("Nowy/Głęboki/Najgłębszy/notatka.md", "- nowa\n"));
     f.settle();
-    assert_eq!(f.changes(), strings(&["create:Nowy/Głęboki/Najgłębszy/notatka.md@external"]));
+    assert_eq!(
+        f.changes(),
+        strings(&["create:Nowy/Głęboki/Najgłębszy/notatka.md@external"])
+    );
     assert_eq!(
         f.folders(),
-        strings(&["Nowy", "Nowy/Głęboki", "Nowy/Głęboki/Najgłębszy", "Stary folder"])
+        strings(&[
+            "Nowy",
+            "Nowy/Głęboki",
+            "Nowy/Głęboki/Najgłębszy",
+            "Stary folder"
+        ])
     );
     // The new folders are watched now.
     assert!(f.create_plain("Nowy/Głęboki/Najgłębszy/druga.md", "- druga\n"));
@@ -859,8 +991,14 @@ fn plain_programs_are_seen_through_the_folders() {
     assert!(f.create_plain(".syncthing.Zamknięta.md.tmp", "- nowa treść z telefonu\n"));
     assert!(f.replace_behind(".syncthing.Zamknięta.md.tmp", "Zamknięta.md"));
     f.settle();
-    assert_eq!(tail(f.changes(), 2), strings(&["modify:Zamknięta.md@external"]));
-    assert_eq!(f.history_contents("Zamknięta.md"), strings(&["- stara treść\n"]));
+    assert_eq!(
+        tail(f.changes(), 2),
+        strings(&["modify:Zamknięta.md@external"])
+    );
+    assert_eq!(
+        f.history_contents("Zamknięta.md"),
+        strings(&["- stara treść\n"])
+    );
     // Renames, deletions of files and folders.
     assert!(f.rename_behind("Przenoszona.md", "Nowy/Przeniesiona.md"));
     f.settle();
@@ -873,7 +1011,10 @@ fn plain_programs_are_seen_through_the_folders() {
     f.settle();
     assert_eq!(
         sorted(tail(f.changes(), 4)),
-        strings(&["delete:Do usunięcia.md@external", "delete:Stary folder/w środku.md@external"])
+        strings(&[
+            "delete:Do usunięcia.md@external",
+            "delete:Stary folder/w środku.md@external"
+        ])
     );
     assert!(!f.folders().contains(&"Stary folder".to_string()));
 }
@@ -898,12 +1039,18 @@ fn in_place_rewrites_of_other_files_are_found_by_rescan() {
     assert_eq!(f.history_contents("Zamknięta.md"), strings(&["- moja\n"]));
     // Before writing, the vault looks at the file: an unseen change is taken in, never lost.
     assert!(f.rewrite_in_place("Druga.md", "- druga, zmieniona znowu w miejscu\n"));
-    assert!(f.v().write_text("Druga.md", "- druga, nasza wersja\n", ChangeSource::User));
+    assert!(
+        f.v()
+            .write_text("Druga.md", "- druga, nasza wersja\n", ChangeSource::User)
+    );
     assert_eq!(
         tail(f.changes(), 2),
         strings(&["modify:Druga.md@external", "modify:Druga.md@user"])
     );
-    assert_eq!(f.history_contents("Druga.md")[0], "- druga, zmieniona znowu w miejscu\n");
+    assert_eq!(
+        f.history_contents("Druga.md")[0],
+        "- druga, zmieniona znowu w miejscu\n"
+    );
 }
 
 #[test]
@@ -917,7 +1064,10 @@ fn many_files_few_watches() {
     assert_eq!(f.v().watched_paths().len(), 1 + 4);
     assert!(f.create_plain("Dziennik 3/nowy.md", "- nowy"));
     f.settle();
-    assert_eq!(f.changes(), strings(&["create:Dziennik 3/nowy.md@external"]));
+    assert_eq!(
+        f.changes(),
+        strings(&["create:Dziennik 3/nowy.md@external"])
+    );
     assert_eq!(f.v().watched_paths().len(), 1 + 4);
 }
 
@@ -985,10 +1135,15 @@ mod props {
         let folders = ["Dziennik", "Projekty/Dom", "Łąki", "Puste ąę"];
         match op {
             Op::Write(a, b) => {
-                let _ = f.fs.write_file(&f.abs(&name(*a)), format!("treść {b}").as_bytes(), None);
-                if f.fs.metadata(&brulion_vault::util::parent_dir(&f.abs(&name(*a)))).is_none() {
+                let _ =
+                    f.fs.write_file(&f.abs(&name(*a)), format!("treść {b}").as_bytes(), None);
+                if f.fs
+                    .metadata(&brulion_vault::util::parent_dir(&f.abs(&name(*a))))
+                    .is_none()
+                {
                     f.fs.mkdir_p(&brulion_vault::util::parent_dir(&f.abs(&name(*a))));
-                    let _ = f.fs.write_file(&f.abs(&name(*a)), format!("treść {b}").as_bytes(), None);
+                    let _ =
+                        f.fs.write_file(&f.abs(&name(*a)), format!("treść {b}").as_bytes(), None);
                 }
             }
             Op::Remove(a) => {
@@ -1008,7 +1163,12 @@ mod props {
     }
 
     fn fresh(f: &Fixture) -> (Vec<String>, Vec<String>) {
-        let mut v = brulion_vault::Vault::new(&f.root(), "", std::sync::Arc::new(f.fs.clone()), f.clock.clone());
+        let mut v = brulion_vault::Vault::new(
+            &f.root(),
+            "",
+            std::sync::Arc::new(f.fs.clone()),
+            f.clock.clone(),
+        );
         v.open().unwrap();
         (stat_paths(&v.files()), stat_paths(&v.folders()))
     }

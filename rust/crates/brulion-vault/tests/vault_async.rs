@@ -29,8 +29,9 @@ fn text(s: &str) -> Arc<str> {
 
 /// Makes the writer's rename wait `ms` (the test's next call surely meets the write in flight).
 fn slow_writes(f: &mut Fixture, ms: u64) {
-    f.v()
-        .set_before_rename_hook(Some(Arc::new(move |_: &str| std::thread::sleep(std::time::Duration::from_millis(ms)))));
+    f.v().set_before_rename_hook(Some(Arc::new(move |_: &str| {
+        std::thread::sleep(std::time::Duration::from_millis(ms))
+    })));
 }
 
 /// Paths of the `Changed` events and tickets of the `WriteDone` events, in their order.
@@ -40,7 +41,9 @@ fn reports(f: &mut Fixture) -> Vec<String> {
     for e in &f.events {
         match e {
             VaultEvent::WriteDone { ticket, .. } => out.push(format!("done {ticket}")),
-            VaultEvent::Changed { changes, .. } => out.extend(changes.iter().map(|c| c.path.clone())),
+            VaultEvent::Changed { changes, .. } => {
+                out.extend(changes.iter().map(|c| c.path.clone()))
+            }
             _ => {}
         }
     }
@@ -70,7 +73,10 @@ fn results() {
         assert!(f.done_before_change(ticket));
         assert!(!f.v().has_writes_in_flight());
         assert_eq!(f.read(path), next.as_bytes());
-        assert_eq!(f.changes(), strings(&["modify:Dziennik/2026-11-18.md@user"]));
+        assert_eq!(
+            f.changes(),
+            strings(&["modify:Dziennik/2026-11-18.md@user"])
+        );
         assert_eq!(f.v().stat(path).unwrap().size, next.len() as i64);
         assert!(f.v().holds_text(path, &next));
         assert!(!f.v().holds_text(path, &text(&next))); // an equal text is not the same string
@@ -89,7 +95,10 @@ fn results() {
         f.v().wait_for_writes();
         assert_eq!(f.outcome(changed), Some(WriteOutcome::Changed));
         assert_eq!(f.read(path), b"- tekst innego programu\n");
-        assert_eq!(f.changes().last().unwrap(), "modify:Dziennik/2026-11-18.md@external");
+        assert_eq!(
+            f.changes().last().unwrap(),
+            "modify:Dziennik/2026-11-18.md@external"
+        );
         assert!(!f.v().holds_text(path, &next));
         assert_eq!(f.history_reasons(path)[0], "external");
         assert_eq!(f.history_contents(path)[0], *next);
@@ -191,7 +200,10 @@ fn operations_during_a_write() {
             "write" => {
                 // A save over the text in flight: the write in flight landed first.
                 let third = format!("{newest}- trzeci\n");
-                assert_eq!(f.v().write_text_if_unchanged(path, &third, &newest, u), WriteOutcome::Written);
+                assert_eq!(
+                    f.v().write_text_if_unchanged(path, &third, &newest, u),
+                    WriteOutcome::Written
+                );
                 assert_eq!(f.read(path), third.as_bytes());
             }
             "read" => assert_eq!(f.v().read_text(path).unwrap(), *newest),
@@ -214,9 +226,17 @@ fn operations_during_a_write() {
             // the host (the C++ leaves them to the event loop: done and changed() come later).
             assert_eq!(f.read(path), newest.as_bytes());
             assert!(f.done_before_change(ticket), "{operation}");
-            assert_eq!(f.changes(), strings(&["modify:Projekty/łódź.md@user"]), "{operation}");
+            assert_eq!(
+                f.changes(),
+                strings(&["modify:Projekty/łódź.md@user"]),
+                "{operation}"
+            );
         }
-        assert_eq!(f.outcome(ticket), Some(WriteOutcome::Written), "{operation}");
+        assert_eq!(
+            f.outcome(ticket),
+            Some(WriteOutcome::Written),
+            "{operation}"
+        );
         assert!(!f.v().has_writes_in_flight());
     }
 }
@@ -236,7 +256,14 @@ fn reads_report_before_the_next_change() {
     assert_eq!(f.text("b.md"), "- b\n"); // (merges a.md's write, reports nothing to the caller)
     assert!(f.v().write_text("b.md", "- bę\n", ChangeSource::User));
     assert_eq!(f.outcome(ticket), Some(WriteOutcome::Written));
-    assert_eq!(reports(&mut f), vec![format!("done {ticket}"), "a.md".to_string(), "b.md".to_string()]);
+    assert_eq!(
+        reports(&mut f),
+        vec![
+            format!("done {ticket}"),
+            "a.md".to_string(),
+            "b.md".to_string()
+        ]
+    );
     assert!(!f.v().has_writes_in_flight());
     f.wait(20);
     assert_eq!(reports(&mut f).len(), 3);
@@ -277,7 +304,10 @@ fn two_quick_saves_in_order() {
         assert_eq!(f.outcome(first), Some(WriteOutcome::Written));
         assert_eq!(f.outcome(second), Some(WriteOutcome::Written));
         assert_eq!(f.read("a.md"), b"- 0\n- 1\n- 2\n");
-        assert_eq!(f.changes(), strings(&["modify:a.md@user", "modify:a.md@user"]));
+        assert_eq!(
+            f.changes(),
+            strings(&["modify:a.md@user", "modify:a.md@user"])
+        );
     }
 }
 
@@ -327,11 +357,15 @@ fn reporting_and_after_write() {
     assert!(other_thread);
     // A sync write reports no ticket.
     assert_eq!(
-        f.v().write_text_if_unchanged("a.md", "- x\r\n", &text_seen, ChangeSource::User),
+        f.v()
+            .write_text_if_unchanged("a.md", "- x\r\n", &text_seen, ChangeSource::User),
         WriteOutcome::Written
     );
     f.pump();
-    assert!(matches!(f.events.last(), Some(VaultEvent::Changed { ticket: 0, .. })));
+    assert!(matches!(
+        f.events.last(),
+        Some(VaultEvent::Changed { ticket: 0, .. })
+    ));
 }
 
 #[test]
@@ -386,8 +420,14 @@ fn echo_is_not_external() {
     }
     f.v().process_pending_events();
     f.settle();
-    assert_eq!(f.changes(), vec!["modify:Dziennik/a.md@user".to_string(); 3]);
-    assert!(!f.history_reasons("Dziennik/a.md").contains(&"external".to_string()));
+    assert_eq!(
+        f.changes(),
+        vec!["modify:Dziennik/a.md@user".to_string(); 3]
+    );
+    assert!(
+        !f.history_reasons("Dziennik/a.md")
+            .contains(&"external".to_string())
+    );
 }
 
 // History throttles the writer's snapshots as before: one per 5 minutes of ordinary saves.
@@ -412,7 +452,10 @@ fn history_throttle() {
     assert_eq!(f.history_contents("a.md"), strings(&["- 0\n"]));
     f.clock.advance_ms(5 * 60 * 1000);
     save(&mut f, "- 3\n");
-    assert_eq!(f.history_contents("a.md"), strings(&["- 0\n- 1\n- 2\n", "- 0\n"]));
+    assert_eq!(
+        f.history_contents("a.md"),
+        strings(&["- 0\n- 1\n- 2\n", "- 0\n"])
+    );
 }
 
 // Closing with a write in flight: the vault's drop waits for it (the file holds the text) and
@@ -433,7 +476,12 @@ fn close_with_a_write_in_flight() {
     assert!(f.open());
     writer.attach(f.v(), true);
     slow_writes(&mut f, 50);
-    let again = start(&mut f, "a.md", &text("- po otwarciu\n"), "- 0\n- ostatnie słowo\n");
+    let again = start(
+        &mut f,
+        "a.md",
+        &text("- po otwarciu\n"),
+        "- 0\n- ostatnie słowo\n",
+    );
     assert!(f.v().open().is_ok()); // open() again: waits, merges, then reads the folder anew
     assert_eq!(f.outcome(again), Some(WriteOutcome::Written));
     assert_eq!(f.text("a.md"), "- po otwarciu\n");
@@ -476,7 +524,13 @@ fn failed_write() {
         ));
         assert_eq!(f.read("Zamknięte/a.md"), b"- 0\n");
         assert!(f.changes().is_empty());
-        assert!(!f.fs.read_dir(&dir).unwrap().iter().any(|n| n.starts_with(".brulion-tmp-")));
+        assert!(
+            !f.fs
+                .read_dir(&dir)
+                .unwrap()
+                .iter()
+                .any(|n| n.starts_with(".brulion-tmp-"))
+        );
         // The cause gone: the next write goes through.
         let retry = start(&mut f, "Zamknięte/a.md", &text("- 1\n"), "- 0\n");
         f.v().wait_for_writes();
@@ -497,13 +551,27 @@ fn read_only_note_not_overwritten() {
         writer.attach(f.v(), threaded);
         let abs = f.abs("Archiwum/zamknięta.md");
         assert!(f.fs.set_permissions(&abs, true, false, false));
-        let ticket = start(&mut f, "Archiwum/zamknięta.md", &text("- zmieniona\n"), "- stała treść\n");
+        let ticket = start(
+            &mut f,
+            "Archiwum/zamknięta.md",
+            &text("- zmieniona\n"),
+            "- stała treść\n",
+        );
         f.v().wait_for_writes();
         assert_eq!(f.outcome(ticket), Some(WriteOutcome::Failed));
-        assert!(!f.v().write_text("Archiwum/zamknięta.md", "- zmieniona\n", ChangeSource::User));
+        assert!(
+            !f.v()
+                .write_text("Archiwum/zamknięta.md", "- zmieniona\n", ChangeSource::User)
+        );
         assert!(f.fs.set_permissions(&abs, true, true, false));
-        assert_eq!(f.read("Archiwum/zamknięta.md"), "- stała treść\n".as_bytes());
-        assert_eq!(f.fs.read_dir(&f.abs("Archiwum")).unwrap(), strings(&["zamknięta.md"]));
+        assert_eq!(
+            f.read("Archiwum/zamknięta.md"),
+            "- stała treść\n".as_bytes()
+        );
+        assert_eq!(
+            f.fs.read_dir(&f.abs("Archiwum")).unwrap(),
+            strings(&["zamknięta.md"])
+        );
     }
 }
 
@@ -516,7 +584,10 @@ fn new_file_written_at_once() {
     writer.attach(f.v(), true);
     let ticket = start(&mut f, "Nowy folder/nowa ść.md", &text("- pierwsza\n"), "");
     assert_eq!(f.outcome(ticket), Some(WriteOutcome::Written)); // before it returned
-    assert_eq!(f.changes(), strings(&["create:Nowy folder/nowa ść.md@user"]));
+    assert_eq!(
+        f.changes(),
+        strings(&["create:Nowy folder/nowa ść.md@user"])
+    );
 }
 
 // Without a writer thread the same sequence gives the same files, changes and History.
@@ -570,8 +641,12 @@ fn foreign_change_while_saving() {
             f.wait(20);
             // An own save first, so the folder's stamp is known as the save left it.
             assert_eq!(
-                f.v()
-                    .write_text_if_unchanged("journals/A.md", "- moja\n- 1\n", "- moja\n", ChangeSource::User),
+                f.v().write_text_if_unchanged(
+                    "journals/A.md",
+                    "- moja\n- 1\n",
+                    "- moja\n",
+                    ChangeSource::User
+                ),
                 WriteOutcome::Written
             );
             f.wait(150);
@@ -581,11 +656,18 @@ fn foreign_change_while_saving() {
             let root = f.root();
             f.v().set_before_rename_hook(Some(Arc::new(move |_: &str| {
                 if kind == "created" {
-                    assert!(fs.write_file(&format!("{root}/journals/C.md"), "- z innego urządzenia\n".as_bytes(), None));
+                    assert!(fs.write_file(
+                        &format!("{root}/journals/C.md"),
+                        "- z innego urządzenia\n".as_bytes(),
+                        None
+                    ));
                 } else {
                     let tmp = format!("{root}/journals/.syncthing.B.md.tmp");
                     assert!(fs.write_file(&tmp, "- b z innego urządzenia\n".as_bytes(), None));
-                    assert_eq!(fs.replace(&tmp, &format!("{root}/journals/B.md")), brulion_vault::Replaced::Done);
+                    assert_eq!(
+                        fs.replace(&tmp, &format!("{root}/journals/B.md")),
+                        brulion_vault::Replaced::Done
+                    );
                 }
             })));
             let next = "- moja\n- 1\n- 2\n";
@@ -594,8 +676,12 @@ fn foreign_change_while_saving() {
                 assert_eq!(f.wait_done(ticket), Some(WriteOutcome::Written));
             } else {
                 assert_eq!(
-                    f.v()
-                        .write_text_if_unchanged("journals/A.md", next, "- moja\n- 1\n", ChangeSource::User),
+                    f.v().write_text_if_unchanged(
+                        "journals/A.md",
+                        next,
+                        "- moja\n- 1\n",
+                        ChangeSource::User
+                    ),
                     WriteOutcome::Written
                 );
             }
@@ -607,7 +693,10 @@ fn foreign_change_while_saving() {
             };
             f.settle();
             let changes = f.changes();
-            assert!(changes.contains(&expected.to_string()), "{is_async} {kind}: {changes:?}");
+            assert!(
+                changes.contains(&expected.to_string()),
+                "{is_async} {kind}: {changes:?}"
+            );
             assert_eq!(changes[0], "modify:journals/A.md@user");
             if kind != "created" {
                 assert_eq!(f.text("journals/B.md"), "- b z innego urządzenia\n");

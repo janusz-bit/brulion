@@ -16,7 +16,8 @@ impl Fixture {
     /// Creates a file as a plain program does (no explicit modification time), folders included.
     pub fn create_plain(&self, rel: &str, bytes: impl AsRef<[u8]>) -> bool {
         let abs = self.abs(rel);
-        self.fs.mkdir_p(&brulion_vault::util::parent_dir(&abs)) && self.fs.write_file(&abs, bytes.as_ref(), None)
+        self.fs.mkdir_p(&brulion_vault::util::parent_dir(&abs))
+            && self.fs.write_file(&abs, bytes.as_ref(), None)
     }
     /// Rewrites an existing file in place (VS Code, nano, scripts): only a watch of the file
     /// itself sees it.
@@ -25,7 +26,8 @@ impl Fixture {
     }
     /// Another program writes `bytes` over the file and puts its exact time back.
     pub fn rewrite_keeping_stamp(&self, rel: &str, bytes: impl AsRef<[u8]>) -> bool {
-        self.fs.rewrite_keeping_stamp(&self.abs(rel), bytes.as_ref())
+        self.fs
+            .rewrite_keeping_stamp(&self.abs(rel), bytes.as_ref())
     }
 
     fn handle(&self) -> Option<MemWatchHandle> {
@@ -94,9 +96,12 @@ impl Fixture {
         for e in &self.events {
             match e {
                 VaultEvent::StartTimer {
-                    timer: Timer::Batch, ..
+                    timer: Timer::Batch,
+                    ..
                 } => batch = true,
-                VaultEvent::StopTimer { timer: Timer::Batch } => batch = false,
+                VaultEvent::StopTimer {
+                    timer: Timer::Batch,
+                } => batch = false,
                 VaultEvent::StartTimer {
                     timer: Timer::WriteWait,
                     ..
@@ -108,7 +113,9 @@ impl Fixture {
             }
         }
         self.events.retain(|e| match e {
-            VaultEvent::StartTimer { timer, .. } | VaultEvent::StopTimer { timer } => *timer == Timer::Rescan,
+            VaultEvent::StartTimer { timer, .. } | VaultEvent::StopTimer { timer } => {
+                *timer == Timer::Rescan
+            }
             _ => true,
         });
         if batch {
@@ -131,7 +138,9 @@ impl Fixture {
                     timer: Timer::Rescan,
                     ms: m,
                 } => ms = Some(*m),
-                VaultEvent::StopTimer { timer: Timer::Rescan } => ms = None,
+                VaultEvent::StopTimer {
+                    timer: Timer::Rescan,
+                } => ms = None,
                 _ => {}
             }
         }
@@ -158,7 +167,9 @@ impl Fixture {
     pub fn outcome(&mut self, ticket: u64) -> Option<WriteOutcome> {
         self.pump();
         self.events.iter().find_map(|e| match e {
-            VaultEvent::WriteDone { ticket: t, outcome, .. } if *t == ticket => Some(*outcome),
+            VaultEvent::WriteDone {
+                ticket: t, outcome, ..
+            } if *t == ticket => Some(*outcome),
             _ => None,
         })
     }
