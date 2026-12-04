@@ -310,6 +310,7 @@ crate's documentation lists where it matches Qt's behaviour on purpose and how i
 |---|---|---|
 | `brulion-crypto` | 25 of 26 functions, 84 of 84 rows, + property tests | RustCrypto instead of BearSSL (GCM composed from `aes` + `ghash` for IVs of any length); text is UTF-8, so a lone surrogate is the facade's U+FFFD; SHA-2/HMAC states inside RustCrypto are not wiped; `wipe(QString &)`/`wipe(QByteArray &)` and their test have no counterpart |
 | `brulion-applock` | 13 of 13 functions, 14 of 14 rows, + property tests | none |
+| `brulion-fsrsfit` | 19 of 19 functions, 14 of 14 rows, + property tests (the simulations use the same mt19937 streams) | none; PCRE2's ASCII `\s`/`\d`, its `$` before a final newline and `QDate`'s Julian days matched and pinned |
 
 ## Rules while the move runs
 

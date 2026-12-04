@@ -29,6 +29,8 @@ pbkdf2 = { version = "0.12.2", default-features = false, features = ["hmac"] }
 sha2 = "0.10.9"
 subtle = "2.6.1"
 zeroize = "1.8.1"
+# Text
+regex = "1.12.0"
 # Tests
 proptest = "1.7.0"
 
