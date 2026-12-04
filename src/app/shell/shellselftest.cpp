@@ -8295,8 +8295,8 @@ void checkAiButton(QQuickWindow *window, AppController *app, const Check &check)
 /// own table, a display formula and a Mermaid diagram shows them in parts, drawn by the editor's
 /// items, the bubble as wide as its widest part; a tap on the diagram opens it large, Close (Escape
 /// with a keyboard) closes it; its menu has Copy source. Then ChatActivity under each "Tool calls in chat": the summary line,
-/// which calls show — the list open, closed (the running and the failed ones), only the failed —,
-/// and the status line's title hidden with "Hide all".
+/// which calls show — the list open, closed (the running and the failed ones), only the failed, none
+/// behind the folded line —, and the status line's title hidden with "Hide all".
 void checkChatDrawings(QQuickWindow *window, AppController *app, const Check &check)
 {
     const bool touch = QCoreApplication::arguments().contains(u"--touch"_s);
@@ -8434,6 +8434,30 @@ void checkChatDrawings(QQuickWindow *window, AppController *app, const Check &ch
         return uidriver::callQml(card, "hidesStatus", {status}, &result) && result.toBool();
     };
     check(hides(u"Run sh"_s) && !hides(u"Claude Code is working…"_s), "and the status line hides a call's title");
+    // Folded (the default): one line — no call under it, not even the failed one (the line counts
+    // it); a tap on it opens the newest four.
+    settings->setChatToolCalls(u"folded"_s);
+    check(waitFor([&] { return shownCalls() == 0 && shownItem(u"chatToolsSummary"_s) != nullptr && card->isVisible(); }),
+          "Folded: the summary line alone");
+    check(!hides(u"Run sh"_s), "Folded: the status line keeps the call's title");
+    card->setProperty("listOpen", true);
+    check(waitFor([&] { return shownCalls() == 4 && shownItem(u"chatToolsEarlier"_s) != nullptr; }),
+          "Folded, opened: the newest four, the earlier ones behind a line");
+    card->setProperty("listOpen", false);
+    const QVariantList plan{QVariantMap{{u"content"_s, u"Przeczytać Dom.md"_s}, {u"status"_s, u"completed"_s}},
+                            QVariantMap{{u"content"_s, u"Poprawić błąd"_s}, {u"status"_s, u"in_progress"_s}}};
+    card->setProperty("tools", QVariantList());
+    card->setProperty("plan", plan);
+    summary = nullptr;
+    check(waitFor([&] {
+              summary = shownItem(u"chatToolsSummaryText"_s);
+              return summary && shownItem(u"chatPlanEntry"_s) == nullptr && summary->property("text").toString().contains(u"1"_s)
+                     && summary->property("text").toString().contains(u"2"_s);
+          }),
+          "Folded, a plan and no calls: the plan behind the line that counts its steps");
+    card->setProperty("plan", QVariantList());
+    card->setProperty("tools", tools);
+    settings->setChatToolCalls(u"hideAll"_s);
     card->setProperty("tools", QVariantList{call(u"Read Dom.md"_s, u"read"_s, u"completed"_s)});
     check(waitFor([&] { return !card->isVisible(); }), "nothing failed and no plan: nothing shown");
     settings->setChatToolCalls(u"all"_s);

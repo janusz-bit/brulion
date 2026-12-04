@@ -215,10 +215,10 @@ class AppSettings : public QObject {
     Q_PROPERTY(QString codeWorktreeIdle READ codeWorktreeIdle WRITE setCodeWorktreeIdle NOTIFY codeWorktreeIdleChanged FINAL)
     Q_PROPERTY(QString codeWorktreeCleanup READ codeWorktreeCleanup WRITE setCodeWorktreeCleanup NOTIFY
                        codeWorktreeCleanupChanged FINAL)
-    /// "Tool calls in chat" (key `ai/chatToolCalls`; docs/UI.md "AI agents (ACP)"): "all" (default:
-    /// every call of an agent's turn), "hideFinished" (a call shows while it runs and stays only if
-    /// it failed), "hideAll" (only failed ones; the status line says the agent works). Questions,
-    /// failures and the plan always show.
+    /// "Tool calls in chat" (key `ai/chatToolCalls`; docs/UI.md "AI agents (ACP)"): "folded" (default:
+    /// one summary line that opens the calls and the plan), "all" (every call of an agent's turn),
+    /// "hideFinished" (a call shows while it runs and stays only if it failed), "hideAll" (only failed
+    /// ones; the status line says the agent works). Questions always show.
     Q_PROPERTY(QString chatToolCalls READ chatToolCalls WRITE setChatToolCalls NOTIFY chatToolCallsChanged FINAL)
 
     // ---- Editor -------------------------------------------------------------------------
