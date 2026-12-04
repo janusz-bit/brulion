@@ -25,7 +25,7 @@
 //! # Where it matches Qt on purpose
 //!
 //! * `created` is read by `QDateTime::fromString(value, Qt::ISODate)` ([`brulion_qt::date_time_from_iso`]):
-//!   "T" or a space, fractions of any field, "24:00" as the next day, "Z" or "±hh[:mm]" — and
+//!   "T" or a space, fractions of any field, "24:00" as the next day, "Z" or `±hh[:mm]` — and
 //!   written by `toString("yyyy-MM-ddTHH:mm:ss")`: the fields as given, in the zone the file named.
 //! * Positions and cuts count UTF-16 units where the C++ does (the author's slug is ASCII by then).
 //! * The store lists the folder as `QDir::entryList({"*.md"}, QDir::Files, QDir::Name)` does: the

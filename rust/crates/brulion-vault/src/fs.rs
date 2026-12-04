@@ -8,7 +8,7 @@
 //! Phase 0's `brulion-host` lends HTTP, the clock and processes but no file system (2026-12-04,
 //! branch `t3/rust-phase0-foundation`): the trait is defined here, in the shape of those traits
 //! (object-safe, `Send + Sync`, blocking calls on a thread the host owns), so the bridge's facade
-//! can implement it over Qt — or [`crate::StdFs`] (feature `std-fs`) serves.
+//! can implement it over Qt — or `StdFs` (feature `std-fs`) serves.
 //!
 //! Paths are absolute, with "/" separators (Qt's spelling on every platform: "C:/Notatki"), in
 //! UTF-8.

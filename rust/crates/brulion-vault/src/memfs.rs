@@ -637,7 +637,7 @@ impl MemFs {
         out.sort();
         out
     }
-    /// A watcher of this file system whose events [`MemWatcher::take_events`] gives.
+    /// A watcher of this file system whose events [`MemWatchHandle::take_events`] gives.
     pub fn watcher(&self) -> MemWatcher {
         let state = Arc::new(Mutex::new(WatchState::default()));
         self.lock().watchers.push(Arc::downgrade(&state));
