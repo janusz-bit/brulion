@@ -96,6 +96,8 @@ pub enum UserEvent {
     Wake,
     AccessKit(accesskit_winit::Event),
     Desktop(Appearance, TitleBarButtons),
+    /// A file picker's answer from its thread (the portal's): its request's id, the paths.
+    Picked(u64, Vec<String>),
 }
 
 /// The desktop's look and title-bar layout (the portal's on Linux), shared by the windows.
@@ -122,9 +124,7 @@ struct WinitPlatform {
     #[cfg(target_os = "android")]
     android: Option<Rc<crate::android::Jni>>,
     /// The file pickers asked for, by their request's id.
-    #[cfg(any(target_os = "android", target_arch = "wasm32"))]
     picks: RefCell<std::collections::HashMap<u64, atrament_ui::platform::Answer<Vec<String>>>>,
-    #[cfg(any(target_os = "android", target_arch = "wasm32"))]
     next_pick: Cell<u64>,
     /// The page's event queue (the textarea's: a picker's answer joins it), once there is a page.
     #[cfg(target_arch = "wasm32")]
@@ -215,6 +215,32 @@ impl Platform for WinitPlatform {
             FilePickKind::SaveFile => 3,
         };
         if !j.pick_files(id, kind, &request.mime_types, &request.suggested_name) {
+            return false;
+        }
+        self.picks.borrow_mut().insert(id, answer);
+        true
+    }
+    /// The portal's FileChooser, on a thread of its own (the call lasts as long as the dialog).
+    #[cfg(freedesktop)]
+    fn pick_files(
+        &self,
+        request: &atrament_ui::platform::FilePickRequest,
+        answer: atrament_ui::platform::Answer<Vec<String>>,
+    ) -> bool {
+        if !atrament_freedesktop::portal_available("") {
+            return false;
+        }
+        let id = self.next_pick.get();
+        self.next_pick.set(id + 1);
+        let (request, proxy) = (request.clone(), self.proxy.clone());
+        let token = format!("atrament{}_{id}", std::process::id());
+        let spawned = std::thread::Builder::new()
+            .name("atrament-file-chooser".into())
+            .spawn(move || {
+                let chosen = atrament_freedesktop::pick_files_portal("", "", &request, &token);
+                let _ = proxy.send_event(UserEvent::Picked(id, chosen.unwrap_or_default()));
+            });
+        if spawned.is_err() {
             return false;
         }
         self.picks.borrow_mut().insert(id, answer);
@@ -1235,6 +1261,13 @@ impl ApplicationHandler<UserEvent> for Host {
                 }
                 return;
             }
+            UserEvent::Picked(id, paths) => {
+                let answer = self.platform.picks.borrow_mut().remove(&id);
+                if let Some(answer) = answer {
+                    answer.send(paths, &*self.platform);
+                }
+                return;
+            }
             UserEvent::Wake => {
                 #[cfg(target_arch = "wasm32")]
                 self.web_events();
@@ -1718,9 +1751,7 @@ pub fn run(
         proxy: proxy.clone(),
         #[cfg(target_os = "android")]
         android,
-        #[cfg(any(target_os = "android", target_arch = "wasm32"))]
         picks: RefCell::default(),
-        #[cfg(any(target_os = "android", target_arch = "wasm32"))]
         next_pick: Cell::new(1),
         #[cfg(target_arch = "wasm32")]
         web_push: RefCell::new(None),
