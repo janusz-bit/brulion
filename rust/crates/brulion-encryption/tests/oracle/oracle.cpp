@@ -1,10 +1,9 @@
 // The C++ encryption module for the Rust port's differential test (tests/oracle/generate.py). Build
-// (inside `nix develop`, after `scripts/dev-build.sh tst_encryption` made build-clang):
-//   B=build-clang/src/core; clang++ -std=c++20 -O1 -DQT_NO_CAST_FROM_ASCII -DQT_NO_CAST_TO_ASCII -DQT_NO_KEYWORDS \
-//       -fPIC $(pkg-config --cflags Qt6Core) -I src/core oracle.cpp $B/encryption/libbrulion_core_encryption.a \
-//       $B/markdown/libbrulion_core_markdown.a $B/dates/libbrulion_core_dates.a $B/text/libbrulion_core_text.a \
-//       $B/crypto/libbrulion_core_crypto.a $B/util/libbrulion_core_util.a <BearSSL's library> -o oracle \
-//       $(pkg-config --libs Qt6Core)
+// (inside `nix develop`, from the repository's root, after `scripts/dev-build.sh tst_encryption`
+// made build-clang):
+//   clang++ -std=c++20 -O1 -DQT_NO_CAST_FROM_ASCII -DQT_NO_CAST_TO_ASCII -DQT_NO_KEYWORDS -fPIC \
+//       $(pkg-config --cflags Qt6Core) -I src/core oracle.cpp -Wl,--start-group build-clang/src/core/*/*.a \
+//       build-clang/3rdparty/bearssl/*.a -Wl,--end-group -o oracle $(pkg-config --libs Qt6Core Qt6Network)
 // Each stdin line is "<mode> <input as hex>" (fields of the input joined by U+001F); each output
 // line the hex of the answer's UTF-8 (a lone surrogate as U+FFFD, as a facade converts it): fields
 // joined by U+001F (tests/qt_oracle.rs writes the same).
