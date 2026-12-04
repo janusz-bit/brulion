@@ -10,6 +10,7 @@ pub mod canvasglue;
 pub mod notecache;
 pub mod properties;
 pub mod query;
+pub mod queryrun;
 pub mod relocate;
 pub mod resolve;
 pub mod search;
@@ -24,5 +25,6 @@ pub mod vaultindex;
 pub mod views;
 
 pub use brulion_markdown::{ParsedNote, VaultConfig, VaultPath};
+pub use queryrun::{QueryCache, query_resolves_names, run_query};
 pub use tr::Tr;
 pub use vaultindex::*;

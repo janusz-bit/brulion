@@ -22,6 +22,7 @@ use brulion_util::paths;
 use brulion_util::strings::utf16_cmp;
 use jiff::civil::{Date, Time, Weekday};
 
+use crate::Tr;
 use crate::notecache::{IndexFollower, NoteCacheSync};
 use crate::query::{
     Query, QueryDateCondition, QueryDateField, QueryDateOp, QueryFilter, QueryFilterKind,
@@ -32,7 +33,6 @@ use crate::query::{
 use crate::resolve::{TargetForm, clean_target, link_key};
 use crate::textutil::{glob_match, is_this_page_value, lower};
 use crate::vaultindex::{Entry, SharedPath, VaultIndex, tag_name};
-use crate::Tr;
 
 fn priority_rank(p: Priority) -> i32 {
     match p {
@@ -109,9 +109,10 @@ fn has_workouts(note: &ParsedNote) -> bool {
 }
 
 fn names_pages(query: &Query) -> bool {
-    query.filters.iter().any(|f| {
-        (f.kind == QueryFilterKind::Page || f.kind == QueryFilterKind::Path) && !f.negate
-    })
+    query
+        .filters
+        .iter()
+        .any(|f| (f.kind == QueryFilterKind::Page || f.kind == QueryFilterKind::Path) && !f.negate)
 }
 
 fn is_exercise_line(note: &ParsedNote, block: usize) -> bool {
@@ -517,7 +518,8 @@ impl<'q> Runner<'q> {
             }
             QueryType::Blocks => {
                 for (i, b) in blocks.iter().enumerate() {
-                    if b.kind == BlockKind::Frontmatter || (b.kind == BlockKind::Code && b.lang == "query")
+                    if b.kind == BlockKind::Frontmatter
+                        || (b.kind == BlockKind::Code && b.lang == "query")
                     {
                         continue;
                     }
@@ -602,9 +604,9 @@ impl<'q> Runner<'q> {
     fn test(&mut self, f: &QueryFilter, view: &View<'_>) -> bool {
         match f.kind {
             QueryFilterKind::Status => view.task.is_some_and(|t| f.statuses.contains(&t.status)),
-            QueryFilterKind::Priority => {
-                view.task.is_some_and(|t| f.priorities.contains(&t.priority))
-            }
+            QueryFilterKind::Priority => view
+                .task
+                .is_some_and(|t| f.priorities.contains(&t.priority)),
             QueryFilterKind::Tag => {
                 let tags = self.effective_tags(view);
                 f.values.iter().any(|v| {
@@ -670,7 +672,8 @@ impl<'q> Runner<'q> {
         let v = value.trim();
         let fv = self.folded(v);
         if is_this_page_value(&fv) {
-            return !self.options.current_path.is_empty() && self.options.current_path == view.path();
+            return !self.options.current_path.is_empty()
+                && self.options.current_path == view.path();
         }
         let e = view.entry();
         if v.contains('*') {
@@ -839,7 +842,8 @@ impl<'q> Runner<'q> {
                 if value.date != self.today {
                     return value.date < self.today;
                 }
-                value.time.unwrap_or(Time::midnight()) < self.options.now.unwrap_or(Time::midnight())
+                value.time.unwrap_or(Time::midnight())
+                    < self.options.now.unwrap_or(Time::midnight())
             }
             QueryDateField::Due | QueryDateField::Scheduled | QueryDateField::Start => {
                 open && value.date < self.today
@@ -848,7 +852,12 @@ impl<'q> Runner<'q> {
         }
     }
 
-    fn date_matches(&mut self, field: QueryDateField, cond: &QueryDateCondition, view: &View<'_>) -> bool {
+    fn date_matches(
+        &mut self,
+        field: QueryDateField,
+        cond: &QueryDateCondition,
+        view: &View<'_>,
+    ) -> bool {
         let key = cond as *const QueryDateCondition;
         let expr = match self.exprs.get(&key) {
             Some(e) => *e,
@@ -1046,7 +1055,8 @@ impl<'q> Runner<'q> {
             QueryPropertyOp::None | QueryPropertyOp::Any => return false,
             QueryPropertyOp::Glob => {
                 return glob_match(&item.folded, &v.folded, false)
-                    || (!item.link.is_empty() && glob_match(&self.folded(&item.link), &v.folded, false));
+                    || (!item.link.is_empty()
+                        && glob_match(&self.folded(&item.link), &v.folded, false));
             }
             QueryPropertyOp::Equals => {
                 if c.quoted {
@@ -1087,7 +1097,10 @@ impl<'q> Runner<'q> {
                 if let Some(d) = item.date {
                     return date_range().is_some_and(|r| r.contains(d.date));
                 }
-                if item.number.is_some() || v.number.is_some() || v.number_to.is_some() || v.date.is_some()
+                if item.number.is_some()
+                    || v.number.is_some()
+                    || v.number_to.is_some()
+                    || v.date.is_some()
                 {
                     return false;
                 }
