@@ -30,15 +30,20 @@ pub struct SyncTime {
     pub ms: i64,
 }
 
+/// Says whether a folder is not worth descending into.
+pub type SkipDir = Box<dyn Fn(&str) -> bool>;
+/// Folders answered, folders found so far, entries found so far.
+pub type ListProgress = Box<dyn Fn(i32, i32, i32)>;
+
 /// `ListOptions`.
 #[derive(Default)]
 pub struct ListOptions {
     /// True: do not descend into a folder (it is still listed itself).
-    pub skip_dir: Option<Box<dyn Fn(&str) -> bool>>,
+    pub skip_dir: Option<SkipDir>,
     /// Polled before each folder request; true stops listing (error Cancelled).
     pub cancelled: Option<Box<dyn Fn() -> bool>>,
     /// After each folder answered: folders answered, folders found so far, entries found so far.
-    pub on_progress: Option<Box<dyn Fn(i32, i32, i32)>>,
+    pub on_progress: Option<ListProgress>,
 }
 
 impl std::fmt::Debug for ListOptions {

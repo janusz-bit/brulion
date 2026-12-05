@@ -501,8 +501,11 @@ pub struct MemRemote {
     pub log_tag: RefCell<String>,
     /// The requests open now: "METHOD path", oldest first.
     pub open: Rc<RefCell<Vec<String>>>,
-    pub exchanges: RefCell<Option<Rc<dyn Fn(&HttpExchange)>>>,
+    pub exchanges: RefCell<Option<ExchangeSink>>,
 }
+
+/// Where the remote reports its exchanges (the engine's statistics).
+pub type ExchangeSink = Rc<dyn Fn(&HttpExchange)>;
 
 impl MemRemote {
     pub fn new(server: &Rc<MemServer>, base: &str) -> Rc<Self> {

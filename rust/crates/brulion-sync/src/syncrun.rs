@@ -617,10 +617,10 @@ fn check_remote_identity(rc: &RunRc) {
         }
     } else if meta.is_object() && meta.get("remote").to_qstring() == identity {
         return;
-    } else if !meta.is_undefined() {
-        if let Some(e) = engine(rc) {
-            reset_state(&e);
-        }
+    } else if !meta.is_undefined()
+        && let Some(e) = engine(rc)
+    {
+        reset_state(&e);
     }
     let mut o = Object::new();
     o.insert("remote", Value::String(identity.as_str().into()));
@@ -1579,17 +1579,15 @@ fn check_local_unchanged(rc: &RunRc, path: &str, snap: Option<&LocalSnap>) -> Op
     None
 }
 
-fn fetch_remote(
-    rc: &RunRc,
-    path: &str,
-    listed: Option<RemoteEntry>,
-    done: Box<dyn FnOnce(&RunRc, RemoteContent)>,
-) {
+type FetchDone = Box<dyn FnOnce(&RunRc, RemoteContent)>;
+type EtagDone = Box<dyn FnOnce(&RunRc, String)>;
+
+fn fetch_remote(rc: &RunRc, path: &str, listed: Option<RemoteEntry>, done: FetchDone) {
     let mut options = GetOptions {
         size: listed.as_ref().map(|l| l.size),
         sink: None,
     };
-    let mut done: Box<dyn FnOnce(&RunRc, RemoteContent)> = done;
+    let mut done: FetchDone = done;
     if streamed(rc, path, listed.as_ref().map_or(-1, |l| l.size)) {
         // Into a staging file next to the file, hashed as it comes.
         let vault = v(rc);
@@ -1697,7 +1695,7 @@ fn fetch_remote(
     );
 }
 
-fn version_after_put(rc: &RunRc, path: &str, etag: String, done: Box<dyn FnOnce(&RunRc, String)>) {
+fn version_after_put(rc: &RunRc, path: &str, etag: String, done: EtagDone) {
     if !etag.is_empty() {
         done(rc, etag);
         return;

@@ -11,12 +11,15 @@ use brulion_log::Level;
 use brulion_sync::*;
 use brulion_vault::types::{ChangeSource, ChangeType, VaultChange};
 
+/// A timer: when it fires and what (taken when it does).
+type Pending = (i64, Option<Box<dyn FnOnce()>>);
+
 /// Manual clock + timers.
 #[derive(Default)]
 struct FakeTimers {
     t: Cell<i64>,
     seq: Cell<i32>,
-    pending: RefCell<BTreeMap<i32, (i64, Option<Box<dyn FnOnce()>>)>>,
+    pending: RefCell<BTreeMap<i32, Pending>>,
 }
 
 impl FakeTimers {

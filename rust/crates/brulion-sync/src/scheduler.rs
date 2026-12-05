@@ -107,14 +107,21 @@ impl SyncRunner for SyncEngine {
 /// Called with the report of a completed run, `None` when offline, failed or cancelled.
 pub type RunCallback = Box<dyn FnOnce(Option<&SyncReport>)>;
 
+/// Called with every completed run's report.
+pub type SyncedListener = Box<dyn Fn(&SyncReport)>;
+/// Called after every run with its report and whether the watchdog stopped it.
+pub type RunFinishedListener = Box<dyn Fn(&SyncReport, bool)>;
+/// Gets the scheduler's lines for the event log.
+pub type LogSink = Box<dyn Fn(Level, &str)>;
+
 #[derive(Default)]
 struct Listeners {
     status_changed: Vec<Box<dyn Fn()>>,
     progress_changed: Vec<Box<dyn Fn()>>,
-    synced: Vec<Box<dyn Fn(&SyncReport)>>,
+    synced: Vec<SyncedListener>,
     run_started: Vec<Box<dyn Fn(SyncTrigger)>>,
-    run_finished: Vec<Box<dyn Fn(&SyncReport, bool)>>,
-    log: Vec<Box<dyn Fn(Level, &str)>>,
+    run_finished: Vec<RunFinishedListener>,
+    log: Vec<LogSink>,
 }
 
 struct Inner {
@@ -305,17 +312,17 @@ impl SyncScheduler {
     pub fn on_progress_changed(&self, f: Box<dyn Fn()>) {
         self.listeners.borrow_mut().progress_changed.push(f);
     }
-    pub fn on_synced(&self, f: Box<dyn Fn(&SyncReport)>) {
+    pub fn on_synced(&self, f: SyncedListener) {
         self.listeners.borrow_mut().synced.push(f);
     }
     pub fn on_run_started(&self, f: Box<dyn Fn(SyncTrigger)>) {
         self.listeners.borrow_mut().run_started.push(f);
     }
-    pub fn on_run_finished(&self, f: Box<dyn Fn(&SyncReport, bool)>) {
+    pub fn on_run_finished(&self, f: RunFinishedListener) {
         self.listeners.borrow_mut().run_finished.push(f);
     }
     /// The scheduler's lines for the event log (category "brulion.sync"; the C++'s `qCInfo`…).
-    pub fn on_log(&self, f: Box<dyn Fn(Level, &str)>) {
+    pub fn on_log(&self, f: LogSink) {
         self.listeners.borrow_mut().log.push(f);
     }
 
