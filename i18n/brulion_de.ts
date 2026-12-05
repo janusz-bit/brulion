@@ -13996,6 +13996,19 @@ Auch print() deiner Erweiterungen erscheint hier.</translation>
         <source>The files are as they were before the turn.</source>
         <translation>Die Dateien sind wie vor der Runde.</translation>
     </message>
+    <message numerus="yes">
+        <location filename="../src/app/qml/gitpanel/GitChangesPanel.qml" line="1050"/>
+        <source>The files are as they were before the turn · %n uncommitted file(s) from before it.</source>
+        <translation>
+            <numerusform>Die Dateien sind wie vor der Runde · %n nicht committete Datei von vorher.</numerusform>
+            <numerusform>Die Dateien sind wie vor der Runde · %n nicht committete Dateien von vorher.</numerusform>
+        </translation>
+    </message>
+    <message>
+        <location filename="../src/app/qml/gitpanel/GitChangesPanel.qml" line="1055"/>
+        <source>Show uncommitted</source>
+        <translation>Nicht Committetes zeigen</translation>
+    </message>
     <message>
         <location filename="../src/app/qml/gitpanel/GitChangesPanel.qml" line="997"/>
         <source>The working tree matches the last commit.</source>

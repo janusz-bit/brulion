@@ -1049,6 +1049,14 @@
 <context>
     <name>GitChangesPanel</name>
     <message numerus="yes">
+        <location filename="../src/app/qml/gitpanel/GitChangesPanel.qml" line="1050"/>
+        <source>The files are as they were before the turn · %n uncommitted file(s) from before it.</source>
+        <translation>
+            <numerusform>The files are as they were before the turn · %n uncommitted file from before it.</numerusform>
+            <numerusform>The files are as they were before the turn · %n uncommitted files from before it.</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
         <location filename="../src/app/qml/gitpanel/GitChangesPanel.qml" line="803"/>
         <source>%n file(s) with conflicts: take a side, or edit them and mark them resolved.</source>
         <translation>

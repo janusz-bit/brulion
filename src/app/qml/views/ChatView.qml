@@ -2092,6 +2092,8 @@ FocusScope {
                 id: threadArea
                 Layout.fillWidth: true
                 Layout.fillHeight: true
+                // (The approval card is over it: never cut by the composer under it.)
+                Layout.minimumHeight: questionCard.visible ? questionCard.height + Theme.space1 : 0
 
                 // Dev: the self-test of the messages drawn by Atrament (ctest tst_views_qml_atrament_chat),
                 // loaded from its file in developer builds only.
@@ -2112,6 +2114,8 @@ FocusScope {
                 Loader {
                     id: atramentMessages
                     anchors.fill: parent
+                    // (The approval card over the area's foot: the messages end above it.)
+                    anchors.bottomMargin: questionCard.visible ? questionCard.height + Theme.space2 : 0
                     active: root.messagesAtrament
                     source: active ? "ChatAtramentList.qml" : ""
                     onLoaded: {
@@ -2153,12 +2157,12 @@ FocusScope {
                     model: root.messagesAtrament ? null : messages
                     // (Agenci: the turns apart — a user's message, the answer under it.)
                     spacing: root.t3Look ? Theme.space5 : Theme.space2
-                    // (Agenci: a short thread sits at the foot, next to the composer and the approval
-                    // card on it — a chat's way; UX benchmark round 5: at the top a large empty gap
-                    // parted the plan's waiting step from the card that answers it.)
-                    topMargin: root.t3Look ? Math.max(Theme.space5, list.height - list.contentHeight - list.bottomMargin)
-                                           : Theme.space3
-                    bottomMargin: Theme.space3
+                    // (A short thread starts at the top, as T3 Code's; the approval card follows its
+                    // last row — UX benchmark round 6: anchored at the foot, the judges read the top
+                    // as empty, and a growing answer ran under the composer while the foot moved.)
+                    topMargin: root.t3Look ? Theme.space5 : Theme.space3
+                    // (Room for the approval card over the area's foot: the last row above it.)
+                    bottomMargin: questionCard.visible ? questionCard.height + Theme.space1 + Theme.space2 : Theme.space3
                     // (Agenci: one centred column, as wide as the composer under it.)
                     leftMargin: root.t3Look ? Math.max(Theme.narrow ? Theme.space3 : Theme.space5, Math.floor((list.width - root.columnWidth) / 2))
                                             : Theme.narrow ? Theme.space3 : Theme.space5
@@ -2180,6 +2184,8 @@ FocusScope {
                     // known once wrapped —: still at the end while it follows.)
                     onContentHeightChanged: if (root.following && !list.moving && root.seekLine < 0) toEnd.restart()
                     onMovementEnded: root.following = list.atYEnd
+                    // (The approval card came or grew over the area's foot: the end above it.)
+                    onBottomMarginChanged: if (root.following && root.seekLine < 0) toEnd.restart()
 
                     delegate: Item {
                         id: message
@@ -3145,69 +3151,40 @@ FocusScope {
                     }
                 }
 
-                // Pictures dropped on the conversation go with the next message.
-                DropArea {
-                    id: drop
-                    anchors.fill: parent
-                    keys: ["text/uri-list"]
-                    onDropped: (event) => {
-                        root.attachFiles(event.urls)
-                        event.acceptProposedAction()
-                    }
-                }
+                // Agenci: the list's top edge fades while rows go on above it — a message cut there
+                // reads as going on, not as clipped (UX benchmark round 6: the terminal opened under
+                // the thread kept its end, the answer's heading "cut under the top bar").
                 Rectangle {
-                    objectName: "chatDropHint"
-                    anchors.fill: parent
-                    anchors.margins: Theme.space2
-                    visible: drop.containsDrag
-                    radius: Theme.radiusLg
-                    color: Theme.accentBg
-                    opacity: 0.92
-                    border.color: Theme.accent
-                    border.width: 2
-                    BText {
-                        anchors.centerIn: parent
-                        text: qsTr("Drop pictures to send them with the message")
-                        font.weight: Font.DemiBold
+                    objectName: "chatTopFade"
+                    width: threadArea.width
+                    height: Theme.space8
+                    visible: root.t3Look && list.visible && list.contentY > list.originY - list.topMargin + 1
+                    gradient: Gradient {
+                        GradientStop { position: 0; color: Theme.bg }
+                        GradientStop { position: 1; color: Theme.bg.alpha(0) }
                     }
                 }
-            }
 
-            // ---- What to send ---------------------------------------------------------------
-            Rectangle {
-                // (Agenci: the composer is a card of its own, under the column.)
-                visible: !root.t3Look
-                Layout.fillWidth: true
-                implicitHeight: 1
-                color: Theme.borderSubtle
-            }
-            ColumnLayout {
-                id: composer
-                readonly property real sideMargin: Theme.narrow ? Theme.space2 : Theme.space3
-                // (Agenci: as wide as the messages' column — min(measure, the room there is) —, centred.
-                // Filling up to the measure, not a preferred width read from the pane: a width that is
-                // not filled is fixed, and the pane's least width then followed it — shown narrower
-                // (the Changes panel opened beside it) the pane stayed wide, under the panel.)
-                Layout.fillWidth: true
-                Layout.maximumWidth: root.t3Look ? root.columnWidth : 100000
-                Layout.alignment: Qt.AlignHCenter
-                Layout.margins: composer.sideMargin
-                Layout.topMargin: root.t3Look ? Theme.space1 : composer.sideMargin
-                spacing: Theme.space2
-
-                // A change to allow — just above the field, where the eye and the keys are (UX benchmark
-                // round 4: mid-column under the plan, far from the composer; T3 Code's pending approval
-                // sits on its composer too): the question of this conversation's turn — what the
-                // agent wants in a sentence (its command on one line, its other values as
-                // fields), the raw input behind Details, the options as buttons with
-                // their keys (1…, Enter: the first; Alt+1… from the field).
+                // A change to allow — right under the last message, where the plan's waiting step
+                // is, and never lower than just above the field, where the keys are (UX benchmark
+                // round 6: at the list's foot a short thread left the top third empty; round 4:
+                // mid-column far from the composer): the question of this conversation's turn — what
+                // the agent wants in a sentence (its command on one line, its other values as
+                // fields), the raw input behind Details, the options as buttons with their keys (1…,
+                // Enter: the first; Alt+1… from the field). Over the messages' area — as wide as the
+                // composer, the list's bottom margin making room for it once the thread is long.
                 Rectangle {
                     id: questionCard
                     objectName: "chatQuestion"
-                    Layout.fillWidth: true
-                    Layout.maximumWidth: root.t3Look ? 100000 : 640
+                    /// Where the messages end in the area (the list's end, or the area's when Atrament
+                    /// draws them): the card follows them, never under the area's foot.
+                    readonly property real messagesEnd: root.messagesAtrament ? threadArea.height
+                                                        : list.originY + list.contentHeight - list.contentY + Theme.space2
+                    x: composer.x
+                    width: root.t3Look ? composer.width : Math.min(640, composer.width)
+                    y: Math.max(0, Math.min(questionCard.messagesEnd, threadArea.height - questionCard.height - Theme.space1))
                     visible: root.asking
-                    implicitHeight: questionColumn.implicitHeight + 2 * Theme.space3
+                    height: questionColumn.implicitHeight + 2 * Theme.space3
                     radius: Theme.radiusLg
                     color: Theme.bgElevated
                     border.color: questionCard.activeFocus ? Theme.focusRing : Theme.accent
@@ -3441,6 +3418,56 @@ FocusScope {
                         }
                     }
                 }
+
+                // Pictures dropped on the conversation go with the next message.
+                DropArea {
+                    id: drop
+                    anchors.fill: parent
+                    keys: ["text/uri-list"]
+                    onDropped: (event) => {
+                        root.attachFiles(event.urls)
+                        event.acceptProposedAction()
+                    }
+                }
+                Rectangle {
+                    objectName: "chatDropHint"
+                    anchors.fill: parent
+                    anchors.margins: Theme.space2
+                    visible: drop.containsDrag
+                    radius: Theme.radiusLg
+                    color: Theme.accentBg
+                    opacity: 0.92
+                    border.color: Theme.accent
+                    border.width: 2
+                    BText {
+                        anchors.centerIn: parent
+                        text: qsTr("Drop pictures to send them with the message")
+                        font.weight: Font.DemiBold
+                    }
+                }
+            }
+
+            // ---- What to send ---------------------------------------------------------------
+            Rectangle {
+                // (Agenci: the composer is a card of its own, under the column.)
+                visible: !root.t3Look
+                Layout.fillWidth: true
+                implicitHeight: 1
+                color: Theme.borderSubtle
+            }
+            ColumnLayout {
+                id: composer
+                readonly property real sideMargin: Theme.narrow ? Theme.space2 : Theme.space3
+                // (Agenci: as wide as the messages' column — min(measure, the room there is) —, centred.
+                // Filling up to the measure, not a preferred width read from the pane: a width that is
+                // not filled is fixed, and the pane's least width then followed it — shown narrower
+                // (the Changes panel opened beside it) the pane stayed wide, under the panel.)
+                Layout.fillWidth: true
+                Layout.maximumWidth: root.t3Look ? root.columnWidth : 100000
+                Layout.alignment: Qt.AlignHCenter
+                Layout.margins: composer.sideMargin
+                Layout.topMargin: root.t3Look ? Theme.space1 : composer.sideMargin
+                spacing: Theme.space2
 
                 // What a prompt link brought: read it before sending (hidden characters taken out,
                 // a page or a partner not here).

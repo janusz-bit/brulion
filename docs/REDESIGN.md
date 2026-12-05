@@ -330,6 +330,18 @@ mode" → "Notes in Agenci".)
   "N unchanged lines" a step over Label size (`textMargin`, 13 px) — at 12 px the judges still found
   them "small grey". The busy field's placeholder short ("Your next message…") with the key that
   sends it now as a key cap at the line's end ("Ctrl+Enter sends it now").
+* **The agent's thread after UX round 6** (2026-12-05, docs/UX-BENCHMARK.md "Round 6" gaps 1–3,
+  stream H1; six judges named round 5's foot-anchored short thread — "a large empty area above it",
+  "the streaming table is cut by the composer"): a **short thread starts at the top** again, as T3
+  Code's, and the **approval card follows its last message** (under the plan's waiting step, no gap
+  between them — round 5's reason for the foot), never lower than just above the composer; a long
+  thread keeps it there with its end above it. The list's top edge **fades** while rows go on above
+  it ("the answer's heading cut under the top bar" once the terminal opened), and on a **short
+  window the terminal folds the Changes panel** to its toggle (the toggle shows it beside the
+  terminal anyway). The **thread's menu** is a speech bubble with dots, no second "⋯" beside the top
+  bar's More; the Changes toggle names its count ("1 uncommitted file") in its tooltip and accessible
+  name, and a turn that changed nothing says so with the working tree's files named under it and a
+  ghost "Show uncommitted".
 * **Code mode** is a project's threads inside Agenci: the notes stay, the rail folds into the thread
   list's header while the list shows (above; P1 Code mode swapping the rail). A Code thread adds the branch / worktree chip, the **Changes** panel in the
   inspector's place (files with +/−, the diff, "Zatwierdź" the one primary button — coral, never
