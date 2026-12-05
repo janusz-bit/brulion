@@ -422,6 +422,30 @@ private Q_SLOTS:
             QCOMPARE(entries.at(i).toMap().value(u"closed"_s).toBool(), i >= open.size());
     }
 
+    void upcomingEntriesAfterAnEmptyDay()
+    {
+        auto index = makeIndex({
+                {u"journals/2026-10-15.md"_s, u"- pusty dzień\n"_s},
+                {u"Dom.md"_s, u"- [ ] Kupić farbę 📅 2026-10-18\n- [x] Zrobione 📅 2026-10-16\n"
+                              u"- [ ] Zadzwonić do ekipy ⏳ 2026-10-17 09:30\n- [ ] Wcześniej 📅 2026-10-15\n"
+                              u"- przypomnienie ⏰ 2026-10-17 08:00\n- [ ] Daleko 📅 2027-02-01\n"
+                              u"- [-] Odwołane 📅 2026-10-16\n"_s},
+        });
+        CalendarModel m;
+        m.setToday(u"2026-10-15"_s);
+        m.setVaultIndex(index.get());
+        // The days after the 15th, by day and time: no done, cancelled, journal, the day itself or
+        // what lies past two months.
+        const QVariantList next = m.upcomingEntries(u"2026-10-15"_s, 5);
+        QCOMPARE(kindsOf(next, u"title"_s),
+                 (QStringList{u"przypomnienie"_s, u"Zadzwonić do ekipy"_s, u"Kupić farbę"_s}));
+        QCOMPARE(kindsOf(next, u"date"_s), (QStringList{u"2026-10-17"_s, u"2026-10-17"_s, u"2026-10-18"_s}));
+        QCOMPARE(m.upcomingEntries(u"2026-10-15"_s, 2).size(), 2);
+        QCOMPARE(m.upcomingEntries(u"2026-10-15"_s, 0).size(), 0);
+        QCOMPARE(m.upcomingEntries(u"bogus"_s, 5).size(), 0);
+        QCOMPARE(m.upcomingEntries(u"2026-10-18"_s, 5).size(), 0);
+    }
+
     void agendaMode()
     {
         auto index = makeIndex({

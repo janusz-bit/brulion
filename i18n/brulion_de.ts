@@ -1504,6 +1504,31 @@
 <context>
     <name>BPalette</name>
     <message>
+        <location filename="../src/app/qml/components/BPalette.qml" line="471"/>
+        <source>Dark now</source>
+        <translation>Jetzt dunkel</translation>
+    </message>
+    <message>
+        <location filename="../src/app/qml/components/BPalette.qml" line="471"/>
+        <source>Light now</source>
+        <translation>Jetzt hell</translation>
+    </message>
+    <message>
+        <location filename="../src/app/qml/components/BPalette.qml" line="482"/>
+        <source>Light</source>
+        <translation>Hell</translation>
+    </message>
+    <message>
+        <location filename="../src/app/qml/components/BPalette.qml" line="483"/>
+        <source>Dark</source>
+        <translation>Dunkel</translation>
+    </message>
+    <message>
+        <location filename="../src/app/qml/components/BPalette.qml" line="484"/>
+        <source>As the system</source>
+        <translation>Wie das System</translation>
+    </message>
+    <message>
         <location filename="../src/app/qml/components/BPaletteAtrament.qml" line="52"/>
         <source>Results</source>
         <translation>Ergebnisse</translation>
@@ -3198,6 +3223,11 @@
 </context>
 <context>
     <name>CalendarDayPanel</name>
+    <message>
+        <location filename="../src/app/qml/planning/CalendarDayPanel.qml" line="227"/>
+        <source>Coming up</source>
+        <translation>Demnächst</translation>
+    </message>
     <message>
         <location filename="../src/app/qml/planning/CalendarDayPanel.qml" line="144"/>
         <source>Open journal</source>
@@ -13636,6 +13666,7 @@ Auch print() deiner Erweiterungen erscheint hier.</translation>
         </translation>
     </message>
     <message>
+        <location filename="../src/app/qml/editor/FindBar.qml" line="266"/>
         <location filename="../src/app/qml/editor/FindBar.qml" line="257"/>
         <source>%1 of %2</source>
         <extracomment>Matches in the note: &quot;3 of 12&quot;</extracomment>

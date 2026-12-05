@@ -119,7 +119,7 @@ void TestThemePalette::defaultsAreNocny_data()
                                                       {u"chipScheduledFg"_s, u"#6a4f93"_s},
                                                       {u"chipReminderFg"_s, u"#8a5900"_s},
                                                       {u"chipRecurrenceFg"_s, u"#2a6e44"_s},
-                                                      {u"scrimModal"_s, u"#9ecbc9c4"_s}};
+                                                      {u"scrimModal"_s, u"#8acbc9c4"_s}};
     QTest::newRow("dark black coral") << true
                                       << QVariantMap{{u"bg"_s, u"#000000"_s},
                                                      {u"bgElevated"_s, u"#0d0f13"_s},
@@ -146,7 +146,7 @@ void TestThemePalette::defaultsAreNocny_data()
                                                      {u"chipScheduledFg"_s, u"#c7b5e2"_s},
                                                      {u"chipReminderFg"_s, u"#f2b33d"_s},
                                                      {u"chipRecurrenceFg"_s, u"#8fd3a6"_s},
-                                                     {u"scrimModal"_s, u"#b8080a10"_s}};
+                                                     {u"scrimModal"_s, u"#99080a10"_s}};
 }
 
 void TestThemePalette::defaultsAreNocny()
@@ -377,8 +377,9 @@ void TestThemePalette::modalScrimMakesThePageRecede_data()
     }
 }
 
-// The centred palette and dialogs: under scrimModal the page's text recedes (at most 3:1 against
-// the page under the same scrim — about 7:1 without it), and in light the panel's raised fill
+// The centred palette and dialogs: under scrimModal the page's text recedes (at most 3.6:1 against
+// the page under the same scrim — about 7:1 without it) but stays readable as context (at least
+// 2.4:1: round 6 of the UX benchmark read 2:1 as "very dark, almost black"), and in light the panel's raised fill
 // stands out from the washed page by itself (dark: its borderStrong edge does that).
 void TestThemePalette::modalScrimMakesThePageRecede()
 {
@@ -390,7 +391,9 @@ void TestThemePalette::modalScrimMakesThePageRecede()
     const auto under = [&](const Rgb &c) { return over(scrim.color, scrim.alpha, c); };
     const Rgb page = under(s.bg);
     for (const auto &[name, fg] : {std::pair{"fg", t.fg}, std::pair{"fgMuted", t.fgMuted}}) {
-        QVERIFY2(contrast(under(fg), page) <= 3.0, qPrintable(describe(name, under(fg), page)));
+        QVERIFY2(contrast(under(fg), page) <= 3.6, qPrintable(describe(name, under(fg), page)));
+        if (name == std::string_view("fg")) // the page's text still reads as context
+            QVERIFY2(contrast(under(fg), page) >= 2.4, qPrintable(describe(name, under(fg), page)));
         QVERIFY2(contrast(under(fg), page) >= 1.4, qPrintable(describe(name, under(fg), page))); // still there
     }
     if (!dark)

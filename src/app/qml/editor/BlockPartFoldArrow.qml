@@ -11,20 +11,20 @@ Item {
     objectName: "foldArrow"
     final property BlockDelegate block: BlockViews.ancestor(foldArrow, 2) as BlockDelegate
     // Shown on every parent, not only under the pointer (UX benchmark round 5: "only appears on
-    // hover, so collapsing is undiscoverable by sight"): at rest in ink faint (≥ 3:1 as a non-text
-    // element on every surface, tst_themepalette), ink muted while folded or under the block's
-    // pointer, ink under its own (DESIGN.md "Folds").
+    // hover, so collapsing is undiscoverable by sight"): at rest in ink muted (≥ 4.5:1 on every
+    // surface, tst_themepalette; round 6 measured ink faint's arrow at 3.6:1 and read it as
+    // missing), ink while folded or under the pointer (DESIGN.md "Folds").
     Accessible.role: Accessible.Button
     Accessible.name: foldArrow.block.collapsed ? qsTranslate("BlockDelegate", "Expand") : qsTranslate("BlockDelegate", "Collapse")
 
     BIcon {
+        objectName: "foldArrowIcon"
         anchors.centerIn: parent
         // (In the arrow column's middle: the target reaches further left than the column.)
         anchors.horizontalCenterOffset: (foldArrow.width - foldArrow.block.editor.arrowColumn) / 2
         name: "chevron-right"
         size: Theme.iconSizeSm
-        color: arrowHover.hovered ? Theme.fg : foldArrow.block.collapsed || foldArrow.block.hovered ? Theme.fgMuted
-                                                                                                    : Theme.fgFaint
+        color: arrowHover.hovered || foldArrow.block.collapsed || foldArrow.block.hovered ? Theme.fg : Theme.fgMuted
         rotation: foldArrow.block.collapsed ? 0 : 90
         Behavior on rotation { NumberAnimation { duration: Theme.durationFast; easing.type: Theme.easing } }
     }

@@ -8,7 +8,7 @@ import Brulion
 // the old look's bar: bottomNavTabs), in the rail's order and groups (Settings → Appearance →
 // Layout), without the ones hidden there; then Agents (the new look, unless the pill holds it) or
 // Code mode (the old look) and Import notes; then the extensions' entries
-// (brulion.app.contribute("sidebar", …)). One 44-px row each — an 18-px line icon in ink faint, the
+// (brulion.app.contribute("sidebar", …)). One 44-px row each — a 22-px line icon in ink muted, the
 // name at Body, the flashcards to study as a trailing crimson count —, the groups parted by thin
 // inset dividers, the current place a selected row. The head of ShellSidebar's list in the drawer
 // (`inDrawer`): it scrolls with the page tree, one column. The rows keep the rail's objectNames
@@ -232,12 +232,15 @@ Column {
         Keys.onEnterPressed: row.click()
 
         contentItem: Item {
+            // 22 px in ink muted (UX benchmark round 6, `phone`: at 18 px in ink faint "a long dense
+            // list with small row icons").
             BIcon {
                 id: rowIcon
+                objectName: "drawerPlaceIcon"
                 anchors.verticalCenter: parent.verticalCenter
                 name: row.iconName
-                size: 18
-                color: row.selected ? Theme.fg : Theme.fgFaint
+                size: 22
+                color: row.selected ? Theme.fg : Theme.fgMuted
             }
             BText {
                 objectName: "drawerPlaceName"

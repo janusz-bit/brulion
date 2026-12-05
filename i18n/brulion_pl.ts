@@ -1520,6 +1520,31 @@
 <context>
     <name>BPalette</name>
     <message>
+        <location filename="../src/app/qml/components/BPalette.qml" line="471"/>
+        <source>Dark now</source>
+        <translation>Teraz ciemny</translation>
+    </message>
+    <message>
+        <location filename="../src/app/qml/components/BPalette.qml" line="471"/>
+        <source>Light now</source>
+        <translation>Teraz jasny</translation>
+    </message>
+    <message>
+        <location filename="../src/app/qml/components/BPalette.qml" line="482"/>
+        <source>Light</source>
+        <translation>Jasny</translation>
+    </message>
+    <message>
+        <location filename="../src/app/qml/components/BPalette.qml" line="483"/>
+        <source>Dark</source>
+        <translation>Ciemny</translation>
+    </message>
+    <message>
+        <location filename="../src/app/qml/components/BPalette.qml" line="484"/>
+        <source>As the system</source>
+        <translation>Jak w systemie</translation>
+    </message>
+    <message>
         <location filename="../src/app/qml/components/BPaletteAtrament.qml" line="52"/>
         <source>Results</source>
         <translation>Wyniki</translation>
@@ -3231,6 +3256,11 @@
 </context>
 <context>
     <name>CalendarDayPanel</name>
+    <message>
+        <location filename="../src/app/qml/planning/CalendarDayPanel.qml" line="227"/>
+        <source>Coming up</source>
+        <translation>Najbliższe</translation>
+    </message>
     <message>
         <location filename="../src/app/qml/planning/CalendarDayPanel.qml" line="144"/>
         <source>Open journal</source>
@@ -13745,6 +13775,7 @@ Trafia tu też print() Twoich rozszerzeń.</translation>
         </translation>
     </message>
     <message>
+        <location filename="../src/app/qml/editor/FindBar.qml" line="266"/>
         <location filename="../src/app/qml/editor/FindBar.qml" line="257"/>
         <source>%1 of %2</source>
         <extracomment>Matches in the note: &quot;3 of 12&quot;</extracomment>

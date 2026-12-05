@@ -164,9 +164,10 @@ QtObject {
     readonly property color _scrimBase: dark ? theme._scrimDarkBase.alpha(0.62) : theme.ink.alpha(0.40)
     readonly property color scrim: theme._pick("scrim", theme._scrimBase)
     /// Behind centred modal panels (the floating command palette and quick switcher, a centred
-    /// BDialog): the page recedes — light: a wash of the page tinted toward ink (paper about
-    /// #ddd9d3, page text about 2.5:1 instead of 7:1, the panel's lighter fill stands out); dark:
-    /// the scrim's ink at 72 % (page text about 2:1). ThemePalette.modalScrim, per surface.
+    /// BDialog): the page recedes but stays readable as context — light: a wash of the page tinted
+    /// toward ink at 54 % (page text about 3:1 instead of 7:1, the panel's lighter fill stands out);
+    /// dark: the scrim's ink at 60 % (page text about 3.5:1; UX benchmark round 6: 72 % read as
+    /// "almost black"). ThemePalette.modalScrim, per surface.
     readonly property color scrimModal: palette.scrimModal
 
     // ---- Text ----------------------------------------------------------------------------

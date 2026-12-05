@@ -238,7 +238,9 @@ every role on cool paper.
 ### Primary
 - **Night Coral** (`#ff7a66`; text on dark `#ff8a78`; on paper `#b8461c`, text `#a63f19`): today,
   the current view's rail item and tab, the margin rule (`#ff7a66` at 42 %), the edited block's dot
-  and the caret, the one primary button of a view (dark ink `#1a0703` on it, 7.6:1; white on paper's
+  and the caret (on touch UIs a 2-px bar that breathes between full and a third, never gone: Qt's
+  blink left a phone's edited block with "no visible caret" in round 6 of the UX benchmark), the one
+  primary button of a view (dark ink `#1a0703` on it, 7.6:1; white on paper's
   `#b8461c`, 5.3:1), drop targets. Never a warning, never destructive.
 
 ### Secondary
@@ -374,9 +376,9 @@ for what you measure — three voices with three jobs, never mixed inside one ro
 - **Meta** (JetBrains Mono 400, 11 px / 12 px, tnum): times, counts, word counts, the inspector's
   timeline. The numbers of the margin's labels ("17:30", "−1 d") are mono, their words —
   "tomorrow", "agent", "editing" — Inter 500 beside them (a mono "tomorrow 17:30" read as code, UX
-  benchmark round 1; 11 px read as "tiny and dim", round 3), both at the **margin size**, 13 px /
-  14 px (`Theme.textMargin`, a step over Label: beside 16-px reading text 12 px still read as
-  "small", round 4).
+  benchmark round 1; 11 px read as "tiny and dim", round 3), both at **Body size**, 14 px / 15 px
+  (`Theme.textBase`: beside 16-px reading text 12 px still read as "small", round 4, and the margin
+  size's 13 px as "tiny" at 8.9:1, round 6 — a size problem, not a colour one).
 - The sizes keep `Theme.text*` and the user's text-size factor; reading follows the editor's own
   size and font settings ("Serif" becomes the default editor font in the new look).
 
@@ -405,8 +407,9 @@ a heading than below it.
 
 - **Desktop (≥ 900 px, pointer):** rail 56 px (Layer 0; view icons in groups, names on hover as
   today's expanding rail; the keyboard's focus leaves it narrow with the focused view's name in a
-  tooltip beside it — widening over the tree on Tab and narrowing on the next screen read as "a
-  jarring layout change", UX benchmark round 5) · page tree 248 px (Layer 1: the notebook switcher, the page search
+  tooltip under its icon, inside the rail's column — widening over the tree on Tab and narrowing on
+  the next screen read as "a jarring layout change", UX benchmark round 5, and the tooltip beside the
+  icon "covers the sidebar's 'Learning' row", round 6) · page tree 248 px (Layer 1: the notebook switcher, the page search
   field, views' counts, the tree with counters, the **Agenci** section at its foot) — not in Settings, whose own column of sections takes its place (round 5: "two side columns") · the work area
   (tab strip 36 px on Layer 1, the note on Ground in a rounded sheet inset 6 px from the panes, its
   text at the 680-px measure with the 44-px margin column on its left) · the inspector 300 px (Layer
@@ -507,9 +510,10 @@ where it applies selected, error (Crimson text + icon under the field), empty.
   ("2 hidden": a Layer 3 capsule with a hairline, Label size, ink muted, tabular figures; a click
   unfolds, "2 hidden blocks" as its tooltip and accessible name) — a ring on the bullet alone did not
   say that anything was hidden (UX benchmark round 3, `outline`), a bare "· 2" read as small (round 4).
-  Every block with children shows its chevron left of the bullet at all times, in ink faint at rest
-  (≥ 3:1 as a non-text element), ink muted while folded or under the pointer, ink on its own hover
-  with "Collapse"/"Expand" and Ctrl+. as its tooltip — on hover alone it was "undiscoverable by
+  Every block with children shows its chevron left of the bullet at all times, in ink muted at rest
+  (≥ 4.5:1; round 6 of the UX benchmark measured ink faint's 3.6:1 and the judge read the arrow as
+  missing), ink while folded or under the pointer, its own hover adding "Collapse"/"Expand" and
+  Ctrl+. as its tooltip — on hover alone it was "undiscoverable by
   sight" (round 5).
 - **Outline style "Linie"** (option, Settings → Wygląd → Styl konspektu: Kropki | Linie): bullets
   become 9-px rings (2 px stroke), the indent guides 3-px lines in the page's line colour (coral in
@@ -564,7 +568,8 @@ where it applies selected, error (Crimson text + icon under the field), empty.
 - **Segmented control:** Layer 2 track, Label text; the selected segment Layer 4 on the night look,
   Ground with the Float shadow at a third of its strength on paper (Layer 4 on paper's track is
   only ~1.1:1).
-- **Rail item:** 40-px square, icon ink faint; selected coral-tinted square with a coral icon;
+- **Rail item:** 40-px square, icon ink muted (ink under the pointer); selected coral-tinted square
+  with a coral icon;
   badges as crimson (overdue, review) or violet (agent waiting) dots/counts.
 - **Drawer (phone, from the left):** Layer 1 (`bgPane`), at most 340 px (88 % of the screen),
   **one column and one scroll** — no rail beside it (UX benchmark rounds 4 and 5, j03/j07: "the
@@ -575,7 +580,8 @@ where it applies selected, error (Crimson text + icon under the field), empty.
   the **places the pill does not hold** (the views in the rail's order and groups, without the ones
   hidden in Settings → Layout; Agenci unless the pill holds it — the old look: Code mode —; Import
   notes; the extensions' entries): rows of **44 px** (`touchTarget`; a control's 34 with a mouse),
-  an **18-px line icon in ink faint** 16 px from the row's edge, the name 16 px after it at **Body**
+  a **22-px line icon in ink muted** 16 px from the row's edge (round 6 of the UX benchmark: at
+  18 px in ink faint "a long dense list with small row icons"), the name 16 px after it at **Body**
   in ink, the flashcards to study as a **trailing crimson count** (mono, Label size, Medium,
   `dangerText`; "N to study now" in its accessible description). The current place is a selected row
   (`bgSelected`, the name 600, the icon in ink); hover `bgHover`, pressed `bgPressed`, the keyboard's
@@ -715,9 +721,11 @@ where it applies selected, error (Crimson text + icon under the field), empty.
   "today 11:28" and a dated duplicate cut the titles to "Explain the con…".)
 - **Menus and sheets:** Layer 3 (menus) / Layer 2 (sheets) with Float, rows as above; bottom sheets
   with a 28-px top radius and a grabber.
-- **Palette and switcher** (Ctrl K / Ctrl O, floating): a raised panel (`bgElevated`) over the deeper scrim
-  (`scrimModal`); rows one line high, the title at Body, its description after it at the margin size
-  (13 px, ink muted), the shortcut as key caps of the Body line's height (20 px, the letter at Label
+- **Palette and switcher** (Ctrl K / Ctrl O, floating): a raised panel (`bgElevated`) over the modal scrim
+  (`scrimModal`: the page recedes to about 3–3.5:1 and stays readable as context — round 6 of the UX
+  benchmark read the deeper 2:1 of rounds 4–5 as "the dimmed page behind very dark, almost black",
+  j03/j05, the one thing named against Brulion's palette); rows one line high, the title at Body, its description after it at 13 px
+  (`textMargin`, ink muted), the shortcut as key caps of the Body line's height (20 px, the letter at Label
   size); the footer 40 px under a hairline, its words ("navigate", "open", "close", "Type to search
   every command") at Body size in ink muted beside the same caps. Round 5 of the UX benchmark measured
   the old 12-px words and 16-px caps at 7.3:1 and the judges still read them as "tiny and faint":

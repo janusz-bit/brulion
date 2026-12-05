@@ -85,7 +85,7 @@ Item {
                                       : margin.numberAt < 0 ? margin.label : ""
             textFormat: Text.PlainText
             font.family: Theme.fontUi
-            font.pixelSize: Theme.textMargin
+            font.pixelSize: Theme.textBase
             font.weight: Theme.weightMedium
             color: margin.labelColor
         }
@@ -94,7 +94,7 @@ Item {
             text: margin.numberAt >= 0 ? Js.sliceFrom(margin.label, margin.numberAt) : ""
             textFormat: Text.PlainText
             font.family: Theme.fontMono
-            font.pixelSize: Theme.textMargin
+            font.pixelSize: Theme.textBase
             color: margin.labelColor
         }
     }
@@ -112,7 +112,8 @@ Item {
     // The edited block's dot named where it stands on the desktop (DESIGN.md "The margin": nothing
     // in the margin unexplained — the judges of round 2 read the bare dot in screenshots as an
     // alarm): a quiet "editing" where a tick's label would be, unless the block's tick has one —
-    // ink muted at Label size (round 3: "tiny and dim" at 11 px in ink faint).
+    // ink muted at Body size (round 3: "tiny and dim" at 11 px in ink faint; round 6: "tiny" at
+    // 13 px, 8.9:1 — a size problem).
     Text {
         id: dotLabel
         objectName: "marginDotLabel"
@@ -126,7 +127,7 @@ Item {
         textFormat: Text.PlainText
         text: qsTr("editing")
         font.family: Theme.fontUi
-        font.pixelSize: Theme.textMargin
+        font.pixelSize: Theme.textBase
         font.weight: Theme.weightMedium
         color: Theme.fgMuted
         Accessible.ignored: true

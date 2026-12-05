@@ -263,6 +263,11 @@ public:
     /// dayItems() without the journal, the open entries first (stable: times keep their order) —
     /// CalendarDayPanel's "Plan of the day".
     Q_INVOKABLE QVariantList dayEntries(const QString &date) const;
+    /// The next open entries after `date` (its following days, at most 62 of them; no journal, no
+    /// done or cancelled ones), by day and time, at most `limit` — CalendarDayPanel's "Coming up"
+    /// when the selected day has nothing planned (UX benchmark round 6, `tasks`: "'Nothing
+    /// planned' while items hide behind '+3 more'"). Each as in dayItems(), its `date` set.
+    Q_INVOKABLE QVariantList upcomingEntries(const QString &date, int limit) const;
     /// The day has a daily note.
     Q_INVOKABLE bool dayHasJournal(const QString &date) const;
     /// { "YYYY-MM-DD": [kinds] } for BDatePicker / BReminderDialog marks within [from, to]
