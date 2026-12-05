@@ -967,11 +967,7 @@ impl Remote for MemRemote {
                             data: Vec::new(),
                             etag,
                             error: if dropped {
-                                WebDavError::make(
-                                    WebDavErrorCode::Network,
-                                    "Connection closed",
-                                    "",
-                                )
+                                WebDavError::make(WebDavErrorCode::Network, "Connection closed", "")
                             } else if ok {
                                 WebDavError::default()
                             } else {

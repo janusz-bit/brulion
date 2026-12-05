@@ -50,13 +50,17 @@ impl SyncRunner for EngineRunner {
 #[test]
 fn secret_never_leaks() {
     brulion_log::add_secret(PASSWORD);
-    let encoded = String::from_utf8(to_percent_encoding(PASSWORD.as_bytes(), b"", b"").into())
-        .unwrap();
+    let encoded =
+        String::from_utf8(to_percent_encoding(PASSWORD.as_bytes(), b"", b"").into()).unwrap();
     let token = basic_auth("jan", PASSWORD)[6..].to_owned();
     // nextcloud_dav_url() drops user info typed into the address.
     assert!(
-        !nextcloud_dav_url(&format!("https://jan:{PASSWORD}@chmura.example.pl"), "jan", FOLDER)
-            .contains(PASSWORD)
+        !nextcloud_dav_url(
+            &format!("https://jan:{PASSWORD}@chmura.example.pl"),
+            "jan",
+            FOLDER
+        )
+        .contains(PASSWORD)
     );
     let base = format!("https://jan:{encoded}@chmura.example.pl/remote.php/dav/files/jan/Notatki");
     let leaky = Rc::new(move |what: &str| {
@@ -66,11 +70,18 @@ fn secret_never_leaks() {
     let server = MemServer::new(&EventLoop::new(), &TestClock::default());
     server.mkdir(FOLDER);
     server.put_text("Notatki/zdalny.md", "z serwera\n");
-    let device = Rc::new(Device::new(&server, "laptop", &[("a.md", b"a\n"), ("Żółw.md", "żółw\n".as_bytes())]));
+    let device = Rc::new(Device::new(
+        &server,
+        "laptop",
+        &[("a.md", b"a\n"), ("Żółw.md", "żółw\n".as_bytes())],
+    ));
     let history_fs = MemFs::new();
     history_fs.mkdir_p("/conf");
     let mut history = SyncHistory::new(
-        Some(LocalStore::new(Arc::new(history_fs.clone()), "/conf/sync-history.json")),
+        Some(LocalStore::new(
+            Arc::new(history_fs.clone()),
+            "/conf/sync-history.json",
+        )),
         50,
     );
     let scheduler = SyncScheduler::new(
@@ -90,7 +101,9 @@ fn secret_never_leaks() {
     };
     {
         let r = reports.clone();
-        scheduler.on_run_finished(Box::new(move |report, _| r.borrow_mut().push(report.clone())));
+        scheduler.on_run_finished(Box::new(move |report, _| {
+            r.borrow_mut().push(report.clone())
+        }));
     }
 
     // 1. Wrong password (401), the client's message carrying the address and the header.
@@ -106,7 +119,14 @@ fn secret_never_leaks() {
         }));
     }
     run(&mut history);
-    assert!(reports.borrow().last().unwrap().remote_error.is(WebDavErrorCode::Auth));
+    assert!(
+        reports
+            .borrow()
+            .last()
+            .unwrap()
+            .remote_error
+            .is(WebDavErrorCode::Auth)
+    );
     server.clear_hooks();
     // 2. A server error for one file (500).
     {
@@ -136,7 +156,14 @@ fn secret_never_leaks() {
         }));
     }
     run(&mut history);
-    assert!(reports.borrow().last().unwrap().remote_error.is(WebDavErrorCode::Timeout));
+    assert!(
+        reports
+            .borrow()
+            .last()
+            .unwrap()
+            .remote_error
+            .is(WebDavErrorCode::Timeout)
+    );
     server.clear_hooks();
     assert!(history.store_mut().unwrap().flush());
 
