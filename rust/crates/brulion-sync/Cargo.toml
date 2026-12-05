@@ -8,11 +8,14 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
+brulion-canvas.workspace = true
 brulion-crypto.workspace = true
+brulion-drawing.workspace = true
 brulion-log.workspace = true
 brulion-qt.workspace = true
 brulion-qurl.workspace = true
 brulion-qxml.workspace = true
+brulion-text.workspace = true
 brulion-qtjson.workspace = true
 brulion-util.workspace = true
 brulion-vault.workspace = true
