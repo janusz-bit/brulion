@@ -117,3 +117,128 @@ pub fn document_record(format: DocumentFormat, text: &DocumentText, extractor: u
     }
     record
 }
+
+/// The bounds of reading a document (`DocumentLimits`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct DocumentLimits {
+    /// A larger file is not read (`TooLarge`).
+    pub max_file_bytes: u64,
+    /// The archive's entries.
+    pub max_entries: usize,
+    /// One part (a stream of a compound file), unpacked.
+    pub max_part_bytes: u64,
+    /// All the parts unpacked together.
+    pub max_total_bytes: u64,
+    /// All the text kept (UTF-16 units).
+    pub max_text_chars: usize,
+    /// DOCX / ODT / DOC / RTF: a page ends at the first paragraph end past this many characters.
+    pub part_chars: usize,
+    /// EPUB: a file's page is cut at the first paragraph end past this many characters.
+    pub epub_unit_chars: usize,
+    /// The pictures listed.
+    pub max_pictures: usize,
+}
+
+impl Default for DocumentLimits {
+    fn default() -> Self {
+        DocumentLimits {
+            max_file_bytes: 256 << 20,
+            max_entries: 10_000,
+            max_part_bytes: 32 << 20,
+            max_total_bytes: 256 << 20,
+            max_text_chars: 16_000_000,
+            part_chars: 4000,
+            epub_unit_chars: 30_000,
+            max_pictures: 1000,
+        }
+    }
+}
+
+/// Pages of about `target` UTF-16 units: paragraphs joined by "\n", a page ends at the first
+/// paragraph end past `target`.
+pub fn paginate(paragraphs: &[String], target: usize) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut page = String::new();
+    let mut units = 0usize;
+    for p in paragraphs {
+        if !page.is_empty() {
+            page.push('\n');
+            units += 1;
+        }
+        page.push_str(p);
+        units += brulion_util::strings::utf16_len(p);
+        if units >= target {
+            out.push(std::mem::take(&mut page));
+            units = 0;
+        }
+    }
+    if !page.is_empty() {
+        out.push(page);
+    }
+    out
+}
+
+/// The text of the document read from `device` (random access; read from its position for RTF);
+/// `None` when `cancelled` said true (see `documenttext.h`'s `extractDocumentText`).
+///
+/// Ported so far: RTF, DOC and PPT. The ZIP formats (DOCX, PPTX, XLSX, ODT, ODS, ODP, EPUB) are
+/// not yet (docs/RUST.md, `brulion-attachments`' row): they give `Unreadable`.
+pub fn extract_document_text<D: std::io::Read + std::io::Seek>(
+    device: &mut D,
+    format: DocumentFormat,
+    limits: &DocumentLimits,
+    cancelled: &mut dyn FnMut() -> bool,
+) -> Option<DocumentText> {
+    let mut result = DocumentText::default();
+    let position = device.stream_position().ok();
+    let size = device.seek(std::io::SeekFrom::End(0)).ok();
+    let (Some(position), Some(size)) = (position, size) else {
+        return Some(result);
+    };
+    if device.seek(std::io::SeekFrom::Start(position)).is_err() {
+        return Some(result);
+    }
+    if size > limits.max_file_bytes {
+        result.status = DocumentStatus::TooLarge;
+        return Some(result);
+    }
+    match format {
+        DocumentFormat::Rtf => {
+            let mut data = Vec::new();
+            let _ = device.read_to_end(&mut data);
+            let paragraphs = crate::rtf::rtf_paragraphs(&data, limits.max_text_chars, cancelled);
+            if cancelled() {
+                return None;
+            }
+            let Some((paragraphs, truncated)) = paragraphs else {
+                return Some(result);
+            };
+            result.status = DocumentStatus::Ok;
+            result.pages = paginate(&paragraphs, limits.part_chars);
+            result.truncated = truncated;
+            Some(result)
+        }
+        DocumentFormat::Doc | DocumentFormat::Ppt => {
+            let word = format == DocumentFormat::Doc;
+            let read = if word {
+                crate::office::read_word_binary(device, limits.max_part_bytes, limits.max_text_chars, cancelled)
+            } else {
+                crate::office::read_power_point_binary(
+                    device,
+                    limits.max_part_bytes,
+                    limits.max_text_chars,
+                    cancelled,
+                )
+            }?;
+            result.status = read.status;
+            result.pages = if word {
+                paginate(&read.parts, limits.part_chars)
+            } else {
+                read.parts
+            };
+            result.truncated = read.truncated;
+            Some(result)
+        }
+        _ => Some(result),
+    }
+}
