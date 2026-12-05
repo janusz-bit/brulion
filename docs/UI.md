@@ -226,7 +226,7 @@ components — no Material/Fusion look, so all targets look identical.
   1-px hairline between them: the split handle's (`BSplitHandle`, which also highlights on hover
   and while dragging); the sidebar and the side panel draw no edge of their own there (the drawer
   keeps its edge), the rail its own line.
-  * Rail (`ShellRail`, also the drawer's left column on phones; on the graphite background the
+  * Rail (`ShellRail`, on phones only in Code mode's drawer, beside the threads; on the graphite background the
     darkest layer, without its edge line): at the top the notebook — its round mark (`BAvatar`, a
     rounded square under the pointer); a click opens the **Switch notebook** menu (the recent notebooks
     — the current one checked, one click switches — then "Brulion Documentation" and "Open another
@@ -237,8 +237,8 @@ components — no Material/Fusion look, so all targets look identical.
     Habits, Gym, Flashcards | All pages, Tags, Graph | Search | the extensions' entries. The
     selected one has the accent's tint and icon colour and a pill at the rail's edge (`railPill`,
     as Discord's servers; a short pill under the pointer). The entries hidden in Settings →
-    Appearance → Layout are left out (no line for an empty group); in the drawer also Import notes;
-    they scroll when the window is too low. **Names:** on the desktop, with Settings → Appearance →
+    Appearance → Layout are left out (no line for an empty group); in Code mode's drawer also Import
+    notes; they scroll when the window is too low. **Names:** on the desktop, with Settings → Appearance →
     Layout → "Names beside the views' icons" (`AppSettings.railExpands`, `ui/rail/expands`, on by
     default; not on touch screens), the rail widens to 216 px over the page panel — or to the page
     panel's whole width when it is wider (`ShellRail.coverWidth`: a strip of the panel left beside
@@ -249,15 +249,21 @@ components — no Material/Fusion look, so all targets look identical.
     and narrows 150 ms after the pointer leaves:
     the notebook's name beside its mark, each view's name beside its icon, its shortcut as key
     caps under the pointer, the flashcards' count at the row's end, the sync status's text. The
-    icons stay where they are. The keyboard's focus in it (Tab) widens it too, as does its
-    notebook menu while open. Off, the names and shortcuts are tooltips to the right. In the
-    drawer, where a phone has no tooltips, each view has its short name under the icon —
+    icons stay where they are. Its notebook menu while open widens it too; the keyboard's focus
+    (Tab) does not — the rail stays narrow and the focused view shows its name and keys in its
+    tooltip to the right (UX benchmark round 5, `keyboard`: widened over the tree on Tab, narrow on
+    the next screen, it read as "a jarring layout change"; the shell self-test checks it). Off, the
+    names and shortcuts are tooltips to the right. In
+    Code mode's drawer, where a phone has no tooltips, each view has its short name under the icon —
     Journal, Calendar, Tasks, …, Pages, Import, Settings —, the rail 76 px wide, as Material 3's
     navigation rail. At the bottom the sync status (`ShellSyncFooter` with `compact`: the icon,
     its text in the tooltip, beside it with `textShown`; a click syncs now when there is a sync
     engine, otherwise or while a sync runs it opens the sync center, as do a right click and a
     long press) and Settings. The sidebar button (`panel-left`, `AppShell`'s `sidebarToggle`) hides
-    only the page panel: the rail stays (not in focus mode). The button never moves: it sits just right
+    only the page panel: the rail stays (not in focus mode). In Settings, which has its own column
+    of sections, the page panel and its button step aside (`AppShell.sidebarSuppressed`: the panel
+    slides away and back, the user's choice kept; UX benchmark round 5, `settings`: "two side
+    columns take space settings do not need"). The button never moves: it sits just right
     of the rail, level with the top bar's buttons, over the page panel's header while the panel shows
     and over the top bar's start while it is hidden — both leave it room (`leadingRoom`), so a second
     click lands on it again. The panel slides (`sidebarReveal`, `Theme.duration`): its room in the
@@ -302,12 +308,29 @@ components — no Material/Fusion look, so all targets look identical.
     header's chips hide while the open properties panel shows them); closing the panel, pinning a
     page there or folding the section brings it back at once. Narrow windows reach the same panel
     in a drawer from the right edge and always show the section.
-* **Narrow (< 900 px, phones):** the rail and the sidebar become a `Drawer` (the top bar's ☰
+* **Narrow (< 900 px, phones):** the sidebar becomes a `Drawer` (the top bar's ☰
   or a swipe to the right from the left edge; a swipe to the left on
-  the drawer or the scrim closes it). Its content is made 0.6 s after the notebook is ready, or
+  the drawer or the scrim closes it). **One column, one scroll** (DESIGN.md "Drawer (phone)"; UX
+  benchmark round 5: "a dense icon rail beside the page list"): `ShellSidebar` with `inDrawer` —
+  the notebook's row (its mark, name and the switcher's chevron: one button, `notebookSwitch`, that
+  opens the notebook switcher `ShellNotebookMenu`, the rail's menu; New page at its end), then at
+  the head of the tree's list `ShellDrawerPlaces` (`drawerPlaces`): the places the bottom bar does
+  not hold — the views in the rail's order and groups (the new look's pill: `navPillTabs`; the old
+  look's bar: `bottomNavTabs`; the ones hidden in Settings → Appearance → Layout left out), then
+  Agents (`railAgents`, the new look, unless the pill holds it) or Code mode (`modeSwitch`, the old
+  look), Import notes (`drawerImportNotes`), then the extensions' entries (`sidebarNav_ext_<id>`) —
+  as 44-px rows (an 18-px line icon in ink faint, the name at Body, the flashcards to study as a
+  trailing crimson count; the current place selected), the groups parted by thin inset dividers
+  (`drawerPlacesDivider`); then the sections and "Pages" with the tree as on the desktop; at the
+  foot, outside the scroll, `ShellDrawerFoot` (`drawerFoot`): the sync state (`drawerSync`: its
+  icon and a word or two, `ShellSyncFooter.shortText`; a tap syncs now with a sync engine,
+  otherwise — or held — the sync center), Theme (`drawerTheme`, light ⇄ dark) and Settings
+  (`drawerSettings`), each an icon over its name. A place, a notebook, a page or Settings closes the
+  drawer; Theme and a sync leave it open. The views keep their objectNames (`sidebarNav_<view>`) and
+  routes. Code mode's drawer is the rail beside the threads (`CodeSidebar`). Its content is made 0.6 s after the notebook is ready, or
   when the drawer first opens (a swipe included), not before the first frame (`AppShell._drawerMade`). The drawer is edge to edge: its `bgSunken` runs under the status and
   navigation bars, and the sidebar's own insets (`topInset` = the SafeArea's top,
-  `bottomInset` = `AppShell.navigationBar`) keep the notebook button, the notebook row and the sync status clear of
+  `bottomInset` = `AppShell.navigationBar`) keep the notebook row and the foot clear of
   them — counted once: the Basic style pads a Drawer by the SafeArea margins itself, so the
   shell sets its top and bottom padding to 0 (on Android the doubled bars cost about 190 px of
   the tree). On touch UIs the swipe starts in a 24 px strip (`drawer.dragMargin`) that
@@ -445,9 +468,12 @@ components — no Material/Fusion look, so all targets look identical.
   shell's `runPaletteCommand`, a device setting) —, then "Go to" (today's journal, Go to page…,
   Search, Tasks, Calendar), "Create" (New page, Quick capture, New thread) and "Appearance" (the
   theme switch, Appearance settings); a command is listed once, a disabled one not at all. The footer
-  — its key hints at Label size (12 px, DESIGN.md "The State Label Rule") — says "Type to search
-  every command" while the start shows; typing searches all of them as above (UX benchmark round 3:
-  "the opening list is long", "the footer hints are tiny").
+  — its key hints at Body size beside 20-px key caps (`BKbd.large`; DESIGN.md "Palette and
+  switcher") — says "Type to search every command" while the start shows; typing searches all of
+  them as above (UX benchmark round 3: "the opening list is long", "the footer hints are tiny";
+  round 5: the 12-px hints, the 16-px caps and the rows' 12-px descriptions, 7.3:1, still "tiny and
+  faint" — the descriptions now at the margin size, 13 px, the rows' shortcuts as the same 20-px
+  caps; the shell self-test checks the footer's sizes).
   Quick switcher (`BQuickSwitcher`, fuzzy page search), quick capture (one
   line → today's journal; dates in the text become ⏰ / 📅; Android's home-screen widgets have a
   quick add of their own, outside the QML UI — date chips instead of words, docs/ANDROID.md
@@ -962,7 +988,9 @@ Block editor (handled in `qml/editor/BlockEditor.qml`, executed by `PageControll
 | Ctrl+Z, Ctrl+Shift+Z / Ctrl+Y | undo, redo (per page) | same (undoing a deletion selects the blocks again) |
 | Esc | close the suggestions, else stop editing and select the block | deselect (also Android's Back in the touch selection mode) |
 
-A block id at the end of a block (` ^budget1`, shown faint while edited) stays its last word: the
+A block id at the end of a block (` ^budget1`, shown while edited as a small faint mark — ink faint
+a step smaller, `StyleAttributes.small`: the raw id at full size read as noise, on the phone above
+all, UX benchmark round 5; its characters stay, so the caret maps as anywhere) stays its last word: the
 caret never goes after it — End, → and a click at the end stop before it, editing started at the end
 starts there (`InlineEditor.idSnap`, `EditorInput.trailingBlockIdFrom`) —, so text typed at the
 end goes before the id and `((references))` to the block keep working. An id typed at the end stays
@@ -1300,8 +1328,8 @@ have those names. Where each slot shows:
   hand, a focus ring inside it, Tab and Space; a click keeps the focus where it was, as the top bar's),
   one that does not a plain text; a tooltip that says
   more than the label on hover.
-* `sidebar` — `ShellRail.qml`: rail buttons after the app's own entries (`sidebarNav_ext_<id>`), so
-  on phones in the drawer's rail too; one that opens a view is selected while that view shows; a tap
+* `sidebar` — `ShellRail.qml`: rail buttons after the app's own entries (`sidebarNav_ext_<id>`); on
+  phones the drawer's rows after its places (`ShellDrawerPlaces.qml`, the same objectNames); one that opens a view is selected while that view shows; a tap
   in the drawer closes it.
 * `pageMenu` — the top bar's More while a page shows (after "Open in another app", before the
   trash) and the page header's ⋯ (`PageView.qml`, its own section before encryption):
@@ -3601,7 +3629,7 @@ Tests: `tst_memory_policy` (`notUsedForAWhile`), `tst_processmemory` (`programPa
 | `journals` (home) | `JournalsView` — the stream of daily notes, "Go to day…", missed reminders banner (`ContentMissedBanner`: Open, Snooze, Done — a task's reminder only: `reminders.complete(id)` marks the task done in the note like the status menu, the shell's toast "“…” marked done" confirms it; no undo step in an open editor, as with the snooze — and dismiss) | `date?` |
 | `journal` | `JournalsView`, one day (opened "as a page") | `date`, `path?` |
 | `page` | `PageView` — page header (tags and aliases as chips, edited there: "Page properties"; note mode toggle — on a wide header; a small one, phones and the side panel, leaves it to the page menu "⋯", the top bar's More and the palette —, favourite, page menu with "Add property"; the page actions end the title row, and a page without one — it starts with its own "# Title" — puts them at the end of its chips' first line, the chips wrapping short of them, or on a row of their own when it has no chips; for a page named by a tag in use — with a rename at once, at every width — Tag overview is a "#" button among the page actions before the note mode toggle, Tasks with this tag is in the page menu "⋯" (also in Tag overview and every `#tag`'s menu), and its sub-tags are chips under the title; no row of buttons comes between the title and the properties), the block editor (outline or document), linked references (links and the blocks / pages tagged with a tag naming the page — "whole page" for a page tagged as a whole —; a page not written yet lists what already names it), unlinked mentions (that section is not drawn while the side panel shows them on its Links tab: "Window layout"). A weekly or monthly note (docs/SYNTAX.md §1 "Weekly and monthly notes"; `Workspace.periodicNoteOf`) has its period under the title (`periodicNav`: "Week 45 (Nov 2–8, 2026)", also the top bar's title, with the previous / next period's arrows and "This week" / "This month" when it is another one), and one not written yet starts from its period's template (`weeklyTemplate` / `monthlyTemplate`, `{{date}}` the period's first day) as a day without a note does. A page not written yet opens ready to type, except one opened from a `#tag` (`fromTag`, set by `Workspace::resolveRoute`) on a touch UI: the keyboard would cover the tagged blocks listed below, so the header's "Start writing" or a tap under it starts typing. `line` / `blockId` / `heading` scroll to that block, select it and flash it (a heading by `PageController.rowOfHeading`, docs/SYNTAX.md §2; one that is not there: a toast, the page at its top); `Workspace::resolveRoute` sends a `blockId` the page no longer has to the page holding it. A note opened by a link from another note has that note as `from` (`PageController::navigate`): a quiet "← From …" above its header (`pageCameFrom`, the day's long date for a journal day) says where the user came from, a click goes back (UX benchmark round 3, `link-backlinks`: "nothing shows that the user arrived by following a link"). A picture attachment opens in the picture view, a PDF in the PDF viewer ("PDF viewer": `pdfPage`, `from`, `fromLine`), an Obsidian base (`.base`) as its views ("Database views": `view` or `heading` its view by name; Ctrl+E its YAML read-only), any other file that is no note read-only as text | `path`, `line?`, `blockId?`, `heading?`, `open?`, `fromTag?`, `pdfPage?`, `from?`, `fromLine?`, `pdfScale?`, `view?` |
-| `calendar` | `CalendarView` — Month / Week / Agenda, the day panel, add dialog; the events of other calendars in their colours, the header's calendars button, the event dialog ("Calendars" below; `{open: "event"}` opens a new event). In the month and week grids today is a red disc on its number (`accentSolid`) and the selected day a dark one (`Theme.primary` with `primaryFg`, as in `BDatePicker`; ≥ 3:1, WCAG 1.4.11 — today selected shows only the red one); no cell or header fills: the month's cells are one surface, days of other months have faint numbers (`fgFaint`, normal weight); on touch UIs with narrow cells (phones, touch tablets: under 96 px — a mouse keeps the titled pills down to 72 px, so a 1280-px desktop with the sidebar and the day panel, cells of ~91 px, lists its entries) a day shows one small icon (14 px) per kind of open entry, most urgent first (`CalendarModel` `openKinds`), in its `Theme.markColor`: overdue a red `circle-alert`, reminder or alarm an amber bell (one: four icons do not fit the cell), due a blue calendar, scheduled a violet hourglass — a shape, not only a colour; nothing for done entries, and a daily note is a short faint line under the number, not a mark (nearly every day has one: a grey dot for it drowned out the others); an alarm's pill in the month is in the reminder's tint with its alarm clock; every pill is one line of 12-px text with the same ellipsis, a full day ending with "+N more", and under 150-px cells a pill shows its title alone (the time stays in the pill's accessible name, its tooltip — also shown for an elided title — and the day panel, which lists the selected day's titles in full: the keyboard's way to them; UX benchmark round 3, docs/REDESIGN.md "Calendar": round 2's second lines read as inconsistent, "10:00 Buy fre…" as cut). Done entries read as in Tasks and the editor: the "done" chip's fill and muted text with a small check, not struck out; cancelled ones are struck out with an x (the week grid's pills and the day panel's rows follow the same rule). In a month cell and in the day panel's "Plan of the day", open entries come first (a stable partition, times keep their order), so "+N more" hides finished ones first and a click on a pill opens the entry shown there. An agenda day's header is a button (`CalendarAgendaList`; a tap or click, or Enter on the list's current day — Up / Down move a focus ring from the selected day): it selects the day — its number on the grids' dark disc, today keeping its red one —, the day panel follows and phones open the day's sheet, while the list stays where it is (`CalendarModel` keeps the agenda's four weeks while the selected day is among them; ← / → go on from them); the journal button and the entries keep their own clicks. A past day of the agenda says so with colours, not a fade (at 72 % opacity its faint text fell under AA): the circle outlined (`Theme.border`), its number and the open entries' titles in `fgMuted`. The day panel's actions (Open journal / Write in journal, Add task, Add reminder) are one even list of full-width rows (icon and label, buttons for accessibility; 30 px with a mouse, 44 px on touch) under the date, the icons in line with it. The day panel's empty "Plan of the day" is a short note in line with its header, without a picture. The add dialog (`CalendarAddDialog`, "New task" / "New reminder"): a typed time ("other") applies as the date picker's does — on Enter, when the field is left, on Add, the clock button and "More options…", never per keystroke —; text that is no time keeps Add disabled at once and quietly: "Use a 24-hour time, e.g. 18:30" shows under the field only once such a text is applied, until the next keystroke (as in the date picker: a hint coming and going while "14:30" was typed changed the sheet's height); for today it opens on the next full hour once the notebook's default reminder time has passed and the quick times already past are disabled (other days keep every time: a past day can still get one); a time that has passed is said under the field ("This time has already passed", warning tone). Weekly and monthly notes (docs/SYNTAX.md §1): the month grid has a column of ISO week numbers on its left (`CalendarWeekNumber`: the ISO week of each row's middle day, also when weeks start on a Sunday; faint, a week with a note semi-bold in `accentText`; a tap / click opens the week's note through `AppController.openPeriodicNote`), the week grid has its number in the corner above the hours ("Wk" over it), the header's title opens the month's note (month view) or the week's (week view; a small book after the title when it has one, underlined on hover), and W / M open the selected day's week / month note | `date?`, `mode?` |
+| `calendar` | `CalendarView` — Month / Week / Agenda, the day panel, add dialog; the events of other calendars in their colours, the header's calendars button, the event dialog ("Calendars" below; `{open: "event"}` opens a new event). In the month and week grids today is a red disc on its number (`accentSolid`) and the selected day a dark one (`Theme.primary` with `primaryFg`, as in `BDatePicker`; ≥ 3:1, WCAG 1.4.11 — today selected shows only the red one); no cell or header fills: the month's cells are one surface, days of other months have faint numbers (`fgFaint`, normal weight); on touch UIs with narrow cells (phones, touch tablets: under 96 px — a mouse keeps the titled pills down to 72 px, so a 1280-px desktop with the sidebar and the day panel, cells of ~91 px, lists its entries) a day shows one small icon (14 px) per kind of open entry, most urgent first (`CalendarModel` `openKinds`), in its `Theme.markColor`: overdue a red `circle-alert`, reminder or alarm an amber bell (one: four icons do not fit the cell), due a blue calendar, scheduled a violet hourglass — a shape, not only a colour; nothing for done entries, and a daily note is a short faint line under the number, not a mark (nearly every day has one: a grey dot for it drowned out the others); an alarm's pill in the month is in the reminder's tint with its alarm clock; every pill is 12-px text with the same ellipsis, a long title on two lines whenever the cell holds the day's pills so — all of them, or two and "+N more" (`maxPills2`, `maxPills2More`; a cell too low for that keeps one line each, a full day ending with "+N more"; UX benchmark rounds 4 and 5, DESIGN.md "Calendar pills") —, and under 150-px cells a pill shows its title alone (the time stays in the pill's accessible name, its tooltip — also shown for an elided title — and the day panel, which lists the selected day's titles in full: the keyboard's way to them; UX benchmark round 3, docs/REDESIGN.md "Calendar": round 2's second lines read as inconsistent, "10:00 Buy fre…" as cut). Done entries read as in Tasks and the editor: the "done" chip's fill and muted text with a small check, not struck out; cancelled ones are struck out with an x (the week grid's pills and the day panel's rows follow the same rule). In a month cell and in the day panel's "Plan of the day", open entries come first (a stable partition, times keep their order), so "+N more" hides finished ones first and a click on a pill opens the entry shown there. An agenda day's header is a button (`CalendarAgendaList`; a tap or click, or Enter on the list's current day — Up / Down move a focus ring from the selected day): it selects the day — its number on the grids' dark disc, today keeping its red one —, the day panel follows and phones open the day's sheet, while the list stays where it is (`CalendarModel` keeps the agenda's four weeks while the selected day is among them; ← / → go on from them); the journal button and the entries keep their own clicks. A past day of the agenda says so with colours, not a fade (at 72 % opacity its faint text fell under AA): the circle outlined (`Theme.border`), its number and the open entries' titles in `fgMuted`. The day panel's actions (Open journal / Write in journal, Add task, Add reminder) are one even list of full-width rows (icon and label, buttons for accessibility; 30 px with a mouse, 44 px on touch) under the date, the icons in line with it. The day panel's empty "Plan of the day" is a short note in line with its header, without a picture. The add dialog (`CalendarAddDialog`, "New task" / "New reminder"): a typed time ("other") applies as the date picker's does — on Enter, when the field is left, on Add, the clock button and "More options…", never per keystroke —; text that is no time keeps Add disabled at once and quietly: "Use a 24-hour time, e.g. 18:30" shows under the field only once such a text is applied, until the next keystroke (as in the date picker: a hint coming and going while "14:30" was typed changed the sheet's height); for today it opens on the next full hour once the notebook's default reminder time has passed and the quick times already past are disabled (other days keep every time: a past day can still get one); a time that has passed is said under the field ("This time has already passed", warning tone). Weekly and monthly notes (docs/SYNTAX.md §1): the month grid has a column of ISO week numbers on its left (`CalendarWeekNumber`: the ISO week of each row's middle day, also when weeks start on a Sunday; faint, a week with a note semi-bold in `accentText`; a tap / click opens the week's note through `AppController.openPeriodicNote`), the week grid has its number in the corner above the hours ("Wk" over it), the header's title opens the month's note (month view) or the week's (week view; a small book after the title when it has one, underlined on hover), and W / M open the selected day's week / month note | `date?`, `mode?` |
 | `tasks` | `TasksView` — quick add, filters, sections (Overdue, Today, Tomorrow, This week, Later, No date, Done), "Show as query"; subtasks under their task (`TaskListModel.nestSubtasks`, docs/SYNTAX.md §5 "Subtasks": indented by their depth in the note's order, done ones too; one more urgent than its task's section — an overdue step of a task for later, an open step of a done task — is listed in its own section; the filters apply to them, the home screen widget lists every task on its own); a task with subtasks under it folds them with its progress chip, a chevron before "3/5" (or "2 subtasks" when none counts), and with Left / Right on its row (`TaskListModel.toggleSubtasks`: view state kept while Tasks is open, nothing written; the fold follows its task when an edit moves it in its note, the section counts keep the folded ones); a click on a task's `#tag` filters the list, Ctrl+click opens the tag's page, a long press or right-click its menu (Filter by tag, Open tag page, Tag overview, Open in side panel, Copy tag); a right-click or long press on a chip: its token's menu ("Token and link menus") | `query?` |
 | `habits` | `HabitsView` — the habits (docs/SYNTAX.md §5 "Habits"; the built-in extension `nawyki`), each a card: today's check, schedule, streaks, completion rate, the month grid ("Habits" below) | `month?` ("YYYY-MM"), `open?` (`add`: Add habit's form) |
 | `graph` | `GraphView` — whole / local graph (depth 1–2), toggles for tags (the "#tag" nodes of tags that name no page; a tag naming a page is an edge to it), missing pages, journals, templates. The layout is computed on a worker thread (in slices between frames in the browser) and unfolds over about a second at the display's frame rate (phones 60 fps): pan, zoom, select and drag work from the first frame, a dragged node follows the finger at once. Reduced motion: the layout is computed without animation and shown once; a fresh one shows a spinner (`graphModel.settling`) instead of a spiral that jumps — also when a filter, the local graph or the index changes before it is shown. Drawn through the scene graph (GPU); with `viewsAtrament` the graph is drawn by Atrament (docs/ATRAMENT.md "Views of the notebook") | `path?`, `depth?`, `select?` |
@@ -4352,12 +4380,14 @@ singleton `AppLock`, `src/app/shell/applockcontroller.h`, over core `applock`).
 `open: "find"`; Ctrl+H opens the replace row as well. In the main pane only: a page in the side panel
 has none, the PDF viewer and the graph keep their own Ctrl+F. Enter / Shift+Enter (F3 / Shift+F3)
 go through the matches, Esc closes it and gives the keyboard back; Back on Android closes it first.
-Its buttons never take focus, so the field keeps the keyboard. Options as icon toggles (a tinted
-fill and the link colour while on, their names as tooltips and accessible names; UX benchmark round
-3: "Aa", "ąa", "Word" read as unlabelled text): Match case (`case-sensitive`), Match diacritics
-(`diacritics`, Brulion's own "áa" icon), Whole word (`whole-word`), all off at first (`text/find.h`:
-"zolw" finds "ŻÓŁW", a no-break space equals a space). The shell self-test turns Match diacritics on
-and off with real clicks (`checkFindAndReplace`).
+Its buttons never take focus, so the field keeps the keyboard. Options as labelled filter chips
+(`BChip`, outlined, filled in ink while on; the icon and the name, a tooltip saying what it does,
+26 px high, 44 on touch; DESIGN.md "Find bar"; UX benchmark round 3: "Aa", "ąa", "Word" read as
+unlabelled text, round 5: the icon toggles that followed "tiny unlabelled glyphs" with no visible on
+state): Match case (`case-sensitive`), Match diacritics (`diacritics`, Brulion's own "áa" icon),
+Whole word (`whole-word`), all off at first (`text/find.h`: "zolw" finds "ŻÓŁW", a no-break space
+equals a space). The shell self-test turns Match diacritics on and off with real clicks, the chip
+filled while on (`checkFindAndReplace`).
 
 * **What is searched:** the note's actual Markdown (`PageController::text()`; in source mode
   `sourceText`), so markup, link targets, hidden task markers and frontmatter count. Queries are
@@ -4687,10 +4717,13 @@ documentation notebook.
   skips the syntax: code spans and comments, formulas, wiki links, embeds and block refs whole, a Markdown link's
   destination (its text is checked), URLs, e-mail addresses, tags, every task and date token (📅 ⏰ 🔁
   and its rule, priorities, task ids, Logseq planning), block ids, `key::` names, task keywords,
-  callout types, HTML, `{{macros}}`, footnote markers; words with digits or `_`, single letters,
+  callout types, HTML, `{{macros}}`, footnote markers, keyboard shortcuts and key names
+  (`Ctrl+Shift+N`, `Alt+↑`, `Ctrl`, `Esc`, `Strg`); words with digits or `_`, single letters,
   acronyms in capitals, mixed case (`iPhone`), file names, paths. Hyphenated words are right whole or
   by their parts (an acronym part counts: `PDF-y`), `np.` with its dot, typographic apostrophes as
-  ASCII (`spell/spellchecker.h`).
+  ASCII, the app's name (`Brulion`, `Brulions`) and a listed word's possessive (`Brulion's`) always
+  right (`spell/spellchecker.h`; UX benchmark round 5: "Ctrl" and "Brulion's" underlined in the
+  sample's journal).
 * **Underline:** `MarkdownHighlighter.spellCheck` (the `SpellCheck` singleton while the block is
   edited) merges the format "spelling" — a plain underline in `spellColor` (Qt Quick 6.11 draws no
   wavy `SpellCheckUnderline`). The word ending right at the caret (`spellCaret`) is not marked while
@@ -5011,7 +5044,9 @@ A page is edited as a list of **blocks** (Logseq model), backed by `BlockDocumen
   page: tags in use first, with the page they open, then pages no tag names yet with their
   folder — a duplicate base name by the shortest path that names it, `VaultIndex::suggestTags` /
   `tagTarget` —; a name that is no simple tag is written
-  `#[[Jan Kowalski]]`, `#[[C++]]`), `/` slash commands,
+  `#[[Jan Kowalski]]`, `#[[C++]]`), `/` slash commands (a row's second line — a page's folder, the
+  create row's "New page", a command's syntax — and a command's short syntax at Label size in ink
+  muted: at 11 px in ink faint "very small and low contrast", UX benchmark round 5),
   natural-language dates after `📅 ⏳ 🛫 ⏰ ⏰!` or `@` (Polish and English, e.g. "jutro o 9";
   `@` also offers the journal link and a reminder). After a written date or reminder (`⏰
   2026-10-15 09:00`, `(@2026-10-15 09:00)`) the rest of the line completes as anywhere else
@@ -7716,7 +7751,11 @@ tags drawn, not `📅 2026-10-16` as typed — in the editor's font, the matched
 accent outside a chip or a tag, which keep their colours). The rendering is SearchResultModel's
 (`excerptHtml`, `excerptHtmlMatches`: InlineRenderer's HTML of a note's excerpt and the matches in
 its text, a match inside a chip marking the chip whole), made only while a view gives the model its
-`palette` (SearchView does in the new look with the results drawn by Atrament). The field drawn by
+`palette` (SearchView does in the new look with the results drawn by Atrament). The words found sit
+on the find bar's amber tint (`highlightBackground`, `Theme.mark`) in the text's own ink
+(`highlightForeground`, `Theme.fg`; `InlineRenderer::withFindHighlight`'s text colour), ≥ 4.5:1 in
+every theme — the excerpt's muted ink on the tint was 3.8:1 (UX benchmark round 5; `tst_themepalette`
+newLookTokensReadable). The field drawn by
 Atrament is a capsule with the focus ring and holds search by meaning's toggle ("Szukaj w
 znaczeniu", its icon alone on a phone; Settings → Search's switch, so turning it on downloads the
 model when it is not here), shown where search by meaning can be had; Replace moves from its own

@@ -236,6 +236,8 @@ qt_target_qml_sources(brulion QML_FILES
     qml/shell/ShellAiReportDialog.qml
     qml/shell/ShellAutomationDialog.qml
     qml/shell/ShellDeleteDialog.qml
+    qml/shell/ShellDrawerFoot.qml
+    qml/shell/ShellDrawerPlaces.qml
     qml/shell/ShellAutomationSettings.qml
     qml/shell/ShellBackupSettings.qml
     qml/shell/ShellBottomNav.qml
@@ -254,6 +256,7 @@ qt_target_qml_sources(brulion QML_FILES
     qml/shell/ShellMoveDialog.qml
     qml/shell/ShellMoveWords.qml
     qml/shell/ShellNewPageDialog.qml
+    qml/shell/ShellNotebookMenu.qml
     qml/shell/ShellPageWindow.qml
     qml/shell/ShellPrivacySettings.qml
     qml/shell/ShellQuickCapture.qml

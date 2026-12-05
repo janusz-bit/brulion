@@ -225,8 +225,10 @@ T.Popup {
                             text: item.subtitle
                             textFormat: Text.PlainText
                             font.family: Theme.fontUi
-                            font.pixelSize: Theme.textXs
-                            color: Theme.fgFaint
+                            // Label size in ink muted (UX benchmark round 5: the create row's "New
+                            // page" at 11 px in ink faint was "very small and low contrast").
+                            font.pixelSize: Theme.textSm
+                            color: Theme.fgMuted
                             elide: Text.ElideRight
                         }
                     }
@@ -240,8 +242,8 @@ T.Popup {
                     text: item.hint
                     textFormat: Text.PlainText
                     font.family: Theme.fontMono
-                    font.pixelSize: Theme.textXs
-                    color: Theme.fgFaint
+                    font.pixelSize: Theme.textSm
+                    color: Theme.fgMuted
                 }
                 HoverHandler { id: itemHover; enabled: !Theme.touchUi }
                 TapHandler { onTapped: popup.activated(item.index) }

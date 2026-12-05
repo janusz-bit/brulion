@@ -44,7 +44,11 @@ FocusScope {
     /// How much of the page panel shows, 0…1: it follows `sidebarVisible` over Theme.duration — the
     /// panel slides under the rail and the top bar takes its room — while the panel's button stays
     /// where it is (`sidebarToggle`). (Not on creation: a Behavior leaves the first value alone.)
-    property real sidebarReveal: sidebarVisible ? 1 : 0
+    property real sidebarReveal: sidebarVisible && !sidebarSuppressed ? 1 : 0
+    /// Settings has its own column of sections: the page panel steps aside there (it slides away and
+    /// comes back on leaving; `sidebarVisible`, the user's choice, is kept) and so does its button —
+    /// two side columns read as space the settings do not need (UX benchmark round 5, `settings`).
+    readonly property bool sidebarSuppressed: shell.currentView === "settings" && AppSettings.appMode !== "code"
     Behavior on sidebarReveal { NumberAnimation { duration: Theme.duration; easing.type: Theme.easing } }
     /// The panel's width while it slides: the one the user's split handle left it, taken as it hides.
     property real sidebarFullWidth: Theme.sidebarWidth
@@ -777,7 +781,7 @@ FocusScope {
     BIconButton {
         id: sidebarToggle
         objectName: "shellSidebarToggle"
-        visible: !Theme.narrow && !shell.focusMode
+        visible: !Theme.narrow && !shell.focusMode && !shell.sidebarSuppressed
         // (Beside the narrow rail: the widened one lies over it, nothing moves.)
         x: rail.layoutWidth + Theme.space2
         y: split.y + topBar.topInset + Math.round((topBar.height - topBar.topInset - height) / 2)
@@ -870,7 +874,7 @@ FocusScope {
     Drawer {
         id: drawer
         objectName: "shellDrawer"
-        // The rail and the page panel beside it.
+        // One column (Code mode: the rail and the threads beside it).
         width: Math.min(340, shell.width * 0.88)
         height: shell.height
         edge: Qt.LeftEdge
@@ -911,13 +915,17 @@ FocusScope {
         topPadding: 0
         bottomPadding: 0
 
-        // Its rail and page panel (phones) are made after the first content — 0.6 s after the
-        // notebook is ready (drawerTimer below) — or when the drawer first opens: not before the
-        // first frame (docs/PERFORMANCE.md "L10"); kept after.
+        // Its page panel (phones) is made after the first content — 0.6 s after the notebook is
+        // ready (drawerTimer below) — or when the drawer first opens: not before the first frame
+        // (docs/PERFORMANCE.md "L10"); kept after.
+        // Notes mode: one column, one scroll (ShellSidebar `inDrawer`: the notebook's row, the
+        // places the bottom bar does not hold, the tree; sync, theme and Settings at its foot —
+        // DESIGN.md "Drawer (phone)", UX benchmark round 5). Code mode keeps the rail beside its
+        // threads (CodeSidebar), the way back to the notebook's places.
         onVisibleChanged: if (visible) shell._drawerMade = true
         Loader {
             id: drawerRail
-            active: Theme.narrow && shell._drawerMade
+            active: Theme.narrow && shell._drawerMade && AppSettings.appMode === "code"
             // (Built ahead in pieces over several frames; opened before it is ready, at once.)
             asynchronous: !drawer.visible
             anchors.left: parent.left
@@ -945,6 +953,7 @@ FocusScope {
             Component {
                 id: notesSidebarDrawer
                 ShellSidebar {
+                    inDrawer: true
                     topInset: shell.SafeArea.margins.top
                     bottomInset: shell.navigationBar
                     onNavigated: drawer.close()

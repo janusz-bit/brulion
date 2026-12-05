@@ -456,6 +456,8 @@ void MarkdownHighlighter::rebuildFormats()
             f.setFontItalic(true);
         if (a.strike)
             f.setFontStrikeOut(true);
+        if (a.small)
+            f.setProperty(QTextFormat::FontSizeAdjustment, -1);
         m_styleFormats[size_t(i)] = f;
     }
     // A plain underline in the colour: Qt Quick 6.11 draws no wavy SpellCheckUnderline.

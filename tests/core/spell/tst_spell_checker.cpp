@@ -92,6 +92,13 @@ private Q_SLOTS:
                 << u"Smartfonik"_s << QStringList{u"smartfonik"_s} << none << true;
         QTest::newRow("personal word decomposed") << u"żuk"_s << QStringList{u"żuk"_s} << none << true;
         QTest::newRow("personal word with spaces around") << u"żuk"_s << QStringList{u"  żuk "_s} << none << true;
+        QTest::newRow("app name") << u"Brulion"_s << none << none << true;
+        QTest::newRow("app name possessive") << u"Brulion’s"_s << none << none << true;
+        QTest::newRow("app name possessive ascii") << u"Brulion's"_s << none << none << true;
+        QTest::newRow("app name german genitive") << u"Brulions"_s << none << none << true;
+        QTest::newRow("app name keeps its capital") << u"brulion's"_s << none << none << false;
+        QTest::newRow("personal possessive") << u"Żaneta's"_s << QStringList{u"Żaneta"_s} << none << true;
+        QTest::newRow("unknown possessive") << u"Qwrtz's"_s << none << none << false;
         QTest::newRow("ignored") << u"blablabla"_s << none << QStringList{u"blablabla"_s} << true;
         QTest::newRow("ignored part") << u"kot-blabla"_s << none << QStringList{u"blabla"_s} << true;
         QTest::newRow("empty") << QString() << none << none << true;
@@ -138,10 +145,10 @@ private Q_SLOTS:
     {
         SpellChecker checker;
         checker.setBackends(backends());
-        checker.setPersonalWords({u"Brulion"_s});
-        QVERIFY(checker.isCorrect(u"Brulion"_s));
+        checker.setPersonalWords({u"Smartfonik"_s});
+        QVERIFY(checker.isCorrect(u"Smartfonik"_s));
         checker.setPersonalWords({});
-        QVERIFY(!checker.isCorrect(u"Brulion"_s));
+        QVERIFY(!checker.isCorrect(u"Smartfonik"_s));
     }
 
     void batches()

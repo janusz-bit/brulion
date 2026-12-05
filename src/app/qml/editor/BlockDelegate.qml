@@ -345,7 +345,9 @@ Item {
     Loader {
         id: arrow
         active: block.hasChildren && block.shown && !block.doc
-        width: block.editor.arrowColumn
+        // With a mouse a 24-px target (WCAG 2.5.8; shown at rest since UX benchmark round 5, the
+        // 16-px one touched the bullet's), widened to the left: the chevron stays in its column.
+        width: Theme.touchUi ? block.editor.arrowColumn : Math.max(block.editor.arrowColumn, 24)
         height: Math.max(block.editor.arrowColumn, 24)
         // Left of the bullet's hit area (with a mouse 24 px wide, a little wider than its column).
         x: (Theme.touchUi ? block.bulletX - block.editor.bulletColumn / 2 : block.levelX - bulletBox.width) - width + 2

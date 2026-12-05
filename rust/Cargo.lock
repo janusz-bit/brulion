@@ -182,6 +182,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "brulion-attachments"
+version = "0.36.8"
+dependencies = [
+ "brulion-index",
+ "brulion-qt",
+ "brulion-text",
+ "brulion-util",
+ "flate2",
+ "proptest",
+ "sha1",
+ "sha2",
+]
+
+[[package]]
 name = "brulion-bridge"
 version = "0.36.8"
 dependencies = [
@@ -544,6 +558,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "brulion-reminders"
+version = "0.36.8"
+dependencies = [
+ "brulion-dates",
+ "brulion-index",
+ "brulion-markdown",
+ "brulion-qt",
+ "brulion-qtjson",
+ "brulion-text",
+ "brulion-util",
+ "brulion-vault",
+ "flate2",
+ "jiff",
+ "proptest",
+]
+
+[[package]]
 name = "brulion-schedule"
 version = "0.36.8"
 dependencies = [
@@ -590,6 +621,25 @@ dependencies = [
  "regex",
  "sha2",
  "unicode-general-category",
+]
+
+[[package]]
+name = "brulion-sync"
+version = "0.36.8"
+dependencies = [
+ "brulion-crypto",
+ "brulion-log",
+ "brulion-qt",
+ "brulion-qtjson",
+ "brulion-qurl",
+ "brulion-qxml",
+ "brulion-util",
+ "brulion-vault",
+ "flate2",
+ "jiff",
+ "proptest",
+ "regex",
+ "unicode-normalization",
 ]
 
 [[package]]

@@ -44,6 +44,9 @@ T.ItemDelegate {
     property string subtitleMarkup
     property color subtitleColor: Theme.fgMuted
     property bool subtitleInline: false
+    /// The subtitle's size (default Label, `Theme.textSm`; the floating palette's descriptions at
+    /// `Theme.textMargin`, DESIGN.md "Palette").
+    property int subtitlePixelSize: Theme.textSm
     property int count: -1
     property bool selected: false
     property bool strong: false
@@ -166,7 +169,7 @@ T.ItemDelegate {
                 text: control.subtitleMarkup !== "" ? control.subtitleMarkup : control.subtitle
                 textFormat: control.subtitleMarkup !== "" ? Text.StyledText : Text.PlainText
                 font.family: Theme.fontUi
-                font.pixelSize: Theme.textSm
+                font.pixelSize: control.subtitlePixelSize
                 color: control.subtitleColor
                 // (A match is near the excerpt's start: its end goes.)
                 elide: control.subtitleMarkup !== "" ? Text.ElideRight : Text.ElideMiddle

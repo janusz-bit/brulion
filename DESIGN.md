@@ -404,14 +404,16 @@ A 4-px grid (`Theme.space*`); groups tight (4–8), separations generous (16–2
 a heading than below it.
 
 - **Desktop (≥ 900 px, pointer):** rail 56 px (Layer 0; view icons in groups, names on hover as
-  today's expanding rail) · page tree 248 px (Layer 1: the notebook switcher, the page search
-  field, views' counts, the tree with counters, the **Agenci** section at its foot) · the work area
+  today's expanding rail; the keyboard's focus leaves it narrow with the focused view's name in a
+  tooltip beside it — widening over the tree on Tab and narrowing on the next screen read as "a
+  jarring layout change", UX benchmark round 5) · page tree 248 px (Layer 1: the notebook switcher, the page search
+  field, views' counts, the tree with counters, the **Agenci** section at its foot) — not in Settings, whose own column of sections takes its place (round 5: "two side columns") · the work area
   (tab strip 36 px on Layer 1, the note on Ground in a rounded sheet inset 6 px from the panes, its
   text at the 680-px measure with the 44-px margin column on its left) · the inspector 300 px (Layer
   2, a segmented control Konspekt · Linki · Dzień · Graf, its content, and the day's two actions at
   its foot) · the status bar 26 px (Layer 0). Inspector and tree fold away; focus mode (F8) leaves
   only the sheet.
-- **Tablet (600–900 px, touch):** the rail with names (76 px, as the drawer's), the note, the
+- **Tablet (600–900 px, touch):** the rail with names (76 px), the note, the
   inspector as a sheet from the right edge over the note; no status bar; the pill as on the phone
   when the window is narrower than 720 px.
 - **Phone (< 600 px, touch):** the Android status bar and gesture insets always respected
@@ -421,7 +423,8 @@ a heading than below it.
   short names; no capture button — the author dropped it on 2026-12-04, quick capture is in the
   palette, the launcher's shortcuts and tiles); content scrolls under the pill
   with 88 px of room at its end. The inspector is a drawer from the right edge with a visible handle
-  (8 × 40 px at mid-height); the views' list is the drawer from the left.
+  (8 × 40 px at mid-height); the views' list is the drawer from the left, one column (Components →
+  "Drawer (phone)").
 - **Keyboard up (phone):** the pill hides, the editing toolbar docks on the keyboard, the composer
   or capture field sits on the toolbar — one bar between text and keyboard, never two.
 - **Agents:** the chat and Code mode share one thread layout: the transcript at the reading
@@ -501,6 +504,10 @@ where it applies selected, error (Crimson text + icon under the field), empty.
   ("2 hidden": a Layer 3 capsule with a hairline, Label size, ink muted, tabular figures; a click
   unfolds, "2 hidden blocks" as its tooltip and accessible name) — a ring on the bullet alone did not
   say that anything was hidden (UX benchmark round 3, `outline`), a bare "· 2" read as small (round 4).
+  Every block with children shows its chevron left of the bullet at all times, in ink faint at rest
+  (≥ 3:1 as a non-text element), ink muted while folded or under the pointer, ink on its own hover
+  with "Collapse"/"Expand" and Ctrl+. as its tooltip — on hover alone it was "undiscoverable by
+  sight" (round 5).
 - **Outline style "Linie"** (option, Settings → Wygląd → Styl konspektu: Kropki | Linie): bullets
   become 9-px rings (2 px stroke), the indent guides 3-px lines in the page's line colour (coral in
   the journal's today, `ink-faint` elsewhere, a page's colour property when it has one), a block with
@@ -517,9 +524,12 @@ where it applies selected, error (Crimson text + icon under the field), empty.
   to type over (the "Untitled" of a page just made) is on Focus Blue's tint (36 % at night, 30 % on
   paper: `Theme.titleSelection`) under ink, ≥ 4.5:1 — round 2's translucent coral read as
   "dark red on black, poor contrast", round 4's solid coral "looks like an error state".
-- **Calendar pills:** 12-px text (Label size), cut with the same ellipsis; a day whose pills all fit
-  the cell at two lines lets a long title wrap onto a second line (a short one stays one line high),
-  a fuller day keeps one line each and ends with "+N more"; in cells under 150 px the title alone
+- **Calendar pills:** 12-px text (Label size), cut with the same ellipsis; a long title wraps onto a
+  second line (a short one stays one line high) whenever the cell holds the day's pills so — all of
+  them, or two two-line pills and "+N more" under them (round 5: a day of three or four on one line
+  each was still "truncated to a few characters": fewer pills that read beat more that do not; the
+  rest are counted, and listed in the day panel); only a cell too low for two such pills keeps one
+  line each and ends with "+N more"; in cells under 150 px the title alone
   (its time in the tooltip, the accessible name and the day panel); on hover the whole title, and
   the selected day's panel lists every title in full (UX benchmark round 3: round 2's times on
   second lines beside one-line pills read as inconsistent; round 4: one-line titles "cut after 8 to
@@ -553,6 +563,31 @@ where it applies selected, error (Crimson text + icon under the field), empty.
   only ~1.1:1).
 - **Rail item:** 40-px square, icon ink faint; selected coral-tinted square with a coral icon;
   badges as crimson (overdue, review) or violet (agent waiting) dots/counts.
+- **Drawer (phone, from the left):** Layer 1 (`bgPane`), at most 340 px (88 % of the screen),
+  **one column and one scroll** — no rail beside it (UX benchmark rounds 4 and 5, j03/j07: "the
+  drawer puts a dense icon rail beside the page list", "dense, with small labels"). From the top:
+  the **notebook's row** (56 px): the notebook's mark (a 28-px avatar), its name at Body 600 in ink
+  and the switcher's chevron (`chevrons-up-down`, 16 px, ink faint) — together one button that opens
+  the notebook switcher —, New page (a 44-px icon button) at its end. Then, scrolling with the tree,
+  the **places the pill does not hold** (the views in the rail's order and groups, without the ones
+  hidden in Settings → Layout; Agenci unless the pill holds it — the old look: Code mode —; Import
+  notes; the extensions' entries): rows of **44 px** (`touchTarget`; a control's 34 with a mouse),
+  an **18-px line icon in ink faint** 16 px from the row's edge, the name 16 px after it at **Body**
+  in ink, the flashcards to study as a **trailing crimson count** (mono, Label size, Medium,
+  `dangerText`; "N to study now" in its accessible description). The current place is a selected row
+  (`bgSelected`, the name 600, the icon in ink); hover `bgHover`, pressed `bgPressed`, the keyboard's
+  focus the inset ring (Tab only, as the rail's). The groups part by a **thin inset divider** (1 px
+  `borderSubtle`, 16 px in from both sides, 8 px of room above and below); one more parts the places
+  from **"Strony"** (the section header) and the tree as on the desktop (44-px rows on touch). **The
+  foot**, outside the scroll, under the same inset divider: one row of three equal buttons, 56 px
+  tall, each a 20-px line icon over its name at Label size (Medium) in ink muted — **the sync state**
+  (its icon and a word or two: "Synced", "Syncing…" with the spinner in the icon's place, "Sync
+  failed" in crimson with `cloud-off`, "Offline", "This device"; a tap syncs now with a sync engine,
+  otherwise — or held — opens the sync center), **Theme** (sun / moon, named by what it gives in its
+  accessible name), **Settings** (selected while Settings shows: `bgSelected`, ink, 600). A place, a
+  notebook, a page or Settings closes the drawer; Theme and a sync leave it open. Agenci's drawer
+  (Code mode) keeps the rail beside its threads for now: the threads' list (`CodeSidebar`) has no
+  places of its own yet.
 - **Tabs:** 36 px, the active tab Ground-coloured joined to the sheet, the others Layer 1 with ink
   muted; a coral dot for unsaved never — saving is automatic.
 - **Nav pill (phone):** Layer 2 capsule with Float shadow; items 48 px wide, icon + name at Label size in ink muted (11 px in ink faint read as "10–11 px,
@@ -653,6 +688,18 @@ where it applies selected, error (Crimson text + icon under the field), empty.
   "today 11:28" and a dated duplicate cut the titles to "Explain the con…".)
 - **Menus and sheets:** Layer 3 (menus) / Layer 2 (sheets) with Float, rows as above; bottom sheets
   with a 28-px top radius and a grabber.
+- **Palette and switcher** (Ctrl K / Ctrl O, floating): a raised panel (`bgElevated`) over the deeper scrim
+  (`scrimModal`); rows one line high, the title at Body, its description after it at the margin size
+  (13 px, ink muted), the shortcut as key caps of the Body line's height (20 px, the letter at Label
+  size); the footer 40 px under a hairline, its words ("navigate", "open", "close", "Type to search
+  every command") at Body size in ink muted beside the same caps. Round 5 of the UX benchmark measured
+  the old 12-px words and 16-px caps at 7.3:1 and the judges still read them as "tiny and faint":
+  secondary text in the palette is a size problem, not a colour one. On a phone full screen, two-line
+  rows, no footer.
+- **Find bar:** the field across the editor, the count and ↑ ↓ ×; under it the options as labelled
+  filter chips (icon and name at Label size, outlined, filled in ink while on, a tooltip saying what
+  each does) — round 5 of the UX benchmark read the 14-px icon toggles as "tiny unlabelled glyphs"
+  with no visible on state.
 - **Toasts:** Layer 4 capsule with Float above the pill / status bar, one action at most.
 - **Empty states:** one line of what is missing, one action; no paragraphs, no illustration tiles.
 

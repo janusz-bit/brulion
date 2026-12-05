@@ -1,0 +1,24 @@
+[package]
+name = "brulion-attachments"
+description = "Brulion's attachments (src/core/attachments): what a PDF, a picture or a document says as the device's cache keeps it, the manifest, the attachments' full-text search and its filters, and the text of documents (DOCX, PPTX, XLSX, ODF, EPUB, RTF, DOC, PPT) read from untrusted bytes"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+brulion-index.workspace = true
+brulion-qt.workspace = true
+brulion-text.workspace = true
+brulion-util.workspace = true
+sha2.workspace = true
+sha1.workspace = true
+
+[dev-dependencies]
+sha2.workspace = true
+flate2.workspace = true
+proptest.workspace = true
+
+[lints]
+workspace = true

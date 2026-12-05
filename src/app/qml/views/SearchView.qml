@@ -281,6 +281,9 @@ FocusScope {
     readonly property var rendererPalette: ({
         link: Theme.link, unresolved: Theme.linkMissing, muted: Theme.fgMuted,
         codeBackground: Theme.bgSunken, highlightBackground: Theme.mark,
+        // The found words in the text's own ink on the tint, ≥ 4.5:1 in every theme (UX benchmark
+        // round 5: the excerpt's muted ink on it was 3.8:1).
+        highlightForeground: Theme.fg,
         tagFg: Theme.tagFg, tagBg: Theme.tagBg,
         dueFg: Theme.chipDueFg, dueBg: Theme.chipDueBg,
         overdueFg: Theme.chipOverdueFg, overdueBg: Theme.chipOverdueBg,

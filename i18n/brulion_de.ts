@@ -13719,9 +13719,19 @@ Auch print() deiner Erweiterungen erscheint hier.</translation>
         <translation>Diakritische Zeichen beachten</translation>
     </message>
     <message>
-        <location filename="../src/app/qml/editor/FindBar.qml" line="309"/>
+        <location filename="../src/app/qml/editor/FindBar.qml" line="319"/>
         <source>Match diacritics: ą finds only ą, not a</source>
         <translation>Diakritische Zeichen beachten: ä findet nur ä, nicht a</translation>
+    </message>
+    <message>
+        <location filename="../src/app/qml/editor/FindBar.qml" line="311"/>
+        <source>Match case: A finds only A, not a</source>
+        <translation>Groß-/Kleinschreibung beachten: A findet nur A, nicht a</translation>
+    </message>
+    <message>
+        <location filename="../src/app/qml/editor/FindBar.qml" line="327"/>
+        <source>Whole word: cat does not find catalog</source>
+        <translation>Ganzes Wort: Haus findet nicht Haustür</translation>
     </message>
     <message>
         <location filename="../src/app/qml/editor/FindBar.qml" line="316"/>
@@ -28923,6 +28933,126 @@ Auch print() deiner Erweiterungen erscheint hier.</translation>
     </message>
 </context>
 <context>
+    <name>ShellDrawerFoot</name>
+    <message>
+        <location filename="../src/app/qml/shell/ShellDrawerFoot.qml" line="28"/>
+        <source>Sync, theme and settings</source>
+        <translation>Synchronisierung, Design und Einstellungen</translation>
+    </message>
+    <message>
+        <location filename="../src/app/qml/shell/ShellDrawerFoot.qml" line="59"/>
+        <source>Sync: %1</source>
+        <translation>Synchronisierung: %1</translation>
+    </message>
+    <message>
+        <location filename="../src/app/qml/shell/ShellDrawerFoot.qml" line="60"/>
+        <source>Tap to sync now, hold for the sync center</source>
+        <translation>Tippen, um jetzt zu synchronisieren; halten für die Synchronisierungszentrale</translation>
+    </message>
+    <message>
+        <location filename="../src/app/qml/shell/ShellDrawerFoot.qml" line="73"/>
+        <source>Theme</source>
+        <translation>Design</translation>
+    </message>
+    <message>
+        <location filename="../src/app/qml/shell/ShellDrawerFoot.qml" line="74"/>
+        <source>Switch to light theme</source>
+        <translation>Zum hellen Design wechseln</translation>
+    </message>
+    <message>
+        <location filename="../src/app/qml/shell/ShellDrawerFoot.qml" line="74"/>
+        <source>Switch to dark theme</source>
+        <translation>Zum dunklen Design wechseln</translation>
+    </message>
+    <message>
+        <location filename="../src/app/qml/shell/ShellDrawerFoot.qml" line="80"/>
+        <location filename="../src/app/qml/shell/ShellDrawerFoot.qml" line="82"/>
+        <source>Settings</source>
+        <translation>Einstellungen</translation>
+    </message>
+</context>
+<context>
+    <name>ShellDrawerPlaces</name>
+    <message>
+        <location filename="../src/app/qml/shell/ShellDrawerPlaces.qml" line="27"/>
+        <source>Journals</source>
+        <translation>Journale</translation>
+    </message>
+    <message>
+        <location filename="../src/app/qml/shell/ShellDrawerPlaces.qml" line="28"/>
+        <source>Calendar</source>
+        <translation>Kalender</translation>
+    </message>
+    <message>
+        <location filename="../src/app/qml/shell/ShellDrawerPlaces.qml" line="29"/>
+        <source>Tasks</source>
+        <translation>Aufgaben</translation>
+    </message>
+    <message>
+        <location filename="../src/app/qml/shell/ShellDrawerPlaces.qml" line="30"/>
+        <source>Habits</source>
+        <translation>Gewohnheiten</translation>
+    </message>
+    <message>
+        <location filename="../src/app/qml/shell/ShellDrawerPlaces.qml" line="31"/>
+        <source>Gym</source>
+        <translation>Training</translation>
+    </message>
+    <message>
+        <location filename="../src/app/qml/shell/ShellDrawerPlaces.qml" line="32"/>
+        <source>Flashcards</source>
+        <translation>Karteikarten</translation>
+    </message>
+    <message>
+        <location filename="../src/app/qml/shell/ShellDrawerPlaces.qml" line="33"/>
+        <source>All pages</source>
+        <translation>Alle Seiten</translation>
+    </message>
+    <message>
+        <location filename="../src/app/qml/shell/ShellDrawerPlaces.qml" line="34"/>
+        <source>Tags</source>
+        <translation>Tags</translation>
+    </message>
+    <message>
+        <location filename="../src/app/qml/shell/ShellDrawerPlaces.qml" line="35"/>
+        <source>Graph</source>
+        <translation>Graph</translation>
+    </message>
+    <message>
+        <location filename="../src/app/qml/shell/ShellDrawerPlaces.qml" line="36"/>
+        <source>Search</source>
+        <translation>Suche</translation>
+    </message>
+    <message>
+        <location filename="../src/app/qml/shell/ShellDrawerPlaces.qml" line="102"/>
+        <source>Places</source>
+        <translation>Orte</translation>
+    </message>
+    <message>
+        <location filename="../src/app/qml/shell/ShellDrawerPlaces.qml" line="132"/>
+        <source>Agents</source>
+        <translation>Agenten</translation>
+    </message>
+    <message>
+        <location filename="../src/app/qml/shell/ShellDrawerPlaces.qml" line="146"/>
+        <source>Code mode</source>
+        <translation>Code-Modus</translation>
+    </message>
+    <message>
+        <location filename="../src/app/qml/shell/ShellDrawerPlaces.qml" line="156"/>
+        <source>Import notes</source>
+        <translation>Notizen importieren</translation>
+    </message>
+    <message numerus="yes">
+        <location filename="../src/app/qml/shell/ShellDrawerPlaces.qml" line="229"/>
+        <source>%n to study now</source>
+        <translation>
+            <numerusform>%n jetzt zu lernen</numerusform>
+            <numerusform>%n jetzt zu lernen</numerusform>
+        </translation>
+    </message>
+</context>
+<context>
     <name>ShellExtensionApproval</name>
     <message>
         <location filename="../src/app/qml/shell/ShellExtensionApproval.qml" line="29"/>
@@ -29788,6 +29918,19 @@ Auch print() deiner Erweiterungen erscheint hier.</translation>
         <location filename="../src/app/qml/shell/ShellNewPageDialog.qml" line="121"/>
         <source>Tip: “Projects/Kitchen” creates the page in a folder.</source>
         <translation>Tipp: „Projekte/Küche“ erstellt die Seite in einem Ordner.</translation>
+    </message>
+</context>
+<context>
+    <name>ShellNotebookMenu</name>
+    <message>
+        <location filename="../src/app/qml/shell/ShellNotebookMenu.qml" line="48"/>
+        <source>Brulion Documentation</source>
+        <translation>Brulion-Dokumentation</translation>
+    </message>
+    <message>
+        <location filename="../src/app/qml/shell/ShellNotebookMenu.qml" line="64"/>
+        <source>Open another notebook…</source>
+        <translation>Anderes Notizbuch öffnen…</translation>
     </message>
 </context>
 <context>
@@ -30942,6 +31085,11 @@ Auch print() deiner Erweiterungen erscheint hier.</translation>
 <context>
     <name>ShellSidebar</name>
     <message>
+        <location filename="../src/app/qml/shell/ShellSidebar.qml" line="550"/>
+        <source>Switch notebook</source>
+        <translation>Notizbuch wechseln</translation>
+    </message>
+    <message>
         <location filename="../src/app/qml/shell/ShellSidebar.qml" line="429"/>
         <source>Sidebar</source>
         <translation>Seitenleiste</translation>
@@ -31188,6 +31336,31 @@ Auch print() deiner Erweiterungen erscheint hier.</translation>
 </context>
 <context>
     <name>ShellSyncFooter</name>
+    <message>
+        <location filename="../src/app/qml/shell/ShellSyncFooter.qml" line="52"/>
+        <source>Synced</source>
+        <translation>Synchronisiert</translation>
+    </message>
+    <message>
+        <location filename="../src/app/qml/shell/ShellSyncFooter.qml" line="55"/>
+        <source>Offline</source>
+        <translation>Offline</translation>
+    </message>
+    <message>
+        <location filename="../src/app/qml/shell/ShellSyncFooter.qml" line="58"/>
+        <source>Syncthing</source>
+        <translation>Syncthing</translation>
+    </message>
+    <message>
+        <location filename="../src/app/qml/shell/ShellSyncFooter.qml" line="60"/>
+        <source>This browser</source>
+        <translation>Dieser Browser</translation>
+    </message>
+    <message>
+        <location filename="../src/app/qml/shell/ShellSyncFooter.qml" line="61"/>
+        <source>This device</source>
+        <translation>Dieses Gerät</translation>
+    </message>
     <message>
         <location filename="../src/app/qml/shell/ShellSyncFooter.qml" line="38"/>
         <source>Synced with Nextcloud</source>

@@ -35,7 +35,9 @@ the detailed mockups of the key screens (`design/remake/detail/`).
   Zadania | Nawyki, Fiszki (the review count as a crimson badge) | Wszystkie strony, Tagi, Graf |
   Szukaj | **Agenci** (one destination for the AI chat and Code mode; a violet dot while an agent
   works, a violet count while one waits for you) · at the foot the sync state and Ustawienia. Names
-  beside the icons on hover and on keyboard focus, as today's expanding rail.
+  beside the icons on hover, as today's expanding rail; on keyboard focus the rail stays narrow and
+  the focused view's name shows in its tooltip (round 5 of the UX benchmark: the rail widened by Tab
+  and narrow on the next screen read as two sidebars).
 * **Page tree** (248 px, Layer 1): the notebook's name and switcher, the page search field
   (Ctrl O), Favorites / Recent / Pages as today, **counters** beside folders (pages) and pages (open
   tasks, crimson when one is overdue), and at its foot **Agenci**: the running and waiting agent
@@ -77,7 +79,22 @@ below 720 px wide the phone's pill replaces the rail.
   view's composer (chat, Code mode) takes the pill's place while its thread is open.
 * **Drawers:** from the left the views and the page tree (the menu-sheet style: plain rows with a
   line icon, counters, the sync state and Ustawienia at the foot); from the right edge the
-  inspector, with its visible handle.
+  inspector, with its visible handle. **Decided after round 5 of the UX benchmark** (j03, j07: "the
+  drawer puts a dense icon rail beside the page list", "dense, with small labels"; the author's
+  taste: flat menu-sheet lists, not rails) and built (stream G1, 2026-12-05): the left drawer is
+  **one column, one scroll** — the notebook's row (mark, name, switcher chevron; New page at its
+  end), then the places the pill does not hold as 44-px rows (an 18-px line icon in ink faint, the
+  name at Body, the flashcards' count as a trailing crimson count), the groups parted by thin inset
+  dividers, then "Strony" with the tree as today, and at the foot, outside the scroll, one row of
+  three labelled line icons: the sync state, Motyw, Ustawienia (DESIGN.md "Drawer (phone)"). The
+  76-px labelled rail beside the tree is gone; the places keep their objectNames
+  (`sidebarNav_<view>`, `railAgents`, `drawerImportNotes`) and routes. Decisions taken while
+  building it: both looks share the drawer, so the old look gets it too (its bottom bar's five views
+  are the ones left out, Code mode a row of its own, `modeSwitch`); the places are the head of the
+  tree's list (ShellSidebar `inDrawer` → ShellDrawerPlaces), so the page tree's reveal and its
+  scrolling stay as they were; Agenci's drawer (Code mode) keeps the rail beside its threads until
+  CodeSidebar can list the places itself (its header's views menu, `railFolded`, does not close the
+  drawer yet).
 
 ## Screens
 
@@ -131,7 +148,10 @@ critique.md`, its P-tags).
   keyboard's way). Decided in round 3 of the UX benchmark: round 2's fix (a second line while the
   cell had room) read as inconsistent beside one-line pills ("wrap to two lines inconsistently"),
   and "10:00 Buy fre…" as a title cut to a few characters — the time gave way, the title kept its
-  room. Today coral, the
+  room. Rounds 4 and 5 turned it back for whole days: one-line titles were still "cut after 8 to 12
+  characters", so a long title takes two lines whenever the cell holds the day's pills so — all of
+  them, or two and "+N more" (fewer pills that read, the rest counted and in the day's panel;
+  DESIGN.md "Calendar pills"); a day's pills share one rule, so no day mixes the two. Today coral, the
   selected day Layer 4, week numbers in meta.
 * The week grid places events at their true length; reminders amber, alarms with the bell; an
   event's title wraps over the lines its height holds, a cut one shows in full on hover.

@@ -181,7 +181,13 @@ void SpellChecker::setIgnoredWords(const QStringList &words)
 
 bool SpellChecker::listed(const QString &word) const
 {
-    return matchesWordList(m_personal, word) || matchesWordList(m_ignored, word);
+    // The app's own name is never a misspelling (UX benchmark round 5: "Brulion's" underlined in
+    // the sample's journal), German's genitive with it.
+    static const QSet<QString> appName{u"Brulion"_s, u"Brulions"_s};
+    if (matchesWordList(m_personal, word) || matchesWordList(m_ignored, word) || matchesWordList(appName, word))
+        return true;
+    // A possessive of a listed word ("Brulion's"; typographic apostrophes are ASCII by now).
+    return word.size() > 2 && word.endsWith(u"'s"_s, Qt::CaseInsensitive) && listed(word.chopped(2));
 }
 
 bool SpellChecker::knownByBackends(const QString &word)

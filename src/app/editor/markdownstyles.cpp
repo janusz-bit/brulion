@@ -527,6 +527,7 @@ void StyleAttributes::merge(const StyleAttributes &other)
     strike = strike || other.strike;
     underline = underline || other.underline;
     monospace = monospace || other.monospace;
+    small = small || other.small;
 }
 
 QString StyleAttributes::tintColor() const
@@ -565,8 +566,11 @@ StyleAttributes styleAttributes(MarkdownStyle style)
     case MarkdownStyle::Highlight: a.background = BackgroundRole::Highlight; break;
     case MarkdownStyle::Muted:
     case MarkdownStyle::Property: a.color = ColorRole::Muted; break;
-    case MarkdownStyle::Faint:
-    case MarkdownStyle::BlockId: a.color = ColorRole::Faint; break;
+    case MarkdownStyle::Faint: a.color = ColorRole::Faint; break;
+    case MarkdownStyle::BlockId:
+        a.color = ColorRole::Faint;
+        a.small = true;
+        break;
     case MarkdownStyle::Comment:
     case MarkdownStyle::LuauComment:
         a.color = ColorRole::Faint;

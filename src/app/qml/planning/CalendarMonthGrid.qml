@@ -9,10 +9,11 @@ import Brulion
 // done entry is muted with a check, not struck out — as in Tasks —, a cancelled one struck out
 // with an x; under 150-px cells the title alone, so the title has the pill's room: the time stays
 // in the pill's accessible name, its tooltip — also for an elided title — and the day panel).
-// Every pill is 12-px text (textSm) with the same ellipsis; a day whose pills all fit at two
-// lines lets a long title wrap onto a second one (UX benchmark round 4: one-line pills were "cut
-// after 8 to 12 characters"), a fuller day keeps one line each and ends with "+N more", and the
-// day panel holds the whole titles (docs/REDESIGN.md "Calendar"). Narrow cells on touch UIs (phones,
+// Every pill is 12-px text (textSm) with the same ellipsis; a long title wraps onto a second line
+// whenever the cell holds the day's pills so — all of them, or two and "+N more" (UX benchmark
+// round 4: one-line pills were "cut after 8 to 12 characters"; round 5: a day of three or four
+// still cut "to a few characters"); only a cell too low for two such pills keeps one line each,
+// and the day panel holds the whole titles (docs/REDESIGN.md "Calendar"). Narrow cells on touch UIs (phones,
 // touch tablets: under 96 px; with a mouse only under 72 px) show a small icon in its colour per
 // kind of open entry (overdue: an alert, reminder: a bell, due: a calendar, scheduled: an
 // hourglass — none for done entries) and a short faint line under the number for a daily note. The
@@ -55,6 +56,10 @@ FocusScope {
     readonly property int pillHeight2: pillHeight + Math.ceil(Theme.textSm * 1.25)
     /// The room under a cell's number for its pills.
     readonly property real pillsRoom: cellHeight - pillsTop - 2
+    /// Two-line pills a cell holds: all of a day's (no "+N more"), and with a "+N more" line under
+    /// them (DESIGN.md "Calendar pills").
+    readonly property int maxPills2: Math.max(0, Math.floor(pillsRoom / (pillHeight2 + 2)))
+    readonly property int maxPills2More: Math.max(0, Math.floor((pillsRoom - pillHeight) / (pillHeight2 + 2)))
     // (The locale passed for real: a method call is not tracked, and a bare `void DatesHelper.locale`
     // is compiled away with the dependency.)
     readonly property list<string> weekdayNames: rotatedNames(shortNames(DatesHelper.locale), calendar.effectiveWeekStart)
@@ -274,12 +279,15 @@ FocusScope {
 
                     readonly property int column: index % 7
                     readonly property int row: Math.floor(index / 7)
-                    readonly property bool overflow: orderedItems.length > root.maxPills
-                    readonly property int shownPills: overflow ? Math.max(0, root.maxPills - 1) : orderedItems.length
-                    /// Every pill of the day may take two lines: the cell has the room for all of
-                    /// them at two lines (round 4: one-line pills "cut after 8 to 12 characters").
-                    readonly property bool twoLines: !overflow && orderedItems.length > 0
-                                                     && orderedItems.length * (root.pillHeight2 + 2) <= root.pillsRoom
+                    /// The day's pills take two lines whenever the cell holds them so — all of them,
+                    /// or two and "+N more" (round 4: one-line pills "cut after 8 to 12
+                    /// characters"; round 5: a day of three or four still "truncated to a few
+                    /// characters": fewer, readable pills, the rest counted and in the day panel).
+                    readonly property bool twoLines: orderedItems.length > 0
+                                                     && (orderedItems.length <= root.maxPills2 || root.maxPills2More >= 2)
+                    readonly property bool overflow: orderedItems.length > (twoLines ? root.maxPills2 : root.maxPills)
+                    readonly property int shownPills: !overflow ? orderedItems.length
+                                                    : twoLines ? root.maxPills2More : Math.max(0, root.maxPills - 1)
 
                     x: root.weekColumn + column * root.cellWidth
                     y: row * root.cellHeight
@@ -431,6 +439,7 @@ FocusScope {
                                 }
                             }
                             Text {
+                                objectName: "monthMore"
                                 visible: cell.overflow
                                 leftPadding: 5
                                 textFormat: Text.PlainText

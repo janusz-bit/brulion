@@ -37,6 +37,8 @@ brulion-chat = { path = "crates/brulion-chat" }
 brulion-secretdrop = { path = "crates/brulion-secretdrop" }
 brulion-webpicture = { path = "crates/brulion-webpicture" }
 brulion-qurl = { path = "crates/brulion-qurl" }
+brulion-reminders = { path = "crates/brulion-reminders" }
+brulion-attachments = { path = "crates/brulion-attachments" }
 brulion-codefiles = { path = "crates/brulion-codefiles" }
 brulion-drawing = { path = "crates/brulion-drawing" }
 brulion-qtjson = { path = "crates/brulion-qtjson" }
@@ -59,6 +61,7 @@ brulion-canvas = { path = "crates/brulion-canvas" }
 brulion-index = { path = "crates/brulion-index" }
 brulion-dataview = { path = "crates/brulion-dataview" }
 brulion-views = { path = "crates/brulion-views" }
+brulion-sync = { path = "crates/brulion-sync" }
 flate2 = "1"
 # Nayuki's QR Code generator (brulion-qr): the Rust port of the C++ in 3rdparty/qrcodegen, MIT.
 qrcodegen = "1.8"

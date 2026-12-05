@@ -169,15 +169,24 @@ Rectangle {
         function onSourceReplaceRequested(ranges: list<var>, text: string) { bar.editor.replaceInSource(ranges, text) }
     }
 
-    // A find option: an icon toggle — tinted, its icon in the link colour, while on (BIconButton's
-    // checked state) — named by its tooltip and for a screen reader (round 3 of the UX benchmark:
-    // "Aa", "ąa", "Word" read as unlabelled text toggles with no visible on/off state).
-    component OptionButton: BIconButton {
-        size: "small"
-        checkable: true
+    // A find option: a labelled filter chip (BChip, outlined; filled in ink while on) with its
+    // icon, its name and a tooltip — round 3 of the UX benchmark read "Aa", "ąa", "Word" as
+    // unlabelled text toggles, round 5 the icon toggles that replaced them as "tiny unlabelled
+    // glyphs" with no visible on state (DESIGN.md "Find bar").
+    component OptionButton: BChip {
+        id: option
+        property string toolTip
+        interactive: true
+        // (A click leaves the keyboard in the field.)
         focusPolicy: Qt.NoFocus
         Accessible.checkable: true
-        Accessible.checked: checked
+        Accessible.description: option.toolTip
+        BToolTip {
+            parent: option
+            text: option.toolTip
+            below: true
+            visible: option.hovered && !option.down && !Theme.touchUi
+        }
     }
 
     ColumnLayout {
@@ -298,24 +307,26 @@ Rectangle {
             OptionButton {
                 objectName: "findMatchCase"
                 iconName: "case-sensitive"
-                label: qsTr("Match case")
-                checked: bar.find.matchCase
-                onToggled: bar.find.matchCase = checked
+                text: qsTr("Match case")
+                toolTip: qsTr("Match case: A finds only A, not a")
+                selected: bar.find.matchCase
+                onClicked: bar.find.matchCase = !bar.find.matchCase
             }
             OptionButton {
                 objectName: "findMatchDiacritics"
                 iconName: "diacritics"
-                label: qsTr("Match diacritics")
+                text: qsTr("Match diacritics")
                 toolTip: qsTr("Match diacritics: ą finds only ą, not a")
-                checked: bar.find.matchDiacritics
-                onToggled: bar.find.matchDiacritics = checked
+                selected: bar.find.matchDiacritics
+                onClicked: bar.find.matchDiacritics = !bar.find.matchDiacritics
             }
             OptionButton {
                 objectName: "findWholeWord"
                 iconName: "whole-word"
-                label: qsTr("Whole word")
-                checked: bar.find.wholeWord
-                onToggled: bar.find.wholeWord = checked
+                text: qsTr("Whole word")
+                toolTip: qsTr("Whole word: cat does not find catalog")
+                selected: bar.find.wholeWord
+                onClicked: bar.find.wholeWord = !bar.find.wholeWord
             }
             BButton {
                 objectName: "findInNotebook"

@@ -9,7 +9,7 @@ import Brulion
 // GitHub's, with its own icon —, a Syncthing folder, this browser, this device only).
 // A line with "Sync now" when a sync engine is available, or `compact`: the status icon alone
 // (the sidebar's rail, ShellRail), its text as the tooltip (and beside it, `textShown`, while the
-// rail is expanded). Clicking it opens the sync center
+// rail is expanded). The phone drawer's foot (ShellDrawerFoot) reads its state and `shortText`. Clicking it opens the sync center
 // (the rail's button, `syncOnClick`, syncs instead; its tooltip says so).
 T.ItemDelegate {
     id: control
@@ -45,6 +45,20 @@ T.ItemDelegate {
         if (AppController.isWasm)
             return qsTr("Stored in this browser")
         return qsTr("Only on this device")
+    }
+    /// The state in a word or two, under the icon (the phone drawer's foot, ShellDrawerFoot).
+    readonly property string shortText: {
+        switch (control.syncState) {
+        case "idle": return qsTr("Synced")
+        case "syncing": return qsTr("Syncing…")
+        case "error": return qsTr("Sync failed")
+        case "offline": return qsTr("Offline")
+        }
+        if (Workspace.syncthingFolder)
+            return qsTr("Syncthing")
+        if (AppController.isWasm)
+            return qsTr("This browser")
+        return qsTr("This device")
     }
     readonly property string iconName: {
         switch (control.syncState) {

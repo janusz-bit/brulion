@@ -1,0 +1,29 @@
+[package]
+name = "brulion-sync"
+description = "Brulion's sync (src/core/sync), its pure parts: line diff and three-way merge of notes, flashcard state merge, conflict copies, WebDAV URLs and multistatus XML, the sync history file, the encrypted sync's formats, and the sync engine's planning over a transport trait"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+brulion-crypto.workspace = true
+brulion-log.workspace = true
+brulion-qt.workspace = true
+brulion-qurl.workspace = true
+brulion-qxml.workspace = true
+brulion-qtjson.workspace = true
+brulion-util.workspace = true
+brulion-vault.workspace = true
+jiff.workspace = true
+regex.workspace = true
+
+[dev-dependencies]
+flate2.workspace = true
+proptest.workspace = true
+brulion-qurl.workspace = true
+unicode-normalization.workspace = true
+
+[lints]
+workspace = true

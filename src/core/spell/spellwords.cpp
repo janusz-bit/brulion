@@ -79,7 +79,17 @@ QString prose(QStringView text, bool lineStart)
     static const QRegularExpression macroRe(u"\\{\\{.*?\\}\\}"_s);
     static const QRegularExpression timestampRe(u"<\\d{4}-\\d{2}-\\d{2}[^<>\\n]*>"_s);
     static const QRegularExpression footnoteRe(u"\\[\\^[^\\]\\s]+\\]"_s);
-    for (const QRegularExpression *re : {&htmlTagRe, &entityRe, &macroRe, &timestampRe, &footnoteRe})
+    // Keyboard shortcuts ("Ctrl+Shift+N", "Alt+↑", "Cmd++") and the key names no dictionary has
+    // ("Ctrl", "Esc", "Strg"): a shortcut named in a sentence is no misspelling.
+    static const QRegularExpression shortcutRe(
+            u"(?<![\\p{L}\\p{N}])(?:Ctrl|Control|Cmd|Command|Alt|AltGr|Shift|Meta|Super|Win|Option|Opt|Fn|Strg|Umschalt)"
+            u"(?:\\s?\\+\\s?(?:\\+|[^\\s+,;:)\\]]+))+"_s,
+            QRegularExpression::UseUnicodePropertiesOption);
+    static const QRegularExpression keyNameRe(
+            u"(?<![\\p{L}\\p{N}])(?:Ctrl|Cmd|AltGr|Esc|Strg|PgUp|PgDn|Bksp)(?![\\p{L}\\p{N}])"_s,
+            QRegularExpression::UseUnicodePropertiesOption);
+    for (const QRegularExpression *re :
+         {&htmlTagRe, &entityRe, &macroRe, &timestampRe, &footnoteRe, &shortcutRe, &keyNameRe})
         maskMatches(s, *re);
 
     if (lineStart) {

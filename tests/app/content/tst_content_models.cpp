@@ -1066,10 +1066,14 @@ private Q_SLOTS:
         QCOMPARE(hit.value(u"moreMatches"_s).toInt(), 1);
         // With a palette (the new look): rendered, the words found tinted as the find bar tints them.
         QCOMPARE(hit.value(u"excerptMarkedHtml"_s).toString(), QString());
-        model.setPalette({{u"highlightBackground"_s, u"#ffcc00"_s}, {u"link"_s, u"#2c6aa3"_s}});
+        // The words found in the text's own ink on the tint (round 5: the excerpt's muted ink on it
+        // was 3.8:1).
+        model.setPalette({{u"highlightBackground"_s, u"#ffcc00"_s},
+                          {u"highlightForeground"_s, u"#1f2430"_s},
+                          {u"link"_s, u"#2c6aa3"_s}});
         model.refreshNow();
         const QString marked = model.get(0).value(u"excerptMarkedHtml"_s).toString();
-        QVERIFY2(marked.contains(u"background-color:#ffcc00"_s) && !marked.contains(u'|'), qPrintable(marked));
+        QVERIFY2(marked.contains(u"background-color:#ffcc00;color:#1f2430"_s) && !marked.contains(u'|'), qPrintable(marked));
 
         // "+1 more in this note" unfolded (round 4): the other line, its number in the note and its
         // text rendered with the word marked; nothing for a row out of range or a limit of 0.
@@ -1079,7 +1083,8 @@ private Q_SLOTS:
         QCOMPARE(other.value(u"line"_s).toInt(), 6);
         QCOMPARE(other.value(u"excerpt"_s).toString(), u"farba do kuchni"_s);
         const QString otherHtml = other.value(u"html"_s).toString();
-        QVERIFY2(otherHtml.contains(u"background-color:#ffcc00"_s) && otherHtml.contains(u"kuchni"_s), qPrintable(otherHtml));
+        QVERIFY2(otherHtml.contains(u"background-color:#ffcc00;color:#1f2430"_s) && otherHtml.contains(u"kuchni"_s),
+                 qPrintable(otherHtml));
         QVERIFY(model.moreMatchLines(1).isEmpty());
         QVERIFY(model.moreMatchLines(-1).isEmpty());
         QVERIFY(model.moreMatchLines(0, 0).isEmpty());
