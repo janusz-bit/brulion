@@ -81,14 +81,20 @@ below 720 px wide the phone's pill replaces the rail.
   line icon, counters, the sync state and Ustawienia at the foot); from the right edge the
   inspector, with its visible handle. **Decided after round 5 of the UX benchmark** (j03, j07: "the
   drawer puts a dense icon rail beside the page list", "dense, with small labels"; the author's
-  taste: flat menu-sheet lists, not rails), not built yet: the left drawer is **one column, one
-  scroll** — the notebook's row (mark, name, switcher chevron; New page at its end), then the places
-  the pill does not hold as 44-px rows (an 18-px line icon in ink faint, the name at Body, the
-  flashcards' count as a trailing crimson count), the groups parted by thin inset dividers, then
-  "Strony" with the tree as today, and at the foot, outside the scroll, one row of three labelled
-  line icons: the sync state, Motyw, Ustawienia. The 76-px labelled rail beside the tree goes; the
-  places keep their objectNames (`sidebarNav_<view>`) and routes. Its own stream: the phone
-  self-tests drive the drawer throughout (`tst_shell_qml`).
+  taste: flat menu-sheet lists, not rails) and built (stream G1, 2026-12-05): the left drawer is
+  **one column, one scroll** — the notebook's row (mark, name, switcher chevron; New page at its
+  end), then the places the pill does not hold as 44-px rows (an 18-px line icon in ink faint, the
+  name at Body, the flashcards' count as a trailing crimson count), the groups parted by thin inset
+  dividers, then "Strony" with the tree as today, and at the foot, outside the scroll, one row of
+  three labelled line icons: the sync state, Motyw, Ustawienia (DESIGN.md "Drawer (phone)"). The
+  76-px labelled rail beside the tree is gone; the places keep their objectNames
+  (`sidebarNav_<view>`, `railAgents`, `drawerImportNotes`) and routes. Decisions taken while
+  building it: both looks share the drawer, so the old look gets it too (its bottom bar's five views
+  are the ones left out, Code mode a row of its own, `modeSwitch`); the places are the head of the
+  tree's list (ShellSidebar `inDrawer` → ShellDrawerPlaces), so the page tree's reveal and its
+  scrolling stay as they were; Agenci's drawer (Code mode) keeps the rail beside its threads until
+  CodeSidebar can list the places itself (its header's views menu, `railFolded`, does not close the
+  drawer yet).
 
 ## Screens
 

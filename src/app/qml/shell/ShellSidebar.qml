@@ -10,7 +10,10 @@ import Brulion
 // Recent by default. Favorites and Recent can be hidden (AppSettings.sidebarHidden); the sections
 // before the tree are the list's header, the ones after it its footer. The same component is the
 // left pane on wide windows (hidden with AppShell's panel button, which stays put over its header;
-// the rail stays) and, beside the rail, the drawer's content on narrow ones (`navigated()` closes it).
+// the rail stays) and the drawer's content on narrow ones (`navigated()` closes it): there
+// (`inDrawer`) one column, one scroll — the notebook's row opens the notebook switcher, the places
+// the bottom bar does not hold (ShellDrawerPlaces) lead the list, the foot (ShellDrawerFoot) has the
+// sync state, the theme and Settings (DESIGN.md "Drawer (phone)").
 //
 // The tree (FolderTreeModel): a tap on a folder opens or closes it, on a page opens it; the
 // context menu (right-click, press-and-hold, the Menu key, and on touch screens the row's "⋯"
@@ -44,6 +47,10 @@ Rectangle {
     /// Room at the header's start for something drawn over it (wide windows: AppShell's button
     /// that hides this panel); 0: none.
     property real leadingRoom: 0
+    /// The phone's drawer (AppShell): one column, one scroll — the notebook's row with its
+    /// switcher, the places the bottom bar does not hold (ShellDrawerPlaces) at the head of the
+    /// list, the tree under them, and the foot's sync, theme and Settings (ShellDrawerFoot).
+    property bool inDrawer: false
 
     signal navigated()
     signal newPageRequested(string folder)
@@ -518,17 +525,68 @@ Rectangle {
         spacing: 0
 
         // ---- The notebook's name (level with the rail's notebook button) -----------------
+        // In the drawer the notebook's row: its mark, name and the switcher's chevron, one button
+        // that opens the notebook switcher (ShellNotebookMenu) — the rail's notebook mark there.
         RowLayout {
             Layout.fillWidth: true
-            Layout.preferredHeight: Theme.touchUi ? Theme.touchTarget : Theme.controlHeight
-            Layout.leftMargin: Math.max(Theme.space3, sidebar.leadingRoom)
+            // (A layout fills its column by default: the tree's list takes the room.)
+            Layout.fillHeight: false
+            Layout.preferredHeight: sidebar.inDrawer ? (Theme.touchUi ? 56 : 48)
+                                                     : Theme.touchUi ? Theme.touchTarget : Theme.controlHeight
+            Layout.leftMargin: sidebar.inDrawer ? Theme.space1 : Math.max(Theme.space3, sidebar.leadingRoom)
             Layout.rightMargin: Theme.space1
-            Layout.topMargin: Theme.space2
+            Layout.topMargin: sidebar.inDrawer ? Theme.space1 : Theme.space2
             Layout.bottomMargin: Theme.space1
             spacing: Theme.space2
 
+            T.AbstractButton {
+                id: notebookButton
+                objectName: sidebar.inDrawer ? "notebookSwitch" : ""
+                visible: sidebar.inDrawer
+                Layout.fillWidth: true
+                Layout.preferredHeight: Theme.touchUi ? Theme.touchTarget : Theme.controlHeight
+                leftPadding: Theme.space3
+                rightPadding: Theme.space2
+                hoverEnabled: !Theme.touchUi
+                focusPolicy: Qt.TabFocus
+                Accessible.role: Accessible.ButtonMenu
+                Accessible.name: qsTr("Switch notebook")
+                Accessible.description: Workspace.name
+                onClicked: sidebar.notebookMenuNow().popup(notebookButton, 0, notebookButton.height)
+                background: Rectangle {
+                    radius: Theme.radius
+                    color: notebookButton.down ? Theme.bgPressed : notebookButton.hovered ? Theme.bgHover : "transparent"
+                    BFocusRing {
+                        visible: notebookButton.visualFocus
+                        targetRadius: Theme.radius
+                        inset: true
+                    }
+                }
+                contentItem: RowLayout {
+                    spacing: Theme.space3
+                    BAvatar {
+                        size: 28
+                        name: Workspace.name
+                        active: notebookButton.down
+                    }
+                    BText {
+                        objectName: sidebar.inDrawer ? "sidebarNotebookName" : ""
+                        Layout.fillWidth: true
+                        text: Workspace.name
+                        elide: Text.ElideRight
+                        font.weight: Theme.weightSemiBold
+                        Accessible.ignored: true
+                    }
+                    BIcon {
+                        name: "chevrons-up-down"
+                        size: Theme.iconSizeSm
+                        color: Theme.fgFaint
+                    }
+                }
+            }
             BText {
-                objectName: "sidebarNotebookName"
+                objectName: sidebar.inDrawer ? "" : "sidebarNotebookName"
+                visible: !sidebar.inDrawer
                 Layout.fillWidth: true
                 text: Workspace.name
                 variant: "label"
@@ -536,6 +594,7 @@ Rectangle {
                 Accessible.role: Accessible.Heading
             }
             BIconButton {
+                objectName: "sidebarNewPage"
                 iconName: "square-pen"
                 label: qsTr("New page")
                 shortcut: ShortcutMap.sequences["page.new"] || ""
@@ -602,6 +661,16 @@ Rectangle {
                 // revealed row still in view: it moved down with the rows) — unless the list is
                 // kept scrolled away: the rows stay where they are.
                 onHeightChanged: placeListLater.restart()
+
+                // ---- The drawer's places (one column, one scroll with the tree) ---------
+                Loader {
+                    active: sidebar.inDrawer
+                    visible: active
+                    width: parent.width
+                    sourceComponent: ShellDrawerPlaces {
+                        onNavigated: sidebar.navigated()
+                    }
+                }
 
                 // ---- The sections before the tree --------------------------------------
                 Repeater {
@@ -897,6 +966,18 @@ Rectangle {
                         }
                     }
                 }
+            }
+        }
+
+        // ---- The drawer's foot: sync, theme, Settings (outside the scroll) ---------------
+        Loader {
+            id: drawerFoot
+            active: sidebar.inDrawer
+            visible: active
+            Layout.fillWidth: true
+            Layout.preferredHeight: drawerFoot.item ? (drawerFoot.item as Item).implicitHeight : 0
+            sourceComponent: ShellDrawerFoot {
+                onNavigated: sidebar.navigated()
             }
         }
 
@@ -1261,6 +1342,21 @@ Rectangle {
     // The "Pages" header's "+": new page or folder at the root, and how the tree shows.
     // (Made the first time it opens.)
     property BMenu pagesMenuPopup: null
+    // The notebook switcher of the drawer's notebook row (made the first time it opens:
+    // docs/PERFORMANCE.md "L10").
+    property BMenu notebookMenuPopup: null
+    function notebookMenuNow(): BMenu {
+        if (!sidebar.notebookMenuPopup)
+            sidebar.notebookMenuPopup = notebookMenuComponent.createObject(sidebar) as BMenu
+        return sidebar.notebookMenuPopup
+    }
+    Component {
+        id: notebookMenuComponent
+        ShellNotebookMenu {
+            onNavigated: sidebar.navigated()
+        }
+    }
+
     function pagesMenuNow(): BMenu {
         if (!sidebar.pagesMenuPopup)
             sidebar.pagesMenuPopup = pagesMenuComponent.createObject(sidebar) as BMenu

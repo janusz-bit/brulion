@@ -226,7 +226,7 @@ components — no Material/Fusion look, so all targets look identical.
   1-px hairline between them: the split handle's (`BSplitHandle`, which also highlights on hover
   and while dragging); the sidebar and the side panel draw no edge of their own there (the drawer
   keeps its edge), the rail its own line.
-  * Rail (`ShellRail`, also the drawer's left column on phones; on the graphite background the
+  * Rail (`ShellRail`, on phones only in Code mode's drawer, beside the threads; on the graphite background the
     darkest layer, without its edge line): at the top the notebook — its round mark (`BAvatar`, a
     rounded square under the pointer); a click opens the **Switch notebook** menu (the recent notebooks
     — the current one checked, one click switches — then "Brulion Documentation" and "Open another
@@ -237,8 +237,8 @@ components — no Material/Fusion look, so all targets look identical.
     Habits, Gym, Flashcards | All pages, Tags, Graph | Search | the extensions' entries. The
     selected one has the accent's tint and icon colour and a pill at the rail's edge (`railPill`,
     as Discord's servers; a short pill under the pointer). The entries hidden in Settings →
-    Appearance → Layout are left out (no line for an empty group); in the drawer also Import notes;
-    they scroll when the window is too low. **Names:** on the desktop, with Settings → Appearance →
+    Appearance → Layout are left out (no line for an empty group); in Code mode's drawer also Import
+    notes; they scroll when the window is too low. **Names:** on the desktop, with Settings → Appearance →
     Layout → "Names beside the views' icons" (`AppSettings.railExpands`, `ui/rail/expands`, on by
     default; not on touch screens), the rail widens to 216 px over the page panel — or to the page
     panel's whole width when it is wider (`ShellRail.coverWidth`: a strip of the panel left beside
@@ -253,8 +253,8 @@ components — no Material/Fusion look, so all targets look identical.
     (Tab) does not — the rail stays narrow and the focused view shows its name and keys in its
     tooltip to the right (UX benchmark round 5, `keyboard`: widened over the tree on Tab, narrow on
     the next screen, it read as "a jarring layout change"; the shell self-test checks it). Off, the
-    names and shortcuts are tooltips to the right. In the
-    drawer, where a phone has no tooltips, each view has its short name under the icon —
+    names and shortcuts are tooltips to the right. In
+    Code mode's drawer, where a phone has no tooltips, each view has its short name under the icon —
     Journal, Calendar, Tasks, …, Pages, Import, Settings —, the rail 76 px wide, as Material 3's
     navigation rail. At the bottom the sync status (`ShellSyncFooter` with `compact`: the icon,
     its text in the tooltip, beside it with `textShown`; a click syncs now when there is a sync
@@ -308,12 +308,29 @@ components — no Material/Fusion look, so all targets look identical.
     header's chips hide while the open properties panel shows them); closing the panel, pinning a
     page there or folding the section brings it back at once. Narrow windows reach the same panel
     in a drawer from the right edge and always show the section.
-* **Narrow (< 900 px, phones):** the rail and the sidebar become a `Drawer` (the top bar's ☰
+* **Narrow (< 900 px, phones):** the sidebar becomes a `Drawer` (the top bar's ☰
   or a swipe to the right from the left edge; a swipe to the left on
-  the drawer or the scrim closes it). Its content is made 0.6 s after the notebook is ready, or
+  the drawer or the scrim closes it). **One column, one scroll** (DESIGN.md "Drawer (phone)"; UX
+  benchmark round 5: "a dense icon rail beside the page list"): `ShellSidebar` with `inDrawer` —
+  the notebook's row (its mark, name and the switcher's chevron: one button, `notebookSwitch`, that
+  opens the notebook switcher `ShellNotebookMenu`, the rail's menu; New page at its end), then at
+  the head of the tree's list `ShellDrawerPlaces` (`drawerPlaces`): the places the bottom bar does
+  not hold — the views in the rail's order and groups (the new look's pill: `navPillTabs`; the old
+  look's bar: `bottomNavTabs`; the ones hidden in Settings → Appearance → Layout left out), then
+  Agents (`railAgents`, the new look, unless the pill holds it) or Code mode (`modeSwitch`, the old
+  look), Import notes (`drawerImportNotes`), then the extensions' entries (`sidebarNav_ext_<id>`) —
+  as 44-px rows (an 18-px line icon in ink faint, the name at Body, the flashcards to study as a
+  trailing crimson count; the current place selected), the groups parted by thin inset dividers
+  (`drawerPlacesDivider`); then the sections and "Pages" with the tree as on the desktop; at the
+  foot, outside the scroll, `ShellDrawerFoot` (`drawerFoot`): the sync state (`drawerSync`: its
+  icon and a word or two, `ShellSyncFooter.shortText`; a tap syncs now with a sync engine,
+  otherwise — or held — the sync center), Theme (`drawerTheme`, light ⇄ dark) and Settings
+  (`drawerSettings`), each an icon over its name. A place, a notebook, a page or Settings closes the
+  drawer; Theme and a sync leave it open. The views keep their objectNames (`sidebarNav_<view>`) and
+  routes. Code mode's drawer is the rail beside the threads (`CodeSidebar`). Its content is made 0.6 s after the notebook is ready, or
   when the drawer first opens (a swipe included), not before the first frame (`AppShell._drawerMade`). The drawer is edge to edge: its `bgSunken` runs under the status and
   navigation bars, and the sidebar's own insets (`topInset` = the SafeArea's top,
-  `bottomInset` = `AppShell.navigationBar`) keep the notebook button, the notebook row and the sync status clear of
+  `bottomInset` = `AppShell.navigationBar`) keep the notebook row and the foot clear of
   them — counted once: the Basic style pads a Drawer by the SafeArea margins itself, so the
   shell sets its top and bottom padding to 0 (on Android the doubled bars cost about 190 px of
   the tree). On touch UIs the swipe starts in a 24 px strip (`drawer.dragMargin`) that
@@ -1311,8 +1328,8 @@ have those names. Where each slot shows:
   hand, a focus ring inside it, Tab and Space; a click keeps the focus where it was, as the top bar's),
   one that does not a plain text; a tooltip that says
   more than the label on hover.
-* `sidebar` — `ShellRail.qml`: rail buttons after the app's own entries (`sidebarNav_ext_<id>`), so
-  on phones in the drawer's rail too; one that opens a view is selected while that view shows; a tap
+* `sidebar` — `ShellRail.qml`: rail buttons after the app's own entries (`sidebarNav_ext_<id>`); on
+  phones the drawer's rows after its places (`ShellDrawerPlaces.qml`, the same objectNames); one that opens a view is selected while that view shows; a tap
   in the drawer closes it.
 * `pageMenu` — the top bar's More while a page shows (after "Open in another app", before the
   trash) and the page header's ⋯ (`PageView.qml`, its own section before encryption):
