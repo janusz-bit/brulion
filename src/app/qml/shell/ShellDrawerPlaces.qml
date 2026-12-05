@@ -43,8 +43,10 @@ Column {
                                        ? Workspace.extensions.contributionsKey("sidebar", Workspace.extensions.appRevision) : ""
     /// Agents has a row: the new look's, unless the pill holds it (the old look: Code mode's row).
     readonly property bool agentsShown: !Theme.newLook || places.pillViews.indexOf("code") < 0
-    /// The row's height: the touch target (44 px) on touch screens, a control's with a mouse.
-    readonly property int rowHeight: Theme.touchUi ? Theme.touchTarget : Theme.controlHeight
+    /// The row's height: 52 px on touch screens (the touch target and 8 px of air: at 44 px the
+    /// drawer read as "dense", UX benchmark round 7, `phone`; Material's drawer rows are 56), a
+    /// control's with a mouse.
+    readonly property int rowHeight: Theme.touchUi ? Theme.touchTarget + Theme.space2 : Theme.controlHeight
     /// The room from the drawer's edge to a row's icon and from the icon to the name.
     readonly property int inset: Theme.space4
 
@@ -194,14 +196,17 @@ Column {
     /// A thin divider between groups, inset from both sides (DESIGN.md: rows of the menu-sheet
     /// style, no cards).
     component Divider: Item {
+        id: divider
         property bool shown: false
         objectName: "drawerPlacesDivider"
         width: places.width
-        height: shown ? 2 * Theme.space2 + 1 : 0
+        // (12 px of room above and below on touch screens, 8 with a mouse.)
+        readonly property int room: Theme.touchUi ? Theme.space3 : Theme.space2
+        height: shown ? 2 * room + 1 : 0
         visible: shown
         Rectangle {
             x: places.inset
-            y: Theme.space2
+            y: divider.room
             width: parent.width - 2 * places.inset
             height: 1
             color: Theme.borderSubtle

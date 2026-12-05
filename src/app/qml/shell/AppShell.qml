@@ -904,7 +904,7 @@ FocusScope {
         // Focus while open (Drawer's default, stated because the keys rely on it): Escape / the
         // Android back key close the drawer instead of acting underneath it.
         focus: true
-        Overlay.modal: Rectangle { color: Theme.scrim }
+        Overlay.modal: Rectangle { objectName: "drawerScrim"; color: Theme.scrimDrawer }
         background: Rectangle { color: Theme.bgPane }
         // Edge to edge: the system bars are counted once, by the sidebar's own insets (topInset,
         // bottomInset below), its bgSunken under the status and navigation bars. The Basic

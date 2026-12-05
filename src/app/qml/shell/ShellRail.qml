@@ -498,8 +498,12 @@ Item {
         readonly property bool keyboardTip: visualFocus && !hovered
         toolTipBeside: !keyboardTip
         toolTipBelow: keyboardTip
+        // (At Label size with a little less room beside it: at 12 px with 6 px it still met the
+        // sidebar's edge, round 7, `keyboard` — j06 —; 11 px with 4 px keeps a name like
+        // "Calendar" short of the page panel's titles.)
         toolTipEdge: keyboardTip ? 1 : 6
-        toolTipPadding: keyboardTip ? 6 : 8
+        toolTipPadding: keyboardTip ? 4 : 8
+        toolTipTextSize: keyboardTip ? Theme.textXs : Theme.textSm
         // (Its keys would widen it over the titles: the name alone there.)
         toolTipKeys: !keyboardTip
         // (Expandable: the name shows beside the icon instead while widened; the keyboard's focus,
@@ -578,14 +582,39 @@ Item {
             color: Theme.fg
             Behavior on height { NumberAnimation { duration: Theme.durationFast; easing.type: Theme.easing } }
         }
+        // The count on the icon's top-right corner, a ring of the rail's colour parting it from
+        // the icon (Discord's unread count): over the icon it hid it (UX benchmark round 7,
+        // `open-edit`, `daily`: "the 10-badge overlaps the icon it belongs to"). Beside the name
+        // while the rail shows the names.
         BBadge {
+            id: railBadge
             objectName: "railBadge"
+            /// The icon's box in the button (as contentItem's BIcon places it).
+            readonly property real iconLeft: Math.round((rail.buttonSize - Theme.iconSize) / 2)
+            readonly property real iconTop: Math.round((button.height - Theme.iconSize) / 2)
+            /// The room right of the button inside the rail's column.
+            readonly property real sideRoom: rail.labelled ? Math.round((rail.collapsedWidth - button.width) / 2) : rail.sidePadding
             visible: button.badge > 0
-            x: rail.namesShown ? button.width - width - Theme.space2 : button.width - width + 2
-            y: rail.namesShown ? Math.round((button.height - height) / 2) : 1
+            implicitHeight: rail.namesShown ? (Theme.touchUi ? 20 : 18) : (Theme.touchUi ? 18 : 16)
+            implicitWidth: Math.max(implicitHeight, labelWidth + (rail.namesShown ? 12 : 8))
+            x: rail.namesShown ? button.width - width - Theme.space2
+                               : Math.min(iconLeft + Theme.iconSize - 5, button.width + sideRoom - width - ring.border.width)
+            y: rail.namesShown ? Math.round((button.height - height) / 2) : iconTop + 5 - height
             count: button.badge
             variant: "accent"
             Accessible.ignored: true
+            Rectangle {
+                id: ring
+                objectName: "railBadgeRing"
+                visible: !rail.namesShown
+                z: -1
+                anchors.fill: parent
+                anchors.margins: -border.width
+                radius: height / 2
+                color: "transparent"
+                border.width: 2
+                border.color: surface.color
+            }
         }
         Accessible.description: button.badge > 0 ? qsTr("%n to study now", "", button.badge) : ""
         // The short name (the drawer): a tap on it is a tap on the button.

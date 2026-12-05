@@ -9,8 +9,9 @@ import Brulion
 //   BListItem { iconName: "file-text"; text: page.title; subtitle: page.folder
 //               trailing: BKbd { sequence: "Ctrl+1" } }
 //
-// iconName "theme:light" / "theme:dark" / "theme:system": a miniature of the page in that theme
-//              (BThemePreview) in the icon's place — the command palette's theme commands
+// iconName "theme:light" / "theme:dark" / "theme:system": the theme's line icon (sun, moon,
+//              monitor) — the command palette's theme commands, whose floating palette previews
+//              the pages under its list (BPalette)
 // iconEmoji:   an emoji in the icon's place instead of iconName (a page's icon, docs/UI.md "Page
 //              icon and cover"; plain text)
 // text:        the title (also the accessible name)
@@ -99,26 +100,16 @@ T.ItemDelegate {
             y: Math.round(parent.height / 2) - Math.round(height / 2)
             readonly property string themePreview: Js.startsWith(control.iconName, "theme:")
                                                    ? Js.sliceFrom(control.iconName, 6) : ""
-            name: control.iconEmoji !== "" || themePreview !== "" ? "" : control.iconName
-            collapseWhenEmpty: control.iconEmoji === "" && themePreview === ""
+            // A theme command: its line icon in the icon column, as every other row's (UX
+            // benchmark round 7, `palette`: the page's miniature read as "a plain white rectangle
+            // as its icon, off the icon column"; the floating palette shows the pages under its
+            // list instead).
+            name: control.iconEmoji !== "" ? ""
+                  : themePreview === "light" ? "sun" : themePreview === "dark" ? "moon"
+                  : themePreview === "system" ? "monitor" : control.iconName
+            collapseWhenEmpty: control.iconEmoji === ""
             size: Theme.iconSize
             color: control.iconColor
-            // The theme a command gives, as a miniature of the page (made only for those rows).
-            Loader {
-                x: Math.round(parent.width / 2) - Math.round(width / 2)
-                y: Math.round(parent.height / 2) - Math.round(height / 2)
-                active: icon.themePreview !== ""
-                sourceComponent: BThemePreview {
-                    objectName: "listItemThemePreview"
-                    // Wider than the icon's place (UX benchmark round 6: "the miniature is
-                    // small"), centred on it: the row's left padding takes the overhang.
-                    width: Theme.iconSize + 10
-                    height: Theme.iconSize
-                    radius: 4
-                    detail: false
-                    mode: icon.themePreview
-                }
-            }
             // A page's emoji (made only where there is one).
             Loader {
                 x: Math.round(parent.width / 2) - Math.round(width / 2)

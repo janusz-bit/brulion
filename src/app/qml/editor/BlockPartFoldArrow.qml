@@ -22,8 +22,11 @@ Item {
         anchors.centerIn: parent
         // (In the arrow column's middle: the target reaches further left than the column.)
         anchors.horizontalCenterOffset: (foldArrow.width - foldArrow.block.editor.arrowColumn) / 2
-        name: "chevron-right"
-        size: Theme.iconSizeSm
+        // A 2-px stroke at 16 px (a Lucide chevron drawn at stroke 3): the 14-px icon's 1.2-px
+        // line read as missing at rest though drawn (UX benchmark round 7, `outline`: three
+        // judges "appears only on hover", measured `#838389` at its peak).
+        name: "chevron-right-bold"
+        size: Math.min(Theme.iconSize, foldArrow.block.editor.arrowColumn)
         color: arrowHover.hovered || foldArrow.block.collapsed || foldArrow.block.hovered ? Theme.fg : Theme.fgMuted
         rotation: foldArrow.block.collapsed ? 0 : 90
         Behavior on rotation { NumberAnimation { duration: Theme.durationFast; easing.type: Theme.easing } }

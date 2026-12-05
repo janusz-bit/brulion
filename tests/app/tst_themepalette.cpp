@@ -772,6 +772,12 @@ void TestThemePalette::newLookTokensReadable()
         QVERIFY2(contrast(fg, found) >= 4.5, qPrintable(describe("fg on mark", fg, found)));
         QVERIFY2(contrast(fg, over(rgb(u"#f2b33d"_s), dark ? 0.30 : 0.38, tokenOver(t, "bgSelected", bg))) >= 4.5,
                  "fg on mark on a selected row");
+        // The find bar's current match (Theme.markStrong: the amber at 44 % / 90 %) in ink, and
+        // told apart from the other matches' mark (UX benchmark round 7, `search`: the current
+        // hit in the selection's blue was "easy to miss").
+        const Rgb current = over(rgb(u"#f2b33d"_s), dark ? 0.44 : 0.90, bg);
+        QVERIFY2(contrast(fg, current) >= 4.5, qPrintable(describe("fg on markStrong", fg, current)));
+        QVERIFY2(contrast(current, found) >= 1.3, qPrintable(describe("markStrong against mark", current, found)));
         const Rgb agent = rgb(m.value(u"agent"_s).toString());
         const Rgb agentTint = tokenOver(m, "agentBg", bg);
         QVERIFY2(contrast(agent, agentTint) >= 4.5, qPrintable(describe("agent on agentBg", agent, agentTint)));

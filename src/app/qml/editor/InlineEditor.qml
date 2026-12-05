@@ -122,7 +122,10 @@ TextEdit {
     // editing ends deselect it, onActiveChanged).
     persistentSelection: active
     color: Theme.fg
-    selectionColor: Theme.selection
+    // While the find bar finds, the selection is its current match: the strong amber of the
+    // matches' tint (Theme.markStrong), not the selection's blue (UX benchmark round 7, `search`).
+    selectionColor: edit.editor && edit.editor.find !== null && edit.editor.find.appliedQuery !== ""
+                    ? edit.editor.findCurrentColor : Theme.selection
     selectedTextColor: Theme.selectionFg
     Accessible.role: Accessible.EditableText
     Accessible.name: qsTr("Block text")

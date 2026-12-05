@@ -992,15 +992,17 @@ ApplicationWindow {
                   "the first page first and highlighted, Create page last: " + popup.currentIndex + " "
                   + Js.stringify(window.suggestionModel().get(0)))
         }
-        // Its place: under the caret while that stays within its editor (a journal day), above
-        // the caret when under it would cross the editor's end (the next day's divider and
-        // heading: UX benchmark round 6), under it again when there is no room above.
+        // Its place: under the caret whenever the window has room below it — at a journal day's
+        // end too, over the next day's divider and heading (UX benchmark round 7: flipped, it hid
+        // the lines being read) —, above the caret only at the visible part's bottom, under it
+        // again when there is no room above either.
         if (window.at()) {
             const popup = editor.suggestions as SuggestionPopup
-            check(popup.placeY(100, 10, 80, 400, 600) === 100, "the list goes under the caret when it fits in its editor")
-            check(popup.placeY(300, 210, 80, 340, 600) === 210, "above the caret when under it would cross its editor's end")
-            check(popup.placeY(60, -24, 80, 100, 600) === 60, "under the caret when there is no room above")
-            check(popup.placeY(560, 470, 80, 600, 600) === 470, "above the caret at the visible part's bottom")
+            check(popup.placeY(100, 10, 80, 600) === 100, "the list goes under the caret when the window has room")
+            check(popup.placeY(300, 210, 80, 600) === 300, "under the caret past its editor's end (a journal day's last block)")
+            check(popup.placeY(560, 470, 80, 600) === 470, "above the caret at the visible part's bottom")
+            check(popup.placeY(60, -24, 80, 100) === Math.max(Theme.space1, 100 - 80 - Theme.space1),
+                  "inside the visible part when it fits neither way: " + popup.placeY(60, -24, 80, 100))
         }
         if (window.at()) { key(Qt.Key_Up, Qt.NoModifier) }
         if (window.at()) check((editor.suggestions as SuggestionPopup).currentIndex === window.suggestionModel().count - 1,

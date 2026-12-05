@@ -53,6 +53,7 @@ Item {
     readonly property bool findDiacritics: find !== null && find.matchDiacritics
     readonly property bool findWord: find !== null && find.wholeWord
     readonly property string findColor: block && block.editor ? block.editor.findHitColor.toString() : ""
+    readonly property string findCurrentColor: block && block.editor ? block.editor.findCurrentColor.toString() : ""
     readonly property list<string> header: root.block.rowData.tableData.header
     readonly property list<string> aligns: root.block.rowData.tableData.aligns
     readonly property list<var> rows: root.block.rowData.tableData.rows
@@ -771,7 +772,8 @@ Item {
                             /// matches tinted as in a block's text (BlockText.findHtml).
                             readonly property string shownHtml: root.findQuery !== ""
                                 ? TextHelper.findHighlightedHtml(cellRecord.map.html, root.findQuery, root.findCase,
-                                                                 root.findDiacritics, root.findWord, root.findColor)
+                                                                 root.findDiacritics, root.findWord,
+                                                                 cell.findHit ? root.findCurrentColor : root.findColor)
                                 : cellRecord.map.html
                             /// The find bar's match on show is in this cell (BlockEditor.findCell…).
                             readonly property bool findHit: root.block.editor.findCellBlock === root.blockIndex
@@ -823,9 +825,9 @@ Item {
                                 anchors.fill: parent
                                 anchors.margins: 1
                                 radius: 2
-                                color: root.block.editor.findHitColor
+                                color: "transparent"
                                 border.width: 2
-                                border.color: Theme.focusRing
+                                border.color: Theme.markEdge
                             }
                             // The selected cells (a rectangle), the cursor cell outlined.
                             Rectangle {

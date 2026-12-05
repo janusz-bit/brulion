@@ -446,6 +446,73 @@ private Q_SLOTS:
         QCOMPARE(m.upcomingEntries(u"2026-10-18"_s, 5).size(), 0);
     }
 
+    // The month's week rows: a busy week grows over the empty ones (UX benchmark round 7,
+    // `tasks`: pills cut and behind "+3 more" beside empty weeks).
+    void weekLoadsPerRow()
+    {
+        auto index = makeIndex({
+                {u"Dom.md"_s, u"- [ ] Kupić farbę 📅 2026-10-05\n- [ ] Zadzwonić do ekipy 📅 2026-10-05\n"
+                              u"- [ ] Żółta ściana 📅 2026-10-06\n- [ ] Odebrać półkę 📅 2026-10-21\n"_s},
+        });
+        CalendarModel m;
+        m.setToday(u"2026-10-15"_s);
+        m.setAnchorDate(u"2026-10-15"_s);
+        m.setVaultIndex(index.get());
+        // October 2026 from Monday the 28th of September: the 5th in row 1, the 21st in row 3.
+        QCOMPARE(m.weekLoads(), (QList<int>{0, 2, 0, 1, 0, 0}));
+        // The keyboard's tooltip on a day: its entries whole, one a line.
+        const QVariantList fifth = m.data(m.index(m.rowForDate(u"2026-10-05"_s)), CalendarModel::OrderedItemsRole).toList();
+        QCOMPARE(m.entryLines(fifth, u"zrobione"_s, u"odwołane"_s), u"Kupić farbę\nZadzwonić do ekipy"_s);
+        QCOMPARE(m.entryLines({QVariantMap{{u"time"_s, u"09:30"_s}, {u"title"_s, u"Żółw"_s}, {u"closed"_s, true},
+                                           {u"status"_s, u"cancelled"_s}}},
+                              u"zrobione"_s, u"odwołane"_s),
+                 u"09:30, Żółw, odwołane"_s);
+        m.setMode(u"week"_s);
+        QVERIFY(m.weekLoads().isEmpty());
+    }
+
+    void monthRowHeights_data()
+    {
+        QTest::addColumn<QList<int>>("loads");
+        QTest::addColumn<qreal>("total");
+        QTest::addColumn<QList<qreal>>("heights");
+        // (minRow 56, header 36, 35 per entry.)
+        QTest::newRow("all fit an equal row") << QList<int>{0, 1, 2, 0, 1, 0} << 744.0
+                                              << QList<qreal>{124, 124, 124, 124, 124, 124};
+        QTest::newRow("two busy weeks grow over the empty ones")
+                << QList<int>{5, 4, 1, 0, 0, 1} << 744.0 << QList<qreal>{228, 193, 88, 73, 73, 89};
+        QTest::newRow("busy weeks share what the empty ones leave")
+                << QList<int>{9, 9, 0, 0, 0, 0} << 600.0 << QList<qreal>{188, 188, 56, 56, 56, 56};
+        QTest::newRow("every week busy: equal") << QList<int>{9, 9, 9, 9, 9, 9} << 600.0
+                                                << QList<qreal>{100, 100, 100, 100, 100, 100};
+        QTest::newRow("no weeks") << QList<int>{} << 600.0 << QList<qreal>{};
+        QTest::newRow("no room") << QList<int>{1, 2} << 0.0 << QList<qreal>{};
+    }
+    void monthRowHeights()
+    {
+        QFETCH(QList<int>, loads);
+        QFETCH(qreal, total);
+        QFETCH(QList<qreal>, heights);
+        const QList<qreal> got = CalendarModel::rowHeightsFor(loads, total, 56, 36, 35);
+        QCOMPARE(got.size(), total > 0 ? loads.size() : 0);
+        qreal sum = 0;
+        for (const qreal h : got) {
+            QCOMPARE(h, std::round(h));
+            sum += h;
+        }
+        if (!got.isEmpty())
+            QCOMPARE(sum, total);
+        if (!heights.isEmpty())
+            QCOMPARE(got, heights);
+        // Max-min fair: a week that needs less than its share gets what it needs (at least the
+        // smallest row); the busier ones share the rest, none under the smallest row.
+        for (qsizetype i = 0; i < got.size(); ++i) {
+            const qreal need = std::max<qreal>(56, 36 + 35 * loads.at(i));
+            QVERIFY2(got.at(i) >= std::min(need, total / qreal(got.size())) - 1,
+                     qPrintable(u"row %1: %2 px for a need of %3"_s.arg(i).arg(got.at(i)).arg(need)));
+        }
+    }
+
     void agendaMode()
     {
         auto index = makeIndex({

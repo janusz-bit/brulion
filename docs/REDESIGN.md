@@ -12,7 +12,8 @@ the detailed mockups of the key screens (`design/remake/detail/`).
 
 ## The setting and the order of work
 
-* **"Nowy wygląd" / "New look" / "Neues Aussehen"** (Settings → Appearance, the first row;
+* **"Nowy wygląd" / "New look" / "Neues Aussehen"** (Settings → Appearance, near the end, after Reduce motion — Theme and Text size lead: UX
+  benchmark round 7, `settings`, the switch first was "internal jargon a user does not need first";
   `AppSettings.newLook`, key `ui/newLook`, this device's, off by default; `--new-look` for one run,
   as `--atrament-views`): on, `ThemePalette` gives the looks `nocny2` (dark) and `papier2` (light)
   and the backgrounds' rows hide, `Theme` the new roles, the editor's default font is serif, the

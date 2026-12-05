@@ -855,7 +855,11 @@ FocusScope {
     /// The note's find bar while it is open here: rendered blocks and inline editors tint its matches.
     final property NoteFind find: null
     // (final, not readonly: the find bar and the inline editors look it up through `editor`.)
-    final property color findHitColor: Theme.link.alpha(0.28)
+    // The search results' amber hit tint (Theme.mark), the current match stronger (markStrong:
+    // the edited block's selection while the bar finds, the table's cell) — UX benchmark round 7,
+    // `search`: in the selection's blue "a thin outline plus a low-contrast blue tint".
+    final property color findHitColor: Theme.mark
+    final property color findCurrentColor: Theme.markStrong
     /// The block going to a match does not take the keyboard from the bar (until it is tapped).
     property bool findKeepsKeyboard: false
     /// The match [findSelectionFrom, findSelectionTo) its block `findSelectionRow` is to select when

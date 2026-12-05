@@ -2074,13 +2074,15 @@ void checkDrawerColumn(QQuickWindow *window, AppController *app, QObject *drawer
     QQuickItem *row = place.isEmpty() ? nullptr : named(u"sidebarNav_"_s + place);
     check(row != nullptr, qPrintable(u"a view the bottom bar does not hold is a row of the drawer: "_s + place));
     if (row) {
-        const int rowHeight = theme->property(touch ? "touchTarget" : "controlHeight").toInt();
+        // (Touch: the touch target and 8 px of air — UX benchmark round 7: at 44 px "a dense drawer".)
+        const int rowHeight = touch ? theme->property("touchTarget").toInt() + theme->property("space2").toInt()
+                                    : theme->property("controlHeight").toInt();
         QQuickItem *name = findShownNamed(row, u"drawerPlaceName"_s);
         const int pixelSize = name ? name->property("font").value<QFont>().pixelSize() : 0;
         if (qAbs(row->height() - rowHeight) > 0.5 || pixelSize != theme->property("textBase").toInt())
             std::fprintf(stderr, "selftest: the drawer's row %s: %.1f px high, its name %d px\n", qPrintable(place),
                          row->height(), pixelSize);
-        check(qAbs(row->height() - rowHeight) < 0.5, "a place's row is the touch target's height (44 px)");
+        check(qAbs(row->height() - rowHeight) < 0.5, "a place's row is 52 px on touch (a control's with a mouse)");
         check(name && pixelSize == theme->property("textBase").toInt() && !name->property("text").toString().isEmpty(),
               "a place's name is at Body size");
         check(row->width() >= list->width() - 16, "a place's row spans the drawer's column");
@@ -2090,6 +2092,18 @@ void checkDrawerColumn(QQuickWindow *window, AppController *app, QObject *drawer
     }
     check(findShown(places, [](QQuickItem *item) { return item->objectName() == u"drawerPlacesDivider" && item->height() > 0; }),
           "thin dividers part the drawer's groups");
+    // Behind it the drawer's own deeper scrim (UX benchmark round 7: "the drawer opens over
+    // content that still peeks through").
+    {
+        const QColor deep = theme->property("scrimDrawer").value<QColor>();
+        QQuickItem *scrim = nullptr;
+        check(waitFor([&] {
+                  scrim = findShownNamed(window->contentItem(), u"drawerScrim"_s);
+                  return scrim && scrim->property("color").value<QColor>() == deep
+                         && deep.alphaF() > theme->property("scrim").value<QColor>().alphaF();
+              }),
+              "the drawer dims the page with its own deeper scrim");
+    }
     // The flashcards to study: a crimson count at the row's end.
     if (QQuickItem *cards = named(u"sidebarNav_flashcards"_s); cards && cards->property("count").toInt() > 0) {
         QQuickItem *count = findShownNamed(cards, u"drawerPlaceCount"_s);
@@ -2112,7 +2126,8 @@ void checkDrawerColumn(QQuickWindow *window, AppController *app, QObject *drawer
     }
 
     // One scroll: at the list's end the places have gone up with the tree.
-    if (list->property("contentHeight").toReal() > list->height() + 60) {
+    // (Where the tree is long enough to take the places out of view.)
+    if (list->property("contentHeight").toReal() > list->height() + places->height() + 1) {
         QMetaObject::invokeMethod(list, "positionViewAtEnd");
         check(waitFor([&] {
                   return places->mapToScene(QPointF(0, places->height())).y() <= list->mapToScene(QPointF(0, 0)).y() + 1;
@@ -6264,9 +6279,12 @@ void checkFindAndReplace(QQuickWindow *window, AppController *app, const Check &
               QQuickItem *arrow = named(u"foldArrow"_s);
               QQuickItem *icon = named(u"foldArrowIcon"_s);
               return arrow && icon && arrow->opacity() == 1.0 && themeObject
-                     && icon->property("color").value<QColor>() == themeObject->property("fgMuted").value<QColor>();
+                     && icon->property("color").value<QColor>() == themeObject->property("fgMuted").value<QColor>()
+                     // A 2-px stroke at 16 px (round 7: the 1.2-px chevron read as "only on hover").
+                     && icon->property("name").toString() == u"chevron-right-bold"
+                     && icon->property("size").toReal() >= 16;
           }),
-          "the parent's fold arrow is shown at rest, not only on hover, in ink muted");
+          "the parent's fold arrow is shown at rest, not only on hover, in ink muted, 16 px with a 2-px stroke");
     QMetaObject::invokeMethod(controller, "toggleFold", Q_ARG(int, 0)); // the second block hidden
     // The folded block says what it hides: a "1 hidden" pill after its text (the UX benchmark's
     // rounds 3 and 4), at Label size or more. (Right after the short text "pierwszy żółw", not at
@@ -6313,6 +6331,19 @@ void checkFindAndReplace(QQuickWindow *window, AppController *app, const Check &
     }
     check(waitFor([&] { return controller->property("editingRow").toInt() == 0; }), "the first match is being shown");
     check(field->hasActiveFocus(), "going to a match leaves the keyboard in the field");
+    // The matches in the search results' amber (Theme.mark), the current one — the edited block's
+    // selection — in the stronger amber (markStrong), not the selection's blue (UX benchmark round
+    // 7, `search`: "a thin outline plus a low-contrast blue tint, easy to miss").
+    if (themeObject) {
+        const QColor mark = themeObject->property("mark").value<QColor>();
+        const QColor strong = themeObject->property("markStrong").value<QColor>();
+        check(waitFor([&] {
+                  QObject *inline_ = editor->property("activeEditor").value<QObject *>();
+                  return editor->property("findHitColor").value<QColor>() == mark && inline_
+                         && inline_->property("selectionColor").value<QColor>() == strong && strong != mark;
+              }),
+              "the matches are tinted amber as the search results, the current one stronger");
+    }
     sendKey(window, Qt::Key_Return);
     check(waitFor([&] { return controller->property("editingRow").toInt() == 1; }),
           "Enter goes to the next match, out of the folded block");
@@ -6668,7 +6699,12 @@ void checkPeriodicNotes(QQuickWindow *window, AppController *app, const Check &c
                          text && text->property("truncated").toBool(), grid->property("pillTimes").toBool());
             // Alone in a cell with the room for two lines it takes them (round 4: one-line pills
             // were "cut after 8 to 12 characters"), still cut with the same ellipsis.
-            const bool roomForTwo = grid->property("pillsRoom").toReal() >= grid->property("pillHeight2").toReal() + 2;
+            // (The pill's cell: the pills' column, its Loader, the cell.)
+            QQuickItem *pillCell = pill->parentItem() && pill->parentItem()->parentItem()
+                                           ? pill->parentItem()->parentItem()->parentItem()
+                                           : nullptr;
+            const bool roomForTwo = pillCell
+                                    && pillCell->property("pillsRoom").toReal() >= grid->property("pillHeight2").toReal() + 2;
             const int lines = roomForTwo ? 2 : 1;
             const qreal height = roomForTwo ? grid->property("pillHeight2").toReal() : one;
             check(qAbs(pill->height() - height) < 0.5 && text && text->property("truncated").toBool()
@@ -6677,11 +6713,32 @@ void checkPeriodicNotes(QQuickWindow *window, AppController *app, const Check &c
                              : "a month's long title is one line, cut with an ellipsis");
             check(grid->property("cellWidth").toReal() >= 150 || !grid->property("pillTimes").toBool(),
                   "a narrow cell gives the title the pill's room (no time)");
-            const qreal cellHeight = grid->property("cellHeight").toReal();
-            const QPointF top = pill->mapToItem(grid, QPointF(0, 0));
-            const qreal headerHeight = grid->property("headerHeight").toReal();
-            const qreal inCell = std::fmod(top.y() - headerHeight, cellHeight);
-            check(inCell + pill->height() <= cellHeight + 0.5, "the pill stays inside its day's cell");
+            const qreal inCell = pillCell ? pill->mapToItem(pillCell, QPointF(0, 0)).y() : -1;
+            check(pillCell && inCell >= 0 && inCell + pill->height() <= pillCell->height() + 0.5,
+                  "the pill stays inside its day's cell");
+            // The keyboard on that day says its entries whole: a tooltip with the full title (round
+            // 7, `tasks`: "show the full title on hover or focus").
+            QObject *model = grid->property("calendar").value<QObject *>();
+            if (model) {
+                grid->forceActiveFocus();
+                model->setProperty("anchorDate", QDate::fromString(day, Qt::ISODate).addDays(-1).toString(Qt::ISODate));
+                sendKey(window, Qt::Key_Right);
+                // (The tooltip's text: a Text in a popup.)
+                const auto tipText = [&] {
+                    return findShown(window->contentItem(), [&](QQuickItem *i) {
+                        if (!isA(i, "QQuickText") || !i->property("text").toString().contains(longTitle))
+                            return false;
+                        for (const QQuickItem *p = i->parentItem(); p; p = p->parentItem())
+                            if (isA(p, "QQuickPopupItem"))
+                                return true;
+                        return false;
+                    });
+                };
+                check(waitFor([&] { return model->property("anchorDate").toString() == day && tipText(); }, 4000),
+                      "the keyboard's day shows its entries' whole titles in a tooltip");
+                sendKey(window, Qt::Key_Left);
+                waitFor([&] { return !tipText(); }, 3000);
+            }
         } else {
             check(false, "the month shows the long title's pill");
         }
@@ -6724,7 +6781,6 @@ void checkPeriodicNotes(QQuickWindow *window, AppController *app, const Check &c
                 },
                 5000);
         if (monthGrid && !busyPills.isEmpty()) {
-            const int withMore = monthGrid->property("maxPills2More").toInt();
             const qreal two = monthGrid->property("pillHeight2").toReal();
             QQuickItem *cellItem = busyPills.constFirst()->parentItem();
             QQuickItem *more = cellItem ? findShown(cellItem, [](QQuickItem *i) { return i->objectName() == u"monthMore"; })
@@ -6732,15 +6788,20 @@ void checkPeriodicNotes(QQuickWindow *window, AppController *app, const Check &c
             bool allTwoLines = true;
             for (const QQuickItem *busyPill : std::as_const(busyPills))
                 allTwoLines = allTwoLines && qAbs(busyPill->height() - two) < 0.5;
-            std::fprintf(stderr, "selftest: a day of four: %lld pills, %d two-line with more, \"%s\"\n",
-                         static_cast<long long>(busyPills.size()), withMore,
-                         more ? qPrintable(more->property("text").toString()) : "");
             // (The sample may have an entry of its own that day.)
             QQuickItem *dayCell = cellItem && cellItem->parentItem() ? cellItem->parentItem()->parentItem() : nullptr;
             const int entries = dayCell ? int(dayCell->property("orderedItems").toList().size()) : 0;
-            check(withMore >= 2 && busyPills.size() <= withMore && entries >= 4 && allTwoLines && more
-                          && more->property("text").toString().contains(QString::number(entries - withMore)),
-                  "a day of four long titles shows two-line pills and counts the rest (\"+N more\")");
+            const int shown = dayCell ? dayCell->property("shownPills").toInt() : 0;
+            const qreal equalRow = monthGrid->property("cellHeight").toReal();
+            std::fprintf(stderr, "selftest: a day of four: %lld pills of %d in a %.0f-px row (equal rows %.0f), \"%s\"\n",
+                         static_cast<long long>(busyPills.size()), entries, dayCell ? dayCell->height() : 0.0, equalRow,
+                         more ? qPrintable(more->property("text").toString()) : "");
+            // Its week grows over the emptier ones (round 7, `tasks`: "let a day cell grow"): the
+            // titles on two lines, all of them or as many as the grown row holds and "+N more".
+            check(dayCell && dayCell->height() > equalRow + 0.5 && entries >= 4 && allTwoLines && busyPills.size() >= 2
+                          && (shown == entries ? more == nullptr
+                                               : more && more->property("text").toString().contains(QString::number(entries - shown))),
+                  "a day of four long titles grows its week's row: two-line pills, the rest counted");
         } else {
             check(false, "the month shows the busy day's pills");
         }
@@ -13277,6 +13338,23 @@ void checkAppearance(QQmlApplicationEngine *engine, QQuickWindow *window, AppCon
     // The theme as three preview cards under its title (DESIGN.md "Theme cards", UX benchmark round
     // 4): all three shown side by side in the row's width, none cut, 44 px on touch; the chosen one
     // checked; a click on another takes it at once, the arrows move the choice.
+    // Theme and Text size lead Appearance, the New look switch lower (UX benchmark round 7,
+    // `settings`: first, it was "internal jargon a user does not need first").
+    {
+        const auto topOf = [&](const QString &name) {
+            QQuickItem *item = shownNamed(window->contentItem(), name);
+            return item ? item->mapToScene(QPointF(0, 0)).y() : -1.0;
+        };
+        qreal themeTop = -1, sizeTop = -1, newLookTop = -1;
+        check(waitFor([&] {
+                  themeTop = topOf(u"themeModeSetting"_s);
+                  sizeTop = topOf(u"fontScaleSetting"_s);
+                  newLookTop = topOf(u"newLookSetting"_s);
+                  return themeTop >= 0 && sizeTop > themeTop && newLookTop > sizeTop;
+              }),
+              qPrintable(u"Appearance: the theme (y %1), then the text size (%2), the New look switch lower (%3)"_s
+                                 .arg(themeTop).arg(sizeTop).arg(newLookTop)));
+    }
     {
         const QString before = settings->themeMode();
         const QStringList modes{u"system"_s, u"light"_s, u"dark"_s};
@@ -13693,6 +13771,33 @@ void checkAppearance(QQmlApplicationEngine *engine, QQuickWindow *window, AppCon
         QQuickItem *railSurface = shownItem(u"railSurface"_s);
         QQuickItem *calendarEntry = shownItem(u"sidebarNav_calendar"_s);
         QQuickItem *tree = shownItem(u"sidebarTree"_s);
+        // A count on a view's icon (the flashcards to study) sits on the icon's top-right corner
+        // with a ring of the rail's colour, not over the icon (UX benchmark round 7, `open-edit`,
+        // `daily`: "the 10-badge on the rail overlaps its icon").
+        if (!touch && railSurface) {
+            QQuickItem *badge = findShownNamed(railSurface, u"railBadge"_s);
+            QQuickItem *ring = badge ? findShownNamed(badge, u"railBadgeRing"_s) : nullptr;
+            if (badge && ring && badge->parentItem()) {
+                QQuickItem *button = badge->parentItem();
+                const qreal iconSize = qmlEngine(window->contentItem())
+                                               ->singletonInstance<QObject *>("Brulion", "Theme")
+                                               ->property("iconSize").toReal();
+                // The icon's box in its button (centred in the button's square).
+                const QRectF icon((button->height() - iconSize) / 2, (button->height() - iconSize) / 2, iconSize, iconSize);
+                const QRectF box(badge->x(), badge->y(), badge->width(), badge->height());
+                const QRectF over = icon.intersected(box);
+                std::fprintf(stderr, "selftest: the rail's badge over its icon: %.0f × %.0f px\n", over.width(), over.height());
+                check(over.width() <= 8 && over.height() <= 6 && box.right() > icon.right() && box.top() < icon.top()
+                              && ring->property("border").value<QObject *>()
+                              && ring->property("border").value<QObject *>()->property("color").value<QColor>()
+                                         == railSurface->property("color").value<QColor>(),
+                      "the rail's count sits on its icon's top-right corner, ringed in the rail's colour");
+                const QRectF inRail = badge->mapRectToItem(railSurface, QRectF(0, 0, badge->width(), badge->height()));
+                check(inRail.right() <= railSurface->width() - 1, "the rail's count stays inside the rail");
+            } else {
+                std::fprintf(stderr, "selftest: no count on the rail: its badge not checked\n");
+            }
+        }
         if (!touch && railItem && railSurface && calendarEntry && tree) {
             const qreal narrowWidth = railItem->width();
             // (Where the page panel rests: it may still be ending its slide back above.)
@@ -13766,7 +13871,9 @@ void checkAppearance(QQmlApplicationEngine *engine, QQuickWindow *window, AppCon
                     const QRectF tip = tipText->mapRectToScene(QRectF(0, 0, tipText->width(), tipText->height()));
                     const qreal railEdge = railSurface->mapToScene(QPointF(railSurface->width(), 0)).x();
                     const QRectF icon = calendarEntry->mapRectToScene(QRectF(0, 0, calendarEntry->width(), calendarEntry->height()));
-                    check(tip.top() >= icon.bottom() && tip.right() <= railEdge + 24,
+                    // (Label size with 4 px beside it: "Calendar" ends short of the panel's titles —
+                    // round 7, `keyboard`: at 12 px it "overlaps the sidebar edge".)
+                    check(tip.top() >= icon.bottom() && tip.right() <= railEdge + 12,
                           qPrintable(u"the keyboard's tooltip is under the icon, in the rail's column (to x %1, the rail to %2)"_s
                                          .arg(tip.right()).arg(railEdge)));
                 }
@@ -15126,12 +15233,22 @@ void checkPaletteFindsAndCreates(QQuickWindow *window, AppController *app, QObje
           qPrintable(u"“theme” finds “Switch to light theme” first, selected: "_s + rowTexts().join(u" | "_s)));
     check(!rowTexts().contains(CommandModel::tr("Start or stop task timer")), "and no task timer among weak guesses");
     check(rowTexts().contains(CommandModel::tr("Appearance settings")), "Appearance settings is found by “theme” too");
-    // Its icon is the light page's miniature, as Settings' theme cards (DESIGN.md "Theme cards").
+    // Its icon is the sun, a line icon in the rows' icon column (DESIGN.md "Theme cards"; UX
+    // benchmark round 7, `palette`: the page's miniature read as "a plain white rectangle as its
+    // icon, off the icon column").
     check(waitFor([&] {
-              QQuickItem *mini = findShownNamed(window->contentItem(), u"listItemThemePreview"_s);
-              return mini && mini->property("mode").toString() == u"light" && mini->width() >= 16;
+              QQuickItem *list = findShownNamed(window->contentItem(), u"paletteList"_s);
+              QQuickItem *sun = list ? findShown(list, [](QQuickItem *i) {
+                  return isA(i, "BIcon") && i->property("name").toString() == u"sun";
+              }) : nullptr;
+              QQuickItem *other = list ? findShown(list, [](QQuickItem *i) {
+                  return isA(i, "BIcon") && i->property("name").toString() == u"palette";
+              }) : nullptr;
+              return sun && other && !findShownNamed(window->contentItem(), u"listItemThemePreview"_s)
+                     && qAbs(sun->mapToScene(QPointF(sun->width() / 2, 0)).x()
+                             - other->mapToScene(QPointF(other->width() / 2, 0)).x()) < 0.5;
           }),
-          "“Switch to light theme” shows the light page's miniature as its icon");
+          "“Switch to light theme” shows a sun in the icon column, as “Appearance settings” its icon");
     // Under the list, what it gives: the dark page now → the light page (DESIGN.md "Palette and
     // switcher"; UX benchmark round 6). Floating palettes only (a phone's is full screen).
     if (!palette->property("fullScreen").toBool()) {
