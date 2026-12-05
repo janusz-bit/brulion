@@ -2130,9 +2130,11 @@ void checkRowsAndMenus(QQuickWindow *window, AppController *app, const Check &ch
               "Search is on the bottom navigation, not again on the top bar");
         // The names at Label size or more, none in faint ink (UX benchmark round 4, `phone`:
         // "10–11 px, low contrast").
-        if (QQuickItem *searchTab = findNamed(u"bottomNav_search"_s)) {
+        // (The old look names only the current item.)
+        QObject *themeObject = qmlEngine(window->contentItem())->singletonInstance<QObject *>("Brulion", "Theme");
+        QQuickItem *searchTab = findNamed(u"bottomNav_search"_s);
+        if (searchTab && themeObject && themeObject->property("newLook").toBool()) {
             QQuickItem *name = findShownNamed(searchTab, u"bottomNavName"_s);
-            QObject *themeObject = qmlEngine(window->contentItem())->singletonInstance<QObject *>("Brulion", "Theme");
             const int labelSize = themeObject ? themeObject->property("textSm").toInt() : 13;
             const QColor faint = themeObject ? themeObject->property("fgFaint").value<QColor>() : QColor();
             check(name && name->property("font").value<QFont>().pixelSize() >= labelSize
@@ -6258,9 +6260,9 @@ void checkPeriodicNotes(QQuickWindow *window, AppController *app, const Check &c
         check(waitFor([&] { return app->currentView() == u"page" && routePath() == expected; }, 3000),
               "a click on a week number opens that week's note");
     }
-    // The month's titles (docs/UX-BENCHMARK.md "Round 3", docs/REDESIGN.md "Calendar"): with a
-    // mouse, every pill one line with the same ellipsis — round 2's second lines read as
-    // inconsistent —, the title with the pill's room (no time in a narrow cell), no pill out of its
+    // The month's titles (docs/UX-BENCHMARK.md "Rounds 3 and 4", DESIGN.md "Calendar pills"): with
+    // a mouse, the same ellipsis on every pill, two lines where the day has the room for all its
+    // pills at two lines, else one, the title with the pill's room (no time in a narrow cell), no pill out of its
     // cell.
     if (!touch) {
         const QDate today = QDate::fromString(app->today(), Qt::ISODate);
@@ -6287,9 +6289,15 @@ void checkPeriodicNotes(QQuickWindow *window, AppController *app, const Check &c
             QQuickItem *text = findShown(pill, [](QQuickItem *i) { return i->objectName() == u"monthPillText"; });
             std::fprintf(stderr, "selftest: a long title's pill: %g px high, cut %d, time shown %d\n", pill->height(),
                          text && text->property("truncated").toBool(), grid->property("pillTimes").toBool());
-            check(qAbs(pill->height() - one) < 0.5 && text && text->property("truncated").toBool()
-                          && text->property("maximumLineCount").toInt() == 1,
-                  "a month's long title is one line, cut with an ellipsis");
+            // Alone in a cell with the room for two lines it takes them (round 4: one-line pills
+            // were "cut after 8 to 12 characters"), still cut with the same ellipsis.
+            const bool roomForTwo = grid->property("pillsRoom").toReal() >= grid->property("pillHeight2").toReal() + 2;
+            const int lines = roomForTwo ? 2 : 1;
+            const qreal height = roomForTwo ? grid->property("pillHeight2").toReal() : one;
+            check(qAbs(pill->height() - height) < 0.5 && text && text->property("truncated").toBool()
+                          && text->property("maximumLineCount").toInt() == lines && text->property("lineCount").toInt() == lines,
+                  roomForTwo ? "a month's long title alone in its day takes two lines, cut with an ellipsis"
+                             : "a month's long title is one line, cut with an ellipsis");
             check(grid->property("cellWidth").toReal() >= 150 || !grid->property("pillTimes").toBool(),
                   "a narrow cell gives the title the pill's room (no time)");
             const qreal cellHeight = grid->property("cellHeight").toReal();
