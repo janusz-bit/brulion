@@ -9612,6 +9612,17 @@ void checkCodeModeFrame(QQuickWindow *window, AppController *app, const Check &c
                          list->property("contentHeight").toReal(), list->property("topMargin").toReal(),
                          list->property("bottomMargin").toReal());
         check(foot, "a short thread's messages sit at the foot of the list");
+        // (In the composer's column: a margin widened after the list was made moves its content too.)
+        QQuickItem *row = nullptr;
+        if (list)
+            QMetaObject::invokeMethod(list, "itemAtIndex", Q_RETURN_ARG(QQuickItem *, row), Q_ARG(int, 0));
+        const QRectF composer = sceneRect(named(u"chatComposer"_s));
+        const QRectF rowRect = sceneRect(row);
+        const bool centred = row && !composer.isEmpty() && qAbs(rowRect.center().x() - composer.center().x()) <= 2;
+        if (!centred && !rowRect.isEmpty())
+            std::fprintf(stderr, "selftest: the messages' column %.0f–%.0f, the composer %.0f–%.0f\n", rowRect.left(),
+                         rowRect.right(), composer.left(), composer.right());
+        check(centred, "the messages' column is centred over the composer");
     }
     // The thread on screen marked in the list by the coral bar; the footer's quick action coral only
     // for work waiting — setting the repository up (Initialize git, Publish…) is secondary. (The

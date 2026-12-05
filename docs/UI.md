@@ -1753,7 +1753,7 @@ fill, were too faint, UX benchmark rounds 2 and 3); "⋯"
   10 %), the agent's as reading text without one, flush with the column, as is the answer being
   written and its work log — set in Inter at 15 px (`ChatView.readingFont` / `readingSize`; the AI
   chat elsewhere keeps Literata): a heading `#`/`##` a step larger with room above it, a list's
-  marker hanging left of its lines, a table with no box, a rule under its header row and between its rows (rows of one 1-px cell: QTextDocument draws no cell's own border), across the column with taller rows and the header row on a band (`ChatMessageModel.wideTables`: `width="100%"`, the header cells on `codeBackground`; UX benchmark round 5, "cramped" at its cells' width), each block of
+  marker hanging left of its lines, a table with no box, a rule under its header row and between its rows (rows of one 1-px cell: QTextDocument draws no cell's own border), across the column with taller rows (`ChatMessageModel.wideTables`: `width="100%"`, 11-px cell padding; UX benchmark round 5, "cramped" at its cells' width), each block of
   code a code block (`chatSegmentCode`, ChatSegment's "code" part: Layer 2, its language and
   **Copy** `chatSegmentCodeCopy`, the text in mono, selectable, in the syntax colours of its fence's
   language — `CodeHighlighter`, below —, a diff's added and removed lines tinted across the block

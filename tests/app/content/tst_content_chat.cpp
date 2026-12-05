@@ -1315,11 +1315,9 @@ private Q_SLOTS:
             QTRY_VERIFY2(value(model, 2, "messageHtml").toString().contains(u"cellpadding=\"0\" width=\"100%\" style="_s),
                          qPrintable(value(model, 2, "messageHtml").toString()));
             QVERIFY(value(model, 2, "messageHtml").toString().contains(u"\"><b>Min / Max</b></th><th align=\"right\""_s));
-            // (Taller rows, the header on a band, a step in from the table's ends.)
+            // (Taller rows.)
             const QString wide = value(model, 2, "messageHtml").toString();
-            QVERIFY2(wide.contains(u"<th align=\"left\" bgcolor=\"#"_s)
-                             && wide.contains(u"padding-top:11px; padding-bottom:11px; padding-left:12px;"_s),
-                     qPrintable(wide));
+            QVERIFY2(wide.contains(u"padding-top:11px; padding-bottom:11px; padding-left:0px;"_s), qPrintable(wide));
             model.setWideTables(false);
             QTRY_VERIFY(!value(model, 2, "messageHtml").toString().contains(u"width=\"100%\""_s));
             const QString table = u"| Jednostka | ml |\n|---|---:|\n| łyżka | 14,79 |"_s;

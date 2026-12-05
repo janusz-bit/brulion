@@ -2163,6 +2163,10 @@ FocusScope {
                     leftMargin: root.t3Look ? Math.max(Theme.narrow ? Theme.space3 : Theme.space5, Math.floor((list.width - root.columnWidth) / 2))
                                             : Theme.narrow ? Theme.space3 : Theme.space5
                     rightMargin: list.leftMargin
+                    // (A wider margin leaves the content where it was — Flickable keeps contentX in
+                    // bounds only when it narrows: made wide from a narrow start the column sat off
+                    // centre, left of the composer under it.)
+                    onLeftMarginChanged: if (list.contentX !== -list.leftMargin) list.contentX = -list.leftMargin
                     TouchFlick.enabled: true
                     boundsBehavior: Flickable.StopAtBounds
                     BRowScrollBar { list: list }
