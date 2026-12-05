@@ -226,9 +226,34 @@ FocusScope {
                 visible: root.upcoming.length > 0
                 text: qsTr("Coming up")
             }
+            // By day: the day's name over its first entry ("Tomorrow", "Sun, Dec 6").
             Repeater {
                 model: root.upcoming
-                delegate: EntryRow { showDate: true }
+                delegate: ColumnLayout {
+                    id: upcomingEntry
+                    required property var modelData
+                    required property int index
+                    readonly property string day: AppController.routeText(modelData, "date")
+                    readonly property bool firstOfDay: index === 0
+                                                       || AppController.routeText(root.upcoming[index - 1], "date") !== day
+                    Layout.fillWidth: true
+                    spacing: 0
+                    Text {
+                        objectName: "dayComingUpDay"
+                        visible: upcomingEntry.firstOfDay
+                        Layout.leftMargin: dayHeader.leftPadding
+                        Layout.topMargin: upcomingEntry.index > 0 ? Theme.space2 : 0
+                        textFormat: Text.PlainText
+                        text: root.capitalized(DatesHelper.formatHuman(upcomingEntry.day))
+                        font.family: Theme.fontUi
+                        font.pixelSize: Theme.textSm
+                        font.weight: Theme.weightMedium
+                        color: Theme.fgMuted
+                        Accessible.role: Accessible.Heading
+                        Accessible.name: text
+                    }
+                    EntryRow { modelData: upcomingEntry.modelData }
+                }
             }
             Item { Layout.preferredHeight: root.bottomMargin }
         }

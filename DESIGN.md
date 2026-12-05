@@ -238,7 +238,9 @@ every role on cool paper.
 ### Primary
 - **Night Coral** (`#ff7a66`; text on dark `#ff8a78`; on paper `#b8461c`, text `#a63f19`): today,
   the current view's rail item and tab, the margin rule (`#ff7a66` at 42 %), the edited block's dot
-  and the caret, the one primary button of a view (dark ink `#1a0703` on it, 7.6:1; white on paper's
+  and the caret (on touch UIs a 2-px bar that breathes between full and a third, never gone: Qt's
+  blink left a phone's edited block with "no visible caret" in round 6 of the UX benchmark), the one
+  primary button of a view (dark ink `#1a0703` on it, 7.6:1; white on paper's
   `#b8461c`, 5.3:1), drop targets. Never a warning, never destructive.
 
 ### Secondary
@@ -405,8 +407,9 @@ a heading than below it.
 
 - **Desktop (≥ 900 px, pointer):** rail 56 px (Layer 0; view icons in groups, names on hover as
   today's expanding rail; the keyboard's focus leaves it narrow with the focused view's name in a
-  tooltip beside it — widening over the tree on Tab and narrowing on the next screen read as "a
-  jarring layout change", UX benchmark round 5) · page tree 248 px (Layer 1: the notebook switcher, the page search
+  tooltip under its icon, inside the rail's column — widening over the tree on Tab and narrowing on
+  the next screen read as "a jarring layout change", UX benchmark round 5, and the tooltip beside the
+  icon "covers the sidebar's 'Learning' row", round 6) · page tree 248 px (Layer 1: the notebook switcher, the page search
   field, views' counts, the tree with counters, the **Agenci** section at its foot) — not in Settings, whose own column of sections takes its place (round 5: "two side columns") · the work area
   (tab strip 36 px on Layer 1, the note on Ground in a rounded sheet inset 6 px from the panes, its
   text at the 680-px measure with the 44-px margin column on its left) · the inspector 300 px (Layer
@@ -565,7 +568,8 @@ where it applies selected, error (Crimson text + icon under the field), empty.
 - **Segmented control:** Layer 2 track, Label text; the selected segment Layer 4 on the night look,
   Ground with the Float shadow at a third of its strength on paper (Layer 4 on paper's track is
   only ~1.1:1).
-- **Rail item:** 40-px square, icon ink faint; selected coral-tinted square with a coral icon;
+- **Rail item:** 40-px square, icon ink muted (ink under the pointer); selected coral-tinted square
+  with a coral icon;
   badges as crimson (overdue, review) or violet (agent waiting) dots/counts.
 - **Drawer (phone, from the left):** Layer 1 (`bgPane`), at most 340 px (88 % of the screen),
   **one column and one scroll** — no rail beside it (UX benchmark rounds 4 and 5, j03/j07: "the
