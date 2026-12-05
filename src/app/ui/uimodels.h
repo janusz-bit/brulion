@@ -105,11 +105,12 @@ class PaletteFilter : public QObject {
     Q_PROPERTY(QString markColor READ markColor WRITE setMarkColor NOTIFY markColorChanged FINAL)
     /// The icon of rows whose item has none.
     Q_PROPERTY(QString defaultIcon READ defaultIcon WRITE setDefaultIcon NOTIFY defaultIconChanged FINAL)
-    /// { text, titleMarkup, subtitle, iconName, iconEmoji, shortcut, matches } — every key in every
-    /// row (BListItem's property names): text = the item's title, titleMarkup = the title as rich
-    /// text with the matched characters marked ("" when nothing is marked), iconName = its icon or
-    /// defaultIcon, iconEmoji = its emoji, matches = the marked characters' indices in the title
-    /// (a list of ints, empty when none: Atrament's palette marks them itself).
+    /// { text, titleMarkup, subtitle, iconName, iconEmoji, shortcut, matches, header } — every key
+    /// in every row (BListItem's property names): text = the item's title, titleMarkup = the title
+    /// as rich text with the matched characters marked ("" when nothing is marked), iconName = its
+    /// icon or defaultIcon, iconEmoji = its emoji, matches = the marked characters' indices in the
+    /// title (a list of ints, empty when none: Atrament's palette marks them itself), header = the
+    /// title of the start group this row begins ("" for any other row, startGroups).
     Q_PROPERTY(QVariantList rows READ rows NOTIFY rowsChanged FINAL)
     Q_PROPERTY(int count READ count NOTIFY rowsChanged FINAL)
     /// Strong matches first, weak ones only without any (the command palette, docs/UI.md "Command
@@ -122,6 +123,11 @@ class PaletteFilter : public QObject {
     /// `extras` lead the list instead of ending it, and the first of them is preselected (the
     /// command palette's command typed with its argument: "new page Ideas").
     Q_PROPERTY(bool extrasFirst READ extrasFirst WRITE setExtrasFirst NOTIFY extrasFirstChanged FINAL)
+    /// What an empty query lists instead of every item (the command palette's start, docs/UI.md
+    /// "Command palette"): groups [{ title, ids }] — the items whose `id` is in `ids`, in that
+    /// order, under the group's title; an item is listed once (in its first group), an id no
+    /// item has is skipped, a group left empty is left out. Empty (the default): every item.
+    Q_PROPERTY(QVariantList startGroups READ startGroups WRITE setStartGroups NOTIFY startGroupsChanged FINAL)
     /// The first row is worth preselecting: a strong match (with `strongFirst`), any row otherwise,
     /// or nothing typed. False: the palette selects nothing — Enter does not run a guess.
     Q_PROPERTY(bool firstStrong READ firstStrong NOTIFY rowsChanged FINAL)
@@ -146,6 +152,8 @@ public:
     bool firstStrong() const { return m_firstStrong; }
     bool extrasFirst() const { return m_extrasFirst; }
     void setExtrasFirst(bool on) { setInput(m_extrasFirst, on, &PaletteFilter::extrasFirstChanged); }
+    QVariantList startGroups() const { return m_startGroups; }
+    void setStartGroups(const QVariantList &groups) { setInput(m_startGroups, groups, &PaletteFilter::startGroupsChanged); }
 
     QVariantList rows() const { return m_rows; }
     int count() const { return int(m_rows.size()); }
@@ -172,6 +180,7 @@ Q_SIGNALS:
     void defaultIconChanged();
     void strongFirstChanged();
     void extrasFirstChanged();
+    void startGroupsChanged();
     /// The rows were computed again (any input changed).
     void rowsChanged();
 
@@ -203,6 +212,7 @@ private:
     bool m_strongFirst = false;
     bool m_firstStrong = true;
     bool m_extrasFirst = false;
+    QVariantList m_startGroups;
     int m_maxResults = 60;
     QString m_markColor;
     QString m_defaultIcon;

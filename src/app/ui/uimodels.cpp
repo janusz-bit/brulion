@@ -4,7 +4,9 @@
 
 #include "text/text.h"
 
+#include <QHash>
 #include <QLocale>
+#include <QSet>
 #include <QMetaType>
 
 #include <algorithm>
@@ -355,7 +357,8 @@ void PaletteFilter::setExtras(const QVariantList &extras)
 
 void PaletteFilter::update()
 {
-    const auto row = [this](const QVariant &item, const QString &markup, const QList<int> &positions) {
+    const auto row = [this](const QVariant &item, const QString &markup, const QList<int> &positions,
+                            const QString &header = QString()) {
         const QVariantMap object = objectOf(item);
         const QString icon = textOf(object, u"icon"_s);
         QVariantList matches;
@@ -367,10 +370,37 @@ void PaletteFilter::update()
                            {u"iconName"_s, icon.isEmpty() ? m_defaultIcon : icon},
                            {u"iconEmoji"_s, textOf(object, u"emoji"_s)},
                            {u"shortcut"_s, textOf(object, u"shortcut"_s)},
-                           {u"matches"_s, matches}};
+                           {u"matches"_s, matches},
+                           {u"header"_s, header}};
     };
     m_rows.clear();
     m_sources.clear();
+    // Nothing typed: the start groups' items under their titles, when there are any.
+    if (m_query.trimmed().isEmpty() && !m_startGroups.isEmpty()) {
+        QHash<QString, int> byId; // (the first item with an id)
+        for (int i = 0; i < m_items.size(); ++i)
+            byId.tryEmplace(textOf(objectOf(m_items.at(i)), u"id"_s), i);
+        QSet<int> listed;
+        for (const QVariant &group : std::as_const(m_startGroups)) {
+            const QVariantMap object = objectOf(group);
+            const QString title = textOf(object, u"title"_s);
+            bool first = true;
+            for (const QVariant &id : object.value(u"ids"_s).toList()) {
+                const int i = byId.value(id.toString(), -1);
+                if (i < 0 || id.toString().isEmpty() || listed.contains(i))
+                    continue;
+                m_rows.append(row(m_items.at(i), QString(), {}, first ? title : QString()));
+                m_sources.append(i);
+                listed.insert(i);
+                first = false;
+            }
+        }
+        if (!m_rows.isEmpty()) {
+            m_firstStrong = true;
+            Q_EMIT rowsChanged();
+            return;
+        }
+    }
     const bool strongRanking = m_strongFirst && !m_query.trimmed().isEmpty();
     bool anyStrong = true;
     const QList<FuzzyRanked> ranked = strongRanking ? rankStrongFirst(anyStrong)

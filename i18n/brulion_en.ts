@@ -3755,4 +3755,15 @@
         </translation>
     </message>
 </context>
+<context>
+    <name>BlockDelegate</name>
+    <message numerus="yes">
+        <location filename="../src/app/qml/editor/BlockPartFoldCount.qml" line="19"/>
+        <source>%n hidden block(s)</source>
+        <translation>
+            <numerusform>%n hidden block</numerusform>
+            <numerusform>%n hidden blocks</numerusform>
+        </translation>
+    </message>
+</context>
 </TS>

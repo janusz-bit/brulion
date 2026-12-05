@@ -371,10 +371,10 @@ for what you measure — three voices with three jobs, never mixed inside one ro
 - **Body** (Inter 400, 14 px / 15 px, 1.5): rows, menus, settings, fields, buttons (500).
 - **Label** (Inter 500, 12 px / 13 px): section labels in sentence case ("Strony", "Agenci"), chips,
   segmented controls, the pill's names.
-- **Meta** (JetBrains Mono 400, 11 px / 12 px, tnum): times, counts, the numbers of the margin's
-  labels ("17:30", "−1 d"; their words — "tomorrow", "agent" — in Inter 500 at the same size: a mono
-  "tomorrow 17:30" read as code, UX benchmark round 1), the status bar, word counts, the inspector's
-  timeline.
+- **Meta** (JetBrains Mono 400, 11 px / 12 px, tnum): times, counts, word counts, the inspector's
+  timeline. The numbers of the margin's labels ("17:30", "−1 d") are mono at Label size, their words
+  — "tomorrow", "agent", "editing" — Inter 500 beside them (a mono "tomorrow 17:30" read as code, UX
+  benchmark round 1; 11 px read as "tiny and dim", round 3).
 - The sizes keep `Theme.text*` and the user's text-size factor; reading follows the editor's own
   size and font settings ("Serif" becomes the default editor font in the new look).
 
@@ -383,15 +383,18 @@ for what you measure — three voices with three jobs, never mixed inside one ro
 (an agent's transcript in Agenci is no note: Inter), mono never decorates: only numbers, times, code
 and paths.
 
+**The State Label Rule.** A label that carries state — the margin's "editing" and a tick's time,
+a toggle's name, a chip, a key hint, a count the user acts on; in Agenci where a branch stands ("no
+remote", "not pushed"), a turn's date, what the model thinks, where a thread works (Local, main), its
+approvals (Ask first) — is at least Label size (`textSm`: 12 px desktop / 13 px touch) in `fgMuted`
+or stronger, upright: never `textXs`, never `fgFaint`, never italic. Faint ink and the 11-px size
+are left for what only decorates or can be skipped (a separator, a key cap's letter, a footnote's
+date, a placeholder). (UX benchmark round 3: accessibility was Brulion's lowest category, the judges
+naming "tiny and dim" labels that carried state — the margin's "editing", the agents' "small italic
+grey" thoughts and "no remote" in faint 12 px.)
+
 **The Sentence Case Rule.** No uppercase tracked labels and no eyebrows above headings; a section
 is named in sentence case at Label size.
-
-**The State Label Rule.** A label that carries state — where a branch stands ("no remote", "not
-pushed"), a turn's date, what the model thinks, where a thread works (Local, main), its approvals
-(Ask first) — is at least `textSm` (12 px desktop, 13 px touch) in `fgMuted`, upright: never
-`textXs`, never `fgFaint`, never italic. Faint ink and the 11-px size are for what only decorates
-(a separator, a key cap's letter). (UX benchmark round 3: the agents' accessibility fell on "small
-italic grey" thoughts and "no remote" in faint 12 px.)
 
 ## Layout
 
@@ -478,11 +481,16 @@ where it applies selected, error (Crimson text + icon under the field), empty.
   shows a meta label beside a tick ("17:30", "−1 d", "agent"); the phone shows ticks only, a long
   press names them. Nothing in the margin is unexplained: the pointer resting on a tick names its
   states, on the dot "Editing this block" (the judges of round 1 read the bare dot as noise), and on
-  the desktop the dot carries a quiet "editing" label in ink faint where a tick's label would stand
-  (round 2: still unexplained in screenshots, read as an alarm). A click on a tick opens its subject (the reminder's dialog, the task's date
+  the desktop the dot carries a quiet "editing" label in ink muted at Label size where a tick's label
+  would stand (round 2: still unexplained in screenshots, read as an alarm; round 3: in ink faint at
+  11 px "tiny and dim" — the State Label Rule). A click on a tick opens its subject (the reminder's dialog, the task's date
   menu, the agent's change, the conflict). Each tick is in the accessibility tree as the block's
   state. Reading mode keeps the margin (it is how a read note shows what needs you); focus mode
   hides it.
+- **Folds:** a collapsed block keeps its chevron and follows its text with a muted count of what it
+  hides ("· 2", Label size, ink muted, tabular figures; a click unfolds, "2 hidden blocks" as its
+  tooltip and accessible name) — a ring on the bullet alone did not say that anything was hidden
+  (UX benchmark round 3, `outline`).
 - **Outline style "Linie"** (option, Settings → Wygląd → Styl konspektu: Kropki | Linie): bullets
   become 9-px rings (2 px stroke), the indent guides 3-px lines in the page's line colour (coral in
   the journal's today, `ink-faint` elsewhere, a page's colour property when it has one), a block with
@@ -498,8 +506,11 @@ where it applies selected, error (Crimson text + icon under the field), empty.
   1-px rule under it, 2-px Focus Blue while it has the caret, crimson with an error; a text selected
   to type over (the "Untitled" of a page just made) is solid coral with on-coral ink, not the
   translucent selection (round 2 of the UX benchmark: "dark red on black, poor contrast").
-- **Calendar pills:** 12-px text (Label size), a title one line would cut gets a second line while
-  its day's cell has room, the first entries first; on hover the whole title.
+- **Calendar pills:** one line of 12-px text (Label size) each, cut with the same ellipsis, a full
+  day ending with "+N more"; in cells under 150 px the title alone (its time in the tooltip, the
+  accessible name and the day panel); on hover the whole title, and the selected day's panel lists
+  every title in full (UX benchmark round 3: round 2's second lines beside one-line pills read as
+  inconsistent, "10:00 Buy fre…" as cut to a few characters).
 - **Fields:** Layer 3, no border at rest, the focus ring on focus, the error line below; search
   fields as capsules with the key cap at their end on desktop.
 - **Chips and tags:** capsules; due (Layer 3, ink muted, calendar icon), reminder / alarm (amber,
@@ -523,7 +534,10 @@ where it applies selected, error (Crimson text + icon under the field), empty.
   muted; a coral dot for unsaved never — saving is automatic.
 - **Nav pill (phone):** Layer 2 capsule with Float shadow; items 48 px wide, icon + 11-px name, the
   current one a Layer 4 capsule with ink; an agent badge (violet dot).
-- **Inspector:** the segmented control, then sections with sentence-case labels; **Dzień**: the week
+- **Inspector:** the segmented control, then sections headed by their names in sentence case
+  (Inter 600 at body size, ink), a count right after the name in a neutral capsule and the fold's
+  chevron at the row's end — not small grey labels with counts far right (UX benchmark round 3);
+  a page's panel puts what links to it first; **Dzień**: the week
   strip (numerals in meta, today coral), Zaległe (crimson), Dziś, Jutro, later days, then the next
   alarm card (amber icon, mono time and countdown) and the actions "Przypomnienie" (secondary) and
   "Zadanie" (primary).

@@ -222,6 +222,29 @@ private Q_SLOTS:
         QCOMPARE(empty->implicitHeight(), 0.0);
     }
 
+    // Where the text ends (a folded block's "· 2" follows it): the last line's end.
+    void endOfTheText()
+    {
+        const auto one = item(u"Pomysł na obiad: **naleśniki**"_s, 600);
+        const QRectF end = one->endRect();
+        QCOMPARE(end.top(), 0.0);
+        QCOMPARE(end.height(), LineHeight);
+        QCOMPARE(end.width(), 0.0);
+        QVERIFY(end.left() > 100 && end.left() < 600);
+        // Wrapped: on the last line, left of the widest line's end.
+        const auto wrapped = item(longText(), 260);
+        QVERIFY(wrapped->lineCount() > 2);
+        QCOMPARE(wrapped->endRect().top(), (wrapped->lineCount() - 1) * LineHeight);
+        QVERIFY(wrapped->endRect().left() <= 260);
+        QSignalSpy laidOut(wrapped.get(), &RenderedTextItem::layoutChanged);
+        wrapped->setWidth(5000);
+        QVERIFY(!laidOut.isEmpty());
+        QCOMPARE(wrapped->endRect().top(), 0.0);
+        QVERIFY(wrapped->endRect().left() > 260);
+        // No text: nothing.
+        QVERIFY(item(QString(), 300)->endRect().isNull());
+    }
+
     void linksUnderAPoint()
     {
         const QString markdown = u"Ala [[Dom]] i #tag oraz https://example.com/a koniec"_s;

@@ -148,23 +148,6 @@ Item {
                 content: Component { ContentYearAgo { date: panel.journalDate } }
             }
 
-            // ---- A page ------------------------------------------------------------------------
-            ContentPanelSection {
-                id: outlineSection
-                objectName: "sectionOutline"
-                visible: !panel.journal && !panel.attachment
-                Layout.fillWidth: true
-                title: qsTr("Outline")
-                count: contentItem ? (contentItem as ContentOutline).count : -1
-                content: Component {
-                    ContentOutline {
-                        embedded: true
-                        controller: panel.controller
-                        editor: panel.editor
-                    }
-                }
-            }
-
             // ---- Both --------------------------------------------------------------------------
             ContentPanelSection {
                 id: backlinksSection
@@ -199,6 +182,23 @@ Item {
                         sectioned: true
                         showLinked: false
                         unlinkedOpen: true
+                    }
+                }
+            }
+            // ---- A page: its outline after what links to it (UX benchmark round 3: backlinks, the
+            // panel's reason to open on a page, were under the outline) -----------------------------
+            ContentPanelSection {
+                id: outlineSection
+                objectName: "sectionOutline"
+                visible: !panel.journal && !panel.attachment
+                Layout.fillWidth: true
+                title: qsTr("Outline")
+                count: contentItem ? (contentItem as ContentOutline).count : -1
+                content: Component {
+                    ContentOutline {
+                        embedded: true
+                        controller: panel.controller
+                        editor: panel.editor
                     }
                 }
             }

@@ -884,6 +884,15 @@ int RenderedTextLayout::positionAt(qreal x, qreal y) const
     return int(m_shown.sourceAt(display));
 }
 
+QRectF RenderedTextLayout::endRect() const
+{
+    if (!m_layout || m_layout->lineCount() == 0)
+        return {};
+    const int k = m_layout->lineCount() - 1;
+    const QTextLine line = m_layout->lineAt(k);
+    return QRectF(line.naturalTextRect().right(), lineTop(k), 0, m_lineHeight > 0 ? m_lineHeight : line.height());
+}
+
 QRectF RenderedTextLayout::rectForSource(int from, int to) const
 {
     qsizetype a = from;

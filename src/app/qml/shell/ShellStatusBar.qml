@@ -231,7 +231,7 @@ Rectangle {
                 BText {
                     anchors.verticalCenter: parent.verticalCenter
                     text: bar.syncText
-                    font.pixelSize: Theme.textXs
+                    font.pixelSize: Theme.textSm
                     color: sync.syncState === "idle" ? Theme.successText
                          : sync.syncState === "error" ? Theme.dangerText : Theme.fgMuted
                     elide: Text.ElideRight
@@ -288,7 +288,7 @@ Rectangle {
                 BText {
                     anchors.verticalCenter: parent.verticalCenter
                     text: bar.alarmText
-                    font.pixelSize: Theme.textXs
+                    font.pixelSize: Theme.textSm
                     color: Theme.warningText
                     elide: Text.ElideRight
                     width: Math.min(implicitWidth, bar.width / 2 - 28)
@@ -383,7 +383,7 @@ Rectangle {
                     BText {
                         anchors.verticalCenter: parent.verticalCenter
                         text: extensionText.label
-                        font.pixelSize: Theme.textXs
+                        font.pixelSize: Theme.textSm
                         color: extensionText.tone !== "" ? bar.toneColor(extensionText.tone) : Theme.fgMuted
                         elide: Text.ElideRight
                         width: Math.min(implicitWidth, bar.width / 4 - 2 * Theme.space1
@@ -435,8 +435,8 @@ Rectangle {
                 BText {
                     anchors.verticalCenter: parent.verticalCenter
                     text: qsTr("commands")
-                    font.pixelSize: Theme.textXs
-                    color: Theme.fgFaint
+                    font.pixelSize: Theme.textSm
+                    color: Theme.fgMuted
                 }
             }
             HoverHandler { id: paletteHover; cursorShape: Qt.PointingHandCursor }

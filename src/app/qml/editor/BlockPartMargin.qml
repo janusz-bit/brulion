@@ -8,7 +8,8 @@ import Brulion
 // block's first line: amber a reminder or alarm, crimson an overdue task, violet an agent's change,
 // blue a sync conflict — the most urgent of the block's states (BlockListModel's marginTicks); the
 // desktop shows its meta label beside it ("17:30", "−1 d"; words in the interface font, only the
-// number in mono). The edited block shows the coral dot ringed in the page's colour instead, named
+// number in mono; Label size, 12 px: a label that carries state is never smaller, DESIGN.md "The
+// Label Rule"). The edited block shows the coral dot ringed in the page's colour instead, named
 // by a tooltip ("Editing this block"). A click on the tick (its label on the desktop) opens what it
 // marks (BlockEditor.openMarginTick: the due date's menu, the reminder's dialog); the dot has a
 // quiet "editing" label beside it on the desktop where no tick's label stands; on touch a long
@@ -84,7 +85,7 @@ Item {
                                       : margin.numberAt < 0 ? margin.label : ""
             textFormat: Text.PlainText
             font.family: Theme.fontUi
-            font.pixelSize: Theme.textXs
+            font.pixelSize: Theme.textSm
             font.weight: Theme.weightMedium
             color: margin.labelColor
         }
@@ -93,7 +94,7 @@ Item {
             text: margin.numberAt >= 0 ? Js.sliceFrom(margin.label, margin.numberAt) : ""
             textFormat: Text.PlainText
             font.family: Theme.fontMono
-            font.pixelSize: Theme.textXs
+            font.pixelSize: Theme.textSm
             color: margin.labelColor
         }
     }
@@ -110,10 +111,13 @@ Item {
     }
     // The edited block's dot named where it stands on the desktop (DESIGN.md "The margin": nothing
     // in the margin unexplained — the judges of round 2 read the bare dot in screenshots as an
-    // alarm): a quiet "editing" where a tick's label would be, unless the block's tick has one.
+    // alarm): a quiet "editing" where a tick's label would be, unless the block's tick has one —
+    // ink muted at Label size (round 3: "tiny and dim" at 11 px in ink faint).
     Text {
         id: dotLabel
         objectName: "marginDotLabel"
+        /// Its size (the self-test reads it: DESIGN.md "The State Label Rule").
+        readonly property int pixelSize: dotLabel.font.pixelSize
         readonly property real rightEdge: margin.ruleX - margin.editor.marginDotSize / 2 - margin.editor.marginDotRing
                                           - margin.editor.marginLabelGap
         visible: margin.editor.marginLabels && margin.block.editing && !labelText.visible && x >= 0
@@ -122,9 +126,9 @@ Item {
         textFormat: Text.PlainText
         text: qsTr("editing")
         font.family: Theme.fontUi
-        font.pixelSize: Theme.textXs
+        font.pixelSize: Theme.textSm
         font.weight: Theme.weightMedium
-        color: Theme.fgFaint
+        color: Theme.fgMuted
         Accessible.ignored: true
     }
     // The edited block: the coral dot, ringed in the page's colour (over the rule).

@@ -57,6 +57,17 @@ Item {
     readonly property bool weekly: periodicNote && periodicPeriod === "week"
     /// The first block repeats the title as "# Title": no second title above it.
     property bool startsWithTitle: false
+    /// The page a followed link came from ("" none: the route's `from`, PageController::navigate):
+    /// a quiet "↩ From …" above the page says where the user came from, a click goes back there
+    /// (UX benchmark round 3, `link-backlinks`: "nothing shows that the user arrived by following a
+    /// link").
+    property string cameFrom
+    readonly property string cameFromTitle: {
+        if (header.cameFrom === "" || header.cameFrom === header.path)
+            return ""
+        const day = Workspace.journalDate(header.cameFrom)
+        return day !== "" ? DatesHelper.formatLong(day) : Workspace.pageTitle(header.cameFrom)
+    }
     property bool inSidePanel: false
     /// The title field is open.
     property bool editingTitle: false
@@ -361,6 +372,22 @@ Item {
         y: header.small ? Theme.space3 : Theme.space8
         width: header.textWidth
         spacing: header.small ? Theme.space1 : Theme.space2
+
+        // ---- Where a followed link came from ----------------------------------------------------------
+        BButton {
+            objectName: "pageCameFrom"
+            visible: header.cameFromTitle !== ""
+            Layout.maximumWidth: column.width
+            size: "small"
+            variant: "ghost"
+            iconName: "arrow-left"
+            text: qsTr("From %1").arg(header.cameFromTitle)
+            Accessible.description: qsTr("Back to %1").arg(header.cameFromTitle)
+            onClicked: {
+                if (!AppController.canGoBack || !AppController.back())
+                    AppController.openPage(header.cameFrom)
+            }
+        }
 
         // ---- Cover (docs/UI.md "Page icon and cover") ------------------------------------------------
         Item {

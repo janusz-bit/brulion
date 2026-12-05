@@ -135,6 +135,29 @@ Item {
     /// item may be the other one: the casts give null.)
     readonly property RenderedTextItem runsItem: runsHolder !== null && root.textItem ? runsHolder.text : null
     readonly property RunsText runsHolder: tintedLoader.item as RunsText
+    /// Where the shown text ends — its last line's end and that line's top (endX < 0: not known, a
+    /// rich text of several lines), as measureEnd() found it last: a folded block's count follows
+    /// it (BlockPartFoldCount, which measures again when the text's size or HTML changes).
+    property real endX: -1
+    property real endY: 0
+    function measureEnd(): void {
+        if (root.textItem && root.runsItem !== null) {
+            root._end = root.runsItem.endRect
+        } else if (root.tinted && root.tintedEdit !== null) {
+            // (Stored first: a method's QRectF is read so in compiled QML, docs/UI.md "Compiled QML".)
+            root._end = root.tintedEdit.positionToRectangle(root.tintedEdit.length)
+        } else if (rendered.lineCount === 1) {
+            // (A rich text's contentWidth is the document's, the whole column: its natural width
+            // is the implicit one.)
+            const natural = Math.min(rendered.implicitWidth, rendered.width)
+            root._end = Qt.rect(root.centered ? (rendered.width + natural) / 2 : natural, 0, 0, root.lineHeightPx)
+        } else {
+            root._end = Qt.rect(-1, 0, 0, 0)
+        }
+        root.endX = root._end.x
+        root.endY = root._end.y
+    }
+    property rect _end
 
     /// The link at a point of the rendered text ("" = none).
     function linkAt(x: real, y: real): string {

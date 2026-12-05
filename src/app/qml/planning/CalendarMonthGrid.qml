@@ -7,11 +7,11 @@ import Brulion
 // coloured pills ("09:00 Meeting", "+3 more"; an alarm in the reminder's tint with its
 // alarm clock, not a solid amber pill; open entries first, so "+N more" hides finished ones; a
 // done entry is muted with a check, not struck out — as in Tasks —, a cancelled one struck out
-// with an x; under ~104-px cells the title alone: the time stays in the pill's accessible name,
-// its tooltip — also for an elided title — and the day panel). A title that one line would cut
-// gets a second line while the cell has room for it, the first pills first (twoLineRoom; the
-// judges of round 2 read "Water the pl…" in 11-px pills as unreadable, docs/REDESIGN.md
-// "Calendar"); the pills' text is 12 px (textSm). Narrow cells on touch UIs (phones,
+// with an x; under 150-px cells the title alone, so the title has the pill's room: the time stays
+// in the pill's accessible name, its tooltip — also for an elided title — and the day panel).
+// Every pill is one line of 12-px text (textSm) with the same ellipsis, a full day ends with "+N
+// more", and the day panel holds the whole titles (docs/REDESIGN.md "Calendar": round 2's
+// two-line titles read as inconsistent in round 3, "Pick up the ba…" beside a two-line pill). Narrow cells on touch UIs (phones,
 // touch tablets: under 96 px; with a mouse only under 72 px) show a small icon in its colour per
 // kind of open entry (overdue: an alert, reminder: a bell, due: a calendar, scheduled: an
 // hourglass — none for done entries) and a short faint line under the number for a daily note. The
@@ -44,19 +44,12 @@ FocusScope {
     /// whole cell to pick the day, a mouse keeps the titled pills down to 72 px (a 1280-px
     /// desktop with the sidebar and the day panel has cells of ~91 px).
     readonly property bool dots: Theme.touchUi ? cellWidth < 96 : cellWidth < 72
-    /// The pills start with their entry's time (narrower cells: the title alone).
-    readonly property bool pillTimes: cellWidth >= 104
+    /// The pills start with their entry's time (narrower cells: the title alone — "10:00 Buy fre…"
+    /// left a few letters of the title, UX benchmark round 3).
+    readonly property bool pillTimes: cellWidth >= 150
     readonly property int pillHeight: Theme.touchUi ? 20 : 18
     readonly property int pillsTop: Theme.touchUi ? 34 : 30
     readonly property int maxPills: Math.max(0, Math.floor((cellHeight - pillsTop - 2) / (pillHeight + 2)))
-    /// A pill's second line (its title at textSm).
-    readonly property int pillLine: Theme.touchUi ? 16 : 15
-    /// The pills' titles in their font: what one line of a pill holds (pillCut()).
-    FontMetrics {
-        id: pillMetrics
-        font.family: Theme.fontUi
-        font.pixelSize: Theme.textSm
-    }
     // (The locale passed for real: a method call is not tracked, and a bare `void DatesHelper.locale`
     // is compiled away with the dependency.)
     readonly property list<string> weekdayNames: rotatedNames(shortNames(DatesHelper.locale), calendar.effectiveWeekStart)
@@ -278,10 +271,6 @@ FocusScope {
                     readonly property int row: Math.floor(index / 7)
                     readonly property bool overflow: orderedItems.length > root.maxPills
                     readonly property int shownPills: overflow ? Math.max(0, root.maxPills - 1) : orderedItems.length
-                    /// How many of the first pills may take a second line: the room left under the
-                    /// pills in one line each (none in a full cell, with its "+N more").
-                    readonly property int twoLineRoom: root.dots || overflow ? 0
-                        : Math.max(0, Math.floor((root.cellHeight - root.pillsTop - 2 - shownPills * (root.pillHeight + 2)) / root.pillLine))
 
                     x: root.weekColumn + column * root.cellWidth
                     y: row * root.cellHeight
@@ -366,15 +355,8 @@ FocusScope {
                                     readonly property color eventColor: eventColorText
                                     readonly property color fgColor: isEvent ? Theme.fg : Theme.chipFg(tint)
                                     readonly property string title: AppController.routeText(entry, "title")
-                                    /// What one line shows: the time (wide cells), the title.
-                                    readonly property string measured: (time !== "" && root.pillTimes ? time + " " : "") + title
-                                    /// The state icon's room (done, cancelled, an alarm, a repeat).
-                                    readonly property real iconRoom: closed || recurring || variant === "alarm" ? 13 : 0
-                                    /// One line would cut the text: a second one while the cell has room.
-                                    readonly property bool cutAtOne: pillMetrics.advanceWidth(pill.measured) > root.cellWidth - 17 - pill.iconRoom
-                                    readonly property bool twoLines: cutAtOne && index < cell.twoLineRoom
                                     width: parent ? parent.width : 0 // (null while the Repeater drops it: a new month)
-                                    height: pill.twoLines ? root.pillHeight + root.pillLine : root.pillHeight
+                                    height: root.pillHeight
                                     radius: Theme.radiusSm
                                     Accessible.role: Accessible.Button
                                     Accessible.name: root.entryName(closed, status, title, time)
@@ -405,6 +387,7 @@ FocusScope {
                                         }
                                         Text {
                                             id: pillText
+                                            objectName: "monthPillText"
                                             y: Math.round(parent.height / 2) - Math.round(height / 2)
                                             width: parent.width - (x > 0 ? 13 : 0)
                                             text: (pill.time !== "" && root.pillTimes ? "<b>" + pill.time + "</b> " : "")
@@ -414,11 +397,8 @@ FocusScope {
                                             font.pixelSize: Theme.textSm
                                             font.strikeout: pill.status === "cancelled"
                                             color: pill.fgColor
-                                            lineHeightMode: Text.FixedHeight
-                                            lineHeight: root.pillLine
-                                            wrapMode: pill.twoLines ? Text.Wrap : Text.NoWrap
                                             elide: Text.ElideRight
-                                            maximumLineCount: pill.twoLines ? 2 : 1
+                                            maximumLineCount: 1
                                         }
                                     }
                                     // What the pill leaves out — its time, the end of its title —

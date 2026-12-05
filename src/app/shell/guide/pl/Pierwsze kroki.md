@@ -42,7 +42,7 @@ Gdy piszesz, pasek narzędzi leży tuż nad klawiaturą — w dzienniku i na ka�
 - **Ctrl+Shift+F** — wyszukiwanie w treści wszystkich notatek, a także PDF-ów, dokumentów i obrazów notatnika ([[Szukanie]]); polskie znaki można pomijać („zolw” znajdzie „żółw”). Gdy otwierasz wyszukiwanie, pole od razu czeka na tekst: poprzednie zapytanie jest zaznaczone, więc pisanie je zastępuje. Na telefonie klawiatura wysuwa się dopiero po dotknięciu pola, więc **Szukaj** w dolnej nawigacji najpierw pokazuje ostatnie wyszukiwania.
 - **Ctrl+F** — znajdź w otwartej notatce (na telefonie: menu strony → **Znajdź i zamień…**), **Ctrl+H** — od razu z zamianą. Polskie znaki i wielkość liter można pomijać; przyciski „Aa”, „ąa” i „Słowo” zawężają wyniki. Szukanie obejmuje tekst Markdown notatki, także adresy linków. „Zamień wszystko” cofa jedno **Ctrl+Z**. W strumieniu dziennika szukasz w dniu, w którym piszesz.
 - **Zamień w notatniku** (menu **Więcej** → **Notatnik**, paleta poleceń, „Zamień…” w wyszukiwaniu) — zamiana we wszystkich notatkach. Najpierw widać każde trafienie „przed → po”; odznacz, czego nie chcesz zmieniać. Trafienie wewnątrz linku jest oznaczone, bo link zacznie prowadzić gdzie indziej: żeby zmienić nazwę strony razem z linkami, użyj zmiany nazwy. Po zamianie przycisk **Cofnij** przywraca notatki, a starą treść każdej zachowuje też **Historia wersji**. Kosz, rysunki i inne pliki pomijamy.
-- **Ctrl+K** — paleta poleceń.
+- **Ctrl+K** — paleta poleceń. Zanim coś wpiszesz, pokazuje ostatnio użyte polecenia i kilka częstych (Przejdź do, Utwórz, Wygląd); pisanie przeszukuje wszystkie polecenia.
 - **Alt+←** / **Alt+→** — wstecz i dalej, jak w przeglądarce.
 
 ## Pasek boczny

@@ -216,6 +216,13 @@ artefacts, kept here so later drivers avoid them:
   file's diff in the Changes panel at once: `agent-diff` clicks `units.py` only when the panel still
   lists it (no `diff` shot then — `changes-panel` shows the diff; 0 steps, was 1) and notes "the
   turn changed one file: the panel shows its diff at once".
+* **Steps the app made unnecessary (round 4, stream D2).** Settings open on Appearance (the section
+  shown last; at first Appearance, not General): `settings` clicks "Appearance" only when "Text
+  size" is not on screen, noting "Settings open on Appearance" otherwise (2 steps, was 3). The
+  phone's Search takes the keyboard when it opens empty: `phone` skips the field's tap when the
+  field has the focus — the check now takes the `BSearchField` itself as the field (it looked for a
+  `BTextField` only and would have counted the tap anyway; 8 steps, was 9). The `keyboard` scenario's "Milk" and "Bread" now become
+  bullets by themselves (the sample notebook's new pages are outlines): its keys stay the same.
 * **Round 3: none found.** Every Brulion run (all variants) ended "ok" and every shot showed the
   state its step names; one judge's claim (a dim red line in the terminal) was measured against the
   shot and is not so (7.2:1). A judge's colour claim is worth measuring (`magick … -crop … histogram:info:-`)

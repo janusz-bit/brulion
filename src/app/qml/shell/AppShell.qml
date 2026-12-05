@@ -315,6 +315,8 @@ FocusScope {
     /// "rename") —, its dialog (folder, mode; the name typed in it) with Shift+Enter (docs/UI.md
     /// "Command palette").
     function runPaletteCommand(id: string, alternate: bool, argument: string): void {
+        // (The palette's "Recent" group.)
+        AppSettings.noteCommandUsed(id)
         if (id !== "page.new") {
             CommandModel.run(id)
             return
@@ -526,6 +528,7 @@ FocusScope {
         sourceComponent: ShellRail {
             objectName: "shellRail"
             expandable: AppSettings.railExpands && !Theme.touchUi
+            coverWidth: sidebarSlot.visible ? sidebarSlot.width : 0
             topInset: shell.SafeArea.margins.top
             bottomInset: Math.max(0, shell.navigationBar - shell.keyboardRoom)
         }
@@ -1110,6 +1113,9 @@ FocusScope {
             objectName: "shellPalette"
             commands: CommandModel.commands
             argumentRows: shellPalette.visible ? CommandModel.argumentRows(shellPalette.query) : []
+            // Before anything is typed: the commands run last, then a few likely ones by group
+            // (UX benchmark round 3: "the opening list is long").
+            startGroups: CommandModel.startGroups(AppSettings.recentCommands)
             scopeKeys: ShortcutMap.sequences["palette"] || ""
             onCommandIdActivated: (id, alternate, argument) => shell.runPaletteCommand(id, alternate, argument)
         }

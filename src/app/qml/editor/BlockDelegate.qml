@@ -4,7 +4,8 @@ import Brulion
 
 // BlockDelegate — one block of the BlockEditor (one row of BlockListModel): indentation with
 // thin vertical guide lines (one per ancestor level, continuous across rows), the fold arrow
-// (on hover; always shown when folded or on touch), the round bullet of list items (click:
+// (on hover; always shown when folded or on touch — and a folded block's muted count of what it
+// hides, "· 2", after its text), the round bullet of list items (click:
 // zoom into the block; right click / long press: the editor's block menu — a right-click
 // anywhere else on a block opens it too, BlockEditor), the task checkbox (click: toggle;
 // right click / long press: the editor's status menu), and the content for the block's `view`
@@ -50,6 +51,8 @@ Item {
     required property string selectionEdge
     required property bool hasChildren
     required property bool collapsed
+    /// Collapsed: how many blocks it hides (BlockListModel's hiddenCount; 0 otherwise).
+    required property int hiddenCount
     required property bool onlyEmbeds
     required property string plainText
     required property list<var> embeds
@@ -348,6 +351,16 @@ Item {
         x: (Theme.touchUi ? block.bulletX - block.editor.bulletColumn / 2 : block.levelX - bulletBox.width) - width + 2
         y: block.firstLineCenter - height / 2
         sourceComponent: BlockParts.part("FoldArrow")
+    }
+
+    // ---- What a collapsed block hides, counted: "· 2" after its text (BlockPartFoldCount) --------
+    Loader {
+        id: foldCount
+        active: block.collapsed && block.hiddenCount > 0 && block.shown && block.textView && !block.editing
+                && !block.noTextLine
+        z: 1
+        sourceComponent: BlockParts.part("FoldCount")
+        onLoaded: QmlCall.set(foldCount.item, "text", textContent)
     }
 
     // ---- Bullet --------------------------------------------------------------------------------

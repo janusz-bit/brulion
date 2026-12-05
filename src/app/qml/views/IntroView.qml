@@ -14,9 +14,12 @@ import Brulion
 //      alarms over the lock screen and "All files access" (only for a folder on the phone's
 //      storage); the browser's notifications; on the desktop the tray and start at sign-in. The
 //      reminders switch and a test notification on every platform.
-//   4. Notes — the first notebook's settings (journal and page mode, journal file names, first
-//      day of the week, default reminder time): AppSettings.newNotebookConfig, written to the
-//      next new notebook (AppController::applyIntroNotebookConfig).
+//   4. Notes — the first notebook's style of notes (Outline or Document: its journal's and its new
+//      pages' mode, one choice) and, on the desktop, its folder ("~/…", "Choose another…"):
+//      AppSettings.newNotebookConfig, written to the next new notebook
+//      (AppController::applyIntroNotebookConfig) — the defaults' style too when nothing was chosen.
+//      File names, the week's start and the reminder time keep their defaults (Settings →
+//      Notebook; UX benchmark round 3: the step "packs many options into one screen").
 // "Skip" ends the intro with the defaults (the start screen, OnboardingView, follows); the last
 // step ends it too: on the desktop its "Start writing" opens the suggested notebook folder — the
 // last notebook's, else AppController.defaultVaultPath, named on the step with "Choose another…"
@@ -60,7 +63,14 @@ Rectangle {
             ++step
     }
     function finish(): void {
+        root.keepNotesStyle()
         AppController.finishIntro()
+    }
+    /// The next new notebook takes the notes' style chosen — the defaults' when none was: its new
+    /// pages as its journal (a notebook made without it would keep Document for new pages).
+    function keepNotesStyle(): void {
+        if (!Js.hasKey(AppSettings.newNotebookConfig, "pageMode"))
+            root.setNotesStyle(root.notebookText("journalMode"))
     }
     /// The last step's primary action opens the notebook at once (the desktop: a folder of its own).
     readonly property bool startsHere: AppController.isDesktop
@@ -71,6 +81,7 @@ Rectangle {
     /// journal with the caret ready (AppController.openToday() waits for the notebook), the intro
     /// done.
     function startWriting(): void {
+        root.keepNotesStyle()
         AppController.openVault(root.startFolder)
         AppController.openToday()
         AppController.finishIntro()
@@ -90,9 +101,10 @@ Rectangle {
     }
 
     // ---- The first notebook's settings (step 4) ----------------------------------------------
+    // (New pages follow the journal's style: docs/REDESIGN.md "First run".)
     readonly property var notebookDefaults: ({
         journalMode: "outline",
-        pageMode: "document",
+        pageMode: "outline",
         journalFileFormat: "yyyy-MM-dd",
         weekStartsOn: 1,
         defaultReminderTime: "09:00"
@@ -107,18 +119,14 @@ Rectangle {
                                                              : AppController.routeInt(root.notebookDefaults, key, 0)
     }
     MapHolder { id: notebookChange }
+    /// The notes' style: the journal's and new pages' (`mode`: "outline" or "document").
+    function setNotesStyle(mode: string): void {
+        root.setNotebookValue("journalMode", mode)
+        root.setNotebookValue("pageMode", mode)
+    }
     function setNotebookValue(key: string, value: var): void {
         notebookChange.map = Js.withKey({}, key, value)
         AppSettings.newNotebookConfig = Js.merged(Js.merged(root.notebookDefaults, AppSettings.newNotebookConfig), notebookChange.map)
-    }
-    /// Today's date written in `format` (the journal file name formats).
-    function todayAs(format: string): string {
-        return Qt.formatDate(AppController.today(0), format)
-    }
-    function journalFormats(): list<var> {
-        return [{ value: "yyyy-MM-dd", text: root.todayAs("yyyy-MM-dd") },
-                { value: "dd.MM.yyyy", text: root.todayAs("dd.MM.yyyy") },
-                { value: "yyyy_MM_dd", text: root.todayAs("yyyy_MM_dd") }]
     }
     /// The text size step nearest to the current scale.
     function nearestFontScale(): real {
@@ -751,16 +759,14 @@ Rectangle {
                     objectName: "introStep_notes"
                     spacing: Theme.space6
 
+                    // One choice — the notes' style, for the journal and new pages alike — and the
+                    // folder: file names, the week's start and the reminder time keep their
+                    // defaults, in Settings → Notebook (UX benchmark round 3: "packs many options
+                    // into one screen").
                     StepHeader {
                         icon: "notebook-pen"
                         title: qsTr("How do you like your notes?")
-                        text: qsTr("For your new notebook — a notebook you already use keeps its own settings. Change them any time in Settings → Notebook.")
-                    }
-                    BText {
-                        Layout.fillWidth: true
-                        text: qsTr("Daily journal")
-                        variant: "title"
-                        Accessible.role: Accessible.Heading
+                        text: qsTr("The journal and new pages start this way; each page can switch later. More in Settings → Notebook.")
                     }
                     GridLayout {
                         Layout.fillWidth: true
@@ -771,69 +777,17 @@ Rectangle {
                             objectName: "introJournal_outline"
                             icon: "list"
                             title: qsTr("Outline")
-                            subtitle: qsTr("Every line is a bullet you can fold, move and link to — like Logseq.")
+                            subtitle: qsTr("Every line is a bullet you can fold, move and link to.")
                             chosen: root.notebookText("journalMode") === "outline"
-                            onClicked: root.setNotebookValue("journalMode", "outline")
+                            onClicked: root.setNotesStyle("outline")
                         }
                         ChoiceCard {
                             objectName: "introJournal_document"
                             icon: "file-text"
                             title: qsTr("Document")
-                            subtitle: qsTr("Paragraphs, headings and lists, edited in place — like Obsidian.")
+                            subtitle: qsTr("Paragraphs, headings and lists, written like a page.")
                             chosen: root.notebookText("journalMode") === "document"
-                            onClicked: root.setNotebookValue("journalMode", "document")
-                        }
-                    }
-                    Group {
-                        ShellSettingRow {
-                            title: qsTr("New pages")
-                            description: qsTr("The mode a new page starts in; each page can switch later.")
-                            BSegmented {
-                                objectName: "introPageMode"
-                                accessibleName: qsTr("New pages")
-                                model: [
-                                    { value: "document", text: qsTr("Document"), icon: "file-text" },
-                                    { value: "outline", text: qsTr("Outline"), icon: "list" }
-                                ]
-                                currentValue: root.notebookText("pageMode")
-                                onActivated: (value) => root.setNotebookValue("pageMode", value)
-                            }
-                        }
-                        ShellSettingRow {
-                            title: qsTr("Journal file names")
-                            description: qsTr("How today's page is named in the folder.")
-                            BSegmented {
-                                objectName: "introJournalFormat"
-                                accessibleName: qsTr("Journal file names")
-                                model: root.journalFormats()
-                                currentValue: root.notebookText("journalFileFormat")
-                                onActivated: (value) => root.setNotebookValue("journalFileFormat", value)
-                            }
-                        }
-                        ShellSettingRow {
-                            title: qsTr("First day of the week")
-                            BSegmented {
-                                objectName: "introWeekStart"
-                                accessibleName: qsTr("First day of the week")
-                                model: [
-                                    { value: 1, text: qsTr("Monday") },
-                                    { value: 7, text: qsTr("Sunday") },
-                                    { value: 6, text: qsTr("Saturday") }
-                                ]
-                                currentValue: root.notebookInt("weekStartsOn")
-                                onActivated: (value) => root.setNotebookValue("weekStartsOn", value)
-                            }
-                        }
-                        ShellSettingRow {
-                            title: qsTr("Default reminder time")
-                            description: qsTr("For reminders written without a time.")
-                            BButton {
-                                objectName: "introReminderTime"
-                                size: "small"
-                                text: root.notebookText("defaultReminderTime")
-                                iconName: "clock"
-                                onClicked: reminderTimeDialog.openFor(root.notebookText("defaultReminderTime"))
-                            }
+                            onClicked: root.setNotesStyle("document")
                         }
                     }
                     // Where "Start writing" puts the notes, and the way to another folder (the
@@ -843,7 +797,7 @@ Rectangle {
                         ShellSettingRow {
                             objectName: "introNotebookFolder"
                             title: qsTr("Your notebook folder")
-                            description: root.startFolder
+                            description: AppController.recentNotebooks.shownPath(root.startFolder)
                             BButton {
                                 objectName: "introChooseNotebook"
                                 size: "small"
@@ -904,9 +858,4 @@ Rectangle {
         }
     }
 
-    BTimePickerDialog {
-        id: reminderTimeDialog
-        objectName: "introReminderTimeDialog"
-        onPicked: (value) => root.setNotebookValue("defaultReminderTime", value)
-    }
 }
