@@ -11,7 +11,8 @@
 // Variants: desktop-{dark,light}-{new,old} (1440×900) and phone-{dark,light}-{new,old} (412×915,
 // touch). Writes <out>/brulion/<variant>/<scenario>/{NN-*.png,result.json}. --keep leaves the app of
 // the last scenario running (for exploring; its environment is printed).
-import { cpSync, existsSync, mkdirSync, rmSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import { cpSync, existsSync, mkdirSync, renameSync, rmSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { BrulionApp, writeSettings } from './lib/brulion-app.mjs';
 import { Recorder } from './lib/record.mjs';
@@ -122,6 +123,27 @@ function endOf(app, t) {
   return { x: g.x + g.width - 2, y: g.y + g.height - 9 };
 }
 
+// A screenshot with the caret shown when a block is being edited: the caret blinks (about half a
+// second on, half off), and a shot in its off phase looked like an edit without a caret (round 6's
+// first phone run; judges marked "no visible caret"). A second shot half a blink later; when the two
+// differ, the one whose differing area holds more contrast (the drawn caret) is kept. Needs
+// ImageMagick (UXB_MAGICK, set by run-round.sh); without it a plain shot.
+function caretShot(app, file) {
+  app.screenshot(file);
+  const magick = process.env.UXB_MAGICK;
+  if (!magick || !app.state().editing) return;
+  const other = file.replace(/\.png$/, '.other.png');
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 530);
+  app.screenshot(other, { settle: false });
+  const mk = (a) => spawnSync(magick, a, { encoding: 'utf8' });
+  const box = mk([file, other, '-compose', 'difference', '-composite', '-trim', '-format', '%@', 'info:']).stdout.trim();
+  if (/^\d+x\d+\+\d+\+\d+$/.test(box) && !/^1x1\+0\+0$/.test(box)) {
+    const sd = (f) => Number(mk([f, '-crop', box, '+repage', '-format', '%[fx:standard_deviation]', 'info:']).stdout);
+    if (sd(other) > sd(file)) { renameSync(other, file); return; }
+  }
+  rmSync(other, { force: true });
+}
+
 // Recorded user actions on an app.
 function user(app, rec) {
   const pointer = phone ? 'tap' : 'click';
@@ -140,7 +162,7 @@ function user(app, rec) {
     longPress(what, t, ms) { rec?.step('tap', `${what} (long press)`); return app.longPress(t, ms); },
     key(seq, n = 1) { for (let i = 0; i < n; ++i) { rec?.step('key', seq); app.key(seq); } },
     type(text) { rec?.step('type', text, { chars: [...text].length }); return app.type(text); },
-    shot(name) { app.screenshot(rec.shotFile(name)); },
+    shot(name) { caretShot(app, rec.shotFile(name)); },
     // A screenshot of a moment that moves (an answer being written): not waiting for the app to settle.
     shotNow(name) { app.screenshot(rec.shotFile(name), { settle: false }); },
     idle(ms) { app.idle(ms); },
