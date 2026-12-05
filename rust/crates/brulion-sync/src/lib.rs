@@ -1,0 +1,35 @@
+//! Sync — the port of the C++ core module `sync` (`src/core/sync`): Nextcloud/WebDAV sync's
+//! pure parts. UI-free, no I/O of its own (R7), any thread; persisted formats byte for byte (R8).
+//!
+//! | Module | C++ header | Holds |
+//! |---|---|---|
+//! | [`diff`] | `diff.h` | [`diff_lines`], [`diff_comm`], [`diff3_regions`]: Myers' line diff with a work budget |
+//! | [`merge`] | `merge.h` | [`merge3`] (three-way merge of notes), [`union_lines`], [`split_text`], [`join_lines`], [`merge_json3`], [`merge_word_set3`] |
+//! | [`cardmerge`] | `cardmerge.h` | [`merge_card_state`]: flashcards' scheduling state in a merge |
+//! | [`conflicts`] | `conflicts.h` | conflict copies' names: [`conflict_copy_path`], [`parse_brulion_conflict`], [`find_conflicts`] |
+//! | [`errors`] | `errors.h` | [`WebDavError`], [`SyncError`] and their codes' names |
+//! | [`synctypes`] | `synctypes.h` | [`RemoteEntry`], [`SyncFileState`] (its JSON), [`SyncReport`], actions, triggers, phases |
+//!
+//! # Differences from the C++
+//!
+//! * Line indexes and offsets are `usize` (R5: byte offsets in UTF-8 text).
+//! * [`cardmerge`]: a review time written without a zone is read as UTC; the C++ reads it in the
+//!   system's zone (`QDateTime::toUTC()` of a local time). Times with "Z" or an offset (what the
+//!   Spaced Repetition plugin and Logseq write) compare the same.
+//! * [`conflicts::conflict_stamp`] takes the local wall-clock time; the C++ converts a
+//!   `QDateTime` with `toLocalTime()`.
+#![forbid(unsafe_code)]
+
+pub mod cardmerge;
+pub mod conflicts;
+pub mod diff;
+pub mod errors;
+pub mod merge;
+pub mod synctypes;
+
+pub use cardmerge::*;
+pub use conflicts::*;
+pub use diff::*;
+pub use errors::*;
+pub use merge::*;
+pub use synctypes::*;
