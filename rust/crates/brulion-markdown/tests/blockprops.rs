@@ -58,6 +58,25 @@ fn set_property_cases() {
             Some("- zadanie\r\n  ilość:: 3\r\n- inne\r\n"),
         ),
         (
+            // The C++ joins the lone "\r" and the empty line's "\n" into one "\r\n" (docs/RUST.md).
+            "a removed line between a lone cr and an empty line",
+            "- zadanie żółw\n  Key:: x\r  Key:: x\n\n",
+            0,
+            2,
+            "key",
+            "v",
+            Some("- zadanie żółw\n  Key:: v\r\n"),
+        ),
+        (
+            "empty value between a lone cr and an empty line",
+            "- a\r  k:: 1\n\n- b",
+            0,
+            1,
+            "k",
+            "",
+            Some("- a\r\n- b"),
+        ),
+        (
             "added with the document's break",
             "- a\r\n- b",
             1,
