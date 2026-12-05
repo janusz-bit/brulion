@@ -346,6 +346,14 @@
             <numerusform>+%n more</numerusform>
         </translation>
     </message>
+    <message numerus="yes">
+        <location filename="../src/app/qml/planning/CalendarMonthGrid.qml" line="481"/>
+        <source>Show all %n entries of the day</source>
+        <translation>
+            <numerusform>Show the day's %n entry</numerusform>
+            <numerusform>Show all %n entries of the day</numerusform>
+        </translation>
+    </message>
 </context>
 <context>
     <name>CalendarWeekGrid</name>

@@ -1584,13 +1584,16 @@ Item {
         const fontScale = root.nearestFontScale()
         const fontWords = root.uiFontDescription()
         let rows = root.noSettingRows
-        // The redesign (docs/REDESIGN.md), this device's: its looks replace the backgrounds.
-        rows = Js.appended(rows, { key: "newLook", kind: "switch", title: qsTr("New look"),
-                                   description: qsTr("The redesign in progress: a true-black night and cool paper, a margin beside the text that marks reminders and overdue tasks. Views change to it one by one."),
-                                   on: Theme.newLook })
         rows = Js.appended(rows, { key: "themeMode", kind: "choice", title: qsTr("Theme"),
                                    description: qsTr("Light like paper, dark for the evening, or following the system."),
                                    options: root.themeOptions, value: AppSettings.themeMode })
+        rows = Js.appended(rows, { key: "fontScale", kind: "choice", title: qsTr("Text size"),
+                                   description: qsTr("Size of all text in the app."),
+                                   options: root.fontScaleOptions, value: fontScale })
+        if (AppController.interfaceScaleSupported)
+            rows = Js.appended(rows, { key: "interfaceScale", kind: "choice", title: qsTr("Interface size"),
+                                       description: qsTr("Text, buttons and icons together. Also Ctrl+Alt+= and Ctrl+Alt+-."),
+                                       options: root.interfaceScaleOptions, value: AppSettings.interfaceScale })
         rows = Js.appended(rows, { key: "accentColor", kind: "swatches", title: qsTr("Accent colour"),
                                    description: qsTr("Marks today, the current tab and highlights. Warnings and deleting stay red."),
                                    options: accents, value: Theme.accentName })
@@ -1605,13 +1608,6 @@ Item {
             rows = Js.appended(rows, { key: "outlineStyle", kind: "choice", title: qsTr("Outline style"),
                                        description: qsTr("Lines: bullets as rings joined by lines, like stops on a tram map."),
                                        options: root.outlineStyleOptions, value: Theme.outlineStyle })
-        if (AppController.interfaceScaleSupported)
-            rows = Js.appended(rows, { key: "interfaceScale", kind: "choice", title: qsTr("Interface size"),
-                                       description: qsTr("Text, buttons and icons together. Also Ctrl+Alt+= and Ctrl+Alt+-."),
-                                       options: root.interfaceScaleOptions, value: AppSettings.interfaceScale })
-        rows = Js.appended(rows, { key: "fontScale", kind: "choice", title: qsTr("Text size"),
-                                   description: qsTr("Size of all text in the app."),
-                                   options: root.fontScaleOptions, value: fontScale })
         if (root.fontChoice)
             rows = Js.appended(rows, { key: "uiFont", kind: "button", title: qsTr("Interface font"),
                                        description: fontWords, text: qsTr("Choose…"), icon: "type" })
@@ -1621,6 +1617,10 @@ Item {
                                        options: root.densityOptions, value: Theme.density })
         rows = Js.appended(rows, { key: "reducedMotion", kind: "switch", title: qsTr("Reduce motion"),
                                    description: qsTr("Turn off animations."), on: AppSettings.reducedMotion })
+        // The redesign (docs/REDESIGN.md), this device's: its looks replace the backgrounds.
+        rows = Js.appended(rows, { key: "newLook", kind: "switch", title: qsTr("New look"),
+                                   description: qsTr("A true-black night and cool paper, with a margin beside the text that marks reminders and overdue tasks. Off: the earlier look."),
+                                   on: Theme.newLook })
         rows = Js.appended(rows, { key: "resetLook", kind: "button", text: qsTr("Restore the default look…"),
                                    icon: "rotate-ccw", variant: "ghost" })
         return rows
@@ -2404,13 +2404,6 @@ Item {
                 visible: !root.settingsAtrament
                 heading: qsTr("Appearance")
 
-                SettingSwitch {
-                    objectName: "newLookSetting"
-                    text: qsTr("New look")
-                    description: qsTr("The redesign in progress: a true-black night and cool paper, a margin beside the text that marks reminders and overdue tasks. Views change to it one by one.")
-                    checked: Theme.newLook
-                    onToggled: AppSettings.newLook = checked
-                }
                 // The theme as three preview cards under its title (DESIGN.md "Theme cards": UX
                 // benchmark round 4, T3 Code's previews won `theme` on looks over a segmented row).
                 ColumnLayout {
@@ -2425,6 +2418,46 @@ Item {
                         Layout.fillWidth: true
                         value: AppSettings.themeMode
                         onActivated: (value) => AppSettings.themeMode = value
+                    }
+                }
+                // Theme and Text size lead (UX benchmark round 7, `settings`: the New look switch
+                // first was "internal jargon a user does not need first"); New look near the end.
+                ShellSettingRow {
+                    title: qsTr("Text size")
+                    description: qsTr("Size of all text in the app.")
+                    BSegmented {
+                        objectName: "fontScaleSetting"
+                        accessibleName: qsTr("Text size")
+                        model: [
+                            { value: 0.9, text: qsTr("Small") },
+                            { value: 1.0, text: qsTr("Normal") },
+                            { value: 1.15, text: qsTr("Large") },
+                            { value: 1.3, text: qsTr("Larger") }
+                        ]
+                        currentValue: root.nearestFontScale()
+                        onActivated: (value) => AppSettings.fontScale = value
+                    }
+                }
+                ShellSettingRow {
+                    // Desktop windows only (AppController.interfaceScaleSupported, ui/uiscale.h):
+                    // the whole window larger or smaller; phones keep their sizes.
+                    visible: AppController.interfaceScaleSupported
+                    title: qsTr("Interface size")
+                    description: qsTr("Text, buttons and icons together. Also Ctrl+Alt+= and Ctrl+Alt+-.")
+                    BSegmented {
+                        objectName: "interfaceScaleSetting"
+                        accessibleName: qsTr("Interface size")
+                        model: [
+                            { value: 0, text: qsTr("Auto · %1 %").arg(Math.round(AppController.autoInterfaceScale * 100)) },
+                            { value: 0.9, text: qsTr("%1 %").arg(90) },
+                            { value: 1.0, text: qsTr("%1 %").arg(100) },
+                            { value: 1.15, text: qsTr("%1 %").arg(115) },
+                            { value: 1.25, text: qsTr("%1 %").arg(125) },
+                            { value: 1.5, text: qsTr("%1 %").arg(150) },
+                            { value: 1.75, text: qsTr("%1 %").arg(175) }
+                        ]
+                        currentValue: AppSettings.interfaceScale
+                        onActivated: (value) => AppSettings.interfaceScale = value
                     }
                 }
                 ShellSettingRow {
@@ -2511,44 +2544,6 @@ Item {
                     }
                 }
                 ShellSettingRow {
-                    // Desktop windows only (AppController.interfaceScaleSupported, ui/uiscale.h):
-                    // the whole window larger or smaller; phones keep their sizes.
-                    visible: AppController.interfaceScaleSupported
-                    title: qsTr("Interface size")
-                    description: qsTr("Text, buttons and icons together. Also Ctrl+Alt+= and Ctrl+Alt+-.")
-                    BSegmented {
-                        objectName: "interfaceScaleSetting"
-                        accessibleName: qsTr("Interface size")
-                        model: [
-                            { value: 0, text: qsTr("Auto · %1 %").arg(Math.round(AppController.autoInterfaceScale * 100)) },
-                            { value: 0.9, text: qsTr("%1 %").arg(90) },
-                            { value: 1.0, text: qsTr("%1 %").arg(100) },
-                            { value: 1.15, text: qsTr("%1 %").arg(115) },
-                            { value: 1.25, text: qsTr("%1 %").arg(125) },
-                            { value: 1.5, text: qsTr("%1 %").arg(150) },
-                            { value: 1.75, text: qsTr("%1 %").arg(175) }
-                        ]
-                        currentValue: AppSettings.interfaceScale
-                        onActivated: (value) => AppSettings.interfaceScale = value
-                    }
-                }
-                ShellSettingRow {
-                    title: qsTr("Text size")
-                    description: qsTr("Size of all text in the app.")
-                    BSegmented {
-                        objectName: "fontScaleSetting"
-                        accessibleName: qsTr("Text size")
-                        model: [
-                            { value: 0.9, text: qsTr("Small") },
-                            { value: 1.0, text: qsTr("Normal") },
-                            { value: 1.15, text: qsTr("Large") },
-                            { value: 1.3, text: qsTr("Larger") }
-                        ]
-                        currentValue: root.nearestFontScale()
-                        onActivated: (value) => AppSettings.fontScale = value
-                    }
-                }
-                ShellSettingRow {
                     visible: root.fontChoice
                     title: qsTr("Interface font")
                     description: AppSettings.uiFontFamily === "" ? qsTr("Inter, built into Brulion.")
@@ -2583,6 +2578,15 @@ Item {
                     description: qsTr("Turn off animations.")
                     checked: AppSettings.reducedMotion
                     onToggled: AppSettings.reducedMotion = checked
+                }
+                // The redesign (docs/REDESIGN.md), this device's: its looks replace the
+                // backgrounds. Near the end: not what a user needs first (round 7).
+                SettingSwitch {
+                    objectName: "newLookSetting"
+                    text: qsTr("New look")
+                    description: qsTr("A true-black night and cool paper, with a margin beside the text that marks reminders and overdue tasks. Off: the earlier look.")
+                    checked: Theme.newLook
+                    onToggled: AppSettings.newLook = checked
                 }
                 // The end of the card whose settings it restores (and the editor's look), asked
                 // first: no undo.

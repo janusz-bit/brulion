@@ -275,6 +275,26 @@ public:
     Q_INVOKABLE QVariantMap marks(const QString &from, const QString &to) const;
     /// Row of `date` in the model, -1 when not shown.
     Q_INVOKABLE int rowForDate(const QString &date) const;
+    /// Month mode: the most entries of a day in each week of the range (one per row of seven
+    /// days; empty in the other modes) — CalendarMonthGrid's row heights (monthRowHeights()).
+    Q_INVOKABLE QList<int> weekLoads() const;
+    /// The heights of the month's week rows in `total` px (integers, summing to `total`): equal
+    /// while every week's busiest day fits an equal row; else a week needs `header + load *
+    /// perItem` (at least `minRow`): when all of them fit, each gets what it needs and an equal
+    /// part of the rest; else the weeks needing less than their share get what they need and the
+    /// busier ones share the rest equally (max-min fair). UX benchmark round 7, `tasks`:
+    /// pills cut and hidden behind "+3 more" beside empty weeks — "let a day cell grow".
+    /// `items` (a day's entries, as `orderedItems`) as lines "time, title, state" — the state
+    /// `done` or `cancelled` for a finished one, as CalendarMonthGrid.entryName() — for the month's
+    /// keyboard tooltip on the selected day (UX benchmark round 7, `tasks`: titles cut in pills).
+    Q_INVOKABLE QString entryLines(const QVariantList &items, const QString &done, const QString &cancelled) const;
+    /// (An instance's method: QML calls no static one through a type.)
+    Q_INVOKABLE QList<qreal> monthRowHeights(const QList<int> &loads, qreal total, qreal minRow, qreal header,
+                                             qreal perItem) const
+    {
+        return rowHeightsFor(loads, total, minRow, header, perItem);
+    }
+    static QList<qreal> rowHeightsFor(const QList<int> &loads, qreal total, qreal minRow, qreal header, qreal perItem);
     /// Rebuild now.
     Q_INVOKABLE void refresh();
 

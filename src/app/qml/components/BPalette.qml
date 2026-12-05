@@ -354,6 +354,7 @@ T.Popup {
 
             ListView {
                 id: list
+                objectName: "paletteList"
                 Layout.fillWidth: true
                 Layout.fillHeight: true
                 Layout.preferredHeight: control._listHeight

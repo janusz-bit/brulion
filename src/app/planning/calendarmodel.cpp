@@ -10,6 +10,7 @@
 #include <QDateTime>
 
 #include <algorithm>
+#include <cmath>
 #include <iterator>
 
 namespace brulion::planning {
@@ -713,6 +714,95 @@ QVariantMap CalendarModel::marks(const QString &from, const QString &to) const
 int CalendarModel::rowForDate(const QString &date) const
 {
     return m_rowOf.value(parseIsoDate(date), -1);
+}
+
+QString CalendarModel::entryLines(const QVariantList &items, const QString &done, const QString &cancelled) const
+{
+    QStringList lines;
+    for (const QVariant &item : items) {
+        const QVariantMap entry = item.toMap();
+        QStringList parts;
+        for (const QString &key : {u"time"_s, u"title"_s}) {
+            const QString part = entry.value(key).toString();
+            if (!part.isEmpty())
+                parts.append(part);
+        }
+        if (entry.value(u"closed"_s).toBool())
+            parts.append(entry.value(u"status"_s).toString() == u"cancelled" ? cancelled : done);
+        lines.append(parts.join(u", "_s));
+    }
+    return lines.join(u'\n');
+}
+
+QList<int> CalendarModel::weekLoads() const
+{
+    QList<int> loads;
+    if (m_mode != u"month")
+        return loads;
+    for (qsizetype i = 0; i < m_days.size(); ++i) {
+        if (i % 7 == 0)
+            loads.append(0);
+        loads.last() = std::max(loads.last(), int(m_days.at(i).items.size()));
+    }
+    return loads;
+}
+
+QList<qreal> CalendarModel::rowHeightsFor(const QList<int> &loads, qreal total, qreal minRow, qreal header,
+                                          qreal perItem)
+{
+    const qsizetype n = loads.size();
+    QList<qreal> heights;
+    if (n == 0 || total <= 0)
+        return heights;
+    const qreal equal = total / qreal(n);
+    QList<qreal> need;
+    need.reserve(n);
+    bool fits = true;
+    for (const int load : loads) {
+        need.append(std::max(minRow, header + qreal(std::max(0, load)) * perItem));
+        fits = fits && need.last() <= equal;
+    }
+    qreal needed = 0;
+    for (const qreal h : std::as_const(need))
+        needed += h;
+    QList<bool> fixed(n, false);
+    qreal level = equal;
+    // Every week gets what it needs: the room left over shared equally.
+    const bool allNeeds = !fits && needed <= total;
+    const qreal extra = allNeeds ? (total - needed) / qreal(n) : 0;
+    if (!fits && !allNeeds) {
+        // Max-min fair: the rows needing less than the level get what they need; the level is
+        // what is left shared by the others, until no row falls under it.
+        for (bool more = true; more;) {
+            more = false;
+            qreal given = 0;
+            qsizetype open = 0;
+            for (qsizetype i = 0; i < n; ++i) {
+                if (fixed.at(i))
+                    given += need.at(i);
+                else
+                    ++open;
+            }
+            if (open == 0)
+                break;
+            level = (total - given) / qreal(open);
+            for (qsizetype i = 0; i < n; ++i) {
+                if (!fixed.at(i) && need.at(i) < level) {
+                    fixed[i] = true;
+                    more = true;
+                }
+            }
+        }
+    }
+    // Whole pixels, the last row taking what rounding left.
+    qreal used = 0;
+    for (qsizetype i = 0; i < n; ++i) {
+        const qreal h = i == n - 1 ? total - used
+                      : std::round(allNeeds ? need.at(i) + extra : fits || !fixed.at(i) ? level : need.at(i));
+        heights.append(h);
+        used += h;
+    }
+    return heights;
 }
 
 void CalendarModel::refresh()

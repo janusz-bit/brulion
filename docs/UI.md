@@ -1003,6 +1003,13 @@ caret never goes after it — End, → and a click at the end stop before it, ed
 starts there (`InlineEditor.idSnap`, `EditorInput.trailingBlockIdFrom`) —, so text typed at the
 end goes before the id and `((references))` to the block keep working. An id typed at the end stays
 typed; a selection can still take it.
+Not hidden while edited, on the phone either (round 7 of the UX benchmark: "the block ID shows raw
+while editing", j07): its characters would still be in the field — the Android keyboard reads the
+text around the caret to compose and correct words and would act on an id it cannot show, Delete
+at the visible end and a selection to the end would take text the user cannot see, and a field
+whose shown text differs from its own breaks the caret's mapping that every edit relies on. Hiding
+it needs the id out of the edited text altogether (kept by the block, put back on save), which the
+block model's byte-for-byte rule makes a change of `BlockDocument`, not of the view.
 
 ## Habits
 
@@ -4439,12 +4446,16 @@ filled while on (`checkFindAndReplace`).
 * **Limits:** a match in a list marker, a task marker or a fence line cannot be selected: its block
   is selected and flashed, and the replace works all the same. A match in a table (cells have their
   own editors) marks its cell instead — the target's `cellRow` / `cellColumn`
-  (`PageController::locateText`), `BlockEditor.findCell…`, the cell outlined in the focus ring
-  over the find tint — with the matched words tinted in every cell, the table neither selected
+  (`PageController::locateText`), `BlockEditor.findCell…`, the cell framed 2 px in `Theme.markEdge`
+  with its words in the current match's strong amber (`findCurrentColor`) — with the matched words tinted in every cell, the table neither selected
   nor flashed (docs/UX-BENCHMARK.md "Round 2": the judges read the whole table in an amber frame as
   a glitch, the word itself unmarked).
   Source mode shows every one of them. A match in the frontmatter opens the block's "Edit as text"
   editor rather than a field of the properties panel.
+* **Colours** (DESIGN.md "Found words"): every match in the search results' amber (`Theme.mark`,
+  `BlockEditor.findHitColor`), the current one stronger (`Theme.markStrong`,
+  `BlockEditor.findCurrentColor`: an inline editor's selection while the bar has a query) — the
+  selection's blue read as "easy to miss" (UX benchmark round 7, `search`).
 * **All matches:** tinted in rendered blocks (`InlineRenderer::withFindHighlight`: shown text only,
   entities whole, escaped output untouched; such a row becomes a tinted `TextEdit`, see `RichTextPills`) and
   in inline editors and source mode (`MarkdownHighlighter.findQuery`). What is only in the Markdown

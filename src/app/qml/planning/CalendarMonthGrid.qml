@@ -41,7 +41,28 @@ FocusScope {
     property bool showWeekNumbers: true
     readonly property real weekColumn: showWeekNumbers ? (Theme.touchUi ? 26 : 28) : 0
     readonly property real cellWidth: (width - weekColumn) / 7
+    /// The rows' height when they share the grid equally (the narrow cells' always).
     readonly property real cellHeight: Math.max(1, (height - headerHeight) / 6)
+    /// Each week row's height: a busy week grows over empty ones so its days show their pills
+    /// whole rather than cut and behind "+N more" (CalendarModel.monthRowHeights(): equal while
+    /// every week fits; UX benchmark round 7, `tasks` — "let a day cell grow"). The busiest day
+    /// of each week from the model (read again on every rebuild: `revision`).
+    readonly property list<int> weekLoads: root.calendar.revision >= 0 && root.calendar.rangeStart !== ""
+                                           ? root.calendar.weekLoads() : []
+    readonly property list<real> rowHeights: root.dots || root.weekLoads.length !== 6
+        ? [root.cellHeight, root.cellHeight, root.cellHeight, root.cellHeight, root.cellHeight, root.cellHeight]
+        : root.calendar.monthRowHeights(root.weekLoads, root.cellHeight * 6, root.pillsTop + root.pillHeight + 8,
+                                         root.pillsTop + 4, root.pillHeight2 + 2)
+    /// A week row's top in the cells (row 6: their bottom).
+    function rowTop(row: int): real {
+        let y = 0
+        for (let i = 0; i < row && i < root.rowHeights.length; ++i)
+            y += root.rowHeights[i]
+        return y
+    }
+    function rowHeight(row: int): real {
+        return row >= 0 && row < root.rowHeights.length ? root.rowHeights[row] : root.cellHeight
+    }
     /// Icons instead of pills: narrow cells, decided by the input as well — a finger needs the
     /// whole cell to pick the day, a mouse keeps the titled pills down to 72 px (a 1280-px
     /// desktop with the sidebar and the day panel has cells of ~91 px).
@@ -213,9 +234,9 @@ FocusScope {
                     readonly property string middle: root.calendar.rangeStart !== ""
                                                      ? DatesHelper.addDays(root.calendar.rangeStart, index * 7 + 3) : ""
                     objectName: "calendarWeekNumber" + index
-                    y: index * root.cellHeight
+                    y: root.rowTop(index)
                     width: root.weekColumn
-                    height: root.cellHeight
+                    height: root.rowHeight(index)
                     week: DatesHelper.isoWeek(middle)
                     monday: middle !== "" ? DatesHelper.addDays(middle, 1 - DatesHelper.dayOfWeek(middle)) : ""
                     hasNote: root.weekNotes.indexOf(monday) >= 0
@@ -247,7 +268,7 @@ FocusScope {
                 delegate: Rectangle {
                     required property int index
                     x: root.weekColumn
-                    y: index * root.cellHeight + (root.cellHeight - 1)
+                    y: root.rowTop(index + 1) - 1
                     width: root.cellWidth * 7
                     height: 1
                     color: Theme.borderSubtle
@@ -279,20 +300,25 @@ FocusScope {
 
                     readonly property int column: index % 7
                     readonly property int row: Math.floor(index / 7)
+                    /// The pills' room in this cell (its week row's height: rowHeights).
+                    readonly property real pillsRoom: height - root.pillsTop - 2
+                    readonly property int maxPills: Math.max(0, Math.floor(pillsRoom / (root.pillHeight + 2)))
+                    readonly property int maxPills2: Math.max(0, Math.floor(pillsRoom / (root.pillHeight2 + 2)))
+                    readonly property int maxPills2More: Math.max(0, Math.floor((pillsRoom - root.pillHeight) / (root.pillHeight2 + 2)))
                     /// The day's pills take two lines whenever the cell holds them so — all of them,
                     /// or two and "+N more" (round 4: one-line pills "cut after 8 to 12
                     /// characters"; round 5: a day of three or four still "truncated to a few
                     /// characters": fewer, readable pills, the rest counted and in the day panel).
                     readonly property bool twoLines: orderedItems.length > 0
-                                                     && (orderedItems.length <= root.maxPills2 || root.maxPills2More >= 2)
-                    readonly property bool overflow: orderedItems.length > (twoLines ? root.maxPills2 : root.maxPills)
+                                                     && (orderedItems.length <= cell.maxPills2 || cell.maxPills2More >= 2)
+                    readonly property bool overflow: orderedItems.length > (twoLines ? cell.maxPills2 : cell.maxPills)
                     readonly property int shownPills: !overflow ? orderedItems.length
-                                                    : twoLines ? root.maxPills2More : Math.max(0, root.maxPills - 1)
+                                                    : twoLines ? cell.maxPills2More : Math.max(0, cell.maxPills - 1)
 
                     x: root.weekColumn + column * root.cellWidth
-                    y: row * root.cellHeight
+                    y: root.rowTop(row)
                     width: root.cellWidth
-                    height: root.cellHeight
+                    height: root.rowHeight(row)
                     // One surface: the selection is the disc on the day's number, not a fill.
 
                     Accessible.role: Accessible.Cell
@@ -438,6 +464,8 @@ FocusScope {
                                     }
                                 }
                             }
+                            // What did not fit: a link-like button (a click selects the day, whose
+                            // panel lists all its entries — the cell's TapHandler).
                             Text {
                                 objectName: "monthMore"
                                 visible: cell.overflow
@@ -447,7 +475,15 @@ FocusScope {
                                 font.family: Theme.fontUi
                                 font.pixelSize: Theme.textSm
                                 font.weight: Theme.weightMedium
-                                color: Theme.fgMuted
+                                font.underline: moreHover.hovered
+                                color: moreHover.hovered ? Theme.fg : Theme.fgMuted
+                                Accessible.role: Accessible.Button
+                                Accessible.name: qsTr("Show all %n entries of the day", "", cell.orderedItems.length)
+                                HoverHandler {
+                                    id: moreHover
+                                    enabled: !Theme.touchUi
+                                    cursorShape: Qt.PointingHandCursor
+                                }
                             }
                         }
                     }
@@ -491,6 +527,20 @@ FocusScope {
                         visible: cell.isSelected && root.activeFocus && root.keyboardActive
                         inset: true
                         targetRadius: 2
+                    }
+                    // The keyboard's day says its entries whole (what its pills cut or hide):
+                    // a tooltip under the cell while the arrows rest on it (round 7, `tasks`:
+                    // "show the full title on hover or focus").
+                    Loader {
+                        active: cell.isSelected && root.activeFocus && root.keyboardActive && !root.dots
+                                && cell.orderedItems.length > 0
+                        sourceComponent: BToolTip {
+                            objectName: "monthDayToolTip"
+                            parent: cell
+                            below: true
+                            text: root.calendar.entryLines(cell.orderedItems, qsTr("done"), qsTr("cancelled"))
+                            visible: true
+                        }
                     }
 
                     TapHandler {

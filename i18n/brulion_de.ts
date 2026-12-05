@@ -3764,6 +3764,14 @@
             <numerusform>+%n weitere</numerusform>
         </translation>
     </message>
+    <message numerus="yes">
+        <location filename="../src/app/qml/planning/CalendarMonthGrid.qml" line="481"/>
+        <source>Show all %n entries of the day</source>
+        <translation>
+            <numerusform>Den %n Eintrag des Tages zeigen</numerusform>
+            <numerusform>Alle %n Einträge des Tages zeigen</numerusform>
+        </translation>
+    </message>
     <message>
         <location filename="../src/app/views/atrament/monthview.cpp" line="513"/>
         <source>Wk</source>
@@ -23827,10 +23835,10 @@ Auch print() deiner Erweiterungen erscheint hier.</translation>
         <translation>Neues Aussehen</translation>
     </message>
     <message>
-        <location filename="../src/app/qml/views/SettingsView.qml" line="1577"/>
-        <location filename="../src/app/qml/views/SettingsView.qml" line="2398"/>
-        <source>The redesign in progress: a true-black night and cool paper, a margin beside the text that marks reminders and overdue tasks. Views change to it one by one.</source>
-        <translation>Die Neugestaltung, die gerade entsteht: echtes Schwarz bei Nacht und kühles Papier, ein Rand neben dem Text, der Erinnerungen und überfällige Aufgaben markiert. Die Ansichten wechseln nacheinander dorthin.</translation>
+        <location filename="../src/app/qml/views/SettingsView.qml" line="1622"/>
+        <location filename="../src/app/qml/views/SettingsView.qml" line="2587"/>
+        <source>A true-black night and cool paper, with a margin beside the text that marks reminders and overdue tasks. Off: the earlier look.</source>
+        <translation>Echtes Schwarz bei Nacht und kühles Papier, mit einem Rand neben dem Text, der Erinnerungen und überfällige Aufgaben markiert. Aus: das bisherige Aussehen.</translation>
     </message>
     <message>
         <location filename="../src/app/qml/views/SettingsView.qml" line="1593"/>

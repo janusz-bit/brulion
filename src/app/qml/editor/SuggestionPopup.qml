@@ -5,8 +5,8 @@ import Brulion
 
 // SuggestionPopup — the editor's autocomplete list (pages after `[[`, blocks after `((`, tags
 // after `#`, slash commands after `/`, natural-language dates after ⏰/📅/@), placed under the
-// caret (above it when there is no room, or when under it would cross the end of its editor: a
-// journal day's divider and the next day's heading). It never takes the keyboard: the inline editor keeps
+// caret (above it only when the window has no room below: at a journal day's end it stays under the
+// caret, over the next day's divider and heading, and never hides the lines above). It never takes the keyboard: the inline editor keeps
 // typing and BlockEditor forwards Up/Down/Enter/Tab/Esc (move, move, accept, accept, close).
 // Mouse/touch: a click on an item accepts it. The highlighted row starts at the model's
 // defaultIndex: after `[[` the best existing page leads the list, highlighted, so Enter links it;
@@ -78,20 +78,19 @@ T.Popup {
         const below = caretY + (target ? target.caretRect.height : caretBox.height) + 4
         const above = caretY - h - 4
         x = Math.max(Theme.space2, Math.min(caretX - Theme.space3, editor.width - width - Theme.space2))
-        const sectionBottom = Math.min(bottomLimit, editor.height)
-        const placed = placeY(below, above, h, sectionBottom, bottomLimit)
+        const placed = placeY(below, above, h, bottomLimit)
         y = placed
     }
-    /// The list's top in the editor: under the caret (`below`) when it fits within the editor's own
-    /// part (`sectionBottom`: a journal day's editor ends at its day's divider), else above the
-    /// caret (`above`) when that fits under the editor's top, else under the caret when it fits in
-    /// the visible part (`bottomLimit`), else above — and always inside it. (UX benchmark round 6,
-    /// `link-backlinks`: under the last block of a day "the suggestion popup covers the divider
-    /// above the next day's heading".)
-    function placeY(below: real, above: real, h: real, sectionBottom: real, bottomLimit: real): real {
-        const y0 = below + h <= sectionBottom ? below
-                 : above >= Theme.space1 ? above
-                 : below + h <= bottomLimit ? below : above
+    /// The list's top in the editor: under the caret (`below`) when it fits in the visible part
+    /// (`bottomLimit`: the window's, or the dock host's, bottom — not the editor's own end, so at a
+    /// journal day's last block it goes over the next day's divider and heading), else above the
+    /// caret (`above`) when that fits under the editor's top, else under it — and always inside the
+    /// visible part. (UX benchmark round 7, `link-backlinks`: flipped at a day's end "the suggestion
+    /// popup opens above the line and covers the text of the items above it" — the lines being
+    /// read; round 6 had named only the divider it covered under the caret.)
+    function placeY(below: real, above: real, h: real, bottomLimit: real): real {
+        const y0 = below + h <= bottomLimit - Theme.space1 ? below
+                 : above >= Theme.space1 ? above : below
         return Math.max(Theme.space1, Math.min(y0, bottomLimit - h - Theme.space1))
     }
     onImplicitHeightChanged: if (visible) place()

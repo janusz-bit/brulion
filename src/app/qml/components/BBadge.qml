@@ -22,6 +22,8 @@ Rectangle {
     property string variant: "neutral"
     property bool solid: variant === "accent" || variant === "danger"
 
+    /// The label's own width (a host sizing the pill tighter: the rail's corner badge).
+    readonly property real labelWidth: labelText.implicitWidth
     readonly property string label: count >= 0 ? (count > max ? max + "+" : "" + count) : text
     readonly property color softBg: {
         switch (variant) {

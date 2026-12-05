@@ -163,6 +163,10 @@ QtObject {
     /// Behind edge sheets (bottom sheets, the full-screen palette, the drawer): the page dims.
     readonly property color _scrimBase: dark ? theme._scrimDarkBase.alpha(0.62) : theme.ink.alpha(0.40)
     readonly property color scrim: theme._pick("scrim", theme._scrimBase)
+    /// Behind the phone's drawer: deeper than the sheets' scrim — the page beside the drawer is not
+    /// context to read (UX benchmark round 7, `phone`: "the drawer opens over content that still
+    /// peeks through"): dark 82 %, light ink at 56 %.
+    readonly property color scrimDrawer: dark ? theme._scrimDarkBase.alpha(0.82) : theme.ink.alpha(0.56)
     /// Behind centred modal panels (the floating command palette and quick switcher, a centred
     /// BDialog): the page recedes but stays readable as context — light: a wash of the page tinted
     /// toward ink at 54 % (page text about 3:1 instead of 7:1, the panel's lighter fill stands out);
@@ -383,6 +387,11 @@ QtObject {
     readonly property color titleSelection: theme.focusRing.alpha(dark ? 0.36 : 0.3)
     readonly property color _markBase: dark ? theme.amber.alpha(0.30) : theme.amber.alpha(0.38)
     readonly property color mark: theme._pick("mark", theme._markBase)
+    /// The find bar's current match: the mark's amber stronger (ink on it ≥ 4.5:1, tst_themepalette),
+    /// its cell framed in `markEdge` — the other matches in `mark`, as the search results (UX
+    /// benchmark round 7, `search`: the hit in the selection's blue was "easy to miss").
+    readonly property color markStrong: dark ? theme.amber.alpha(0.44) : theme.amber.alpha(0.9)
+    readonly property color markEdge: dark ? theme.amber : palette.chipReminderFg
     readonly property color _focusRingBase: dark ? "#9fc3e6" : "#3b7dc0"
     readonly property color focusRing: theme._pick("focusRing", theme._focusRingBase)
     readonly property color _diffAddBgBase: dark ? theme._successDarkBase.alpha(0.13) : theme._successLightBase.alpha(0.13)

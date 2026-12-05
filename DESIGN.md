@@ -278,7 +278,13 @@ every role on cool paper.
   the judges of round 2 of the UX benchmark named the palette's key hints, the status bar, the
   linked references' context and the paper margin's amber label: faint went from `#85858e` /
   `#5f6673` at ≥ 4.1:1 to these, amber on paper from `#8f5c00`).
-- **Selection** (coral at 30 %, paper 20 %), the scrims as today (`Theme.scrim`, `scrimModal`).
+- **Selection** (coral at 30 %, paper 20 %), the scrims as today (`Theme.scrim`, `scrimModal`;
+  the phone's drawer its deeper `scrimDrawer`, "Drawer" below).
+- **Found words** (the find bar, the search results): amber `mark` (30 %, paper 38 %) under ink; the
+  find bar's **current match** stronger — `markStrong` (44 %, paper 90 %, ink on it ≥ 4.5:1), a
+  table cell holding it framed 2 px in `markEdge` (amber; paper `#8a5900`). Not the selection's
+  blue: round 7 of the UX benchmark read the current hit in a table cell as "a thin outline plus a
+  low-contrast blue tint, easy to miss" (`search`).
 
 ### Syntax
 Code is the one place where a colour names a kind of word, not a state: inside a code well (a
@@ -510,7 +516,9 @@ where it applies selected, error (Crimson text + icon under the field), empty.
   ("2 hidden": a Layer 3 capsule with a hairline, Label size, ink muted, tabular figures; a click
   unfolds, "2 hidden blocks" as its tooltip and accessible name) — a ring on the bullet alone did not
   say that anything was hidden (UX benchmark round 3, `outline`), a bare "· 2" read as small (round 4).
-  Every block with children shows its chevron left of the bullet at all times, in ink muted at rest
+  Every block with children shows its chevron left of the bullet at all times, 16 px with a 2-px
+  stroke (`chevron-right-bold`; round 7: the 14-px Lucide chevron's 1.2-px line was read as
+  "only on hover" by three judges), in ink muted at rest
   (≥ 4.5:1; round 6 of the UX benchmark measured ink faint's 3.6:1 and the judge read the arrow as
   missing), ink while folded or under the pointer, its own hover adding "Collapse"/"Expand" and
   Ctrl+. as its tooltip — on hover alone it was "undiscoverable by
@@ -563,7 +571,9 @@ where it applies selected, error (Crimson text + icon under the field), empty.
   ("Dark now"). The chosen card has a 2-px accent outline and a check on its corner, the others a
   hairline (Border Strong on hover); a radio group (one Tab stop, arrows move the choice, the focus
   ring on the card); at most 200 px wide each, sharing the row (three fit a 412-px phone). The
-  palette's theme commands carry the same miniature, surfaces only, as their icon. (UX benchmark
+  palette's theme commands carry the theme's line icon (sun, moon, monitor) in the icon column like
+  every row, and the floating palette previews the pages under its list (round 7, `palette`: a
+  miniature as the row's icon read as "a plain white rectangle, off the icon column"). (UX benchmark
   round 4: T3 Code's preview cards won `theme` on looks over a segmented control.)
 - **Segmented control:** Layer 2 track, Label text; the selected segment Layer 4 on the night look,
   Ground with the Float shadow at a third of its strength on paper (Layer 4 on paper's track is
@@ -579,14 +589,16 @@ where it applies selected, error (Crimson text + icon under the field), empty.
   the notebook switcher —, New page (a 44-px icon button) at its end. Then, scrolling with the tree,
   the **places the pill does not hold** (the views in the rail's order and groups, without the ones
   hidden in Settings → Layout; Agenci unless the pill holds it — the old look: Code mode —; Import
-  notes; the extensions' entries): rows of **44 px** (`touchTarget`; a control's 34 with a mouse),
+  notes; the extensions' entries): rows of **52 px** on touch (`touchTarget` and 8 px of air — at 44
+  px round 7 of the UX benchmark still read the drawer as "dense"; a control's 34 with a mouse),
   a **22-px line icon in ink muted** 16 px from the row's edge (round 6 of the UX benchmark: at
   18 px in ink faint "a long dense list with small row icons"), the name 16 px after it at **Body**
   in ink, the flashcards to study as a **trailing crimson count** (mono, Label size, Medium,
   `dangerText`; "N to study now" in its accessible description). The current place is a selected row
   (`bgSelected`, the name 600, the icon in ink); hover `bgHover`, pressed `bgPressed`, the keyboard's
   focus the inset ring (Tab only, as the rail's). The groups part by a **thin inset divider** (1 px
-  `borderSubtle`, 16 px in from both sides, 8 px of room above and below); one more parts the places
+  `borderSubtle`, 16 px in from both sides, 12 px of room above and below on touch, 8 with a mouse);
+  one more parts the places
   from **"Strony"** (the section header) and the tree as on the desktop (44-px rows on touch). **The
   foot**, outside the scroll, under the same inset divider: one row of three equal buttons, 56 px
   tall, each a 20-px line icon over its name at Label size (Medium) in ink muted — **the sync state**
@@ -596,12 +608,21 @@ where it applies selected, error (Crimson text + icon under the field), empty.
   accessible name), **Settings** (selected while Settings shows: `bgSelected`, ink, 600). A place, a
   notebook, a page or Settings closes the drawer; Theme and a sync leave it open. Agenci's drawer
   (Code mode) keeps the rail beside its threads for now: the threads' list (`CodeSidebar`) has no
-  places of its own yet.
+  places of its own yet. Behind it the **drawer scrim** (`scrimDrawer`: the night's scrim ink at 82 %,
+  paper's ink at 56 %), deeper than the sheets' (`scrim`, 62 % / 40 %) and the palette's: the page
+  beside the drawer is not context to read (round 7, `phone`: "the drawer opens over content that
+  still peeks through").
 - **Tabs:** 36 px, the active tab Ground-coloured joined to the sheet, the others Layer 1 with ink
   muted; a coral dot for unsaved never — saving is automatic.
 - **Nav pill (phone):** Layer 2 capsule with Float shadow; items 48 px wide, icon + name at Label size in ink muted (11 px in ink faint read as "10–11 px,
   low contrast", UX benchmark round 4), the
-  current one a Layer 4 capsule with ink; an agent badge (violet dot).
+  current one a Layer 4 capsule with ink; an agent badge (violet dot). **While editing** the
+  on-screen keyboard takes its place (it hides while the keyboard is up, the editing toolbar docks on
+  the keyboard); without one — a hardware keyboard, a menu that took the keys — the pill stays and
+  the toolbar docks right on it, so one tap still leaves for another view. Decided in round 7 of the
+  UX benchmark, whose phone runs have no on-screen keyboard ("the bottom bar stays while editing",
+  j04): hiding the pill for every edit would leave a hardware keyboard's user without the bar until
+  Back.
 - **Inspector:** the segmented control, then sections headed by their names in sentence case
   (Inter 600 at body size, ink), a count right after the name in a neutral capsule and the fold's
   chevron at the row's end — not small grey labels with counts far right (UX benchmark round 3);

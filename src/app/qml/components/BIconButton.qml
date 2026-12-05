@@ -33,6 +33,8 @@ T.Button {
     /// beside its text (BToolTip.sidePadding).
     property real toolTipEdge: 6
     property int toolTipPadding: 8
+    /// Its tooltip's text size (BToolTip's font; the rail's keyboard tooltip: Label size).
+    property int toolTipTextSize: Theme.textSm
     /// The tooltip shows the shortcut's key caps after the name.
     property bool toolTipKeys: true
     property string unavailable: ""
@@ -146,6 +148,7 @@ T.Button {
             beside: control.toolTipBeside
             edgeMargin: control.toolTipEdge
             sidePadding: control.toolTipPadding
+            font.pixelSize: control.toolTipTextSize
             visible: ((control.hovered && !control.down) || control.visualFocus) && !Theme.touchUi || control._touchTip
             onClosed: control._touchTip = false
         }
