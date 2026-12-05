@@ -8,10 +8,8 @@
 //! from other apps. A [`MemoryClipboard`] per test (the clipboard is the thread's).
 //!
 //! Positions are byte offsets: the C++ rows' UTF-16 positions are converted where the text before
-//! them is not ASCII. Skipped: `urlToPictureChecksTheText`, `urlToPictureStoresInTheNotebook` and
-//! the `urlToPicture` halves of `pastePictureAddress` / `pastePictureAddressIntoAQuote` (the
-//! attachments' port); `LazyHtmlMimeData`'s `formats()` / `data()` (`MimeData` has no formats
-//! list: `has_html` / `html` / `html_rendered` instead).
+//! them is not ASCII. Skipped: `LazyHtmlMimeData`'s `formats()` / `data()` (`MimeData` has no
+//! formats list: `has_html` / `html` / `html_rendered` instead).
 
 use std::cell::Cell;
 use std::rc::Rc;
@@ -1451,6 +1449,20 @@ fn paste_picture_address() {
         assert_eq!(&f.edit(0)[picture.from..picture.to], url);
         let text = f.text();
         assert!(text.contains(url) && !text.contains("]("), "{text}");
+        // "Save to notebook": the picture `![](url)`, one undo step (stored once fetched).
+        let (from, to) = (picture.from as isize, picture.to as isize);
+        let done = f.page.url_to_picture(0, from, to, url, false);
+        assert_eq!(done.row, 0);
+        let t = f.text();
+        assert!(
+            t.starts_with("- Zdjęcie: ")
+                && t.contains(&format!("![]({url})"))
+                && t.ends_with("\n- dalej\n"),
+            "{t}"
+        );
+        assert_eq!(f.page.web_picture_urls(), vec![url.to_owned()]);
+        f.page.undo();
+        assert_eq!(f.text(), text);
     }
 }
 
@@ -1522,7 +1534,92 @@ fn paste_picture_address_into_a_quote() {
         assert_eq!(picture.url, url);
         assert_eq!(&f.edit(0)[picture.from..picture.to], url);
         assert_eq!(f.edit(0), format!("{edit}{url}"));
+        let rows = f.page.blocks().count();
+        let pasted = f.text();
+        let done = f
+            .page
+            .url_to_picture(0, picture.from as isize, picture.to as isize, url, false);
+        assert_eq!(done.row, 0);
+        assert_eq!(f.page.blocks().count(), rows);
+        assert_eq!(f.edit(0), format!("{edit}![]({url})"));
+        assert_eq!(f.text().matches(url).count(), 1);
+        assert!(f.text().ends_with("\n\nDalej\n"), "{}", f.text());
+        f.page.undo();
+        assert_eq!(f.text(), pasted);
     }
+}
+
+#[test]
+fn url_to_picture_checks_the_text() {
+    let mut f = Fixture::new("- Adres https://example.com/kot.jpg i dalej\n");
+    let url = "https://example.com/kot.jpg";
+    let before = f.text();
+    let to = 6 + url.len() as isize;
+    // Edited since: the range no longer holds the address — nothing changes.
+    assert_eq!(f.page.url_to_picture(0, 7, to + 1, url, false).row, -1);
+    assert_eq!(f.page.url_to_picture(0, 6, to - 1, url, false).row, -1);
+    assert_eq!(
+        f.page
+            .url_to_picture(0, 6, to, "https://example.com/pies.jpg", false)
+            .row,
+        -1
+    );
+    assert_eq!(f.page.url_to_picture(0, 6, 400, url, false).row, -1);
+    assert_eq!(f.page.url_to_picture(5, 6, to, url, false).row, -1);
+    assert_eq!(f.page.url_to_picture(0, 0, 5, "Adres", false).row, -1);
+    assert_eq!(f.text(), before);
+    assert_eq!(f.page.url_to_picture(0, 6, to, url, false).row, 0);
+    assert_eq!(
+        f.text(),
+        "- Adres ![](https://example.com/kot.jpg) i dalej\n"
+    );
+    // An address with blanks or parentheses goes between angle brackets.
+    let mut g = Fixture::new("- x\n");
+    let odd = "https://example.com/zdjęcie (1).jpg";
+    g.page.replace_range(0, 1, 1, &format!(" {odd}"));
+    assert_eq!(
+        g.page
+            .url_to_picture(0, 2, 2 + odd.len() as isize, odd, false)
+            .row,
+        0
+    );
+    assert_eq!(g.text(), "- x ![](<https://example.com/zdjęcie (1).jpg>)\n");
+}
+
+#[test]
+fn url_to_picture_stores_in_the_notebook() {
+    let png = brulion_qt::base64::decode_strict(
+        b"iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAAC0lEQVR42mNgAAIAAAUAAen63NgAAAAASUVORK5CYII=",
+    )
+    .unwrap();
+    let c = clip();
+    let mut f = Fixture::new("- \n");
+    let url = "https://example.com/%C5%82%C4%85ka.png";
+    f.host.set_web_picture(url, &png);
+    c.set_text(url, ClipboardMode::Clipboard);
+    f.page.start_editing(0, 0);
+    let r = f.page.paste_clipboard(0, 0, 0);
+    let picture = r.picture.expect("a picture's address");
+    assert_eq!(picture.url, url);
+    f.page.take_events();
+    assert_eq!(
+        f.page
+            .url_to_picture(0, picture.from as isize, picture.to as isize, url, true)
+            .row,
+        0
+    );
+    let mut done = Vec::new();
+    for _ in 0..3 {
+        f.pump();
+        f.host.complete_fetches();
+        f.pump();
+        done.extend(f.page.take_events().into_iter().filter_map(|e| match e {
+            ControllerEvent::WebPicturesDownloaded { stored, .. } => Some(stored),
+            _ => None,
+        }));
+    }
+    assert_eq!(done, vec![1]);
+    assert_eq!(f.text(), "- ![](assets/łąka.png)\n");
 }
 
 // A link pasted brings no picture: whatever the page holds already, as plain text, as the HTML

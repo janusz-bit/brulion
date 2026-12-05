@@ -3,9 +3,7 @@
 //! cover edits (one undo step each, only their lines change, refusals), a cover's file and a cover
 //! from the internet (nothing fetched before it is allowed).
 //!
-//! Not here: `highlightTheEditedText` (`setHighlight`, another area's command) and
-//! `linksShowThePageIcon` (the model's link rendering). `showWebPicture` (another area's) is the
-//! host's `load_web_picture`, which is all it calls for a web URL.
+//! `showWebPicture` is the host's `load_web_picture`, which is all it calls for a web URL.
 
 mod common;
 
@@ -229,4 +227,69 @@ fn content_edit_is_one_step() {
     assert_eq!(f.page.source_text(), format!("{content}- nowy\n"));
     f.page.set_source_mode(false);
     assert_eq!(f.text(), format!("{content}- nowy\n"));
+}
+
+/// `highlightTheEditedText` (the C++ rows' UTF-16 positions as bytes of the edit text).
+#[test]
+fn highlight_the_edited_text() {
+    let mut f = fixture("- Zażółć gęślą jaźń\n");
+    let at = |f: &Fixture, units: isize| common::u8at(&f.page.blocks().edit_text_at(0), units);
+    let marked = |f: &Fixture, from: isize, to: isize| {
+        f.page.blocks().edit_text_at(0)[from as usize..to as usize].to_owned()
+    };
+    f.page.start_editing(0, 0);
+    let r = f.page.set_highlight(0, at(&f, 7), at(&f, 12), "red");
+    assert!(r.changed);
+    let red = "<mark style=\"background: #FF5582A6;\">";
+    assert_eq!(f.text(), format!("- Zażółć {red}gęślą</mark> jaźń\n"));
+    assert_eq!(marked(&f, r.from, r.to), "gęślą"); // 5 UTF-16 units in the C++
+    // Recoloured to the default: `==`.
+    let r = f.page.set_highlight(0, r.from, r.to, "default");
+    assert!(r.changed);
+    assert_eq!(f.text(), "- Zażółć ==gęślą== jaźń\n");
+    // Removed.
+    let r = f.page.set_highlight(0, at(&f, 10), at(&f, 10), "");
+    assert!(r.changed);
+    assert_eq!(f.text(), "- Zażółć gęślą jaźń\n");
+    // Each one undo step.
+    f.page.undo();
+    assert_eq!(f.text(), "- Zażółć ==gęślą== jaźń\n");
+    f.page.undo();
+    assert_eq!(f.text(), format!("- Zażółć {red}gęślą</mark> jaźń\n"));
+    f.page.undo();
+    assert_eq!(f.text(), "- Zażółć gęślą jaźń\n");
+    // A selection cutting a highlight's marker: refused, said so.
+    let wrapped = f.page.set_highlight(0, 0, at(&f, 3), "red");
+    assert!(wrapped.changed);
+    let r = f.page.set_highlight(0, wrapped.from, wrapped.to, "");
+    assert!(r.changed);
+    assert_eq!(f.text(), "- Zażółć gęślą jaźń\n");
+    assert!(
+        f.page
+            .set_highlight(0, at(&f, 7), at(&f, 12), "default")
+            .changed
+    );
+    let r = f.page.set_highlight(0, at(&f, 5), at(&f, 11), "red");
+    assert!(!r.changed);
+    assert!(r.refused);
+    assert_eq!(f.text(), "- Zażółć ==gęślą== jaźń\n");
+    let a = at(&f, 10);
+    f.page.set_highlight(0, a, a, "");
+    // Refused: an unknown colour, a bad row.
+    assert!(!f.page.set_highlight(0, 0, at(&f, 3), "czerwony").changed);
+    assert!(!f.page.set_highlight(7, 0, 3, "red").changed);
+    assert_eq!(f.text(), "- Zażółć gęślą jaźń\n");
+}
+
+/// `linksShowThePageIcon`.
+#[test]
+fn links_show_the_page_icon() {
+    let mut f = fixture("- Zobacz [[Dom]] i [[Inna]]\n");
+    f.host.set_file("Dom.md", "---\nicon: 🏠\n---\nTekst\n");
+    f.host.set_file("Inna.md", "Tekst\n");
+    f.page.handle_host_event(&HostEvent::IndexChanged);
+    f.pump();
+    let html = f.row(0).html;
+    assert!(html.contains("🏠</a>&nbsp;"), "{html}");
+    assert_eq!(html.matches("🏠").count(), 1);
 }

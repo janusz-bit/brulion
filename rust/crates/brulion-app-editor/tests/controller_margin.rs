@@ -1,13 +1,12 @@
 //! `tst_editor_margin.cpp` over a `PageController`: the model's `marginTicks` role — which block
 //! states give a tick, their labels and descriptions in the page's language, the links a click on
 //! them opens (the same as their chips'), and the role told when the text or the day changes.
-//! The chip menus `linksOpenTheChips` opens (`dateChip`, `activateLink`) are the tokens stream's:
-//! here the links and the html that carries them.
 
 use std::rc::Rc;
 
 use brulion_app_editor::blockmargin::{MarginTickKind, margin_tick_kind_name};
 use brulion_app_editor::controller::PageController;
+use brulion_app_editor::controller::links::LinkAction;
 use brulion_app_editor::fake_host::FakeEditorHost;
 use brulion_app_editor::host::EditorHost;
 use brulion_app_editor::model::{ModelEvent, Role};
@@ -314,7 +313,7 @@ fn languages() {
 #[test]
 fn links_open_the_chips() {
     // A tick's link is its chip's: the reminder's dialog, the due date's menu.
-    let f = Fixture::new(
+    let mut f = Fixture::new(
         "- [ ] Zamówić płytki do łazienki 📅 2026-10-13 ⏰ 2026-10-16 09:00\n- ## Odbiór ⏰ 2026-10-15 12:00\n",
         "pl",
     );
@@ -324,6 +323,13 @@ fn links_open_the_chips() {
     assert!(links[1].starts_with("reminder:"), "{}", links[1]);
     let html = f.page.blocks().html_at(0);
     assert!(html.contains(&format!("\"{}\"", links[1])), "{html}");
+    assert_eq!(f.page.date_chip(0, &links[0]).unwrap().chip.kind, "due");
+    // (The range the dialog edits: the ⏰ token in the body.)
+    let body = f.page.blocks().document().at(0).body.clone();
+    match f.page.activate_link(0, &links[1], false) {
+        LinkAction::Reminder { from, to } => assert_eq!(&body[from..to], "⏰ 2026-10-16 09:00"),
+        other => panic!("{other:?}"),
+    }
     // A heading inside a list item: its link names its own text, as its chip's.
     let heading = f.field(1, "link")[0].clone();
     let heading_html = f.page.blocks().html_at(1);
@@ -331,6 +337,13 @@ fn links_open_the_chips() {
         heading_html.contains(&format!("\"{heading}\"")),
         "{heading} in {heading_html}"
     );
+    let heading_body = f.page.blocks().document().at(1).body.clone();
+    match f.page.activate_link(1, &heading, false) {
+        LinkAction::Reminder { from, to } => {
+            assert_eq!(&heading_body[from..to], "⏰ 2026-10-15 12:00")
+        }
+        other => panic!("{other:?}"),
+    }
 }
 
 #[test]

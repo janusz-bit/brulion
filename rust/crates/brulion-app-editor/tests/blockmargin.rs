@@ -3,9 +3,8 @@
 //! page's language, the links a click on them opens. The C++ reads them through PageController's
 //! model (row 0 of a page on Wednesday, 14 October 2026); here `margin_ticks_of` of the block.
 //!
-//! Not here (they need PageController and BlockListModel): `followsTheTextAndTheDay` (the role
-//! told when the text or the day changes) and the half of `linksOpenTheChips` that reads the
-//! rendered HTML and `activateLink`; the links are checked against `token_chip` instead.
+//! `followsTheTextAndTheDay` and `linksOpenTheChips` need PageController and BlockListModel: in
+//! `controller_margin.rs`; here the links are checked against `token_chip`.
 
 use brulion_app_editor::blockmargin::*;
 use brulion_app_editor::blocktext::{shape_of, token_chip};
