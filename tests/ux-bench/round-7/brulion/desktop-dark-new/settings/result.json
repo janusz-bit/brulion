@@ -1,0 +1,53 @@
+{
+  "app": "brulion",
+  "variant": "desktop-dark-new",
+  "scenario": "settings",
+  "title": "Settings: open the settings and make the text larger",
+  "started": "2026-12-05T19:49:46.017Z",
+  "status": "ok",
+  "steps": [
+    {
+      "n": 1,
+      "kind": "key",
+      "what": "Ctrl+,",
+      "at": 6893
+    },
+    {
+      "n": 2,
+      "kind": "click",
+      "what": "Text size: Large",
+      "at": 7601
+    }
+  ],
+  "shots": [
+    {
+      "file": "01-settings.png",
+      "name": "settings",
+      "afterStep": 1,
+      "at": 7283
+    },
+    {
+      "file": "02-larger.png",
+      "name": "larger",
+      "afterStep": 2,
+      "at": 8169
+    }
+  ],
+  "timings": {
+    "controlMs": 555,
+    "firstReadyMs": 555,
+    "idleMs": 1504,
+    "viewsBuiltMs": 6059
+  },
+  "notes": [
+    "Settings open on Appearance: no click needed"
+  ],
+  "counts": {
+    "clicks": 1,
+    "keys": 1,
+    "typed": 0,
+    "chars": 0,
+    "actions": 2
+  },
+  "durationMs": 8443
+}

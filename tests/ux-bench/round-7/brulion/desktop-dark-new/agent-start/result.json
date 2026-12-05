@@ -1,0 +1,66 @@
+{
+  "app": "brulion",
+  "variant": "desktop-dark-new",
+  "scenario": "agent-start",
+  "title": "Agent thread: in project \"pantry\" start a new thread and send \"Add tablespoons to the unit converter and run the tests\"",
+  "started": "2026-12-05T20:03:06.483Z",
+  "status": "ok",
+  "steps": [
+    {
+      "n": 1,
+      "kind": "click",
+      "what": "Agents in the rail",
+      "at": 10552
+    },
+    {
+      "n": 2,
+      "kind": "type",
+      "what": "Add tablespoons to the unit converter and run the tests",
+      "at": 11792,
+      "chars": 55
+    },
+    {
+      "n": 3,
+      "kind": "key",
+      "what": "Return",
+      "at": 12812
+    }
+  ],
+  "shots": [
+    {
+      "file": "01-start.png",
+      "name": "start",
+      "afterStep": 0,
+      "at": 10449
+    },
+    {
+      "file": "02-agents.png",
+      "name": "agents",
+      "afterStep": 1,
+      "at": 11634
+    },
+    {
+      "file": "03-composer.png",
+      "name": "composer",
+      "afterStep": 2,
+      "at": 12538
+    }
+  ],
+  "timings": {
+    "controlMs": 558,
+    "firstReadyMs": 558,
+    "idleMs": 1492,
+    "viewsBuiltMs": 6168
+  },
+  "notes": [
+    "Agents opens a new thread in pantry"
+  ],
+  "counts": {
+    "clicks": 1,
+    "keys": 1,
+    "typed": 1,
+    "chars": 55,
+    "actions": 3
+  },
+  "durationMs": 39018
+}
