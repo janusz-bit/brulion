@@ -1,0 +1,11 @@
+Nowości w 0.38.0:
+• Agenci zmierzeni z T3 Code
+• Panel Zmiany i terminal
+• Motywy, które widać
+• Szukanie, wyszukiwanie w notatce i zwijanie
+• Kalendarz
+• Łatwiej czytać
+• Na telefonie
+• Rust w środku
+
+Pełny opis: https://github.com/janusz-bit/brulion/releases/tag/v0.38.0

@@ -1,0 +1,11 @@
+What's new in 0.38.0:
+• Agents, measured against T3 Code
+• The Changes panel and the terminal
+• Themes you can see
+• Search, find and folding
+• Calendar
+• Easier to read
+• On the phone
+• Rust inside
+
+Full release notes: https://github.com/janusz-bit/brulion/releases/tag/v0.38.0
