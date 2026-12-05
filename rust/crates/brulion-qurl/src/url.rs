@@ -671,6 +671,23 @@ impl Url {
             .unwrap_or_default()
     }
 
+    /// `QUrl::path(QUrl::FullyEncoded)`.
+    pub fn path_fully_encoded(&self) -> String {
+        recoded(
+            &self.path,
+            Encoding {
+                encode_spaces: true,
+                encode_unicode: true,
+            },
+            path_in_url(),
+        )
+    }
+
+    /// `QUrl::path().endsWith(u'/')` (an encoded "%2F" is no slash).
+    pub fn path_ends_with_slash(&self) -> bool {
+        self.path.ends_with('/')
+    }
+
     /// `QUrl::adjusted(QUrl::NormalizePathSegments).path(QUrl::FullyEncoded)`: "." and ".."
     /// segments resolved as RFC 3986 resolves them (`qt_normalizePathSegments` in URL mode:
     /// repeated slashes kept but for a file URL), then every part percent-encoded.

@@ -1176,6 +1176,7 @@ dependencies = [
 name = "brulion-sync"
 version = "0.36.8"
 dependencies = [
+ "brulion-crypto",
  "brulion-log",
  "brulion-qt",
  "brulion-qtjson",

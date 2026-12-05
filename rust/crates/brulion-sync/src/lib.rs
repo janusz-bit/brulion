@@ -11,6 +11,9 @@
 //! | [`url`] | `url.h` | [`encode_path`], [`decode_segment`], [`nextcloud_dav_url`], [`url_pathname`], [`href_pathname`], [`relative_to`], [`join_url`], [`normalize_etag`], [`basic_auth`] |
 //! | [`davxml`] | `davxml.h` | [`parse_multistatus`] (on `brulion-qxml`), [`write_multistatus`], [`propfind_body`], [`parse_http_date`], [`http_date`], [`parse_status_line`] |
 //! | [`synchistory`] | `synchistory.h` | [`SyncRunRecord`] (its JSON byte for byte), [`SyncHistory`], [`SyncOutcome`], [`outcome_of`], [`needs_user`] |
+//! | [`encryption`] | `encryption.h` | [`encryption::Keys`], names (AES-SIV, base32), sizes, [`encryption::Encryptor`] / [`encryption::Decryptor`] (64 KiB GCM chunks), [`encryption::seal`], [`encryption::open`] |
+//! | [`encryptionkeys`] | `encryptionkeys.h` | the key file `.brulion/encryption.json`: [`encryptionkeys::create_key_file`], unlocking, changing the password, recovery keys |
+//! | [`encryptingtransport`] | `encryptingtransport.h` | the layer's framing: [`encryptingtransport::EncryptedFolder`] (request URLs, Destination, listings, bodies), [`encryptingtransport::StreamedDownload`] |
 //! | [`synctypes`] | `synctypes.h` | [`RemoteEntry`], [`SyncFileState`] (its JSON), [`SyncReport`], actions, triggers, phases |
 //!
 //! # Differences from the C++
@@ -27,6 +30,9 @@ pub mod cardmerge;
 pub mod conflicts;
 pub mod davxml;
 pub mod diff;
+pub mod encryptingtransport;
+pub mod encryption;
+pub mod encryptionkeys;
 pub mod errors;
 pub mod merge;
 pub mod synchistory;
