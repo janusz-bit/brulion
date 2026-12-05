@@ -85,7 +85,11 @@ fn record_round_trip() {
     assert_eq!(back.pages[3].ocr_languages, "pol+eng");
     assert_eq!(back.pages[3].words.len(), 4);
     let b = back.pages[3].words[2].bounds;
-    assert!((b.left() - 0.1).abs() < 1e-4 && (b.top() - 0.25).abs() < 1e-4 && (b.width() - 0.5).abs() < 1e-4);
+    assert!(
+        (b.left() - 0.1).abs() < 1e-4
+            && (b.top() - 0.25).abs() < 1e-4
+            && (b.width() - 0.5).abs() < 1e-4
+    );
     assert_eq!(back.pages[3].words[2].start, r.pages[3].words[2].start);
     assert_eq!(encode_record(&back), bytes);
 }
@@ -123,7 +127,12 @@ fn one_page() {
     let info = read_record_info(&mut device).unwrap();
     assert_eq!(
         info.sources,
-        [PageSource::TextLayer, PageSource::TextLayer, PageSource::NeedsOcr, PageSource::Ocr]
+        [
+            PageSource::TextLayer,
+            PageSource::TextLayer,
+            PageSource::NeedsOcr,
+            PageSource::Ocr
+        ]
     );
     assert_eq!(decode_record_info(&bytes).unwrap().page_count, 4);
 }
@@ -234,7 +243,10 @@ fn ocr_text() {
     assert_eq!(text, "Zażółć gęślą jaźń\nDruga linia");
     assert_eq!(words[1].start, 7);
     assert_eq!(words[1].length, 5);
-    assert_eq!(join_ocr_words(&s(&["a", "b"]), &[0, 1], &[0, 1], &mut words), "a\n\nb");
+    assert_eq!(
+        join_ocr_words(&s(&["a", "b"]), &[0, 1], &[0, 1], &mut words),
+        "a\n\nb"
+    );
     let mut two = vec![
         Word {
             bounds: Rect::new(0.0, 0.5, 0.4, 0.1),
@@ -293,7 +305,11 @@ fn manifest_round_trip() {
         },
     );
     assert_eq!(decode_manifest(&encode_manifest(&bad)).unwrap().len(), 2);
-    assert!(decode_manifest(&encode_manifest(&Manifest::new())).unwrap().is_empty());
+    assert!(
+        decode_manifest(&encode_manifest(&Manifest::new()))
+            .unwrap()
+            .is_empty()
+    );
 }
 
 #[test]
@@ -321,7 +337,10 @@ fn malformed_manifest() {
 fn hashing() {
     let mut data = vec![b'z'; 3 * 1024 * 1024 + 17];
     data[12345] = 0xC5;
-    assert_eq!(hash_file(&mut Cursor::new(&data), &mut || false), Some(sha(&data)));
+    assert_eq!(
+        hash_file(&mut Cursor::new(&data), &mut || false),
+        Some(sha(&data))
+    );
     let mut asked = 0;
     assert!(
         hash_file(&mut Cursor::new(&data), &mut || {
@@ -369,9 +388,18 @@ fn search_pages() {
     let hits = search(&s, "wyklad", 10);
     assert_eq!(hits.len(), 1);
     assert_eq!(hits[0].page, 1);
-    assert_eq!(hit_paths(&search(&s, "tablica", 10)), ["zdjęcia/tablica.jpg"]);
-    assert_eq!(hit_paths(&s.search("zolw", 10, SCOPE_PICTURES, None)), ["zdjęcia/tablica.jpg"]);
-    assert_eq!(hit_paths(&s.search("zolw", 10, SCOPE_PDF, None)), ["assets/Wykład 3.pdf"]);
+    assert_eq!(
+        hit_paths(&search(&s, "tablica", 10)),
+        ["zdjęcia/tablica.jpg"]
+    );
+    assert_eq!(
+        hit_paths(&s.search("zolw", 10, SCOPE_PICTURES, None)),
+        ["zdjęcia/tablica.jpg"]
+    );
+    assert_eq!(
+        hit_paths(&s.search("zolw", 10, SCOPE_PDF, None)),
+        ["assets/Wykład 3.pdf"]
+    );
     assert!(s.search("zolw", 10, SCOPE_PAGES, None).is_empty());
     assert_eq!(search(&s, "zolw", 1).len(), 1);
     assert!(search(&s, "   ", 10).is_empty());
@@ -446,17 +474,29 @@ fn set_page_and_rename() {
     assert_eq!(hits.len(), 1);
     assert_eq!(hits[0].page, 2);
     assert!(hits[0].ocr);
-    s.set_page("kurs.pdf", AttachmentSearch::prepare_page(2, &tl(""), Kind::Pdf));
+    s.set_page(
+        "kurs.pdf",
+        AttachmentSearch::prepare_page(2, &tl(""), Kind::Pdf),
+    );
     assert!(search(&s, "pochodna", 5).is_empty());
     assert_eq!(s.indexed_pages("kurs.pdf"), 1);
-    s.set_page("inny.pdf", AttachmentSearch::prepare_page(1, &tl("pochodna"), Kind::Pdf));
+    s.set_page(
+        "inny.pdf",
+        AttachmentSearch::prepare_page(1, &tl("pochodna"), Kind::Pdf),
+    );
     assert!(!s.contains("inny.pdf"));
     let before = s.revision();
     s.rename("kurs.pdf", "Archiwum/Analiza matematyczna.pdf");
     assert_ne!(s.revision(), before);
     assert!(!s.contains("kurs.pdf"));
-    assert_eq!(hit_paths(&search(&s, "wstep", 5)), ["Archiwum/Analiza matematyczna.pdf"]);
-    assert_eq!(hit_paths(&search(&s, "analiza", 5)), ["Archiwum/Analiza matematyczna.pdf"]);
+    assert_eq!(
+        hit_paths(&search(&s, "wstep", 5)),
+        ["Archiwum/Analiza matematyczna.pdf"]
+    );
+    assert_eq!(
+        hit_paths(&search(&s, "analiza", 5)),
+        ["Archiwum/Analiza matematyczna.pdf"]
+    );
     assert_eq!(search(&s, "kurs", 5).len(), 1);
     s.remove("Archiwum/Analiza matematyczna.pdf");
     assert_eq!(s.file_count(), 0);
@@ -489,7 +529,11 @@ fn excerpts_and_find() {
     };
     let hits = s.search("zolw", 5, ALL_KINDS, Some(&page_text));
     assert_eq!(hits.len(), 1);
-    assert!(hits[0].excerpt.contains("Żółw idzie powoli"), "{}", hits[0].excerpt);
+    assert!(
+        hits[0].excerpt.contains("Żółw idzie powoli"),
+        "{}",
+        hits[0].excerpt
+    );
     assert_eq!(hits[0].find, "Żółw");
     let hits = s.search("zolw idzie", 5, ALL_KINDS, Some(&page_text));
     assert_eq!(hits[0].find, "zolw idzie");
@@ -524,14 +568,20 @@ fn s_(v: &[&str]) -> Vec<String> {
 
 #[test]
 fn find_text_fallbacks() {
-    assert_eq!(find_text("ZAŻÓŁĆ GĘŚLĄ jaźń", "gesla", &s(&["gesla"])), "GĘŚLĄ");
+    assert_eq!(
+        find_text("ZAŻÓŁĆ GĘŚLĄ jaźń", "gesla", &s(&["gesla"])),
+        "GĘŚLĄ"
+    );
     assert_eq!(
         find_text("ZAŻÓŁĆ GĘŚLĄ jaźń", "gesla jazn", &s(&["gesla", "jazn"])),
         "gesla jazn"
     );
     assert_eq!(find_text("Ala ma kota", "psa", &s(&["kotem"])), "kotem");
     assert_eq!(find_text("Ala ma kota", "  ala   ma ", &[]), "ala ma");
-    assert_eq!(find_text("ﬁlm o żubrach", "zubr", &s(&["zubrach"])), "żubrach");
+    assert_eq!(
+        find_text("ﬁlm o żubrach", "zubr", &s(&["zubrach"])),
+        "żubrach"
+    );
 }
 
 #[test]
@@ -551,27 +601,87 @@ fn filters() {
     let rows: &[(&str, &str, &str, Scopes, bool)] = &[
         ("none", "żółw zielony", "żółw zielony", all, false),
         ("in:attachments", "in:attachments żółw", "żółw", att, true),
-        ("type:attachments", "żółw type:attachments", "żółw", att, true),
+        (
+            "type:attachments",
+            "żółw type:attachments",
+            "żółw",
+            att,
+            true,
+        ),
         ("w:załączniki", "w:załączniki żółw", "żółw", att, true),
         ("w:zalaczniki", "W:ZALACZNIKI żółw", "żółw", att, true),
         ("in:pdf", "in:pdf całka", "całka", SCOPE_PDF, true),
-        ("in:pictures", "in:pictures tablica", "tablica", SCOPE_PICTURES, true),
-        ("typ:zdjęcie", "typ:zdjęcie tablica", "tablica", SCOPE_PICTURES, true),
-        ("in:documents", "in:documents umowa", "umowa", SCOPE_DOCUMENTS, true),
-        ("w:dokumenty", "W:Dokumenty umowa", "umowa", SCOPE_DOCUMENTS, true),
-        ("type:docs", "umowa type:docs", "umowa", SCOPE_DOCUMENTS, true),
-        ("pdf + documents", "in:pdf in:dokument x", "x", SCOPE_PDF | SCOPE_DOCUMENTS, true),
-        ("pdf + pictures", "in:pdf in:obrazy x", "x", SCOPE_PDF | SCOPE_PICTURES, true),
+        (
+            "in:pictures",
+            "in:pictures tablica",
+            "tablica",
+            SCOPE_PICTURES,
+            true,
+        ),
+        (
+            "typ:zdjęcie",
+            "typ:zdjęcie tablica",
+            "tablica",
+            SCOPE_PICTURES,
+            true,
+        ),
+        (
+            "in:documents",
+            "in:documents umowa",
+            "umowa",
+            SCOPE_DOCUMENTS,
+            true,
+        ),
+        (
+            "w:dokumenty",
+            "W:Dokumenty umowa",
+            "umowa",
+            SCOPE_DOCUMENTS,
+            true,
+        ),
+        (
+            "type:docs",
+            "umowa type:docs",
+            "umowa",
+            SCOPE_DOCUMENTS,
+            true,
+        ),
+        (
+            "pdf + documents",
+            "in:pdf in:dokument x",
+            "x",
+            SCOPE_PDF | SCOPE_DOCUMENTS,
+            true,
+        ),
+        (
+            "pdf + pictures",
+            "in:pdf in:obrazy x",
+            "x",
+            SCOPE_PDF | SCOPE_PICTURES,
+            true,
+        ),
         ("all three", "in:pdf in:obrazy in:docs x", "x", att, true),
         ("in:notes", "in:notes x", "x", NOTE_SCOPES, true),
         ("in:dziennik", "w:dziennik x", "x", SCOPE_JOURNALS, true),
         ("in:strony", "w:strony x", "x", SCOPE_PAGES, true),
         ("unknown value", "in:xyz kot", "in:xyz kot", all, false),
         ("a time", "spotkanie 12:30", "spotkanie 12:30", all, false),
-        ("an address", "https://example.org", "https://example.org", all, false),
+        (
+            "an address",
+            "https://example.org",
+            "https://example.org",
+            all,
+            false,
+        ),
         ("empty value", "in: kot", "in: kot", all, false),
         ("only a filter", "in:pdf", "", SCOPE_PDF, true),
-        ("spaces", "  in:pdf   całka   oznaczona  ", "całka oznaczona", SCOPE_PDF, true),
+        (
+            "spaces",
+            "  in:pdf   całka   oznaczona  ",
+            "całka oznaczona",
+            SCOPE_PDF,
+            true,
+        ),
         ("empty", "", "", all, false),
     ];
     for (name, query, text, scopes, filtered) in rows {

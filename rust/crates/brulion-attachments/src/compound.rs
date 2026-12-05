@@ -99,7 +99,9 @@ impl<'a, D: Read + Seek> CompoundFile<'a, D> {
             return None;
         }
         self.device
-            .seek(SeekFrom::Start(HEADER_SIZE + u64::from(sector) * self.sector_size))
+            .seek(SeekFrom::Start(
+                HEADER_SIZE + u64::from(sector) * self.sector_size,
+            ))
             .ok()?;
         let mut out = read_up_to(self.device, self.sector_size);
         out.resize(self.sector_size as usize, 0);

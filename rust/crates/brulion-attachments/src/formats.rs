@@ -42,7 +42,10 @@ pub fn document_format_of(path: &str) -> Option<DocumentFormat> {
 }
 
 pub fn kind_of(format: DocumentFormat) -> Kind {
-    FORMATS.iter().find(|f| f.0 == format).map_or(Kind::Docx, |f| f.1)
+    FORMATS
+        .iter()
+        .find(|f| f.0 == format)
+        .map_or(Kind::Docx, |f| f.1)
 }
 
 pub fn document_format_of_kind(kind: Kind) -> Option<DocumentFormat> {
@@ -95,7 +98,10 @@ pub fn document_record(format: DocumentFormat, text: &DocumentText, extractor: u
         kind: kind_of(format),
         extractor,
         locked: text.status == DocumentStatus::Locked,
-        unreadable: matches!(text.status, DocumentStatus::Unreadable | DocumentStatus::TooLarge),
+        unreadable: matches!(
+            text.status,
+            DocumentStatus::Unreadable | DocumentStatus::TooLarge
+        ),
         ..Record::default()
     };
     if text.status != DocumentStatus::Ok {
@@ -243,7 +249,12 @@ pub fn extract_document_text<D: std::io::Read + std::io::Seek>(
         DocumentFormat::Doc | DocumentFormat::Ppt => {
             let word = format == DocumentFormat::Doc;
             let read = if word {
-                crate::office::read_word_binary(device, limits.max_part_bytes, limits.max_text_chars, cancelled)
+                crate::office::read_word_binary(
+                    device,
+                    limits.max_part_bytes,
+                    limits.max_text_chars,
+                    cancelled,
+                )
             } else {
                 crate::office::read_power_point_binary(
                     device,

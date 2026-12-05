@@ -228,7 +228,8 @@ fn decode_page(bytes: &[u8], source: PageSource) -> Option<Page> {
         let w = Word {
             start,
             length,
-            bounds: Rect::from_points(Point::new(left, top), Point::new(right, bottom)).normalized(),
+            bounds: Rect::from_points(Point::new(left, top), Point::new(right, bottom))
+                .normalized(),
         };
         if !r.ok() || !word_inside(&w, units) {
             return None;
@@ -360,10 +361,17 @@ pub fn encode_record(record: &Record) -> Vec<u8> {
     put_u8(
         &mut out,
         (if record.locked { FLAG_LOCKED } else { 0 })
-            | (if record.unreadable { FLAG_UNREADABLE } else { 0 }),
+            | (if record.unreadable {
+                FLAG_UNREADABLE
+            } else {
+                0
+            }),
     );
     put_u16(&mut out, 0);
-    put_u32(&mut out, i64::from(record.page_count).max(stored as i64) as u32);
+    put_u32(
+        &mut out,
+        i64::from(record.page_count).max(stored as i64) as u32,
+    );
     put_u32(&mut out, stored as u32);
     let mut offset = FIXED_HEADER + stored * TABLE_ENTRY + 4;
     for i in 0..stored {
@@ -411,7 +419,10 @@ pub fn decode_record_page(bytes: &[u8], page: usize) -> Option<Page> {
         return None;
     }
     let (o, s) = h.entries[page - 1];
-    decode_page(&bytes[o as usize..(o + s) as usize], h.info.sources[page - 1])
+    decode_page(
+        &bytes[o as usize..(o + s) as usize],
+        h.info.sources[page - 1],
+    )
 }
 
 /// The same from a random-access reader: only the header and that page are read.
@@ -464,8 +475,17 @@ pub fn ocr_char_boxes(page: &Page) -> Vec<Rect> {
 
 /// The page's text from OCR words in reading order (see `record.h`'s `joinOcrWords`): `words`
 /// get their ranges in it (UTF-16 units), empty words are dropped.
-pub fn join_ocr_words(texts: &[String], lines: &[i32], blocks: &[i32], words: &mut Vec<Word>) -> String {
-    let n = texts.len().min(lines.len()).min(blocks.len()).min(words.len());
+pub fn join_ocr_words(
+    texts: &[String],
+    lines: &[i32],
+    blocks: &[i32],
+    words: &mut Vec<Word>,
+) -> String {
+    let n = texts
+        .len()
+        .min(lines.len())
+        .min(blocks.len())
+        .min(words.len());
     words.truncate(n);
     let mut out = String::new();
     let mut units = 0usize;

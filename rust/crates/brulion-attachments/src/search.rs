@@ -67,6 +67,9 @@ struct File {
     ocr_pages: Vec<usize>,
 }
 
+/// The text of page `page` of `path` (`None`: unknown — no excerpt then).
+pub type PageText<'a> = dyn Fn(&str, usize) -> Option<Page> + 'a;
+
 /// Kinds of files searched.
 pub const ALL_KINDS: Scopes = ATTACHMENT_SCOPES;
 
@@ -159,7 +162,8 @@ impl AttachmentSearch {
             ..File::default()
         };
         self.next_id += 1;
-        self.index.set_document(&doc_id(file.id, 0), prepared.name, 0);
+        self.index
+            .set_document(&doc_id(file.id, 0), prepared.name, 0);
         for page in prepared.pages {
             if page.page < 1 || page.document.terms.is_empty() {
                 continue;
@@ -168,7 +172,8 @@ impl AttachmentSearch {
             if page.ocr {
                 file.ocr_pages.push(page.page);
             }
-            self.index.set_document(&doc_id(file.id, page.page), page.document, 0);
+            self.index
+                .set_document(&doc_id(file.id, page.page), page.document, 0);
         }
         self.path_of.insert(file.id, prepared.path.clone());
         self.files.insert(prepared.path, file);
@@ -266,7 +271,7 @@ impl AttachmentSearch {
         query: &str,
         limit: usize,
         kinds: Scopes,
-        page_text: Option<&dyn Fn(&str, usize) -> Option<Page>>,
+        page_text: Option<&PageText<'_>>,
     ) -> Vec<Hit> {
         let mut out: Vec<Hit> = Vec::new();
         if limit == 0 || self.index.is_empty() || query.trim().is_empty() {
@@ -417,7 +422,8 @@ fn token_before(s: &[u16], i: usize) -> bool {
         return false;
     }
     let mut start = i - 1;
-    if start > 0 && (0xDC00..0xE000).contains(&s[start]) && (0xD800..0xDC00).contains(&s[start - 1]) {
+    if start > 0 && (0xDC00..0xE000).contains(&s[start]) && (0xD800..0xDC00).contains(&s[start - 1])
+    {
         start -= 1;
     }
     token_at(s, start).0

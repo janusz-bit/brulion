@@ -149,7 +149,8 @@ fn piece_text(word: &[u8], piece: &Piece, left: i64) -> Vec<u16> {
     if count <= 0 || piece.fc as usize >= word.len() {
         return Vec::new();
     }
-    let bytes = (count * if piece.compressed { 1 } else { 2 }).min(word.len() as i64 - i64::from(piece.fc));
+    let bytes =
+        (count * if piece.compressed { 1 } else { 2 }).min(word.len() as i64 - i64::from(piece.fc));
     let raw = &word[piece.fc as usize..(i64::from(piece.fc) + bytes) as usize];
     let encoding = if piece.compressed {
         TextEncoding::Windows1252
@@ -392,7 +393,9 @@ fn persist_directory(s: &[u8], mut edit: i64, document: &mut u32) -> HashMap<u32
     let mut n = 0;
     while n < MAX_EDITS && edit > 0 && !seen.contains(&edit) {
         seen.insert(edit);
-        let Some(user) = record_at(s, edit) else { break };
+        let Some(user) = record_at(s, edit) else {
+            break;
+        };
         if user.kind != USER_EDIT_ATOM {
             break;
         }
@@ -464,7 +467,8 @@ pub fn read_power_point_binary<D: Read + Seek>(
     let mut document_id = 0;
     let persist = persist_directory(&s, i64::from(le32(&user, 16)), &mut document_id);
     let at = |id: u32| i64::from(*persist.get(&id).unwrap_or(&u32::MAX));
-    let Some(document) = record_at(&s, at(document_id)).filter(|d| d.kind == DOCUMENT_CONTAINER) else {
+    let Some(document) = record_at(&s, at(document_id)).filter(|d| d.kind == DOCUMENT_CONTAINER)
+    else {
         return Some(with_status(DocumentStatus::Unreadable));
     };
     let mut notes: HashMap<u32, u32> = HashMap::new();

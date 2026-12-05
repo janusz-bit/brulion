@@ -12,11 +12,36 @@ const MAX_DEPTH: usize = 256;
 const CHECK_EVERY: usize = 65_536;
 
 const SKIPPED: [&[u8]; 30] = [
-    b"fonttbl", b"colortbl", b"stylesheet", b"info", b"pict", b"object", b"fldinst", b"themedata",
-    b"datastore", b"listtable", b"listoverridetable", b"rsidtbl", b"generator", b"xmlnstbl",
-    b"latentstyles", b"mmathPr", b"filetbl", b"revtbl", b"bkmkstart", b"bkmkend", b"header",
-    b"footer", b"headerl", b"headerr", b"headerf", b"footerl", b"footerr", b"footerf",
-    b"nonshppict", b"shppict",
+    b"fonttbl",
+    b"colortbl",
+    b"stylesheet",
+    b"info",
+    b"pict",
+    b"object",
+    b"fldinst",
+    b"themedata",
+    b"datastore",
+    b"listtable",
+    b"listoverridetable",
+    b"rsidtbl",
+    b"generator",
+    b"xmlnstbl",
+    b"latentstyles",
+    b"mmathPr",
+    b"filetbl",
+    b"revtbl",
+    b"bkmkstart",
+    b"bkmkend",
+    b"header",
+    b"footer",
+    b"headerl",
+    b"headerr",
+    b"headerf",
+    b"footerl",
+    b"footerr",
+    b"footerf",
+    b"nonshppict",
+    b"shppict",
 ];
 
 const WORD_TEXTS: [(&[u8], &str); 13] = [
@@ -44,13 +69,18 @@ pub(crate) fn unit_space(u: u16) -> bool {
 /// `QString::trimmed` of UTF-16 units.
 pub(crate) fn trimmed16(s: &[u16]) -> &[u16] {
     let start = s.iter().position(|&u| !unit_space(u)).unwrap_or(s.len());
-    let end = s.iter().rposition(|&u| !unit_space(u)).map_or(start, |e| e + 1);
+    let end = s
+        .iter()
+        .rposition(|&u| !unit_space(u))
+        .map_or(start, |e| e + 1);
     &s[start..end]
 }
 
 /// UTF-16 units as text, a lone surrogate dropped (Qt's `toUtf8`).
 pub(crate) fn string16(u: &[u16]) -> String {
-    char::decode_utf16(u.iter().copied()).filter_map(Result::ok).collect()
+    char::decode_utf16(u.iter().copied())
+        .filter_map(Result::ok)
+        .collect()
 }
 
 /// `QByteArray::toInt(&ok, 16)` of two bytes.
@@ -238,7 +268,8 @@ impl Reader<'_> {
             if c == b'{' || c == b'}' {
                 return;
             }
-            let hex = c == b'\\' && self.pos + 1 < self.data.len() && self.data[self.pos + 1] == b'\'';
+            let hex =
+                c == b'\\' && self.pos + 1 < self.data.len() && self.data[self.pos + 1] == b'\'';
             self.pos += if hex { 4 } else { 1 };
             count -= 1;
         }
@@ -320,7 +351,7 @@ pub(crate) fn rtf_paragraphs16(
         full: false,
     };
     while r.pos < r.data.len() && !r.full {
-        if r.pos % CHECK_EVERY == 0 && cancelled() {
+        if r.pos.is_multiple_of(CHECK_EVERY) && cancelled() {
             break;
         }
         r.step();

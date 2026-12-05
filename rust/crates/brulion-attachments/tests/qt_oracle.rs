@@ -244,11 +244,19 @@ fn session(script: &str) -> String {
                 out.push(format!("{}{F}{}{F}{}", s.text, s.scopes, b(s.filtered)));
             }
             "X" => {
-                let terms: Vec<String> = f[2].split(I).filter(|t| !t.is_empty()).map(str::to_owned).collect();
+                let terms: Vec<String> = f[2]
+                    .split(I)
+                    .filter(|t| !t.is_empty())
+                    .map(str::to_owned)
+                    .collect();
                 out.push(excerpt(f[1], &terms, int(f[3]).max(0) as usize));
             }
             "T" => {
-                let terms: Vec<String> = f[3].split(I).filter(|t| !t.is_empty()).map(str::to_owned).collect();
+                let terms: Vec<String> = f[3]
+                    .split(I)
+                    .filter(|t| !t.is_empty())
+                    .map(str::to_owned)
+                    .collect();
                 out.push(find_text(f[1], f[2], &terms));
             }
             "S" => {
@@ -256,7 +264,11 @@ fn session(script: &str) -> String {
                 let mut records: HashMap<String, Record> = HashMap::new();
                 for file in f[1].split(I).filter(|x| !x.is_empty()) {
                     let (path, spec) = file.split_once(J).expect("file");
-                    let r = record_of(&spec.replace('\u{1b}', &I.to_string()).replace('\u{1a}', &J.to_string()));
+                    let r = record_of(
+                        &spec
+                            .replace('\u{1b}', &I.to_string())
+                            .replace('\u{1a}', &J.to_string()),
+                    );
                     s.set(AttachmentSearch::prepare(path, &r));
                     records.insert(path.to_owned(), r);
                 }
@@ -269,7 +281,12 @@ fn session(script: &str) -> String {
                     .filter(|q| !q.is_empty())
                     .map(|q| {
                         let v: Vec<&str> = q.split(J).collect();
-                        let hits = s.search(v[0], int(v[1]).max(0) as usize, int(v[2]) as u8, Some(&page_text));
+                        let hits = s.search(
+                            v[0],
+                            int(v[1]).max(0) as usize,
+                            int(v[2]) as u8,
+                            Some(&page_text),
+                        );
                         dump_hits(&hits)
                     })
                     .collect();
@@ -292,9 +309,15 @@ fn session(script: &str) -> String {
                     None => unhex(f[2]),
                 };
                 let bytes = mutate(bytes, f[3], f[4]);
-                let t = extract_document_text(&mut Cursor::new(bytes), format, &limits, &mut || false);
+                let t =
+                    extract_document_text(&mut Cursor::new(bytes), format, &limits, &mut || false);
                 out.push(t.map_or("-".to_owned(), |t| {
-                    format!("{}{F}{}{F}{}", t.status as u8, b(t.truncated), t.pages.join(&I.to_string()))
+                    format!(
+                        "{}{F}{}{F}{}",
+                        t.status as u8,
+                        b(t.truncated),
+                        t.pages.join(&I.to_string())
+                    )
                 }));
             }
             other => panic!("unknown record {other}"),
@@ -337,9 +360,15 @@ fn matches_the_cpp_module() {
                     let from = x[..at].char_indices().rev().nth(60).map_or(0, |(k, _)| k);
                     eprintln!(
                         "session {n} item {i}: {:?}\n  C++:  …{:?}\n  Rust: …{:?}",
-                        asked.get(i).map(|a| a.chars().take(200).collect::<String>()),
+                        asked
+                            .get(i)
+                            .map(|a| a.chars().take(200).collect::<String>()),
                         x[from..].chars().take(200).collect::<String>(),
-                        y.get(from..).unwrap_or("").chars().take(200).collect::<String>()
+                        y.get(from..)
+                            .unwrap_or("")
+                            .chars()
+                            .take(200)
+                            .collect::<String>()
                     );
                 }
             }

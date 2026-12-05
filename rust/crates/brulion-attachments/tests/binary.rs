@@ -12,8 +12,18 @@ const STARY_DOC: &[u8] = include_bytes!("../../../../tests/data/office/stary.doc
 const ASCII_DOC: &[u8] = include_bytes!("../../../../tests/data/office/ascii.doc");
 const SLAJDY_PPT: &[u8] = include_bytes!("../../../../tests/data/office/slajdy.ppt");
 
-fn read(bytes: &[u8], format: DocumentFormat, limits: &DocumentLimits, cancelled: bool) -> Option<DocumentText> {
-    extract_document_text(&mut Cursor::new(bytes.to_vec()), format, limits, &mut || cancelled)
+fn read(
+    bytes: &[u8],
+    format: DocumentFormat,
+    limits: &DocumentLimits,
+    cancelled: bool,
+) -> Option<DocumentText> {
+    extract_document_text(
+        &mut Cursor::new(bytes.to_vec()),
+        format,
+        limits,
+        &mut || cancelled,
+    )
 }
 
 fn must_read(bytes: &[u8], format: DocumentFormat) -> DocumentText {
@@ -75,7 +85,11 @@ fn compound_file(streams: &[(String, Vec<u8>)], first: &mut Vec<u32>) -> Vec<u8>
         table[(fat + i) as usize] = 0xFFFF_FFFC;
     }
     for i in 0..dir_sectors {
-        table[(dir_start + i) as usize] = if i + 1 < dir_sectors { dir_start + i + 1 } else { END };
+        table[(dir_start + i) as usize] = if i + 1 < dir_sectors {
+            dir_start + i + 1
+        } else {
+            END
+        };
     }
     for k in 0..starts.len() {
         for i in 0..lengths[k] {
@@ -85,7 +99,11 @@ fn compound_file(streams: &[(String, Vec<u8>)], first: &mut Vec<u32>) -> Vec<u8>
                 END
             };
         }
-        first.push(if lengths[k] > 0 { data_start + starts[k] } else { END });
+        first.push(if lengths[k] > 0 {
+            data_start + starts[k]
+        } else {
+            END
+        });
     }
     let mut header = vec![0u8; 512];
     header[..8].copy_from_slice(&[0xD0, 0xCF, 0x11, 0xE0, 0xA1, 0xB1, 0x1A, 0xE1]);
@@ -101,7 +119,12 @@ fn compound_file(streams: &[(String, Vec<u8>)], first: &mut Vec<u32>) -> Vec<u8>
     put_le(&mut header, 68, if difat > 0 { fat } else { END }, 4);
     put_le(&mut header, 72, difat, 4);
     for i in 0..109u32 {
-        put_le(&mut header, 76 + i as usize * 4, if i < fat { i } else { 0xFFFF_FFFF }, 4);
+        put_le(
+            &mut header,
+            76 + i as usize * 4,
+            if i < fat { i } else { 0xFFFF_FFFF },
+            4,
+        );
     }
     let mut out = header;
     for i in 0..fat {
@@ -115,9 +138,19 @@ fn compound_file(streams: &[(String, Vec<u8>)], first: &mut Vec<u32>) -> Vec<u8>
         let mut sector = vec![0xFFu8; 512];
         for k in 0..127u32 {
             let index = 109 + d * 127 + k;
-            put_le(&mut sector, k as usize * 4, if index < fat { index } else { 0xFFFF_FFFF }, 4);
+            put_le(
+                &mut sector,
+                k as usize * 4,
+                if index < fat { index } else { 0xFFFF_FFFF },
+                4,
+            );
         }
-        put_le(&mut sector, 127 * 4, if d + 1 < difat { fat + d + 1 } else { END }, 4);
+        put_le(
+            &mut sector,
+            127 * 4,
+            if d + 1 < difat { fat + d + 1 } else { END },
+            4,
+        );
         out.extend(sector);
     }
     let mut dir = vec![0u8; dir_sectors as usize * 512];
@@ -138,7 +171,11 @@ fn compound_file(streams: &[(String, Vec<u8>)], first: &mut Vec<u32>) -> Vec<u8>
     };
     entry(0, "Root Entry", 5, END, 0);
     for (k, (name, bytes)) in streams.iter().enumerate() {
-        let start = if lengths[k] > 0 { data_start + starts[k] } else { END };
+        let start = if lengths[k] > 0 {
+            data_start + starts[k]
+        } else {
+            END
+        };
         entry(k + 1, name, 2, start, bytes.len() as u32);
     }
     out.extend(dir);
@@ -174,7 +211,12 @@ fn word_streams(
     let mut word = vec![0u8; 1024];
     put_le(&mut word, 0, 0xA5EC, 2);
     put_le(&mut word, 2, 0xC1, 2);
-    put_le(&mut word, 10, u32::from(flags) | if table == "1Table" { 0x0200 } else { 0 }, 2);
+    put_le(
+        &mut word,
+        10,
+        u32::from(flags) | if table == "1Table" { 0x0200 } else { 0 },
+        2,
+    );
     put_le(&mut word, 32, 14, 2);
     let rg_lw = 34 + 28 + 2;
     put_le(&mut word, rg_lw - 2, 22, 2);
@@ -194,7 +236,11 @@ fn word_streams(
     plc.extend(le(units.len() as u32));
     for (fc, compressed) in [(eight_bit_at, true), (utf16_at, false)] {
         plc.extend([0, 0]);
-        plc.extend(le(if compressed { (fc * 2) | 0x4000_0000 } else { fc }));
+        plc.extend(le(if compressed {
+            (fc * 2) | 0x4000_0000
+        } else {
+            fc
+        }));
         plc.extend([0, 0]);
     }
     clx.push(2);
@@ -209,7 +255,12 @@ fn word_streams(
 
 fn ppt_record(kind: u16, body: &[u8], container: bool, instance: u16) -> Vec<u8> {
     let mut h = vec![0u8; 8];
-    put_le(&mut h, 0, (u32::from(instance) << 4) | if container { 0xF } else { 0 }, 2);
+    put_le(
+        &mut h,
+        0,
+        (u32::from(instance) << 4) | if container { 0xF } else { 0 },
+        2,
+    );
     put_le(&mut h, 2, u32::from(kind), 2);
     put_le(&mut h, 4, body.len() as u32, 4);
     h.extend_from_slice(body);
@@ -259,7 +310,9 @@ fn doc_text() {
     assert_eq!(text.status, DocumentStatus::Ok);
     assert_eq!(
         text.pages,
-        ["Sprawozdanie roczne\nZażółć gęślą jaźń — żółw przechodzi przez łąkę.\nDruga linia akapitu.\nPrzypis tutaj i dalej.\nKomórka jeden\tKomórka dwa\nStrona: 1 koniec.\nTreść przypisu o wężu\nNagłówek urzędu"]
+        [
+            "Sprawozdanie roczne\nZażółć gęślą jaźń — żółw przechodzi przez łąkę.\nDruga linia akapitu.\nPrzypis tutaj i dalej.\nKomórka jeden\tKomórka dwa\nStrona: 1 koniec.\nTreść przypisu o wężu\nNagłówek urzędu"
+        ]
     );
     assert_eq!(
         must_read(ASCII_DOC, DocumentFormat::Doc).pages,
@@ -270,7 +323,12 @@ fn doc_text() {
         part_chars: 40,
         ..DocumentLimits::default()
     };
-    assert_eq!(must_read_with(STARY_DOC, DocumentFormat::Doc, &limits).pages.len(), 3);
+    assert_eq!(
+        must_read_with(STARY_DOC, DocumentFormat::Doc, &limits)
+            .pages
+            .len(),
+        3
+    );
     limits.max_text_chars = 30;
     let cut = must_read_with(STARY_DOC, DocumentFormat::Doc, &limits);
     assert!(cut.truncated);
@@ -304,20 +362,36 @@ fn binary_office_damaged() {
     let fib = find(STARY_DOC, b"\xEC\xA5").unwrap();
     let mut locked = STARY_DOC.to_vec();
     locked[fib + 11] |= 0x01;
-    assert_eq!(must_read(&locked, DocumentFormat::Doc).status, DocumentStatus::Locked);
+    assert_eq!(
+        must_read(&locked, DocumentFormat::Doc).status,
+        DocumentStatus::Locked
+    );
     let mut slides = SLAJDY_PPT.to_vec();
     let token = find(&slides, b"\x5F\xC0\x91\xE3").unwrap();
     slides[token..token + 4].copy_from_slice(b"\xDF\xC4\xD1\xF3");
-    assert_eq!(must_read(&slides, DocumentFormat::Ppt).status, DocumentStatus::Locked);
+    assert_eq!(
+        must_read(&slides, DocumentFormat::Ppt).status,
+        DocumentStatus::Locked
+    );
     assert_eq!(
         must_read(b"to nie jest dokument Worda", DocumentFormat::Doc).status,
         DocumentStatus::Unreadable
     );
-    assert_eq!(must_read(STARY_DOC, DocumentFormat::Ppt).status, DocumentStatus::Unreadable);
-    assert_eq!(must_read(SLAJDY_PPT, DocumentFormat::Doc).status, DocumentStatus::Unreadable);
+    assert_eq!(
+        must_read(STARY_DOC, DocumentFormat::Ppt).status,
+        DocumentStatus::Unreadable
+    );
+    assert_eq!(
+        must_read(SLAJDY_PPT, DocumentFormat::Doc).status,
+        DocumentStatus::Unreadable
+    );
     // (A ZIP — a DOCX — is no compound file.)
     assert_eq!(
-        must_read(b"PK\x03\x04\x14\x00\x00\x00word/document.xml", DocumentFormat::Doc).status,
+        must_read(
+            b"PK\x03\x04\x14\x00\x00\x00word/document.xml",
+            DocumentFormat::Doc
+        )
+        .status,
         DocumentStatus::Unreadable
     );
     let start = Instant::now();
@@ -328,7 +402,10 @@ fn binary_office_damaged() {
         x ^= x << 17;
         (x % n as u64) as usize
     };
-    for (bytes, format) in [(STARY_DOC, DocumentFormat::Doc), (SLAJDY_PPT, DocumentFormat::Ppt)] {
+    for (bytes, format) in [
+        (STARY_DOC, DocumentFormat::Doc),
+        (SLAJDY_PPT, DocumentFormat::Ppt),
+    ] {
         let mut size = 0;
         while size < bytes.len() {
             assert!(read(&bytes[..size], format, &DocumentLimits::default(), false).is_some());
@@ -356,26 +433,47 @@ fn compound_files() {
     assert_eq!(must_read(&file, DocumentFormat::Doc).pages, expected);
     let mut big = word_streams(text, n, 0, 11, "1Table", 0, 16);
     big.insert(0, ("Wypełnienie".into(), vec![b'x'; 240 * 128 * 512]));
-    assert_eq!(must_read(&compound(&big), DocumentFormat::Doc).pages, expected);
+    assert_eq!(
+        must_read(&compound(&big), DocumentFormat::Doc).pages,
+        expected
+    );
     let mut looped = file.clone();
     set_fat(&mut looped, first[0] + 1, first[0]);
-    assert_eq!(must_read(&looped, DocumentFormat::Doc).status, DocumentStatus::Unreadable);
+    assert_eq!(
+        must_read(&looped, DocumentFormat::Doc).status,
+        DocumentStatus::Unreadable
+    );
     let mut outside = file.clone();
     set_fat(&mut outside, first[0], 0x00FF_FFFF);
-    assert_eq!(must_read(&outside, DocumentFormat::Doc).status, DocumentStatus::Unreadable);
+    assert_eq!(
+        must_read(&outside, DocumentFormat::Doc).status,
+        DocumentStatus::Unreadable
+    );
     let mut shift = file.clone();
     put_le(&mut shift, 30, 10, 2);
-    assert_eq!(must_read(&shift, DocumentFormat::Doc).status, DocumentStatus::Unreadable);
+    assert_eq!(
+        must_read(&shift, DocumentFormat::Doc).status,
+        DocumentStatus::Unreadable
+    );
     let mut fat = file.clone();
     put_le(&mut fat, 44, 100_000, 4);
-    assert_eq!(must_read(&fat, DocumentFormat::Doc).status, DocumentStatus::Unreadable);
+    assert_eq!(
+        must_read(&fat, DocumentFormat::Doc).status,
+        DocumentStatus::Unreadable
+    );
     let mut limits = DocumentLimits {
         max_part_bytes: 600,
         ..DocumentLimits::default()
     };
-    assert_eq!(must_read_with(&file, DocumentFormat::Doc, &limits).status, DocumentStatus::Unreadable);
+    assert_eq!(
+        must_read_with(&file, DocumentFormat::Doc, &limits).status,
+        DocumentStatus::Unreadable
+    );
     limits.max_part_bytes = word_streams(text, n, 0, 11, "1Table", 0, 16)[0].1.len() as u64;
-    assert_eq!(must_read_with(&file, DocumentFormat::Doc, &limits).pages, expected);
+    assert_eq!(
+        must_read_with(&file, DocumentFormat::Doc, &limits).pages,
+        expected
+    );
 }
 
 #[test]
@@ -385,21 +483,42 @@ fn word_marks() {
     let text = format!("{main}{footnote}Ukryte poza historiami\r");
     let len = |s: &str| s.encode_utf16().count() as i32;
     let read = must_read(
-        &compound(&word_streams(&text, len(main), len(footnote), 11, "0Table", 0, 40)),
+        &compound(&word_streams(
+            &text,
+            len(main),
+            len(footnote),
+            11,
+            "0Table",
+            0,
+            40,
+        )),
         DocumentFormat::Doc,
     );
     assert_eq!(read.status, DocumentStatus::Ok);
-    assert_eq!(read.pages, ["Plain cafe\nŻółw  3 dalej\tkomórka\nkoniec-połam\nPrzypis"]);
+    assert_eq!(
+        read.pages,
+        ["Plain cafe\nŻółw  3 dalej\tkomórka\nkoniec-połam\nPrzypis"]
+    );
     let mut old = word_streams(&text, len(main), 0, 11, "1Table", 0, 16);
     put_le(&mut old[0].1, 2, 0x65, 2);
-    assert_eq!(must_read(&compound(&old), DocumentFormat::Doc).status, DocumentStatus::Unreadable);
     assert_eq!(
-        must_read(&compound(&word_streams(&text, len(main), 0, 11, "1Table", 0x8000, 16)), DocumentFormat::Doc).status,
+        must_read(&compound(&old), DocumentFormat::Doc).status,
+        DocumentStatus::Unreadable
+    );
+    assert_eq!(
+        must_read(
+            &compound(&word_streams(&text, len(main), 0, 11, "1Table", 0x8000, 16)),
+            DocumentFormat::Doc
+        )
+        .status,
         DocumentStatus::Locked
     );
     let mut outside = word_streams(&text, len(main), 0, 11, "1Table", 0, 16);
     put_le(&mut outside[0].1, 64 + 88 + 2 + 33 * 8 + 4, 100_000, 4);
-    assert_eq!(must_read(&compound(&outside), DocumentFormat::Doc).status, DocumentStatus::Unreadable);
+    assert_eq!(
+        must_read(&compound(&outside), DocumentFormat::Doc).status,
+        DocumentStatus::Unreadable
+    );
     let mut no_pieces = word_streams(&text, len(main), 0, 11, "1Table", 0, 16);
     no_pieces[1].1[64 + 6] = 3;
     let none = must_read(&compound(&no_pieces), DocumentFormat::Doc);
@@ -407,7 +526,10 @@ fn word_marks() {
     assert!(none.pages.is_empty());
     let mut wrong_table = word_streams(&text, len(main), 0, 11, "0Table", 0, 16);
     wrong_table[1].0 = "1Table".into();
-    assert_eq!(must_read(&compound(&wrong_table), DocumentFormat::Doc).status, DocumentStatus::Unreadable);
+    assert_eq!(
+        must_read(&compound(&wrong_table), DocumentFormat::Doc).status,
+        DocumentStatus::Unreadable
+    );
 }
 
 #[test]
@@ -417,7 +539,12 @@ fn power_point_records() {
         put_le(&mut atom, 16, notes_id, 4);
         let textbox = ppt_record(0xF00D, &text, true, 0);
         let drawing = ppt_record(0x040C, &ppt_record(0xF002, &textbox, true, 0), true, 0);
-        ppt_record(0x03EE, &[ppt_record(0x03EF, &atom, false, 0), drawing].concat(), true, 0)
+        ppt_record(
+            0x03EE,
+            &[ppt_record(0x03EF, &atom, false, 0), drawing].concat(),
+            true,
+            0,
+        )
     };
     let mut s: Vec<u8> = Vec::new();
     let mut at: HashMap<u32, u32> = HashMap::new();
@@ -425,13 +552,33 @@ fn power_point_records() {
         at.insert(persist, s.len() as u32);
         s.extend(record);
     }
-    add(&mut s, &mut at, 3, slide(ppt_record(0x0FA8, b"Plain slide A", false, 0), 600));
-    add(&mut s, &mut at, 4, slide(ppt_record(0x0FA0, &utf16("STARY"), false, 0), 0));
+    add(
+        &mut s,
+        &mut at,
+        3,
+        slide(ppt_record(0x0FA8, b"Plain slide A", false, 0), 600),
+    );
+    add(
+        &mut s,
+        &mut at,
+        4,
+        slide(ppt_record(0x0FA0, &utf16("STARY"), false, 0), 0),
+    );
     add(
         &mut s,
         &mut at,
         5,
-        ppt_record(0x03F0, &ppt_record(0xF00D, &ppt_record(0x0FA0, &utf16("Notatka o łące"), false, 0), true, 0), true, 0),
+        ppt_record(
+            0x03F0,
+            &ppt_record(
+                0xF00D,
+                &ppt_record(0x0FA0, &utf16("Notatka o łące"), false, 0),
+                true,
+                0,
+            ),
+            true,
+            0,
+        ),
     );
     let slides = [
         ppt_record(0x03F3, &le32s(&[4, 0, 0, 256, 0]), false, 0),
@@ -446,7 +593,11 @@ fn power_point_records() {
         1,
         ppt_record(
             0x03E8,
-            &[ppt_record(0x0FF0, &slides, true, 0), ppt_record(0x0FF0, &notes, true, 2)].concat(),
+            &[
+                ppt_record(0x0FF0, &slides, true, 0),
+                ppt_record(0x0FF0, &notes, true, 2),
+            ]
+            .concat(),
             true,
             0,
         ),
@@ -459,19 +610,46 @@ fn power_point_records() {
         let dir_at = s.len() as u32;
         s.extend(ppt_record(0x1772, &dir, false, 0));
         let edit_at = s.len() as u32;
-        s.extend(ppt_record(0x0FF5, &le32s(&[0, 0, last, dir_at, 1, 0, 0]), false, 0));
+        s.extend(ppt_record(
+            0x0FF5,
+            &le32s(&[0, 0, last, dir_at, 1, 0, 0]),
+            false,
+            0,
+        ));
         edit_at
     };
-    let older = edit(&mut s, &[(1, at[&1]), (3, at[&3]), (4, at[&4]), (5, at[&5])], 0);
-    add(&mut s, &mut at, 4, slide(ppt_record(0x0FA0, &utf16("Slajd Bę\rDruga\x0bLinia"), false, 0), 0));
+    let older = edit(
+        &mut s,
+        &[(1, at[&1]), (3, at[&3]), (4, at[&4]), (5, at[&5])],
+        0,
+    );
+    add(
+        &mut s,
+        &mut at,
+        4,
+        slide(
+            ppt_record(0x0FA0, &utf16("Slajd Bę\rDruga\x0bLinia"), false, 0),
+            0,
+        ),
+    );
     let newer = edit(&mut s, &[(4, at[&4])], older);
     let file = |current: u32, stream: &[u8]| {
         let user = ppt_record(0x0FF6, &le32s(&[20, 0xE391_C05F, current, 0, 0]), false, 0);
-        compound(&[("Current User".into(), user), ("PowerPoint Document".into(), stream.to_vec())])
+        compound(&[
+            ("Current User".into(), user),
+            ("PowerPoint Document".into(), stream.to_vec()),
+        ])
     };
     let read = must_read(&file(newer, &s), DocumentFormat::Ppt);
     assert_eq!(read.status, DocumentStatus::Ok);
-    assert_eq!(read.pages, ["Slajd Bę\nDruga\nLinia", "Plain slide A\n\nNotatka o łące", ""]);
+    assert_eq!(
+        read.pages,
+        [
+            "Slajd Bę\nDruga\nLinia",
+            "Plain slide A\n\nNotatka o łące",
+            ""
+        ]
+    );
     let nested = |depth: usize| {
         let mut record = ppt_record(0x0FA8, b"gleboko", false, 0);
         for _ in 1..depth {
@@ -484,17 +662,41 @@ fn power_point_records() {
         let slide_at = deep.len() as u32;
         deep.extend(nested(depth));
         let dir_at = deep.len() as u32;
-        deep.extend(ppt_record(0x1772, &le32s(&[4 | (1 << 20), slide_at]), false, 0));
+        deep.extend(ppt_record(
+            0x1772,
+            &le32s(&[4 | (1 << 20), slide_at]),
+            false,
+            0,
+        ));
         let edit_at = deep.len() as u32;
-        deep.extend(ppt_record(0x0FF5, &le32s(&[0, 0, newer, dir_at, 1, 0, 0]), false, 0));
+        deep.extend(ppt_record(
+            0x0FF5,
+            &le32s(&[0, 0, newer, dir_at, 1, 0, 0]),
+            false,
+            0,
+        ));
         let expected = if depth == 32 { "gleboko" } else { "" };
-        assert_eq!(must_read(&file(edit_at, &deep), DocumentFormat::Ppt).pages[0], expected);
+        assert_eq!(
+            must_read(&file(edit_at, &deep), DocumentFormat::Ppt).pages[0],
+            expected
+        );
     }
-    assert_eq!(must_read(&file(older, &s), DocumentFormat::Ppt).pages[0], "STARY");
+    assert_eq!(
+        must_read(&file(older, &s), DocumentFormat::Ppt).pages[0],
+        "STARY"
+    );
     let mut looped = s.clone();
     put_le(&mut looped, older as usize + 8 + 8, newer, 4);
-    assert_eq!(must_read(&file(newer, &looped), DocumentFormat::Ppt).pages.len(), 3);
-    assert_eq!(must_read(&file(at[&3], &s), DocumentFormat::Ppt).status, DocumentStatus::Unreadable);
+    assert_eq!(
+        must_read(&file(newer, &looped), DocumentFormat::Ppt)
+            .pages
+            .len(),
+        3
+    );
+    assert_eq!(
+        must_read(&file(at[&3], &s), DocumentFormat::Ppt).status,
+        DocumentStatus::Unreadable
+    );
     let mut no_document = s.clone();
     put_le(&mut no_document, at[&1] as usize + 2, 0x03E9, 2);
     assert_eq!(
@@ -505,8 +707,24 @@ fn power_point_records() {
 
 #[test]
 fn binary_office_cancelled() {
-    assert!(read(STARY_DOC, DocumentFormat::Doc, &DocumentLimits::default(), true).is_none());
-    assert!(read(SLAJDY_PPT, DocumentFormat::Ppt, &DocumentLimits::default(), true).is_none());
+    assert!(
+        read(
+            STARY_DOC,
+            DocumentFormat::Doc,
+            &DocumentLimits::default(),
+            true
+        )
+        .is_none()
+    );
+    assert!(
+        read(
+            SLAJDY_PPT,
+            DocumentFormat::Ppt,
+            &DocumentLimits::default(),
+            true
+        )
+        .is_none()
+    );
 }
 
 #[test]
@@ -574,7 +792,15 @@ fn rtf_limits() {
     let whole = must_read_with(rtf, DocumentFormat::Rtf, &limits);
     assert!(!whole.truncated);
     assert_eq!(whole.pages, ["abcdef\nghijkl\nmnop"]);
-    assert!(read(b"{\\rtf1 abc\\par}", DocumentFormat::Rtf, &DocumentLimits::default(), true).is_none());
+    assert!(
+        read(
+            b"{\\rtf1 abc\\par}",
+            DocumentFormat::Rtf,
+            &DocumentLimits::default(),
+            true
+        )
+        .is_none()
+    );
 }
 
 #[test]

@@ -35,7 +35,11 @@ pub(crate) struct Reader<'a> {
 
 impl<'a> Reader<'a> {
     pub(crate) fn new(data: &'a [u8]) -> Self {
-        Reader { data, pos: 0, ok: true }
+        Reader {
+            data,
+            pos: 0,
+            ok: true,
+        }
     }
 
     pub(crate) fn ok(&self) -> bool {
@@ -43,7 +47,11 @@ impl<'a> Reader<'a> {
     }
 
     pub(crate) fn remaining(&self) -> usize {
-        if self.ok { self.data.len() - self.pos } else { 0 }
+        if self.ok {
+            self.data.len() - self.pos
+        } else {
+            0
+        }
     }
 
     fn take(&mut self, n: usize) -> Option<&'a [u8]> {
