@@ -450,9 +450,14 @@ async function agents(scenarios) {
       // (The phone: the changes behind the header's toggle, in the thread's place.)
       if (phone) u.click('the Changes toggle in the header', { objectName: 'codeChangesToggle' });
       u.shot('changes-panel');
-      u.click('the changed file units.py in the Changes panel', { text: 'units.py', exact: true });
-      park(app);
-      u.shot('diff');
+      // (Since round 4 a turn that changed one file shows its diff at once: no click — round 3's gap 1.)
+      if (app.find({ objectName: 'gitDiffPath' }).some((i) => i.onScreen && /units\.py$/.test(i.text ?? ''))) {
+        R('agent-diff')?.note('the turn changed one file: the panel shows its diff at once');
+      } else {
+        u.click('the changed file units.py in the Changes panel', { text: 'units.py', exact: true });
+        park(app);
+        u.shot('diff');
+      }
       if (phone) { u.click('the Changes toggle again (back to the thread)', { objectName: 'codeChangesToggle' }); app.idle(); }
       u = user(app, R('agent-terminal'));
       if (phone) u.click('the terminal toggle in the header', { objectName: 'codeTerminalToggle' });

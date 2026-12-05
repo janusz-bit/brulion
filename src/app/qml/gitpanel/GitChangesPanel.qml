@@ -82,6 +82,7 @@ Item {
     readonly property list<var> sourceRows: panel.uncommitted ? repo.changes : repo.compareChanges
     readonly property list<var> rows: panel.tree ? repo.treeRows(panel.sourceRows, panel.collapsedFolders) : panel.sourceRows
     readonly property list<string> rowPaths: UiModels.stringFields(panel.sourceRows, "path")
+    readonly property list<string> rowOldPaths: UiModels.stringFields(panel.sourceRows, "oldPath")
     /// Files the list does not show (beyond CodeGit.maxRows).
     readonly property int hiddenCount: panel.uncommitted ? Math.max(0, repo.changeCount - panel.sourceRows.length) : 0
     readonly property bool wide: panel.width >= 760
@@ -257,6 +258,28 @@ Item {
         panel.selectedUnstaged = UiModels.boolField(selectedRow.map, "unstaged")
         panel.selectedBinary = UiModels.boolField(selectedRow.map, "binary")
     }
+    /// The turn whose one file's diff the user closed ("" none): it does not open by itself again.
+    property string dismissedTurn
+    readonly property string turnKey: panel.turnMode ? panel.folder + "\n" + panel.turnBase + "\n" + panel.turnTarget : ""
+    /// A turn that changed one file shows that file's diff at once (DESIGN.md "Layout" → "Agents"; UX
+    /// benchmark round 3: "the Changes panel lists units.py +1 but you need another click to see what
+    /// changed") — unless the user went back to the list of that turn.
+    function openOnlyChange(): void {
+        if (!panel.turnMode || panel.selectedPath !== "" || panel.sourceRows.length !== 1 || !repo.compareLoaded
+                || repo.compareError !== "" || panel.turnKey === panel.dismissedTurn)
+            return
+        const path = panel.rowPaths.length === 1 ? panel.rowPaths[0] : ""
+        const oldPath = panel.rowOldPaths.length === 1 ? panel.rowOldPaths[0] : ""
+        if (path !== "")
+            panel.openDiff(path, oldPath)
+    }
+    /// The user closed the diff (Back, ×): the list stays for this turn.
+    function dismissDiff(): void {
+        panel.dismissedTurn = panel.turnKey
+        panel.closeDiff()
+    }
+    onSourceRowsChanged: onlyChange.restart()
+    onTurnKeyChanged: onlyChange.restart()
     function closeDiff(): void {
         panel.selectedPath = ""
         panel.selectedOldPath = ""
@@ -588,6 +611,10 @@ Item {
         id: apply
         onTriggered: panel.applySource()
     }
+    Later {
+        id: onlyChange
+        onTriggered: panel.openOnlyChange()
+    }
 
     ColumnLayout {
         anchors.fill: parent
@@ -665,8 +692,8 @@ Item {
                 objectName: "gitNoUpstream"
                 visible: repo.upstream === "" && !repo.detached && repo.hasCommits
                 text: repo.hasRemote ? qsTr("not pushed") : qsTr("no remote")
-                variant: "faint"
-                font.pixelSize: Theme.textSm
+                // (A state: fgMuted at textSm — DESIGN.md "The State Label Rule".)
+                variant: "caption"
             }
             Item {
                 Layout.fillWidth: true
@@ -753,8 +780,7 @@ Item {
                 visible: panel.turnMode
                 text: panel.checkpoints.length === 0 && panel.checkpointLabel !== "" ? panel.checkpointLabel
                     : UiModels.stringField(panel.turns[panel.turnRow], "at")
-                variant: "faint"
-                font.pixelSize: Theme.textSm
+                variant: "caption"
                 elide: Text.ElideRight
             }
             Item {
@@ -1048,7 +1074,7 @@ Item {
                             iconName: "chevron-left"
                             label: qsTr("Back to the files")
                             size: "small"
-                            onClicked: panel.closeDiff()
+                            onClicked: panel.dismissDiff()
                         }
                         BText {
                             objectName: "gitDiffPath"
@@ -1071,7 +1097,7 @@ Item {
                             iconName: "x"
                             label: qsTr("Close the diff")
                             size: "small"
-                            onClicked: panel.closeDiff()
+                            onClicked: panel.dismissDiff()
                         }
                     }
                     Item {
@@ -1193,6 +1219,7 @@ Item {
                 onClicked: revertDialog.openFor(false)
             }
             BButton {
+                id: revertToButton
                 objectName: "gitRevertTo"
                 // (The latest turn's "Revert this turn" puts back its checkpoint, unless it ended at a
                 // snapshot of its own: then this does.)
@@ -1203,6 +1230,12 @@ Item {
                 iconName: "history"
                 enabled: !repo.busy
                 onClicked: revertDialog.openFor(true)
+                // (The whole label — "…" says a question comes first, UX benchmark round 3 read it as
+                // cut: what it does in words.)
+                BToolTip {
+                    visible: revertToButton.hovered
+                    text: qsTr("Put the files back as they were before %1 — its changes and the later turns' go; it asks first").arg(panel.turnLabel)
+                }
             }
         }
     }

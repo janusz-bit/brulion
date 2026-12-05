@@ -21,7 +21,7 @@
 //! | `QString::toInt`, `toLongLong`, `toUInt` | [`string_to_i32`], [`string_to_i64`], [`string_to_u32`], [`utf16_to_u32`] |
 //! | `QByteArray::toInt`, `toLongLong`, `toUInt`, `toULongLong`; `qstrntoull`; `ascii_isspace` | [`bytes_to_i32`], [`bytes_to_i64`], [`bytes_to_u32`], [`bytes_to_u64`], [`strntoull`], [`ascii_space`] |
 //! | `QString::toDouble` | [`to_double`] |
-//! | `QString::number(double, 'f' \| 'e' \| 'g', precision)` | [`number_f`], [`number_e`], [`number_g`] |
+//! | `QString::number(double, 'f' \| 'e' \| 'g', precision)` | [`number_f`], [`number_e`], [`number_g`]; `QLocale::FloatingPointShortest`: [`number_f_shortest`], [`number_e_shortest`] (double-conversion's digits: [`shortest_digits`]) |
 //! | `QByteArray::toBase64`, `fromBase64`, `fromBase64Encoding` | [`base64::encode`], [`base64::decode_lenient`], [`base64::decode_strict`] |
 //! | `QByteArray::toPercentEncoding`, `fromPercentEncoding`; `QUrl`'s on text | [`to_percent_encoding`], [`from_percent_encoding`], [`percent_encoded`], [`percent_decoded`] |
 //! | `QDir::cleanPath` | [`clean_path`] |
@@ -51,8 +51,9 @@ pub use datetime::{IsoDateTime, IsoZone, date_from_iso, date_time_from_iso, time
 pub use dir::clean_path;
 pub use host_address::{HostAddress, Protocol};
 pub use number::{
-    ascii_space, bytes_to_i32, bytes_to_i64, bytes_to_u32, bytes_to_u64, number_e, number_f,
-    number_g, string_to_i32, string_to_i64, string_to_u32, strntoull, to_double, utf16_to_u32,
+    ascii_space, bytes_to_i32, bytes_to_i64, bytes_to_u32, bytes_to_u64, number_e,
+    number_e_shortest, number_f, number_f_shortest, number_g, shortest_digits, string_to_i32,
+    string_to_i64, string_to_u32, strntoull, to_double, utf16_to_u32,
 };
 pub use percent::{from_percent_encoding, percent_decoded, percent_encoded, to_percent_encoding};
 pub use text::{

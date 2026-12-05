@@ -711,6 +711,17 @@
     </message>
 </context>
 <context>
+    <name>CodeViewsMenu</name>
+    <message numerus="yes">
+        <location filename="../src/app/qml/code/CodeViewsMenu.qml" line="67"/>
+        <source>%n to study now</source>
+        <translation>
+            <numerusform>%n to study now</numerusform>
+            <numerusform>%n to study now</numerusform>
+        </translation>
+    </message>
+</context>
+<context>
     <name>ContentBacklinks</name>
     <message numerus="yes">
         <location filename="../src/app/qml/content/ContentBacklinks.qml" line="245"/>

@@ -25,6 +25,9 @@ import Brulion
 // The new look (Agenci, the one place of AI): first "Notes" — the conversations about the notebook,
 // the AI chat's (CodeProjects.notesId; a helper with the notebook's tools) —, then the projects (an
 // agent in a folder, without the notebook).
+// On the desktop's Agenci the rail folds into this panel (`railFolded`, AppShell): its name is the
+// views button, the rail's places in its menu (CodeViewsMenu) — one navigation column. A new thread on
+// screen is a selected row of its project (CodeProjectSection's `newShown`; Agenci's plain route too).
 // The projects of the user's other computers (CodeProjects' remote ones: their threads run there)
 // follow this device's, with the computer's name and only their threads' entries in the menu; their
 // lists are asked for again whenever the panel is shown.
@@ -35,13 +38,25 @@ Rectangle {
     property real bottomInset: 0
     /// Room at the header's start for AppShell's panel button drawn over it.
     property real leadingRoom: 0
+    /// The rail is folded into the panel (AppShell, the desktop's Agenci: one navigation column): the
+    /// header's name is the views button, the rail's places in its menu (CodeViewsMenu).
+    property bool railFolded: false
 
     signal navigated()
 
     readonly property string routePath: AppController.currentView === "code"
                                         ? AppController.routeText(AppController.currentRoute, "path") : ""
     readonly property string routeProject: AppController.routeText(AppController.currentRoute, "project")
-    readonly property bool routeNew: AppController.currentView === "code" && AppController.routeFlag(AppController.currentRoute, "new")
+    /// A new thread is on screen: the route's `new`, or Agenci's plain route (no thread: CodeView
+    /// shows a new one of the last place used).
+    readonly property bool routeNew: AppController.currentView === "code"
+                                     && (AppController.routeFlag(AppController.currentRoute, "new") || sidebar.routePath === "")
+    /// The new thread's project (CodeView's choice for a route without one; the new look's Notes
+    /// when no project is chosen — as CodeView's own `project`).
+    readonly property string chosenProject: CommandModel.newThreadProject(AppController.currentRoute)
+    readonly property string newProject: sidebar.routeProject !== "" ? sidebar.routeProject
+                                         : sidebar.chosenProject !== "" ? sidebar.chosenProject
+                                         : Theme.newLook ? Workspace.projects.notesId : ""
     /// The folded projects' ids (this device's).
     property list<string> collapsed: Js.nonEmptyStrings(Js.split("" + AppSettings.value("code/collapsed", ""), ","))
     /// The filter's words (the threads' titles and branches).
@@ -272,12 +287,63 @@ Rectangle {
             Layout.leftMargin: Math.max(Theme.space3, sidebar.leadingRoom)
             Layout.rightMargin: Theme.space2
             spacing: Theme.space1
-            BText {
-                objectName: "codePanelName"
+            // The panel's name; with the rail folded into the panel (`railFolded`: one navigation
+            // column, DESIGN.md "Layout" → "Agents") the views button — the rail's places in its menu.
+            T.AbstractButton {
+                id: viewsButton
+                objectName: sidebar.railFolded ? "codeViewsButton" : ""
                 Layout.fillWidth: true
-                text: Theme.newLook ? qsTr("Agents") : qsTr("Projects")
-                font.weight: Theme.weightSemiBold
-                elide: Text.ElideRight
+                Layout.minimumWidth: 0
+                Layout.maximumWidth: implicitWidth
+                implicitWidth: nameRow.implicitWidth + (sidebar.railFolded ? 2 * Theme.space2 : 0)
+                implicitHeight: Theme.touchUi ? Theme.touchTarget : Theme.controlHeightSm
+                enabled: sidebar.railFolded
+                hoverEnabled: !Theme.touchUi
+                focusPolicy: sidebar.railFolded ? Qt.StrongFocus : Qt.NoFocus
+                Accessible.role: sidebar.railFolded ? Accessible.ButtonMenu : Accessible.StaticText
+                Accessible.name: panelName.text
+                Accessible.description: sidebar.railFolded ? qsTr("Go to another view") : ""
+                onClicked: viewsMenu.popup(viewsButton, 0, viewsButton.height)
+                Keys.onDownPressed: viewsMenu.popup(viewsButton, 0, viewsButton.height)
+                background: Rectangle {
+                    radius: Theme.radius
+                    color: viewsButton.down || viewsMenu.opened ? Theme.bgPressed : viewsButton.hovered ? Theme.bgHover : "transparent"
+                    BFocusRing {
+                        visible: viewsButton.visualFocus
+                        targetRadius: Theme.radius
+                    }
+                }
+                contentItem: Item {
+                    RowLayout {
+                        id: nameRow
+                        x: sidebar.railFolded ? Theme.space2 : 0
+                        width: parent.width - x - (sidebar.railFolded ? Theme.space2 : 0)
+                        anchors.verticalCenter: parent.verticalCenter
+                        spacing: Theme.space1
+                        BText {
+                            id: panelName
+                            objectName: "codePanelName"
+                            Layout.fillWidth: true
+                            Layout.minimumWidth: 0
+                            text: Theme.newLook ? qsTr("Agents") : qsTr("Projects")
+                            font.weight: Theme.weightSemiBold
+                            elide: Text.ElideRight
+                        }
+                        BIcon {
+                            visible: sidebar.railFolded
+                            name: "chevron-down"
+                            size: Theme.iconSizeSm
+                            color: viewsButton.hovered ? Theme.fg : Theme.fgMuted
+                        }
+                    }
+                }
+                BToolTip {
+                    visible: sidebar.railFolded && viewsButton.hovered && !viewsMenu.opened
+                    text: qsTr("Go to another view")
+                }
+            }
+            Item {
+                Layout.fillWidth: true
             }
             BIconButton {
                 id: sortButton
@@ -392,7 +458,7 @@ Rectangle {
                     filter: sidebar.filter
                     sortBy: Workspace.projects.threadSort
                     routePath: sidebar.routePath
-                    newShown: sidebar.routeNew && sidebar.routeProject === notesSection.projectId
+                    newShown: sidebar.routeNew && sidebar.newProject === notesSection.projectId
                     onNavigate: (route) => sidebar.go(route)
                     onToggleRequested: sidebar.toggle(notesSection.projectId)
                     onRenameThread: (path, title) => renameDialog.openFor(path, title)
@@ -414,7 +480,7 @@ Rectangle {
                         filter: sidebar.filter
                         sortBy: Workspace.projects.threadSort
                         routePath: sidebar.routePath
-                        newShown: sidebar.routeNew && sidebar.routeProject === projectSection.projectId
+                        newShown: sidebar.routeNew && sidebar.newProject === projectSection.projectId
                         dragging: sidebar.dragFrom === projectSection.index
                         onNavigate: (route) => sidebar.go(route)
                         onToggleRequested: sidebar.toggle(projectSection.projectId)
@@ -487,6 +553,10 @@ Rectangle {
                 }
             }
         }
+    }
+
+    CodeViewsMenu {
+        id: viewsMenu
     }
 
     BMenu {

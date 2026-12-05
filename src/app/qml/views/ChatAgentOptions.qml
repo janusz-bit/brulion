@@ -123,6 +123,8 @@ Flow {
             objectName: "chatAgentOption"
             visible: !(bar.skipModel && (chip.category === "model" || (chip.category === "" && chip.optionId === "model")))
             size: "small"
+            // (The composer's foot: a state at Label size — DESIGN.md "The State Label Rule".)
+            font.pixelSize: bar.flat ? Theme.textSm : Theme.textXs
             interactive: true
             outlined: !bar.flat
             iconName: bar.iconOf(chip.category)

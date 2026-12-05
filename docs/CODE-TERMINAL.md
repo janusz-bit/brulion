@@ -519,7 +519,8 @@ whether to open a web address a program printed —, `fileActivated(path, line, 
 The tab strip (one `TerminalTab` per tab: its focused terminal's title, dimmed once ended with
 "exit N" — green for 0, red otherwise —, a dot in the accent colour when output came while it was not
 shown, a bell when a program rang one, the number of terminals of a split tab, ×), "+" (new shell),
-split right, split down, Find; under it the shown tab's terminals (`TerminalPane` each, at their
+split right, split down, Find — full-size icon buttons (34 px, 16-px glyphs; UX benchmark round 3:
+"small, low-contrast glyphs"), each with its tooltip and key; under it the shown tab's terminals (`TerminalPane` each, at their
 parts of the tab — `TerminalGroup.share(i)` / `start(i)` —, 1-pixel gaps; an edge between two
 (`terminalSplitEdge`, the split cursor) dragged resizes those two, neither below `MinShare` = 10 % of
 the tab (`moveEdge(edge, at)` over the pure `movedEdge()`), a double click on it gives every pane the

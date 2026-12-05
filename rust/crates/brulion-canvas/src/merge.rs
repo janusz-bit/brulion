@@ -1,0 +1,206 @@
+//! Two versions of a canvas merged (`merge.h`): the version another device wrote taken in while the
+//! canvas is open here, Nextcloud's and GitHub's sync of a canvas changed on two devices
+//! ([`merge_canvas_files`]: never a line merge — two line-merged arrays may lose a comma and stop
+//! being JSON), the sync center's "Merge canvases" of a conflict copy (no common version: a union).
+//!
+//! One rule everywhere: theirs (its order, its file's layout) plus what changed here — nodes and
+//! edges new here on top in our order, those changed here changed field by field (a card moved here
+//! and edited there keeps both), those deleted here gone; what was deleted there stays deleted; a
+//! field both changed takes ours. Edges whose nodes the merge removed go with them.
+
+use std::collections::{HashMap, HashSet};
+
+use crate::canvas::{Canvas, Edge, Node, read_canvas, write_canvas};
+
+trait Item: Clone {
+    fn id(&self) -> &str;
+    fn same_as(&self, o: &Self) -> bool;
+    /// Field by field: ours where ours changed it since the base, else theirs.
+    fn merged(base: &Self, ours: &Self, theirs: &Self) -> Self;
+}
+
+fn pick<T: PartialEq + Clone>(b: &T, o: &T, t: &mut T) {
+    if o != b {
+        *t = o.clone();
+    }
+}
+
+impl Item for Node {
+    fn id(&self) -> &str {
+        &self.id
+    }
+    fn same_as(&self, o: &Self) -> bool {
+        Node::same_as(self, o)
+    }
+    fn merged(base: &Self, ours: &Self, theirs: &Self) -> Self {
+        let mut t = theirs.clone();
+        pick(&base.r#type, &ours.r#type, &mut t.r#type);
+        pick(&base.x, &ours.x, &mut t.x);
+        pick(&base.y, &ours.y, &mut t.y);
+        pick(&base.width, &ours.width, &mut t.width);
+        pick(&base.height, &ours.height, &mut t.height);
+        pick(&base.color, &ours.color, &mut t.color);
+        pick(&base.text, &ours.text, &mut t.text);
+        pick(&base.file, &ours.file, &mut t.file);
+        pick(&base.subpath, &ours.subpath, &mut t.subpath);
+        pick(&base.url, &ours.url, &mut t.url);
+        pick(&base.label, &ours.label, &mut t.label);
+        pick(&base.background, &ours.background, &mut t.background);
+        pick(
+            &base.background_style,
+            &ours.background_style,
+            &mut t.background_style,
+        );
+        t
+    }
+}
+
+impl Item for Edge {
+    fn id(&self) -> &str {
+        &self.id
+    }
+    fn same_as(&self, o: &Self) -> bool {
+        Edge::same_as(self, o)
+    }
+    fn merged(base: &Self, ours: &Self, theirs: &Self) -> Self {
+        let mut t = theirs.clone();
+        pick(&base.from_node, &ours.from_node, &mut t.from_node);
+        pick(&base.to_node, &ours.to_node, &mut t.to_node);
+        pick(&base.from_side, &ours.from_side, &mut t.from_side);
+        pick(&base.to_side, &ours.to_side, &mut t.to_side);
+        pick(&base.from_end, &ours.from_end, &mut t.from_end);
+        pick(&base.to_end, &ours.to_end, &mut t.to_end);
+        pick(&base.color, &ours.color, &mut t.color);
+        pick(&base.label, &ours.label, &mut t.label);
+        t
+    }
+}
+
+/// The items by id (the first of an id kept).
+fn by_id<T: Item>(items: &[T]) -> HashMap<&str, &T> {
+    let mut out = HashMap::with_capacity(items.len());
+    for i in items {
+        out.entry(i.id()).or_insert(i);
+    }
+    out
+}
+
+/// theirs' items with ours' changes (`base` known), ours' new items on top.
+fn merge_items<T: Item>(base: Option<&[T]>, ours: &[T], theirs: &[T]) -> Vec<T> {
+    let was = base.map(by_id).unwrap_or_default();
+    let mine = by_id(ours);
+    let other = by_id(theirs);
+    let mut out = Vec::with_capacity(theirs.len() + ours.len());
+    for t in theirs {
+        let o = mine.get(t.id());
+        let b = was.get(t.id());
+        let Some(o) = o else {
+            // Deleted here (it was in the base), or new there.
+            if base.is_some() && b.is_some() {
+                continue;
+            }
+            out.push(t.clone());
+            continue;
+        };
+        if base.is_none() {
+            out.push(t.clone()); // a union: theirs where both have it
+            continue;
+        }
+        match b {
+            // New on both sides under one id (a copy of the same paste): ours where it differs.
+            None => out.push(if o.same_as(t) {
+                t.clone()
+            } else {
+                T::merged(t, o, t)
+            }),
+            Some(b) => out.push(T::merged(b, o, t)),
+        }
+    }
+    for o in ours {
+        if other.contains_key(o.id()) {
+            continue;
+        }
+        if base.is_some() && was.contains_key(o.id()) {
+            continue; // deleted there: stays deleted
+        }
+        out.push(o.clone()); // (as our file wrote it, when it did not change since)
+    }
+    out
+}
+
+/// `theirs` with the changes `ours` made since `base` applied onto it; with no `base` a union:
+/// nothing counts as deleted, an item both have is theirs. Deterministic; never reorders theirs.
+/// The result has theirs' layout: what it takes from theirs unchanged is written as theirs has it.
+pub fn merge(base: Option<&Canvas>, ours: &Canvas, theirs: &Canvas) -> Canvas {
+    let mut out = Canvas {
+        layout: theirs.layout.clone(),
+        nodes: merge_items(base.map(|b| &b.nodes[..]), &ours.nodes, &theirs.nodes),
+        edges: merge_items(base.map(|b| &b.edges[..]), &ours.edges, &theirs.edges),
+    };
+    // A node the merge may have duplicated by id (new on both sides): the first kept.
+    let mut seen: HashSet<String> = HashSet::new();
+    out.nodes.retain(|n| seen.insert(n.id.clone()));
+    // Edges to nodes no longer there go with them.
+    out.edges
+        .retain(|e| seen.contains(&e.from_node) && seen.contains(&e.to_node));
+    out
+}
+
+/// How two versions and their merge relate (the sync center's card).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct MergeCounts {
+    /// Nodes and edges of each version.
+    pub ours: usize,
+    pub theirs: usize,
+    /// Items both have (by id), whatever their fields.
+    pub common: usize,
+    pub only_ours: usize,
+    pub only_theirs: usize,
+    /// Items both have with other fields.
+    pub changed: usize,
+    /// Items of the merge.
+    pub merged: usize,
+}
+
+fn count<T: Item>(m: &mut MergeCounts, a: &[T], b: &[T]) {
+    let other = by_id(b);
+    for item in a {
+        match other.get(item.id()) {
+            Some(t) => {
+                m.common += 1;
+                if !item.same_as(t) {
+                    m.changed += 1;
+                }
+            }
+            None => m.only_ours += 1,
+        }
+    }
+    let mine = by_id(a);
+    m.only_theirs += b.iter().filter(|i| !mine.contains_key(i.id())).count();
+}
+
+pub fn merge_counts(ours: &Canvas, theirs: &Canvas, merged: &Canvas) -> MergeCounts {
+    let mut m = MergeCounts {
+        ours: ours.nodes.len() + ours.edges.len(),
+        theirs: theirs.nodes.len() + theirs.edges.len(),
+        merged: merged.nodes.len() + merged.edges.len(),
+        ..MergeCounts::default()
+    };
+    count(&mut m, &ours.nodes, &theirs.nodes);
+    count(&mut m, &ours.edges, &theirs.edges);
+    m
+}
+
+/// Nextcloud's (and GitHub's) merge of a canvas file changed on both devices: `local` and `remote`
+/// merged against `base`, written in the remote's layout. `None` — the caller keeps both versions —
+/// when any of them is no canvas (broken JSON, beyond the limits).
+pub fn merge_canvas_files(base: &str, local: &str, remote: &str) -> Option<String> {
+    let b = read_canvas(base).ok()?;
+    let l = read_canvas(local).ok()?;
+    let r = read_canvas(remote).ok()?;
+    let merged = merge(Some(&b), &l, &r);
+    let text = write_canvas(&merged);
+    // The merge must read back (it always should: a guard against writing a broken file).
+    read_canvas(&text).ok()?;
+    Some(text)
+}

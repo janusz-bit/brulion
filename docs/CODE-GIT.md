@@ -297,6 +297,8 @@ options kept per device in AppSettings (`code/diffSplit`, `code/diffWrap`,
 `code/diffHideWhitespace`, `code/diffTree`); read-only `git` (its CodeGit), `rows`, `selectedPath`,
 `mode` ("turn" | "all"); functions `setSource(value)` / `setMode(value)`, `showTurn(index)`,
 `setBase(ref)`, `pickCommit(oid, parent, title)`, `openDiff(path, oldPath)`, `closeDiff()`,
+`dismissDiff()` (the user's Back / ×: a turn's only file opens by itself no more — `openOnlyChange()`
+shows the diff of a turn that changed one file at once, UX benchmark round 3), read-only `showDiff`,
 `openCommit()`, `openPullRequest()`, `openBranchMenu()`, `openNewBranch()`, `run(action)`. Signals —
 the owner does what the panel cannot: `actionFinished(action, ok, message, url)` (toasts; a disabled
 entry chosen on a touch screen says why this way too), `openFile(absolutePath, line)` (CodeView:
