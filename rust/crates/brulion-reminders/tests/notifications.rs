@@ -18,7 +18,13 @@ fn now() -> ZonedDateTime {
     dt(2026, 10, 14, 8, 0)
 }
 
-fn upcoming_full(files: &Files, now: &ZonedDateTime, horizon: i32, max: i32, locale: UiLocale) -> Upcoming {
+fn upcoming_full(
+    files: &Files,
+    now: &ZonedDateTime,
+    horizon: i32,
+    max: i32,
+    locale: UiLocale,
+) -> Upcoming {
     upcoming_notifications(&index_of(files), now, horizon, max, locale)
 }
 
@@ -27,7 +33,14 @@ fn upcoming(files: &Files) -> Vec<ScheduledNotification> {
 }
 
 fn upcoming_of_at(content: &str, now: &ZonedDateTime, horizon: i32) -> Vec<ScheduledNotification> {
-    upcoming_full(&files(&[("Notatka.md", content)]), now, horizon, 64, UiLocale::Polish).notifications
+    upcoming_full(
+        &files(&[("Notatka.md", content)]),
+        now,
+        horizon,
+        64,
+        UiLocale::Polish,
+    )
+    .notifications
 }
 
 fn upcoming_of(content: &str) -> Vec<ScheduledNotification> {
@@ -92,14 +105,23 @@ fn fields() {
     assert_eq!(compat.at, dt(2026, 10, 20, 7, 30));
     assert_eq!(compat.line, 1);
     assert!(!compat.alarm);
-    assert_eq!(with_title(&list, "Bez godziny")[0].at, dt(2026, 10, 16, 9, 0));
+    assert_eq!(
+        with_title(&list, "Bez godziny")[0].at,
+        dt(2026, 10, 16, 9, 0)
+    );
 }
 
 #[test]
 fn english_body() {
     let list = upcoming_full(&vault(), &now(), 14, 64, UiLocale::English).notifications;
-    assert_eq!(with_title(&list, "Odebrać paczkę")[0].body, "2026-10-14 · due today");
-    assert_eq!(with_title(&list, "Malowanie salonu")[0].body, "Dom · due tomorrow");
+    assert_eq!(
+        with_title(&list, "Odebrać paczkę")[0].body,
+        "2026-10-14 · due today"
+    );
+    assert_eq!(
+        with_title(&list, "Malowanie salonu")[0].body,
+        "Dom · due tomorrow"
+    );
 }
 
 #[test]
@@ -119,14 +141,22 @@ fn configured_default_time() {
     index.set_time_zone(warsaw());
     fill(&mut index, &vault());
     let list = upcoming_notifications(&index, &now(), 14, 64, UiLocale::Polish).notifications;
-    assert_eq!(with_title(&list, "Bez godziny")[0].at, dt(2026, 10, 16, 7, 15));
+    assert_eq!(
+        with_title(&list, "Bez godziny")[0].at,
+        dt(2026, 10, 16, 7, 15)
+    );
 }
 
 #[test]
 fn window() {
     let rows: &[(&str, ZonedDateTime, i32, bool)] = &[
         ("exactly now", dt(2026, 10, 14, 8, 0), 14, true),
-        ("59 s ago (grace minute)", dts(2026, 10, 14, 8, 0, 59, 0), 14, true),
+        (
+            "59 s ago (grace minute)",
+            dts(2026, 10, 14, 8, 0, 59, 0),
+            14,
+            true,
+        ),
         ("60 s ago", dts(2026, 10, 14, 8, 1, 0, 0), 14, true),
         ("61 s ago", dts(2026, 10, 14, 8, 1, 1, 0), 14, false),
         ("yesterday", dt(2026, 10, 15, 8, 0), 14, false),
@@ -152,9 +182,17 @@ fn done_and_cancelled_skipped() {
         ("done X", "- [X] Zadanie ⏰ 2026-10-14 12:00", 0),
         ("cancelled", "- [-] Zadanie ⏰ 2026-10-14 12:00", 0),
         ("Logseq DONE", "- DONE Zadanie ⏰ 2026-10-14 12:00", 0),
-        ("Logseq CANCELED", "- CANCELED Zadanie ⏰ 2026-10-14 12:00", 0),
+        (
+            "Logseq CANCELED",
+            "- CANCELED Zadanie ⏰ 2026-10-14 12:00",
+            0,
+        ),
         ("Logseq LATER", "- LATER Zadanie ⏰ 2026-10-14 12:00", 1),
-        ("done recurring", "- [x] Zadanie 🔁 every day ⏰ 2026-10-14 12:00", 0),
+        (
+            "done recurring",
+            "- [x] Zadanie 🔁 every day ⏰ 2026-10-14 12:00",
+            0,
+        ),
         ("paragraph", "Akapit ⏰ 2026-10-14 12:00", 1),
         ("heading", "# Nagłówek ⏰ 2026-10-14 12:00", 1),
         ("inline code", "- Kod `⏰ 2026-10-14 12:00`", 0),
@@ -172,7 +210,11 @@ fn recurring_daily() {
     let list = upcoming_of_at("- [ ] Leki 🔁 codziennie ⏰ 2026-10-01 21:00", &now(), 3);
     assert_eq!(
         keys(&list),
-        ["2026-10-14 21:00 Leki", "2026-10-15 21:00 Leki", "2026-10-16 21:00 Leki"]
+        [
+            "2026-10-14 21:00 Leki",
+            "2026-10-15 21:00 Leki",
+            "2026-10-16 21:00 Leki"
+        ]
     );
     let ids: HashSet<_> = list.iter().map(|n| n.id.clone()).collect();
     assert_eq!(ids.len(), 3);
@@ -180,7 +222,11 @@ fn recurring_daily() {
 
 #[test]
 fn recurring_weekly() {
-    let list = upcoming_of_at("- Basen 🔁 co tydzień w poniedziałek, piątek ⏰ 2026-10-05 07:00", &now(), 14);
+    let list = upcoming_of_at(
+        "- Basen 🔁 co tydzień w poniedziałek, piątek ⏰ 2026-10-05 07:00",
+        &now(),
+        14,
+    );
     assert_eq!(
         keys(&list),
         [
@@ -231,7 +277,12 @@ fn recurring_variants() {
             30,
             &["2026-10-15"],
         ),
-        ("invalid rule, past", "- Dziwne 🔁 co jakiś czas ⏰ 2026-10-10 10:00", 30, &[]),
+        (
+            "invalid rule, past",
+            "- Dziwne 🔁 co jakiś czas ⏰ 2026-10-10 10:00",
+            30,
+            &[],
+        ),
         (
             "Logseq repeater",
             "- TODO Podlać kwiaty ⏰ 2026-10-14 19:00\n  SCHEDULED: <2026-10-14 Wed .+1d>",
@@ -267,7 +318,12 @@ fn recurring_task_keeps_offset() {
             "Monday and Friday, the evening before",
             "- [ ] Basen 🔁 every week on Monday, Friday 📅 2026-10-16 ⏰ 2026-10-15 20:00",
             12,
-            &["2026-10-15 20:00", "2026-10-18 20:00", "2026-10-22 20:00", "2026-10-25 20:00"],
+            &[
+                "2026-10-15 20:00",
+                "2026-10-18 20:00",
+                "2026-10-22 20:00",
+                "2026-10-25 20:00",
+            ],
         ),
         (
             "scheduled is the reference without a due date",
@@ -291,7 +347,12 @@ fn recurring_task_keeps_offset() {
             "several reminders, each with its own distance",
             "- [ ] Wywóz 📅 2026-10-16 🔁 every month on the 16th ⏰ 2026-10-15 19:00 ⏰ 2026-10-16 07:00",
             40,
-            &["2026-10-15 19:00", "2026-10-16 07:00", "2026-11-15 19:00", "2026-11-16 07:00"],
+            &[
+                "2026-10-15 19:00",
+                "2026-10-16 07:00",
+                "2026-11-15 19:00",
+                "2026-11-16 07:00",
+            ],
         ),
         (
             "rule on a later line of a one-off task",
@@ -314,7 +375,8 @@ fn recurring_task_matches_completion() {
     let content = "- [ ] Czynsz 📅 2026-10-15 🔁 co miesiąc 15. ⏰ 2026-10-14 18:00\n";
     let at = dt(2026, 10, 14, 19, 0);
     let before = upcoming_of_at(content, &at, 60);
-    let completed = brulion_markdown::edit::set_task_status(content, 0, TaskStatus::Done, date(2026, 10, 14));
+    let completed =
+        brulion_markdown::edit::set_task_status(content, 0, TaskStatus::Done, date(2026, 10, 14));
     assert!(completed.contains("⏰ 2026-11-14 18:00"), "{completed}");
     let after = upcoming_of_at(&completed, &at, 60);
     assert_eq!(keys(&after), keys(&before));
@@ -346,17 +408,37 @@ fn stable_ids() {
     let later = upcoming_of_at(&content, &dt(2026, 10, 14, 22, 0), 2);
     assert_eq!(later[0].at, dt(2026, 10, 15, 10, 0));
     assert_eq!(later[0].id, before[1].id);
-    assert_eq!(upcoming_of("- Zażółć gęślą jaźń ⏰ 2026-10-15 10:00")[0].id, before[1].id);
-    assert_ne!(upcoming_of("- Zażółć gęślą jaźń! ⏰ 2026-10-15 10:00")[0].id, before[1].id);
-    assert_ne!(upcoming_of("- Zażółć gęślą jaźń ⏰ 2026-10-15 10:01")[0].id, before[1].id);
-    let other = upcoming(&files(&[("Inna.md", "- Zażółć gęślą jaźń ⏰ 2026-10-15 10:00")]));
+    assert_eq!(
+        upcoming_of("- Zażółć gęślą jaźń ⏰ 2026-10-15 10:00")[0].id,
+        before[1].id
+    );
+    assert_ne!(
+        upcoming_of("- Zażółć gęślą jaźń! ⏰ 2026-10-15 10:00")[0].id,
+        before[1].id
+    );
+    assert_ne!(
+        upcoming_of("- Zażółć gęślą jaźń ⏰ 2026-10-15 10:01")[0].id,
+        before[1].id
+    );
+    let other = upcoming(&files(&[(
+        "Inna.md",
+        "- Zażółć gęślą jaźń ⏰ 2026-10-15 10:00",
+    )]));
     assert_ne!(other[0].id, before[1].id);
 }
 
 #[test]
 fn id_format() {
-    let id = notification_id("a/Notatka.md", &dts(2026, 10, 15, 9, 30, 45, 0), "Zażółć", &warsaw());
-    let key = format!("a/Notatka.md|2026-10-15T09:30|{}", brulion_text::content_hash("Zażółć"));
+    let id = notification_id(
+        "a/Notatka.md",
+        &dts(2026, 10, 15, 9, 30, 45, 0),
+        "Zażółć",
+        &warsaw(),
+    );
+    let key = format!(
+        "a/Notatka.md|2026-10-15T09:30|{}",
+        brulion_text::content_hash("Zażółć")
+    );
     assert_eq!(id, brulion_text::fnv1a64_hex(key.as_bytes()));
     assert_eq!(id.len(), 16);
     assert_eq!(
@@ -419,8 +501,16 @@ fn max_and_dropped() {
     let zero = upcoming_full(&vault(), &now(), 14, 0, UiLocale::Polish);
     assert_eq!(zero.notifications.len(), 0);
     assert_eq!(zero.dropped, 24);
-    assert_eq!(upcoming_full(&vault(), &now(), 14, -1, UiLocale::Polish).notifications.len(), 0);
-    assert_eq!(upcoming_full(&vault(), &now(), 14, 100, UiLocale::Polish).dropped, 0);
+    assert_eq!(
+        upcoming_full(&vault(), &now(), 14, -1, UiLocale::Polish)
+            .notifications
+            .len(),
+        0
+    );
+    assert_eq!(
+        upcoming_full(&vault(), &now(), 14, 100, UiLocale::Polish).dropped,
+        0
+    );
 }
 
 #[test]
@@ -440,31 +530,86 @@ fn duplicates_merged() {
     let list = upcoming_of("- Pobudka ⏰ 2026-10-14 12:00 ⏰! 2026-10-14 12:00");
     assert_eq!(list.len(), 1);
     assert!(list[0].alarm);
-    assert_eq!(upcoming_of("- Dwa ⏰ 2026-10-14 12:00 ⏰ 2026-10-14 13:00").len(), 2);
+    assert_eq!(
+        upcoming_of("- Dwa ⏰ 2026-10-14 12:00 ⏰ 2026-10-14 13:00").len(),
+        2
+    );
 }
 
 #[test]
 fn titles() {
     let rows = [
-        ("tokens stripped", "- [ ] Kupić mleko 📅 2026-10-14 ⏫ #zakupy ⏰ 2026-10-14 12:00 ^abc123", "Kupić mleko #zakupy"),
-        ("wiki alias", "- Spotkanie z [[Jan Kowalski|Jankiem]] ⏰ 2026-10-14 12:00", "Spotkanie z Jankiem"),
-        ("wiki heading", "- Czytaj [[Projekty/Dom#Plan]] ⏰ 2026-10-14 12:00", "Czytaj Projekty/Dom > Plan"),
+        (
+            "tokens stripped",
+            "- [ ] Kupić mleko 📅 2026-10-14 ⏫ #zakupy ⏰ 2026-10-14 12:00 ^abc123",
+            "Kupić mleko #zakupy",
+        ),
+        (
+            "wiki alias",
+            "- Spotkanie z [[Jan Kowalski|Jankiem]] ⏰ 2026-10-14 12:00",
+            "Spotkanie z Jankiem",
+        ),
+        (
+            "wiki heading",
+            "- Czytaj [[Projekty/Dom#Plan]] ⏰ 2026-10-14 12:00",
+            "Czytaj Projekty/Dom > Plan",
+        ),
         (
             "markdown link and url",
             "- Zobacz [stronę](https://example.com) i https://brulion.app ⏰ 2026-10-14 12:00",
             "Zobacz stronę i https://brulion.app",
         ),
-        ("emphasis", "- **Ważne** ==bardzo== ~~nie~~ `kod` i 2*3 ⏰ 2026-10-14 12:00", "Ważne bardzo nie kod i 2*3"),
-        ("block ref", "- Patrz ((plan01)) ⏰ 2026-10-14 12:00\n\nPlan **remontu** ^plan01", "Patrz Plan remontu"),
-        ("unknown block ref", "- Patrz ((brak)) ⏰ 2026-10-14 12:00", "Patrz ((brak))"),
-        ("multi-line block", "- Pierwsza linia ⏰ 2026-10-14 12:00\n  druga   linia", "Pierwsza linia druga linia"),
+        (
+            "emphasis",
+            "- **Ważne** ==bardzo== ~~nie~~ `kod` i 2*3 ⏰ 2026-10-14 12:00",
+            "Ważne bardzo nie kod i 2*3",
+        ),
+        (
+            "block ref",
+            "- Patrz ((plan01)) ⏰ 2026-10-14 12:00\n\nPlan **remontu** ^plan01",
+            "Patrz Plan remontu",
+        ),
+        (
+            "unknown block ref",
+            "- Patrz ((brak)) ⏰ 2026-10-14 12:00",
+            "Patrz ((brak))",
+        ),
+        (
+            "multi-line block",
+            "- Pierwsza linia ⏰ 2026-10-14 12:00\n  druga   linia",
+            "Pierwsza linia druga linia",
+        ),
         ("empty text: page title", "- ⏰ 2026-10-14 12:00", "Notatka"),
-        ("empty task: page title", "- [ ] ⏰ 2026-10-14 12:00", "Notatka"),
-        ("diacritics", "- Zażółć gęślą jaźń ĄĆĘŁŃÓŚŹŻ ⏰ 2026-10-14 12:00", "Zażółć gęślą jaźń ĄĆĘŁŃÓŚŹŻ"),
-        ("code spans kept verbatim", "- Uruchom `__init__` i `a**b**c` ⏰ 2026-10-14 12:00", "Uruchom __init__ i a**b**c"),
-        ("double backtick span", "- Znak ``a ` b`` ⏰ 2026-10-14 12:00", "Znak a ` b"),
-        ("intraword underscores", "- Plik snake__case__name.py ⏰ 2026-10-14 12:00", "Plik snake__case__name.py"),
-        ("nested emphasis", "- **==Pilne==** i ~~**stare**~~ ⏰ 2026-10-14 12:00", "Pilne i stare"),
+        (
+            "empty task: page title",
+            "- [ ] ⏰ 2026-10-14 12:00",
+            "Notatka",
+        ),
+        (
+            "diacritics",
+            "- Zażółć gęślą jaźń ĄĆĘŁŃÓŚŹŻ ⏰ 2026-10-14 12:00",
+            "Zażółć gęślą jaźń ĄĆĘŁŃÓŚŹŻ",
+        ),
+        (
+            "code spans kept verbatim",
+            "- Uruchom `__init__` i `a**b**c` ⏰ 2026-10-14 12:00",
+            "Uruchom __init__ i a**b**c",
+        ),
+        (
+            "double backtick span",
+            "- Znak ``a ` b`` ⏰ 2026-10-14 12:00",
+            "Znak a ` b",
+        ),
+        (
+            "intraword underscores",
+            "- Plik snake__case__name.py ⏰ 2026-10-14 12:00",
+            "Plik snake__case__name.py",
+        ),
+        (
+            "nested emphasis",
+            "- **==Pilne==** i ~~**stare**~~ ⏰ 2026-10-14 12:00",
+            "Pilne i stare",
+        ),
         (
             "urls kept verbatim",
             "- Pobierz https://example.com/?t=YWJj==&s=ZGVm== i <https://x.pl/**a**> ⏰ 2026-10-14 12:00",
@@ -475,8 +620,16 @@ fn titles() {
             "- Zobacz [**ważne**](https://example.com/a==b==c) i [[Strona|==Ala==]] ⏰ 2026-10-14 12:00",
             "Zobacz ważne i Ala",
         ),
-        ("page names kept verbatim", "- Czytaj [[__init__]] ⏰ 2026-10-14 12:00", "Czytaj __init__"),
-        ("unmatched markers", "- 2 ** 3 == 8 i a**b ⏰ 2026-10-14 12:00", "2 ** 3 == 8 i a**b"),
+        (
+            "page names kept verbatim",
+            "- Czytaj [[__init__]] ⏰ 2026-10-14 12:00",
+            "Czytaj __init__",
+        ),
+        (
+            "unmatched markers",
+            "- 2 ** 3 == 8 i a**b ⏰ 2026-10-14 12:00",
+            "2 ** 3 == 8 i a**b",
+        ),
     ];
     for (name, content, title) in rows {
         let list = upcoming_of(content);
@@ -490,7 +643,11 @@ fn plain_text_is_linear() {
     let text = "**a ".repeat(50_000);
     let start = Instant::now();
     let plain = plain_text(&text, None);
-    assert!(start.elapsed().as_millis() < 2000, "plain_text took {:?}", start.elapsed());
+    assert!(
+        start.elapsed().as_millis() < 2000,
+        "plain_text took {:?}",
+        start.elapsed()
+    );
     assert_eq!(plain, text.trim());
 }
 
@@ -498,15 +655,26 @@ fn plain_text_is_linear() {
 fn many_reminders_in_one_huge_block() {
     let mut content = "- ".to_owned() + &"słowo ".repeat(20_000);
     for i in 0..5_000i64 {
-        let day = date(2026, 10, 14).checked_add(jiff::Span::new().days(i / 600)).unwrap();
+        let day = date(2026, 10, 14)
+            .checked_add(jiff::Span::new().days(i / 600))
+            .unwrap();
         let at = day.at(8, 0, 0, 0) + jiff::SignedDuration::from_secs(60 * (i % 600));
-        content += &format!("⏰ {} {:02}:{:02} ", brulion_dates::iso_date(at.date()), at.hour(), at.minute());
+        content += &format!(
+            "⏰ {} {:02}:{:02} ",
+            brulion_dates::iso_date(at.date()),
+            at.hour(),
+            at.minute()
+        );
     }
     let index = index_of(&files(&[("Duży.md", &content)]));
     assert_eq!(index.note("Duży.md").unwrap().reminders.len(), 5_000);
     let start = Instant::now();
     let list = upcoming_notifications(&index, &now(), 14, 1000, UiLocale::Polish).notifications;
-    assert!(start.elapsed().as_millis() < 2000, "took {:?}", start.elapsed());
+    assert!(
+        start.elapsed().as_millis() < 2000,
+        "took {:?}",
+        start.elapsed()
+    );
     assert_eq!(list.len(), 1000);
     assert_eq!(list[0].title.encode_utf16().count(), MAX_TITLE_LENGTH);
 }
@@ -554,7 +722,10 @@ fn bare_bullet_belongs_to_parent() {
         "- Akapit **nadrzędny**",
         "  - ⏰! 2026-10-14 09:00",
     ]);
-    assert_eq!(keys(&upcoming_of_at(&content, &now(), 0)), ["2026-10-14 08:00 Leki"]);
+    assert_eq!(
+        keys(&upcoming_of_at(&content, &now(), 0)),
+        ["2026-10-14 08:00 Leki"]
+    );
     let day = upcoming_of_at(&content, &now(), 1);
     assert_eq!(
         keys(&day),
@@ -569,7 +740,10 @@ fn bare_bullet_belongs_to_parent() {
     assert_ne!(day[1].id, day[0].id);
     assert!(day[2].alarm);
     let done = content.replace("- [ ] Leki", "- [x] Leki");
-    assert_eq!(keys(&upcoming_of_at(&done, &now(), 1)), ["2026-10-14 09:00 Akapit nadrzędny"]);
+    assert_eq!(
+        keys(&upcoming_of_at(&done, &now(), 1)),
+        ["2026-10-14 09:00 Akapit nadrzędny"]
+    );
 }
 
 #[test]
@@ -581,7 +755,11 @@ fn nested_bare_bullets() {
     ]);
     assert_eq!(
         keys(&upcoming_of_at(&content, &now(), 1)),
-        ["2026-10-14 08:00 Leki", "2026-10-14 08:10 Leki", "2026-10-15 08:00 Leki"]
+        [
+            "2026-10-14 08:00 Leki",
+            "2026-10-14 08:10 Leki",
+            "2026-10-15 08:00 Leki"
+        ]
     );
     assert!(upcoming_of_at(&content.replace("- [ ]", "- [x]"), &now(), 1).is_empty());
 }
@@ -589,13 +767,21 @@ fn nested_bare_bullets() {
 #[test]
 fn task_line() {
     let rows: &[(&str, String, &[i64])] = &[
-        ("task", "- [ ] Zadzwonić do Żanety ⏰ 2026-10-14 09:00".into(), &[0]),
+        (
+            "task",
+            "- [ ] Zadzwonić do Żanety ⏰ 2026-10-14 09:00".into(),
+            &[0],
+        ),
         (
             "below a heading",
             lines(&["# Dom", "", "- [/] Pomalować ścianę ⏰ 2026-10-14 09:00"]),
             &[2],
         ),
-        ("logseq", "- TODO Kupić żółty ser ⏰ 2026-10-14 09:00".into(), &[0]),
+        (
+            "logseq",
+            "- TODO Kupić żółty ser ⏰ 2026-10-14 09:00".into(),
+            &[0],
+        ),
         (
             "continuation line",
             lines(&["- [ ] Napisać raport", "  dla Łucji ⏰ 2026-10-14 09:00"]),
@@ -603,7 +789,10 @@ fn task_line() {
         ),
         (
             "nested task",
-            lines(&["- Projekt źródłowy", "  - [ ] Ułożyć plan ⏰ 2026-10-14 09:00"]),
+            lines(&[
+                "- Projekt źródłowy",
+                "  - [ ] Ułożyć plan ⏰ 2026-10-14 09:00",
+            ]),
             &[1],
         ),
         (
@@ -623,11 +812,23 @@ fn task_line() {
         ),
         (
             "recurring task",
-            lines(&["Wstęp", "", "- [ ] Łyknąć witaminy 🔁 every day ⏰ 2026-10-10 12:00"]),
+            lines(&[
+                "Wstęp",
+                "",
+                "- [ ] Łyknąć witaminy 🔁 every day ⏰ 2026-10-10 12:00",
+            ]),
             &[2],
         ),
-        ("plain bullet", "- Kupić chleb ⏰ 2026-10-14 09:00".into(), &[-1]),
-        ("paragraph", "Akapit o źrebaku ⏰ 2026-10-14 09:00".into(), &[-1]),
+        (
+            "plain bullet",
+            "- Kupić chleb ⏰ 2026-10-14 09:00".into(),
+            &[-1],
+        ),
+        (
+            "paragraph",
+            "Akapit o źrebaku ⏰ 2026-10-14 09:00".into(),
+            &[-1],
+        ),
         (
             "bare bullet under a plain item",
             lines(&["- Akapit", "  - ⏰ 2026-10-14 09:00"]),
@@ -635,7 +836,12 @@ fn task_line() {
         ),
         (
             "bare bullet in a quote",
-            lines(&["- [ ] Zadanie obok", "", "> Cytat o zadaniu", "> - ⏰ 2026-10-14 09:00"]),
+            lines(&[
+                "- [ ] Zadanie obok",
+                "",
+                "> Cytat o zadaniu",
+                "> - ⏰ 2026-10-14 09:00",
+            ]),
             &[-1],
         ),
         (
@@ -669,14 +875,25 @@ fn bare_bullet_in_quote_is_independent() {
 
 #[test]
 fn child_with_text_is_independent() {
-    let content = lines(&["- [x] Gotowe zadanie", "  - Osobna notatka ⏰ 2026-10-14 12:00"]);
-    assert_eq!(keys(&upcoming_of(&content)), ["2026-10-14 12:00 Osobna notatka"]);
+    let content = lines(&[
+        "- [x] Gotowe zadanie",
+        "  - Osobna notatka ⏰ 2026-10-14 12:00",
+    ]);
+    assert_eq!(
+        keys(&upcoming_of(&content)),
+        ["2026-10-14 12:00 Osobna notatka"]
+    );
 }
 
 #[test]
 fn notifications_between_window() {
     let index = index_of(&vault());
-    let list = notifications_between(&index, &dt(2026, 10, 13, 0, 0), &dt(2026, 10, 14, 23, 59), UiLocale::Polish);
+    let list = notifications_between(
+        &index,
+        &dt(2026, 10, 13, 0, 0),
+        &dt(2026, 10, 14, 23, 59),
+        UiLocale::Polish,
+    );
     let mut got = keys(&list);
     got.sort();
     assert_eq!(
@@ -689,14 +906,26 @@ fn notifications_between_window() {
         ]
     );
     assert!(list.iter().all(|n| n.native_id > 0));
-    assert!(notifications_between(&index, &dt(2026, 10, 15, 0, 0), &dt(2026, 10, 14, 0, 0), UiLocale::Polish).is_empty());
+    assert!(
+        notifications_between(
+            &index,
+            &dt(2026, 10, 15, 0, 0),
+            &dt(2026, 10, 14, 0, 0),
+            UiLocale::Polish
+        )
+        .is_empty()
+    );
     // (An invalid QDateTime has no counterpart: a ZonedDateTime is always valid.)
 }
 
 #[test]
 fn empty_and_invalid() {
     let mut index = new_index();
-    assert!(upcoming_notifications(&index, &now(), 14, 64, UiLocale::Polish).notifications.is_empty());
+    assert!(
+        upcoming_notifications(&index, &now(), 14, 64, UiLocale::Polish)
+            .notifications
+            .is_empty()
+    );
     fill(&mut index, &vault());
     // (`now` cannot be invalid here; the C++'s second half has no counterpart.)
 }
@@ -705,10 +934,16 @@ fn empty_and_invalid() {
 fn other_time_zones() {
     let index = index_of(&files(&[(
         "a.md",
-        &lines(&["- Rano ⏰ 2026-10-28 07:30", "- Na początku ⏰ 2026-10-14 08:00"]),
+        &lines(&[
+            "- Rano ⏰ 2026-10-28 07:30",
+            "- Na początku ⏰ 2026-10-14 08:00",
+        ]),
     )]));
     let local_list = upcoming_notifications(&index, &now(), 14, 64, UiLocale::Polish).notifications;
-    assert_eq!(keys(&local_list), ["2026-10-14 08:00 Na początku", "2026-10-28 07:30 Rano"]);
+    assert_eq!(
+        keys(&local_list),
+        ["2026-10-14 08:00 Na początku", "2026-10-28 07:30 Rano"]
+    );
     for hours in [-12i8, 14] {
         let zone = TimeZone::fixed(Offset::constant(hours));
         let other = now().with_time_zone(zone.clone());
@@ -736,7 +971,11 @@ fn other_time_zones() {
 fn daylight_saving_time() {
     // Spring forward (2027-03-28 02:00 -> 03:00): the 02:30 occurrence in the gap still fires
     // once, at the end of the gap, between its neighbours.
-    let spring = upcoming_of_at("- Leki 🔁 every day ⏰ 2027-03-27 02:30", &dt(2027, 3, 27, 0, 0), 3);
+    let spring = upcoming_of_at(
+        "- Leki 🔁 every day ⏰ 2027-03-27 02:30",
+        &dt(2027, 3, 27, 0, 0),
+        3,
+    );
     assert_eq!(spring.len(), 3);
     assert_eq!(spring[1].at.date(), date(2027, 3, 28));
     assert_eq!(
@@ -747,7 +986,10 @@ fn daylight_saving_time() {
     let ids: HashSet<_> = spring.iter().map(|n| n.id.clone()).collect();
     assert_eq!(ids.len(), 3);
     // Fall back (2026-10-25 03:00 -> 02:00): the repeated 02:30 fires once.
-    assert_eq!(upcoming_of_at("- Noc ⏰ 2026-10-25 02:30", &dt(2026, 10, 25, 0, 0), 1).len(), 1);
+    assert_eq!(
+        upcoming_of_at("- Noc ⏰ 2026-10-25 02:30", &dt(2026, 10, 25, 0, 0), 1).len(),
+        1
+    );
     // The horizon counts calendar days: 1 day from Saturday noon is Sunday noon (25 h).
     let horizon = upcoming_of_at("- Obiad ⏰ 2026-10-25 11:30", &dt(2026, 10, 24, 12, 0), 1);
     assert_eq!(keys(&horizon), ["2026-10-25 11:30 Obiad"]);
@@ -769,11 +1011,20 @@ fn without_note_text_hides_the_note() {
     let mut n = ScheduledNotification::new("x", now());
     n.title = "Zażółć".into();
     n.body = "Dom".into();
-    assert_eq!(without_note_text(&n, UiLocale::Polish).title, "Przypomnienie");
+    assert_eq!(
+        without_note_text(&n, UiLocale::Polish).title,
+        "Przypomnienie"
+    );
     assert_eq!(without_note_text(&n, UiLocale::English).title, "Reminder");
-    assert_eq!(without_note_text(&n, UiLocale::German).title, "Przypomnienie");
+    assert_eq!(
+        without_note_text(&n, UiLocale::German).title,
+        "Przypomnienie"
+    );
     n.alarm = true;
     let hidden = without_note_text(&n, UiLocale::English);
-    assert_eq!((hidden.title.as_str(), hidden.body.as_str()), ("Alarm", "Brulion"));
+    assert_eq!(
+        (hidden.title.as_str(), hidden.body.as_str()),
+        ("Alarm", "Brulion")
+    );
     assert_eq!(hidden.at, n.at);
 }

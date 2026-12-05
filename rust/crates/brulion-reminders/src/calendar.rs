@@ -119,7 +119,10 @@ impl<'a> CalendarBuilder<'a> {
         let expand = if is_closed(task) { None } else { rule.as_ref() };
         let reference = series_reference(task);
         let mut title: Option<String> = None;
-        let mut add = |items: &mut Vec<CalendarItem>, kind: CalendarKind, spec: DateSpec, written: DateSpec| {
+        let mut add = |items: &mut Vec<CalendarItem>,
+                       kind: CalendarKind,
+                       spec: DateSpec,
+                       written: DateSpec| {
             let t = title
                 .get_or_insert_with(|| self.title_for(&task.text, path))
                 .clone();
@@ -153,7 +156,12 @@ impl<'a> CalendarBuilder<'a> {
             && done >= self.from
             && done <= self.to
         {
-            add(&mut items, CalendarKind::Done, DateSpec::day(done), DateSpec::day(done));
+            add(
+                &mut items,
+                CalendarKind::Done,
+                DateSpec::day(done),
+                DateSpec::day(done),
+            );
         }
         drop(add);
         self.items.append(&mut items);
@@ -170,7 +178,12 @@ impl<'a> CalendarBuilder<'a> {
             self.block_source = source_of(note, r);
             self.block_title = None;
         }
-        let specs = reminder_dates(r, !is_closed_opt(&self.block_source.task), self.from, self.to);
+        let specs = reminder_dates(
+            r,
+            !is_closed_opt(&self.block_source.task),
+            self.from,
+            self.to,
+        );
         if specs.is_empty() {
             return;
         }

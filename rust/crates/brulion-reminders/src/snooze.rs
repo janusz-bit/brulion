@@ -57,7 +57,12 @@ fn insert_one_off(content: &str, line: usize, at: &DateSpec, alarm: bool) -> Str
 /// Move the reminder on `line` (0-based) of `content` to `new_at` (written in the local
 /// wall-clock time of `tz`, seconds dropped); see `snooze.h`'s `snoozeReminder`. The note is
 /// read with the default [`VaultConfig`], as the C++ does.
-pub fn snooze_reminder(content: &str, line: usize, new_at: &ZonedDateTime, tz: &TimeZone) -> String {
+pub fn snooze_reminder(
+    content: &str,
+    line: usize,
+    new_at: &ZonedDateTime,
+    tz: &TimeZone,
+) -> String {
     let lines = brulion_text::split_lines(content);
     let Some(text_line) = lines.get(line) else {
         return content.to_owned();

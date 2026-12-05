@@ -66,7 +66,11 @@ impl Env {
     }
 
     /// Run `f` with the environment and keep the events it gave.
-    fn run(&mut self, s: &mut ReminderScheduler, f: impl FnOnce(&mut ReminderScheduler, &mut SchedulerEnv<'_>)) {
+    fn run(
+        &mut self,
+        s: &mut ReminderScheduler,
+        f: impl FnOnce(&mut ReminderScheduler, &mut SchedulerEnv<'_>),
+    ) {
         f(s, &mut self.e());
         self.events.extend(s.take_events());
     }
@@ -132,7 +136,10 @@ fn stamp(t: &ZonedDateTime) -> Value {
     Value::from(format_stamp(t))
 }
 
-fn upcoming_default(index: &brulion_index::VaultIndex, now: &ZonedDateTime) -> Vec<ScheduledNotification> {
+fn upcoming_default(
+    index: &brulion_index::VaultIndex,
+    now: &ZonedDateTime,
+) -> Vec<ScheduledNotification> {
     let mut list = upcoming_notifications(index, now, 14, 64, UiLocale::Polish).notifications;
     for n in &mut list {
         n.ring_minutes = DEFAULT_RING_MINUTES;
@@ -149,7 +156,10 @@ fn schedules_upcoming_on_start() {
     env.start(&mut s);
     assert!(s.is_running());
     assert_eq!(env.sink.scheduled.len(), 1);
-    assert_eq!(env.sink.scheduled[0], upcoming_default(&env.index, &env.clock.now()));
+    assert_eq!(
+        env.sink.scheduled[0],
+        upcoming_default(&env.index, &env.clock.now())
+    );
     assert_eq!(s.upcoming(), env.sink.scheduled[0]);
     assert_eq!(s.upcoming().len(), 24);
     assert_eq!(s.dropped_count(), 0);
@@ -158,9 +168,16 @@ fn schedules_upcoming_on_start() {
     env.start(&mut s); // no-op
     assert_eq!(env.sink.scheduled.len(), 1);
     // Index changes reschedule (debounced) ...
-    env.update(&mut s, "Nowa.md", "- Nowe przypomnienie ⏰ 2026-10-14 10:00");
+    env.update(
+        &mut s,
+        "Nowa.md",
+        "- Nowe przypomnienie ⏰ 2026-10-14 10:00",
+    );
     assert_eq!(env.sink.scheduled.len(), 2);
-    assert_eq!(env.sink.scheduled.last().unwrap()[1].title, "Nowe przypomnienie");
+    assert_eq!(
+        env.sink.scheduled.last().unwrap()[1].title,
+        "Nowe przypomnienie"
+    );
     assert_eq!(env.upcoming_changed(), 2);
     // ... but an unchanged set is not sent again.
     env.update(&mut s, "Bez.md", "- nic");
@@ -190,7 +207,11 @@ fn resend_soon_sends_an_unchanged_set_once() {
     assert_eq!(env.sink.scheduled.len(), 2);
     // A change that comes with it goes in the same send.
     s.resend_soon();
-    env.update(&mut s, "Z komputera.md", "- Dodane na komputerze ⏰ 2026-10-14 21:15");
+    env.update(
+        &mut s,
+        "Z komputera.md",
+        "- Dodane na komputerze ⏰ 2026-10-14 21:15",
+    );
     assert_eq!(env.sink.scheduled.len(), 3);
     env.settle(&mut s);
     assert_eq!(env.sink.scheduled.len(), 3);
@@ -204,7 +225,10 @@ fn resend_soon_sends_an_unchanged_set_once() {
 #[test]
 fn start_always_sends_the_set() {
     let mut env = Env::new(dt(2026, 10, 14, 8, 0), true);
-    fill(&mut env.index, &files(&[("Pusta.md", "- brak przypomnień")]));
+    fill(
+        &mut env.index,
+        &files(&[("Pusta.md", "- brak przypomnień")]),
+    );
     let mut s = env.scheduler();
     env.start(&mut s);
     assert_eq!(env.sink.scheduled.len(), 1);
@@ -243,7 +267,10 @@ fn source_of(events: &Shared<Vec<ScheduledNotification>>, calls: &Shared<usize>)
 #[test]
 fn extra_source_is_scheduled_fired_and_missed() {
     let mut env = Env::new(dt(2026, 10, 14, 8, 0), true);
-    fill(&mut env.index, &files(&[("Praca.md", "- Zwykłe ⏰ 2026-10-14 10:00")]));
+    fill(
+        &mut env.index,
+        &files(&[("Praca.md", "- Zwykłe ⏰ 2026-10-14 10:00")]),
+    );
     let events: Shared<Vec<ScheduledNotification>> = Default::default();
     events.borrow_mut().extend([
         event(dt(2026, 10, 14, 9, 45), "Zebranie zespołu", false),
@@ -276,14 +303,20 @@ fn extra_source_is_scheduled_fired_and_missed() {
     s.extra_changed();
     env.settle(&mut s);
     assert_eq!(env.sink.scheduled.len(), before + 1);
-    assert_eq!(env.sink.scheduled.last().unwrap()[0].title, "Nowe z serwera");
+    assert_eq!(
+        env.sink.scheduled.last().unwrap()[0].title,
+        "Nowe z serwera"
+    );
     assert_eq!(env.sink.scheduled.last().unwrap().len(), 4);
 }
 
 #[test]
 fn extra_source_fires_in_app() {
     let mut env = Env::new(dt(2026, 10, 14, 9, 44), false);
-    fill(&mut env.index, &files(&[("Praca.md", "- Zwykłe ⏰ 2026-10-14 10:00")]));
+    fill(
+        &mut env.index,
+        &files(&[("Praca.md", "- Zwykłe ⏰ 2026-10-14 10:00")]),
+    );
     let n: Shared<Vec<ScheduledNotification>> = Default::default();
     let mut one = ScheduledNotification::new("event-1", dt(2026, 10, 14, 9, 45));
     one.title = "Zebranie zespołu".into();
@@ -369,7 +402,10 @@ fn fires_once() {
     env.clock.set(dts(2026, 10, 14, 9, 1, 30, 0));
     env.update(&mut again, "Inna.md", "- coś");
     assert_eq!(env.sink.scheduled.len(), calls + 1);
-    assert_eq!(keys(env.sink.scheduled.last().unwrap()), ["2026-10-14 11:00 Później"]);
+    assert_eq!(
+        keys(env.sink.scheduled.last().unwrap()),
+        ["2026-10-14 11:00 Później"]
+    );
     assert_eq!(env.sink.shown.len(), 1);
 }
 
@@ -378,7 +414,10 @@ fn timer_fires_in_real_time() {
     // The C++ runs the clock and the precise QTimer in real time; here the host's timer fires
     // at next_fire_time() (the clock set to it).
     let mut env = Env::new(dts(2026, 10, 14, 8, 59, 59, 700), false);
-    fill(&mut env.index, &files(&[("Dom.md", "- [ ] Wyłączyć piekarnik ⏰ 2026-10-14 09:00")]));
+    fill(
+        &mut env.index,
+        &files(&[("Dom.md", "- [ ] Wyłączyć piekarnik ⏰ 2026-10-14 09:00")]),
+    );
     let mut s = env.scheduler();
     env.start(&mut s);
     let fire = s.next_fire_time().cloned().expect("armed");
@@ -427,7 +466,10 @@ fn catch_up_after_gap() {
             "2026-10-14 15:59 Zadanie"
         ]
     );
-    assert_eq!(keys(s.missed()), ["2026-10-14 09:00 Rano", "2026-10-14 15:30 Alarm dawno"]);
+    assert_eq!(
+        keys(s.missed()),
+        ["2026-10-14 09:00 Rano", "2026-10-14 15:30 Alarm dawno"]
+    );
     assert!(s.missed()[1].alarm);
     assert_ne!(s.missed()[0].native_id, s.missed()[1].native_id);
     assert!(env.missed_changed() >= 1);
@@ -439,7 +481,10 @@ fn catch_up_after_gap() {
     let mut third = env.scheduler();
     env.start(&mut third);
     assert_eq!(env.sink.shown.len(), 3);
-    assert_eq!(keys(third.missed()), ["2026-10-14 09:00 Rano", "2026-10-14 15:30 Alarm dawno"]);
+    assert_eq!(
+        keys(third.missed()),
+        ["2026-10-14 09:00 Rano", "2026-10-14 15:30 Alarm dawno"]
+    );
     env.events.clear();
     let id = third.missed()[0].id.clone();
     env.run(&mut third, |s, e| s.dismiss_missed(e, &id));
@@ -517,7 +562,10 @@ fn heartbeat_catches_sleep() {
 #[test]
 fn recurring_fires_every_occurrence() {
     let mut env = Env::new(dt(2026, 10, 14, 7, 59), false);
-    fill(&mut env.index, &files(&[("Zdrowie.md", "- [ ] Leki 🔁 every day ⏰ 2026-10-14 08:00")]));
+    fill(
+        &mut env.index,
+        &files(&[("Zdrowie.md", "- [ ] Leki 🔁 every day ⏰ 2026-10-14 08:00")]),
+    );
     let mut s = env.scheduler();
     env.start(&mut s);
     assert_eq!(s.next_fire_time(), Some(&dt(2026, 10, 14, 8, 0)));
@@ -526,18 +574,25 @@ fn recurring_fires_every_occurrence() {
     assert_eq!(s.next_fire_time(), Some(&dt(2026, 10, 15, 8, 0)));
     env.clock.set(dts(2026, 10, 15, 8, 0, 10, 0));
     env.check_now(&mut s);
-    assert_eq!(env.sink.shown_keys(), ["2026-10-14 08:00 Leki", "2026-10-15 08:00 Leki"]);
+    assert_eq!(
+        env.sink.shown_keys(),
+        ["2026-10-14 08:00 Leki", "2026-10-15 08:00 Leki"]
+    );
     assert_ne!(env.sink.shown[0].id, env.sink.shown[1].id);
 }
 
 #[test]
 fn completed_task_does_not_fire() {
     let mut env = Env::new(dt(2026, 10, 14, 8, 0), false);
-    fill(&mut env.index, &files(&[("a.md", "- [ ] Zadanie ⏰ 2026-10-14 09:00")]));
+    fill(
+        &mut env.index,
+        &files(&[("a.md", "- [ ] Zadanie ⏰ 2026-10-14 09:00")]),
+    );
     let mut s = env.scheduler();
     env.start(&mut s);
     assert_eq!(s.next_fire_time(), Some(&dt(2026, 10, 14, 9, 0)));
-    env.index.update("a.md", "- [x] Zadanie ⏰ 2026-10-14 09:00 ✅ 2026-10-14");
+    env.index
+        .update("a.md", "- [x] Zadanie ⏰ 2026-10-14 09:00 ✅ 2026-10-14");
     env.refresh(&mut s);
     assert!(s.next_fire_time().is_none());
     assert!(env.sink.scheduled.last().unwrap().is_empty());
@@ -553,15 +608,24 @@ fn missed_disappears_with_its_reminder() {
     fill(
         &mut env.index,
         &files(&[
-            ("a.md", "- [ ] Zadanie ⏰ 2026-10-14 09:00\n- Inne ⏰ 2026-10-14 09:30"),
+            (
+                "a.md",
+                "- [ ] Zadanie ⏰ 2026-10-14 09:00\n- Inne ⏰ 2026-10-14 09:30",
+            ),
             ("b.md", "- notatka"),
         ]),
     );
     let mut s = env.scheduler();
     env.start(&mut s);
-    assert_eq!(keys(s.missed()), ["2026-10-14 09:00 Zadanie", "2026-10-14 09:30 Inne"]);
+    assert_eq!(
+        keys(s.missed()),
+        ["2026-10-14 09:00 Zadanie", "2026-10-14 09:30 Inne"]
+    );
     env.events.clear();
-    env.index.update("a.md", "- [x] Zadanie ⏰ 2026-10-14 09:00\n- Inne ⏰ 2026-10-14 09:30");
+    env.index.update(
+        "a.md",
+        "- [x] Zadanie ⏰ 2026-10-14 09:00\n- Inne ⏰ 2026-10-14 09:30",
+    );
     env.refresh(&mut s);
     assert_eq!(keys(s.missed()), ["2026-10-14 09:30 Inne"]);
     assert_eq!(env.missed_changed(), 1);
@@ -578,7 +642,10 @@ fn missed_task_line_follows_the_note() {
     fill(
         &mut env.index,
         &files(&[
-            ("a.md", "- [ ] Zażółcić ⏰ 2026-10-14 09:00\n- Inne ⏰ 2026-10-14 09:30"),
+            (
+                "a.md",
+                "- [ ] Zażółcić ⏰ 2026-10-14 09:00\n- Inne ⏰ 2026-10-14 09:30",
+            ),
             ("b.md", "- notatka"),
         ]),
     );
@@ -618,7 +685,8 @@ fn missed_task_line_follows_the_note() {
 #[test]
 fn missed_kept_while_index_is_empty() {
     let mut env = Env::new(dt(2026, 10, 14, 16, 0), false);
-    env.store.set(KEY_LAST_SEEN, stamp(&dt(2026, 10, 14, 16, 0)));
+    env.store
+        .set(KEY_LAST_SEEN, stamp(&dt(2026, 10, 14, 16, 0)));
     let mut entry = Object::new();
     entry.insert("id", "abc");
     entry.insert("title", "Rano");
@@ -634,7 +702,11 @@ fn missed_kept_while_index_is_empty() {
     broken.insert("id", "broken");
     env.store.set(
         KEY_MISSED,
-        Value::Array(vec![Value::Object(entry), Value::Object(old), Value::Object(broken)]),
+        Value::Array(vec![
+            Value::Object(entry),
+            Value::Object(old),
+            Value::Object(broken),
+        ]),
     );
     let mut s = env.scheduler();
     env.start(&mut s); // the vault is still loading: only entries older than 7 days go
@@ -659,7 +731,10 @@ fn empty_index_does_not_consume_window() {
     env.start(&mut s);
     assert!(env.sink.shown.is_empty());
     assert_eq!(env.store_text(KEY_LAST_SEEN), "2026-10-14T08:00:00.000");
-    fill(&mut env.index, &files(&[("a.md", "- Spotkanie ⏰ 2026-10-14 09:00")]));
+    fill(
+        &mut env.index,
+        &files(&[("a.md", "- Spotkanie ⏰ 2026-10-14 09:00")]),
+    );
     env.refresh(&mut s);
     assert_eq!(env.sink.shown_titles(), ["Spotkanie"]);
 }
@@ -725,7 +800,10 @@ fn missed_capped() {
 #[test]
 fn stop_persists_last_check() {
     let mut env = Env::new(dt(2026, 10, 14, 8, 0), false);
-    fill(&mut env.index, &files(&[("a.md", "- Później ⏰ 2026-10-14 12:00")]));
+    fill(
+        &mut env.index,
+        &files(&[("a.md", "- Później ⏰ 2026-10-14 12:00")]),
+    );
     let mut s = env.scheduler();
     env.start(&mut s);
     assert_eq!(env.store_text(KEY_LAST_SEEN), "2026-10-14T08:00:00.000");
@@ -780,7 +858,14 @@ fn settings() {
     assert_eq!(env.sink.scheduled.len(), 2);
     env.run(&mut s, |s, e| s.set_alarm_ring_minutes(e, 3));
     assert_eq!(s.alarm_ring_minutes(), 3);
-    assert!(env.sink.scheduled.last().unwrap().iter().all(|n| n.ring_minutes == 3));
+    assert!(
+        env.sink
+            .scheduled
+            .last()
+            .unwrap()
+            .iter()
+            .all(|n| n.ring_minutes == 3)
+    );
     env.run(&mut s, |s, e| s.set_locale(e, UiLocale::English));
     assert_eq!(s.locale(), UiLocale::English);
     assert_eq!(s.upcoming()[1].body, "2026-10-14 · due today");
@@ -804,10 +889,14 @@ fn settings() {
 #[test]
 fn alarm_ring_minutes_decide_late_alarms() {
     let mut env = Env::new(dt(2026, 10, 14, 16, 0), false);
-    env.store.set(KEY_LAST_SEEN, stamp(&dt(2026, 10, 14, 15, 0)));
+    env.store
+        .set(KEY_LAST_SEEN, stamp(&dt(2026, 10, 14, 15, 0)));
     fill(
         &mut env.index,
-        &files(&[("a.md", "- Alarm ⏰! 2026-10-14 15:40\n- Starszy ⏰! 2026-10-14 15:20")]),
+        &files(&[(
+            "a.md",
+            "- Alarm ⏰! 2026-10-14 15:40\n- Starszy ⏰! 2026-10-14 15:20",
+        )]),
     );
     let mut s = env.scheduler();
     env.run(&mut s, |s, e| s.set_alarm_ring_minutes(e, 30));
@@ -821,7 +910,10 @@ fn alarm_ring_minutes_decide_late_alarms() {
 #[test]
 fn clock_goes_backwards() {
     let mut env = Env::new(dt(2026, 10, 14, 8, 59), false);
-    fill(&mut env.index, &files(&[("a.md", "- Spotkanie ⏰ 2026-10-14 09:00")]));
+    fill(
+        &mut env.index,
+        &files(&[("a.md", "- Spotkanie ⏰ 2026-10-14 09:00")]),
+    );
     let mut s = env.scheduler();
     env.start(&mut s);
     env.clock.set(dts(2026, 10, 14, 9, 0, 5, 0));
@@ -843,7 +935,10 @@ fn stop_after_fired() {
     let mut env = Env::new(dt(2026, 10, 14, 8, 59), false);
     fill(
         &mut env.index,
-        &files(&[("a.md", "- Pierwsze ⏰ 2026-10-14 09:00\n- Drugie ⏰ 2026-10-14 09:01")]),
+        &files(&[(
+            "a.md",
+            "- Pierwsze ⏰ 2026-10-14 09:00\n- Drugie ⏰ 2026-10-14 09:01",
+        )]),
     );
     let mut s = env.scheduler();
     env.start(&mut s);
@@ -911,19 +1006,26 @@ fn persists_in_a_file() {
 fn clock_in_another_zone() {
     let zone = TimeZone::fixed(Offset::constant(14));
     let mut env = Env::new(dt(2026, 10, 14, 8, 59).with_time_zone(zone.clone()), false);
-    fill(&mut env.index, &files(&[("a.md", "- Spotkanie ⏰ 2026-10-14 09:00")]));
+    fill(
+        &mut env.index,
+        &files(&[("a.md", "- Spotkanie ⏰ 2026-10-14 09:00")]),
+    );
     let mut s = env.scheduler();
     env.start(&mut s);
     assert_eq!(s.next_fire_time(), Some(&dt(2026, 10, 14, 9, 0)));
     assert_eq!(env.store_text(KEY_LAST_SEEN), "2026-10-14T08:59:00.000");
-    env.clock.set(dts(2026, 10, 14, 9, 0, 5, 0).with_time_zone(zone));
+    env.clock
+        .set(dts(2026, 10, 14, 9, 0, 5, 0).with_time_zone(zone));
     env.check_now(&mut s);
     assert_eq!(env.sink.shown_titles(), ["Spotkanie"]);
     env.stop(&mut s);
     assert_eq!(env.store_text(KEY_LAST_SEEN), "2026-10-14T09:00:05.000");
     let handled = env.store.get(KEY_HANDLED).to_object();
     assert_eq!(handled.iter().count(), 1);
-    assert_eq!(handled.iter().next().unwrap().1.to_qstring(), "2026-10-14T09:00:05.000");
+    assert_eq!(
+        handled.iter().next().unwrap().1.to_qstring(),
+        "2026-10-14T09:00:05.000"
+    );
 }
 
 #[test]
@@ -961,21 +1063,30 @@ fn refresh_after_an_edit_computes_one_note() {
     env.start(&mut s);
     let all = env.index.paths().len();
     assert_eq!(s.occurrence_cache().computed_notes(), all);
-    let back = TODAY.checked_sub(jiff::Span::new().days(HISTORY_DAYS)).unwrap();
+    let back = TODAY
+        .checked_sub(jiff::Span::new().days(HISTORY_DAYS))
+        .unwrap();
     assert!(s.occurrence_cache().first_day().unwrap() <= back);
     let ahead = TODAY
         .checked_add(jiff::Span::new().days(i64::from(s.horizon_days())))
         .unwrap();
     assert!(s.occurrence_cache().last_day().unwrap() >= ahead);
-    env.index.update("Notatki/n3.md", "- [ ] zadanie trzy ⏰ 2026-10-14 07:30");
+    env.index
+        .update("Notatki/n3.md", "- [ ] zadanie trzy ⏰ 2026-10-14 07:30");
     env.refresh(&mut s);
     assert_eq!(s.occurrence_cache().computed_notes(), all + 1);
     assert!(keys(s.upcoming()).contains(&"2026-10-14 07:30 zadanie trzy".to_owned()));
     assert_eq!(
         keys(s.upcoming()),
         keys(
-            &upcoming_notifications(&env.index, &env.clock.now(), s.horizon_days(), s.max_scheduled(), UiLocale::Polish)
-                .notifications
+            &upcoming_notifications(
+                &env.index,
+                &env.clock.now(),
+                s.horizon_days(),
+                s.max_scheduled(),
+                UiLocale::Polish
+            )
+            .notifications
         )
     );
     env.clock.set(dts(2026, 10, 14, 7, 30, 5, 0));

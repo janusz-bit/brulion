@@ -61,7 +61,9 @@ impl Rng {
 
 fn random_content(rng: &mut Rng) -> String {
     let n = 1 + rng.bounded(5);
-    (0..n).map(|_| format!("{}\n", LINES[rng.bounded(LINES.len())])).collect()
+    (0..n)
+        .map(|_| format!("{}\n", LINES[rng.bounded(LINES.len())]))
+        .collect()
 }
 
 fn describe_items(items: &[CalendarItem]) -> Vec<String> {
@@ -71,7 +73,11 @@ fn describe_items(items: &[CalendarItem]) -> Vec<String> {
             format!(
                 "{} {} {:?} {}|{}|{}|{:?}|{}{}{}|{}",
                 brulion_dates::iso_date(i.date),
-                i.time.map_or("-".to_owned(), |t| format!("{:02}:{:02}", t.hour(), t.minute())),
+                i.time.map_or("-".to_owned(), |t| format!(
+                    "{:02}:{:02}",
+                    t.hour(),
+                    t.minute()
+                )),
                 i.kind,
                 i.title,
                 i.path,
@@ -190,7 +196,11 @@ fn caches_equal_stateless_functions() {
             );
             let cached = notes.upcoming(&index, &now, 14, 5, locale);
             let direct = upcoming_notifications(&index, &now, 14, 5, locale);
-            assert_eq!(describe(&cached.notifications), describe(&direct.notifications), "{ctx}");
+            assert_eq!(
+                describe(&cached.notifications),
+                describe(&direct.notifications),
+                "{ctx}"
+            );
             assert_eq!(cached.dropped, direct.dropped, "{ctx}");
             assert_eq!(
                 describe(&notes.upcoming(&index, &now, 30, 64, locale).notifications),
@@ -213,7 +223,11 @@ fn caches_equal_stateless_functions() {
 fn edge_cases() {
     let mut index = index_of(&vault());
     let mut calendar = CalendarCache::new();
-    assert!(calendar.items(&index, date(2026, 10, 15), date(2026, 10, 14)).is_empty());
+    assert!(
+        calendar
+            .items(&index, date(2026, 10, 15), date(2026, 10, 14))
+            .is_empty()
+    );
     assert_eq!(
         describe_items(&calendar.items(&index, TODAY, TODAY)),
         describe_items(&calendar_items(&index, TODAY, TODAY))
@@ -227,12 +241,19 @@ fn edge_cases() {
     // A ((id)) title follows the block it shows, in another note.
     index.update("Bloki.md", "- Kupić **mleko** ^mleko");
     index.update("Lista.md", "- [ ] ((mleko)) 📅 2026-10-14");
-    assert!(describe_items(&calendar.items(&index, TODAY, TODAY)).join("\n").contains("Kupić mleko"));
+    assert!(
+        describe_items(&calendar.items(&index, TODAY, TODAY))
+            .join("\n")
+            .contains("Kupić mleko")
+    );
     index.update("Bloki.md", "- Kupić **chleb** ^mleko");
     let items = calendar.items(&index, TODAY, TODAY);
     let changed: Vec<Arc<str>> = vec!["Bloki.md".into(), "Lista.md".into()];
     assert_eq!(calendar.last_sync().changed, changed);
-    assert_eq!(describe_items(&items), describe_items(&calendar_items(&index, TODAY, TODAY)));
+    assert_eq!(
+        describe_items(&items),
+        describe_items(&calendar_items(&index, TODAY, TODAY))
+    );
     assert!(describe_items(&items).join("\n").contains("Kupić chleb"));
     calendar.clear();
     calendar.items(&index, TODAY, TODAY);
@@ -241,7 +262,10 @@ fn edge_cases() {
     let mut notes = NotificationCache::new();
     let now = dt(2026, 10, 14, 8, 0);
     let up = |n: &mut NotificationCache, index: &brulion_index::VaultIndex, now: &ZonedDateTime| {
-        describe(&n.upcoming(index, now, 14, 64, UiLocale::Polish).notifications)
+        describe(
+            &n.upcoming(index, now, 14, 64, UiLocale::Polish)
+                .notifications,
+        )
     };
     let direct = |index: &brulion_index::VaultIndex, now: &ZonedDateTime| {
         describe(&upcoming_notifications(index, now, 14, 64, UiLocale::Polish).notifications)
@@ -249,7 +273,11 @@ fn edge_cases() {
     assert_eq!(up(&mut notes, &index, &now), direct(&index, &now));
     assert!(!notes.last_sync().any());
     assert_eq!(notes.computed_notes(), 0);
-    assert!(notes.between(&index, &now, &plus_secs(&now, -1), UiLocale::Polish).is_empty());
+    assert!(
+        notes
+            .between(&index, &now, &plus_secs(&now, -1), UiLocale::Polish)
+            .is_empty()
+    );
     let zero = notes.upcoming(&index, &now, 14, 0, UiLocale::Polish);
     assert!(zero.notifications.is_empty());
     assert!(zero.dropped > 0);
@@ -261,10 +289,16 @@ fn edge_cases() {
     let computed = notes.computed_notes();
     assert_eq!(computed, index.paths().len());
     // A UTC "now" is converted to local time first.
-    assert_eq!(up(&mut notes, &index, &now.with_time_zone(TimeZone::UTC)), direct(&index, &now));
+    assert_eq!(
+        up(&mut notes, &index, &now.with_time_zone(TimeZone::UTC)),
+        direct(&index, &now)
+    );
     assert_eq!(notes.computed_notes(), computed);
     // One edit: one note computed again.
-    index.update("Zdrowie.md", "- [ ] Łyknąć witaminy D 🔁 every day ⏰ 2026-10-10 08:30");
+    index.update(
+        "Zdrowie.md",
+        "- [ ] Łyknąć witaminy D 🔁 every day ⏰ 2026-10-10 08:30",
+    );
     assert_eq!(up(&mut notes, &index, &now), direct(&index, &now));
     assert_eq!(notes.computed_notes(), computed + 1);
     // Another language: everything.
@@ -274,14 +308,22 @@ fn edge_cases() {
     notes.upcoming(&index, &now, 14, 64, UiLocale::English);
     assert!(notes.last_sync().full);
     // A daily series longer than the occurrences a series gives (500): asked as it is asked.
-    index.update("Codziennie.md", "- codziennie 🔁 every day ⏰ 2025-01-01 07:00");
+    index.update(
+        "Codziennie.md",
+        "- codziennie 🔁 every day ⏰ 2025-01-01 07:00",
+    );
     let mut wide = NotificationCache::new();
     wide.set_days(date(2025, 1, 1), date(2027, 12, 31));
     let later = dt(2026, 10, 14, 0, 0);
     let end = plus_days(&later, 30);
     assert_eq!(
         describe(&wide.between(&index, &later, &end, UiLocale::Polish)),
-        describe(&notifications_between(&index, &later, &end, UiLocale::Polish))
+        describe(&notifications_between(
+            &index,
+            &later,
+            &end,
+            UiLocale::Polish
+        ))
     );
 }
 
@@ -297,7 +339,12 @@ fn zone_change_computes_again() {
         );
         let mut notes = NotificationCache::new();
         notes.set_days(days(TODAY, -8), days(TODAY, 15));
-        assert!(!notes.upcoming(&index, &dt(2026, 10, 14, 7, 0), 14, 64, UiLocale::Polish).notifications.is_empty());
+        assert!(
+            !notes
+                .upcoming(&index, &dt(2026, 10, 14, 7, 0), 14, 64, UiLocale::Polish)
+                .notifications
+                .is_empty()
+        );
         assert!(notes.last_sync().full);
         let tz = TimeZone::get(zone).unwrap();
         index.set_time_zone(tz.clone());
@@ -314,13 +361,32 @@ fn zone_change_computes_again() {
         assert!(notes.last_sync().full, "{zone}");
         let nine = at(9, 0, 0);
         let due = notes.between(&index, &now, &nine, UiLocale::Polish);
-        assert_eq!(describe(&due), describe(&notifications_between(&index, &now, &nine, UiLocale::Polish)));
+        assert_eq!(
+            describe(&due),
+            describe(&notifications_between(
+                &index,
+                &now,
+                &nine,
+                UiLocale::Polish
+            ))
+        );
         assert_eq!(due.len(), 1, "{zone}");
         assert_eq!(due[0].title, "Spotkanie z Łucją");
         assert_eq!(due[0].at.timestamp(), nine.timestamp());
-        let meeting = |l: &[ScheduledNotification]| l.iter().any(|n| n.title == "Spotkanie z Łucją");
-        assert!(!meeting(&notes.between(&index, &plus_secs(&nine, -3 * 3600), &plus_secs(&nine, -60), UiLocale::Polish)));
-        assert!(!meeting(&notes.between(&index, &plus_secs(&nine, 60), &plus_secs(&nine, 3 * 3600), UiLocale::Polish)));
+        let meeting =
+            |l: &[ScheduledNotification]| l.iter().any(|n| n.title == "Spotkanie z Łucją");
+        assert!(!meeting(&notes.between(
+            &index,
+            &plus_secs(&nine, -3 * 3600),
+            &plus_secs(&nine, -60),
+            UiLocale::Polish
+        )));
+        assert!(!meeting(&notes.between(
+            &index,
+            &plus_secs(&nine, 60),
+            &plus_secs(&nine, 3 * 3600),
+            UiLocale::Polish
+        )));
         let wake = local(date(2026, 10, 26).at(7, 15, 0, 0), &tz).unwrap();
         let (a, b) = (plus_secs(&wake, -30), plus_secs(&wake, 30));
         assert_eq!(
@@ -335,10 +401,20 @@ fn zone_change_computes_again() {
         let (now_here, nine_here) = (dts(2026, 10, 14, 8, 59, 30, 0), dt(2026, 10, 14, 9, 0));
         assert_eq!(
             describe(&notes.between(&index, &now_here, &nine_here, UiLocale::Polish)),
-            describe(&notifications_between(&index, &now_here, &nine_here, UiLocale::Polish))
+            describe(&notifications_between(
+                &index,
+                &now_here,
+                &nine_here,
+                UiLocale::Polish
+            ))
         );
         assert!(notes.last_sync().full);
-        assert_eq!(notes.between(&index, &now_here, &nine_here, UiLocale::Polish).len(), 1);
+        assert_eq!(
+            notes
+                .between(&index, &now_here, &nine_here, UiLocale::Polish)
+                .len(),
+            1
+        );
     }
 }
 
@@ -352,7 +428,8 @@ fn one_edit_costs_a_fraction() {
     let mut index = new_index();
     for i in 0..3000i64 {
         let due = brulion_dates::iso_date(days(TODAY, i % 41 - 20));
-        let mut text = format!("- [ ] zadanie {i} o żółwiu 📅 {due} ⏰ {due} 09:00\n- notatka {i}\n");
+        let mut text =
+            format!("- [ ] zadanie {i} o żółwiu 📅 {due} ⏰ {due} 09:00\n- notatka {i}\n");
         if i % 10 == 0 {
             text += &format!("- [ ] cykliczne {i} 🔁 every week 📅 {due} ⏰ {due} 18:00\n");
         }
@@ -375,11 +452,16 @@ fn one_edit_costs_a_fraction() {
         index.update(path, if rep % 2 == 1 { &original } else { &edited });
         let t = Instant::now();
         sink += calendar.items(&index, from, to).len()
-            + notes.upcoming(&index, &now, 14, 64, UiLocale::Polish).notifications.len();
+            + notes
+                .upcoming(&index, &now, 14, 64, UiLocale::Polish)
+                .notifications
+                .len();
         cached.push(t.elapsed().as_nanos());
         let t = Instant::now();
         sink += calendar_items(&index, from, to).len()
-            + upcoming_notifications(&index, &now, 14, 64, UiLocale::Polish).notifications.len();
+            + upcoming_notifications(&index, &now, 14, 64, UiLocale::Polish)
+                .notifications
+                .len();
         stateless.push(t.elapsed().as_nanos());
     }
     assert!(sink > 0);

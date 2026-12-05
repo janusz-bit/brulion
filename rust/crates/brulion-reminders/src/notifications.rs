@@ -107,7 +107,12 @@ fn id_of(path: &str, at: &ZonedDateTime, text_hash: &str) -> String {
 
 /// Stable id of a reminder occurrence: FNV-1a 64 of "path|yyyy-MM-ddTHH:mm|contentHash(text)"
 /// (`at` in the local zone `tz`).
-pub fn notification_id(path: &str, at: &ZonedDateTime, text: &str, tz: &jiff::tz::TimeZone) -> String {
+pub fn notification_id(
+    path: &str,
+    at: &ZonedDateTime,
+    text: &str,
+    tz: &jiff::tz::TimeZone,
+) -> String {
     id_of(
         path,
         &at.with_time_zone(tz.clone()),
@@ -400,24 +405,41 @@ impl NotificationCache {
                     *computed += 1;
                     let mut o = NoteOccurrences::default();
                     let path: Arc<str> = Arc::from(path);
-                    o.capped = collect_note(index, &path, note, &day_start, &day_end, locale, &mut o.list);
+                    o.capped = collect_note(
+                        index,
+                        &path,
+                        note,
+                        &day_start,
+                        &day_end,
+                        locale,
+                        &mut o.list,
+                    );
                     o
                 };
                 let keep = |o: &NoteOccurrences| !o.list.is_empty() || o.capped;
                 let mut filled = 0usize;
-                let mut fill = |values: &mut std::collections::BTreeMap<Arc<str>, NoteOccurrences>| {
-                    for_each_note_reminders(index, first, last, &mut |path, refs| {
-                        let mut o = NoteOccurrences::default();
-                        o.capped = collect_refs(index, None, refs, &day_start, &day_end, locale, &mut o.list);
-                        if !o.list.is_empty() || o.capped {
-                            values.insert(path.clone(), o);
-                        }
-                    });
-                    filled += index.paths().len();
-                };
-                self.last_sync = self
-                    .notes
-                    .sync(index, &key, false, &mut compute, &keep, Some(&mut fill));
+                let mut fill =
+                    |values: &mut std::collections::BTreeMap<Arc<str>, NoteOccurrences>| {
+                        for_each_note_reminders(index, first, last, &mut |path, refs| {
+                            let mut o = NoteOccurrences::default();
+                            o.capped = collect_refs(
+                                index,
+                                None,
+                                refs,
+                                &day_start,
+                                &day_end,
+                                locale,
+                                &mut o.list,
+                            );
+                            if !o.list.is_empty() || o.capped {
+                                values.insert(path.clone(), o);
+                            }
+                        });
+                        filled += index.paths().len();
+                    };
+                self.last_sync =
+                    self.notes
+                        .sync(index, &key, false, &mut compute, &keep, Some(&mut fill));
                 self.computed += filled;
                 let (from_ms, to_ms) = (ms(from), ms(to));
                 for (path, o) in self.notes.values() {
@@ -486,7 +508,10 @@ impl NotificationCache {
         let local_now = now.with_time_zone(index.time_zone().clone());
         let (Some(from), Some(to)) = (
             add_secs(&local_now, -60),
-            add_local_days(&local_now, i64::from(horizon_days.clamp(0, MAX_HORIZON_DAYS))),
+            add_local_days(
+                &local_now,
+                i64::from(horizon_days.clamp(0, MAX_HORIZON_DAYS)),
+            ),
         ) else {
             return Upcoming::default();
         };

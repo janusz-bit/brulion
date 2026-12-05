@@ -455,9 +455,13 @@ impl ReminderScheduler {
             return;
         }
         self.follow_days(now);
-        let up = self
-            .occurrences
-            .upcoming(index, now, self.horizon_days, self.max_scheduled, self.locale);
+        let up = self.occurrences.upcoming(
+            index,
+            now,
+            self.horizon_days,
+            self.max_scheduled,
+            self.locale,
+        );
         let mut next = up.notifications;
         let mut dropped = up.dropped;
         if let Some(extra) = self.extra.as_mut() {
@@ -499,7 +503,8 @@ impl ReminderScheduler {
 
     fn is_too_late(&self, n: &ScheduledNotification, now: &ZonedDateTime) -> bool {
         // QDateTime::secsTo: whole seconds, truncated.
-        let late = (now.timestamp().as_millisecond() / 1000) - (n.at.timestamp().as_millisecond() / 1000);
+        let late =
+            (now.timestamp().as_millisecond() / 1000) - (n.at.timestamp().as_millisecond() / 1000);
         let limit = if n.alarm {
             i64::from(self.ring_minutes) * 60
         } else {
@@ -520,7 +525,8 @@ impl ReminderScheduler {
             return;
         }
         let Some(index) = env.index else { return };
-        let (Some(minute_ago), Some(history)) = (add_secs(now, -60), add_local_days(now, -HISTORY_DAYS))
+        let (Some(minute_ago), Some(history)) =
+            (add_secs(now, -60), add_local_days(now, -HISTORY_DAYS))
         else {
             return;
         };
@@ -528,7 +534,11 @@ impl ReminderScheduler {
         if let Some(last) = &self.last_seen
             && *last < minute_ago
         {
-            from = if *last > history { last.clone() } else { history };
+            from = if *last > history {
+                last.clone()
+            } else {
+                history
+            };
         }
         self.follow_days(now);
         let mut due = self.between(index, &from, now);
@@ -644,7 +654,11 @@ impl ReminderScheduler {
             return;
         };
         let from = first.at.clone();
-        let to = if last.at > from { last.at.clone() } else { from.clone() };
+        let to = if last.at > from {
+            last.at.clone()
+        } else {
+            from.clone()
+        };
         let Some(limit) = add_local_days(now, -HISTORY_DAYS) else {
             return;
         };

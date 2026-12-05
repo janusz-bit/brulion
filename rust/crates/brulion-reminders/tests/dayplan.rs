@@ -24,9 +24,9 @@ fn describe(e: &DayPlanEntry) -> String {
     if e.alarm {
         flags.push("!");
     }
-    let t = e
-        .time
-        .map_or("--:--".to_owned(), |t| format!("{:02}:{:02}", t.hour(), t.minute()));
+    let t = e.time.map_or("--:--".to_owned(), |t| {
+        format!("{:02}:{:02}", t.hour(), t.minute())
+    });
     let mut s = format!("{t} {} [{}]", e.title, flags.join(" "));
     if let Some(st) = e.status {
         s += match st {
@@ -109,7 +109,11 @@ fn day() {
         ),
     ];
     for (name, content, expected) in rows {
-        assert_eq!(plan_of(&files(&[("Notatka.md", content)]), TODAY), *expected, "{name}");
+        assert_eq!(
+            plan_of(&files(&[("Notatka.md", content)]), TODAY),
+            *expected,
+            "{name}"
+        );
     }
 }
 

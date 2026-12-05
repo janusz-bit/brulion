@@ -67,7 +67,12 @@ pub(crate) fn may_occur_within(r: &Reminder, from: Date, to: Date) -> bool {
 }
 
 /// The reminders of a note that may have a date within [from, to] (blocks in document order).
-pub(crate) fn reminders_of(path: &Arc<str>, note: &ParsedNote, from: Date, to: Date) -> Vec<ReminderRef> {
+pub(crate) fn reminders_of(
+    path: &Arc<str>,
+    note: &ParsedNote,
+    from: Date,
+    to: Date,
+) -> Vec<ReminderRef> {
     let mut out = Vec::new();
     if !note.reminders.iter().any(|r| may_occur_within(r, from, to)) {
         return out;
@@ -418,13 +423,33 @@ pub fn local(dt: DateTime, tz: &TimeZone) -> Option<ZonedDateTime> {
 
 /// `DateSpec::toLocalDateTime()` (no time: midnight).
 pub(crate) fn spec_local(spec: &DateSpec, tz: &TimeZone) -> Option<ZonedDateTime> {
-    local(spec.date.to_datetime(spec.time.unwrap_or(Time::midnight())), tz)
+    local(
+        spec.date.to_datetime(spec.time.unwrap_or(Time::midnight())),
+        tz,
+    )
 }
 
-/// `QDateTime::addDays` of a local time: the wall-clock date moves, the time stays.
+/// `QDateTime::addDays` of a local time: the wall-clock date moves, the time stays. A time the
+/// new date has twice or not at all resolves as Qt's `massageAdjustedDateTime` does: forward
+/// (`days` ≥ 0) relative to before the transition (a gap: later; an overlap: the earlier, as
+/// [`local`]), backward relative to after it (a gap: earlier; an overlap: the later).
 pub(crate) fn add_local_days(t: &ZonedDateTime, days: i64) -> Option<ZonedDateTime> {
     let date = add_days(t.date(), days)?;
-    local(date.to_datetime(t.time()), t.time_zone())
+    let dt = date.to_datetime(t.time());
+    if days >= 0 {
+        return local(dt, t.time_zone());
+    }
+    let ambiguous = t.time_zone().to_ambiguous_zoned_datetime(dt);
+    let resolved = if ambiguous.is_ambiguous() {
+        if matches!(ambiguous.offset(), jiff::tz::AmbiguousOffset::Gap { .. }) {
+            ambiguous.earlier()
+        } else {
+            ambiguous.later()
+        }
+    } else {
+        ambiguous.compatible()
+    };
+    resolved.ok()
 }
 
 /// `QDateTime::addSecs`.

@@ -67,7 +67,10 @@ fn october_vault() -> Files {
             "Projekty/Dom.md",
             "- [/] Malowanie salonu 📅 2026-10-16 ⏳ 2026-10-15 🛫 2026-10-14\n- [ ] Spotkanie z [[Jan Kowalski|Jankiem]] 📅 2026-10-20 18:00\n- [ ] Sprzątanie 🔁 every week 📅 2026-10-03\n- [x] Stara seria 🔁 every day 📅 2026-10-05 ✅ 2026-10-05\n- [-] Anulowane 📅 2026-10-22",
         ),
-        ("Zdrowie.md", "- [ ] Leki 🔁 every day ⏰ 2026-10-28 08:00\n\t- ⏰ 2026-10-29 08:10"),
+        (
+            "Zdrowie.md",
+            "- [ ] Leki 🔁 every day ⏰ 2026-10-28 08:00\n\t- ⏰ 2026-10-29 08:10",
+        ),
     ])
 }
 
@@ -136,13 +139,27 @@ fn locations() {
 #[test]
 fn range_limits() {
     assert_eq!(
-        describe(&calendar_of(&october_vault(), date(2026, 10, 12), date(2026, 10, 12))),
+        describe(&calendar_of(
+            &october_vault(),
+            date(2026, 10, 12),
+            date(2026, 10, 12)
+        )),
         ["2026-10-12 journal 2026-10-12"]
     );
-    assert_eq!(calendar_of(&october_vault(), date(2026, 10, 3), date(2026, 10, 5)).len(), 3);
     assert_eq!(
-        describe(&calendar_of(&october_vault(), date(2026, 11, 1), date(2026, 11, 30)))[..2],
-        ["2026-11-01 08:00 reminder Leki (todo) 🔁", "2026-11-02 08:00 reminder Leki (todo) 🔁"]
+        calendar_of(&october_vault(), date(2026, 10, 3), date(2026, 10, 5)).len(),
+        3
+    );
+    assert_eq!(
+        describe(&calendar_of(
+            &october_vault(),
+            date(2026, 11, 1),
+            date(2026, 11, 30)
+        ))[..2],
+        [
+            "2026-11-01 08:00 reminder Leki (todo) 🔁",
+            "2026-11-02 08:00 reminder Leki (todo) 🔁"
+        ]
     );
     assert!(calendar_of(&october_vault(), date(2026, 10, 31), date(2026, 10, 1)).is_empty());
     // (Invalid QDates have no counterpart.)
@@ -180,7 +197,10 @@ fn recurring_expansion() {
         (
             "timed due date",
             "- [ ] Kino 🔁 every week on Friday 📅 2026-10-23 19:30",
-            &["2026-10-23 19:30 due Kino (todo) 🔁", "2026-10-30 19:30 due Kino (todo) 🔁"],
+            &[
+                "2026-10-23 19:30 due Kino (todo) 🔁",
+                "2026-10-30 19:30 due Kino (todo) 🔁",
+            ],
         ),
         (
             "Logseq repeater",
@@ -199,7 +219,10 @@ fn recurring_expansion() {
         (
             "reminder on a done task: written date only",
             "- [x] Leki 🔁 every day ⏰ 2026-10-30 08:00 ✅ 2026-10-30",
-            &["2026-10-30 08:00 reminder Leki (done) 🔁", "2026-10-30 done Leki (done) 🔁"],
+            &[
+                "2026-10-30 08:00 reminder Leki (done) 🔁",
+                "2026-10-30 done Leki (done) 🔁",
+            ],
         ),
         (
             "reminder series outside tasks",
@@ -227,12 +250,18 @@ fn recurring_expansion() {
         (
             "start keeps its distance to the scheduled date",
             "- [ ] Kurs 🔁 every month on the last ⏳ 2026-09-30 🛫 2026-09-28",
-            &["2026-10-29 start Kurs (todo) 🔁", "2026-10-31 scheduled Kurs (todo) 🔁"],
+            &[
+                "2026-10-29 start Kurs (todo) 🔁",
+                "2026-10-31 scheduled Kurs (todo) 🔁",
+            ],
         ),
         (
             "reminder keeps its distance to the due date",
             "- [ ] Czynsz 🔁 co miesiąc 15. 📅 2026-10-15 ⏰ 2026-10-14 18:00",
-            &["2026-10-14 18:00 reminder Czynsz (todo) 🔁", "2026-10-15 due Czynsz (todo) 🔁"],
+            &[
+                "2026-10-14 18:00 reminder Czynsz (todo) 🔁",
+                "2026-10-15 due Czynsz (todo) 🔁",
+            ],
         ),
         (
             "invalid rule: no expansion",
@@ -288,10 +317,19 @@ fn written_dates() {
 
 #[test]
 fn series_are_capped() {
-    let items = calendar_of_in("- [ ] Codziennie 🔁 every day 📅 2026-01-01", date(2026, 1, 1), date(2030, 12, 31));
+    let items = calendar_of_in(
+        "- [ ] Codziennie 🔁 every day 📅 2026-01-01",
+        date(2026, 1, 1),
+        date(2030, 12, 31),
+    );
     assert_eq!(items.len(), 500);
     assert_eq!(items[0].date, date(2026, 1, 1));
-    assert_eq!(items[499].date, date(2026, 1, 1).checked_add(jiff::Span::new().days(499)).unwrap());
+    assert_eq!(
+        items[499].date,
+        date(2026, 1, 1)
+            .checked_add(jiff::Span::new().days(499))
+            .unwrap()
+    );
 }
 
 #[test]
@@ -326,8 +364,16 @@ fn titles() {
             "- [ ] Zadzwonić do **[[Ludzie/Łucja|Łucji]]** #praca 📅 2026-10-14".into(),
             "Zadzwonić do Łucji #praca".into(),
         ),
-        ("empty task text", "- [ ] 📅 2026-10-14".into(), "Notatka".into()),
-        ("bare reminder bullet", "- ⏰ 2026-10-14 09:00".into(), "Notatka".into()),
+        (
+            "empty task text",
+            "- [ ] 📅 2026-10-14".into(),
+            "Notatka".into(),
+        ),
+        (
+            "bare reminder bullet",
+            "- ⏰ 2026-10-14 09:00".into(),
+            "Notatka".into(),
+        ),
         (
             "long titles are not elided",
             format!("- {long} ⏰ 2026-10-14 09:00"),
@@ -347,12 +393,21 @@ fn many_reminders_in_one_huge_block() {
     for i in 0..3_000i64 {
         let at = date(2026, 10, (1 + i / 100) as i8).at(8, 0, 0, 0)
             + jiff::SignedDuration::from_secs(60 * (i % 100));
-        content += &format!("⏰ {} {:02}:{:02} ", brulion_dates::iso_date(at.date()), at.hour(), at.minute());
+        content += &format!(
+            "⏰ {} {:02}:{:02} ",
+            brulion_dates::iso_date(at.date()),
+            at.hour(),
+            at.minute()
+        );
     }
     let index = index_of(&files(&[("Duży.md", &content)]));
     let start = Instant::now();
     let items = calendar_items(&index, date(2026, 10, 1), date(2026, 10, 31));
-    assert!(start.elapsed().as_millis() < 1000, "took {:?}", start.elapsed());
+    assert!(
+        start.elapsed().as_millis() < 1000,
+        "took {:?}",
+        start.elapsed()
+    );
     assert_eq!(items.len(), 3_000);
     assert!(items[0].title.starts_with("słowo słowo"));
 }
@@ -365,8 +420,15 @@ fn nested_bare_bullet() {
         "    - ⏰ 2026-10-14 08:10",
     ]);
     assert_eq!(
-        describe(&calendar_of_in(&content, date(2026, 10, 14), date(2026, 10, 14))),
-        ["2026-10-14 08:00 reminder Leki (done) 🔁", "2026-10-14 08:10 reminder Leki (done)"]
+        describe(&calendar_of_in(
+            &content,
+            date(2026, 10, 14),
+            date(2026, 10, 14)
+        )),
+        [
+            "2026-10-14 08:00 reminder Leki (done) 🔁",
+            "2026-10-14 08:10 reminder Leki (done)"
+        ]
     );
 }
 
@@ -379,11 +441,19 @@ fn ignored_page_tasks() {
         "- Zadzwonić ⏰ 2026-10-14 18:00",
     ]);
     assert_eq!(
-        describe(&calendar_of_in(&ignored, date(2026, 10, 14), date(2026, 10, 14))),
+        describe(&calendar_of_in(
+            &ignored,
+            date(2026, 10, 14),
+            date(2026, 10, 14)
+        )),
         ["2026-10-14 18:00 reminder Zadzwonić"]
     );
     assert_eq!(
-        describe(&calendar_of_in("- [ ] Mleko 📅 2026-10-14", date(2026, 10, 14), date(2026, 10, 14))),
+        describe(&calendar_of_in(
+            "- [ ] Mleko 📅 2026-10-14",
+            date(2026, 10, 14),
+            date(2026, 10, 14)
+        )),
         ["2026-10-14 due Mleko (todo)"]
     );
 }
@@ -399,7 +469,9 @@ fn journals_only() {
         assert_eq!(item.kind, CalendarKind::Journal);
         assert_eq!(
             item.date,
-            date(2026, 10, 10).checked_add(jiff::Span::new().days(i as i64)).unwrap()
+            date(2026, 10, 10)
+                .checked_add(jiff::Span::new().days(i as i64))
+                .unwrap()
         );
     }
 }
