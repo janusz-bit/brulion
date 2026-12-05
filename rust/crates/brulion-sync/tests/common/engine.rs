@@ -198,6 +198,11 @@ pub struct MemServer {
     pub event_loop: Rc<EventLoop>,
     /// Requests of these methods are answered only after this many more turns of the loop.
     pub latency: RefCell<HashMap<String, u32>>,
+    /// The largest piece of a file that crossed the transport at once (a GET's body or one
+    /// piece of a streamed one, a PUT's body or one piece read from its source).
+    pub largest_payload: Cell<usize>,
+    /// Streamed GETs of paths ending in `.0` break off after `.1` bytes (`None`: never).
+    pub drop_streamed: RefCell<Option<(String, usize)>>,
 }
 
 fn parent_of(path: &str) -> &str {
@@ -226,6 +231,8 @@ impl MemServer {
             peak: RefCell::new(HashMap::new()),
             event_loop: event_loop.clone(),
             latency: RefCell::new(HashMap::new()),
+            largest_payload: Cell::new(0),
+            drop_streamed: RefCell::new(None),
         });
         let root = server.new_dir();
         server.nodes.borrow_mut().insert(String::new(), root);
@@ -419,6 +426,16 @@ impl MemServer {
 
     pub fn add_hook(&self, hook: Hook) {
         self.hooks.borrow_mut().push(hook);
+    }
+
+    /// Streamed GETs of paths ending in `suffix` break off after `after` bytes (`None`: never).
+    pub fn drop_streamed_gets(&self, rule: Option<(&str, usize)>) {
+        *self.drop_streamed.borrow_mut() = rule.map(|(s, n)| (s.to_owned(), n));
+    }
+
+    fn payload(&self, bytes: usize) {
+        self.largest_payload
+            .set(self.largest_payload.get().max(bytes));
     }
 
     pub fn clear_hooks(&self) {
@@ -924,7 +941,23 @@ impl Remote for MemRemote {
                 match options.sink.as_mut() {
                     Some(sink) => {
                         let mut ok = true;
+                        let drop = self
+                            .server
+                            .drop_streamed
+                            .borrow()
+                            .clone()
+                            .filter(|(suffix, _)| abs.ends_with(suffix.as_str()));
+                        let mut sent = 0;
+                        let mut dropped = false;
                         for piece in n.data.chunks(64 * 1024) {
+                            if let Some((_, after)) = &drop
+                                && sent + piece.len() > *after
+                            {
+                                dropped = true;
+                                break;
+                            }
+                            self.server.payload(piece.len());
+                            sent += piece.len();
                             if !sink(piece) {
                                 ok = false;
                                 break;
@@ -933,7 +966,13 @@ impl Remote for MemRemote {
                         GetResult {
                             data: Vec::new(),
                             etag,
-                            error: if ok {
+                            error: if dropped {
+                                WebDavError::make(
+                                    WebDavErrorCode::Network,
+                                    "Connection closed",
+                                    "",
+                                )
+                            } else if ok {
                                 WebDavError::default()
                             } else {
                                 WebDavError::make(
@@ -945,7 +984,10 @@ impl Remote for MemRemote {
                         }
                     }
                     None => GetResult {
-                        data: n.data,
+                        data: {
+                            self.server.payload(n.data.len());
+                            n.data
+                        },
                         etag,
                         error: WebDavError::default(),
                     },
@@ -956,6 +998,7 @@ impl Remote for MemRemote {
     }
 
     fn put(&self, path: &str, data: Vec<u8>, options: PutOptions, done: Callback<PutResult>) {
+        self.server.payload(data.len());
         let result = self.put_now(path, data, &options);
         self.answer("PUT", done, result);
     }
@@ -975,7 +1018,18 @@ impl Remote for MemRemote {
             },
             Ok(mut reader) => {
                 let mut data = Vec::new();
-                match reader.read_to_end(&mut data) {
+                let mut piece = vec![0u8; 64 * 1024];
+                let read = loop {
+                    match reader.read(&mut piece) {
+                        Ok(0) => break Ok(data.len()),
+                        Ok(n) => {
+                            self.server.payload(n);
+                            data.extend_from_slice(&piece[..n]);
+                        }
+                        Err(e) => break Err(e),
+                    }
+                };
+                match read {
                     Ok(_) if data.len() as i64 == size => self.put_now(path, data, &options),
                     Ok(_) => PutResult {
                         etag: String::new(),
