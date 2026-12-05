@@ -6,6 +6,8 @@
 //!   clipboard and the primary selection read back and printed (`clipboard: …`, `primary: …`);
 //! * `--open URL`: handed to the desktop (xdg-open);
 //! * `--decode FILE`: decoded by the platform's decoder, its sides printed;
+//! * `--drops`: waits for files dropped from another app (`tests/x11dnd.rs` drags them), prints
+//!   what the window was offered (`offered: …`) and what was dropped (`dropped: …`);
 //!
 //! the desktop's appearance and decorations printed, then it exits (`ATRAMENT_DEBUG=1`: the
 //! clipboards' kind, `wayland` or `x11`, on stderr).
@@ -37,6 +39,30 @@ impl Render for Field {
             .size_full()
             .p(16.0)
             .bg(atrament_base::WHITE)
+            .on_drag_over(|offer, _, _, _| {
+                println!("offered: {}", offer.mime_types.join(" "));
+                use std::io::Write;
+                let _ = std::io::stdout().flush();
+                if offer.mime_types.iter().any(|m| m == "text/uri-list") {
+                    platform::DropAction::Copy
+                } else {
+                    platform::DropAction::None
+                }
+            })
+            .on_drop(|data, action, _, _, app| {
+                let uris = data
+                    .texts
+                    .iter()
+                    .find(|(m, _)| m == "text/uri-list")
+                    .map_or("", |(_, t)| t.as_str());
+                println!(
+                    "dropped: {action:?} files={} uris={}",
+                    data.files.join("|"),
+                    uris.trim_end().replace("\r\n", " ")
+                );
+                finish(app);
+                true
+            })
             .child(self.input.view())
     }
 }
@@ -130,6 +156,7 @@ fn main() {
                 let _ = std::io::stdout().flush();
                 match arg("--wait") {
                     Some(file) => wait_then_read(app, file),
+                    None if std::env::args().any(|a| a == "--drops") => {}
                     None => finish(app),
                 }
             })

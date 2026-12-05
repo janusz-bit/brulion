@@ -190,6 +190,12 @@ FocusScope {
 
     implicitWidth: 640
     implicitHeight: 360
+    /// The code's size: 13 px (DESIGN.md "Layout" → "Agents"; UX benchmark round 3: "the diff text is
+    /// small"), the line numbers, hunk headers and folds at Label size.
+    readonly property int codePx: Theme.textSm + (Theme.touchUi ? 0 : 1)
+    /// The rows' box: as tall as the rows (the room under a short diff stays plain), any height for
+    /// Atrament's rows and the message of no differences.
+    readonly property real boxHeight: view.rows.length > 0 && !view.rowsAtrament ? Math.ceil(list.contentHeight) + 2 : 100000
 
     Accessible.role: Accessible.Grouping
     Accessible.name: qsTr("Changes of %1").arg(view.path)
@@ -197,7 +203,7 @@ FocusScope {
     FontMetrics {
         id: mono
         font.family: Theme.fontMono
-        font.pixelSize: Theme.textSm
+        font.pixelSize: view.codePx
     }
     Shortcut {
         sequences: [StandardKey.Find]
@@ -270,9 +276,14 @@ FocusScope {
         }
 
         // ---- The rows ------------------------------------------------------------------------------
+        // (As tall as its rows, the room under a short diff left plain: a box half blank read as a
+        // half-empty panel — UX benchmark round 3.)
         Rectangle {
+            objectName: "gitDiffBox"
             Layout.fillWidth: true
             Layout.fillHeight: true
+            Layout.maximumHeight: view.boxHeight
+            Layout.preferredHeight: view.boxHeight
             radius: Theme.radius
             color: Theme.bgElevated
             border.width: 1
@@ -403,6 +414,12 @@ FocusScope {
                 onClicked: view.clearSelection()
             }
         }
+        // The room under a short diff.
+        Item {
+            Layout.fillWidth: true
+            Layout.fillHeight: true
+            Layout.preferredHeight: 0
+        }
     }
 
     // ---- Rows ---------------------------------------------------------------------------------------
@@ -438,7 +455,7 @@ FocusScope {
         wrapMode: view.wrap ? Text.WrapAtWordBoundaryOrAnywhere : Text.NoWrap
         elide: view.wrap || !view.split ? Text.ElideNone : Text.ElideRight
         font.family: Theme.fontMono
-        font.pixelSize: Theme.textSm
+        font.pixelSize: view.codePx
         color: Theme.fg
         lineHeight: 1.15
     }
@@ -450,7 +467,7 @@ FocusScope {
         rightPadding: 6
         topPadding: 3
         font.family: Theme.fontMono
-        font.pixelSize: Theme.textXs + 1
+        font.pixelSize: Theme.textSm
         color: Theme.fgFaint
     }
 
@@ -487,7 +504,7 @@ FocusScope {
                     text: hrow.row ? hrow.row.line : ""
                     textFormat: Text.PlainText
                     font.family: Theme.fontMono
-                    font.pixelSize: Theme.textXs + 1
+                    font.pixelSize: Theme.textSm
                     color: Theme.fgMuted
                     elide: Text.ElideRight
                 }
@@ -565,7 +582,7 @@ FocusScope {
                     textFormat: Text.PlainText
                     text: skip.text
                     font.family: Theme.fontUi
-                    font.pixelSize: Theme.textXs
+                    font.pixelSize: Theme.textSm
                     color: skip.hovered ? Theme.fg : Theme.fgMuted
                 }
             }
@@ -613,7 +630,7 @@ FocusScope {
                     text: urow.del ? "−" : urow.ins ? "+" : ""
                     color: urow.del ? Theme.diffDelFg : Theme.diffAddFg
                     font.family: Theme.fontMono
-                    font.pixelSize: Theme.textSm
+                    font.pixelSize: view.codePx
                     font.weight: Theme.weightSemiBold
                 }
             }

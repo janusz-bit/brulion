@@ -361,6 +361,8 @@ Item {
                         label: qsTr("Agents")
                         shortName: qsTr("Agents", "the drawer's short name of the agents' destination")
                         iconName: "sparkles"
+                        // (Its key in the tooltip, as the views': UX benchmark round 3.)
+                        shortcut: AppController.routeText(ShortcutMap.sequences, "mode.code")
                         // (Code mode's view, not the mode: Settings opened from Code mode keep the
                         // mode, and the rail shows where you are.)
                         selected: rail.routeView === "code"

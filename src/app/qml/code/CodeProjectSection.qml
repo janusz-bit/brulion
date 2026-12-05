@@ -274,6 +274,57 @@ ColumnLayout {
         }
     }
 
+    // The new thread on screen (its draft open): a selected row "New thread" first in its project, as
+    // the current thread's (UX benchmark round 3, agent-start: "the new thread is not listed or
+    // selected in the sidebar while it is being composed").
+    Item {
+        id: newRow
+        objectName: "codeNewThreadRow_" + section.projectId
+        readonly property string draftText: Js.trim(Js.replaceRegExp(section.draft, "\\s+", "g", " "))
+        visible: section.open && section.newShown
+        Layout.fillWidth: true
+        Layout.preferredHeight: Theme.listItemHeight
+        Accessible.role: Accessible.ListItem
+        Accessible.name: newRowTitle.text
+        Accessible.selected: true
+        Rectangle {
+            anchors.fill: parent
+            anchors.leftMargin: Theme.space1
+            anchors.rightMargin: Theme.space1
+            radius: Theme.radius
+            color: Theme.accentBg
+            Rectangle {
+                anchors.left: parent.left
+                anchors.verticalCenter: parent.verticalCenter
+                width: 3
+                height: parent.height - 2 * Theme.space2
+                radius: 1.5
+                color: Theme.accent
+            }
+        }
+        RowLayout {
+            anchors.fill: parent
+            anchors.leftMargin: Theme.space8
+            anchors.rightMargin: Theme.space3
+            spacing: Theme.space2
+            BIcon {
+                name: "square-pen"
+                size: Theme.iconSizeSm
+                color: Theme.accentText
+            }
+            BText {
+                id: newRowTitle
+                objectName: "codeNewThreadTitle"
+                Layout.fillWidth: true
+                // (What is written so far, else what it is.)
+                text: newRow.draftText !== "" ? newRow.draftText
+                      : section.notes ? qsTr("New conversation") : qsTr("New thread")
+                font.weight: Theme.weightSemiBold
+                elide: Text.ElideRight
+            }
+        }
+    }
+
     Repeater {
         model: section.open ? threads : null
         delegate: CodeThreadRow {
@@ -330,7 +381,7 @@ ColumnLayout {
         }
     }
     BText {
-        visible: section.open && threads.count === 0 && (section.draft === "" || section.newShown)
+        visible: section.open && threads.count === 0 && section.draft === "" && !section.newShown
         Layout.fillWidth: true
         Layout.leftMargin: Theme.space8 + Theme.space2
         Layout.bottomMargin: Theme.space1

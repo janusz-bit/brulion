@@ -242,6 +242,7 @@ the AI chat's list):
 | `code.environment` Where the new thread works… | Ctrl+Shift+X | |
 | `code.openInEditor` Open in editor | Ctrl+O | (Notes mode: go to page) |
 | `code.toggleChanges` Show or hide the changes | Ctrl+D | |
+| `mode.code` Code mode (Agents) | Ctrl+Shift+L | from Notes mode: Agenci where it was left (the rail's Agents, its tooltip) |
 | `code.script.<project>.<id>` Run: … | the script's own | the shown project's scripts |
 
 Those that need the view come back to it as uiActions `code:<what>` (`code:branches`,

@@ -509,11 +509,12 @@ static QList<Command> buildCommands(const AppController *app)
              {},
              ready && !app->inDocsVault()},
             {u"go.trash"_s, CommandModel::tr("Trash"), {}, u"trash-2"_s, {}, ready},
+            // (Its key in the rail's Agents tooltip and the views menu: UX benchmark round 3.)
             {u"mode.code"_s,
              CommandModel::tr("Code mode"),
              CommandModel::tr("Projects and AI agents' threads, as in T3 Code"),
              u"code"_s,
-             {},
+             u"Ctrl+Shift+L"_s,
              ready && app->settings()->appMode() != u"code"},
             {u"mode.notes"_s,
              CommandModel::tr("Notes mode"),

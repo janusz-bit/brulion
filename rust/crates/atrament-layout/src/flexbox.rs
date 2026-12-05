@@ -518,8 +518,7 @@ impl<'a> FlexAlgorithm<'a> {
         for l in 0..self.s.lines.len() {
             self.align_main(l);
             let line = self.s.lines[l];
-            for i in line.begin..line.end {
-                let item = &mut self.s.items[i];
+            for item in &mut self.s.items[line.begin..line.end] {
                 item.target_cross = if stretched(item) {
                     fmax(
                         item.pb_cross,

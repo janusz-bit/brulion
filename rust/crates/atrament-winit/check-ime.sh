@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # The input method through a real compositor (tests/sway.rs): a headless sway with a virtual
 # pointer and an input method (input-method-v2) as the seat's user, the field example on it through
-# the winit host (text-input-v3 → winit's Ime → the input handler). Never on the screen of whoever
+# the winit host (its own text-input-v3 → imeedit → the input handler). Never on the screen of whoever
 # runs it. Run from anywhere: rust/crates/atrament-winit/check-ime.sh
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)

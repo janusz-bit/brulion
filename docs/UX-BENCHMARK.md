@@ -212,6 +212,10 @@ artefacts, kept here so later drivers avoid them:
   with `startWriting` (the caret may be ready). Ctrl+N makes the page at once, its title selected:
   `keyboard`'s keys stay the same (Ctrl+N, the name, Enter), its `new-page` shot shows the page, not
   a dialog.
+* **Steps the app made unnecessary (round 4, stream D1).** A turn that changed one file shows that
+  file's diff in the Changes panel at once: `agent-diff` clicks `units.py` only when the panel still
+  lists it (no `diff` shot then — `changes-panel` shows the diff; 0 steps, was 1) and notes "the
+  turn changed one file: the panel shows its diff at once".
 * **Steps the app made unnecessary (round 4, stream D2).** Settings open on Appearance (the section
   shown last; at first Appearance, not General): `settings` clicks "Appearance" only when "Text
   size" is not on screen, noting "Settings open on Appearance" otherwise (2 steps, was 3). The

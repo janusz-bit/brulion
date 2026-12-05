@@ -265,8 +265,27 @@ mode" → "Notes in Agenci".)
   a bar at each added or removed line, Stage secondary and Revert… crimson words. The **terminal**'s
   ANSI colours at ≥ 4.5:1 on its background, any program's text lifted there. The **thread list**
   without empty Notes / "No project" groups, the current thread with a coral bar at its edge.
-* **Code mode** is a project's threads inside Agenci: the rail and the notes stay (P1 Code mode
-  swapping the rail). A Code thread adds the branch / worktree chip, the **Changes** panel in the
+* **The agent's thread after UX round 3** (2026-12-04, docs/UX-BENCHMARK.md "Round 3" gaps 1, 3, 6,
+  7 and 10, stream D1; `agent-switch` was won by only 0.62 and level with T3 Code on hierarchy,
+  navigation, efficiency and accessibility): **one navigation column** — on the desktop, while
+  Agenci's thread list shows, the rail folds into the list's header: the header's name is the views
+  button ("Agents ▾") whose menu lists every place of the rail (each view with its icon, name and
+  shortcut, the extensions' entries, Sync, the theme, Settings, another notebook), reached by Tab and
+  Enter as by a click; hiding the list brings the rail back (a column of places is always there),
+  and so does any view of the notebook. (Changed from 2026-11-30's "the rail stays in Code mode": the
+  judges read the rail beside the thread list as two sidebars of chrome, T3 Code has one.) The
+  **thread list**: a title takes a second line before it is cut, the current thread a coral-tinted
+  fill with its bar, a new thread on screen a selected "New thread" row under its project (the
+  judges did not see the new thread in the list). The **Changes panel**: a turn that changed one
+  file shows that file's diff at once; a diff widens the panel (its code at 13 px) instead of a
+  narrow, half-blank column; its state labels ("no remote", the turn's date) in `fgMuted` at 12 px.
+  The **terminal** spans under the thread and the panel. The **approval card**: three equal
+  buttons with their key caps inside, "Reject" outlined with a crimson tint on hover and focus. The
+  model's **thoughts** upright in `fgMuted`; the composer's foot (the approvals, the options) at
+  12 px; the terminal's tab tools 34-px buttons with tooltips and their keys; the rail's Agents with
+  its key (Ctrl+Shift+L) in its tooltip.
+* **Code mode** is a project's threads inside Agenci: the notes stay, the rail folds into the thread
+  list's header while the list shows (above; P1 Code mode swapping the rail). A Code thread adds the branch / worktree chip, the **Changes** panel in the
   inspector's place (files with +/−, the diff, "Zatwierdź" the one primary button — coral, never
   red, never cut), the terminal docked under the thread. Phone: changes behind a "2 pliki" button in
   the header, opening a full screen with the actions at its foot.

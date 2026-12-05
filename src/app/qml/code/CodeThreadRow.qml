@@ -78,19 +78,24 @@ Item {
 
     objectName: "codeThread"
     Layout.fillWidth: true
-    Layout.preferredHeight: Theme.listItemHeight
+    // A long title takes a second line before it is cut (DESIGN.md "Agent row"; UX benchmark round 3:
+    // "Add tablespoons to th…" though the panel had room).
+    Layout.preferredHeight: titleText.lineCount > 1 ? Theme.listItemHeightTwoLine : Theme.listItemHeight
     Accessible.role: Accessible.Button
     Accessible.name: thread.title
     Accessible.description: thread.stateText
 
     Rectangle {
+        objectName: "codeThreadFill"
         anchors.fill: parent
         anchors.leftMargin: Theme.space1
         anchors.rightMargin: Theme.space1
         radius: Theme.radius
-        color: thread.current ? Theme.bgSelected : threadHover.hovered ? Theme.bgHover : "transparent"
-        // The thread on screen: a coral bar at the row's left edge too (DESIGN.md "Rows"; UX benchmark
-        // round 2: the fill alone was too faint to find the selected thread).
+        // The thread on screen: a coral-tinted fill (UX benchmark round 3: the faint selection with
+        // its thin bar still marked it "mostly by a thin coral bar").
+        color: thread.current ? Theme.accentBg : threadHover.hovered ? Theme.bgHover : "transparent"
+        // … and a coral bar at the row's left edge (DESIGN.md "Rows"; UX benchmark round 2: the fill
+        // alone was too faint to find the selected thread).
         Rectangle {
             objectName: "codeThreadCurrentBar"
             visible: thread.current
@@ -169,14 +174,19 @@ Item {
                 color: Theme.accent
             }
         }
-        // The title first: the corner keeps to a short age, the whole title on hover when cut.
+        // The title first, on two lines when one would cut it: the corner keeps to a short age, the
+        // whole title on hover when two lines still cut it.
         BText {
             id: titleText
             objectName: "codeThreadTitle"
             Layout.fillWidth: true
+            Layout.minimumWidth: 0
             text: thread.title
             color: thread.archived || thread.settled !== "" || thread.snoozedUntil !== "" ? Theme.fgMuted : Theme.fg
             font.weight: thread.unread || thread.current ? Theme.weightSemiBold : Theme.weightNormal
+            wrapMode: Text.Wrap
+            maximumLineCount: 2
+            lineHeight: Theme.lineHeightPx(font.pixelSize, Theme.lineHeightTight)
             elide: Text.ElideRight
             BToolTip { visible: threadHover.hovered && titleText.truncated; text: thread.title }
         }

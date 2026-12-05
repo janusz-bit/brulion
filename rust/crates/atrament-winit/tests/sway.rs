@@ -3,8 +3,9 @@
 //! and input-method-v2 — and this test as the seat's user, a virtual pointer
 //! (wlr-virtual-pointer) and an input method (input-method-v2), as a person and fcitx5 would be.
 //! The field (`examples/ime_field.rs`) runs in a child process on the compositor; what the input
-//! method composes and commits reaches it through winit's `Ime` events and the host's input
-//! handler, and the field prints its state.
+//! method composes, commits and deletes reaches it through the host's own text-input-v3
+//! (`textinput.rs`; winit's has no surrounding text) and the input handler, the field prints its
+//! state, and the input method reads the text around the caret back.
 //!
 //! Run by `check-ime.sh` (which builds the example and puts sway on PATH); skipped when
 //! `ATRAMENT_IME_APP` is not set.
@@ -167,6 +168,9 @@ struct ImState {
     active: bool,
     pending_active: bool,
     done: u32,
+    /// The text around the caret the field told (text, cursor, anchor).
+    surrounding: Option<(String, u32, u32)>,
+    pending_surrounding: Option<(String, u32, u32)>,
 }
 
 impl Dispatch<wl_registry::WlRegistry, GlobalListContents> for ImState {
@@ -194,8 +198,16 @@ impl Dispatch<zwp_input_method_v2::ZwpInputMethodV2, ()> for ImState {
         match event {
             Event::Activate => s.pending_active = true,
             Event::Deactivate => s.pending_active = false,
+            Event::SurroundingText {
+                text,
+                cursor,
+                anchor,
+            } => s.pending_surrounding = Some((text, cursor, anchor)),
             Event::Done => {
                 s.active = s.pending_active;
+                if let Some(t) = s.pending_surrounding.take() {
+                    s.surrounding = Some(t);
+                }
                 s.done += 1;
             }
             _ => {}
@@ -323,20 +335,36 @@ fn input_method_composes_polish() {
         "{:?}",
         field.state()
     );
-    // An autocorrection: the "w" before the caret to be replaced. winit 0.30 neither tells the
-    // input method the surrounding text nor applies delete_surrounding_text (its Ime has no such
-    // event): the "ć" is inserted after the "w". (The C++ Wayland platform does both: docs/RUST.md
-    // records it; this row changes when winit learns them.)
+    // The input method reads the text around the caret (the host's own text-input-v3: winit
+    // 0.30's sends none).
+    assert!(
+        until(|| {
+            seat.sync();
+            seat.state.surrounding == Some(("żółw".into(), 7, 7))
+        }),
+        "{:?}",
+        seat.state.surrounding
+    );
+    // An autocorrection: the "w" before the caret replaced (delete_surrounding_text, then the
+    // commit, in one done).
     seat.im.delete_surrounding_text(1, 0);
     seat.im.commit_string("ć".into());
     seat.commit();
     assert!(
         until(|| {
             seat.sync();
-            field.state().is_some_and(|s| s.0 == "żółwć")
+            field.state() == Some(("żółć".into(), "none".into(), "8".into()))
         }),
         "{:?}",
         field.state()
+    );
+    assert!(
+        until(|| {
+            seat.sync();
+            seat.state.surrounding == Some(("żółć".into(), 8, 8))
+        }),
+        "the input method told the new text: {:?}",
+        seat.state.surrounding
     );
     eprintln!("the field composed and committed: {:?}", field.state());
     // The field gone: the input method deactivated.

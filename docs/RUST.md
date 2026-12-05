@@ -452,17 +452,52 @@ The platform's services the app asks for (`Platform::image_decoder`, `pick_files
 the app through `Waker`s (a player's callbacks: none once the waker is gone). A COLR glyph's
 foreground is the text's colour (its tile keyed by the colour only when it uses it).
 
-Left for wave 4: on Android, AccessKit (`accesskit_winit`'s adapter needs GameActivity's view, so
-the NativeActivity build has none; the GameActivity build needs its Java library in the APK) and
-the input method (winit 0.30's Android backend gives keys only: no composition, no Gboard), the
-clipboard, a URL and the share sheet (JNI); on the web, accessibility (no AccessKit adapter for the
-browser: the C++'s hidden DOM mirror, `web/webaccessibility.cpp`, to port), a file picker and
-decoding through `createImageBitmap`; winit 0.30 sends an input method no surrounding text and
-drops `delete_surrounding_text` (an autocorrection inserts instead of replacing; pinned by
-`tests/sway.rs`); drag and drop between applications (winit has file drops only); the share sheet
-and pickers on the desktop (the portal's FileChooser); a CPU-only fallback where no GPU adapter
-exists; Windows' input method and UIA checked on Windows itself (Wine has neither), and an MSVC run
-of the workflow.
+Left for wave 4 then: on Android AccessKit, the input method, the clipboard, a URL and the share
+sheet; on the web accessibility, a file picker and `createImageBitmap`; winit 0.30's input method
+without surrounding text; drag and drop between applications; pickers on the desktop; a CPU-only
+fallback; Windows' input method and UIA on Windows itself. Wave 4 below.
+
+#### Phase 8's wave 4: every platform complete (2026-12-04, branch `t3/atrament-rs-platforms-2`)
+
+| Platform | What | Checked by |
+|---|---|---|
+| Android | **NativeActivity with a Java subclass of our own, not GameActivity** (below): `AtramentActivity` (`android/java/`, plain `android.*`, compiled by javac and dexed by d8 in `build-apk.sh`, still no Gradle) adds a view over NativeActivity's that carries AccessKit's `InjectingAdapter` (`accesskit_android` with its embedded dex: TalkBack's virtual node tree) and the input method's connection; the clipboard, ACTION_VIEW for a URL, the share sheet (ACTION_SEND in the chooser) and the Storage Access Framework picker through JNI (`src/android.rs`, the activity's methods called from the app's thread, `nativeEdited`/`nativeKey`/`nativePicked` registered back) | `android/check-emulator.sh` — 19 checks, twice in a row: the tree in `uiautomator dump` (the window named, tabs, buttons, a switch, a slider with "100 %", the fields); a test input method of the check's own (`android/testime/`, an InputMethodService driven by broadcasts) composing "zażółć" letter by letter, Gboard's two autocorrections ("gęś" → "gęślą" by a delete and a commit in one batch, "jazn" → "jaźń" by a composing region), no restart of the input method while typing, the text before the caret read back, select all and copy to the system clipboard (read by the input method), a paste from it, a key event typing its letter; the clipboard read back through ClipboardManager, a URL started (ACTION_VIEW in the log), the chooser shown |
+| Android's input method | The Java `AtramentInputConnection` is BaseInputConnection in full-editor mode over an Editable holding the field's text around the selection (all of it up to 4096 bytes on each side, the window kept while the selection stays inside): the input method reads it on the UI thread at once and edits it; each edit (each batch's end) comes to the app's thread as the editable's state, and `androidime.rs` applies what differs (`text_difference`; marked when it lies in the composing region) through the `InputHandler`; the app sends the field back only when it differs (`sync`: a restart when the text is another, `updateSelection` when only the selection or composition moved), numbered so that an edit crossing the app's own change loses to the field instead of corrupting it. The input method's keys with a character become commits (winit maps a key through its device's KeyCharacterMap, and the input method's virtual device has none), Ctrl with a letter and the context menu's cut, copy, paste and select all the app's shortcuts (winit 0.30 has no modifiers on Android) | `tests/androidime.rs` (8, natively: an Editable as BaseInputConnection changes it driving a real TextInput) |
+| The web | the semantic tree as a hidden DOM behind an "Enable accessibility" button (`webaccessibility.rs`, the C++'s `web/webaccessibility` ported: ARIA roles, names, states, values, placed over the canvas; a click and a focus on a node's element come back as actions; the focused node the canvas's active descendant and the textarea's name); the file picker (`<input type=file>`: blob: URLs named by their fragment, no file system); pictures through `createImageBitmap` and an OffscreenCanvas (premultiplied, within a side; atrament-image where the browser cannot) | `web/check-web.sh` — 41 checks in headless Chromium: the four sections on WebGPU and WebGL2 within 2 of the C++ gallery, the textarea's input, the browser's accessibility tree through CDP (button "Zapisz", switch, slider and its value, textboxes, the selected tab), a click on "Zapisz"'s element saving, a focus on "Szukaj"'s focusing the field; the services page (`?check=services`): PNG exactly as atrament-image, translucent PNG and JPEG within 2, a GIF only the browser reads, two files chosen through CDP's file chooser read back from their URLs; `tests/webaccessibility.rs` (3), `tests/webinput.rs` (+3) |
+| Linux, Windows | a CPU-only presenter where wgpu finds no adapter (or `ATRAMENT_RENDERER=cpu`): atrament-raster's frames (the C++'s bytes) through softbuffer 0.4.8; the portal's FileChooser for the file picker (`atrament-freedesktop::filechooser`, on a thread of its own, where a portal runs or is activatable); Windows' IFileOpenDialog / IFileSaveDialog (the `windows` crate wgpu already brings); files dragged in from other apps through winit's drops (X11's XDND, Windows' OLE: one drop of all the files, their paths and a `text/uri-list`) | `check-window.sh` (the CPU presenter asked for and with no Vulkan driver at all on Xvfb, read back from the window: largest difference 0; presented on weston); `tests/filechooser.rs` (4: a fake FileChooser on a private bus); `check-services.sh` with `tests/x11dnd.rs` (a file manager's XDND source dropping two files with Polish names); `check-windows.sh` step 4 with `tests/windows_dialog.rs` (Wine's dialogs driven by their title: a file chosen, a cancel, a save) |
+| Wayland's input method | **the host's own text-input-v3** (below): `textinput.rs` on winit's connection, `imeedit.rs` (the C++'s `freedesktop/imeedit` ported): the surrounding text without the preedit within 4000 bytes, the content type, the caret's rectangle; a done's edits in the protocol's order (the preedit removed, the surrounding text deleted, the commit, the new preedit) | `tests/imeedit.rs` (14: tst_atrament_imeedit's 13 rows and one more); `check-ime.sh`: on a headless sway the input method reads "żółw" with the caret at 7, deletes the "w" and commits "ć": "żółć" |
+
+**GameActivity or NativeActivity.** `accesskit_winit`'s Android adapter reads GameActivity's
+`mSurfaceView`, and android-activity's GameActivity backend carries GameTextInput (an input method
+with composition). But GameActivity's Java side extends AndroidX's AppCompatActivity: the APK would
+need appcompat, core, lifecycle and their resources merged — Gradle in practice, megabytes of dex —
+and winit 0.30's GameActivity backend still drops the text events (it handles keys and motion only).
+AccessKit's own `InjectingAdapter` works on any `View`, so wave 4 keeps NativeActivity and adds
+three small classes of its own (about 15 KB of dex): the view for the adapter and the input method,
+the connection, the services. The cost: our Java to keep (javac and d8 in the build), and the
+input method's thread crossing written by hand (above) where GameTextInput would have given it.
+
+**winit's surrounding text.** winit 0.30.13 is the latest release; 0.31 is in beta (beta.4 of
+2026-10-24) and `accesskit_winit` 0.34 needs 0.30, so no upgrade. On Wayland the host makes its
+own `zwp_text_input_v3` on winit's connection (winit's display taken as a foreign one, as
+smithay-clipboard does; a queue of its own that libwayland fills when winit reads the socket,
+dispatched each turn) and never enables winit's. `ATRAMENT_WINIT_IME=1` keeps winit's. X11 (XIM)
+and Windows (IMM32) stay winit's: XIM has no surrounding text, IMM32's reconversion is left.
+
+Left after wave 4:
+
+* Android: TalkBack's explore by touch (hover events reach the native input queue, which winit
+  0.30 marks handled and drops; swiping and double taps work through the virtual nodes) and a
+  TalkBack run itself (the emulator image has none); a hardware keyboard's modifiers and the
+  pinch (winit 0.30's Android backend gives neither); the picker answered but not checked on the
+  emulator (DocumentsUI's screens); drags.
+* The web: drag and drop through the DOM, the touchpad's and two fingers' pinches, the
+  composition over a word the input method takes back (`mirrorCompositionOverAWord`).
+* The desktop: drags out of the app and texts dragged in (winit has file drops only; Wayland has
+  none at all: its `wl_data_device` and X11's XDND as a source are to write, as the text input
+  was); the share sheet (no desktop portal for it: the caller copies); a Wayland picker's parent
+  window (xdg-foreign); IMM32's reconversion; Windows' input method and UIA checked on Windows
+  itself (the MSVC workflow, by hand).
 
 ### Phase 9 — the interface on `atrament-rs`, Qt out
 

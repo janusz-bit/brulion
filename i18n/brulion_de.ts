@@ -6610,6 +6610,16 @@
             <numerusform>%n Nachrichten aus Sub-Unterhaltungen warten auf dich.</numerusform>
         </translation>
     </message>
+    <message>
+        <location filename="../src/app/qml/views/ChatView.qml" line="3827"/>
+        <source>Your next message: sent when the agent finishes</source>
+        <translation>Deine nächste Nachricht: gesendet, wenn der Agent fertig ist</translation>
+    </message>
+    <message>
+        <location filename="../src/app/qml/views/ChatView.qml" line="3828"/>
+        <source>Your next message: sent when the agent finishes (Ctrl+Enter sends it now)</source>
+        <translation>Deine nächste Nachricht: gesendet, wenn der Agent fertig ist (Strg+Enter sendet sie sofort)</translation>
+    </message>
 </context>
 <context>
     <name>CleanupView</name>
@@ -7565,6 +7575,16 @@
         <source>No threads yet</source>
         <translation>Noch keine Threads</translation>
     </message>
+    <message>
+        <location filename="../src/app/qml/code/CodeProjectSection.qml" line="321"/>
+        <source>New conversation</source>
+        <translation>Neue Unterhaltung</translation>
+    </message>
+    <message>
+        <location filename="../src/app/qml/code/CodeProjectSection.qml" line="321"/>
+        <source>New thread</source>
+        <translation>Neuer Thread</translation>
+    </message>
 </context>
 <context>
     <name>CodePullRequestDialog</name>
@@ -8462,6 +8482,11 @@
         <source>New conversation</source>
         <translation>Neue Unterhaltung</translation>
     </message>
+    <message>
+        <location filename="../src/app/qml/code/CodeSidebar.qml" line="302"/>
+        <source>Go to another view</source>
+        <translation>Zu einer anderen Ansicht</translation>
+    </message>
 </context>
 <context>
     <name>CodeSnoozeMenu</name>
@@ -9053,6 +9078,107 @@
         <location filename="../src/app/qml/code/CodeView.qml" line="1453"/>
         <source>Clone a repository…</source>
         <translation>Repository klonen…</translation>
+    </message>
+</context>
+<context>
+    <name>CodeViewsMenu</name>
+    <message>
+        <location filename="../src/app/qml/code/CodeViewsMenu.qml" line="19"/>
+        <source>Journals</source>
+        <translation>Journal</translation>
+    </message>
+    <message>
+        <location filename="../src/app/qml/code/CodeViewsMenu.qml" line="20"/>
+        <source>Calendar</source>
+        <translation>Kalender</translation>
+    </message>
+    <message>
+        <location filename="../src/app/qml/code/CodeViewsMenu.qml" line="21"/>
+        <source>Tasks</source>
+        <translation>Aufgaben</translation>
+    </message>
+    <message>
+        <location filename="../src/app/qml/code/CodeViewsMenu.qml" line="22"/>
+        <source>Habits</source>
+        <translation>Gewohnheiten</translation>
+    </message>
+    <message>
+        <location filename="../src/app/qml/code/CodeViewsMenu.qml" line="23"/>
+        <source>Gym</source>
+        <translation>Training</translation>
+    </message>
+    <message>
+        <location filename="../src/app/qml/code/CodeViewsMenu.qml" line="24"/>
+        <source>Flashcards</source>
+        <translation>Karteikarten</translation>
+    </message>
+    <message>
+        <location filename="../src/app/qml/code/CodeViewsMenu.qml" line="25"/>
+        <source>All pages</source>
+        <translation>Alle Seiten</translation>
+    </message>
+    <message>
+        <location filename="../src/app/qml/code/CodeViewsMenu.qml" line="26"/>
+        <source>Tags</source>
+        <translation>Tags</translation>
+    </message>
+    <message>
+        <location filename="../src/app/qml/code/CodeViewsMenu.qml" line="27"/>
+        <source>Graph</source>
+        <translation>Graph</translation>
+    </message>
+    <message>
+        <location filename="../src/app/qml/code/CodeViewsMenu.qml" line="28"/>
+        <source>Search</source>
+        <translation>Suche</translation>
+    </message>
+    <message numerus="yes">
+        <location filename="../src/app/qml/code/CodeViewsMenu.qml" line="67"/>
+        <source>%n to study now</source>
+        <translation>
+            <numerusform>%n jetzt zu lernen</numerusform>
+            <numerusform>%n jetzt zu lernen</numerusform>
+        </translation>
+    </message>
+    <message>
+        <location filename="../src/app/qml/code/CodeViewsMenu.qml" line="81"/>
+        <source>Agents</source>
+        <translation>Agenten</translation>
+    </message>
+    <message>
+        <location filename="../src/app/qml/code/CodeViewsMenu.qml" line="117"/>
+        <source>Sync</source>
+        <translation>Synchronisation</translation>
+    </message>
+    <message>
+        <location filename="../src/app/qml/code/CodeViewsMenu.qml" line="123"/>
+        <source>Switch to light theme</source>
+        <translation>Zum hellen Design wechseln</translation>
+    </message>
+    <message>
+        <location filename="../src/app/qml/code/CodeViewsMenu.qml" line="123"/>
+        <source>Switch to dark theme</source>
+        <translation>Zum dunklen Design wechseln</translation>
+    </message>
+    <message>
+        <location filename="../src/app/qml/code/CodeViewsMenu.qml" line="131"/>
+        <source>Settings</source>
+        <translation>Einstellungen</translation>
+    </message>
+    <message>
+        <location filename="../src/app/qml/code/CodeViewsMenu.qml" line="147"/>
+        <source>Switch notebook</source>
+        <translation>Notizbuch wechseln</translation>
+    </message>
+    <message>
+        <location filename="../src/app/qml/code/CodeViewsMenu.qml" line="175"/>
+        <source>Brulion Documentation</source>
+        <translation>Brulion-Dokumentation</translation>
+    </message>
+    <message>
+        <location filename="../src/app/qml/code/CodeViewsMenu.qml" line="186"/>
+        <source>Open another notebook…</source>
+        <translation>Anderes Notizbuch öffnen…</translation>
     </message>
 </context>
 <context>
@@ -14359,6 +14485,11 @@ Auch print() deiner Erweiterungen erscheint hier.</translation>
         <location filename="../src/app/qml/gitpanel/GitChangesPanel.qml" line="1690"/>
         <source>Drop</source>
         <translation>Verwerfen</translation>
+    </message>
+    <message>
+        <location filename="../src/app/qml/gitpanel/GitChangesPanel.qml" line="1237"/>
+        <source>Put the files back as they were before %1 — its changes and the later turns&apos; go; it asks first</source>
+        <translation>Setzt die Dateien auf den Stand vor %1 zurück — ihre Änderungen und die der späteren Runden gehen; vorher wird gefragt</translation>
     </message>
 </context>
 <context>
