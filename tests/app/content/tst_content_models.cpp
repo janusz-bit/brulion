@@ -1070,6 +1070,25 @@ private Q_SLOTS:
         model.refreshNow();
         const QString marked = model.get(0).value(u"excerptMarkedHtml"_s).toString();
         QVERIFY2(marked.contains(u"background-color:#ffcc00"_s) && !marked.contains(u'|'), qPrintable(marked));
+
+        // "+1 more in this note" unfolded (round 4): the other line, its number in the note and its
+        // text rendered with the word marked; nothing for a row out of range or a limit of 0.
+        const QVariantList more = model.moreMatchLines(0);
+        QCOMPARE(more.size(), 1);
+        const QVariantMap other = more.first().toMap();
+        QCOMPARE(other.value(u"line"_s).toInt(), 6);
+        QCOMPARE(other.value(u"excerpt"_s).toString(), u"farba do kuchni"_s);
+        const QString otherHtml = other.value(u"html"_s).toString();
+        QVERIFY2(otherHtml.contains(u"background-color:#ffcc00"_s) && otherHtml.contains(u"kuchni"_s), qPrintable(otherHtml));
+        QVERIFY(model.moreMatchLines(1).isEmpty());
+        QVERIFY(model.moreMatchLines(-1).isEmpty());
+        QVERIFY(model.moreMatchLines(0, 0).isEmpty());
+        // Without a palette: the plain line only.
+        model.setPalette({});
+        model.refreshNow();
+        const QVariantMap plain = model.moreMatchLines(0).value(0).toMap();
+        QCOMPARE(plain.value(u"excerpt"_s).toString(), u"farba do kuchni"_s);
+        QCOMPARE(plain.value(u"html"_s).toString(), QString());
     }
 
     // A note's excerpt rendered as the note renders it (SearchResultModel's excerptHtml, for the

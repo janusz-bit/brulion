@@ -9,6 +9,8 @@ import Brulion
 //   BListItem { iconName: "file-text"; text: page.title; subtitle: page.folder
 //               trailing: BKbd { sequence: "Ctrl+1" } }
 //
+// iconName "theme:light" / "theme:dark" / "theme:system": a miniature of the page in that theme
+//              (BThemePreview) in the icon's place — the command palette's theme commands
 // iconEmoji:   an emoji in the icon's place instead of iconName (a page's icon, docs/UI.md "Page
 //              icon and cover"; plain text)
 // text:        the title (also the accessible name)
@@ -92,10 +94,26 @@ T.ItemDelegate {
         BIcon {
             id: icon
             y: Math.round(parent.height / 2) - Math.round(height / 2)
-            name: control.iconEmoji !== "" ? "" : control.iconName
-            collapseWhenEmpty: control.iconEmoji === ""
+            readonly property string themePreview: Js.startsWith(control.iconName, "theme:")
+                                                   ? Js.sliceFrom(control.iconName, 6) : ""
+            name: control.iconEmoji !== "" || themePreview !== "" ? "" : control.iconName
+            collapseWhenEmpty: control.iconEmoji === "" && themePreview === ""
             size: Theme.iconSize
             color: control.iconColor
+            // The theme a command gives, as a miniature of the page (made only for those rows).
+            Loader {
+                x: Math.round(parent.width / 2) - Math.round(width / 2)
+                y: Math.round(parent.height / 2) - Math.round(height / 2)
+                active: icon.themePreview !== ""
+                sourceComponent: BThemePreview {
+                    objectName: "listItemThemePreview"
+                    width: Theme.iconSize + 6
+                    height: Theme.iconSize - 2
+                    radius: 3
+                    detail: false
+                    mode: icon.themePreview
+                }
+            }
             // A page's emoji (made only where there is one).
             Loader {
                 x: Math.round(parent.width / 2) - Math.round(width / 2)

@@ -8,9 +8,9 @@ import Brulion
 // block's first line: amber a reminder or alarm, crimson an overdue task, violet an agent's change,
 // blue a sync conflict — the most urgent of the block's states (BlockListModel's marginTicks); the
 // desktop shows its meta label beside it ("17:30", "−1 d"; words in the interface font, only the
-// number in mono; Label size, 12 px: a label that carries state is never smaller, DESIGN.md "The
-// Label Rule"). The edited block shows the coral dot ringed in the page's colour instead, named
-// by a tooltip ("Editing this block"). A click on the tick (its label on the desktop) opens what it
+// number in mono; 13 px, a step over Label size — a label that carries state is never smaller than
+// it, DESIGN.md "The State Label Rule", and at 12 px round 4's judges still read it as small). The
+// edited block shows the coral dot ringed in the page's colour instead, named by a tooltip ("Editing this block"). A click on the tick (its label on the desktop) opens what it
 // marks (BlockEditor.openMarginTick: the due date's menu, the reminder's dialog); the dot has a
 // quiet "editing" label beside it on the desktop where no tick's label stands; on touch a long
 // press names it — every state of the block, as its accessible name does —, on the desktop the
@@ -85,7 +85,7 @@ Item {
                                       : margin.numberAt < 0 ? margin.label : ""
             textFormat: Text.PlainText
             font.family: Theme.fontUi
-            font.pixelSize: Theme.textSm
+            font.pixelSize: Theme.textMargin
             font.weight: Theme.weightMedium
             color: margin.labelColor
         }
@@ -94,7 +94,7 @@ Item {
             text: margin.numberAt >= 0 ? Js.sliceFrom(margin.label, margin.numberAt) : ""
             textFormat: Text.PlainText
             font.family: Theme.fontMono
-            font.pixelSize: Theme.textSm
+            font.pixelSize: Theme.textMargin
             color: margin.labelColor
         }
     }
@@ -126,7 +126,7 @@ Item {
         textFormat: Text.PlainText
         text: qsTr("editing")
         font.family: Theme.fontUi
-        font.pixelSize: Theme.textSm
+        font.pixelSize: Theme.textMargin
         font.weight: Theme.weightMedium
         color: Theme.fgMuted
         Accessible.ignored: true

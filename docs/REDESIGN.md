@@ -49,7 +49,10 @@ the detailed mockups of the key screens (`design/remake/detail/`).
 * **Inspector** (300 px, Layer 2; `Ctrl+\` as today's side panel): a segmented control
   **Konspekt · Linki · Dzień · Graf** replacing the side panel's stacked sections; the choice is
   kept per view kind (the journal opens on Dzień, a page on Konspekt). Dzień: the week strip, Zaległe, Dziś, Jutro and later days,
-  the next alarm, the actions "Przypomnienie" and "Zadanie".
+  the next alarm, the actions "Przypomnienie" and "Zadanie". (As built, an accordion of sections:
+  a page reached by following a link opens it on Backlinks, Outline and Local graph folded — UX
+  benchmark round 4, `link-backlinks`: the three open "pack a narrow column"; the graph's names at
+  Label size.)
 * **Status bar** (26 px, Layer 0, meta type): the sync dot and words · the next alarm and its
   countdown (amber) · the running agent (violet) — each a button to its place — · right: the view's
   position and counts, the palette's key caps.
@@ -139,8 +142,10 @@ critique.md`, its P-tags).
   chips and tags drawn, not raw `📅 2026-10-16`, P3), the kind's icon, the matched words
   highlighted, the folder in meta; "Szukaj w znaczeniu" as a toggle in the field; replace in the
   ⋯ with its name (P2 unnamed icons). A table row reads as its cells, never pipes and formulas;
-  "+3 more in this note" under a note with more lines found; a result opens at its line with the
-  words marked by the find bar, not the block selected (UX benchmark round 1, gap 12).
+  "+3 more in this note" under a note with more lines found, a button that unfolds those lines
+  under it, each opening the note there (round 4: it was dim and led nowhere); a result opens at
+  its line with the words marked by the find bar, not the block selected (UX benchmark round 1,
+  gap 12).
 * **Palette** (Ctrl K) and **switcher** (Ctrl O): floating over a deeper scrim (the page
   falls below 1.5:1), results grouped Strony · Bloki · Polecenia with key caps, the footer with
   the keys. Phone: full-screen, the field at the bottom above the keyboard. Commands are found by

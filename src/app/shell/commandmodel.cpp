@@ -570,13 +570,15 @@ static QList<Command> buildCommands(const AppController *app)
             {u"theme.toggle"_s,
              dark ? CommandModel::tr("Switch to light theme") : CommandModel::tr("Switch to dark theme"),
              CommandModel::tr("Appearance"),
-             dark ? u"sun"_s : u"moon"_s,
+             // The theme it gives as a miniature of the page (BListItem's "theme:" icons, DESIGN.md
+             // "Theme cards"), as Settings' cards show it.
+             dark ? u"theme:light"_s : u"theme:dark"_s,
              {},
              true},
             {u"theme.system"_s,
              CommandModel::tr("Follow the system theme"),
              CommandModel::tr("Light or dark as the system is set"),
-             u"sun-moon"_s,
+             u"theme:system"_s,
              {},
              app->settings()->themeMode() != u"system"},
             {u"settings.appearance"_s,

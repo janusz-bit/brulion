@@ -51,6 +51,7 @@
 #include <QBuffer>
 #include <QClipboard>
 #include <QColor>
+#include <QFont>
 #include <QCoreApplication>
 #include <QCursor>
 #include <QDir>
@@ -2127,6 +2128,17 @@ void checkRowsAndMenus(QQuickWindow *window, AppController *app, const Check &ch
               "on a phone ☰ is on the top bar and the bottom navigation has views only");
         check(findNamed(u"bottomNav_search"_s) != nullptr && findNamed(u"topBarSearch"_s) == nullptr,
               "Search is on the bottom navigation, not again on the top bar");
+        // The names at Label size or more, none in faint ink (UX benchmark round 4, `phone`:
+        // "10–11 px, low contrast").
+        if (QQuickItem *searchTab = findNamed(u"bottomNav_search"_s)) {
+            QQuickItem *name = findShownNamed(searchTab, u"bottomNavName"_s);
+            QObject *themeObject = qmlEngine(window->contentItem())->singletonInstance<QObject *>("Brulion", "Theme");
+            const int labelSize = themeObject ? themeObject->property("textSm").toInt() : 13;
+            const QColor faint = themeObject ? themeObject->property("fgFaint").value<QColor>() : QColor();
+            check(name && name->property("font").value<QFont>().pixelSize() >= labelSize
+                          && name->property("color").value<QColor>() != faint,
+                  "the bottom bar's names are at Label size, not in faint ink");
+        }
         if (QQuickItem *topBar = findType("ShellTopBar")) {
             const bool expected = app->canGoBack() && !app->isAndroid();
             check(topBar->property("backShown").toBool() == expected && (findNamed(u"topBarBack"_s) != nullptr) == expected,
@@ -2879,6 +2891,29 @@ void checkFolders(QQuickWindow *window, AppController *app, const Check &check)
                      && f->property("selectedText").toString() == u"Remont mieszkania";
           }),
           "the page header's title edit starts with the title selected");
+    // The selection reads as one, not as an error: no coral, its ink ≥ 4.5:1 on it (DESIGN.md
+    // "Inline title"; UX benchmark round 4: solid coral "looks like an error state").
+    if (const QQuickItem *f = window->activeFocusItem()) {
+        QObject *themeObject = qmlEngine(window->contentItem())->singletonInstance<QObject *>("Brulion", "Theme");
+        // (Translucent: drawn over the page, so blended over its ground here.)
+        const QColor tint = f->property("selectionColor").value<QColor>();
+        const QColor ground = themeObject ? themeObject->property("bg").value<QColor>() : QColor(Qt::black);
+        const double alpha = tint.alphaF();
+        const QColor selection = QColor::fromRgbF(float(ground.redF() + (tint.redF() - ground.redF()) * alpha),
+                                                  float(ground.greenF() + (tint.greenF() - ground.greenF()) * alpha),
+                                                  float(ground.blueF() + (tint.blueF() - ground.blueF()) * alpha));
+        const QColor ink = f->property("selectedTextColor").value<QColor>();
+        const QColor coral = themeObject ? themeObject->property("accentSolid").value<QColor>() : QColor();
+        const auto luminance = [](const QColor &c) {
+            const auto channel = [](double v) { return v <= 0.03928 ? v / 12.92 : std::pow((v + 0.055) / 1.055, 2.4); };
+            return 0.2126 * channel(c.redF()) + 0.7152 * channel(c.greenF()) + 0.0722 * channel(c.blueF());
+        };
+        const double a = luminance(selection), b = luminance(ink);
+        const double ratio = (std::max(a, b) + 0.05) / (std::min(a, b) + 0.05);
+        check(tint != coral && ratio >= 4.5,
+              qPrintable(u"the selected title is not coral and its ink reads on it: %1 on %2, %3:1"_s
+                                 .arg(ink.name(), selection.name()).arg(ratio, 0, 'f', 1)));
+    }
     typeChars(window, u"TCP/IP"_s);
     sendKey(window, Qt::Key_Return);
     // (Every page view has its dialog: the one that opened.)
@@ -3030,6 +3065,23 @@ void checkLinkParts(QQuickWindow *window, AppController *app, const Check &check
         tapOrClick(window, linkPoint(text, u"page:Projekty%2FRemont"_s), touch);
     check(text && routeIs(u"page"_s, u"Projekty/Remont mieszkania.md"_s),
           "a click or tap on “Remont mieszkania” opens the page");
+    // A page reached by a link ("From …"): its context panel opens on Backlinks, Outline and Local
+    // graph folded under it (UX benchmark round 4, `link-backlinks`: "a dense narrow column").
+    if (!touch && app->sidePanelAllowed()) {
+        app->navigate({{u"view"_s, u"page"_s}, {u"path"_s, u"Projekty/Remont mieszkania.md"_s}, {u"from"_s, path}});
+        app->setSidePanelVisible(true);
+        const auto sectionOpen = [window](const QString &name) {
+            QQuickItem *section = findShownNamed(window->contentItem(), name);
+            return section ? (section->property("expanded").toBool() ? 1 : 0) : -1;
+        };
+        check(waitFor([&] {
+                  return sectionOpen(u"sectionBacklinks"_s) == 1 && sectionOpen(u"sectionOutline"_s) == 0
+                         && sectionOpen(u"sectionGraph"_s) == 0;
+              }),
+              "after following a link the context panel shows Backlinks open, Outline and Local graph folded");
+        app->setSidePanelVisible(false);
+        app->back();
+    }
     app->back();
     text = open();
     // The part's menu.
@@ -5859,14 +5911,21 @@ void checkFindAndReplace(QQuickWindow *window, AppController *app, const Check &
             tapOrClick(window, pointIn(item), touch);
     };
     QMetaObject::invokeMethod(controller, "toggleFold", Q_ARG(int, 0)); // the second block hidden
-    // The folded block says what it hides: "· 1" after its text (the UX benchmark's round 3).
-    // (Right after the short text "pierwszy żółw", not at the far end of its line.)
+    // The folded block says what it hides: a "1 hidden" pill after its text (the UX benchmark's
+    // rounds 3 and 4), at Label size or more. (Right after the short text "pierwszy żółw", not at
+    // the far end of its line.)
+    const QString oneHidden = QCoreApplication::translate("BlockDelegate", "%n hidden", "", 1);
+    QObject *themeObject = qmlEngine(window->contentItem())->singletonInstance<QObject *>("Brulion", "Theme");
+    const auto themeInt = [themeObject](const char *name) { return themeObject ? themeObject->property(name).toInt() : 0; };
     check(waitFor([&] {
               QQuickItem *count = named(u"foldCount"_s);
-              return count && count->property("text").toString() == u"· 1"_s
+              QQuickItem *pill = named(u"foldCountPill"_s);
+              return count && pill && count->property("text").toString() == oneHidden
+                     && count->property("font").value<QFont>().pixelSize() >= themeInt("textSm")
+                     && pill->width() > count->width()
                      && count->mapToScene(QPointF(0, 0)).x() < editor->mapToScene(QPointF(editor->width() * 0.6, 0)).x();
           }),
-          "the folded block counts what it hides right after its text: · 1");
+          qPrintable(u"the folded block counts what it hides in a pill right after its text: "_s + oneHidden));
 
     // Ctrl+F opens the bar, the query goes to the nearest match; focus stays in the field.
     shortcut(Qt::Key_F);
@@ -11998,8 +12057,8 @@ void checkAppearance(QQmlApplicationEngine *engine, QQuickWindow *window, AppCon
         const auto rowsShaped = [&](bool compact, bool roomy, QString *problem) {
             // (The dark theme — the default — hides the light background's row, the light one the
             // dark background's.)
-            QList<std::pair<QString, int>> expected{{u"themeModeSetting"_s, compact ? 1 : 0},
-                                                    {u"fontScaleSetting"_s, compact ? 1 : 0}};
+            // (Theme is no row's control: its preview cards stand under its title, checked below.)
+            QList<std::pair<QString, int>> expected{{u"fontScaleSetting"_s, compact ? 1 : 0}};
             if (settings->themeMode() != u"dark")
                 expected.append({u"lightSurfaceSetting"_s, compact && !roomy ? -1 : 0});
             // (Three backgrounds: under its text on a phone.)
@@ -12017,7 +12076,7 @@ void checkAppearance(QQmlApplicationEngine *engine, QQuickWindow *window, AppCon
         const bool shaped = waitFor([&] { return rowsShaped(compact, true, &problem); });
         if (!shaped)
             std::fprintf(stderr, "selftest: settings rows: %s\n", qPrintable(problem));
-        check(shaped, compact ? "phone settings: the light background beside its text; the dark background, Motyw and Rozmiar tekstu under it, filled"
+        check(shaped, compact ? "phone settings: the light background beside its text; the dark background and Rozmiar tekstu under it, filled"
                               : "settings rows: every control beside its text, at the row's right edge");
         if (compact) {
             const QSize phone = window->size();
@@ -12036,18 +12095,14 @@ void checkAppearance(QQmlApplicationEngine *engine, QQuickWindow *window, AppCon
             const QSize wide = window->size();
             window->resize(960, wide.height());
             const auto squeezedShaped = [&] {
-                for (const QString &name : {u"themeModeSetting"_s, u"fontScaleSetting"_s}) {
-                    problem = shapeProblem(name, 1);
-                    if (!problem.isEmpty())
-                        return false;
-                }
-                return true;
+                problem = shapeProblem(u"fontScaleSetting"_s, 1);
+                return problem.isEmpty();
             };
             const bool stackedInPane = waitFor([&] { return window->width() == 960 && squeezedShaped(); });
             if (!stackedInPane)
                 std::fprintf(stderr, "selftest: settings rows in a narrow pane: %s\n", qPrintable(problem));
-            check(stackedInPane, "a narrow settings pane (960 px, the page panel open): Motyw and Rozmiar tekstu under "
-                                 "their text, filled");
+            check(stackedInPane, "a narrow settings pane (960 px, the page panel open): Rozmiar tekstu under its text, "
+                                 "filled");
             window->resize(wide);
             const bool besideAgain =
                     waitFor([&] { return window->size() == wide && rowsShaped(false, true, &problem); });
@@ -12056,6 +12111,57 @@ void checkAppearance(QQmlApplicationEngine *engine, QQuickWindow *window, AppCon
             check(besideAgain, "wide again: every control beside its text");
             settle(200);
         }
+    }
+
+    // The theme as three preview cards under its title (DESIGN.md "Theme cards", UX benchmark round
+    // 4): all three shown side by side in the row's width, none cut, 44 px on touch; the chosen one
+    // checked; a click on another takes it at once, the arrows move the choice.
+    {
+        const QString before = settings->themeMode();
+        const QStringList modes{u"system"_s, u"light"_s, u"dark"_s};
+        QString problem;
+        const auto cardsShaped = [&] {
+            QQuickItem *group = shownNamed(window->contentItem(), u"themeModeSetting"_s);
+            if (!group)
+                return (problem = u"no theme cards"_s), false;
+            const QRectF g = group->mapRectToScene(QRectF(0, 0, group->width(), group->height()));
+            qreal lastRight = -1, top = -1;
+            for (const QString &mode : modes) {
+                QQuickItem *card = shownNamed(group, u"themeCard_"_s + mode);
+                if (!card)
+                    return (problem = mode + u": not shown"_s), false;
+                const QRectF c = card->mapRectToScene(QRectF(0, 0, card->width(), card->height()));
+                if (c.left() < lastRight || (top >= 0 && qAbs(c.top() - top) > 1) || c.right() > g.right() + 1
+                    || c.width() < 80 || (touch && c.height() < 44))
+                    return (problem = mode + u": not in one row in the group's width"_s), false;
+                if (card->property("chosen").toBool() != (mode == settings->themeMode()))
+                    return (problem = mode + u": chosen is not the setting"_s), false;
+                for (QQuickItem *part : uidriver::allItems(card))
+                    if (part->property("truncated").toBool())
+                        return (problem = mode + u": a cut name"_s), false;
+                lastRight = c.right();
+                top = c.top();
+            }
+            return true;
+        };
+        const bool shaped = waitFor(cardsShaped);
+        if (!shaped)
+            std::fprintf(stderr, "selftest: theme cards: %s\n", qPrintable(problem));
+        check(shaped, "Motyw: three preview cards in one row, the chosen one checked, no name cut");
+        const QString other = before == u"light"_s ? u"dark"_s : u"light"_s;
+        check(activate(shownItem(u"themeCard_"_s + other)) && waitFor([&] { return settings->themeMode() == other; }),
+              "a click on a theme card takes that theme at once");
+        check(waitFor(cardsShaped), "the clicked card is the chosen one");
+        if (!touch) {
+            QQuickItem *chosen = shownItem(u"themeCard_"_s + other);
+            if (chosen)
+                chosen->forceActiveFocus(Qt::TabFocusReason);
+            sendKey(window, other == u"light"_s ? Qt::Key_Left : Qt::Key_Right);
+            const QString next = other == u"light"_s ? u"system"_s : u"dark"_s;
+            check(waitFor([&] { return settings->themeMode() == next; }), "an arrow key moves the theme to the next card");
+        }
+        settings->setThemeMode(before);
+        waitFor([&] { return settings->themeMode() == before; });
     }
 
     check(activate(shownItem(u"accentSwatch_green"_s)), "the appearance settings show the accent swatches");
@@ -13790,6 +13896,12 @@ void checkPaletteFindsAndCreates(QQuickWindow *window, AppController *app, QObje
           qPrintable(u"“theme” finds “Switch to light theme” first, selected: "_s + rowTexts().join(u" | "_s)));
     check(!rowTexts().contains(CommandModel::tr("Start or stop task timer")), "and no task timer among weak guesses");
     check(rowTexts().contains(CommandModel::tr("Appearance settings")), "Appearance settings is found by “theme” too");
+    // Its icon is the light page's miniature, as Settings' theme cards (DESIGN.md "Theme cards").
+    check(waitFor([&] {
+              QQuickItem *mini = findShownNamed(window->contentItem(), u"listItemThemePreview"_s);
+              return mini && mini->property("mode").toString() == u"light" && mini->width() >= 16;
+          }),
+          "“Switch to light theme” shows the light page's miniature as its icon");
     sendKey(window, Qt::Key_Return);
     check(waitFor([&] { return settings->themeMode() == u"light" && !palette->property("visible").toBool(); }),
           "Enter on it switches to the light theme");

@@ -663,13 +663,13 @@ Item {
                     accessibleName: qsTr("Page title")
                     errorText: header.titleError
                     // The title edited where it stands (DESIGN.md "Inline title"): no boxed field
-                    // — a 2-px focus underline —, and the text selected to type over in solid
-                    // coral with on-coral ink ("Untitled" of a page just made: docs/UX-BENCHMARK.md
-                    // "Round 2", the judges read the translucent selection as dark red on black).
+                    // — a 2-px focus underline —, and the text selected to type over in the focus
+                    // blue's tint under ink, a selection that reads as one (round 2: the translucent
+                    // coral was "dark red on black"; round 4: solid coral "looks like an error").
                     leftPadding: 0
                     rightPadding: 0
-                    selectionColor: Theme.accentSolid
-                    selectedTextColor: Theme.fgOnAccent
+                    selectionColor: Theme.titleSelection
+                    selectedTextColor: Theme.fg
                     background: Item {
                         implicitHeight: titleField.fieldHeight
                         Rectangle {
