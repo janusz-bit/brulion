@@ -4920,6 +4920,11 @@
         <translation>Änderung einblenden</translation>
     </message>
     <message>
+        <location filename="../src/app/qml/views/ChatActivity.qml" line="77"/>
+        <source>Writing the answer…</source>
+        <translation>Schreibt die Antwort…</translation>
+    </message>
+    <message>
         <source>Waiting for you</source>
         <translation>Wartet auf dich</translation>
     </message>

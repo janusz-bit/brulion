@@ -35,6 +35,9 @@ Rectangle {
     property bool working: false
     property string status
     property bool animate: true
+    /// The answer is being written (ChatView's live text): said in the header when the turn says
+    /// nothing else — UX benchmark round 5: "three green checks under 'Working'" told nothing of now.
+    property bool writing: false
     /// The turn waits for the user's answer (an approval card): the step being done is marked
     /// waiting — a neutral hourglass and "waiting for you", not the coral ring that read as failed
     /// (UX benchmark round 4).
@@ -70,7 +73,8 @@ Rectangle {
     /// its list open.
     readonly property bool planShown: card.plan.length > 0 && ((!card.finished && (card.working || !card.folded)) || card.listOpen)
     /// The header of a running turn, and what it does ("" nothing to add to the calls).
-    readonly property string statusShown: card.working && card.status !== "" && !card.isCallTitle(card.status) ? card.status : ""
+    readonly property string statusShown: card.working && card.status !== "" && !card.isCallTitle(card.status) ? card.status
+                                          : card.working && card.writing ? qsTr("Writing the answer…") : ""
     /// A turn that ended, closed: one quiet line, no card.
     readonly property bool flat: card.finished && !card.listOpen
 

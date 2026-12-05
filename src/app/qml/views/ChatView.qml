@@ -2643,6 +2643,7 @@ FocusScope {
                                 // (No spinner's frames while the words come: they show it, and the
                                 // model on the device needs the processor.)
                                 animate: !live.writing
+                                writing: live.writing
                                 tools: root.busyHere && !root.queuedHere ? root.turn.tools : root.noVars
                                 plan: root.busyHere && !root.queuedHere ? root.turn.plan : root.noVars
                                 waiting: root.asking

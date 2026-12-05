@@ -9108,6 +9108,12 @@ void checkChangesPanelOneFile(QQuickWindow *window, const Check &check, const QS
                           && primary->property("variant").toString() == u"primary"_s
                           && !shownNamed(panel, u"gitUncommittedNote"_s),
                   "a turn with changes: Commit… is the coral action");
+            // (While a turn runs Stop is the coral action: Commit… secondary — UX benchmark round 5.)
+            panel->setProperty("turnRunning", true);
+            check(primary && primary->property("variant").toString() == u"secondary"_s,
+                  "while a turn runs Commit… is secondary");
+            panel->setProperty("turnRunning", false);
+            check(primary && primary->property("variant").toString() == u"primary"_s, "the turn ended: coral again");
         }
         uidriver::callQml(panel, "dismissDiff");
         check(panel->property("selectedPath").toString().isEmpty(), "back to the list");
@@ -9400,6 +9406,17 @@ void checkPlanWaiting(QQuickWindow *window, const Check &check)
     check(waitFor([&] { return all(u"chatPlanWaiting"_s).isEmpty(); }) && all(u"chatPlanMark"_s).value(1)
                   && all(u"chatPlanMark"_s).value(1)->property("name").toString() == u"circle"_s,
           "answered, the step is in progress again (its ring)");
+    // The answer being written, the turn saying nothing else: the header says so (UX benchmark round
+    // 5: "three green checks under 'Working'" told nothing of now).
+    card->setProperty("status", QString());
+    card->setProperty("writing", true);
+    check(waitFor([&] {
+              const QList<QQuickItem *> status = all(u"chatWorkingStatus"_s);
+              return status.size() == 1
+                     && status.at(0)->property("text").toString()
+                                == QCoreApplication::translate("ChatActivity", "Writing the answer…");
+          }),
+          "the answer being written: “Writing the answer…” in the header");
 }
 
 /// A thread's row while its turn asks for an approval (CodeThreadRow; UX benchmark round 4: the coral

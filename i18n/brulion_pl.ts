@@ -4961,6 +4961,11 @@
         <translation>Pokaż zmianę</translation>
     </message>
     <message>
+        <location filename="../src/app/qml/views/ChatActivity.qml" line="77"/>
+        <source>Writing the answer…</source>
+        <translation>Pisze odpowiedź…</translation>
+    </message>
+    <message>
         <source>Waiting for you</source>
         <translation>Czeka na Ciebie</translation>
     </message>
