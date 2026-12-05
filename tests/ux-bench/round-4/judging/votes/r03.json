@@ -1,0 +1,21 @@
+[
+  {
+    "scenario": "phone",
+    "scores": {
+      "A": {"hierarchy": 5, "consistency": 5, "clarity": 4, "navigation": 4, "efficiency": 6, "feedback": 3, "accessibility": 5, "aesthetics": 5, "onboarding": null, "mobile": 5},
+      "B": {"hierarchy": 8, "consistency": 8, "clarity": 8, "navigation": 9, "efficiency": 8, "feedback": 8, "accessibility": 6, "aesthetics": 8, "onboarding": null, "mobile": 8},
+      "C": {"hierarchy": 6, "consistency": 5, "clarity": 6, "navigation": 5, "efficiency": 6, "feedback": 5, "accessibility": 4, "aesthetics": 6, "onboarding": null, "mobile": 4}
+    },
+    "reasons": {
+      "A": "The floating pill bottom bar and the large note titles are thumb-friendly, but the note shows raw markup: the cost table's Total column reads '=[Price]*[Qty]' and the block id '^budget1' sits in the text, with the typed sentence appended after it (04). The title 'Home renovation' appears twice, nothing marks where the user is, and the search screen (05) shows two 'paint' fields over a blurred backdrop with no visible results, only 'Enter to create'.",
+      "B": "A complete phone flow: breadcrumbs 'Projects > Home renovation' with a back arrow, a rendered table with computed totals, an editing toolbar above a persistent four-tab bottom bar, and a search page (05) with scope chips, a result count and highlighted matches. Weak points are the dense drawer, which has an icon rail with 13px labels beside a page list (02), small grey bottom-bar labels, and secondary text whose contrast is marginal.",
+      "C": "The chat thread itself reads cleanly and the composer sits at the bottom with a clear blue send button (04). It still feels like a desktop squeezed onto a phone: the header has four tiny icons (about 20px), timestamps and action icons are tiny and low-contrast, there is no bottom navigation, picking a thread left the full-width sidebar open so an extra toggle tap was needed, and the composer changes shape between screens 01, 03 and 04."
+    },
+    "best": "B",
+    "worst_problems": [
+      {"app": "A", "screen": "phone-A-05.png", "problem": "Search after typing 'paint' shows a blurred, empty overlay with two input fields (top and bottom) and only 'Enter to create'. No matches are listed even though the note contains 'Paint'.", "fix": "Use a single search field and list the matching notes and blocks right away, with the query highlighted and a count. Make 'create note' a secondary row under the results."},
+      {"app": "A", "screen": "phone-A-04.png", "problem": "Raw markup is shown in the rendered note: the formulas '=[Price]*[Qty]' instead of totals, and '^budget1' as visible text with the new sentence appended after the block id. The title is also duplicated (page title and H1).", "fix": "Render computed table cells and hide block ids outside the edited block. Insert typed text before a trailing block id, and collapse the H1 that repeats the page title."},
+      {"app": "C", "screen": "phone-C-02.png", "problem": "Choosing a thread does not close the full-width sidebar, so the user needs an extra tap. The footer and header icons are tiny (about 20px) with no labels, well below 44px touch targets.", "fix": "Close the drawer automatically when a thread is picked on narrow screens. Enlarge the header and footer icons to 44px targets or move the main actions into a bottom bar."}
+    ]
+  }
+]

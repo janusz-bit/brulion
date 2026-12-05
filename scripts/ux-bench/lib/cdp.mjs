@@ -221,8 +221,13 @@ export class Page {
       y = b.y + (offset?.y ?? b.h / 2);
     }
     if (this.touch) {
-      // A tap as the touch screen's gesture recogniser makes it: touch events, then the click.
-      await this.cdp.send('Input.synthesizeTapGesture', { x, y, duration: 60, tapCount: 1, gestureSourceType: 'touch' });
+      // A tap as a touch screen sends it: a finger down and up (the browser then fires pointer and
+      // touch events and the compatibility mouse events and click). Not Input.synthesizeTapGesture:
+      // in the headless shell its tap fires pointer and touch events but no click, so a button that
+      // acts on click did nothing (T3 Code's phone sidebar in rounds 1–3; round 4's fix).
+      await this.cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y }] });
+      await sleep(60);
+      await this.cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
     } else {
       await this.cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y, modifiers });
       for (let i = 1; i <= clickCount; ++i) {

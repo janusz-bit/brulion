@@ -309,13 +309,14 @@ S.settings = (sc) => withApp(sc, {}, async (app, rec) => {
   u.key('Ctrl+,');
   app.waitRoute('settings');
   u.shot('settings');
-  // Since round 4 Settings open on Appearance (the section shown last, at first Appearance).
+  // Since round 4 Settings open on Appearance (the section shown last, at first Appearance): no
+  // click, and no second shot of the same screen (round 4's first run shot it twice).
   if (app.find({ text: 'Text size' }).some((i) => i.onScreen)) {
     rec.note('Settings open on Appearance: no click needed');
   } else {
     u.click('Appearance', { text: 'Appearance', exact: true });
+    u.shot('appearance');
   }
-  u.shot('appearance');
   u.click('Text size: Large', { text: 'Large', exact: true });
   u.shot('larger');
 });

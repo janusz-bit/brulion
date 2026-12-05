@@ -1,0 +1,124 @@
+[
+  {
+    "scenario": "agent-approve",
+    "scores": {
+      "A": {"hierarchy": 5, "consistency": 7, "clarity": 6, "navigation": 7, "efficiency": 8, "feedback": 6, "accessibility": 3, "aesthetics": 7, "onboarding": null, "mobile": null},
+      "B": {"hierarchy": 9, "consistency": 8, "clarity": 8, "navigation": 8, "efficiency": 9, "feedback": 8, "accessibility": 8, "aesthetics": 8, "onboarding": null, "mobile": null}
+    },
+    "reasons": {
+      "A": "The pending command shows in the thread with an orange 'Waiting for approval' and an 'Approval' badge in the sidebar, so the state is findable. But the decision itself is three small text links ('Decline · Approve · More') in about 11 px type on one line under the command (01.png), the same weight as surrounding log text, with tiny click targets and no keyboard hint. The open right-hand popover also takes up room without helping.",
+      "B": "The request is a framed card titled 'Bench Agent wants to run a command', with the command in a code box and three real buttons. The primary 'Allow once' is filled, and each button shows a number key (1/2/3) and a visible focus outline (01.png). The diff panel beside it shows what the agent changed before the user approves. The weakest part is a busy screen: the plan, the card, the diff and the footer all compete a little."
+    },
+    "best": "B",
+    "worst_problems": [
+      {"app": "A", "screen": "agent-approve-A-01.png", "problem": "Approve/Decline are tiny inline text links in muted small type, hard to spot and to hit, with no keyboard cue for the single most important decision on the screen.", "fix": "Render the request as a card with real buttons (primary 'Approve once', secondary 'Decline'), at least 32 px tall, each with its shortcut shown."},
+      {"app": "A", "screen": "agent-approve-A-01.png", "problem": "A context popover (nixos / main / Publish repository) stays open over the right side while approval is pending, which adds noise.", "fix": "Close transient popovers when the agent asks for approval, or dock that info in a collapsible panel."},
+      {"app": "B", "screen": "agent-approve-B-01.png", "problem": "The approval card sits mid-column under a dense plan list and next to a full diff panel. The eye has to hunt between three panes.", "fix": "Pin the approval card just above the composer (where the user's focus is) and collapse the plan list while a request is pending."}
+    ]
+  },
+  {
+    "scenario": "search",
+    "scores": {
+      "A": {"hierarchy": 5, "consistency": 6, "clarity": 4, "navigation": 7, "efficiency": 8, "feedback": 5, "accessibility": 5, "aesthetics": 5, "onboarding": null, "mobile": null},
+      "B": {"hierarchy": 8, "consistency": 8, "clarity": 8, "navigation": 8, "efficiency": 9, "feedback": 9, "accessibility": 7, "aesthetics": 8, "onboarding": null, "mobile": null}
+    },
+    "reasons": {
+      "A": "Results are grouped by file with match counts and highlighted terms in a sidebar list (01). But the snippets are raw Markdown ('- [ ] Go through [[Home renovation]]', '| Paint (gallon) | 45 | 6 | =[Price]*[Qty] |'). The opened note (02.png) shows a table of unevaluated '=[Price]*[Qty]' formulas, a duplicated 'Home renovation' heading, and no highlight of or jump to the match.",
+      "B": "A centred search page with filter chips (All/Pages/Journals/Attachments), '4 results', and rendered snippets that show dates and highlighted terms (01.png). Opening a result jumps to the match: a find bar reads '1 of 4', the term is highlighted in the table and calc block, and the formulas show computed totals. The only weak spot is the plain one-line snippets with '+3 more in this note'."
+    },
+    "best": "B",
+    "worst_problems": [
+      {"app": "A", "screen": "search-A-01.png", "problem": "Search snippets show raw Markdown syntax (checkbox brackets, wiki-link brackets, table pipes, formula source) instead of the rendered text.", "fix": "Render snippets through the inline renderer: checkbox icon, link text, table cells joined with separators, computed values."},
+      {"app": "A", "screen": "search-A-02.png", "problem": "The opened note does not scroll to or highlight the match, and the table cells show '=[Price]*[Qty]' source instead of totals.", "fix": "Open the note at the clicked match with the term highlighted and next/previous controls, and evaluate formulas in the rendered table."},
+      {"app": "B", "screen": "search-B-01.png", "problem": "Grouped notes collapse further matches into '+3 more in this note' with no way to see them in the list.", "fix": "Make '+3 more' expand inline so each match can be opened directly."}
+    ]
+  },
+  {
+    "scenario": "tasks",
+    "scores": {
+      "A": {"hierarchy": 8, "consistency": 8, "clarity": 7, "navigation": 8, "efficiency": 9, "feedback": 8, "accessibility": 6, "aesthetics": 8, "onboarding": null, "mobile": null},
+      "B": {"hierarchy": 4, "consistency": 5, "clarity": 2, "navigation": 4, "efficiency": 1, "feedback": 1, "accessibility": 5, "aesthetics": 4, "onboarding": null, "mobile": null}
+    },
+    "reasons": {
+      "A": "Two rail clicks reach a dedicated Tasks view grouped by Tomorrow / This week / Later. It has date, priority and source-page chips, a quick-add field, filters ('18 open'), then a month calendar with a Today panel, Month/Week/Agenda switches and today circled. The weak points are tiny metadata chips and calendar entries cut to 'Buy fresh bas…' or 'Return the bo…' (02.png). The side panel's 'Nothing planned' for a day that has a task in the journal is confusing.",
+      "B": "There is no task view or calendar. The user must know a query syntax ('task-todo:'), and the attempt left the field reading 'task-todo:path:' with '14 results' next to 'No matches found.' (01.png), which contradicts itself. The main pane still shows an unrelated journal. The task could not be done."
+    },
+    "best": "A",
+    "worst_problems": [
+      {"app": "B", "screen": "tasks-B-01.png", "problem": "The search sidebar says '14 results' and 'No matches found.' at once. Enter changed the query to 'task-todo:path:', so the user cannot tell what happened.", "fix": "Never let Enter accept an operator suggestion silently. Show one consistent count, and explain an invalid or incomplete query in the empty state."},
+      {"app": "B", "screen": "tasks-B-01.png", "problem": "There is no task list with dates and no calendar, so the core of the scenario is unreachable without knowing a query syntax.", "fix": "Provide a Tasks view (open tasks grouped by due date) and a calendar view reachable from the rail."},
+      {"app": "A", "screen": "tasks-A-02.png", "problem": "Calendar chips are cut to a few characters ('Wake up fo…', 'Pick up the ba…'), and the day panel says 'Nothing planned' although today has a task.", "fix": "Let chips wrap to two lines or show full titles on hover, and list today's tasks in the side panel."}
+    ]
+  },
+  {
+    "scenario": "outline",
+    "scores": {
+      "A": {"hierarchy": 8, "consistency": 8, "clarity": 7, "navigation": 7, "efficiency": 9, "feedback": 8, "accessibility": 6, "aesthetics": 8, "onboarding": null, "mobile": null},
+      "B": {"hierarchy": 6, "consistency": 7, "clarity": 7, "navigation": 7, "efficiency": 5, "feedback": 5, "accessibility": 5, "aesthetics": 6, "onboarding": null, "mobile": null}
+    },
+    "reasons": {
+      "A": "Alt+Up moves the block directly. The edited row has an 'editing' marker in the margin, a caret and a guide line for the nesting level (03.png). The collapsed parent shows a fold arrow and a '· 2' count of hidden children. The journal stacks several days with clear serif date headings. The weak spots are small grey margin labels and a long page that pushes content around.",
+      "B": "The result is right: the sub-item is added, moved and folded with a '…' marker (04). But moving a line has no default key, so the user detours through the palette and types 'move line up'. There is no visible caret or edit-state marker in 02.png, and tiny dim bullets make the hierarchy weak."
+    },
+    "best": "A",
+    "worst_problems": [
+      {"app": "B", "screen": "outline-B-03.png", "problem": "Reordering a list item needs the command palette and a typed command because 'Move line up' has no default shortcut.", "fix": "Bind Alt+Up/Alt+Down (or Ctrl+Shift+Up/Down) to move line/block by default."},
+      {"app": "B", "screen": "outline-B-02.png", "problem": "No visible caret or active-line state after typing, and the bullets are tiny low-contrast dots, so the nesting is hard to read.", "fix": "Show the active line and caret clearly, and enlarge bullets and indent guides."},
+      {"app": "A", "screen": "outline-A-04.png", "problem": "The '· 2' collapsed-children count and the margin labels ('editing', 'tomorrow 17:30') are small and low-contrast.", "fix": "Raise them to body-secondary contrast (4.5:1) and give the collapsed count a pill."}
+    ]
+  },
+  {
+    "scenario": "phone",
+    "scores": {
+      "A": {"hierarchy": 7, "consistency": 6, "clarity": 6, "navigation": 3, "efficiency": 4, "feedback": 2, "accessibility": 4, "aesthetics": 6, "onboarding": null, "mobile": 4},
+      "B": {"hierarchy": 8, "consistency": 8, "clarity": 8, "navigation": 8, "efficiency": 7, "feedback": 8, "accessibility": 7, "aesthetics": 8, "onboarding": null, "mobile": 9},
+      "C": {"hierarchy": 6, "consistency": 5, "clarity": 4, "navigation": 5, "efficiency": 5, "feedback": 3, "accessibility": 5, "aesthetics": 5, "onboarding": null, "mobile": 5}
+    },
+    "reasons": {
+      "A": "The chat reads well and the composer sits at the bottom within thumb reach. But tapping the sidebar menu changes nothing visible: 02 and 03 are identical to 01, so no drawer, no thread list and no confirmation. The header is a squeezed desktop toolbar of 16 px icons. There is no bottom navigation, and the scenario's note editing and search are not shown.",
+      "B": "Built for a thumb. It has a floating bottom bar (Journal/Tasks/Search/Agents) and a labelled rail plus page list in the drawer. The note has breadcrumbs ('Projects > Home renovation'), a back arrow and computed tables. An editing toolbar sits above the bottom bar (04), and search has filter tabs and rendered, highlighted results (05). Weak spots are the small breadcrumb text, '^budget1' showing raw while editing, and a dense drawer with two columns."
+    },
+    "best": "B",
+    "worst_problems": [
+      {"app": "A", "screen": "phone-A-02.png", "problem": "Tapping the sidebar/menu button gives no visible response: the screen stays the same, so the user cannot reach other threads or tell the tap registered.", "fix": "Open a full-height drawer with the thread list on tap (or show a pressed state), and enlarge header targets to 44 px."},
+      {"app": "C", "screen": "phone-C-05.png", "problem": "Search shows 'paint' with 'Enter to create' over a blurred backdrop, with no visible results and a second duplicate input at the bottom, so full-text results never appear.", "fix": "Show a real results list under one search field (bottom, near the thumb), with 'create note' as a secondary row."},
+      {"app": "C", "screen": "phone-C-03.png", "problem": "Table cells show raw '=[Price]*[Qty]' source broken across lines, and the floating bottom bar covers table rows.", "fix": "Render computed values, scroll wide tables horizontally, and pad the content by the bar's height."}
+    ]
+  },
+  {
+    "scenario": "link-backlinks",
+    "scores": {
+      "A": {"hierarchy": 8, "consistency": 8, "clarity": 8, "navigation": 9, "efficiency": 9, "feedback": 8, "accessibility": 6, "aesthetics": 8, "onboarding": null, "mobile": null},
+      "B": {"hierarchy": 6, "consistency": 7, "clarity": 5, "navigation": 7, "efficiency": 8, "feedback": 7, "accessibility": 5, "aesthetics": 6, "onboarding": null, "mobile": null}
+    },
+    "reasons": {
+      "A": "The suggestion popup offers 'Recipes' plus 'Create page \"Rec\"'. Following the link shows a 'From Friday, December 4, 2026' back link and selects Recipes in the sidebar (03). Ctrl+\\ opens a Context panel with backlinks grouped by note and rendered as links, unlinked mentions, an outline and a local graph (04). The weak spots are small panel text and a crowded three-column layout.",
+      "B": "The suggestions are good: fuzzy-highlighted, with folder paths and hints for headings and blocks (01). But the backlinks pane shows raw wiki syntax ('[[Recipes#Pancakes|pancakes]]', '[[Recipes]]') in tiny text (04). The note shows the title twice with a stray raw '#' before the second (03), and there is no cue for how the user got there besides the back arrow."
+    },
+    "best": "A",
+    "worst_problems": [
+      {"app": "B", "screen": "link-backlinks-B-04.png", "problem": "Backlink entries show raw Markdown link syntax in very small text instead of rendered link text.", "fix": "Render backlink context through the inline renderer (link text, tags as chips) at body size."},
+      {"app": "B", "screen": "link-backlinks-B-03.png", "problem": "The page shows its title twice, and the second heading has a raw '# ' because the caret landed in it on open.", "fix": "Hide a first H1 that repeats the title, and do not place the caret into a heading when following a link."},
+      {"app": "A", "screen": "link-backlinks-A-04.png", "problem": "The Context panel crams backlinks, outline and graph into a narrow column of small, low-contrast text.", "fix": "Let sections collapse by default except Backlinks, and raise panel text to at least 13 px with stronger contrast."}
+    ]
+  },
+  {
+    "scenario": "palette",
+    "scores": {
+      "A": {"hierarchy": 5, "consistency": 7, "clarity": 5, "navigation": 7, "efficiency": 6, "feedback": 6, "accessibility": 5, "aesthetics": 5, "onboarding": null, "mobile": null},
+      "B": {"hierarchy": 9, "consistency": 8, "clarity": 9, "navigation": 8, "efficiency": 9, "feedback": 9, "accessibility": 7, "aesthetics": 8, "onboarding": null, "mobile": null},
+      "C": {"hierarchy": 7, "consistency": 8, "clarity": 7, "navigation": 7, "efficiency": 9, "feedback": 7, "accessibility": 5, "aesthetics": 7, "onboarding": null, "mobile": null}
+    },
+    "reasons": {
+      "A": "It works: the filter matches 'Create new note' with its shortcut. But the empty palette is a flat alphabetical list ('Add alias, Add cursor above…') with no grouping or recents (01). The note is created as 'Untitled' and needs a second typed title. The final page (04) is a bare title with no hint of what to do next.",
+      "B": "The palette opens with grouped sections (Go to / Create / Appearance), shortcuts and a footer of key hints (01). Typing 'new page Ideas' gives one result, 'New page \"Ideas\" — Create it and start writing', so naming and creating are a single step. The new page opens with an editing marker, a 'Type / for commands' placeholder and an empty Linked references state that explains how to link (03). The one weak spot is that the page dims heavily behind the palette.",
+      "C": "Grouped actions with shortcuts and a key-hint footer. 'New thread in pantry' is first, so three steps create the thread, and the new screen asks 'What should we build in pantry?' with a composer (03). Weak spots: very low-contrast secondary text, a filtered list that mixes in Settings rows, a sidebar saying 'No threads yet', and an unrelated popover left open at the top right."
+    },
+    "best": "B",
+    "worst_problems": [
+      {"app": "A", "screen": "palette-A-03.png", "problem": "Creating a note makes an 'Untitled' file first, so naming it is a separate step and an untitled note lands in the tree if the user stops there.", "fix": "Accept a name in the palette ('new note Ideas') or ask for the title inline before the file is created."},
+      {"app": "A", "screen": "palette-A-01.png", "problem": "The empty palette is a long alphabetical list with no grouping, recents or common actions first.", "fix": "Show recent and frequent commands at the top, grouped by category."},
+      {"app": "C", "screen": "palette-C-03.png", "problem": "Secondary text (hints, 'or start without a project', 'Current checkout') is very dim on black, and a context popover stays open over the new thread.", "fix": "Raise secondary text to 4.5:1 contrast and close transient popovers when a new thread opens."}
+    ]
+  }
+]

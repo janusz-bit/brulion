@@ -1,0 +1,109 @@
+[
+  {
+    "scenario": "palette",
+    "scores": {
+      "A": {"hierarchy": 6, "consistency": 7, "clarity": 5, "navigation": 7, "efficiency": 6, "feedback": 7, "accessibility": 6, "aesthetics": 6, "onboarding": null, "mobile": null},
+      "B": {"hierarchy": 8, "consistency": 8, "clarity": 7, "navigation": 7, "efficiency": 9, "feedback": 6, "accessibility": 6, "aesthetics": 8, "onboarding": null, "mobile": null},
+      "C": {"hierarchy": 8, "consistency": 8, "clarity": 8, "navigation": 9, "efficiency": 10, "feedback": 9, "accessibility": 7, "aesthetics": 8, "onboarding": null, "mobile": null}
+    },
+    "reasons": {
+      "A": "The palette opens on a long alphabetical dump of every command (Add alias, Add cursor above…) with no grouping, recents or footer hints (A1). Creating a note yields an 'Untitled' page with the title selected, so naming it costs a second typed text and Enter (A3); the result is clear in tab, breadcrumb and file tree (A4).",
+      "B": "Well-grouped palette (Actions / Settings) with shortcuts and a navigate/select/close footer (B1); three steps to a ready composer. But the backdrop is dimmed almost to black, the filtered list mixes in settings rows, and after creation the sidebar still says 'No threads yet', so it is not obvious a thread exists (B3).",
+      "C": "Curated palette with Go to / Create / Appearance groups, shortcut chips and a footer (C1); typing 'new page Ideas' offers exactly one action 'New page \"Ideas\" — Create it and start writing' (C2). Enter lands on the named page, selected in the sidebar, caret in the first block with an 'editing' marker (C3). Weakest: small dim helper text in the result page."
+    },
+    "best": "C",
+    "worst_problems": [
+      {"app": "A", "screen": "palette-A-01.png", "problem": "The empty palette lists all commands alphabetically with no grouping or recents; the common actions are buried.", "fix": "Show recent and core commands grouped (Create, Go to) before the full list, with a footer of key hints."},
+      {"app": "A", "screen": "palette-A-03.png", "problem": "'Create new note' makes an 'Untitled' note; the name the user typed in the palette is not used, so a second rename step is needed.", "fix": "Offer 'Create note \"<query>\"' when the query has extra words, naming the note in one step."},
+      {"app": "B", "screen": "palette-B-03.png", "problem": "After 'New thread' the sidebar still reads 'No threads yet', so the user cannot tell a thread was created or where it lives.", "fix": "Show the draft thread in the sidebar list, selected, as soon as it is created."}
+    ]
+  },
+  {
+    "scenario": "settings",
+    "scores": {
+      "A": {"hierarchy": 6, "consistency": 7, "clarity": 6, "navigation": 8, "efficiency": 7, "feedback": 6, "accessibility": 6, "aesthetics": 6, "onboarding": null, "mobile": null},
+      "B": {"hierarchy": 9, "consistency": 9, "clarity": 9, "navigation": 9, "efficiency": 10, "feedback": 9, "accessibility": 8, "aesthetics": 9, "onboarding": null, "mobile": null},
+      "C": {"hierarchy": 7, "consistency": 8, "clarity": 6, "navigation": 8, "efficiency": 4, "feedback": 5, "accessibility": 7, "aesthetics": 8, "onboarding": null, "mobile": null}
+    },
+    "reasons": {
+      "A": "Settings open on General with update/account/licence rows (A1); Appearance needs a click and the Font size slider sits at the very bottom, its description cut off by the dialog edge (A3). Two slider steps jump from 16 to 23 px, a coarse change with no preview beyond the number.",
+      "B": "Settings open straight on Appearance with a clear 'Text size' segmented control (Small/Normal/Large/Larger) visible without scrolling (B1); one click and the whole interface visibly grows with 'Large' selected (B2). Clean grouping, short descriptions, settings as a page with back/forward.",
+      "C": "A gear click opens General (C1); Appearance starts with themes, so the font size is far down under Typography and needs a scroll and a 12–20 px dropdown (C3). After choosing 18 px the panel jumps and the changed control is no longer on screen, so the user cannot confirm the value (C4)."
+    },
+    "best": "B",
+    "worst_problems": [
+      {"app": "C", "screen": "settings-C-04.png", "problem": "After picking 18 px the view re-lays out and the font size control scrolls out of sight; there is no confirmation of the new value.", "fix": "Keep the edited row anchored in view after the scale change (scroll to it), or show a brief 'Interface text: 18 px' toast."},
+      {"app": "A", "screen": "settings-A-03.png", "problem": "Font size is the last row of Appearance and its description is cut off by the dialog bottom; the slider jumps 16→23 in two steps.", "fix": "Move text size near the top of Appearance as named steps (Small/Normal/Large) and give the slider 1 px steps with a live preview."},
+      {"app": "C", "screen": "settings-C-03.png", "problem": "Interface font size is hidden below themes, contrast, chat width and more; a scroll plus a dropdown of raw pixel values is needed.", "fix": "Put a 'Text size' control at the top of Appearance and open settings with Ctrl+, too."}
+    ]
+  },
+  {
+    "scenario": "first-run",
+    "scores": {
+      "A": {"hierarchy": 8, "consistency": 8, "clarity": 8, "navigation": 8, "efficiency": 8, "feedback": 8, "accessibility": 7, "aesthetics": 8, "onboarding": 9, "mobile": null},
+      "B": {"hierarchy": 6, "consistency": 7, "clarity": 6, "navigation": 6, "efficiency": 4, "feedback": 6, "accessibility": 6, "aesthetics": 6, "onboarding": 5, "mobile": null},
+      "C": {"hierarchy": 7, "consistency": 7, "clarity": 6, "navigation": 6, "efficiency": 3, "feedback": 6, "accessibility": 5, "aesthetics": 7, "onboarding": 3, "mobile": null}
+    },
+    "reasons": {
+      "A": "A short wizard with 'Step 1 of 4' progress, Skip and Back, sensible defaults and plain wording (A1–A3); a suggested folder means no system dialog, and the user lands in today's journal with the caret ready (A4–A5). Weak point: descriptions on the look step are small and dim.",
+      "B": "Starts with a 'vault' chooser whose jargon is unexplained (B1), then asks for a name and a location through the system folder dialog (B2), and lands in an empty 'New tab' with three create buttons (B3). Typing ends up in an 'Untitled' note (B4): it works, but 9 steps and a dialog to get there.",
+      "C": "The welcome lists two agents both 'Not authenticated' with a disabled-looking Start (C1); the way forward, 'Start without an agent', is plain low-weight text. Adding a project needed a 94-character path typed in, and the composer then says 'Enable a provider in Settings to send a message' (C4–C5), so no useful work is reachable without external sign-in."
+    },
+    "best": "A",
+    "worst_problems": [
+      {"app": "C", "screen": "first-run-C-05.png", "problem": "After setup the user can type a message but cannot send it: no provider is enabled, the run ends at 'Open provider settings'.", "fix": "Make provider setup part of the welcome flow with a clear primary path, or offer a usable local/no-account mode."},
+      {"app": "B", "screen": "first-run-B-02.png", "problem": "A new user must name a 'vault' and pick its location in a system dialog before writing anything.", "fix": "Propose a default name and folder (as a pre-filled, editable choice) so one click creates it."},
+      {"app": "C", "screen": "first-run-C-01.png", "problem": "'Start without an agent' is low-contrast plain text next to a dim disabled Start button; the only working path looks secondary.", "fix": "Render the available path as a real button and explain what Start needs."}
+    ]
+  },
+  {
+    "scenario": "agent-approve",
+    "scores": {
+      "A": {"hierarchy": 5, "consistency": 7, "clarity": 6, "navigation": 8, "efficiency": 8, "feedback": 7, "accessibility": 4, "aesthetics": 7, "onboarding": null, "mobile": null},
+      "B": {"hierarchy": 9, "consistency": 8, "clarity": 8, "navigation": 8, "efficiency": 10, "feedback": 8, "accessibility": 8, "aesthetics": 8, "onboarding": null, "mobile": null}
+    },
+    "reasons": {
+      "A": "The pending command is a single list row with an amber 'Waiting for approval' and tiny text links 'Decline · Approve · More' (A1); the decision the user must make has about the weight of a log line, and the targets are small. The sidebar 'Approval' badge does flag the thread well.",
+      "B": "A framed card 'Bench Agent wants to run a command' shows the reason, the exact command and three real buttons with key hints 1/2/3 (B1); the diff of what the agent changed sits beside it. Minor noise: the red open circle on 'Run the tests' reads like an error, and the plan text above is small and dim."
+    },
+    "best": "B",
+    "worst_problems": [
+      {"app": "A", "screen": "agent-approve-A-01.png", "problem": "Approve and Decline are small text links in a log row; the blocking decision is easy to miss and hard to hit.", "fix": "Show a request card with the command and full-size Approve / Decline buttons plus keyboard shortcuts, and focus it."},
+      {"app": "B", "screen": "agent-approve-B-01.png", "problem": "The waiting step 'Run the tests' has a red circle, the same colour used for errors, so the state looks failed rather than pending.", "fix": "Use a neutral or amber 'waiting' marker for steps awaiting approval."}
+    ]
+  },
+  {
+    "scenario": "link-backlinks",
+    "scores": {
+      "A": {"hierarchy": 6, "consistency": 7, "clarity": 5, "navigation": 6, "efficiency": 7, "feedback": 6, "accessibility": 5, "aesthetics": 6, "onboarding": null, "mobile": null},
+      "B": {"hierarchy": 8, "consistency": 8, "clarity": 8, "navigation": 9, "efficiency": 8, "feedback": 8, "accessibility": 7, "aesthetics": 8, "onboarding": null, "mobile": null}
+    },
+    "reasons": {
+      "A": "Suggestions work with fuzzy matches and hints (A1), but the followed page shows its title twice (inline title plus '# Recipes' heading, A3) and the backlinks pane needs a click to open and lists raw markup like '[[Recipes#Pancakes|pancakes]]' with highlight (A4); 'Unlinked mentions' is barely readable.",
+      "B": "Suggestions offer the page or 'Create page \"Rec\"' (B1); the followed page carries a 'From Friday, December 4, 2026' way back (B3) and Ctrl+\\ opens a Context panel with rendered backlinks grouped by page, outline and a local graph (B4). Weak point: the panel's shortcut is not discoverable from the screen and the graph labels are tiny."
+    },
+    "best": "B",
+    "worst_problems": [
+      {"app": "A", "screen": "link-backlinks-A-04.png", "problem": "Backlinks show raw wiki-link markup with yellow highlight instead of rendered links.", "fix": "Render each backlink line as rich text with the matched link styled, like the editor shows it."},
+      {"app": "A", "screen": "link-backlinks-A-03.png", "problem": "The page title appears twice (inline title and an H1 'Recipes'), and the raw '#' is shown at the caret line.", "fix": "Hide the inline title when the first heading equals the file name, or warn the user about the duplicate."},
+      {"app": "B", "screen": "link-backlinks-B-04.png", "problem": "Local graph labels ('Fri, Dec 4', 'Welcome to Brulion') are very small grey text on a dark card.", "fix": "Raise the label size to body-small and contrast to at least 4.5:1."}
+    ]
+  },
+  {
+    "scenario": "outline",
+    "scores": {
+      "A": {"hierarchy": 8, "consistency": 8, "clarity": 8, "navigation": 8, "efficiency": 9, "feedback": 8, "accessibility": 7, "aesthetics": 8, "onboarding": null, "mobile": null},
+      "B": {"hierarchy": 6, "consistency": 7, "clarity": 7, "navigation": 7, "efficiency": 5, "feedback": 6, "accessibility": 6, "aesthetics": 6, "onboarding": null, "mobile": null}
+    },
+    "reasons": {
+      "A": "Alt+Up moves the new sub-item directly (A3) with an 'editing' marker in the margin showing where the caret is; the collapsed 'Dinner idea' shows a fold arrow and a '· 2' count of hidden children (A4). The fold arrow appears only on hover and the count is small and dim.",
+      "B": "Adding the sub-item is easy (B2), but moving it needs a palette detour ('move line up') since there is no default key (B3). Bullets and indent guides are faint and small, and the collapsed item only shows a grey '…' without saying how many lines are hidden (B4)."
+    },
+    "best": "A",
+    "worst_problems": [
+      {"app": "B", "screen": "outline-B-03.png", "problem": "Moving a list item has no default shortcut; the user must open the palette and type a command.", "fix": "Bind Alt+Up/Alt+Down to move line/item by default and show it in the item's context menu."},
+      {"app": "B", "screen": "outline-B-04.png", "problem": "A collapsed item is marked only by a small grey ellipsis; how much is hidden is not shown.", "fix": "Show a child count badge and keep the fold arrow visible on collapsed items."},
+      {"app": "A", "screen": "outline-A-04.png", "problem": "The fold arrow is visible only on hover and the hidden-count '· 2' is tiny low-contrast text.", "fix": "Keep the arrow visible on collapsed items and raise the count's contrast."}
+    ]
+  }
+]

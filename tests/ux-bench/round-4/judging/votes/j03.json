@@ -1,0 +1,110 @@
+[
+  {
+    "scenario": "phone",
+    "scores": {
+      "A": {"hierarchy": 6, "consistency": 5, "clarity": 4, "navigation": 5, "efficiency": 7, "feedback": 3, "accessibility": 5, "aesthetics": 5, "onboarding": null, "mobile": 6},
+      "B": {"hierarchy": 9, "consistency": 9, "clarity": 8, "navigation": 9, "efficiency": 8, "feedback": 9, "accessibility": 7, "aesthetics": 8, "onboarding": null, "mobile": 9},
+      "C": {"hierarchy": 6, "consistency": 6, "clarity": 6, "navigation": 2, "efficiency": 5, "feedback": 2, "accessibility": 4, "aesthetics": 6, "onboarding": null, "mobile": 3}
+    },
+    "reasons": {
+      "A": "A floating bottom bar and a full drawer make the route short, but the note shows raw table formulas (=[Price]*[Qty]) and raw ^budget1 markup (03-note, 04-editing), the bottom bar overlaps the table, and search (05) shows the query twice over a blurred, empty result area with only 'Enter to create' - no visible results.",
+      "B": "Breadcrumb 'Projects > Home renovation' plus back arrow keep the place clear, tables render computed totals, an unsaved/edit dot and an editing toolbar above a thumb-friendly 4-tab bottom bar answer every action; search (05) lists 4 highlighted results with filter tabs and a count. Weak spot: the drawer's rail icons and labels are small and the editing toolbar icons are dense.",
+      "C": "A clean chat with a comfortable composer at the bottom, but tapping the sidebar button changes nothing (02 and 03 look identical to 01), so the user never sees a drawer or a thread list and has no sign of where they are; the header holds five tiny desktop-sized icons."
+    },
+    "best": "B",
+    "worst_problems": [
+      {"app": "C", "screen": "phone-C-02.png", "problem": "Tapping the sidebar (menu) button gives no visible response - no drawer opens, the screen stays the same, so navigation to another thread is invisible.", "fix": "Open a full-height thread drawer (or a sheet) on tap with an animation, and enlarge the header icons to 44 px targets."},
+      {"app": "A", "screen": "phone-A-05.png", "problem": "Search shows the query in two fields (top and bottom) over a blurred, unreadable page and no result list; only 'Enter to create' is offered.", "fix": "Keep one search field and render a result list with highlighted matches and a count; keep 'create page' as the last row."},
+      {"app": "A", "screen": "phone-A-03.png", "problem": "The cost table shows raw formulas '=[Price]*[Qty]' instead of values, the ^budget1 anchor shows as text, and the floating bottom bar covers table rows.", "fix": "Render computed values in reading mode, hide block anchors, and add bottom padding equal to the bar's height."}
+    ]
+  },
+  {
+    "scenario": "outline",
+    "scores": {
+      "A": {"hierarchy": 8, "consistency": 8, "clarity": 8, "navigation": 8, "efficiency": 9, "feedback": 9, "accessibility": 7, "aesthetics": 8, "onboarding": null, "mobile": null},
+      "B": {"hierarchy": 6, "consistency": 7, "clarity": 7, "navigation": 7, "efficiency": 5, "feedback": 5, "accessibility": 5, "aesthetics": 6, "onboarding": null, "mobile": null}
+    },
+    "reasons": {
+      "A": "Every step answers visibly: an 'editing' marker and caret on the new item (02), an indent guide showing the nesting, Alt+Up moves the item directly (03) and the collapsed block shows a child count '2' (04). The page is a bit busy (reminder gutter, calculation block) but well ordered.",
+      "B": "The task works but moving a line needs the palette and typing 'move line up' because there is no default key; nested items are barely indented with no guide, there is no visible caret or edit marker, and the collapsed state shows only a faint '...'. Small grey bullets and low-contrast chrome."
+    },
+    "best": "A",
+    "worst_problems": [
+      {"app": "B", "screen": "outline-B-03.png", "problem": "Moving a list item up has no default shortcut; the user detours through the command palette (Ctrl+P, type 12 characters, Enter).", "fix": "Bind Alt+Up/Alt+Down (or Ctrl+Shift+Up/Down) to move line/block by default."},
+      {"app": "B", "screen": "outline-B-02.png", "problem": "Child items are indented only a few pixels and have no indent guide, so nesting under 'Dinner idea' is hard to see; no caret is visible after typing.", "fix": "Indent children by a full bullet width, draw a thin guide line, and show the caret/active block highlight."},
+      {"app": "A", "screen": "outline-A-04.png", "problem": "The fold arrow appears only on hover and the collapsed marker is a small bullet with '2' beside it, easy to miss.", "fix": "Give collapsed bullets a distinct ring/filled style and keep the child count readable at body size."}
+    ]
+  },
+  {
+    "scenario": "theme",
+    "scores": {
+      "A": {"hierarchy": 6, "consistency": 6, "clarity": 6, "navigation": 7, "efficiency": 5, "feedback": 6, "accessibility": 6, "aesthetics": 6, "onboarding": null, "mobile": null},
+      "B": {"hierarchy": 8, "consistency": 9, "clarity": 9, "navigation": 8, "efficiency": 10, "feedback": 9, "accessibility": 7, "aesthetics": 8, "onboarding": null, "mobile": null},
+      "C": {"hierarchy": 7, "consistency": 8, "clarity": 6, "navigation": 6, "efficiency": 3, "feedback": 6, "accessibility": 6, "aesthetics": 8, "onboarding": null, "mobile": null}
+    },
+    "reasons": {
+      "A": "'theme' only offers 'Change theme...' (a theme picker, not light/dark), so the user retypes 'dark' to find 'Toggle light/dark mode'; once found it switches instantly and the light screen is clean. The palette is small and plain with one result line.",
+      "B": "Typing 'theme' gives exactly the action needed ('Switch to light theme') with a section label, a 'Follow the system theme' alternative and key hints; Enter switches the whole app at once. Light mode keeps the hierarchy; the orange reminder text in the gutter is low-contrast on white.",
+      "C": "The palette lists six theme-related entries but none switches light/dark, so the user escapes and goes Settings (opens on General) → Appearance → Light; the Appearance page is polished with visual previews, but the task ends in a settings modal, not the main screen."
+    },
+    "best": "B",
+    "worst_problems": [
+      {"app": "C", "screen": "theme-C-02.png", "problem": "Searching 'theme' in the palette returns colour-theme commands and a settings link but no light/dark switch, forcing a 3-click trip through Settings.", "fix": "Add 'Switch to light/dark mode' and 'Use system colour scheme' palette actions that match 'theme', 'light' and 'dark'."},
+      {"app": "A", "screen": "theme-A-02.png", "problem": "The only match for 'theme' is 'Change theme...'; the light/dark toggle is found only by the word 'dark'.", "fix": "Add 'theme', 'light' and 'appearance' as keywords to 'Toggle light/dark mode' and rank it first."},
+      {"app": "B", "screen": "theme-B-03.png", "problem": "The orange 'tomorrow 17:30' gutter label and reminder chip text are low contrast on the light background.", "fix": "Use a darker amber token for text in the light theme (≥4.5:1)."}
+    ]
+  },
+  {
+    "scenario": "agent-terminal",
+    "scores": {
+      "A": {"hierarchy": 7, "consistency": 8, "clarity": 7, "navigation": 8, "efficiency": 9, "feedback": 8, "accessibility": 7, "aesthetics": 7, "onboarding": null, "mobile": null},
+      "B": {"hierarchy": 7, "consistency": 8, "clarity": 7, "navigation": 7, "efficiency": 9, "feedback": 8, "accessibility": 6, "aesthetics": 8, "onboarding": null, "mobile": null}
+    },
+    "reasons": {
+      "A": "Ctrl+J opens a terminal with a named tab ('bench-shell'), split/new buttons and a clear border, so it is obvious what opened; git status runs with a visible cursor. The screen is crowded: chat, a diff panel with Commit/Revert buttons and the terminal all compete.",
+      "B": "Same 4 steps; the terminal appears under the chat with small icon-only controls and no title or tab, so it is less clear what the panel is; output is readable but the dark-red 'modified:' line is weak on black. Overall calmer and more polished layout with a cleaner diff view."
+    },
+    "best": "A",
+    "worst_problems": [
+      {"app": "B", "screen": "agent-terminal-B-01.png", "problem": "The terminal panel has no title or tab; only four tiny icons at its right edge identify it.", "fix": "Add a header with the shell name/cwd and labelled controls with tooltips."},
+      {"app": "B", "screen": "agent-terminal-B-02.png", "problem": "'modified: pantry/units.py' is printed in dark red on black, below comfortable contrast.", "fix": "Use a brighter red from the terminal palette (ANSI red mapped to ≥4.5:1 on the background)."},
+      {"app": "A", "screen": "agent-terminal-A-02.png", "problem": "Chat, diff, commit bar and terminal fill the window at once; the terminal pushes the composer up and the Commit/Revert row sits in the middle of the screen.", "fix": "Let the terminal take the diff column's height too or collapse the commit bar while the terminal is focused."}
+    ]
+  },
+  {
+    "scenario": "agent-approve",
+    "scores": {
+      "A": {"hierarchy": 4, "consistency": 6, "clarity": 6, "navigation": 7, "efficiency": 8, "feedback": 6, "accessibility": 3, "aesthetics": 5, "onboarding": null, "mobile": null},
+      "B": {"hierarchy": 9, "consistency": 8, "clarity": 8, "navigation": 8, "efficiency": 10, "feedback": 9, "accessibility": 8, "aesthetics": 8, "onboarding": null, "mobile": null}
+    },
+    "reasons": {
+      "A": "The thread list flags 'Approval' and the line says 'Waiting for approval', but Approve is a tiny text link (about 12 px high) among 'Decline' and 'More' under a command in small monospace; a project popover is left open over the top-right, distracting from the request.",
+      "B": "The request is a bordered card: who asks, why ('Run the unit tests'), the exact command, collapsible details and three large buttons (Allow once / Always allow / Reject) with number shortcuts; the plan above shows progress. The diff panel on the right adds some noise."
+    },
+    "best": "B",
+    "worst_problems": [
+      {"app": "A", "screen": "agent-approve-A-01.png", "problem": "Approve and Decline are tiny inline text links with no button shape, below the 24 px target size and easy to miss.", "fix": "Show the request as a card with labelled buttons (Approve, Decline) of at least 32 px height and keyboard shortcuts."},
+      {"app": "A", "screen": "agent-approve-A-01.png", "problem": "A project/branch popover stays open in the top-right while the user is asked to approve.", "fix": "Close transient popovers when focus is elsewhere or when an approval request arrives."},
+      {"app": "B", "screen": "agent-approve-B-01.png", "problem": "Two 'Approve' labels compete: the sidebar row and the card; the sidebar's orange 'Approve' looks like a button but its target is small.", "fix": "Make the sidebar badge a status chip ('Needs approval') and keep the action in the card."}
+    ]
+  },
+  {
+    "scenario": "first-run",
+    "scores": {
+      "A": {"hierarchy": 6, "consistency": 6, "clarity": 5, "navigation": 6, "efficiency": 4, "feedback": 4, "accessibility": 5, "aesthetics": 6, "onboarding": 3, "mobile": null},
+      "B": {"hierarchy": 9, "consistency": 9, "clarity": 9, "navigation": 9, "efficiency": 8, "feedback": 9, "accessibility": 7, "aesthetics": 9, "onboarding": 9, "mobile": null},
+      "C": {"hierarchy": 7, "consistency": 7, "clarity": 7, "navigation": 7, "efficiency": 5, "feedback": 5, "accessibility": 6, "aesthetics": 7, "onboarding": 6, "mobile": null}
+    },
+    "reasons": {
+      "A": "The welcome asks to sign into agents first; starting without one leads to an add-project palette where the user types a 94-character path, and the final composer says 'Enable a provider in Settings to send a message', so the first thread cannot actually be sent. An unrequested project popover stays open at top-right.",
+      "B": "Four short, labelled steps with a progress indicator, Skip/Back, visual look choices and a suggested folder; 'Start writing' lands in today's journal with the caret ready, an 'editing' marker and an empty-state hint explaining when the note is created.",
+      "C": "A clear vault chooser and a simple create form, but the user must name the vault and pick a location through the system folder dialog (3 extra steps), then lands on an empty 'New tab' and has to create a note; the result is an 'Untitled' note with no title prompt."
+    },
+    "best": "B",
+    "worst_problems": [
+      {"app": "A", "screen": "first-run-A-05.png", "problem": "After onboarding the composer cannot send ('Enable a provider in Settings'); the user typed a message they cannot send — a dead end.", "fix": "Offer provider setup inline in the onboarding, or disable typing with a clear call-to-action button until a provider is set."},
+      {"app": "A", "screen": "first-run-A-03.png", "problem": "Adding a project requires typing a full filesystem path into a search palette.", "fix": "Open a folder picker for 'Local folder' and suggest recent/likely folders."},
+      {"app": "C", "screen": "first-run-C-02.png", "problem": "Creating a vault needs a name and a location from a system dialog before anything can be written; no default location is suggested.", "fix": "Pre-fill a default name and folder so 'Create' works in one click, keeping 'Browse' optional."}
+    ]
+  }
+]
