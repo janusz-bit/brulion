@@ -272,6 +272,19 @@ function(brulion_add_rust_bridge target)
     target_link_libraries(${target} PUBLIC brulion_rust)
 endfunction()
 
+# What a Cargo run under ctest may take of the machine: on Windows two of CI's four cores
+# (compiling and the test threads), counted by ctest (PROCESSORS) so the Qt tests running beside
+# it keep theirs. Unbounded there, a crate's tests compiling on every core beside the Qt tests
+# (2026-12-04: rust_brulion-markdown, 107 s) starved them: tst_editor_spellcheck's
+# waitUntilIdle() ran out beside it, and a run before tst_shell_qml crashed beside them, on a
+# runner where both pass otherwise.
+set(BRULION_RUST_TEST_ENV "CARGO_TARGET_DIR=${BRULION_CARGO_TARGET_DIR}")
+set(BRULION_RUST_TEST_PROCESSORS 1)
+if(WIN32)
+    list(APPEND BRULION_RUST_TEST_ENV CARGO_BUILD_JOBS=2 RUST_TEST_THREADS=2)
+    set(BRULION_RUST_TEST_PROCESSORS 2)
+endif()
+
 # brulion_add_rust_test(<crate>): `cargo test` of one crate of rust/crates as the ctest entry
 # rust_<crate> (the host's target, Cargo's dev profile). The Cargo runs take turns
 # (RESOURCE_LOCK): they share one target folder, which Cargo locks. --no-fail-fast: every test
@@ -282,7 +295,8 @@ function(brulion_add_rust_test crate)
         list(APPEND _args --offline)
     endif()
     add_test(NAME rust_${crate}
-        COMMAND "${CMAKE_COMMAND}" -E env "CARGO_TARGET_DIR=${BRULION_CARGO_TARGET_DIR}" "${BRULION_CARGO}" ${_args}
+        COMMAND "${CMAKE_COMMAND}" -E env ${BRULION_RUST_TEST_ENV} "${BRULION_CARGO}" ${_args}
         WORKING_DIRECTORY "${BRULION_RUST_DIR}")
-    set_tests_properties(rust_${crate} PROPERTIES LABELS rust RESOURCE_LOCK brulion_cargo TIMEOUT 1200)
+    set_tests_properties(rust_${crate} PROPERTIES LABELS rust RESOURCE_LOCK brulion_cargo TIMEOUT 1200
+        PROCESSORS ${BRULION_RUST_TEST_PROCESSORS})
 endfunction()

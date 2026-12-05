@@ -181,7 +181,12 @@ What Phase 0 put in place, and the decisions taken on the way (P1–P18; each ch
   `rust_<crate>`; ctest also runs `rust_clippy` (`-D warnings`), `rust_fmt`, `rust_deny`
   (`rust/deny.toml`: licenses, bans, sources), `rust_bridge_rules` (`scripts/rust-bridge-check.py`)
   and `rust_tr`. `BRULION_RUST_CHECKS=ON` makes a missing tool an error, `BRULION_RUST_OFFLINE=ON`
-  runs Cargo without the network.
+  runs Cargo without the network. Every crate of `rust/crates/brulion-*` (but the bridge, which
+  `tst_bridge` tests) gets its `rust_<crate>` by itself, on each platform whose ctest runs (Linux,
+  the Nix checks, Windows; Android's and the browser's builds cross-compile only the bridge's
+  library, which links the crates it uses). The Cargo runs take turns (one target folder); on
+  Windows each takes two cores (`CARGO_BUILD_JOBS`, `RUST_TEST_THREADS`, ctest's `PROCESSORS`),
+  since one compiling on all four of CI's beside the Qt tests made timing tests fail there.
 * **The toolkit** (`src/core/bridge`, C++, and the crates): `bridge/qstring.h` (QString ↔ `&str`,
   bytes ↔ `&[u8]`), `bridge/text.h` (`Utf8Text`: a text's positions both ways, brulion-text-offsets),
   `bridge/dates.h` (QDate ↔ `rs::Date` ↔ `jiff::civil::Date`), `bridge/status.h` (`rs::Status`),

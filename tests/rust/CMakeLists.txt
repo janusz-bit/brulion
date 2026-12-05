@@ -35,7 +35,7 @@ if(NOT BRULION_RUST_CHECKS STREQUAL "OFF")
     if(BRULION_RUST_OFFLINE)
         set(_offline --offline)
     endif()
-    set(_cargo "${CMAKE_COMMAND}" -E env "CARGO_TARGET_DIR=${BRULION_CARGO_TARGET_DIR}" "${BRULION_CARGO}")
+    set(_cargo "${CMAKE_COMMAND}" -E env ${BRULION_RUST_TEST_ENV} "${BRULION_CARGO}")
     foreach(_tool clippy fmt deny)
         if(NOT _${_tool} AND BRULION_RUST_CHECKS STREQUAL "ON")
             message(FATAL_ERROR "Brulion: BRULION_RUST_CHECKS=ON but `cargo ${_tool}` does not run "
@@ -48,7 +48,8 @@ if(NOT BRULION_RUST_CHECKS STREQUAL "OFF")
         add_test(NAME rust_clippy
             COMMAND ${_cargo} clippy --workspace --all-targets --locked ${_offline} -- -D warnings
             WORKING_DIRECTORY "${BRULION_RUST_DIR}")
-        set_tests_properties(rust_clippy PROPERTIES LABELS rust RESOURCE_LOCK brulion_cargo TIMEOUT 1200)
+        set_tests_properties(rust_clippy PROPERTIES LABELS rust RESOURCE_LOCK brulion_cargo TIMEOUT 1200
+            PROCESSORS ${BRULION_RUST_TEST_PROCESSORS})
     endif()
     if(_fmt)
         add_test(NAME rust_fmt COMMAND "${BRULION_CARGO}" fmt --all --check WORKING_DIRECTORY "${BRULION_RUST_DIR}")
