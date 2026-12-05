@@ -468,8 +468,7 @@ pub(crate) fn on_exchange(rc: &RunRc, exchange: &HttpExchange) {
     };
     let at = st.slowest.iter().position(|x| x.ms < request.ms);
     if at.is_some() || st.slowest.len() < SLOWEST_KEPT {
-        st.slowest
-            .insert(at.unwrap_or(st.slowest.len()), request);
+        st.slowest.insert(at.unwrap_or(st.slowest.len()), request);
         st.slowest.truncate(SLOWEST_KEPT);
     }
 }
@@ -948,7 +947,8 @@ pub(crate) fn trips_mass_deletion_guard(deletions: i32, files: i32) -> bool {
     if deletions >= files && deletions >= EMPTY_SIDE_GUARD_MIN {
         return true;
     }
-    deletions >= MASS_DELETION_MIN_FILES && f64::from(deletions) > f64::from(files) * MASS_DELETION_RATIO
+    deletions >= MASS_DELETION_MIN_FILES
+        && f64::from(deletions) > f64::from(files) * MASS_DELETION_RATIO
 }
 
 fn count_without_config<V>(files: &HashMap<VaultPath, V>) -> i32 {
@@ -969,7 +969,12 @@ fn guard_mass_deletion(rc: &RunRc) {
     let max_size = max_file_size(rc);
     let mut local_deletions = Vec::new();
     let mut remote_deletions = Vec::new();
-    let candidates: Vec<(VaultPath, SyncFileState, Option<FileStat>, Option<RemoteEntry>)> = {
+    let candidates: Vec<(
+        VaultPath,
+        SyncFileState,
+        Option<FileStat>,
+        Option<RemoteEntry>,
+    )> = {
         let r = rc.borrow();
         r.states
             .iter()
@@ -1008,8 +1013,7 @@ fn guard_mass_deletion(rc: &RunRc) {
         (r.uploaded_new.clone(), r.downloaded_new.clone())
     };
     let moved_here = crate::syncfolders::count_moved(rc, &remote_deletions, true, &mut uploaded);
-    let moved_there =
-        crate::syncfolders::count_moved(rc, &local_deletions, false, &mut downloaded);
+    let moved_there = crate::syncfolders::count_moved(rc, &local_deletions, false, &mut downloaded);
     let local = local_deletions.len() as i32 - moved_there;
     let remote = remote_deletions.len() as i32 - moved_here;
     let mut r = rc.borrow_mut();
@@ -1051,11 +1055,9 @@ fn process_all(rc: &RunRc) {
             .collect();
         paths.sort_by(|a, b| utf16_cmp(a, b));
         paths.dedup();
-        let groups = group_by_case(
-            &paths,
-            &|p| r.local.contains_key(p),
-            &|p| r.remote.contains_key(p),
-        );
+        let groups = group_by_case(&paths, &|p| r.local.contains_key(p), &|p| {
+            r.remote.contains_key(p)
+        });
         (groups, paths.len() as i32)
     };
     {
@@ -1229,7 +1231,10 @@ pub(crate) fn finish(rc: &RunRc) {
     }
     let items = {
         let r = rc.borrow();
-        if r.phase.as_ref().is_some_and(|p| p.phase == SyncPhase::Transfer) {
+        if r.phase
+            .as_ref()
+            .is_some_and(|p| p.phase == SyncPhase::Transfer)
+        {
             r.done
         } else {
             0
@@ -1321,9 +1326,10 @@ fn sync_path(rc: &RunRc, path: &str, done: Done) {
             local: ctx.snap.is_some(),
             remote: ctx.remote.is_some(),
             known: ctx.state.is_some(),
-            local_changed: ctx.snap.as_ref().is_some_and(|s| {
-                ctx.state.as_ref().is_none_or(|st| s.hash != st.local_hash)
-            }),
+            local_changed: ctx
+                .snap
+                .as_ref()
+                .is_some_and(|s| ctx.state.as_ref().is_none_or(|st| s.hash != st.local_hash)),
             remote_changed: ctx.remote.as_ref().is_some_and(|r| {
                 ctx.state
                     .as_ref()
@@ -1482,7 +1488,13 @@ pub(crate) fn hash_in_pieces(rc: &RunRc, path: &str) -> Result<String, String> {
     }
 }
 
-fn put_from_vault(rc: &RunRc, path: &str, size: i64, options: PutOptions, done: Callback<PutResult>) {
+fn put_from_vault(
+    rc: &RunRc,
+    path: &str,
+    size: i64,
+    options: PutOptions,
+    done: Callback<PutResult>,
+) {
     let source = Rc::downgrade(&v(rc));
     let p = path.to_owned();
     r(rc).put_from(
@@ -1534,9 +1546,10 @@ fn check_local_unchanged(rc: &RunRc, path: &str, snap: Option<&LocalSnap>) -> Op
         }
         if exists_on_disk(rc, path) {
             let files = vault.borrow().files();
-            if let Some(other) = files.iter().find(|f| {
-                f.path != path && brulion_util::unicode::eq_ignore_case(&f.path, path)
-            }) {
+            if let Some(other) = files
+                .iter()
+                .find(|f| f.path != path && brulion_util::unicode::eq_ignore_case(&f.path, path))
+            {
                 return Some(Outcome::failed(
                     "case-clash",
                     format!(
@@ -1692,7 +1705,13 @@ fn version_after_put(rc: &RunRc, path: &str, etag: String, done: Box<dyn FnOnce(
     r(rc).stat(
         path,
         guarded(rc, move |rc, result: StatResult| {
-            done(rc, result.entry.as_ref().map_or_else(String::new, remote_version));
+            done(
+                rc,
+                result
+                    .entry
+                    .as_ref()
+                    .map_or_else(String::new, remote_version),
+            );
         }),
     );
 }
@@ -1730,9 +1749,8 @@ pub(crate) fn save_state(
     let mut store = store.borrow_mut();
     store.set(&state_key(path), Value::Object(state.to_json()));
     store.remove(&renamed_key(path));
-    let keep_base = base_text.filter(|t| {
-        is_sync_text_path(path) && t.len() as i64 <= max_base_size(rc)
-    });
+    let keep_base =
+        base_text.filter(|t| is_sync_text_path(path) && t.len() as i64 <= max_base_size(rc));
     store.set(
         &base_key(path),
         keep_base.map_or(Value::Undefined, |t| Value::String(t.into())),
@@ -1918,9 +1936,11 @@ fn download(rc: &RunRc, ctx: PathCtx, done: Done) {
                         .borrow_mut()
                         .write_staged(&ctx.path, &file, ChangeSource::Sync)
                 }
-                None => vault
-                    .borrow_mut()
-                    .write_binary(&ctx.path, &remote.data, ChangeSource::Sync),
+                None => {
+                    vault
+                        .borrow_mut()
+                        .write_binary(&ctx.path, &remote.data, ChangeSource::Sync)
+                }
             };
             if !written {
                 let error = vault.borrow().error_string().to_owned();
@@ -2020,7 +2040,14 @@ fn compare_and_merge(rc: &RunRc, ctx: &PathCtx, remote: RemoteContent, retry: Re
     let Some(remote_text) = remote_text.filter(|_| snap.is_text) else {
         // Binary (or not UTF-8): equal bytes or both versions kept.
         if remote.hash() == snap.hash {
-            save_state(rc, &ctx.path, &snap.hash, &remote.version, None, Some(&snap.stat));
+            save_state(
+                rc,
+                &ctx.path,
+                &snap.hash,
+                &remote.version,
+                None,
+                Some(&snap.stat),
+            );
             done(Outcome::Done);
             return;
         }
@@ -2080,7 +2107,14 @@ fn publish_merge(
     let finish_merge = {
         let (path, merged, done) = (ctx.path.clone(), merged.clone(), done.clone());
         move |rc: &RunRc, version: String| {
-            save_state(rc, &path, &content_hash(&merged), &version, Some(&merged), None);
+            save_state(
+                rc,
+                &path,
+                &content_hash(&merged),
+                &version,
+                Some(&merged),
+                None,
+            );
             record(rc, &path, action);
             done(Outcome::Done);
         }
@@ -2283,7 +2317,14 @@ fn upload_conflict_copy(rc: &RunRc, copy: VaultPath, remote: RemoteContent, done
                     },
                     None => classify(&c, &remote.data),
                 };
-                save_state(rc, &c, &content.hash, &version, content.text.as_deref(), None);
+                save_state(
+                    rc,
+                    &c,
+                    &content.hash,
+                    &version,
+                    content.text.as_deref(),
+                    None,
+                );
                 done(Outcome::Done);
             }),
         );
@@ -2379,7 +2420,13 @@ fn is_drawing_text(path: &str, text: &str) -> bool {
 
 /// A text changed on both sides against its base (canvas by node, drawing by element, any
 /// other text line by line).
-fn merge_against_base(path: &str, base: &str, local: &str, remote: &str, now_ms: i64) -> Option<String> {
+fn merge_against_base(
+    path: &str,
+    base: &str,
+    local: &str,
+    remote: &str,
+    now_ms: i64,
+) -> Option<String> {
     let is_canvas = brulion_canvas::canvas::is_canvas_path(path);
     let is_drawing = !is_canvas && (is_drawing_text(path, local) || is_drawing_text(path, remote));
     if is_canvas || is_drawing {
@@ -2452,7 +2499,10 @@ fn find_conflict_copy(rc: &RunRc, path: &str, size: i64, hash: &str) -> Option<V
         let found = if streamed(rc, &file.path, size) {
             hash_in_pieces(rc, &file.path).ok()
         } else {
-            v(rc).borrow_mut().read_binary(&file.path).map(|b| fnv1a64_hex(&b))
+            v(rc)
+                .borrow_mut()
+                .read_binary(&file.path)
+                .map(|b| fnv1a64_hex(&b))
         };
         if found.as_deref() == Some(hash) {
             return Some(file.path);

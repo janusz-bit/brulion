@@ -12,10 +12,10 @@ use std::rc::{Rc, Weak};
 use brulion_qtjson::{Object, Value};
 use brulion_util::paths;
 use brulion_util::unicode::to_lower;
+use brulion_vault::Vault;
 use brulion_vault::config::{is_comment_path, is_notebook_settings_file};
 use brulion_vault::localstore::LocalStore;
 use brulion_vault::types::{ChangeSource, ChangeType, VaultChange, VaultPath};
-use brulion_vault::Vault;
 
 use crate::remote::{HttpExchange, Post, Remote, StoreLocker, SyncTime};
 use crate::syncrun::{self, RunRc};

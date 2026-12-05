@@ -209,7 +209,11 @@ impl MemServer {
         Self::with_options(event_loop, clock, ServerOptions::default())
     }
 
-    pub fn with_options(event_loop: &Rc<EventLoop>, clock: &TestClock, options: ServerOptions) -> Rc<Self> {
+    pub fn with_options(
+        event_loop: &Rc<EventLoop>,
+        clock: &TestClock,
+        options: ServerOptions,
+    ) -> Rc<Self> {
         let server = Rc::new(Self {
             options: RefCell::new(options),
             nodes: RefCell::new(BTreeMap::new()),
@@ -337,15 +341,25 @@ impl MemServer {
     }
 
     pub fn bytes(&self, rel: &str) -> Option<Vec<u8>> {
-        self.nodes.borrow().get(rel).filter(|n| !n.is_dir).map(|n| n.data.clone())
+        self.nodes
+            .borrow()
+            .get(rel)
+            .filter(|n| !n.is_dir)
+            .map(|n| n.data.clone())
     }
 
     pub fn etag(&self, rel: &str) -> String {
-        self.nodes.borrow().get(rel).map_or_else(String::new, |n| n.etag.clone())
+        self.nodes
+            .borrow()
+            .get(rel)
+            .map_or_else(String::new, |n| n.etag.clone())
     }
 
     pub fn file_id(&self, rel: &str) -> String {
-        self.nodes.borrow().get(rel).map_or_else(String::new, |n| n.file_id.clone())
+        self.nodes
+            .borrow()
+            .get(rel)
+            .map_or_else(String::new, |n| n.file_id.clone())
     }
 
     pub fn is_dir(&self, rel: &str) -> bool {
@@ -377,7 +391,12 @@ impl MemServer {
             .borrow()
             .iter()
             .filter(|(k, n)| !n.is_dir && k.starts_with(&prefix))
-            .map(|(k, n)| (k[prefix.len()..].to_owned(), String::from_utf8_lossy(&n.data).into_owned()))
+            .map(|(k, n)| {
+                (
+                    k[prefix.len()..].to_owned(),
+                    String::from_utf8_lossy(&n.data).into_owned(),
+                )
+            })
             .collect()
     }
 
@@ -428,10 +447,22 @@ impl MemServer {
         RemoteEntry {
             path: rel,
             is_dir: node.is_dir,
-            etag: if o.no_etags { String::new() } else { node.etag.clone() },
+            etag: if o.no_etags {
+                String::new()
+            } else {
+                node.etag.clone()
+            },
             mtime: node.mtime / 1000 * 1000,
-            size: if node.is_dir { 0 } else { node.data.len() as i64 },
-            file_id: if o.file_ids { node.file_id.clone() } else { String::new() },
+            size: if node.is_dir {
+                0
+            } else {
+                node.data.len() as i64
+            },
+            file_id: if o.file_ids {
+                node.file_id.clone()
+            } else {
+                String::new()
+            },
         }
     }
 }
@@ -485,7 +516,9 @@ impl MemRemote {
             if self.base.is_empty() {
                 l.path
             } else {
-                l.path.strip_prefix(&self.base).map_or(l.path.clone(), |p| p.trim_start_matches('/').to_owned())
+                l.path
+                    .strip_prefix(&self.base)
+                    .map_or(l.path.clone(), |p| p.trim_start_matches('/').to_owned())
             }
         });
         let exchange = HttpExchange {
@@ -500,7 +533,13 @@ impl MemRemote {
         self.answer_with(method, done, value, exchange);
     }
 
-    fn answer_with<T: 'static>(&self, method: &str, done: Callback<T>, value: T, exchange: HttpExchange) {
+    fn answer_with<T: 'static>(
+        &self,
+        method: &str,
+        done: Callback<T>,
+        value: T,
+        exchange: HttpExchange,
+    ) {
         let label = format!("{method} {}", exchange.path);
         self.open.borrow_mut().push(label.clone());
         let open = self.open.clone();
@@ -515,12 +554,31 @@ impl MemRemote {
             }
             done(v);
         });
-        let turns = self.server.latency.borrow().get(method).copied().unwrap_or(0);
-        let count = self.server.in_flight.borrow().get(method).copied().unwrap_or(0) + 1;
-        self.server.in_flight.borrow_mut().insert(method.to_owned(), count);
+        let turns = self
+            .server
+            .latency
+            .borrow()
+            .get(method)
+            .copied()
+            .unwrap_or(0);
+        let count = self
+            .server
+            .in_flight
+            .borrow()
+            .get(method)
+            .copied()
+            .unwrap_or(0)
+            + 1;
+        self.server
+            .in_flight
+            .borrow_mut()
+            .insert(method.to_owned(), count);
         let peak = self.server.peak.borrow().get(method).copied().unwrap_or(0);
         if count > peak {
-            self.server.peak.borrow_mut().insert(method.to_owned(), count);
+            self.server
+                .peak
+                .borrow_mut()
+                .insert(method.to_owned(), count);
         }
         self.in_flight.set(self.in_flight.get() + 1);
         let server = self.server.clone();
@@ -584,7 +642,9 @@ impl MemRemote {
                 error: status_error("PUT", 405),
             };
         }
-        if !options.if_match.is_empty() && existing.as_ref().is_none_or(|n| n.etag != options.if_match) {
+        if !options.if_match.is_empty()
+            && existing.as_ref().is_none_or(|n| n.etag != options.if_match)
+        {
             return PutResult {
                 etag: String::new(),
                 error: status_error("PUT", 412),
@@ -610,7 +670,11 @@ impl MemRemote {
         );
         let o = self.server.options.borrow();
         PutResult {
-            etag: if o.put_etag && !o.no_etags { etag } else { String::new() },
+            etag: if o.put_etag && !o.no_etags {
+                etag
+            } else {
+                String::new()
+            },
             error: WebDavError::default(),
         }
     }
@@ -647,11 +711,23 @@ impl HasError for WebDavError {
 }
 
 /// One run of `engine` to completion on `event_loop`.
-pub fn run_sync(engine: &SyncEngine, event_loop: &EventLoop, options: SyncRunOptions) -> SyncReport {
+pub fn run_sync(
+    engine: &SyncEngine,
+    event_loop: &EventLoop,
+    options: SyncRunOptions,
+) -> SyncReport {
     let result: Rc<RefCell<Option<SyncReport>>> = Rc::new(RefCell::new(None));
     let r = result.clone();
-    engine.sync(options, Some(Box::new(move |report| *r.borrow_mut() = Some(report.clone()))));
-    assert!(event_loop.run_until(|| result.borrow().is_some()), "the sync did not finish");
+    engine.sync(
+        options,
+        Some(Box::new(move |report| {
+            *r.borrow_mut() = Some(report.clone())
+        })),
+    );
+    assert!(
+        event_loop.run_until(|| result.borrow().is_some()),
+        "the sync did not finish"
+    );
     result.borrow_mut().take().expect("report")
 }
 
@@ -727,7 +803,14 @@ impl Remote for MemRemote {
             return;
         }
         if let Some(error) = self.server.request("PROPFIND", &base) {
-            self.answer("PROPFIND", done, ListResult { entries: Vec::new(), error });
+            self.answer(
+                "PROPFIND",
+                done,
+                ListResult {
+                    entries: Vec::new(),
+                    error,
+                },
+            );
             return;
         }
         if !self.server.is_dir(&base) {
@@ -741,7 +824,11 @@ impl Remote for MemRemote {
             );
             return;
         }
-        let prefix = if base.is_empty() { String::new() } else { format!("{base}/") };
+        let prefix = if base.is_empty() {
+            String::new()
+        } else {
+            format!("{base}/")
+        };
         let mut entries = Vec::new();
         let mut skipped: Vec<String> = Vec::new();
         let mut folders = 1;
@@ -750,12 +837,19 @@ impl Remote for MemRemote {
                 continue;
             }
             let entry = self.server.entry(&base, path, node);
-            if skipped.iter().any(|s| entry.path.starts_with(&format!("{s}/"))) {
+            if skipped
+                .iter()
+                .any(|s| entry.path.starts_with(&format!("{s}/")))
+            {
                 continue;
             }
             if node.is_dir {
                 folders += 1;
-                if options.skip_dir.as_ref().is_some_and(|skip| skip(&entry.path)) {
+                if options
+                    .skip_dir
+                    .as_ref()
+                    .is_some_and(|skip| skip(&entry.path))
+                {
                     skipped.push(entry.path.clone());
                 }
             }
@@ -787,13 +881,28 @@ impl Remote for MemRemote {
             .borrow()
             .get(&abs)
             .map(|n| self.server.entry(&self.base, &abs, n));
-        self.answer("PROPFIND", done, StatResult { entry, error: WebDavError::default() });
+        self.answer(
+            "PROPFIND",
+            done,
+            StatResult {
+                entry,
+                error: WebDavError::default(),
+            },
+        );
     }
 
     fn get(&self, path: &str, mut options: GetOptions, done: Callback<GetResult>) {
         let abs = self.abs(path);
         if let Some(error) = self.server.request("GET", &abs) {
-            self.answer("GET", done, GetResult { data: Vec::new(), etag: String::new(), error });
+            self.answer(
+                "GET",
+                done,
+                GetResult {
+                    data: Vec::new(),
+                    etag: String::new(),
+                    error,
+                },
+            );
             return;
         }
         let node = self.server.nodes.borrow().get(&abs).cloned();
@@ -807,7 +916,11 @@ impl Remote for MemRemote {
                 ..GetResult::default()
             },
             Some(n) => {
-                let etag = if self.server.options.borrow().no_etags { String::new() } else { n.etag };
+                let etag = if self.server.options.borrow().no_etags {
+                    String::new()
+                } else {
+                    n.etag
+                };
                 match options.sink.as_mut() {
                     Some(sink) => {
                         let mut ok = true;
@@ -823,7 +936,11 @@ impl Remote for MemRemote {
                             error: if ok {
                                 WebDavError::default()
                             } else {
-                                WebDavError::make(WebDavErrorCode::Cancelled, "GET stopped by the sink", "")
+                                WebDavError::make(
+                                    WebDavErrorCode::Cancelled,
+                                    "GET stopped by the sink",
+                                    "",
+                                )
                             },
                         }
                     }
@@ -843,7 +960,14 @@ impl Remote for MemRemote {
         self.answer("PUT", done, result);
     }
 
-    fn put_from(&self, path: &str, size: i64, source: UploadSource, options: PutOptions, done: Callback<PutResult>) {
+    fn put_from(
+        &self,
+        path: &str,
+        size: i64,
+        source: UploadSource,
+        options: PutOptions,
+        done: Callback<PutResult>,
+    ) {
         let result = match source() {
             Err(error) => PutResult {
                 etag: String::new(),
@@ -855,7 +979,11 @@ impl Remote for MemRemote {
                     Ok(_) if data.len() as i64 == size => self.put_now(path, data, &options),
                     Ok(_) => PutResult {
                         etag: String::new(),
-                        error: WebDavError::make(WebDavErrorCode::Cancelled, "the file changed size", ""),
+                        error: WebDavError::make(
+                            WebDavErrorCode::Cancelled,
+                            "the file changed size",
+                            "",
+                        ),
                     },
                     Err(e) => PutResult {
                         etag: String::new(),
@@ -876,7 +1004,9 @@ impl Remote for MemRemote {
         let node = self.server.nodes.borrow().get(&abs).cloned();
         let error = match node {
             None => WebDavError::default(),
-            Some(n) if !options.if_match.is_empty() && n.etag != options.if_match => status_error("DELETE", 412),
+            Some(n) if !options.if_match.is_empty() && n.etag != options.if_match => {
+                status_error("DELETE", 412)
+            }
             Some(_) => {
                 self.server.remove(&abs);
                 WebDavError::default()
@@ -919,7 +1049,14 @@ impl Remote for MemRemote {
     fn list_folder(&self, path: &str, done: Callback<ListResult>) {
         let abs = self.abs(path);
         if let Some(error) = self.server.request("PROPFIND", &abs) {
-            self.answer("PROPFIND", done, ListResult { entries: Vec::new(), error });
+            self.answer(
+                "PROPFIND",
+                done,
+                ListResult {
+                    entries: Vec::new(),
+                    error,
+                },
+            );
             return;
         }
         if !self.server.is_dir(&abs) {
@@ -994,7 +1131,15 @@ pub fn counts(r: &SyncReport) -> Counts {
     }
 }
 
-pub fn c(up: i32, down: i32, del_l: i32, del_r: i32, merged: i32, conflicts: i32, errors: i32) -> Counts {
+pub fn c(
+    up: i32,
+    down: i32,
+    del_l: i32,
+    del_r: i32,
+    merged: i32,
+    conflicts: i32,
+    errors: i32,
+) -> Counts {
     Counts {
         up,
         down,
@@ -1026,7 +1171,13 @@ impl Device {
         Self::with(server, name, files, FOLDER, true)
     }
 
-    pub fn with(server: &Rc<MemServer>, name: &str, files: &[(&str, &[u8])], folder: &str, open: bool) -> Self {
+    pub fn with(
+        server: &Rc<MemServer>,
+        name: &str,
+        files: &[(&str, &[u8])],
+        folder: &str,
+        open: bool,
+    ) -> Self {
         let fs = MemFs::new();
         let clock = server.clock.clone();
         fs.mkdir_p(ROOT);
@@ -1083,7 +1234,12 @@ impl Device {
         self.pump_vault_events();
         let result: Rc<RefCell<Option<SyncReport>>> = Rc::new(RefCell::new(None));
         let r = result.clone();
-        self.engine.sync(options, Some(Box::new(move |report| *r.borrow_mut() = Some(report.clone()))));
+        self.engine.sync(
+            options,
+            Some(Box::new(move |report| {
+                *r.borrow_mut() = Some(report.clone())
+            })),
+        );
         let ok = self.event_loop.run_until(|| result.borrow().is_some());
         assert!(ok, "the sync did not finish");
         self.pump_vault_events();
@@ -1099,37 +1255,51 @@ impl Device {
     }
 
     pub fn write(&self, path: &str, text: &str) -> bool {
-        let ok = self.vault.borrow_mut().write_text(path, text, brulion_vault::ChangeSource::User);
+        let ok = self
+            .vault
+            .borrow_mut()
+            .write_text(path, text, brulion_vault::ChangeSource::User);
         self.pump_vault_events();
         ok
     }
 
     pub fn write_bytes(&self, path: &str, data: &[u8]) -> bool {
-        let ok = self.vault.borrow_mut().write_binary(path, data, brulion_vault::ChangeSource::User);
+        let ok =
+            self.vault
+                .borrow_mut()
+                .write_binary(path, data, brulion_vault::ChangeSource::User);
         self.pump_vault_events();
         ok
     }
 
     pub fn remove(&self, path: &str) -> bool {
-        let ok = self.vault.borrow_mut().remove(path, brulion_vault::ChangeSource::User);
+        let ok = self
+            .vault
+            .borrow_mut()
+            .remove(path, brulion_vault::ChangeSource::User);
         self.pump_vault_events();
         ok
     }
 
     pub fn rename(&self, from: &str, to: &str) -> bool {
-        let ok = self.vault.borrow_mut().rename(from, to, brulion_vault::ChangeSource::User);
+        let ok = self
+            .vault
+            .borrow_mut()
+            .rename(from, to, brulion_vault::ChangeSource::User);
         self.pump_vault_events();
         ok
     }
 
     /// Write a file behind the vault's back (another program).
     pub fn write_behind(&self, path: &str, bytes: &[u8]) {
-        self.fs.write_file(&format!("{ROOT}/{path}"), bytes, Some(self.clock.now_ms()));
+        self.fs
+            .write_file(&format!("{ROOT}/{path}"), bytes, Some(self.clock.now_ms()));
     }
 
     /// … with this modification time.
     pub fn write_behind_at(&self, path: &str, bytes: &[u8], mtime_ms: i64) {
-        self.fs.write_file(&format!("{ROOT}/{path}"), bytes, Some(mtime_ms));
+        self.fs
+            .write_file(&format!("{ROOT}/{path}"), bytes, Some(mtime_ms));
     }
 
     pub fn rescan(&self) {
@@ -1171,5 +1341,8 @@ pub fn bytes_of(files: &[(&str, &str)]) -> Vec<(String, Vec<u8>)> {
 }
 
 pub fn map(files: &[(&str, &str)]) -> BTreeMap<String, String> {
-    files.iter().map(|(p, t)| ((*p).to_owned(), (*t).to_owned())).collect()
+    files
+        .iter()
+        .map(|(p, t)| ((*p).to_owned(), (*t).to_owned()))
+        .collect()
 }

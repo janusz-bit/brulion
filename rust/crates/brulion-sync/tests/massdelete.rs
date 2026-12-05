@@ -14,12 +14,20 @@ fn note_name(i: usize) -> String {
 
 fn notes(count: usize) -> Vec<(String, Vec<u8>)> {
     (0..count)
-        .map(|i| (note_name(i), format!("Treść notatki {i} — żółć\n").into_bytes()))
+        .map(|i| {
+            (
+                note_name(i),
+                format!("Treść notatki {i} — żółć\n").into_bytes(),
+            )
+        })
         .collect()
 }
 
 fn device(server: &std::rc::Rc<MemServer>, name: &str, files: &[(String, Vec<u8>)]) -> Device {
-    let refs: Vec<(&str, &[u8])> = files.iter().map(|(p, b)| (p.as_str(), b.as_slice())).collect();
+    let refs: Vec<(&str, &[u8])> = files
+        .iter()
+        .map(|(p, b)| (p.as_str(), b.as_slice()))
+        .collect();
     Device::new(server, name, &refs)
 }
 
@@ -49,7 +57,14 @@ fn confirm() -> SyncRunOptions {
 
 #[test]
 fn threshold() {
-    let rows = [(40, 10, false), (39, 10, true), (12, 9, false), (12, 10, true), (100, 25, false), (100, 26, true)];
+    let rows = [
+        (40, 10, false),
+        (39, 10, true),
+        (12, 9, false),
+        (12, 10, true),
+        (100, 25, false),
+        (100, 26, true),
+    ];
     for (files, deleted, held) in rows {
         for on_server in [false, true] {
             let server = setup();
@@ -67,7 +82,11 @@ fn threshold() {
             assert!(!r.failed(), "{what}");
             assert_eq!(r.needs_confirmation, held, "{what}");
             let d = deleted as i32;
-            let expected = if on_server { c(0, 0, d, 0, 0, 0, 0) } else { c(0, 0, 0, d, 0, 0, 0) };
+            let expected = if on_server {
+                c(0, 0, d, 0, 0, 0, 0)
+            } else {
+                c(0, 0, 0, d, 0, 0, 0)
+            };
             if !held {
                 assert!(r.pending_deletions.is_empty());
                 assert_eq!(counts(&r), expected, "{what}");
@@ -75,7 +94,11 @@ fn threshold() {
                 assert_eq!(a.files().len(), files - deleted);
                 continue;
             }
-            let action = if on_server { SyncAction::DeleteLocal } else { SyncAction::DeleteRemote };
+            let action = if on_server {
+                SyncAction::DeleteLocal
+            } else {
+                SyncAction::DeleteRemote
+            };
             assert_eq!(pending(&r, Some(action)), first_names(deleted));
             assert_eq!(pending(&r, None), first_names(deleted));
             assert_eq!(counts(&r), Counts::default());
@@ -104,13 +127,19 @@ fn other_changes_sync_while_deletions_wait() {
     }
     assert!(a.write(&note_name(10), "edytowana lokalnie\n"));
     assert!(a.write("Nowa.md", "nowa\n"));
-    server.put_text(&format!("{FOLDER}/{}", note_name(11)), "edytowana na serwerze\n");
+    server.put_text(
+        &format!("{FOLDER}/{}", note_name(11)),
+        "edytowana na serwerze\n",
+    );
     let r = a.sync();
     assert!(r.needs_confirmation);
     assert_eq!(pending(&r, Some(SyncAction::DeleteLocal)), first_names(10));
     assert_eq!(counts(&r), c(2, 1, 0, 0, 0, 0, 0));
     assert_eq!(a.read(&note_name(11)), "edytowana na serwerze\n");
-    assert_eq!(server.text(&format!("{FOLDER}/Nowa.md")).as_deref(), Some("nowa\n"));
+    assert_eq!(
+        server.text(&format!("{FOLDER}/Nowa.md")).as_deref(),
+        Some("nowa\n")
+    );
     assert_eq!(a.files().len(), 13);
     assert!(a.engine.state_of(&note_name(0)).is_some());
     let again = a.sync();
@@ -158,7 +187,11 @@ fn locally_edited_files_are_not_deletions() {
 #[test]
 fn deleting_every_file_of_a_side_needs_confirmation() {
     let server = setup();
-    let a = Device::new(&server, "laptop", &[("a.md", b"a\n"), ("b.md", b"b\n"), ("c.md", b"c\n")]);
+    let a = Device::new(
+        &server,
+        "laptop",
+        &[("a.md", b"a\n"), ("b.md", b"b\n"), ("c.md", b"c\n")],
+    );
     a.sync();
     assert!(a.remove("c.md"));
     server.remove("Notatki/a.md");
@@ -166,7 +199,10 @@ fn deleting_every_file_of_a_side_needs_confirmation() {
     let r = a.sync();
     assert!(!r.failed());
     assert!(r.needs_confirmation);
-    let change = |p: &str, action| SyncChange { path: p.into(), action };
+    let change = |p: &str, action| SyncChange {
+        path: p.into(),
+        action,
+    };
     assert_eq!(
         r.pending_deletions,
         vec![
@@ -175,8 +211,14 @@ fn deleting_every_file_of_a_side_needs_confirmation() {
             change("c.md", SyncAction::DeleteRemote)
         ]
     );
-    assert_eq!(a.files().keys().cloned().collect::<Vec<_>>(), vec!["a.md", "b.md"]);
-    assert_eq!(server.files(FOLDER).keys().cloned().collect::<Vec<_>>(), vec!["c.md"]);
+    assert_eq!(
+        a.files().keys().cloned().collect::<Vec<_>>(),
+        vec!["a.md", "b.md"]
+    );
+    assert_eq!(
+        server.files(FOLDER).keys().cloned().collect::<Vec<_>>(),
+        vec!["c.md"]
+    );
     assert_eq!(counts(&a.sync_with(confirm())), c(0, 0, 2, 1, 0, 0, 0));
     assert!(a.files().is_empty());
     assert!(server.files(FOLDER).is_empty());
@@ -185,7 +227,15 @@ fn deleting_every_file_of_a_side_needs_confirmation() {
 #[test]
 fn the_vault_config_does_not_count() {
     let server = setup();
-    let a = Device::new(&server, "laptop", &[("a.md", b"a\n"), ("b.md", b"b\n"), (".brulion/config.json", b"{}\n")]);
+    let a = Device::new(
+        &server,
+        "laptop",
+        &[
+            ("a.md", b"a\n"),
+            ("b.md", b"b\n"),
+            (".brulion/config.json", b"{}\n"),
+        ],
+    );
     a.sync();
     assert!(a.remove("a.md"));
     assert!(a.fs.remove_file(&format!("{ROOT}/.brulion/config.json")));
@@ -210,7 +260,10 @@ fn both_devices_converge_after_confirmation() {
     assert_eq!(counts(&b.sync_with(confirm())), c(0, 0, 0, 12, 0, 0, 0));
     let on_a = a.sync();
     assert!(on_a.needs_confirmation);
-    assert_eq!(pending(&on_a, Some(SyncAction::DeleteLocal)), first_names(12));
+    assert_eq!(
+        pending(&on_a, Some(SyncAction::DeleteLocal)),
+        first_names(12)
+    );
     assert_eq!(a.files().len(), 15);
     assert_eq!(counts(&a.sync_with(confirm())), c(0, 0, 12, 0, 0, 0, 0));
     assert_eq!(a.files(), b.files());

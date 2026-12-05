@@ -105,7 +105,11 @@ fn rehome<E: HasPath>(entries: &mut HashMap<VaultPath, E>, from: &str, to: &str,
     }
 }
 
-fn synced_below(known: &HashSet<VaultPath>, states: &HashMap<VaultPath, SyncFileState>, folder: &str) -> bool {
+fn synced_below(
+    known: &HashSet<VaultPath>,
+    states: &HashMap<VaultPath, SyncFileState>,
+    folder: &str,
+) -> bool {
     known.iter().any(|p| is_within(p, folder)) || states.keys().any(|p| is_within(p, folder))
 }
 
@@ -119,7 +123,11 @@ fn same_entry_on_disk(rc: &RunRc, a: &str, b: &str) -> bool {
 }
 
 fn exists_abs(rc: &RunRc, abs: &str) -> bool {
-    v(rc).borrow().fs().metadata(abs).is_some_and(|m| m.exists())
+    v(rc)
+        .borrow()
+        .fs()
+        .metadata(abs)
+        .is_some_and(|m| m.exists())
 }
 
 /// The synced files of `folder`, the ones directly in it first.
@@ -129,11 +137,7 @@ fn files_below(states: &HashMap<VaultPath, SyncFileState>, folder: &str) -> Vec<
         .filter(|k| k.as_str() != folder && is_within(k, folder) && !is_notebook_settings_file(k))
         .cloned()
         .collect();
-    files.sort_by(|a, b| {
-        depth_of(a)
-            .cmp(&depth_of(b))
-            .then_with(|| utf16_cmp(a, b))
-    });
+    files.sort_by(|a, b| depth_of(a).cmp(&depth_of(b)).then_with(|| utf16_cmp(a, b)));
     files
 }
 
@@ -284,7 +288,11 @@ pub(crate) fn find_folder_moves(rc: &RunRc) -> Vec<FolderMove> {
     }
     let known = known_folders(&rc.borrow());
     let vanished = |folder: &str| {
-        if folder.is_empty() || !known.contains(folder) || here.contains(folder) || !is_syncable_path(folder) {
+        if folder.is_empty()
+            || !known.contains(folder)
+            || here.contains(folder)
+            || !is_syncable_path(folder)
+        {
             return false;
         }
         rc.borrow().remote_all.get(folder).is_some_and(|e| e.is_dir)
@@ -398,8 +406,17 @@ fn rename_target(
 }
 
 fn same_content(rc: &RunRc, local_path: &str, state: &SyncFileState) -> bool {
-    let stat = rc.borrow().local.get(local_path).cloned().unwrap_or_default();
-    if !is_sync_text_path(local_path) && state.mtime.is_some_and(|m| stat.size == state.size && stat.mtime == m) {
+    let stat = rc
+        .borrow()
+        .local
+        .get(local_path)
+        .cloned()
+        .unwrap_or_default();
+    if !is_sync_text_path(local_path)
+        && state
+            .mtime
+            .is_some_and(|m| stat.size == state.size && stat.mtime == m)
+    {
         return true;
     }
     if stat.size != state.size || stat.size > max_file_size(rc) {
@@ -508,10 +525,14 @@ pub(crate) fn find_file_moves(rc: &RunRc) -> Vec<FolderMove> {
         keys.sort_by(|a, b| utf16_cmp(a, b));
         for path in keys {
             let s = &r.states[path];
-            if !gone_here(&r, path) || journaled.contains(path) || s.size <= 0 || s.size > max_size {
+            if !gone_here(&r, path) || journaled.contains(path) || s.size <= 0 || s.size > max_size
+            {
                 continue;
             }
-            gone_by_hash.entry(s.local_hash.clone()).or_default().push(path.clone());
+            gone_by_hash
+                .entry(s.local_hash.clone())
+                .or_default()
+                .push(path.clone());
             sizes.insert(s.size);
         }
     }
@@ -522,7 +543,9 @@ pub(crate) fn find_file_moves(rc: &RunRc) -> Vec<FolderMove> {
             let mut c: Vec<_> = r
                 .local
                 .iter()
-                .filter(|(p, s)| new_here(&r, p) && !journaled.contains(*p) && sizes.contains(&s.size))
+                .filter(|(p, s)| {
+                    new_here(&r, p) && !journaled.contains(*p) && sizes.contains(&s.size)
+                })
                 .map(|(p, s)| (p.clone(), s.clone()))
                 .collect();
             c.sort_by(|a, b| utf16_cmp(&a.0, &b.0));
@@ -583,10 +606,7 @@ pub(crate) fn move_files(rc: &RunRc, next: Next) {
     let Some(post_fn) = engine(rc).map(|e| e.borrow().post.clone()) else {
         return;
     };
-    let pool = JobPool::new(
-        engine(rc).map_or(1, |e| e.borrow().concurrency),
-        post_fn,
-    );
+    let pool = JobPool::new(engine(rc).map_or(1, |e| e.borrow().concurrency), post_fn);
     rc.borrow_mut().pool = Some(pool.clone());
     for mv in moves {
         let weak = Rc::downgrade(rc);
@@ -645,9 +665,17 @@ fn rebase_states(rc: &RunRc, from: &str, to: &str, is_folder: bool) {
     let state_paths: Vec<VaultPath> = {
         let r = rc.borrow();
         if !is_folder {
-            r.states.contains_key(from).then(|| from.to_owned()).into_iter().collect()
+            r.states
+                .contains_key(from)
+                .then(|| from.to_owned())
+                .into_iter()
+                .collect()
         } else {
-            r.states.keys().filter(|k| is_within(k, from)).cloned().collect()
+            r.states
+                .keys()
+                .filter(|k| is_within(k, from))
+                .cloned()
+                .collect()
         }
     };
     let store = st(rc);
@@ -695,7 +723,11 @@ fn rebase_states(rc: &RunRc, from: &str, to: &str, is_folder: bool) {
 
 fn rebase_journal(rc: &RunRc, here: Option<&str>, from: &str, to: &str, folder: bool) {
     let moved = |path: &str, old: &str, now: &str| -> Option<VaultPath> {
-        let hit = if folder { is_within(path, old) } else { path == old };
+        let hit = if folder {
+            is_within(path, old)
+        } else {
+            path == old
+        };
         hit.then(|| format!("{now}{}", &path[old.len()..]))
     };
     let old = std::mem::take(&mut rc.borrow_mut().renamed_here);
@@ -716,7 +748,9 @@ fn rebase_journal(rc: &RunRc, here: Option<&str>, from: &str, to: &str, folder: 
         }
         let mut o = Object::new();
         o.insert("from", Value::String(new_origin.as_str().into()));
-        store.borrow_mut().set(&renamed_key(&new_key), Value::Object(o));
+        store
+            .borrow_mut()
+            .set(&renamed_key(&new_key), Value::Object(o));
         journal.insert(new_key, new_origin);
     }
     rc.borrow_mut().renamed_here = journal;
@@ -739,7 +773,10 @@ pub(crate) fn adopt_case_only_folder_renames(rc: &RunRc) {
         renamed = false;
         let folders = sorted_list(&known_folders(&rc.borrow()));
         for from in folders {
-            if from.is_empty() || !is_syncable_path(&from) || rc.borrow().remote_all.contains_key(&from) {
+            if from.is_empty()
+                || !is_syncable_path(&from)
+                || rc.borrow().remote_all.contains_key(&from)
+            {
                 continue;
             }
             let Some(to) = remote_dirs.get(&to_lower(&from)).cloned() else {
@@ -753,7 +790,11 @@ pub(crate) fn adopt_case_only_folder_renames(rc: &RunRc) {
                 let vault = vault.borrow();
                 (vault.absolute_path(&from), vault.absolute_path(&to))
             };
-            let is_dir = v(rc).borrow().fs().metadata(&abs_from).is_some_and(|m| m.is_dir());
+            let is_dir = v(rc)
+                .borrow()
+                .fs()
+                .metadata(&abs_from)
+                .is_some_and(|m| m.is_dir());
             if !is_dir || !same_entry_on_disk(rc, &abs_from, &abs_to) {
                 continue;
             }
@@ -765,10 +806,13 @@ pub(crate) fn adopt_case_only_folder_renames(rc: &RunRc) {
                 continue;
             }
             if here != to {
-                rc.borrow_mut().report.local_folder_moves.push(SyncFolderMove {
-                    from: here.clone(),
-                    to: to.clone(),
-                });
+                rc.borrow_mut()
+                    .report
+                    .local_folder_moves
+                    .push(SyncFolderMove {
+                        from: here.clone(),
+                        to: to.clone(),
+                    });
                 record(rc, &to, SyncAction::MoveLocal);
             }
             renamed = true;
@@ -789,7 +833,9 @@ fn rename_here(rc: &RunRc, here: &str, from: &str, to: &str, folder: bool) -> bo
 
 pub(crate) fn replaced_on_server(r: &Run, path: &str) -> bool {
     match (r.states.get(path), r.remote.get(path)) {
-        (Some(s), Some(e)) => !s.remote_id.is_empty() && !e.file_id.is_empty() && s.remote_id != e.file_id,
+        (Some(s), Some(e)) => {
+            !s.remote_id.is_empty() && !e.file_id.is_empty() && s.remote_id != e.file_id
+        }
         _ => false,
     }
 }
@@ -843,7 +889,10 @@ pub(crate) fn adopt_remote_folder_moves(rc: &RunRc) {
                     by_id.insert(e.file_id.clone(), path.clone());
                 }
                 if !e.etag.is_empty() {
-                    by_etag.entry(e.etag.clone()).or_default().push(path.clone());
+                    by_etag
+                        .entry(e.etag.clone())
+                        .or_default()
+                        .push(path.clone());
                 }
             }
         }
@@ -878,10 +927,13 @@ pub(crate) fn adopt_remote_folder_moves(rc: &RunRc) {
                     continue;
                 }
                 taken.insert(to.clone());
-                rc.borrow_mut().report.local_folder_moves.push(SyncFolderMove {
-                    from: from.clone(),
-                    to: to.clone(),
-                });
+                rc.borrow_mut()
+                    .report
+                    .local_folder_moves
+                    .push(SyncFolderMove {
+                        from: from.clone(),
+                        to: to.clone(),
+                    });
                 record(rc, &to, SyncAction::MoveLocal);
                 renamed = true;
                 continue;
@@ -908,7 +960,8 @@ fn remote_rename_target(
         return None;
     }
     let renamed_to = |to: &str| -> bool {
-        if taken.contains(to) || is_within(to, from) || is_within(from, to) || !is_syncable_path(to) {
+        if taken.contains(to) || is_within(to, from) || is_within(from, to) || !is_syncable_path(to)
+        {
             return false;
         }
         if synced_below(known, &rc.borrow().states, to) {
@@ -988,7 +1041,10 @@ pub(crate) fn adopt_remote_file_moves(rc: &RunRc) {
                 by_id.insert(e.file_id.clone(), path.clone());
             }
             if !e.etag.is_empty() {
-                by_etag.entry(e.etag.clone()).or_default().push(path.clone());
+                by_etag
+                    .entry(e.etag.clone())
+                    .or_default()
+                    .push(path.clone());
             }
         }
         if by_id.is_empty() && by_etag.is_empty() {
@@ -1058,7 +1114,11 @@ pub(crate) fn adopt_remote_file_moves(rc: &RunRc) {
                         let versions = by_etag.get(&state.remote_etag).cloned().unwrap_or_default();
                         let same: Vec<&VaultPath> = versions
                             .iter()
-                            .filter(|p| r.remote.get(*p).is_some_and(|e| same_remote_file(e, &state)))
+                            .filter(|p| {
+                                r.remote
+                                    .get(*p)
+                                    .is_some_and(|e| same_remote_file(e, &state))
+                            })
                             .collect();
                         if same.len() == 1 {
                             to = Some(same[0].clone());
@@ -1071,7 +1131,11 @@ pub(crate) fn adopt_remote_file_moves(rc: &RunRc) {
                 continue;
             };
             let ok = !taken.contains(&to)
-                && rc.borrow().remote.get(&to).is_some_and(|e| same_remote_file(e, &state))
+                && rc
+                    .borrow()
+                    .remote
+                    .get(&to)
+                    .is_some_and(|e| same_remote_file(e, &state))
                 && !taken_here_already(&to, &from);
             if !ok {
                 i += 1;
@@ -1086,10 +1150,13 @@ pub(crate) fn adopt_remote_file_moves(rc: &RunRc) {
             here.borrow_mut().remove(&to_lower(&from));
             gone.remove(i);
             renamed = true;
-            rc.borrow_mut().report.local_file_moves.push(SyncFolderMove {
-                from: from.clone(),
-                to: to.clone(),
-            });
+            rc.borrow_mut()
+                .report
+                .local_file_moves
+                .push(SyncFolderMove {
+                    from: from.clone(),
+                    to: to.clone(),
+                });
             record(rc, &to, SyncAction::MoveFileLocal);
         }
     }
@@ -1127,13 +1194,16 @@ fn apply_remote_move(rc: &RunRc, mv: &FolderMove, folder: bool) {
 pub(crate) fn note_remote_written(rc: &RunRc, path: &str, is_dir: bool) {
     let mut r = rc.borrow_mut();
     if r.remote_all.get(path).is_none_or(|e| e.is_dir != is_dir) {
-        r.remote_all.insert(path.to_owned(), bare_entry(path, is_dir));
+        r.remote_all
+            .insert(path.to_owned(), bare_entry(path, is_dir));
     }
     add_remote_parents(&mut r.remote_all, path);
 }
 
 pub(crate) fn note_remote_deleted(rc: &RunRc, path: &str) {
-    rc.borrow_mut().remote_all.retain(|k, _| !is_within(k, path));
+    rc.borrow_mut()
+        .remote_all
+        .retain(|k, _| !is_within(k, path));
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -1185,7 +1255,10 @@ pub(crate) fn sync_folders(rc: &RunRc, done: Next) {
     }
     let sorted = sorted_list(&all);
     let mut ops = Vec::new();
-    let one_sided = |ops: &mut Vec<FolderOp>, folder: &str, local_only: FolderOpKind, remote_only: FolderOpKind| {
+    let one_sided = |ops: &mut Vec<FolderOp>,
+                     folder: &str,
+                     local_only: FolderOpKind,
+                     remote_only: FolderOpKind| {
         let l = local.contains(folder);
         let r = remote.contains(folder);
         if l != r {
@@ -1200,13 +1273,23 @@ pub(crate) fn sync_folders(rc: &RunRc, done: Next) {
         deepest.sort_by_key(|p| std::cmp::Reverse(depth_of(p)));
         for folder in &deepest {
             if known.contains(folder) {
-                one_sided(&mut ops, folder, FolderOpKind::DeleteLocal, FolderOpKind::DeleteRemote);
+                one_sided(
+                    &mut ops,
+                    folder,
+                    FolderOpKind::DeleteLocal,
+                    FolderOpKind::DeleteRemote,
+                );
             }
         }
     }
     for folder in &sorted {
         if !known.contains(folder) {
-            one_sided(&mut ops, folder, FolderOpKind::CreateRemote, FolderOpKind::CreateLocal);
+            one_sided(
+                &mut ops,
+                folder,
+                FolderOpKind::CreateRemote,
+                FolderOpKind::CreateLocal,
+            );
         }
     }
     run_folder_ops(
@@ -1271,7 +1354,9 @@ fn run_folder_ops(rc: &RunRc, ops: Rc<Vec<FolderOp>>, mut index: usize, done: Sh
                     (vault.absolute_path(&op.path), vault.fs())
                 };
                 let meta = fs.metadata(&absolute);
-                if !meta.as_ref().is_some_and(|m| m.is_dir()) || meta.as_ref().is_some_and(|m| m.is_symlink) {
+                if !meta.as_ref().is_some_and(|m| m.is_dir())
+                    || meta.as_ref().is_some_and(|m| m.is_symlink)
+                {
                     index += 1;
                     continue;
                 }
@@ -1321,7 +1406,11 @@ fn run_folder_ops(rc: &RunRc, ops: Rc<Vec<FolderOp>>, mut index: usize, done: Sh
                 continue;
             }
             FolderOpKind::CreateRemote => {
-                let clash = rc.borrow().remote_all.keys().any(|p| eq_ignore_case(p, &op.path));
+                let clash = rc
+                    .borrow()
+                    .remote_all
+                    .keys()
+                    .any(|p| eq_ignore_case(p, &op.path));
                 if clash {
                     index += 1;
                     continue;
@@ -1334,7 +1423,13 @@ fn run_folder_ops(rc: &RunRc, ops: Rc<Vec<FolderOp>>, mut index: usize, done: Sh
                             return;
                         }
                         if error.is_error() {
-                            folder_failed(rc, &path, web_dav_error_code_name(error.code), &error.message, error.status);
+                            folder_failed(
+                                rc,
+                                &path,
+                                web_dav_error_code_name(error.code),
+                                &error.message,
+                                error.status,
+                            );
                         } else {
                             note_remote_written(rc, &path, true);
                             record(rc, &path, SyncAction::CreateFolderRemote);
@@ -1395,7 +1490,13 @@ fn run_folder_ops(rc: &RunRc, ops: Rc<Vec<FolderOp>>, mut index: usize, done: Sh
                                     return;
                                 }
                                 if error.is_error() {
-                                    folder_failed(rc, &p, web_dav_error_code_name(error.code), &error.message, error.status);
+                                    folder_failed(
+                                        rc,
+                                        &p,
+                                        web_dav_error_code_name(error.code),
+                                        &error.message,
+                                        error.status,
+                                    );
                                 } else {
                                     note_remote_deleted(rc, &p);
                                     record(rc, &p, SyncAction::DeleteFolderRemote);
@@ -1419,7 +1520,11 @@ fn record_folders(rc: &RunRc) {
     let local = local_folders(rc);
     let (remote, known, old) = {
         let r = rc.borrow();
-        (remote_folders(&r), known_folders(&r), r.folder_states.clone())
+        (
+            remote_folders(&r),
+            known_folders(&r),
+            r.folder_states.clone(),
+        )
     };
     let mut keep: HashSet<VaultPath> = local.intersection(&remote).cloned().collect();
     for folder in &known {
