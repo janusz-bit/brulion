@@ -215,6 +215,10 @@ struct StyleAttributes {
     bool strike = false;
     bool underline = false;
     bool monospace = false; ///< the editor's monospace family (MarkdownHighlighter::monoFamily)
+    /// A step smaller (QTextFormat::FontSizeAdjustment −1: 0.8 of the line's size): a block id in
+    /// the edited text, a mark rather than words (UX benchmark round 5: the raw `^budget1` while
+    /// editing, on the phone above all). The characters stay, so the caret maps as everywhere.
+    bool small = false;
     bool operator==(const StyleAttributes &other) const = default;
 
     /// `other` over these, as QTextCharFormat::merge: what it sets wins, the rest stays.

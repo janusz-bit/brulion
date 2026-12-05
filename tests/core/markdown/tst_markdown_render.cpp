@@ -710,6 +710,17 @@ private Q_SLOTS:
         const QString out = InlineRenderer::withFindHighlight(u"kot", u"kot", false, false, false, u"#ff0\"><img src=x>");
         QVERIFY(!out.contains(u"<img"));
     }
+    void findHighlightTextColor()
+    {
+        // A search result's found words: their own ink on the tint (round 5: muted ink, 3.8:1).
+        QCOMPARE(InlineRenderer::withFindHighlight(u"Zażółć gęślą", u"gęślą", false, false, false, u"#5a4723", u"#ececf1"),
+                 u"Zażółć <span style=\"background-color:#5a4723;color:#ececf1\">gęślą</span>"_s);
+        const QString out = InlineRenderer::withFindHighlight(u"kot", u"kot", false, false, false, u"#ff0", u"red\"><img src=x>");
+        QVERIFY(!out.contains(u"<img"));
+        // No text colour: the background alone, as before.
+        QCOMPARE(InlineRenderer::withFindHighlight(u"kot", u"kot", false, false, false, u"#ff0"),
+                 u"<span style=\"background-color:#ff0\">kot</span>"_s);
+    }
 
     void linkUrlAt_data()
     {

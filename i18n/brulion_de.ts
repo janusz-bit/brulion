@@ -13719,9 +13719,19 @@ Auch print() deiner Erweiterungen erscheint hier.</translation>
         <translation>Diakritische Zeichen beachten</translation>
     </message>
     <message>
-        <location filename="../src/app/qml/editor/FindBar.qml" line="309"/>
+        <location filename="../src/app/qml/editor/FindBar.qml" line="319"/>
         <source>Match diacritics: ą finds only ą, not a</source>
         <translation>Diakritische Zeichen beachten: ä findet nur ä, nicht a</translation>
+    </message>
+    <message>
+        <location filename="../src/app/qml/editor/FindBar.qml" line="311"/>
+        <source>Match case: A finds only A, not a</source>
+        <translation>Groß-/Kleinschreibung beachten: A findet nur A, nicht a</translation>
+    </message>
+    <message>
+        <location filename="../src/app/qml/editor/FindBar.qml" line="327"/>
+        <source>Whole word: cat does not find catalog</source>
+        <translation>Ganzes Wort: Haus findet nicht Haustür</translation>
     </message>
     <message>
         <location filename="../src/app/qml/editor/FindBar.qml" line="316"/>

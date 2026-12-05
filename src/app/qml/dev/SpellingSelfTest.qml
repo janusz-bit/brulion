@@ -172,7 +172,7 @@ QtObject {
             SpellCheck.languageSetting = "pl,en"
             SpellCheck.enabled = true
             test.host.setFile("Pisownia.md", "- Ala ma kotta i psa\n- Zapisz `kotta` w [[kotta]] #kotta\n"
-                         + "- Brulion jest fajny\n- team meeting\n- psa ma blabla\n- Ala ma psaa\n"
+                         + "- Notatnix jest fajny\n- team meeting\n- psa ma blabla\n- Ala ma psaa\n"
                          + "- Notatnik `qwerty` [[qwerty]] #qwerty\n")
             test.page.path = "Pisownia.md"
         }
@@ -227,20 +227,20 @@ QtObject {
     }
     function stepsPart2(): void {
         // ---- Add to the dictionary ------------------------------------------------------------
-        test.editBlock("Brulion jest")
+        test.editBlock("Notatnix jest")
         if (test.window.at())
-            test.window.waitStep(test.marked("Brulion", 0), "“Brulion” is marked")
+            test.window.waitStep(test.marked("Notatnix", 0), "“Notatnix” is marked")
         if (test.window.at())
-            test.gestureOn("Brulion")
+            test.gestureOn("Notatnix")
         if (test.window.at())
             test.window.waitStep(test.menuOpen(), "its menu opens")
         if (test.window.at())
-            check(Js.indexOf(test.item("spellAddWord").text, "Brulion") >= 0, "the item names the word: " + test.item("spellAddWord").text)
+            check(Js.indexOf(test.item("spellAddWord").text, "Notatnix") >= 0, "the item names the word: " + test.item("spellAddWord").text)
         test.choose("spellAddWord", test.item("spellAddWord"))
         if (test.window.at())
-            test.window.waitStep(!test.marked("Brulion", 0), "a word added to the dictionary is not marked")
+            test.window.waitStep(!test.marked("Notatnix", 0), "a word added to the dictionary is not marked")
         if (test.window.at())
-            check(SpellCheck.personalWords.indexOf("Brulion") >= 0, "the personal dictionary has it")
+            check(SpellCheck.personalWords.indexOf("Notatnix") >= 0, "the personal dictionary has it")
 
         // ---- Syntax is never checked; English ---------------------------------------------------
         test.editBlock("Zapisz")

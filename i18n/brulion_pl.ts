@@ -13832,9 +13832,19 @@ Trafia tu też print() Twoich rozszerzeń.</translation>
         <translation>Uwzględniaj znaki diakrytyczne</translation>
     </message>
     <message>
-        <location filename="../src/app/qml/editor/FindBar.qml" line="309"/>
+        <location filename="../src/app/qml/editor/FindBar.qml" line="319"/>
         <source>Match diacritics: ą finds only ą, not a</source>
         <translation>Uwzględniaj znaki diakrytyczne: ą znajduje tylko ą, nie a</translation>
+    </message>
+    <message>
+        <location filename="../src/app/qml/editor/FindBar.qml" line="311"/>
+        <source>Match case: A finds only A, not a</source>
+        <translation>Uwzględnij wielkość liter: A znajduje tylko A, nie a</translation>
+    </message>
+    <message>
+        <location filename="../src/app/qml/editor/FindBar.qml" line="327"/>
+        <source>Whole word: cat does not find catalog</source>
+        <translation>Całe słowo: kot nie znajduje kotleta</translation>
     </message>
     <message>
         <location filename="../src/app/qml/editor/FindBar.qml" line="316"/>

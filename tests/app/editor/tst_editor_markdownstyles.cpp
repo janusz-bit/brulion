@@ -181,6 +181,7 @@ StyleAttributes attributesOf(const QTextCharFormat &f, const QVariantMap &palett
     a.strike = f.fontStrikeOut();
     a.underline = f.fontUnderline();
     a.monospace = f.hasProperty(QTextFormat::FontFamilies) && !f.fontFamilies().toStringList().isEmpty();
+    a.small = f.property(QTextFormat::FontSizeAdjustment).toInt() == -1;
     return a;
 }
 

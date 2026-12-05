@@ -476,36 +476,36 @@ private Q_SLOTS:
     void personalDictionary()
     {
         auto spell = makeSpell();
-        QCOMPARE(settled(*spell, u"Brulion"_s), SpellCheck::Verdict::Wrong);
+        QCOMPARE(settled(*spell, u"Notatnix"_s), SpellCheck::Verdict::Wrong);
         QSignalSpy edited(spell.get(), &SpellCheck::personalWordsEdited);
         QSignalSpy invalidated(spell.get(), &SpellCheck::invalidated);
-        // "Brulion." from the menu (the word with its dot) is kept as "Brulion".
-        spell->addToDictionary(u"Brulion."_s);
-        QCOMPARE(spell->personalWords(), QStringList{u"Brulion"_s});
+        // "Notatnix." from the menu (the word with its dot) is kept as "Notatnix".
+        spell->addToDictionary(u"Notatnix."_s);
+        QCOMPARE(spell->personalWords(), QStringList{u"Notatnix"_s});
         QCOMPARE(edited.count(), 1);
         // Adding forgets nothing: the word stays marked until the answer (no flicker).
         QCOMPARE(invalidated.count(), 0);
-        QCOMPARE(spell->verdict(u"Brulion"_s), SpellCheck::Verdict::Wrong);
+        QCOMPARE(spell->verdict(u"Notatnix"_s), SpellCheck::Verdict::Wrong);
         QVERIFY(spell->waitUntilIdle());
-        QCOMPARE(spell->verdict(u"Brulion"_s), SpellCheck::Verdict::Correct);
+        QCOMPARE(spell->verdict(u"Notatnix"_s), SpellCheck::Verdict::Correct);
         QCOMPARE(settled(*spell, u"BRULION"_s), SpellCheck::Verdict::Correct);
         QCOMPARE(settled(*spell, u"brulion"_s), SpellCheck::Verdict::Wrong);
 
         // Twice, empty: nothing.
-        spell->addToDictionary(u"Brulion"_s);
+        spell->addToDictionary(u"Notatnix"_s);
         spell->addToDictionary(u"  "_s);
         QCOMPARE(edited.count(), 1);
 
         // Sorted, without duplicates, typographic apostrophes as ASCII.
         spell->addToDictionary(u"żuk"_s);
         spell->addToDictionary(u"O’Neill"_s);
-        QCOMPARE(spell->personalWords(), (QStringList{u"Brulion"_s, u"O'Neill"_s, u"żuk"_s}));
+        QCOMPARE(spell->personalWords(), (QStringList{u"Notatnix"_s, u"O'Neill"_s, u"żuk"_s}));
 
         // Taking a word out asks about everything again.
-        spell->removeFromDictionary(u"Brulion"_s);
+        spell->removeFromDictionary(u"Notatnix"_s);
         QCOMPARE(invalidated.count(), 1);
         QCOMPARE(edited.count(), 4);
-        QCOMPARE(settled(*spell, u"Brulion"_s), SpellCheck::Verdict::Wrong);
+        QCOMPARE(settled(*spell, u"Notatnix"_s), SpellCheck::Verdict::Wrong);
         spell->removeFromDictionary(u"nie ma"_s);
         QCOMPARE(edited.count(), 4);
 
@@ -736,15 +736,15 @@ private Q_SLOTS:
     {
         auto spell = makeSpell();
         QTextDocument doc;
-        doc.setPlainText(u"Brulion i kott"_s);
+        doc.setPlainText(u"Notatnix i kott"_s);
         MarkdownHighlighter h;
         h.attach(&doc);
         h.setSpellCheck(spell.get());
         settle(*spell);
-        QCOMPARE(underlined(doc), (QStringList{u"Brulion"_s, u"kott"_s}));
-        spell->addToDictionary(u"Brulion"_s);
+        QCOMPARE(underlined(doc), (QStringList{u"Notatnix"_s, u"kott"_s}));
+        spell->addToDictionary(u"Notatnix"_s);
         // Still marked while it is asked again (no flicker), then gone; "kott" stays marked.
-        QCOMPARE(underlined(doc), (QStringList{u"Brulion"_s, u"kott"_s}));
+        QCOMPARE(underlined(doc), (QStringList{u"Notatnix"_s, u"kott"_s}));
         settle(*spell);
         QCOMPARE(underlined(doc), QStringList{u"kott"_s});
         // Spell checking switched off: every underline goes.

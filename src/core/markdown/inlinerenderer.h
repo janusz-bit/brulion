@@ -259,9 +259,11 @@ public:
     /// (docs/UI.md "Find and replace"). Text only: tags and their attributes are never looked at, an
     /// entity counts as the character it shows and is never cut, a `<br/>` is a line break (nothing
     /// matches across it); a match across inline tags ("**a** b") gets a span per piece. Empty query
-    /// or no match: `html` unchanged.
+    /// or no match: `html` unchanged. `textColor` (optional): the matched words' own ink on that
+    /// tint (`;color:<textColor>`) — a search result's excerpt is in a muted ink that falls under
+    /// 4.5:1 on the tint (UX benchmark round 5: #A9A9B1 on #5A4723, 3.8:1).
     static QString withFindHighlight(QStringView html, QStringView query, bool matchCase, bool matchDiacritics,
-                                     bool wholeWord, QStringView color);
+                                     bool wholeWord, QStringView color, QStringView textColor = {});
 
     /// The URL a click on the construct at `position` (UTF-16, 0 … size) of `text` follows, as
     /// render() links it: a parent part of a page link (`part:`, when resolveLinkPart splits it —

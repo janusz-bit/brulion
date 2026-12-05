@@ -12,7 +12,8 @@
 //    leaderem" needs no setting;
 //  * the personal list and the ignored words match exactly, capitalised ("Kot" for "kot": the
 //    start of a sentence) and in capitals ("KOT"); "Brulion" in the list does not make
-//    "brulion" right;
+//    "brulion" right; the app's name ("Brulion", German "Brulions") is always listed, and a listed
+//    word's English possessive ("Brulion's", "Brulion’s") is right too;
 //  * a hyphenated word is right when the whole is known, or every part is (a part in capitals —
 //    an acronym, "PDF-y" — counts as right);
 //  * a word followed by '.' ("np.", "e.g.": spellwords.h WordSpan::dot) is right when the word
