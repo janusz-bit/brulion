@@ -4,7 +4,9 @@ import Brulion
 
 // BKbd — keyboard shortcut hint drawn as key caps: BKbd { sequence: "Ctrl+Shift+F" }.
 // Keys are split on "+" ("Ctrl++" works). `inverse` for use on dark tooltips/toasts.
-// Hidden automatically on touch-only UIs unless `alwaysVisible`.
+// Hidden automatically on touch-only UIs unless `alwaysVisible`. `small`: 16-px caps (a dense row);
+// `large`: caps of the Body line's height (20 px, the letter at Label size) — the palette's rows and
+// its footer, read beside 14-px text (UX benchmark round 5: 16-px caps read as "tiny").
 Row {
     id: kbd
 
@@ -12,6 +14,7 @@ Row {
     property bool inverse: false
     property bool alwaysVisible: false
     property bool small: false
+    property bool large: false
 
     readonly property list<string> keys: TextHelper.shortcutKeys(sequence)
 
@@ -26,8 +29,8 @@ Row {
         delegate: Rectangle {
             id: cap
             required property string modelData
-            implicitHeight: kbd.small ? 16 : 18
-            implicitWidth: Math.max(implicitHeight, keyLabel.implicitWidth + (kbd.small ? 8 : 10))
+            implicitHeight: kbd.large ? 20 : kbd.small ? 16 : 18
+            implicitWidth: Math.max(implicitHeight, keyLabel.implicitWidth + (kbd.small ? 8 : kbd.large ? 12 : 10))
             radius: Theme.radiusXs + 1
             color: kbd.inverse ? Theme.fgInverse.alpha(0.14) : Theme.bgElevated
             border.width: kbd.inverse ? 0 : 1
@@ -51,7 +54,7 @@ Row {
                 text: cap.modelData
                 color: kbd.inverse ? Theme.fgInverse : Theme.fgMuted
                 font.family: Theme.fontUi
-                font.pixelSize: kbd.small ? Theme.textXs - 1 : Theme.textXs
+                font.pixelSize: kbd.large ? Theme.textSm : kbd.small ? Theme.textXs - 1 : Theme.textXs
                 font.weight: Theme.weightMedium
             }
         }

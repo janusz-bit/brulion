@@ -44,7 +44,11 @@ FocusScope {
     /// How much of the page panel shows, 0…1: it follows `sidebarVisible` over Theme.duration — the
     /// panel slides under the rail and the top bar takes its room — while the panel's button stays
     /// where it is (`sidebarToggle`). (Not on creation: a Behavior leaves the first value alone.)
-    property real sidebarReveal: sidebarVisible ? 1 : 0
+    property real sidebarReveal: sidebarVisible && !sidebarSuppressed ? 1 : 0
+    /// Settings has its own column of sections: the page panel steps aside there (it slides away and
+    /// comes back on leaving; `sidebarVisible`, the user's choice, is kept) and so does its button —
+    /// two side columns read as space the settings do not need (UX benchmark round 5, `settings`).
+    readonly property bool sidebarSuppressed: shell.currentView === "settings" && AppSettings.appMode !== "code"
     Behavior on sidebarReveal { NumberAnimation { duration: Theme.duration; easing.type: Theme.easing } }
     /// The panel's width while it slides: the one the user's split handle left it, taken as it hides.
     property real sidebarFullWidth: Theme.sidebarWidth
@@ -777,7 +781,7 @@ FocusScope {
     BIconButton {
         id: sidebarToggle
         objectName: "shellSidebarToggle"
-        visible: !Theme.narrow && !shell.focusMode
+        visible: !Theme.narrow && !shell.focusMode && !shell.sidebarSuppressed
         // (Beside the narrow rail: the widened one lies over it, nothing moves.)
         x: rail.layoutWidth + Theme.space2
         y: split.y + topBar.topInset + Math.round((topBar.height - topBar.topInset - height) / 2)

@@ -111,6 +111,30 @@ private Q_SLOTS:
         QCOMPARE(nameAt(doc, 0, pos), format);
     }
 
+    void blockIdIsSmall()
+    {
+        // The id at the end of the edited text is a small faint mark (UX benchmark round 5: the
+        // raw "^budget1" while editing); the text before it keeps its size, the characters stay.
+        QTextDocument doc;
+        doc.setPlainText(u"Całkowity budżet: 12 000 zł ^budget1"_s);
+        MarkdownHighlighter h;
+        h.attach(&doc);
+        const QTextBlock block = doc.findBlockByNumber(0);
+        const int id = at(doc, 0, u"^budget1"_s);
+        bool small = false;
+        bool textSmall = false;
+        for (const QTextLayout::FormatRange &r : block.layout()->formats()) {
+            const bool adjusted = r.format.property(QTextFormat::FontSizeAdjustment).toInt() == -1;
+            if (id >= r.start && id < r.start + r.length)
+                small = adjusted && r.format.property(NameProperty).toString() == u"blockId"_s;
+            else if (r.start < id && adjusted)
+                textSmall = true;
+        }
+        QVERIFY(small);
+        QVERIFY(!textSmall);
+        QCOMPARE(doc.toPlainText(), u"Całkowity budżet: 12 000 zł ^budget1"_s);
+    }
+
     void listMarkersOnlyInSource()
     {
         QTextDocument doc;

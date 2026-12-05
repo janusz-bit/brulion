@@ -405,10 +405,13 @@ T.Popup {
                         // Floating: one-line rows, the subtitle after the title (an even rhythm);
                         // full screen (phones): two lines.
                         subtitleInline: !control.fullScreen
+                        // Floating: the description a step over Label, the keys as caps of the
+                        // Body line's height (DESIGN.md "Palette"; UX benchmark round 5: "tiny").
+                        subtitlePixelSize: control.fullScreen ? Theme.textSm : Theme.textMargin
                         focusPolicy: Qt.NoFocus
                         trailing: BKbd {
                             sequence: row.shortcut
-                            small: true
+                            large: true
                         }
                         onHoveredChanged: if (rowItem.hovered) control.currentIndex = row.index
                         onClicked: control.activate(row.index)
@@ -434,12 +437,14 @@ T.Popup {
                 visible: control.fullScreen && filter.count > 0
             }
 
-            // The key hints on the panel's own surface, under a hairline.
+            // The key hints on the panel's own surface, under a hairline: Body-size words beside
+            // caps of the Body line's height (DESIGN.md "Palette"; round 5: "tiny and faint").
             Item {
                 id: hints
+                objectName: "paletteHints"
                 Layout.fillWidth: true
                 visible: !Theme.touchUi
-                implicitHeight: 36
+                implicitHeight: 40
                 Rectangle { width: parent.width; height: 1; color: Theme.border }
 
                 Row {
@@ -452,18 +457,20 @@ T.Popup {
                             id: hint
                             required property string keys
                             required property string text
-                            spacing: 5
+                            spacing: 6
                             BKbd {
+                                objectName: "paletteHintKeys"
                                 anchors.verticalCenter: parent.verticalCenter
                                 sequence: hint.keys
-                                small: true
+                                large: true
                             }
                             Text {
+                                objectName: "paletteHintText"
                                 anchors.verticalCenter: parent.verticalCenter
                                 textFormat: Text.PlainText
                                 text: hint.text
                                 font.family: Theme.fontUi
-                                font.pixelSize: Theme.textSm
+                                font.pixelSize: Theme.textBase
                                 color: Theme.fgMuted
                             }
                         }
@@ -480,7 +487,7 @@ T.Popup {
                     textFormat: Text.PlainText
                     text: control.startHint
                     font.family: Theme.fontUi
-                    font.pixelSize: Theme.textSm
+                    font.pixelSize: Theme.textBase
                     color: Theme.fgMuted
                 }
             }

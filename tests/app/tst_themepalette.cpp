@@ -762,6 +762,13 @@ void TestThemePalette::newLookTokensReadable()
         }
         const Rgb selected = tokenOver(t, "selection", bg);
         QVERIFY2(contrast(fg, selected) >= 4.5, qPrintable(describe("fg on selection", fg, selected)));
+        // A found word (the find bar's and the search results' mark: Theme.qml's amber #f2b33d at
+        // 30 % / 38 %) in ink: the search's hit words are drawn in fg on it (UX benchmark round 5:
+        // the muted ink there was 3.8:1).
+        const Rgb found = over(rgb(u"#f2b33d"_s), dark ? 0.30 : 0.38, bg);
+        QVERIFY2(contrast(fg, found) >= 4.5, qPrintable(describe("fg on mark", fg, found)));
+        QVERIFY2(contrast(fg, over(rgb(u"#f2b33d"_s), dark ? 0.30 : 0.38, tokenOver(t, "bgSelected", bg))) >= 4.5,
+                 "fg on mark on a selected row");
         const Rgb agent = rgb(m.value(u"agent"_s).toString());
         const Rgb agentTint = tokenOver(m, "agentBg", bg);
         QVERIFY2(contrast(agent, agentTint) >= 4.5, qPrintable(describe("agent on agentBg", agent, agentTint)));

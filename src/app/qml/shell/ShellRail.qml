@@ -17,8 +17,8 @@ import Brulion
 //
 // On wide windows the rail stays at the window's left edge when the page panel (ShellSidebar) is
 // hidden; with `expandable` (AppSettings.railExpands, not on touch screens) it widens over the
-// page panel with each view's name while the pointer rests on it, or while the keyboard's focus is
-// in it — the icons stay where they are; otherwise the names are tooltips. On phones it is the
+// page panel with each view's name while the pointer rests on it — the icons stay where they are;
+// otherwise (the keyboard's focus too: UX benchmark round 5) the names are tooltips. On phones it is the
 // drawer's left column, each name under its icon (`navigated()` closes the drawer).
 Item {
     id: rail
@@ -77,7 +77,11 @@ Item {
 
     /// Widened: the pointer rested on it, the keyboard's focus is in it, or its notebook menu is
     /// open (the menu stays beside its button).
-    readonly property bool expanded: expandable && (pointerOpened || keyboardItem !== null
+    /// The keyboard's focus no longer widens it: Tab into the rail kept the page panel covered by a
+    /// labelled list that the next screen replaced with the icons beside the tree — "a jarring
+    /// layout change" (UX benchmark round 5, `keyboard`). The focused view names itself in its
+    /// tooltip beside the icon instead (`showToolTip`), the rail keeping its one look.
+    readonly property bool expanded: expandable && (pointerOpened
                                                     || (notebookMenuPopup !== null && notebookMenuPopup.visible))
     /// The pointer has rested on the rail (openTimer) and not left it since.
     property bool pointerOpened: false
@@ -486,8 +490,9 @@ Item {
         readonly property string name: toolTip !== "" ? toolTip : label
         checked: selected
         toolTipBeside: true
-        // (Expandable: the name shows beside the icon instead.)
-        showToolTip: !rail.labelled && !rail.expandable
+        // (Expandable: the name shows beside the icon instead while widened; the keyboard's focus,
+        // which leaves it narrow, shows the tooltip.)
+        showToolTip: !rail.labelled && (!rail.expandable || !rail.namesShown)
         Layout.alignment: rail.labelled ? Qt.AlignHCenter : Qt.AlignLeft
         Layout.leftMargin: rail.labelled ? 0 : rail.sidePadding
         Layout.rightMargin: rail.labelled ? 0 : rail.sidePadding

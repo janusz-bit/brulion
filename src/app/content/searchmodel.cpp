@@ -396,10 +396,13 @@ void SearchResultModel::renderExcerpts(QList<Hit> &hits, const VaultIndex *index
         std::tie(hit.excerptHtml, hit.excerptHtmlMatches) = renderedExcerpt(hit.excerpt, hit.excerptMatches, context);
         hit.excerptMarkedHtml = hit.excerptHtml;
         const QString tint = m_paletteMap.value(u"highlightBackground"_s).toString();
+        // The found words in the text's own ink on the tint (the excerpt's muted ink fell under
+        // 4.5:1 there, UX benchmark round 5).
+        const QString ink = m_paletteMap.value(u"highlightForeground"_s).toString();
         for (const QString &term : terms) {
             if (!hit.excerptMarkedHtml.isEmpty() && !tint.isEmpty())
-                hit.excerptMarkedHtml =
-                        markdown::InlineRenderer::withFindHighlight(hit.excerptMarkedHtml, term, false, false, false, tint);
+                hit.excerptMarkedHtml = markdown::InlineRenderer::withFindHighlight(hit.excerptMarkedHtml, term, false,
+                                                                                    false, false, tint, ink);
         }
     }
 }
@@ -495,7 +498,8 @@ QVariantList SearchResultModel::moreMatchLines(int row, int limit) const
             html = renderedExcerpt(excerpt, toVariantList(matchPositions(excerpt, terms)), context).first;
             for (const QString &term : terms) {
                 if (!html.isEmpty() && !tint.isEmpty())
-                    html = markdown::InlineRenderer::withFindHighlight(html, term, false, false, false, tint);
+                    html = markdown::InlineRenderer::withFindHighlight(html, term, false, false, false, tint,
+                                                                       m_paletteMap.value(u"highlightForeground"_s).toString());
             }
         }
         out.append(QVariantMap{{u"line"_s, line}, {u"excerpt"_s, excerpt}, {u"html"_s, html}});

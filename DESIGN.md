@@ -404,8 +404,10 @@ A 4-px grid (`Theme.space*`); groups tight (4–8), separations generous (16–2
 a heading than below it.
 
 - **Desktop (≥ 900 px, pointer):** rail 56 px (Layer 0; view icons in groups, names on hover as
-  today's expanding rail) · page tree 248 px (Layer 1: the notebook switcher, the page search
-  field, views' counts, the tree with counters, the **Agenci** section at its foot) · the work area
+  today's expanding rail; the keyboard's focus leaves it narrow with the focused view's name in a
+  tooltip beside it — widening over the tree on Tab and narrowing on the next screen read as "a
+  jarring layout change", UX benchmark round 5) · page tree 248 px (Layer 1: the notebook switcher, the page search
+  field, views' counts, the tree with counters, the **Agenci** section at its foot) — not in Settings, whose own column of sections takes its place (round 5: "two side columns") · the work area
   (tab strip 36 px on Layer 1, the note on Ground in a rounded sheet inset 6 px from the panes, its
   text at the 680-px measure with the 44-px margin column on its left) · the inspector 300 px (Layer
   2, a segmented control Konspekt · Linki · Dzień · Graf, its content, and the day's two actions at
@@ -501,6 +503,10 @@ where it applies selected, error (Crimson text + icon under the field), empty.
   ("2 hidden": a Layer 3 capsule with a hairline, Label size, ink muted, tabular figures; a click
   unfolds, "2 hidden blocks" as its tooltip and accessible name) — a ring on the bullet alone did not
   say that anything was hidden (UX benchmark round 3, `outline`), a bare "· 2" read as small (round 4).
+  Every block with children shows its chevron left of the bullet at all times, in ink faint at rest
+  (≥ 3:1 as a non-text element), ink muted while folded or under the pointer, ink on its own hover
+  with "Collapse"/"Expand" and Ctrl+. as its tooltip — on hover alone it was "undiscoverable by
+  sight" (round 5).
 - **Outline style "Linie"** (option, Settings → Wygląd → Styl konspektu: Kropki | Linie): bullets
   become 9-px rings (2 px stroke), the indent guides 3-px lines in the page's line colour (coral in
   the journal's today, `ink-faint` elsewhere, a page's colour property when it has one), a block with
@@ -517,9 +523,12 @@ where it applies selected, error (Crimson text + icon under the field), empty.
   to type over (the "Untitled" of a page just made) is on Focus Blue's tint (36 % at night, 30 % on
   paper: `Theme.titleSelection`) under ink, ≥ 4.5:1 — round 2's translucent coral read as
   "dark red on black, poor contrast", round 4's solid coral "looks like an error state".
-- **Calendar pills:** 12-px text (Label size), cut with the same ellipsis; a day whose pills all fit
-  the cell at two lines lets a long title wrap onto a second line (a short one stays one line high),
-  a fuller day keeps one line each and ends with "+N more"; in cells under 150 px the title alone
+- **Calendar pills:** 12-px text (Label size), cut with the same ellipsis; a long title wraps onto a
+  second line (a short one stays one line high) whenever the cell holds the day's pills so — all of
+  them, or two two-line pills and "+N more" under them (round 5: a day of three or four on one line
+  each was still "truncated to a few characters": fewer pills that read beat more that do not; the
+  rest are counted, and listed in the day panel); only a cell too low for two such pills keeps one
+  line each and ends with "+N more"; in cells under 150 px the title alone
   (its time in the tooltip, the accessible name and the day panel); on hover the whole title, and
   the selected day's panel lists every title in full (UX benchmark round 3: round 2's times on
   second lines beside one-line pills read as inconsistent; round 4: one-line titles "cut after 8 to
@@ -653,6 +662,18 @@ where it applies selected, error (Crimson text + icon under the field), empty.
   "today 11:28" and a dated duplicate cut the titles to "Explain the con…".)
 - **Menus and sheets:** Layer 3 (menus) / Layer 2 (sheets) with Float, rows as above; bottom sheets
   with a 28-px top radius and a grabber.
+- **Palette and switcher** (Ctrl K / Ctrl O, floating): a raised panel (`bgElevated`) over the deeper scrim
+  (`scrimModal`); rows one line high, the title at Body, its description after it at the margin size
+  (13 px, ink muted), the shortcut as key caps of the Body line's height (20 px, the letter at Label
+  size); the footer 40 px under a hairline, its words ("navigate", "open", "close", "Type to search
+  every command") at Body size in ink muted beside the same caps. Round 5 of the UX benchmark measured
+  the old 12-px words and 16-px caps at 7.3:1 and the judges still read them as "tiny and faint":
+  secondary text in the palette is a size problem, not a colour one. On a phone full screen, two-line
+  rows, no footer.
+- **Find bar:** the field across the editor, the count and ↑ ↓ ×; under it the options as labelled
+  filter chips (icon and name at Label size, outlined, filled in ink while on, a tooltip saying what
+  each does) — round 5 of the UX benchmark read the 14-px icon toggles as "tiny unlabelled glyphs"
+  with no visible on state.
 - **Toasts:** Layer 4 capsule with Float above the pill / status bar, one action at most.
 - **Empty states:** one line of what is missing, one action; no paragraphs, no illustration tiles.
 

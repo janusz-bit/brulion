@@ -8,9 +8,12 @@ import Brulion
 // the block). Its texts keep BlockDelegate's translation context.
 Item {
     id: foldArrow
+    objectName: "foldArrow"
     final property BlockDelegate block: BlockViews.ancestor(foldArrow, 2) as BlockDelegate
-    visible: foldArrow.block.collapsed || foldArrow.block.hovered || Theme.touchUi || arrowTap.pressed
-    opacity: foldArrow.block.collapsed ? 0.9 : 0.6
+    // Shown on every parent, not only under the pointer (UX benchmark round 5: "only appears on
+    // hover, so collapsing is undiscoverable by sight"): at rest in ink faint (≥ 3:1 as a non-text
+    // element on every surface, tst_themepalette), ink muted while folded or under the block's
+    // pointer, ink under its own (DESIGN.md "Folds").
     Accessible.role: Accessible.Button
     Accessible.name: foldArrow.block.collapsed ? qsTranslate("BlockDelegate", "Expand") : qsTranslate("BlockDelegate", "Collapse")
 
@@ -18,7 +21,8 @@ Item {
         anchors.centerIn: parent
         name: "chevron-right"
         size: Theme.iconSizeSm
-        color: arrowHover.hovered ? Theme.fg : Theme.fgMuted
+        color: arrowHover.hovered ? Theme.fg : foldArrow.block.collapsed || foldArrow.block.hovered ? Theme.fgMuted
+                                                                                                    : Theme.fgFaint
         rotation: foldArrow.block.collapsed ? 0 : 90
         Behavior on rotation { NumberAnimation { duration: Theme.durationFast; easing.type: Theme.easing } }
     }
@@ -32,6 +36,16 @@ Item {
         TapHandler {
             id: arrowTap
             onTapped: foldArrow.block.controller.toggleFold(foldArrow.block.index)
+        }
+        // Its name and key (Ctrl+.) when the mouse rests on it (created then).
+        Loader {
+            active: arrowHover.hovered && !Theme.touchUi
+            sourceComponent: BToolTip {
+                parent: foldArrow
+                text: foldArrow.Accessible.name
+                shortcut: "Ctrl+."
+                visible: true
+            }
         }
     }
 }
