@@ -342,6 +342,17 @@ impl SyncEngine {
         }
     }
 
+    /// Where the client reports its finished requests (`WebDavClient::exchanged`).
+    pub fn exchange_sink(&self) -> Rc<dyn Fn(&HttpExchange)> {
+        let weak = Rc::downgrade(&self.inner);
+        Rc::new(move |exchange: &HttpExchange| {
+            let run = weak.upgrade().and_then(|e| e.borrow().run.clone());
+            if let Some(run) = run {
+                syncrun::on_exchange(&run, exchange);
+            }
+        })
+    }
+
     /// Start a run, or join the running one (then `options` are ignored). `done` gets the report
     /// — also when cancelled or failed — after the finished listeners. True when a new run
     /// started.

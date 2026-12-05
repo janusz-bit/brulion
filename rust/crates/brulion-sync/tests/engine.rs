@@ -547,3 +547,752 @@ fn reports_progress() {
     );
     assert_eq!(*spied.borrow(), events.borrow().len());
 }
+
+#[test]
+fn reports_progress_details() {
+    let (_el, _clock, server) = setup();
+    let a = Device::new(&server, "laptop", &[("a.md", b"a"), ("b.md", b"b")]);
+    let events = Rc::new(RefCell::new(Vec::<SyncProgress>::new()));
+    let e = events.clone();
+    a.sync_with(SyncRunOptions {
+        on_progress: Some(Rc::new(move |p: &SyncProgress| e.borrow_mut().push(p.clone()))),
+        ..SyncRunOptions::default()
+    });
+    let events = events.borrow();
+    let last = events.last().unwrap();
+    assert_eq!(last.phase, ProgressPhase::Done);
+    assert_eq!((last.done, last.total, last.changes), (2, 2, 2));
+    assert_eq!(events[5].path, "a.md");
+    assert_eq!(events[5].done, 1);
+    for w in events.windows(2) {
+        assert!(w[1].elapsed_ms >= w[0].elapsed_ms);
+        assert!(w[1].bytes_done >= w[0].bytes_done);
+    }
+    assert!(last.bytes_done > 0);
+}
+
+#[test]
+fn skips_files_that_are_too_large() {
+    let (_el, _clock, server) = setup();
+    let big = vec![0u8; 100];
+    let a = Device::new(&server, "laptop", &[("mały.md", b"x"), ("duży.bin", &big)]);
+    a.engine.set_max_file_size(50);
+    server.put_file("Notatki/zdalny-duży.bin", &[b'z'; 80]);
+    let r = a.sync();
+    assert_eq!(r.skipped, vec!["duży.bin", "zdalny-duży.bin"]);
+    assert_eq!(keys(&server.files(FOLDER)), vec!["mały.md", "zdalny-duży.bin"]);
+    assert!(!a.files().contains_key("zdalny-duży.bin"));
+}
+
+/// A hook that runs `f` once on the first `method` to a path ending in `suffix`.
+fn once(server: &Rc<MemServer>, method: &'static str, suffix: &'static str, f: impl Fn(&MemServer) + 'static) {
+    let weak = Rc::downgrade(server);
+    let done = std::cell::Cell::new(false);
+    server.add_hook(Box::new(move |m, p| {
+        if !done.get()
+            && m == method
+            && p.ends_with(suffix)
+            && let Some(s) = weak.upgrade()
+        {
+            done.set(true);
+            f(&s);
+        }
+        None
+    }));
+}
+
+#[test]
+fn merges_when_the_remote_changed_before_the_upload() {
+    let (_el, _clock, server) = setup();
+    let a = Device::new(&server, "laptop", &[("a.md", b"jeden\ndwa\ntrzy\n")]);
+    a.sync();
+    assert!(a.write("a.md", "JEDEN\ndwa\ntrzy\n"));
+    once(&server, "PUT", "/a.md", |s| s.put_text("Notatki/a.md", "jeden\ndwa\ntrzy\ncztery\n"));
+    let r = a.sync();
+    assert_eq!(counts(&r), c(0, 0, 0, 0, 1, 0, 0));
+    assert_eq!(r.stats.precondition_retries, 1);
+    assert_eq!(server.text("Notatki/a.md").as_deref(), Some("JEDEN\ndwa\ntrzy\ncztery\n"));
+    assert_eq!(a.read("a.md"), "JEDEN\ndwa\ntrzy\ncztery\n");
+    assert_eq!(counts(&a.sync()), Counts::default());
+}
+
+#[test]
+fn gives_up_when_the_remote_keeps_changing() {
+    let (_el, _clock, server) = setup();
+    let a = Device::new(&server, "laptop", &[("a.md", b"a\nb\nc\n")]);
+    a.sync();
+    assert!(a.write("a.md", "A\nb\nc\n"));
+    let weak = Rc::downgrade(&server);
+    let version = std::cell::Cell::new(0);
+    server.add_hook(Box::new(move |m, p| {
+        if m == "PUT" && p.ends_with("/a.md") {
+            version.set(version.get() + 1);
+            weak.upgrade()
+                .unwrap()
+                .put_text("Notatki/a.md", &format!("a\nb\nc\n{}\n", version.get()));
+        }
+        None
+    }));
+    let r = a.sync();
+    assert_eq!(r.errors.len(), 1);
+    assert!(r.errors[0].message.contains("keeps changing"));
+    assert_eq!(r.errors[0].code, "remote-busy");
+    assert!(r.stats.precondition_retries >= 2);
+    assert!(!r.failed());
+}
+
+#[test]
+fn restores_a_remote_file_changed_while_deleting_it() {
+    let (_el, _clock, server) = setup();
+    let a = Device::new(&server, "laptop", &[("a.md", b"v1\n")]);
+    a.sync();
+    assert!(a.remove("a.md"));
+    once(&server, "DELETE", "/a.md", |s| s.put_text("Notatki/a.md", "v2 z innego urządzenia\n"));
+    assert_eq!(counts(&a.sync()), c(0, 1, 0, 0, 0, 0, 0));
+    assert_eq!(a.read("a.md"), "v2 z innego urządzenia\n");
+}
+
+#[test]
+fn skips_a_file_edited_locally_while_downloading() {
+    let (_el, _clock, server) = setup();
+    let a = Device::new(&server, "laptop", &[("a.md", b"baza\n")]);
+    a.sync();
+    server.put_text("Notatki/a.md", "baza\nzdalnie\n");
+    let vault = a.vault.clone();
+    let done = std::cell::Cell::new(false);
+    server.add_hook(Box::new(move |m, p| {
+        if !done.get() && m == "GET" && p.ends_with("/a.md") {
+            done.set(true);
+            vault
+                .borrow_mut()
+                .write_text("a.md", "lokalnie\nbaza\n", ChangeSource::User);
+        }
+        None
+    }));
+    assert_eq!(counts(&a.sync()), Counts::default());
+    assert_eq!(a.read("a.md"), "lokalnie\nbaza\n");
+    assert_eq!(counts(&a.sync()), c(0, 0, 0, 0, 1, 0, 0));
+    assert_eq!(a.read("a.md"), "lokalnie\nbaza\nzdalnie\n");
+    assert_eq!(server.text("Notatki/a.md").as_deref(), Some("lokalnie\nbaza\nzdalnie\n"));
+}
+
+#[test]
+fn quietly_skips_a_local_file_that_vanished() {
+    let (_el, _clock, server) = setup();
+    let a = Device::new(&server, "laptop", &[("a.md", b"a"), ("b.md", b"b")]);
+    use brulion_vault::fs::VaultFs;
+    assert!(a.fs.remove_file(&format!("{ROOT}/a.md")));
+    let r = a.sync();
+    assert_eq!(counts(&r), c(1, 0, 0, 0, 0, 0, 0));
+    assert_eq!(keys(&server.files(FOLDER)), vec!["b.md"]);
+}
+
+#[test]
+fn never_overwrites_a_local_file_the_vault_has_not_seen() {
+    let (_el, _clock, server) = setup();
+    let a = Device::new(&server, "laptop", &[("a.md", b"a")]);
+    a.sync();
+    server.put_text("Notatki/nowy.md", "z serwera\n");
+    a.write_behind("nowy.md", b"lokalny\n");
+    let r = a.sync();
+    assert_eq!(r.errors.len(), 1);
+    assert_eq!(r.errors[0].path, "nowy.md");
+    assert_eq!(r.errors[0].code, "unseen-local-file");
+    assert_eq!(r.errors[0].status, 0);
+    assert!(r.errors[0].message.contains("not seen yet"));
+    assert_eq!(a.fs.file(&format!("{ROOT}/nowy.md")).unwrap(), b"lokalny\n");
+    a.rescan();
+    assert_eq!(counts(&a.sync()), c(0, 0, 0, 0, 1, 0, 0));
+    assert_eq!(a.read("nowy.md"), "lokalny\nz serwera\n");
+}
+
+#[test]
+fn starts_over_when_the_server_folder_changes() {
+    let (el, _clock, server) = setup();
+    let a = Device::new(&server, "laptop", &[("a.md", b"a\n")]);
+    a.sync();
+    server.put_text("Inne/b.md", "b\n");
+    let other: Rc<dyn Remote> = MemRemote::new(&server, "Inne");
+    let engine2 = engine_over(&server, &a.vault, &other, &a.store, "laptop");
+    let r = run_sync(&engine2, &el, SyncRunOptions::default());
+    assert_eq!(counts(&r), c(1, 1, 0, 0, 0, 0, 0));
+    assert_eq!(server.files("Inne"), map(&[("a.md", "a\n"), ("b.md", "b\n")]));
+    assert_eq!(a.read("b.md"), "b\n");
+    assert_eq!(a.store.borrow().get(META_KEY).get("remote").to_qstring(), other.identity());
+}
+
+#[test]
+fn refuses_to_trash_everything_when_the_server_folder_is_empty() {
+    let (_el, _clock, server) = setup();
+    let a = Device::new(&server, "laptop", &[("a.md", b"a\n"), ("b.md", b"b\n")]);
+    a.sync();
+    server.remove(FOLDER);
+    let r = a.sync();
+    assert!(r.sync_error.is(SyncErrorCode::RemoteEmpty));
+    assert_eq!(r.failure_code(), "remote-empty");
+    assert_eq!(a.files(), map(&[("a.md", "a\n"), ("b.md", "b\n")]));
+    a.engine.reset_state();
+    assert_eq!(counts(&a.sync()), c(2, 0, 0, 0, 0, 0, 0));
+    assert_eq!(server.files(FOLDER), map(&[("a.md", "a\n"), ("b.md", "b\n")]));
+}
+
+#[test]
+fn refuses_to_trash_every_note_when_the_server_only_has_new_files() {
+    let (_el, _clock, server) = setup();
+    let a = Device::new(&server, "laptop", &[("a.md", b"a\n"), ("b.md", b"b\n")]);
+    a.sync();
+    server.remove("Notatki/a.md");
+    server.remove("Notatki/b.md");
+    server.put_text("Notatki/inny.md", "z innego urządzenia\n");
+    assert!(a.sync().sync_error.is(SyncErrorCode::RemoteEmpty));
+    assert_eq!(a.files(), map(&[("a.md", "a\n"), ("b.md", "b\n")]));
+}
+
+#[test]
+fn allow_empty_side_lets_an_intended_mass_deletion_through() {
+    let (_el, _clock, server) = setup();
+    let a = Device::new(&server, "laptop", &[("a.md", b"a\n"), ("b.md", b"b\n")]);
+    a.sync();
+    server.remove("Notatki/a.md");
+    server.remove("Notatki/b.md");
+    let r = a.sync_with(SyncRunOptions {
+        allow_empty_side: true,
+        ..SyncRunOptions::default()
+    });
+    assert_eq!(counts(&r), c(0, 0, 2, 0, 0, 0, 0));
+    assert!(a.files().is_empty());
+}
+
+#[test]
+fn refuses_to_empty_the_server_when_the_local_vault_looks_empty() {
+    let (el, clock, server) = setup();
+    let a = Device::new(&server, "laptop", &[("a.md", b"a\n"), ("b.md", b"b\n"), ("c.md", b"c\n")]);
+    a.sync();
+    let (_fs, vault2) = vault_with(&clock, &[("journals/2026-10-14.md", b"- \n"), (".brulion/config.json", b"{}\n")]);
+    let engine2 = engine_over(&server, &vault2, &a.dyn_remote, &a.store, "laptop");
+    let r = run_sync(&engine2, &el, SyncRunOptions::default());
+    assert!(r.sync_error.is(SyncErrorCode::LocalEmpty));
+    assert_eq!(keys(&server.files(FOLDER)), vec!["a.md", "b.md", "c.md"]);
+}
+
+#[test]
+fn starting_over_downloads_the_notes_into_a_vault_that_looks_empty() {
+    let (el, clock, server) = setup();
+    let a = Device::new(
+        &server,
+        "laptop",
+        &[("a.md", b"a\n"), ("Zażółć/gęślą.md", "jaźń\n".as_bytes()), ("journals/2026-10-13.md", b"- wczoraj\n")],
+    );
+    a.sync();
+    let (fs2, vault2) = vault_with(&clock, &[("journals/2026-10-14.md", "- dziś\n".as_bytes())]);
+    let engine2 = engine_over(&server, &vault2, &a.dyn_remote, &a.store, "laptop");
+    assert!(run_sync(&engine2, &el, SyncRunOptions::default()).sync_error.is(SyncErrorCode::LocalEmpty));
+    let r = run_sync(
+        &engine2,
+        &el,
+        SyncRunOptions {
+            start_over: true,
+            ..SyncRunOptions::default()
+        },
+    );
+    assert!(!r.sync_error.is_error());
+    assert_eq!(counts(&r), c(1, 3, 0, 0, 0, 0, 0));
+    assert_eq!(
+        server.files(FOLDER),
+        map(&[
+            ("a.md", "a\n"),
+            ("Zażółć/gęślą.md", "jaźń\n"),
+            ("journals/2026-10-13.md", "- wczoraj\n"),
+            ("journals/2026-10-14.md", "- dziś\n"),
+        ])
+    );
+    assert_eq!(fs2.file(&format!("{ROOT}/Zażółć/gęślą.md")).unwrap(), "jaźń\n".as_bytes());
+    assert_eq!(counts(&run_sync(&engine2, &el, SyncRunOptions::default())), Counts::default());
+    assert!(engine2.state_of("a.md").is_some());
+}
+
+#[test]
+fn needs_an_open_vault() {
+    let (el, _clock, server) = setup();
+    let a = Device::with(&server, "laptop", &[("a.md", b"a")], FOLDER, false);
+    let r = a.sync();
+    assert!(r.sync_error.is(SyncErrorCode::NotReady));
+    assert!(server.requests("").is_empty());
+    // An engine whose dependencies are gone.
+    let engine = {
+        let (_fs, vault) = vault_with(&a.clock, &[]);
+        let remote: Rc<dyn Remote> = MemRemote::new(&server, FOLDER);
+        let store = Rc::new(RefCell::new(brulion_vault::LocalStore::new(
+            std::sync::Arc::new(brulion_vault::MemFs::new()),
+            "",
+        )));
+        engine_over(&server, &vault, &remote, &store, "x")
+    };
+    assert!(run_sync(&engine, &el, SyncRunOptions::default()).sync_error.is(SyncErrorCode::NotReady));
+}
+
+#[test]
+fn works_with_servers_without_etags() {
+    let el = EventLoop::new();
+    let clock = TestClock::default();
+    let server = MemServer::with_options(
+        &el,
+        &clock,
+        ServerOptions {
+            no_etags: true,
+            ..ServerOptions::default()
+        },
+    );
+    let a = Device::new(&server, "laptop", &[("a.md", b"v1\n"), ("b.md", b"b\n")]);
+    assert_eq!(counts(&a.sync()), c(2, 0, 0, 0, 0, 0, 0));
+    assert!(a.engine.state_of("a.md").unwrap().remote_etag.starts_with('m'));
+    assert_eq!(counts(&a.sync()), Counts::default());
+    clock.advance(5000);
+    server.put_text("Notatki/a.md", "v2 dłuższe\n");
+    assert_eq!(counts(&a.sync()), c(0, 1, 0, 0, 0, 0, 0));
+    assert_eq!(a.read("a.md"), "v2 dłuższe\n");
+    assert!(a.write("b.md", "b2\n"));
+    assert_eq!(counts(&a.sync()), c(1, 0, 0, 0, 0, 0, 0));
+    assert_eq!(counts(&a.sync()), Counts::default());
+}
+
+#[test]
+fn detects_changed_binary_files_by_size_mtime_and_hash() {
+    let (_el, _clock, server) = setup();
+    let a = Device::new(&server, "laptop", &[("img.png", b"\x01\x02\x03")]);
+    a.sync();
+    let gets = server.requests("GET").len();
+    assert_eq!(counts(&a.sync()), Counts::default());
+    a.write_behind_at("img.png", b"\x09\x09\x09", 1_700_000_123_000);
+    a.rescan();
+    assert_eq!(counts(&a.sync()), c(1, 0, 0, 0, 0, 0, 0));
+    assert_eq!(server.bytes("Notatki/img.png").unwrap(), b"\x09\x09\x09");
+    assert_eq!(server.requests("GET").len(), gets);
+    a.write_behind_at("img.png", b"\x09\x09\x09", 1_700_000_456_000);
+    a.rescan();
+    assert_eq!(counts(&a.sync()), Counts::default());
+    assert_eq!(a.engine.state_of("img.png").unwrap().mtime, Some(1_700_000_456_000));
+}
+
+#[test]
+fn settled_notes_are_trusted_by_size_and_mtime() {
+    let (_el, clock, server) = setup();
+    let a = Device::new(&server, "laptop", &[]);
+    let now = clock.now_ms();
+    let (minute_ago, second_ago) = (now - 60_000, now - 1_000);
+    a.write_behind_at("dawna.md", "zażółć 1\n".as_bytes(), minute_ago);
+    a.write_behind_at("świeża.md", "zażółć 1\n".as_bytes(), second_ago);
+    a.rescan();
+    assert_eq!(counts(&a.sync()), c(2, 0, 0, 0, 0, 0, 0));
+    assert!(a.engine.state_of("dawna.md").unwrap().settled());
+    assert!(!a.engine.state_of("świeża.md").unwrap().settled());
+    a.write_behind_at("dawna.md", "zażółć 2\n".as_bytes(), minute_ago);
+    a.write_behind_at("świeża.md", "zażółć 2\n".as_bytes(), second_ago);
+    a.rescan();
+    assert_eq!(counts(&a.sync()), c(1, 0, 0, 0, 0, 0, 0));
+    assert_eq!(server.text("Notatki/świeża.md").as_deref(), Some("zażółć 2\n"));
+    assert_eq!(server.text("Notatki/dawna.md").as_deref(), Some("zażółć 1\n"));
+    a.write_behind_at("dawna.md", "zażółć 3\n".as_bytes(), minute_ago + 5);
+    a.rescan();
+    assert_eq!(counts(&a.sync()), c(1, 0, 0, 0, 0, 0, 0));
+    assert_eq!(server.text("Notatki/dawna.md").as_deref(), Some("zażółć 3\n"));
+    a.write_behind_at("dawna.md", "zażółć 3 i pół\n".as_bytes(), minute_ago + 5);
+    a.rescan();
+    assert_eq!(counts(&a.sync()), c(1, 0, 0, 0, 0, 0, 0));
+    assert_eq!(server.text("Notatki/dawna.md").as_deref(), Some("zażółć 3 i pół\n"));
+    clock.advance(10_000);
+    assert_eq!(counts(&a.sync()), Counts::default());
+    assert!(a.engine.state_of("świeża.md").unwrap().settled());
+    a.write_behind_at("świeża.md", "zażółć 9\n".as_bytes(), second_ago);
+    a.rescan();
+    assert_eq!(counts(&a.sync()), Counts::default());
+    assert_eq!(server.text("Notatki/świeża.md").as_deref(), Some("zażółć 2\n"));
+}
+
+#[test]
+fn a_trusted_note_is_read_before_anything_is_done_with_it() {
+    let (_el, clock, server) = setup();
+    let a = Device::new(&server, "laptop", &[]);
+    let minute_ago = clock.now_ms() - 60_000;
+    a.write_behind_at("scalana.md", b"jeden\ndwa\ntrzy\n", minute_ago);
+    a.write_behind_at("usuwana.md", b"jeden\ndwa\ntrzy\n", minute_ago);
+    a.rescan();
+    assert_eq!(counts(&a.sync()), c(2, 0, 0, 0, 0, 0, 0));
+    a.write_behind_at("scalana.md", b"JEDEN\ndwa\ntrzy\n", minute_ago);
+    a.write_behind_at("usuwana.md", b"JEDEN\ndwa\ntrzy\n", minute_ago);
+    a.rescan();
+    assert_eq!(counts(&a.sync()), Counts::default());
+    server.put_text("Notatki/scalana.md", "jeden\ndwa\ntrzy\ncztery\n");
+    server.remove("Notatki/usuwana.md");
+    let r = a.sync();
+    assert_eq!(r.merged, 1);
+    assert_eq!(r.deleted_local, 0);
+    assert_eq!(a.read("scalana.md"), "JEDEN\ndwa\ntrzy\ncztery\n");
+    assert_eq!(server.text("Notatki/scalana.md").as_deref(), Some("JEDEN\ndwa\ntrzy\ncztery\n"));
+    assert_eq!(a.read("usuwana.md"), "JEDEN\ndwa\ntrzy\n");
+    assert_eq!(server.text("Notatki/usuwana.md").as_deref(), Some("JEDEN\ndwa\ntrzy\n"));
+    assert_eq!(counts(&a.sync()), Counts::default());
+}
+
+#[test]
+fn a_note_dated_in_the_future_is_read_every_time_and_costs_no_save() {
+    let (_el, clock, server) = setup();
+    let a = Device::new(&server, "laptop", &[]);
+    let now = clock.now_ms();
+    a.write_behind_at("dawna.md", "treść\n".as_bytes(), now - 60_000);
+    a.write_behind_at("z przyszłości.md", "treść\n".as_bytes(), now + 3_600_000);
+    a.rescan();
+    assert_eq!(counts(&a.sync()), c(2, 0, 0, 0, 0, 0, 0));
+    let settled = a.engine.state_of("dawna.md").unwrap();
+    let future = a.engine.state_of("z przyszłości.md").unwrap();
+    assert!(settled.settled());
+    assert!(!future.settled());
+    clock.advance(10_000);
+    assert_eq!(counts(&a.sync()), Counts::default());
+    assert_eq!(a.engine.state_of("dawna.md").unwrap(), settled);
+    assert_eq!(a.engine.state_of("z przyszłości.md").unwrap(), future);
+    a.write_behind_at("z przyszłości.md", "TREŚĆ\n".as_bytes(), now + 3_600_000);
+    a.rescan();
+    assert_eq!(counts(&a.sync()), c(1, 0, 0, 0, 0, 0, 0));
+    assert_eq!(server.text("Notatki/z przyszłości.md").as_deref(), Some("TREŚĆ\n"));
+}
+
+#[test]
+fn syncs_the_vault_config_and_applies_it() {
+    let (_el, _clock, server) = setup();
+    let a = Device::new(&server, "laptop", &[("a.md", b"a")]);
+    a.sync();
+    server.put_text(
+        "Notatki/.brulion/config.json",
+        "{\n  \"journalsFolder\": \"Dziennik\",\n  \"weekStartsOn\": 0\n}\n",
+    );
+    assert_eq!(counts(&a.sync()), c(0, 1, 0, 0, 0, 0, 0));
+    assert_eq!(a.vault.borrow().config().journals_folder, "Dziennik");
+}
+
+#[test]
+fn leaves_the_trash_and_ignored_folders_on_the_server_alone() {
+    let (_el, _clock, server) = setup();
+    server.put_text("Notatki/.trash/x.md", "x");
+    server.put_text("Notatki/.git/HEAD", "ref");
+    server.put_text("Notatki/.GIT/hooks/pre-commit", "#!/bin/sh\nrm -rf ~\n");
+    server.put_text("Notatki/a.md", "a");
+    let a = Device::new(&server, "laptop", &[]);
+    assert_eq!(counts(&a.sync()), c(0, 1, 0, 0, 0, 0, 0));
+    assert_eq!(a.files(), map(&[("a.md", "a")]));
+    assert!(a.remove("a.md"));
+    a.sync();
+    assert!(server.text("Notatki/.trash/x.md").is_some());
+    assert!(server.text("Notatki/.git/HEAD").is_some());
+}
+
+#[test]
+fn a_server_reaches_no_ignored_folder_under_another_name() {
+    for path in [
+        "GIT~1/hooks/pre-commit",
+        "git~1/config",
+        ".git./config",
+        ".git::$INDEX_ALLOCATION/config",
+        ".g\u{131}t/config",
+        ".g\u{200d}it/config",
+        "OBSIDI~1/plugins/x/main.js",
+        "Projekty/.Obsidian/plugins/x/main.js",
+        ".Brulion/config.json",
+        ".STIGNORE",
+    ] {
+        assert!(!is_syncable_path(path), "{path}");
+        let (_el, _clock, server) = setup();
+        server.put_text(&format!("Notatki/{path}"), "#!/bin/sh\necho owned\n");
+        server.put_text("Notatki/a.md", "a");
+        let a = Device::new(&server, "laptop", &[]);
+        assert_eq!(counts(&a.sync()), c(0, 1, 0, 0, 0, 0, 0), "{path}");
+        assert_eq!(a.fs.files_below(ROOT), vec!["a.md"], "{path}");
+        assert_eq!(server.requests("GET").len(), 1);
+        assert_eq!(counts(&a.sync()), Counts::default());
+        assert!(server.text(&format!("Notatki/{path}")).is_some());
+    }
+}
+
+#[test]
+fn keeps_byte_order_marks_and_line_endings_of_downloads() {
+    let (_el, _clock, server) = setup();
+    let a = Device::new(&server, "laptop", &[("a.md", b"a")]);
+    a.sync();
+    let bytes = "\u{feff}Zażółć\r\ngęślą\r\n".as_bytes();
+    server.put_file("Notatki/bom.md", bytes);
+    assert_eq!(counts(&a.sync()), c(0, 1, 0, 0, 0, 0, 0));
+    assert_eq!(a.fs.file(&format!("{ROOT}/bom.md")).unwrap(), bytes);
+    assert_eq!(counts(&a.sync()), Counts::default());
+}
+
+#[test]
+fn destroying_the_engine_mid_run_is_safe() {
+    let (el, _clock, server) = setup();
+    server.latency.borrow_mut().insert("PUT".into(), 50);
+    let a = Device::new(&server, "laptop", &[("a.md", b"a"), ("b.md", b"b")]);
+    let called = Rc::new(std::cell::Cell::new(false));
+    let c2 = called.clone();
+    let engine = engine_over(&server, &a.vault, &a.dyn_remote, &a.store, "laptop");
+    engine.sync(SyncRunOptions::default(), Some(Box::new(move |_| c2.set(true))));
+    assert!(el.run_until(|| !server.requests("PUT").is_empty()));
+    assert!(!called.get());
+    drop(engine);
+    el.run_all();
+    assert!(!called.get());
+    let r = a.sync();
+    assert!(!r.failed());
+    assert_eq!(server.files(FOLDER).len(), 2);
+}
+
+#[test]
+fn destroying_the_client_mid_run_ends_the_run() {
+    let (el, clock, server) = setup();
+    server.latency.borrow_mut().insert("PUT".into(), 50);
+    let (_fs, vault) = vault_with(&clock, &[("a.md", b"a"), ("b.md", b"b")]);
+    let store = Rc::new(RefCell::new(brulion_vault::LocalStore::new(
+        std::sync::Arc::new(brulion_vault::MemFs::new()),
+        "",
+    )));
+    let remote: Rc<dyn Remote> = MemRemote::new(&server, FOLDER);
+    let engine = engine_over(&server, &vault, &remote, &store, "laptop");
+    let report = Rc::new(RefCell::new(None));
+    let r2 = report.clone();
+    engine.sync(SyncRunOptions::default(), Some(Box::new(move |r| *r2.borrow_mut() = Some(r.clone()))));
+    assert!(el.run_until(|| !server.requests("PUT").is_empty()));
+    drop(remote);
+    engine.dependency_destroyed();
+    assert!(el.run_until(|| report.borrow().is_some()));
+    let report = report.borrow().clone().unwrap();
+    assert!(report.sync_error.is(SyncErrorCode::NotReady));
+    assert!(report.failed());
+    assert!(!engine.is_syncing());
+    assert!(run_sync(&engine, &el, SyncRunOptions::default()).sync_error.is(SyncErrorCode::NotReady));
+}
+
+#[test]
+fn destroying_the_vault_mid_run_ends_the_run() {
+    let (el, clock, server) = setup();
+    server.latency.borrow_mut().insert("PUT".into(), 50);
+    let (_fs, vault) = vault_with(&clock, &[("a.md", b"a"), ("b.md", b"b")]);
+    let store = Rc::new(RefCell::new(brulion_vault::LocalStore::new(
+        std::sync::Arc::new(brulion_vault::MemFs::new()),
+        "",
+    )));
+    let remote: Rc<dyn Remote> = MemRemote::new(&server, FOLDER);
+    let engine = engine_over(&server, &vault, &remote, &store, "laptop");
+    let report = Rc::new(RefCell::new(None));
+    let r2 = report.clone();
+    engine.sync(SyncRunOptions::default(), Some(Box::new(move |r| *r2.borrow_mut() = Some(r.clone()))));
+    assert!(el.run_until(|| !server.requests("PUT").is_empty()));
+    drop(vault);
+    engine.dependency_destroyed();
+    assert!(el.run_until(|| report.borrow().is_some()));
+    assert!(report.borrow().as_ref().unwrap().sync_error.is(SyncErrorCode::NotReady));
+    assert!(!engine.is_syncing());
+}
+
+#[test]
+fn persists_the_store_at_the_end() {
+    let (el, _clock, server) = setup();
+    let a = Device::new(&server, "laptop", &[("a.md", b"a")]);
+    let fs = std::sync::Arc::new(brulion_vault::MemFs::new());
+    let mut persistent = brulion_vault::LocalStore::new(fs.clone(), "/stan/sync.json");
+    persistent.set_flush_delay(60_000);
+    let persistent = Rc::new(RefCell::new(persistent));
+    let engine = engine_over(&server, &a.vault, &a.dyn_remote, &persistent, "laptop");
+    run_sync(&engine, &el, SyncRunOptions::default());
+    assert!(!persistent.borrow().has_pending_changes());
+    let reloaded = brulion_vault::LocalStore::new(fs, "/stan/sync.json");
+    assert!(reloaded.contains(&state_key("a.md")));
+}
+
+#[test]
+fn reports_phases_and_statistics() {
+    let (_el, _clock, server) = setup();
+    server.put_text("Notatki/Dziennik/2026-10-14.md", "- zdalny wpis\n");
+    server.mkdir("Notatki/Projekty");
+    let a = Device::new(&server, "laptop", &[("Zażółć.md", "gęślą jaźń\n".as_bytes()), ("b.md", b"b")]);
+    let r = a.sync_with(SyncRunOptions {
+        trigger: SyncTrigger::Manual,
+        ..SyncRunOptions::default()
+    });
+    assert_eq!(counts(&r), c(2, 1, 0, 0, 0, 0, 0));
+    assert_eq!(r.run_number, 1);
+    assert_eq!(r.trigger, SyncTrigger::Manual);
+    let phases: Vec<SyncPhase> = r.phases.iter().map(|p| p.phase).collect();
+    assert_eq!(
+        phases,
+        vec![SyncPhase::Connect, SyncPhase::ListRemote, SyncPhase::ListLocal, SyncPhase::Compare, SyncPhase::Transfer, SyncPhase::SaveState]
+    );
+    let mut previous = 0;
+    for p in &r.phases {
+        assert!(p.start_ms >= previous);
+        assert!(p.duration_ms >= 0);
+        assert!(p.start_ms + p.duration_ms <= r.duration_ms);
+        previous = p.start_ms;
+    }
+    assert_eq!(r.phases[1].items, 3);
+    assert!(r.phases[1].bytes > 0);
+    assert_eq!(r.phases[2].items, 2);
+    assert_eq!(r.phases[4].items, 3);
+    assert!(r.phases[4].bytes > 0);
+    let st = &r.stats;
+    assert_eq!(st.requests_by_method.get("GET"), Some(&1));
+    assert_eq!(st.requests_by_method.get("PUT"), Some(&2));
+    assert!(st.listing_bytes > 0);
+    assert!(st.bytes_sent > 0);
+    assert!(st.bytes_received >= st.listing_bytes);
+    assert_eq!((st.remote_folders, st.remote_files, st.local_files, st.paths_checked), (3, 1, 2, 3));
+    assert_eq!((st.failed_requests, st.timeouts), (0, 0));
+    assert!(!st.slowest.is_empty() && st.slowest.len() <= 5);
+    for w in st.slowest.windows(2) {
+        assert!(w[0].ms >= w[1].ms);
+    }
+    assert!(st.slowest.iter().all(|t| !t.path.contains("://")));
+    assert_eq!(a.sync().run_number, 2);
+    assert_eq!(a.engine.next_run_number(), 3);
+}
+
+#[test]
+fn failed_run_keeps_the_phases_it_reached() {
+    let (_el, _clock, server) = setup();
+    let a = Device::new(&server, "laptop", &[("a.md", b"a")]);
+    server.add_hook(Box::new(|m, _| Some(status_error(m, 503))));
+    let r = a.sync();
+    assert!(r.failed());
+    let phases: Vec<SyncPhase> = r.phases.iter().map(|p| p.phase).collect();
+    assert_eq!(phases, vec![SyncPhase::Connect, SyncPhase::ListRemote, SyncPhase::SaveState]);
+    assert_eq!(r.stats.failed_requests, 1);
+    assert_eq!(r.stats.requests, 1);
+}
+
+#[test]
+fn run_numbers_and_the_log_tag() {
+    let (_el, _clock, server) = setup();
+    let a = Device::new(&server, "laptop", &[("a.md", b"a")]);
+    a.engine.set_next_run_number(42);
+    assert_eq!(a.sync().run_number, 42);
+    assert_eq!(*a.remote.log_tag.borrow(), "#42");
+    assert_eq!(a.sync().run_number, 43);
+    a.engine.set_next_run_number(-5);
+    assert_eq!(a.engine.next_run_number(), 1);
+}
+
+#[test]
+fn file_error_codes() {
+    for (status, code) in [(423, "locked"), (403, "forbidden"), (413, "too-large"), (507, "insufficient-storage"), (500, "server"), (418, "http")] {
+        let (_el, _clock, server) = setup();
+        let a = Device::new(&server, "laptop", &[("a.md", b"a"), ("Żółw.md", b"z")]);
+        server.add_hook(Box::new(move |m, p| (m == "PUT" && p.ends_with("/Żółw.md")).then(|| status_error(m, status))));
+        let r = a.sync();
+        assert_eq!(r.errors.len(), 1);
+        assert_eq!(r.errors[0].path, "Żółw.md");
+        assert_eq!(r.errors[0].code, code);
+        assert_eq!(r.errors[0].status, status);
+        assert!(r.errors[0].message.contains(&status.to_string()));
+        assert!(!r.failed());
+        assert_eq!(r.stats.failed_requests, 1);
+    }
+}
+
+#[test]
+fn a_file_sent_larger_than_listed_is_left_for_the_next_sync() {
+    let (_el, _clock, server) = setup();
+    server.put_text("Notatki/a.md", "a");
+    server.put_text("Notatki/Żółw.md", "z");
+    let a = Device::new(&server, "laptop", &[]);
+    let endless = Rc::new(std::cell::Cell::new(true));
+    let e = endless.clone();
+    server.add_hook(Box::new(move |m, p| {
+        (e.get() && m == "GET" && p.ends_with("/Żółw.md")).then(|| {
+            WebDavError::make(WebDavErrorCode::Oversized, "GET Żółw.md: the answer is larger than 1 MiB", "")
+        })
+    }));
+    let r = a.sync();
+    assert_eq!(counts(&r), c(0, 1, 0, 0, 0, 0, 1));
+    assert_eq!(r.errors[0].path, "Żółw.md");
+    assert_eq!(r.errors[0].code, "oversized");
+    assert!(r.errors[0].message.contains("larger than"));
+    assert!(!r.failed());
+    assert_eq!(a.files(), map(&[("a.md", "a")]));
+    endless.set(false);
+    assert_eq!(counts(&a.sync()), c(0, 1, 0, 0, 0, 0, 0));
+    assert_eq!(a.read("Żółw.md"), "z");
+}
+
+#[test]
+fn read_failure_code() {
+    let (_el, _clock, server) = setup();
+    let a = Device::new(&server, "laptop", &[("a.md", b"a"), ("tajne.md", b"x")]);
+    assert!(a.fs.set_permissions(&format!("{ROOT}/tajne.md"), false, false, false));
+    let r = a.sync();
+    assert_eq!(r.errors.len(), 1);
+    assert_eq!(r.errors[0].path, "tajne.md");
+    assert_eq!(r.errors[0].code, "read-failed");
+}
+
+#[test]
+fn listing_progress_grows() {
+    let (_el, _clock, server) = setup();
+    for folder in ["A", "B", "C"] {
+        server.put_text(&format!("Notatki/{folder}/x.md"), "x");
+    }
+    let a = Device::new(&server, "laptop", &[]);
+    let listing = Rc::new(RefCell::new(Vec::<SyncProgress>::new()));
+    let l = listing.clone();
+    a.sync_with(SyncRunOptions {
+        on_progress: Some(Rc::new(move |p: &SyncProgress| {
+            if p.phase == ProgressPhase::Listing {
+                l.borrow_mut().push(p.clone());
+            }
+        })),
+        ..SyncRunOptions::default()
+    });
+    let listing = listing.borrow();
+    assert!(listing.len() >= 2);
+    assert_eq!(listing[0].done, 0);
+    for w in listing.windows(2) {
+        assert!(w[1].done >= w[0].done && w[1].total >= w[0].total && w[1].done <= w[1].total);
+    }
+    let last = listing.last().unwrap();
+    assert_eq!((last.done, last.total, last.remote_entries), (4, 4, 6));
+}
+
+#[test]
+fn active_paths_and_activity() {
+    let (el, _clock, server) = setup();
+    server.latency.borrow_mut().insert("PUT".into(), 20);
+    let a = Device::new(&server, "laptop", &[("a.md", b"a"), ("b.md", b"b"), ("c.md", b"c")]);
+    assert_eq!(a.engine.activity(), SyncActivity::default());
+    let syncing = Rc::new(RefCell::new(Vec::<SyncProgress>::new()));
+    let s = syncing.clone();
+    let report = Rc::new(RefCell::new(None));
+    let r2 = report.clone();
+    a.engine.sync(
+        SyncRunOptions {
+            on_progress: Some(Rc::new(move |p: &SyncProgress| {
+                if p.phase == ProgressPhase::Syncing {
+                    s.borrow_mut().push(p.clone());
+                }
+            })),
+            ..SyncRunOptions::default()
+        },
+        Some(Box::new(move |r| *r2.borrow_mut() = Some(r.clone()))),
+    );
+    assert!(el.run_until(|| a.remote.requests_in_flight() > 0 && !server.requests("PUT").is_empty()));
+    let activity = a.engine.activity();
+    assert!(activity.running);
+    assert_eq!(activity.run_number, 1);
+    assert!(activity.requests_in_flight >= 1);
+    assert!(activity.waiting_for[0].starts_with("PUT "), "{:?}", activity.waiting_for);
+    assert!(activity.idle_ms >= 0);
+    assert!(el.run_until(|| report.borrow().is_some()));
+    let mut saw_active = false;
+    for p in syncing.borrow().iter() {
+        assert!(p.active.len() as i32 <= a.engine.concurrency());
+        assert!(!p.active.contains(&p.path));
+        saw_active |= !p.active.is_empty();
+    }
+    assert!(saw_active);
+    assert!(!a.engine.activity().running);
+}

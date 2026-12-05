@@ -450,6 +450,10 @@ pub struct MemRemote {
     pub base: String,
     pub identity: String,
     pub in_flight: Rc<Cell<i32>>,
+    pub log_tag: RefCell<String>,
+    /// The requests open now: "METHOD path", oldest first.
+    pub open: Rc<RefCell<Vec<String>>>,
+    pub exchanges: RefCell<Option<Rc<dyn Fn(&HttpExchange)>>>,
 }
 
 impl MemRemote {
@@ -459,6 +463,9 @@ impl MemRemote {
             base: base.to_owned(),
             identity: format!("jan@https://chmura.example.pl/remote.php/dav/files/jan/{base}"),
             in_flight: Rc::new(Cell::new(0)),
+            log_tag: RefCell::new(String::new()),
+            open: Rc::new(RefCell::new(Vec::new())),
+            exchanges: RefCell::new(None),
         })
     }
 
@@ -470,8 +477,44 @@ impl MemRemote {
         }
     }
 
-    /// Answer from the event loop (after the method's latency).
-    fn answer<T: 'static>(&self, method: &str, done: Callback<T>, value: T) {
+    /// Answer from the event loop (after the method's latency), reporting the exchange.
+    fn answer<T: HasError + 'static>(&self, method: &str, done: Callback<T>, value: T) {
+        let status = value.error().map_or(200, |e| e.status);
+        let last = self.server.log.borrow().last().cloned();
+        let path = last.map_or_else(String::new, |l| {
+            if self.base.is_empty() {
+                l.path
+            } else {
+                l.path.strip_prefix(&self.base).map_or(l.path.clone(), |p| p.trim_start_matches('/').to_owned())
+            }
+        });
+        let exchange = HttpExchange {
+            method: method.to_owned(),
+            path: path.clone(),
+            status,
+            bytes_received: 100,
+            bytes_sent: 10,
+            elapsed_ms: 1,
+            ..HttpExchange::default()
+        };
+        self.answer_with(method, done, value, exchange);
+    }
+
+    fn answer_with<T: 'static>(&self, method: &str, done: Callback<T>, value: T, exchange: HttpExchange) {
+        let label = format!("{method} {}", exchange.path);
+        self.open.borrow_mut().push(label.clone());
+        let open = self.open.clone();
+        let sink = self.exchanges.borrow().clone();
+        let done: Callback<T> = Box::new(move |v| {
+            let at = open.borrow().iter().position(|x| *x == label);
+            if let Some(i) = at {
+                open.borrow_mut().remove(i);
+            }
+            if let Some(sink) = sink {
+                sink(&exchange);
+            }
+            done(v);
+        });
         let turns = self.server.latency.borrow().get(method).copied().unwrap_or(0);
         let count = self.server.in_flight.borrow().get(method).copied().unwrap_or(0) + 1;
         self.server.in_flight.borrow_mut().insert(method.to_owned(), count);
@@ -573,6 +616,77 @@ impl MemRemote {
     }
 }
 
+/// The error a result carries (for the exchange's status).
+pub trait HasError {
+    fn error(&self) -> Option<&WebDavError>;
+}
+impl HasError for ListResult {
+    fn error(&self) -> Option<&WebDavError> {
+        self.error.is_error().then_some(&self.error)
+    }
+}
+impl HasError for StatResult {
+    fn error(&self) -> Option<&WebDavError> {
+        self.error.is_error().then_some(&self.error)
+    }
+}
+impl HasError for GetResult {
+    fn error(&self) -> Option<&WebDavError> {
+        self.error.is_error().then_some(&self.error)
+    }
+}
+impl HasError for PutResult {
+    fn error(&self) -> Option<&WebDavError> {
+        self.error.is_error().then_some(&self.error)
+    }
+}
+impl HasError for WebDavError {
+    fn error(&self) -> Option<&WebDavError> {
+        self.is_error().then_some(self)
+    }
+}
+
+/// One run of `engine` to completion on `event_loop`.
+pub fn run_sync(engine: &SyncEngine, event_loop: &EventLoop, options: SyncRunOptions) -> SyncReport {
+    let result: Rc<RefCell<Option<SyncReport>>> = Rc::new(RefCell::new(None));
+    let r = result.clone();
+    engine.sync(options, Some(Box::new(move |report| *r.borrow_mut() = Some(report.clone()))));
+    assert!(event_loop.run_until(|| result.borrow().is_some()), "the sync did not finish");
+    result.borrow_mut().take().expect("report")
+}
+
+/// An engine over the given vault, client and store, on the server's loop and clock.
+pub fn engine_over(
+    server: &MemServer,
+    vault: &Rc<RefCell<Vault>>,
+    remote: &Rc<dyn Remote>,
+    store: &Rc<RefCell<LocalStore>>,
+    device: &str,
+) -> SyncEngine {
+    let (c1, c2) = (server.clock.clone(), server.clock.clone());
+    SyncEngine::new(
+        vault,
+        remote,
+        store,
+        device,
+        server.event_loop.post(),
+        Rc::new(move || c1.now()),
+        Rc::new(move || c2.now_ms()),
+    )
+}
+
+/// A vault over a file system of its own holding `files`.
+pub fn vault_with(clock: &TestClock, files: &[(&str, &[u8])]) -> (MemFs, Rc<RefCell<Vault>>) {
+    let fs = MemFs::new();
+    fs.mkdir_p(ROOT);
+    for (path, bytes) in files {
+        fs.write_file(&format!("{ROOT}/{path}"), bytes, Some(clock.now_ms()));
+    }
+    let mut vault = Vault::new(ROOT, "", Arc::new(fs.clone()), Arc::new(clock.clone()));
+    vault.open().expect("open");
+    (fs, Rc::new(RefCell::new(vault)))
+}
+
 fn delay(event_loop: &Rc<EventLoop>, turns: u32, task: Task) {
     if turns == 0 {
         event_loop.push(task);
@@ -585,6 +699,14 @@ fn delay(event_loop: &Rc<EventLoop>, turns: u32, task: Task) {
 impl Remote for MemRemote {
     fn identity(&self) -> String {
         self.identity.clone()
+    }
+
+    fn set_log_tag(&self, tag: &str) {
+        *self.log_tag.borrow_mut() = tag.to_owned();
+    }
+
+    fn in_flight(&self, max: usize) -> Vec<String> {
+        self.open.borrow().iter().take(max).cloned().collect()
     }
 
     fn requests_in_flight(&self) -> i32 {
@@ -930,6 +1052,7 @@ impl Device {
             Rc::new(move || c1.now()),
             Rc::new(move || c2.now_ms()),
         );
+        *remote.exchanges.borrow_mut() = Some(engine.exchange_sink());
         Self {
             name: name.to_owned(),
             fs,
@@ -1002,6 +1125,16 @@ impl Device {
     /// Write a file behind the vault's back (another program).
     pub fn write_behind(&self, path: &str, bytes: &[u8]) {
         self.fs.write_file(&format!("{ROOT}/{path}"), bytes, Some(self.clock.now_ms()));
+    }
+
+    /// … with this modification time.
+    pub fn write_behind_at(&self, path: &str, bytes: &[u8], mtime_ms: i64) {
+        self.fs.write_file(&format!("{ROOT}/{path}"), bytes, Some(mtime_ms));
+    }
+
+    pub fn rescan(&self) {
+        self.vault.borrow_mut().rescan();
+        self.pump_vault_events();
     }
 
     /// Every file on disk outside the trash: path -> text.
