@@ -26,7 +26,11 @@ fn note(i: usize) -> String {
         i * 7 % 1000,
         10 + i % 3,
         1 + i % 28,
-        if i % 5 == 0 { "projekt" } else { "notatka" },
+        if i.is_multiple_of(5) {
+            "projekt"
+        } else {
+            "notatka"
+        },
         i % 20,
         1 + i % 28,
         if i % 2 == 1 { "zakupy" } else { "montaż" },
