@@ -6,8 +6,8 @@ import Brulion
 // line (DESIGN.md "Outline": the fold says that something is hidden and how much — the UX
 // benchmark's round 3, `outline`: "nothing says that children are hidden or how many"), made by a
 // BlockDelegate Loader through BlockParts.part("FoldCount") only for a collapsed block shown and not
-// edited. A click on it unfolds the block. Where the text's end is not known (a tinted text, a rich
-// text of several lines) it stands after the text's column, on its first line. Its texts keep BlockDelegate's
+// edited. A click on it unfolds the block. Where the text's end is not known (a rich text of several
+// lines) it stands after the text's column, on its first line. Its texts keep BlockDelegate's
 // translation context.
 Item {
     id: count

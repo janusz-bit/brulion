@@ -5867,9 +5867,6 @@ void checkFindAndReplace(QQuickWindow *window, AppController *app, const Check &
                      && count->mapToScene(QPointF(0, 0)).x() < editor->mapToScene(QPointF(editor->width() * 0.6, 0)).x();
           }),
           "the folded block counts what it hides right after its text: · 1");
-    if (QQuickItem *count = named(u"foldCount"_s))
-        std::fprintf(stderr, "selftest: the fold's count at x %.1f, the editor from %.1f, %.1f wide\n",
-                     count->mapToScene(QPointF(0, 0)).x(), editor->mapToScene(QPointF(0, 0)).x(), editor->width());
 
     // Ctrl+F opens the bar, the query goes to the nearest match; focus stays in the field.
     shortcut(Qt::Key_F);

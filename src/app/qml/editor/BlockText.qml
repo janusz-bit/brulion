@@ -147,7 +147,10 @@ Item {
             // (Stored first: a method's QRectF is read so in compiled QML, docs/UI.md "Compiled QML".)
             root._end = root.tintedEdit.positionToRectangle(root.tintedEdit.length)
         } else if (rendered.lineCount === 1) {
-            root._end = Qt.rect(rendered.contentWidth, 0, 0, root.lineHeightPx)
+            // (A rich text's contentWidth is the document's, the whole column: its natural width
+            // is the implicit one.)
+            const natural = Math.min(rendered.implicitWidth, rendered.width)
+            root._end = Qt.rect(root.centered ? (rendered.width + natural) / 2 : natural, 0, 0, root.lineHeightPx)
         } else {
             root._end = Qt.rect(-1, 0, 0, 0)
         }
