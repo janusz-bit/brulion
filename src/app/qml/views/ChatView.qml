@@ -1348,8 +1348,16 @@ FocusScope {
                 return
             }
             if (!root.messagesAtrament)
-                list.positionViewAtEnd() // (drawn by Atrament: its list keeps to its end itself)
+                root.listToEnd() // (drawn by Atrament: its list keeps to its end itself)
         }
+    }
+    /// The list at its very end — its bottom margin too (positionViewAtEnd stops at the last row's
+    /// end, `atYEnd` then false: the list did not count as followed).
+    function listToEnd(): void {
+        list.positionViewAtEnd()
+        const end = list.originY + list.contentHeight + list.bottomMargin - list.height
+        if (end > list.contentY)
+            list.contentY = end
     }
     // "Working for 12 s": the running turn's time, asked once a second while it is shown.
     Timer {
@@ -2164,6 +2172,9 @@ FocusScope {
                     // end while it followed it; atYEnd is already false then. UX benchmark round 5:
                     // the terminal pushed the answer out of view.)
                     onHeightChanged: if (root.following || list.atYEnd) toEnd.restart()
+                    // (Its rows laid out later than its first move to the end — their text's height
+                    // known once wrapped —: still at the end while it follows.)
+                    onContentHeightChanged: if (root.following && !list.moving && root.seekLine < 0) toEnd.restart()
                     onMovementEnded: root.following = list.atYEnd
 
                     delegate: Item {
