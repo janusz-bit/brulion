@@ -4281,8 +4281,22 @@ void checkAttachmentSearch(QQuickWindow *window, AppController *app, const Check
               }, 10000),
               "a result in a folder shows its folder");
         if (folderLabel && title) {
-            const qreal titleEnd = title->mapToScene(QPointF(title->width(), 0)).x();
-            const qreal folderStart = folderLabel->mapToScene(QPointF(0, 0)).x();
+            // (Read once the row is laid out: under load the first look can come while the title's
+            // width still grows to its text. The row is looked up again on every look, so a
+            // delegate the list re-creates meanwhile is never read through an old pointer.)
+            qreal titleEnd = 0;
+            qreal folderStart = 0;
+            waitFor([&] {
+                noteRow = rowOf(note, &noteHit);
+                QQuickItem *item = noteRow >= 0 ? rowItem(noteRow) : nullptr;
+                folderLabel = item ? shownNamed(item, u"searchHitFolder"_s) : nullptr;
+                title = folderLabel ? findShown(item, [](QQuickItem *i) { return isA(i, "ContentHighlightText"); }) : nullptr;
+                if (!folderLabel || !title)
+                    return false;
+                titleEnd = title->mapToScene(QPointF(title->width(), 0)).x();
+                folderStart = folderLabel->mapToScene(QPointF(0, 0)).x();
+                return folderStart >= titleEnd && folderStart - titleEnd <= 12;
+            }, 5000);
             check(folderStart >= titleEnd && folderStart - titleEnd <= 12
                       && folderLabel->property("text").toString().contains(u"Półka w folderze"_s),
                   qPrintable(u"the folder follows the title (%1 px after it)"_s.arg(folderStart - titleEnd)));
