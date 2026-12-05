@@ -7,6 +7,18 @@ brulion: document
 
 Tu znajdziesz zmiany w każdej wersji Brulionu, od najnowszej. Pełne opisy wydań z plikami do pobrania są na GitHubie: https://github.com/janusz-bit/brulion/releases
 
+## 0.38.0 — 5 grudnia 2026
+
+**Zmiany**
+- **Agenci** — zmierzeni w ślepym teście użyteczności z T3 Code i Obsidianem, siedem rund: spokojny nowy wątek, jedna kolumna miejsc obok listy wątków, wątek od góry z kartą zgody pod krokiem, który na Ciebie czeka („Czeka na Ciebie”, „Pisze odpowiedź…”), „Czeka na zgodę” na liście, diff tury otwierany po jej końcu, Otwórz w… we własnym menu, Commit drugorzędny w trakcie tury, Stop ze swoim klawiszem.
+- **Panel Zmiany i terminal** — diffy w kolorach składni; „Brak zmian w tej turze” pokazuje, co niezatwierdzone; terminal trzyma wysokość, ma przycisk maksymalizacji, podpisane narzędzia i czytelne kolory, a w niskim oknie zwija panel Zmiany.
+- **Motywy** — Ustawienia → Wygląd pokazują Systemowy, Jasny i Ciemny jako podglądy; polecenie motywu w palecie pokazuje zmianę przed Enterem.
+- **Szukanie i zwijanie** — czytelne trafienia na bursztynowym tle, folder obok tytułu wyniku, podpisane opcje wyszukiwania z „1 z 4” na własnym miejscu, strzałki zwijania bez najeżdżania i „N ukrytych” przy zwiniętym bloku.
+- **Kalendarz** — wpisy w dwóch liniach, „+N więcej” i „Najbliższe” przy pustym dniu.
+- **Łatwiej czytać** — większy tekst pomocniczy, przygaszony tekst z kontrastem co najmniej 4,5:1, podpowiedź fokusu z dala od panelu bocznego, bez podkreśleń pisowni na nazwach klawiszy, Ustawienia bez drzewa stron.
+- **Telefon** — szuflada jako jedna płaska lista z dużymi wierszami; kursor, który nie znika.
+- **Rust** — każdy build łączy Rusta i liczy w nim SHA-2; Markdown, indeks, kanwy, Dataview, widoki bazy danych, przypomnienia, załączniki i silnik synchronizacji są przeniesione i sprawdzone, jeszcze nieużywane przez aplikację.
+
 ## 0.37.0 — 4 grudnia 2026
 
 **Zmiany**

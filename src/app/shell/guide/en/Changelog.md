@@ -7,6 +7,18 @@ brulion: document
 
 Here you'll find what changed in every version of Brulion, newest first. Full release notes with downloads are on GitHub: https://github.com/janusz-bit/brulion/releases
 
+## 0.38.0 — December 5, 2026
+
+**Changes**
+- **Agents** — measured in a blind UX benchmark against T3 Code and Obsidian, seven rounds: a calm new thread, one column of places beside the thread list, a thread that starts at the top with the permission card under the step that waits for you ("Waiting for you", "Writing the answer…"), "Needs approval" in the list, the turn's diff opening when the turn ends, Open in… in its own menu, Commit secondary during a turn, Stop with its key.
+- **Changes panel and terminal** — diffs in syntax colours; "No changes in this turn" shows what is uncommitted; the terminal keeps its height, has a maximise button, labelled tools and readable colours, and folds the Changes panel on a short window.
+- **Themes** — Settings → Appearance shows System, Light and Dark as previews; a theme command in the palette previews the switch.
+- **Search, find and folding** — readable hits on an amber mark, the folder next to a result's title, labelled find options with "1 of 4" in its own place, fold arrows at rest and "N hidden" on a folded block.
+- **Calendar** — two-line entries, "+N more", and "Coming up" on an empty day.
+- **Easier to read** — larger secondary text, muted text at 4.5:1 or more, the focus tooltip clear of the sidebar, no spelling marks on key names, Settings without the page tree.
+- **Phone** — the drawer as one flat list with large rows; a caret that never blinks out.
+- **Rust** — every build links Rust and runs SHA-2 in it; Markdown, the index, canvases, Dataview, database views, reminders, attachments and the sync engine are ported and tested, not used by the app yet.
+
 ## 0.37.0 — December 4, 2026
 
 **Changes**

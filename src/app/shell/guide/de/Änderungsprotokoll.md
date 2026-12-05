@@ -7,6 +7,18 @@ brulion: document
 
 Hier findest du, was sich in jeder Version von Brulion geändert hat, die neueste zuerst. Die vollständigen Versionshinweise mit Downloads stehen auf GitHub: https://github.com/janusz-bit/brulion/releases
 
+## 0.38.0 — 5. Dezember 2026
+
+**Änderungen**
+- **Agenten** — in einem blinden UX-Vergleich mit T3 Code und Obsidian gemessen, sieben Runden: ein ruhiger neuer Thread, eine Spalte der Orte neben der Thread-Liste, ein Thread, der oben beginnt, mit der Freigabekarte unter dem Schritt, der auf dich wartet („Wartet auf dich“, „Schreibt die Antwort…“), „Wartet auf Freigabe“ in der Liste, der Diff der Runde erst nach deren Ende, Öffnen in… im eigenen Menü, Commit während einer Runde zurückhaltend, Stopp mit seiner Taste.
+- **Änderungen-Panel und Terminal** — Diffs in Syntaxfarben; „Keine Änderungen in dieser Runde“ zeigt, was noch nicht committet ist; das Terminal behält seine Höhe, hat eine Maximieren-Taste, beschriftete Werkzeuge und lesbare Farben und klappt in einem niedrigen Fenster das Änderungen-Panel ein.
+- **Designs** — Einstellungen → Darstellung zeigt System, Hell und Dunkel als Vorschau; ein Design-Befehl in der Palette zeigt den Wechsel vor Enter.
+- **Suche und Einklappen** — lesbare Treffer auf bernsteinfarbener Markierung, der Ordner neben dem Titel eines Treffers, beschriftete Suchoptionen mit „1 von 4“ an eigenem Platz, Einklapp-Pfeile ohne Überfahren und „N verborgen“ an einem eingeklappten Block.
+- **Kalender** — Einträge in zwei Zeilen, „+N weitere“ und „Demnächst“ an einem leeren Tag.
+- **Leichter zu lesen** — größerer Nebentext, gedämpfter Text mit mindestens 4,5:1 Kontrast, der Fokus-Tooltip nicht mehr über der Seitenleiste, keine Rechtschreibmarken auf Tastennamen, Einstellungen ohne Seitenbaum.
+- **Telefon** — die Schublade als eine flache Liste mit großen Zeilen; ein Cursor, der nie verschwindet.
+- **Rust** — jeder Build linkt Rust und rechnet SHA-2 darin; Markdown, der Index, Canvases, Dataview, Datenbankansichten, Erinnerungen, Anhänge und die Sync-Engine sind portiert und geprüft, von der App noch nicht benutzt.
+
 ## 0.37.0 — 4. Dezember 2026
 
 **Änderungen**
