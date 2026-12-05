@@ -200,7 +200,8 @@ private:
                 m_drawerShot = true;
                 shot(u"drawer"_s, 500);
             }
-            clicked = clickText(ui("ShellRail", sidebarText), "ShellRail");
+            // (The drawer's places: one column with the pages, DESIGN.md "Drawer (phone)".)
+            clicked = clickText(ui("ShellDrawerPlaces", sidebarText), "ShellDrawerPlaces");
         }
         if (!clicked && !narrow() && sidebarText)
             clicked = clickText(ui("ShellRail", sidebarText), "ShellRail");

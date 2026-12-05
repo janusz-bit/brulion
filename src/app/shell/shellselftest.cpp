@@ -1936,6 +1936,212 @@ void checkDrawerSwipe(QQuickWindow *window, AppController *app, QObject *drawer,
           "the page is still shown, the drawer closed");
 }
 
+/// The phone's drawer as one column, one scroll (DESIGN.md "Drawer (phone)"; UX benchmark round 5:
+/// "the drawer puts a dense icon rail beside the page list"): no rail; the notebook's row with its
+/// switcher; the places the bottom bar does not hold (none of the bar's views again) as rows of the
+/// touch target's height with their names at Body, the groups parted by dividers, at the head of
+/// the tree's own list — they scroll away with it; the foot outside the scroll, three labelled
+/// buttons: Theme switches and leaves the drawer open, Sync syncs with a sync engine and opens the
+/// sync center without one, Settings opens Settings; a place opens its view and closes the drawer,
+/// and is the selected row the next time; the flashcards' count in crimson. Then the new look's
+/// drawer leaves the pill's views (Agenci among them) out. Starts with the drawer closed and ends
+/// so, back on the route it found.
+void checkDrawerColumn(QQuickWindow *window, AppController *app, QObject *drawer, const Check &check)
+{
+    const bool touch = QCoreApplication::arguments().contains(u"--touch"_s);
+    AppSettings *settings = app->settings();
+    QObject *theme = qmlEngine(window->contentItem())->singletonInstance<QObject *>("Brulion", "Theme");
+    if (!theme) {
+        check(false, "the Theme singleton exists");
+        return;
+    }
+    const QVariantMap startRoute = app->currentRoute();
+    const auto opened = [drawer] { return drawer->property("opened").toBool(); };
+    const auto closed = [drawer] { return !drawer->property("visible").toBool(); };
+    const auto named = [window](const QString &name) { return findShownNamed(window->contentItem(), name); };
+    const auto open = [&] {
+        if (!opened())
+            QMetaObject::invokeMethod(drawer, "open");
+        return waitFor(opened, 3000);
+    };
+    const auto close = [&] {
+        QMetaObject::invokeMethod(drawer, "close");
+        return waitFor(closed, 3000);
+    };
+    // A tap once the item stays put (the drawer slides in): the same item at the same point on two
+    // looks 100 ms apart. (Not steadyItem(): the sidebar's passive layer for a row's drag, a
+    // PointHandler over the whole column, is what pressTargetAt() names there, though a press
+    // goes on to the row under it.)
+    const auto tap = [&](const QString &name) {
+        QPointer<QQuickItem> item;
+        QPointF at(-1, -1);
+        const bool steady = waitFor([&] {
+            QQuickItem *found = named(name);
+            const QPointF now = found ? pointIn(found) : QPointF(-1, -1);
+            const bool still = found && found == item && now == at;
+            item = found;
+            at = now;
+            if (!still)
+                settle(100);
+            return still;
+        });
+        if (steady)
+            tapOrClick(window, at, touch);
+        else
+            std::fprintf(stderr, "selftest: the drawer's %s not steady at (%.1f, %.1f), the drawer %s\n", qPrintable(name),
+                         at.x(), at.y(), opened() ? "open" : "closed");
+        return steady;
+    };
+    const auto inside = [](QQuickItem *item, QQuickItem *ancestor) {
+        for (QQuickItem *p = item; p; p = p->parentItem())
+            if (p == ancestor)
+                return true;
+        return false;
+    };
+    const auto barViews = [&] { return settings->newLook() ? settings->navPillTabs() : settings->bottomNavTabs(); };
+    const auto listedAgain = [&] {
+        QStringList listed;
+        for (const QString &view : barViews())
+            if (named(u"sidebarNav_"_s + view) || (view == u"code" && named(u"railAgents"_s)))
+                listed << view;
+        return listed;
+    };
+
+    check(open(), "the drawer opens");
+    QQuickItem *places = waitNamed(window->contentItem(), u"drawerPlaces"_s);
+    QQuickItem *list = named(u"sidebarTree"_s);
+    check(places && list, "the drawer shows its places and the page tree");
+    if (!places || !list) {
+        close();
+        return;
+    }
+    check(!named(u"drawerRail"_s) && !named(u"shellRail"_s), "no rail beside the drawer's list: one column");
+    check(inside(places, list), "the places are the head of the tree's list: one scroll");
+    QQuickItem *notebook = named(u"notebookSwitch"_s);
+    check(notebook && named(u"sidebarNotebookName"_s) && inside(named(u"sidebarNotebookName"_s), notebook)
+                  && notebook->mapToScene(QPointF(0, 0)).y() < places->mapToScene(QPointF(0, 0)).y(),
+          "the drawer starts with the notebook's row: its name in the switcher's button");
+    const QStringList again = listedAgain();
+    if (!again.isEmpty())
+        std::fprintf(stderr, "selftest: the drawer lists the bottom bar's %s\n", qPrintable(again.join(u", "_s)));
+    check(again.isEmpty(), "the drawer leaves out the views the bottom bar holds");
+
+    // A view the bar does not hold: a row of the touch target's height, its name at Body.
+    QString place;
+    for (const QString &view : {u"tags"_s, u"graph"_s, u"calendar"_s, u"habits"_s}) {
+        if (!barViews().contains(view) && !settings->sidebarHidden().contains(view)) {
+            place = view;
+            break;
+        }
+    }
+    QQuickItem *row = place.isEmpty() ? nullptr : named(u"sidebarNav_"_s + place);
+    check(row != nullptr, qPrintable(u"a view the bottom bar does not hold is a row of the drawer: "_s + place));
+    if (row) {
+        const int rowHeight = theme->property(touch ? "touchTarget" : "controlHeight").toInt();
+        QQuickItem *name = findShownNamed(row, u"drawerPlaceName"_s);
+        const int pixelSize = name ? name->property("font").value<QFont>().pixelSize() : 0;
+        if (qAbs(row->height() - rowHeight) > 0.5 || pixelSize != theme->property("textBase").toInt())
+            std::fprintf(stderr, "selftest: the drawer's row %s: %.1f px high, its name %d px\n", qPrintable(place),
+                         row->height(), pixelSize);
+        check(qAbs(row->height() - rowHeight) < 0.5, "a place's row is the touch target's height (44 px)");
+        check(name && pixelSize == theme->property("textBase").toInt() && !name->property("text").toString().isEmpty(),
+              "a place's name is at Body size");
+        check(row->width() >= list->width() - 16, "a place's row spans the drawer's column");
+    }
+    check(findShown(places, [](QQuickItem *item) { return item->objectName() == u"drawerPlacesDivider" && item->height() > 0; }),
+          "thin dividers part the drawer's groups");
+    // The flashcards to study: a crimson count at the row's end.
+    if (QQuickItem *cards = named(u"sidebarNav_flashcards"_s); cards && cards->property("count").toInt() > 0) {
+        QQuickItem *count = findShownNamed(cards, u"drawerPlaceCount"_s);
+        check(count && count->property("text").toString() == QString::number(cards->property("count").toInt())
+                      && count->property("color").value<QColor>() == theme->property("dangerText").value<QColor>(),
+              "the flashcards' row ends with their count in crimson");
+    }
+
+    // The foot: outside the scroll, under it, three labelled buttons.
+    QQuickItem *foot = named(u"drawerFoot"_s);
+    check(foot && !inside(foot, list)
+                  && foot->mapToScene(QPointF(0, 0)).y() >= list->mapToScene(QPointF(0, list->height())).y() - 1,
+          "the drawer's foot lies under the list, outside its scroll");
+    for (const QString &name : {u"drawerSync"_s, u"drawerTheme"_s, u"drawerSettings"_s}) {
+        QQuickItem *button = foot ? findShownNamed(foot, name) : nullptr;
+        QQuickItem *label = button ? findShownNamed(button, u"drawerFootLabel"_s) : nullptr;
+        check(label && !label->property("text").toString().isEmpty()
+                      && label->property("font").value<QFont>().pixelSize() >= theme->property("textSm").toInt(),
+              qPrintable(u"the foot's "_s + name + u" is an icon with its name at Label size"_s));
+    }
+
+    // One scroll: at the list's end the places have gone up with the tree.
+    if (list->property("contentHeight").toReal() > list->height() + 60) {
+        QMetaObject::invokeMethod(list, "positionViewAtEnd");
+        check(waitFor([&] {
+                  return places->mapToScene(QPointF(0, places->height())).y() <= list->mapToScene(QPointF(0, 0)).y() + 1;
+              }),
+              "scrolled to the tree's end, the places have gone up with it");
+        QMetaObject::invokeMethod(list, "positionViewAtBeginning");
+        check(waitFor([&] { return qAbs(places->mapToScene(QPointF(0, 0)).y() - list->mapToScene(QPointF(0, 0)).y()) < 8; }),
+              "back at the top, the places lead the list again");
+    } else {
+        // (Too short to scroll: the places still move with the list's content.)
+        const qreal top = places->mapToScene(QPointF(0, 0)).y();
+        const qreal contentY = list->property("contentY").toReal();
+        list->setProperty("contentY", contentY + 40);
+        check(waitFor([&] { return qAbs(places->mapToScene(QPointF(0, 0)).y() - (top - 40)) < 1; }),
+              "the places move with the tree's list: one scroll");
+        list->setProperty("contentY", contentY);
+        waitFor([&] { return qAbs(places->mapToScene(QPointF(0, 0)).y() - top) < 1; });
+    }
+
+    // Theme: switched, the drawer stays open.
+    const QString themeMode = settings->themeMode();
+    const bool dark = theme->property("dark").toBool();
+    check(tap(u"drawerTheme"_s) && waitFor([&] { return theme->property("dark").toBool() != dark; }) && opened(),
+          "the foot's Theme switches light ⇄ dark, the drawer open");
+    settings->setThemeMode(themeMode);
+    waitFor([&] { return theme->property("dark").toBool() == dark; });
+
+    // Sync: now with a sync engine (the drawer open), the sync center without one.
+    if (!app->syncAvailable()) {
+        app->setSyncAvailable(true);
+        int syncs = 0;
+        const QMetaObject::Connection counting =
+            QObject::connect(app, &AppController::syncRequested, app, [&syncs] { ++syncs; });
+        check(tap(u"drawerSync"_s) && waitFor([&] { return syncs == 1; }) && opened(),
+              "the foot's sync state syncs now with a sync engine, the drawer open");
+        QObject::disconnect(counting);
+        app->setSyncAvailable(false);
+        check(tap(u"drawerSync"_s) && waitFor([&] { return app->currentView() == u"sync" && closed(); }),
+              "without a sync engine it opens the sync center and the drawer closes");
+    }
+
+    // Settings and a place: opened, the drawer closed; the next time the place is the selected row.
+    check(open() && tap(u"drawerSettings"_s) && waitFor([&] { return app->currentView() == u"settings" && closed(); }),
+          "the foot's Settings opens Settings and closes the drawer");
+    check(open() && named(u"drawerSettings"_s) && named(u"drawerSettings"_s)->property("selected").toBool(),
+          "in Settings the foot's Settings is selected");
+    if (!place.isEmpty()) {
+        check(tap(u"sidebarNav_"_s + place) && waitFor([&] { return app->currentView() == place && closed(); }),
+              "a place's row opens its view and closes the drawer");
+        QQuickItem *shownAgain = open() ? named(u"sidebarNav_"_s + place) : nullptr;
+        check(shownAgain && shownAgain->property("selected").toBool(), "the place shown is the drawer's selected row");
+    }
+
+    // The new look: the pill's four views (Agenci among them) are not listed, the others are.
+    if (!settings->newLook()) {
+        settings->setNewLook(true);
+        const bool pillLeftOut = waitFor([&] { return listedAgain().isEmpty() && named(u"sidebarNav_calendar"_s); });
+        if (!pillLeftOut)
+            std::fprintf(stderr, "selftest: the new look's drawer lists the pill's %s\n", qPrintable(listedAgain().join(u", "_s)));
+        check(pillLeftOut, "the new look's drawer leaves the pill's views out, Agenci too, and lists Calendar");
+        settings->setNewLook(false);
+        check(waitFor([&] { return named(u"modeSwitch"_s) != nullptr; }), "the old look's drawer has its Code mode row again");
+    }
+
+    close();
+    app->navigate(startRoute);
+    waitFor([&] { return app->currentRoute().value(u"path"_s) == startRoute.value(u"path"_s); });
+}
+
 void checkRowsAndMenus(QQuickWindow *window, AppController *app, const Check &check)
 {
     const bool touch = QCoreApplication::arguments().contains(u"--touch"_s);
@@ -2173,6 +2379,7 @@ void checkRowsAndMenus(QQuickWindow *window, AppController *app, const Check &ch
         check(waitFor(drawerClosed) && view() == u"page", "Escape closes the drawer");
         if (touch)
             checkDrawerSwipe(window, app, drawer, check);
+        checkDrawerColumn(window, app, drawer, check);
     } else {
         checkEmptyFolder();
     }
@@ -12567,7 +12774,8 @@ void checkAppearance(QQmlApplicationEngine *engine, QQuickWindow *window, AppCon
     QObject *drawer = window->findChild<QObject *>(u"shellDrawer"_s);
     if (narrow && drawer)
         QMetaObject::invokeMethod(drawer, "open");
-    check(shownItem(u"sidebarNav_calendar"_s) != nullptr
+    // (The phone's drawer lists the views its bottom bar does not hold: Tags, not Calendar.)
+    check(shownItem(narrow ? u"sidebarNav_tags"_s : u"sidebarNav_calendar"_s) != nullptr
                   && !findShownNamed(window->contentItem(), u"sidebarNav_graph"_s),
           "the hidden entry is gone from the sidebar, the others stay");
     if (narrow && drawer) {

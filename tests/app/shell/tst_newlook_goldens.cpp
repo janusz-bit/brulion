@@ -115,6 +115,12 @@ void TestNewLookGoldens::shot_data()
             << page << desktop + QStringList{u"--theme"_s, u"light"_s, u"--outline-style"_s, u"lines"_s};
     QTest::addRow("settings-appearance-desktop-dark") << appearance << desktop + QStringList{u"--theme"_s, u"dark"_s};
     QTest::addRow("settings-appearance-phone-light") << appearance << phone + QStringList{u"--theme"_s, u"light"_s};
+    // The phone's drawer, one column and one scroll (DESIGN.md "Drawer (phone)"; UX benchmark round 5):
+    // the notebook's row, the places the bottom bar does not hold, the tree, the foot's sync, theme and
+    // Settings — in both looks (the old look's bar holds other views).
+    QTest::addRow("drawer-phone-dark") << journals << phone + QStringList{u"--theme"_s, u"dark"_s, u"--popup"_s, u"drawer"_s};
+    QTest::addRow("drawer-phone-light-oldlook")
+            << journals << phone + QStringList{u"--theme"_s, u"light"_s, u"--popup"_s, u"drawer"_s, u"--old-look"_s};
     // Agenci (the shell's step 3, docs/ATRAMENT.md "The shell in the new look"): Code mode with the
     // rail of the notebook's views kept, Agenci selected at their end.
     QTest::addRow("agents-desktop-dark") << u"code"_s << desktop + QStringList{u"--theme"_s, u"dark"_s};

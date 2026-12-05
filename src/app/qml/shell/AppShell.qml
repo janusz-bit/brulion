@@ -874,7 +874,7 @@ FocusScope {
     Drawer {
         id: drawer
         objectName: "shellDrawer"
-        // The rail and the page panel beside it.
+        // One column (Code mode: the rail and the threads beside it).
         width: Math.min(340, shell.width * 0.88)
         height: shell.height
         edge: Qt.LeftEdge
@@ -915,13 +915,17 @@ FocusScope {
         topPadding: 0
         bottomPadding: 0
 
-        // Its rail and page panel (phones) are made after the first content — 0.6 s after the
-        // notebook is ready (drawerTimer below) — or when the drawer first opens: not before the
-        // first frame (docs/PERFORMANCE.md "L10"); kept after.
+        // Its page panel (phones) is made after the first content — 0.6 s after the notebook is
+        // ready (drawerTimer below) — or when the drawer first opens: not before the first frame
+        // (docs/PERFORMANCE.md "L10"); kept after.
+        // Notes mode: one column, one scroll (ShellSidebar `inDrawer`: the notebook's row, the
+        // places the bottom bar does not hold, the tree; sync, theme and Settings at its foot —
+        // DESIGN.md "Drawer (phone)", UX benchmark round 5). Code mode keeps the rail beside its
+        // threads (CodeSidebar), the way back to the notebook's places.
         onVisibleChanged: if (visible) shell._drawerMade = true
         Loader {
             id: drawerRail
-            active: Theme.narrow && shell._drawerMade
+            active: Theme.narrow && shell._drawerMade && AppSettings.appMode === "code"
             // (Built ahead in pieces over several frames; opened before it is ready, at once.)
             asynchronous: !drawer.visible
             anchors.left: parent.left
@@ -949,6 +953,7 @@ FocusScope {
             Component {
                 id: notesSidebarDrawer
                 ShellSidebar {
+                    inDrawer: true
                     topInset: shell.SafeArea.margins.top
                     bottomInset: shell.navigationBar
                     onNavigated: drawer.close()
