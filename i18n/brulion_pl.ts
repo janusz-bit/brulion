@@ -14111,6 +14111,20 @@ Trafia tu też print() Twoich rozszerzeń.</translation>
         <source>The files are as they were before the turn.</source>
         <translation>Pliki są takie jak przed turą.</translation>
     </message>
+    <message numerus="yes">
+        <location filename="../src/app/qml/gitpanel/GitChangesPanel.qml" line="1050"/>
+        <source>The files are as they were before the turn · %n uncommitted file(s) from before it.</source>
+        <translation>
+            <numerusform>Pliki są takie jak przed turą · %n niezatwierdzony plik sprzed niej.</numerusform>
+            <numerusform>Pliki są takie jak przed turą · %n niezatwierdzone pliki sprzed niej.</numerusform>
+            <numerusform>Pliki są takie jak przed turą · %n niezatwierdzonych plików sprzed niej.</numerusform>
+        </translation>
+    </message>
+    <message>
+        <location filename="../src/app/qml/gitpanel/GitChangesPanel.qml" line="1055"/>
+        <source>Show uncommitted</source>
+        <translation>Pokaż niezatwierdzone</translation>
+    </message>
     <message>
         <location filename="../src/app/qml/gitpanel/GitChangesPanel.qml" line="997"/>
         <source>The working tree matches the last commit.</source>

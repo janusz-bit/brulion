@@ -204,6 +204,16 @@ FocusScope {
     /// The right panel shown (wide windows): open (the user's, kept) and something in it or asked for
     /// — what a running turn changed once it ended.
     readonly property bool changesShown: root.changesOpen && (root.changesAsked || (!root.changesEmpty && !root.turnHolds))
+                                         && !root.changesFolded
+    /// The terminal open on a short window (less than `foldBelow` px over it for the thread): the
+    /// Changes panel folds to its toggle, so the thread keeps the room (UX benchmark round 6,
+    /// `agent-terminal`: "three panes plus the terminal", the answer cut under the bar). The toggle
+    /// shows it beside the terminal anyway (`changesBesideTerminal`, until the terminal closes).
+    readonly property int foldBelow: 640
+    readonly property bool terminalFolds: root.terminalOpen && root.folder !== "" && !root.narrow && !root.terminalMaximized
+                                          && rows.height - root.terminalHeight < root.foldBelow
+    property bool changesBesideTerminal: false
+    readonly property bool changesFolded: root.terminalFolds && !root.changesBesideTerminal
     // (Kept shown: after the change is handled — set from its own handler the binding would loop.)
     onChangesShownChanged: changesLatch.restart()
     Later {
@@ -218,17 +228,24 @@ FocusScope {
         if ((root.remote && !root.wide) || root.narrow) {
             root.remoteChangesShown = !root.remoteChangesShown
         } else if (root.changesShown) {
-            root.setChangesOpen(false)
+            // (Folded again beside the terminal; the panel stays open for the window without it.)
+            if (root.terminalFolds)
+                root.changesBesideTerminal = false
+            else
+                root.setChangesOpen(false)
         } else {
             root.changesAsked = true
+            root.changesBesideTerminal = root.terminalFolds
             root.setChangesOpen(true)
         }
     }
     function setTerminalOpen(on: bool): void {
         root.terminalOpen = on
         AppSettings.setValue("code/terminalOpen", on)
-        if (!on)
+        if (!on) {
             root.terminalMaximized = false
+            root.changesBesideTerminal = false
+        }
     }
     /// The terminal's height (kept in `code/terminalHeight`; the user's drag of its edge sets it).
     readonly property int savedTerminalHeight: AppSettings.value("code/terminalHeight", 260)
@@ -258,6 +275,7 @@ FocusScope {
             root.remoteChangesShown = true
         } else if (!root.changesShown) {
             root.changesAsked = true
+            root.changesBesideTerminal = root.terminalFolds
             root.setChangesOpen(true)
         }
     }
@@ -1369,9 +1387,12 @@ FocusScope {
                     iconName: "git-compare"
                     text: qsTr("Changes")
                     count: root.remote ? 0 : changes.git.changeCount
+                    // (What the count counts — the working tree, not the turn the panel shows; UX
+                    // benchmark round 6: "'Changes 1' next to 'No changes in this turn' is contradictory".)
+                    countName: qsTr("%n uncommitted file(s)", "", count)
                     checked: root.changesToggleShown
-                    tip: (root.changesToggleShown ? qsTr("Hide the changes") : qsTr("Show the changes"))
-                         + (count > 0 ? " · " + qsTr("%n uncommitted file(s)", "", count) : "")
+                    tip: count > 0 ? countName + " · " + (root.changesToggleShown ? qsTr("Hide the changes") : qsTr("Show the changes"))
+                                   : root.changesToggleShown ? qsTr("Hide the changes") : qsTr("Show the changes")
                     shortcut: ShortcutMap.sequence("code.toggleChanges")
                     onClicked: root.toggleChanges()
                 }
@@ -1390,7 +1411,9 @@ FocusScope {
                     id: threadMore
                     objectName: "codeThreadMenuButton"
                     visible: root.newLook && (root.path !== "" || (!root.notes && !root.remote && root.folder !== ""))
-                    iconName: "ellipsis"
+                    // (A thread's speech bubble with dots, not a second "⋯" beside the top bar's More —
+                    // UX benchmark round 6: "two identical '…' overflow buttons in the top bar".)
+                    iconName: "message-square-more"
                     label: qsTr("Thread actions")
                     onClicked: threadMenu.popup(threadMore, threadMore.width - threadMenu.implicitWidth, threadMore.height)
                 }
@@ -1502,8 +1525,11 @@ FocusScope {
                     color: Theme.fgFaint
                 }
                 BText {
+                    objectName: "codeStripText"
                     text: strip.text
-                    variant: "small"
+                    // (The turn's meta size, a step over Label: UX benchmark round 6, "'Local', 'main'
+                    // small and dim" at 12 px.)
+                    font.pixelSize: Theme.textMargin
                     color: strip.menu && strip.hovered ? Theme.fg : Theme.fgMuted
                 }
                 BIcon {
@@ -1522,6 +1548,8 @@ FocusScope {
         id: toggle
         property string iconName
         property int count: 0
+        /// The count in words for its accessible name ("1 uncommitted file"); "" the number alone.
+        property string countName
         property string tip
         property string shortcut
         implicitWidth: toggleRow.implicitWidth + 2 * Theme.space2
@@ -1531,7 +1559,8 @@ FocusScope {
         Accessible.role: Accessible.Button
         Accessible.checkable: true
         Accessible.checked: toggle.checked
-        Accessible.name: toggle.count > 0 ? toggle.text + " " + toggle.count : toggle.text
+        Accessible.name: toggle.count > 0 ? toggle.text + ", " + (toggle.countName !== "" ? toggle.countName : "" + toggle.count)
+                                          : toggle.text
         Accessible.description: toggle.tip
         C.ToolTip.visible: toggle.hovered && toggle.tip !== ""
         C.ToolTip.text: toggle.shortcut !== "" ? toggle.tip + "  (" + toggle.shortcut + ")" : toggle.tip

@@ -9460,6 +9460,18 @@ void checkChangesPanelOneFile(QQuickWindow *window, const Check &check, const QS
             QQuickItem *note = shownNamed(panel, u"gitUncommittedNote"_s);
             check(note && note->property("text").toString().contains(u'1'), "… with the number of uncommitted files beside it");
             check(!shownNamed(panel, u"gitRevertTurn"_s), "nothing to revert: no Revert this turn…");
+            // The empty state names the uncommitted file too, a click from it (UX benchmark round 6:
+            // "'Changes 1' next to 'No changes in this turn' is contradictory").
+            QQuickItem *empty = shownNamed(panel, u"gitNoChanges"_s);
+            check(empty && empty->property("description").toString().contains(u'1')
+                          && !empty->property("secondaryActionText").toString().isEmpty(),
+                  "no changes in the turn: the empty state names the uncommitted file and offers it");
+            if (empty) {
+                QMetaObject::invokeMethod(empty, "secondaryActionTriggered");
+                check(waitFor([&] { return panel->property("source").toString() == u"uncommitted"_s; }),
+                      "… Show uncommitted shows the working tree's changes");
+                QMetaObject::invokeMethod(panel, "setSource", Q_ARG(QString, u"turn"_s));
+            }
             QProcess::execute(u"git"_s, {u"-C"_s, folder, u"update-ref"_s, u"-d"_s, still});
         }
     }
@@ -9530,6 +9542,25 @@ void checkCodeMode(QQuickWindow *window, AppController *app, const Check &check)
         if (git)
             check(waitFor([&] { return named(u"gitChange_0"_s) != nullptr; }, 10000),
                   "the Changes panel shows the project's uncommitted change");
+        // The bar's count named for what it counts (UX benchmark round 6: "'Changes 1' next to 'No
+        // changes in this turn'"): "1 uncommitted file" in its tooltip and accessible name.
+        if (git) {
+            const bool oldLook = !app->settings()->newLook();
+            app->settings()->setNewLook(true);
+            const QString name = QCoreApplication::translate("CodeView", "%n uncommitted file(s)", "", 1);
+            QQuickItem *toggle = nullptr;
+            const bool named1 = waitFor([&] {
+                toggle = named(u"codeChangesToggle"_s);
+                return toggle && toggle->property("countName").toString() == name
+                       && toggle->property("tip").toString().startsWith(name);
+            });
+            if (!named1 && toggle)
+                std::fprintf(stderr, "selftest: the Changes toggle: count name \"%s\", tip \"%s\"\n",
+                             qPrintable(toggle->property("countName").toString()), qPrintable(toggle->property("tip").toString()));
+            check(named1, "the Changes toggle's tooltip and name say “1 uncommitted file”");
+            if (oldLook)
+                app->settings()->setNewLook(false);
+        }
         if (git)
             checkChangesHeldByTurn(window, check);
 #if QT_CONFIG(process)
@@ -9755,6 +9786,157 @@ void checkThreadStatusChip(QQuickWindow *window, const Check &check)
 /// the panel begins, also after a conversation about the notes (no panel) was shown first, as the
 /// panel then comes beside a view laid out wider —; a thread's row says how long ago in a few
 /// letters; the main action names the project a new thread goes to; Agenci opens the thread shown last.
+/// checkThreadFollows' model: a tool call answered at once (the approval card's question), then an
+/// answer held — written by the test through `partial`, given by `held()`.
+struct ThreadFlowModel : ai::LocalBackend {
+    QList<ai::Reply> replies;
+    ai::PartialCallback partial;
+    std::function<void()> held;
+    int calls = 0;
+    void send(const ai::Settings &, const ai::Request &, std::function<void(const ai::Reply &)> done,
+              ai::PartialCallback watch, std::shared_ptr<std::atomic<bool>>) override
+    {
+        ++calls;
+        ai::Reply reply;
+        reply.ok = true;
+        reply.raw = "[]";
+        reply.text = u"Dobrze."_s;
+        if (!replies.isEmpty())
+            reply = replies.takeFirst();
+        if (reply.toolCalls.isEmpty()) {
+            partial = watch;
+            held = [done, reply] { done(reply); };
+            return;
+        }
+        QTimer::singleShot(0, [done, reply] { done(reply); });
+    }
+};
+
+/// A short thread's turn in Agenci (ChatView; UX benchmark round 6, gap 1 — "the conversation sits low
+/// with a large empty top, and the streaming table is cut by the composer"): its messages start at
+/// the top, the approval card follows the last of them (no gap above the first message, none
+/// between the last and the card, the card above the composer); the answer then written line by
+/// line stays above the composer while it grows past the list's height.
+void checkThreadFollows(QQuickWindow *window, AppController *app, const Check &check)
+{
+    const auto named = [&](const QString &name) { return shownNamed(window->contentItem(), name); };
+    const auto sceneRect = [](QQuickItem *item) {
+        return item ? item->mapRectToScene(QRectF(0, 0, item->width(), item->height())) : QRectF();
+    };
+    WorkspaceExtensions *ext = app->workspace()->extensions();
+    const ai::Settings oldSettings = ext->aiSettings();
+    ai::LocalBackend *oldBackend = ext->localAi();
+    ThreadFlowModel model;
+    ai::Settings local;
+    local.provider = u"local"_s;
+    local.model = ai::localModels().first().id;
+    ext->setAi(local);
+    ext->setLocalAi(&model);
+    AppSettings *settings = app->settings();
+    const bool assistantWas = settings->assistantEnabled();
+    settings->setAssistantEnabled(true);
+    QString path;
+    // (append_to_page adds to a page that exists.)
+    const QString shopping = u"Zakupy łyżek.md"_s;
+    app->workspace()->writeFile(shopping, u"- mleko\n"_s);
+    const auto restore = qScopeGuard([&] {
+        if (model.held)
+            std::exchange(model.held, nullptr)();
+        if (!path.isEmpty())
+            app->workspace()->chats()->remove(path);
+        app->workspace()->deletePage(shopping);
+        ext->setAi(oldSettings);
+        ext->setLocalAi(oldBackend);
+        settings->setAssistantEnabled(assistantWas);
+    });
+    check(waitFor([&] { return ext->enabled().contains(u"asystent"_s); }), "the assistant is on");
+    ai::Reply ask;
+    ask.ok = true;
+    ask.raw = "[]";
+    ask.toolCalls.append(ai::ToolCall{u"c1"_s, u"append_to_page"_s,
+                                      {{u"name"_s, u"Zakupy łyżek"_s}, {u"markdown"_s, u"- łyżka stołowa"_s}}});
+    QStringList lines;
+    for (int i = 1; i <= 40; ++i)
+        lines << u"Wiersz %1: łyżka stołowa to 14,79 ml, żółta miarka w szufladzie."_s.arg(i);
+    ai::Reply answer;
+    answer.ok = true;
+    answer.raw = "[]";
+    answer.text = lines.join(u"\n\n"_s);
+    model.replies = {ask, answer};
+    app->navigate({{u"view"_s, u"code"_s}, {u"new"_s, true}, {u"project"_s, app->workspace()->projects()->notesId()}});
+    QQuickItem *field = nullptr;
+    QQuickItem *chatView = nullptr;
+    check(waitFor([&] { return (field = named(u"chatInput"_s)) && (chatView = named(u"codeChat"_s)); }),
+          "a new conversation about the notes in Agenci");
+    if (!field || !chatView)
+        return;
+    field->setProperty("text", u"Dopisz łyżkę stołową do zakupów"_s);
+    uidriver::callQml(chatView, "send");
+    QQuickItem *card = nullptr;
+    check(waitFor([&] { return (card = named(u"chatQuestion"_s)) != nullptr && card->height() > 0; }, 10000),
+          "the assistant asks: the approval card");
+    path = chatView->property("path").toString();
+    if (!card)
+        std::fprintf(stderr, "selftest: the conversation %s, the question's kind %s, %d call(s) of the model, the page:\n%s\n",
+                     qPrintable(path), qPrintable(ext->questionKind()), model.calls, qPrintable(app->workspace()->read(path)));
+    QQuickItem *list = named(u"chatMessages"_s);
+    QQuickItem *composer = named(u"chatComposer"_s);
+    if (!card || !list || !composer)
+        return;
+    // (The card's place follows the rows laid out: their heights known once wrapped.)
+    const auto cardFollows = [&] {
+        QQuickItem *first = nullptr;
+        QMetaObject::invokeMethod(list, "itemAtIndex", Q_RETURN_ARG(QQuickItem *, first), Q_ARG(int, 0));
+        const QRectF l = sceneRect(list);
+        const qreal end = l.top() + list->property("originY").toReal() + list->property("contentHeight").toReal()
+                          - list->property("contentY").toReal();
+        const QRectF c = sceneRect(card);
+        return first && sceneRect(first).top() - l.top() <= 32 && c.top() >= end - 1 && c.top() - end <= 24
+               && c.bottom() <= sceneRect(composer).top() + 0.5;
+    };
+    const bool follows = waitFor(cardFollows) && (settle(200), cardFollows());
+    if (!follows) {
+        const QRectF l = sceneRect(list);
+        std::fprintf(stderr, "selftest: list %.0f–%.0f, content %.0f (y %.0f, origin %.0f), card %.0f–%.0f, composer from %.0f\n",
+                     l.top(), l.bottom(), list->property("contentHeight").toReal(), list->property("contentY").toReal(),
+                     list->property("originY").toReal(), sceneRect(card).top(), sceneRect(card).bottom(),
+                     sceneRect(composer).top());
+    }
+    check(follows, "a short thread at the top, the approval card right under its last message, above the composer");
+    // Refused: the assistant writes its answer, line by line, longer than the list is high.
+    const QStringList options = chatView->property("questionOptions").toStringList();
+    uidriver::callQml(chatView, "answerQuestion", {int(options.size()) - 1});
+    check(waitFor([&] { return model.partial != nullptr && named(u"chatQuestion"_s) == nullptr; }, 10000),
+          "answered, the assistant writes");
+    if (!model.partial)
+        return;
+    bool above = true;
+    bool overflowed = false;
+    for (int i = 1; i <= lines.size() && above; i += 3) {
+        ai::Partial partial;
+        partial.text = lines.mid(0, i).join(u"\n\n"_s);
+        model.partial(partial);
+        // (The end shown once the list followed it: the answer's last line above the composer.)
+        const auto inView = [&] {
+            QQuickItem *live = named(u"chatLive"_s);
+            const QRectF r = sceneRect(live);
+            const qreal floor = qMin(sceneRect(list).bottom(), sceneRect(composer).top());
+            return live && r.height() > 0 && r.bottom() <= floor + 1 && !list->property("moving").toBool();
+        };
+        above = waitFor(inView) && (settle(50), inView());
+        overflowed = overflowed || list->property("contentHeight").toReal() > list->height();
+        if (!above) {
+            const QRectF r = sceneRect(named(u"chatLive"_s));
+            std::fprintf(stderr, "selftest: %d lines written, the answer ends at %.0f, the list at %.0f, the composer from %.0f\n",
+                         i, r.bottom(), sceneRect(list).bottom(), sceneRect(composer).top());
+        }
+    }
+    check(above && overflowed, "the answer being written stays above the composer as it grows past the list");
+    std::exchange(model.held, nullptr)();
+    check(waitFor([&] { return named(u"chatLive"_s) == nullptr && list->property("atYEnd").toBool(); }, 10000),
+          "the answer written: the list at its end");
+}
+
 void checkCodeModeFrame(QQuickWindow *window, AppController *app, const Check &check)
 {
     const auto named = [&](const QString &name) { return shownNamed(window->contentItem(), name); };
@@ -9811,6 +9993,11 @@ void checkCodeModeFrame(QQuickWindow *window, AppController *app, const Check &c
               "the bar's Terminal toggle says Terminal");
         check(named(u"codeOpenEditor"_s) == nullptr && named(u"codeThreadMenuButton"_s) != nullptr,
               "Open in… is in the thread's “⋯”, not an icon of the bar");
+        // (Its own icon, not a second "⋯" beside the top bar's More — UX benchmark round 6.)
+        QQuickItem *threadMenu = named(u"codeThreadMenuButton"_s);
+        QQuickItem *more = named(u"topBarMore"_s);
+        check(threadMenu && more && threadMenu->property("iconName").toString() != more->property("iconName").toString(),
+              "the thread's menu and the top bar's More have different icons");
     }
     settle(400);
     check(named(u"codeRightPanel"_s) == nullptr, "a new thread: the Changes panel waits for a change");
@@ -9893,24 +10080,23 @@ void checkCodeModeFrame(QQuickWindow *window, AppController *app, const Check &c
                       && border->property("color").value<QColor>() == theme->property("accent").value<QColor>(),
               "the Changes toggle on: the accent's tint with a coral edge");
     }
-    // A short thread sits at the foot of its list, next to the composer (UX benchmark round 5: at the
-    // top a large empty gap parted it from the approval card on the composer).
+    // A short thread starts at the top of its list, as T3 Code's (UX benchmark round 6: at the foot
+    // the judges read the top third as empty).
     {
         QQuickItem *list = named(u"chatMessages"_s);
-        const auto atFoot = [&] {
-            if (!list || list->property("count").toInt() < 2)
-                return false;
-            const qreal top = list->property("topMargin").toReal();
-            const qreal bottom = list->property("bottomMargin").toReal();
-            const qreal content = list->property("contentHeight").toReal();
-            return top > 40 && qAbs(top + content + bottom - list->height()) < 1.5;
+        const auto atTop = [&] {
+            QQuickItem *first = nullptr;
+            if (list && list->property("count").toInt() >= 2)
+                QMetaObject::invokeMethod(list, "itemAtIndex", Q_RETURN_ARG(QQuickItem *, first), Q_ARG(int, 0));
+            return first && sceneRect(first).top() - sceneRect(list).top() <= 32
+                   && list->property("contentHeight").toReal() < list->height() - 100;
         };
-        const bool foot = waitFor(atFoot);
-        if (!foot && list)
-            std::fprintf(stderr, "selftest: the messages' list %.0f high, its content %.0f, margins %.0f / %.0f\n", list->height(),
-                         list->property("contentHeight").toReal(), list->property("topMargin").toReal(),
-                         list->property("bottomMargin").toReal());
-        check(foot, "a short thread's messages sit at the foot of the list");
+        const bool top = waitFor(atTop);
+        if (!top && list)
+            std::fprintf(stderr, "selftest: the messages' list %.0f high, its content %.0f, contentY %.0f, margins %.0f / %.0f\n",
+                         list->height(), list->property("contentHeight").toReal(), list->property("contentY").toReal(),
+                         list->property("topMargin").toReal(), list->property("bottomMargin").toReal());
+        check(top, "a short thread's messages start at the top of the list");
         // (In the composer's column: a margin widened after the list was made moves its content too.)
         QQuickItem *row = nullptr;
         if (list)
@@ -9969,6 +10155,26 @@ void checkCodeModeFrame(QQuickWindow *window, AppController *app, const Check &c
         QQuickItem *terminal = nullptr;
         check(waitFor([&] { return (terminal = named(u"codeTerminal"_s)) != nullptr && terminal->height() > 0; }),
               "the terminal opens under the thread");
+        // A short window (less than CodeView.foldBelow over the terminal): the Changes panel folds to
+        // its toggle, the thread keeps the room (UX benchmark round 6: "three panes plus the
+        // terminal"); the toggle shows it beside the terminal anyway.
+        QQuickItem *codeView = named(u"codeChat"_s);
+        while (codeView && !codeView->property("terminalFolds").isValid())
+            codeView = codeView->parentItem();
+        if (codeView && codeView->property("terminalFolds").toBool()) {
+            QQuickItem *toggle = named(u"codeChangesToggle"_s);
+            check(waitFor([&] { return named(u"codeRightPanel"_s) == nullptr; }) && toggle
+                          && !toggle->property("checked").toBool(),
+                  "the terminal on a short window: the Changes panel folds to its toggle");
+            const QRectF chatWide = sceneRect(named(u"codeChat"_s));
+            check(!chatWide.isEmpty() && chatWide.right() >= sceneRect(terminal).right() - 1,
+                  "… the thread takes the panel's room");
+            app->requestUiAction(u"code:toggleChanges"_s);
+            check(waitFor([&] { return named(u"codeRightPanel"_s) != nullptr && toggle->property("checked").toBool(); }),
+                  "the toggle shows the panel beside the terminal");
+        } else {
+            check(codeView != nullptr, "the Code view says whether the terminal folds the panel");
+        }
         settle(300);
         const QRectF term = sceneRect(terminal);
         const QRectF chatRect = sceneRect(named(u"codeChat"_s));
@@ -10010,6 +10216,7 @@ void checkCodeModeFrame(QQuickWindow *window, AppController *app, const Check &c
             app->requestUiAction(u"terminal:toggle"_s);
         waitFor([&] { return named(u"codeTerminal"_s) == nullptr; });
         settings->setValue(u"code/terminalOpen"_s, terminalWas);
+        check(waitFor([&] { return named(u"codeRightPanel"_s) != nullptr; }), "the terminal closed: the Changes panel is there");
     }
     // A diff open in the Changes panel widens it (UX benchmark round 3: "the diff panel is narrow").
     if (QQuickItem *changes = named(u"codeChanges"_s)) {
@@ -10032,6 +10239,9 @@ void checkCodeModeFrame(QQuickWindow *window, AppController *app, const Check &c
     checkQuestionOptions(window, check);
     checkPlanWaiting(window, check);
     checkThreadStatusChip(window, check);
+    checkThreadFollows(window, app, check);
+    app->navigate({{u"view"_s, u"code"_s}, {u"path"_s, thread}});
+    waitFor([&] { return app->currentRoute().value(u"path"_s).toString() == thread; });
     {
         // (No repository around the folder: no footer — nothing to check.)
         QQuickItem *primary = nullptr;
@@ -10101,6 +10311,8 @@ void checkCodeModeFrame(QQuickWindow *window, AppController *app, const Check &c
             std::fprintf(stderr, "selftest: the list %.0f high (was %.0f), atYEnd %d\n", list->height(), tall,
                          int(list->property("atYEnd").toBool()));
         check(end, "the terminal opened under the thread: its list still shows its end");
+        // (Rows go on above: the top edge fades, a message cut there reads as going on — round 6.)
+        check(named(u"chatTopFade"_s) != nullptr, "… its top edge fades over the rows above");
         if (!terminalWas)
             app->requestUiAction(u"terminal:toggle"_s);
         waitFor([&] { return named(u"codeTerminal"_s) == nullptr; });

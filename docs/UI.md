@@ -1691,9 +1691,15 @@ fill, were too faint, UX benchmark rounds 2 and 3); "⋯"
   the terminal's and the changes' toggles (`codeTerminalToggle`, `codeChangesToggle` Ctrl+D; kept in
   `code/terminalOpen`, `code/changesOpen`) — in Agenci on a wide window (`labelledToggles`) the two
   toggles are **labelled** (CodeView's `BarToggle`: "Changes" with the uncommitted files' count
-  `codeBarToggleCount`, "Terminal"; the tooltip with the key; on: `codeBarToggleFill` the accent's
-  tint with a coral edge, ≥ 3:1 — round 5) and "Open in…" moves into the thread's "⋯" (UX benchmark
-  round 4: eight unlabelled icons competed with the breadcrumb). The thread's name
+  `codeBarToggleCount`, its tooltip and accessible name naming it — `countName`, "1 uncommitted
+  file": round 6, "'Changes 1' next to 'No changes in this turn'" —, "Terminal"; the tooltip with
+  the key; on: `codeBarToggleFill` the accent's tint with a coral edge, ≥ 3:1 — round 5) and "Open
+  in…" moves into the thread's menu (`codeThreadMenuButton`, UX benchmark round 4: eight unlabelled
+  icons competed with the breadcrumb), its icon a speech bubble with dots, not a second "⋯" beside
+  the top bar's More (round 6). The terminal open on a short window (less than `foldBelow`, 640 px,
+  over it for the thread: `terminalFolds`) folds the Changes panel to its toggle; the toggle shows it
+  beside the terminal anyway (`changesBesideTerminal`, until the terminal closes; round 6,
+  `agent-terminal`). The thread's name
   (`CodeThreadTitle`) takes the bar's room left, its whole text in the tooltip (`codeThreadTitleTip`)
   when cut (`cut`); beside a view's own bar (`ShellTopBar.viewBar`) the top bar's search field is the
   icon `topBarSearchButton` (the same switcher and key — round 5: "the thread title is cut"). The right panel **waits for a change** (`changesShown`:
@@ -1789,11 +1795,15 @@ fill, were too faint, UX benchmark rounds 2 and 3); "⋯"
   a fade at the right edge `chatSegmentCodeFade` while a line goes on past it — on the phone too:
   wrapped code loses its indentation and a diff its columns), a code span
   naming a file of the thread's folder a link to it (`pantry/units.py`, `src/main.cpp:12`:
-  `ChatMessageModel.filesFolder`, opened in the file viewer). A short thread sits at the **foot** of
-  its list (`chatMessages`' `topMargin` takes the room the rows leave), next to the composer and the
-  approval card on it (UX benchmark round 5: a large empty gap parted the plan's waiting step from
-  the card); the list keeps to its end when it gets shorter while it followed it (`following`: the
-  terminal opening under it — round 5, "the answer scrolls up out of view"). The turns stand 20 px apart; a
+  `ChatMessageModel.filesFolder`, opened in the file viewer). A short thread starts at the **top** of
+  its list, as T3 Code's, the approval card (`chatQuestion`) right under its last message (UX
+  benchmark round 6: anchored at the foot — round 5's choice — the judges read the top as empty and
+  the answer being written ran under the composer; the shell self-test's `checkThreadFollows`: no
+  gap over the first message, the card under the last one and above the composer, the answer's last
+  line above the composer as it grows past the list); the list keeps to its end when it grows or gets
+  shorter while it followed it (`following`: the answer being written, the terminal opening under it
+  — round 5, "the answer scrolls up out of view"), and its top edge fades (`chatTopFade`, 32 px)
+  while rows go on above it (round 6: "the answer's heading clipped under the top bar"). The turns stand 20 px apart; a
   message's time is in meta and shows while the pointer is over it (always on touch). In the field
   **Esc** stops the answer (as Stop, "Stop (Esc)"), Up brings back the questions asked before, Enter
   sends and Shift+Enter is a new line. While a turn runs the field says "Your next message…" (it is
@@ -2288,7 +2298,9 @@ conversation (docs/EXTENSIONS.md "Chat partners"), or an AI agent of the user's 
   when the view closes: its answer is written into the page anyway (`WorkspaceChats`); the top bar's
   ✨ spins while one runs that no chat view shows (`WorkspaceChats.runningShown`).
 * **A change to allow**: the question of this conversation's turn as a card (`chatQuestion`, the
-  accent's border; on the composer, just above its field — UX benchmark round 4 —, not in the list): the first line in bold, the lines after it as plain monospace text on a well
+  accent's border; over the messages' area, as wide as the composer — right under the last message,
+  never lower than just above the field, the list's bottom margin making room for it when the thread
+  is long; UX benchmark rounds 4 and 6): the first line in bold, the lines after it as plain monospace text on a well
   (`chatQuestionDetails`: they quote notes), its options as buttons (`chatQuestionOption`: Allow
   primary, the second secondary, No ghost; `Workspace.extensions.answerChat(path, option)`). Two
   turns that ask at once never cancel each other: the second waits behind the one shown

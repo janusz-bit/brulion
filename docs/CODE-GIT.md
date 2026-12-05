@@ -361,7 +361,9 @@ entry chosen on a touch screen says why this way too), `openFile(absolutePath, l
   for waiting work, a secondary button for Publish… and Initialize git, which set the repository up:
   UX benchmark round 2, a new thread's orange "Publish…" competed with its composer; Commit… too while
   the turn shown changed nothing, `turnUnchanged`, with `gitUncommittedNote` "1 uncommitted file"
-  beside it — round 4: "a primary orange Commit… under 'No changes in this turn'") and
+  beside it — round 4: "a primary orange Commit… under 'No changes in this turn'"; the empty state
+  `gitNoChanges` names the file too, "· 1 uncommitted file from before it.", with a ghost "Show
+  uncommitted" switching the source — round 6) and
   `gitMoreActions` → `gitActionsMenu` (`gitCommit`, `gitPush`, `gitPull`, `gitFetch` — `git fetch
   --prune --quiet`, `Client::fetch()`, actionFinished("fetch") —, `gitCreatePr`,
   `gitPublish`, `gitStash`, `gitNewBranchAction`; a disabled entry says why in its tooltip:

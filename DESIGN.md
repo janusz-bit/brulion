@@ -615,7 +615,8 @@ where it applies selected, error (Crimson text + icon under the field), empty.
   foot one row that scrolls sideways — who answers and its model ("OpenCode · Kimi K3", label size,
   ink muted, the agent's violet sparkle, a chevron; it opens the **model chooser**), the approvals and
   the agent's options as filled chips, usage in ink faint — then attach and mic as small icon buttons
-  and the coral round send (Stop: Layer 3); under the card, in ink muted at label size, where the
+  and the coral round send (Stop: Layer 3); under the card, in ink muted a step over Label size
+  (`textMargin`, 13 px, as the turn's meta; round 6: "'Local', 'main' small and dim"), where the
   thread works (Local / New worktree, a chevron where it opens a menu) and on the right the branch.
   A **new thread** on a wide window has its question, its suggestions and the card as one group in
   the middle of the pane, and nothing beside it (the Changes panel comes with the first change — a
@@ -630,19 +631,31 @@ where it applies selected, error (Crimson text + icon under the field), empty.
   outlined Layer 2 circle — its faded coral read as the selected thread's row), Stop the coral
   circle with a square, a tooltip naming its key (Esc). While a turn runs the field says only "Your
   next message…", the key that sends it now as a key cap with "sends it now" at the line's end
-  (round 5: the sentence placeholder read "long and low-contrast"). A pending **approval card** sits on the
-  composer, just above the card (T3 Code's pending approval; round 4: mid-column under the plan it
-  was far from the keys that answer it).
+  (round 5: the sentence placeholder read "long and low-contrast"). A pending **approval card** follows the
+  thread's last message — right under the plan's waiting step — and never sits lower than just above
+  the composer (a long thread: on it, the list's end above it; round 6: a short thread anchored at
+  the foot to keep the card near the plan left the top third empty; round 4: mid-column far from the
+  keys that answer it).
 - **Thread bar** (Agenci, the top bar's title row on a wide window): the breadcrumb, then **two
   labelled toggles** — "Changes" with the count of uncommitted files as a neutral pill, "Terminal"
   — (an icon in ink muted and the word at Label size, Medium; on: the selected thread's marks — the
   accent's tint (`accentBg`) and a 1-px coral edge (`accent`, ≥ 3:1 against the bar; round 5: a
   `bgSelected` pill measured 1.18:1) —, ink, 600; the tooltip with its key), the project's scripts
-  when it has some, and "⋯": Open in <editor> (Ctrl+O), Open in…, then the thread's own actions. No
-  other icon there (UX benchmark round 4: "about eight small icon-only controls … compete with the
+  when it has some, and the thread's menu — a speech bubble with dots (`message-square-more`), not a second "⋯"
+  beside the top bar's More (round 6: "two identical '…' overflow buttons") —: Open in <editor>
+  (Ctrl+O), Open in…, then the thread's own actions. The Changes toggle's tooltip and accessible name
+  say what its count counts, "1 uncommitted file" (round 6: "'Changes 1' next to 'No changes in this
+  turn' is contradictory"). No other icon there (UX benchmark round 4: "about eight small icon-only controls … compete with the
   breadcrumb"). The thread's name takes the room left (no cap; cut at its end, the whole name in its
   tooltip), and beside this bar the top bar's search field is an icon with the same key (round 5:
   "the thread title is cut" while the field took 340 px). Phones keep icon toggles.
+- **Changes panel, a turn that changed nothing:** "No changes in this turn", and under it the
+  working tree's files from before named too — "The files are as they were before the turn · 1
+  uncommitted file from before it." — with a ghost "Show uncommitted" (the panel's source switched)
+  (round 6: the bar's "Changes 1" read as contradicting the panel).
+- **The terminal on a short window** (less than 640 px over it for the thread): the Changes panel
+  folds to its toggle, the thread keeps the room; the toggle shows the panel beside the terminal
+  anyway, until the terminal closes (round 6, `agent-terminal`: "three panes plus the terminal").
 - **Changes panel footer:** the quick action coral only for work waiting on this view — Commit…
   is secondary while the turn shown changed nothing, with "1 uncommitted file" beside it in ink
   muted (round 4: "a primary orange Commit… under 'No changes in this turn' sends mixed signals");
@@ -662,7 +675,7 @@ where it applies selected, error (Crimson text + icon under the field), empty.
   its language in meta at the top left, a ghost "Copy" at the top right, the text in mono at Label
   size in the syntax colours of its language — coloured line by line while it is written —, a
   diff's lines tinted across the block, never wrapping: it scrolls sideways, a fade at the edge
-  where a line goes on); a table has no box and no tint, a quiet rule (ink muted at 28 %) under its header and between its rows, as T3 Code's, and spans the column with 44-px rows (round 5: "the answer's table is cramped" at its cells' width; the user's design-taste mock's tall rows — its header band not taken: QTextDocument paints a cell's colour inside its padding only); a code span naming a file of the thread is a link. A **short thread sits at the foot** of its list, next to the composer and a card on it, as a chat's does (round 5: at the top a large empty gap parted the plan's waiting step from the approval card); the list keeps to its end when it gets shorter (the terminal opening under it).
+  where a line goes on); a table has no box and no tint, a quiet rule (ink muted at 28 %) under its header and between its rows, as T3 Code's, and spans the column with 44-px rows (round 5: "the answer's table is cramped" at its cells' width; the user's design-taste mock's tall rows — its header band not taken: QTextDocument paints a cell's colour inside its padding only); a code span naming a file of the thread is a link. A **short thread starts at the top** of its list, as T3 Code's, the approval card right under its last message (round 6: anchored at the foot — round 5's choice, to keep the card near the plan — the judges read "a large empty area above it", and a streaming answer ran under the composer while the foot moved); the list keeps to its end while it follows it — the answer being written, the terminal opening under it — and its top edge **fades** (32 px, the page's ground to clear) while rows go on above it, so a message cut there reads as going on (round 6: "the answer's heading clipped under the top bar").
 - **Progress block** (a running agent turn, above the answer being written): Layer 2, radius 14;
   "Working for 12 s" (Inter 600 a step over Label size — `textMargin`, 13 px, as the turn's other
   meta: the plan's count, the work-log line; round 5: "small grey metadata" at

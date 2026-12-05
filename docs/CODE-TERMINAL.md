@@ -543,7 +543,10 @@ objectNames: `terminalPanel`, `terminalTabs`, `terminalTab_<n>` (`terminalTabTit
 `canMaximize`: Code mode on a wide window — `maximized`, `maximizeToggled()`: CodeView's
 `terminalMaximized` hides the thread and the Changes panel, the terminal takes their room; the
 height the user drags its edge to is kept in `code/terminalHeight` — UX benchmark round 4: the
-panel's height was always 260 px and the edge, a handle left horizontal, could hardly be dragged),
+panel's height was always 260 px and the edge, a handle left horizontal, could hardly be dragged;
+on a short window — less than 640 px over the terminal for the thread, `terminalFolds` — the
+Changes panel folds to its toggle while the terminal is open, the toggle showing it beside the
+terminal anyway: round 6, "three panes plus the terminal"),
 `terminalFindButton`, `terminalPanes`,
 `terminalPane_<n>` (`terminalView` — `terminalView_<n>` in a split —, `terminalScrollBar_<n>`,
 `terminalJumpLatest_<n>`, `terminalExited_<n>`, `terminalExitedText_<n>`, `terminalRestart_<n>`,

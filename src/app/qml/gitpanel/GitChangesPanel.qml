@@ -1030,6 +1030,7 @@ Item {
                     }
                 }
                 BEmptyState {
+                    id: noChanges
                     objectName: "gitNoChanges"
                     anchors.centerIn: parent
                     width: Math.min(parent.width - 2 * Theme.space4, maximumWidth)
@@ -1042,11 +1043,17 @@ Item {
                          : panel.source === "branch" ? qsTr("No changes on this branch")
                          : panel.source === "commit" ? qsTr("The commit changes no file")
                          : qsTr("No changes")
+                    // (The working tree's changes from before named too, a click away — UX benchmark
+                    // round 6: "the header's 'Changes 1' next to 'No changes in this turn'".)
+                    readonly property bool othersWaiting: panel.turnMode && !(panel.latestTurn && panel.turnRunning) && repo.changeCount > 0
                     description: panel.turnMode && panel.latestTurn && panel.turnRunning ? qsTr("The files the agent changes show here as it works.")
+                               : noChanges.othersWaiting ? qsTr("The files are as they were before the turn · %n uncommitted file(s) from before it.", "", repo.changeCount)
                                : panel.turnMode ? qsTr("The files are as they were before the turn.")
                                : panel.source === "branch" ? qsTr("The branch has nothing that %1 does not have.").arg(panel.baseShown)
                                : panel.source === "commit" ? ""
                                : qsTr("The working tree matches the last commit.")
+                    secondaryActionText: noChanges.othersWaiting ? qsTr("Show uncommitted") : ""
+                    onSecondaryActionTriggered: panel.setSource("uncommitted")
                 }
                 BEmptyState {
                     objectName: "gitPickCommit"
