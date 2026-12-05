@@ -2295,6 +2295,81 @@ private Q_SLOTS:
         QCOMPARE(last, u"import units\n\nprint(units.TBSP)  # łyżka"_s);
     }
 
+    /// The block being written holds back an unfinished last line that would draw an empty shape
+    /// (UX benchmark round 7: "a dangling empty bullet appears while streaming").
+    void liveTailHoldsBack_data()
+    {
+        QTest::addColumn<QString>("tail");
+        QTest::addColumn<QString>("shown");
+        const QString list = u"- tbsp: 14,79 ml\n- łyżeczka: 4,93 ml"_s;
+        QTest::newRow("bare bullet") << list + u"\n- "_s << list;
+        QTest::newRow("bare bullet, no space yet") << list + u"\n-"_s << list;
+        QTest::newRow("bullet's first letter") << list + u"\n- ż"_s << list + u"\n- ż"_s;
+        QTest::newRow("star bullet") << u"Lista:\n* "_s << u"Lista:"_s;
+        QTest::newRow("plus bullet") << u"+"_s << u""_s;
+        QTest::newRow("nested bullet") << list + u"\n  - "_s << list;
+        QTest::newRow("bare number") << u"1. Jeden\n2."_s << u"1. Jeden"_s;
+        QTest::newRow("bare number, paren") << u"1) Jeden\n2) "_s << u"1) Jeden"_s;
+        QTest::newRow("number's text") << u"1. Jeden\n2. D"_s << u"1. Jeden\n2. D"_s;
+        QTest::newRow("a number, no list") << u"Wynik:\n12"_s << u"Wynik:\n12"_s;
+        QTest::newRow("negative number") << u"Wynik:\n-3"_s << u"Wynik:\n-3"_s;
+        QTest::newRow("task box begun") << u"- [x] Mąka\n- ["_s << u"- [x] Mąka"_s;
+        QTest::newRow("task box") << u"- [x] Mąka\n- [ ] "_s << u"- [x] Mąka"_s;
+        QTest::newRow("task's text") << u"- [ ] C"_s << u"- [ ] C"_s;
+        QTest::newRow("link, not a box") << u"- [Groceries](g.md)"_s << u"- [Groceries](g.md)"_s;
+        QTest::newRow("bare quote") << u"> Cytat\n>"_s << u"> Cytat"_s;
+        QTest::newRow("quoted bullet") << u"> - "_s << u""_s;
+        QTest::newRow("lone hash") << u"Wstęp.\n\n#"_s << u"Wstęp."_s;
+        QTest::newRow("heading's hashes") << u"## "_s << u""_s;
+        QTest::newRow("heading's text") << u"## Ł"_s << u"## Ł"_s;
+        QTest::newRow("a tag") << u"#zakupy"_s << u"#zakupy"_s;
+        QTest::newRow("seven hashes") << u"#######"_s << u"#######"_s;
+        QTest::newRow("fence's first backticks") << u"Kod:\n``"_s << u"Kod:"_s;
+        QTest::newRow("fence opened, no code") << u"Kod:\n```py"_s << u"Kod:"_s;
+        QTest::newRow("fence opened, its newline") << u"Kod:\n```py\n"_s << u"Kod:"_s;
+        QTest::newRow("fence's first code") << u"Kod:\n```py\nx"_s << u"Kod:\n```py\nx"_s;
+        QTest::newRow("a bullet in code") << u"```md\n- "_s << u"```md\n- "_s;
+        QTest::newRow("after a closed fence") << u"```\nx\n```\n- "_s << u"```\nx\n```"_s;
+        QTest::newRow("inline code") << u"Użyj `"_s << u"Użyj `"_s;
+        QTest::newRow("table's header alone") << u"Jednostki:\n| Nazwa | ml |"_s << u"Jednostki:"_s;
+        QTest::newRow("table's header ended") << u"Jednostki:\n| Nazwa | ml |\n"_s << u"Jednostki:"_s;
+        QTest::newRow("delimiter being written") << u"Jednostki:\n| Nazwa | ml |\n|---|--"_s << u"Jednostki:"_s;
+        QTest::newRow("delimiter ended: header alone") << u"Jednostki:\n| Nazwa | ml |\n|---|--:|\n"_s << u"Jednostki:"_s;
+        QTest::newRow("first row open") << u"| Nazwa | ml |\n|---|--:|\n| łyżka | 14"_s << u""_s;
+        QTest::newRow("first row ended") << u"| Nazwa | ml |\n|---|--:|\n| łyżka | 14,79 |\n"_s
+                                         << u"| Nazwa | ml |\n|---|--:|\n| łyżka | 14,79 |\n"_s;
+        QTest::newRow("second row open") << u"| Nazwa | ml |\n|---|--:|\n| łyżka | 14,79 |\n| szklanka | 2"_s
+                                         << u"| Nazwa | ml |\n|---|--:|\n| łyżka | 14,79 |"_s;
+        QTest::newRow("no delimiter: paragraph of pipes") << u"| a |\n| b |\n"_s << u""_s;
+        QTest::newRow("plain text") << u"Dodałem łyżki"_s << u"Dodałem łyżki"_s;
+        QTest::newRow("empty") << u""_s << u""_s;
+        QTest::newRow("CR LF") << u"- a\r\n- "_s << u"- a"_s;
+    }
+    void liveTailHoldsBack()
+    {
+        QFETCH(QString, tail);
+        QFETCH(QString, shown);
+        QCOMPARE(ChatMessageModel::shownTail(tail), shown);
+    }
+    void liveTailHoldsBackEveryPrefix()
+    {
+        // Every prefix of an answer: what is shown is a prefix of it, never ends in an empty
+        // shape, and the whole answer is shown once written.
+        const QString answer = u"## Łyżki dodane\n\n- tbsp: **14,79 ml**\n- [ ] testy\n1. Jeden\n> cytat\n\n"
+                               "| Nazwa | ml |\n|---|--:|\n| łyżka | 14,79 |\n\n```py\nprint(1)\n```\nGotowe."_s;
+        static const QRegularExpression empty(u"(^|\\n)[ \\t]*((([-*+>]|\\d+[.)])[ \\t]*)+(\\[[ xX]?\\]?)?|#{1,6}[ \\t]*|`{1,2})$"_s);
+        for (qsizetype n = 0; n <= answer.size(); ++n) {
+            const QString prefix = answer.left(n);
+            const QString shown = ChatMessageModel::shownTail(prefix);
+            QVERIFY2(prefix.startsWith(shown), qPrintable(prefix));
+            // (Inside a block of code its lines are code: "- " or "`" there is what is written.)
+            const ChatMessageModel::LiveTail code = ChatMessageModel::splitLiveTail(shown);
+            if (!code.found || code.closed)
+                QVERIFY2(!shown.contains(empty), qPrintable(u"%1 → %2"_s.arg(prefix, shown)));
+        }
+        QCOMPARE(ChatMessageModel::shownTail(answer), answer);
+    }
+
     void segmentsOfAChart()
     {
         // The numbers come from the message's own table, as the editor reads a page's (Polish numbers).

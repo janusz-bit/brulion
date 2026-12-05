@@ -16,7 +16,8 @@
 # The emulator is the core module term (src/core/term), the pty src/platform/pty.h (POSIX, ConPTY on
 # Windows; none on Android and in the browser: `available` false and the panel says so). Tests:
 # tests/app/terminal. QML: qml/terminal/TerminalPanel.qml (a thread's tabs, splits, the find bar,
-# the context menu, run(command, label) for a project's scripts), TerminalTab, TerminalPane (one
+# the context menu, run(command, label) for a project's scripts), TerminalTab, TerminalTool (a tool
+# of the tab strip: its icon, its name beside it when wide), TerminalPane (one
 # terminal: the view, its scroll bar, "Jump to latest", "Process exited"), TerminalFindBar.
 # terminalwiring.cpp (in the app) ties the registry to the notebook: renames, deletions, archiving.
 
@@ -56,6 +57,7 @@ target_link_libraries(brulion PRIVATE brulion_terminal)
 qt_target_qml_sources(brulion QML_FILES
     qml/terminal/TerminalPanel.qml
     qml/terminal/TerminalTab.qml
+    qml/terminal/TerminalTool.qml
     qml/terminal/TerminalPane.qml
     qml/terminal/TerminalFindBar.qml
 )

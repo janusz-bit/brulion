@@ -395,7 +395,8 @@ changed words marked, the lines in the **syntax colours** of the file's language
 (`CodeGit.languageOf(path)`: codefiles::languageForPath(); `codeLineHtml()` → `gitpanel::lineHtml()`
 with `Theme.syntaxPalette`, each line lexed on its own — the chat's code blocks' lexers, UX benchmark
 round 2: the diff was monochrome beside T3 Code's), a 3-px bar in the sign's colour at an added or
-removed line's edge (`gitDiffLineBar`), line numbers; long lines wrapped or, stacked, scrolled sideways (side by side: elided); hidden
+removed line's edge (`gitDiffLineBar`), line numbers (`gitDiffLineNo`: the code's size in ink muted;
+round 7: "small and dim"); long lines wrapped or, stacked, scrolled sideways (side by side: elided); hidden
 whitespace changes (`gitDiffIdentical` when nothing else changed). **Find** (Ctrl+F while the diff
 has focus, or the options' "Find in the diff"): `gitDiffFindBar` (`gitDiffFind`,
 `gitDiffFindCount` "3 of 12", `gitDiffFindPrevious` / `gitDiffFindNext` — Shift+Enter / Enter —,

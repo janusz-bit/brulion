@@ -35232,6 +35232,26 @@ Kliknij, aby zsynchronizować teraz · prawy przycisk: centrum synchronizacji</t
 <context>
     <name>TerminalPanel</name>
     <message>
+        <location filename="../src/app/qml/terminal/TerminalPanel.qml" line="295"/>
+        <source>New</source>
+        <translation>Nowy</translation>
+    </message>
+    <message>
+        <location filename="../src/app/qml/terminal/TerminalPanel.qml" line="331"/>
+        <source>Maximize</source>
+        <translation>Maksymalizuj</translation>
+    </message>
+    <message>
+        <location filename="../src/app/qml/terminal/TerminalPanel.qml" line="331"/>
+        <source>Restore</source>
+        <translation>Przywróć</translation>
+    </message>
+    <message>
+        <location filename="../src/app/qml/terminal/TerminalPanel.qml" line="341"/>
+        <source>Find</source>
+        <translation>Znajdź</translation>
+    </message>
+    <message>
         <location filename="../src/app/qml/terminal/TerminalPanel.qml" line="266"/>
         <source>Terminals</source>
         <translation>Terminale</translation>

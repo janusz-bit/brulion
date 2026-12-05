@@ -466,14 +466,17 @@ FocusScope {
     }
 
     component Gutter: Text {
+        objectName: "gitDiffLineNo"
         textFormat: Text.PlainText
         width: view.gutterWidth
         horizontalAlignment: Text.AlignRight
         rightPadding: 6
         topPadding: 3
         font.family: Theme.fontMono
-        font.pixelSize: Theme.textSm
-        color: Theme.fgFaint
+        // (The code's size, in ink muted: UX benchmark round 7, "the diff's line numbers small and
+        // dim next to the chat text" — 12 px faint.)
+        font.pixelSize: view.codePx
+        color: Theme.fgMuted
     }
 
     /// The click and Shift+click that select lines, on a row.
