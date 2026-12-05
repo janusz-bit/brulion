@@ -35,6 +35,10 @@ Rectangle {
     property bool working: false
     property string status
     property bool animate: true
+    /// The turn waits for the user's answer (an approval card): the step being done is marked
+    /// waiting — a neutral hourglass and "waiting for you", not the coral ring that read as failed
+    /// (UX benchmark round 4).
+    property bool waiting: false
     /// A thread's folder (docs/CODE-FILES.md): the files a call works on are listed under it, a tap
     /// opens one (fileActivated: its path relative to the folder).
     property string filesFolder
@@ -230,22 +234,41 @@ Rectangle {
                 Accessible.role: Accessible.CheckBox
                 Accessible.name: AppController.routeText(step.modelData, "content")
                 Accessible.checked: step.status === "completed"
+                readonly property bool waitsForYou: step.status === "in_progress" && card.waiting && card.working
                 BIcon {
-                    name: step.status === "completed" ? "circle-check" : step.status === "in_progress" ? "circle"
+                    objectName: "chatPlanMark"
+                    Layout.alignment: Qt.AlignTop
+                    Layout.topMargin: 2
+                    name: step.waitsForYou ? "hourglass"
+                          : step.status === "completed" ? "circle-check" : step.status === "in_progress" ? "circle"
                           : step.status === "failed" ? "circle-x" : "circle"
-                    size: 14
-                    color: step.status === "completed" ? Theme.success : step.status === "failed" ? Theme.danger
+                    size: Theme.iconSize
+                    color: step.waitsForYou ? Theme.fgMuted
+                           : step.status === "completed" ? Theme.success : step.status === "failed" ? Theme.danger
                            : step.status === "in_progress" ? Theme.accent : Theme.fgFaint
                 }
+                // (The steps at reading size in ink — UX benchmark round 4: "plan rows small grey
+                // text"; done ones keep their green tick, a step not begun its faint ring.)
                 BText {
+                    objectName: "chatPlanText"
                     Layout.fillWidth: true
                     text: AppController.routeText(step.modelData, "content")
                     textFormat: Text.PlainText
-                    variant: step.status === "completed" ? "muted" : step.status === "in_progress" ? "body" : "muted"
-                    font.pixelSize: Theme.textSm
+                    variant: "body"
+                    color: Theme.fg
+                    font.pixelSize: Theme.textBase
                     font.weight: step.status === "in_progress" ? Font.DemiBold : Font.Normal
                     font.strikeout: step.status === "completed" && card.finished
                     wrapMode: Text.Wrap
+                }
+                BText {
+                    objectName: "chatPlanWaiting"
+                    Layout.alignment: Qt.AlignTop
+                    visible: step.waitsForYou
+                    text: qsTr("waiting for you")
+                    variant: "muted"
+                    font.pixelSize: Theme.textSm
+                    topPadding: 1
                 }
             }
         }

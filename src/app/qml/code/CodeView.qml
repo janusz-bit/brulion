@@ -110,12 +110,18 @@ FocusScope {
     readonly property real diffPanelWidth: Math.max(420, Math.min(Math.max(560, Math.round(split.width * 0.45)), split.width - 480))
     /// Agenci in the new look: T3 Code's layout (see the header).
     readonly property bool newLook: Theme.newLook
+    /// Agenci on a wide window: the header's toggles with their names — "Changes 2", "Terminal" — and
+    /// the rest under "⋯" (UX benchmark round 4: eight small unlabelled icons beside the breadcrumb).
+    readonly property bool labelledToggles: root.newLook && root.headerHosted && !root.narrow
+    /// The Changes toggle's state: the right panel shown (narrow and another computer's: in the thread's place).
+    readonly property bool changesToggleShown: (root.remote && !root.wide) || root.narrow ? root.remoteChangesShown : root.changesShown
     /// The strip's environment button (Ctrl+Shift+X opens its menu there).
     property Item envAnchor: null
     /// The header's parts the view's actions reach (headerContent sets them where it is made).
     property CodeThreadTitle titleRef: null
     property BChip envChipRef: null
     property CodeOpenIn openInRef: null
+    property Item threadMoreRef: null
     /// The header is in the top bar (`topBar`, made there): the view's own row is not.
     property bool headerHosted: false
     /// Agenci on a wide window: the header in the top bar's title place (ShellTopBar.viewBar).
@@ -215,7 +221,17 @@ FocusScope {
     function setTerminalOpen(on: bool): void {
         root.terminalOpen = on
         AppSettings.setValue("code/terminalOpen", on)
+        if (!on)
+            root.terminalMaximized = false
     }
+    /// The terminal's height (kept in `code/terminalHeight`; the user's drag of its edge sets it).
+    readonly property int savedTerminalHeight: AppSettings.value("code/terminalHeight", 260)
+    readonly property real terminalHeight: Math.max(120, root.savedTerminalHeight)
+    function setTerminalHeight(height: real): void {
+        AppSettings.setValue("code/terminalHeight", Math.round(height))
+    }
+    /// The terminal over the thread and its Changes panel (its bar's maximize toggle; not kept).
+    property bool terminalMaximized: false
     // ---- The right panel's tabs, the file viewer, the picker, the search (docs/CODE-FILES.md) ----
     /// "changes" | "files" | "search".
     property string rightTab: "" + AppSettings.value("code/rightTab", "changes")
@@ -903,10 +919,17 @@ FocusScope {
             Layout.fillHeight: true
             orientation: Qt.Vertical
             handle: BSplitHandle {}
+            // (The terminal's height as the user dragged it: kept — UX benchmark round 4.)
+            onResizingChanged: {
+                if (!rows.resizing && terminalLoader.visible && !root.terminalMaximized)
+                    root.setTerminalHeight(terminalLoader.height)
+            }
 
             C.SplitView {
                 id: split
-                C.SplitView.fillHeight: true
+                // (A maximized terminal takes the thread's and the panel's room.)
+                visible: !root.terminalMaximized
+                C.SplitView.fillHeight: !root.terminalMaximized
                 C.SplitView.minimumHeight: 200
                 orientation: Qt.Horizontal
                 handle: BSplitHandle {}
@@ -1075,8 +1098,9 @@ FocusScope {
                 id: terminalLoader
                 visible: root.terminalOpen && root.folder !== ""
                 active: root.terminalWanted
-                C.SplitView.preferredHeight: 260
+                C.SplitView.preferredHeight: root.terminalHeight
                 C.SplitView.minimumHeight: 120
+                C.SplitView.fillHeight: root.terminalMaximized
                 onLoaded: {
                     root.runPending()
                     root.runTerminalAction()
@@ -1087,6 +1111,9 @@ FocusScope {
                     folder: root.folder
                     shown: root.terminalOpen && root.folder !== ""
                     dark: Theme.dark
+                    canMaximize: !root.narrow
+                    maximized: root.terminalMaximized
+                    onMaximizeToggled: root.terminalMaximized = !root.terminalMaximized
                     // (A link a program printed, Ctrl+click: opened as a note's link would be.)
                     onLinkActivated: (url) => pageTools.openLink(url, "")
                     // (A file path: the thread's own in the file viewer, another one in the editor.)
@@ -1115,6 +1142,7 @@ FocusScope {
                 root.titleRef = titleItem
                 root.envChipRef = envChip
                 root.openInRef = openIn
+                root.threadMoreRef = threadMore
             }
 
             BChip {
@@ -1289,14 +1317,17 @@ FocusScope {
                     enabled: root.folder !== ""
                     onClicked: scriptsMenu.popup(scriptsMore, 0, scriptsMore.height)
                 }
+                // (Agenci: in "⋯" — the bar keeps the breadcrumb and two labelled toggles; UX benchmark
+                // round 4: eight unlabelled icons competed with the breadcrumb. Made there too: Ctrl+O.)
                 CodeOpenIn {
                     id: openIn
-                    visible: !root.remote && !root.narrow && !root.notes
+                    visible: !root.remote && !root.narrow && !root.notes && !root.newLook
                     folder: root.folder
                 }
+                // The old look and a phone: icon toggles; Agenci on a wide window: labelled ones.
                 BIconButton {
-                    objectName: "codeTerminalToggle"
-                    visible: !root.remote && !root.notes
+                    objectName: root.labelledToggles ? "" : "codeTerminalToggle"
+                    visible: !root.remote && !root.notes && !root.labelledToggles
                     iconName: "terminal"
                     label: root.terminalOpen ? qsTr("Hide the terminal") : qsTr("Show the terminal")
                     checked: root.terminalOpen
@@ -1304,19 +1335,18 @@ FocusScope {
                     onClicked: root.terminalAction("terminal:toggle")
                 }
                 BIconButton {
-                    objectName: "codeChangesToggle"
-                    visible: !root.notes
+                    objectName: root.labelledToggles ? "" : "codeChangesToggle"
+                    visible: !root.notes && !root.labelledToggles
                     iconName: "git-compare"
                     id: changesToggle
-                    readonly property bool shown: (root.remote && !root.wide) || root.narrow ? root.remoteChangesShown : root.changesShown
-                    label: shown ? qsTr("Hide the changes") : qsTr("Show the changes")
+                    label: root.changesToggleShown ? qsTr("Hide the changes") : qsTr("Show the changes")
                     shortcut: ShortcutMap.sequence("code.toggleChanges")
-                    checked: shown
+                    checked: root.changesToggleShown
                     onClicked: root.toggleChanges()
                     // (The panel waits closed for the first change, or was closed: how many files changed.)
                     BBadge {
-                        objectName: "codeChangesBadge"
-                        visible: !changesToggle.shown && !root.remote && changes.git.changeCount > 0
+                        objectName: root.labelledToggles ? "" : "codeChangesBadge"
+                        visible: !root.changesToggleShown && !root.remote && changes.git.changeCount > 0
                         x: parent.width - width + 2
                         y: -2
                         count: changes.git.changeCount
@@ -1325,11 +1355,33 @@ FocusScope {
                         Accessible.ignored: true
                     }
                 }
+                BarToggle {
+                    objectName: root.labelledToggles ? "codeChangesToggle" : ""
+                    visible: !root.notes && root.labelledToggles
+                    iconName: "git-compare"
+                    text: qsTr("Changes")
+                    count: root.remote ? 0 : changes.git.changeCount
+                    checked: root.changesToggleShown
+                    tip: (root.changesToggleShown ? qsTr("Hide the changes") : qsTr("Show the changes"))
+                         + (count > 0 ? " · " + qsTr("%n uncommitted file(s)", "", count) : "")
+                    shortcut: ShortcutMap.sequence("code.toggleChanges")
+                    onClicked: root.toggleChanges()
+                }
+                BarToggle {
+                    objectName: root.labelledToggles ? "codeTerminalToggle" : ""
+                    visible: !root.remote && !root.notes && root.labelledToggles
+                    iconName: "terminal"
+                    text: qsTr("Terminal")
+                    checked: root.terminalOpen
+                    tip: root.terminalOpen ? qsTr("Hide the terminal") : qsTr("Show the terminal")
+                    shortcut: ShortcutMap.sequence("terminal.toggle")
+                    onClicked: root.terminalAction("terminal:toggle")
+                }
                 // Agenci: the thread's own actions (the old header's buttons by the conversation).
                 BIconButton {
                     id: threadMore
                     objectName: "codeThreadMenuButton"
-                    visible: root.newLook && root.path !== ""
+                    visible: root.newLook && (root.path !== "" || (!root.notes && !root.remote && root.folder !== ""))
                     iconName: "ellipsis"
                     label: qsTr("Thread actions")
                     onClicked: threadMenu.popup(threadMore, threadMore.width - threadMenu.implicitWidth, threadMore.height)
@@ -1455,12 +1507,89 @@ FocusScope {
             }
         }
     }
-    // Agenci: the thread's own actions (the header's "⋯").
+    /// A toggle of the thread's bar in Agenci (DESIGN.md "Components" → "Thread bar"): an icon and
+    /// its name in ink muted, a count pill (`count` > 0: "Changes 2"), Layer-3 fill while on (ink),
+    /// the tooltip with its key.
+    component BarToggle: T.AbstractButton {
+        id: toggle
+        property string iconName
+        property int count: 0
+        property string tip
+        property string shortcut
+        implicitWidth: toggleRow.implicitWidth + 2 * Theme.space2
+        implicitHeight: Theme.touchUi ? Theme.touchTarget : Theme.controlHeightSm
+        hoverEnabled: true
+        focusPolicy: Theme.touchUi ? Qt.StrongFocus : Qt.TabFocus
+        Accessible.role: Accessible.Button
+        Accessible.checkable: true
+        Accessible.checked: toggle.checked
+        Accessible.name: toggle.count > 0 ? toggle.text + " " + toggle.count : toggle.text
+        Accessible.description: toggle.tip
+        C.ToolTip.visible: toggle.hovered && toggle.tip !== ""
+        C.ToolTip.text: toggle.shortcut !== "" ? toggle.tip + "  (" + toggle.shortcut + ")" : toggle.tip
+        background: Rectangle {
+            radius: Theme.radius
+            color: toggle.down ? Theme.bgPressed : toggle.checked ? Theme.bgSelected : toggle.hovered ? Theme.bgHover : "transparent"
+            Behavior on color { ColorAnimation { duration: Theme.durationFast } }
+            BFocusRing {
+                visible: toggle.visualFocus
+                targetRadius: Theme.radius
+            }
+        }
+        contentItem: Item {
+            RowLayout {
+                id: toggleRow
+                anchors.centerIn: parent
+                spacing: Theme.space1 + 2
+                BIcon {
+                    name: toggle.iconName
+                    size: Theme.iconSizeSm
+                    color: toggle.checked || toggle.hovered ? Theme.fg : Theme.fgMuted
+                }
+                BText {
+                    text: toggle.text
+                    font.pixelSize: Theme.textSm
+                    font.weight: toggle.checked ? Font.DemiBold : Font.Medium
+                    color: toggle.checked || toggle.hovered ? Theme.fg : Theme.fgMuted
+                }
+                BBadge {
+                    objectName: "codeBarToggleCount"
+                    visible: toggle.count > 0
+                    count: toggle.count
+                    max: 99
+                    variant: "neutral"
+                    Accessible.ignored: true
+                }
+            }
+        }
+    }
+    // Agenci: the thread's own actions (the header's "⋯") — and the folder's editor (Open in…), out of
+    // the bar since round 4.
     BMenu {
         id: threadMenu
         objectName: "codeThreadMenu"
         BMenuItem {
+            objectName: "codeThreadMenuOpenEditor"
+            visible: root.openInRef !== null && !root.remote && !root.notes && root.folder !== ""
+            text: root.openInRef !== null ? qsTr("Open in %1").arg(root.openInRef.nameOf(root.openInRef.current)) : ""
+            iconName: root.openInRef !== null && root.openInRef.current === "files" ? "folder-open" : "code"
+            shortcut: ShortcutMap.sequence("code.openInEditor")
+            onTriggered: if (root.openInRef !== null) root.openInRef.open(root.openInRef.current)
+        }
+        BMenuItem {
+            objectName: "codeThreadMenuOpenIn"
+            visible: root.openInRef !== null && !root.remote && !root.notes && root.folder !== ""
+            text: qsTr("Open in…")
+            hint: qsTr("another editor or the file manager")
+            iconName: "app-window"
+            onTriggered: if (root.openInRef !== null) root.openInRef.choose(root.threadMoreRef)
+        }
+        BMenuSeparator {
+            visible: root.path !== "" && root.folder !== "" && !root.remote && !root.notes
+        }
+        BMenuItem {
             objectName: "codeThreadMenuRename"
+            visible: root.path !== ""
             text: qsTr("Rename…")
             iconName: "pencil"
             shortcut: "F2"
@@ -1468,6 +1597,7 @@ FocusScope {
         }
         BMenuItem {
             objectName: "codeThreadMenuFind"
+            visible: root.path !== ""
             text: qsTr("Find in the conversation")
             iconName: "search"
             shortcut: ShortcutMap.sequences["page.find"] || ""
@@ -1475,6 +1605,7 @@ FocusScope {
         }
         BMenuItem {
             objectName: "codeThreadMenuAside"
+            visible: root.path !== ""
             text: qsTr("Ask a side question")
             hint: qsTr("answered beside the thread, not in it")
             iconName: "message-square"
@@ -1482,6 +1613,7 @@ FocusScope {
         }
         BMenuItem {
             objectName: "codeThreadMenuPage"
+            visible: root.path !== ""
             text: qsTr("Open the conversation as a page")
             iconName: "file-text"
             onTriggered: AppController.openPage(root.path)

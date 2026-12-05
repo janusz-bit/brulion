@@ -410,6 +410,8 @@ private:
         QString settled;
         QString snoozedUntil;
         qint64 created = 0;
+        /// The order's time: `modified`, a Code thread's running turn "now" (rebuild()).
+        qint64 activity = 0;
         bool operator==(const Row &) const = default;
     };
     QList<Entry> m_all;

@@ -187,6 +187,25 @@ private Q_SLOTS:
         QCOMPARE(settled.size(), 2);
     }
 
+    /// A thread's unread answer marks its row, it does not move it (UX benchmark round 4: a thread that
+    /// finished while another one ran jumped above it, and back once read).
+    void unreadThreadKeepsItsPlace()
+    {
+        auto ws = open(threads());
+        ChatListModel list;
+        list.setWorkspace(ws.get());
+        list.setProject(u"sklep"_s);
+        list.refreshNow();
+        QCOMPARE(list.count(), 2);
+        const QStringList before = listed(list);
+        const QString lower = value(list, 1, "path").toString();
+        QVERIFY(!lower.isEmpty());
+        ws->chats()->markUnread(lower);
+        list.refreshNow();
+        QVERIFY(value(list, 1, "unread").toBool());
+        QCOMPARE(listed(list), before);
+    }
+
     void snoozeAndWake()
     {
         auto ws = open(threads());

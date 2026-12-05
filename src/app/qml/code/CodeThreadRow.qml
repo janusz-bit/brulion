@@ -46,6 +46,8 @@ Item {
     readonly property string kind: thread.plan ? "plan" : thread.asking ? "approval"
                                     : thread.running || thread.queued ? "working"
                                     : thread.failure !== "" ? "failed" : thread.unread ? "unread" : ""
+    /// A question waits for the user (an approval or a plan): the row's status chip.
+    readonly property bool needsYou: thread.kind === "plan" || thread.kind === "approval"
     readonly property string stateText: thread.kind === "plan" ? qsTr("Plan ready")
                                         : thread.kind === "approval" ? qsTr("Waiting for approval")
                                         : thread.kind === "working" ? qsTr("Working")
@@ -236,13 +238,31 @@ Item {
         // and short ("5 min") — and "⋯" on hover.
         BText {
             objectName: "codeThreadAge"
-            visible: !threadHover.hovered || Theme.touchUi
-            text: thread.kind === "plan" ? qsTr("Plan") : thread.kind === "approval" ? qsTr("Approve")
-                  : thread.kind === "failed" ? qsTr("Failed") : thread.ageLabel
+            visible: (!threadHover.hovered || Theme.touchUi) && !thread.needsYou
+            text: thread.kind === "failed" ? qsTr("Failed") : thread.ageLabel
             variant: "small"
             color: thread.kind === "failed" ? Theme.dangerText
-                   : thread.kind === "plan" || thread.kind === "approval" || thread.kind === "unread" ? Theme.accentText
+                   : thread.kind === "unread" ? Theme.accentText
                    : Theme.fgFaint
+        }
+        // A question waits: a status chip, not a word in coral that read as a button beside the card's
+        // own "Allow once" (UX benchmark round 4) — the agents' violet (DESIGN.md "Agent row").
+        Rectangle {
+            objectName: "codeThreadStatusChip"
+            visible: thread.needsYou && (!threadHover.hovered || Theme.touchUi)
+            implicitWidth: statusText.implicitWidth + 2 * Theme.space2
+            implicitHeight: statusText.implicitHeight + 4
+            radius: height / 2
+            color: Theme.agentBg
+            BText {
+                id: statusText
+                objectName: "codeThreadStatusText"
+                anchors.centerIn: parent
+                text: thread.kind === "plan" ? qsTr("Plan ready") : qsTr("Needs approval")
+                font.pixelSize: Theme.textSm
+                font.weight: Theme.weightMedium
+                color: Theme.fg
+            }
         }
         BIconButton {
             id: more

@@ -971,11 +971,19 @@ void ChatListModel::rebuild()
         r.worktree = e.worktree;
         r.branch = e.branch;
         r.created = e.created;
+        r.activity = r.modified;
         if (chats) {
             r.question = r.asking ? chats->questionText(e.path).section(u'\n', 0, 0).trimmed() : QString();
             r.unread = chats->isUnread(e.path);
-            r.cameBack =
-                    r.asking || !r.failure.isEmpty() || r.unread ? std::max<qint64>(chats->cameBack(e.path), 1) : 0;
+            // (Code mode's threads: an unread answer is marked, not moved, and a running turn is the
+            // thread's activity now — the order holds while a turn runs. UX benchmark round 4: a thread
+            // that finished meanwhile jumped above the running one, and back once it was read.)
+            const bool thread = !m_project.isEmpty();
+            r.cameBack = r.asking || !r.failure.isEmpty() || (r.unread && !thread)
+                                 ? std::max<qint64>(chats->cameBack(e.path), 1)
+                                 : 0;
+            if (thread && chats->isRunning(e.path))
+                r.activity = now.toMSecsSinceEpoch();
         }
         next.append(r);
     }
@@ -994,7 +1002,7 @@ void ChatListModel::rebuild()
             return a.cameBack > 0;
         if (a.cameBack != b.cameBack)
             return a.cameBack > b.cameBack;
-        return a.modified != b.modified ? a.modified > b.modified : a.path < b.path;
+        return a.activity != b.activity ? a.activity > b.activity : a.path < b.path;
     });
     const qsizetype before = m_rows.size();
     applyRows(m_rows, next, [](const Row &r) { return r.path; }, [](const Row &a, const Row &b) { return a == b; });

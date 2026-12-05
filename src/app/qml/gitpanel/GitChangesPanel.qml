@@ -233,6 +233,7 @@ Item {
     // ---- The diff ----------------------------------------------------------------------------------
 
     function openDiff(path: string, oldPath: string): void {
+        panel.diffAuto = false
         panel.selectedPath = path
         panel.selectedOldPath = oldPath
         panel.readSelected()
@@ -270,9 +271,26 @@ Item {
             return
         const path = panel.rowPaths.length === 1 ? panel.rowPaths[0] : ""
         const oldPath = panel.rowOldPaths.length === 1 ? panel.rowOldPaths[0] : ""
-        if (path !== "")
+        if (path !== "") {
             panel.openDiff(path, oldPath)
+            panel.diffAuto = true
+        }
     }
+    /// The height the files' list or the diff needs (1e9: all there is — an empty state, a diff still
+    /// read): the footer's actions follow a short one (gitBody's maximum).
+    readonly property real diffNeed: panel.diffLoading || panel.diffError !== "" || panel.diffBinary || panel.diffTooLarge
+                                     ? 1e9 : 2 * Theme.space2 + diffHead.implicitHeight + Theme.space2 + diffView.neededHeight
+    readonly property real listNeed: list.count > 0 ? Math.ceil(list.contentHeight) + 2 * Theme.space1 : 1e9
+    readonly property real bodyNeed: !repo.isRepo ? 1e9
+                                     : panel.showDiff ? (panel.wide ? Math.max(panel.diffNeed, panel.listNeed) : panel.diffNeed)
+                                     : panel.listNeed
+    /// The turn shown changed no file (its changes read): Commit… is secondary, Revert this turn… gone.
+    readonly property bool turnUnchanged: panel.turnMode && repo.compareLoaded && repo.compareError === ""
+                                          && repo.compareChanges.length === 0
+    /// The diff shown was opened by the turn, not by the user (openOnlyChange): the thread keeps its
+    /// room — CodeView widens the panel for a diff only when the user opens or touches it (UX
+    /// benchmark round 4: the auto-opened diff at 45 % squeezed a streaming answer).
+    property bool diffAuto: false
     /// The user closed the diff (Back, ×): the list stays for this turn.
     function dismissDiff(): void {
         panel.dismissedTurn = panel.turnKey
@@ -281,6 +299,7 @@ Item {
     onSourceRowsChanged: onlyChange.restart()
     onTurnKeyChanged: onlyChange.restart()
     function closeDiff(): void {
+        panel.diffAuto = false
         panel.selectedPath = ""
         panel.selectedOldPath = ""
         panel.diffOld = ""
@@ -930,6 +949,10 @@ Item {
             objectName: "gitBody"
             Layout.fillWidth: true
             Layout.fillHeight: true
+            // (A short diff or list: the actions follow it, the room under them plain — UX benchmark
+            // round 4: with the terminal open "the Commit/Revert row sits in the middle of the screen".)
+            Layout.preferredHeight: panel.bodyNeed < 1e8 ? panel.bodyNeed : -1
+            Layout.maximumHeight: panel.bodyNeed
 
             BSpinner {
                 anchors.centerIn: parent
@@ -1052,6 +1075,10 @@ Item {
                 anchors.right: parent.right
                 anchors.left: panel.wide ? listPane.right : parent.left
                 visible: repo.isRepo && panel.showDiff
+                // (Touched, the turn's diff is the user's: the panel widens for it.)
+                TapHandler {
+                    onPressedChanged: if (pressed) panel.diffAuto = false
+                }
 
                 Rectangle {
                     anchors.top: parent.top
@@ -1066,6 +1093,7 @@ Item {
                     anchors.margins: Theme.space2
                     spacing: Theme.space2
                     RowLayout {
+                        id: diffHead
                         Layout.fillWidth: true
                         spacing: Theme.space1
                         BIconButton {
@@ -1191,7 +1219,11 @@ Item {
                 // (Coral for work waiting — commit, push, pull, a pull request —; setting the repository
                 // up — Publish, Initialize git — is an offer, secondary: UX benchmark round 2, a new
                 // thread's orange Publish… competed with its composer.)
+                // (… and a commit while the turn shown changed nothing: the folder's older changes are no
+                // call to act on this turn — UX benchmark round 4, "a primary orange Commit… under 'No
+                // changes in this turn' sends mixed signals".)
                 variant: primaryButton.chosen !== "" && primaryButton.chosen !== "publish" && primaryButton.chosen !== "init"
+                         && !(primaryButton.chosen === "commit" && panel.turnUnchanged)
                          ? "primary" : "secondary"
                 size: "small"
                 iconName: panel.primaryIcon(primaryButton.chosen)
@@ -1208,9 +1240,20 @@ Item {
                 size: "small"
                 onClicked: actionsMenu.popup(moreActions, 0, moreActions.height)
             }
+            // (What a secondary Commit… would take: the folder's uncommitted files, named.)
+            BText {
+                objectName: "gitUncommittedNote"
+                visible: primaryButton.visible && primaryButton.chosen === "commit" && panel.turnUnchanged
+                height: primaryButton.height
+                verticalAlignment: Text.AlignVCenter
+                text: qsTr("%n uncommitted file(s)", "", repo.changeCount)
+                color: Theme.fgMuted
+                font.pixelSize: Theme.textSm
+            }
             BButton {
                 objectName: "gitRevertTurn"
-                visible: panel.turnMode
+                // (A turn that changed nothing has nothing to revert: no disabled button.)
+                visible: panel.turnMode && !panel.turnUnchanged
                 text: qsTr("Revert this turn…")
                 size: "small"
                 iconName: "undo-2"
@@ -1224,7 +1267,8 @@ Item {
                 // (The latest turn's "Revert this turn" puts back its checkpoint, unless it ended at a
                 // snapshot of its own: then this does.)
                 visible: panel.turnMode && (!panel.latestTurn || panel.turnTarget !== "")
-                text: qsTr("Revert to before %1…").arg(panel.turnLabel)
+                // (Short — round 4 read "Revert to before Turn 1…" as cut —, the whole of it in the tooltip.)
+                text: qsTr("Restore before %1…").arg(panel.turnLabel)
                 size: "small"
                 variant: "ghost"
                 iconName: "history"
@@ -1237,6 +1281,13 @@ Item {
                     text: qsTr("Put the files back as they were before %1 — its changes and the later turns' go; it asks first").arg(panel.turnLabel)
                 }
             }
+        }
+        // (Under a short list or diff: the room left, below the actions.)
+        Item {
+            objectName: "gitFooterRoom"
+            Layout.fillWidth: true
+            Layout.fillHeight: true
+            visible: panel.bodyNeed < 1e8
         }
     }
 
