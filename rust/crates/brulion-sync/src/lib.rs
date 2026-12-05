@@ -24,6 +24,20 @@
 //!   Spaced Repetition plugin and Logseq write) compare the same.
 //! * [`conflicts::conflict_stamp`] takes the local wall-clock time; the C++ converts a
 //!   `QDateTime` with `toLocalTime()`.
+//! * [`davxml::parse_multistatus`]'s error text names the XML error's kind, not Qt's message.
+//! * Times of reports and the history are [`brulion_qt::IsoDateTime`]s (the wall clock as
+//!   written, its zone if any); [`SyncHistory`] owns its `LocalStore` and has no signal:
+//!   [`SyncHistory::clear`] says whether anything changed.
+//!
+//! # Where it matches Qt on purpose
+//!
+//! * `QRegularExpression` sets no UCP: `\d`, `\s` and `\b` are ASCII's in conflict names, status
+//!   lines and HTTP dates (the oracle found it).
+//! * JSON is `brulion-qtjson`'s (`QJsonDocument`), XML `brulion-qxml`'s (`QXmlStreamReader`),
+//!   URLs `brulion-qurl`'s (`QUrl`), ISO dates `brulion-qt`'s.
+//!
+//! The differential test (`tests/qt_oracle.rs`, `tests/oracle/`) answers 14 192 generated records
+//! as the C++ module answers them.
 #![forbid(unsafe_code)]
 
 pub mod cardmerge;
