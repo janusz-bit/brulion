@@ -1,0 +1,94 @@
+{
+  "app": "brulion",
+  "variant": "desktop-dark-new",
+  "scenario": "link-backlinks",
+  "title": "Link and backlinks: link \"Recipes\" from today's journal through the link suggestions, follow the link, see the backlinks",
+  "started": "2026-12-05T04:26:07.635Z",
+  "status": "ok",
+  "steps": [
+    {
+      "n": 1,
+      "kind": "click",
+      "what": "the end of the last item, \"Quick notes…\"",
+      "at": 6950
+    },
+    {
+      "n": 2,
+      "kind": "key",
+      "what": "Return",
+      "at": 7357
+    },
+    {
+      "n": 3,
+      "kind": "type",
+      "what": "Shopping for [[Rec",
+      "at": 7524,
+      "chars": 18
+    },
+    {
+      "n": 4,
+      "kind": "key",
+      "what": "Return",
+      "at": 8319
+    },
+    {
+      "n": 5,
+      "kind": "key",
+      "what": "Left",
+      "at": 8917
+    },
+    {
+      "n": 6,
+      "kind": "key",
+      "what": "Alt+Return",
+      "at": 9168
+    },
+    {
+      "n": 7,
+      "kind": "key",
+      "what": "Ctrl+\\",
+      "at": 9948
+    }
+  ],
+  "shots": [
+    {
+      "file": "01-link-suggestions.png",
+      "name": "link-suggestions",
+      "afterStep": 3,
+      "at": 8041
+    },
+    {
+      "file": "02-link-inserted.png",
+      "name": "link-inserted",
+      "afterStep": 4,
+      "at": 8553
+    },
+    {
+      "file": "03-after-click.png",
+      "name": "after-click",
+      "afterStep": 6,
+      "at": 9853
+    },
+    {
+      "file": "04-backlinks.png",
+      "name": "backlinks",
+      "afterStep": 7,
+      "at": 10274
+    }
+  ],
+  "timings": {
+    "controlMs": 569,
+    "firstReadyMs": 569,
+    "idleMs": 1486,
+    "viewsBuiltMs": 6117
+  },
+  "notes": [],
+  "counts": {
+    "clicks": 1,
+    "keys": 5,
+    "typed": 1,
+    "chars": 18,
+    "actions": 7
+  },
+  "durationMs": 10555
+}

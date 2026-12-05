@@ -1,0 +1,83 @@
+{
+  "app": "t3code",
+  "variant": "phone-dark",
+  "scenario": "phone",
+  "title": "Phone (412×915, touch): the home screen, navigation to a note, editing it, and search",
+  "started": "2026-12-05T04:26:49.970Z",
+  "status": "ok",
+  "steps": [
+    {
+      "n": 1,
+      "kind": "tap",
+      "what": "the sidebar (menu)",
+      "at": 9309
+    },
+    {
+      "n": 2,
+      "kind": "tap",
+      "what": "the thread \"Explain the converter\"",
+      "at": 10471
+    },
+    {
+      "n": 3,
+      "kind": "tap",
+      "what": "the sidebar toggle (closes the list)",
+      "at": 11093
+    },
+    {
+      "n": 4,
+      "kind": "tap",
+      "what": "the message field",
+      "at": 11867
+    },
+    {
+      "n": 5,
+      "kind": "type",
+      "what": "Add tablespoons",
+      "at": 12290,
+      "chars": 15
+    }
+  ],
+  "shots": [
+    {
+      "file": "01-home.png",
+      "name": "home",
+      "afterStep": 0,
+      "at": 8957
+    },
+    {
+      "file": "02-drawer.png",
+      "name": "drawer",
+      "afterStep": 1,
+      "at": 9754
+    },
+    {
+      "file": "03-thread.png",
+      "name": "thread",
+      "afterStep": 3,
+      "at": 11520
+    },
+    {
+      "file": "04-typing.png",
+      "name": "typing",
+      "afterStep": 5,
+      "at": 12704
+    }
+  ],
+  "timings": {
+    "serverMs": 2006,
+    "firstContentfulPaintMs": 60,
+    "settledMs": 1877
+  },
+  "notes": [
+    "the thread's row left the sidebar open; its toggle closes it"
+  ],
+  "counts": {
+    "clicks": 4,
+    "keys": 0,
+    "typed": 1,
+    "chars": 15,
+    "actions": 5
+  },
+  "durationMs": 13062
+}
