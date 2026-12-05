@@ -1,0 +1,8 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc 16b47bc16c9ff968ced9bfce8f82f855c6619670df1eff8a218807ce030c68e6 # shrinks to (base, a, b) = ("- [ ] kupić mleko\n", "\n", "- [ ] kupić mleko")
+cc 7b66d1a83194147910392d4c353870509a30ee2f96569c3f368fbb11cea27188 # shrinks to (base, a, b) = ("h", "\n", "")

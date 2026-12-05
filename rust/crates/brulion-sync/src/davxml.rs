@@ -345,10 +345,10 @@ pub fn parse_multistatus(xml: &[u8]) -> MultistatusResult {
 }
 
 /// HTTP status code of a status line ("HTTP/1.1 404 Not Found" → 404): the first three digits
-/// standing alone (PCRE's `\b(\d{3})\b` with Unicode digits; one of another script reads as 0,
-/// as `QString::toInt` reads it).
+/// standing alone (PCRE's `\b(\d{3})\b`: `QRegularExpression` sets no UCP, so the digits and the
+/// word boundary are ASCII's).
 pub fn parse_status_line(line: &str) -> Option<i32> {
-    static RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\b(\d{3})\b").expect("regex"));
+    static RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?-u)\b(\d{3})\b").expect("regex"));
     let m = RE.captures(line)?;
     Some(string_to_i32(&m[1]).unwrap_or(0))
 }
@@ -436,7 +436,7 @@ fn full_year(year: i32, digits: usize) -> i32 {
 pub fn parse_http_date(text: &str) -> i64 {
     static IMF: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(
-            r"(?i)^(?:[A-Za-z]{3,9},?\s*)?(\d{1,2})[\s-]+([A-Za-z]{3})[A-Za-z]*[\s-]+(\d{2,4})\s+(\d{1,2}):(\d{2})(?::(\d{2}))?\s*(GMT|UTC|UT|Z|[+-]\d{2}:?\d{2})?\z",
+            r"(?i-u)^(?:[A-Za-z]{3,9},?\s*)?(\d{1,2})[\s-]+([A-Za-z]{3})[A-Za-z]*[\s-]+(\d{2,4})\s+(\d{1,2}):(\d{2})(?::(\d{2}))?\s*(GMT|UTC|UT|Z|[+-]\d{2}:?\d{2})?\z",
         )
         .expect("regex")
     });
@@ -447,7 +447,7 @@ pub fn parse_http_date(text: &str) -> i64 {
         .expect("regex")
     });
     static ISO_ZONE: LazyLock<Regex> =
-        LazyLock::new(|| Regex::new(r"(?i)(?:Z|[+-]\d{2}:?\d{2})\z").expect("regex"));
+        LazyLock::new(|| Regex::new(r"(?i-u)(?:Z|[+-]\d{2}:?\d{2})\z").expect("regex"));
     let s = text.trim();
     if s.is_empty() {
         return 0;

@@ -4,7 +4,7 @@
 //! user can merge them back.
 
 use brulion_util::paths::{self, parse_syncthing_conflict};
-use brulion_util::unicode::{is_digit, is_letter, is_number, nfc};
+use brulion_util::unicode::{is_letter, is_number, nfc};
 use brulion_vault::types::{FileStat, VaultPath};
 use jiff::civil::DateTime;
 
@@ -117,28 +117,19 @@ pub fn conflict_copy_path(path: &str, device: &str, time: DateTime) -> VaultPath
     )
 }
 
-/// `n` characters matching `\d` (PCRE2 with UCP: Unicode's Nd) at the start of `s`: their
-/// byte length.
+/// `n` characters matching `\d` (ASCII: `QRegularExpression` sets no UCP) at the start of `s`.
 fn digits(s: &str, n: usize) -> Option<usize> {
-    let mut it = s.char_indices();
-    for _ in 0..n {
-        let (_, c) = it.next()?;
-        if !is_digit(c) {
-            return None;
-        }
-    }
-    Some(it.next().map_or(s.len(), |(i, _)| i))
+    (s.len() >= n && s.as_bytes()[..n].iter().all(u8::is_ascii_digit)).then_some(n)
 }
 
 /// `(?: \d+)?(\.[^./]*)?$` on `r`: the extension group (empty when absent).
 fn tail_extension(r: &str) -> Option<&str> {
     let mut r = r;
     if let Some(rest) = r.strip_prefix(' ') {
-        let n = rest.chars().take_while(|&c| is_digit(c)).count();
+        let n = rest.bytes().take_while(u8::is_ascii_digit).count();
         if n > 0 {
-            let len: usize = rest.chars().take(n).map(char::len_utf8).sum();
             // Fewer digits leave a digit that neither the extension nor `$` can take.
-            r = &rest[len..];
+            r = &rest[n..];
         }
     }
     if r.starts_with('.') && !r[1..].contains(['.', '/']) {
@@ -155,13 +146,6 @@ fn conflict_tail(t: &str) -> Option<(&str, &str, &str)> {
     let t_len = digits(rest, 6)?;
     let ext = tail_extension(&rest[t_len..])?;
     Some((&t[..d_len], &rest[..t_len], ext))
-}
-
-/// `s.mid(from, n)` in UTF-16 units (a cut pair becomes U+FFFD; the C++ keeps the surrogate).
-fn mid16(units: &[u16], from: usize, n: usize) -> String {
-    let start = from.min(units.len());
-    let end = (from + n).min(units.len());
-    String::from_utf16_lossy(&units[start..end])
 }
 
 /// Parse "dir/Name.conflict-<device>-<yyyyMMdd>-<HHmmss>[ N].ext"; `None` for other names.
@@ -189,16 +173,14 @@ pub fn parse_brulion_conflict(path: &str) -> Option<BrulionConflict> {
             if at == 0 {
                 return None; // the name before the marker is empty
             }
-            let d: Vec<u16> = d.encode_utf16().collect();
-            let t: Vec<u16> = t.encode_utf16().collect();
             let time = format!(
                 "{}-{}-{}T{}:{}:{}",
-                mid16(&d, 0, 4),
-                mid16(&d, 4, 2),
-                mid16(&d, 6, 2),
-                mid16(&t, 0, 2),
-                mid16(&t, 2, 2),
-                mid16(&t, 4, 2)
+                &d[..4],
+                &d[4..6],
+                &d[6..],
+                &t[..2],
+                &t[2..4],
+                &t[4..]
             );
             return Some(BrulionConflict {
                 original: paths::join(paths::dirname(path), &format!("{}{ext}", &base[..at])),
