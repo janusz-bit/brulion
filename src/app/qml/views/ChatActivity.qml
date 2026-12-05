@@ -265,18 +265,30 @@ Rectangle {
                     font.strikeout: step.status === "completed" && card.finished
                     wrapMode: Text.Wrap
                 }
-                BText {
-                    objectName: "chatPlanWaiting"
-                    Layout.alignment: Qt.AlignTop
-                    visible: step.waitsForYou
-                    text: qsTr("waiting for you")
-                    variant: "muted"
-                    font.pixelSize: Theme.textMargin
-                    topPadding: 1
-                }
                 Item {
                     Layout.fillWidth: true
                     Layout.preferredHeight: 1
+                }
+                // (The step behind an approval: a status chip at the row's end, the thread row's
+                // "Needs approval" kind — UX round 5: the waiting step and the card that answers it
+                // read as one state; the agent's violet tint, ink at Label size.)
+                Rectangle {
+                    objectName: "chatPlanWaiting"
+                    Layout.alignment: Qt.AlignTop
+                    visible: step.waitsForYou
+                    implicitWidth: waitingText.implicitWidth + 2 * Theme.space2
+                    implicitHeight: waitingText.implicitHeight + 4
+                    radius: height / 2
+                    color: Theme.agentBg
+                    BText {
+                        id: waitingText
+                        objectName: "chatPlanWaitingText"
+                        anchors.centerIn: parent
+                        text: qsTr("Waiting for you")
+                        font.pixelSize: Theme.textSm
+                        font.weight: Theme.weightMedium
+                        color: Theme.fg
+                    }
                 }
             }
         }

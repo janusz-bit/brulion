@@ -627,15 +627,15 @@ where it applies selected, error (Crimson text + icon under the field), empty.
   its language in meta at the top left, a ghost "Copy" at the top right, the text in mono at Label
   size in the syntax colours of its language — coloured line by line while it is written —, a
   diff's lines tinted across the block, never wrapping: it scrolls sideways, a fade at the edge
-  where a line goes on); a table has no box and no tint, a quiet rule (ink muted at 28 %) under its header and between its rows, as T3 Code's, and spans the column (round 5: "the answer's table is cramped" at its cells' width); a code span naming a file of the thread is a link. A **short thread sits at the foot** of its list, next to the composer and a card on it, as a chat's does (round 5: at the top a large empty gap parted the plan's waiting step from the approval card); the list keeps to its end when it gets shorter (the terminal opening under it).
+  where a line goes on); a table has no box and no tint, a quiet rule (ink muted at 28 %) under its header and between its rows, as T3 Code's, and spans the column with 44-px rows and its header row on a band of `bgSunken` (round 5: "the answer's table is cramped" at its cells' width; the user's design-taste mock: a header on a layer, tall rows); a code span naming a file of the thread is a link. A **short thread sits at the foot** of its list, next to the composer and a card on it, as a chat's does (round 5: at the top a large empty gap parted the plan's waiting step from the approval card); the list keeps to its end when it gets shorter (the terminal opening under it).
 - **Progress block** (a running agent turn, above the answer being written): Layer 2, radius 14;
   "Working for 12 s" (Inter 600 a step over Label size — `textMargin`, 13 px, as the turn's other
-  meta: the plan's count, "waiting for you", the work-log line; round 5: "small grey metadata" at
+  meta: the plan's count, the work-log line; round 5: "small grey metadata" at
   12 px —, a calm spinner — a still coral dot while words stream) and what it does in ink muted;
   the plan's count ("Plan: 1 of 3 done") and its steps as a
   checklist at Body size in ink (round 4: "plan rows small grey text") — a 16-px mark: a faint ring
   not begun; in progress: coral ring, 600; done: green tick; failed: red; **waiting** behind an
-  approval: an hourglass in ink muted and "waiting for you" after the step (round 4: the coral ring
+  approval: an hourglass in ink muted and a "Waiting for you" status chip at the step's end (`agentBg`, ink at Label size — the thread row's "Needs approval" kind; round 5) (round 4: the coral ring
   "looks failed rather than pending"); the thought line under it cut at its end, never its start;
   the finished calls as the work-log line, the running call open (mono title, its files as links,
   the last six lines of its output). Once answered it becomes the **work-log line** in the same

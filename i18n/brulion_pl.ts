@@ -4961,8 +4961,8 @@
         <translation>Pokaż zmianę</translation>
     </message>
     <message>
-        <source>waiting for you</source>
-        <translation>czeka na Ciebie</translation>
+        <source>Waiting for you</source>
+        <translation>Czeka na Ciebie</translation>
     </message>
 </context>
 <context>

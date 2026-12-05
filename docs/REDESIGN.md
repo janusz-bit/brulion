@@ -299,7 +299,9 @@ mode" → "Notes in Agenci".)
   turn ends, the toggle counting the files meanwhile; a panel already shown stays (changed from
   round 2's "opens by itself with the first change": the judges read the stream, its plan and the
   diff as "three columns of small text"). An answer's **table spans the column** (T3 Code's; "the
-  answer's table is cramped"). The **thread bar**: the top bar's search field is an icon there (the
+  answer's table is cramped") with taller rows and its header on a band, and the plan's step behind
+  an approval ends in a violet "Waiting for you" chip (both from the user's design-taste mock of
+  this screen). The **thread bar**: the top bar's search field is an icon there (the
   same key, Ctrl+O), so the thread's name takes the room — no 420-px cap, the whole name in its
   tooltip when cut; the toggles' on state the selected thread's marks (the accent's tint and a coral
   edge, ≥ 3:1 — the open Terminal was a 1.18:1 pill). **Sizes**: the composer's foot (model,

@@ -9387,7 +9387,15 @@ void checkPlanWaiting(QQuickWindow *window, const Check &check)
     check(marks.size() == 2 && marks.at(1)->property("name").toString() == u"hourglass"_s
                   && marks.at(0)->property("name").toString() == u"circle-check"_s,
           "the step behind the approval: an hourglass, the done one its tick");
-    check(all(u"chatPlanWaiting"_s).size() == 1, "… and “waiting for you” beside it");
+    check(all(u"chatPlanWaiting"_s).size() == 1, "… and “Waiting for you” beside it");
+    // (A status chip at the row's end, the agents' violet — UX benchmark round 5.)
+    if (QQuickItem *chip = all(u"chatPlanWaiting"_s).value(0); chip && theme) {
+        QQuickItem *entry = chip->parentItem();
+        const QRectF r = chip->mapRectToItem(entry, QRectF(0, 0, chip->width(), chip->height()));
+        check(entry && qAbs(r.right() - entry->width()) < 1.5
+                      && chip->property("color").value<QColor>() == theme->property("agentBg").value<QColor>(),
+              "“Waiting for you” a violet chip at the step's end");
+    }
     card->setProperty("waiting", false);
     check(waitFor([&] { return all(u"chatPlanWaiting"_s).isEmpty(); }) && all(u"chatPlanMark"_s).value(1)
                   && all(u"chatPlanMark"_s).value(1)->property("name").toString() == u"circle"_s,

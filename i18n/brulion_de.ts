@@ -4920,8 +4920,8 @@
         <translation>Änderung einblenden</translation>
     </message>
     <message>
-        <source>waiting for you</source>
-        <translation>wartet auf dich</translation>
+        <source>Waiting for you</source>
+        <translation>Wartet auf dich</translation>
     </message>
 </context>
 <context>

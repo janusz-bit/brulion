@@ -109,7 +109,7 @@ QString tableRule(const QString &muted)
 }
 
 QString renderTable(const QString &body, const markdown::InlineRenderer &renderer, const QString &rule, int below,
-                    int indent, int top, bool wide)
+                    int indent, int top, bool wide, const QString &band)
 {
     // (In a list item the rows after the first are indented.)
     QStringList lines = body.split(u'\n');
@@ -125,10 +125,16 @@ QString renderTable(const QString &body, const markdown::InlineRenderer &rendere
                                   : align == calc::TableAlign::Center ? u"center"_s
                                                                       : u"left"_s;
         const QString html = renderer.renderBlock(text, BlockKind::Paragraph);
-        // (Room inside the cell: the first column flush with the text, the others apart.)
-        const QString padding = u"padding-top:7px; padding-bottom:7px; padding-left:%1px; padding-right:%2px;"_s
-                                        .arg(column == 0 ? 0 : 14)
-                                        .arg(column == columns - 1 ? 0 : 14);
+        // (Room inside the cell: the first column flush with the text, the others apart. Wide: taller
+        // rows, the header on a band — a step in from its ends.)
+        const int edge = wide ? 12 : 0;
+        const int high = wide ? 11 : 7;
+        const QString padding = u"padding-top:%3px; padding-bottom:%3px; padding-left:%1px; padding-right:%2px;"_s
+                                        .arg(column == 0 ? edge : 14)
+                                        .arg(column == columns - 1 ? edge : 14)
+                                        .arg(high);
+        if (header && wide && !band.isEmpty())
+            return u"<th align=\"%1\" bgcolor=\"%4\" style=\"%3\"><b>%2</b></th>"_s.arg(alignment, html, padding, band);
         return header ? u"<th align=\"%1\" style=\"%3\"><b>%2</b></th>"_s.arg(alignment, html, padding)
                       : u"<td align=\"%1\" style=\"%3\">%2</td>"_s.arg(alignment, html, padding);
     };
@@ -308,7 +314,7 @@ Rendered renderParts(const QString &markdown, const markdown::RenderContext &con
         QString part;
         if (b.kind == BlockKind::Table)
             part = renderTable(b.body, renderer, tableRule(context.palette.muted), below, indent,
-                               parts.isEmpty() ? 0 : 6, wideTables);
+                               parts.isEmpty() ? 0 : 6, wideTables, context.palette.codeBackground);
         if (!part.isEmpty()) {
             // (A table.)
         } else if (b.kind == BlockKind::Code || b.kind == BlockKind::Table || b.kind == BlockKind::Html
