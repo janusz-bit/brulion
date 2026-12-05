@@ -559,6 +559,14 @@ pub enum ErrorKind {
     UnexpectedElement,
 }
 
+/// `QXmlStreamReader::ReadElementTextBehaviour`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ReadElementText {
+    ErrorOnUnexpectedElement,
+    IncludeChildElements,
+    SkipChildElements,
+}
+
 // The grammar's terminals (`qxmlstreamgrammar_p.h`).
 const EOF_SYMBOL: i32 = 0;
 const NOTOKEN: i32 = 1;
@@ -2811,6 +2819,65 @@ impl Reader {
     /// `QXmlStreamReader::atEnd()`.
     pub fn at_end(&self) -> bool {
         self.at_end_public()
+    }
+
+    /// `QXmlStreamReader::readNextStartElement()`: on to the next start element inside the
+    /// current one; `false` at its end element (or the document's end, or an error).
+    pub fn read_next_start_element(&mut self) -> bool {
+        while self.read_next() != TokenType::Invalid {
+            match self.ty {
+                TokenType::EndElement | TokenType::EndDocument => return false,
+                TokenType::StartElement => return true,
+                _ => {}
+            }
+        }
+        false
+    }
+
+    /// `QXmlStreamReader::skipCurrentElement()`: on to the end of the current element.
+    pub fn skip_current_element(&mut self) {
+        let mut depth = 1;
+        while depth > 0 && self.read_next() != TokenType::Invalid {
+            match self.ty {
+                TokenType::EndElement => depth -= 1,
+                TokenType::StartElement => depth += 1,
+                _ => {}
+            }
+        }
+    }
+
+    /// `QXmlStreamReader::readElementText(behaviour)` at a start element: its text (characters
+    /// and entities' replacements) up to its end element; empty elsewhere.
+    pub fn read_element_text(&mut self, behaviour: ReadElementText) -> Vec<u16> {
+        if self.ty != TokenType::StartElement {
+            return Vec::new();
+        }
+        let mut result = Vec::new();
+        let mut nesting = 1usize;
+        while nesting > 0 {
+            match self.read_next() {
+                TokenType::Characters | TokenType::EntityReference => {
+                    result.extend_from_slice(self.text());
+                }
+                TokenType::EndElement => nesting -= 1,
+                TokenType::ProcessingInstruction | TokenType::Comment => {}
+                TokenType::StartElement if behaviour == ReadElementText::SkipChildElements => {
+                    self.skip_current_element();
+                }
+                TokenType::StartElement if behaviour == ReadElementText::IncludeChildElements => {
+                    nesting += 1;
+                }
+                _ => {
+                    if self.has_error() || behaviour == ReadElementText::ErrorOnUnexpectedElement {
+                        if !self.has_error() {
+                            self.raise_error(ErrorKind::UnexpectedElement);
+                        }
+                        return result;
+                    }
+                }
+            }
+        }
+        result
     }
 
     /// `QXmlStreamReader::tokenType()`.

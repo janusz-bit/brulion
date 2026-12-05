@@ -1178,11 +1178,15 @@ version = "0.36.8"
 dependencies = [
  "brulion-qt",
  "brulion-qtjson",
+ "brulion-qurl",
+ "brulion-qxml",
  "brulion-util",
  "brulion-vault",
  "flate2",
  "jiff",
  "proptest",
+ "regex",
+ "unicode-normalization",
 ]
 
 [[package]]

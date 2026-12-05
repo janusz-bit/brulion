@@ -671,6 +671,21 @@ impl Url {
             .unwrap_or_default()
     }
 
+    /// `QUrl::adjusted(QUrl::NormalizePathSegments).path(QUrl::FullyEncoded)`: "." and ".."
+    /// segments resolved as RFC 3986 resolves them (`qt_normalizePathSegments` in URL mode:
+    /// repeated slashes kept but for a file URL), then every part percent-encoded.
+    pub fn normalized_path_fully_encoded(&self) -> String {
+        let path = normalize_path_segments(&self.path, !self.is_local_file());
+        recoded(
+            &path,
+            Encoding {
+                encode_spaces: true,
+                encode_unicode: true,
+            },
+            path_in_url(),
+        )
+    }
+
     /// `QUrl::isLocalFile()`: the scheme is "file".
     pub fn is_local_file(&self) -> bool {
         self.scheme == "file"
@@ -861,4 +876,114 @@ fn parse_ip6_host(inner: &str, mode: ParsingMode) -> Option<String> {
 /// leading byte order mark dropped) — `brulion_qt::percent_decoded`.
 pub fn from_percent_encoding(text: &str) -> String {
     brulion_qt::percent_decoded(text)
+}
+
+/// `qt_normalizePathSegments` (qdir.cpp) in URL mode on Unix: `remote` for any URL but a
+/// file URL (its repeated slashes stay; a ".." above the root is dropped).
+fn normalize_path_segments(path: &str, remote: bool) -> String {
+    let p = path.as_bytes();
+    let n = p.len();
+    let prefix = usize::from(p.first() == Some(&b'/'));
+    // findStartOfNonNormalizedPath
+    let mut i = prefix;
+    let mut last_was_slash = true;
+    while i < n {
+        if last_was_slash && p[i] == b'.' {
+            if i + 1 == n || p[i + 1] == b'/' {
+                break;
+            }
+            if p[i + 1] == b'.' && (i + 2 == n || p[i + 2] == b'/') {
+                break;
+            }
+        }
+        if !remote && last_was_slash && p[i] == b'/' && i > 0 {
+            i -= 1;
+            break;
+        }
+        last_was_slash = p[i] == b'/';
+        i += 1;
+    }
+    if i == n {
+        return path.to_owned();
+    }
+    let mut out_buf: Vec<u8> = p.to_vec();
+    let at = |k: usize| if k < n { p[k] } else { 0 };
+    let mut start = prefix;
+    let mut out = i;
+    let mut inp = i;
+    loop {
+        if at(inp) == b'/' {
+            out_buf[out] = b'/';
+            out += 1;
+            inp += 1;
+            while inp < n && p[inp] == b'/' {
+                if remote {
+                    out_buf[out] = b'/';
+                    out += 1;
+                }
+                inp += 1;
+            }
+        }
+        let dot = at(inp) == b'.' && (inp + 1 == n || at(inp + 1) == b'/');
+        let dot_dot =
+            !dot && at(inp) == b'.' && at(inp + 1) == b'.' && (inp + 2 == n || at(inp + 2) == b'/');
+        if !dot && !dot_dot {
+            while inp < n && p[inp] != b'/' {
+                out_buf[out] = p[inp];
+                out += 1;
+                inp += 1;
+            }
+            if inp < n {
+                continue;
+            }
+            break;
+        }
+        if dot_dot {
+            if out == start && !remote {
+                out_buf[out] = b'.';
+                out_buf[out + 1] = b'.';
+                out += 2;
+                if inp + 2 != n {
+                    out_buf[out] = b'/';
+                    out += 1;
+                    inp += 1;
+                }
+                start = out;
+                inp += 2;
+                if inp < n {
+                    continue;
+                }
+                break;
+            }
+            if out > start {
+                out -= 1;
+            }
+            while out > start && out_buf[out - 1] != b'/' {
+                out -= 1;
+            }
+            inp += 2;
+        } else {
+            inp += 1;
+        }
+        if inp != n && out > start && out_buf[out - 1] == b'/' {
+            out -= 1;
+        }
+        if out == start {
+            if inp != n && at(inp) == b'/' {
+                inp += 1;
+            }
+            while prefix == 0 && inp != n && at(inp) == b'/' {
+                inp += 1;
+            }
+        }
+        if inp >= n {
+            break;
+        }
+    }
+    out_buf.truncate(out);
+    let mut result = String::from_utf8(out_buf).unwrap_or_default();
+    if !remote && result.is_empty() {
+        result = ".".to_owned();
+    }
+    result
 }

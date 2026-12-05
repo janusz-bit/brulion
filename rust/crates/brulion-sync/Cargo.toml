@@ -9,14 +9,18 @@ publish.workspace = true
 
 [dependencies]
 brulion-qt.workspace = true
+brulion-qurl.workspace = true
+brulion-qxml.workspace = true
 brulion-qtjson.workspace = true
 brulion-util.workspace = true
 brulion-vault.workspace = true
 jiff.workspace = true
+regex.workspace = true
 
 [dev-dependencies]
 flate2.workspace = true
 proptest.workspace = true
+unicode-normalization.workspace = true
 
 [lints]
 workspace = true

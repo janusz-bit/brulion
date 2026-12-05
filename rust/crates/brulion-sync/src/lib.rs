@@ -8,6 +8,8 @@
 //! | [`cardmerge`] | `cardmerge.h` | [`merge_card_state`]: flashcards' scheduling state in a merge |
 //! | [`conflicts`] | `conflicts.h` | conflict copies' names: [`conflict_copy_path`], [`parse_brulion_conflict`], [`find_conflicts`] |
 //! | [`errors`] | `errors.h` | [`WebDavError`], [`SyncError`] and their codes' names |
+//! | [`url`] | `url.h` | [`encode_path`], [`decode_segment`], [`nextcloud_dav_url`], [`url_pathname`], [`href_pathname`], [`relative_to`], [`join_url`], [`normalize_etag`], [`basic_auth`] |
+//! | [`davxml`] | `davxml.h` | [`parse_multistatus`] (on `brulion-qxml`), [`write_multistatus`], [`propfind_body`], [`parse_http_date`], [`http_date`], [`parse_status_line`] |
 //! | [`synctypes`] | `synctypes.h` | [`RemoteEntry`], [`SyncFileState`] (its JSON), [`SyncReport`], actions, triggers, phases |
 //!
 //! # Differences from the C++
@@ -22,14 +24,18 @@
 
 pub mod cardmerge;
 pub mod conflicts;
+pub mod davxml;
 pub mod diff;
 pub mod errors;
 pub mod merge;
 pub mod synctypes;
+pub mod url;
 
 pub use cardmerge::*;
 pub use conflicts::*;
+pub use davxml::*;
 pub use diff::*;
 pub use errors::*;
 pub use merge::*;
 pub use synctypes::*;
+pub use url::*;
