@@ -204,8 +204,8 @@ S.outline = (sc) => withApp(sc, {}, async (app, rec) => {
   u.key('Escape');
   // Collapsing: the fold arrow beside "Dinner idea", else the block's fold key. (The arrow is drawn at
   // rest on every parent since round 5; until round 8 its step said "(on hover)" — copied from the
-  // hover-only arrows of the first runs — and three judges a round took it as "the fold arrow
-  // appears only on hover", against the shots.)
+  // hover-only arrows of the first runs — and the judges (all three in rounds 7 and 8) took it as
+  // "the fold arrow appears only on hover", against the shots.)
   const dinner = app.find({ text: 'Dinner idea' }).find((i) => i.onScreen);
   const arrow = dinner && app.find({ type: 'BlockPartFoldArrow' }, { includeHidden: true, limit: 200 })
     .find((a) => Math.abs((a.geometry.y + a.geometry.height / 2) - (dinner.geometry.y + Math.min(dinner.geometry.height, 30) / 2)) < 14

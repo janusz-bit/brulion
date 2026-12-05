@@ -1,0 +1,63 @@
+{
+  "app": "t3code",
+  "variant": "desktop-dark",
+  "scenario": "palette",
+  "title": "Command palette: open it and create a new note (thread in T3 Code) through it",
+  "started": "2026-12-05T22:05:03.322Z",
+  "status": "ok",
+  "steps": [
+    {
+      "n": 1,
+      "kind": "key",
+      "what": "Ctrl+K",
+      "at": 4253
+    },
+    {
+      "n": 2,
+      "kind": "type",
+      "what": "new thread",
+      "at": 5189,
+      "chars": 10
+    },
+    {
+      "n": 3,
+      "kind": "key",
+      "what": "Enter",
+      "at": 6119
+    }
+  ],
+  "shots": [
+    {
+      "file": "01-palette.png",
+      "name": "palette",
+      "afterStep": 1,
+      "at": 4749
+    },
+    {
+      "file": "02-filtered.png",
+      "name": "filtered",
+      "afterStep": 2,
+      "at": 5673
+    },
+    {
+      "file": "03-created.png",
+      "name": "created",
+      "afterStep": 3,
+      "at": 6575
+    }
+  ],
+  "timings": {
+    "serverMs": 2005,
+    "firstContentfulPaintMs": 56,
+    "settledMs": 1918
+  },
+  "notes": [],
+  "counts": {
+    "clicks": 0,
+    "keys": 2,
+    "typed": 1,
+    "chars": 10,
+    "actions": 3
+  },
+  "durationMs": 7029
+}

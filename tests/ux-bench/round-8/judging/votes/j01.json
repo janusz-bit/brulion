@@ -1,0 +1,121 @@
+[
+  {
+    "scenario": "switcher",
+    "scores": {
+      "A": {"hierarchy": 6, "consistency": 7, "clarity": 5, "navigation": 7, "efficiency": 8, "feedback": 6, "accessibility": 6, "aesthetics": 5, "onboarding": null, "mobile": null},
+      "B": {"hierarchy": 8, "consistency": 8, "clarity": 8, "navigation": 8, "efficiency": 9, "feedback": 8, "accessibility": 7, "aesthetics": 8, "onboarding": null, "mobile": null}
+    },
+    "reasons": {
+      "A": "The switcher finds Learning/Spanish first, but loose fuzzy matching also lists floor-plan.svg and Home renovation plan.canvas for 'span'. The opened note (A2) shows raw markup: a '#' before the heading and '<!--SR:...-->' review comments next to the flashcards.",
+      "B": "A clean list (B1): 'Spanish' with its folder as a muted label, plus 'Create page' and 'Search the notes' fallbacks and key hints. The opened note (B2) renders cleanly, with a breadcrumb and the expanded sidebar path selected. The heavily dimmed backdrop is the only rough spot."
+    },
+    "best": "B",
+    "worst_problems": [
+      {"app": "A", "screen": "switcher-A-02.png", "problem": "Spaced-repetition metadata shows as raw HTML comments ('<!--SR:!2026-12-04,4,250-->') in the reading view, and the heading keeps its '#' marker.", "fix": "Hide SR comments (or show them as a small review badge) and hide heading markers outside the line being edited."},
+      {"app": "A", "screen": "switcher-A-01.png", "problem": "Fuzzy matching ranks unrelated files (floor-plan.svg, Home renovation plan.canvas) for 'span' because their letters are scattered through the path.", "fix": "Weight contiguous and word-start matches, and drop matches spread across path segments below a score threshold."}
+    ]
+  },
+  {
+    "scenario": "search",
+    "scores": {
+      "A": {"hierarchy": 8, "consistency": 8, "clarity": 8, "navigation": 8, "efficiency": 9, "feedback": 9, "accessibility": 6, "aesthetics": 8, "onboarding": null, "mobile": null},
+      "B": {"hierarchy": 5, "consistency": 6, "clarity": 4, "navigation": 7, "efficiency": 8, "feedback": 5, "accessibility": 5, "aesthetics": 5, "onboarding": null, "mobile": null}
+    },
+    "reasons": {
+      "A": "Results (A1) are grouped per note with title, folder, a rendered snippet, '+3 more in this note', filter chips and a '4 results' count. Opening one (A2) lands on the match: the table cell is outlined and a find bar shows '1 of 4'. The snippet text is small and dim.",
+      "B": "The sidebar results (B1) show raw Markdown: table pipes, '=[Price]*[Qty]', '- [ ]', '[[Home renovation]]'. The opened note (B2) starts at the top, with the table's formulas shown raw instead of values and no visible mark on the match."
+    },
+    "best": "A",
+    "worst_problems": [
+      {"app": "B", "screen": "search-B-01.png", "problem": "Result snippets are raw source lines ('| Paint (gallon) | 45 | 6 | =[Price]*[Qty] |'), hard to scan.", "fix": "Render snippets inline (table rows as cells, checkboxes as icons, links as text) and keep the match highlight."},
+      {"app": "B", "screen": "search-B-02.png", "problem": "After clicking the result, the note opens at the top with no highlighted hit, and the cost table shows formulas instead of totals.", "fix": "Scroll to and flash the matched occurrence, and show computed values in reading/live view."},
+      {"app": "A", "screen": "search-A-01.png", "problem": "Snippet and meta text (e.g. '45 · 6', 'Projects') is small and low-contrast grey on black.", "fix": "Raise the snippet size a step and lighten secondary text to at least 4.5:1."}
+    ]
+  },
+  {
+    "scenario": "agent-switch",
+    "scores": {
+      "A": {"hierarchy": 8, "consistency": 8, "clarity": 8, "navigation": 8, "efficiency": 9, "feedback": 8, "accessibility": 7, "aesthetics": 8, "onboarding": null, "mobile": null},
+      "B": {"hierarchy": 8, "consistency": 7, "clarity": 7, "navigation": 8, "efficiency": 9, "feedback": 7, "accessibility": 6, "aesthetics": 8, "onboarding": null, "mobile": null}
+    },
+    "reasons": {
+      "A": "Switching is one click each way. The selected thread has a clear accent bar, the breadcrumb names the thread, and on return (A2) the Changes panel with diff and Stage/Commit is back, with a 'Changes 1' badge in the top bar. The tinted selected row reduces text contrast a little.",
+      "B": "Switching is equally direct and the rows carry project and host. In B1 a floating project/git card covers the top right of the conversation, and the right side changes form between threads (card vs. diff panel). Grey metadata text is dim."
+    },
+    "best": "A",
+    "worst_problems": [
+      {"app": "B", "screen": "agent-switch-B-01.png", "problem": "A floating card (host, Open in editor, branch, Commit, Changes) overlaps the message area, so the right side looks different in each thread.", "fix": "Dock this summary in a consistent side panel or header, so switching threads does not change the layout."},
+      {"app": "B", "screen": "agent-switch-B-02.png", "problem": "Row metadata ('pantry', 'nixos', 'now') and 'Settled 0' are low-contrast grey.", "fix": "Lighten secondary text to meet 4.5:1."}
+    ]
+  },
+  {
+    "scenario": "settings",
+    "scores": {
+      "A": {"hierarchy": 9, "consistency": 9, "clarity": 9, "navigation": 9, "efficiency": 10, "feedback": 9, "accessibility": 8, "aesthetics": 9, "onboarding": null, "mobile": null},
+      "B": {"hierarchy": 6, "consistency": 7, "clarity": 5, "navigation": 7, "efficiency": 6, "feedback": 5, "accessibility": 5, "aesthetics": 6, "onboarding": null, "mobile": null},
+      "C": {"hierarchy": 7, "consistency": 8, "clarity": 6, "navigation": 8, "efficiency": 5, "feedback": 5, "accessibility": 6, "aesthetics": 8, "onboarding": null, "mobile": null}
+    },
+    "reasons": {
+      "A": "Settings open straight on Appearance (A1). 'Text size' with Small/Normal/Large/Larger is the second row, and the whole UI visibly grows when Large is picked (A2). A clear segmented control with plain wording.",
+      "B": "Settings open on General with version, login and licence (B1). Font size is the last row of Appearance, cut off at the dialog's bottom (B2), and is a bare slider that jumped from 16 to 23 for 'two steps'. The modal and tiny text make the change hard to see.",
+      "C": "A polished, well-labelled dialog with a breadcrumb, but the setting needs Appearance, a scroll past themes to Typography, and a 12–20 px dropdown (C3). After choosing 18 px (C4) the list scrolled, so the changed row is out of view and the result cannot be confirmed in place."
+    },
+    "best": "A",
+    "worst_problems": [
+      {"app": "C", "screen": "settings-C-04.png", "problem": "After picking 18 px the Typography row is scrolled off-screen, so the user cannot see the new value.", "fix": "Keep the edited row in view after the dropdown closes, and move text size near the top of Appearance."},
+      {"app": "B", "screen": "settings-B-02.png", "problem": "Font size is the last Appearance item, half cut off by the modal's edge, and is a numeric slider with no named steps.", "fix": "Open settings on Appearance when invoked for display, place font size near the top, and offer named sizes or a +/- stepper with a preview."},
+      {"app": "B", "screen": "settings-B-01.png", "problem": "Ctrl+, opens General (version, account, licence), unrelated to most display tasks.", "fix": "Remember the last section or open the most-used one."}
+    ]
+  },
+  {
+    "scenario": "palette",
+    "scores": {
+      "A": {"hierarchy": 8, "consistency": 8, "clarity": 9, "navigation": 8, "efficiency": 10, "feedback": 9, "accessibility": 7, "aesthetics": 8, "onboarding": null, "mobile": null},
+      "B": {"hierarchy": 5, "consistency": 7, "clarity": 4, "navigation": 7, "efficiency": 6, "feedback": 6, "accessibility": 6, "aesthetics": 5, "onboarding": null, "mobile": null},
+      "C": {"hierarchy": 8, "consistency": 8, "clarity": 8, "navigation": 7, "efficiency": 9, "feedback": 7, "accessibility": 5, "aesthetics": 8, "onboarding": null, "mobile": null}
+    },
+    "reasons": {
+      "A": "The palette (A1) is grouped (Go to, Create, Appearance) with shortcuts. Typing 'new page Ideas' turns into one action, 'New page \"Ideas\" — Create it and start writing' (A2). Enter opens the named page with the caret ready, an 'editing' marker and an empty-state hint (A3).",
+      "B": "The palette (B1) is a flat alphabetical list of every command (Add alias, Add cursor above…), no grouping. 'new note' creates 'Untitled' (B3), so the title has to be typed in a second pass. Five steps in all.",
+      "C": "A grouped palette with shortcuts (C1/C2), and Enter creates a thread with an inviting composer (C3). The backdrop dims the app almost to black, small grey text is faint, the sidebar still says 'No threads yet', and a floating card sits at top right."
+    },
+    "best": "A",
+    "worst_problems": [
+      {"app": "B", "screen": "palette-B-01.png", "problem": "The empty palette lists all commands alphabetically, so the useful ones are buried under 'Add cursor above', 'Bookmarks: …'.", "fix": "Show recent and common commands grouped by category first, and accept an argument ('new note Ideas') to name the note in one go."},
+      {"app": "C", "screen": "palette-C-03.png", "problem": "After creating the thread the sidebar reads 'No threads yet', so there is no sign of where the new thread lives.", "fix": "Show the draft thread in the sidebar, selected, as soon as it is created."}
+    ]
+  },
+  {
+    "scenario": "agent-diff",
+    "scores": {
+      "A": {"hierarchy": 8, "consistency": 8, "clarity": 9, "navigation": 8, "efficiency": 10, "feedback": 9, "accessibility": 7, "aesthetics": 8, "onboarding": null, "mobile": null},
+      "B": {"hierarchy": 7, "consistency": 7, "clarity": 6, "navigation": 7, "efficiency": 6, "feedback": 7, "accessibility": 6, "aesthetics": 7, "onboarding": null, "mobile": null}
+    },
+    "reasons": {
+      "A": "No steps needed: the Changes panel already shows the single file's hunk, with the added line in green and the next actions beside it (Stage, Revert, Commit…, Revert this turn, Restore before Turn 1). The badge 'Changes 1' and the turn summary line tie the diff to the turn. The diff text is small.",
+      "B": "The diff takes two clicks. First a floating summary card (B1), then a panel whose only file row is collapsed, leaving an almost empty pane (B2). Expanded (B3), the panel squeezes the conversation and offers no stage or commit action beside the hunk."
+    },
+    "best": "A",
+    "worst_problems": [
+      {"app": "B", "screen": "agent-diff-B-02.png", "problem": "With a single changed file, the diff panel still opens with that file collapsed, an extra click onto a nearly empty pane.", "fix": "Expand the file automatically when the turn changed one file (or only a few)."},
+      {"app": "B", "screen": "agent-diff-B-01.png", "problem": "The changes summary is a floating card over the chat ('Changes Uncommitted +1 -0'), not a discoverable panel.", "fix": "Show the diff panel by default after a turn that edited files, or make the summary an obvious 'Review changes' button."}
+    ]
+  },
+  {
+    "scenario": "keyboard",
+    "scores": {
+      "A": {"hierarchy": 6, "consistency": 7, "clarity": 5, "navigation": 6, "efficiency": 6, "feedback": 5, "accessibility": 4, "aesthetics": 5, "onboarding": null, "mobile": null},
+      "B": {"hierarchy": 8, "consistency": 8, "clarity": 7, "navigation": 9, "efficiency": 8, "feedback": 9, "accessibility": 8, "aesthetics": 8, "onboarding": null, "mobile": null}
+    },
+    "reasons": {
+      "A": "It works by keyboard, but the Tab focus ring (A1) is a faint grey box around the forward arrow, almost invisible. Reaching today's journal needs the palette ('daily'), the list needs a typed '- ', and the finished link shows as raw '[[Groceries]]' (A5). After following it (A6) nothing says where one came from.",
+      "B": "The focus ring (B1) is a bright circle with a 'Calendar' tooltip. Ctrl+J goes straight to today's journal with the caret ready, and a 'Renamed to \"Groceries\"' toast confirms the title (B3). The followed page (B6) shows 'From Friday, December 4, 2026' and the new linked reference. The link is raw '[[Groceries]]' only while its block is edited."
+    },
+    "best": "B",
+    "worst_problems": [
+      {"app": "A", "screen": "keyboard-A-01.png", "problem": "The keyboard focus indicator after Tab is a thin, low-contrast grey outline that is hard to spot.", "fix": "Use a 2px accent-coloured focus ring with at least 3:1 contrast against the background."},
+      {"app": "A", "screen": "keyboard-A-05.png", "problem": "The new link is shown as raw '[[Groceries]]' markup in the journal.", "fix": "Render the link as a link once the caret leaves it (live preview), showing brackets only while editing."},
+      {"app": "A", "screen": "keyboard-A-06.png", "problem": "After following the link there is no cue of where the user came from, and no backlink is shown.", "fix": "Add a 'from <page>' back link or breadcrumb, and show linked references under the note."}
+    ]
+  }
+]
