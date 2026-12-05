@@ -608,8 +608,8 @@ where it applies selected, error (Crimson text + icon under the field), empty.
   accessible name), **Settings** (selected while Settings shows: `bgSelected`, ink, 600). A place, a
   notebook, a page or Settings closes the drawer; Theme and a sync leave it open. Agenci's drawer
   (Code mode) keeps the rail beside its threads for now: the threads' list (`CodeSidebar`) has no
-  places of its own yet. Behind it the **drawer scrim** (`scrimDrawer`: the night's scrim ink at 82 %,
-  paper's ink at 56 %), deeper than the sheets' (`scrim`, 62 % / 40 %) and the palette's: the page
+  places of its own yet. Behind it the **drawer scrim** (`scrimDrawer`: the night's scrim ink at 90 %,
+  paper's ink at 62 % — the page's text under about 1.5:1), deeper than the sheets' (`scrim`, 62 % / 40 %) and the palette's: the page
   beside the drawer is not context to read (round 7, `phone`: "the drawer opens over content that
   still peeks through").
 - **Tabs:** 36 px, the active tab Ground-coloured joined to the sheet, the others Layer 1 with ink

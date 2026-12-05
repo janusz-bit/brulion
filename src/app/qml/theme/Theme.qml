@@ -165,8 +165,8 @@ QtObject {
     readonly property color scrim: theme._pick("scrim", theme._scrimBase)
     /// Behind the phone's drawer: deeper than the sheets' scrim — the page beside the drawer is not
     /// context to read (UX benchmark round 7, `phone`: "the drawer opens over content that still
-    /// peeks through"): dark 82 %, light ink at 56 %.
-    readonly property color scrimDrawer: dark ? theme._scrimDarkBase.alpha(0.82) : theme.ink.alpha(0.56)
+    /// peeks through"; at 82 % its text still read about 2:1): dark 90 %, light ink at 62 %.
+    readonly property color scrimDrawer: dark ? theme._scrimDarkBase.alpha(0.9) : theme.ink.alpha(0.62)
     /// Behind centred modal panels (the floating command palette and quick switcher, a centred
     /// BDialog): the page recedes but stays readable as context — light: a wash of the page tinted
     /// toward ink at 54 % (page text about 3:1 instead of 7:1, the panel's lighter fill stands out);
