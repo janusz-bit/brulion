@@ -137,9 +137,14 @@ dirty="$(git -C "$repo" status --porcelain 2>/dev/null | grep -qv '^??' && echo 
 const [out, rev, dirty, t3, obsidian, chrome] = process.argv.slice(1);
 const fs = require("node:fs");
 const ver = (p, re) => { const m = (p || "").match(re); return m ? m[1] : null; };
+// (A partial run — `--apps brulion --only …`, a re-run before judging — keeps the versions of the
+// apps it did not start: round 6 lost them once.)
+let old = {};
+try { old = JSON.parse(fs.readFileSync(out + "/manifest.json", "utf8")); } catch {}
 fs.writeFileSync(out + "/manifest.json", JSON.stringify({
   date: new Date().toISOString(), brulion: { rev, dirty: dirty === "true" },
-  obsidian: ver(obsidian, /obsidian-([\d.]+)/), t3code: ver(t3, /t3code-([\d.]+)/), chrome: ver(chrome, /headless_shell-(\d+)/),
+  obsidian: ver(obsidian, /obsidian-([\d.]+)/) ?? old.obsidian ?? null, t3code: ver(t3, /t3code-([\d.]+)/) ?? old.t3code ?? null,
+  chrome: ver(chrome, /headless_shell-(\d+)/) ?? old.chrome ?? null,
   content: fs.readFileSync(out + "/work/content.sha256", "utf8").split("\n").filter(Boolean).length + " files",
 }, null, 2) + "\n");' "$out" "$rev" "$dirty" "${t3:-}" "${obsidian:-}" "${chrome:-}"
 

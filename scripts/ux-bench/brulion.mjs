@@ -242,6 +242,10 @@ S['link-backlinks'] = (sc) => withApp(sc, {}, async (app, rec) => {
   u.shot('after-click');
   if (app.state().currentRoute?.path !== 'Recipes.md') throw new Error('the link did not open Recipes');
   u.key('Ctrl+\\'); // the side panel: outline, links, …
+  // The pointer off the panel before the shot (not counted): step 1's click at the end of "Quick
+  // notes…" rests where the Context panel opens, over its last backlink, whose hover fill a judge
+  // read as a stray selection (round 6; the same in round 5).
+  park(app);
   u.shot('backlinks');
 });
 
