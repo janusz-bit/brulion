@@ -34936,6 +34936,26 @@ Klicken zum sofortigen Synchronisieren · Rechtsklick für die Synchronisierungs
 <context>
     <name>TerminalPanel</name>
     <message>
+        <location filename="../src/app/qml/terminal/TerminalPanel.qml" line="295"/>
+        <source>New</source>
+        <translation>Neu</translation>
+    </message>
+    <message>
+        <location filename="../src/app/qml/terminal/TerminalPanel.qml" line="331"/>
+        <source>Maximize</source>
+        <translation>Maximieren</translation>
+    </message>
+    <message>
+        <location filename="../src/app/qml/terminal/TerminalPanel.qml" line="331"/>
+        <source>Restore</source>
+        <translation>Wiederherstellen</translation>
+    </message>
+    <message>
+        <location filename="../src/app/qml/terminal/TerminalPanel.qml" line="341"/>
+        <source>Find</source>
+        <translation>Suchen</translation>
+    </message>
+    <message>
         <location filename="../src/app/qml/terminal/TerminalPanel.qml" line="266"/>
         <source>Terminals</source>
         <translation>Terminals</translation>

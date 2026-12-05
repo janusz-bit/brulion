@@ -485,9 +485,150 @@ ChatMessageModel::LiveTail ChatMessageModel::splitLiveTail(const QString &tail)
     return out;
 }
 
+namespace {
+
+/// `line` is only block markers — quotes, list bullets or numbers, a task's box (whole or begun)
+/// — or a heading's hashes with nothing after them: drawn, it is an empty shape.
+bool bareMarkers(QStringView line)
+{
+    qsizetype i = 0;
+    const auto spaces = [&] {
+        while (i < line.size() && (line.at(i) == u' ' || line.at(i) == u'\t'))
+            ++i;
+    };
+    const auto endsHere = [&](qsizetype at) {
+        return at >= line.size() || line.at(at) == u' ' || line.at(at) == u'\t';
+    };
+    spaces();
+    if (i < line.size() && line.at(i) == u'#') {
+        qsizetype run = 0;
+        while (i + run < line.size() && line.at(i + run) == u'#')
+            ++run;
+        return run <= 6 && line.sliced(i + run).trimmed().isEmpty();
+    }
+    bool any = false;
+    while (i < line.size()) {
+        const QChar c = line.at(i);
+        if (c == u'>') {
+            ++i;
+        } else if ((c == u'-' || c == u'*' || c == u'+') && endsHere(i + 1)) {
+            ++i;
+        } else if (c.isDigit()) {
+            qsizetype d = i;
+            while (d < line.size() && d - i < 9 && line.at(d).isDigit())
+                ++d;
+            if (d >= line.size() || (line.at(d) != u'.' && line.at(d) != u')') || !endsHere(d + 1))
+                return false;
+            i = d + 1;
+        } else if (c == u'[' && any) {
+            // A task's box, whole or begun: "[", "[ ", "[x", "[ ]".
+            qsizetype b = i + 1;
+            if (b < line.size() && (line.at(b) == u' ' || line.at(b) == u'x' || line.at(b) == u'X'))
+                ++b;
+            if (b < line.size() && line.at(b) == u']')
+                ++b;
+            if (!endsHere(b))
+                return false;
+            i = b;
+        } else {
+            return false;
+        }
+        any = true;
+        spaces();
+    }
+    return any;
+}
+
+/// `line` (a table's row) is its delimiter row: pipes, dashes, colons and spaces, a dash in it.
+bool delimiterRow(QStringView line)
+{
+    bool dash = false;
+    for (const QChar c : line) {
+        if (c == u'-')
+            dash = true;
+        else if (c != u'|' && c != u':' && c != u' ' && c != u'\t')
+            return false;
+    }
+    return dash;
+}
+
+/// A line of a table: up to three spaces, then a pipe.
+bool tableLine(QStringView line)
+{
+    qsizetype i = 0;
+    while (i < line.size() && i < 4 && line.at(i) == u' ')
+        ++i;
+    return i < 4 && i < line.size() && line.at(i) == u'|';
+}
+
+/// shownTail()'s rules for text outside a code block.
+QString holdBackLines(const QString &text)
+{
+    const bool ended = text.endsWith(u'\n');
+    const QString body = ended ? text.chopped(1) : text;
+    const qsizetype lastStart = body.lastIndexOf(u'\n') + 1;
+    const auto cutAt = [&](qsizetype at) {
+        QString kept = text.left(at);
+        while (!kept.isEmpty() && kept.back().isSpace())
+            kept.chop(1);
+        return kept;
+    };
+    // The trailing run of table lines: whole once its first row ended (a header alone reads as a
+    // table with nothing in it), its last row once that row has ended.
+    QList<qsizetype> starts{0}; // each line's start in `body`
+    for (qsizetype at = body.indexOf(u'\n'); at >= 0; at = body.indexOf(u'\n', at + 1))
+        starts.append(at + 1);
+    const auto lineAt = [&](qsizetype n) {
+        const qsizetype end = n + 1 < starts.size() ? starts.at(n + 1) - 1 : body.size();
+        return QStringView(body).sliced(starts.at(n), end - starts.at(n));
+    };
+    qsizetype first = starts.size(); // the run's first line
+    while (first > 0 && tableLine(lineAt(first - 1)))
+        --first;
+    const qsizetype rows = starts.size() - first;
+    if (rows > 0) {
+        const bool formed = rows >= 3 && delimiterRow(lineAt(first + 1)) && (rows > 3 || ended);
+        if (!formed)
+            return cutAt(starts.at(first));
+        if (!ended && rows > 2)
+            return cutAt(lastStart);
+        return text;
+    }
+    if (ended)
+        return text;
+    const QStringView last = QStringView(body).sliced(lastStart);
+    // A fence's first backticks or tildes ("`", "``"): inline code's, or a block of code's.
+    const QStringView trimmed = last.trimmed();
+    const bool fenceBegun = !trimmed.isEmpty() && trimmed.size() <= 2 && (trimmed.count(u'`') == trimmed.size() || trimmed.count(u'~') == trimmed.size());
+    if (bareMarkers(last) || fenceBegun)
+        return cutAt(lastStart);
+    return text;
+}
+
+} // namespace
+
+QString ChatMessageModel::shownTail(const QString &tail)
+{
+    const LiveTail t = splitLiveTail(tail);
+    QString shown;
+    if (!t.found)
+        shown = holdBackLines(tail);
+    else if (!t.closed)
+        // (A block of code opened with no line of code yet: drawn, an empty box.)
+        shown = t.code.isEmpty() ? holdBackLines(tail.left(tail.size() - t.source.size())) : tail;
+    else
+        shown = tail.left(tail.size() - t.after.size()) + holdBackLines(t.after);
+    // (Something held back: the blank before it too.)
+    if (shown.size() < tail.size()) {
+        while (!shown.isEmpty() && shown.back().isSpace())
+            shown.chop(1);
+    }
+    return shown;
+}
+
 QVariantMap ChatMessageModel::liveTail(const QString &markdown) const
 {
-    const LiveTail t = splitLiveTail(markdown);
+    const LiveTail t = splitLiveTail(shownTail(markdown));
     QVariantMap code;
     if (t.found)
         code = segment(u"code"_s, QString(), t.code, t.source, {}, t.lang);

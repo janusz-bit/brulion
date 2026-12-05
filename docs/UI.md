@@ -1700,7 +1700,8 @@ fill, were too faint, UX benchmark rounds 2 and 3); "⋯"
   toggles are **labelled** (CodeView's `BarToggle`: "Changes" with the uncommitted files' count
   `codeBarToggleCount`, its tooltip and accessible name naming it — `countName`, "1 uncommitted
   file": round 6, "'Changes 1' next to 'No changes in this turn'" —, "Terminal"; the tooltip with
-  the key; on: `codeBarToggleFill` the accent's tint with a coral edge, ≥ 3:1 — round 5) and "Open
+  the key; on: `codeBarToggleFill` the accent's tint and the icon in coral (`codeBarToggleIcon`),
+  ≥ 3:1 — round 5 —, no coral edge — round 7: "outlined in red like an error state") and "Open
   in…" moves into the thread's menu (`codeThreadMenuButton`, UX benchmark round 4: eight unlabelled
   icons competed with the breadcrumb), its icon a speech bubble with dots, not a second "⋯" beside
   the top bar's More (round 6). The terminal open on a short window (less than `foldBelow`, 640 px,
@@ -1717,7 +1718,12 @@ fill, were too faint, UX benchmark rounds 2 and 3); "⋯"
   thread's turn runs; UX benchmark round 5, the diff beside the stream made "three columns of small
   text"), the toggle counting the files meanwhile; the toggle (Ctrl+D) or a tab asked for shows
   it anyway (`changesAsked`), and once shown it stays while the threads are switched (a new thread
-  starts calm again). Closed, the toggle carries the number of changed files (`codeChangesBadge`). **The branch picker** (`CodeBranchPicker`,
+  starts calm again) — but a thread whose latest turn changed no file folds it to its toggle even
+  with uncommitted files from before (`turnQuiet`, set when the turn's changes are read and kept
+  while they load, so a switch of threads changes it once; on the Changes tab and the turn's source
+  only; UX benchmark round 7, `agent-switch`: "a third of the width just to say 'No changes in this
+  turn' on a question-only thread"); the toggle or a tab shows it there anyway
+  (`changesAskedHere`, until the thread changes). Closed, the toggle carries the number of changed files (`codeChangesBadge`). **The branch picker** (`CodeBranchPicker`,
   `codeBranchPicker`, a BPalette; Ctrl+Shift+G): the folder's branches with their badges in the rows'
   subtitles (current, default, remote, the worktree that has one, ↑ ahead ↓ behind), searched; typed text
   offers "Create branch “x”" for a new valid name and "Check out pull request #123" for `#123`, `123` or
@@ -2226,8 +2232,9 @@ conversation (docs/EXTENSIONS.md "Chat partners"), or an AI agent of the user's 
   device …" with that one).
 * **While the AI answers** (the conversation's `ChatTurn`, `Workspace.chats.turn(path)`, runs): the
   answer as the model writes it, as PocketPal shows it — a card like the AI's messages (`chatLive`):
-  first what the model thinks, **collapsed** to one line (cut at its end) in small grey italics
-  (`chatThoughtsToggle`, `chatThoughts`, `ChatTurn.thoughts`; "Thinking…" while no words came,
+  first what the model thinks, **collapsed** to one line (cut at its end), upright in ink muted a
+  step over Label size (`textMargin`, as the turn's other meta; round 7: "the 'Thoughts' line small
+  grey") (`chatThoughtsToggle`, `chatThoughts`, `ChatTurn.thoughts`; "Thinking…" while no words came,
   "Thoughts" after) — a tap opens all of them (`chatThoughtsAll`, `ChatTurn.allThoughts`): plain
   text, the model's own words (a model that shows its thinking — the one on the device, a server's
   `reasoning_content`, Claude's summarised thinking: docs/EXTENSIONS.md "AI") —, then its words
@@ -2243,7 +2250,13 @@ conversation (docs/EXTENSIONS.md "Chat partners"), or an AI agent of the user's 
   be from its opening fence on (`ChatMessageModel.liveTail()`, `splitLiveTail()`: the text before
   it `chatPartialTail`, the block `chatPartialCode` — a ChatSegment —, the text after a closed one
   `chatPartialTailAfter`; a last line that may become the closing fence is held back, so the code
-  shown only grows): **CodeHighlighter** (`src/app/codefiles/codehighlighter.h`, a QSyntaxHighlighter
+  shown only grows). Nothing in the block being written is drawn as an empty shape
+  (`ChatMessageModel::shownTail()`, UX benchmark round 7: "a dangling empty bullet appears while
+  streaming"): an unfinished last line that is only a list, task or quote marker ("- ", "2.",
+  "- [ ]", ">"), a heading's lone "#", a fence's first backticks, a block of code opened with no
+  line of code yet, a table row still being written and a table until its first row has ended (before
+  its delimiter row the header reads as a paragraph of pipes, after it as an empty table) wait until their first characters arrive.
+  **CodeHighlighter** (`src/app/codefiles/codehighlighter.h`, a QSyntaxHighlighter
   on the TextEdit's document) writes the code into the TextEdit itself, appending what is new, so
   only the last line and the new ones are lexed per chunk (core `codefiles::lexCodeLine()`, each line
   starting in the state the line before left — a string or comment open over lines), never the whole

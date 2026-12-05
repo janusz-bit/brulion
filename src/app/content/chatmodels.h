@@ -178,6 +178,14 @@ public:
         bool closed = false;
     };
     static LiveTail splitLiveTail(const QString &tail);
+    /// The part of the block being written that liveTail() shows (pure; a prefix of `tail`): an
+    /// unfinished last line that would draw an empty shape is held back until its first characters
+    /// arrive — a bare list, task or quote marker ("- ", "1.", "- [ ]", ">"), a lone heading's "#",
+    /// a fence's first backticks ("``"), a code fence opened with no line of code yet, a table row
+    /// still being written and a table until its first row has ended (before its delimiter row its
+    /// header reads as a paragraph of pipes, after it as an empty table). UX benchmark round 7: "a dangling empty bullet appears while
+    /// streaming" (every judge of agent-stream).
+    static QString shownTail(const QString &tail);
 
     /// A message's Markdown as the bubble shows it: its blocks as rich text, one paragraph each —
     /// indented by their depth, a list item after its bullet or number (a task's box from the

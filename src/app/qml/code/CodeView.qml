@@ -204,7 +204,35 @@ FocusScope {
     /// The right panel shown (wide windows): open (the user's, kept) and something in it or asked for
     /// — what a running turn changed once it ended.
     readonly property bool changesShown: root.changesOpen && (root.changesAsked || (!root.changesEmpty && !root.turnHolds))
-                                         && !root.changesFolded
+                                         && !root.changesFolded && !(root.turnQuiet && !root.changesAskedHere)
+    /// The thread's latest turn changed no file (its changes read; not while a turn runs): the panel,
+    /// on its Changes tab, would only say "No changes in this turn" — it folds to its toggle, whose
+    /// count still names the uncommitted files from before (UX benchmark round 7, `agent-switch`: "a
+    /// third of the width just to say 'No changes in this turn' on a question-only thread"). Set when
+    /// the turn's changes are read, kept while they load (a switch of threads changes it once).
+    property bool turnQuiet: false
+    /// The toggle (or a tab of the panel) asked for the panel on this thread: shown even when quiet.
+    property bool changesAskedHere: false
+    function updateTurnQuiet(): void {
+        const git = changes.git
+        if (!changes.turnMode) {
+            root.turnQuiet = false
+        } else if (git.compareLoaded) {
+            root.turnQuiet = root.rightTab === "changes" && changes.latestTurn && !changes.turnRunning
+                             && git.compareError === "" && git.compareChanges.length === 0
+        }
+    }
+    Connections {
+        target: changes.git
+        function onCompareChanged(): void { root.updateTurnQuiet() }
+    }
+    Connections {
+        target: changes
+        function onTurnModeChanged(): void { root.updateTurnQuiet() }
+        function onLatestTurnChanged(): void { root.updateTurnQuiet() }
+        function onTurnRunningChanged(): void { root.updateTurnQuiet() }
+    }
+    onRightTabChanged: root.updateTurnQuiet()
     /// The terminal open on a short window (less than `foldBelow` px over it for the thread): the
     /// Changes panel folds to its toggle, so the thread keeps the room (UX benchmark round 6,
     /// `agent-terminal`: "three panes plus the terminal", the answer cut under the bar). The toggle
@@ -235,6 +263,7 @@ FocusScope {
                 root.setChangesOpen(false)
         } else {
             root.changesAsked = true
+            root.changesAskedHere = true
             root.changesBesideTerminal = root.terminalFolds
             root.setChangesOpen(true)
         }
@@ -275,6 +304,7 @@ FocusScope {
             root.remoteChangesShown = true
         } else if (!root.changesShown) {
             root.changesAsked = true
+            root.changesAskedHere = true
             root.changesBesideTerminal = root.terminalFolds
             root.setChangesOpen(true)
         }
@@ -716,6 +746,7 @@ FocusScope {
     onPathChanged: {
         // (A new thread: calm again; another thread keeps the panel as it was — the layout stays.)
         root.changesAsked = root.path !== "" && root.changesShown
+        root.changesAskedHere = false
         root.refreshPlace()
         root.takeDrop()
     }
@@ -1567,11 +1598,10 @@ FocusScope {
         background: Rectangle {
             objectName: "codeBarToggleFill"
             radius: Theme.radius
-            // (On: the selected thread's marks — the accent's tint and a coral edge, ≥ 3:1 against
-            // the bar; UX benchmark round 5: the open Terminal marked by a 1.18:1 pill only.)
+            // (On: the accent's tint and the icon in coral — the ≥ 3:1 mark; UX benchmark round 5:
+            // the open Terminal marked by a 1.18:1 pill only. No coral edge: round 7 read the
+            // outlined pill "like an error state".)
             color: toggle.down ? Theme.bgPressed : toggle.checked ? Theme.accentBg : toggle.hovered ? Theme.bgHover : "transparent"
-            border.width: toggle.checked ? 1 : 0
-            border.color: Theme.accent
             Behavior on color { ColorAnimation { duration: Theme.durationFast } }
             BFocusRing {
                 visible: toggle.visualFocus
@@ -1584,9 +1614,10 @@ FocusScope {
                 anchors.centerIn: parent
                 spacing: Theme.space1 + 2
                 BIcon {
+                    objectName: "codeBarToggleIcon"
                     name: toggle.iconName
                     size: Theme.iconSizeSm
-                    color: toggle.checked || toggle.hovered ? Theme.fg : Theme.fgMuted
+                    color: toggle.checked ? Theme.accent : toggle.hovered ? Theme.fg : Theme.fgMuted
                 }
                 BText {
                     text: toggle.text

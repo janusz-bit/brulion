@@ -50,6 +50,9 @@ FocusScope {
     property bool canMaximize: false
     property bool maximized: false
     signal maximizeToggled()
+    /// The strip's tools with their names beside their icons (a wide panel, not on touch; UX benchmark
+    /// round 7, `agent-terminal`: "split/layout icons small and unlabelled").
+    readonly property bool labelledTools: !Theme.touchUi && root.width >= 720
     readonly property TerminalGroup group: root.thread !== null ? root.thread.current : null
     readonly property int count: root.thread !== null ? root.thread.count : 0
     readonly property int currentIndex: root.thread !== null ? root.thread.currentIndex : -1
@@ -284,31 +287,32 @@ FocusScope {
                     }
                 }
 
-                BIconButton {
+                TerminalTool {
                     objectName: "terminalNew"
                     Layout.alignment: Qt.AlignVCenter
                     iconName: "plus"
-                    size: "normal"
                     label: qsTr("New terminal")
+                    shortText: qsTr("New")
+                    labelled: root.labelledTools
                     shortcut: ShortcutMap.sequences["terminal.new"] || ""
                     onClicked: root.newTerminal()
                 }
-                BIconButton {
+                TerminalTool {
                     objectName: "terminalSplitRight"
                     Layout.alignment: Qt.AlignVCenter
                     iconName: "columns-2"
-                    size: "normal"
                     label: qsTr("Split right")
+                    labelled: root.labelledTools
                     shortcut: ShortcutMap.sequences["terminal.splitRight"] || ""
                     enabled: root.group === null || root.group.canSplit
                     onClicked: root.split(Qt.Horizontal)
                 }
-                BIconButton {
+                TerminalTool {
                     objectName: "terminalSplitDown"
                     Layout.alignment: Qt.AlignVCenter
                     iconName: "rows-2"
-                    size: "normal"
                     label: qsTr("Split down")
+                    labelled: root.labelledTools
                     shortcut: ShortcutMap.sequences["terminal.splitDown"] || ""
                     enabled: root.group === null || root.group.canSplit
                     onClicked: root.split(Qt.Vertical)
@@ -318,22 +322,24 @@ FocusScope {
                     Layout.fillWidth: true
                 }
 
-                BIconButton {
+                TerminalTool {
                     objectName: "terminalMaximize"
                     Layout.alignment: Qt.AlignVCenter
                     visible: root.canMaximize
                     iconName: root.maximized ? "minimize" : "maximize"
-                    size: "normal"
                     label: root.maximized ? qsTr("Restore the terminal's size") : qsTr("Maximize the terminal")
+                    shortText: root.maximized ? qsTr("Restore") : qsTr("Maximize")
+                    labelled: root.labelledTools
                     checked: root.maximized
                     onClicked: root.maximizeToggled()
                 }
-                BIconButton {
+                TerminalTool {
                     objectName: "terminalFindButton"
                     Layout.alignment: Qt.AlignVCenter
                     iconName: "search"
-                    size: "normal"
                     label: qsTr("Find in terminal")
+                    shortText: qsTr("Find")
+                    labelled: root.labelledTools
                     shortcut: "Ctrl+Shift+F"
                     checked: findBar.open
                     enabled: root.group !== null

@@ -2719,6 +2719,9 @@ FocusScope {
                                                 variant: "caption"
                                                 color: Theme.fgMuted
                                                 font.weight: Font.DemiBold
+                                                // (A step over Label size, as the turn's other meta —
+                                                // UX benchmark round 7: "the 'Thoughts' line small grey".)
+                                                font.pixelSize: Theme.textMargin
                                             }
                                             BText {
                                                 id: thoughtsLine
@@ -2732,6 +2735,7 @@ FocusScope {
                                                 // (Upright fgMuted at textSm — DESIGN.md "The State Label
                                                 // Rule"; UX benchmark round 3: "small italic grey".)
                                                 variant: "caption"
+                                                font.pixelSize: Theme.textMargin
                                                 // (Cut at its end, as any line: round 4 read
                                                 // "…eps its units" as broken.)
                                                 elide: Text.ElideRight
@@ -3083,11 +3087,64 @@ FocusScope {
                         spacing: Theme.space3
                         BEmptyState {
                             Layout.alignment: Qt.AlignHCenter
-                            iconName: root.codeThread ? "code" : "sparkles"
-                            title: root.codeThread ? qsTr("What should the agent do?") : qsTr("Ask about your notes")
-                            description: root.codeThread
-                                         ? qsTr("It works in the project's folder; what it changes shows beside the thread, to review, commit or revert.")
-                                         : qsTr("The AI searches and reads the whole notebook, looks at its pictures and, with your yes, changes it. The conversation is kept as a page.")
+                            visible: !root.codeThread
+                            iconName: "sparkles"
+                            title: qsTr("Ask about your notes")
+                            description: qsTr("The AI searches and reads the whole notebook, looks at its pictures and, with your yes, changes it. The conversation is kept as a page.")
+                        }
+                        // A new thread of Agenci: its question at Thread start size, the explanation
+                        // at Transcript size (DESIGN.md "Hierarchy"; UX benchmark round 7: "the
+                        // heading and its explanation are small next to the large empty canvas").
+                        ColumnLayout {
+                            objectName: "codeThreadStart"
+                            visible: root.codeThread
+                            Layout.alignment: Qt.AlignHCenter
+                            Layout.maximumWidth: 600
+                            spacing: Theme.space3
+                            Accessible.role: Accessible.Grouping
+                            Accessible.name: startTitle.text
+                            Rectangle {
+                                Layout.alignment: Qt.AlignHCenter
+                                Layout.bottomMargin: Theme.space1
+                                implicitWidth: 56
+                                implicitHeight: 56
+                                radius: 28
+                                color: Theme.bgSunken
+                                border.width: 1
+                                border.color: Theme.borderSubtle
+                                BIcon {
+                                    anchors.centerIn: parent
+                                    name: "code"
+                                    size: 24
+                                    color: Theme.fgMuted
+                                }
+                            }
+                            Text {
+                                id: startTitle
+                                objectName: "codeThreadStartTitle"
+                                Layout.fillWidth: true
+                                textFormat: Text.PlainText
+                                horizontalAlignment: Text.AlignHCenter
+                                wrapMode: Text.Wrap
+                                text: qsTr("What should the agent do?")
+                                font.family: Theme.fontUi
+                                font.pixelSize: Theme.textXl + 4
+                                font.weight: Theme.weightSemiBold
+                                font.letterSpacing: -0.2
+                                color: Theme.fg
+                            }
+                            Text {
+                                Layout.fillWidth: true
+                                textFormat: Text.PlainText
+                                horizontalAlignment: Text.AlignHCenter
+                                wrapMode: Text.Wrap
+                                text: qsTr("It works in the project's folder; what it changes shows beside the thread, to review, commit or revert.")
+                                font.family: Theme.fontUi
+                                font.pixelSize: Theme.textMd
+                                lineHeightMode: Text.FixedHeight
+                                lineHeight: Theme.lineHeightPx(font.pixelSize, Theme.lineHeight)
+                                color: Theme.fgMuted
+                            }
                         }
                         Flow {
                             objectName: "codeSuggestions"

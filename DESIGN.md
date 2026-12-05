@@ -369,6 +369,10 @@ for what you measure — three voices with three jobs, never mixed inside one ro
   answer being written — work the agent reports, not what the user wrote (UX round 1: the judges
   read a serif answer beside the sans interface as a mix of voices); its `#`/`##` headings a step
   larger (Inter 600), code in mono.
+- **Thread start** (Inter 600, 24 px / 25 px, −0.2 px): a new thread's question in Agenci ("What
+  should the agent do?"), its explanation under it at Transcript size in ink muted, at most 600 px
+  wide (UX benchmark round 7, `agent-start`: "the heading and its explanation are small next to the
+  large empty canvas"; T3 Code's question is as large).
 - **Title** (Inter 600, 17 px / 18 px, 1.25): view titles in the app bar, dialog titles.
 - **Body** (Inter 400, 14 px / 15 px, 1.5): rows, menus, settings, fields, buttons (500).
 - **Label** (Inter 500, 12 px / 13 px): section labels in sentence case ("Strony", "Agenci"), chips,
@@ -644,9 +648,10 @@ where it applies selected, error (Crimson text + icon under the field), empty.
   keys that answer it).
 - **Thread bar** (Agenci, the top bar's title row on a wide window): the breadcrumb, then **two
   labelled toggles** — "Changes" with the count of uncommitted files as a neutral pill, "Terminal"
-  — (an icon in ink muted and the word at Label size, Medium; on: the selected thread's marks — the
-  accent's tint (`accentBg`) and a 1-px coral edge (`accent`, ≥ 3:1 against the bar; round 5: a
-  `bgSelected` pill measured 1.18:1) —, ink, 600; the tooltip with its key), the project's scripts
+  — (an icon in ink muted and the word at Label size, Medium; on: the accent's tint (`accentBg`)
+  and the icon in coral (`accent`, the ≥ 3:1 mark against the bar; round 5: a `bgSelected` pill
+  measured 1.18:1), the word in ink, 600 — no coral edge: round 7 read the outlined pill "like an
+  error state"; the tooltip with its key), the project's scripts
   when it has some, and the thread's menu — a speech bubble with dots (`message-square-more`), not a second "⋯"
   beside the top bar's More (round 6: "two identical '…' overflow buttons") —: Open in <editor>
   (Ctrl+O), Open in…, then the thread's own actions. The Changes toggle's tooltip and accessible name
@@ -655,10 +660,23 @@ where it applies selected, error (Crimson text + icon under the field), empty.
   breadcrumb"). The thread's name takes the room left (no cap; cut at its end, the whole name in its
   tooltip), and beside this bar the top bar's search field is an icon with the same key (round 5:
   "the thread title is cut" while the field took 340 px). Phones keep icon toggles.
-- **Changes panel, a turn that changed nothing:** "No changes in this turn", and under it the
-  working tree's files from before named too — "The files are as they were before the turn · 1
-  uncommitted file from before it." — with a ghost "Show uncommitted" (the panel's source switched)
-  (round 6: the bar's "Changes 1" read as contradicting the panel).
+- **Changes panel, a turn that changed nothing:** a thread whose latest turn changed no file (a
+  question) **folds the panel to its toggle** — the thread takes the room, the toggle's count still
+  names the uncommitted files from before (round 7, `agent-switch`: "a third of the width just to
+  say 'No changes in this turn' on a question-only thread"); the toggle (Ctrl+D) shows it on that
+  thread anyway, and a panel on its Files or Search tab, or showing another source than the turn,
+  stays. Shown, it says "No changes in this turn", and under it the working tree's files from
+  before named too — "The files are as they were before the turn · 1 uncommitted file from before
+  it." — with a ghost "Show uncommitted" (the panel's source switched) (round 6: the bar's
+  "Changes 1" read as contradicting the panel).
+- **Terminal strip** (the terminal panel's tabs and tools): on a panel 720 px wide or more (not on
+  touch) each tool is its 16-px icon **and its name** at Label size, Medium, ink muted — "New",
+  "Split right", "Split down", "Maximize", "Find" — 28 px high, its tooltip the full name with its
+  key, the name its accessible name; narrower, the icons alone (round 7, `agent-terminal`: "the tab
+  strip's split/layout icons small and unlabelled"). On (the find bar open, maximized): the
+  accent's tint and the icon in coral, as the thread bar's toggles.
+- **Diff gutter:** the line numbers at the code's size (13 px desktop) in ink muted, not faint 12 px
+  (round 7: "the diff's line numbers small and dim next to the chat text").
 - **The terminal on a short window** (less than 640 px over it for the thread): the Changes panel
   folds to its toggle, the thread keeps the room; the toggle shows the panel beside the terminal
   anyway, until the terminal closes (round 6, `agent-terminal`: "three panes plus the terminal").

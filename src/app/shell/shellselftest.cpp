@@ -9417,6 +9417,86 @@ QQuickItem *codeViewOf(QQuickItem *item)
     return item;
 }
 
+#if QT_CONFIG(process)
+/// A checkpoint `ref` of `folder`'s working tree as it is (a commit of it on HEAD, through an index
+/// of its own): a turn ending there changed nothing.
+bool worktreeCheckpoint(const QString &folder, const QString &ref)
+{
+    const QString index = folder + u"/.git/selftest-index"_s;
+    QProcessEnvironment env = QProcessEnvironment::systemEnvironment();
+    env.insert(u"GIT_INDEX_FILE"_s, index);
+    QProcess add;
+    add.setProcessEnvironment(env);
+    add.start(u"git"_s, {u"-C"_s, folder, u"add"_s, u"-A"_s});
+    add.waitForFinished();
+    QProcess tree;
+    tree.setProcessEnvironment(env);
+    tree.start(u"git"_s, {u"-C"_s, folder, u"write-tree"_s});
+    tree.waitForFinished();
+    const QString treeId = QString::fromUtf8(tree.readAllStandardOutput()).trimmed();
+    QProcess commit;
+    commit.start(u"git"_s, {u"-C"_s, folder, u"-c"_s, u"user.name=Selftest"_s, u"-c"_s, u"user.email=s@t"_s,
+                            u"commit-tree"_s, treeId, u"-p"_s, u"HEAD"_s, u"-m"_s, u"turn"_s});
+    commit.waitForFinished();
+    const QString commitId = QString::fromUtf8(commit.readAllStandardOutput()).trimmed();
+    QFile::remove(index);
+    return !commitId.isEmpty() && QProcess::execute(u"git"_s, {u"-C"_s, folder, u"update-ref"_s, ref, commitId}) == 0;
+}
+
+/// A thread whose latest turn changed nothing (a question) folds the Changes panel to its toggle —
+/// the toggle off, its count still naming the uncommitted file from before —, and the toggle shows
+/// the panel anyway, its "No changes in this turn" (UX benchmark round 7, `agent-switch`: "a third
+/// of the width just to say 'No changes in this turn' on a question-only thread"). The view's panel
+/// given a checkpoint of the working tree as it is (`folder` has one uncommitted file).
+void checkChangesFoldQuietTurn(QQuickWindow *window, const Check &check, const QString &folder)
+{
+    const auto named = [&](const QString &name) { return shownNamed(window->contentItem(), name); };
+    QQuickItem *view = codeViewOf(named(u"codeRightPanel"_s));
+    QQuickItem *panel = view ? named(u"codeChanges"_s) : nullptr;
+    check(view && panel, "the Changes panel is shown before the quiet turn");
+    const QString ref = u"refs/brulion/checkpoints/selftest-quiet"_s;
+    if (!view || !panel || !worktreeCheckpoint(folder, ref)) {
+        check(false, "a checkpoint for the quiet turn");
+        return;
+    }
+    // (The panel shown by itself, not asked for on this thread: as after a switch of threads.)
+    view->setProperty("changesAskedHere", false);
+    panel->setProperty("checkpoint", u"selftest-quiet"_s);
+    check(waitFor([&] { return panel->property("turnUnchanged").toBool() && view->property("turnQuiet").toBool(); }, 10000),
+          "the thread's latest turn changed nothing");
+    check(waitFor([&] { return named(u"codeRightPanel"_s) == nullptr; }), "… the Changes panel folds to its toggle");
+    // (The labelled toggle in the new look; the old look's icon toggle: its action.)
+    QQuickItem *toggle = named(u"codeChangesToggle"_s);
+    if (toggle) {
+        // (The labelled toggle's count pill; the old look's icon toggle: its badge.)
+        const bool off = waitFor([&] {
+            const QVariant count = toggle->property("count");
+            return !toggle->property("checked").toBool()
+                   && (count.isValid() ? count.toInt() > 0 : named(u"codeChangesBadge"_s) != nullptr);
+        });
+        if (!off)
+            std::fprintf(stderr, "selftest: the folded panel's toggle: checked %d, count %d\n",
+                         int(toggle->property("checked").toBool()), toggle->property("count").toInt());
+        check(off, "… the toggle off, counting the uncommitted file from before");
+        QPointF at;
+        if (steadyItem(window, [&] { return named(u"codeChangesToggle"_s); }, &at)) {
+            mouseClick(window, at);
+        } else {
+            check(false, "the Changes toggle stays put");
+        }
+    } else {
+        uidriver::callQml(view, "toggleChanges");
+    }
+    check(waitFor([&] { return named(u"codeRightPanel"_s) != nullptr && named(u"gitNoChanges"_s) != nullptr; }),
+          "the toggle shows it anyway: “No changes in this turn”");
+    check(!toggle || toggle->property("checked").toBool(), "… the toggle on");
+    panel->setProperty("checkpoint", QString());
+    check(waitFor([&] { return !view->property("turnQuiet").toBool() && named(u"codeRightPanel"_s) != nullptr; }),
+          "no turn: the panel as it was");
+    QProcess::execute(u"git"_s, {u"-C"_s, folder, u"update-ref"_s, u"-d"_s, ref});
+}
+#endif
+
 /// A change made while the thread's turn runs waits for the turn's end to open the Changes panel by
 /// itself (UX benchmark round 5, `agent-stream`: the diff beside the stream narrowed it to "three
 /// columns of small text"); a panel the user asked for stays. (A turn of an agent is no part of the
@@ -9499,6 +9579,15 @@ void checkChangesPanelOneFile(QQuickWindow *window, const Check &check, const QS
                   return need > 0 && need < 1e8 && body && body->height() > 0 && body->height() <= need + 1;
               }),
               "a short diff: the body as tall as it, the footer's actions right under it");
+        // The line numbers at the code's size in ink muted (UX benchmark round 7: "small and dim").
+        if (QObject *theme = qmlEngine(window->contentItem())->singletonInstance<QObject *>("Brulion", "Theme")) {
+            QQuickItem *number = nullptr;
+            waitFor([&] { return (number = shownNamed(panel, u"gitDiffLineNo"_s)) != nullptr; });
+            const QFont font = number ? number->property("font").value<QFont>() : QFont();
+            check(number && font.pixelSize() >= theme->property("textSm").toInt() + (theme->property("touchUi").toBool() ? 0 : 1)
+                          && number->property("color").value<QColor>() == theme->property("fgMuted").value<QColor>(),
+                  "the diff's line numbers at the code's size, in ink muted");
+        }
         {
             QQuickItem *primary = shownNamed(panel, u"gitPrimary"_s);
             check(primary && primary->property("chosen").toString() == u"commit"_s
@@ -9522,27 +9611,8 @@ void checkChangesPanelOneFile(QQuickWindow *window, const Check &check, const QS
         // A turn that changed nothing — its checkpoint the working tree as it is — while the folder
         // has an uncommitted file: Commit… secondary with "1 uncommitted file", no Revert this turn…
         // (UX benchmark round 4: "a primary orange Commit… under 'No changes in this turn'").
-        const QString index = folder + u"/.git/selftest-index"_s;
-        QProcess add;
-        QProcessEnvironment env = QProcessEnvironment::systemEnvironment();
-        env.insert(u"GIT_INDEX_FILE"_s, index);
-        add.setProcessEnvironment(env);
-        add.start(u"git"_s, {u"-C"_s, folder, u"add"_s, u"-A"_s});
-        add.waitForFinished();
-        QProcess tree;
-        tree.setProcessEnvironment(env);
-        tree.start(u"git"_s, {u"-C"_s, folder, u"write-tree"_s});
-        tree.waitForFinished();
-        const QString treeId = QString::fromUtf8(tree.readAllStandardOutput()).trimmed();
-        QProcess commit;
-        commit.start(u"git"_s, {u"-C"_s, folder, u"-c"_s, u"user.name=Selftest"_s, u"-c"_s, u"user.email=s@t"_s,
-                                u"commit-tree"_s, treeId, u"-p"_s, u"HEAD"_s, u"-m"_s, u"turn"_s});
-        commit.waitForFinished();
-        const QString commitId = QString::fromUtf8(commit.readAllStandardOutput()).trimmed();
-        QFile::remove(index);
         const QString still = u"refs/brulion/checkpoints/selftest-no-change"_s;
-        const bool stillMade = !commitId.isEmpty()
-                          && QProcess::execute(u"git"_s, {u"-C"_s, folder, u"update-ref"_s, still, commitId}) == 0;
+        const bool stillMade = worktreeCheckpoint(folder, still);
         check(stillMade, "a checkpoint of the working tree as it is");
         if (stillMade) {
             panel->setProperty("checkpoint", u"selftest-no-change"_s);
@@ -9662,6 +9732,8 @@ void checkCodeMode(QQuickWindow *window, AppController *app, const Check &check)
         if (git)
             checkChangesHeldByTurn(window, check);
 #if QT_CONFIG(process)
+        if (git)
+            checkChangesFoldQuietTurn(window, check, folder);
         if (git)
             checkChangesPanelOneFile(window, check, folder);
         if (git)
@@ -10141,6 +10213,13 @@ void checkCodeModeFrame(QQuickWindow *window, AppController *app, const Check &c
             std::fprintf(stderr, "selftest: the composer ends at %.1f in a pane %.1f–%.1f\n", composer.bottom(), pane.top(),
                          pane.bottom());
         check(middle, "a new thread's composer sits in the middle of the pane, not at its foot");
+        // Its question at Thread start size (UX benchmark round 7: "the heading and its explanation
+        // are small next to the large empty canvas").
+        QQuickItem *start = named(u"codeThreadStartTitle"_s);
+        QObject *theme = qmlEngine(window->contentItem())->singletonInstance<QObject *>("Brulion", "Theme");
+        check(start && theme
+                      && start->property("font").value<QFont>().pixelSize() >= theme->property("textXl").toInt() + 4,
+              "a new thread's question at Thread start size");
     }
     app->requestUiAction(u"code:toggleChanges"_s);
     // … then its thread (the panel kept as it was shown).
@@ -10165,18 +10244,24 @@ void checkCodeModeFrame(QQuickWindow *window, AppController *app, const Check &c
                                                                                                     : u"a thread"_s)));
         }
     }
-    // The Changes toggle on (the panel shown): the accent's tint and a coral edge — the selected
-    // thread's marks, ≥ 3:1 against the bar (UX benchmark round 5: the open Terminal toggle marked by
-    // a 1.18:1 pill).
+    // The Changes toggle on (the panel shown): the accent's tint and the icon in coral — the ≥ 3:1
+    // mark (UX benchmark round 5: the open Terminal toggle marked by a 1.18:1 pill) —, no coral edge
+    // (round 7: the outlined pill read "like an error state").
     if (QObject *theme = qmlEngine(window->contentItem())->singletonInstance<QObject *>("Brulion", "Theme")) {
         QQuickItem *toggle = named(u"codeChangesToggle"_s);
         QQuickItem *fill = toggle ? shownNamed(toggle, u"codeBarToggleFill"_s) : nullptr;
+        QQuickItem *icon = toggle ? shownNamed(toggle, u"codeBarToggleIcon"_s) : nullptr;
         QObject *border = fill ? fill->property("border").value<QObject *>() : nullptr;
+        if (toggle && fill && border && icon)
+            std::fprintf(stderr, "selftest: the Changes toggle: checked %d, fill %s, edge %.1f, icon %s (accent %s)\n",
+                         int(toggle->property("checked").toBool()), qPrintable(fill->property("color").value<QColor>().name(QColor::HexArgb)),
+                         border->property("width").toReal(), qPrintable(icon->property("color").value<QColor>().name(QColor::HexArgb)),
+                         qPrintable(theme->property("accent").value<QColor>().name(QColor::HexArgb)));
         check(toggle && toggle->property("checked").toBool() && fill
                       && fill->property("color").value<QColor>() == theme->property("accentBg").value<QColor>() && border
-                      && border->property("width").toReal() >= 1
-                      && border->property("color").value<QColor>() == theme->property("accent").value<QColor>(),
-              "the Changes toggle on: the accent's tint with a coral edge");
+                      && border->property("color").value<QColor>() != theme->property("accent").value<QColor>() && icon
+                      && icon->property("color").value<QColor>() == theme->property("accent").value<QColor>(),
+              "the Changes toggle on: the accent's tint and a coral icon, no edge");
     }
     // A short thread starts at the top of its list, as T3 Code's (UX benchmark round 6: at the foot
     // the judges read the top third as empty).
@@ -10298,6 +10383,22 @@ void checkCodeModeFrame(QQuickWindow *window, AppController *app, const Check &c
                   qPrintable(u"the terminal's dragged height is kept (%1 → %2)"_s.arg(kept).arg(
                           settings->value(u"code/terminalHeight"_s, 260).toInt())));
             settings->setValue(u"code/terminalHeight"_s, kept);
+        }
+        // The strip's tools named beside their icons on a wide panel, at least 24 px to hit, their
+        // names their accessible names (UX benchmark round 7: "split/layout icons small and
+        // unlabelled").
+        if (QQuickItem *split = named(u"terminalSplitRight"_s)) {
+            const QString name = QCoreApplication::translate("TerminalPanel", "Split right");
+            QQuickItem *text = shownNamed(split, u"terminalToolText"_s);
+            const bool wideStrip = terminal && terminal->width() >= 720;
+            const bool accessible = std::ranges::any_of(split->children(), [&name](const QObject *c) {
+                return c->inherits("QQuickAccessibleAttached") && c->property("name").toString() == name;
+            });
+            check(split->height() >= 24 && split->width() >= 24 && accessible
+                          && (wideStrip ? text && text->property("text").toString() == name : text == nullptr),
+                  "the terminal's tools: named beside their icons when wide, 24 px or more");
+        } else {
+            check(false, "the terminal's strip has Split right");
         }
         // Maximized it takes the thread's and the panel's room; restored, they are back.
         if (QQuickItem *maximize = named(u"terminalMaximize"_s)) {
