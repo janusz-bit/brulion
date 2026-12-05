@@ -16,6 +16,7 @@ brulion-media.workspace = true
 brulion-periodic.workspace = true
 brulion-qt.workspace = true
 brulion-qurl.workspace = true
+brulion-stats.workspace = true
 brulion-text.workspace = true
 brulion-util.workspace = true
 brulion-vault.workspace = true

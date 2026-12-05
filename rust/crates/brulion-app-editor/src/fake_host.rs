@@ -32,7 +32,9 @@
 //!   [`EditorHost::drawing_size`].
 //! * Files of the device (drops, pickers, recordings) are a map too
 //!   ([`FakeEditorHost::set_local_file`]), read through [`EditorHost::read_local_file`].
-//! * `htmlToMarkdown` (QTextDocument's Markdown writer) is not ported: "".
+//! * `htmlToMarkdown` (QTextDocument's Markdown writer) is not ported: the conversions a test
+//!   sets ([`FakeEditorHost::set_html_to_markdown`], QTextDocument's output for that HTML), ""
+//!   for any other HTML.
 //! * Files outside the notebook (a table's CSV saved or read; the C++ editor uses `QFile` and the
 //!   tests a temporary folder) are in memory by URL: written only into folders the test made
 //!   known ([`FakeEditorHost::add_user_folder`]). The browser's picker and download work after
@@ -112,6 +114,7 @@ pub struct FakeEditorHost {
     opened_elsewhere: RefCell<Vec<String>>,
     open_editors: RefCell<Vec<String>>,
     render_calls: Cell<usize>,
+    html_conversions: RefCell<HashMap<String, String>>,
     time_zone: TimeZone,
     user_files: RefCell<BTreeMap<String, Vec<u8>>>,
     user_folders: RefCell<BTreeSet<String>>,
@@ -294,6 +297,7 @@ impl FakeEditorHost {
             opened_elsewhere: RefCell::new(Vec::new()),
             open_editors: RefCell::new(Vec::new()),
             render_calls: Cell::new(0),
+            html_conversions: RefCell::new(HashMap::new()),
             time_zone: TimeZone::UTC,
             user_files: RefCell::new(BTreeMap::new()),
             user_folders: RefCell::new(BTreeSet::new()),
@@ -710,6 +714,13 @@ impl FakeEditorHost {
     /// The paths editors show now (`editorOpened` / `editorClosed`).
     pub fn open_editors(&self) -> Vec<String> {
         self.open_editors.borrow().clone()
+    }
+
+    /// What `html_to_markdown(html)` answers (QTextDocument's Markdown of it in the C++ fake).
+    pub fn set_html_to_markdown(&self, html: &str, markdown: &str) {
+        self.html_conversions
+            .borrow_mut()
+            .insert(html.to_owned(), markdown.to_owned());
     }
 
     pub fn render_calls(&self) -> usize {
@@ -1816,6 +1827,14 @@ impl EditorHost for FakeEditorHost {
     fn render_html(&self, markdown: &str, _from_path: &str) -> String {
         self.render_calls.set(self.render_calls.get() + 1);
         format!("<pre>{}</pre>", brulion_qt::to_html_escaped(markdown))
+    }
+
+    fn html_to_markdown(&self, html: &str) -> String {
+        self.html_conversions
+            .borrow()
+            .get(html)
+            .cloned()
+            .unwrap_or_default()
     }
 
     fn renders_macros(&self) -> bool {

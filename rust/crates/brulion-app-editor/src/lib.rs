@@ -40,6 +40,7 @@ pub mod picture;
 pub mod sourceinputrules;
 pub mod sourcetextsync;
 pub mod streamfind;
+pub mod streamselection;
 pub mod suggestions;
 pub mod tableio;
 pub mod taskhelpers;

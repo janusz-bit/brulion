@@ -723,6 +723,7 @@ dependencies = [
  "brulion-periodic",
  "brulion-qt",
  "brulion-qurl",
+ "brulion-stats",
  "brulion-text",
  "brulion-text-offsets",
  "brulion-util",
