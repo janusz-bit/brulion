@@ -13076,8 +13076,21 @@ void checkAppearance(QQmlApplicationEngine *engine, QQuickWindow *window, AppCon
             return item ? item->mapToScene(QPointF(0, 0)).x() : -1.0;
         };
         revealed(1);
-        const QPointF shownAt = place();
-        const qreal nameAt = left(u"sidebarNotebookName"_s);
+        // (Read once the header stays put — the same point on two looks 100 ms apart: leaving
+        // Settings just above slides the page panel back in, and the reveal ends a frame before
+        // the split lays the panel out again.)
+        QPointF shownAt(-1, -1);
+        qreal nameAt = -1;
+        waitFor([&] {
+            const QPointF nowAt = place();
+            const qreal nowName = left(u"sidebarNotebookName"_s);
+            const bool still = nowAt == shownAt && qAbs(nowName - nameAt) < 0.5;
+            shownAt = nowAt;
+            nameAt = nowName;
+            if (!still)
+                settle(100);
+            return still;
+        });
         check(toggle && activate(toggle) && waitFor([&] { return !shownNamed(window->contentItem(), u"sidebarTree"_s); })
                       && shownItem(u"shellRail"_s) && shownItem(u"sidebarNav_calendar"_s),
               "with the page panel hidden the rail of views stays");
