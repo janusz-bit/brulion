@@ -212,7 +212,12 @@ FocusScope {
         onActivated: view.openFind()
     }
 
+    /// The height its rows need (the find bar and the box as tall as the rows; huge while unknown):
+    /// the Changes panel's actions follow a short diff (UX benchmark round 4).
+    readonly property real neededHeight: viewColumn.implicitHeight
+
     ColumnLayout {
+        id: viewColumn
         anchors.fill: parent
         spacing: Theme.space2
 

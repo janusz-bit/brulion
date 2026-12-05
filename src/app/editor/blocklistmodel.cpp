@@ -47,7 +47,8 @@ const QList<int> StructuralRoles{BlockListModel::DepthRole,         BlockListMod
                                  BlockListModel::CollapsedRole,     BlockListModel::VisibleRole,
                                  BlockListModel::IsEditingRole,     BlockListModel::IsSelectedRole,
                                  BlockListModel::IsZoomRootRole,    BlockListModel::PrevKindRole,
-                                 BlockListModel::SelectionEdgeRole, BlockListModel::ShownRole};
+                                 BlockListModel::SelectionEdgeRole, BlockListModel::ShownRole,
+                                 BlockListModel::HiddenCountRole};
 
 /// The roles an edit of a block's text in place (BlockChange::Changed) can change: all but the
 /// structural ones, the line, the uid and the results (refresh() tells those when they differ).
@@ -540,6 +541,7 @@ QHash<int, QByteArray> BlockListModel::roleNames() const
             {LangRole, "lang"},
             {HasChildrenRole, "hasChildren"},
             {CollapsedRole, "collapsed"},
+            {HiddenCountRole, "hiddenCount"},
             {VisibleRole, "visible"},
             {TaskStatusRole, "taskStatus"},
             {BlockIdRole, "blockId"},
@@ -1055,6 +1057,7 @@ void BlockListModel::refresh(bool contentChanged)
         RowState &st = stateFor(e.uid);
         const bool hasChildren = m_doc.hasChildren(i);
         const bool collapsed = m_foldingEnabled && hasChildren && m_collapsed.contains(e.uid);
+        const int hiddenCount = collapsed ? m_doc.subtreeRange(i).count - 1 : 0;
         const bool editing = m_editingUid && e.uid == m_editingUid;
         const bool selected = !m_selectedUids.isEmpty() && m_selectedUids.contains(e.uid);
         bool visible = zoomRow < 0 || (i >= zoomRange.first && i <= zoomRange.last());
@@ -1073,11 +1076,12 @@ void BlockListModel::refresh(bool contentChanged)
             visible = false;
         const int displayDepth = std::max(0, e.depth - zoomDepth);
         const bool zoomRoot = row == zoomRow;
-        if (hasChildren != st.hasChildren || collapsed != st.collapsed || visible != st.visible
-            || displayDepth != st.displayDepth || editing != st.editing || selected != st.selected
-            || zoomRoot != st.zoomRoot || prevKind != st.prevKind) {
+        if (hasChildren != st.hasChildren || collapsed != st.collapsed || hiddenCount != st.hiddenCount
+            || visible != st.visible || displayDepth != st.displayDepth || editing != st.editing
+            || selected != st.selected || zoomRoot != st.zoomRoot || prevKind != st.prevKind) {
             st.hasChildren = hasChildren;
             st.collapsed = collapsed;
+            st.hiddenCount = hiddenCount;
             st.visible = visible;
             st.displayDepth = displayDepth;
             st.editing = editing;
@@ -2381,6 +2385,7 @@ QVariant BlockListModel::data(const QModelIndex &idx, int role) const
     case LangRole: return cachedShape(row).lang;
     case HasChildrenRole: return st.hasChildren;
     case CollapsedRole: return st.collapsed;
+    case HiddenCountRole: return st.hiddenCount;
     case VisibleRole:
     case ShownRole: return st.visible;
     case TaskStatusRole: return taskStatusName(cachedShape(row).task);
@@ -2454,6 +2459,7 @@ QVariantMap BlockListModel::get(int row) const
             {u"depth"_s, data(idx, DepthRole)},
             {u"hasChildren"_s, data(idx, HasChildrenRole)},
             {u"collapsed"_s, data(idx, CollapsedRole)},
+            {u"hiddenCount"_s, data(idx, HiddenCountRole)},
             {u"visible"_s, data(idx, VisibleRole)},
             {u"blockId"_s, data(idx, BlockIdRole)},
             {u"headingLevel"_s, data(idx, HeadingLevelRole)},

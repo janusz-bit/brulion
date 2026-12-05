@@ -1,0 +1,25 @@
+[package]
+name = "brulion-dataview"
+description = "Brulion's Dataview queries (src/core/dataview): the Dataview Query Language, its expressions, inline queries and Obsidian Bases' expressions over the index"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+brulion-dates.workspace = true
+brulion-index.workspace = true
+brulion-markdown.workspace = true
+brulion-qt.workspace = true
+brulion-text.workspace = true
+brulion-util.workspace = true
+jiff.workspace = true
+
+[dev-dependencies]
+flate2.workspace = true
+jiff = { workspace = true, features = ["tzdb-bundle-always"] }
+proptest.workspace = true
+
+[lints]
+workspace = true

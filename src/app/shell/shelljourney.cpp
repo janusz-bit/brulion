@@ -321,8 +321,13 @@ void Journey::intro()
     if (!findName(u"introStep_notes"_s))
         fail(u"the intro's notes step shows"_s);
     if (!clickName(u"introJournal_document"_s)
-        || !waitFor([this] { return m_app->settings()->newNotebookConfig().value(u"journalMode"_s).toString() == u"document"; }))
-        fail(u"the intro's journal mode"_s);
+        || !waitFor([this] {
+               // One choice: the journal's and new pages' style (docs/REDESIGN.md "First start").
+               const QVariantMap config = m_app->settings()->newNotebookConfig();
+               return config.value(u"journalMode"_s).toString() == u"document"
+                       && config.value(u"pageMode"_s).toString() == u"document";
+           }))
+        fail(u"the intro's style of notes (the journal and new pages)"_s);
     if (!clickName(u"introJournal_outline"_s)) // back to the sample notebook's outline
         fail(u"the intro's journal mode (outline)"_s);
     shot(u"intro-notes"_s, 900);
@@ -632,8 +637,11 @@ void Journey::settings()
     }
     shot(u"settings"_s, 1000);
     const bool dark = m_app->settings()->themeMode() != u"light"; // ("system": dark offscreen)
-    // A phone starts on the list of sections: the language is in General.
+    // A phone starts on the list of sections, a wide window on Appearance (or the section shown
+    // last): the language is in General.
     if (narrow() && !clickName(u"settingsHomeRow-general"_s))
+        fail(u"the settings' General section"_s);
+    if (!narrow() && !clickText(QCoreApplication::translate("SettingsView", "General"), "SettingsView"))
         fail(u"the settings' General section"_s);
     if (!clickText(u"English"_s, "SettingsView"))
         fail(u"the language switch"_s);

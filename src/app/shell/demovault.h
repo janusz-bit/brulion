@@ -67,8 +67,13 @@ DocsUpdate updateDocsVault(Vault &vault, QStringView language);
 /// The same with the given pages (tests), the 0.3.0–0.3.5 hashes included.
 DocsUpdate updateDocsVault(Vault &vault, const QList<DemoFile> &pages);
 
+/// The sample notebook's settings: the defaults, its new pages as outlines like its journal
+/// (docs/REDESIGN.md "Start and first run": new pages follow the journal's style).
+VaultConfig demoVaultConfig();
+
 /// Write the sample files in `language` into an open vault; files that already exist are left
-/// alone. Returns how many files were written (-1 when a write failed).
+/// alone. A vault with no settings file gets demoVaultConfig(). Returns how many files were
+/// written (-1 when a write failed).
 int seedDemoVault(Vault &vault, const QDateTime &now, QStringView language);
 
 } // namespace brulion::shell

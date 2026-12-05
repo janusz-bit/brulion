@@ -80,7 +80,8 @@ Item {
                 labelColor: Theme.fgMuted
                 labelBackground: Theme.bgSunken.alpha(0.8)
                 font.family: Theme.fontUi
-                font.pixelSize: Theme.textXs
+                // (Label size: at 11 px the names read as "very small", UX benchmark round 4.)
+                font.pixelSize: Theme.textSm
                 Accessible.role: Accessible.Graphic
                 Accessible.name: qsTr("Local graph: %n linked page(s)", "", root.count)
                 onNodeActivated: (id) => root.openNode(id)

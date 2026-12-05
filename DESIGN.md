@@ -371,10 +371,12 @@ for what you measure — three voices with three jobs, never mixed inside one ro
 - **Body** (Inter 400, 14 px / 15 px, 1.5): rows, menus, settings, fields, buttons (500).
 - **Label** (Inter 500, 12 px / 13 px): section labels in sentence case ("Strony", "Agenci"), chips,
   segmented controls, the pill's names.
-- **Meta** (JetBrains Mono 400, 11 px / 12 px, tnum): times, counts, the numbers of the margin's
-  labels ("17:30", "−1 d"; their words — "tomorrow", "agent" — in Inter 500 at the same size: a mono
-  "tomorrow 17:30" read as code, UX benchmark round 1), the status bar, word counts, the inspector's
-  timeline.
+- **Meta** (JetBrains Mono 400, 11 px / 12 px, tnum): times, counts, word counts, the inspector's
+  timeline. The numbers of the margin's labels ("17:30", "−1 d") are mono, their words —
+  "tomorrow", "agent", "editing" — Inter 500 beside them (a mono "tomorrow 17:30" read as code, UX
+  benchmark round 1; 11 px read as "tiny and dim", round 3), both at the **margin size**, 13 px /
+  14 px (`Theme.textMargin`, a step over Label: beside 16-px reading text 12 px still read as
+  "small", round 4).
 - The sizes keep `Theme.text*` and the user's text-size factor; reading follows the editor's own
   size and font settings ("Serif" becomes the default editor font in the new look).
 
@@ -383,15 +385,18 @@ for what you measure — three voices with three jobs, never mixed inside one ro
 (an agent's transcript in Agenci is no note: Inter), mono never decorates: only numbers, times, code
 and paths.
 
+**The State Label Rule.** A label that carries state — the margin's "editing" and a tick's time,
+a toggle's name, a chip, a key hint, a count the user acts on; in Agenci where a branch stands ("no
+remote", "not pushed"), a turn's date, what the model thinks, where a thread works (Local, main), its
+approvals (Ask first) — is at least Label size (`textSm`: 12 px desktop / 13 px touch) in `fgMuted`
+or stronger, upright: never `textXs`, never `fgFaint`, never italic. Faint ink and the 11-px size
+are left for what only decorates or can be skipped (a separator, a key cap's letter, a footnote's
+date, a placeholder). (UX benchmark round 3: accessibility was Brulion's lowest category, the judges
+naming "tiny and dim" labels that carried state — the margin's "editing", the agents' "small italic
+grey" thoughts and "no remote" in faint 12 px.)
+
 **The Sentence Case Rule.** No uppercase tracked labels and no eyebrows above headings; a section
 is named in sentence case at Label size.
-
-**The State Label Rule.** A label that carries state — where a branch stands ("no remote", "not
-pushed"), a turn's date, what the model thinks, where a thread works (Local, main), its approvals
-(Ask first) — is at least `textSm` (12 px desktop, 13 px touch) in `fgMuted`, upright: never
-`textXs`, never `fgFaint`, never italic. Faint ink and the 11-px size are for what only decorates
-(a separator, a key cap's letter). (UX benchmark round 3: the agents' accessibility fell on "small
-italic grey" thoughts and "no remote" in faint 12 px.)
 
 ## Layout
 
@@ -434,10 +439,18 @@ a heading than below it.
   takes the rail's 56 px. Hiding the list (Ctrl+B, the panel button) brings the rail back, so a
   column of places is always there; leaving Agenci for a view of the notebook brings it back too.
   The **terminal** spans the whole width under the thread and the Changes panel (a terminal under
-  the thread alone squeezed the chat column to a strip, round 3); a **diff** open in the panel
-  widens it (45 % of the room, at least 560 px, the thread keeping 480) and sets its code at 13 px.
-  A turn that changed one file opens that file's diff at once (the list is one click away, "‹").
-  The new-thread draft is a selected row "New thread" under its project while it is on screen.
+  the thread alone squeezed the chat column to a strip, round 3); its height is the one the user
+  dragged (kept), and its bar's maximize toggle gives it the thread's and the panel's room. A
+  **diff** the user opens in the panel widens it (45 % of the room, at least 560 px, the thread
+  keeping 480) and sets its code at 13 px. A turn that changed one file opens that file's diff at
+  once (the list is one click away, "‹") — but at the panel's own width: a diff the turn opened
+  widens only once the user touches it, so an answer streaming beside it keeps ≥ 55 % (round 4:
+  "the chat column is narrow between the sidebar and the diff"). The Changes panel's actions
+  follow a short list or diff — the room left goes under them, not above (round 4, with the
+  terminal open "the Commit/Revert row sits in the middle of the screen"). The new-thread draft is
+  a selected row "New thread" under its project (its own dashed-square mark) while it is on screen,
+  and the main action "New thread in <project>" steps aside meanwhile (round 4: "an action and the
+  draft sit next to each other with the same pencil icon").
 
 ## Elevation & Depth
 
@@ -478,11 +491,16 @@ where it applies selected, error (Crimson text + icon under the field), empty.
   shows a meta label beside a tick ("17:30", "−1 d", "agent"); the phone shows ticks only, a long
   press names them. Nothing in the margin is unexplained: the pointer resting on a tick names its
   states, on the dot "Editing this block" (the judges of round 1 read the bare dot as noise), and on
-  the desktop the dot carries a quiet "editing" label in ink faint where a tick's label would stand
-  (round 2: still unexplained in screenshots, read as an alarm). A click on a tick opens its subject (the reminder's dialog, the task's date
+  the desktop the dot carries a quiet "editing" label in ink muted at Label size where a tick's label
+  would stand (round 2: still unexplained in screenshots, read as an alarm; round 3: in ink faint at
+  11 px "tiny and dim" — the State Label Rule). A click on a tick opens its subject (the reminder's dialog, the task's date
   menu, the agent's change, the conflict). Each tick is in the accessibility tree as the block's
   state. Reading mode keeps the margin (it is how a read note shows what needs you); focus mode
   hides it.
+- **Folds:** a collapsed block keeps its chevron and follows its text with a pill of what it hides
+  ("2 hidden": a Layer 3 capsule with a hairline, Label size, ink muted, tabular figures; a click
+  unfolds, "2 hidden blocks" as its tooltip and accessible name) — a ring on the bullet alone did not
+  say that anything was hidden (UX benchmark round 3, `outline`), a bare "· 2" read as small (round 4).
 - **Outline style "Linie"** (option, Settings → Wygląd → Styl konspektu: Kropki | Linie): bullets
   become 9-px rings (2 px stroke), the indent guides 3-px lines in the page's line colour (coral in
   the journal's today, `ink-faint` elsewhere, a page's colour property when it has one), a block with
@@ -496,10 +514,17 @@ where it applies selected, error (Crimson text + icon under the field), empty.
   (Revert…, Discard…) is crimson words with their icon, never the same look.
 - **Inline title:** a page's title is renamed where it stands, in its own type — no boxed field: a
   1-px rule under it, 2-px Focus Blue while it has the caret, crimson with an error; a text selected
-  to type over (the "Untitled" of a page just made) is solid coral with on-coral ink, not the
-  translucent selection (round 2 of the UX benchmark: "dark red on black, poor contrast").
-- **Calendar pills:** 12-px text (Label size), a title one line would cut gets a second line while
-  its day's cell has room, the first entries first; on hover the whole title.
+  to type over (the "Untitled" of a page just made) is on Focus Blue's tint (36 % at night, 30 % on
+  paper: `Theme.titleSelection`) under ink, ≥ 4.5:1 — round 2's translucent coral read as
+  "dark red on black, poor contrast", round 4's solid coral "looks like an error state".
+- **Calendar pills:** 12-px text (Label size), cut with the same ellipsis; a day whose pills all fit
+  the cell at two lines lets a long title wrap onto a second line (a short one stays one line high),
+  a fuller day keeps one line each and ends with "+N more"; in cells under 150 px the title alone
+  (its time in the tooltip, the accessible name and the day panel); on hover the whole title, and
+  the selected day's panel lists every title in full (UX benchmark round 3: round 2's times on
+  second lines beside one-line pills read as inconsistent; round 4: one-line titles "cut after 8 to
+  12 characters"). The header's **Today** stays at full contrast; while today is shown it is the
+  selected one (the hover fill, coral ink) — disabled, it "looks disabled".
 - **Fields:** Layer 3, no border at rest, the focus ring on focus, the error line below; search
   fields as capsules with the key cap at their end on desktop.
 - **Chips and tags:** capsules; due (Layer 3, ink muted, calendar icon), reminder / alarm (amber,
@@ -514,6 +539,15 @@ where it applies selected, error (Crimson text + icon under the field), empty.
   `agent-switch`) — the one row with a side mark, and it marks place, not state. A group with nothing
   in it that the user did not make (Notes, "No project") is left out of the list, not shown with "…
   yet".
+- **Theme cards** (Settings → Appearance → Theme): three cards — System, Light, Dark — under the
+  setting's title, each a miniature of the page in that theme drawn from the real palette with the
+  user's accent (the rail with its lit place, a title, rows, the margin's coral tick, an amber
+  chip; System split light | dark), its icon and name under it, "System" adding what it gives now
+  ("Dark now"). The chosen card has a 2-px accent outline and a check on its corner, the others a
+  hairline (Border Strong on hover); a radio group (one Tab stop, arrows move the choice, the focus
+  ring on the card); at most 200 px wide each, sharing the row (three fit a 412-px phone). The
+  palette's theme commands carry the same miniature, surfaces only, as their icon. (UX benchmark
+  round 4: T3 Code's preview cards won `theme` on looks over a segmented control.)
 - **Segmented control:** Layer 2 track, Label text; the selected segment Layer 4 on the night look,
   Ground with the Float shadow at a third of its strength on paper (Layer 4 on paper's track is
   only ~1.1:1).
@@ -521,9 +555,13 @@ where it applies selected, error (Crimson text + icon under the field), empty.
   badges as crimson (overdue, review) or violet (agent waiting) dots/counts.
 - **Tabs:** 36 px, the active tab Ground-coloured joined to the sheet, the others Layer 1 with ink
   muted; a coral dot for unsaved never — saving is automatic.
-- **Nav pill (phone):** Layer 2 capsule with Float shadow; items 48 px wide, icon + 11-px name, the
+- **Nav pill (phone):** Layer 2 capsule with Float shadow; items 48 px wide, icon + name at Label size in ink muted (11 px in ink faint read as "10–11 px,
+  low contrast", UX benchmark round 4), the
   current one a Layer 4 capsule with ink; an agent badge (violet dot).
-- **Inspector:** the segmented control, then sections with sentence-case labels; **Dzień**: the week
+- **Inspector:** the segmented control, then sections headed by their names in sentence case
+  (Inter 600 at body size, ink), a count right after the name in a neutral capsule and the fold's
+  chevron at the row's end — not small grey labels with counts far right (UX benchmark round 3);
+  a page's panel puts what links to it first; **Dzień**: the week
   strip (numerals in meta, today coral), Zaległe (crimson), Dziś, Jutro, later days, then the next
   alarm card (amber icon, mono time and countdown) and the actions "Przypomnienie" (secondary) and
   "Zadanie" (primary).
@@ -546,6 +584,23 @@ where it applies selected, error (Crimson text + icon under the field), empty.
   the way a new conversation invites typing (UX benchmark round 2, `agent-start`: T3 Code's calm
   centred start beat a composer low under an empty area beside an empty panel). The thread's
   breadcrumb "project / thread" and its tools are the top bar's title row — one row, the title once.
+  The foot's model button and approvals chip are in ink (`fg`) at Label size with the focus ring
+  (round 4: "small, low-contrast"); Send is the coral circle only with something to send (empty, an
+  outlined Layer 2 circle — its faded coral read as the selected thread's row), Stop the coral
+  circle with a square, a tooltip naming its key (Esc). A pending **approval card** sits on the
+  composer, just above the card (T3 Code's pending approval; round 4: mid-column under the plan it
+  was far from the keys that answer it).
+- **Thread bar** (Agenci, the top bar's title row on a wide window): the breadcrumb, then **two
+  labelled toggles** — "Changes" with the count of uncommitted files as a neutral pill, "Terminal"
+  — (an icon in ink muted and the word at Label size, Medium; on: `bgSelected` fill, ink, 600;
+  the tooltip with its key), the project's scripts when it has some, and "⋯": Open in <editor>
+  (Ctrl+O), Open in…, then the thread's own actions. No other icon there (UX benchmark round 4:
+  "about eight small icon-only controls … compete with the breadcrumb"). Phones keep icon toggles.
+- **Changes panel footer:** the quick action coral only for work waiting on this view — Commit…
+  is secondary while the turn shown changed nothing, with "1 uncommitted file" beside it in ink
+  muted (round 4: "a primary orange Commit… under 'No changes in this turn' sends mixed signals");
+  "Revert this turn…" only when the turn changed something; "Restore before Turn 1…" (ghost, its
+  whole meaning in the tooltip).
 - **Model chooser** (desktop menu, the phone's sheet later): Layer 3 (Layer 4 at night) with Float,
   radius 14; the agents on the left as rows (the browsed one `bgSelected`, a coral dot on the one
   answering), the search field at the top of the models, models by provider under folding headings
@@ -564,7 +619,10 @@ where it applies selected, error (Crimson text + icon under the field), empty.
 - **Progress block** (a running agent turn, above the answer being written): Layer 2, radius 14;
   "Working for 12 s" (Inter 600 at Label size, a calm spinner — a still coral dot while words
   stream) and what it does in ink muted; the plan's count ("Plan: 1 of 3 done") and its steps as a
-  checklist (a ring; in progress: coral ring, ink, 600; done: green tick, ink muted; failed: red);
+  checklist at Body size in ink (round 4: "plan rows small grey text") — a 16-px mark: a faint ring
+  not begun; in progress: coral ring, 600; done: green tick; failed: red; **waiting** behind an
+  approval: an hourglass in ink muted and "waiting for you" after the step (round 4: the coral ring
+  "looks failed rather than pending"); the thought line under it cut at its end, never its start;
   the finished calls as the work-log line, the running call open (mono title, its files as links,
   the last six lines of its output). Once answered it becomes the **work-log line** in the same
   place: no surface, a chevron and "Worked for 17 s · Read 1 file · edited 1 file" in ink muted,
@@ -585,7 +643,11 @@ where it applies selected, error (Crimson text + icon under the field), empty.
   done and read), the title taking every pixel it can — a second line when one would cut it (the row
   grows to 48 px; round 3: "Add tablespoons to th…" though the panel had room) —, and at the end of
   its first line how long ago in label size, ink faint — "teraz", "5 min", "3 godz.", "2 dni",
-  "27 lis" — or the word that needs the user ("Zgoda?", "Plan", "Błąd") in its state's colour; the
+  "27 lis" — or "Błąd" in crimson after a failure; a question waiting is a **status chip** under the
+  title ("Needs approval" / "Plan ready": `agentBg` pill, ink at Label size, Medium; the title then
+  one line, the row 48 px) — not a coral word at the row's end that read as a button beside the
+  card's own "Allow once" (round 4); an unread answer is marked (the coral dot, the title 600), not
+  moved, and a thread whose turn runs stays first — the list holds still while a turn runs; the
   whole title in a tooltip when two lines still cut it. A thread is listed
   once: this device's threads never repeat under "Pracują". (2026-12-04, the UX benchmark's round 1:
   "today 11:28" and a dated duplicate cut the titles to "Explain the con…".)

@@ -23,6 +23,7 @@
 #include "util/paths.h"
 #include "vault/localstore.h"
 #include "vault/vault.h"
+#include "vault/vaultconfig.h"
 
 #include <QDir>
 #include <QFile>
@@ -405,6 +406,42 @@ private Q_SLOTS:
         const QString guide = files.value(welcome);
         QVERIFY(guide.contains(u"brulion: document"_s) && guide.contains(u"`brulion: outline`"_s));
         QVERIFY(guide.contains(names.toggleCommand));
+    }
+
+    void newPagesFollowTheJournal_data() { addLanguages(); }
+    void newPagesFollowTheJournal()
+    {
+        // New pages are written as the journal is (docs/REDESIGN.md "Start and first run"): the
+        // sample's settings say outline for both — and no page of the sample changes its mode for
+        // it (each says its own or its content decides), but the templates: what they fill in is
+        // written in the notebook's style.
+        QFETCH(QString, language);
+        const VaultConfig config = shell::demoVaultConfig();
+        QCOMPARE(config.journalMode, NoteMode::Outline);
+        QCOMPARE(config.pageMode, NoteMode::Outline);
+        const auto files = filesByPath(kNow, language);
+        const VaultConfig before; // the defaults: new pages as documents
+        for (auto it = files.cbegin(); it != files.cend(); ++it) {
+            if (!it.key().endsWith(u".md"_s) || it.key().startsWith(config.templatesFolder + u'/'))
+                continue;
+            const bool journal = markdown::journalDateFromPath(it.key(), config).has_value();
+            QVERIFY2(markdown::resolveNoteMode(it.value(), journal, config).mode
+                             == markdown::resolveNoteMode(it.value(), journal, before).mode,
+                     qPrintable(it.key()));
+        }
+        // Seeded: the settings file with it; one the notebook has is kept.
+        QTemporaryDir dir;
+        Vault vault(dir.path());
+        QVERIFY(vault.open());
+        QVERIFY(shell::seedDemoVault(vault, kNow, language) > 0);
+        QVERIFY(vault.exists(vaultConfigPath()));
+        QCOMPARE(vault.config().pageMode, NoteMode::Outline);
+        VaultConfig mine = vault.config();
+        mine.pageMode = NoteMode::Document;
+        QVERIFY(vault.saveConfig(mine));
+        QVERIFY(vault.remove(shell::demoWelcomePage(language)));
+        QVERIFY(shell::seedDemoVault(vault, kNow, language) == 1);
+        QCOMPARE(vault.config().pageMode, NoteMode::Document);
     }
 
     void datesFollowNow_data() { addLanguages(); }

@@ -1,0 +1,62 @@
+{
+  "app": "obsidian",
+  "variant": "desktop-dark",
+  "scenario": "settings",
+  "title": "Settings: open the settings and make the text larger",
+  "started": "2026-12-05T02:03:21.593Z",
+  "status": "ok",
+  "steps": [
+    {
+      "n": 1,
+      "kind": "key",
+      "what": "Ctrl+,",
+      "at": 6953
+    },
+    {
+      "n": 2,
+      "kind": "click",
+      "what": "Appearance",
+      "at": 7760
+    },
+    {
+      "n": 3,
+      "kind": "click",
+      "what": "the font size slider, two steps right",
+      "at": 8503
+    }
+  ],
+  "shots": [
+    {
+      "file": "01-settings.png",
+      "name": "settings",
+      "afterStep": 1,
+      "at": 7363
+    },
+    {
+      "file": "02-appearance.png",
+      "name": "appearance",
+      "afterStep": 2,
+      "at": 8110
+    },
+    {
+      "file": "03-larger.png",
+      "name": "larger",
+      "afterStep": 3,
+      "at": 8877
+    }
+  ],
+  "timings": {
+    "windowMs": 3615,
+    "firstReadyMs": 3880,
+    "readyMs": 5126
+  },
+  "notes": [],
+  "counts": {
+    "clicks": 2,
+    "keys": 1,
+    "typed": 0,
+    "chars": 0,
+    "actions": 3
+  },
+  "durationMs": 9264
+}

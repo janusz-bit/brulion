@@ -42,6 +42,11 @@ public:
     /// palette lists first and preselects: Enter makes the page and opens it, the caret in its
     /// body. [] for anything else (and while the command is off).
     Q_INVOKABLE QVariantList argumentRows(const QString &query) const;
+    /// What the palette lists before anything is typed (BPalette.startGroups, docs/UI.md "Command
+    /// palette"): [{ title, ids }] — "Recent" (`recent`: the commands run from it last,
+    /// AppSettings.recentCommands), then "Go to", "Create" and "Appearance" with a few likely
+    /// commands each (a disabled one is not listed: the palette's items have only the enabled).
+    Q_INVOKABLE QVariantList startGroups(const QStringList &recent) const;
     /// Ids of all commands (tests).
     QStringList ids() const;
     /// The actions ShortcutMap offers: the palette, then every command with its default shortcut —

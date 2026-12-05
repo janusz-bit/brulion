@@ -20,7 +20,8 @@ import Brulion
 //                 (its `page`, `path`, `date` among the view's params), after the app's own.
 //
 // What is folded is no setting: every panel starts with the defaults above (a drawer opened again
-// is a new panel). `initialTab` names a section to unfold and scroll to ("links", "unlinked",
+// is a new panel); a page reached by following a link (`linksFirst`) starts with Outline and Local
+// graph folded, Backlinks open. `initialTab` names a section to unfold and scroll to ("links", "unlinked",
 // "outline", "calendar", "graph", "plan", "tasks", "yearAgo"; the page menu's and route.open's
 // side panel requests).
 //
@@ -37,6 +38,10 @@ Item {
     property BlockEditor editor
     /// The section unfolded and shown first ("" none).
     property string initialTab: ""
+    /// The page was reached by following a link ("From …"): what links to it is why the panel opens,
+    /// so Outline and Local graph start folded under the open Backlinks (UX benchmark round 4,
+    /// `link-backlinks`: the three open at once "pack a narrow column").
+    property bool linksFirst: false
     /// The path is an attachment (a picture, a PDF): only its references.
     property bool attachment: false
 
@@ -148,23 +153,6 @@ Item {
                 content: Component { ContentYearAgo { date: panel.journalDate } }
             }
 
-            // ---- A page ------------------------------------------------------------------------
-            ContentPanelSection {
-                id: outlineSection
-                objectName: "sectionOutline"
-                visible: !panel.journal && !panel.attachment
-                Layout.fillWidth: true
-                title: qsTr("Outline")
-                count: contentItem ? (contentItem as ContentOutline).count : -1
-                content: Component {
-                    ContentOutline {
-                        embedded: true
-                        controller: panel.controller
-                        editor: panel.editor
-                    }
-                }
-            }
-
             // ---- Both --------------------------------------------------------------------------
             ContentPanelSection {
                 id: backlinksSection
@@ -202,10 +190,29 @@ Item {
                     }
                 }
             }
+            // ---- A page: its outline after what links to it (UX benchmark round 3: backlinks, the
+            // panel's reason to open on a page, were under the outline) -----------------------------
+            ContentPanelSection {
+                id: outlineSection
+                objectName: "sectionOutline"
+                visible: !panel.journal && !panel.attachment
+                expanded: !panel.linksFirst
+                Layout.fillWidth: true
+                title: qsTr("Outline")
+                count: contentItem ? (contentItem as ContentOutline).count : -1
+                content: Component {
+                    ContentOutline {
+                        embedded: true
+                        controller: panel.controller
+                        editor: panel.editor
+                    }
+                }
+            }
             ContentPanelSection {
                 id: graphSection
                 objectName: "sectionGraph"
                 visible: !panel.journal && !panel.attachment
+                expanded: !panel.linksFirst
                 Layout.fillWidth: true
                 title: qsTr("Local graph")
                 count: contentItem ? (contentItem as ContentLocalGraph).count : -1

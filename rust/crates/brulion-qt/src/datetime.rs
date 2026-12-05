@@ -304,3 +304,28 @@ pub fn date_time_from_iso(text: &str) -> Option<IsoDateTime> {
     }
     Some(at(year, month, day, (hour, minute, second, msec), zone))
 }
+
+/// `QTime::fromString(text, u"HH:mm")`: exactly two ASCII digits of an hour 00 … 23, ':' and two
+/// of a minute 00 … 59 — no other length, sign, space or digit (Qt 6.12, probed: "8:30",
+/// " 08:30", "08:30:00" and "٠٨:٣٠" are invalid). `(hour, minute)`.
+pub fn time_from_hh_mm(text: &str) -> Option<(u8, u8)> {
+    let b = text.as_bytes();
+    if b.len() != 5 || b[2] != b':' || ![0, 1, 3, 4].iter().all(|&i| b[i].is_ascii_digit()) {
+        return None;
+    }
+    let hour = (b[0] - b'0') * 10 + (b[1] - b'0');
+    let minute = (b[3] - b'0') * 10 + (b[4] - b'0');
+    (hour < 24 && minute < 60).then_some((hour, minute))
+}
+
+/// `QTime::fromString(text, u"HH:mm:ss")`: as [`time_from_hh_mm`] with ':' and two ASCII digits
+/// of a second 00 … 59 after it. `(hour, minute, second)`.
+pub fn time_from_hh_mm_ss(text: &str) -> Option<(u8, u8, u8)> {
+    let b = text.as_bytes();
+    if b.len() != 8 || b[5] != b':' || !b[6].is_ascii_digit() || !b[7].is_ascii_digit() {
+        return None;
+    }
+    let (hour, minute) = time_from_hh_mm(&text[..5])?;
+    let second = (b[6] - b'0') * 10 + (b[7] - b'0');
+    (second < 60).then_some((hour, minute, second))
+}

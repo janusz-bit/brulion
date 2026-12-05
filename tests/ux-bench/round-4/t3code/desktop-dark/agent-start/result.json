@@ -1,0 +1,65 @@
+{
+  "app": "t3code",
+  "variant": "desktop-dark",
+  "scenario": "agent-start",
+  "title": "Agent thread: in project \"pantry\" start a new thread and send \"Add tablespoons to the unit converter and run the tests\"",
+  "started": "2026-12-05T02:01:52.316Z",
+  "status": "ok",
+  "steps": [
+    {
+      "n": 1,
+      "kind": "click",
+      "what": "\"New thread in pantry\"",
+      "at": 9357
+    },
+    {
+      "n": 2,
+      "kind": "type",
+      "what": "Add tablespoons to the unit converter and run the tests",
+      "at": 11232,
+      "chars": 55
+    },
+    {
+      "n": 3,
+      "kind": "key",
+      "what": "Enter",
+      "at": 12208
+    }
+  ],
+  "shots": [
+    {
+      "file": "01-start.png",
+      "name": "start",
+      "afterStep": 0,
+      "at": 8888
+    },
+    {
+      "file": "02-new-thread.png",
+      "name": "new-thread",
+      "afterStep": 1,
+      "at": 9826
+    },
+    {
+      "file": "03-composer.png",
+      "name": "composer",
+      "afterStep": 2,
+      "at": 11772
+    }
+  ],
+  "timings": {
+    "serverMs": 2003,
+    "firstContentfulPaintMs": 52,
+    "settledMs": 1926
+  },
+  "notes": [
+    "T3 Code starts each thread with \"Full access\"; \"Supervised\" was chosen for it before sending (2 clicks, not counted)"
+  ],
+  "counts": {
+    "clicks": 1,
+    "keys": 1,
+    "typed": 1,
+    "chars": 55,
+    "actions": 3
+  },
+  "durationMs": 31329
+}

@@ -296,6 +296,9 @@ class AppSettings : public QObject {
     /// The personal dictionary: words spell checking takes as right, sorted (a device setting:
     /// every notebook of this device; docs/UI.md "Spell checking" says why not in the notebook).
     Q_PROPERTY(QStringList spellingWords READ spellingWords WRITE setSpellingWords NOTIFY spellingWordsChanged FINAL)
+    /// The commands run from the command palette, the latest first, at most five (its start's
+    /// "Recent" group, docs/UI.md "Command palette"; noteCommandUsed()).
+    Q_PROPERTY(QStringList recentCommands READ recentCommands NOTIFY recentCommandsChanged FINAL)
     /// The whole-notebook search reads the text of PDFs and pictures (Workspace.attachments; docs/UI.md
     /// "Searching attachments"). Default on: a PDF's own text costs little.
     Q_PROPERTY(
@@ -651,6 +654,9 @@ public:
     void setSpellWholePage(bool on);
     QStringList spellingWords() const;
     void setSpellingWords(const QStringList &words);
+    QStringList recentCommands() const;
+    /// The palette ran the command `id`: first in recentCommands (once; a blank id is ignored).
+    Q_INVOKABLE void noteCommandUsed(const QString &id);
     bool attachmentSearch() const;
     void setAttachmentSearch(bool on);
     bool attachmentOcr() const;
@@ -892,6 +898,7 @@ Q_SIGNALS:
     void spellWholePageChanged();
     void saveMemoryChanged();
     void spellingWordsChanged();
+    void recentCommandsChanged();
     void attachmentSearchChanged();
     void wordCountShownChanged();
     void focusModeChanged();

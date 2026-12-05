@@ -1072,6 +1072,13 @@
             <numerusform>The files go back to how they were before the turn: the %n files it changed are put back, files it added are deleted.</numerusform>
         </translation>
     </message>
+    <message numerus="yes">
+        <source>%n uncommitted file(s)</source>
+        <translation>
+            <numerusform>%n uncommitted file</numerusform>
+            <numerusform>%n uncommitted files</numerusform>
+        </translation>
+    </message>
 </context>
 <context>
     <name>GitCommitDialog</name>
@@ -3752,6 +3759,27 @@
         <translation>
             <numerusform>%n entry added from the widget to today&apos;s journal.</numerusform>
             <numerusform>%n entries added from the widget to today&apos;s journal.</numerusform>
+        </translation>
+    </message>
+</context>
+<context>
+    <name>BlockDelegate</name>
+    <message numerus="yes">
+        <location filename="../src/app/qml/editor/BlockPartFoldCount.qml" line="19"/>
+        <source>%n hidden block(s)</source>
+        <translation>
+            <numerusform>%n hidden block</numerusform>
+            <numerusform>%n hidden blocks</numerusform>
+        </translation>
+    </message>
+</context>
+<context>
+    <name>CodeView</name>
+    <message numerus="yes">
+        <source>%n uncommitted file(s)</source>
+        <translation>
+            <numerusform>%n uncommitted file</numerusform>
+            <numerusform>%n uncommitted files</numerusform>
         </translation>
     </message>
 </context>

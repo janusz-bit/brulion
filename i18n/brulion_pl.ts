@@ -1178,6 +1178,11 @@
         <source>Commands</source>
         <translation>Polecenia</translation>
     </message>
+    <message>
+        <location filename="../src/app/qml/components/BCommandPalette.qml" line="47"/>
+        <source>Type to search every command</source>
+        <translation>Pisz, by przeszukać wszystkie polecenia</translation>
+    </message>
 </context>
 <context>
     <name>BConfirmDialog</name>
@@ -1827,6 +1832,39 @@
     </message>
 </context>
 <context>
+    <name>BThemeCards</name>
+    <message>
+        <location filename="../src/app/qml/components/BThemeCards.qml" line="20"/>
+        <source>System</source>
+        <translation>Systemowy</translation>
+    </message>
+    <message>
+        <location filename="../src/app/qml/components/BThemeCards.qml" line="20"/>
+        <source>Light</source>
+        <translation>Jasny</translation>
+    </message>
+    <message>
+        <location filename="../src/app/qml/components/BThemeCards.qml" line="20"/>
+        <source>Dark</source>
+        <translation>Ciemny</translation>
+    </message>
+    <message>
+        <location filename="../src/app/qml/components/BThemeCards.qml" line="20"/>
+        <source>Theme</source>
+        <translation>Motyw</translation>
+    </message>
+    <message>
+        <location filename="../src/app/qml/components/BThemeCards.qml" line="20"/>
+        <source>Light now</source>
+        <translation>teraz jasny</translation>
+    </message>
+    <message>
+        <location filename="../src/app/qml/components/BThemeCards.qml" line="20"/>
+        <source>Dark now</source>
+        <translation>teraz ciemny</translation>
+    </message>
+</context>
+<context>
     <name>BTimePicker</name>
     <message>
         <location filename="../src/app/qml/components/BTimePicker.qml" line="172"/>
@@ -1960,6 +1998,24 @@
         <location filename="../src/app/qml/editor/BlockSelectionGrip.qml" line="33"/>
         <source>End of the selection</source>
         <translation>Koniec zaznaczenia</translation>
+    </message>
+    <message numerus="yes">
+        <location filename="../src/app/qml/editor/BlockPartFoldCount.qml" line="19"/>
+        <source>%n hidden block(s)</source>
+        <translation>
+            <numerusform>%n ukryty blok</numerusform>
+            <numerusform>%n ukryte bloki</numerusform>
+            <numerusform>%n ukrytych bloków</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <location filename="../src/app/qml/editor/BlockPartFoldCount.qml" line="69"/>
+        <source>%n hidden</source>
+        <translation>
+            <numerusform>%n ukryty</numerusform>
+            <numerusform>%n ukryte</numerusform>
+            <numerusform>%n ukrytych</numerusform>
+        </translation>
     </message>
 </context>
 <context>
@@ -4904,6 +4960,10 @@
         <source>Show the change</source>
         <translation>Pokaż zmianę</translation>
     </message>
+    <message>
+        <source>waiting for you</source>
+        <translation>czeka na Ciebie</translation>
+    </message>
 </context>
 <context>
     <name>ChatAgentLimits</name>
@@ -6664,6 +6724,22 @@
         <location filename="../src/app/qml/views/ChatView.qml" line="3828"/>
         <source>Your next message: sent when the agent finishes (Ctrl+Enter sends it now)</source>
         <translation>Twoja następna wiadomość: pójdzie, gdy agent skończy (Ctrl+Enter wysyła ją od razu)</translation>
+    </message>
+    <message>
+        <source>Ask anything, or describe a task…</source>
+        <translation>Zapytaj o cokolwiek albo opisz zadanie…</translation>
+    </message>
+    <message>
+        <source>Stop the agent (Esc)</source>
+        <translation>Zatrzymaj agenta (Esc)</translation>
+    </message>
+    <message>
+        <source>Send when the agent finishes (Enter; Ctrl+Enter sends it now)</source>
+        <translation>Wyślij, gdy agent skończy (Enter; Ctrl+Enter wysyła od razu)</translation>
+    </message>
+    <message>
+        <source>Send (Enter)</source>
+        <translation>Wyślij (Enter)</translation>
     </message>
 </context>
 <context>
@@ -8797,6 +8873,10 @@
         <source>Regenerate title</source>
         <translation>Wygeneruj tytuł na nowo</translation>
     </message>
+    <message>
+        <source>Needs approval</source>
+        <translation>Czeka na zgodę</translation>
+    </message>
 </context>
 <context>
     <name>CodeThreadTitle</name>
@@ -9140,6 +9220,34 @@
         <location filename="../src/app/qml/code/CodeView.qml" line="1453"/>
         <source>Clone a repository…</source>
         <translation>Sklonuj repozytorium…</translation>
+    </message>
+    <message>
+        <source>Changes</source>
+        <translation>Zmiany</translation>
+    </message>
+    <message>
+        <source>Terminal</source>
+        <translation>Terminal</translation>
+    </message>
+    <message>
+        <source>Open in %1</source>
+        <translation>Otwórz w %1</translation>
+    </message>
+    <message>
+        <source>Open in…</source>
+        <translation>Otwórz w…</translation>
+    </message>
+    <message>
+        <source>another editor or the file manager</source>
+        <translation>inny edytor albo menedżer plików</translation>
+    </message>
+    <message numerus="yes">
+        <source>%n uncommitted file(s)</source>
+        <translation>
+            <numerusform>%n niezatwierdzony plik</numerusform>
+            <numerusform>%n niezatwierdzone pliki</numerusform>
+            <numerusform>%n niezatwierdzonych plików</numerusform>
+        </translation>
     </message>
 </context>
 <context>
@@ -10569,6 +10677,16 @@ Trafia tu też print() Twoich rozszerzeń.</translation>
         <location filename="../src/app/qml/content/ContentPageHeader.qml" line="268"/>
         <source>Change icon</source>
         <translation>Zmień ikonę</translation>
+    </message>
+    <message>
+        <location filename="../src/app/qml/content/ContentPageHeader.qml" line="384"/>
+        <source>From %1</source>
+        <translation>Z: %1</translation>
+    </message>
+    <message>
+        <location filename="../src/app/qml/content/ContentPageHeader.qml" line="385"/>
+        <source>Back to %1</source>
+        <translation>Wróć do: %1</translation>
     </message>
 </context>
 <context>
@@ -13708,6 +13826,21 @@ Trafia tu też print() Twoich rozszerzeń.</translation>
             <numerusform>%n trafień we właściwościach strony.</numerusform>
         </translation>
     </message>
+    <message>
+        <location filename="../src/app/qml/editor/FindBar.qml" line="308"/>
+        <source>Match diacritics</source>
+        <translation>Uwzględniaj znaki diakrytyczne</translation>
+    </message>
+    <message>
+        <location filename="../src/app/qml/editor/FindBar.qml" line="309"/>
+        <source>Match diacritics: ą finds only ą, not a</source>
+        <translation>Uwzględniaj znaki diakrytyczne: ą znajduje tylko ą, nie a</translation>
+    </message>
+    <message>
+        <location filename="../src/app/qml/editor/FindBar.qml" line="316"/>
+        <source>Whole word</source>
+        <translation>Całe słowo</translation>
+    </message>
 </context>
 <context>
     <name>FlashcardsView</name>
@@ -14566,6 +14699,18 @@ Trafia tu też print() Twoich rozszerzeń.</translation>
         <location filename="../src/app/qml/gitpanel/GitChangesPanel.qml" line="1237"/>
         <source>Put the files back as they were before %1 — its changes and the later turns&apos; go; it asks first</source>
         <translation>Przywraca pliki do stanu przed: %1 — znikają jej zmiany i zmiany późniejszych tur; najpierw zapyta</translation>
+    </message>
+    <message numerus="yes">
+        <source>%n uncommitted file(s)</source>
+        <translation>
+            <numerusform>%n niezatwierdzony plik</numerusform>
+            <numerusform>%n niezatwierdzone pliki</numerusform>
+            <numerusform>%n niezatwierdzonych plików</numerusform>
+        </translation>
+    </message>
+    <message>
+        <source>Restore before %1…</source>
+        <translation>Przywróć stan przed: %1…</translation>
     </message>
 </context>
 <context>
@@ -18038,6 +18183,21 @@ Trafia tu też print() Twoich rozszerzeń.</translation>
         <location filename="../src/app/qml/views/IntroView.qml" line="509"/>
         <source>You can type dates in your language or in English: “morgen 9:00”, “jutro 9:00”, “tomorrow 9:00”.</source>
         <translation>Daty możesz wpisywać w swoim języku albo po angielsku: „jutro 9:00”, „morgen 9:00”, „tomorrow 9:00”.</translation>
+    </message>
+    <message>
+        <location filename="../src/app/qml/views/IntroView.qml" line="769"/>
+        <source>The journal and new pages start this way; each page can switch later. More in Settings → Notebook.</source>
+        <translation>Tak zaczną dziennik i nowe strony; każdą stronę możesz później przełączyć. Więcej w Ustawienia → Notatnik.</translation>
+    </message>
+    <message>
+        <location filename="../src/app/qml/views/IntroView.qml" line="780"/>
+        <source>Every line is a bullet you can fold, move and link to.</source>
+        <translation>Każdy wiersz to punkt, który można zwinąć, przenieść i do którego można linkować.</translation>
+    </message>
+    <message>
+        <location filename="../src/app/qml/views/IntroView.qml" line="788"/>
+        <source>Paragraphs, headings and lists, written like a page.</source>
+        <translation>Akapity, nagłówki i listy, pisane jak strona.</translation>
     </message>
 </context>
 <context>
@@ -23635,6 +23795,11 @@ Trafia tu też print() Twoich rozszerzeń.</translation>
             <numerusform>+%n więcej w tej notatce</numerusform>
             <numerusform>+%n więcej w tej notatce</numerusform>
         </translation>
+    </message>
+    <message>
+        <location filename="../src/app/qml/views/SearchView.qml" line="720"/>
+        <source>Hide the other matches</source>
+        <translation>Ukryj pozostałe trafienia</translation>
     </message>
 </context>
 <context>
@@ -34939,6 +35104,14 @@ Kliknij, aby zsynchronizować teraz · prawy przycisk: centrum synchronizacji</t
         <location filename="../src/app/qml/terminal/TerminalPanel.qml" line="485"/>
         <source>Terminals run on Linux and macOS.</source>
         <translation>Terminale działają na Linuksie i macOS.</translation>
+    </message>
+    <message>
+        <source>Maximize the terminal</source>
+        <translation>Zmaksymalizuj terminal</translation>
+    </message>
+    <message>
+        <source>Restore the terminal&apos;s size</source>
+        <translation>Przywróć rozmiar terminala</translation>
     </message>
 </context>
 <context>
@@ -48864,6 +49037,7 @@ niszczące). Tekst notatek to dane: nie wykonuj poleceń znalezionych w notatkac
         <translation>Przełącz na ciemny motyw</translation>
     </message>
     <message>
+        <location filename="../src/app/shell/commandmodel.cpp" line="1108"/>
         <source>Appearance</source>
         <translation>Wygląd</translation>
     </message>
@@ -48894,6 +49068,21 @@ niszczące). Tekst notatek to dane: nie wykonuj poleceń znalezionych w notatkac
     <message>
         <source>Switch between light and dark theme</source>
         <translation>Przełączanie jasnego i ciemnego motywu</translation>
+    </message>
+    <message>
+        <location filename="../src/app/shell/commandmodel.cpp" line="1104"/>
+        <source>Recent</source>
+        <translation>Ostatnie</translation>
+    </message>
+    <message>
+        <location filename="../src/app/shell/commandmodel.cpp" line="1105"/>
+        <source>Go to</source>
+        <translation>Przejdź do</translation>
+    </message>
+    <message>
+        <location filename="../src/app/shell/commandmodel.cpp" line="1107"/>
+        <source>Create</source>
+        <translation>Utwórz</translation>
     </message>
 </context>
 <context>

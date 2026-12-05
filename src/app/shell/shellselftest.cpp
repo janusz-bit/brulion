@@ -3,6 +3,7 @@
 #include "appcontroller.h"
 #include "applockcontroller.h"
 #include "appsettings.h"
+#include "uimodels.h"
 #include "chattools.h"
 #include "codeprojects.h"
 #include "commandmodel.h"
@@ -50,6 +51,7 @@
 #include <QBuffer>
 #include <QClipboard>
 #include <QColor>
+#include <QFont>
 #include <QCoreApplication>
 #include <QCursor>
 #include <QDir>
@@ -2126,6 +2128,19 @@ void checkRowsAndMenus(QQuickWindow *window, AppController *app, const Check &ch
               "on a phone ☰ is on the top bar and the bottom navigation has views only");
         check(findNamed(u"bottomNav_search"_s) != nullptr && findNamed(u"topBarSearch"_s) == nullptr,
               "Search is on the bottom navigation, not again on the top bar");
+        // The names at Label size or more, none in faint ink (UX benchmark round 4, `phone`:
+        // "10–11 px, low contrast").
+        // (The old look names only the current item.)
+        QObject *themeObject = qmlEngine(window->contentItem())->singletonInstance<QObject *>("Brulion", "Theme");
+        QQuickItem *searchTab = findNamed(u"bottomNav_search"_s);
+        if (searchTab && themeObject && themeObject->property("newLook").toBool()) {
+            QQuickItem *name = findShownNamed(searchTab, u"bottomNavName"_s);
+            const int labelSize = themeObject ? themeObject->property("textSm").toInt() : 13;
+            const QColor faint = themeObject ? themeObject->property("fgFaint").value<QColor>() : QColor();
+            check(name && name->property("font").value<QFont>().pixelSize() >= labelSize
+                          && name->property("color").value<QColor>() != faint,
+                  "the bottom bar's names are at Label size, not in faint ink");
+        }
         if (QQuickItem *topBar = findType("ShellTopBar")) {
             const bool expected = app->canGoBack() && !app->isAndroid();
             check(topBar->property("backShown").toBool() == expected && (findNamed(u"topBarBack"_s) != nullptr) == expected,
@@ -2878,6 +2893,29 @@ void checkFolders(QQuickWindow *window, AppController *app, const Check &check)
                      && f->property("selectedText").toString() == u"Remont mieszkania";
           }),
           "the page header's title edit starts with the title selected");
+    // The selection reads as one, not as an error: no coral, its ink ≥ 4.5:1 on it (DESIGN.md
+    // "Inline title"; UX benchmark round 4: solid coral "looks like an error state").
+    if (const QQuickItem *f = window->activeFocusItem()) {
+        QObject *themeObject = qmlEngine(window->contentItem())->singletonInstance<QObject *>("Brulion", "Theme");
+        // (Translucent: drawn over the page, so blended over its ground here.)
+        const QColor tint = f->property("selectionColor").value<QColor>();
+        const QColor ground = themeObject ? themeObject->property("bg").value<QColor>() : QColor(Qt::black);
+        const double alpha = tint.alphaF();
+        const QColor selection = QColor::fromRgbF(float(ground.redF() + (tint.redF() - ground.redF()) * alpha),
+                                                  float(ground.greenF() + (tint.greenF() - ground.greenF()) * alpha),
+                                                  float(ground.blueF() + (tint.blueF() - ground.blueF()) * alpha));
+        const QColor ink = f->property("selectedTextColor").value<QColor>();
+        const QColor coral = themeObject ? themeObject->property("accentSolid").value<QColor>() : QColor();
+        const auto luminance = [](const QColor &c) {
+            const auto channel = [](double v) { return v <= 0.03928 ? v / 12.92 : std::pow((v + 0.055) / 1.055, 2.4); };
+            return 0.2126 * channel(c.redF()) + 0.7152 * channel(c.greenF()) + 0.0722 * channel(c.blueF());
+        };
+        const double a = luminance(selection), b = luminance(ink);
+        const double ratio = (std::max(a, b) + 0.05) / (std::min(a, b) + 0.05);
+        check(tint != coral && ratio >= 4.5,
+              qPrintable(u"the selected title is not coral and its ink reads on it: %1 on %2, %3:1"_s
+                                 .arg(ink.name(), selection.name()).arg(ratio, 0, 'f', 1)));
+    }
     typeChars(window, u"TCP/IP"_s);
     sendKey(window, Qt::Key_Return);
     // (Every page view has its dialog: the one that opened.)
@@ -3029,6 +3067,23 @@ void checkLinkParts(QQuickWindow *window, AppController *app, const Check &check
         tapOrClick(window, linkPoint(text, u"page:Projekty%2FRemont"_s), touch);
     check(text && routeIs(u"page"_s, u"Projekty/Remont mieszkania.md"_s),
           "a click or tap on “Remont mieszkania” opens the page");
+    // A page reached by a link ("From …"): its context panel opens on Backlinks, Outline and Local
+    // graph folded under it (UX benchmark round 4, `link-backlinks`: "a dense narrow column").
+    if (!touch && app->sidePanelAllowed()) {
+        app->navigate({{u"view"_s, u"page"_s}, {u"path"_s, u"Projekty/Remont mieszkania.md"_s}, {u"from"_s, path}});
+        app->setSidePanelVisible(true);
+        const auto sectionOpen = [window](const QString &name) {
+            QQuickItem *section = findShownNamed(window->contentItem(), name);
+            return section ? (section->property("expanded").toBool() ? 1 : 0) : -1;
+        };
+        check(waitFor([&] {
+                  return sectionOpen(u"sectionBacklinks"_s) == 1 && sectionOpen(u"sectionOutline"_s) == 0
+                         && sectionOpen(u"sectionGraph"_s) == 0;
+              }),
+              "after following a link the context panel shows Backlinks open, Outline and Local graph folded");
+        app->setSidePanelVisible(false);
+        app->back();
+    }
     app->back();
     text = open();
     // The part's menu.
@@ -3917,6 +3972,48 @@ void checkAttachmentSearch(QQuickWindow *window, AppController *app, const Check
           "the words are highlighted on page 2, the current hit");
     app->back();
     waitFor([&] { return app->currentView() == u"search"; });
+
+    // "+2 more in this note" unfolds the note's other lines with the words under its result, and
+    // one of them opens the note at its line (UX benchmark round 4: it was dim and led nowhere).
+    {
+        const QString note = u"Szukanie wiele linii.md"_s;
+        workspace->write(note, u"- pierwszy szczygieł\n- drugi wiersz\n- drugi szczygieł\n- trzeci szczygieł\n"_s);
+        app->navigate({{u"view"_s, u"search"_s}, {u"query"_s, u"szczygieł"_s}});
+        int noteRow = -1;
+        QVariantMap noteHit;
+        check(waitFor([&] { return (noteRow = rowOf(note, &noteHit)) >= 0 && noteHit.value(u"moreMatches"_s).toInt() == 2; }, 10000),
+              "a note with the word on three lines is one result with two more");
+        const auto moreLines = [&] {
+            QList<QQuickItem *> out;
+            if (QQuickItem *item = rowItem(noteRow))
+                for (QQuickItem *i : uidriver::allItems(item))
+                    if (i->objectName() == u"searchHitMoreLine" && shown(i))
+                        out.append(i);
+            return out;
+        };
+        QPointF at;
+        uidriver::mouseMoveNow(window, QPointF(2, window->height() - 2));
+        const bool pressed = steadyItem(window, [&]() -> QQuickItem * {
+            QQuickItem *item = rowItem(noteRow);
+            return item ? shownNamed(item, u"searchHitMore"_s) : nullptr;
+        }, &at, 5000);
+        if (pressed)
+            tapOrClick(window, at, touch);
+        check(pressed && waitFor([&] { return moreLines().size() == 2; }), "“+2 more in this note” lists the two other lines");
+        QPointF lineAt;
+        if (steadyItem(window, [&]() -> QQuickItem * { const auto lines = moreLines(); return lines.isEmpty() ? nullptr : lines.last(); },
+                       &lineAt, 5000))
+            tapOrClick(window, lineAt, touch);
+        const int expectedLine = noteHit.value(u"line"_s).toInt() == 3 ? 2 : 3;
+        check(waitFor([&] {
+                  return app->currentView() == u"page" && app->currentRoute().value(u"path"_s).toString() == note
+                         && app->currentRoute().value(u"line"_s).toInt() == expectedLine;
+              }, 5000),
+              "a listed line opens the note at that line");
+        app->back();
+        waitFor([&] { return app->currentView() == u"search"; });
+        workspace->deleteForever(workspace->deletePage(note));
+    }
 
     // OCR of a picture, where this device has Tesseract with Polish and English.
     waitFor([&] { return attachments->ocrUnavailableReason() != u"probing"_s; }, 20000);
@@ -5612,6 +5709,30 @@ void checkSettingsClock(QQuickWindow *window, AppController *app, const Check &c
 /// Narrow windows: the settings start on the list of their sections (the notebook's row, the
 /// sections in groups); a tap on a row opens its section as a step of the history — Back returns
 /// to the list, and Back again leaves the settings; a route to a section shows it at once.
+/// Wide windows: Settings opened without a section shows the one shown last on this device,
+/// Appearance at first — not General's two rows (docs/UX-BENCHMARK.md "Round 3").
+void checkSettingsOpensWhereLeft(QQuickWindow *window, AppController *app, const Check &check)
+{
+    AppSettings *settings = app->settings();
+    const auto shownSection = [window] {
+        QQuickItem *view = findShown(window->contentItem(), [](QQuickItem *i) { return isA(i, "SettingsView"); });
+        return view ? view->property("section").toString() : QString();
+    };
+    settings->setValue(u"ui/settings/section"_s, QString());
+    app->navigate({{u"view"_s, u"settings"_s}});
+    check(waitFor([&] { return shownSection() == u"appearance"; }),
+          qPrintable(u"Settings open on Appearance at first: "_s + shownSection()));
+    app->navigate({{u"view"_s, u"settings"_s}, {u"section"_s, u"editor"_s}});
+    waitFor([&] { return shownSection() == u"editor"; });
+    app->goHome();
+    waitFor([app] { return app->currentView() == u"journals"; });
+    app->navigate({{u"view"_s, u"settings"_s}});
+    check(waitFor([&] { return shownSection() == u"editor"; }),
+          qPrintable(u"and again on the section shown last: "_s + shownSection()));
+    settings->setValue(u"ui/settings/section"_s, QString());
+    app->goHome();
+}
+
 void checkSettingsHome(QQuickWindow *window, AppController *app, const Check &check)
 {
     const auto named = [window](const QString &name) { return shownNamed(window->contentItem(), name); };
@@ -5834,6 +5955,21 @@ void checkFindAndReplace(QQuickWindow *window, AppController *app, const Check &
             tapOrClick(window, pointIn(item), touch);
     };
     QMetaObject::invokeMethod(controller, "toggleFold", Q_ARG(int, 0)); // the second block hidden
+    // The folded block says what it hides: a "1 hidden" pill after its text (the UX benchmark's
+    // rounds 3 and 4), at Label size or more. (Right after the short text "pierwszy żółw", not at
+    // the far end of its line.)
+    const QString oneHidden = QCoreApplication::translate("BlockDelegate", "%n hidden", "", 1);
+    QObject *themeObject = qmlEngine(window->contentItem())->singletonInstance<QObject *>("Brulion", "Theme");
+    const auto themeInt = [themeObject](const char *name) { return themeObject ? themeObject->property(name).toInt() : 0; };
+    check(waitFor([&] {
+              QQuickItem *count = named(u"foldCount"_s);
+              QQuickItem *pill = named(u"foldCountPill"_s);
+              return count && pill && count->property("text").toString() == oneHidden
+                     && count->property("font").value<QFont>().pixelSize() >= themeInt("textSm")
+                     && pill->width() > count->width()
+                     && count->mapToScene(QPointF(0, 0)).x() < editor->mapToScene(QPointF(editor->width() * 0.6, 0)).x();
+          }),
+          qPrintable(u"the folded block counts what it hides in a pill right after its text: "_s + oneHidden));
 
     // Ctrl+F opens the bar, the query goes to the nearest match; focus stays in the field.
     shortcut(Qt::Key_F);
@@ -5919,6 +6055,29 @@ void checkFindAndReplace(QQuickWindow *window, AppController *app, const Check &
           "the replace row warns about a match inside a link");
     QMetaObject::invokeMethod(controller, "undo");
     waitFor([&] { return text() == beforeTyping; });
+
+    // The options are icon toggles named by their tooltips, their state shown (the UX benchmark's
+    // round 3: "Aa", "ąa", "Word" read as unlabelled text with no on/off state): Match diacritics
+    // on, "zolw" no longer finds "ŻÓŁW"; off again, it does.
+    if (QQuickItem *diacritics = named(u"findMatchDiacritics"_s)) {
+        const auto counted = [&] {
+            QQuickItem *shown = named(u"findStatus"_s);
+            return shown ? shown->property("text").toString() : QString();
+        };
+        check(diacritics->property("iconName").toString() == u"diacritics"_s
+                      && diacritics->property("label").toString() != QString()
+                      && diacritics->property("checkable").toBool() && !diacritics->property("checked").toBool(),
+              "Match diacritics is an icon toggle with its name, off");
+        check(waitFor([&] { return counted().contains(u'2'); }, 3000), qPrintable(u"two matches with any letters: "_s + counted()));
+        press(u"findMatchDiacritics"_s);
+        check(waitFor([&] { return diacritics->property("checked").toBool() && !counted().contains(u'2'); }, 3000),
+              qPrintable(u"Match diacritics on: one match left, the toggle shown on: "_s + counted()));
+        press(u"findMatchDiacritics"_s);
+        check(waitFor([&] { return !diacritics->property("checked").toBool() && counted().contains(u'2'); }, 3000),
+              "off again: both matches");
+    } else {
+        check(false, "the find bar has its Match diacritics toggle");
+    }
 
     // Esc closes it and gives the keyboard back.
     if (named(u"findField"_s))
@@ -6143,9 +6302,10 @@ void checkPeriodicNotes(QQuickWindow *window, AppController *app, const Check &c
         check(waitFor([&] { return app->currentView() == u"page" && routePath() == expected; }, 3000),
               "a click on a week number opens that week's note");
     }
-    // The month's titles readable (docs/UX-BENCHMARK.md "Round 2", docs/REDESIGN.md "Calendar"):
-    // with a mouse, a title one line would cut takes a second line while its cell has room, and no
-    // pill reaches out of its cell.
+    // The month's titles (docs/UX-BENCHMARK.md "Rounds 3 and 4", DESIGN.md "Calendar pills"): with
+    // a mouse, the same ellipsis on every pill, two lines where the day has the room for all its
+    // pills at two lines, else one, the title with the pill's room (no time in a narrow cell), no pill out of its
+    // cell.
     if (!touch) {
         const QDate today = QDate::fromString(app->today(), Qt::ISODate);
         const QString day = today.addDays(today.day() <= 14 ? 10 : -10).toString(Qt::ISODate);
@@ -6168,12 +6328,20 @@ void checkPeriodicNotes(QQuickWindow *window, AppController *app, const Check &c
         QQuickItem *grid = pill ? enclosingOfType(pill, "CalendarMonthGrid") : nullptr;
         if (pill && grid) {
             const int one = grid->property("pillHeight").toInt();
-            const int line = grid->property("pillLine").toInt();
-            std::fprintf(stderr, "selftest: a long title's pill: cut at one line %d, two lines %d, %g px high\n",
-                         pill->property("cutAtOne").toBool(), pill->property("twoLines").toBool(), pill->height());
-            check(pill->property("cutAtOne").toBool() && pill->property("twoLines").toBool()
-                          && qAbs(pill->height() - (one + line)) < 0.5,
-                  "a month's title one line would cut takes two lines in a cell with room");
+            QQuickItem *text = findShown(pill, [](QQuickItem *i) { return i->objectName() == u"monthPillText"; });
+            std::fprintf(stderr, "selftest: a long title's pill: %g px high, cut %d, time shown %d\n", pill->height(),
+                         text && text->property("truncated").toBool(), grid->property("pillTimes").toBool());
+            // Alone in a cell with the room for two lines it takes them (round 4: one-line pills
+            // were "cut after 8 to 12 characters"), still cut with the same ellipsis.
+            const bool roomForTwo = grid->property("pillsRoom").toReal() >= grid->property("pillHeight2").toReal() + 2;
+            const int lines = roomForTwo ? 2 : 1;
+            const qreal height = roomForTwo ? grid->property("pillHeight2").toReal() : one;
+            check(qAbs(pill->height() - height) < 0.5 && text && text->property("truncated").toBool()
+                          && text->property("maximumLineCount").toInt() == lines && text->property("lineCount").toInt() == lines,
+                  roomForTwo ? "a month's long title alone in its day takes two lines, cut with an ellipsis"
+                             : "a month's long title is one line, cut with an ellipsis");
+            check(grid->property("cellWidth").toReal() >= 150 || !grid->property("pillTimes").toBool(),
+                  "a narrow cell gives the title the pill's room (no time)");
             const qreal cellHeight = grid->property("cellHeight").toReal();
             const QPointF top = pill->mapToItem(grid, QPointF(0, 0));
             const qreal headerHeight = grid->property("headerHeight").toReal();
@@ -8873,11 +9041,29 @@ void checkChangesPanelOneFile(QQuickWindow *window, const Check &check, const QS
     check(panel != nullptr, qPrintable(u"GitChangesPanel is made (%1)"_s.arg(component.errorString())));
     if (panel) {
         panel->setParentItem(window->contentItem());
-        panel->setVisible(false); // (Not over the window's views: its properties are what is checked.)
+        // (Not over the window's views — out of the window, shown: its layout runs, its geometry is
+        // checked.)
+        panel->setX(-20000);
         panel->setProperty("folder", folder);
         check(waitFor([&] { return panel->property("selectedPath").toString() == u"calc.py"_s; }, 10000),
               qPrintable(u"a turn that changed one file shows its diff at once (shown: “%1”)"_s.arg(
                       panel->property("selectedPath").toString())));
+        // (Opened by the turn, not by the user: CodeView keeps the panel narrow for it — UX benchmark
+        // round 4 —; a short diff: the actions follow it.)
+        check(panel->property("diffAuto").toBool(), "the turn's own diff is marked as opened by the turn");
+        check(waitFor([&] {
+                  const qreal need = panel->property("bodyNeed").toReal();
+                  QQuickItem *body = shownNamed(panel, u"gitBody"_s);
+                  return need > 0 && need < 1e8 && body && body->height() > 0 && body->height() <= need + 1;
+              }),
+              "a short diff: the body as tall as it, the footer's actions right under it");
+        {
+            QQuickItem *primary = shownNamed(panel, u"gitPrimary"_s);
+            check(primary && primary->property("chosen").toString() == u"commit"_s
+                          && primary->property("variant").toString() == u"primary"_s
+                          && !shownNamed(panel, u"gitUncommittedNote"_s),
+                  "a turn with changes: Commit… is the coral action");
+        }
         uidriver::callQml(panel, "dismissDiff");
         check(panel->property("selectedPath").toString().isEmpty(), "back to the list");
         // (A refresh lists the file again: the diff stays closed for this turn.)
@@ -8885,6 +9071,47 @@ void checkChangesPanelOneFile(QQuickWindow *window, const Check &check, const QS
             QMetaObject::invokeMethod(git, "refresh");
         uidriver::settle(800);
         check(panel->property("selectedPath").toString().isEmpty(), "closed by the user, it stays closed for that turn");
+        // A turn that changed nothing — its checkpoint the working tree as it is — while the folder
+        // has an uncommitted file: Commit… secondary with "1 uncommitted file", no Revert this turn…
+        // (UX benchmark round 4: "a primary orange Commit… under 'No changes in this turn'").
+        const QString index = folder + u"/.git/selftest-index"_s;
+        QProcess add;
+        QProcessEnvironment env = QProcessEnvironment::systemEnvironment();
+        env.insert(u"GIT_INDEX_FILE"_s, index);
+        add.setProcessEnvironment(env);
+        add.start(u"git"_s, {u"-C"_s, folder, u"add"_s, u"-A"_s});
+        add.waitForFinished();
+        QProcess tree;
+        tree.setProcessEnvironment(env);
+        tree.start(u"git"_s, {u"-C"_s, folder, u"write-tree"_s});
+        tree.waitForFinished();
+        const QString treeId = QString::fromUtf8(tree.readAllStandardOutput()).trimmed();
+        QProcess commit;
+        commit.start(u"git"_s, {u"-C"_s, folder, u"-c"_s, u"user.name=Selftest"_s, u"-c"_s, u"user.email=s@t"_s,
+                                u"commit-tree"_s, treeId, u"-p"_s, u"HEAD"_s, u"-m"_s, u"turn"_s});
+        commit.waitForFinished();
+        const QString commitId = QString::fromUtf8(commit.readAllStandardOutput()).trimmed();
+        QFile::remove(index);
+        const QString still = u"refs/brulion/checkpoints/selftest-no-change"_s;
+        const bool stillMade = !commitId.isEmpty()
+                          && QProcess::execute(u"git"_s, {u"-C"_s, folder, u"update-ref"_s, still, commitId}) == 0;
+        check(stillMade, "a checkpoint of the working tree as it is");
+        if (stillMade) {
+            panel->setProperty("checkpoint", u"selftest-no-change"_s);
+            check(waitFor([&] { return panel->property("turnUnchanged").toBool(); }, 10000),
+                  "that turn changed nothing");
+            QQuickItem *primary = nullptr;
+            check(waitFor([&] {
+                      primary = shownNamed(panel, u"gitPrimary"_s);
+                      return primary && primary->property("chosen").toString() == u"commit"_s
+                             && primary->property("variant").toString() == u"secondary"_s;
+                  }),
+                  "a turn without changes: Commit… is secondary");
+            QQuickItem *note = shownNamed(panel, u"gitUncommittedNote"_s);
+            check(note && note->property("text").toString().contains(u'1'), "… with the number of uncommitted files beside it");
+            check(!shownNamed(panel, u"gitRevertTurn"_s), "nothing to revert: no Revert this turn…");
+            QProcess::execute(u"git"_s, {u"-C"_s, folder, u"update-ref"_s, u"-d"_s, still});
+        }
     }
     made.reset();
     QProcess::execute(u"git"_s, {u"-C"_s, folder, u"update-ref"_s, u"-d"_s, ref});
@@ -9075,6 +9302,83 @@ void checkQuestionOptions(QQuickWindow *window, const Check &check)
           "a refusal is known in Polish too, an approval is not one");
 }
 
+/// A running turn's plan (ChatActivity; UX benchmark round 4): its steps at reading size in ink, and
+/// the step behind an approval marked waiting — a neutral hourglass and "waiting for you", not the
+/// coral ring that read as failed.
+void checkPlanWaiting(QQuickWindow *window, const Check &check)
+{
+    QQmlComponent component(qmlEngine(window->contentItem()));
+    component.setData("import QtQuick\nimport Brulion\nChatActivity { width: 600; working: true; waiting: true; "
+                      "plan: [{ content: \"Przeczytaj przelicznik\", status: \"completed\" }, "
+                      "{ content: \"Uruchom testy\", status: \"in_progress\" }] }",
+                      QUrl(u"qrc:/selftest/ChatActivityCheck.qml"_s));
+    std::unique_ptr<QObject> made(component.create());
+    auto *card = qobject_cast<QQuickItem *>(made.get());
+    check(card != nullptr, qPrintable(u"ChatActivity is made (%1)"_s.arg(component.errorString())));
+    if (!card)
+        return;
+    card->setParentItem(window->contentItem());
+    card->setX(-20000);
+    QObject *theme = qmlEngine(window->contentItem())->singletonInstance<QObject *>("Brulion", "Theme");
+    const auto all = [&](const QString &name) {
+        QList<QQuickItem *> out;
+        for (QQuickItem *item : uidriver::allItems(card))
+            if (item->objectName() == name && item->isVisible())
+                out.append(item);
+        return out;
+    };
+    QList<QQuickItem *> texts;
+    check(waitFor([&] { return (texts = all(u"chatPlanText"_s)).size() == 2; }), "two steps, two lines");
+    const int base = theme ? theme->property("textBase").toInt() : 0;
+    const QColor fg = theme ? theme->property("fg").value<QColor>() : QColor();
+    bool reading = texts.size() == 2;
+    for (QQuickItem *text : texts)
+        reading = reading && text->property("font").value<QFont>().pixelSize() == base
+                  && text->property("color").value<QColor>() == fg;
+    check(reading, "the plan's steps at reading size, in ink");
+    const QList<QQuickItem *> marks = all(u"chatPlanMark"_s);
+    check(marks.size() == 2 && marks.at(1)->property("name").toString() == u"hourglass"_s
+                  && marks.at(0)->property("name").toString() == u"circle-check"_s,
+          "the step behind the approval: an hourglass, the done one its tick");
+    check(all(u"chatPlanWaiting"_s).size() == 1, "… and “waiting for you” beside it");
+    card->setProperty("waiting", false);
+    check(waitFor([&] { return all(u"chatPlanWaiting"_s).isEmpty(); }) && all(u"chatPlanMark"_s).value(1)
+                  && all(u"chatPlanMark"_s).value(1)->property("name").toString() == u"circle"_s,
+          "answered, the step is in progress again (its ring)");
+}
+
+/// A thread's row while its turn asks for an approval (CodeThreadRow; UX benchmark round 4: the coral
+/// "Approve" read as a button beside the card's own): a status chip "Needs approval" under its title,
+/// the row two lines high.
+void checkThreadStatusChip(QQuickWindow *window, const Check &check)
+{
+    QQmlComponent component(qmlEngine(window->contentItem()));
+    component.setData("import QtQuick\nimport Brulion\nCodeThreadRow { width: 260; path: \"AI/selftest-row.md\"; "
+                      "title: \"Dodaj łyżki stołowe\"; ageLabel: \"teraz\"; running: true; queued: false; asking: true; "
+                      "failure: \"\"; unread: false; archived: false; pinned: false; branch: \"\"; worktree: \"\"; "
+                      "settled: \"\"; snoozedUntil: \"\" }",
+                      QUrl(u"qrc:/selftest/CodeThreadRowCheck.qml"_s));
+    std::unique_ptr<QObject> made(component.create());
+    auto *row = qobject_cast<QQuickItem *>(made.get());
+    check(row != nullptr, qPrintable(u"CodeThreadRow is made (%1)"_s.arg(component.errorString())));
+    if (!row)
+        return;
+    row->setParentItem(window->contentItem());
+    row->setX(-20000);
+    QQuickItem *chip = nullptr;
+    check(waitFor([&] { return (chip = shownNamed(row, u"codeThreadStatusChip"_s)) != nullptr; }),
+          "a question waiting: the row's status chip");
+    QQuickItem *text = shownNamed(row, u"codeThreadStatusText"_s);
+    check(text && text->property("text").toString() == QCoreApplication::translate("CodeThreadRow", "Needs approval"),
+          "the chip says Needs approval");
+    QQuickItem *title = shownNamed(row, u"codeThreadTitle"_s);
+    const QRectF chipRect = chip ? chip->mapRectToItem(row, QRectF(0, 0, chip->width(), chip->height())) : QRectF();
+    const QRectF titleRect = title ? title->mapRectToItem(row, QRectF(0, 0, title->width(), title->height())) : QRectF();
+    check(chip && title && chipRect.top() >= titleRect.bottom() - 0.5, "under the title, not beside it");
+    row->setProperty("asking", false);
+    check(waitFor([&] { return shownNamed(row, u"codeThreadStatusChip"_s) == nullptr; }), "answered, the chip goes");
+}
+
 /// Code mode's frame in the new look (the UX benchmark's round 1, docs/UX-BENCHMARK.md): the thread
 /// and the Changes panel side by side — the composer, the strip under it and the messages end where
 /// the panel begins, also after a conversation about the notes (no panel) was shown first, as the
@@ -9119,6 +9423,18 @@ void checkCodeModeFrame(QQuickWindow *window, AppController *app, const Check &c
         check(!bar.isEmpty() && sceneRect(header).bottom() <= bar.bottom() + 0.5 && named(u"topBarViewBar"_s) != nullptr,
               "the thread's breadcrumb and tools are in the top bar's row");
     }
+    // The bar's toggles with their names, the editor's "Open in" in "⋯" (UX benchmark round 4: "about
+    // eight small icon-only controls … compete with the breadcrumb").
+    {
+        QQuickItem *changesToggle = named(u"codeChangesToggle"_s);
+        QQuickItem *terminalToggle = named(u"codeTerminalToggle"_s);
+        check(changesToggle && changesToggle->property("text").toString() == QCoreApplication::translate("CodeView", "Changes"),
+              "the bar's Changes toggle says Changes");
+        check(terminalToggle && terminalToggle->property("text").toString() == QCoreApplication::translate("CodeView", "Terminal"),
+              "the bar's Terminal toggle says Terminal");
+        check(named(u"codeOpenEditor"_s) == nullptr && named(u"codeThreadMenuButton"_s) != nullptr,
+              "Open in… is in the thread's “⋯”, not an icon of the bar");
+    }
     settle(400);
     check(named(u"codeRightPanel"_s) == nullptr, "a new thread: the Changes panel waits for a change");
     // The new thread in the list: a selected row first in its project (UX benchmark round 3).
@@ -9129,6 +9445,28 @@ void checkCodeModeFrame(QQuickWindow *window, AppController *app, const Check &c
         QQuickItem *title = named(u"codeNewThreadTitle"_s);
         check(title && title->property("text").toString() == QCoreApplication::translate("CodeProjectSection", "New thread"),
               "the row says New thread");
+        // (Not also the main action "New thread in …" right above it — UX benchmark round 4.)
+        check(named(u"codeNewConversation"_s) == nullptr, "while the draft is on screen the main action steps aside");
+    }
+    // The composer's foot in ink at Label size; Send quiet while there is nothing to send (round 4:
+    // "the coral send button blends with the selected sidebar row").
+    if (QObject *theme = qmlEngine(window->contentItem())->singletonInstance<QObject *>("Brulion", "Theme")) {
+        const QColor fg = theme->property("fg").value<QColor>();
+        const int small = theme->property("textSm").toInt();
+        // (Shown with an agent or partners to choose: not every run has one.)
+        if (QQuickItem *model = named(u"chatModelButtonText"_s))
+            check(model->property("color").value<QColor>() == fg && model->property("font").value<QFont>().pixelSize() == small,
+                  "the model's button in ink at Label size");
+        QQuickItem *send = named(u"chatSend"_s);
+        QQuickItem *field = named(u"chatInput"_s);
+        check(send && field && field->property("text").toString().isEmpty() && send->property("variant").toString() == u"secondary"_s,
+              "an empty field: Send is a quiet outlined circle");
+        if (field) {
+            field->setProperty("text", u"Dodaj łyżki"_s);
+            check(waitFor([&] { return send && send->property("variant").toString() == u"primary"_s; }),
+                  "something to send: Send is coral");
+            field->setProperty("text", QString());
+        }
     }
     {
         const QRectF composer = sceneRect(named(u"chatComposer"_s));
@@ -9220,6 +9558,31 @@ void checkCodeModeFrame(QQuickWindow *window, AppController *app, const Check &c
                          term.left(), term.right(), term.top(), chatRect.left(), chatRect.right(), panelRect.left(),
                          panelRect.right(), panelRect.bottom());
         check(spans, "the terminal spans under the thread and the Changes panel");
+        // Its height as dragged is kept (UX benchmark round 4).
+        {
+            const int kept = settings->value(u"code/terminalHeight"_s, 260).toInt();
+            const QPointF from(term.center().x(), term.top() - 1);
+            mouseDrag(window, from, from - QPointF(0, 60), 50);
+            const bool dragged = waitFor([&] { return settings->value(u"code/terminalHeight"_s, 260).toInt() >= kept + 40; });
+            if (!dragged)
+                std::fprintf(stderr, "selftest: the terminal %.0f px high after the drag from y %.0f (was %.0f)\n",
+                             terminal->height(), from.y(), term.height());
+            check(dragged,
+                  qPrintable(u"the terminal's dragged height is kept (%1 → %2)"_s.arg(kept).arg(
+                          settings->value(u"code/terminalHeight"_s, 260).toInt())));
+            settings->setValue(u"code/terminalHeight"_s, kept);
+        }
+        // Maximized it takes the thread's and the panel's room; restored, they are back.
+        if (QQuickItem *maximize = named(u"terminalMaximize"_s)) {
+            QMetaObject::invokeMethod(maximize, "clicked");
+            check(waitFor([&] { return named(u"codeChat"_s) == nullptr && terminal->height() > term.height() * 1.5; }),
+                  "maximized, the terminal takes the thread's room");
+            QMetaObject::invokeMethod(maximize, "clicked");
+            check(waitFor([&] { return named(u"codeChat"_s) != nullptr && named(u"codeRightPanel"_s) != nullptr; }),
+                  "restored, the thread and the panel are back");
+        } else {
+            check(false, "the terminal's bar has a maximize toggle");
+        }
         if (!terminalWas)
             app->requestUiAction(u"terminal:toggle"_s);
         waitFor([&] { return named(u"codeTerminal"_s) == nullptr; });
@@ -9234,10 +9597,18 @@ void checkCodeModeFrame(QQuickWindow *window, AppController *app, const Check &c
               qPrintable(u"a diff widens the Changes panel (%1 → %2 px)"_s.arg(before).arg(panel ? panel->width() : 0)));
         const QRectF chatRect = sceneRect(named(u"codeChat"_s));
         check(chatRect.width() >= 470, "the thread keeps its room beside the widened panel");
+        // A diff the turn opened by itself (openOnlyChange) keeps the panel narrow — the answer
+        // streams beside it (UX benchmark round 4) —; touched, it is the user's and widens.
+        changes->setProperty("diffAuto", true);
+        check(panel && waitFor([&] { return qAbs(panel->width() - before) < 1; }), "the turn's own diff: the panel stays narrow");
+        changes->setProperty("diffAuto", false);
+        check(panel && waitFor([&] { return panel->width() >= before + 100; }), "the user's: it widens");
         QMetaObject::invokeMethod(changes, "closeDiff");
         check(panel && waitFor([&] { return qAbs(panel->width() - before) < 1; }), "closed, the panel narrows again");
     }
     checkQuestionOptions(window, check);
+    checkPlanWaiting(window, check);
+    checkThreadStatusChip(window, check);
     {
         // (No repository around the folder: no footer — nothing to check.)
         QQuickItem *primary = nullptr;
@@ -9861,6 +10232,19 @@ void checkHiddenViewFocus(QQuickWindow *window, AppController *app, const Check 
             return focus && paletteContent && paletteContent->isAncestorOf(focus);
         };
         check(waitFor(inPalette), "the palette has the keyboard");
+        // Nothing typed: a few commands under their groups' titles, not the whole list (docs/UI.md
+        // "Command palette"; the UX benchmark's round 3: "the opening list is long").
+        {
+            const auto *filter = palette->property("filterModel").value<ui::PaletteFilter *>();
+            QStringList heads;
+            if (filter)
+                for (const QVariant &row : filter->rows())
+                    if (const QString head = row.toMap().value(u"header"_s).toString(); !head.isEmpty())
+                        heads.append(head);
+            check(filter && filter->count() > 0 && filter->count() <= 15 && heads.size() >= 2
+                          && !filter->rows().constFirst().toMap().value(u"header"_s).toString().isEmpty(),
+                  qPrintable(u"the empty palette lists a few commands under group titles: "_s + heads.join(u", "_s)));
+        }
         if (dayEdit)
             dayEdit->forceActiveFocus();
         check(inPalette(), "the hidden Journal's editor given the keyboard hands it back to the open palette");
@@ -11926,8 +12310,8 @@ void checkAppearance(QQmlApplicationEngine *engine, QQuickWindow *window, AppCon
         const auto rowsShaped = [&](bool compact, bool roomy, QString *problem) {
             // (The dark theme — the default — hides the light background's row, the light one the
             // dark background's.)
-            QList<std::pair<QString, int>> expected{{u"themeModeSetting"_s, compact ? 1 : 0},
-                                                    {u"fontScaleSetting"_s, compact ? 1 : 0}};
+            // (Theme is no row's control: its preview cards stand under its title, checked below.)
+            QList<std::pair<QString, int>> expected{{u"fontScaleSetting"_s, compact ? 1 : 0}};
             if (settings->themeMode() != u"dark")
                 expected.append({u"lightSurfaceSetting"_s, compact && !roomy ? -1 : 0});
             // (Three backgrounds: under its text on a phone.)
@@ -11945,7 +12329,7 @@ void checkAppearance(QQmlApplicationEngine *engine, QQuickWindow *window, AppCon
         const bool shaped = waitFor([&] { return rowsShaped(compact, true, &problem); });
         if (!shaped)
             std::fprintf(stderr, "selftest: settings rows: %s\n", qPrintable(problem));
-        check(shaped, compact ? "phone settings: the light background beside its text; the dark background, Motyw and Rozmiar tekstu under it, filled"
+        check(shaped, compact ? "phone settings: the light background beside its text; the dark background and Rozmiar tekstu under it, filled"
                               : "settings rows: every control beside its text, at the row's right edge");
         if (compact) {
             const QSize phone = window->size();
@@ -11964,18 +12348,14 @@ void checkAppearance(QQmlApplicationEngine *engine, QQuickWindow *window, AppCon
             const QSize wide = window->size();
             window->resize(960, wide.height());
             const auto squeezedShaped = [&] {
-                for (const QString &name : {u"themeModeSetting"_s, u"fontScaleSetting"_s}) {
-                    problem = shapeProblem(name, 1);
-                    if (!problem.isEmpty())
-                        return false;
-                }
-                return true;
+                problem = shapeProblem(u"fontScaleSetting"_s, 1);
+                return problem.isEmpty();
             };
             const bool stackedInPane = waitFor([&] { return window->width() == 960 && squeezedShaped(); });
             if (!stackedInPane)
                 std::fprintf(stderr, "selftest: settings rows in a narrow pane: %s\n", qPrintable(problem));
-            check(stackedInPane, "a narrow settings pane (960 px, the page panel open): Motyw and Rozmiar tekstu under "
-                                 "their text, filled");
+            check(stackedInPane, "a narrow settings pane (960 px, the page panel open): Rozmiar tekstu under its text, "
+                                 "filled");
             window->resize(wide);
             const bool besideAgain =
                     waitFor([&] { return window->size() == wide && rowsShaped(false, true, &problem); });
@@ -11984,6 +12364,57 @@ void checkAppearance(QQmlApplicationEngine *engine, QQuickWindow *window, AppCon
             check(besideAgain, "wide again: every control beside its text");
             settle(200);
         }
+    }
+
+    // The theme as three preview cards under its title (DESIGN.md "Theme cards", UX benchmark round
+    // 4): all three shown side by side in the row's width, none cut, 44 px on touch; the chosen one
+    // checked; a click on another takes it at once, the arrows move the choice.
+    {
+        const QString before = settings->themeMode();
+        const QStringList modes{u"system"_s, u"light"_s, u"dark"_s};
+        QString problem;
+        const auto cardsShaped = [&] {
+            QQuickItem *group = shownNamed(window->contentItem(), u"themeModeSetting"_s);
+            if (!group)
+                return (problem = u"no theme cards"_s), false;
+            const QRectF g = group->mapRectToScene(QRectF(0, 0, group->width(), group->height()));
+            qreal lastRight = -1, top = -1;
+            for (const QString &mode : modes) {
+                QQuickItem *card = shownNamed(group, u"themeCard_"_s + mode);
+                if (!card)
+                    return (problem = mode + u": not shown"_s), false;
+                const QRectF c = card->mapRectToScene(QRectF(0, 0, card->width(), card->height()));
+                if (c.left() < lastRight || (top >= 0 && qAbs(c.top() - top) > 1) || c.right() > g.right() + 1
+                    || c.width() < 80 || (touch && c.height() < 44))
+                    return (problem = mode + u": not in one row in the group's width"_s), false;
+                if (card->property("chosen").toBool() != (mode == settings->themeMode()))
+                    return (problem = mode + u": chosen is not the setting"_s), false;
+                for (QQuickItem *part : uidriver::allItems(card))
+                    if (part->property("truncated").toBool())
+                        return (problem = mode + u": a cut name"_s), false;
+                lastRight = c.right();
+                top = c.top();
+            }
+            return true;
+        };
+        const bool shaped = waitFor(cardsShaped);
+        if (!shaped)
+            std::fprintf(stderr, "selftest: theme cards: %s\n", qPrintable(problem));
+        check(shaped, "Motyw: three preview cards in one row, the chosen one checked, no name cut");
+        const QString other = before == u"light"_s ? u"dark"_s : u"light"_s;
+        check(activate(shownItem(u"themeCard_"_s + other)) && waitFor([&] { return settings->themeMode() == other; }),
+              "a click on a theme card takes that theme at once");
+        check(waitFor(cardsShaped), "the clicked card is the chosen one");
+        if (!touch) {
+            QQuickItem *chosen = shownItem(u"themeCard_"_s + other);
+            if (chosen)
+                chosen->forceActiveFocus(Qt::TabFocusReason);
+            sendKey(window, other == u"light"_s ? Qt::Key_Left : Qt::Key_Right);
+            const QString next = other == u"light"_s ? u"system"_s : u"dark"_s;
+            check(waitFor([&] { return settings->themeMode() == next; }), "an arrow key moves the theme to the next card");
+        }
+        settings->setThemeMode(before);
+        waitFor([&] { return settings->themeMode() == before; });
     }
 
     check(activate(shownItem(u"accentSwatch_green"_s)), "the appearance settings show the accent swatches");
@@ -12350,6 +12781,13 @@ void checkAppearance(QQmlApplicationEngine *engine, QQuickWindow *window, AppCon
                 std::fprintf(stderr, "selftest: the page panel's tree at x %.2f, was %.2f (the rail %.1f wide)\n",
                              treeNow, treeX, railItem->width());
             check(treeNow == treeX, "the widened rail lies over the page panel: nothing beside it moves");
+            // All of it: no strip of the panel left beside the names (UX benchmark round 3).
+            const qreal panelRight = tree->mapToScene(QPointF(tree->width(), 0)).x();
+            const qreal railRight = railSurface->mapToScene(QPointF(railSurface->width(), 0)).x();
+            check(waitFor([&] {
+                      return railSurface->mapToScene(QPointF(railSurface->width(), 0)).x() >= panelRight - 1;
+                  }),
+                  qPrintable(u"the widened rail covers the whole page panel (rail to %1, panel to %2)"_s.arg(railRight).arg(panelRight)));
             // A click on a name over the page panel is the rail's (its items take the pointer
             // there, not the page panel under them).
             const QPointF onName = calendarEntry->mapToScene(QPointF(calendarEntry->width() - 30, calendarEntry->height() / 2));
@@ -13216,9 +13654,10 @@ void checkViewsLetGo(QQuickWindow *window, AppController *app, const Check &chec
 
 /// 5o. Search takes the keys whenever it is shown — from a route or a shortcut, the first time
 ///     and again after another view: the field has the focus, its query selected (typing
-///     replaces it). On touch (its tab on the bottom navigation) nothing takes the focus and
-///     the on-screen keyboard is not asked for (DeviceInfo.inputMethodRequests: offscreen has no
-///     keyboard to show) — it would cover the recent searches whenever the tab is tapped.
+///     replaces it). On touch (its tab on the bottom navigation) an empty search takes the focus
+///     and asks for the on-screen keyboard (DeviceInfo.inputMethodRequests: offscreen has no
+///     keyboard to show; UX benchmark round 3: one tap fewer), a search with a query does not —
+///     the keyboard would cover its results.
 void checkSearchTakesKeys(QQmlApplicationEngine *engine, QQuickWindow *window, AppController *app, const Check &check)
 {
     auto *device = engine->singletonInstance<QObject *>("Brulion", "DeviceInfo");
@@ -13245,14 +13684,15 @@ void checkSearchTakesKeys(QQmlApplicationEngine *engine, QQuickWindow *window, A
         if (touchUi)
             settle(100); // (a focus taken late would show now)
         const int asked = device->property("inputMethodRequests").toInt() - before;
-        return shown && asked == 0 && field->hasActiveFocus() != touchUi;
+        const bool typing = !touchUi || field->property("text").toString().isEmpty();
+        return shown && (asked > 0) == (touchUi && typing) && field->hasActiveFocus() == typing;
     };
-    check(openSearch(), touchUi ? "Search opened: no field takes the focus, the keyboard stays down"
+    check(openSearch(), touchUi ? "Search opened empty: its field takes the focus and asks for the keyboard"
                                 : "Search opened: its field has the keys");
     app->search(u"żółw"_s);
     check(waitFor([&] { return field && field->property("text").toString() == u"żółw"; }),
           "a search for „żółw” shows its query");
-    check(openSearch(), touchUi ? "Search opened again after the journal: no focus, no keyboard"
+    check(openSearch(), touchUi ? "Search opened again with its query: no focus, no keyboard over the results"
                                 : "Search opened again after the journal: the field has the keys");
     if (!touchUi)
         check(field && field->property("selectedText").toString() == u"żółw",
@@ -13709,6 +14149,12 @@ void checkPaletteFindsAndCreates(QQuickWindow *window, AppController *app, QObje
           qPrintable(u"“theme” finds “Switch to light theme” first, selected: "_s + rowTexts().join(u" | "_s)));
     check(!rowTexts().contains(CommandModel::tr("Start or stop task timer")), "and no task timer among weak guesses");
     check(rowTexts().contains(CommandModel::tr("Appearance settings")), "Appearance settings is found by “theme” too");
+    // Its icon is the light page's miniature, as Settings' theme cards (DESIGN.md "Theme cards").
+    check(waitFor([&] {
+              QQuickItem *mini = findShownNamed(window->contentItem(), u"listItemThemePreview"_s);
+              return mini && mini->property("mode").toString() == u"light" && mini->width() >= 16;
+          }),
+          "“Switch to light theme” shows the light page's miniature as its icon");
     sendKey(window, Qt::Key_Return);
     check(waitFor([&] { return settings->themeMode() == u"light" && !palette->property("visible").toBool(); }),
           "Enter on it switches to the light theme");
@@ -13891,9 +14337,14 @@ void checkPaletteRows(QQmlApplicationEngine *engine, QQuickWindow *window, AppCo
         *detail = u"%1 rows, %2 with a subtitle"_s.arg(rows).arg(subtitled);
         return rows > 0 && subtitled > 0;
     };
-    // Every command (no query): a floating list fills its room with whole rows — it once stayed
-    // one row high when every row had the same height (nothing changed contentHeight to measure
-    // it again); full screen it fills the screen.
+    // Every command (no query and, for this check, no start groups: the list longer than its
+    // room): a floating list fills its room with whole rows — it once stayed one row high when
+    // every row had the same height (nothing changed contentHeight to measure it again); full
+    // screen it fills the screen.
+    auto *paletteFilter = palette->property("filterModel").value<ui::PaletteFilter *>();
+    const QVariantList startGroups = paletteFilter ? paletteFilter->startGroups() : QVariantList();
+    if (paletteFilter)
+        paletteFilter->setStartGroups({});
     if (!palette->property("fullScreen").toBool()) {
         QMetaObject::invokeMethod(palette, "open");
         QQuickItem *list = nullptr;
@@ -13928,6 +14379,8 @@ void checkPaletteRows(QQmlApplicationEngine *engine, QQuickWindow *window, AppCo
         QMetaObject::invokeMethod(palette, "close");
         waitFor([&] { return !isOpen(palette); });
     }
+    if (paletteFilter)
+        paletteFilter->setStartGroups(startGroups);
     // (The switcher is made the first time it opens: Ctrl+O's way, then closed again.)
     QObject *switcher = window->findChild<QObject *>(u"shellSwitcher"_s);
     if (!switcher) {
@@ -14236,6 +14689,8 @@ void checkBlockEditor(QQmlApplicationEngine *engine, QQuickWindow *window, AppCo
         checkSettingsClock(window, app, check);
         if (window->width() < 900)
             checkSettingsHome(window, app, check);
+        else
+            checkSettingsOpensWhereLeft(window, app, check);
         // 5f. The on-screen keyboard (phones).
         if (window->width() < 900)
             checkKeyboard(engine, window, app, check);

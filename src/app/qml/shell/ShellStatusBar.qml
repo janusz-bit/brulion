@@ -231,7 +231,7 @@ Rectangle {
                 BText {
                     anchors.verticalCenter: parent.verticalCenter
                     text: bar.syncText
-                    font.pixelSize: Theme.textXs
+                    font.pixelSize: Theme.textSm
                     color: sync.syncState === "idle" ? Theme.successText
                          : sync.syncState === "error" ? Theme.dangerText : Theme.fgMuted
                     elide: Text.ElideRight
@@ -288,7 +288,7 @@ Rectangle {
                 BText {
                     anchors.verticalCenter: parent.verticalCenter
                     text: bar.alarmText
-                    font.pixelSize: Theme.textXs
+                    font.pixelSize: Theme.textSm
                     color: Theme.warningText
                     elide: Text.ElideRight
                     width: Math.min(implicitWidth, bar.width / 2 - 28)
@@ -300,13 +300,16 @@ Rectangle {
 
         Item { Layout.fillWidth: true }
 
-        // ---- The view's texts ----------------------------------------------------------------
+        // ---- The view's texts (words in Inter at Label size with tabular figures, DESIGN.md
+        // "Status bar": in 11-px mono "Block 3 of 18" and the counts read as small grey text, UX
+        // benchmark round 4, `open-edit`) ------------------------------------------------------
         BText {
             objectName: "statusBarPosition"
             visible: bar.position !== ""
             text: bar.position
-            font.family: Theme.fontMono
-            font.pixelSize: Theme.textXs
+            font.family: Theme.fontUi
+            font.features: { "tnum": 1 }
+            font.pixelSize: Theme.textSm
             color: Theme.fgMuted
         }
         BText {
@@ -314,8 +317,9 @@ Rectangle {
             visible: bar.words !== ""
             Layout.maximumWidth: bar.width / 3
             text: bar.words
-            font.family: Theme.fontMono
-            font.pixelSize: Theme.textXs
+            font.family: Theme.fontUi
+            font.features: { "tnum": 1 }
+            font.pixelSize: Theme.textSm
             color: Theme.fgMuted
             elide: Text.ElideRight
         }
@@ -383,7 +387,7 @@ Rectangle {
                     BText {
                         anchors.verticalCenter: parent.verticalCenter
                         text: extensionText.label
-                        font.pixelSize: Theme.textXs
+                        font.pixelSize: Theme.textSm
                         color: extensionText.tone !== "" ? bar.toneColor(extensionText.tone) : Theme.fgMuted
                         elide: Text.ElideRight
                         width: Math.min(implicitWidth, bar.width / 4 - 2 * Theme.space1
@@ -435,8 +439,8 @@ Rectangle {
                 BText {
                     anchors.verticalCenter: parent.verticalCenter
                     text: qsTr("commands")
-                    font.pixelSize: Theme.textXs
-                    color: Theme.fgFaint
+                    font.pixelSize: Theme.textSm
+                    color: Theme.fgMuted
                 }
             }
             HoverHandler { id: paletteHover; cursorShape: Qt.PointingHandCursor }

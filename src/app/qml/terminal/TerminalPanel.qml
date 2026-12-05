@@ -45,6 +45,11 @@ FocusScope {
     property bool shown: true
     /// The thread's terminals (TerminalRegistry's).
     property TerminalThread thread: null
+    /// The owner can give the panel all its room (Code mode: over the thread and its Changes panel):
+    /// the bar's maximize toggle (`terminalMaximize`) shows, `maximized` its state.
+    property bool canMaximize: false
+    property bool maximized: false
+    signal maximizeToggled()
     readonly property TerminalGroup group: root.thread !== null ? root.thread.current : null
     readonly property int count: root.thread !== null ? root.thread.count : 0
     readonly property int currentIndex: root.thread !== null ? root.thread.currentIndex : -1
@@ -313,6 +318,16 @@ FocusScope {
                     Layout.fillWidth: true
                 }
 
+                BIconButton {
+                    objectName: "terminalMaximize"
+                    Layout.alignment: Qt.AlignVCenter
+                    visible: root.canMaximize
+                    iconName: root.maximized ? "minimize" : "maximize"
+                    size: "normal"
+                    label: root.maximized ? qsTr("Restore the terminal's size") : qsTr("Maximize the terminal")
+                    checked: root.maximized
+                    onClicked: root.maximizeToggled()
+                }
                 BIconButton {
                     objectName: "terminalFindButton"
                     Layout.alignment: Qt.AlignVCenter

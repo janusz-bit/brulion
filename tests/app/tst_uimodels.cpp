@@ -221,8 +221,8 @@ private Q_SLOTS:
         QCOMPARE(field(f.rows(), u"iconEmoji"_s), (QStringList{{}, {}, u"🦓"_s}));
         QCOMPARE(field(f.rows(), u"shortcut"_s), (QStringList{{}, {}, u"Ctrl+Z"_s}));
         for (const QVariant &r : f.rows())
-            QCOMPARE(r.toMap().keys(), (QStringList{u"iconEmoji"_s, u"iconName"_s, u"matches"_s, u"shortcut"_s,
-                                                    u"subtitle"_s, u"text"_s, u"titleMarkup"_s}));
+            QCOMPARE(r.toMap().keys(), (QStringList{u"header"_s, u"iconEmoji"_s, u"iconName"_s, u"matches"_s,
+                                                    u"shortcut"_s, u"subtitle"_s, u"text"_s, u"titleMarkup"_s}));
         QCOMPARE(f.rows().at(0).toMap().value(u"matches"_s).toList(), QVariantList());
 
         // Diacritics folded; the matched characters marked.
@@ -293,6 +293,44 @@ private Q_SLOTS:
         QCOMPARE(f.count(), 0);
         f.setQuery(u"page"_s);
         QVERIFY(f.count() == 2 && !f.isExtra(0));
+    }
+
+    // startGroups (the command palette's start, docs/UX-BENCHMARK.md "Round 3" gap 2): an empty
+    // query lists the groups' items under their titles, not every command; typing searches all.
+    void paletteFilterStartGroups()
+    {
+        PaletteFilter f;
+        QSignalSpy changed(&f, &PaletteFilter::startGroupsChanged);
+        f.setStrongFirst(true);
+        f.setItems({row({{u"id"_s, u"journal.today"_s}, {u"title"_s, u"Dzisiejszy dziennik"_s}}),
+                    row({{u"id"_s, u"journal.week"_s}, {u"title"_s, u"Notatka tygodnia"_s}}),
+                    row({{u"id"_s, u"page.new"_s}, {u"title"_s, u"Nowa strona"_s}}),
+                    row({{u"id"_s, u"theme.toggle"_s}, {u"title"_s, u"Przełącz motyw"_s}}),
+                    row({{u"title"_s, u"Bez identyfikatora"_s}})});
+        QCOMPARE(f.count(), 5); // no groups: every item
+        QVERIFY(field(f.rows(), u"header"_s).join(QString()).isEmpty());
+        f.setStartGroups({row({{u"title"_s, u"Ostatnie"_s}, {u"ids"_s, QStringList{u"theme.toggle"_s, u"brak"_s}}}),
+                          row({{u"title"_s, u"Przejdź"_s},
+                               {u"ids"_s, QStringList{u"journal.today"_s, u"theme.toggle"_s, u""_s}}}),
+                          row({{u"title"_s, u"Pusta"_s}, {u"ids"_s, QStringList{u"brak"_s}}}),
+                          row({{u"title"_s, u"Utwórz"_s}, {u"ids"_s, QStringList{u"page.new"_s}}})});
+        QCOMPARE(changed.size(), 1);
+        // Each item once (in its first group), unknown ids and empty groups left out.
+        QCOMPARE(field(f.rows(), u"text"_s),
+                 (QStringList{u"Przełącz motyw"_s, u"Dzisiejszy dziennik"_s, u"Nowa strona"_s}));
+        QCOMPARE(field(f.rows(), u"header"_s), (QStringList{u"Ostatnie"_s, u"Przejdź"_s, u"Utwórz"_s}));
+        QCOMPARE(f.sourceIndex(0), 3);
+        QCOMPARE(f.itemString(2, u"id"_s), u"page.new"_s);
+        QVERIFY(f.firstStrong());
+        // Typing searches every item, with no heads.
+        f.setQuery(u"notatka"_s);
+        QCOMPARE(field(f.rows(), u"text"_s), QStringList{u"Notatka tygodnia"_s});
+        QCOMPARE(field(f.rows(), u"header"_s), QStringList{QString()});
+        // Blank again: the groups; groups none of whose ids is there: every item.
+        f.setQuery(u"  "_s);
+        QCOMPARE(f.count(), 3);
+        f.setStartGroups({row({{u"title"_s, u"Ostatnie"_s}, {u"ids"_s, QStringList{u"brak"_s}}})});
+        QCOMPARE(f.count(), 5);
     }
 
     void paletteFilterStrongFirst()

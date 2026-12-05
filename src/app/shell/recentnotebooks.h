@@ -97,6 +97,9 @@ public:
     Q_INVOKABLE QString availability(const QString &path) const;
     /// Row of `path`, -1 when not listed.
     Q_INVOKABLE int indexOf(const QString &path) const;
+    /// Any folder `path` as the list shows one (displayPath: "~/Documents/Brulion"; the intro's
+    /// folder).
+    Q_INVOKABLE QString shownPath(const QString &path) const { return displayPath(path, m_home); }
     /// A notebook found missing when it was opened (AppController::openRecentVault): a temporary
     /// one leaves the list, another is marked "missing" at once.
     void markMissing(const QString &path);

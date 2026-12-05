@@ -248,8 +248,16 @@ S.phone = (sc) => withApp(sc, {}, async (app, rec) => {
   await u.click('the sidebar (menu)', button('Toggle main sidebar'));
   await u.shot('drawer');
   await u.click('the thread "Explain the converter"', { text: 'Explain the converter', selector: '*' });
+  // (Since round 4 the tap opens the sidebar — rounds 1–3 tapped nothing, cdp.mjs. A tap on the
+  // thread closes the sheet; should it stay open, a user closes it with its toggle.)
+  if (await p.box({ text: 'Settled', exact: true })) {
+    rec.note('the thread\'s row left the sidebar open; its toggle closes it');
+    await u.click('the sidebar toggle (closes the list)', button('Toggle main sidebar'));
+  }
   await u.shot('thread');
-  await u.click('the message field', composer);
+  // (After the sidebar the thread shows a compact composer, "Ask anything…": the tap opens it.)
+  if (await p.box(composer)) await u.click('the message field', composer);
+  else { await u.click('the message field', { text: 'Ask anything', selector: '*' }); await p.waitFor(composer); }
   await u.type('Add tablespoons');
   await u.shot('typing');
 });

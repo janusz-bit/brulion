@@ -2625,6 +2625,7 @@ FocusScope {
                                 animate: !live.writing
                                 tools: root.busyHere && !root.queuedHere ? root.turn.tools : root.noVars
                                 plan: root.busyHere && !root.queuedHere ? root.turn.plan : root.noVars
+                                waiting: root.asking
                                 filesFolder: root.codeThread ? root.filesFolder : ""
                                 onFileActivated: (path) => root.fileLinkActivated(path, 0)
                             }
@@ -2700,7 +2701,9 @@ FocusScope {
                                                 // (Upright fgMuted at textSm — DESIGN.md "The State Label
                                                 // Rule"; UX benchmark round 3: "small italic grey".)
                                                 variant: "caption"
-                                                elide: Text.ElideLeft
+                                                // (Cut at its end, as any line: round 4 read
+                                                // "…eps its units" as broken.)
+                                                elide: Text.ElideRight
                                                 maximumLineCount: 1
                                             }
                                         }
@@ -2858,251 +2861,6 @@ FocusScope {
                                     }
                                 }
                                 Item { Layout.fillWidth: true }
-                            }
-
-                            // A change to allow: the question of this conversation's turn — what the
-                            // agent wants in a sentence (its command on one line, its other values as
-                            // fields), the raw input behind Details, the options as buttons with
-                            // their keys (1…, Enter: the first; Alt+1… from the field).
-                            Rectangle {
-                                id: questionCard
-                                objectName: "chatQuestion"
-                                Layout.fillWidth: true
-                                Layout.maximumWidth: root.t3Look ? footerColumn.width : 640
-                                visible: root.asking
-                                implicitHeight: questionColumn.implicitHeight + 2 * Theme.space3
-                                radius: Theme.radiusLg
-                                color: Theme.bgElevated
-                                border.color: questionCard.activeFocus ? Theme.focusRing : Theme.accent
-                                border.width: questionCard.activeFocus ? 2 : 1
-                                activeFocusOnTab: true
-                                // (Shown with nothing being written: the keyboard answers it at once.)
-                                onVisibleChanged: if (questionCard.visible && !Theme.touchUi && input.length === 0 && root.visible)
-                                    questionCard.forceActiveFocus()
-                                Accessible.role: Accessible.Dialog
-                                Accessible.name: questionTitle.text
-                                Accessible.description: root.questionDescription !== "" ? root.questionDescription : root.questionCommand
-                                // (Its keys: 1… an option, Enter the first; Esc back to the field.)
-                                Keys.onPressed: (event) => {
-                                    const index = event.key === Qt.Key_Return || event.key === Qt.Key_Enter ? 0
-                                                  : event.modifiers === Qt.NoModifier && event.key >= Qt.Key_1 && event.key <= Qt.Key_9
-                                                    ? event.key - Qt.Key_1 : -1
-                                    if (index >= 0 && index < root.questionOptions.length) {
-                                        event.accepted = true
-                                        root.answerQuestion(index)
-                                    } else if (event.key === Qt.Key_Escape) {
-                                        event.accepted = true
-                                        input.forceActiveFocus()
-                                    }
-                                }
-                                ColumnLayout {
-                                    id: questionColumn
-                                    x: Theme.space3
-                                    y: Theme.space3
-                                    width: parent.width - 2 * Theme.space3
-                                    spacing: Theme.space2
-                                    RowLayout {
-                                        Layout.fillWidth: true
-                                        spacing: Theme.space2
-                                        BIcon {
-                                            Layout.alignment: Qt.AlignTop
-                                            Layout.topMargin: 1
-                                            name: root.questionAction === "execute" ? "terminal"
-                                                  : root.questionAction === "fetch" ? "globe"
-                                                  : root.questionAction === "search" ? "search"
-                                                  : root.questionAction === "read" || root.questionAction === "edit" ? "file-text"
-                                                  : "shield-check"
-                                            size: Theme.iconSize
-                                            color: Theme.accentText
-                                        }
-                                        BText {
-                                            id: questionTitle
-                                            objectName: "chatQuestionTitle"
-                                            Layout.fillWidth: true
-                                            text: root.questionHeading()
-                                            font.weight: Font.DemiBold
-                                            wrapMode: Text.Wrap
-                                        }
-                                    }
-                                    // What it says it does, in its words.
-                                    BText {
-                                        objectName: "chatQuestionDescription"
-                                        Layout.fillWidth: true
-                                        visible: root.questionDescription !== ""
-                                        text: root.questionDescription
-                                        textFormat: Text.PlainText
-                                        variant: "muted"
-                                        wrapMode: Text.Wrap
-                                    }
-                                    // The command it would run, on one line (it wraps when long).
-                                    Rectangle {
-                                        Layout.fillWidth: true
-                                        visible: root.questionCommand !== ""
-                                        implicitHeight: questionCommandText.implicitHeight + 2 * Theme.space2
-                                        radius: Theme.radius
-                                        color: Theme.bgSunken
-                                        TextEdit {
-                                            id: questionCommandText
-                                            objectName: "chatQuestionCommand"
-                                            x: Theme.space3
-                                            y: Theme.space2
-                                            width: parent.width - 2 * Theme.space3
-                                            readOnly: true
-                                            selectByMouse: !Theme.touchUi
-                                            textFormat: TextEdit.PlainText
-                                            wrapMode: TextEdit.WrapAnywhere
-                                            text: "$ " + root.questionCommand
-                                            color: Theme.fg
-                                            selectionColor: Theme.selection
-                                            selectedTextColor: Theme.selectionFg
-                                            font.family: Theme.fontMono
-                                            font.pixelSize: Theme.textSm
-                                            Accessible.role: Accessible.StaticText
-                                            Accessible.name: root.questionCommand
-                                        }
-                                    }
-                                    // Its other values: one line each.
-                                    GridLayout {
-                                        Layout.fillWidth: true
-                                        visible: root.questionFields.length > 0 && !root.questionHasDiff
-                                        columns: 2
-                                        columnSpacing: Theme.space3
-                                        rowSpacing: 2
-                                        Repeater {
-                                            model: root.questionFields.length > 0 && !root.questionHasDiff ? root.questionFields.length * 2 : 0
-                                            delegate: BText {
-                                                id: fieldCell
-                                                required property int index
-                                                readonly property var field: root.questionFields[Math.floor(fieldCell.index / 2)]
-                                                readonly property bool isName: fieldCell.index % 2 === 0
-                                                objectName: fieldCell.isName ? "chatQuestionFieldName" : "chatQuestionFieldValue"
-                                                Layout.fillWidth: !fieldCell.isName
-                                                Layout.alignment: Qt.AlignTop
-                                                text: AppController.routeText(fieldCell.field, fieldCell.isName ? "name" : "value")
-                                                textFormat: Text.PlainText
-                                                variant: fieldCell.isName ? "muted" : "body"
-                                                font.pixelSize: Theme.textSm
-                                                font.family: fieldCell.isName ? Theme.fontUi : Theme.fontMono
-                                                wrapMode: fieldCell.isName ? Text.NoWrap : Text.WrapAnywhere
-                                                maximumLineCount: 3
-                                                elide: Text.ElideRight
-                                            }
-                                        }
-                                    }
-                                    // A file's change: as a diff (an AI agent's question).
-                                    BDiffView {
-                                        id: questionDiffView
-                                        objectName: "chatQuestionDiff"
-                                        Layout.fillWidth: true
-                                        // (As tall as its lines, a few dozen at most: it scrolls.)
-                                        Layout.preferredHeight: Math.min(260, questionDiffView.rows.length * 24 + 8)
-                                        visible: root.questionHasDiff
-                                        mode: "unified"
-                                        showToolbar: false
-                                        oldText: root.questionHasDiff ? AppController.routeText(root.questionDiff, "oldText") : ""
-                                        newText: root.questionHasDiff ? AppController.routeText(root.questionDiff, "newText") : ""
-                                        oldLabel: AppController.routeText(root.questionDiff, "path")
-                                        newLabel: AppController.routeText(root.questionDiff, "path")
-                                    }
-                                    // A plan to approve: as a message, with "Save as a page".
-                                    Rectangle {
-                                        objectName: "chatQuestionPlan"
-                                        Layout.fillWidth: true
-                                        visible: root.planHere !== ""
-                                        implicitHeight: planText.implicitHeight + 2 * Theme.space3
-                                        radius: Theme.radius
-                                        color: Theme.bgSunken
-                                        BRichText {
-                                            id: planText
-                                            x: Theme.space3
-                                            y: Theme.space3
-                                            width: parent.width - 2 * Theme.space3
-                                            html: root.planHere !== "" ? messages.render(root.planHere) : ""
-                                            font.family: root.readingFont
-                                            font.pixelSize: root.readingSize
-                                            color: Theme.fg
-                                        }
-                                    }
-                                    BButton {
-                                        objectName: "chatSavePlan"
-                                        visible: root.planHere !== ""
-                                        size: "small"
-                                        variant: "ghost"
-                                        iconName: "file-output"
-                                        text: qsTr("Save the plan as a page")
-                                        onClicked: {
-                                            const saved = root.chats.savePlan(root.path)
-                                            if (saved === "")
-                                                AppController.toast(qsTr("The plan could not be saved."), "error")
-                                            else
-                                                AppController.toast(qsTr("Saved as “%1”").arg(Workspace.pageTitle(saved)), "success")
-                                        }
-                                    }
-                                    // The input as the agent sent it: behind Details when it is said in
-                                    // words above, else shown.
-                                    Item {
-                                        id: detailsToggle
-                                        objectName: "chatQuestionDetailsToggle"
-                                        Layout.fillWidth: true
-                                        visible: root.questionInWords && root.questionTitleEnd >= 0 && !root.questionHasDiff && root.planHere === ""
-                                        implicitHeight: detailsToggleRow.implicitHeight
-                                        Accessible.role: Accessible.Button
-                                        Accessible.name: root.questionDetailsOpen ? qsTr("Hide details") : qsTr("Details")
-                                        Row {
-                                            id: detailsToggleRow
-                                            spacing: Theme.space1
-                                            BIcon {
-                                                anchors.verticalCenter: parent.verticalCenter
-                                                name: root.questionDetailsOpen ? "chevron-down" : "chevron-right"
-                                                size: Theme.iconSizeSm
-                                                color: Theme.fgMuted
-                                            }
-                                            BText {
-                                                text: qsTr("Details")
-                                                variant: "muted"
-                                                font.pixelSize: Theme.textSm
-                                            }
-                                        }
-                                        TapHandler {
-                                            onTapped: root.questionDetailsOpen = !root.questionDetailsOpen
-                                        }
-                                        HoverHandler {
-                                            enabled: !Theme.touchUi
-                                            cursorShape: Qt.PointingHandCursor
-                                        }
-                                    }
-                                    Rectangle {
-                                        Layout.fillWidth: true
-                                        visible: root.questionTitleEnd >= 0 && !root.questionHasDiff && root.planHere === ""
-                                                 && (root.questionDetailsOpen || !detailsToggle.visible)
-                                        implicitHeight: questionDetails.implicitHeight + 2 * Theme.space2
-                                        radius: Theme.radius
-                                        color: Theme.bgSunken
-                                        BText {
-                                            id: questionDetails
-                                            objectName: "chatQuestionDetails"
-                                            x: Theme.space2
-                                            y: Theme.space2
-                                            width: parent.width - 2 * Theme.space2
-                                            // Plain text: it quotes notes.
-                                            text: root.questionTitleEnd >= 0 ? Js.trim(Js.sliceFrom(root.questionText, root.questionTitleEnd + 1)) : ""
-                                            textFormat: Text.PlainText
-                                            font.family: Theme.fontMono
-                                            font.pixelSize: Theme.textSm
-                                            wrapMode: Text.Wrap
-                                            maximumLineCount: 120
-                                            elide: Text.ElideRight
-                                        }
-                                    }
-                                    // The options, each with its key cap inside (ChatQuestionOptions).
-                                    ChatQuestionOptions {
-                                        Layout.fillWidth: true
-                                        Layout.topMargin: 2
-                                        options: root.questionOptions
-                                        cardFocused: questionCard.activeFocus
-                                        onAnswered: (index) => root.answerQuestion(index)
-                                    }
-                                }
                             }
 
                             // A secret the agent asks for: a private card (chatsecrets.h).
@@ -3411,6 +3169,253 @@ FocusScope {
                 Layout.margins: composer.sideMargin
                 Layout.topMargin: root.t3Look ? Theme.space1 : composer.sideMargin
                 spacing: Theme.space2
+
+                // A change to allow — just above the field, where the eye and the keys are (UX benchmark
+                // round 4: mid-column under the plan, far from the composer; T3 Code's pending approval
+                // sits on its composer too): the question of this conversation's turn — what the
+                // agent wants in a sentence (its command on one line, its other values as
+                // fields), the raw input behind Details, the options as buttons with
+                // their keys (1…, Enter: the first; Alt+1… from the field).
+                Rectangle {
+                    id: questionCard
+                    objectName: "chatQuestion"
+                    Layout.fillWidth: true
+                    Layout.maximumWidth: root.t3Look ? 100000 : 640
+                    visible: root.asking
+                    implicitHeight: questionColumn.implicitHeight + 2 * Theme.space3
+                    radius: Theme.radiusLg
+                    color: Theme.bgElevated
+                    border.color: questionCard.activeFocus ? Theme.focusRing : Theme.accent
+                    border.width: questionCard.activeFocus ? 2 : 1
+                    activeFocusOnTab: true
+                    // (Shown with nothing being written: the keyboard answers it at once.)
+                    onVisibleChanged: if (questionCard.visible && !Theme.touchUi && input.length === 0 && root.visible)
+                        questionCard.forceActiveFocus()
+                    Accessible.role: Accessible.Dialog
+                    Accessible.name: questionTitle.text
+                    Accessible.description: root.questionDescription !== "" ? root.questionDescription : root.questionCommand
+                    // (Its keys: 1… an option, Enter the first; Esc back to the field.)
+                    Keys.onPressed: (event) => {
+                        const index = event.key === Qt.Key_Return || event.key === Qt.Key_Enter ? 0
+                                      : event.modifiers === Qt.NoModifier && event.key >= Qt.Key_1 && event.key <= Qt.Key_9
+                                        ? event.key - Qt.Key_1 : -1
+                        if (index >= 0 && index < root.questionOptions.length) {
+                            event.accepted = true
+                            root.answerQuestion(index)
+                        } else if (event.key === Qt.Key_Escape) {
+                            event.accepted = true
+                            input.forceActiveFocus()
+                        }
+                    }
+                    ColumnLayout {
+                        id: questionColumn
+                        x: Theme.space3
+                        y: Theme.space3
+                        width: parent.width - 2 * Theme.space3
+                        spacing: Theme.space2
+                        RowLayout {
+                            Layout.fillWidth: true
+                            spacing: Theme.space2
+                            BIcon {
+                                Layout.alignment: Qt.AlignTop
+                                Layout.topMargin: 1
+                                name: root.questionAction === "execute" ? "terminal"
+                                      : root.questionAction === "fetch" ? "globe"
+                                      : root.questionAction === "search" ? "search"
+                                      : root.questionAction === "read" || root.questionAction === "edit" ? "file-text"
+                                      : "shield-check"
+                                size: Theme.iconSize
+                                color: Theme.accentText
+                            }
+                            BText {
+                                id: questionTitle
+                                objectName: "chatQuestionTitle"
+                                Layout.fillWidth: true
+                                text: root.questionHeading()
+                                font.weight: Font.DemiBold
+                                wrapMode: Text.Wrap
+                            }
+                        }
+                        // What it says it does, in its words.
+                        BText {
+                            objectName: "chatQuestionDescription"
+                            Layout.fillWidth: true
+                            visible: root.questionDescription !== ""
+                            text: root.questionDescription
+                            textFormat: Text.PlainText
+                            variant: "muted"
+                            wrapMode: Text.Wrap
+                        }
+                        // The command it would run, on one line (it wraps when long).
+                        Rectangle {
+                            Layout.fillWidth: true
+                            visible: root.questionCommand !== ""
+                            implicitHeight: questionCommandText.implicitHeight + 2 * Theme.space2
+                            radius: Theme.radius
+                            color: Theme.bgSunken
+                            TextEdit {
+                                id: questionCommandText
+                                objectName: "chatQuestionCommand"
+                                x: Theme.space3
+                                y: Theme.space2
+                                width: parent.width - 2 * Theme.space3
+                                readOnly: true
+                                selectByMouse: !Theme.touchUi
+                                textFormat: TextEdit.PlainText
+                                wrapMode: TextEdit.WrapAnywhere
+                                text: "$ " + root.questionCommand
+                                color: Theme.fg
+                                selectionColor: Theme.selection
+                                selectedTextColor: Theme.selectionFg
+                                font.family: Theme.fontMono
+                                font.pixelSize: Theme.textSm
+                                Accessible.role: Accessible.StaticText
+                                Accessible.name: root.questionCommand
+                            }
+                        }
+                        // Its other values: one line each.
+                        GridLayout {
+                            Layout.fillWidth: true
+                            visible: root.questionFields.length > 0 && !root.questionHasDiff
+                            columns: 2
+                            columnSpacing: Theme.space3
+                            rowSpacing: 2
+                            Repeater {
+                                model: root.questionFields.length > 0 && !root.questionHasDiff ? root.questionFields.length * 2 : 0
+                                delegate: BText {
+                                    id: fieldCell
+                                    required property int index
+                                    readonly property var field: root.questionFields[Math.floor(fieldCell.index / 2)]
+                                    readonly property bool isName: fieldCell.index % 2 === 0
+                                    objectName: fieldCell.isName ? "chatQuestionFieldName" : "chatQuestionFieldValue"
+                                    Layout.fillWidth: !fieldCell.isName
+                                    Layout.alignment: Qt.AlignTop
+                                    text: AppController.routeText(fieldCell.field, fieldCell.isName ? "name" : "value")
+                                    textFormat: Text.PlainText
+                                    variant: fieldCell.isName ? "muted" : "body"
+                                    font.pixelSize: Theme.textSm
+                                    font.family: fieldCell.isName ? Theme.fontUi : Theme.fontMono
+                                    wrapMode: fieldCell.isName ? Text.NoWrap : Text.WrapAnywhere
+                                    maximumLineCount: 3
+                                    elide: Text.ElideRight
+                                }
+                            }
+                        }
+                        // A file's change: as a diff (an AI agent's question).
+                        BDiffView {
+                            id: questionDiffView
+                            objectName: "chatQuestionDiff"
+                            Layout.fillWidth: true
+                            // (As tall as its lines, a few dozen at most: it scrolls.)
+                            Layout.preferredHeight: Math.min(260, questionDiffView.rows.length * 24 + 8)
+                            visible: root.questionHasDiff
+                            mode: "unified"
+                            showToolbar: false
+                            oldText: root.questionHasDiff ? AppController.routeText(root.questionDiff, "oldText") : ""
+                            newText: root.questionHasDiff ? AppController.routeText(root.questionDiff, "newText") : ""
+                            oldLabel: AppController.routeText(root.questionDiff, "path")
+                            newLabel: AppController.routeText(root.questionDiff, "path")
+                        }
+                        // A plan to approve: as a message, with "Save as a page".
+                        Rectangle {
+                            objectName: "chatQuestionPlan"
+                            Layout.fillWidth: true
+                            visible: root.planHere !== ""
+                            implicitHeight: planText.implicitHeight + 2 * Theme.space3
+                            radius: Theme.radius
+                            color: Theme.bgSunken
+                            BRichText {
+                                id: planText
+                                x: Theme.space3
+                                y: Theme.space3
+                                width: parent.width - 2 * Theme.space3
+                                html: root.planHere !== "" ? messages.render(root.planHere) : ""
+                                font.family: root.readingFont
+                                font.pixelSize: root.readingSize
+                                color: Theme.fg
+                            }
+                        }
+                        BButton {
+                            objectName: "chatSavePlan"
+                            visible: root.planHere !== ""
+                            size: "small"
+                            variant: "ghost"
+                            iconName: "file-output"
+                            text: qsTr("Save the plan as a page")
+                            onClicked: {
+                                const saved = root.chats.savePlan(root.path)
+                                if (saved === "")
+                                    AppController.toast(qsTr("The plan could not be saved."), "error")
+                                else
+                                    AppController.toast(qsTr("Saved as “%1”").arg(Workspace.pageTitle(saved)), "success")
+                            }
+                        }
+                        // The input as the agent sent it: behind Details when it is said in
+                        // words above, else shown.
+                        Item {
+                            id: detailsToggle
+                            objectName: "chatQuestionDetailsToggle"
+                            Layout.fillWidth: true
+                            visible: root.questionInWords && root.questionTitleEnd >= 0 && !root.questionHasDiff && root.planHere === ""
+                            implicitHeight: detailsToggleRow.implicitHeight
+                            Accessible.role: Accessible.Button
+                            Accessible.name: root.questionDetailsOpen ? qsTr("Hide details") : qsTr("Details")
+                            Row {
+                                id: detailsToggleRow
+                                spacing: Theme.space1
+                                BIcon {
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    name: root.questionDetailsOpen ? "chevron-down" : "chevron-right"
+                                    size: Theme.iconSizeSm
+                                    color: Theme.fgMuted
+                                }
+                                BText {
+                                    text: qsTr("Details")
+                                    variant: "muted"
+                                    font.pixelSize: Theme.textSm
+                                }
+                            }
+                            TapHandler {
+                                onTapped: root.questionDetailsOpen = !root.questionDetailsOpen
+                            }
+                            HoverHandler {
+                                enabled: !Theme.touchUi
+                                cursorShape: Qt.PointingHandCursor
+                            }
+                        }
+                        Rectangle {
+                            Layout.fillWidth: true
+                            visible: root.questionTitleEnd >= 0 && !root.questionHasDiff && root.planHere === ""
+                                     && (root.questionDetailsOpen || !detailsToggle.visible)
+                            implicitHeight: questionDetails.implicitHeight + 2 * Theme.space2
+                            radius: Theme.radius
+                            color: Theme.bgSunken
+                            BText {
+                                id: questionDetails
+                                objectName: "chatQuestionDetails"
+                                x: Theme.space2
+                                y: Theme.space2
+                                width: parent.width - 2 * Theme.space2
+                                // Plain text: it quotes notes.
+                                text: root.questionTitleEnd >= 0 ? Js.trim(Js.sliceFrom(root.questionText, root.questionTitleEnd + 1)) : ""
+                                textFormat: Text.PlainText
+                                font.family: Theme.fontMono
+                                font.pixelSize: Theme.textSm
+                                wrapMode: Text.Wrap
+                                maximumLineCount: 120
+                                elide: Text.ElideRight
+                            }
+                        }
+                        // The options, each with its key cap inside (ChatQuestionOptions).
+                        ChatQuestionOptions {
+                            Layout.fillWidth: true
+                            Layout.topMargin: 2
+                            options: root.questionOptions
+                            cardFocused: questionCard.activeFocus
+                            onAnswered: (index) => root.answerQuestion(index)
+                        }
+                    }
+                }
 
                 // What a prompt link brought: read it before sending (hidden characters taken out,
                 // a page or a partner not here).
@@ -3826,7 +3831,8 @@ FocusScope {
                                                          // as cryptic — what happens to the message, in words.)
                                                          : root.busyHere && Theme.touchUi ? qsTr("Your next message: sent when the agent finishes")
                                                          : root.busyHere ? qsTr("Your next message: sent when the agent finishes (Ctrl+Enter sends it now)")
-                                                         : qsTr("Ask, or ask to do something…")
+                                                         // (Round 4: "Ask, or ask to do…" read as a typo.)
+                                                         : qsTr("Ask anything, or describe a task…")
                                         accessibleName: qsTr("Message to the AI")
                                         onCursorRectangleChanged: inputFlick.keepCaret()
                                         // Enter sends (Shift+Enter: a new line); on touch the keyboard's Enter
@@ -3979,6 +3985,7 @@ FocusScope {
                                         implicitWidth: modelRow.implicitWidth + 2 * Theme.space2
                                         implicitHeight: Theme.touchUi ? Theme.touchTarget : Theme.controlHeightSm
                                         hoverEnabled: true
+                                        focusPolicy: Theme.touchUi ? Qt.StrongFocus : Qt.TabFocus
                                         text: modelButton.modelName !== "" ? qsTr("%1 · %2").arg(root.partnerName(modelButton.agent)).arg(modelButton.modelName)
                                                                            : root.partnerName(modelButton.agent)
                                         Accessible.role: Accessible.Button
@@ -3987,6 +3994,10 @@ FocusScope {
                                         background: Rectangle {
                                             radius: Theme.radius
                                             color: modelButton.down || modelPicker.opened ? Theme.bgPressed : modelButton.hovered ? Theme.bgHover : "transparent"
+                                            BFocusRing {
+                                                visible: modelButton.visualFocus
+                                                targetRadius: Theme.radius
+                                            }
                                         }
                                         contentItem: Item {
                                             RowLayout {
@@ -4001,9 +4012,11 @@ FocusScope {
                                                 BText {
                                                     objectName: "chatModelButtonText"
                                                     text: modelButton.text
-                                                    variant: "small"
+                                                    // (In ink at Label size — UX benchmark round 4: "the
+                                                    // model/mode chips are small, low-contrast".)
+                                                    font.pixelSize: Theme.textSm
                                                     font.weight: Theme.weightMedium
-                                                    color: modelButton.hovered ? Theme.fg : Theme.fgMuted
+                                                    color: Theme.fg
                                                 }
                                                 BIcon {
                                                     name: "chevron-down"
@@ -4014,20 +4027,49 @@ FocusScope {
                                         }
                                     }
                                     // How an agent's questions are answered (T3 Code's access).
-                                    BChip {
+                                    T.AbstractButton {
                                         id: footApprovals
                                         objectName: "chatComposerApprovals"
                                         anchors.verticalCenter: parent.verticalCenter
                                         visible: root.chats.isAgent(modelButton.agent)
-                                        size: "small"
-                                        // (A state at Label size — DESIGN.md "The State Label Rule".)
-                                        font.pixelSize: Theme.textSm
-                                        iconName: "shield-check"
+                                        implicitWidth: approvalsRow.implicitWidth + 2 * Theme.space2
+                                        implicitHeight: Theme.touchUi ? Theme.touchTarget : Theme.controlHeightSm
+                                        hoverEnabled: true
+                                        focusPolicy: Theme.touchUi ? Qt.StrongFocus : Qt.TabFocus
                                         text: root.approvalsLabel(root.approvalsHere)
-                                        interactive: true
-                                        outlined: false
+                                        Accessible.role: Accessible.Button
                                         Accessible.name: qsTr("Approvals: %1").arg(footApprovals.text)
                                         onClicked: approvalsMenu.popup(footApprovals, 0, -approvalsMenu.implicitHeight - Theme.space1)
+                                        // (A filled chip as the model's button's neighbour, its words in ink at
+                                        // Label size — DESIGN.md "The State Label Rule"; round 4: low contrast.)
+                                        background: Rectangle {
+                                            radius: Theme.radius
+                                            color: footApprovals.down || approvalsMenu.opened ? Theme.bgPressed
+                                                   : footApprovals.hovered ? Theme.bgHover : Theme.bgElevated
+                                            BFocusRing {
+                                                visible: footApprovals.visualFocus
+                                                targetRadius: Theme.radius
+                                            }
+                                        }
+                                        contentItem: Item {
+                                            RowLayout {
+                                                id: approvalsRow
+                                                anchors.centerIn: parent
+                                                spacing: Theme.space1
+                                                BIcon {
+                                                    name: "shield-check"
+                                                    size: Theme.iconSizeSm
+                                                    color: Theme.fgMuted
+                                                }
+                                                BText {
+                                                    objectName: "chatComposerApprovalsText"
+                                                    text: footApprovals.text
+                                                    font.pixelSize: Theme.textSm
+                                                    font.weight: Theme.weightMedium
+                                                    color: Theme.fg
+                                                }
+                                            }
+                                        }
                                     }
                                     // The agent's other options (effort, mode, fast …), its usage and limits.
                                     ChatAgentOptions {
@@ -4067,14 +4109,24 @@ FocusScope {
                                 onClicked: root.toggleDictation()
                             }
                             BButton {
+                                id: t3Send
                                 objectName: root.t3Look ? (root.sendStops ? "chatStop" : root.busyHere ? "chatQueue" : "chatSend") : ""
                                 size: "small"
                                 round: true
-                                variant: root.sendStops ? "secondary" : "primary"
+                                // (UX benchmark round 4: Stop filled — it was a small grey square —; Send
+                                // coral only with something to send — empty, its faded coral read as the
+                                // selected thread's row —, a quiet outlined circle then.)
+                                variant: root.sendStops || root.hasText ? "primary" : "secondary"
                                 iconName: root.sendStops ? "square" : root.busyHere ? "clock" : "arrow-up"
                                 enabled: root.sendStops || root.hasText
                                 Accessible.name: root.sendLabel
                                 onClicked: root.sendOrStop()
+                                BToolTip {
+                                    visible: t3Send.hovered && !Theme.touchUi
+                                    text: root.sendStops ? qsTr("Stop the agent (Esc)")
+                                          : root.busyHere ? qsTr("Send when the agent finishes (Enter; Ctrl+Enter sends it now)")
+                                          : qsTr("Send (Enter)")
+                                }
                             }
                         }
                     }

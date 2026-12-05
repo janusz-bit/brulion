@@ -1,0 +1,27 @@
+[package]
+name = "brulion-views"
+description = "Brulion's database views (src/core/views): a query's or an Obsidian base's rows as a table, a board, a gallery, a calendar or a list; their edits; .base files read and written back byte for byte"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+brulion-dataview.workspace = true
+brulion-dates.workspace = true
+brulion-index.workspace = true
+brulion-markdown.workspace = true
+brulion-qt.workspace = true
+brulion-text.workspace = true
+brulion-util.workspace = true
+jiff.workspace = true
+regex.workspace = true
+
+[dev-dependencies]
+flate2.workspace = true
+jiff = { workspace = true, features = ["tzdb-bundle-always"] }
+proptest.workspace = true
+
+[lints]
+workspace = true

@@ -376,6 +376,10 @@ QtObject {
     readonly property color selection: theme._pick("selection", theme._selectionBase)
     readonly property color _selectionFgBase: fg
     readonly property color selectionFg: theme._pick("selectionFg", theme._selectionFgBase)
+    /// A text selected to type over (the inline title's "Untitled"): the focus blue's tint over the
+    /// page, under ink — ≥ 4.5:1 (DESIGN.md "Inline title"; UX benchmark round 4: solid coral "looks
+    /// like an error state").
+    readonly property color titleSelection: theme.focusRing.alpha(dark ? 0.36 : 0.3)
     readonly property color _markBase: dark ? theme.amber.alpha(0.30) : theme.amber.alpha(0.38)
     readonly property color mark: theme._pick("mark", theme._markBase)
     readonly property color _focusRingBase: dark ? "#9fc3e6" : "#3b7dc0"
@@ -442,6 +446,9 @@ QtObject {
     readonly property int textXs: Math.round((touchUi ? 12 : 11) * fontScale)
     readonly property int textSm: Math.round((touchUi ? 13 : 12) * fontScale)
     readonly property int textBase: Math.round((touchUi ? 15 : 14) * fontScale)   // UI default
+    /// The margin's labels ("tomorrow 17:30", "editing"): a step over Label size, read beside 16-px
+    /// reading text (DESIGN.md "Meta"; UX benchmark round 4: at 12 px still "small").
+    readonly property int textMargin: Math.round((touchUi ? 14 : 13) * fontScale)
     readonly property int textControl: Math.round((touchUi ? 15 : 14) * fontScale) // buttons, inputs
     readonly property int textMd: Math.round((touchUi ? 16 : 15) * fontScale)
     readonly property int textLg: Math.round((touchUi ? 18 : 17) * fontScale)

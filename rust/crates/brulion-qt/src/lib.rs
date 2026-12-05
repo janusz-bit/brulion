@@ -26,6 +26,7 @@
 //! | `QByteArray::toPercentEncoding`, `fromPercentEncoding`; `QUrl`'s on text | [`to_percent_encoding`], [`from_percent_encoding`], [`percent_encoded`], [`percent_decoded`] |
 //! | `QDir::cleanPath` | [`clean_path`] |
 //! | `QDate::fromString`, `QDateTime::fromString` with `Qt::ISODate` | [`date_from_iso`], [`date_time_from_iso`] (`tests/qt_isodatetime.rs`) |
+//! | `QTime::fromString(text, u"HH:mm")`, `u"HH:mm:ss"` | [`time_from_hh_mm`] (`tests/qtime.rs`), [`time_from_hh_mm_ss`] (brulion-dataview's oracle) |
 //! | `QHostAddress`, `QIPAddressUtils::parseIp4` | [`HostAddress`], [`host_address::parse_ip4`] |
 //! | `QPointF`, `QSizeF`, `QRectF`, `QLineF`, `qFuzzyCompare` | [`geom`] |
 //!
@@ -46,7 +47,9 @@ mod text;
 
 pub use arg::arg;
 pub use boundary::{grapheme_boundaries, graphemes};
-pub use datetime::{IsoDateTime, IsoZone, date_from_iso, date_time_from_iso};
+pub use datetime::{
+    IsoDateTime, IsoZone, date_from_iso, date_time_from_iso, time_from_hh_mm, time_from_hh_mm_ss,
+};
 pub use dir::clean_path;
 pub use host_address::{HostAddress, Protocol};
 pub use number::{

@@ -169,15 +169,15 @@ Rectangle {
         function onSourceReplaceRequested(ranges: list<var>, text: string) { bar.editor.replaceInSource(ranges, text) }
     }
 
-    component OptionButton: BButton {
-        id: option
-        required property string tip
+    // A find option: an icon toggle — tinted, its icon in the link colour, while on (BIconButton's
+    // checked state) — named by its tooltip and for a screen reader (round 3 of the UX benchmark:
+    // "Aa", "ąa", "Word" read as unlabelled text toggles with no visible on/off state).
+    component OptionButton: BIconButton {
         size: "small"
         checkable: true
-        variant: checked ? "secondary" : "ghost"
         focusPolicy: Qt.NoFocus
-        Accessible.name: tip
-        BToolTip { visible: option.hovered && !Theme.touchUi; text: option.tip }
+        Accessible.checkable: true
+        Accessible.checked: checked
     }
 
     ColumnLayout {
@@ -297,22 +297,23 @@ Rectangle {
 
             OptionButton {
                 objectName: "findMatchCase"
-                text: "Aa"
-                tip: qsTr("Match case")
+                iconName: "case-sensitive"
+                label: qsTr("Match case")
                 checked: bar.find.matchCase
                 onToggled: bar.find.matchCase = checked
             }
             OptionButton {
                 objectName: "findMatchDiacritics"
-                text: "ąa"
-                tip: qsTr("Match Polish letters and other diacritics")
+                iconName: "diacritics"
+                label: qsTr("Match diacritics")
+                toolTip: qsTr("Match diacritics: ą finds only ą, not a")
                 checked: bar.find.matchDiacritics
                 onToggled: bar.find.matchDiacritics = checked
             }
             OptionButton {
                 objectName: "findWholeWord"
-                text: qsTr("Word")
-                tip: qsTr("Whole words only")
+                iconName: "whole-word"
+                label: qsTr("Whole word")
                 checked: bar.find.wholeWord
                 onToggled: bar.find.wholeWord = checked
             }

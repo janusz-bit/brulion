@@ -481,6 +481,25 @@ private Q_SLOTS:
         QVERIFY(!AppSettings(file, m_tmp.path()).followsOutsideLinks());
     }
 
+    void recentCommandsPersist()
+    {
+        // The command palette's "Recent" group: the latest first, each once, at most five.
+        const QString file = nextFile();
+        {
+            AppSettings s(file, m_tmp.path());
+            QVERIFY(s.recentCommands().isEmpty());
+            QSignalSpy changed(&s, &AppSettings::recentCommandsChanged);
+            for (const QString &id : {u"journal.today"_s, u"theme.toggle"_s, u"page.new"_s, u"go.tasks"_s,
+                                      u"go.calendar"_s, u"go.search"_s, u"theme.toggle"_s})
+                s.noteCommandUsed(id);
+            s.noteCommandUsed(u"  "_s);
+            s.noteCommandUsed(u"theme.toggle"_s); // already first: no change
+            QCOMPARE(changed.count(), 7);
+        }
+        QCOMPARE(AppSettings(file, m_tmp.path()).recentCommands(),
+                 (QStringList{u"theme.toggle"_s, u"go.search"_s, u"go.calendar"_s, u"go.tasks"_s, u"page.new"_s}));
+    }
+
     void taskStatusHistoryPersists()
     {
         const QString file = nextFile();

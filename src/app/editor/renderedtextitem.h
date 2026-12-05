@@ -105,6 +105,9 @@ public:
     int positionAt(qreal x, qreal y) const;
     int displayPositionAt(qreal x, qreal y) const;
     QRectF rectForSource(int from, int to) const;
+    /// Where the text ends: the last line's end, zero wide, as tall as a line (null before a
+    /// layout or without text).
+    QRectF endRect() const;
 
     /// One shape under or over the text (tests): a tinted span's line segment, a find match, the
     /// hovered link's underline.
@@ -205,6 +208,8 @@ class RenderedTextItem : public QQuickItem, protected RenderedTextLayout {
     Q_PROPERTY(QList<brulion::editor::RichTextPill> iconShapes READ iconShapes NOTIFY iconShapesChanged FINAL)
     /// The shown text (plain; the accessible name).
     Q_PROPERTY(QString plainText READ plainText NOTIFY layoutChanged FINAL)
+    /// Where the text ends (RenderedTextLayout::endRect: a folded block's count follows it).
+    Q_PROPERTY(QRectF endRect READ endRect NOTIFY layoutChanged FINAL)
     /// The shown text as the renderer's HTML with the hovered link underlined (what the rich-text
     /// path shows; for tools and the self-tests — made when read).
     Q_PROPERTY(QString text READ text NOTIFY textChanged FINAL)
@@ -251,6 +256,7 @@ public:
     void setFindColor(const QColor &color);
     QList<RichTextPill> iconShapes() const { return m_iconShapes; }
     QString plainText() const { return RenderedTextLayout::plainText(); }
+    QRectF endRect() const { return RenderedTextLayout::endRect(); }
     QString text() const { return RenderedTextLayout::text(); }
 
     /// The link at (x, y) ("" none): the character under the point, not past a line's text nor

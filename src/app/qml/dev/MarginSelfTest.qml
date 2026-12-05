@@ -142,6 +142,13 @@ QtObject {
             else
                 check(label !== null && label.text !== "" && label.x >= 0,
                       "the dot has its label beside it: " + (label !== null ? label.text : "none"))
+            // A label that carries state: the margin's size (13 px, a step over Label size) in ink
+            // muted (DESIGN.md "Meta"; the UX benchmark's round 3: "tiny and dim", round 4: "small").
+            if (label !== null) {
+                const size = QmlCall.integer(DevTest.property(label, "pixelSize"))
+                check(size >= Theme.textMargin && Qt.colorEqual(label.color, Theme.fgMuted),
+                      "the label is at the margin's size in ink muted: " + size + " px")
+            }
         }
         if (window.at()) page.setEditText(plainRow, "Zwykły blok bez stanu ⏰ 2026-10-16 09:00", -1)
         if (window.at()) page.stopEditing()

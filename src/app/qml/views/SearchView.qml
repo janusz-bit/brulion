@@ -123,6 +123,19 @@ FocusScope {
     /// Open result `row`: here, in the side panel (`newPane`) or in `target` ("tab": a new tab). A
     /// PDF opens at its page with the search typed (the hit highlighted), a picture with its words
     /// framed.
+    /// The row whose other matching lines are unfolded ("" none; a new query folds it).
+    property string expandedPath: ""
+    readonly property list<var> noLines: []
+    onQueryChanged: root.expandedPath = ""
+    /// Row `row`'s note at `line` (one of its other matching lines), the words marked there.
+    function openLine(row: int, line: int): void {
+        resultInfo.map = results.get(row)
+        const path = AppController.routeText(resultInfo.map, "path")
+        if (path === "")
+            return
+        remember(field.text)
+        AppController.navigate({ view: "page", path: path, line: line, search: root.query }, false)
+    }
     function openResult(row: int, newPane: bool, target: string): void {
         // { path, line, kind, page, find, … }
         resultInfo.map = results.get(row)
@@ -236,8 +249,9 @@ FocusScope {
     }
     /// The keyboard to the query, selected (typing replaces it): whenever the view is shown —
     /// made shown, shown the first time after being built ahead, or shown again (kept while other
-    /// views were). Not on touch screens: the on-screen keyboard would come up over the recent
-    /// searches and the results whenever the tab is tapped; a tap on the field brings it.
+    /// views were). On touch screens only for an empty search (the bottom bar's Search: typing is
+    /// what comes next — one tap fewer, UX benchmark round 3), with the on-screen keyboard; with a
+    /// query its results stay in view (back from a result), a tap on the field brings the keyboard.
     /// Where the list is scrolled (a kept view let go comes back there: ShellRouteView).
     BListScrollState { id: scrollState; list: list }
     function viewState(): var { return scrollState.state() }
@@ -245,7 +259,12 @@ FocusScope {
 
     function takeFocus(): void {
         if (Theme.touchUi) {
-            field.focus = false
+            if (field.text !== "") {
+                field.focus = false
+                return
+            }
+            root.focusField()
+            DeviceInfo.showInputMethod()
             return
         }
         root.focusField()
@@ -586,6 +605,9 @@ FocusScope {
                 required property bool byMeaning
                 required property int moreMatches
                 required property string excerptMarkedHtml
+                required property string path
+                /// Its other matching lines unfolded under it (one row at a time).
+                readonly property bool expanded: root.expandedPath !== "" && root.expandedPath === hit.path
                 readonly property bool journal: hit.journalDate !== ""
                 readonly property bool attachment: hit.kind !== "note"
                 readonly property string heading: hit.journal ? DatesHelper.formatLong(hit.journalDate) : hit.title
@@ -666,8 +688,8 @@ FocusScope {
                             Layout.maximumWidth: hitColumn.width * 0.4
                             text: hit.folder
                             variant: "caption"
-                            // (fgFaint is AA on the page, not on the highlighted row.)
-                            color: hit.highlighted ? Theme.fgMuted : Theme.fgFaint
+                            // (Ink muted: in faint ink it read as "very dim", UX benchmark round 4.)
+                            color: Theme.fgMuted
                             elide: Text.ElideMiddle
                         }
                     }
@@ -712,15 +734,71 @@ FocusScope {
                             elide: Text.ElideRight
                         }
                     }
-                    // A note's other lines with the words: the excerpt shows one of them.
-                    BText {
+                    // A note's other lines with the words: the excerpt shows one of them; the
+                    // button unfolds them under it, each opening the note at its line (UX benchmark
+                    // round 4: "+3 more in this note" was dim and led nowhere).
+                    BButton {
                         objectName: "searchHitMore"
                         visible: !hit.attachment && hit.moreMatches > 0
-                        Layout.fillWidth: true
-                        text: qsTr("+%n more in this note", "", hit.moreMatches)
-                        variant: "caption"
-                        color: hit.highlighted ? Theme.fgMuted : Theme.fgFaint
-                        elide: Text.ElideRight
+                        Layout.leftMargin: -Theme.space2
+                        variant: "ghost"
+                        size: "small"
+                        iconName: hit.expanded ? "chevron-up" : "chevron-down"
+                        iconRight: true
+                        textColor: Theme.fgMuted
+                        focusPolicy: Qt.NoFocus
+                        text: hit.expanded ? qsTr("Hide the other matches") : qsTr("+%n more in this note", "", hit.moreMatches)
+                        onClicked: root.expandedPath = hit.expanded ? "" : hit.path
+                    }
+                    Repeater {
+                        model: hit.expanded ? results.moreMatchLines(hit.index) : root.noLines
+                        delegate: T.AbstractButton {
+                            id: moreLine
+                            required property var modelData
+                            readonly property int line: AppController.routeInt(moreLine.modelData, "line", 0)
+                            readonly property string html: AppController.routeText(moreLine.modelData, "html")
+                            objectName: "searchHitMoreLine"
+                            Layout.fillWidth: true
+                            implicitHeight: Math.max(lineText.implicitHeight, plainLine.implicitHeight) + Theme.space1 * 2
+                            leftPadding: Theme.space3
+                            hoverEnabled: !Theme.touchUi
+                            focusPolicy: Qt.NoFocus
+                            Accessible.role: Accessible.Button
+                            Accessible.name: AppController.routeText(moreLine.modelData, "excerpt")
+                            onClicked: root.openLine(hit.index, moreLine.line)
+                            background: Rectangle {
+                                radius: Theme.radiusSm
+                                color: moreLine.down ? Theme.bgPressed : moreLine.hovered ? Theme.bgHover : "transparent"
+                                // The match's place in the note: a thin rule on its left.
+                                Rectangle {
+                                    width: 2
+                                    height: parent.height - 2 * Theme.space1
+                                    y: Theme.space1
+                                    radius: 1
+                                    color: Theme.borderStrong
+                                }
+                            }
+                            contentItem: Item {
+                                implicitHeight: Math.max(lineText.implicitHeight, plainLine.implicitHeight)
+                                BRichText {
+                                    id: lineText
+                                    visible: moreLine.html !== ""
+                                    width: parent.width
+                                    html: moreLine.html
+                                    color: Theme.fgMuted
+                                    font.pixelSize: Theme.textBase
+                                    maximumLineCount: 1
+                                }
+                                BText {
+                                    id: plainLine
+                                    visible: moreLine.html === ""
+                                    width: parent.width
+                                    text: AppController.routeText(moreLine.modelData, "excerpt")
+                                    color: Theme.fgMuted
+                                    elide: Text.ElideRight
+                                }
+                            }
+                        }
                     }
                     // An attachment's page, its other pages, text read by OCR.
                     RowLayout {

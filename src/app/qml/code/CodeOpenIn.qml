@@ -25,6 +25,15 @@ RowLayout {
             AppController.toast(qsTr("The editor could not be started: choose one in Settings → AI → Code mode."), "error")
     }
 
+    /// The editors' menu under `anchor` (Agenci: the thread bar's "⋯"; null: at the pointer).
+    function choose(anchor: Item): void {
+        Workspace.projects.rescanEditors()
+        if (anchor !== null)
+            menu.popup(anchor, anchor.width - menu.implicitWidth, anchor.height)
+        else
+            menu.popup()
+    }
+
     spacing: 0
 
     BIconButton {

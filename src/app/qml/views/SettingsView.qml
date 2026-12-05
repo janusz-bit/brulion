@@ -29,7 +29,8 @@ import Brulion
 // that lets AI agents drive the running app, AppController.remoteControl).
 //
 // One section at a time: wide windows list the sections on the left, choosing one replaces the
-// route's section (no history entry). Narrow ones (phones) start on a list of the sections in
+// route's section (no history entry); opened without one, Settings shows the section shown last on
+// this device — Appearance at first (AppSettings "ui/settings/section"). Narrow ones (phones) start on a list of the sections in
 // groups drawn as the page's menu sheet — the notebook's row on top, each section a row with its
 // line icon, a thin line between groups; a row opens its section as a step of the history, so
 // Back returns to the list.
@@ -38,7 +39,18 @@ Item {
 
     property var route: ({})
     readonly property string title: qsTr("Settings")
-    property string section: AppController.routeText(route, "section") !== "" ? AppController.routeText(route, "section") : "general"
+    /// The route's section; without one the section shown last (this device's), at first
+    /// Appearance — not General, two rows on an empty page (UX benchmark round 3, `settings`).
+    property string section: AppController.routeText(route, "section") !== "" ? AppController.routeText(route, "section")
+                                                                              : root.lastSection()
+    function lastSection(): string {
+        const last = "" + AppSettings.value("ui/settings/section", "")
+        return last !== "" && root.sectionKey(root.indexOfSection(last)) === last ? last : "appearance"
+    }
+    onSectionChanged: {
+        if (AppController.routeText(route, "section") !== "")
+            AppSettings.setValue("ui/settings/section", root.section)
+    }
     /// Narrow windows without a section in the route: the list of the sections.
     readonly property bool home: Theme.narrow && AppController.routeText(route, "section") === ""
     /// The route's section in `sections` (General for an unknown one, as sectionComponent()).
@@ -2399,18 +2411,19 @@ Item {
                     checked: Theme.newLook
                     onToggled: AppSettings.newLook = checked
                 }
-                ShellSettingRow {
-                    title: qsTr("Theme")
-                    description: qsTr("Light like paper, dark for the evening, or following the system.")
-                    BSegmented {
+                // The theme as three preview cards under its title (DESIGN.md "Theme cards": UX
+                // benchmark round 4, T3 Code's previews won `theme` on looks over a segmented row).
+                ColumnLayout {
+                    Layout.fillWidth: true
+                    spacing: Theme.space3
+                    ShellSettingRow {
+                        title: qsTr("Theme")
+                        description: qsTr("Light like paper, dark for the evening, or following the system.")
+                    }
+                    BThemeCards {
                         objectName: "themeModeSetting"
-                        accessibleName: qsTr("Theme")
-                        model: [
-                            { value: "system", text: qsTr("System"), icon: "monitor" },
-                            { value: "light", text: qsTr("Light"), icon: "sun" },
-                            { value: "dark", text: qsTr("Dark"), icon: "moon" }
-                        ]
-                        currentValue: AppSettings.themeMode
+                        Layout.fillWidth: true
+                        value: AppSettings.themeMode
                         onActivated: (value) => AppSettings.themeMode = value
                     }
                 }

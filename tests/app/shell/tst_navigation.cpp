@@ -1985,6 +1985,24 @@ private Q_SLOTS:
                                      QString(), u"new"_s, u"new page:"_s}) {
             QVERIFY2(model->argumentRows(typed).isEmpty(), qPrintable(typed));
         }
+        // The palette's start (docs/UI.md "Command palette"; UX benchmark round 3: "the opening list
+        // is long"): the recent commands first, then a few by group — every id a real command.
+        {
+            const QVariantList groups = model->startGroups({u"theme.toggle"_s});
+            QVERIFY(groups.size() >= 3);
+            const QVariantMap recent = groups.first().toMap();
+            QVERIFY(!recent.value(u"title"_s).toString().isEmpty());
+            QCOMPARE(recent.value(u"ids"_s).toStringList(), QStringList{u"theme.toggle"_s});
+            int listed = 0;
+            for (const QVariant &g : groups) {
+                QVERIFY(!g.toMap().value(u"title"_s).toString().isEmpty());
+                for (const QString &id : g.toMap().value(u"ids"_s).toStringList()) {
+                    QVERIFY2(ids.contains(id), qPrintable(id));
+                    ++listed;
+                }
+            }
+            QVERIFY(listed <= 15); // a short start, not the whole list
+        }
         // The dialog's command beside the one that makes the page at once (Ctrl+N).
         QVERIFY(ids.contains(u"page.newIn"_s));
         QCOMPARE(commandNamed(u"page.new"_s).value(u"shortcut"_s).toString(), u"Ctrl+N"_s);
