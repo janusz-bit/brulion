@@ -1,0 +1,21 @@
+[
+  {
+    "scenario": "phone",
+    "scores": {
+      "A": {"hierarchy": 7, "consistency": 6, "clarity": 6, "navigation": 5, "efficiency": 5, "feedback": 5, "accessibility": 4, "aesthetics": 6, "onboarding": null, "mobile": 4},
+      "B": {"hierarchy": 8, "consistency": 8, "clarity": 8, "navigation": 9, "efficiency": 8, "feedback": 8, "accessibility": 7, "aesthetics": 8, "onboarding": null, "mobile": 8},
+      "C": {"hierarchy": 5, "consistency": 5, "clarity": 4, "navigation": 4, "efficiency": 6, "feedback": 3, "accessibility": 5, "aesthetics": 4, "onboarding": null, "mobile": 6}
+    },
+    "reasons": {
+      "A": "The thread screen (A1, A4) reads cleanly with a clear breadcrumb 'pantry / Explain the converter' and a roomy composer. But the drawer (A2) is a mostly empty panel with the thread row at the bottom, tapping the row left the sidebar open so an extra toggle tap was needed, the top bar is a row of tiny 24px icons, the composer changes shape between A1 and A3, and there is no bottom navigation bar or search at all.",
+      "B": "Strongest overall: a pill bottom bar (Journal/Tasks/Search/Agents) within thumb reach, a breadcrumb 'Projects > Home renovation' with a back arrow (B3), a rendered table with computed totals, and a search screen (B5) with filters, a result count and highlighted matches including the just-typed 'Paint is ordered.'. Weak spots: in B4 editing there is no visible caret or on-screen keyboard and the active block is only marked by a small red dot; the formatting toolbar plus the bottom bar together eat ~150px; '^budget1' leaks as raw text.",
+      "C": "The floating bottom bar and the file drawer (C2) are thumb-friendly, but the note (C3) repeats its title twice, shows raw formulas '=[Price]*[Qty]' instead of totals, and the floating bar overlaps table rows. Search (C5) is the weakest moment: after typing 'paint' the result area is blurred blank with only 'Enter to create', and the query appears in two fields at once, so the user cannot tell whether anything was found; it also needed an extra tap to end editing."
+    },
+    "best": "B",
+    "worst_problems": [
+      {"app": "C", "screen": "phone-C-05.png", "problem": "Search for 'paint' shows no results list at all (blurred empty sheet, 'Enter to create'), and the query is duplicated in a top field and a bottom field.", "fix": "Show matching notes and blocks live under one search field with highlighted hits and a count; offer 'create page' only as the last row."},
+      {"app": "C", "screen": "phone-C-03.png", "problem": "The table shows raw formulas '=[Price]*[Qty]' instead of computed totals, the title is repeated as an H1, and the floating bottom bar covers table rows.", "fix": "Render computed cell values (formula on tap), drop the duplicated heading, and add bottom content padding equal to the bar's height."},
+      {"app": "A", "screen": "phone-A-02.png", "problem": "Picking a thread in the drawer does not close it, forcing a separate toggle tap; the drawer is a mostly empty panel and the top/bottom icon targets are ~24px, below touch size.", "fix": "Close the drawer on selection, list threads from the top, and give all touch targets at least 44px."}
+    ]
+  }
+]

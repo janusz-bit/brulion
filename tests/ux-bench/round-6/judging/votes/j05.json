@@ -1,0 +1,106 @@
+[
+  {
+    "scenario": "agent-start",
+    "scores": {
+      "A": {"hierarchy": 7, "consistency": 6, "clarity": 6, "navigation": 6, "efficiency": 7, "feedback": 6, "accessibility": 6, "aesthetics": 7, "onboarding": null, "mobile": null},
+      "B": {"hierarchy": 8, "consistency": 8, "clarity": 8, "navigation": 8, "efficiency": 8, "feedback": 8, "accessibility": 7, "aesthetics": 8, "onboarding": null, "mobile": null}
+    },
+    "reasons": {
+      "A": "The empty state names the project in a big, clear question and the composer is centred and simple (A2, A3). But the thread starts with \"Full access\", so the user needs two extra clicks to make it safe. The new thread never appears in the sidebar, which reshuffles between A2 and A3 (the Working group vanishes), and a floating project card covers the top right.",
+      "B": "The new thread shows up at once, selected in the sidebar under pantry, with the breadcrumb \"pantry / New thread\" (B2). The empty state explains where the agent works and offers starter chips, and the safe \"Ask first\" mode is the default. The weak spot is the grey helper line and chips, which sit near the contrast limit on black."
+    },
+    "best": "B",
+    "worst_problems": [
+      {"app": "A", "screen": "agent-start-A-02.png", "problem": "A new thread defaults to \"Full access\". The user has to notice this and switch to Supervised before sending.", "fix": "Default new threads to the supervised mode, or remember the project's last mode and show it as a clear chip in the composer."},
+      {"app": "A", "screen": "agent-start-A-03.png", "problem": "The draft thread is missing from the sidebar, and the list reorders (the Working section disappears), so the user loses track of where the new thread lives.", "fix": "Insert a selected \"New thread\" row under the project at once and keep the sidebar sections stable."},
+      {"app": "B", "screen": "agent-start-B-03.png", "problem": "The helper sentence and the suggestion chips are mid-grey on black and small. They are hard to read for low-vision users.", "fix": "Raise the secondary text to at least 4.5:1 contrast and make the chip labels a step larger."}
+    ]
+  },
+  {
+    "scenario": "theme",
+    "scores": {
+      "A": {"hierarchy": 7, "consistency": 7, "clarity": 6, "navigation": 6, "efficiency": 3, "feedback": 6, "accessibility": 6, "aesthetics": 8, "onboarding": null, "mobile": null},
+      "B": {"hierarchy": 6, "consistency": 6, "clarity": 5, "navigation": 6, "efficiency": 5, "feedback": 7, "accessibility": 6, "aesthetics": 6, "onboarding": null, "mobile": null},
+      "C": {"hierarchy": 8, "consistency": 8, "clarity": 9, "navigation": 8, "efficiency": 10, "feedback": 9, "accessibility": 7, "aesthetics": 8, "onboarding": null, "mobile": null}
+    },
+    "reasons": {
+      "A": "The Appearance page is polished, with picture previews of System, Light and Dark and a clear selected outline (A4, A5). The palette, though, answers \"theme\" with colour themes and no light/dark switch (A2), so the user backs out and goes through Settings in 6 steps. The final screen is still the settings dialog, not the main screen in light.",
+      "B": "\"dark\" finds a \"Toggle light/dark mode\" command, and the switch is instant and complete (B4). But \"theme\" only offers an ambiguous \"Change theme…\", so the user has to guess another word. The palette results are bare text rows with no icons or hints.",
+      "C": "Typing \"theme\" offers \"Switch to light theme\" first, with clear icons, a category hint and key hints (C2). One Enter turns the whole main screen light (C3), which is the shortest path possible. A small minus: the dimmed background behind the palette is very dark, and the rail icons are faint."
+    },
+    "best": "C",
+    "worst_problems": [
+      {"app": "A", "screen": "theme-A-02.png", "problem": "Searching \"theme\" lists colour-theme commands but no light/dark switch, which is a dead end for the most common theme change.", "fix": "Add \"Switch to light/dark color scheme\" palette commands that match \"theme\", \"light\" and \"dark\"."},
+      {"app": "B", "screen": "theme-B-02.png", "problem": "\"theme\" returns only \"Change theme…\" and nothing about light/dark mode, so the user must guess the word \"dark\".", "fix": "Make the light/dark toggle also match \"theme\" and \"appearance\", and show it above \"Change theme…\"."},
+      {"app": "A", "screen": "theme-A-05.png", "problem": "After choosing Light, the user stays inside a modal settings sheet. The main screen is only a faded backdrop, so the result cannot be checked in place.", "fix": "Offer the scheme switch outside Settings (palette, or a toggle in the sidebar footer) so it applies without opening a modal."}
+    ]
+  },
+  {
+    "scenario": "agent-terminal",
+    "scores": {
+      "A": {"hierarchy": 7, "consistency": 7, "clarity": 7, "navigation": 6, "efficiency": 9, "feedback": 7, "accessibility": 6, "aesthetics": 7, "onboarding": null, "mobile": null},
+      "B": {"hierarchy": 7, "consistency": 8, "clarity": 7, "navigation": 8, "efficiency": 9, "feedback": 8, "accessibility": 7, "aesthetics": 7, "onboarding": null, "mobile": null}
+    },
+    "reasons": {
+      "A": "Ctrl+J opens a terminal right under the composer, and git status prints immediately (A2). The terminal has no title or tab, just four tiny icons, and its edge with the chat is barely visible. It is squeezed into the chat column. The dark red \"modified:\" text on black is weak.",
+      "B": "The terminal gets a named tab (\"bench-shell\") and the header's Terminal button lights up, so it is clear what opened and how to close it (B1, B2). It spans the full width below the thread and the Changes panel. The screen is dense, with three panes plus the terminal, and the top of the agent's reply is cut under the header."
+    },
+    "best": "B",
+    "worst_problems": [
+      {"app": "A", "screen": "agent-terminal-A-02.png", "problem": "The terminal has no header or tab label and only tiny unlabeled icons, so it is unclear what the pane is or how to close it.", "fix": "Give the pane a labeled tab (shell name and cwd) and a visible close or hide control with its shortcut."},
+      {"app": "A", "screen": "agent-terminal-A-02.png", "problem": "The dark red \"modified: pantry/units.py\" output has low contrast on pure black.", "fix": "Use a lighter red in the terminal palette that reaches 4.5:1 on the background."},
+      {"app": "B", "screen": "agent-terminal-B-02.png", "problem": "The reply's heading (\"Tablespoons added\") is clipped under the top bar, and the layout is crowded once the terminal opens.", "fix": "Keep the transcript's scroll anchored to a full message, or let the user collapse the Changes pane when the terminal opens."}
+    ]
+  },
+  {
+    "scenario": "agent-diff",
+    "scores": {
+      "A": {"hierarchy": 7, "consistency": 7, "clarity": 6, "navigation": 6, "efficiency": 6, "feedback": 6, "accessibility": 6, "aesthetics": 7, "onboarding": null, "mobile": null},
+      "B": {"hierarchy": 8, "consistency": 8, "clarity": 9, "navigation": 8, "efficiency": 10, "feedback": 9, "accessibility": 7, "aesthetics": 8, "onboarding": null, "mobile": null}
+    },
+    "reasons": {
+      "A": "The diff itself is clean, with a green bar and line numbers (A3). Getting there takes two clicks, though. Opening the panel first shows a collapsed single file in a mostly empty pane (A2), and the chat column jumps narrower. There are no actions next to the diff (stage, revert, commit), and the summary card in A1 is a small floating popover.",
+      "B": "The changed file's diff is visible at once in the Changes tab, with zero steps. The header has a \"Changes 1\" count, the turn summary reads \"Worked for 17 s · Read 1 file · edited 1 file · ran 1 command\", and Stage, Revert, Commit and \"Revert this turn\" sit next to the hunk (B1). The secondary greys are a bit faint."
+    },
+    "best": "B",
+    "worst_problems": [
+      {"app": "A", "screen": "agent-diff-A-02.png", "problem": "When the turn changed only one file, the diff panel opens with that file collapsed, so the user sees an empty pane and needs another click.", "fix": "Expand the file automatically when the change set is a single file, or when it is small."},
+      {"app": "A", "screen": "agent-diff-A-03.png", "problem": "The diff shows no actions to stage, revert or commit the turn's change, so reviewing leads nowhere.", "fix": "Add per-hunk Stage/Revert and a turn-level Commit/Revert bar under the diff."},
+      {"app": "B", "screen": "agent-diff-B-01.png", "problem": "The \"3 unchanged lines\" and \"8 unchanged lines\" fold rows and the hunk header are small grey text that is easy to miss.", "fix": "Raise their contrast and give the fold rows a visible expand affordance."}
+    ]
+  },
+  {
+    "scenario": "switcher",
+    "scores": {
+      "A": {"hierarchy": 9, "consistency": 8, "clarity": 9, "navigation": 9, "efficiency": 9, "feedback": 8, "accessibility": 7, "aesthetics": 9, "onboarding": null, "mobile": null},
+      "B": {"hierarchy": 6, "consistency": 7, "clarity": 5, "navigation": 7, "efficiency": 9, "feedback": 6, "accessibility": 7, "aesthetics": 6, "onboarding": null, "mobile": null}
+    },
+    "reasons": {
+      "A": "The switcher shows the one right match with its folder (\"Spanish · Learning\"), plus clear \"Create page\" and \"Search the notes\" fallbacks and key hints (A1). The opened note is selected and revealed in the expanded sidebar under Learning, with a breadcrumb (A2). The note renders cleanly and has a good type hierarchy.",
+      "B": "The match is first and Enter opens it with a breadcrumb (B2). The list also offers loosely related fuzzy hits (floor-plan.svg, Home renovation plan.canvas). In the opened note, raw markup leaks: a literal \"#\" before the heading, and HTML comments \"<!--SR:!2026-12-04,4,250-->\" after the flashcards. The title is also repeated twice, and the sidebar does not reveal the note."
+    },
+    "best": "A",
+    "worst_problems": [
+      {"app": "B", "screen": "switcher-B-02.png", "problem": "Raw HTML comments with spaced-repetition data are shown inline after flashcard lines.", "fix": "Hide those comments in the rendered view, or render them as a small review-date badge."},
+      {"app": "B", "screen": "switcher-B-02.png", "problem": "The note title appears twice (the page title and \"# Spanish\" with a visible hash), and the file tree does not highlight the opened note.", "fix": "Collapse an H1 that duplicates the filename, hide the markdown mark when the caret is not on that line, and reveal the active file in the tree."},
+      {"app": "B", "screen": "switcher-B-01.png", "problem": "\"span\" also matches unrelated files through scattered letters, which adds noise below the one real hit.", "fix": "Rank contiguous matches much higher and drop matches whose letters are widely scattered."}
+    ]
+  },
+  {
+    "scenario": "daily",
+    "scores": {
+      "A": {"hierarchy": 9, "consistency": 8, "clarity": 8, "navigation": 9, "efficiency": 10, "feedback": 9, "accessibility": 7, "aesthetics": 9, "onboarding": null, "mobile": null},
+      "B": {"hierarchy": 6, "consistency": 7, "clarity": 7, "navigation": 6, "efficiency": 6, "feedback": 5, "accessibility": 6, "aesthetics": 6, "onboarding": null, "mobile": null}
+    },
+    "reasons": {
+      "A": "Ctrl+J jumps to today and places the caret at the end of the last item, so the user just presses Enter and types (A2, A3). The sidebar expands Journal with \"Fri, Dec 4\" selected. The title reads as a human date marked \"Today\", and an \"editing\" marker shows the active block. Linked references below are a nice touch, though they add some low-contrast small text.",
+      "B": "It works, but the user has to find a ribbon icon and then click precisely at the end of the last bullet (4 steps). The journal replaces the Recipes tab and shows a raw ISO title \"2026-12-04\". Nothing in the sidebar shows where the note lives, and there is no visible sign of which line is being edited."
+    },
+    "best": "A",
+    "worst_problems": [
+      {"app": "B", "screen": "daily-B-02.png", "problem": "Opening today's note leaves no caret, so the user has to aim a click at the end of the last item before typing.", "fix": "Place the caret at the end of today's note (or on a fresh item) when it opens from the daily-note command."},
+      {"app": "B", "screen": "daily-B-02.png", "problem": "The daily note's title is a bare ISO date, and the file tree does not reveal or highlight it.", "fix": "Show a friendly date title with a \"Today\" mark, and reveal the note in the journals folder."},
+      {"app": "A", "screen": "daily-A-03.png", "problem": "The linked-references block and the \"editing\"/time gutter labels are small low-contrast text.", "fix": "Raise the secondary text contrast to 4.5:1 and give the gutter labels a step more size."}
+    ]
+  }
+]

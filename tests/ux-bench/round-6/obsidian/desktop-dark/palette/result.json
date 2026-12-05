@@ -1,0 +1,82 @@
+{
+  "app": "obsidian",
+  "variant": "desktop-dark",
+  "scenario": "palette",
+  "title": "Command palette: open it and create a new note (thread in T3 Code) through it",
+  "started": "2026-12-05T14:05:05.029Z",
+  "status": "ok",
+  "steps": [
+    {
+      "n": 1,
+      "kind": "key",
+      "what": "Ctrl+P",
+      "at": 6962
+    },
+    {
+      "n": 2,
+      "kind": "type",
+      "what": "new note",
+      "at": 7688,
+      "chars": 8
+    },
+    {
+      "n": 3,
+      "kind": "key",
+      "what": "Enter",
+      "at": 8397
+    },
+    {
+      "n": 4,
+      "kind": "type",
+      "what": "Ideas",
+      "at": 9211,
+      "chars": 5
+    },
+    {
+      "n": 5,
+      "kind": "key",
+      "what": "Enter",
+      "at": 9523
+    }
+  ],
+  "shots": [
+    {
+      "file": "01-palette.png",
+      "name": "palette",
+      "afterStep": 1,
+      "at": 7309
+    },
+    {
+      "file": "02-filtered.png",
+      "name": "filtered",
+      "afterStep": 2,
+      "at": 8025
+    },
+    {
+      "file": "03-new-note.png",
+      "name": "new-note",
+      "afterStep": 3,
+      "at": 8837
+    },
+    {
+      "file": "04-created.png",
+      "name": "created",
+      "afterStep": 5,
+      "at": 9941
+    }
+  ],
+  "timings": {
+    "windowMs": 3614,
+    "firstReadyMs": 3896,
+    "readyMs": 5141
+  },
+  "notes": [],
+  "counts": {
+    "clicks": 0,
+    "keys": 3,
+    "typed": 2,
+    "chars": 13,
+    "actions": 5
+  },
+  "durationMs": 10308
+}

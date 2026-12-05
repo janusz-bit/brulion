@@ -1,0 +1,84 @@
+{
+  "app": "obsidian",
+  "variant": "desktop-dark",
+  "scenario": "theme",
+  "title": "Theme: switch the app from dark to light (the main screen in both)",
+  "started": "2026-12-05T14:05:42.930Z",
+  "status": "ok",
+  "steps": [
+    {
+      "n": 1,
+      "kind": "key",
+      "what": "Ctrl+P",
+      "at": 7330
+    },
+    {
+      "n": 2,
+      "kind": "type",
+      "what": "theme",
+      "at": 7687,
+      "chars": 5
+    },
+    {
+      "n": 3,
+      "kind": "key",
+      "what": "Ctrl+A",
+      "at": 8396
+    },
+    {
+      "n": 4,
+      "kind": "type",
+      "what": "dark",
+      "at": 8737,
+      "chars": 4
+    },
+    {
+      "n": 5,
+      "kind": "key",
+      "what": "Enter",
+      "at": 9423
+    }
+  ],
+  "shots": [
+    {
+      "file": "01-dark.png",
+      "name": "dark",
+      "afterStep": 0,
+      "at": 6966
+    },
+    {
+      "file": "02-palette-theme.png",
+      "name": "palette-theme",
+      "afterStep": 2,
+      "at": 8021
+    },
+    {
+      "file": "03-palette-dark.png",
+      "name": "palette-dark",
+      "afterStep": 4,
+      "at": 9037
+    },
+    {
+      "file": "04-light.png",
+      "name": "light",
+      "afterStep": 5,
+      "at": 10229
+    }
+  ],
+  "timings": {
+    "windowMs": 3614,
+    "firstReadyMs": 3897,
+    "readyMs": 5138
+  },
+  "notes": [
+    "the palette shows no theme command for \"theme\"; the user tries \"dark\""
+  ],
+  "counts": {
+    "clicks": 0,
+    "keys": 3,
+    "typed": 2,
+    "chars": 9,
+    "actions": 5
+  },
+  "durationMs": 10610
+}

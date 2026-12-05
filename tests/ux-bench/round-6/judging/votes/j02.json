@@ -1,0 +1,104 @@
+[
+  {
+    "scenario": "agent-start",
+    "scores": {
+      "A": {"hierarchy": 8, "consistency": 6, "clarity": 6, "navigation": 6, "efficiency": 7, "feedback": 6, "accessibility": 6, "aesthetics": 7, "onboarding": null, "mobile": null},
+      "B": {"hierarchy": 8, "consistency": 8, "clarity": 8, "navigation": 9, "efficiency": 9, "feedback": 8, "accessibility": 7, "aesthetics": 8, "onboarding": null, "mobile": null}
+    },
+    "reasons": {
+      "A": "The empty thread has a strong, friendly headline ('What should we build in pantry?') and a clean composer, but the new thread never appears in the sidebar (02/03), the sidebar reshuffles between screens (the Working group vanishes, the old thread jumps to the top), and a floating project panel permanently covers the top-right of the content. Starting with full access means two extra clicks to make the thread supervised.",
+      "B": "One click on Agents opens a new thread that is immediately listed and highlighted under the project in the sidebar, with a breadcrumb 'pantry / New thread' and suggestion chips that explain what the agent does (02). The composer defaults to 'Ask first', so no extra setting is needed; the top bar has two identical '…' buttons and the red-brown selection fill is a little heavy."
+    },
+    "best": "B",
+    "worst_problems": [
+      {"app": "A", "screen": "agent-start-A-03.png", "problem": "The thread being written is not shown in the sidebar, and the sidebar layout shifted (Working group gone, old thread moved), so the user cannot see where the new thread will live.", "fix": "Insert a 'New thread' row under pantry as soon as it is opened, selected, and keep the sidebar groups stable."},
+      {"app": "A", "screen": "agent-start-A-02.png", "problem": "A floating project/git panel sits over the content area on every screen, competing with the composer and wasting the top-right corner.", "fix": "Dock it as a collapsible side panel or open it only on demand from the header button."},
+      {"app": "B", "screen": "agent-start-B-03.png", "problem": "Two identical '…' overflow buttons in the top bar (one after Terminal, one at the far right).", "fix": "Merge them into a single overflow menu or give each a distinct, labelled icon."}
+    ]
+  },
+  {
+    "scenario": "open-edit",
+    "scores": {
+      "A": {"hierarchy": 9, "consistency": 8, "clarity": 9, "navigation": 9, "efficiency": 8, "feedback": 9, "accessibility": 7, "aesthetics": 8, "onboarding": null, "mobile": null},
+      "B": {"hierarchy": 6, "consistency": 6, "clarity": 4, "navigation": 8, "efficiency": 7, "feedback": 4, "accessibility": 6, "aesthetics": 6, "onboarding": null, "mobile": null}
+    },
+    "reasons": {
+      "A": "The opened note reads well: a clear title, collapsed properties, computed table totals and a calculation block with results (02). While typing, an 'editing' marker and the caret show the active item, and the block id stays as a faded tag after the new sentence (03). The serif body text is slightly small next to the strong headings.",
+      "B": "The file explorer selects the note and a breadcrumb shows Projects / Home renovation, but the page shows the title twice, the table shows raw formulas ('=[Price]*[Qty]', '=sum(above)') instead of values, and the calculation is a code block (02). The typed sentence lands after the raw '^budget1' marker in the middle of the item, and no caret or editing state is visible (03)."
+    },
+    "best": "A",
+    "worst_problems": [
+      {"app": "B", "screen": "open-edit-B-03.png", "problem": "The new sentence is appended after the block id '^budget1', so the id sits in the middle of the text and is shown raw.", "fix": "Hide block ids in the rendered item and place the caret before the id when clicking the end of the line."},
+      {"app": "B", "screen": "open-edit-B-02.png", "problem": "The cost table shows formulas instead of computed totals, and the title appears twice (property header + H1).", "fix": "Render formula cells as their results (formula on focus) and drop the duplicate heading or the inline title."},
+      {"app": "B", "screen": "open-edit-B-03.png", "problem": "The status bar floats over the calc block and covers its 'calc' label.", "fix": "Reserve space for the status bar or make it opaque and outside the scrolling content."}
+    ]
+  },
+  {
+    "scenario": "agent-stream",
+    "scores": {
+      "A": {"hierarchy": 7, "consistency": 6, "clarity": 6, "navigation": 6, "efficiency": 7, "feedback": 6, "accessibility": 6, "aesthetics": 7, "onboarding": null, "mobile": null},
+      "B": {"hierarchy": 8, "consistency": 8, "clarity": 9, "navigation": 8, "efficiency": 8, "feedback": 9, "accessibility": 7, "aesthetics": 8, "onboarding": null, "mobile": null}
+    },
+    "reasons": {
+      "A": "The answer itself is well formatted (heading, inline code, table, a code block) and the sidebar shows 'Working 5s' (02/03). But the plan is folded into a one-line 'Tasks 0/3' / 'Tasks 3/3' so its steps are never visible, the tool calls are a one-line summary, and the running thread sits alone at the bottom of the sidebar while the other thread stays at the top.",
+      "B": "The plan is shown step by step with check marks, the waiting step is labelled 'Waiting for you', and an approval card with the exact command and numbered Allow once / Always allow / Reject buttons appears (01); the sidebar marks the thread 'Needs approval'. During streaming, 'Working for 17 s · Writing the answer…' is shown (02), and at the end the Changes panel opens with the diff, Stage, Commit and Revert (03). The diff panel's font is small and the main column gets narrow."
+    },
+    "best": "B",
+    "worst_problems": [
+      {"app": "A", "screen": "agent-stream-A-01.png", "problem": "The plan is collapsed into 'Tasks 0/3 · Read the unit converter' so the user cannot follow which steps are planned or done.", "fix": "Show the plan's steps expanded with per-step status while the turn runs; collapse it only after the turn ends."},
+      {"app": "A", "screen": "agent-stream-A-02.png", "problem": "The active thread is split from the project's other thread and pinned at the bottom of the sidebar under 'Working', which feels disconnected from its project.", "fix": "Keep threads under their project and show the running state as a badge on the row."},
+      {"app": "B", "screen": "agent-stream-B-03.png", "problem": "The Changes panel's diff text is very small and low in contrast next to the answer.", "fix": "Use the body text size for diff lines and stronger colours for line numbers and added lines."}
+    ]
+  },
+  {
+    "scenario": "daily",
+    "scores": {
+      "A": {"hierarchy": 9, "consistency": 8, "clarity": 8, "navigation": 9, "efficiency": 10, "feedback": 9, "accessibility": 7, "aesthetics": 8, "onboarding": null, "mobile": null},
+      "B": {"hierarchy": 6, "consistency": 7, "clarity": 6, "navigation": 5, "efficiency": 7, "feedback": 5, "accessibility": 6, "aesthetics": 6, "onboarding": null, "mobile": null}
+    },
+    "reasons": {
+      "A": "Ctrl+J opens today with a friendly date title, 'Today' label, and the journal expanded and selected in the sidebar, with the caret already at the end of the last item (02); Enter and typing add the item with an 'editing' marker (03). Linked references below the note add context; the shortcut is not visible on screen for a mouse user.",
+      "B": "A ribbon button opens today's note, but it is titled only '2026-12-04', the file explorer neither expands journals nor selects the note (02), and the user must click the end of the last item before typing. After typing, no caret or editing state is visible (03)."
+    },
+    "best": "A",
+    "worst_problems": [
+      {"app": "B", "screen": "daily-B-02.png", "problem": "The file explorer does not reveal or select today's note, so the user cannot see where it lives.", "fix": "Auto-reveal the active file (expand journals, highlight 2026-12-04)."},
+      {"app": "B", "screen": "daily-B-02.png", "problem": "Opening today's note leaves the cursor nowhere; an extra precise click at the end of the last line is needed.", "fix": "Place the caret at the end of today's note (or on a new empty item) when opening it."},
+      {"app": "B", "screen": "daily-B-03.png", "problem": "Only the ISO date names the day; no weekday or 'Today' cue.", "fix": "Show a readable date heading ('Friday, December 4, 2026 · Today') above or instead of the file name."}
+    ]
+  },
+  {
+    "scenario": "link-backlinks",
+    "scores": {
+      "A": {"hierarchy": 9, "consistency": 8, "clarity": 9, "navigation": 9, "efficiency": 8, "feedback": 8, "accessibility": 7, "aesthetics": 8, "onboarding": null, "mobile": null},
+      "B": {"hierarchy": 6, "consistency": 6, "clarity": 4, "navigation": 7, "efficiency": 7, "feedback": 6, "accessibility": 5, "aesthetics": 5, "onboarding": null, "mobile": null}
+    },
+    "reasons": {
+      "A": "The suggestion popup offers the page and 'Create page \"Rec\"' (01); following the link shows a 'From Friday, December 4, 2026' back link and selects Recipes in the sidebar (03), and Ctrl+\\ opens a Context panel with rendered backlinks grouped by page, plus Unlinked mentions, Outline and Local graph (04). One backlink row keeps a grey hover highlight.",
+      "B": "The suggestion list highlights matched letters and teaches modifiers ('# to link heading', '^ to link blocks') (01). After following the link the caret sits on a raw '# Recipes' heading (03), and the backlinks pane shows raw '[[Recipes#Pancakes|pancakes]]' markup in yellow highlights with low-contrast text (04). Reaching backlinks needs a click on a small icon."
+    },
+    "best": "A",
+    "worst_problems": [
+      {"app": "B", "screen": "link-backlinks-B-04.png", "problem": "Backlinks show raw wiki-link markup with yellow-on-olive highlight that is hard to read.", "fix": "Render backlink context as formatted text and mark the link with an accent colour instead of a background highlight."},
+      {"app": "B", "screen": "link-backlinks-B-03.png", "problem": "Following the link drops the caret into the raw '# Recipes' heading, revealing markup.", "fix": "Open the target page in reading position without entering edit mode on its first line."},
+      {"app": "A", "screen": "link-backlinks-A-04.png", "problem": "The last backlink row keeps a grey highlight that looks like a selection though nothing was selected.", "fix": "Clear hover state when the pointer leaves the panel, or reserve the fill for keyboard focus."}
+    ]
+  },
+  {
+    "scenario": "tasks",
+    "scores": {
+      "A": {"hierarchy": 8, "consistency": 8, "clarity": 8, "navigation": 9, "efficiency": 10, "feedback": 8, "accessibility": 7, "aesthetics": 8, "onboarding": null, "mobile": null},
+      "B": {"hierarchy": 4, "consistency": 4, "clarity": 2, "navigation": 4, "efficiency": 1, "feedback": 1, "accessibility": 5, "aesthetics": 4, "onboarding": null, "mobile": null}
+    },
+    "reasons": {
+      "A": "Two clicks: a Tasks view with an add-task field, filters and open tasks grouped Tomorrow / This week / Later with dates, priority and source pages (01), then a month calendar with today circled, tasks and reminders in day cells, Month/Week/Agenda and a Today side panel (02). Calendar entries are cut off ('the renovatio…') and the task metadata chips are small.",
+      "B": "There is no task view and no calendar; the search typed 'task-todo:\"\"' turns into 'task-todo:path' and shows '14 results' next to 'No matches found.' (01). The task could not be done: no list of tasks with dates is visible and the calendar part is missing."
+    },
+    "best": "A",
+    "worst_problems": [
+      {"app": "B", "screen": "tasks-B-01.png", "problem": "The search contradicts itself: '14 results' with 'No matches found.', and the query was rewritten to 'task-todo:path'.", "fix": "Keep the typed query and show the matching tasks; make the count and the list agree."},
+      {"app": "B", "screen": "tasks-B-01.png", "problem": "No task list with dates and no calendar exist, so the user cannot see open tasks or this month.", "fix": "Provide a Tasks view grouped by due date and a month calendar reachable from the sidebar."},
+      {"app": "A", "screen": "tasks-A-02.png", "problem": "Calendar cells truncate task titles and hide items behind '+3 more' even with empty space in the right panel.", "fix": "Allow two-line titles with tooltips, and show the selected day's full list in the side panel."}
+    ]
+  }
+]

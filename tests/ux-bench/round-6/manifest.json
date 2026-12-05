@@ -1,0 +1,13 @@
+{
+  "date": "2026-12-05T14:13:26.638Z",
+  "brulion": {
+    "rev": "3ec0fbb8173dfe9685a4c7e1477549c4cf9d11f7",
+    "dirty": false,
+    "app": "bea8c16d89e69cacd9f4ea94685a788dc858437c",
+    "note": "every run with the app at bea8c16d8 (Clang, build-clang, Debug); run again with driver fixes before judging (scripts only): outline on Brulion's three desktop variants with 7209ee130 (14:16Z); after the first judging link-backlinks on the three desktop variants with 7aaa1a639 (14:25Z, judged again r01-r03) and phone on both phone variants with 3ec0fbb81 (14:30Z, judged again s01-s03)"
+  },
+  "obsidian": "1.15.0",
+  "t3code": "0.1.13",
+  "chrome": "1248",
+  "content": "22 files"
+}
