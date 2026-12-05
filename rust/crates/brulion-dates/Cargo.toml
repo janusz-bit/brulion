@@ -11,7 +11,7 @@ publish.workspace = true
 brulion-text.workspace = true
 brulion-util.workspace = true
 fancy-regex.workspace = true
-jiff.workspace = true
+jiff = { workspace = true, features = ["tz-system", "tzdb-zoneinfo", "tzdb-bundle-platform"] }
 
 [dev-dependencies]
 brulion-text-offsets = { path = "../brulion-text-offsets" }

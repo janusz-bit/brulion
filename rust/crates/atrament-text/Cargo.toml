@@ -1,5 +1,6 @@
 [package]
 name = "atrament-text"
+workspace = "../../atrament"
 description = "Atrament's text: fonts, shaping, segmentation (UAX #14/#29), paragraph layout and the glyph rasterizer (docs/ATRAMENT.md \"Text\")"
 version.workspace = true
 edition.workspace = true

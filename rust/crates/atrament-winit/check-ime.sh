@@ -5,7 +5,7 @@
 # runs it. Run from anywhere: rust/crates/atrament-winit/check-ime.sh
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
-cd "$here/../.."
+cd "$here/../../atrament"  # the atrament-rs workspace (docs/RUST.md P16)
 out() { nix build "nixpkgs#$1^out" --no-link --print-out-paths 2>/dev/null | head -1; }
 libs=""
 for p in libxkbcommon vulkan-loader wayland; do

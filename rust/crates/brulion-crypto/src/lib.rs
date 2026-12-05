@@ -6,6 +6,11 @@
 //! keeps state between calls or reads the clock; randomness comes from a [`RandomSource`] the caller
 //! may give (tests pass a fixed one), else from the system's generator. Any thread.
 //!
+//! The C++ calls it already for SHA-2: `crypto::digest`, `crypto::digestSize` and `crypto::Hasher`
+//! are facades over [`digest`], [`Hash::digest_size`] and [`Hasher`] through brulion-bridge
+//! (docs/RUST.md, Phase 0's first function in Rust; `tst_crypto_differential` checks them against
+//! BearSSL). The rest follows with the module's move (Phase 1).
+//!
 //! The algorithms are RustCrypto's, constant-time and without C: AES (`aes`, bitsliced without
 //! tables, or the CPU's AES instructions), GHASH (`ghash`), SHA-256 / SHA-512 (`sha2`), HMAC,
 //! PBKDF2, HKDF, CMAC and AES-SIV (`aes-siv`). GCM itself is composed here from AES and GHASH, as

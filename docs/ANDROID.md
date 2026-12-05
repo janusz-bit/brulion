@@ -1941,6 +1941,15 @@ sources can also come from ready trees (`BRULION_QT_SOURCE_DIR` — e.g. `qt5.gi
 `init-repository`, `BRULION_OPENSSL_SOURCE_DIR` — a checkout of the `openssl-3.5.9` tag); this is
 what F-Droid does (srclibs).
 
+The Rust half of the core (docs/RUST.md) is built from source too: the recipe installs the Rust
+`rust/rust-toolchain.toml` names through rustup's srclib (`rustup@1.29.3`, the release
+`scripts/rust-setup.sh` pins) with the standard library of `aarch64-linux-android`, and CMake runs
+Cargo (`cmake/BrulionRust.cmake`), which fetches the crates of `rust/Cargo.lock` from crates.io (each
+checked against the lock's SHA-256). Paths in the Rust library are mapped to `/brulion` and `/cargo`
+(`--remap-path-prefix`), as the C++'s are, so the APK stays reproducible. Elsewhere
+`scripts/rust-setup.sh aarch64-linux-android` installs the same Rust; on NixOS the script takes the
+flake's (`nix shell .#rust-toolchain`).
+
 ### Result (verified 2026-11-04, x86_64, NixOS)
 
 `BRULION_ANDROID_QT=source BRULION_ANDROID_SIGN=0 scripts/android-build.sh` (SDK, NDK r27c and

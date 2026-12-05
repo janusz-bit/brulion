@@ -486,14 +486,11 @@ impl ViewMirror {
         if self.rows.len() != model.count() {
             out.push(format!("rows: {} → {}", self.rows.len(), model.count()));
         }
-        for r in 0..self.rows.len().min(model.count()) {
+        for (r, shown) in self.rows.iter().enumerate().take(model.count()) {
             let actual = row_values(model, r);
             for (k, v) in actual.iter().enumerate() {
-                if self.rows[r][k].as_deref() != Some(v.as_str()) {
-                    out.push(format!(
-                        "{r}/{:?}: {:?} → {v}",
-                        VIEW_ROLES[k], self.rows[r][k]
-                    ));
+                if shown[k].as_deref() != Some(v.as_str()) {
+                    out.push(format!("{r}/{:?}: {:?} → {v}", VIEW_ROLES[k], shown[k]));
                 }
             }
         }

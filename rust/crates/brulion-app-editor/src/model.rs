@@ -1179,8 +1179,8 @@ impl BlockListModel {
             }
             {
                 let mut map = self.state.borrow_mut();
-                for k in first..=r as usize {
-                    map.remove(&self.rows[k]);
+                for row in &self.rows[first..=r as usize] {
+                    map.remove(row);
                 }
             }
             self.rows.drain(first..=r as usize);

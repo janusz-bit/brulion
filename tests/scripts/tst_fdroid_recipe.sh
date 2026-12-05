@@ -110,6 +110,14 @@ contains "init-repository fetches exactly the modules the script builds ($module
 ssl_version=$(sed -nE 's/^OPENSSL_VERSION=([0-9.]+)$/\1/p' "$ssl_sh")
 contains "srclib OpenSSL at openssl-$ssl_version" "$recipe" "- OpenSSL@openssl-$ssl_version"
 
+# --- Rust (docs/RUST.md): rustup's srclib and the toolchain of rust/rust-toolchain.toml -----------
+rustup_version=$(sed -nE 's/^RUSTUP_VERSION=(.*)$/\1/p' "$root/scripts/rust-setup.sh")
+rust_channel=$(sed -nE 's/^channel *= *"([^"]+)".*/\1/p' "$root/rust/rust-toolchain.toml")
+contains "srclib rustup at scripts/rust-setup.sh's $rustup_version" "$recipe" "- rustup@$rustup_version"
+contains "rustup-init of that release" "$recipe" "RUSTUP_VERSION=$rustup_version \$\$rustup\$\$/rustup-init.sh"
+contains "the toolchain rust/rust-toolchain.toml names ($rust_channel)" "$recipe" "--default-toolchain $rust_channel"
+contains "Rust's standard library for arm64-v8a" "$recipe" "--target aarch64-linux-android"
+contains "cargo on PATH for the build" "$recipe" 'export PATH="$HOME/.cargo/bin:$PATH"'
 # --- build commands ----------------------------------------------------------------------------------
 
 contains "builds with scripts/android-build.sh" "$recipe" "- scripts/android-build.sh"

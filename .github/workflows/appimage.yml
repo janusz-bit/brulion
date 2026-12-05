@@ -29,6 +29,8 @@ on:
       - CMakeLists.txt
       - scripts/appimage-build.sh
       - scripts/llama-source.sh
+      - scripts/rust-setup.sh
+      - rust/**
       - .github/workflows/appimage.yml
   workflow_dispatch:
   workflow_call:
@@ -118,8 +120,12 @@ jobs:
           key: ccache-appimage-${{ matrix.arch }}-qt-${{ env.QT_VERSION }}-${{ github.sha }}
           restore-keys: ccache-appimage-${{ matrix.arch }}-qt-${{ env.QT_VERSION }}-
 
+      # Its own limit under the job's 90 minutes: a build that runs out of time (a cold compiler
+      # cache: the first run on a branch whose main cache is gone, 2026-12-04) still saves the
+      # cache below, so the next run is warm (as ci.yml's Build).
       - id: build
         name: Build, test and pack the AppImage
+        timeout-minutes: 75
         env:
           # A push or a run by hand has no inputs: tests on. (Not `inputs.tests == false`: the loose
           # comparison makes the missing input, null, equal to false.)

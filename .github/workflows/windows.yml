@@ -1,5 +1,6 @@
 # Windows x86_64, the test version (artifact "brulion-windows": the portable ZIP and the Inno Setup
-# installer) built with scripts/windows-build.ps1: Qt 6.12.0 for MSVC 2022 from aqt, the pinned
+# installer) built with scripts/windows-build.ps1: Qt 6.12.0 for MSVC 2022 from aqt, the Rust of
+# rust/rust-toolchain.toml (rustup; docs/RUST.md), the pinned
 # llama.cpp and whisper.cpp (the model on the device, search by meaning, transcripts), a CMake +
 # Ninja Release build, the unit tests and the QML self-tests offscreen, windeployqt, the packages,
 # then both checked on the runner without Qt on PATH (the ZIP unpacked into a fresh folder, the
@@ -24,6 +25,8 @@ on:
       - CMakeLists.txt
       - packaging/windows/**
       - scripts/windows-build.ps1
+      - scripts/rust-setup.sh
+      - rust/**
       - .github/workflows/windows.yml
   workflow_dispatch:
   workflow_call:
@@ -105,6 +108,14 @@ jobs:
           if (Get-Command ccache -ErrorAction SilentlyContinue) { ccache --version | Select-Object -First 1 }
           cl 2>&1 | Select-Object -First 1
 
+      # The Rust half (docs/RUST.md): the version rust/rust-toolchain.toml names, through the
+      # runner's rustup (scripts/rust-setup.sh, in Git's bash). CMake builds it through Cargo for
+      # x86_64-pc-windows-msvc (cxx's C++ with this cl.exe); ctest runs the crates' tests, clippy
+      # and rustfmt.
+      - name: Rust
+        shell: bash
+        run: scripts/rust-setup.sh
+
       # The release archives of llama.cpp and whisper.cpp the build step downloads and checks
       # (their SHA-256 in the pins), kept until a pin changes.
       - name: Cache the sources of llama.cpp and whisper.cpp
@@ -124,8 +135,12 @@ jobs:
           key: ccache-windows-msvc-${{ env.QT_VERSION }}-${{ github.sha }}
           restore-keys: ccache-windows-msvc-${{ env.QT_VERSION }}-
 
+      # Its own limit under the job's: a build that runs out of time (a cold compiler cache, the
+      # first run on a branch whose main cache is gone: 2026-12-04, over two hours) still saves
+      # the cache below, so the next run is warm.
       - name: Build (CMake, Ninja, Release)
         id: build
+        timeout-minutes: 120
         run: |
           $ccache = Get-Command ccache -ErrorAction SilentlyContinue
           if ($ccache) { ccache -z }

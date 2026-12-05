@@ -830,8 +830,8 @@ fn is_block_item(rest: &str) -> bool {
 /// The leading blanks of the frontmatter's block list items ("  " when it has none: Obsidian).
 fn block_list_indent(doc: &YamlDoc<'_>) -> String {
     for e in &doc.entries {
-        for i in e.first + 1..e.last {
-            let t = doc.lines[i].text;
+        for line in &doc.lines[e.first + 1..e.last] {
+            let t = line.text;
             let ind = indent_of(t);
             if is_block_item(&t[ind.chars..]) {
                 return t[..ind.chars].to_string();
@@ -924,8 +924,8 @@ fn yaml_entry_text(
             l.is_empty() || l.starts_with('#')
         });
         if only_comments {
-            for i in old.first + 1..old.last {
-                kept_comments.push(out_line(doc.lines[i].text, doc.lines[i].eol.as_str()));
+            for line in &doc.lines[old.first + 1..old.last] {
+                kept_comments.push(out_line(line.text, line.eol.as_str()));
             }
         }
     }
@@ -1004,8 +1004,8 @@ fn yaml_entry_text(
         let mut comments_inside = false;
         // (A list on its key line with comment lines under it: those stay, the list is that line.)
         if kept_comments.is_empty() {
-            for i in old.first + 1..old.last {
-                let l = doc.lines[i].text.trim();
+            for line in &doc.lines[old.first + 1..old.last] {
+                let l = line.text.trim();
                 if yaml_comment_start(l, 0) < l.len() {
                     comments_inside = true;
                 }
@@ -1058,8 +1058,7 @@ fn yaml_entry_text(
     if let (true, Some(old)) = (block, old) {
         let mut current = Vec::new();
         let mut item_indent: Option<usize> = None;
-        for i in old.first + 1..old.last {
-            let l = &doc.lines[i];
+        for l in &doc.lines[old.first + 1..old.last] {
             let ind = indent_of(l.text);
             let body = &l.text[ind.chars..];
             if is_blank(l.text) || body.starts_with('#') {
@@ -2296,9 +2295,9 @@ pub fn rename_page_property(
         &first[kl.colon..],
         doc.lines[kept.first].eol.as_str()
     );
-    for i in kept.first + 1..kept.last {
-        renamed.push_str(doc.lines[i].text);
-        renamed.push_str(doc.lines[i].eol.as_str());
+    for line in &doc.lines[kept.first + 1..kept.last] {
+        renamed.push_str(line.text);
+        renamed.push_str(line.eol.as_str());
     }
     let value = value_of(&doc.data, old_key);
     let edited = rebuild_lines(&doc.lines, &entries, Some(kept.first), &renamed);

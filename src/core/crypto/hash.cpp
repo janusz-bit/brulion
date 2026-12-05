@@ -1,5 +1,8 @@
 #include "crypto/hash.h"
 
+#include "bridge/qstring.h"
+#include "brulion-bridge/crypto.rs.h"
+
 #include <bearssl_hash.h>
 #include <bearssl_hmac.h>
 
@@ -39,45 +42,55 @@ void hmacInto(Hash hash, QByteArrayView key, std::initializer_list<QByteArrayVie
 
 } // namespace
 
+// digest(), digestSize() and Hasher: a facade over brulion-crypto (Rust, docs/RUST.md: Phase 0's
+// first function in Rust; tst_crypto_differential checks it against BearSSL). HMAC, PBKDF2 and HKDF
+// below stay on BearSSL's hashes until the module moves.
+
+namespace {
+
+rs::crypto::Hash rustHash(Hash hash)
+{
+    return hash == Hash::Sha512 ? rs::crypto::Hash::Sha512 : rs::crypto::Hash::Sha256;
+}
+
+} // namespace
+
 qsizetype digestSize(Hash hash)
 {
-    return hash == Hash::Sha512 ? br_sha512_SIZE : br_sha256_SIZE;
+    return qsizetype(rs::crypto::digest_size(rustHash(hash)));
 }
 
 QByteArray digest(Hash hash, QByteArrayView data)
 {
-    Hasher h(hash);
-    h.add(data);
-    return h.result();
+    QByteArray out(digestSize(hash), Qt::Uninitialized);
+    const bool written = rs::crypto::digest(rustHash(hash), bridge::toSlice(data), bridge::toMutableSlice(out));
+    Q_ASSERT(written);
+    Q_UNUSED(written)
+    return out;
 }
 
 struct Hasher::State {
+    explicit State(Hash h) : hash(h), hasher(rs::crypto::hasher_new(rustHash(h))) {}
     Hash hash;
-    br_hash_compat_context context;
+    rust::Box<rs::crypto::Hasher> hasher;
 };
 
-Hasher::Hasher(Hash hash) : m_state(std::make_unique<State>())
-{
-    m_state->hash = hash;
-    const br_hash_class *vtable = vtableOf(hash);
-    vtable->init(&m_state->context.vtable);
-}
+Hasher::Hasher(Hash hash) : m_state(std::make_unique<State>(hash)) {}
 
-Hasher::~Hasher()
-{
-    wipe(&m_state->context, sizeof m_state->context);
-}
+Hasher::~Hasher() = default;
 
 void Hasher::add(QByteArrayView data)
 {
     if (!data.isEmpty())
-        m_state->context.vtable->update(&m_state->context.vtable, data.data(), std::size_t(data.size()));
+        m_state->hasher->add(bridge::toSlice(data));
 }
 
 QByteArray Hasher::result() const
 {
     QByteArray out(digestSize(m_state->hash), Qt::Uninitialized);
-    m_state->context.vtable->out(&m_state->context.vtable, out.data());
+    const bool written = m_state->hasher->result(bridge::toMutableSlice(out));
+    Q_ASSERT(written);
+    Q_UNUSED(written)
     return out;
 }
 

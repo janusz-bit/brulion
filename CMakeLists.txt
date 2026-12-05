@@ -75,6 +75,8 @@ include(cmake/BrulionLocalAi.cmake)
 include(cmake/BrulionSpeech.cmake)
 include(cmake/BrulionMultimedia.cmake)
 include(cmake/BrulionPch.cmake)
+# The Rust half (docs/RUST.md): Cargo builds rust/ into brulion_rust for src/core/bridge.
+include(cmake/BrulionRust.cmake)
 # ccache shared by every checkout (git worktrees): paths relative to the build directory.
 include(cmake/BrulionCcache.cmake)
 brulion_enable_ccache_sharing()

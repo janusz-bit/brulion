@@ -12,6 +12,8 @@
 #   brulion-web-<version>.html               the browser version in one file, opened from disk (wasm.yml)
 #   brulion-web-<version>.zip                the browser version for any web server (wasm.yml)
 #   brulion-<version>-source.tar.gz          the tagged sources (git archive)
+#   brulion-<version>-rust-vendor.tar.gz     rust/Cargo.lock's crates, vendored (rust/vendor and
+#                                            rust/.cargo/config.toml over the sources: offline builds)
 #   brulion-clipper-<version>-chrome.zip, brulion-clipper-<version>-firefox.xpi
 #                                            the Web Clipper for Chromium browsers and Firefox
 #                                            (scripts/clipper-pack.sh, docs/CLIPPER.md)
@@ -149,6 +151,21 @@ jobs:
           mkdir -p dist-source
           git archive --format=tar.gz --prefix="brulion-$FILE_VERSION/" \
             -o "dist-source/brulion-$FILE_VERSION-source.tar.gz" HEAD
+
+      # The crates of rust/Cargo.lock for builds without the network (Flathub, distributions; the
+      # Nix package vendors its own, docs/RUST.md): unpacked over the source tree they are
+      # rust/vendor, with rust/.cargo/config.toml pointing Cargo at them.
+      - name: Rust's crates, vendored
+        run: |
+          scripts/rust-setup.sh
+          export PATH="$HOME/.cargo/bin:$PATH"
+          top=$RUNNER_TEMP/vendor/brulion-$FILE_VERSION
+          mkdir -p "$top/rust/.cargo"
+          (cd rust && cargo vendor --locked "$top/rust/vendor") |
+            sed "s|^directory = .*|directory = \"vendor\"|" > "$top/rust/.cargo/config.toml"
+          cat "$top/rust/.cargo/config.toml"
+          grep -qx 'directory = "vendor"' "$top/rust/.cargo/config.toml"
+          tar -C "$RUNNER_TEMP/vendor" -czf "dist-source/brulion-$FILE_VERSION-rust-vendor.tar.gz" "brulion-$FILE_VERSION"
 
       # The browser extension's packages from clipper/ with CMakeLists.txt's version (= FILE_VERSION);
       # the archives only (the script also leaves each package unpacked beside them).

@@ -1,6 +1,6 @@
 # Atrament's tests in Rust
 
-Every test function of the C++ Atrament (`tests/atrament/`) against the Rust port (`rust/crates/atrament-*`, docs/RUST.md "Phase 8"): the Rust test that checks the same thing, or the reason none does. The map is how the port is judged complete: each C++ test either has a counterpart or a recorded reason.
+Every test function of the C++ Atrament (`tests/atrament/`) against the Rust port (`rust/crates/atrament-*`, docs/RUST.md "Phase 8"): the Rust test that checks the same thing, or the reason none does. The map is how the port is judged complete: each C++ test either has a counterpart or a recorded reason. The crates are a Cargo workspace of their own, `rust/atrament` (docs/RUST.md P16): run `cargo test -p atrament-…` there (or with `--manifest-path rust/atrament/Cargo.toml`), not in `rust/`.
 
 One row per C++ test function (a `_data` function is part of its test; `init`, `cleanup` and `initTestCase` are left out). The columns:
 

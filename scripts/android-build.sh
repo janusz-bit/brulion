@@ -9,8 +9,11 @@
 # downloading prebuilt ones; BRULION_ANDROID_SIGN=0 leaves the APK unsigned.
 # Idempotent: run it again after changes (an existing build directory is reused).
 # Works on a normal x86_64 Linux (GitHub Actions) and on NixOS (needs programs.nix-ld; the
-# script re-runs itself inside `nix shell` with ccache and JDK 21). CMake and Ninja come from
-# the Android SDK (package cmake;3.31.6) unless BRULION_ANDROID_CMAKE=system.
+# script re-runs itself inside `nix shell` with ccache, JDK 21 and the flake's Rust). CMake and
+# Ninja come from the Android SDK (package cmake;3.31.6) unless BRULION_ANDROID_CMAKE=system.
+# Rust (docs/RUST.md): the Rust of rust/rust-toolchain.toml with the ABIs' standard libraries —
+# scripts/rust-setup.sh aarch64-linux-android (armv7-linux-androideabi, x86_64-linux-android,
+# i686-linux-android for the other ABIs); cargo is looked for on PATH and in ~/.cargo/bin.
 #
 # Usage: scripts/android-build.sh [--help]
 #
@@ -143,7 +146,8 @@ if [[ -e /etc/NIXOS && -z ${BRULION_ANDROID_IN_NIX_SHELL:-} ]]; then
   for p in $libs; do ld_path+="$p/lib:"; done
   export NIX_LD_LIBRARY_PATH="${ld_path}${NIX_LD_LIBRARY_PATH:-/run/current-system/sw/share/nix-ld/lib}"
   export BRULION_ANDROID_IN_NIX_SHELL=1
-  exec nix shell nixpkgs#ccache nixpkgs#jdk21_headless nixpkgs#unzip --command bash "$SCRIPT" "$@"
+  # (The flake's Rust with the standard libraries of Android's ABIs: docs/RUST.md.)
+  exec nix shell "$ROOT#rust-toolchain" nixpkgs#ccache nixpkgs#jdk21_headless nixpkgs#unzip --command bash "$SCRIPT" "$@"
 fi
 
 # --- configuration ---------------------------------------------------------------------------

@@ -112,6 +112,8 @@ if(Qt6Multimedia_DIR)
     endif()
 endif()
 add_subdirectory(core)
+# The Rust half (rust/, docs/RUST.md): the crates' tests and the workspace's checks.
+add_subdirectory(rust)
 # Atrament, the own UI framework (src/atrament, docs/ATRAMENT.md).
 if(BRULION_ATRAMENT)
     add_subdirectory(atrament)

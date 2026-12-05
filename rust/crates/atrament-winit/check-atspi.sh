@@ -14,8 +14,8 @@ libs=""
 for p in libx11 libxcursor libxrandr libxi libxcb libxkbcommon vulkan-loader wayland; do
     libs="$libs:$(out "$p")/lib"
 done
-(cd "$root/rust" && nix shell nixpkgs#cargo nixpkgs#rustc -c cargo build -q -p atrament-winit --example gallery)
-gallery=$root/rust/target/debug/examples/gallery
+(cd "$root/rust/atrament" && nix shell nixpkgs#cargo nixpkgs#rustc -c cargo build -q -p atrament-winit --example gallery)
+gallery=$root/rust/atrament/target/debug/examples/gallery
 xvfb=$(out xorg-server)/bin/Xvfb
 export LD_LIBRARY_PATH="${libs#:}"
 export VK_ICD_FILENAMES=${VK_ICD_FILENAMES:-/run/opengl-driver/share/vulkan/icd.d/lvp_icd.x86_64.json}

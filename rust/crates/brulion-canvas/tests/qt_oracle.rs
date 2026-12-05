@@ -735,6 +735,14 @@ fn answer(mode: &str, input: &str) -> String {
     }
 }
 
+// The C++'s answers hash full-precision doubles (edges' arrowheads, distances) that come from
+// the platform's libm (hypot): dumped on Linux x86_64, they differ in the last digit on aarch64
+// (glibc's) and Windows (MSVC's) — 387 and 393 of 7986 rows on CI, 2026-12-05 — as the C++'s own
+// would there.
+#[cfg_attr(
+    not(all(target_os = "linux", target_arch = "x86_64")),
+    ignore = "dumped with Linux x86_64's libm (full-precision doubles)"
+)]
 #[test]
 fn answers_as_the_cpp_module() {
     let mut text = String::new();

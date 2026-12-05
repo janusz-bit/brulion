@@ -1,5 +1,6 @@
 [package]
 name = "atrament-ui"
+workspace = "../../atrament"
 description = "Atrament's elements, window, events, focus and semantic tree (docs/ATRAMENT.md D4, D10, D13): GPUI's model over atrament-layout, -text and -scene"
 version.workspace = true
 edition.workspace = true

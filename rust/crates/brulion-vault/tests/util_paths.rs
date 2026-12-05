@@ -335,7 +335,15 @@ fn read_content_on_disk() {
                     continue;
                 }
             }
-            "folder" => std::fs::create_dir_all(&path).expect("folder"),
+            "folder" => {
+                // Entries enough that the folder's own size passes the limit where a file system
+                // counts it (ext4: 4096 for any folder; btrfs: by its names), as CI's ext4 had it.
+                std::fs::create_dir_all(&path).expect("folder");
+                for i in 0..64 {
+                    std::fs::write(format!("{path}/wpis-{i:02}-zażółć-gęślą-jaźń.md"), b"")
+                        .expect("entry");
+                }
+            }
             _ => {}
         }
         let read = util::read_content(&fs, &path, limit);

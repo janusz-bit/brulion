@@ -8,7 +8,7 @@
 # lavapipe by default (VK_ICD_FILENAMES); run from anywhere: rust/crates/atrament-winit/check-window.sh [example]
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
-cd "$here/../.."
+cd "$here/../../atrament"  # the atrament-rs workspace (docs/RUST.md P16)
 example=${1:-gallery}
 out() { nix build "nixpkgs#$1^out" --no-link --print-out-paths 2>/dev/null | head -1; }
 libs=""

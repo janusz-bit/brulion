@@ -403,8 +403,16 @@ fn many_reminders_in_one_huge_block() {
     let index = index_of(&files(&[("Duży.md", &content)]));
     let start = Instant::now();
     let items = calendar_items(&index, date(2026, 10, 1), date(2026, 10, 31));
+    // Linear, not a wall-clock benchmark: the limit grows with BRULION_TEST_SLOWDOWN (sanitizers)
+    // and 4× for an unoptimised build, as brulion-index's perf tests do — CI's Windows runner
+    // took 1.12 s under the old flat 1 s beside the Qt tests (2026-12-05).
+    let slowdown: u128 = std::env::var("BRULION_TEST_SLOWDOWN")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(1)
+        * if cfg!(debug_assertions) { 4 } else { 1 };
     assert!(
-        start.elapsed().as_millis() < 1000,
+        start.elapsed().as_millis() < 1000 * slowdown,
         "took {:?}",
         start.elapsed()
     );

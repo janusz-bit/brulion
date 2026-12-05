@@ -3,11 +3,60 @@
 
   # Pinned by flake.lock (the same nixpkgs revision as the developer's NixOS system).
   inputs.nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
+  # Rust's official builds, the version rust/rust-toolchain.toml pins (docs/RUST.md, Phase 0).
+  inputs.rust-overlay = {
+    url = "github:oxalica/rust-overlay";
+    inputs.nixpkgs.follows = "nixpkgs";
+  };
 
   outputs =
-    { self, nixpkgs }:
+    {
+      self,
+      nixpkgs,
+      rust-overlay,
+    }:
     let
       inherit (nixpkgs) lib;
+
+      # The one Rust of every build (docs/RUST.md, Phase 0): the version and components
+      # rust/rust-toolchain.toml names, from rust-overlay, with the standard libraries of `targets`
+      # besides the host's (Rust's target names: "aarch64-linux-android", …).
+      rustToolchain =
+        pkgs: targets:
+        let
+          toolchain = (rust-overlay.lib.mkRustBin { } pkgs).fromRustupToolchain (
+            (lib.importTOML ./rust/rust-toolchain.toml).toolchain // { inherit targets; }
+          );
+        in
+        # Its programs without the C compiler rust-overlay propagates with them (nixpkgs' default,
+        # GCC), which came first on PATH and made `cc` GCC in the dev shell: Cargo links build
+        # scripts with the `cc` of the build, Clang here (brulionStdenv; the Nix builds' linker is
+        # set by rustPlatform.cargoSetupHook). rustc finds its standard libraries through the
+        # links, in the toolchain itself.
+        pkgs.runCommand toolchain.name
+          {
+            passthru = {
+              inherit toolchain;
+              inherit (toolchain) targetPlatforms tier1TargetPlatforms badTargetPlatforms;
+            };
+          }
+          ''
+            mkdir -p $out/bin
+            ln -s ${toolchain}/bin/* $out/bin/
+          '';
+      # The dev shell's: every target a build of Brulion compiles Rust for — Linux (x86_64,
+      # aarch64), Android's three ABIs (scripts/android-build.sh, nix/android.nix), Windows (MSVC;
+      # its build runs on Windows, here only `cargo check --target`) and the browser (Emscripten:
+      # scripts/wasm-build.sh).
+      rustDevTargets = [
+        "x86_64-unknown-linux-gnu"
+        "aarch64-unknown-linux-gnu"
+        "aarch64-linux-android"
+        "armv7-linux-androideabi"
+        "x86_64-linux-android"
+        "x86_64-pc-windows-msvc"
+        "wasm32-unknown-emscripten"
+      ];
 
       systems = [
         "x86_64-linux"
@@ -45,7 +94,22 @@
           pkgs = androidPkgs system;
           apk =
             args:
-            pkgs.callPackage ./nix/android.nix (args // { inherit (self.packages.${system}.brulion) version; });
+            pkgs.callPackage ./nix/android.nix (
+              args
+              // {
+                inherit (self.packages.${system}.brulion) version;
+                # Rust for the APK's ABI (nix/android.nix: rustTarget).
+                rustToolchain = rustToolchain pkgs [
+                  {
+                    "arm64-v8a" = "aarch64-linux-android";
+                    "armeabi-v7a" = "armv7-linux-androideabi";
+                    "x86_64" = "x86_64-linux-android";
+                    "x86" = "i686-linux-android";
+                  }
+                  .${args.abi or "arm64-v8a"}
+                ];
+              }
+            );
         in
         {
           brulion-android = apk { abi = "arm64-v8a"; };
@@ -78,13 +142,19 @@
           # Built with Clang (brulionStdenv: nixpkgs' Clang over GCC's libstdc++, the one Qt uses,
           # and lld): a smaller app and command line than with GCC, the same speed, and the
           # compiler of the Android, browser and macOS builds (docs/PERFORMANCE.md "GCC or Clang").
-          brulion = pkgs.callPackage ./nix/package.nix { stdenv = brulionStdenv pkgs; };
+          brulion = pkgs.callPackage ./nix/package.nix {
+            stdenv = brulionStdenv pkgs;
+            rustToolchain = rustToolchain pkgs [ ];
+          };
           default = brulion;
           brulion-cli = pkgs.callPackage ./nix/cli.nix {
             inherit brulion;
             stdenv = brulionStdenv pkgs;
           };
           brulion-android-sign = pkgs.callPackage ./nix/android/sign.nix { };
+          # The dev shell's Rust (every target): what scripts/android-build.sh and
+          # scripts/wasm-build.sh take on NixOS (`nix shell .#rust-toolchain`).
+          rust-toolchain = rustToolchain pkgs rustDevTargets;
         }
         // lib.optionalAttrs (pkgs.stdenv.hostPlatform.system == "x86_64-linux") (
           androidPackages pkgs.stdenv.hostPlatform.system
@@ -102,7 +172,10 @@
 
       # pkgs.brulion (and pkgs.brulion-cli) built with the nixpkgs of whoever applies the overlay.
       overlays.default = final: _prev: {
-        brulion = final.callPackage ./nix/package.nix { stdenv = brulionStdenv final; };
+        brulion = final.callPackage ./nix/package.nix {
+          stdenv = brulionStdenv final;
+          rustToolchain = rustToolchain final [ ];
+        };
         brulion-cli = final.callPackage ./nix/cli.nix { stdenv = brulionStdenv final; };
       };
 
@@ -120,6 +193,10 @@
           packages =
             with pkgs;
             [
+              # (First: it wins over the package's own Rust, which has the host's target only.)
+              self.packages.${pkgs.stdenv.hostPlatform.system}.rust-toolchain
+              # Crates' licenses and sources (rust/deny.toml; ctest's rust_deny, CI's lint job).
+              cargo-deny
               ccache
               clang-tools
               gdb

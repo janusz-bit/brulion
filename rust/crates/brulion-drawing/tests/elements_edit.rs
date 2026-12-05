@@ -242,9 +242,13 @@ fn well_formed(xml: &[u8]) -> bool {
                     roots += 1;
                 }
                 depth += 1;
-                if e.attributes()
-                    .any(|a| a.map(|a| a.unescape_value().is_err()).unwrap_or(true))
-                {
+                if e.attributes().any(|a| {
+                    a.map(|a| {
+                        a.normalized_value(quick_xml::XmlVersion::Implicit1_0)
+                            .is_err()
+                    })
+                    .unwrap_or(true)
+                }) {
                     return false;
                 }
             }
@@ -252,9 +256,13 @@ fn well_formed(xml: &[u8]) -> bool {
                 if depth == 0 {
                     roots += 1;
                 }
-                if e.attributes()
-                    .any(|a| a.map(|a| a.unescape_value().is_err()).unwrap_or(true))
-                {
+                if e.attributes().any(|a| {
+                    a.map(|a| {
+                        a.normalized_value(quick_xml::XmlVersion::Implicit1_0)
+                            .is_err()
+                    })
+                    .unwrap_or(true)
+                }) {
                     return false;
                 }
             }
@@ -265,7 +273,20 @@ fn well_formed(xml: &[u8]) -> bool {
                 depth -= 1;
             }
             Ok(Event::Text(t)) => {
-                if t.unescape().is_err() {
+                if t.decode().is_err() {
+                    return false;
+                }
+            }
+            // An entity reference: a character's, or one of XML's five.
+            Ok(Event::GeneralRef(r)) => {
+                let known = if r.is_char_ref() {
+                    matches!(r.resolve_char_ref(), Ok(Some(_)))
+                } else {
+                    r.decode().is_ok_and(|name| {
+                        quick_xml::escape::resolve_predefined_entity(&name).is_some()
+                    })
+                };
+                if !known {
                     return false;
                 }
             }

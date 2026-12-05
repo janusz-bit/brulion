@@ -30,9 +30,9 @@ if [ -z "$toolchain" ]; then
 NIX
     toolchain=$(nix build "path:$flake" --no-link --print-out-paths)
 fi
-version=$(sed -n '/^name = "wasm-bindgen"$/{n;s/^version = "\(.*\)"/\1/p}' "$rust/Cargo.lock")
+version=$(sed -n '/^name = "wasm-bindgen"$/{n;s/^version = "\(.*\)"/\1/p}' "$rust/atrament/Cargo.lock")
 bindgen=$(nix build "nixpkgs#wasm-bindgen-cli_${version//./_}" --no-link --print-out-paths)
-cd "$rust"
+cd "$rust/atrament"  # the atrament-rs workspace (docs/RUST.md P16)
 CARGO_TARGET_DIR=$rust/target-cross PATH="$toolchain/bin:$PATH" \
     cargo build -q --release -p atrament-winit --example gallery --target wasm32-unknown-unknown
 mkdir -p "$out"

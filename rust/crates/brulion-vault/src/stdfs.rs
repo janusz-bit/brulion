@@ -167,7 +167,13 @@ impl VaultFs for StdFs {
 
     fn read(&self, path: &str, limit: u64) -> Result<Option<Vec<u8>>, String> {
         let mut file = File::open(path).map_err(|e| e.to_string())?;
-        let size = file.metadata().map_err(|e| e.to_string())?.len();
+        let metadata = file.metadata().map_err(|e| e.to_string())?;
+        // A folder opens on Unix, with a size of its own (4096 on ext4): refused before the size
+        // is compared, as QFile::open refuses one ("is a directory"), on every file system.
+        if metadata.is_dir() {
+            return Err(format!("{path}: is a directory"));
+        }
+        let size = metadata.len();
         if size > limit {
             return Ok(None);
         }

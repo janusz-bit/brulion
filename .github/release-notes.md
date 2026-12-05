@@ -41,7 +41,7 @@ From version 0.36.8: a coding thread as in T3 Code (the breadcrumb header, one c
 | Command line (Linux, Windows) | `brulion-cli` — in the AppImage as `./Brulion-{{FILE_VERSION}}-x86_64.AppImage cli …`, with Nix `nix run github:{{REPO}}/{{TAG}}#brulion-cli -- …`, on Windows `brulion-cli.exe` next to `brulion.exe` |
 | Browser | nothing to download: {{PAGES_URL}}app/ — or `brulion-web-{{FILE_VERSION}}.html`, a single file you open from disk, or `brulion-web-{{FILE_VERSION}}.zip` for your own server (any directory, HTTPS) |
 | Web Clipper (Chrome, Chromium, Brave, Edge, Firefox) | `brulion-clipper-{{FILE_VERSION}}-chrome.zip` (unzip, then **Load unpacked** in developer mode) or `brulion-clipper-{{FILE_VERSION}}-firefox.xpi` (not signed by Mozilla yet: Firefox loads it as a temporary add-on from `about:debugging`; Developer Edition and Nightly can install it for good) — it saves through `brulion-cli` on the same computer |
-| Source code | `brulion-{{FILE_VERSION}}-source.tar.gz` |
+| Source code | `brulion-{{FILE_VERSION}}-source.tar.gz` (and `brulion-{{FILE_VERSION}}-rust-vendor.tar.gz`: the Rust crates it builds with, for builds without the network) |
 
 **Installation**
 
@@ -99,7 +99,7 @@ Z wersji 0.36.8: wątek kodowania jak w T3 Code (nagłówek ze ścieżką, jedna
 | Wiersz poleceń (Linux, Windows) | `brulion-cli` — w AppImage jako `./Brulion-{{FILE_VERSION}}-x86_64.AppImage cli …`, w Nix `nix run github:{{REPO}}/{{TAG}}#brulion-cli -- …`, w Windows `brulion-cli.exe` obok `brulion.exe` |
 | Przeglądarka | bez pobierania: {{PAGES_URL}}app/ — albo `brulion-web-{{FILE_VERSION}}.html`, jeden plik, który otwierasz z dysku, albo `brulion-web-{{FILE_VERSION}}.zip` na własny serwer (dowolny katalog, HTTPS) |
 | Web Clipper (Chrome, Chromium, Brave, Edge, Firefox) | `brulion-clipper-{{FILE_VERSION}}-chrome.zip` (rozpakuj i wybierz **Załaduj rozpakowane** w trybie dewelopera) albo `brulion-clipper-{{FILE_VERSION}}-firefox.xpi` (jeszcze niepodpisany przez Mozillę: Firefox wczytuje go jako dodatek tymczasowy z `about:debugging`; Developer Edition i Nightly mogą go zainstalować na stałe) — zapisuje przez `brulion-cli` na tym samym komputerze |
-| Kod źródłowy | `brulion-{{FILE_VERSION}}-source.tar.gz` |
+| Kod źródłowy | `brulion-{{FILE_VERSION}}-source.tar.gz` (oraz `brulion-{{FILE_VERSION}}-rust-vendor.tar.gz`: biblioteki Rusta (crates), z którymi się buduje — do budowania bez sieci) |
 
 **Instalacja**
 

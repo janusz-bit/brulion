@@ -1,5 +1,6 @@
 [package]
 name = "atrament-image"
+workspace = "../../atrament"
 description = "Atrament's picture decoders (docs/RUST.md Phase 8; src/atrament/freedesktop/imagedecode.cpp): PNG, JPEG and WebP in safe Rust, turned by EXIF, fitted to a side by area averaging, premultiplied RGBA8 — the platform's decodeImage everywhere"
 version.workspace = true
 edition.workspace = true
