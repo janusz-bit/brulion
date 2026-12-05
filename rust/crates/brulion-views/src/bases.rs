@@ -111,11 +111,23 @@ fn text(v: &Value) -> String {
     }
 }
 
-/// `QVariant::toList()`.
+/// `QVariant::toList()`. A string converts too — Qt 6 iterates a `QString` as a sequence of its
+/// `QChar`s: `order: abc` is the columns "a", "b", "c" (found while porting, kept). A character
+/// outside the BMP is two lone surrogates there, which cannot reach Rust: two nulls here.
 fn to_list(v: &Value) -> Vec<Value> {
     match v {
         Value::List(l) => l.clone(),
         Value::StringList(l) => l.iter().map(|s| Value::String(s.clone())).collect(),
+        Value::String(s) => s
+            .chars()
+            .flat_map(|c| {
+                if (c as u32) < 0x10000 {
+                    vec![Value::String(c.to_string())]
+                } else {
+                    vec![Value::Null, Value::Null]
+                }
+            })
+            .collect(),
         _ => Vec::new(),
     }
 }
