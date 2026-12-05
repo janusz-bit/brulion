@@ -531,6 +531,30 @@ impl PageController {
         self.sync_model();
     }
 
+    /// The zoom breadcrumb's entries (`breadcrumbItems`, ZoomBreadcrumb): the page `page_title`,
+    /// then each of `crumbs`' titles ([`PageController::breadcrumb`]), "…" for one without a title.
+    pub fn breadcrumb_items(&self, page_title: &str, crumbs: &[(isize, String)]) -> Vec<String> {
+        let mut out = vec![page_title.to_owned()];
+        out.extend(crumbs.iter().map(|(_, title)| {
+            if title.is_empty() {
+                "…".to_owned()
+            } else {
+                title.clone()
+            }
+        }));
+        out
+    }
+
+    /// The row of [`PageController::breadcrumb`]'s entry `i` (-1 out of range; `breadcrumbRow`).
+    pub fn breadcrumb_row(&self, i: isize) -> isize {
+        let crumbs = self.breadcrumb();
+        if i >= 0 && (i as usize) < crumbs.len() {
+            crumbs[i as usize].0
+        } else {
+            -1
+        }
+    }
+
     pub(crate) fn set_zoom_row(&mut self, row: isize) {
         let uid = if self.valid_row(row) {
             self.uid_at(row)

@@ -43,8 +43,7 @@ pub fn fixture_on(host: Rc<FakeEditorHost>, path: &str) -> Fixture {
     host.take_events();
     page.take_events();
     page.take_model_events();
-    let clipboard = crate::common::install_clipboard();
-    Fixture { host, page, clipboard }
+    Fixture::from_parts(host, page)
 }
 
 /// What these tests read of a [`Fixture`]: the `embeds` and `transclusions` roles, the

@@ -87,7 +87,16 @@ fn extra_fields(m: &BlockListModel, r: usize) -> Vec<String> {
     out.push(
         d.calc_results
             .iter()
-            .map(|c| [c.line.to_string(), c.value.clone(), c.error.clone(), c.assigned.clone(), c.label.clone()].join(J))
+            .map(|c| {
+                [
+                    c.line.to_string(),
+                    c.value.clone(),
+                    c.error.clone(),
+                    c.assigned.clone(),
+                    c.label.clone(),
+                ]
+                .join(J)
+            })
             .collect::<Vec<_>>()
             .join(I),
     );
@@ -103,7 +112,15 @@ fn extra_fields(m: &BlockListModel, r: usize) -> Vec<String> {
                 .map(|row| {
                     row.iter()
                         .map(|c| {
-                            [c.text.as_str(), &c.display, &c.html, &c.plain, &c.error, b(c.formula)].join(K)
+                            [
+                                c.text.as_str(),
+                                &c.display,
+                                &c.html,
+                                &c.plain,
+                                &c.error,
+                                b(c.formula),
+                            ]
+                            .join(K)
                         })
                         .collect::<Vec<_>>()
                         .join(J)
@@ -142,7 +159,13 @@ fn extra_fields(m: &BlockListModel, r: usize) -> Vec<String> {
     );
     out.push(match &d.properties_info {
         None => String::new(),
-        Some(i) => [i.source.clone(), b(i.editable).into(), i.problem.clone(), b(i.can_add).into()].join(J),
+        Some(i) => [
+            i.source.clone(),
+            b(i.editable).into(),
+            i.problem.clone(),
+            b(i.can_add).into(),
+        ]
+        .join(J),
     });
     out.push(match &d.query {
         None => String::new(),
@@ -179,11 +202,13 @@ fn extra_fields(m: &BlockListModel, r: usize) -> Vec<String> {
         d.embeds
             .iter()
             .map(|e| {
-                ["target", "alt", "image", "name", "path", "drawing", "width", "height"]
-                    .iter()
-                    .map(|k| value_text(e.get(*k)))
-                    .collect::<Vec<_>>()
-                    .join(J)
+                [
+                    "target", "alt", "image", "name", "path", "drawing", "width", "height",
+                ]
+                .iter()
+                .map(|k| value_text(e.get(*k)))
+                .collect::<Vec<_>>()
+                .join(J)
             })
             .collect::<Vec<_>>()
             .join(I),

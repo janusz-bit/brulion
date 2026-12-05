@@ -1027,8 +1027,8 @@ fn links() {
     let (a, b) = range.split_once('-').unwrap();
     let body = f.body(0);
     let (from, to) = (
-        common::u8at(&body, a.parse().unwrap()),
-        common::u8at(&body, b.parse().unwrap()),
+        common::byte_at(&body, a.parse().unwrap()),
+        common::byte_at(&body, b.parse().unwrap()),
     );
     assert_eq!(&body[from..to], "⏰ 2026-10-16 09:00");
 }

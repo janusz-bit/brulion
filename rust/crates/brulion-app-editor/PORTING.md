@@ -28,6 +28,12 @@ specification: port function by function, test by test, keep its bugs (note them
   `undostack.rs`, `taskhelpers.rs`, `dayclock.rs` — the pure helpers, already ported.
 * `tests/smoke.rs` — how a test sets a page up (a `Fixture` like the C++ one belongs in
   `tests/common/mod.rs`; create it if it is not there, keep it small and shared).
+* `tests/common/mod.rs` — the C++'s `Fixture` (`new`, `with_delay`, `at`, `without_tester`,
+  `pump`, `external_write`, `row(r)` = every role, `Spy`, `merge3`) with a `ViewMirror` that
+  replays the model's events as `QAbstractItemModelTester` + the C++ `ViewMirror` do:
+  `f.stale()` lists what a view shows wrongly; take model events through `f.model_events()`
+  (a `QSignalSpy`), not `page.take_model_events()`. `u8at` converts a C++ row's UTF-16 caret;
+  `verify_reload`, `indexed_of`, `blocks_of` as in the C++ file.
 
 ## Conventions
 

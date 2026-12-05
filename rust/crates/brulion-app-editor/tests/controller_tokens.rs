@@ -1,5 +1,5 @@
 //! `tst_editor_controller.cpp`'s token, completion, slash command and task tests over the fake
-//! host. Positions the C++ rows give in UTF-16 units are converted to bytes ([`common::u8at`]);
+//! host. Positions the C++ rows give in UTF-16 units are converted to bytes ([`common::byte_at`]);
 //! the links of the rendered text keep their UTF-16 ranges.
 
 mod common;
@@ -12,7 +12,7 @@ use brulion_app_editor::host::{EmbeddableView, map_str};
 use brulion_markdown::{
     InlineRenderer, MacroPiece, MacroPieceKind, MacroView, MacroViewState, Value,
 };
-use common::{Fixture, NOW, PAGE, u8at};
+use common::{Fixture, NOW, PAGE, byte_at as u8at};
 use regex::Regex;
 
 fn s(text: &str) -> Value {
