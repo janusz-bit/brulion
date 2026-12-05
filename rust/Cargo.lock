@@ -877,6 +877,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "brulion-dataview"
+version = "0.36.8"
+dependencies = [
+ "brulion-dates",
+ "brulion-index",
+ "brulion-markdown",
+ "brulion-qt",
+ "brulion-text",
+ "brulion-util",
+ "flate2",
+ "jiff",
+ "proptest",
+]
+
+[[package]]
 name = "brulion-dates"
 version = "0.36.8"
 dependencies = [
