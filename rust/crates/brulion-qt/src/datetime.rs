@@ -317,3 +317,15 @@ pub fn time_from_hh_mm(text: &str) -> Option<(u8, u8)> {
     let minute = (b[3] - b'0') * 10 + (b[4] - b'0');
     (hour < 24 && minute < 60).then_some((hour, minute))
 }
+
+/// `QTime::fromString(text, u"HH:mm:ss")`: as [`time_from_hh_mm`] with ':' and two ASCII digits
+/// of a second 00 … 59 after it. `(hour, minute, second)`.
+pub fn time_from_hh_mm_ss(text: &str) -> Option<(u8, u8, u8)> {
+    let b = text.as_bytes();
+    if b.len() != 8 || b[5] != b':' || !b[6].is_ascii_digit() || !b[7].is_ascii_digit() {
+        return None;
+    }
+    let (hour, minute) = time_from_hh_mm(&text[..5])?;
+    let second = (b[6] - b'0') * 10 + (b[7] - b'0');
+    (second < 60).then_some((hour, minute, second))
+}
