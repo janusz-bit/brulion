@@ -1,0 +1,7 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc d0e0a32583aa9a00fd48c8e7051289063746f43de18ad1d187c82c17c40f2230 # shrinks to content = "- Zażółć gęślą jaźń\n- 😀 żółw 🦕\n\t- dziecko ąę\n- ŁÓDŹ 12 jaj\n", start = 4, column = 0, keys = ["vjd"]

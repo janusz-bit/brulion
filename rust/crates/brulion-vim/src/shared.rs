@@ -173,15 +173,16 @@ impl Shared {
             if r.is_empty() {
                 r = reg.clone();
             } else if r.linewise || reg.linewise {
-                let old_text = r.text.clone();
                 r.text = format!("{}\n{}", r.text, reg.text);
+                // (As the C++: a register without blocks gives its text joined already — the
+                // appended lines' text comes twice, before their blocks.)
                 r.blocks = if r.blocks.is_empty() && reg.blocks.is_empty() {
                     String::new()
                 } else {
                     format!(
                         "{}\n{}",
                         if r.blocks.is_empty() {
-                            &old_text
+                            &r.text
                         } else {
                             &r.blocks
                         },

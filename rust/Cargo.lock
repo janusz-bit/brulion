@@ -712,6 +712,31 @@ dependencies = [
 ]
 
 [[package]]
+name = "brulion-app-editor"
+version = "0.36.8"
+dependencies = [
+ "brulion-calc",
+ "brulion-dates",
+ "brulion-drawing",
+ "brulion-markdown",
+ "brulion-media",
+ "brulion-periodic",
+ "brulion-qt",
+ "brulion-qurl",
+ "brulion-stats",
+ "brulion-text",
+ "brulion-text-offsets",
+ "brulion-util",
+ "brulion-vault",
+ "brulion-vim",
+ "brulion-webpicture",
+ "flate2",
+ "jiff",
+ "proptest",
+ "regex",
+]
+
+[[package]]
 name = "brulion-applock"
 version = "0.36.8"
 dependencies = [

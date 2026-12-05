@@ -1,0 +1,35 @@
+[package]
+name = "brulion-app-editor"
+description = "The block editor's logic without Qt and without drawing (src/app/editor): BlockListModel's rows and change events, PageController's commands, the EditorHost trait and its in-memory FakeEditorHost, the pure helpers"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+brulion-calc.workspace = true
+brulion-dates.workspace = true
+brulion-drawing.workspace = true
+brulion-markdown.workspace = true
+brulion-media.workspace = true
+brulion-periodic.workspace = true
+brulion-qt.workspace = true
+brulion-qurl.workspace = true
+brulion-stats.workspace = true
+brulion-text.workspace = true
+brulion-util.workspace = true
+brulion-vault.workspace = true
+brulion-vim = { path = "../brulion-vim" }
+brulion-webpicture.workspace = true
+jiff.workspace = true
+regex.workspace = true
+
+[dev-dependencies]
+brulion-text-offsets = { path = "../brulion-text-offsets" }
+jiff = { workspace = true, features = ["tzdb-bundle-always"] }
+proptest.workspace = true
+flate2.workspace = true
+
+[lints]
+workspace = true
