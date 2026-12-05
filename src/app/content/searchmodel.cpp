@@ -15,6 +15,7 @@
 #include "workspace.h"
 
 #include <QHash>
+#include <QRegularExpression>
 
 #include <algorithm>
 #include <tuple>
@@ -461,6 +462,47 @@ QHash<int, QByteArray> SearchResultModel::roleNames() const
 QVariantMap SearchResultModel::get(int row) const
 {
     return rowMap(row);
+}
+
+QVariantList SearchResultModel::moreMatchLines(int row, int limit) const
+{
+    QVariantList out;
+    const VaultIndex *idx = vaultIndex();
+    if (row < 0 || row >= m_rows.size() || !idx || limit <= 0)
+        return out;
+    const Hit &hit = m_rows.at(row);
+    if (hit.kind != u"note" || hit.line < 0 || hit.moreMatches <= 0)
+        return out;
+    const QStringList terms = m_terms;
+    const markdown::Palette palette = paletteFromMap(m_paletteMap);
+    markdown::RenderContext context = renderContext(idx, hit.path, effectiveToday(QString(), workspace()),
+                                                    dates::uiLocaleOr(m_locale), palette);
+    context.taskCheckbox = false;
+    const QString tint = m_paletteMap.value(u"highlightBackground"_s).toString();
+    int at = 0;
+    for (const QStringView l : QStringView(idx->content(hit.path)).split(u'\n')) {
+        const int line = at++;
+        if (line == hit.line)
+            continue;
+        const QString text = l.toString();
+        if (matchPositions(text, terms).isEmpty())
+            continue;
+        // (Its text without the list's marker or a task's box: as a block shows it.)
+        static const QRegularExpression marker(u"^\\s*(?:[-*+]|\\d+[.)])\\s+(?:\\[[ xX/-]\\]\\s+)?"_s);
+        const QString excerpt = oneLine(plainText(readableTables(QString(text).remove(marker)), idx), 260);
+        QString html;
+        if (!m_paletteMap.isEmpty()) {
+            html = renderedExcerpt(excerpt, toVariantList(matchPositions(excerpt, terms)), context).first;
+            for (const QString &term : terms) {
+                if (!html.isEmpty() && !tint.isEmpty())
+                    html = markdown::InlineRenderer::withFindHighlight(html, term, false, false, false, tint);
+            }
+        }
+        out.append(QVariantMap{{u"line"_s, line}, {u"excerpt"_s, excerpt}, {u"html"_s, html}});
+        if (out.size() >= limit)
+            break;
+    }
+    return out;
 }
 
 } // namespace brulion::content

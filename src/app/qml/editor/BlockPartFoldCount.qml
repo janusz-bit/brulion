@@ -2,9 +2,10 @@ pragma ComponentBehavior: Bound
 import QtQuick
 import Brulion
 
-// BlockPartFoldCount — what a collapsed block hides, counted: a muted "· 2" after its text's last
-// line (DESIGN.md "Outline": the fold says that something is hidden and how much — the UX
-// benchmark's round 3, `outline`: "nothing says that children are hidden or how many"), made by a
+// BlockPartFoldCount — what a collapsed block hides, counted: a "2 hidden" pill after its text's
+// last line (DESIGN.md "Folds": the fold says that something is hidden and how much — the UX
+// benchmark's round 3, `outline`: "nothing says that children are hidden or how many"; round 4:
+// the bare "· 2" read as small — a Layer 3 capsule at Label size, a control, not a footnote), made by a
 // BlockDelegate Loader through BlockParts.part("FoldCount") only for a collapsed block shown and not
 // edited. A click on it unfolds the block. Where the text's end is not known (a rich text of several
 // lines) it stands after the text's column, on its first line. Its texts keep BlockDelegate's
@@ -51,19 +52,31 @@ Item {
     // (Not known: at the end of the text's column, on its first line.)
     x: count.text === null ? 0 : count.text.x + (count.known ? count.text.endX : count.text.width) + Theme.space1
     y: count.text === null ? 0 : count.text.y + (count.known ? count.text.endY : 0)
-    width: label.implicitWidth + 2 * Theme.space1
-    height: count.text !== null && count.text.lineHeightPx > 0 ? count.text.lineHeightPx : label.implicitHeight
+    width: label.implicitWidth + 2 * Theme.space2 + Theme.space1
+    height: count.text !== null && count.text.lineHeightPx > 0 ? count.text.lineHeightPx : label.implicitHeight + 6
 
     Accessible.role: Accessible.Button
     Accessible.name: count.names
     Accessible.onPressAction: count.block.controller.toggleFold(count.block.index)
 
+    Rectangle {
+        objectName: "foldCountPill"
+        x: Theme.space1
+        width: parent.width - Theme.space1
+        height: label.implicitHeight + 4
+        anchors.verticalCenter: parent.verticalCenter
+        radius: height / 2
+        color: countHover.hovered ? Theme.bgHover : Theme.chipNeutralBg
+        border.width: 1
+        border.color: Theme.borderSubtle
+    }
     Text {
         id: label
         objectName: "foldCount"
-        anchors.centerIn: parent
+        x: Theme.space1 + Theme.space2
+        anchors.verticalCenter: parent.verticalCenter
         textFormat: Text.PlainText
-        text: "· " + count.block.hiddenCount
+        text: qsTranslate("BlockDelegate", "%n hidden", "", count.block.hiddenCount)
         font.family: Theme.fontUi
         font.pixelSize: Theme.textSm
         font.weight: Theme.weightMedium

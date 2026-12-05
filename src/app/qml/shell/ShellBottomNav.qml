@@ -237,14 +237,15 @@ Rectangle {
         }
 
         /// The icon's and the name's colour: the current one's (the accent; the new look: ink), else
-        /// muted (the new look: faint), the pointer over it ink.
+        /// muted, the pointer over it ink. (The new look's faint names read as "10–11 px, low
+        /// contrast": UX benchmark round 4, `phone` — names at Label size in ink muted now.)
         readonly property color inkColor: tab.current ? (Theme.newLook ? Theme.fg : Theme.accentText)
                                           : tab.pressed || tab.hovered ? Theme.fg
-                                          : Theme.newLook ? Theme.fgFaint : Theme.fgMuted
+                                          : Theme.fgMuted
 
         contentItem: Item {
             // The icon beside the current one's name (today), or over every item's name (the new
-            // look's nav pill, DESIGN.md: an 11-px name).
+            // look's nav pill, DESIGN.md: a name at Label size).
             Grid {
                 id: content
                 anchors.centerIn: parent
@@ -275,8 +276,9 @@ Rectangle {
                                          : Math.min(implicitWidth, Math.max(0, tab.width - Theme.iconSize - 8 - 2 * 12))
                     elide: Text.ElideRight
                     text: tab.title
-                    font.pixelSize: Theme.newLook ? 11 : Theme.textSm
-                    font.weight: tab.current ? Theme.weightSemiBold : Theme.weightNormal
+                    objectName: "bottomNavName"
+                    font.pixelSize: Theme.textSm
+                    font.weight: tab.current ? Theme.weightSemiBold : Theme.weightMedium
                     color: tab.inkColor
                 }
             }

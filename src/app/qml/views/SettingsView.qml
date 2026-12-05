@@ -2411,18 +2411,19 @@ Item {
                     checked: Theme.newLook
                     onToggled: AppSettings.newLook = checked
                 }
-                ShellSettingRow {
-                    title: qsTr("Theme")
-                    description: qsTr("Light like paper, dark for the evening, or following the system.")
-                    BSegmented {
+                // The theme as three preview cards under its title (DESIGN.md "Theme cards": UX
+                // benchmark round 4, T3 Code's previews won `theme` on looks over a segmented row).
+                ColumnLayout {
+                    Layout.fillWidth: true
+                    spacing: Theme.space3
+                    ShellSettingRow {
+                        title: qsTr("Theme")
+                        description: qsTr("Light like paper, dark for the evening, or following the system.")
+                    }
+                    BThemeCards {
                         objectName: "themeModeSetting"
-                        accessibleName: qsTr("Theme")
-                        model: [
-                            { value: "system", text: qsTr("System"), icon: "monitor" },
-                            { value: "light", text: qsTr("Light"), icon: "sun" },
-                            { value: "dark", text: qsTr("Dark"), icon: "moon" }
-                        ]
-                        currentValue: AppSettings.themeMode
+                        Layout.fillWidth: true
+                        value: AppSettings.themeMode
                         onActivated: (value) => AppSettings.themeMode = value
                     }
                 }

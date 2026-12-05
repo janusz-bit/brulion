@@ -1855,7 +1855,8 @@ FocusScope {
             id: contextPanel
             Component.onCompleted: {
                 root._panelValues = { path: root.noteRoute ? page.path : root.routePath, attachment: !root.noteRoute,
-                                      controller: page, editor: editor }
+                                      controller: page, editor: editor,
+                                      linksFirst: AppController.routeText(root.route, "from") !== "" }
                 contextPanel.setSource(root._panelSource, root._panelValues)
             }
             // A picture's references (the index knows the notes that embed it; nothing loads it).

@@ -1832,6 +1832,39 @@
     </message>
 </context>
 <context>
+    <name>BThemeCards</name>
+    <message>
+        <location filename="../src/app/qml/components/BThemeCards.qml" line="20"/>
+        <source>System</source>
+        <translation>Systemowy</translation>
+    </message>
+    <message>
+        <location filename="../src/app/qml/components/BThemeCards.qml" line="20"/>
+        <source>Light</source>
+        <translation>Jasny</translation>
+    </message>
+    <message>
+        <location filename="../src/app/qml/components/BThemeCards.qml" line="20"/>
+        <source>Dark</source>
+        <translation>Ciemny</translation>
+    </message>
+    <message>
+        <location filename="../src/app/qml/components/BThemeCards.qml" line="20"/>
+        <source>Theme</source>
+        <translation>Motyw</translation>
+    </message>
+    <message>
+        <location filename="../src/app/qml/components/BThemeCards.qml" line="20"/>
+        <source>Light now</source>
+        <translation>teraz jasny</translation>
+    </message>
+    <message>
+        <location filename="../src/app/qml/components/BThemeCards.qml" line="20"/>
+        <source>Dark now</source>
+        <translation>teraz ciemny</translation>
+    </message>
+</context>
+<context>
     <name>BTimePicker</name>
     <message>
         <location filename="../src/app/qml/components/BTimePicker.qml" line="172"/>
@@ -1973,6 +2006,15 @@
             <numerusform>%n ukryty blok</numerusform>
             <numerusform>%n ukryte bloki</numerusform>
             <numerusform>%n ukrytych bloków</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <location filename="../src/app/qml/editor/BlockPartFoldCount.qml" line="69"/>
+        <source>%n hidden</source>
+        <translation>
+            <numerusform>%n ukryty</numerusform>
+            <numerusform>%n ukryte</numerusform>
+            <numerusform>%n ukrytych</numerusform>
         </translation>
     </message>
 </context>
@@ -23753,6 +23795,11 @@ Trafia tu też print() Twoich rozszerzeń.</translation>
             <numerusform>+%n więcej w tej notatce</numerusform>
             <numerusform>+%n więcej w tej notatce</numerusform>
         </translation>
+    </message>
+    <message>
+        <location filename="../src/app/qml/views/SearchView.qml" line="720"/>
+        <source>Hide the other matches</source>
+        <translation>Ukryj pozostałe trafienia</translation>
     </message>
 </context>
 <context>

@@ -149,12 +149,18 @@ Item {
                 label: qsTr("Calendars")
                 onClicked: root.calendarsRequested(calendarsButton)
             }
+            // Always at full contrast (UX benchmark round 4: disabled while today was shown, it
+            // "looks disabled"); showing today it is the selected one — the hover fill and coral
+            // ink, today's colour — and a click selects today again.
             BButton {
+                objectName: "calendarToday"
                 size: "small"
                 text: root.stacked ? "" : qsTr("Today")
                 Accessible.name: qsTr("Today")
+                Accessible.checked: root.showingToday
                 iconName: "calendar-check"
-                enabled: !root.showingToday
+                checked: root.showingToday
+                textColor: root.showingToday ? Theme.accentText : Theme.fg
                 onClicked: root.today()
             }
             BSegmented {

@@ -122,6 +122,11 @@ public:
     QVariant data(const QModelIndex &index, int role) const override;
     QHash<int, QByteArray> roleNames() const override;
     Q_INVOKABLE QVariantMap get(int row) const;
+    /// Row `row`'s other lines with the query's words (the "+3 more in this note" unfolded, UX
+    /// benchmark round 4): [{ line (0-based), excerpt (plain, one line), html (rendered with the words
+    /// marked, "" where it cannot be drawn) }], in the note's order, at most `limit`. Empty for an
+    /// attachment, a hit by meaning alone or a row out of range.
+    Q_INVOKABLE QVariantList moreMatchLines(int row, int limit = 20) const;
 
 Q_SIGNALS:
     void queryChanged();

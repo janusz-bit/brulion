@@ -1812,6 +1812,39 @@
     </message>
 </context>
 <context>
+    <name>BThemeCards</name>
+    <message>
+        <location filename="../src/app/qml/components/BThemeCards.qml" line="20"/>
+        <source>System</source>
+        <translation>System</translation>
+    </message>
+    <message>
+        <location filename="../src/app/qml/components/BThemeCards.qml" line="20"/>
+        <source>Light</source>
+        <translation>Hell</translation>
+    </message>
+    <message>
+        <location filename="../src/app/qml/components/BThemeCards.qml" line="20"/>
+        <source>Dark</source>
+        <translation>Dunkel</translation>
+    </message>
+    <message>
+        <location filename="../src/app/qml/components/BThemeCards.qml" line="20"/>
+        <source>Theme</source>
+        <translation>Design</translation>
+    </message>
+    <message>
+        <location filename="../src/app/qml/components/BThemeCards.qml" line="20"/>
+        <source>Light now</source>
+        <translation>jetzt hell</translation>
+    </message>
+    <message>
+        <location filename="../src/app/qml/components/BThemeCards.qml" line="20"/>
+        <source>Dark now</source>
+        <translation>jetzt dunkel</translation>
+    </message>
+</context>
+<context>
     <name>BTimePicker</name>
     <message>
         <location filename="../src/app/qml/components/BTimePicker.qml" line="172"/>
@@ -1952,6 +1985,14 @@
         <translation>
             <numerusform>%n verborgener Block</numerusform>
             <numerusform>%n verborgene Blöcke</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <location filename="../src/app/qml/editor/BlockPartFoldCount.qml" line="69"/>
+        <source>%n hidden</source>
+        <translation>
+            <numerusform>%n verborgen</numerusform>
+            <numerusform>%n verborgen</numerusform>
         </translation>
     </message>
 </context>
@@ -23540,6 +23581,11 @@ Auch print() deiner Erweiterungen erscheint hier.</translation>
             <numerusform>+%n weitere in dieser Notiz</numerusform>
             <numerusform>+%n weitere in dieser Notiz</numerusform>
         </translation>
+    </message>
+    <message>
+        <location filename="../src/app/qml/views/SearchView.qml" line="720"/>
+        <source>Hide the other matches</source>
+        <translation>Weitere Treffer ausblenden</translation>
     </message>
 </context>
 <context>

@@ -300,13 +300,16 @@ Rectangle {
 
         Item { Layout.fillWidth: true }
 
-        // ---- The view's texts ----------------------------------------------------------------
+        // ---- The view's texts (words in Inter at Label size with tabular figures, DESIGN.md
+        // "Status bar": in 11-px mono "Block 3 of 18" and the counts read as small grey text, UX
+        // benchmark round 4, `open-edit`) ------------------------------------------------------
         BText {
             objectName: "statusBarPosition"
             visible: bar.position !== ""
             text: bar.position
-            font.family: Theme.fontMono
-            font.pixelSize: Theme.textXs
+            font.family: Theme.fontUi
+            font.features: { "tnum": 1 }
+            font.pixelSize: Theme.textSm
             color: Theme.fgMuted
         }
         BText {
@@ -314,8 +317,9 @@ Rectangle {
             visible: bar.words !== ""
             Layout.maximumWidth: bar.width / 3
             text: bar.words
-            font.family: Theme.fontMono
-            font.pixelSize: Theme.textXs
+            font.family: Theme.fontUi
+            font.features: { "tnum": 1 }
+            font.pixelSize: Theme.textSm
             color: Theme.fgMuted
             elide: Text.ElideRight
         }
