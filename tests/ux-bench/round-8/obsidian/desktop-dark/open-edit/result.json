@@ -1,0 +1,69 @@
+{
+  "app": "obsidian",
+  "variant": "desktop-dark",
+  "scenario": "open-edit",
+  "title": "Open the note \"Home renovation\" (folder Projects) from the sidebar and add a sentence to its first item",
+  "started": "2026-12-05T22:05:11.559Z",
+  "status": "ok",
+  "steps": [
+    {
+      "n": 1,
+      "kind": "click",
+      "what": "the folder Projects in the file explorer",
+      "at": 7326
+    },
+    {
+      "n": 2,
+      "kind": "click",
+      "what": "the note Home renovation in the file explorer",
+      "at": 7684
+    },
+    {
+      "n": 3,
+      "kind": "click",
+      "what": "the end of the first item, \"The total budget…\"",
+      "at": 8531
+    },
+    {
+      "n": 4,
+      "kind": "type",
+      "what": " Paint is ordered.",
+      "at": 8940,
+      "chars": 18
+    }
+  ],
+  "shots": [
+    {
+      "file": "01-start.png",
+      "name": "start",
+      "afterStep": 0,
+      "at": 6966
+    },
+    {
+      "file": "02-note-open.png",
+      "name": "note-open",
+      "afterStep": 2,
+      "at": 8151
+    },
+    {
+      "file": "03-editing.png",
+      "name": "editing",
+      "afterStep": 4,
+      "at": 9365
+    }
+  ],
+  "timings": {
+    "windowMs": 3612,
+    "firstReadyMs": 3891,
+    "readyMs": 5135
+  },
+  "notes": [],
+  "counts": {
+    "clicks": 3,
+    "keys": 0,
+    "typed": 1,
+    "chars": 18,
+    "actions": 4
+  },
+  "durationMs": 9729
+}

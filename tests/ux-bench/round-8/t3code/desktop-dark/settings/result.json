@@ -1,0 +1,80 @@
+{
+  "app": "t3code",
+  "variant": "desktop-dark",
+  "scenario": "settings",
+  "title": "Settings: open the settings and make the text larger",
+  "started": "2026-12-05T22:05:10.453Z",
+  "status": "ok",
+  "steps": [
+    {
+      "n": 1,
+      "kind": "click",
+      "what": "Settings (the gear)",
+      "at": 4243
+    },
+    {
+      "n": 2,
+      "kind": "click",
+      "what": "Appearance",
+      "at": 5074
+    },
+    {
+      "n": 3,
+      "kind": "scroll",
+      "what": "down to Typography",
+      "at": 6007
+    },
+    {
+      "n": 4,
+      "kind": "click",
+      "what": "the interface font size menu (16 px)",
+      "at": 6007
+    },
+    {
+      "n": 5,
+      "kind": "click",
+      "what": "18 px",
+      "at": 6904
+    }
+  ],
+  "shots": [
+    {
+      "file": "01-settings.png",
+      "name": "settings",
+      "afterStep": 1,
+      "at": 4624
+    },
+    {
+      "file": "02-appearance.png",
+      "name": "appearance",
+      "afterStep": 2,
+      "at": 5543
+    },
+    {
+      "file": "03-size-menu.png",
+      "name": "size-menu",
+      "afterStep": 4,
+      "at": 6448
+    },
+    {
+      "file": "04-larger.png",
+      "name": "larger",
+      "afterStep": 5,
+      "at": 7394
+    }
+  ],
+  "timings": {
+    "serverMs": 2002,
+    "firstContentfulPaintMs": 48,
+    "settledMs": 1923
+  },
+  "notes": [],
+  "counts": {
+    "clicks": 4,
+    "keys": 0,
+    "typed": 0,
+    "chars": 0,
+    "actions": 4
+  },
+  "durationMs": 7864
+}

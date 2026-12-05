@@ -1,0 +1,96 @@
+{
+  "app": "obsidian",
+  "variant": "desktop-dark",
+  "scenario": "outline",
+  "title": "Outline: in today's journal add a sub-item under \"Dinner idea\", move it above its sibling, then collapse \"Dinner idea\"",
+  "started": "2026-12-05T22:05:24.300Z",
+  "status": "ok",
+  "steps": [
+    {
+      "n": 1,
+      "kind": "click",
+      "what": "the end of the sub-item \"or tomato soup…\"",
+      "at": 7303
+    },
+    {
+      "n": 2,
+      "kind": "key",
+      "what": "Enter",
+      "at": 7713
+    },
+    {
+      "n": 3,
+      "kind": "type",
+      "what": "or a salad",
+      "at": 8128,
+      "chars": 10
+    },
+    {
+      "n": 4,
+      "kind": "key",
+      "what": "Ctrl+P",
+      "at": 8920
+    },
+    {
+      "n": 5,
+      "kind": "type",
+      "what": "move line up",
+      "at": 9349,
+      "chars": 12
+    },
+    {
+      "n": 6,
+      "kind": "key",
+      "what": "Enter",
+      "at": 9710
+    },
+    {
+      "n": 7,
+      "kind": "click",
+      "what": "the fold arrow of \"Dinner idea\" (on hover)",
+      "at": 10681
+    }
+  ],
+  "shots": [
+    {
+      "file": "01-journal.png",
+      "name": "journal",
+      "afterStep": 0,
+      "at": 6940
+    },
+    {
+      "file": "02-new-sub-item.png",
+      "name": "new-sub-item",
+      "afterStep": 3,
+      "at": 8546
+    },
+    {
+      "file": "03-moved-up.png",
+      "name": "moved-up",
+      "afterStep": 6,
+      "at": 10129
+    },
+    {
+      "file": "04-collapsed.png",
+      "name": "collapsed",
+      "afterStep": 7,
+      "at": 11065
+    }
+  ],
+  "timings": {
+    "windowMs": 3612,
+    "firstReadyMs": 3883,
+    "readyMs": 5119
+  },
+  "notes": [
+    "Obsidian has no default key for \"Move line up\": through the palette"
+  ],
+  "counts": {
+    "clicks": 2,
+    "keys": 3,
+    "typed": 2,
+    "chars": 22,
+    "actions": 7
+  },
+  "durationMs": 11436
+}

@@ -1,0 +1,21 @@
+[
+  {
+    "scenario": "outline",
+    "scores": {
+      "A": {"hierarchy": 8, "consistency": 8, "clarity": 7, "navigation": 8, "efficiency": 9,
+            "feedback": 9, "accessibility": 7, "aesthetics": 8, "onboarding": null, "mobile": null},
+      "B": {"hierarchy": 6, "consistency": 7, "clarity": 7, "navigation": 7, "efficiency": 5,
+            "feedback": 5, "accessibility": 5, "aesthetics": 6, "onboarding": null, "mobile": null}
+    },
+    "reasons": {
+      "A": "Strongest: the whole task is direct, with Enter, typing, Alt+Up and a fold arrow that is always visible. Every action answers on screen: an 'editing' marker and a caret sit on the new line (03), there is a clear indent guide, and the collapsed parent gets a '2 hidden' badge (04). Weakest: the journal stream is dense. The gutter labels ('tomorrow 17:30', 'editing') and many chips compete with the content, and the grey date-chip text is low-contrast.",
+      "B": "Strongest: a calm, sparse page with a breadcrumb and tab, so it is clear where you are. Weakest: moving a line has no default key and needs a 12-character palette search, and the fold arrow appears only on hover. After the move (03) nothing shows focus or a caret. Children are indented only about 10 px, with faint grey bullets, so the hierarchy is hard to see, and a collapsed parent shows only a tiny '…'."
+    },
+    "best": "A",
+    "worst_problems": [
+      {"app": "B", "screen": "outline-B-03.png", "problem": "'Move line up' has no default key binding: the user opens the command palette and types a 12-character query for a common outliner action.", "fix": "Bind Alt+Up/Alt+Down (or Ctrl+Shift+Up/Down) to move a line or block by default, and show the binding in the palette."},
+      {"app": "B", "screen": "outline-B-04.png", "problem": "The fold arrow shows only on hover, and the collapsed state is a faint '…' that does not say how much is hidden. Child items are indented only about 10 px, with low-contrast bullets.", "fix": "Keep fold arrows visible (dimmed) on parents, show a count badge such as '2 hidden', and widen the child indent with an indent guide line."},
+      {"app": "A", "screen": "outline-A-03.png", "problem": "The left gutter mixes status labels ('editing', 'tomorrow 17:30') in different colours next to the fold chevrons. Date chips in grey on dark have weak contrast.", "fix": "Make the gutter status a small dot with a tooltip, or move it to the status bar, and raise the chip text contrast to at least 4.5:1."}
+    ]
+  }
+]

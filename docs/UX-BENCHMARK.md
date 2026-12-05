@@ -286,6 +286,15 @@ artefacts, kept here so later drivers avoid them:
   now shows the answer half written (the list, an empty bullet where the next item starts — the
   app's, named by three judges: gap 1 below). Every other run of every app ended "ok" with round 6's
   step and shot counts, and no other two consecutive shots are identical.
+* **Round 8: a step that said "(on hover)".** Brulion's outline step read `click: the fold arrow of
+  "Dinner idea" (on hover)` — copied from the first runs, when the arrow showed under the pointer only.
+  Since round 5 the arrow is drawn on every parent at rest (round 8 measured `#9A9AA1` on black, 7.6:1,
+  a 2-px stroke), yet judges kept writing "the fold arrow appears only on hover" — one in rounds 5 and
+  6, all three in rounds 7 and 8 (j03, j04, j08): the packet's own text told them so. The label is now `the fold arrow of
+  "Dinner idea"` (`5210b2280`; Obsidian's keeps "(on hover)", which is true there). `outline` was run
+  again on the three desktop Brulion variants (6 steps, 4 shots, as before), packed alone (`r01`–`r03`,
+  same seed) and judged again by fresh judges: all three now write "the fold arrows show all the time".
+  The "hover-only" fold arrow of rounds 5–7's gaps (round 7 gap 4) was partly this artefact.
 
 ## Round 1
 
@@ -1928,3 +1937,272 @@ scripts/ux-bench/export-shots.sh ~/.cache/brulion-ux-bench/round-8 tests/ux-benc
 Gaps 1 and 2 first (every judge of their scenarios), then the level cells of gap 3 and the fold arrow
 of gap 4. Before judging, check that no shot of a moment that moves (`answer-streaming`) equals the next
 one: a gesture during a stream costs up to 4 s.
+
+## Round 8
+
+**2026-12-05.** Brulion: the integration branch `t3/rust-rewrite-ui-benchmark` at `18d27de82` (main's
+"Release v0.38.0" `edd8b47c8` plus the round-7 fix streams; 957/957 ctest; since Phase 0 the build also
+builds and tests the Rust half). I1, the agents' threads: a streaming answer holds back an unfinished last
+line (a bare list or task marker, a lone `#`, an opening fence, a table row), so no empty bullet; the
+Changes toggle's on state an accent tint with a coral icon, no border; a thread whose last turn changed
+nothing folds the Changes panel to its toggle; the terminal's tools labelled ("New", "Split right",
+"Split down", "Maximize", "Find") on a wide panel, 28 px, with tooltips and keys; "Thoughts" 13 px; the
+diff's line numbers at the code's size; a new thread's question 24 px. I2, the notes and the shell: link
+suggestions flip above the caret only when the window has no room below; the rail's count badge on the
+icon's top-right corner with a ring; the palette's theme rows with line icons; a heavier fold arrow (16 px,
+2-px stroke); the calendar's busy weeks grow (every entry of the sample's December shows), full titles in a
+tooltip for the keyboard-selected day; find hits in the opened note in amber; Appearance's order Theme,
+Text size, … with New look second to last; the phone's drawer over a deeper scrim with 52-px rows. Built
+with Clang (`build-clang`, Debug), new look, dark; harness and results on branch `t3/ux-benchmark-round-8`.
+The competitors again in the same versions: Obsidian 1.15.0 (nixpkgs, core plugins only), T3 Code 0.1.13
+(Chrome for Testing headless shell, build 1248). 19 scenarios, 12 judges (Claude Opus, packets
+`j01`–`j09` with the seed of rounds 1–7, then `r01`–`r03` for `outline` after the harness fix below):
+every scenario's score is the median of three independent judges. I1 and I2 changed no objectName the
+driver uses and made no step unnecessary: every run of every app and variant ended "ok" with round 7's
+step and shot counts, and no two consecutive shots are identical (`magick compare` AE > 0 everywhere; the
+streaming shot shows the answer half written, three list items and no empty bullet). One harness artefact
+was found in the judges' reasons and fixed: Brulion's fold-arrow step said "(on hover)" ("Harness
+artefacts", round 8); `outline` was run again and judged again. Every problem the judges named for Brulion
+was checked against its run: the rest are the app's, except measured claims that are not so — "Allow
+once" has dark text (`#1A0703` on `#FF7A66`, 7.6:1, not "white text below 4.5:1", j04); the diff's
+"3 unchanged lines" is `#A5A5AD` on `#141417` (about 7.9:1) and "Thoughts" `#A9A9B1` on black (9:1):
+small, not "low-contrast" (j05, j09); the link suggestions do not cover the next day's heading (j08) —
+the popup ends 3 px above it, over the day divider. Every votes file parses. Data:
+`tests/ux-bench/round-8/` (as rounds 1–7; `manifest.json` names the driver commit of the run made again).
+
+### Scores (0–10: the judges' median per scenario, then the mean over scenarios)
+
+| Category | Notes head-to-head (8 scenarios) | | Agent threads head-to-head (6) | | Shared by all three (5) | | |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| | **Brulion** | **Obsidian** | **Brulion** | **T3 Code** | **Brulion** | **Obsidian** | **T3 Code** |
+| hierarchy & typography | **8.00** | 5.63 | **8.17** | 6.17 | **8.40** | 6.20 | 7.00 |
+| consistency | **8.00** | 6.63 | **8.00** | 6.50 | **8.20** | 6.80 | 6.80 |
+| density & clarity | **8.13** | 4.88 | **8.33** | 6.17 | **8.60** | 5.20 | 6.20 |
+| navigation & wayfinding | **8.63** | 6.75 | **8.00** | 6.50 | **8.20** | 6.20 | 6.40 |
+| efficiency (steps) | **8.88** | 6.25 | **9.40** | 7.60 | **9.40** | 5.20 | 5.20 |
+| feedback & state | **8.50** | 5.13 | **8.50** | 6.33 | **8.80** | 5.00 | 6.00 |
+| keyboard & accessibility | **7.13** | 5.50 | **7.17** | 5.33 | **7.20** | 5.60 | 4.80 |
+| aesthetics & delight | **8.00** | 5.38 | **8.00** | 6.67 | **8.40** | 6.00 | 7.20 |
+| onboarding (first run) | | | | | **9** | 5 | 3 |
+| mobile (phone) | | | | | **8** | 5 | 4 |
+| **overall** | **8.16** | 5.77 | **8.20** | 6.41 | **8.42** | 5.62 | 5.66 |
+
+(The agents' efficiency is over five scenarios this round: two of `agent-stream`'s three judges left
+efficiency `null` — the scenario has no steps — so its median is `null`; round 7 counted an 8 there. On the
+same five scenarios round 7's was 9.20.)
+
+Over every scenario each app did (round 7 → round 8):
+
+| Category | Brulion (19) | Obsidian (13) | T3 Code (11) |
+|---|---|---|---|
+| hierarchy | 8.21 → 8.16 | 5.77 → 5.85 | 6.55 → 6.55 |
+| consistency | 8.11 → 8.05 | 6.46 → 6.69 | 6.73 → 6.64 |
+| clarity | 8.47 → 8.32 | 5.08 → 5.00 | 5.91 → 6.18 |
+| navigation | 8.58 → 8.32 | 6.31 → 6.54 | 6.45 → 6.45 |
+| efficiency | 9.00 → 9.17 | 5.92 → 5.85 | 6.45 → 6.40 |
+| feedback | 8.63 → 8.58 | 5.08 → 5.08 | 6.09 → 6.18 |
+| accessibility | 7.16 → 7.16 | 5.46 → 5.54 | 5.18 → 5.09 |
+| aesthetics | 8.16 → 8.11 | 5.69 → 5.62 | 6.82 → 6.91 |
+| onboarding | 9 → 9 | 5 → 5 | 2 → 3 |
+| mobile | 8 → 8 | 6 → 5 | 4 → 4 |
+| **overall** | **8.33 → 8.29** | 5.68 → 5.62 | 5.62 → 5.74 |
+
+**Brulion is first in all 19 scenarios and in every category of every group**, overall 8.29 (−0.04:
+navigation −0.26 and clarity −0.15, one point each in several notes scenarios, against efficiency +0.17).
+Per scenario and category it is **behind in no cell** (none in rounds 6 and 7 either). It is **level in 8**
+(8 in round 7): `open-edit` navigation (8), `outline` clarity (7) and `switcher` efficiency (9, 3/3 steps)
+vs Obsidian; `palette` hierarchy, consistency and aesthetics (8), `agent-terminal` efficiency (9, 4/4
+steps) and `agent-switch` efficiency (9, 2/2 steps) vs T3 Code. Of round 7's eight level cells, three are
+now won (`open-edit` efficiency 8 vs 7, `palette` navigation 8 vs 7, `agent-switch` aesthetics 8 vs 7 —
+each the competitor's point lost with an identical run), five stay level, and three are new: `palette`
+hierarchy and aesthetics (T3 Code 7 → 8 with the same run) and `outline` clarity (Brulion 8 → 7 in the
+judging again: "the journal stream is dense, the gutter labels compete"). Three level cells are efficiency
+at the competitor's step count: no fewer steps are possible there. No scenario is won by less than 0.5; the
+thinnest margins are `palette` (+0.88 over T3 Code, was +1.13), `agent-switch` (+1.00) and
+`agent-terminal` (+1.50). Accessibility stays Brulion's lowest category (7.16): 7 in 16 scenarios, 8 in
+`settings`, `keyboard` and `agent-approve`.
+
+**Change from round 7** (round 7 → round 8; ±0.5 or more marked):
+
+| Category | Brulion notes | Obsidian notes | Brulion agents | T3 Code agents | Brulion shared | Obsidian shared | T3 Code shared |
+|---|---|---|---|---|---|---|---|
+| hierarchy | 8.25 → 8.00 | 5.75 → 5.63 | 8.17 → 8.17 | 6.33 → 6.17 | 8.20 → 8.40 | 5.80 → 6.20 | 6.80 → 7.00 |
+| consistency | 8.00 → 8.00 | 6.50 → 6.63 | 8.17 → 8.00 | 6.67 → 6.50 | 8.20 → 8.20 | 6.40 → 6.80 | 6.80 → 6.80 |
+| clarity | 8.38 → 8.13 | 5.00 → 4.88 | 8.50 → 8.33 | 6.17 → 6.17 | 8.60 → 8.60 | 5.20 → 5.20 | 5.60 → 6.20 (+0.60) |
+| navigation | 8.75 → 8.63 | 6.38 → 6.75 | 8.33 → 8.00 | 6.33 → 6.50 | 8.60 → 8.20 | 6.20 → 6.20 | 6.60 → 6.40 |
+| efficiency | 8.88 → 8.88 | 6.38 → 6.25 | 9.00 → 9.40 (see above) | 7.67 → 7.60 | 9.20 → 9.40 | 5.20 → 5.20 | 5.00 → 5.20 |
+| feedback | 8.63 → 8.50 | 5.00 → 5.13 | 8.50 → 8.50 | 6.17 → 6.33 | 8.80 → 8.80 | 5.20 → 5.00 | 6.00 → 6.00 |
+| accessibility | 7.13 → 7.13 | 5.25 → 5.50 | 7.17 → 7.17 | 5.33 → 5.33 | 7.20 → 7.20 | 5.80 → 5.60 | 5.00 → 4.80 |
+| aesthetics | 8.25 → 8.00 | 5.63 → 5.38 | 8.00 → 8.00 | 6.83 → 6.67 | 8.20 → 8.40 | 5.80 → 6.00 | 6.80 → 7.20 |
+| onboarding | | | | | 9 → 9 | 5 → 5 | 2 → 3 (+1) |
+| mobile | | | | | 8 → 8 | 6 → 5 (−1) | 4 → 4 |
+| **overall** | 8.28 → **8.16** | 5.74 → 5.77 | 8.23 → **8.20** | 6.44 → 6.41 | 8.40 → **8.42** | 5.66 → 5.62 | 5.46 → 5.66 |
+
+The competitors ran the same versions and steps; their moves are the judges' noise as in rounds 2–7
+(T3 Code's shared +0.20 — `first-run` onboarding 2 → 3, `palette` +0.25 with hierarchy, clarity and
+aesthetics 7 → 8, `settings` +0.37 — and `agent-diff` +0.62 with five categories up one; Obsidian's
+`open-edit` −0.50 and the phone's mobile 6 → 5). Brulion's notes lost a point here and there (hierarchy and
+aesthetics −0.25: `daily` and `switcher` 9 → 8), its agents held (−0.03), its shared screens rose
+(`settings` +0.37).
+
+| Scenario | Brulion | Obsidian | T3 Code | Round 7 (B / O / T) | Steps B / O / T | Winner, margin |
+|---|---:|---:|---:|---|---|---|
+| first-run | 8.11 | 5.89 | 5.00 | 8.11 / 5.56 / 4.78 | **5** / 9 (3 estimated) / 6 | Brulion +2.22 |
+| open-edit | 8.00 | 5.63 | – | 8.13 / 6.13 | 4 / 4 | Brulion +2.37 |
+| outline | 8.00 | 6.00 | – | 8.13 / 6.00 | **6** / 7 | Brulion +2.00 |
+| link-backlinks | 8.13 | 6.38 | – | 8.00 / 6.25 | 7 / 7 | Brulion +1.75 |
+| daily | 8.38 | 6.50 | – | 8.63 / 6.13 | **3** / 4 | Brulion +1.88 |
+| switcher | 8.13 | 6.50 | – | 8.50 / 6.50 | 3 / 3 | Brulion +1.63 |
+| search | 8.13 | 6.00 | – | 8.38 / 5.88 | 3 / 3 | Brulion +2.13 |
+| palette | 8.38 | 6.13 | 7.50 | 8.38 / 6.13 / 7.25 | **3** / 5 / 3 | Brulion +0.88 |
+| tasks | 8.25 | 3.50 | – | 8.25 / 3.25 | **2** / 3 (no calendar) | Brulion +4.75 |
+| settings | 9.00 | 5.88 | 6.25 | 8.63 / 6.00 / 5.88 | **2** / 3 / 4 | Brulion +2.75 |
+| theme | 8.63 | 6.00 | 6.38 | 8.75 / 5.88 / 6.50 | **3** / 5 / 6 | Brulion +2.25 |
+| keyboard | 8.25 | 5.63 | – | 8.25 / 5.75 | **16** (no mouse) / 19 | Brulion +2.62 |
+| agent-start | 8.00 | – | 6.13 | 8.13 / 6.38 | 3 / 3 (+2 setup) | Brulion +1.87 |
+| agent-stream | 8.00 | – | 6.14 | 8.13 / 6.38 | 0 / 0 | Brulion +1.86 |
+| agent-approve | 8.63 | – | 5.75 | 8.50 / 6.00 | 1 / 1 | Brulion +2.88 |
+| agent-diff | 8.38 | – | 6.75 | 8.38 / 6.13 | **0** / 2 | Brulion +1.63 |
+| agent-terminal | 8.00 | – | 6.50 | 8.00 / 6.63 | 4 / 4 | Brulion +1.50 |
+| agent-switch | 8.00 | – | 7.00 | 8.25 / 7.13 | 2 / 2 | Brulion +1.00 |
+| phone | 8.00 | 4.89 | 5.44 | 8.11 / 5.00 / 5.44 | **7** / 8 / 5 | Brulion +2.56 |
+
+Steps as in round 7 for every app. **Time to first paint** (medians of the dark runs; the machine quiet,
+load about 1): Brulion's remote control and the notebook ready 0.56 s after the process starts, idle 1.5 s,
+its background views built 6.2 s; Obsidian's window 3.6 s, its workspace 5.1 s; T3 Code's server 2.0 s, its
+first contentful paint 0.05 s after navigation — all as in round 7.
+
+**What moved, and why** (the judges' words):
+
+* **The agent threads (−0.03; I1's targets met, no new level cell).** `agent-stream` (−0.13; clarity 9 →
+  8): no judge names an empty bullet any more (round 7's gap 1, every judge then) — "the plan step by step
+  with check marks, 'Writing the answer…' during streaming, a one-line summary with the diff beside it when
+  done" (j02, j06, j09); named now: "the approval card's light-blue border clashes with the coral accent"
+  (j06 — the card's keyboard focus ring, `#9FC3E6`, 2 px), "the plan card stays at the top while the answer
+  streams" (j06), "'Thoughts' and the work summary small grey" (j09; 9:1, size). `agent-switch` (−0.25;
+  consistency and navigation 9 → 8, aesthetics now won 8 vs 7): "the Changes panel with the diff and
+  Stage/Commit is back on return, the header and composer identical across threads" (j01, j06, j07) — I1's
+  fold of a quiet turn read as intended, and round 7's "red-outlined Changes pill reads like an error" is
+  gone; named: "the accent-filled selected row is loud and lowers the title's contrast" (j01, j06), "thread
+  titles truncate to two lines" (j06, j07). `agent-terminal` (=): "a full-width terminal with a named tab and
+  labelled New, Split right, Split down, Maximize and Find, the header's Terminal button lit" (j03, j05, j09)
+  — round 7's "small unlabelled tab-strip icons" is gone; "several header icons (comments, search, bell,
+  panel) small and unlabelled" (j03). `agent-approve` (+0.13; efficiency 9 → 10): "a dedicated card, the
+  command and purpose, Allow once with keys 1/2/3, 'Waiting for you' on its step, 'Needs approval' in the
+  sidebar" (j03, j04, j08); "Details collapsed: the working directory not shown" (j03). `agent-start`
+  (−0.13; navigation 9 → 8): "one click opens a new thread listed and selected under pantry, 'Ask first' the
+  default" (j02, j05, j07); "the empty state sits low in a very large black canvas" (j07), "the Local/main
+  footer and the header icons small and unlabelled" (j02, j05). `agent-diff` (=): "the diff in view with no
+  clicks" (j01, j05, j09); "the 'unchanged lines' rows small" (j05, j09).
+* **The shared screens (+0.02).** `settings` (+0.37; hierarchy, accessibility and aesthetics up): "Settings
+  open straight on Appearance with Text size the second row; one click enlarges the whole interface" (j01,
+  j06, j08) — I2's order; round 7's "'New look' at the top is internal jargon" is named by no judge.
+  `palette` (=; navigation now won, hierarchy and aesthetics level because T3 Code rose 7 → 8): "grouped,
+  'new page Ideas' becomes one action, the page opens with the caret ready" (j01, j04, j08); "the 'editing'
+  label with a red dot beside the block is unexplained" (j08). No judge names round 7's "plain white
+  rectangle" theme icon (I2's line icons). `theme` (−0.12; accessibility 8 → 7): "'Switch to light theme'
+  first with a Dark now → Light preview, three steps" (j03, j05, j07); "the dimmed backdrop and small grey
+  footer hints" (j07). `phone` (−0.11; navigation 9 → 8): "one bottom bar, a breadcrumb with a back arrow,
+  search with filters and highlights" (j03, j04, j07); "the editing toolbar stacks a second bar over the tab
+  bar" (j03, j07), "the drawer is long and mixes app sections with pages" (j04), "small grey type in the
+  drawer" (j03) — I2's deeper scrim is named by no judge (round 7: "content still peeks through").
+  `first-run` (=): "the selected English card shorter than Polski" (j06, as in round 7).
+* **Notes (−0.12).** `link-backlinks` (+0.13; clarity 8 → 9): round 7's "the suggestions cover the lines
+  above" (every judge then) is gone — the popup sits under the caret; "it slightly overlaps the next day's
+  heading" (j08: it ends 3 px above it, over the divider), "the Context panel opens only with Ctrl+\" (j02).
+  `outline` (−0.13; clarity 8 → 7, judged again): "Alt+Up, a caret and an 'editing' marker, fold arrows that
+  show all the time, a '2 hidden' chip" (r01, r02, r03); "the journal stream is dense, the gutter labels
+  ('tomorrow 17:30', 'editing') compete with the content" (r01, r02), "the red dot beside 'editing' looks
+  like an error or unsaved state" (r03). `daily` (−0.25; hierarchy and aesthetics 9 → 8): "Ctrl+J with the
+  caret at the end of the last item" (j02, j05, j07); "the orange 'tomorrow 17:30' gutter label and the
+  'editing' marker compete with the content" (j02, j07), "the 'editing' label small and far left, easy to
+  miss" (j05). `switcher` (−0.37; hierarchy, clarity, aesthetics 9 → 8): "the note's folder, 'Create page'
+  and 'Search the notes' fallbacks, a clean note" (j01, j05, j07); "the flashcard lines show their '::'
+  markers" (j05, j07), "the heavily dimmed backdrop" (j01). `search` (−0.25; clarity and navigation 9 → 8):
+  "grouped rendered snippets, '+3 more in this note', the hit outlined with '1 of 4'" (j01, j04, j09) — I2's
+  amber hits named by no one as a problem (round 7's "low-contrast blue tint" is gone); "snippet text small
+  and dim" (j01), "'4 results' while the first note alone holds four hits" (j09). `open-edit` (−0.13;
+  feedback 9 → 8): "computed totals, an 'editing' marker, 'Block 3 of 18'" (j02, j06, j07); "the '^budget1'
+  block id still shows next to the edited item" (j07), "small grey metadata" (j06). No judge names round 7's
+  rail badge over its icon (I2's corner badge). `tasks` (=): "a grouped Tasks view, a month calendar with a
+  day panel" (j02, j04, j09); "calendar chips truncate titles" (j02, j04) and "Wed 9 seems to repeat 'Pick up
+  the baseboards'" (j09) — it does (gap 2). `keyboard` (=): "a clear focus ring with a tooltip, Ctrl+J with
+  the caret, a rename toast, a 'From …' way back" (j01, j06, j09); "[[Groceries]] raw while its block is
+  edited" (j01, j06, j09 — by design).
+
+### Brulion's gaps, ranked
+
+Brulion is first everywhere; no cell is lost and eight are level (three of them efficiency at the
+competitor's step count). This list is what costs the other level cells, what keeps the thinnest margins
+(`palette` +0.88, `agent-switch` +1.00, `agent-terminal` +1.50) and what the judges still name as concrete
+problems — ranked by how many judges named it and the score it costs. QML under `src/app/qml/` unless a
+path says otherwise.
+
+1. **The margin's labels compete with the text** (`daily` hierarchy and aesthetics 9 → 8, the new `outline`
+   clarity level cell, `palette`; j02, j05, j07, j08, r01, r02, r03 — seven judges in four scenarios). The
+   "editing" marker with its red dot reads as "an error or unsaved state" and as "unexplained", and a
+   reminder's orange "tomorrow 17:30" in the gutter repeats the chip on its line. Fix:
+   `editor/BlockPartMargin.qml` — the editing marker without the coral dot (a `fgMuted` label, or only the
+   caret's block tint the judges suggest: "a subtle background or a left bar"); a reminder's margin time
+   only when its chip is not on screen on that line, else in `fgMuted`.
+2. **The calendar shows a task twice and still cuts titles** (`tasks`; j02, j04, j09 — truncation named in
+   rounds 4–8). "Pick up the baseboards from the store 📅 Dec 9 ⏰ Dec 9 16:00" is one task with a date and a
+   reminder on the same day and appears as two chips on Wed 9 (an amber reminder and a plain task) — the
+   app's bug, in the sample notebook. Fix: `src/app/planning/calendarmodel.cpp` — one entry per item and
+   day, the reminder's time and bell on the task's chip; `planning/CalendarMonthGrid.qml` — the full title
+   in a tooltip on hover too (I2 gave it to the keyboard-selected day only), the chips' text a step larger.
+3. **The palette's level cells** (hierarchy, consistency, aesthetics vs T3 Code; the thinnest margin,
+   +0.88). T3 Code rose with an identical run; for Brulion the judges name the result page's "editing"
+   marker (gap 1), and in the palette's other scenes "the heavily dimmed backdrop" (`switcher` j01) and
+   "small grey footer hints" (`theme` j07 — `#A9A9B1` on `#1C1C20`, 7.3:1 in round 5: size). Fix:
+   `components/BPalette.qml` — the key-hint footer at `textBase` instead of the small size, `Theme.scrimModal`
+   a little lighter again in the dark theme (60 % → 50 %), after gap 1.
+4. **Raw markup in rendered notes** (`switcher` hierarchy, clarity, aesthetics 9 → 8; `open-edit`; j05, j07
+   twice). The flashcard lines of "Spanish" show `el perro::dog` with their `::`; the edited block shows
+   `^budget1` beside the caret (named in rounds 6–8, on the phone too). Fix:
+   `src/core/markdown/inlinerenderer.cpp` — a card line rendered as question → answer with a small card mark
+   (the source only while that block is edited); `editor/InlineEditor.qml` — the block id dimmed to a hover
+   affordance (a "#" that shows the id), not drawn as text beside the caret.
+5. **The agents' chrome** (`agent-switch` +1.00, consistency and navigation 9 → 8; j01, j03, j05, j06, j07).
+   The selected thread row's accent fill "loud", lowering its title's contrast, and titles cut to two lines
+   by the time — `code/CodeThreadRow.qml`: the selected row a neutral fill with the accent bar only, the time
+   under the title or on hover; the approval card's light-blue focus ring (`#9FC3E6`) against the coral
+   accent while it has the focus it takes for its 1/2/3 keys — `views/ChatView.qml:3247`: the accent border
+   unless the focus came from Tab; the header's comments, search, bell and panel icons unlabelled — labels on
+   a wide header, as I1 did for the terminal's tools; a new thread's empty state "low in a very large black
+   canvas" (j07).
+6. **Accessibility, still the lowest category** (7.16). The secondary texts the judges call "small grey"
+   measure 7–9:1 (the diff's "unchanged lines", "Thoughts", the search snippets' folder, the composer's
+   Local/main): size, not colour. Fix: those from `textSm` (12 px) to 13 px (`textMargin`), the composer footer's
+   selectors 28-px targets (`gitpanel/GitDiffView.qml`, `views/ChatView.qml`, `views/SearchView.qml`).
+7. **The phone's editing chrome and drawer** (`phone` navigation 9 → 8; j03, j04, j07). The editing toolbar
+   stacks over the bottom bar; the drawer is long and mixes the app's places with the pages. Fix: in the
+   touch UI the bottom bar slides away while the editing toolbar is up (a tap outside or Done ends editing;
+   the phone scenario then taps Done, counted); `shell/ShellDrawerPlaces.qml` — the pages under their own
+   collapsible header, the places first.
+
+Also named, smaller: the Context panel (backlinks) opens only with Ctrl+\ (j02: "a backlinks count under the
+title that opens it"); "4 results" counts notes, not hits (j09: "4 notes · 7 matches",
+`views/SearchView.qml:441`); the intro's English card shorter than Polski's (j06, rounds 7–8); the plan card
+stays above a streaming answer (j06). Where Brulion wins, the judges named: the intro's four steps into
+today's journal with the caret ready, Settings open on Appearance with Text size second, the palette's one
+action that names the page, "Switch to light theme" first with its preview, Alt+Up and the "2 hidden" chip
+with fold arrows always shown, the link suggestions with "Create page", the "From …" way back and rendered
+backlinks, the "1 of 4" find bar on the outlined hit, the task view and the month calendar with its day
+panel, the clear focus ring with its tooltip and Ctrl+J's caret, the plan as a checklist with "Waiting for
+you", the approval card with key caps and "Needs approval" in the sidebar, the diff open at once with
+Stage/Revert/Commit, the Changes panel that comes back with the thread, the full-width terminal with labelled
+tools, the phone's bottom bar, breadcrumb and search.
+
+### Next round
+
+```sh
+scripts/ux-bench/run-round.sh --round 9 --variants all
+# judges: one fresh Agent (model opus) per packet with scripts/ux-bench/judge-brief.md
+scripts/ux-bench/run-round.sh --round 9 --aggregate
+scripts/ux-bench/export-shots.sh ~/.cache/brulion-ux-bench/round-9 tests/ux-bench/round-9   # MAGICK=…
+```
+
+Gaps 1 and 2 first (seven judges; a real duplicate), then the palette's level cells (gap 3) and the raw
+markup of gap 4. Before packing, read every step label of the packets against the shots too: a label that
+describes the app (round 8's "(on hover)") is read by the judges as a fact.

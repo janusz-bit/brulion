@@ -1,0 +1,95 @@
+{
+  "app": "t3code",
+  "variant": "desktop-dark",
+  "scenario": "theme",
+  "title": "Theme: switch the app from dark to light (the main screen in both)",
+  "started": "2026-12-05T22:05:18.523Z",
+  "status": "ok",
+  "steps": [
+    {
+      "n": 1,
+      "kind": "key",
+      "what": "Ctrl+K",
+      "at": 4709
+    },
+    {
+      "n": 2,
+      "kind": "type",
+      "what": "theme",
+      "at": 5201,
+      "chars": 5
+    },
+    {
+      "n": 3,
+      "kind": "key",
+      "what": "Escape",
+      "at": 6083
+    },
+    {
+      "n": 4,
+      "kind": "click",
+      "what": "Settings (the gear)",
+      "at": 6514
+    },
+    {
+      "n": 5,
+      "kind": "click",
+      "what": "Appearance",
+      "at": 7354
+    },
+    {
+      "n": 6,
+      "kind": "click",
+      "what": "Light",
+      "at": 8279
+    }
+  ],
+  "shots": [
+    {
+      "file": "01-dark.png",
+      "name": "dark",
+      "afterStep": 0,
+      "at": 4270
+    },
+    {
+      "file": "02-palette-theme.png",
+      "name": "palette-theme",
+      "afterStep": 2,
+      "at": 5628
+    },
+    {
+      "file": "03-settings.png",
+      "name": "settings",
+      "afterStep": 4,
+      "at": 6891
+    },
+    {
+      "file": "04-appearance.png",
+      "name": "appearance",
+      "afterStep": 5,
+      "at": 7814
+    },
+    {
+      "file": "05-light.png",
+      "name": "light",
+      "afterStep": 6,
+      "at": 9281
+    }
+  ],
+  "timings": {
+    "serverMs": 2003,
+    "firstContentfulPaintMs": 32,
+    "settledMs": 1935
+  },
+  "notes": [
+    "the palette shows no light/dark command for \"theme\"; the user goes to Settings → Appearance"
+  ],
+  "counts": {
+    "clicks": 3,
+    "keys": 2,
+    "typed": 1,
+    "chars": 5,
+    "actions": 6
+  },
+  "durationMs": 9743
+}
