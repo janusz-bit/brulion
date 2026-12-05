@@ -454,6 +454,10 @@ async function agents(scenarios) {
       u = user(app, R('agent-approve'));
       u.shot('approval');
       u.click('Allow once', { text: 'Allow once', exact: true, type: 'BButton' });
+      // (The card follows the thread's last message since round 6: the pointer left on its place
+      // would rest over the answer and show its time — parked as park() does, without its wait for
+      // idle: the answer is being written.)
+      if (!phone) app.click({ x: 720, y: 886 });
       await sleep(1600);
       u = user(app, R('agent-stream'));
       u.shotNow('answer-streaming');
