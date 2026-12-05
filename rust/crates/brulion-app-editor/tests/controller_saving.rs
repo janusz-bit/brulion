@@ -11,6 +11,8 @@ mod common;
 use std::cell::RefCell;
 use std::rc::Rc;
 
+use brulion_app_editor::blocktext::completion_trigger_at;
+use brulion_app_editor::controller::completion::CompletionItem;
 use brulion_app_editor::controller::{
     ControllerEvent as E, MergeFunction, MergeOutcome, PageController,
 };
@@ -19,7 +21,7 @@ use brulion_app_editor::host::{
     BlockSuggestion, EditorHost, HostEvent, PageSuggestion, TagSuggestion, TemplateInfo, ValueMap,
 };
 use brulion_app_editor::model::ModelEvent;
-use common::{Fixture, NOW, PAGE, Spy, as_host, merge3, pump};
+use common::{Fixture, NOW, PAGE, Spy, as_host, merge3, pump, u8at};
 
 fn saved(e: &E) -> bool {
     matches!(e, E::Saved)
@@ -1129,25 +1131,15 @@ fn saves_when_the_application_quits() {
     assert_eq!(host.file(PAGE), "- zapisz mnie\n");
 }
 
-/// `editorSpaceNotSaved`, adapted: `applySlashCommand`, `setReminder` and `applyCompletion` are
-/// not in the Rust controller yet, so what `setReminder` does at the end of the edited block is
-/// done by hand — the space after the token remembered (`rememberEditorSpace`), then the block's
-/// text with the token and the space. The C++'s rows with a completed date and tag need
-/// `applyCompletion`: not ported.
+/// `editorSpaceNotSaved`.
 #[test]
 fn editor_space_not_saved() {
     let mut f = Fixture::new("- Zadzwonić /przyp\n- Drugi\n");
-    let slash = "Zadzwonić /przyp".len() as isize;
-    f.page.start_editing(0, slash);
-    // (applySlashCommand: the typed command goes.)
+    let (slash, end) = (u8at("Zadzwonić /przyp", 10), u8at("Zadzwonić /przyp", 16));
+    f.page.start_editing(0, end);
+    f.page.apply_slash_command(0, slash, end, "reminder");
     f.page
-        .set_edit_text(0, "Zadzwonić ", "Zadzwonić ".len() as isize);
-    // (setReminder at the end of the block.)
-    let token = "⏰ 2026-10-16 18:00";
-    let written = format!("Zadzwonić {token} ");
-    f.page.set_cursor_position(written.len() as isize);
-    f.page.remember_editor_space(0, &format!("{token} "));
-    f.page.set_edit_text(0, &written, written.len() as isize);
+        .set_reminder(0, "2026-10-16 18:00", false, "", -1, -1);
     assert_eq!(f.text(), "- Zadzwonić ⏰ 2026-10-16 18:00 \n- Drugi\n");
     assert_eq!(f.page.cursor_position(), f.edit(0).len() as isize);
     assert_eq!(
@@ -1159,15 +1151,21 @@ fn editor_space_not_saved() {
     assert_eq!(f.text(), "- Zadzwonić ⏰ 2026-10-16 18:00\n- Drugi\n");
     assert_eq!(f.host.file(PAGE), f.text());
     assert!(!f.page.dirty());
+    // No undo step of its own: undo takes the reminder away, redo brings it back without the space.
+    f.page.undo();
+    assert_eq!(f.text(), "- Zadzwonić \n- Drugi\n");
+    f.page.redo();
+    assert_eq!(f.text(), "- Zadzwonić ⏰ 2026-10-16 18:00\n- Drugi\n");
+    assert_eq!(f.host.file(PAGE), f.text());
 
     // Typed after it, the space stays; typed and deleted again, it goes as the caret leaves.
     let mut typed = Fixture::new("- /przyp\n");
     typed.page.start_editing(0, 6);
-    typed.page.set_edit_text(0, "", 0);
-    let written = "⏰! 2026-10-16 18:00 🔁 every day ";
-    typed.page.set_cursor_position(written.len() as isize);
-    typed.page.remember_editor_space(0, "🔁 every day ");
-    typed.page.set_edit_text(0, written, written.len() as isize);
+    typed.page.apply_slash_command(0, 0, 6, "reminder");
+    typed
+        .page
+        .set_reminder(0, "2026-10-16 18:00", true, "every day", -1, -1);
+    let written = typed.edit(0);
     assert_eq!(typed.text(), "- ⏰! 2026-10-16 18:00 🔁 every day \n");
     assert_eq!(
         typed.host.file(PAGE),
@@ -1179,20 +1177,55 @@ fn editor_space_not_saved() {
         typed.host.file(PAGE),
         "- ⏰! 2026-10-16 18:00 🔁 every day żółw\n"
     );
-    typed.page.set_edit_text(0, written, written.len() as isize);
+    typed
+        .page
+        .set_edit_text(0, &written, written.len() as isize);
     typed.page.stop_editing();
     assert_eq!(typed.text(), "- ⏰! 2026-10-16 18:00 🔁 every day\n");
     assert_eq!(typed.host.file(PAGE), typed.text());
-
     let mut kept = Fixture::new("- /przyp\n");
     kept.page.start_editing(0, 6);
-    kept.page.set_edit_text(0, "", 0);
-    let written = "⏰ 2026-10-16 18:00 ";
-    kept.page.set_cursor_position(written.len() as isize);
-    kept.page.remember_editor_space(0, written);
-    kept.page.set_edit_text(0, written, written.len() as isize);
-    let text = format!("{written}zadzwonić");
+    kept.page.apply_slash_command(0, 0, 6, "reminder");
+    kept.page
+        .set_reminder(0, "2026-10-16 18:00", false, "", -1, -1);
+    let text = format!("{}zadzwonić", kept.edit(0));
     kept.page.set_edit_text(0, &text, text.len() as isize);
     kept.page.stop_editing();
     assert_eq!(kept.host.file(PAGE), "- ⏰ 2026-10-16 18:00 zadzwonić\n");
+
+    // A completed date and a completed tag, the same.
+    let complete = |f: &mut Fixture, insert: &str, kind: &str| {
+        let edit = f.edit(0);
+        f.page.start_editing(0, edit.len() as isize);
+        let trigger = completion_trigger_at(&edit, edit.len()).unwrap();
+        let item = CompletionItem {
+            insert_text: insert.into(),
+            kind: kind.into(),
+            ..CompletionItem::default()
+        };
+        f.page.apply_completion(0, &trigger, &item);
+    };
+    let mut date = Fixture::new("- Zadzwonić ⏰ jutro o 9\n- Drugi\n");
+    complete(&mut date, "2026-10-16 09:00", "date");
+    assert_eq!(date.text(), "- Zadzwonić ⏰ 2026-10-16 09:00 \n- Drugi\n");
+    assert_eq!(
+        date.host.file(PAGE),
+        "- Zadzwonić ⏰ 2026-10-16 09:00\n- Drugi\n"
+    );
+    date.page.start_editing(1, -1);
+    assert_eq!(date.text(), "- Zadzwonić ⏰ 2026-10-16 09:00\n- Drugi\n");
+    let mut tag = Fixture::new("- Kupić #zak\n");
+    complete(&mut tag, "zakupy domowe", "tag");
+    assert_eq!(tag.text(), "- Kupić #[[zakupy domowe]] \n");
+    assert_eq!(tag.host.file(PAGE), "- Kupić #[[zakupy domowe]]\n");
+    tag.page.stop_editing();
+    assert_eq!(tag.text(), "- Kupić #[[zakupy domowe]]\n");
+
+    // A space the user typed is the user's: saved and kept.
+    let mut own = Fixture::new("- Zadzwonić\n");
+    own.page.start_editing(0, "Zadzwonić".len() as isize);
+    own.page
+        .set_edit_text(0, "Zadzwonić ", "Zadzwonić ".len() as isize);
+    own.page.stop_editing();
+    assert_eq!(own.host.file(PAGE), "- Zadzwonić \n");
 }

@@ -4,9 +4,7 @@
 //! What the C++ tests wrote into a `QTemporaryDir` are files of the fake host's device map here
 //! (`set_local_file`), their URLs `file://` as `QUrl::fromLocalFile` gives them; where the C++
 //! read an asset's file back (`assetUrl(path).toLocalFile()`) the fake's bytes are read
-//! (`asset`). `applySlashCommand` is another stream's: the command's text is removed with
-//! `replace_range` as it removes it (the commands here only name an action). Positions are the
-//! C++ rows' UTF-16 positions as byte offsets.
+//! (`asset`). Positions are the C++ rows' UTF-16 positions as byte offsets.
 
 mod common;
 mod embeds_common;
@@ -19,6 +17,7 @@ use brulion_app_editor::controller::PageController;
 use brulion_app_editor::controller::attachments::{
     PickedFile, PreparedBackdrop, local_file_url, with_urls,
 };
+use brulion_app_editor::controller::links::LinkAction;
 use brulion_app_editor::fake_host::FakeEditorHost;
 use brulion_app_editor::host::{EditorHost, HostEvent, PdfThumbnail, ValueMap};
 use brulion_drawing::backdrop::{
@@ -149,8 +148,8 @@ fn web_pictures() {
 #[test]
 fn insert_web_picture() {
     let mut f = Fixture::new("- Zdjęcie /obraz\n\n| a |\n| --- |\n| 1 |\n");
-    // (applySlashCommand(0, 8, 14, "webImage"): the command's text goes, the action is the view's.)
-    f.page.replace_range(0, 9, 15, "");
+    let r = f.page.apply_slash_command(0, 9, 15, "webImage");
+    assert_eq!(r.action, "webImage");
     assert_eq!(f.edit(0), "Zdjęcie ");
     assert!(f.page.is_web_picture_url(" https://example.com/a.png "));
     assert!(!f.page.is_web_picture_url("example.com/a.png"));
@@ -568,9 +567,10 @@ fn picture_receiver() {
 #[test]
 fn file_link_slash_command() {
     let mut f = Fixture::new("- Umowa /plik\n");
-    // (applySlashCommand(0, 6, 11, "fileLink"): the command's text goes, the caret stays.)
-    assert_eq!(f.page.replace_range(0, 6, 11, ""), 6);
+    let r = f.page.apply_slash_command(0, 6, 11, "fileLink");
+    assert_eq!(r.action, "fileLink");
     assert_eq!(f.text(), "- Umowa \n");
+    assert_eq!(r.cursor, 6);
     assert!(!f.page.pick_file_links_in_browser(0, 0, 0)); // a file dialog outside the browser
 }
 
@@ -1064,7 +1064,6 @@ fn base_embeds() {
 
 #[test]
 fn open_pdf() {
-    // (The C++ test's links to a PDF go through activateLink: another stream's.)
     let mut f = Fixture::new("- Wstęp\n- Slajdy ![[wykład.pdf]] i [[wykład.pdf#page=2]]\n");
     assert_eq!(
         f.host.save_attachment("wykład.pdf", b"%PDF-1.4\n"),
@@ -1080,21 +1079,106 @@ fn open_pdf() {
     assert_eq!(int(&route, "fromLine"), 1);
     f.page.open_pdf(1, "assets/wykład.pdf", 1, false);
     assert!(!last_route(&f).contains_key("pdfPage"));
+    // A link to a PDF: the viewer at the fragment's page, no heading.
+    assert_eq!(
+        f.page
+            .activate_link(1, "page:wyk%C5%82ad.pdf#page=2", false),
+        LinkAction::None
+    );
+    let route = last_route(&f);
+    assert_eq!(route_str(&route, "path"), "assets/wykład.pdf");
+    assert_eq!(int(&route, "pdfPage"), 2);
+    assert!(!route.contains_key("heading"));
+    assert_eq!(route_str(&route, "from"), PAGE);
+    f.page
+        .activate_link(1, "page:wyk%C5%82ad.pdf#height=400", false);
+    assert!(!last_route(&f).contains_key("pdfPage"));
     assert!(f.host.opened_in_other_app().is_empty());
     // Where PDFs cannot be shown (the browser): another app / a new tab, the route unchanged.
     f.host.set_pdf_viewable(false);
     let before = last_route(&f);
     f.page.open_pdf(1, "assets/wykład.pdf", 3, false);
-    assert_eq!(f.host.opened_in_other_app(), vec!["assets/wykład.pdf"]);
+    f.page
+        .activate_link(1, "page:wyk%C5%82ad.pdf#page=2", false);
+    assert_eq!(
+        f.host.opened_in_other_app(),
+        vec!["assets/wykład.pdf", "assets/wykład.pdf"]
+    );
     assert_eq!(last_route(&f), before);
     f.page.open_pdf(1, "", 1, false); // nothing
-    assert_eq!(f.host.opened_in_other_app().len(), 1);
+    assert_eq!(f.host.opened_in_other_app().len(), 2);
+}
+
+#[test]
+fn moment_of_an_embedded_sound() {
+    // A transcript's moment link under its recording (docs/UI.md "Voice notes"): the embed on the
+    // page plays from there — no route; a sound not embedded here, a video, a link without a time
+    // and one in a new pane open the player view as before.
+    let mut f = Fixture::new(
+        "- ![[Nagranie żółwia.m4a]]\n\t- [[Nagranie żółwia.m4a#t=83|1:23]] Dzień dobry.\n\
+         - ![](assets/Wyk%C5%82ad%201.mp3)\n- ![[film.mp4]] [[film.mp4#t=5]] [[inne.mp3#t=5]]\n",
+    );
+    for (name, bytes) in [
+        ("Nagranie żółwia.m4a", &b"RIFF"[..]),
+        ("Wykład 1.mp3", b"ID3"),
+        ("film.mp4", b"mp4"),
+        ("inne.mp3", b"ID3"),
+    ] {
+        assert_eq!(
+            f.host.save_attachment(name, bytes),
+            format!("assets/{name}")
+        );
+    }
+    let before = last_route(&f);
+    let recording = "page:Nagranie%20%C5%BC%C3%B3%C5%82wia.m4a";
+    assert_eq!(
+        f.page
+            .activate_link(1, &format!("{recording}#t%3D83"), false),
+        LinkAction::PlayMedia {
+            path: "assets/Nagranie żółwia.m4a".into(),
+            start: 83000.0
+        }
+    );
+    assert_eq!(last_route(&f), before);
+    // A Markdown link to a sound embedded with a Markdown embed.
+    match f
+        .page
+        .activate_link(2, "page:assets%2FWyk%C5%82ad%201.mp3#t%3D1%3A02", false)
+    {
+        LinkAction::PlayMedia { start, .. } => assert_eq!(start, 62000.0),
+        other => panic!("{other:?}"),
+    }
+    // A video: the player view.
+    assert_eq!(
+        f.page.activate_link(3, "page:film.mp4#t%3D5", false),
+        LinkAction::None
+    );
+    assert_eq!(route_str(&last_route(&f), "path"), "assets/film.mp4");
+    assert_eq!(int(&last_route(&f), "mediaStart"), 5000);
+    // Not embedded on this page: the player view.
+    assert_eq!(
+        f.page.activate_link(3, "page:inne.mp3#t%3D5", false),
+        LinkAction::None
+    );
+    assert_eq!(route_str(&last_route(&f), "path"), "assets/inne.mp3");
+    // Without a time, or in a new pane: the player view.
+    assert_eq!(f.page.activate_link(1, recording, false), LinkAction::None);
+    assert_eq!(
+        route_str(&last_route(&f), "path"),
+        "assets/Nagranie żółwia.m4a"
+    );
+    assert_eq!(
+        f.page
+            .activate_link(1, &format!("{recording}#t%3D83"), true),
+        LinkAction::None
+    );
+    assert_eq!(int(&last_route(&f), "mediaStart"), 83000);
 }
 
 #[test]
 fn media_embeds() {
-    // (momentOfAnEmbeddedSound goes through activateLink, another stream's: here what it reads —
-    // the embeds of sounds and videos with their moments.)
+    // (What `moment_of_an_embedded_sound` reads: the embeds of sounds and videos with their
+    // moments.)
     let f = Fixture::new(
         "- ![[Nagranie żółwia.m4a#t=83]]\n- ![](assets/Wyk%C5%82ad%201.mp3)\n- ![[film.mp4#t=5,10]] ![[inne.mp3]]\n",
     );
@@ -1154,9 +1238,10 @@ fn drawing_file_names() {
 #[test]
 fn image_slash_command() {
     let mut f = Fixture::new("- Zdjęcie /obr\n");
-    // (applySlashCommand(0, 8, 12, "image").)
-    assert_eq!(f.page.replace_range(0, 9, 13, ""), 9);
+    let r = f.page.apply_slash_command(0, 9, 13, "image");
+    assert_eq!(r.action, "image");
     assert_eq!(f.text(), "- Zdjęcie \n");
+    assert_eq!(r.cursor, 9); // (UTF-16: 8)
     assert!(!f.page.image_name_filters().is_empty());
     // The file dialog offers the pictures the editor embeds as pictures: .ico too.
     let filter = &f.page.image_name_filters()[0];
@@ -1175,9 +1260,10 @@ fn drawing_slash_command() {
     // "/drawing": an empty drawing stored as an attachment, embedded where the command was, and
     // the drawing editor opened on it (route "drawing").
     let mut f = Fixture::new("- Wykład z łączności /rys\n");
-    // (applySlashCommand(0, 19, 23, "drawing").)
-    let cursor = f.page.replace_range(0, 23, 27, "");
+    let r = f.page.apply_slash_command(0, 23, 27, "drawing");
+    assert_eq!(r.action, "drawing");
     assert_eq!(f.text(), "- Wykład z łączności \n");
+    let cursor = r.cursor;
     assert_eq!(cursor, 23); // (UTF-16: 19)
     let r = f.page.insert_drawing(0, cursor, cursor);
     assert_eq!(r.path, "assets/Drawing 2026-10-15 10.00.svg");

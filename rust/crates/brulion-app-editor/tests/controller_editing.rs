@@ -988,11 +988,8 @@ fn undo_keeps_changed_rows_in_place() {
 #[test]
 fn undo_redo_random_commands() {
     // Random commands (typing, Enter, Backspace, Tab, moves, tasks, deletions, Markdown pasted, the
-    // note mode): undone all and redone all, the page is each version again and the rows a view
-    // knows match the model. (The C++'s "a deleted selection" is the selection stream's: the range
-    // is selected, nothing deleted. With the deletion of a block instead, seed 1 leaves an empty
-    // paragraph between two list items that a reload does not give — in the C++ as well: the same
-    // commands give the same states there.)
+    // note mode, a deleted selection): undone all and redone all, the page is each version again
+    // and the rows a view knows match the model.
     for seed in [1u32, 7, 2026] {
         let mut seed = seed;
         let mut f = Fixture::new(
@@ -1045,7 +1042,10 @@ fn undo_redo_random_commands() {
                     let mode = if rnd(2) != 0 { "document" } else { "outline" };
                     f.page.set_mode(mode);
                 }
-                11 => f.page.select_range(row, (row + 1).min(n as isize - 1)),
+                11 => {
+                    f.page.select_range(row, (row + 1).min(n as isize - 1));
+                    f.page.delete_selection();
+                }
                 _ => {
                     f.page.insert_block_after(row - 1, "nowy łoś");
                 }
