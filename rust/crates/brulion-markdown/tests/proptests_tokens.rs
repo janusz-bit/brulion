@@ -292,18 +292,29 @@ proptest! {
         };
         let before = brulion_text::split_lines(&content);
         let after = brulion_text::split_lines(&out);
-        // The block's first line and every line after the block keep their text.
+        // The block's first line keeps its text, and the bytes after the block stay as they were
+        // at the end. Bytes, not lines read again: a line removed between a lone "\r" ending and
+        // an empty line ending in "\n" leaves "\r\n" behind, which reads as one ending, so that
+        // empty line is gone when the result is split again (the C++ does the same, docs/RUST.md
+        // "Found while porting").
         prop_assert_eq!(before[0].text, after[0].text);
         let end = own_end.min(before.len() - 1);
-        let tail = before.len() - 1 - end;
-        prop_assert!(after.len() >= tail);
-        for k in 0..tail {
-            prop_assert_eq!(before[before.len() - 1 - k].text, after[after.len() - 1 - k].text);
+        if end + 1 < before.len() {
+            let tail = &content[before[end + 1].start..];
+            prop_assert!(out.ends_with(tail), "{:?} lost the tail {:?}", out, tail);
         }
-        // Only line endings the text already used (or "\n" when it had none).
+        // Only line endings the text already used (or "\n" when it had none); "\r\n" also where
+        // a lone "\r" met a "\n" (above).
         let used: Vec<_> = before.iter().map(|l| l.eol).filter(|e| !e.is_none()).collect();
+        let used_str: Vec<&str> = used.iter().map(|e| e.as_str()).collect();
+        let joined = used_str.contains(&"\r") && used_str.contains(&"\n");
         for l in &after {
-            prop_assert!(l.eol.is_none() || used.contains(&l.eol) || (used.is_empty() && l.eol.as_str() == "\n"));
+            prop_assert!(
+                l.eol.is_none()
+                    || used.contains(&l.eol)
+                    || (used.is_empty() && l.eol.as_str() == "\n")
+                    || (joined && l.eol.as_str() == "\r\n")
+            );
         }
         // What was set reads back, and setting it again changes nothing.
         let whole = usize::MAX;

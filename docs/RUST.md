@@ -597,6 +597,15 @@ and the bracket text objects (`i(` `a{` …) count a bracket in column 0 of a fo
 so `%` on the first `(` of `(`, `  (`, `)`, `)` (four lines) stops on the third line where Vim goes
 to the fourth.
 
+Found while porting `markdown`, kept as the C++ has it: `setBlockProperty` (`set_block_property`)
+reads a lone "\r" as a line ending, as `text::splitLines` does, and removes a property line (a
+key given twice, or an empty value) without looking at its neighbours, so a removed line between a
+lone "\r" ending and an empty line ending in "\n" leaves "\r\n": `"- a\n  Key:: x\r  Key:: x\n\n"`
+with `key` = `v` gives `"- a\n  Key:: v\r\n"`, one line fewer when read again. Every byte after
+the block is kept; the property test (`set_block_property_keeps_other_bytes`) checks those bytes,
+not the lines read again (20 001 generated blocks with "\n", "\r\n" and lone "\r" endings answered
+as the C++ answers them, 2026-12-05).
+
 The terminal's throughput, C++ -O2 against Rust's release profile on the same workloads (fed to a
 120 × 40 terminal with a 5000-line scrollback in 4 KB reads; `scripts/term-bench.py`, medians of
 15 runs in rounds alternating the two, 2026-12-04 on the x86_64 desktop shared with other sessions):
