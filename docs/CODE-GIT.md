@@ -359,14 +359,19 @@ entry chosen on a touch screen says why this way too), `openFile(absolutePath, l
 * Footer (`gitFooter`): the quick action `gitPrimary` (CodeGit.primaryAction: "Commit…", "Push N",
   "Pull N", "Create PR…", "Open PR #12", "Publish…", "Initialize git"; "Up to date" disabled — coral
   for waiting work, a secondary button for Publish… and Initialize git, which set the repository up:
-  UX benchmark round 2, a new thread's orange "Publish…" competed with its composer) and
+  UX benchmark round 2, a new thread's orange "Publish…" competed with its composer; Commit… too while
+  the turn shown changed nothing, `turnUnchanged`, with `gitUncommittedNote` "1 uncommitted file"
+  beside it — round 4: "a primary orange Commit… under 'No changes in this turn'") and
   `gitMoreActions` → `gitActionsMenu` (`gitCommit`, `gitPush`, `gitPull`, `gitFetch` — `git fetch
   --prune --quiet`, `Client::fetch()`, actionFinished("fetch") —, `gitCreatePr`,
   `gitPublish`, `gitStash`, `gitNewBranchAction`; a disabled entry says why in its tooltip:
-  CodeGit.unavailableReason()); for a turn `gitRevertTurn` (that turn alone: the latest restores its
-  checkpoint, an older one `revertBetween()`) and `gitRevertTo` ("Revert to before turn N…": its
+  CodeGit.unavailableReason()); for a turn that changed something `gitRevertTurn` (that turn alone:
+  the latest restores its checkpoint, an older one `revertBetween()`) and `gitRevertTo` ("Restore
+  before Turn N…", the whole of it in its tooltip — round 4 read the longer label as cut: its
   checkpoint restored, later turns' changes go too) → `gitRevertDialog`; the last failure in
-  `gitError`. Push (the quick action or the menu) on the default branch asks first.
+  `gitError`. The footer follows a short list or diff (`bodyNeed`: `gitBody` as tall as its rows,
+  `gitFooterRoom` under the footer takes the rest — round 4: with the terminal open the actions sat
+  mid-screen under a blank area). Push (the quick action or the menu) on the default branch asks first.
 
 **`GitDiffView`** (`gitDiffView`; properties `git`, `path`, `oldText`, `newText`, `split`, `wrap`,
 `ignoreWhitespace`, `expanded`, `canStage` / `canUnstage` / `canDiscard`; signals

@@ -539,7 +539,12 @@ this device" where `available` is false.
 
 objectNames: `terminalPanel`, `terminalTabs`, `terminalTab_<n>` (`terminalTabTitle_<n>`,
 `terminalTabActivity_<n>`, `terminalTabBell_<n>`, `terminalTabExit_<n>`, `terminalTabClose_<n>`),
-`terminalNew`, `terminalSplitRight`, `terminalSplitDown`, `terminalFindButton`, `terminalPanes`,
+`terminalNew`, `terminalSplitRight`, `terminalSplitDown`, `terminalMaximize` (shown with
+`canMaximize`: Code mode on a wide window — `maximized`, `maximizeToggled()`: CodeView's
+`terminalMaximized` hides the thread and the Changes panel, the terminal takes their room; the
+height the user drags its edge to is kept in `code/terminalHeight` — UX benchmark round 4: the
+panel's height was always 260 px and the edge, a handle left horizontal, could hardly be dragged),
+`terminalFindButton`, `terminalPanes`,
 `terminalPane_<n>` (`terminalView` — `terminalView_<n>` in a split —, `terminalScrollBar_<n>`,
 `terminalJumpLatest_<n>`, `terminalExited_<n>`, `terminalExitedText_<n>`, `terminalRestart_<n>`,
 `terminalCloseExited_<n>`), `terminalFindBar` (`terminalFindField`, `terminalFindStatus`,

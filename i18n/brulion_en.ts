@@ -1072,6 +1072,13 @@
             <numerusform>The files go back to how they were before the turn: the %n files it changed are put back, files it added are deleted.</numerusform>
         </translation>
     </message>
+    <message numerus="yes">
+        <source>%n uncommitted file(s)</source>
+        <translation>
+            <numerusform>%n uncommitted file</numerusform>
+            <numerusform>%n uncommitted files</numerusform>
+        </translation>
+    </message>
 </context>
 <context>
     <name>GitCommitDialog</name>
@@ -3763,6 +3770,16 @@
         <translation>
             <numerusform>%n hidden block</numerusform>
             <numerusform>%n hidden blocks</numerusform>
+        </translation>
+    </message>
+</context>
+<context>
+    <name>CodeView</name>
+    <message numerus="yes">
+        <source>%n uncommitted file(s)</source>
+        <translation>
+            <numerusform>%n uncommitted file</numerusform>
+            <numerusform>%n uncommitted files</numerusform>
         </translation>
     </message>
 </context>

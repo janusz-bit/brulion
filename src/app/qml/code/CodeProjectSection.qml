@@ -307,8 +307,9 @@ ColumnLayout {
             anchors.leftMargin: Theme.space8
             anchors.rightMargin: Theme.space3
             spacing: Theme.space2
+            // (A draft's own mark — the main action keeps the pen.)
             BIcon {
-                name: "square-pen"
+                name: "square-dashed"
                 size: Theme.iconSizeSm
                 color: Theme.accentText
             }
