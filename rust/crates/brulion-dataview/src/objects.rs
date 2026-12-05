@@ -502,10 +502,10 @@ struct FileObject {
 impl FileObject {
     fn stat(&self, ctx: &Context<'_>) -> Option<FileStat> {
         if let Some(s) = self.stat.borrow().as_ref() {
-            return s.clone();
+            return *s;
         }
         let s = ctx.options().stat.as_ref().and_then(|f| f(&self.path));
-        *self.stat.borrow_mut() = Some(s.clone());
+        *self.stat.borrow_mut() = Some(s);
         s
     }
 

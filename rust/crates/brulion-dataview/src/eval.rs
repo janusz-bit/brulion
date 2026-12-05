@@ -130,7 +130,7 @@ fn chain_name(e: &Expr) -> String {
 
 /// `std::llround` as the C++ runs it on x86-64: NaN and values past i64 give i64::MIN.
 pub fn llround(x: f64) -> i64 {
-    if !x.is_finite() || x >= 9.223_372_036_854_775_807e18 || x < -9.223_372_036_854_775_808e18 {
+    if !x.is_finite() || x >= 9_223_372_036_854_775_808.0 || x < -9_223_372_036_854_775_808.0 {
         return i64::MIN;
     }
     x.round() as i64

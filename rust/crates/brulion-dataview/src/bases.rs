@@ -1479,7 +1479,7 @@ fn b_trim(a: &[Value], ctx: &mut Context<'_>) -> R {
 
 fn b_reverse(a: &[Value], ctx: &mut Context<'_>) -> R {
     match &a[0] {
-        Value::String(s) => ctx.text(s.chars().rev().collect()),
+        Value::String(s) => ctx.text(crate::functions::reverse_text(s)),
         Value::List(l) => {
             let mut items = l.items.clone();
             items.reverse();
@@ -1494,7 +1494,7 @@ fn b_repeat(a: &[Value], ctx: &mut Context<'_>) -> R {
         return Ok(Value::Null);
     };
     let n = n.trunc();
-    if !(n >= 0.0) {
+    if n.is_nan() || n < 0.0 {
         return Ok(Value::Null);
     }
     let size = s.units() as i64;

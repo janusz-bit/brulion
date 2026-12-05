@@ -149,11 +149,11 @@ pub fn day_name(locale: QtLocale, day: i64, long: bool) -> &'static str {
         .unwrap_or("")
 }
 
-/// `QLocale::dayName(day, QLocale::NarrowFormat)` (1 = Monday … 7 = Sunday): one letter in C
-/// ("M", "T", …), Polish "P", "W", "Ś", "C", "P", "S", "N". "" outside 1–7.
+/// `QLocale::dayName(day, QLocale::NarrowFormat)` (1 = Monday … 7 = Sunday): in C the day's number
+/// ("1" … "7"), Polish "p", "w", "ś", "c", "p", "s", "n" (Qt 6.12, probed). "" outside 1–7.
 pub fn narrow_day_name(locale: QtLocale, day: i64) -> &'static str {
-    const EN: [&str; 7] = ["M", "T", "W", "T", "F", "S", "S"];
-    const PL: [&str; 7] = ["P", "W", "Ś", "C", "P", "S", "N"];
+    const EN: [&str; 7] = ["1", "2", "3", "4", "5", "6", "7"];
+    const PL: [&str; 7] = ["p", "w", "ś", "c", "p", "s", "n"];
     let table = match locale {
         QtLocale::C => &EN,
         QtLocale::Polish => &PL,

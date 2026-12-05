@@ -401,8 +401,7 @@ fn build(
     let group_name = q
         .commands
         .iter()
-        .filter(|c| c.kind == CommandKind::GroupBy)
-        .next_back()
+        .rfind(|c| c.kind == CommandKind::GroupBy)
         .map(|c| c.name.clone())
         .unwrap_or_default();
     match q.kind {

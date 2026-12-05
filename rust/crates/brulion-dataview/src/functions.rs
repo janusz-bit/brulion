@@ -34,10 +34,16 @@ pub(crate) fn left16(s: &str, n: usize) -> &str {
     &s[..cut_length(s, n)]
 }
 
-/// `QString::mid(from, len)` in UTF-16 units.
+/// `QString::mid(from, len)` in UTF-16 units, as its UTF-8 shows it: a half of a surrogate pair
+/// at either end is dropped (Qt keeps it, `toUtf8()` drops it).
 pub(crate) fn mid16(s: &str, from: usize, len: usize) -> &str {
-    let a = cut_length(s, from);
-    let b = cut_length(s, from.saturating_add(len));
+    let mut a = cut_length(s, from);
+    if utf16_len(&s[..a]) < from
+        && let Some(c) = s[a..].chars().next()
+    {
+        a += c.len_utf8();
+    }
+    let b = cut_length(s, from.saturating_add(len)).max(a);
     &s[a..b]
 }
 
@@ -404,7 +410,7 @@ fn to_date(v: &Value, ctx: &mut Context<'_>) -> R {
             Ok(date_or_null(parse_date(paths::page_title(&l.path))))
         }
         Value::Number(ms) => {
-            if ms.is_nan() || ms.abs() >= 9.223_372_036_854_775_808e18 {
+            if ms.is_nan() || ms.abs() >= 9_223_372_036_854_775_808.0 {
                 return Ok(Value::Null);
             }
             Ok(date_or_null(DateValue::instant(*ms as i64, true)))
@@ -773,9 +779,15 @@ fn f_sort(a: &[Value], ctx: &mut Context<'_>) -> R {
     ctx.list(items)
 }
 
+/// `std::ranges::reverse` of a `QString` as its UTF-8 shows it: the UTF-16 units reversed, so a
+/// character outside the BMP becomes two lone surrogates, which `toUtf8()` drops.
+pub(crate) fn reverse_text(s: &str) -> String {
+    s.chars().rev().filter(|&c| (c as u32) <= 0xFFFF).collect()
+}
+
 fn f_reverse(a: &[Value], ctx: &mut Context<'_>) -> R {
     match &a[0] {
-        Value::String(s) => ctx.text(s.chars().rev().collect()),
+        Value::String(s) => ctx.text(reverse_text(s)),
         Value::List(list) => {
             let mut items = list.items.clone();
             items.reverse();

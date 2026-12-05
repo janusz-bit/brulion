@@ -16,15 +16,17 @@ pub trait Translate {
     fn translate(&self, context: &str, source: &str, n: Option<i64>) -> String;
 }
 
-/// No catalog: the source text, `%n` replaced by the number (what Qt does without a translator).
+/// No catalog: the source text, `%n` replaced by the number (what Qt does without a translator) —
+/// but for a negative number, which Qt's `replacePercentN` leaves as "%n" (a duration of more than
+/// 2^31 days wraps the C++'s `int` and shows "%n day(s)").
 #[derive(Debug, Clone, Copy, Default)]
 pub struct English;
 
 impl Translate for English {
     fn translate(&self, _context: &str, source: &str, n: Option<i64>) -> String {
         match n {
-            Some(n) => source.replace("%n", &n.to_string()),
-            None => source.to_owned(),
+            Some(n) if n >= 0 => source.replace("%n", &n.to_string()),
+            _ => source.to_owned(),
         }
     }
 }
@@ -81,7 +83,7 @@ impl Msg {
             Msg::EmptyQuery => t("Write a query, e.g. LIST FROM #projekt or TASK WHERE !completed."),
             Msg::ExpectedQueryType(found) => a(
                 "A Dataview query starts with LIST, TABLE, TASK or CALENDAR, not “%1”.",
-                &[found.clone()],
+                std::slice::from_ref(found),
             ),
             Msg::CalendarNeedsDate => {
                 t("CALENDAR needs the date to show each page on, e.g. CALENDAR file.day.")
@@ -89,12 +91,12 @@ impl Msg {
             Msg::CalendarWithoutId => t("A CALENDAR has no WITHOUT ID: it shows pages on days."),
             Msg::UnknownCommand(found) => a(
                 "Unknown command “%1”. Available: FROM, WHERE, SORT, GROUP BY, FLATTEN, LIMIT.",
-                &[found.clone()],
+                std::slice::from_ref(found),
             ),
             Msg::FromNotFirst => t("FROM comes once, right after LIST, TABLE or TASK."),
             Msg::BadSource(found) => a(
                 "Cannot read the source “%1”. Examples: #tag, \"Folder\", [[Page]], outgoing([[Page]]).",
-                &[found.clone()],
+                std::slice::from_ref(found),
             ),
             Msg::CsvNotSupported => t("csv() sources are not supported."),
             // (.arg(max).arg(found): chained, so a %1 in `found` is not replaced again.)
@@ -108,23 +110,23 @@ impl Msg {
                 t("An expression is missing at the end.")
             }
             Msg::ExpectedExpression(found) => {
-                a("Expected a value or a field, found “%1”.", &[found.clone()])
+                a("Expected a value or a field, found “%1”.", std::slice::from_ref(found))
             }
             Msg::ExpectedClosing(closing, found) if found.is_empty() => {
-                a("“%1” is missing at the end.", &[closing.clone()])
+                a("“%1” is missing at the end.", std::slice::from_ref(closing))
             }
             Msg::ExpectedClosing(closing, found) => {
                 a("Expected “%1”, found “%2”.", &[closing.clone(), found.clone()])
             }
-            Msg::ExpectedName(after) => a("A name is missing after %1.", &[after.clone()]),
-            Msg::Unexpected(found) => a("Unexpected “%1”.", &[found.clone()]),
-            Msg::UnknownFunction(name) => a("Unknown function “%1”.", &[name.clone()]),
+            Msg::ExpectedName(after) => a("A name is missing after %1.", std::slice::from_ref(after)),
+            Msg::Unexpected(found) => a("Unexpected “%1”.", std::slice::from_ref(found)),
+            Msg::UnknownFunction(name) => a("Unknown function “%1”.", std::slice::from_ref(name)),
             Msg::UnsupportedFunction(name) => a(
                 "The function “%1” is not supported: Brulion does not run regular expressions or scripts from notes.",
-                &[name.clone()],
+                std::slice::from_ref(name),
             ),
             Msg::WrongArgumentCount(name) => {
-                a("Wrong number of arguments for “%1”.", &[name.clone()])
+                a("Wrong number of arguments for “%1”.", std::slice::from_ref(name))
             }
             Msg::TooDeep => t("The expression is nested too deeply."),
             Msg::TooLong(max) => a(
@@ -151,11 +153,11 @@ impl Msg {
             ),
             Msg::BadDate(text) => a(
                 "Cannot read the date “%1”. Examples: date(today), date(2026-10-15), date(\"2026-10-15 09:30\").",
-                &[text.clone()],
+                std::slice::from_ref(text),
             ),
             Msg::BadDuration(text) => a(
                 "Cannot read the duration “%1”. Examples: dur(3 days), dur(\"1h 30m\").",
-                &[text.clone()],
+                std::slice::from_ref(text),
             ),
             Msg::TooCostly => t(
                 "The query takes too long to evaluate. Narrow it down with FROM or WHERE.",
@@ -163,7 +165,7 @@ impl Msg {
             Msg::TooManyRows(max) => {
                 a("The query makes more than %1 rows.", &[max.to_string()])
             }
-            Msg::NotAFunction(name) => a("“%1” is not a function.", &[name.clone()]),
+            Msg::NotAFunction(name) => a("“%1” is not a function.", std::slice::from_ref(name)),
             Msg::RegexNotSupported => tr.translate(
                 BASES_CONTEXT,
                 "Regular expressions are not supported: a note from anywhere could make one run for minutes. Use contains(), startsWith() or split() with a text.",
