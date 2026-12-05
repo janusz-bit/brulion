@@ -3,22 +3,19 @@
 //! `EditRefused`), while reading goes on: selecting blocks, folding, zooming, and changes from
 //! outside reloading the page. Turning it on keeps what was being written.
 //!
-//! Not ported (the commands are not in the Rust controller yet): the `editsRefused` rows
-//! toggleTaskClock, setHighlight, pasteText, ensureBlockRef, setReminder, setDateToken,
-//! setRecurrence, shiftDateToken, applyTokenAction, taskLink, setTableCell, addTableRow,
-//! addTableColumn, removeTableRow, moveTableRow, setTableColumnAlign, sortTable, setPageProperty,
-//! addPageListItem, removePageListItem, setPageIcon, setPageCover, deleteSelection, cutSelection,
-//! pasteOverSelection, indentSelection, moveSelectionDown, setSelectionTaskStatus,
-//! cycleSelectionTasks, replaceTextRanges, setTaskStatusAt, toggleTaskAt, downloadWebPictures;
-//! `readingWorks`' copySelection, linkText and copyLink; `drawingOpensAsPicture` (openDrawing).
+//! Every row of `editsRefused`, `readingWorks`, `externalChangesReload`,
+//! `switchingKeepsWhatWasWritten` and `drawingOpensAsPicture`. Positions the C++ takes from
+//! `indexOf` in UTF-16 are byte offsets here (the same token).
 
 mod common;
 
 use std::rc::Rc;
 
+use brulion_app_editor::clipboard::{Clipboard, ClipboardMode};
 use brulion_app_editor::controller::{ControllerEvent as E, PageController};
 use brulion_app_editor::fake_host::FakeEditorHost;
-use common::{Spy, as_host, pump};
+use brulion_markdown::Value;
+use common::{Spy, as_host, clipboard_text, install_clipboard, pump};
 
 const PAGE: &str = "Notatki/Czytanie.md";
 const OTHER: &str = "Notatki/Inna.md";
@@ -71,7 +68,7 @@ fn refused(e: &E) -> bool {
     matches!(e, E::EditRefused)
 }
 
-const EDITS: [&str; 30] = [
+const EDITS: [&str; 63] = [
     "startEditing",
     "setEditingRow",
     "setBody",
@@ -89,6 +86,7 @@ const EDITS: [&str; 30] = [
     "cycleTask",
     "setTaskStatus",
     "removeTaskMarker",
+    "toggleTaskClock",
     "deleteBlock",
     "insertBlockAfter",
     "insertMarkdown",
@@ -96,12 +94,44 @@ const EDITS: [&str; 30] = [
     "startNewPage",
     "insertToken",
     "replaceRange",
+    "setHighlight",
+    "pasteText",
+    "ensureBlockRef",
+    "setReminder",
+    "setDateToken",
+    "setRecurrence",
+    "shiftDateToken",
+    "applyTokenAction",
+    "taskLink",
+    "setTableCell",
+    "addTableRow",
+    "addTableColumn",
+    "removeTableRow",
+    "moveTableRow",
+    "setTableColumnAlign",
+    "sortTable",
+    "setPageProperty",
+    "addPageListItem",
+    "removePageListItem",
+    "setPageIcon",
+    "setPageCover",
     "setMode",
     "toggleMode",
     "sourceMode",
     "setSourceText",
+    "deleteSelection",
+    "cutSelection",
+    "pasteOverSelection",
+    "indentSelection",
+    "moveSelectionDown",
+    "setSelectionTaskStatus",
+    "cycleSelectionTasks",
     "undo",
     "redo",
+    "replaceTextRanges",
+    "setTaskStatusAt",
+    "toggleTaskAt",
+    "downloadWebPictures",
 ];
 
 // Every edit refused: the text, the file and the history stay as they were, and each refusal
@@ -136,7 +166,10 @@ fn edits_refused() {
         let file = f.host.file(PAGE);
         let other = f.host.file(OTHER);
         let writes = f.host.write_count();
+        let board = install_clipboard();
+        board.set_text("- wklejony ż\n", ClipboardMode::Clipboard);
         let mut spy = Spy::new(&mut f.page);
+        let other_line = 0;
 
         match edit {
             "startEditing" => f.page.start_editing(last, 0),
@@ -156,6 +189,7 @@ fn edits_refused() {
             "cycleTask" => f.page.cycle_task(task),
             "setTaskStatus" => f.page.set_task_status(task, "done"),
             "removeTaskMarker" => f.page.remove_task_marker(task),
+            "toggleTaskClock" => assert!(!f.page.toggle_task_clock(task)),
             "deleteBlock" => assert_eq!(f.page.delete_block(last), -1),
             "insertBlockAfter" => assert_eq!(f.page.insert_block_after(last, "nowy"), -1),
             "insertMarkdown" => assert_eq!(f.page.insert_markdown(last, "- wstawiony\n"), -1),
@@ -167,6 +201,57 @@ fn edits_refused() {
             "replaceRange" => {
                 f.page.replace_range(last, 0, 3, "x");
             }
+            "setHighlight" => {
+                let r = f.page.set_highlight(last, 0, 3, "red");
+                assert_eq!(r.reason, "readingMode"); // the C++'s `ok: false`
+                assert!(!r.changed);
+            }
+            "pasteText" => {
+                f.page.paste_text(last, 0, 0, "a\nb");
+            }
+            "ensureBlockRef" => assert_eq!(f.page.ensure_block_ref(last), ""),
+            "setReminder" => f
+                .page
+                .set_reminder(last, "2026-10-16 18:00", false, "", -1, -1),
+            "setDateToken" => f.page.set_date_token(task, "due", "2026-10-21"),
+            "setRecurrence" => f.page.set_recurrence(task, "every day"),
+            "shiftDateToken" => {
+                let body = f.edit(task as usize);
+                let from = body.find("📅").unwrap() as isize;
+                f.page
+                    .shift_date_token_at(task, from, body.len() as isize, 1, 0);
+            }
+            "applyTokenAction" => {
+                let body = f.edit(reminder as usize);
+                let from = body.find("⏰").unwrap() as isize;
+                assert!(!f.page.apply_token_action(
+                    reminder,
+                    from,
+                    body.len() as isize,
+                    "remove",
+                    &Value::Null,
+                    &Value::Null
+                ));
+            }
+            "taskLink" => {
+                f.page.activate_link(task, &format!("task:{task}"), false);
+            }
+            "setTableCell" => f.page.set_table_cell(table, 0, 1, "41", false),
+            "addTableRow" => f.page.add_table_row(table),
+            "addTableColumn" => f.page.add_table_column(table),
+            "removeTableRow" => f.page.remove_table_row(table, 0),
+            "moveTableRow" => f.page.move_table_row(table, 0, 1),
+            "setTableColumnAlign" => f.page.set_table_column_align(table, 0, "center"),
+            "sortTable" => assert!(!f.page.sort_table(table, 1, true)),
+            "setPageProperty" => assert!(
+                !f.page
+                    .set_page_property("", "status", &Value::String("w toku".into()), "text")
+                    .ok
+            ),
+            "addPageListItem" => assert!(!f.page.add_page_list_item("tags", "dom").ok),
+            "removePageListItem" => assert!(!f.page.remove_page_list_item("tags", "praca").ok),
+            "setPageIcon" => assert!(!f.page.set_page_icon("emoji", "📚").ok),
+            "setPageCover" => assert!(!f.page.set_page_cover("assets/okładka.png").ok),
             "setMode" => assert!(!f.page.set_mode("document")),
             "toggleMode" => assert!(!f.page.toggle_mode()),
             "sourceMode" => {
@@ -174,8 +259,21 @@ fn edits_refused() {
                 assert!(!f.page.source_mode());
             }
             "setSourceText" => f.page.set_source_text("- całkiem inny tekst\n"),
+            "deleteSelection" => assert_eq!(f.page.delete_selection(), -1),
+            "cutSelection" => assert!(!f.page.cut_selection().ok),
+            "pasteOverSelection" => {
+                assert_eq!(f.page.paste_over_selection().row, -1)
+            }
+            "indentSelection" => assert!(!f.page.indent_selection()),
+            "moveSelectionDown" => assert!(!f.page.move_selection_down()),
+            "setSelectionTaskStatus" => f.page.set_selection_task_status("done"),
+            "cycleSelectionTasks" => f.page.cycle_selection_tasks(),
             "undo" => f.page.undo(),
             "redo" => f.page.redo(),
+            "replaceTextRanges" => assert!(!f.page.replace_text_ranges(&[0..3], "x")),
+            "setTaskStatusAt" => assert!(!f.page.set_task_status_at(OTHER, other_line, "done")),
+            "toggleTaskAt" => assert!(!f.page.toggle_task_at(OTHER, other_line, "todo")),
+            "downloadWebPictures" => assert_eq!(f.page.download_web_pictures(""), -1),
             _ => unreachable!(),
         }
 
@@ -190,17 +288,23 @@ fn edits_refused() {
     }
 }
 
-// Reading goes on: the selection, folds, zoom (copying the selection and links: not ported).
+// Reading goes on: the selection, copying it, folds, zoom, links to what has an id already;
+// a link that would add an id is refused with its own reason, and nothing is written.
 #[test]
 fn reading_works() {
     let mut f = Fixture::new(CONTENT);
+    let _board = install_clipboard();
     f.page.set_read_only(true);
     let task = f.row_with("Zadanie");
+    let with_id = f.row_with("blok z id");
+    let last = f.row_with("ostatni");
     let text = f.page.text();
     let mut spy = Spy::new(&mut f.page);
 
     f.page.select_range(task, task);
     assert!(f.page.selection_count() >= 1);
+    assert!(f.page.copy_selection(true).ok);
+    assert!(clipboard_text().contains("dziecko ąę"));
     f.page.clear_selection();
 
     f.page.toggle_fold(task);
@@ -211,6 +315,14 @@ fn reading_works() {
     assert_eq!(f.page.zoom_block(), task);
     f.page.zoom_out();
     assert_eq!(f.page.zoom_block(), -1);
+
+    let link = f.page.link_text(with_id, "blockRef");
+    assert!(link.ok);
+    assert_eq!(link.text, "((abc123))");
+    let needs_id = f.page.link_text(last, "blockRef");
+    assert!(!needs_id.ok);
+    assert_eq!(needs_id.reason, "readingMode");
+    assert!(f.page.copy_link(-1, "page").ok);
 
     assert_eq!(f.page.text(), text);
     assert_eq!(spy.count(&mut f.page, refused), 0);
@@ -260,4 +372,26 @@ fn switching_keeps_what_was_written() {
     assert_eq!(f.page.editing_row(), 0);
     f.page.set_edit_text(0, "aż", "aż".len() as isize);
     assert_eq!(f.host.file(PAGE), "- aż\n- bąk\n- źródło\n");
+}
+
+// A drawing opens as a picture while reading (the drawing view edits it).
+#[test]
+fn drawing_opens_as_picture() {
+    let mut f = Fixture::new("- ![[assets/szkic.svg]]\n");
+    let view = |f: &Fixture, key: &str| match f
+        .host
+        .last_route()
+        .map(|r| r.0)
+        .unwrap_or_default()
+        .get(key)
+    {
+        Some(Value::String(v)) => v.clone(),
+        _ => String::new(),
+    };
+    f.page.open_drawing("assets/szkic.svg");
+    assert_eq!(view(&f, "view"), "drawing");
+    f.page.set_read_only(true);
+    f.page.open_drawing("assets/szkic.svg");
+    assert_eq!(view(&f, "view"), "page");
+    assert_eq!(view(&f, "path"), "assets/szkic.svg");
 }

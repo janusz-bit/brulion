@@ -5,15 +5,13 @@
 //! The C++'s UTF-16 caret positions are converted to bytes (`u8at`) where the text before them is
 //! not ASCII. `QAbstractItemModelTester` and the `ViewMirror` are the fixture's mirror (see
 //! `common`): every model event checked, every row a view shows compared with the model.
-//!
-//! Not here (other streams' features), the parts that need them listed at each test:
-//! `pasteText` (clipboard), `deleteSelection` (selection), `ensureBlockRef` (links),
-//! `applyCompletion` (completions).
 
 mod common;
 
 use std::rc::Rc;
 
+use brulion_app_editor::blocktext::completion_trigger_at;
+use brulion_app_editor::controller::completion::CompletionItem;
 use brulion_app_editor::controller::{ControllerEvent, PageController};
 use brulion_app_editor::fake_host::{FakeEditorHost, SAMPLE_NOTE};
 use brulion_app_editor::host::EditorHost;
@@ -391,7 +389,7 @@ fn undo_keeps_rows_and_sends_edit_text_reset() {
 /// `undoOfAnInsertionAtTheStart`: a block put at the very start of a page (row 0), then undone and
 /// redone: the rows a view learns about from the model's events match the model (the file line
 /// numbers of the rows below too), the caret goes back to the block (and place) it was in, and
-/// only that row is the edited one. "paste" rows (the clipboard stream's `pasteText`) are left out.
+/// only that row is the edited one.
 #[test]
 fn undo_of_an_insertion_at_the_start() {
     let document = "---\nbrulion: document\n---\n";
@@ -600,6 +598,28 @@ fn undo_of_an_insertion_at_the_start() {
             1,
             3,
         ),
+        // Several blocks pasted at the start of the first one: the first joins the text before the
+        // caret (none), the text after the caret goes to the end of the last one.
+        (
+            "paste-list",
+            "- Zażółć gęślą\n- jaźń\n".into(),
+            "paste",
+            0,
+            0,
+            "- wklejone ą\n- drugie ęZażółć gęślą\n- jaźń\n".into(),
+            1,
+            8,
+        ),
+        (
+            "paste-crlf",
+            "- ąę\r\n- b\r\n".into(),
+            "paste",
+            0,
+            0,
+            "- wklejone ą\r\n- drugie ęąę\r\n- b\r\n".into(),
+            1,
+            8,
+        ),
         (
             "up-list",
             "- pierwszy\n- Zażółć gęślą\n- trzeci\n".into(),
@@ -695,6 +715,14 @@ fn undo_of_an_insertion_at_the_start() {
         match command {
             "enter" => {
                 f.page.split(edit_row, edit_cursor);
+            }
+            "paste" => {
+                f.page.paste_text(
+                    edit_row,
+                    edit_cursor,
+                    edit_cursor,
+                    "- wklejone ą\n- drugie ę\n",
+                );
             }
             "up" => assert!(f.page.move_up(edit_row), "{name}"),
             _ => {
@@ -1094,17 +1122,20 @@ fn editor_space_joins_a_far_step() {
     // The space the editor wrote after a completed tag goes as the caret leaves the block, within
     // the last step also when that step changed a block far below (a task toggled while the block
     // was edited): no step of its own that would only bring the space back.
-    // (`applyCompletion` is the completions stream's: the tag is typed, the space remembered as
-    // the completion remembers it.)
     let mut content = "- Kupić #zak\n".to_owned();
     for i in 0..2 * BlockDocument::MAX_COMPOSE_GAP {
         content += &format!("- [ ] zadanie {i} ąę\n");
     }
     let mut f = Fixture::new(&content);
     f.page.start_editing(0, f.edit(0).len() as isize);
-    let typed = "Kupić #zakupy ";
-    f.page.set_edit_text(0, typed, typed.len() as isize);
-    f.page.remember_editor_space(0, "zakupy ");
+    let edit = f.edit(0);
+    let trigger = completion_trigger_at(&edit, edit.len()).unwrap();
+    let item = CompletionItem {
+        insert_text: "zakupy".into(),
+        kind: "tag".into(),
+        ..CompletionItem::default()
+    };
+    f.page.apply_completion(0, &trigger, &item);
     assert!(
         f.text()
             .starts_with("- Kupić #zakupy \n- [ ] zadanie 0 ąę\n")
@@ -1986,8 +2017,7 @@ fn zoom_undo_redo_never_hide_the_caret() {
     }
 }
 
-/// `zoomUndoRedoNeverHideTheSelection`: what does not need `deleteSelection` (the selection
-/// stream's) — the setup; the undo / redo of the deletion with its zoom is that stream's.
+/// `zoomUndoRedoNeverHideTheSelection`.
 #[test]
 fn zoom_undo_redo_never_hide_the_selection() {
     let mut f = Fixture::new("- a\n- b\n\nAkapit C\n\nAkapit D ąę\n");
@@ -1999,14 +2029,43 @@ fn zoom_undo_redo_never_hide_the_selection() {
     f.page.stop_editing();
     f.page.select_range(4, 4);
     assert_eq!(f.edit(4), "Akapit D ąę");
-    assert_eq!(f.page.selection_count(), 1);
+    f.page.delete_selection();
+    let deleted = f.text();
+    assert!(!deleted.contains("Akapit D"));
+    assert_eq!(f.page.selected_row(), 3);
+    f.page.undo(); // the deletion: the paragraph is back, selected
     assert_eq!(f.page.selected_row(), 4);
+    assert_eq!(f.page.selection_count(), 1);
     f.page.undo(); // Enter: back in its zoom
     assert_eq!(f.page.zoom_block(), 0);
     f.page.redo(); // Enter again, in its zoom
     assert_eq!(f.page.zoom_block(), 0);
     assert_eq!(f.page.editing_row(), 1);
+    f.page.redo(); // the deletion made on the page: "Akapit C" selected, shown
+    assert_eq!(f.text(), deleted);
+    assert_eq!(f.page.editing_row(), -1);
+    assert_eq!(f.page.zoom_block(), -1);
+    assert_eq!(f.page.selected_row(), 3);
+    assert_eq!(f.page.selection_count(), 1);
+    assert!(f.row(3).visible);
     assert_view_current(&f);
+
+    // Undo: a deletion on the page, Enter in a zoom; undo both.
+    let mut g = Fixture::new("- a\n- b\n\nAkapit C\n\nAkapit D ąę\n");
+    g.page.select_range(3, 3);
+    g.page.delete_selection();
+    g.page.zoom_into(0);
+    g.page.start_editing(0, -1);
+    g.page.split(0, 1);
+    g.page.undo();
+    assert_eq!(g.page.zoom_block(), 0);
+    g.page.undo(); // the deletion: "Akapit D ąę" selected again, the zoom ends
+    assert_eq!(g.text(), "- a\n- b\n\nAkapit C\n\nAkapit D ąę\n");
+    assert_eq!(g.page.zoom_block(), -1);
+    assert_eq!(g.page.selected_row(), 3);
+    assert_eq!(g.page.selection_count(), 1);
+    assert!(g.row(3).visible);
+    assert_view_current(&g);
 }
 
 /// Zooming out (the breadcrumb's arrow or one of its entries) keeps the edited block shown: the
@@ -2431,15 +2490,19 @@ fn display_formula_left_open_keeps_the_items_after_it() {
     assert_view_current(&f);
 }
 
-/// `codeBlockReferenceThenTyping`: "Copy block reference" (`ensureBlockRef`, the links stream's)
-/// writes the id on its own line after the closing fence; here the page has it already. Typing in
-/// the code afterwards — a fence-like line too — keeps it and the task after the block.
+/// `codeBlockReferenceThenTyping`.
 #[test]
 fn code_block_reference_then_typing() {
-    let id = "a1b2c3";
-    let mut f = Fixture::new(&format!(
-        "```js\nlet a = 1;\n```\n^{id}\n\n- [ ] zadanie ąę ⏰ 2026-10-22 09:00\n"
-    ));
+    // "Copy block reference" writes the id on its own line after the closing fence; typing in the
+    // code afterwards — a fence-like line too — keeps it and the task after the block.
+    let mut f = Fixture::new("```js\nlet a = 1;\n```\n\n- [ ] zadanie ąę ⏰ 2026-10-22 09:00\n");
+    let id = f.page.ensure_block_ref(0);
+    assert!(!id.is_empty());
+    let id = id.as_str();
+    assert_eq!(
+        f.text(),
+        format!("```js\nlet a = 1;\n```\n^{id}\n\n- [ ] zadanie ąę ⏰ 2026-10-22 09:00\n")
+    );
     let typed = format!("// komentarz\n{}", f.edit(0));
     f.page.set_edit_text(0, &typed, -1);
     assert_eq!(
@@ -2527,8 +2590,7 @@ fn fence_like_line_in_a_display_formula_is_no_fence() {
     assert_view_current(&item);
 }
 
-/// `fenceTypedInTextBlockIsClosed`; its last two parts (fenced text pasted, `pasteText`) are the
-/// clipboard stream's.
+/// `fenceTypedInTextBlockIsClosed`.
 #[test]
 fn fence_typed_in_text_block_is_closed() {
     // ``` typed on a new line of a paragraph (Shift+Enter) opens a fence: its closing fence is
@@ -2592,13 +2654,23 @@ fn fence_typed_in_text_block_is_closed() {
     );
     assert_eq!(parse(&item.text()).reminders.len(), 1);
     assert_eq!(blocks_of(&BlockDocument::new(&item.text())).len(), 3);
-    for f in [&f, &code, &lone, &item] {
+    // Pasted fenced text without its closing fence gets one too.
+    let mut paste = Fixture::new("Akapit\n\nx\n\n- [ ] zadanie\n");
+    paste.page.start_editing(1, 1);
+    paste.page.paste_text(1, 0, 1, "```js\nkod");
+    assert_eq!(paste.text(), "Akapit\n\n```js\nkod\n```\n\n- [ ] zadanie\n");
+    assert_eq!(BlockDocument::new(&paste.text()).count(), 3);
+    let mut mid = Fixture::new("- abc\n- z\n");
+    mid.page.start_editing(0, 1);
+    mid.page.paste_text(0, 1, 1, "x\n\n```js\nkod ąę");
+    assert_eq!(mid.text(), "- ax\n- ```js\n  kod ąę\n  ```\n- bc\n- z\n");
+    verify_reload(&mut mid);
+    for f in [&f, &code, &lone, &item, &paste, &mid] {
         assert_view_current(f);
     }
 }
 
-/// `enterBetweenFenceLinesOfTextBlock`; the snippet pasted between the fence lines (`pasteText`)
-/// is the clipboard stream's.
+/// `enterBetweenFenceLinesOfTextBlock`.
 #[test]
 fn enter_between_fence_lines_of_text_block() {
     // Shift+Enter, ```js (its closing fence is added), then Enter: a line break between the fence
@@ -2663,14 +2735,20 @@ fn enter_between_fence_lines_of_text_block() {
     );
     assert_eq!(parse(&item.text()).reminders.len(), 1);
     verify_reload(&mut item);
-    // Between the fence lines Enter adds a line (what the snippet pasted next needs).
+    // A snippet pasted between the fence lines goes in as code, blank lines and all.
     let mut paste = Fixture::new("- Przykład:\n- dalej\n");
     paste.page.start_editing(0, u8at("Przykład:", 9));
     let t = "Przykład:\n```py\n```";
     paste.page.set_edit_text(0, t, u8at(t, 15));
     paste.page.split(0, u8at(t, 15));
-    assert_eq!(paste.page.cursor_position(), u8at(t, 16));
+    let at = u8at(&paste.edit(0), 16);
+    assert_eq!(paste.page.cursor_position(), at);
     assert_eq!(paste.edit(0), "Przykład:\n```py\n\n```");
+    paste.page.paste_text(0, at, at, "a = 1\n\nb = 2");
+    assert_eq!(paste.count(), 2);
+    assert_eq!(paste.edit(0), "Przykład:\n```py\na = 1\n\nb = 2\n```");
+    assert_eq!(paste.page.cursor_position(), u8at(&paste.edit(0), 28));
+    verify_reload(&mut paste);
     // A fence that was open in the file already (it ends at the next item): Enter splits.
     let mut open = Fixture::new("- a\n  ```\n  b\n- c\n");
     assert_eq!(open.page.split(0, 7).row, 1);
@@ -2942,8 +3020,7 @@ fn raw_html_is_never_rendered() {
 }
 
 /// `cursorsNeverSplitSurrogatePairs`: positions inside a character (a stale position after the
-/// text changed, a computed one) never cut it — here every byte inside the emoji's four. The paste
-/// inside the pair (`pasteText`) is the clipboard stream's.
+/// text changed, a computed one) never cut it — here every byte inside the emoji's four.
 #[test]
 fn cursors_never_split_surrogate_pairs() {
     let content = "- a😀b\n- 📅 jutro\n";
@@ -2967,6 +3044,10 @@ fn cursors_never_split_surrogate_pairs() {
         f.page.undo();
         f.page.insert_token(1, inside - 1, "⏰ 2026-10-16 09:00");
         assert!(f.text().contains("📅"), "{}", f.text());
+        f.page.undo();
+        assert_eq!(f.text(), content);
+        f.page.paste_text(0, inside, inside, "x\ny");
+        assert!(f.text().contains("😀"), "{}", f.text());
         f.page.undo();
         assert_eq!(f.text(), content);
         f.page.start_editing(0, inside);
