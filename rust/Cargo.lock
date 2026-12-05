@@ -627,12 +627,15 @@ dependencies = [
 name = "brulion-sync"
 version = "0.36.8"
 dependencies = [
+ "brulion-canvas",
  "brulion-crypto",
+ "brulion-drawing",
  "brulion-log",
  "brulion-qt",
  "brulion-qtjson",
  "brulion-qurl",
  "brulion-qxml",
+ "brulion-text",
  "brulion-util",
  "brulion-vault",
  "flate2",

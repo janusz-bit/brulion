@@ -448,7 +448,10 @@ a heading than below it.
   keeping 480) and sets its code at 13 px. A turn that changed one file opens that file's diff at
   once (the list is one click away, "‹") — but at the panel's own width: a diff the turn opened
   widens only once the user touches it, so an answer streaming beside it keeps ≥ 55 % (round 4:
-  "the chat column is narrow between the sidebar and the diff"). The Changes panel's actions
+  "the chat column is narrow between the sidebar and the diff"); and a change made while the turn
+  runs opens the panel only when the turn ends (round 5: "three columns of small text while
+  streaming"), a panel already shown staying. Its meta — the branch line's "no remote", the turn's
+  date, the diff's "N unchanged lines" — in ink muted a step over Label size (`textMargin`). The Changes panel's actions
   follow a short list or diff — the room left goes under them, not above (round 4, with the
   terminal open "the Commit/Revert row sits in the middle of the screen"). The new-thread draft is
   a selected row "New thread" under its project (its own dashed-square mark) while it is on screen,
@@ -615,22 +618,31 @@ where it applies selected, error (Crimson text + icon under the field), empty.
   and the coral round send (Stop: Layer 3); under the card, in ink muted at label size, where the
   thread works (Local / New worktree, a chevron where it opens a menu) and on the right the branch.
   A **new thread** on a wide window has its question, its suggestions and the card as one group in
-  the middle of the pane, and nothing beside it (the Changes panel comes with the first change) —
+  the middle of the pane, and nothing beside it (the Changes panel comes with the first change — a
+  change made while a turn runs when the turn ends, the toggle counting the files meanwhile: UX
+  benchmark round 5, "three columns of small text" while the answer streamed beside a diff) —
   the way a new conversation invites typing (UX benchmark round 2, `agent-start`: T3 Code's calm
   centred start beat a composer low under an empty area beside an empty panel). The thread's
   breadcrumb "project / thread" and its tools are the top bar's title row — one row, the title once.
-  The foot's model button and approvals chip are in ink (`fg`) at Label size with the focus ring
-  (round 4: "small, low-contrast"); Send is the coral circle only with something to send (empty, an
+  The foot's model button and approvals chip are in ink (`fg`) at the controls' size (`textControl`,
+  14 px: they are buttons; round 4: "small, low-contrast", round 5 at Label size still "small and
+  grey") with the focus ring; Send is the coral circle only with something to send (empty, an
   outlined Layer 2 circle — its faded coral read as the selected thread's row), Stop the coral
-  circle with a square, a tooltip naming its key (Esc). A pending **approval card** sits on the
+  circle with a square, a tooltip naming its key (Esc). While a turn runs the field says only "Your
+  next message…", the key that sends it now as a key cap with "sends it now" at the line's end
+  (round 5: the sentence placeholder read "long and low-contrast"). A pending **approval card** sits on the
   composer, just above the card (T3 Code's pending approval; round 4: mid-column under the plan it
   was far from the keys that answer it).
 - **Thread bar** (Agenci, the top bar's title row on a wide window): the breadcrumb, then **two
   labelled toggles** — "Changes" with the count of uncommitted files as a neutral pill, "Terminal"
-  — (an icon in ink muted and the word at Label size, Medium; on: `bgSelected` fill, ink, 600;
-  the tooltip with its key), the project's scripts when it has some, and "⋯": Open in <editor>
-  (Ctrl+O), Open in…, then the thread's own actions. No other icon there (UX benchmark round 4:
-  "about eight small icon-only controls … compete with the breadcrumb"). Phones keep icon toggles.
+  — (an icon in ink muted and the word at Label size, Medium; on: the selected thread's marks — the
+  accent's tint (`accentBg`) and a 1-px coral edge (`accent`, ≥ 3:1 against the bar; round 5: a
+  `bgSelected` pill measured 1.18:1) —, ink, 600; the tooltip with its key), the project's scripts
+  when it has some, and "⋯": Open in <editor> (Ctrl+O), Open in…, then the thread's own actions. No
+  other icon there (UX benchmark round 4: "about eight small icon-only controls … compete with the
+  breadcrumb"). The thread's name takes the room left (no cap; cut at its end, the whole name in its
+  tooltip), and beside this bar the top bar's search field is an icon with the same key (round 5:
+  "the thread title is cut" while the field took 340 px). Phones keep icon toggles.
 - **Changes panel footer:** the quick action coral only for work waiting on this view — Commit…
   is secondary while the turn shown changed nothing, with "1 uncommitted file" beside it in ink
   muted (round 4: "a primary orange Commit… under 'No changes in this turn' sends mixed signals");
@@ -650,13 +662,15 @@ where it applies selected, error (Crimson text + icon under the field), empty.
   its language in meta at the top left, a ghost "Copy" at the top right, the text in mono at Label
   size in the syntax colours of its language — coloured line by line while it is written —, a
   diff's lines tinted across the block, never wrapping: it scrolls sideways, a fade at the edge
-  where a line goes on); a table has no box and no tint, a quiet rule (ink muted at 28 %) under its header and between its rows, as T3 Code's; a code span naming a file of the thread is a link.
+  where a line goes on); a table has no box and no tint, a quiet rule (ink muted at 28 %) under its header and between its rows, as T3 Code's, and spans the column with 44-px rows (round 5: "the answer's table is cramped" at its cells' width; the user's design-taste mock's tall rows — its header band not taken: QTextDocument paints a cell's colour inside its padding only); a code span naming a file of the thread is a link. A **short thread sits at the foot** of its list, next to the composer and a card on it, as a chat's does (round 5: at the top a large empty gap parted the plan's waiting step from the approval card); the list keeps to its end when it gets shorter (the terminal opening under it).
 - **Progress block** (a running agent turn, above the answer being written): Layer 2, radius 14;
-  "Working for 12 s" (Inter 600 at Label size, a calm spinner — a still coral dot while words
-  stream) and what it does in ink muted; the plan's count ("Plan: 1 of 3 done") and its steps as a
+  "Working for 12 s" (Inter 600 a step over Label size — `textMargin`, 13 px, as the turn's other
+  meta: the plan's count, the work-log line; round 5: "small grey metadata" at
+  12 px —, a calm spinner — a still coral dot while words stream) and what it does in ink muted;
+  the plan's count ("Plan: 1 of 3 done") and its steps as a
   checklist at Body size in ink (round 4: "plan rows small grey text") — a 16-px mark: a faint ring
   not begun; in progress: coral ring, 600; done: green tick; failed: red; **waiting** behind an
-  approval: an hourglass in ink muted and "waiting for you" after the step (round 4: the coral ring
+  approval: an hourglass in ink muted and a "Waiting for you" status chip at the step's end (`agentBg`, ink at Label size — the thread row's "Needs approval" kind; round 5) (round 4: the coral ring
   "looks failed rather than pending"); the thought line under it cut at its end, never its start;
   the finished calls as the work-log line, the running call open (mono title, its files as links,
   the last six lines of its output). Once answered it becomes the **work-log line** in the same

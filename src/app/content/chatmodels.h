@@ -81,6 +81,9 @@ class ChatMessageModel : public WorkspaceListModel {
     Q_PROPERTY(bool ownOnly READ ownOnly WRITE setOwnOnly NOTIFY ownOnlyChanged FINAL)
     /// A Code thread's folder ("" none): code spans naming its files are links to them.
     Q_PROPERTY(QString filesFolder READ filesFolder WRITE setFilesFolder NOTIFY filesFolderChanged FINAL)
+    /// A table spans the message's width (Agenci's answers, plain reading text: T3 Code's; UX
+    /// benchmark round 5, "the answer's table is cramped") — else as wide as its cells.
+    Q_PROPERTY(bool wideTables READ wideTables WRITE setWideTables NOTIFY wideTablesChanged FINAL)
 
 public:
     enum Role {
@@ -120,6 +123,8 @@ public:
     void setOwnOnly(bool own);
     QString filesFolder() const { return m_filesFolder; }
     void setFilesFolder(const QString &folder);
+    bool wideTables() const { return m_wideTables; }
+    void setWideTables(bool wide);
 
     QVariant data(const QModelIndex &index, int role) const override;
     QHash<int, QByteArray> roleNames() const override;
@@ -180,7 +185,7 @@ public:
     /// room above it), code and tables as preformatted text; with `filesFolder` (a Code thread's)
     /// code spans naming its files as links to them. Static for tests.
     static QString renderMessage(const QString &markdown, const markdown::RenderContext &context,
-                                 const QString &filesFolder = QString());
+                                 const QString &filesFolder = QString(), bool wideTables = false);
     /// A message with a drawing in parts shown one under another (docs/UI.md "AI chat"): the runs
     /// of its other blocks as renderMessage's rich text ("text": `html`), and each drawing — a
     /// closed ```chart block whose table or calc block is in the message ("chart": `chartData`, as
@@ -193,7 +198,7 @@ public:
     /// text, `lang` its language, `source` the block as written): a code block with Copy. [] when
     /// there is neither. Static for tests.
     static QVariantList renderSegments(const QString &markdown, const markdown::RenderContext &context,
-                                       const QString &filesFolder = QString());
+                                       const QString &filesFolder = QString(), bool wideTables = false);
 
 Q_SIGNALS:
     void pathChanged();
@@ -202,6 +207,7 @@ Q_SIGNALS:
     void budgetChanged();
     void ownOnlyChanged();
     void filesFolderChanged();
+    void wideTablesChanged();
     /// The conversation was read again (page, title, exists may have changed).
     void loaded();
 
@@ -240,6 +246,7 @@ private:
     int m_omitted = 0;
     bool m_ownOnly = false;
     QString m_filesFolder;
+    bool m_wideTables = false;
 };
 
 class ChatListModel : public WorkspaceListModel {

@@ -29,6 +29,10 @@
 //   O baseUrl url                EncryptingTransport::encrypted (GET): its URL or the refusal
 //   I baseUrl xml                the 207 listing as EncryptingTransport rewrites it
 //   A password iterations start  createKeyFile (counting random), unlock both ways, keyIdOf
+//   SP path                      isSyncablePath, isSyncTextPath
+//   DT hex                       decodeSyncText
+//   EP entries (list of path I flags, flags: local remote known localChanged remoteChanged as
+//      "0"/"1")                  an engine plan: the paths sorted, groupByCase, planSync each
 #include "sync/cardmerge.h"
 #include "sync/conflicts.h"
 #include "sync/davxml.h"
@@ -37,6 +41,7 @@
 #include "sync/encryption.h"
 #include "sync/encryptionkeys.h"
 #include "sync/merge.h"
+#include "sync/syncengine.h"
 #include "sync/synchistory.h"
 #include "sync/url.h"
 
@@ -255,6 +260,41 @@ QString answer(const QStringList &f)
                            encryption::keyIdOf(made->keyFile),
                            changed ? QString::fromUtf8(*changed) : u"-"_s}
                 .join(I);
+    }
+    if (kind == u"SP")
+        return QString::number(int(isSyncablePath(f.value(1)))) + QString::number(int(isSyncTextPath(f.value(1))));
+    if (kind == u"DT") {
+        const std::optional<QString> t = decodeSyncText(QByteArray::fromHex(f.value(1).toLatin1()));
+        return opt(t);
+    }
+    if (kind == u"EP") {
+        QHash<QString, SyncFacts> facts;
+        QStringList paths;
+        for (const QString &e : listOf(f.value(1))) {
+            const QStringList pf = e.split(I);
+            const QString fl = pf.value(1);
+            SyncFacts sf;
+            sf.local = fl.at(0) == u'1';
+            sf.remote = fl.at(1) == u'1';
+            sf.known = fl.at(2) == u'1';
+            sf.localChanged = fl.at(3) == u'1';
+            sf.remoteChanged = fl.at(4) == u'1';
+            if (!facts.contains(pf.value(0)))
+                paths.append(pf.value(0));
+            facts.insert(pf.value(0), sf);
+        }
+        paths.sort();
+        QStringList out;
+        const auto groups = groupByCase(
+                paths, [&](const VaultPath &p) { return facts.value(p).local; },
+                [&](const VaultPath &p) { return facts.value(p).remote; });
+        for (const QStringList &g : groups) {
+            QStringList items;
+            for (const QString &p : g)
+                items.append(p + J + QString::number(int(planSync(facts.value(p)))));
+            out.append(items.join(I));
+        }
+        return joined(out);
     }
     return u"?"_s;
 }

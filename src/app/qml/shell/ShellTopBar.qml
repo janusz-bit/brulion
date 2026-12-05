@@ -292,11 +292,13 @@ Rectangle {
             }
         }
         // Wide windows: one field for pages and commands — the page switcher opens, "> " in it
-        // turns to the command palette, and it offers a search of the notes' text.
+        // turns to the command palette, and it offers a search of the notes' text. (A view's own
+        // bar in the title's place — Agenci's breadcrumb and toggles —: an icon, the room the
+        // thread's name's; UX benchmark round 5: "the thread title is cut".)
         T.Button {
             id: searchField
             objectName: "topBarSearchField"
-            visible: !Theme.narrow
+            visible: !Theme.narrow && !viewBarLoader.active
             /// What the field says (and what UI tests look for).
             readonly property string label: qsTr("Search or type a command…")
             readonly property string shortcut: ShortcutMap.sequences["page.switch"] || ""
@@ -344,6 +346,15 @@ Rectangle {
                     small: true
                 }
             }
+        }
+        // … as an icon beside a view's own bar (the same page switcher, the same key).
+        BIconButton {
+            objectName: "topBarSearchButton"
+            visible: !Theme.narrow && viewBarLoader.active
+            iconName: "search"
+            label: searchField.label
+            shortcut: searchField.shortcut
+            onClicked: bar.switcherRequested()
         }
         // Phones: the search of the notes' text (the palette is in the menu) — unless the bottom
         // navigation has it.

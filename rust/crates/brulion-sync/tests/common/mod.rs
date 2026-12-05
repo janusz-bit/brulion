@@ -1,6 +1,8 @@
 //! Helpers shared by the tests.
 #![allow(dead_code)]
 
+pub mod engine;
+
 /// `std::mt19937` (its raw output is specified by the C++ standard), so the C++ tests' random
 /// rounds are the same rounds here.
 pub struct Mt19937 {

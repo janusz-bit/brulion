@@ -109,7 +109,7 @@ QString tableRule(const QString &muted)
 }
 
 QString renderTable(const QString &body, const markdown::InlineRenderer &renderer, const QString &rule, int below,
-                    int indent, int top)
+                    int indent, int top, bool wide)
 {
     // (In a list item the rows after the first are indented.)
     QStringList lines = body.split(u'\n');
@@ -125,10 +125,15 @@ QString renderTable(const QString &body, const markdown::InlineRenderer &rendere
                                   : align == calc::TableAlign::Center ? u"center"_s
                                                                       : u"left"_s;
         const QString html = renderer.renderBlock(text, BlockKind::Paragraph);
-        // (Room inside the cell: the first column flush with the text, the others apart.)
-        const QString padding = u"padding-top:7px; padding-bottom:7px; padding-left:%1px; padding-right:%2px;"_s
-                                        .arg(column == 0 ? 0 : 14)
-                                        .arg(column == columns - 1 ? 0 : 14);
+        // (Room inside the cell: the first column flush with the text, the others apart. Wide: taller
+        // rows. No band under the header: QTextDocument paints a cell's colour inside its padding
+        // only — a broken strip.)
+        const int edge = 0;
+        const int high = wide ? 11 : 7;
+        const QString padding = u"padding-top:%3px; padding-bottom:%3px; padding-left:%1px; padding-right:%2px;"_s
+                                        .arg(column == 0 ? edge : 14)
+                                        .arg(column == columns - 1 ? edge : 14)
+                                        .arg(high);
         return header ? u"<th align=\"%1\" style=\"%3\"><b>%2</b></th>"_s.arg(alignment, html, padding)
                       : u"<td align=\"%1\" style=\"%3\">%2</td>"_s.arg(alignment, html, padding);
     };
@@ -137,10 +142,12 @@ QString renderTable(const QString &body, const markdown::InlineRenderer &rendere
     const QString ruleRow = u"<tr><td colspan=\"%1\" bgcolor=\"%2\" style=\"padding:0px; font-size:1px;\"></td></tr>"_s
                                     .arg(columns)
                                     .arg(rule);
-    QString out = u"<table border=\"0\" cellspacing=\"0\" cellpadding=\"0\" style=\"border-collapse:collapse; "
+    // (Wide: across the message, its columns spread — the room between them the reader's.)
+    QString out = u"<table border=\"0\" cellspacing=\"0\" cellpadding=\"0\"%4 style=\"border-collapse:collapse; "
                   "margin-top:%3px; margin-bottom:%1px; margin-left:%2px;\"><tr>"_s.arg(below)
                           .arg(indent)
-                          .arg(top);
+                          .arg(top)
+                          .arg(wide ? u" width=\"100%\""_s : QString());
     for (int c = 0; c < columns; ++c)
         out += cell(true, table->header.at(c), c);
     out += u"</tr>"_s;
@@ -281,7 +288,8 @@ QString linkFilePaths(const QString &html, const QString &folder, const QString 
     return out;
 }
 
-Rendered renderParts(const QString &markdown, const markdown::RenderContext &context, const QString &filesFolder = QString())
+Rendered renderParts(const QString &markdown, const markdown::RenderContext &context, const QString &filesFolder = QString(),
+                     bool wideTables = false)
 {
     const markdown::BlockDocument doc(markdown);
     const markdown::InlineRenderer renderer(context);
@@ -305,7 +313,7 @@ Rendered renderParts(const QString &markdown, const markdown::RenderContext &con
         QString part;
         if (b.kind == BlockKind::Table)
             part = renderTable(b.body, renderer, tableRule(context.palette.muted), below, indent,
-                               parts.isEmpty() ? 0 : 6);
+                               parts.isEmpty() ? 0 : 6, wideTables);
         if (!part.isEmpty()) {
             // (A table.)
         } else if (b.kind == BlockKind::Code || b.kind == BlockKind::Table || b.kind == BlockKind::Html
@@ -392,15 +400,15 @@ Rendered renderParts(const QString &markdown, const markdown::RenderContext &con
 } // namespace
 
 QString ChatMessageModel::renderMessage(const QString &markdown, const markdown::RenderContext &context,
-                                       const QString &filesFolder)
+                                       const QString &filesFolder, bool wideTables)
 {
-    return renderParts(markdown, context, filesFolder).html;
+    return renderParts(markdown, context, filesFolder, wideTables).html;
 }
 
 QVariantList ChatMessageModel::renderSegments(const QString &markdown, const markdown::RenderContext &context,
-                                              const QString &filesFolder)
+                                              const QString &filesFolder, bool wideTables)
 {
-    return renderParts(markdown, context, filesFolder).segments;
+    return renderParts(markdown, context, filesFolder, wideTables).segments;
 }
 
 ChatMessageModel::LiveTail ChatMessageModel::splitLiveTail(const QString &tail)
@@ -495,6 +503,15 @@ void ChatMessageModel::setFilesFolder(const QString &folder)
     scheduleRefresh();
 }
 
+void ChatMessageModel::setWideTables(bool wide)
+{
+    if (m_wideTables == wide)
+        return;
+    m_wideTables = wide;
+    Q_EMIT wideTablesChanged();
+    scheduleRefresh();
+}
+
 markdown::RenderContext ChatMessageModel::messageContext() const
 {
     shell::Workspace *ws = workspace();
@@ -509,7 +526,7 @@ QString ChatMessageModel::render(const QString &markdown) const
     shell::Workspace *ws = workspace();
     if (markdown.isEmpty() || !ws || !ws->isOpen())
         return QString();
-    return renderMessage(markdown, messageContext(), m_filesFolder);
+    return renderMessage(markdown, messageContext(), m_filesFolder, m_wideTables);
 }
 
 QVariantList ChatMessageModel::segments(const QString &markdown) const
@@ -517,7 +534,7 @@ QVariantList ChatMessageModel::segments(const QString &markdown) const
     shell::Workspace *ws = workspace();
     if (markdown.isEmpty() || !ws || !ws->isOpen())
         return {};
-    return renderSegments(markdown, messageContext(), m_filesFolder);
+    return renderSegments(markdown, messageContext(), m_filesFolder, m_wideTables);
 }
 
 void ChatMessageModel::refresh()
@@ -551,7 +568,7 @@ void ChatMessageModel::refresh()
             // (The pictures are shown apart: the bubble's text is the rest.)
             const QString words = m.pictures.isEmpty() ? m.text : chat::withoutPictures(m.text);
             if (!words.trimmed().isEmpty() || m.pictures.isEmpty()) {
-                Rendered rendered = renderParts(words, context, m_filesFolder);
+                Rendered rendered = renderParts(words, context, m_filesFolder, m_wideTables);
                 r.html = std::move(rendered.html);
                 r.segments = std::move(rendered.segments);
             }

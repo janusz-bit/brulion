@@ -35,6 +35,9 @@ Rectangle {
     property bool working: false
     property string status
     property bool animate: true
+    /// The answer is being written (ChatView's live text): said in the header when the turn says
+    /// nothing else — UX benchmark round 5: "three green checks under 'Working'" told nothing of now.
+    property bool writing: false
     /// The turn waits for the user's answer (an approval card): the step being done is marked
     /// waiting — a neutral hourglass and "waiting for you", not the coral ring that read as failed
     /// (UX benchmark round 4).
@@ -70,7 +73,8 @@ Rectangle {
     /// its list open.
     readonly property bool planShown: card.plan.length > 0 && ((!card.finished && (card.working || !card.folded)) || card.listOpen)
     /// The header of a running turn, and what it does ("" nothing to add to the calls).
-    readonly property string statusShown: card.working && card.status !== "" && !card.isCallTitle(card.status) ? card.status : ""
+    readonly property string statusShown: card.working && card.status !== "" && !card.isCallTitle(card.status) ? card.status
+                                          : card.working && card.writing ? qsTr("Writing the answer…") : ""
     /// A turn that ended, closed: one quiet line, no card.
     readonly property bool flat: card.finished && !card.listOpen
 
@@ -191,7 +195,9 @@ Rectangle {
                 objectName: "chatWorkingText"
                 text: qsTr("Working for %1").arg(card.durationText(Math.max(0, card.seconds)))
                 textFormat: Text.PlainText
-                font.pixelSize: Theme.textSm
+                // (A step over Label size — the meta beside reading text, as the margin's; UX
+                // benchmark round 5: "small grey metadata (… the 'Worked for…' summary)".)
+                font.pixelSize: Theme.textMargin
                 font.weight: Font.DemiBold
                 color: Theme.fg
             }
@@ -202,7 +208,7 @@ Rectangle {
                 text: card.statusShown
                 textFormat: Text.PlainText
                 variant: "muted"
-                font.pixelSize: Theme.textSm
+                font.pixelSize: Theme.textMargin
                 elide: Text.ElideRight
             }
             Item {
@@ -219,7 +225,7 @@ Rectangle {
             text: card.planText()
             textFormat: Text.PlainText
             variant: "muted"
-            font.pixelSize: Theme.textSm
+            font.pixelSize: Theme.textMargin
             font.weight: Font.DemiBold
         }
         Repeater {
@@ -263,18 +269,30 @@ Rectangle {
                     font.strikeout: step.status === "completed" && card.finished
                     wrapMode: Text.Wrap
                 }
-                BText {
-                    objectName: "chatPlanWaiting"
-                    Layout.alignment: Qt.AlignTop
-                    visible: step.waitsForYou
-                    text: qsTr("waiting for you")
-                    variant: "muted"
-                    font.pixelSize: Theme.textSm
-                    topPadding: 1
-                }
                 Item {
                     Layout.fillWidth: true
                     Layout.preferredHeight: 1
+                }
+                // (The step behind an approval: a status chip at the row's end, the thread row's
+                // "Needs approval" kind — UX round 5: the waiting step and the card that answers it
+                // read as one state; the agent's violet tint, ink at Label size.)
+                Rectangle {
+                    objectName: "chatPlanWaiting"
+                    Layout.alignment: Qt.AlignTop
+                    visible: step.waitsForYou
+                    implicitWidth: waitingText.implicitWidth + 2 * Theme.space2
+                    implicitHeight: waitingText.implicitHeight + 4
+                    radius: height / 2
+                    color: Theme.agentBg
+                    BText {
+                        id: waitingText
+                        objectName: "chatPlanWaitingText"
+                        anchors.centerIn: parent
+                        text: qsTr("Waiting for you")
+                        font.pixelSize: Theme.textSm
+                        font.weight: Theme.weightMedium
+                        color: Theme.fg
+                    }
                 }
             }
         }
@@ -304,7 +322,7 @@ Rectangle {
                     text: card.summary
                     textFormat: Text.PlainText
                     variant: "muted"
-                    font.pixelSize: Theme.textSm
+                    font.pixelSize: Theme.textMargin
                     font.weight: Font.DemiBold
                     elide: Text.ElideRight
                 }

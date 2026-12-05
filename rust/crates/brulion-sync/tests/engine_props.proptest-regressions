@@ -1,0 +1,8 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc f53c5f7158e6e55c9748b2e79748197b78cb2812c01a7fe7d24d05209e8d28c4 # shrinks to s = Scenario { initial: [0, 1, 0, 0, 0, 0], binary: false, a: [], b: [Write(1, 1)], server: [] }
+cc 0d68a25a549f360c667dd00a21a033e3df410d132907f84f8c251dc467f243e7 # shrinks to s = Scenario { initial: [0, 1, 1, 0, 0, 0], binary: false, a: [Delete(2)], b: [], server: [Delete(1)] }

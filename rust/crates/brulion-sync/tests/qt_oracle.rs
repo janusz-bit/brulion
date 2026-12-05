@@ -284,6 +284,43 @@ fn answer(f: &[&str]) -> String {
             ]
             .join(I)
         }
+        "SP" => format!(
+            "{}{}",
+            i32::from(is_syncable_path(v(1))),
+            i32::from(is_sync_text_path(v(1)))
+        ),
+        "DT" => opt(decode_sync_text(&unhex(v(1)))),
+        "EP" => {
+            let mut facts: std::collections::HashMap<String, SyncFacts> = Default::default();
+            let mut paths: Vec<String> = Vec::new();
+            for e in list_of(v(1)) {
+                let (path, flags) = e.split_once(I).expect("entry");
+                let bit = |i: usize| flags.as_bytes()[i] == b'1';
+                let sf = SyncFacts {
+                    local: bit(0),
+                    remote: bit(1),
+                    known: bit(2),
+                    local_changed: bit(3),
+                    remote_changed: bit(4),
+                };
+                if facts.insert(path.to_owned(), sf).is_none() {
+                    paths.push(path.to_owned());
+                }
+            }
+            paths.sort_by(|a, b| brulion_util::strings::utf16_cmp(a, b));
+            let fact = |p: &str| facts.get(p).copied().unwrap_or_default();
+            let groups = group_by_case(&paths, &|p| fact(p).local, &|p| fact(p).remote);
+            let out: Vec<String> = groups
+                .iter()
+                .map(|g| {
+                    g.iter()
+                        .map(|p| format!("{p}{J}{}", plan_sync(&fact(p)) as i32))
+                        .collect::<Vec<_>>()
+                        .join(I)
+                })
+                .collect();
+            joined(&out)
+        }
         _ => "?".to_owned(),
     }
 }

@@ -711,8 +711,10 @@ Item {
                 objectName: "gitNoUpstream"
                 visible: repo.upstream === "" && !repo.detached && repo.hasCommits
                 text: repo.hasRemote ? qsTr("not pushed") : qsTr("no remote")
-                // (A state: fgMuted at textSm — DESIGN.md "The State Label Rule".)
+                // (A state: fgMuted — DESIGN.md "The State Label Rule" —, a step over Label size as
+                // the panel's other meta; UX benchmark round 5: "small grey metadata".)
                 variant: "caption"
+                font.pixelSize: Theme.textMargin
             }
             Item {
                 Layout.fillWidth: true
@@ -800,6 +802,7 @@ Item {
                 text: panel.checkpoints.length === 0 && panel.checkpointLabel !== "" ? panel.checkpointLabel
                     : UiModels.stringField(panel.turns[panel.turnRow], "at")
                 variant: "caption"
+                font.pixelSize: Theme.textMargin
                 elide: Text.ElideRight
             }
             Item {
@@ -1222,8 +1225,10 @@ Item {
                 // (… and a commit while the turn shown changed nothing: the folder's older changes are no
                 // call to act on this turn — UX benchmark round 4, "a primary orange Commit… under 'No
                 // changes in this turn' sends mixed signals".)
+                // (… and while a turn runs: its Stop is the one coral action then — UX benchmark round 5,
+                // "the coral Commit… competes with Stop".)
                 variant: primaryButton.chosen !== "" && primaryButton.chosen !== "publish" && primaryButton.chosen !== "init"
-                         && !(primaryButton.chosen === "commit" && panel.turnUnchanged)
+                         && !(primaryButton.chosen === "commit" && (panel.turnUnchanged || panel.turnRunning))
                          ? "primary" : "secondary"
                 size: "small"
                 iconName: panel.primaryIcon(primaryButton.chosen)
