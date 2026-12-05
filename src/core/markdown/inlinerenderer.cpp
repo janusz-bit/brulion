@@ -760,7 +760,7 @@ char32_t entityAt(QStringView html, qsizetype at, qsizetype &end)
 } // namespace
 
 QString InlineRenderer::withFindHighlight(QStringView html, QStringView query, bool matchCase, bool matchDiacritics,
-                                          bool wholeWord, QStringView color)
+                                          bool wholeWord, QStringView color, QStringView textColor)
 {
     if (query.isEmpty())
         return html.toString();
@@ -817,7 +817,8 @@ QString InlineRenderer::withFindHighlight(QStringView html, QStringView query, b
     const QList<text::TextRange> matches = text::findMatches(shown, query, {matchCase, matchDiacritics, wholeWord});
     if (matches.isEmpty())
         return html.toString();
-    const QString open = u"<span style=\"background-color:"_s + safeColor(color.toString()) + u"\">"_s;
+    const QString open = u"<span style=\"background-color:"_s + safeColor(color.toString())
+                         + (textColor.isEmpty() ? QString() : u";color:"_s + safeColor(textColor.toString())) + u"\">"_s;
     const QString close = u"</span>"_s;
     QString out;
     out.reserve(html.size() + matches.size() * (open.size() + close.size()));

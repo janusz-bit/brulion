@@ -5,7 +5,9 @@
 // `$$…$$`), wiki links, embeds and block references whole, a Markdown link's destination (its
 // text is prose and is checked), bare URLs, `<…>` autolinks and HTML tags, HTML entities, tags,
 // the task and date tokens (📅 ⏳ 🛫 ➕ ✅ ❌ ⏰ 🔁 and its rule, priorities, task ids, Logseq
-// `SCHEDULED:`), block ids, Logseq macros `{{…}}`, footnote markers `[^1]`; at the start of a line
+// `SCHEDULED:`), block ids, Logseq macros `{{…}}`, footnote markers `[^1]`, keyboard shortcuts and
+// key names ("Ctrl+Shift+N", "Alt+↑", "Ctrl", "Esc", "Strg+J": UX benchmark round 5 saw "Ctrl"
+// underlined in a sentence naming a shortcut); at the start of a line
 // a `key::` property name, a task keyword (TODO, DONE, …) and a callout's type (`[!note]`).
 //
 // A word is a run of letters (any script, with combining marks) in which an apostrophe (' ’ ʼ) or

@@ -58,6 +58,15 @@ private Q_SLOTS:
         QTest::newRow("file names and domains")
                 << u"plik notatka.md i example.com, e.g. tak"_s << QStringList{u"plik"_s, u"tak"_s};
         QTest::newRow("sentence end") << u"Koniec. Początek"_s << QStringList{u"Koniec"_s, u"Początek"_s};
+        // Shortcuts and key names (UX benchmark round 5: "Ctrl" underlined in "(Ctrl+Shift+N, …)").
+        QTest::newRow("shortcuts") << u"Naciśnij (Ctrl+Shift+N, potem Alt+↑) albo Cmd++ i Strg + J teraz"_s
+                                   << QStringList{u"Naciśnij"_s, u"potem"_s, u"albo"_s, u"teraz"_s};
+        QTest::newRow("key names") << u"Ctrl albo Esc, AltGr i PgUp zostają"_s
+                                   << QStringList{u"albo"_s, u"zostają"_s};
+        QTest::newRow("modifier words without a key") << u"Control panel, Shift happens, Alternative"_s
+                                                      << QStringList{u"Control"_s, u"panel"_s, u"Shift"_s,
+                                                                     u"happens"_s, u"Alternative"_s};
+        QTest::newRow("key names inside words") << u"Escape Ctrlx"_s << QStringList{u"Escape"_s, u"Ctrlx"_s};
         QTest::newRow("email") << u"pisz na jan.kowalski@example.com dziś"_s
                                << QStringList{u"pisz"_s, u"na"_s, u"dziś"_s};
         QTest::newRow("mention and path")
