@@ -439,6 +439,8 @@ FocusScope {
                             readonly property string time: AppController.routeText(entry, "time")
                             readonly property string status: AppController.routeText(entry, "status")
                             readonly property bool closed: AppController.routeFlag(entry, "closed")
+                            // A task's date carrying its reminder of the day (one entry): its ⏰.
+                            readonly property bool withReminder: AppController.routeFlag(entry, "withReminder")
                             readonly property real minutes: Js.toNumber(AppController.routeText(entry, "minutes"))
                             // An event of another calendar: its calendar's colour, as long as it lasts.
                             readonly property bool isEvent: variant === "event"
@@ -485,7 +487,7 @@ FocusScope {
                                     Text {
                                         width: eventRow.width - (eventState.visible ? eventState.width + eventRow.spacing : 0)
                                         textFormat: Text.PlainText
-                                        text: (event.variant === "alarm" ? "⏰ " : "") + event.time
+                                        text: (event.variant === "alarm" || event.withReminder ? "⏰ " : "") + event.time
                                         font.family: Theme.fontUi
                                         font.pixelSize: Theme.textXs
                                         font.weight: Theme.weightSemiBold

@@ -119,6 +119,79 @@ bool isOverdue(const Task &t, QDate today)
 }
 
 /// An entry map without a time (minutes < 0).
+/// One entry of the calendar: an item and, for a task's date, the task's reminder of the same day
+/// it carries.
+struct Entry {
+    CalendarItem item;
+    std::optional<CalendarItem> reminder;
+};
+
+bool isTaskDate(const CalendarItem &item)
+{
+    return item.kind == CalendarItem::Due || item.kind == CalendarItem::Scheduled || item.kind == CalendarItem::Start;
+}
+
+/// `items` (calendarItems()) as entries, one per item and day: a reminder of a task on a day the
+/// task has a date (due, else scheduled, else start — the first of them on that day) with no time
+/// of its own or the reminder's is merged into that date's entry (UX benchmark round 8: "📅 Dec 9
+/// ⏰ Dec 9 16:00" drew two chips on the 9th). A reminder on another day than the task's dates, or
+/// at another time than the date's own, stays an entry of its own. The task: the same note and
+/// line, or the same title (a bare `- ⏰ …` bullet under the task takes the task's text). Sorted
+/// again like calendarItems(): within a day timed entries first (a merged date has the reminder's
+/// time), then all-day ones, ties in the given order.
+QList<Entry> mergeReminders(const QList<CalendarItem> &items)
+{
+    QList<Entry> out;
+    out.reserve(items.size());
+    // The task dates by (note, day): indices into `out`.
+    QHash<std::pair<VaultPath, QDate>, QList<qsizetype>> dates;
+    for (const CalendarItem &item : items) {
+        if (isTaskDate(item))
+            dates[{item.path, item.date}].append(out.size());
+        out.append({item, std::nullopt});
+    }
+    QList<bool> dropped(out.size(), false);
+    bool merged = false;
+    for (qsizetype i = 0; i < out.size(); ++i) {
+        const CalendarItem &r = out.at(i).item;
+        if (r.kind != CalendarItem::Reminder || !r.status)
+            continue;
+        const auto it = dates.constFind({r.path, r.date});
+        if (it == dates.cend())
+            continue;
+        for (const qsizetype d : *it) {
+            Entry &date = out[d];
+            if (date.reminder || (date.item.time && date.item.time != r.time))
+                continue;
+            if (date.item.line != r.line && date.item.title != r.title)
+                continue;
+            date.reminder = r;
+            dropped[i] = true;
+            merged = true;
+            break;
+        }
+    }
+    if (!merged)
+        return out;
+    qsizetype kept = 0;
+    for (qsizetype i = 0; i < out.size(); ++i) {
+        if (!dropped.at(i))
+            out[kept++] = std::move(out[i]);
+    }
+    out.resize(kept);
+    const auto timeOf = [](const Entry &e) { return e.item.time ? e.item.time : e.reminder ? e.reminder->time : std::nullopt; };
+    std::ranges::stable_sort(out, [&timeOf](const Entry &a, const Entry &b) {
+        if (a.item.date != b.item.date)
+            return a.item.date < b.item.date;
+        const std::optional<QTime> ta = timeOf(a);
+        const std::optional<QTime> tb = timeOf(b);
+        if (ta.has_value() != tb.has_value())
+            return ta.has_value();
+        return ta && *ta < *tb;
+    });
+    return out;
+}
+
 bool isAllDay(const QVariant &entry)
 {
     return entry.toMap().value(u"minutes"_s).toInt() < 0;
@@ -596,8 +669,7 @@ QVariantList CalendarModel::dayItems(const QString &date) const
     if (!on.isValid() || !m_index)
         return out;
     const QDate today = currentDay();
-    const QList<CalendarItem> items = calendarItems(*m_index, on, on);
-    for (const CalendarItem &item : items) {
+    for (const auto &[item, reminder] : mergeReminders(calendarItems(*m_index, on, on))) {
         if (item.kind == CalendarItem::Journal) {
             out.prepend(QVariantMap{
                     {u"key"_s, QString(u"journal:"_s + item.path)},
@@ -613,7 +685,7 @@ QVariantList CalendarModel::dayItems(const QString &date) const
             });
             continue;
         }
-        out.append(itemMap(item, today));
+        out.append(itemMap(item, today, reminder ? &*reminder : nullptr));
     }
     if (m_events) {
         for (const ExternalEvent &e : m_events->eventsBetween(on, on))
@@ -645,10 +717,10 @@ QVariantList CalendarModel::upcomingEntries(const QString &date, int limit) cons
     const QDate from = on.addDays(1);
     const QDate to = on.addDays(62);
     const QDate today = currentDay();
-    for (const CalendarItem &item : calendarItems(*m_index, from, to)) {
+    for (const auto &[item, reminder] : mergeReminders(calendarItems(*m_index, from, to))) {
         if (item.kind == CalendarItem::Journal || item.kind == CalendarItem::Done)
             continue;
-        QVariantMap map = itemMap(item, today);
+        QVariantMap map = itemMap(item, today, reminder ? &*reminder : nullptr);
         if (!map.value(u"closed"_s).toBool())
             out.append(map);
     }
@@ -970,7 +1042,7 @@ bool CalendarModel::unaffectedByIndexChanges()
     return true;
 }
 
-QVariantMap CalendarModel::itemMap(const CalendarItem &item, QDate today) const
+QVariantMap CalendarModel::itemMap(const CalendarItem &item, QDate today, const CalendarItem *reminder) const
 {
     const bool isTask = item.kind != CalendarItem::Reminder || item.status.has_value();
     const bool closed = item.status && isClosed(*item.status);
@@ -986,14 +1058,16 @@ QVariantMap CalendarModel::itemMap(const CalendarItem &item, QDate today) const
     case CalendarItem::Reminder: variant = closed ? u"done"_s : item.alarm ? u"alarm"_s : u"reminder"_s; break;
     case CalendarItem::Done: variant = u"done"_s; break;
     }
-    const QString time = clockTime(item.time);
+    // A task's date carrying its reminder: at the reminder's time unless the date has its own.
+    const std::optional<QTime> at = item.time ? item.time : reminder ? reminder->time : std::nullopt;
+    const QString time = clockTime(at);
     return QVariantMap{
             {u"key"_s, u"%1:%2:%3:%4"_s.arg(kindName(item.kind), item.path, QString::number(item.line), time)},
             {u"kind"_s, kindName(item.kind)},
             {u"variant"_s, variant},
             {u"icon"_s, iconFor(variant, item.kind)},
             {u"time"_s, time},
-            {u"minutes"_s, item.time ? item.time->hour() * 60 + item.time->minute() : -1},
+            {u"minutes"_s, at ? at->hour() * 60 + at->minute() : -1},
             {u"title"_s, plainText(item.title)},
             {u"path"_s, item.path},
             {u"line"_s, item.line},
@@ -1004,7 +1078,9 @@ QVariantMap CalendarModel::itemMap(const CalendarItem &item, QDate today) const
             {u"closed"_s, closed},
             {u"overdue"_s, overdue},
             {u"recurring"_s, item.recurring},
-            {u"alarm"_s, item.alarm},
+            {u"alarm"_s, reminder ? reminder->alarm : item.alarm},
+            {u"withReminder"_s, reminder != nullptr},
+            {u"reminderSpec"_s, reminder && reminder->written ? reminder->written->toString() : QString()},
             {u"date"_s, isoDate(item.date)},
             // The token as written (its menu), and whether this is another date of its series.
             {u"spec"_s, item.written ? item.written->toString() : QString()},
@@ -1017,7 +1093,7 @@ QVariantMap CalendarModel::itemMap(const CalendarItem &item, QDate today) const
             {u"endTime"_s, QString()},
             {u"endMinutes"_s, -1},
             {u"eventKey"_s, QString()},
-            {u"allDay"_s, !item.time.has_value()},
+            {u"allDay"_s, !at.has_value()},
             {u"multiDay"_s, false},
             {u"continued"_s, false},
             {u"readOnly"_s, false},
@@ -1047,8 +1123,7 @@ void CalendarModel::rebuild(bool forceReset)
     if (m_index) {
         if (!m_calendar)
             m_calendar = std::make_shared<CalendarCache>();
-        const QList<CalendarItem> items = m_calendar->items(*m_index, from, to);
-        for (const CalendarItem &item : items) {
+        for (const auto &[item, reminder] : mergeReminders(m_calendar->items(*m_index, from, to))) {
             notes.insert(item.path);
             Day &day = byDate[item.date];
             day.date = item.date;
@@ -1059,19 +1134,25 @@ void CalendarModel::rebuild(bool forceReset)
                     day.kinds.append(u"journal"_s);
                 continue;
             }
-            const QVariantMap map = itemMap(item, today);
+            const QVariantMap map = itemMap(item, today, reminder ? &*reminder : nullptr);
             day.items.append(map);
             ++itemCount;
-            if (item.time) {
+            if (const int minutes = map.value(u"minutes"_s).toInt(); minutes >= 0) {
                 ++day.timed;
-                firstHour = std::min(firstHour, item.time->hour());
-                lastHour = std::max(lastHour, item.time->hour());
+                firstHour = std::min(firstHour, minutes / 60);
+                lastHour = std::max(lastHour, minutes / 60);
             }
             QString mark = map.value(u"variant"_s).toString();
             if (mark == u"neutral")
                 mark = u"scheduled"_s;
             if (!day.kinds.contains(mark))
                 day.kinds.append(mark);
+            // A merged reminder keeps its mark (a narrow cell's bell).
+            if (reminder && mark != u"done") {
+                const QString bell = reminder->alarm ? u"alarm"_s : u"reminder"_s;
+                if (!day.kinds.contains(bell))
+                    day.kinds.append(bell);
+            }
         }
     }
 

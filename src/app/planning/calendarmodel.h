@@ -31,8 +31,10 @@
 // priority (the task's: "high" …, "" = none), and for events of other calendars (`events`, kind
 // "event", variant "event"): color ("#rrggbb"), calendarName, location, endTime ("HH:mm" of its last
 // day, "" none), eventKey (WorkspaceCalendars::eventDetails()), allDay, multiDay, continued (a day
-// after its first), readOnly — "" / false in the other entries }. Within a day timed entries come
-// first by time, then all-day ones.
+// after its first), readOnly — "" / false in the other entries }, and withReminder (a task's date
+// that carries the task's reminder of the same day: one entry, not two — its time, unless the
+// date has one of its own, is the reminder's; `alarm` is the reminder's; reminderSpec its token;
+// CalendarModel.cpp's mergeReminders()). Within a day timed entries come first by time, then all-day ones.
 //
 // The model watches the index (debounced by refreshDelay ms; refresh() rebuilds at once).
 // `today` "" follows the system clock (re-evaluated at midnight). `weekStart` 0 takes the
@@ -351,7 +353,8 @@ private:
     /// rebuild(forceReset), or once when the QML component is complete.
     void requestRebuild(bool forceReset);
     void rebuild(bool forceReset);
-    QVariantMap itemMap(const CalendarItem &item, QDate today) const;
+    /// The entry map of `item`; `reminder`: the task's reminder of the same day it carries.
+    QVariantMap itemMap(const CalendarItem &item, QDate today, const CalendarItem *reminder = nullptr) const;
     QVariantMap eventMap(const ExternalEvent &event, QDate today) const;
     void scheduleMidnight();
 

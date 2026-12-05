@@ -8,7 +8,9 @@ import Brulion
 // alarm clock, not a solid amber pill; open entries first, so "+N more" hides finished ones; a
 // done entry is muted with a check, not struck out — as in Tasks —, a cancelled one struck out
 // with an x; under 150-px cells the title alone, so the title has the pill's room: the time stays
-// in the pill's accessible name, its tooltip — also for an elided title — and the day panel).
+// in the pill's accessible name, its tooltip — on hover, every pill — and the day panel). A task's
+// date carrying its reminder of the day is one pill with the reminder's bell (CalendarModel's
+// withReminder).
 // Every pill is 12-px text (textSm) with the same ellipsis; a long title wraps onto a second line
 // whenever the cell holds the day's pills so — all of them, or two and "+N more" (UX benchmark
 // round 4: one-line pills were "cut after 8 to 12 characters"; round 5: a day of three or four
@@ -389,6 +391,10 @@ FocusScope {
                                     readonly property string time: AppController.routeText(entry, "time")
                                     readonly property bool closed: AppController.routeFlag(entry, "closed")
                                     readonly property bool recurring: AppController.routeFlag(entry, "recurring")
+                                    // A task's date carrying its reminder of the day: one pill
+                                    // with the reminder's bell (alarm clock), not two.
+                                    readonly property bool withReminder: AppController.routeFlag(entry, "withReminder")
+                                    readonly property bool alarm: AppController.routeFlag(entry, "alarm")
                                     // An alarm in the reminder's tint: its alarm clock tells it apart (a
                                     // solid amber pill was the loudest thing on the month).
                                     readonly property string tint: variant === "alarm" ? "reminder" : variant
@@ -423,9 +429,10 @@ FocusScope {
                                         spacing: 3
                                         BIcon {
                                             y: Math.round(parent.height / 2) - Math.round(height / 2)
-                                            visible: pill.closed || pill.variant === "alarm" || pill.recurring
+                                            visible: pill.closed || pill.variant === "alarm" || pill.withReminder || pill.recurring
                                             name: pill.closed ? (pill.status === "cancelled" ? "x" : "check")
-                                                : pill.variant === "alarm" ? "alarm-clock" : "repeat"
+                                                : pill.variant === "alarm" || (pill.withReminder && pill.alarm) ? "alarm-clock"
+                                                : pill.withReminder ? "bell" : "repeat"
                                             size: 10
                                             color: pill.fgColor
                                         }
@@ -448,14 +455,14 @@ FocusScope {
                                             lineHeight: Math.ceil(Theme.textSm * 1.25)
                                         }
                                     }
-                                    // What the pill leaves out — its time, the end of its title —
-                                    // when the mouse rests on it (created then).
+                                    // Its time, full title and state when the mouse rests on it
+                                    // (created then) — on every pill, not only a cut one.
                                     HoverHandler {
                                         id: pillHover
                                         enabled: !Theme.touchUi
                                     }
                                     Loader {
-                                        active: pillHover.hovered && (pillText.truncated || (pill.time !== "" && !root.pillTimes))
+                                        active: pillHover.hovered
                                         sourceComponent: BToolTip {
                                             parent: pill
                                             text: root.entryName(pill.closed, pill.status, pill.title, pill.time)
