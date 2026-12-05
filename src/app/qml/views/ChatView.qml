@@ -1348,8 +1348,16 @@ FocusScope {
                 return
             }
             if (!root.messagesAtrament)
-                list.positionViewAtEnd() // (drawn by Atrament: its list keeps to its end itself)
+                root.listToEnd() // (drawn by Atrament: its list keeps to its end itself)
         }
+    }
+    /// The list at its very end — its bottom margin too (positionViewAtEnd stops at the last row's
+    /// end, `atYEnd` then false: the list did not count as followed).
+    function listToEnd(): void {
+        list.positionViewAtEnd()
+        const end = list.originY + list.contentHeight + list.bottomMargin - list.height
+        if (end > list.contentY)
+            list.contentY = end
     }
     // "Working for 12 s": the running turn's time, asked once a second while it is shown.
     Timer {
@@ -1477,6 +1485,8 @@ FocusScope {
         budget: root.chats.historyBudget
         // (A thread's answers: code spans naming its files link to them.)
         filesFolder: root.codeThread ? root.filesFolder : ""
+        // (Agenci: an answer is plain reading text across the column — its tables too.)
+        wideTables: root.t3Look
         palette: ({
             link: Theme.link, unresolved: Theme.linkMissing, muted: Theme.fgMuted,
             codeBackground: Theme.bgSunken, highlightBackground: Theme.mark,
@@ -2143,18 +2153,32 @@ FocusScope {
                     model: root.messagesAtrament ? null : messages
                     // (Agenci: the turns apart — a user's message, the answer under it.)
                     spacing: root.t3Look ? Theme.space5 : Theme.space2
-                    topMargin: root.t3Look ? Theme.space5 : Theme.space3
+                    // (Agenci: a short thread sits at the foot, next to the composer and the approval
+                    // card on it — a chat's way; UX benchmark round 5: at the top a large empty gap
+                    // parted the plan's waiting step from the card that answers it.)
+                    topMargin: root.t3Look ? Math.max(Theme.space5, list.height - list.contentHeight - list.bottomMargin)
+                                           : Theme.space3
                     bottomMargin: Theme.space3
                     // (Agenci: one centred column, as wide as the composer under it.)
                     leftMargin: root.t3Look ? Math.max(Theme.narrow ? Theme.space3 : Theme.space5, Math.floor((list.width - root.columnWidth) / 2))
                                             : Theme.narrow ? Theme.space3 : Theme.space5
                     rightMargin: list.leftMargin
+                    // (A wider margin leaves the content where it was — Flickable keeps contentX in
+                    // bounds only when it narrows: made wide from a narrow start the column sat off
+                    // centre, left of the composer under it.)
+                    onLeftMarginChanged: if (list.contentX !== -list.leftMargin) list.contentX = -list.leftMargin
                     TouchFlick.enabled: true
                     boundsBehavior: Flickable.StopAtBounds
                     BRowScrollBar { list: list }
                     Accessible.role: Accessible.List
                     Accessible.name: root.title
-                    onHeightChanged: if (list.atYEnd) toEnd.restart()
+                    // (Shorter — the terminal opened under it, a card on the composer —: still at its
+                    // end while it followed it; atYEnd is already false then. UX benchmark round 5:
+                    // the terminal pushed the answer out of view.)
+                    onHeightChanged: if (root.following || list.atYEnd) toEnd.restart()
+                    // (Its rows laid out later than its first move to the end — their text's height
+                    // known once wrapped —: still at the end while it follows.)
+                    onContentHeightChanged: if (root.following && !list.moving && root.seekLine < 0) toEnd.restart()
                     onMovementEnded: root.following = list.atYEnd
 
                     delegate: Item {
@@ -2623,6 +2647,7 @@ FocusScope {
                                 // (No spinner's frames while the words come: they show it, and the
                                 // model on the device needs the processor.)
                                 animate: !live.writing
+                                writing: live.writing
                                 tools: root.busyHere && !root.queuedHere ? root.turn.tools : root.noVars
                                 plan: root.busyHere && !root.queuedHere ? root.turn.plan : root.noVars
                                 waiting: root.asking
@@ -3829,8 +3854,9 @@ FocusScope {
                                                          // (No Ctrl+Enter on a touch screen: not named there.)
                                                          // (UX benchmark round 3: "Write on: … (Ctrl+Enter: now)" read
                                                          // as cryptic — what happens to the message, in words.)
-                                                         : root.busyHere && Theme.touchUi ? qsTr("Your next message: sent when the agent finishes")
-                                                         : root.busyHere ? qsTr("Your next message: sent when the agent finishes (Ctrl+Enter sends it now)")
+                                                         // (Round 5: "long and low-contrast" under the approval
+                                                         // card — short, the key beside it: chatSteerHint.)
+                                                         : root.busyHere ? qsTr("Your next message…")
                                                          // (Round 4: "Ask, or ask to do…" read as a typo.)
                                                          : qsTr("Ask anything, or describe a task…")
                                         accessibleName: qsTr("Message to the AI")
@@ -3875,6 +3901,23 @@ FocusScope {
                                                 root.insertMention(AppController.routeText(mentionList.pages[0], "title"))
                                             }
                                         }
+                                    }
+                                }
+                                // A turn runs and nothing is written yet: the key that sends a message
+                                // now, as a key cap at the line's end (the placeholder says it waits).
+                                RowLayout {
+                                    objectName: "chatSteerHint"
+                                    visible: root.busyHere && !root.queuedHere && !Theme.touchUi && !root.dictationBusy
+                                             && input.length === 0 && input.preeditText === ""
+                                    x: parent.width - width - input.rightPadding - 1
+                                    y: 1 + input.topPadding + Math.round((input.cursorRectangle.height - height) / 2)
+                                    spacing: Theme.space1
+                                    BKbd {
+                                        sequence: "Ctrl+Enter"
+                                    }
+                                    BText {
+                                        text: qsTr("sends it now")
+                                        variant: "caption"
                                     }
                                 }
                             }
@@ -4012,9 +4055,10 @@ FocusScope {
                                                 BText {
                                                     objectName: "chatModelButtonText"
                                                     text: modelButton.text
-                                                    // (In ink at Label size — UX benchmark round 4: "the
-                                                    // model/mode chips are small, low-contrast".)
-                                                    font.pixelSize: Theme.textSm
+                                                    // (In ink at the controls' size — UX benchmark round 4: "the
+                                                    // model/mode chips are small, low-contrast"; round 5, at
+                                                    // Label size still "small and grey": a button's size.)
+                                                    font.pixelSize: Theme.textControl
                                                     font.weight: Theme.weightMedium
                                                     color: Theme.fg
                                                 }
@@ -4064,7 +4108,7 @@ FocusScope {
                                                 BText {
                                                     objectName: "chatComposerApprovalsText"
                                                     text: footApprovals.text
-                                                    font.pixelSize: Theme.textSm
+                                                    font.pixelSize: Theme.textControl
                                                     font.weight: Theme.weightMedium
                                                     color: Theme.fg
                                                 }

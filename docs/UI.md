@@ -283,7 +283,8 @@ components — no Material/Fusion look, so all targets look identical.
     page “…”", and last "Search the notes for “…”" (the search view with the query); a query starting
     with ">" turns to the command palette with the rest typed), the AI assistant's ✨ (while it is
     on: "Extensions" → "AI" below), Reading mode (the eye, on pages and
-    the journal: "Reading mode" below), side panel toggle
+    the journal: "Reading mode" below), side panel toggle (beside a view's own bar in the title's
+    place — Agenci's thread — the search field is an icon, `topBarSearchButton`)
     and **More** (⋯; ⋮ on phones). More: a row of the page's actions as icons with short
     names (Favorite — the star tinted when the page is one —, Rename, Move, History; a daily
     note has no Rename nor Move); **Mode**, a segmented switch Document | Outline | Source
@@ -1690,12 +1691,18 @@ fill, were too faint, UX benchmark rounds 2 and 3); "⋯"
   the terminal's and the changes' toggles (`codeTerminalToggle`, `codeChangesToggle` Ctrl+D; kept in
   `code/terminalOpen`, `code/changesOpen`) — in Agenci on a wide window (`labelledToggles`) the two
   toggles are **labelled** (CodeView's `BarToggle`: "Changes" with the uncommitted files' count
-  `codeBarToggleCount`, "Terminal"; the tooltip with the key) and "Open in…" moves into the thread's
-  "⋯" (UX benchmark round 4: eight unlabelled icons competed with the breadcrumb). The right panel **waits for a change** (`changesShown`:
+  `codeBarToggleCount`, "Terminal"; the tooltip with the key; on: `codeBarToggleFill` the accent's
+  tint with a coral edge, ≥ 3:1 — round 5) and "Open in…" moves into the thread's "⋯" (UX benchmark
+  round 4: eight unlabelled icons competed with the breadcrumb). The thread's name
+  (`CodeThreadTitle`) takes the bar's room left, its whole text in the tooltip (`codeThreadTitleTip`)
+  when cut (`cut`); beside a view's own bar (`ShellTopBar.viewBar`) the top bar's search field is the
+  icon `topBarSearchButton` (the same switcher and key — round 5: "the thread title is cut"). The right panel **waits for a change** (`changesShown`:
   `changesOpen` and something to show or asked for; UX benchmark round 2 — an empty panel took a third
   of a new thread's width): while the folder has no change and the thread's latest turn changed
   nothing (a new thread, a question) it stays closed, and the first change — the agent's edit, seen
-  by the poll while the turn runs — opens it by itself; the toggle (Ctrl+D) or a tab asked for shows
+  by the poll while the turn runs — opens it by itself **once the turn ended** (`turnHolds`: the
+  thread's turn runs; UX benchmark round 5, the diff beside the stream made "three columns of small
+  text"), the toggle counting the files meanwhile; the toggle (Ctrl+D) or a tab asked for shows
   it anyway (`changesAsked`), and once shown it stays while the threads are switched (a new thread
   starts calm again). Closed, the toggle carries the number of changed files (`codeChangesBadge`). **The branch picker** (`CodeBranchPicker`,
   `codeBranchPicker`, a BPalette; Ctrl+Shift+G): the folder's branches with their badges in the rows'
@@ -1774,7 +1781,7 @@ fill, were too faint, UX benchmark rounds 2 and 3); "⋯"
   10 %), the agent's as reading text without one, flush with the column, as is the answer being
   written and its work log — set in Inter at 15 px (`ChatView.readingFont` / `readingSize`; the AI
   chat elsewhere keeps Literata): a heading `#`/`##` a step larger with room above it, a list's
-  marker hanging left of its lines, a table with no box, a rule under its header row and between its rows (rows of one 1-px cell: QTextDocument draws no cell's own border), each block of
+  marker hanging left of its lines, a table with no box, a rule under its header row and between its rows (rows of one 1-px cell: QTextDocument draws no cell's own border), across the column with taller rows (`ChatMessageModel.wideTables`: `width="100%"`, 11-px cell padding; UX benchmark round 5, "cramped" at its cells' width), each block of
   code a code block (`chatSegmentCode`, ChatSegment's "code" part: Layer 2, its language and
   **Copy** `chatSegmentCodeCopy`, the text in mono, selectable, in the syntax colours of its fence's
   language — `CodeHighlighter`, below —, a diff's added and removed lines tinted across the block
@@ -1782,10 +1789,16 @@ fill, were too faint, UX benchmark rounds 2 and 3); "⋯"
   a fade at the right edge `chatSegmentCodeFade` while a line goes on past it — on the phone too:
   wrapped code loses its indentation and a diff its columns), a code span
   naming a file of the thread's folder a link to it (`pantry/units.py`, `src/main.cpp:12`:
-  `ChatMessageModel.filesFolder`, opened in the file viewer). The turns stand 20 px apart; a
+  `ChatMessageModel.filesFolder`, opened in the file viewer). A short thread sits at the **foot** of
+  its list (`chatMessages`' `topMargin` takes the room the rows leave), next to the composer and the
+  approval card on it (UX benchmark round 5: a large empty gap parted the plan's waiting step from
+  the card); the list keeps to its end when it gets shorter while it followed it (`following`: the
+  terminal opening under it — round 5, "the answer scrolls up out of view"). The turns stand 20 px apart; a
   message's time is in meta and shows while the pointer is over it (always on touch). In the field
   **Esc** stops the answer (as Stop, "Stop (Esc)"), Up brings back the questions asked before, Enter
-  sends and Shift+Enter is a new line. The composer is a card (`chatComposer`: Layer 2, `radiusLg`, a 1-px
+  sends and Shift+Enter is a new line. While a turn runs the field says "Your next message…" (it is
+  queued) and, at its line's end, Ctrl+Enter as a key cap with "sends it now" (`chatSteerHint`; not on
+  touch screens). The composer is a card (`chatComposer`: Layer 2, `radiusLg`, a 1-px
   border, stronger while the field has the focus): the field on top, its foot (`chatComposerFoot`)
   one row that scrolls sideways — who answers and its model (`chatModelButton`: "OpenCode · Kimi K3",
   the model picker below, "AI agents (ACP)" → "The model picker"), the approvals
@@ -2772,7 +2785,7 @@ Codex 2.8 and OpenCode 1.19 (the opt-in test `tst_shell_agents realAgent`,
   (`chatPlanHeader` "Plan: 1 of 3 done", `chatPlanEntry` — `chatPlanMark`, `chatPlanText` at Body size
   in ink: a ring, the step being done in bold with a coral ring, a done one with a green tick, a
   failed one red; the step being done while the turn waits for an answer (`waiting`: ChatView's
-  `asking`) an hourglass in ink muted and `chatPlanWaiting` "waiting for you" — UX benchmark round 4); the calls that ended folded
+  `asking`) an hourglass in ink muted and `chatPlanWaiting` "Waiting for you", a violet status chip at the step's end — UX benchmark rounds 4 and 5); the calls that ended folded
   into the summary line (`WorkspaceChats.endedTools()`), the running call open under it — its title,
   its files, its output's last lines (in every setting but "Hide all"). Its place in line for the
   model on the device stays the status row under it (`chatWorking`, `chatStatus`). Then the plan,

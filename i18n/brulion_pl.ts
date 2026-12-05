@@ -4961,8 +4961,13 @@
         <translation>Pokaż zmianę</translation>
     </message>
     <message>
-        <source>waiting for you</source>
-        <translation>czeka na Ciebie</translation>
+        <location filename="../src/app/qml/views/ChatActivity.qml" line="77"/>
+        <source>Writing the answer…</source>
+        <translation>Pisze odpowiedź…</translation>
+    </message>
+    <message>
+        <source>Waiting for you</source>
+        <translation>Czeka na Ciebie</translation>
     </message>
 </context>
 <context>
@@ -6716,14 +6721,14 @@
         </translation>
     </message>
     <message>
-        <location filename="../src/app/qml/views/ChatView.qml" line="3827"/>
-        <source>Your next message: sent when the agent finishes</source>
-        <translation>Twoja następna wiadomość: pójdzie, gdy agent skończy</translation>
+        <location filename="../src/app/qml/views/ChatView.qml" line="3843"/>
+        <source>Your next message…</source>
+        <translation>Twoja następna wiadomość…</translation>
     </message>
     <message>
-        <location filename="../src/app/qml/views/ChatView.qml" line="3828"/>
-        <source>Your next message: sent when the agent finishes (Ctrl+Enter sends it now)</source>
-        <translation>Twoja następna wiadomość: pójdzie, gdy agent skończy (Ctrl+Enter wysyła ją od razu)</translation>
+        <location filename="../src/app/qml/views/ChatView.qml" line="3903"/>
+        <source>sends it now</source>
+        <translation>wysyła ją od razu</translation>
     </message>
     <message>
         <source>Ask anything, or describe a task…</source>
@@ -8889,6 +8894,11 @@
         <location filename="../src/app/qml/code/CodeThreadTitle.qml" line="54"/>
         <source>Thread: %1 (double click to rename)</source>
         <translation>Wątek: %1 (kliknij dwukrotnie, by zmienić nazwę)</translation>
+    </message>
+    <message>
+        <location filename="../src/app/qml/code/CodeThreadTitle.qml" line="69"/>
+        <source>%1 — double click to rename</source>
+        <translation>%1 — kliknij dwukrotnie, by zmienić nazwę</translation>
     </message>
     <message>
         <location filename="../src/app/qml/code/CodeThreadTitle.qml" line="66"/>

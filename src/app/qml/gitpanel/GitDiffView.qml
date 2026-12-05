@@ -587,7 +587,8 @@ FocusScope {
                     textFormat: Text.PlainText
                     text: skip.text
                     font.family: Theme.fontUi
-                    font.pixelSize: Theme.textSm
+                    // (Meta a step over Label size — UX benchmark round 5: "'3 unchanged lines' tiny".)
+                    font.pixelSize: Theme.textMargin
                     color: skip.hovered ? Theme.fg : Theme.fgMuted
                 }
             }

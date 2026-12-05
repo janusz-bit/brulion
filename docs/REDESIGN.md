@@ -309,6 +309,27 @@ mode" → "Notes in Agenci".)
   model's **thoughts** upright in `fgMuted`; the composer's foot (the approvals, the options) at
   12 px; the terminal's tab tools 34-px buttons with tooltips and their keys; the rail's Agents with
   its key (Ctrl+Shift+L) in its tooltip.
+* **The agent's thread after UX round 5** (2026-12-05, docs/UX-BENCHMARK.md "Round 5" gaps 1, 2, 4
+  (Agenci), 5 and 6, stream F1; `agent-stream` aesthetics was the one cell lost to T3 Code, "busy,
+  with a large empty gap above the approval card"): a **short thread sits at the foot** of its list,
+  next to the composer and the approval card on it (a chat's way — Discord's, FluffyChat's; at the
+  top the plan's waiting step and the card that answers it were a screen apart); the list **stays at
+  its end** when it gets shorter (the terminal opened under it, a card on the composer). A change
+  made **while a turn runs no longer opens the Changes panel** beside the stream — it opens when the
+  turn ends, the toggle counting the files meanwhile; a panel already shown stays (changed from
+  round 2's "opens by itself with the first change": the judges read the stream, its plan and the
+  diff as "three columns of small text"). An answer's **table spans the column** (T3 Code's; "the
+  answer's table is cramped") with taller rows, and the plan's step behind
+  an approval ends in a violet "Waiting for you" chip (both from the user's design-taste mock of
+  this screen). The **thread bar**: the top bar's search field is an icon there (the
+  same key, Ctrl+O), so the thread's name takes the room — no 420-px cap, the whole name in its
+  tooltip when cut; the toggles' on state the selected thread's marks (the accent's tint and a coral
+  edge, ≥ 3:1 — the open Terminal was a 1.18:1 pill). **Sizes**: the composer's foot (model,
+  approvals) at the controls' size (14 px), the turn's meta ("Working for…", the plan's count,
+  "Worked for…", "waiting for you"), the Changes panel's "no remote", the turn's date and the diff's
+  "N unchanged lines" a step over Label size (`textMargin`, 13 px) — at 12 px the judges still found
+  them "small grey". The busy field's placeholder short ("Your next message…") with the key that
+  sends it now as a key cap at the line's end ("Ctrl+Enter sends it now").
 * **Code mode** is a project's threads inside Agenci: the notes stay, the rail folds into the thread
   list's header while the list shows (above; P1 Code mode swapping the rail). A Code thread adds the branch / worktree chip, the **Changes** panel in the
   inspector's place (files with +/−, the diff, "Zatwierdź" the one primary button — coral, never
