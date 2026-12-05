@@ -33,6 +33,13 @@
 //! * Where the C++'s `Value::map` / `Value::list` throws past Dataview's value limits out of the
 //!   view (a base whose formulas together are too large; an uncaught exception), the value is
 //!   null here.
+//!
+//! ## Kept from the C++ (docs/RUST.md "Found while porting `views`")
+//!
+//! * Where a base expects a list (`order`, `sort`, `groupOrder`, `views`), a YAML string reads as
+//!   its characters, as Qt 6's `QVariant::toList()` iterates a `QString`: `order: abc` is the
+//!   columns "a", "b", "c".
+//! * A base's `type: calendar` view has no month: its rows have no days.
 #![forbid(unsafe_code)]
 
 pub mod bases;
