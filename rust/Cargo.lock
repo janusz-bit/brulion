@@ -1226,6 +1226,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "brulion-views"
+version = "0.36.8"
+dependencies = [
+ "brulion-dataview",
+ "brulion-dates",
+ "brulion-index",
+ "brulion-markdown",
+ "brulion-qt",
+ "brulion-text",
+ "brulion-util",
+ "flate2",
+ "jiff",
+ "proptest",
+ "regex",
+]
+
+[[package]]
 name = "brulion-vim"
 version = "0.36.8"
 dependencies = [
