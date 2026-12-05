@@ -10,6 +10,7 @@
 //! | [`errors`] | `errors.h` | [`WebDavError`], [`SyncError`] and their codes' names |
 //! | [`url`] | `url.h` | [`encode_path`], [`decode_segment`], [`nextcloud_dav_url`], [`url_pathname`], [`href_pathname`], [`relative_to`], [`join_url`], [`normalize_etag`], [`basic_auth`] |
 //! | [`davxml`] | `davxml.h` | [`parse_multistatus`] (on `brulion-qxml`), [`write_multistatus`], [`propfind_body`], [`parse_http_date`], [`http_date`], [`parse_status_line`] |
+//! | [`synchistory`] | `synchistory.h` | [`SyncRunRecord`] (its JSON byte for byte), [`SyncHistory`], [`SyncOutcome`], [`outcome_of`], [`needs_user`] |
 //! | [`synctypes`] | `synctypes.h` | [`RemoteEntry`], [`SyncFileState`] (its JSON), [`SyncReport`], actions, triggers, phases |
 //!
 //! # Differences from the C++
@@ -28,6 +29,7 @@ pub mod davxml;
 pub mod diff;
 pub mod errors;
 pub mod merge;
+pub mod synchistory;
 pub mod synctypes;
 pub mod url;
 
@@ -37,5 +39,6 @@ pub use davxml::*;
 pub use diff::*;
 pub use errors::*;
 pub use merge::*;
+pub use synchistory::*;
 pub use synctypes::*;
 pub use url::*;

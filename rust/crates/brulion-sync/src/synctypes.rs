@@ -3,6 +3,7 @@
 
 use std::collections::BTreeMap;
 
+use brulion_qt::IsoDateTime;
 use brulion_qtjson::{Object, Value};
 use brulion_vault::types::VaultPath;
 
@@ -378,9 +379,9 @@ pub struct SyncReport {
     pub skipped: Vec<VaultPath>,
     /// Every change made (files and folders), in completion order.
     pub changes: Vec<SyncChange>,
-    /// ms since the epoch.
-    pub started: i64,
-    pub finished: i64,
+    /// Local wall-clock time (`QDateTime::currentDateTime()`); `None`: not set.
+    pub started: Option<IsoDateTime>,
+    pub finished: Option<IsoDateTime>,
     pub cancelled: bool,
     pub remote_error: WebDavError,
     pub sync_error: SyncError,

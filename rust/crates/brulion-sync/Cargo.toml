@@ -8,6 +8,7 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
+brulion-log.workspace = true
 brulion-qt.workspace = true
 brulion-qurl.workspace = true
 brulion-qxml.workspace = true
