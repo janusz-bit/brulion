@@ -219,6 +219,10 @@ S.outline = (sc) => withApp(sc, {}, async (app, rec) => {
     u.key('Ctrl+.');
     u.key('Escape');
   }
+  // The pointer off the arrow before the shot (not counted): since round 6 the arrow names itself
+  // and its key in a tooltip while the mouse rests on it, which covered the line above (round 6's
+  // first run) — a user moves on after the click.
+  park(app);
   u.shot('collapsed');
 });
 
