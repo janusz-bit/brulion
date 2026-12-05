@@ -3,6 +3,16 @@
 Phase 7's first area (docs/RUST.md): `src/app/editor`'s logic as a UI-free crate. The C++ is the
 specification: port function by function, test by test, keep its bugs (note them), never "improve".
 
+## Status (2026-12-05)
+
+Every stream is merged (`t3/rust-app-editor-2`: editing, selection, Vim on the main line, with the
+integration branch's `brulion-index` and `brulion-canvas`). 513 of the 519 test functions of the 20
+`tst_editor_*` files of this logic are ported with every row; not ported: `linkPartMaps`,
+`malformedLinkPartMaps`, `linkPartRoutes` (they test the shell's `editorhost.h`), `chartData`,
+`chartView` (the model's chart role, with `brulion-chart`'s facade), `aRealTextEdit` (QtQuick's
+`TextEdit`). The summary, the `EditorHost` contract and the wrapper question: docs/RUST.md,
+Phase 7 "The editor's logic". Next: the facade (the C++ `PageController` over this crate).
+
 ## What exists (read these first)
 
 * `src/host.rs` — `EditorHost` (the C++ `EditorHost` + `QueryHost`), `HostEvent` (its signals),
@@ -32,7 +42,9 @@ specification: port function by function, test by test, keep its bugs (note them
   `pump`, `external_write`, `row(r)` = every role, `Spy`, `merge3`) with a `ViewMirror` that
   replays the model's events as `QAbstractItemModelTester` + the C++ `ViewMirror` do:
   `f.stale()` lists what a view shows wrongly; take model events through `f.model_events()`
-  (a `QSignalSpy`), not `page.take_model_events()`. `u8at` converts a C++ row's UTF-16 caret;
+  (a `QSignalSpy`), not `page.take_model_events()`. `u8at` converts a C++ row's UTF-16 caret
+  (`isize`, below 0 kept; `byte_at` the same for `usize`); `Fixture::from_parts` wraps a host and
+  a page made elsewhere;
   `verify_reload`, `indexed_of`, `blocks_of` as in the C++ file.
 
 ## Conventions

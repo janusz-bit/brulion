@@ -270,7 +270,7 @@ fn edits_refused() {
             "cycleSelectionTasks" => f.page.cycle_selection_tasks(),
             "undo" => f.page.undo(),
             "redo" => f.page.redo(),
-            "replaceTextRanges" => assert!(!f.page.replace_text_ranges(&[0..3], "x")),
+            "replaceTextRanges" => assert!(!f.page.replace_text_ranges(std::slice::from_ref(&(0..3)), "x")),
             "setTaskStatusAt" => assert!(!f.page.set_task_status_at(OTHER, other_line, "done")),
             "toggleTaskAt" => assert!(!f.page.toggle_task_at(OTHER, other_line, "todo")),
             "downloadWebPictures" => assert_eq!(f.page.download_web_pictures(""), -1),
