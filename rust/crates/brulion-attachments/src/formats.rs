@@ -178,6 +178,24 @@ pub fn paginate(paragraphs: &[String], target: usize) -> Vec<String> {
     out
 }
 
+fn paginate16(paragraphs: &[Vec<u16>], target: usize) -> Vec<Vec<u16>> {
+    let mut out = Vec::new();
+    let mut page: Vec<u16> = Vec::new();
+    for p in paragraphs {
+        if !page.is_empty() {
+            page.push(u16::from(b'\n'));
+        }
+        page.extend_from_slice(p);
+        if page.len() >= target {
+            out.push(std::mem::take(&mut page));
+        }
+    }
+    if !page.is_empty() {
+        out.push(page);
+    }
+    out
+}
+
 /// The text of the document read from `device` (random access; read from its position for RTF);
 /// `None` when `cancelled` said true (see `documenttext.h`'s `extractDocumentText`).
 ///
@@ -206,7 +224,7 @@ pub fn extract_document_text<D: std::io::Read + std::io::Seek>(
         DocumentFormat::Rtf => {
             let mut data = Vec::new();
             let _ = device.read_to_end(&mut data);
-            let paragraphs = crate::rtf::rtf_paragraphs(&data, limits.max_text_chars, cancelled);
+            let paragraphs = crate::rtf::rtf_paragraphs16(&data, limits.max_text_chars, cancelled);
             if cancelled() {
                 return None;
             }
@@ -214,7 +232,11 @@ pub fn extract_document_text<D: std::io::Read + std::io::Seek>(
                 return Some(result);
             };
             result.status = DocumentStatus::Ok;
-            result.pages = paginate(&paragraphs, limits.part_chars);
+            // (Counted with the lone surrogates a `\uN` can make, as the C++ counts them.)
+            result.pages = paginate16(&paragraphs, limits.part_chars)
+                .iter()
+                .map(|p| crate::rtf::string16(p))
+                .collect();
             result.truncated = truncated;
             Some(result)
         }

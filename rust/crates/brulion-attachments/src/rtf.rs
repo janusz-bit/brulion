@@ -293,6 +293,16 @@ pub fn rtf_paragraphs(
     max_chars: usize,
     cancelled: &mut dyn FnMut() -> bool,
 ) -> Option<(Vec<String>, bool)> {
+    rtf_paragraphs16(rtf, max_chars, cancelled)
+        .map(|(p, t)| (p.iter().map(|p| string16(p)).collect(), t))
+}
+
+/// [`rtf_paragraphs`] in UTF-16 units, lone surrogates kept (pages are counted with them).
+pub(crate) fn rtf_paragraphs16(
+    rtf: &[u8],
+    max_chars: usize,
+    cancelled: &mut dyn FnMut() -> bool,
+) -> Option<(Vec<Vec<u16>>, bool)> {
     if !rtf.starts_with(b"{\\rtf") {
         return None;
     }
@@ -316,5 +326,5 @@ pub fn rtf_paragraphs(
         r.step();
     }
     r.end_paragraph();
-    Some((r.out.iter().map(|p| string16(p)).collect(), r.full))
+    Some((r.out, r.full))
 }
