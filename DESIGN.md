@@ -437,10 +437,18 @@ a heading than below it.
   takes the rail's 56 px. Hiding the list (Ctrl+B, the panel button) brings the rail back, so a
   column of places is always there; leaving Agenci for a view of the notebook brings it back too.
   The **terminal** spans the whole width under the thread and the Changes panel (a terminal under
-  the thread alone squeezed the chat column to a strip, round 3); a **diff** open in the panel
-  widens it (45 % of the room, at least 560 px, the thread keeping 480) and sets its code at 13 px.
-  A turn that changed one file opens that file's diff at once (the list is one click away, "‹").
-  The new-thread draft is a selected row "New thread" under its project while it is on screen.
+  the thread alone squeezed the chat column to a strip, round 3); its height is the one the user
+  dragged (kept), and its bar's maximize toggle gives it the thread's and the panel's room. A
+  **diff** the user opens in the panel widens it (45 % of the room, at least 560 px, the thread
+  keeping 480) and sets its code at 13 px. A turn that changed one file opens that file's diff at
+  once (the list is one click away, "‹") — but at the panel's own width: a diff the turn opened
+  widens only once the user touches it, so an answer streaming beside it keeps ≥ 55 % (round 4:
+  "the chat column is narrow between the sidebar and the diff"). The Changes panel's actions
+  follow a short list or diff — the room left goes under them, not above (round 4, with the
+  terminal open "the Commit/Revert row sits in the middle of the screen"). The new-thread draft is
+  a selected row "New thread" under its project (its own dashed-square mark) while it is on screen,
+  and the main action "New thread in <project>" steps aside meanwhile (round 4: "an action and the
+  draft sit next to each other with the same pencil icon").
 
 ## Elevation & Depth
 
@@ -560,6 +568,23 @@ where it applies selected, error (Crimson text + icon under the field), empty.
   the way a new conversation invites typing (UX benchmark round 2, `agent-start`: T3 Code's calm
   centred start beat a composer low under an empty area beside an empty panel). The thread's
   breadcrumb "project / thread" and its tools are the top bar's title row — one row, the title once.
+  The foot's model button and approvals chip are in ink (`fg`) at Label size with the focus ring
+  (round 4: "small, low-contrast"); Send is the coral circle only with something to send (empty, an
+  outlined Layer 2 circle — its faded coral read as the selected thread's row), Stop the coral
+  circle with a square, a tooltip naming its key (Esc). A pending **approval card** sits on the
+  composer, just above the card (T3 Code's pending approval; round 4: mid-column under the plan it
+  was far from the keys that answer it).
+- **Thread bar** (Agenci, the top bar's title row on a wide window): the breadcrumb, then **two
+  labelled toggles** — "Changes" with the count of uncommitted files as a neutral pill, "Terminal"
+  — (an icon in ink muted and the word at Label size, Medium; on: `bgSelected` fill, ink, 600;
+  the tooltip with its key), the project's scripts when it has some, and "⋯": Open in <editor>
+  (Ctrl+O), Open in…, then the thread's own actions. No other icon there (UX benchmark round 4:
+  "about eight small icon-only controls … compete with the breadcrumb"). Phones keep icon toggles.
+- **Changes panel footer:** the quick action coral only for work waiting on this view — Commit…
+  is secondary while the turn shown changed nothing, with "1 uncommitted file" beside it in ink
+  muted (round 4: "a primary orange Commit… under 'No changes in this turn' sends mixed signals");
+  "Revert this turn…" only when the turn changed something; "Restore before Turn 1…" (ghost, its
+  whole meaning in the tooltip).
 - **Model chooser** (desktop menu, the phone's sheet later): Layer 3 (Layer 4 at night) with Float,
   radius 14; the agents on the left as rows (the browsed one `bgSelected`, a coral dot on the one
   answering), the search field at the top of the models, models by provider under folding headings
@@ -578,7 +603,10 @@ where it applies selected, error (Crimson text + icon under the field), empty.
 - **Progress block** (a running agent turn, above the answer being written): Layer 2, radius 14;
   "Working for 12 s" (Inter 600 at Label size, a calm spinner — a still coral dot while words
   stream) and what it does in ink muted; the plan's count ("Plan: 1 of 3 done") and its steps as a
-  checklist (a ring; in progress: coral ring, ink, 600; done: green tick, ink muted; failed: red);
+  checklist at Body size in ink (round 4: "plan rows small grey text") — a 16-px mark: a faint ring
+  not begun; in progress: coral ring, 600; done: green tick; failed: red; **waiting** behind an
+  approval: an hourglass in ink muted and "waiting for you" after the step (round 4: the coral ring
+  "looks failed rather than pending"); the thought line under it cut at its end, never its start;
   the finished calls as the work-log line, the running call open (mono title, its files as links,
   the last six lines of its output). Once answered it becomes the **work-log line** in the same
   place: no surface, a chevron and "Worked for 17 s · Read 1 file · edited 1 file" in ink muted,
@@ -599,7 +627,11 @@ where it applies selected, error (Crimson text + icon under the field), empty.
   done and read), the title taking every pixel it can — a second line when one would cut it (the row
   grows to 48 px; round 3: "Add tablespoons to th…" though the panel had room) —, and at the end of
   its first line how long ago in label size, ink faint — "teraz", "5 min", "3 godz.", "2 dni",
-  "27 lis" — or the word that needs the user ("Zgoda?", "Plan", "Błąd") in its state's colour; the
+  "27 lis" — or "Błąd" in crimson after a failure; a question waiting is a **status chip** under the
+  title ("Needs approval" / "Plan ready": `agentBg` pill, ink at Label size, Medium; the title then
+  one line, the row 48 px) — not a coral word at the row's end that read as a button beside the
+  card's own "Allow once" (round 4); an unread answer is marked (the coral dot, the title 600), not
+  moved, and a thread whose turn runs stays first — the list holds still while a turn runs; the
   whole title in a tooltip when two lines still cut it. A thread is listed
   once: this device's threads never repeat under "Pracują". (2026-12-04, the UX benchmark's round 1:
   "today 11:28" and a dated duplicate cut the titles to "Explain the con…".)

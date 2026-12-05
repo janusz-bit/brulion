@@ -106,7 +106,7 @@ FocusScope {
     readonly property bool narrow: root.width < 640
     /// A file's diff shows in the Changes panel on a wide window: the panel widens to 45 % of the room
     /// (at least 560 px, the thread keeping 480 — DESIGN.md "Layout" → "Agents").
-    readonly property bool diffWide: root.wide && root.rightTab === "changes" && changes.showDiff
+    readonly property bool diffWide: root.wide && root.rightTab === "changes" && changes.showDiff && !changes.diffAuto
     readonly property real diffPanelWidth: Math.max(420, Math.min(Math.max(560, Math.round(split.width * 0.45)), split.width - 480))
     /// Agenci in the new look: T3 Code's layout (see the header).
     readonly property bool newLook: Theme.newLook
@@ -918,7 +918,9 @@ FocusScope {
             Layout.fillWidth: true
             Layout.fillHeight: true
             orientation: Qt.Vertical
-            handle: BSplitHandle {}
+            // (Its own orientation: a handle left horizontal was 0 px high, the terminal's edge could
+            // hardly be dragged.)
+            handle: BSplitHandle { orientation: Qt.Vertical }
             // (The terminal's height as the user dragged it: kept — UX benchmark round 4.)
             onResizingChanged: {
                 if (!rows.resizing && terminalLoader.visible && !root.terminalMaximized)
@@ -940,7 +942,7 @@ FocusScope {
                     C.SplitView.fillWidth: true
                     C.SplitView.minimumWidth: 320
                     orientation: Qt.Vertical
-                    handle: BSplitHandle {}
+                    handle: BSplitHandle { orientation: Qt.Vertical }
 
                     ChatView {
                         id: chat

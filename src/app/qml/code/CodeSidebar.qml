@@ -389,7 +389,9 @@ Rectangle {
             // (Not while that project's draft is on screen: its selected "New thread" row is the new
             // thread — UX benchmark round 4, j05: "an action and the draft sit next to each other with
             // the same pencil icon".)
-            visible: Theme.newLook && !(sidebar.routeNew && sidebar.newProject === newConversation.projectId)
+            // (Notes' new conversation keeps it: with no project it is Agenci's one way in.)
+            visible: Theme.newLook && !(newConversation.inProject && sidebar.routeNew
+                                        && sidebar.newProject === newConversation.projectId)
             Layout.fillWidth: true
             Layout.leftMargin: Theme.space1
             Layout.rightMargin: Theme.space1

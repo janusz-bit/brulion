@@ -971,7 +971,6 @@ void ChatListModel::rebuild()
         r.worktree = e.worktree;
         r.branch = e.branch;
         r.created = e.created;
-        r.activity = r.modified;
         if (chats) {
             r.question = r.asking ? chats->questionText(e.path).section(u'\n', 0, 0).trimmed() : QString();
             r.unread = chats->isUnread(e.path);
@@ -982,8 +981,7 @@ void ChatListModel::rebuild()
             r.cameBack = r.asking || !r.failure.isEmpty() || (r.unread && !thread)
                                  ? std::max<qint64>(chats->cameBack(e.path), 1)
                                  : 0;
-            if (thread && chats->isRunning(e.path))
-                r.activity = now.toMSecsSinceEpoch();
+            r.activeNow = thread && chats->isRunning(e.path);
         }
         next.append(r);
     }
@@ -1002,7 +1000,9 @@ void ChatListModel::rebuild()
             return a.cameBack > 0;
         if (a.cameBack != b.cameBack)
             return a.cameBack > b.cameBack;
-        return a.activity != b.activity ? a.activity > b.activity : a.path < b.path;
+        if (a.activeNow != b.activeNow)
+            return a.activeNow;
+        return a.modified != b.modified ? a.modified > b.modified : a.path < b.path;
     });
     const qsizetype before = m_rows.size();
     applyRows(m_rows, next, [](const Row &r) { return r.path; }, [](const Row &a, const Row &b) { return a == b; });

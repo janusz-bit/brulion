@@ -410,8 +410,9 @@ private:
         QString settled;
         QString snoozedUntil;
         qint64 created = 0;
-        /// The order's time: `modified`, a Code thread's running turn "now" (rebuild()).
-        qint64 activity = 0;
+        /// A Code thread whose turn runs: its activity is now — before the others of its section
+        /// (rebuild()).
+        bool activeNow = false;
         bool operator==(const Row &) const = default;
     };
     QList<Entry> m_all;

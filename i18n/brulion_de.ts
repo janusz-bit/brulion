@@ -4878,6 +4878,10 @@
         <source>Show the change</source>
         <translation>Änderung einblenden</translation>
     </message>
+    <message>
+        <source>waiting for you</source>
+        <translation>wartet auf dich</translation>
+    </message>
 </context>
 <context>
     <name>ChatAgentLimits</name>
@@ -6619,6 +6623,22 @@
         <location filename="../src/app/qml/views/ChatView.qml" line="3828"/>
         <source>Your next message: sent when the agent finishes (Ctrl+Enter sends it now)</source>
         <translation>Deine nächste Nachricht: gesendet, wenn der Agent fertig ist (Strg+Enter sendet sie sofort)</translation>
+    </message>
+    <message>
+        <source>Ask anything, or describe a task…</source>
+        <translation>Frag etwas oder beschreib eine Aufgabe…</translation>
+    </message>
+    <message>
+        <source>Stop the agent (Esc)</source>
+        <translation>Agent anhalten (Esc)</translation>
+    </message>
+    <message>
+        <source>Send when the agent finishes (Enter; Ctrl+Enter sends it now)</source>
+        <translation>Senden, wenn der Agent fertig ist (Enter; Strg+Enter sendet sofort)</translation>
+    </message>
+    <message>
+        <source>Send (Enter)</source>
+        <translation>Senden (Enter)</translation>
     </message>
 </context>
 <context>
@@ -8735,6 +8755,10 @@
         <source>Regenerate title</source>
         <translation>Titel neu erzeugen</translation>
     </message>
+    <message>
+        <source>Needs approval</source>
+        <translation>Wartet auf Freigabe</translation>
+    </message>
 </context>
 <context>
     <name>CodeThreadTitle</name>
@@ -9078,6 +9102,33 @@
         <location filename="../src/app/qml/code/CodeView.qml" line="1453"/>
         <source>Clone a repository…</source>
         <translation>Repository klonen…</translation>
+    </message>
+    <message>
+        <source>Changes</source>
+        <translation>Änderungen</translation>
+    </message>
+    <message>
+        <source>Terminal</source>
+        <translation>Terminal</translation>
+    </message>
+    <message>
+        <source>Open in %1</source>
+        <translation>In %1 öffnen</translation>
+    </message>
+    <message>
+        <source>Open in…</source>
+        <translation>Öffnen in…</translation>
+    </message>
+    <message>
+        <source>another editor or the file manager</source>
+        <translation>ein anderer Editor oder der Dateimanager</translation>
+    </message>
+    <message numerus="yes">
+        <source>%n uncommitted file(s)</source>
+        <translation>
+            <numerusform>%n nicht committete Datei</numerusform>
+            <numerusform>%n nicht committete Dateien</numerusform>
+        </translation>
     </message>
 </context>
 <context>
@@ -14490,6 +14541,17 @@ Auch print() deiner Erweiterungen erscheint hier.</translation>
         <location filename="../src/app/qml/gitpanel/GitChangesPanel.qml" line="1237"/>
         <source>Put the files back as they were before %1 — its changes and the later turns&apos; go; it asks first</source>
         <translation>Setzt die Dateien auf den Stand vor %1 zurück — ihre Änderungen und die der späteren Runden gehen; vorher wird gefragt</translation>
+    </message>
+    <message numerus="yes">
+        <source>%n uncommitted file(s)</source>
+        <translation>
+            <numerusform>%n nicht committete Datei</numerusform>
+            <numerusform>%n nicht committete Dateien</numerusform>
+        </translation>
+    </message>
+    <message>
+        <source>Restore before %1…</source>
+        <translation>Vor %1 wiederherstellen…</translation>
     </message>
 </context>
 <context>
@@ -34702,6 +34764,14 @@ Klicken zum sofortigen Synchronisieren · Rechtsklick für die Synchronisierungs
         <location filename="../src/app/qml/terminal/TerminalPanel.qml" line="485"/>
         <source>Terminals run on Linux and macOS.</source>
         <translation>Terminals laufen unter Linux und macOS.</translation>
+    </message>
+    <message>
+        <source>Maximize the terminal</source>
+        <translation>Terminal maximieren</translation>
+    </message>
+    <message>
+        <source>Restore the terminal&apos;s size</source>
+        <translation>Größe des Terminals wiederherstellen</translation>
     </message>
 </context>
 <context>

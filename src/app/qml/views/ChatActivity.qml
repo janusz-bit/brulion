@@ -250,8 +250,10 @@ Rectangle {
                 // (The steps at reading size in ink — UX benchmark round 4: "plan rows small grey
                 // text"; done ones keep their green tick, a step not begun its faint ring.)
                 BText {
+                    id: planText
                     objectName: "chatPlanText"
                     Layout.fillWidth: true
+                    Layout.maximumWidth: planText.implicitWidth + 1
                     text: AppController.routeText(step.modelData, "content")
                     textFormat: Text.PlainText
                     variant: "body"
@@ -269,6 +271,10 @@ Rectangle {
                     variant: "muted"
                     font.pixelSize: Theme.textSm
                     topPadding: 1
+                }
+                Item {
+                    Layout.fillWidth: true
+                    Layout.preferredHeight: 1
                 }
             }
         }

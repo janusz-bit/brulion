@@ -1657,7 +1657,10 @@ fill, were too faint, UX benchmark rounds 2 and 3); "⋯"
   (`CodeOpenIn`: `codeOpenEditor` opens the folder in the preferred editor, Ctrl+O; `codeOpenIn` the
   menu `codeOpenInMenu` of the editors, `codeOpenIn_<id>`: the one picked opens it and is remembered),
   the terminal's and the changes' toggles (`codeTerminalToggle`, `codeChangesToggle` Ctrl+D; kept in
-  `code/terminalOpen`, `code/changesOpen`). The right panel **waits for a change** (`changesShown`:
+  `code/terminalOpen`, `code/changesOpen`) — in Agenci on a wide window (`labelledToggles`) the two
+  toggles are **labelled** (CodeView's `BarToggle`: "Changes" with the uncommitted files' count
+  `codeBarToggleCount`, "Terminal"; the tooltip with the key) and "Open in…" moves into the thread's
+  "⋯" (UX benchmark round 4: eight unlabelled icons competed with the breadcrumb). The right panel **waits for a change** (`changesShown`:
   `changesOpen` and something to show or asked for; UX benchmark round 2 — an empty panel took a third
   of a new thread's width): while the folder has no change and the thread's latest turn changed
   nothing (a new thread, a question) it stays closed, and the first change — the agent's edit, seen
@@ -1691,7 +1694,10 @@ fill, were too faint, UX benchmark rounds 2 and 3); "⋯"
   Commits, `GitDiffView` with hunks, find and review comments, the file menu, the quick action, the
   merge / rebase banner; a turn that changed one file shows its diff at once — `openOnlyChange()`,
   not again for a turn whose diff the user closed, `dismissDiff()` —; a diff open widens the panel on
-  a wide window — `CodeView.diffWide`: 45 % of the room, at least 560 px, the thread keeping 480 —,
+  a wide window — `CodeView.diffWide`: 45 % of the room, at least 560 px, the thread keeping 480 —
+  when the user opened it: a diff the turn opened (`diffAuto`) keeps the panel's width until it is
+  touched (round 4: it squeezed a streaming answer) —; the footer's actions follow a short list or
+  diff (`bodyNeed`, `gitFooterRoom` takes the rest),
   its code at 13 px and its box as tall as its rows, `gitDiffBox`). CodeView gives it the thread's `checkpoints` and turns its signals into the
   editor (`openFile`), the composer (`addToChat` → `chat.addToComposer`), the clipboard (`copyText`)
   and the browser (`openUrl`).
@@ -1727,7 +1733,9 @@ fill, were too faint, UX benchmark rounds 2 and 3); "⋯"
   one row where the bar's title and the breadcrumb under it named the thread twice (UX benchmark
   round 2); phones keep the row under the bar (the bar has the title, the row no title) —, the
   thread's own actions in "⋯"
-  (`codeThreadMenuButton` → `codeThreadMenu`: Rename… `codeThreadMenuRename`, Find in the
+  (`codeThreadMenuButton` → `codeThreadMenu`: Open in <editor> `codeThreadMenuOpenEditor` (Ctrl+O),
+  Open in… `codeThreadMenuOpenIn` (CodeOpenIn's menu, `choose()`; a new thread has these two),
+  Rename… `codeThreadMenuRename`, Find in the
   conversation `codeThreadMenuFind`, Ask a side question `codeThreadMenuAside`, Open the conversation
   as a page `codeThreadMenuPage` — ChatView's chips row above the messages is gone there, but for a
   fork's source and a page it is about). The messages and the composer share one centred column
@@ -1918,7 +1926,10 @@ conversation (docs/EXTENSIONS.md "Chat partners"), or an AI agent of the user's 
   (`unread`: an answer written while no chat view showed it — `chatUnread`, an accent dot, its
   name semibold, its time in the accent; a view that shows the conversation reads it) comes to the
   top of its section, the newest that came back first (`WorkspaceChats.cameBack`); a turn that
-  runs leaves the row where it is. Unread is kept in the notebook's device state (LocalStore
+  runs leaves the row where it is. **Code mode's threads** (a project's list): an unread answer is
+  marked, not moved, and a thread whose turn runs comes before the others of its section
+  (`activeNow`) — the order holds while a turn runs (UX benchmark round 4: a thread that finished
+  meanwhile jumped above the running one, and back once read). Unread is kept in the notebook's device state (LocalStore
   `chat/unread`: {path in lower case → when}), never in the page, so it syncs no change; it follows
   a rename and goes with the page.
 * **Search** (`chatSearch`, a `BSearchField` above the list, shown when there are conversations):
@@ -2154,7 +2165,7 @@ conversation (docs/EXTENSIONS.md "Chat partners"), or an AI agent of the user's 
   device …" with that one).
 * **While the AI answers** (the conversation's `ChatTurn`, `Workspace.chats.turn(path)`, runs): the
   answer as the model writes it, as PocketPal shows it — a card like the AI's messages (`chatLive`):
-  first what the model thinks, **collapsed** to one line of its end in small grey italics
+  first what the model thinks, **collapsed** to one line (cut at its end) in small grey italics
   (`chatThoughtsToggle`, `chatThoughts`, `ChatTurn.thoughts`; "Thinking…" while no words came,
   "Thoughts" after) — a tap opens all of them (`chatThoughtsAll`, `ChatTurn.allThoughts`): plain
   text, the model's own words (a model that shows its thinking — the one on the device, a server's
@@ -2233,7 +2244,7 @@ conversation (docs/EXTENSIONS.md "Chat partners"), or an AI agent of the user's 
   when the view closes: its answer is written into the page anyway (`WorkspaceChats`); the top bar's
   ✨ spins while one runs that no chat view shows (`WorkspaceChats.runningShown`).
 * **A change to allow**: the question of this conversation's turn as a card (`chatQuestion`, the
-  accent's border): the first line in bold, the lines after it as plain monospace text on a well
+  accent's border; on the composer, just above its field — UX benchmark round 4 —, not in the list): the first line in bold, the lines after it as plain monospace text on a well
   (`chatQuestionDetails`: they quote notes), its options as buttons (`chatQuestionOption`: Allow
   primary, the second secondary, No ghost; `Workspace.extensions.answerChat(path, option)`). Two
   turns that ask at once never cancel each other: the second waits behind the one shown
@@ -2727,8 +2738,10 @@ Codex 2.8 and OpenCode 1.19 (the opt-in test `tst_shell_agents realAgent`,
   a calm spinner, a still coral dot while the words come) and what it does after it when that is
   not a call's title (`chatWorkingStatus`: the assistant's "Czytam „Dom”…", an agent's "Allowed by
   your approvals: …"); the plan as a checklist that changes as it goes, in every setting
-  (`chatPlanHeader` "Plan: 1 of 3 done", `chatPlanEntry`: a ring, the step being done in bold with a
-  coral ring, a done one muted with a green tick, a failed one red); the calls that ended folded
+  (`chatPlanHeader` "Plan: 1 of 3 done", `chatPlanEntry` — `chatPlanMark`, `chatPlanText` at Body size
+  in ink: a ring, the step being done in bold with a coral ring, a done one with a green tick, a
+  failed one red; the step being done while the turn waits for an answer (`waiting`: ChatView's
+  `asking`) an hourglass in ink muted and `chatPlanWaiting` "waiting for you" — UX benchmark round 4); the calls that ended folded
   into the summary line (`WorkspaceChats.endedTools()`), the running call open under it — its title,
   its files, its output's last lines (in every setting but "Hide all"). Its place in line for the
   model on the device stays the status row under it (`chatWorking`, `chatStatus`). Then the plan,

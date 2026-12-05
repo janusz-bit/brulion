@@ -82,7 +82,7 @@ Item {
     Layout.fillWidth: true
     // A long title takes a second line before it is cut (DESIGN.md "Agent row"; UX benchmark round 3:
     // "Add tablespoons to th…" though the panel had room).
-    Layout.preferredHeight: titleText.lineCount > 1 ? Theme.listItemHeightTwoLine : Theme.listItemHeight
+    Layout.preferredHeight: titleText.lineCount > 1 || thread.needsYou ? Theme.listItemHeightTwoLine : Theme.listItemHeight
     Accessible.role: Accessible.Button
     Accessible.name: thread.title
     Accessible.description: thread.stateText
@@ -178,19 +178,45 @@ Item {
         }
         // The title first, on two lines when one would cut it: the corner keeps to a short age, the
         // whole title on hover when two lines still cut it.
-        BText {
-            id: titleText
-            objectName: "codeThreadTitle"
+        ColumnLayout {
             Layout.fillWidth: true
             Layout.minimumWidth: 0
-            text: thread.title
-            color: thread.archived || thread.settled !== "" || thread.snoozedUntil !== "" ? Theme.fgMuted : Theme.fg
-            font.weight: thread.unread || thread.current ? Theme.weightSemiBold : Theme.weightNormal
-            wrapMode: Text.Wrap
-            maximumLineCount: 2
-            lineHeight: Theme.lineHeightPx(font.pixelSize, Theme.lineHeightTight)
-            elide: Text.ElideRight
-            BToolTip { visible: threadHover.hovered && titleText.truncated; text: thread.title }
+            spacing: 2
+            BText {
+                id: titleText
+                objectName: "codeThreadTitle"
+                Layout.fillWidth: true
+                Layout.minimumWidth: 0
+                text: thread.title
+                color: thread.archived || thread.settled !== "" || thread.snoozedUntil !== "" ? Theme.fgMuted : Theme.fg
+                font.weight: thread.unread || thread.current ? Theme.weightSemiBold : Theme.weightNormal
+                wrapMode: Text.Wrap
+                // (A question waiting: one line, its chip the second.)
+                maximumLineCount: thread.needsYou ? 1 : 2
+                lineHeight: Theme.lineHeightPx(font.pixelSize, Theme.lineHeightTight)
+                elide: Text.ElideRight
+                BToolTip { visible: threadHover.hovered && titleText.truncated; text: thread.title }
+            }
+            // A question waits: a status chip under the title — not a word in coral at the row's end
+            // that read as a button beside the card's own "Allow once" (UX benchmark round 4) —, in the
+            // agents' violet (DESIGN.md "Agent row").
+            Rectangle {
+                objectName: "codeThreadStatusChip"
+                visible: thread.needsYou
+                implicitWidth: statusText.implicitWidth + 2 * Theme.space2
+                implicitHeight: statusText.implicitHeight + 2
+                radius: height / 2
+                color: Theme.agentBg
+                BText {
+                    id: statusText
+                    objectName: "codeThreadStatusText"
+                    anchors.centerIn: parent
+                    text: thread.kind === "plan" ? qsTr("Plan ready") : qsTr("Needs approval")
+                    font.pixelSize: Theme.textSm
+                    font.weight: Theme.weightMedium
+                    color: Theme.fg
+                }
+            }
         }
         BIcon {
             objectName: "codeThreadSettled"
@@ -238,31 +264,12 @@ Item {
         // and short ("5 min") — and "⋯" on hover.
         BText {
             objectName: "codeThreadAge"
-            visible: (!threadHover.hovered || Theme.touchUi) && !thread.needsYou
+            visible: !threadHover.hovered || Theme.touchUi
             text: thread.kind === "failed" ? qsTr("Failed") : thread.ageLabel
             variant: "small"
             color: thread.kind === "failed" ? Theme.dangerText
                    : thread.kind === "unread" ? Theme.accentText
                    : Theme.fgFaint
-        }
-        // A question waits: a status chip, not a word in coral that read as a button beside the card's
-        // own "Allow once" (UX benchmark round 4) — the agents' violet (DESIGN.md "Agent row").
-        Rectangle {
-            objectName: "codeThreadStatusChip"
-            visible: thread.needsYou && (!threadHover.hovered || Theme.touchUi)
-            implicitWidth: statusText.implicitWidth + 2 * Theme.space2
-            implicitHeight: statusText.implicitHeight + 4
-            radius: height / 2
-            color: Theme.agentBg
-            BText {
-                id: statusText
-                objectName: "codeThreadStatusText"
-                anchors.centerIn: parent
-                text: thread.kind === "plan" ? qsTr("Plan ready") : qsTr("Needs approval")
-                font.pixelSize: Theme.textSm
-                font.weight: Theme.weightMedium
-                color: Theme.fg
-            }
         }
         BIconButton {
             id: more

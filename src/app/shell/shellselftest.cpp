@@ -8932,11 +8932,29 @@ void checkChangesPanelOneFile(QQuickWindow *window, const Check &check, const QS
     check(panel != nullptr, qPrintable(u"GitChangesPanel is made (%1)"_s.arg(component.errorString())));
     if (panel) {
         panel->setParentItem(window->contentItem());
-        panel->setVisible(false); // (Not over the window's views: its properties are what is checked.)
+        // (Not over the window's views — out of the window, shown: its layout runs, its geometry is
+        // checked.)
+        panel->setX(-20000);
         panel->setProperty("folder", folder);
         check(waitFor([&] { return panel->property("selectedPath").toString() == u"calc.py"_s; }, 10000),
               qPrintable(u"a turn that changed one file shows its diff at once (shown: “%1”)"_s.arg(
                       panel->property("selectedPath").toString())));
+        // (Opened by the turn, not by the user: CodeView keeps the panel narrow for it — UX benchmark
+        // round 4 —; a short diff: the actions follow it.)
+        check(panel->property("diffAuto").toBool(), "the turn's own diff is marked as opened by the turn");
+        check(waitFor([&] {
+                  const qreal need = panel->property("bodyNeed").toReal();
+                  QQuickItem *body = shownNamed(panel, u"gitBody"_s);
+                  return need > 0 && need < 1e8 && body && body->height() > 0 && body->height() <= need + 1;
+              }),
+              "a short diff: the body as tall as it, the footer's actions right under it");
+        {
+            QQuickItem *primary = shownNamed(panel, u"gitPrimary"_s);
+            check(primary && primary->property("chosen").toString() == u"commit"_s
+                          && primary->property("variant").toString() == u"primary"_s
+                          && !shownNamed(panel, u"gitUncommittedNote"_s),
+                  "a turn with changes: Commit… is the coral action");
+        }
         uidriver::callQml(panel, "dismissDiff");
         check(panel->property("selectedPath").toString().isEmpty(), "back to the list");
         // (A refresh lists the file again: the diff stays closed for this turn.)
@@ -8944,6 +8962,47 @@ void checkChangesPanelOneFile(QQuickWindow *window, const Check &check, const QS
             QMetaObject::invokeMethod(git, "refresh");
         uidriver::settle(800);
         check(panel->property("selectedPath").toString().isEmpty(), "closed by the user, it stays closed for that turn");
+        // A turn that changed nothing — its checkpoint the working tree as it is — while the folder
+        // has an uncommitted file: Commit… secondary with "1 uncommitted file", no Revert this turn…
+        // (UX benchmark round 4: "a primary orange Commit… under 'No changes in this turn'").
+        const QString index = folder + u"/.git/selftest-index"_s;
+        QProcess add;
+        QProcessEnvironment env = QProcessEnvironment::systemEnvironment();
+        env.insert(u"GIT_INDEX_FILE"_s, index);
+        add.setProcessEnvironment(env);
+        add.start(u"git"_s, {u"-C"_s, folder, u"add"_s, u"-A"_s});
+        add.waitForFinished();
+        QProcess tree;
+        tree.setProcessEnvironment(env);
+        tree.start(u"git"_s, {u"-C"_s, folder, u"write-tree"_s});
+        tree.waitForFinished();
+        const QString treeId = QString::fromUtf8(tree.readAllStandardOutput()).trimmed();
+        QProcess commit;
+        commit.start(u"git"_s, {u"-C"_s, folder, u"-c"_s, u"user.name=Selftest"_s, u"-c"_s, u"user.email=s@t"_s,
+                                u"commit-tree"_s, treeId, u"-p"_s, u"HEAD"_s, u"-m"_s, u"turn"_s});
+        commit.waitForFinished();
+        const QString commitId = QString::fromUtf8(commit.readAllStandardOutput()).trimmed();
+        QFile::remove(index);
+        const QString still = u"refs/brulion/checkpoints/selftest-no-change"_s;
+        const bool stillMade = !commitId.isEmpty()
+                          && QProcess::execute(u"git"_s, {u"-C"_s, folder, u"update-ref"_s, still, commitId}) == 0;
+        check(stillMade, "a checkpoint of the working tree as it is");
+        if (stillMade) {
+            panel->setProperty("checkpoint", u"selftest-no-change"_s);
+            check(waitFor([&] { return panel->property("turnUnchanged").toBool(); }, 10000),
+                  "that turn changed nothing");
+            QQuickItem *primary = nullptr;
+            check(waitFor([&] {
+                      primary = shownNamed(panel, u"gitPrimary"_s);
+                      return primary && primary->property("chosen").toString() == u"commit"_s
+                             && primary->property("variant").toString() == u"secondary"_s;
+                  }),
+                  "a turn without changes: Commit… is secondary");
+            QQuickItem *note = shownNamed(panel, u"gitUncommittedNote"_s);
+            check(note && note->property("text").toString().contains(u'1'), "… with the number of uncommitted files beside it");
+            check(!shownNamed(panel, u"gitRevertTurn"_s), "nothing to revert: no Revert this turn…");
+            QProcess::execute(u"git"_s, {u"-C"_s, folder, u"update-ref"_s, u"-d"_s, still});
+        }
     }
     made.reset();
     QProcess::execute(u"git"_s, {u"-C"_s, folder, u"update-ref"_s, u"-d"_s, ref});
@@ -9134,6 +9193,83 @@ void checkQuestionOptions(QQuickWindow *window, const Check &check)
           "a refusal is known in Polish too, an approval is not one");
 }
 
+/// A running turn's plan (ChatActivity; UX benchmark round 4): its steps at reading size in ink, and
+/// the step behind an approval marked waiting — a neutral hourglass and "waiting for you", not the
+/// coral ring that read as failed.
+void checkPlanWaiting(QQuickWindow *window, const Check &check)
+{
+    QQmlComponent component(qmlEngine(window->contentItem()));
+    component.setData("import QtQuick\nimport Brulion\nChatActivity { width: 600; working: true; waiting: true; "
+                      "plan: [{ content: \"Przeczytaj przelicznik\", status: \"completed\" }, "
+                      "{ content: \"Uruchom testy\", status: \"in_progress\" }] }",
+                      QUrl(u"qrc:/selftest/ChatActivityCheck.qml"_s));
+    std::unique_ptr<QObject> made(component.create());
+    auto *card = qobject_cast<QQuickItem *>(made.get());
+    check(card != nullptr, qPrintable(u"ChatActivity is made (%1)"_s.arg(component.errorString())));
+    if (!card)
+        return;
+    card->setParentItem(window->contentItem());
+    card->setX(-20000);
+    QObject *theme = qmlEngine(window->contentItem())->singletonInstance<QObject *>("Brulion", "Theme");
+    const auto all = [&](const QString &name) {
+        QList<QQuickItem *> out;
+        for (QQuickItem *item : uidriver::allItems(card))
+            if (item->objectName() == name && item->isVisible())
+                out.append(item);
+        return out;
+    };
+    QList<QQuickItem *> texts;
+    check(waitFor([&] { return (texts = all(u"chatPlanText"_s)).size() == 2; }), "two steps, two lines");
+    const int base = theme ? theme->property("textBase").toInt() : 0;
+    const QColor fg = theme ? theme->property("fg").value<QColor>() : QColor();
+    bool reading = texts.size() == 2;
+    for (QQuickItem *text : texts)
+        reading = reading && text->property("font").value<QFont>().pixelSize() == base
+                  && text->property("color").value<QColor>() == fg;
+    check(reading, "the plan's steps at reading size, in ink");
+    const QList<QQuickItem *> marks = all(u"chatPlanMark"_s);
+    check(marks.size() == 2 && marks.at(1)->property("name").toString() == u"hourglass"_s
+                  && marks.at(0)->property("name").toString() == u"circle-check"_s,
+          "the step behind the approval: an hourglass, the done one its tick");
+    check(all(u"chatPlanWaiting"_s).size() == 1, "… and “waiting for you” beside it");
+    card->setProperty("waiting", false);
+    check(waitFor([&] { return all(u"chatPlanWaiting"_s).isEmpty(); }) && all(u"chatPlanMark"_s).value(1)
+                  && all(u"chatPlanMark"_s).value(1)->property("name").toString() == u"circle"_s,
+          "answered, the step is in progress again (its ring)");
+}
+
+/// A thread's row while its turn asks for an approval (CodeThreadRow; UX benchmark round 4: the coral
+/// "Approve" read as a button beside the card's own): a status chip "Needs approval" under its title,
+/// the row two lines high.
+void checkThreadStatusChip(QQuickWindow *window, const Check &check)
+{
+    QQmlComponent component(qmlEngine(window->contentItem()));
+    component.setData("import QtQuick\nimport Brulion\nCodeThreadRow { width: 260; path: \"AI/selftest-row.md\"; "
+                      "title: \"Dodaj łyżki stołowe\"; ageLabel: \"teraz\"; running: true; queued: false; asking: true; "
+                      "failure: \"\"; unread: false; archived: false; pinned: false; branch: \"\"; worktree: \"\"; "
+                      "settled: \"\"; snoozedUntil: \"\" }",
+                      QUrl(u"qrc:/selftest/CodeThreadRowCheck.qml"_s));
+    std::unique_ptr<QObject> made(component.create());
+    auto *row = qobject_cast<QQuickItem *>(made.get());
+    check(row != nullptr, qPrintable(u"CodeThreadRow is made (%1)"_s.arg(component.errorString())));
+    if (!row)
+        return;
+    row->setParentItem(window->contentItem());
+    row->setX(-20000);
+    QQuickItem *chip = nullptr;
+    check(waitFor([&] { return (chip = shownNamed(row, u"codeThreadStatusChip"_s)) != nullptr; }),
+          "a question waiting: the row's status chip");
+    QQuickItem *text = shownNamed(row, u"codeThreadStatusText"_s);
+    check(text && text->property("text").toString() == QCoreApplication::translate("CodeThreadRow", "Needs approval"),
+          "the chip says Needs approval");
+    QQuickItem *title = shownNamed(row, u"codeThreadTitle"_s);
+    const QRectF chipRect = chip ? chip->mapRectToItem(row, QRectF(0, 0, chip->width(), chip->height())) : QRectF();
+    const QRectF titleRect = title ? title->mapRectToItem(row, QRectF(0, 0, title->width(), title->height())) : QRectF();
+    check(chip && title && chipRect.top() >= titleRect.bottom() - 0.5, "under the title, not beside it");
+    row->setProperty("asking", false);
+    check(waitFor([&] { return shownNamed(row, u"codeThreadStatusChip"_s) == nullptr; }), "answered, the chip goes");
+}
+
 /// Code mode's frame in the new look (the UX benchmark's round 1, docs/UX-BENCHMARK.md): the thread
 /// and the Changes panel side by side — the composer, the strip under it and the messages end where
 /// the panel begins, also after a conversation about the notes (no panel) was shown first, as the
@@ -9178,6 +9314,18 @@ void checkCodeModeFrame(QQuickWindow *window, AppController *app, const Check &c
         check(!bar.isEmpty() && sceneRect(header).bottom() <= bar.bottom() + 0.5 && named(u"topBarViewBar"_s) != nullptr,
               "the thread's breadcrumb and tools are in the top bar's row");
     }
+    // The bar's toggles with their names, the editor's "Open in" in "⋯" (UX benchmark round 4: "about
+    // eight small icon-only controls … compete with the breadcrumb").
+    {
+        QQuickItem *changesToggle = named(u"codeChangesToggle"_s);
+        QQuickItem *terminalToggle = named(u"codeTerminalToggle"_s);
+        check(changesToggle && changesToggle->property("text").toString() == QCoreApplication::translate("CodeView", "Changes"),
+              "the bar's Changes toggle says Changes");
+        check(terminalToggle && terminalToggle->property("text").toString() == QCoreApplication::translate("CodeView", "Terminal"),
+              "the bar's Terminal toggle says Terminal");
+        check(named(u"codeOpenEditor"_s) == nullptr && named(u"codeThreadMenuButton"_s) != nullptr,
+              "Open in… is in the thread's “⋯”, not an icon of the bar");
+    }
     settle(400);
     check(named(u"codeRightPanel"_s) == nullptr, "a new thread: the Changes panel waits for a change");
     // The new thread in the list: a selected row first in its project (UX benchmark round 3).
@@ -9188,6 +9336,28 @@ void checkCodeModeFrame(QQuickWindow *window, AppController *app, const Check &c
         QQuickItem *title = named(u"codeNewThreadTitle"_s);
         check(title && title->property("text").toString() == QCoreApplication::translate("CodeProjectSection", "New thread"),
               "the row says New thread");
+        // (Not also the main action "New thread in …" right above it — UX benchmark round 4.)
+        check(named(u"codeNewConversation"_s) == nullptr, "while the draft is on screen the main action steps aside");
+    }
+    // The composer's foot in ink at Label size; Send quiet while there is nothing to send (round 4:
+    // "the coral send button blends with the selected sidebar row").
+    if (QObject *theme = qmlEngine(window->contentItem())->singletonInstance<QObject *>("Brulion", "Theme")) {
+        const QColor fg = theme->property("fg").value<QColor>();
+        const int small = theme->property("textSm").toInt();
+        // (Shown with an agent or partners to choose: not every run has one.)
+        if (QQuickItem *model = named(u"chatModelButtonText"_s))
+            check(model->property("color").value<QColor>() == fg && model->property("font").value<QFont>().pixelSize() == small,
+                  "the model's button in ink at Label size");
+        QQuickItem *send = named(u"chatSend"_s);
+        QQuickItem *field = named(u"chatInput"_s);
+        check(send && field && field->property("text").toString().isEmpty() && send->property("variant").toString() == u"secondary"_s,
+              "an empty field: Send is a quiet outlined circle");
+        if (field) {
+            field->setProperty("text", u"Dodaj łyżki"_s);
+            check(waitFor([&] { return send && send->property("variant").toString() == u"primary"_s; }),
+                  "something to send: Send is coral");
+            field->setProperty("text", QString());
+        }
     }
     {
         const QRectF composer = sceneRect(named(u"chatComposer"_s));
@@ -9279,6 +9449,31 @@ void checkCodeModeFrame(QQuickWindow *window, AppController *app, const Check &c
                          term.left(), term.right(), term.top(), chatRect.left(), chatRect.right(), panelRect.left(),
                          panelRect.right(), panelRect.bottom());
         check(spans, "the terminal spans under the thread and the Changes panel");
+        // Its height as dragged is kept (UX benchmark round 4).
+        {
+            const int kept = settings->value(u"code/terminalHeight"_s, 260).toInt();
+            const QPointF from(term.center().x(), term.top() - 1);
+            mouseDrag(window, from, from - QPointF(0, 60), 50);
+            const bool dragged = waitFor([&] { return settings->value(u"code/terminalHeight"_s, 260).toInt() >= kept + 40; });
+            if (!dragged)
+                std::fprintf(stderr, "selftest: the terminal %.0f px high after the drag from y %.0f (was %.0f)\n",
+                             terminal->height(), from.y(), term.height());
+            check(dragged,
+                  qPrintable(u"the terminal's dragged height is kept (%1 → %2)"_s.arg(kept).arg(
+                          settings->value(u"code/terminalHeight"_s, 260).toInt())));
+            settings->setValue(u"code/terminalHeight"_s, kept);
+        }
+        // Maximized it takes the thread's and the panel's room; restored, they are back.
+        if (QQuickItem *maximize = named(u"terminalMaximize"_s)) {
+            QMetaObject::invokeMethod(maximize, "clicked");
+            check(waitFor([&] { return named(u"codeChat"_s) == nullptr && terminal->height() > term.height() * 1.5; }),
+                  "maximized, the terminal takes the thread's room");
+            QMetaObject::invokeMethod(maximize, "clicked");
+            check(waitFor([&] { return named(u"codeChat"_s) != nullptr && named(u"codeRightPanel"_s) != nullptr; }),
+                  "restored, the thread and the panel are back");
+        } else {
+            check(false, "the terminal's bar has a maximize toggle");
+        }
         if (!terminalWas)
             app->requestUiAction(u"terminal:toggle"_s);
         waitFor([&] { return named(u"codeTerminal"_s) == nullptr; });
@@ -9293,10 +9488,18 @@ void checkCodeModeFrame(QQuickWindow *window, AppController *app, const Check &c
               qPrintable(u"a diff widens the Changes panel (%1 → %2 px)"_s.arg(before).arg(panel ? panel->width() : 0)));
         const QRectF chatRect = sceneRect(named(u"codeChat"_s));
         check(chatRect.width() >= 470, "the thread keeps its room beside the widened panel");
+        // A diff the turn opened by itself (openOnlyChange) keeps the panel narrow — the answer
+        // streams beside it (UX benchmark round 4) —; touched, it is the user's and widens.
+        changes->setProperty("diffAuto", true);
+        check(panel && waitFor([&] { return qAbs(panel->width() - before) < 1; }), "the turn's own diff: the panel stays narrow");
+        changes->setProperty("diffAuto", false);
+        check(panel && waitFor([&] { return panel->width() >= before + 100; }), "the user's: it widens");
         QMetaObject::invokeMethod(changes, "closeDiff");
         check(panel && waitFor([&] { return qAbs(panel->width() - before) < 1; }), "closed, the panel narrows again");
     }
     checkQuestionOptions(window, check);
+    checkPlanWaiting(window, check);
+    checkThreadStatusChip(window, check);
     {
         // (No repository around the folder: no footer — nothing to check.)
         QQuickItem *primary = nullptr;
