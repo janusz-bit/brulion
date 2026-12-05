@@ -6,8 +6,9 @@ import Brulion
 
 // CalendarDayPanel — one day of the calendar: its date, the daily note (open / create), the
 // overdue tasks (on today), the day's entries as PlanningItemRows (open ones first; tasks can be
-// ticked off), and "Add task" / "Add reminder" (both written into that day's journal by the view)
-// — the day's actions as one even list of full-width rows under the date. Shown as a side column
+// ticked off) — a day with none says so and lists what comes up next, with dates —, and "Add
+// task" / "Add reminder" (both written into that day's journal by the view) — the day's actions
+// as one even list of full-width rows under the date. Shown as a side column
 // on wide views and inside a bottom sheet on phones.
 //
 //   CalendarDayPanel { calendar: cal; date: cal.anchorDate
@@ -48,6 +49,12 @@ FocusScope {
     /// their order).
     readonly property list<var> orderedItems: date !== "" && calendar.revision >= 0 ? calendar.dayEntries(date) : []
     readonly property list<var> none: []
+    /// Nothing planned on the day: the next open entries after it, with their dates ("Coming up";
+    /// UX benchmark round 6, `tasks`: "'Nothing planned' while items hide behind '+3 more'").
+    readonly property list<var> upcoming: orderedItems.length === 0 && date !== "" && calendar.revision >= 0
+                                          ? calendar.upcomingEntries(date, root.upcomingLimit) : none
+    /// How many "Coming up" lists.
+    property int upcomingLimit: 6
     readonly property string heading: date !== "" ? root.capitalized(DatesHelper.formatLong(date)) : ""
     readonly property string relative: date !== "" ? root.relativeOf(DatesHelper.formatHuman(date)) : ""
 
@@ -210,6 +217,18 @@ FocusScope {
                 title: qsTr("Nothing planned")
                 description: root.journal ? qsTr("This day has a journal entry, but no dates or reminders.")
                                           : qsTr("Tasks and reminders you add here go into this day's journal.")
+            }
+            // ---- Coming up (the day has nothing) --------------------------------------------
+            BSectionHeader {
+                objectName: "dayComingUpHeader"
+                Layout.fillWidth: true
+                Layout.topMargin: Theme.space3
+                visible: root.upcoming.length > 0
+                text: qsTr("Coming up")
+            }
+            Repeater {
+                model: root.upcoming
+                delegate: EntryRow { showDate: true }
             }
             Item { Layout.preferredHeight: root.bottomMargin }
         }

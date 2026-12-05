@@ -11,18 +11,23 @@ import Brulion
 // Inverse colours (ink on paper, paper on ink), small radius, fades in after `delay`. The text is
 // plain text (a cell's value, a file's path, a name: never markup).
 // `below: true` places it under the parent (for controls at the top edge), `beside: true` to its
-// right (a column of buttons at the window's left edge: the sidebar's rail).
+// right (a column of buttons at the window's left edge: the sidebar's rail). `edgeMargin`: how close
+// to the window's edges it may go (the rail's keyboard tooltip, under its icon, keeps to the rail).
 T.ToolTip {
     id: control
 
     property string shortcut
     property bool below: false
     property bool beside: false
+    property real edgeMargin: 6
+    /// The room left and right of its text (the rail's keyboard tooltip: a little less, to stay
+    /// in the rail's column).
+    property int sidePadding: 8
 
     x: !parent ? 0 : beside ? parent.width + 6 : Math.round((parent.width - implicitWidth) / 2)
     y: !parent ? 0 : beside ? Math.round((parent.height - implicitHeight) / 2)
                             : below ? parent.height + 6 : -implicitHeight - 6
-    margins: 6
+    margins: control.edgeMargin
     delay: Theme.touchUi ? 0 : 550
     timeout: Theme.touchUi ? 2500 : -1
 
@@ -32,8 +37,8 @@ T.ToolTip {
                              implicitContentHeight + topPadding + bottomPadding)
     topPadding: 5
     bottomPadding: 5
-    leftPadding: 8
-    rightPadding: 8
+    leftPadding: control.sidePadding
+    rightPadding: control.sidePadding
     closePolicy: T.Popup.CloseOnEscape | T.Popup.CloseOnPressOutsideParent | T.Popup.CloseOnReleaseOutsideParent
 
     font.family: Theme.fontUi

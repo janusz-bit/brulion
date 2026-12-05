@@ -29,6 +29,12 @@ T.Button {
     property bool showToolTip: true
     property bool toolTipBelow: false
     property bool toolTipBeside: false
+    /// How close to the window's edges its tooltip may go (BToolTip.edgeMargin), and the room
+    /// beside its text (BToolTip.sidePadding).
+    property real toolTipEdge: 6
+    property int toolTipPadding: 8
+    /// The tooltip shows the shortcut's key caps after the name.
+    property bool toolTipKeys: true
     property string unavailable: ""
     /// Checked in ink, not the link's colour (see the header).
     property bool checkedInk: false
@@ -135,9 +141,11 @@ T.Button {
         sourceComponent: BToolTip {
             parent: control
             text: control.toolTipText
-            shortcut: control.unavailable === "" ? control.shortcut : ""
+            shortcut: control.unavailable === "" && control.toolTipKeys ? control.shortcut : ""
             below: control.toolTipBelow
             beside: control.toolTipBeside
+            edgeMargin: control.toolTipEdge
+            sidePadding: control.toolTipPadding
             visible: ((control.hovered && !control.down) || control.visualFocus) && !Theme.touchUi || control._touchTip
             onClosed: control._touchTip = false
         }

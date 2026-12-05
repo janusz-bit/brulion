@@ -482,8 +482,8 @@ QVariantMap newLookTokens(bool dark)
 Scrim modalScrim(bool dark, const Surface &s, const TextColors &t)
 {
     if (dark)
-        return {hex(0x080a10), 0.72};
-    return {over(t.fg, 0.22, s.bg), 0.62};
+        return {hex(0x080a10), 0.60};
+    return {over(t.fg, 0.22, s.bg), 0.54};
 }
 
 QVariantMap paletteMap(bool dark, QStringView lightSurface, QStringView darkSurface, QStringView accentName,

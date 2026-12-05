@@ -110,9 +110,11 @@ T.ItemDelegate {
                 active: icon.themePreview !== ""
                 sourceComponent: BThemePreview {
                     objectName: "listItemThemePreview"
-                    width: Theme.iconSize + 6
-                    height: Theme.iconSize - 2
-                    radius: 3
+                    // Wider than the icon's place (UX benchmark round 6: "the miniature is
+                    // small"), centred on it: the row's left padding takes the overhang.
+                    width: Theme.iconSize + 10
+                    height: Theme.iconSize
+                    radius: 4
                     detail: false
                     mode: icon.themePreview
                 }

@@ -635,6 +635,39 @@ QVariantList CalendarModel::dayEntries(const QString &date) const
     return openEntriesFirst(entries);
 }
 
+QVariantList CalendarModel::upcomingEntries(const QString &date, int limit) const
+{
+    const QDate on = parseIsoDate(date);
+    QVariantList out;
+    if (!on.isValid() || !m_index || limit <= 0)
+        return out;
+    const QDate from = on.addDays(1);
+    const QDate to = on.addDays(62);
+    const QDate today = currentDay();
+    for (const CalendarItem &item : calendarItems(*m_index, from, to)) {
+        if (item.kind == CalendarItem::Journal || item.kind == CalendarItem::Done)
+            continue;
+        QVariantMap map = itemMap(item, today);
+        if (!map.value(u"closed"_s).toBool())
+            out.append(map);
+    }
+    if (m_events) {
+        for (const ExternalEvent &e : m_events->eventsBetween(from, to)) {
+            // A multi-day event once, on its first day.
+            if (e.date == e.firstDay || e.date == from)
+                out.append(eventMap(e, today));
+        }
+    }
+    std::ranges::stable_sort(out, {}, [](const QVariant &v) {
+        const QVariantMap m = v.toMap();
+        const int minutes = m.value(u"minutes"_s).toInt();
+        return std::pair(m.value(u"date"_s).toString(), minutes >= 0 ? minutes : 24 * 60);
+    });
+    if (out.size() > limit)
+        out.resize(limit);
+    return out;
+}
+
 bool CalendarModel::dayHasJournal(const QString &date) const
 {
     const QDate on = parseIsoDate(date);

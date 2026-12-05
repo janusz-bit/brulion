@@ -244,29 +244,57 @@ Rectangle {
                 }
                 Keys.onReleased: (event) => bar.closeOnBack(event)
             }
-            Text {
-                objectName: "findStatus"
+            // The count in its own slot, apart from the field (DESIGN.md "Find bar"; UX benchmark
+            // round 6: "the '1 of 4' counter squeezed against the field and small"): Body size,
+            // tabular figures, a Layer-3 capsule a step away from the field, as wide as "88 of 88"
+            // at least so it does not jump while stepping through the matches.
+            Rectangle {
+                objectName: "findStatusSlot"
+                visible: findStatus.text !== ""
                 Layout.alignment: Qt.AlignVCenter
+                Layout.leftMargin: Theme.space2
+                Layout.rightMargin: Theme.space1
                 Layout.maximumWidth: bar.width * 0.3
-                elide: Text.ElideRight
-                textFormat: Text.PlainText
-                font.family: Theme.fontUi
-                font.pixelSize: Theme.textSm
-                color: Theme.fgMuted
-                Accessible.role: Accessible.StaticText
-                Accessible.name: text
-                text: {
-                    if (bar.find.appliedQuery === "")
-                        return ""
-                    if (bar.matchCount === 0)
-                        return qsTr("No results")
-                    let counted = qsTr("%n result(s)", "", bar.matchCount)
-                    if (bar.currentMatch >= 0)
-                        //: Matches in the note: "3 of 12"
-                        counted = qsTr("%1 of %2").arg(bar.currentMatch + 1).arg(bar.matchCount)
-                    // The journal stream: in how many days.
-                    return bar.stream && bar.stream.dayCount > 1
-                            ? counted + " · " + qsTr("%n day(s)", "", bar.stream.dayCount) : counted
+                Layout.preferredWidth: Math.max(findStatus.implicitWidth, statusWidest.implicitWidth) + 2 * Theme.space3
+                implicitHeight: findStatus.implicitHeight + 2 * Theme.space1
+                radius: height / 2
+                color: Theme.chipNeutralBg
+                // (The widest usual count: the slot's least width.)
+                Text {
+                    id: statusWidest
+                    visible: false
+                    text: qsTr("%1 of %2").arg(88).arg(88)
+                    font: findStatus.font
+                }
+                Text {
+                    id: findStatus
+                    objectName: "findStatus"
+                    anchors.fill: parent
+                    leftPadding: Theme.space3
+                    rightPadding: Theme.space3
+                    horizontalAlignment: Text.AlignHCenter
+                    verticalAlignment: Text.AlignVCenter
+                    elide: Text.ElideRight
+                    textFormat: Text.PlainText
+                    font.family: Theme.fontUi
+                    font.pixelSize: Theme.textBase
+                    font.features: { "tnum": 1 }
+                    color: bar.find.appliedQuery !== "" && bar.matchCount === 0 ? Theme.fgMuted : Theme.fg
+                    Accessible.role: Accessible.StaticText
+                    Accessible.name: text
+                    text: {
+                        if (bar.find.appliedQuery === "")
+                            return ""
+                        if (bar.matchCount === 0)
+                            return qsTr("No results")
+                        let counted = qsTr("%n result(s)", "", bar.matchCount)
+                        if (bar.currentMatch >= 0)
+                            //: Matches in the note: "3 of 12"
+                            counted = qsTr("%1 of %2").arg(bar.currentMatch + 1).arg(bar.matchCount)
+                        // The journal stream: in how many days.
+                        return bar.stream && bar.stream.dayCount > 1
+                                ? counted + " · " + qsTr("%n day(s)", "", bar.stream.dayCount) : counted
+                    }
                 }
             }
             BIconButton {

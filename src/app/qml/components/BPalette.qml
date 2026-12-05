@@ -172,14 +172,15 @@ T.Popup {
     padding: 0
 
     implicitHeight: usesAtrament ? atramentHeight
-                                 : searchRow.implicitHeight + 1 + _listHeight
+                                 : searchRow.implicitHeight + 1 + _listHeight + themeStrip.implicitHeight
                                    + (filter.count === 0 ? 150 : 0) + (hints.visible ? hints.implicitHeight : 0)
 
     /// Floating: the most the list may take — 420 px, and what the popup's own limits (72 % of
     /// the window, above the on-screen keyboard) leave under the search row and the key hints.
     readonly property real _listRoom: Math.min(420, overlayHeight * 0.72 - _chromeHeight,
                                                overlayHeight - KeyboardInsets.overlap - topEdge - Theme.space2 - _chromeHeight)
-    readonly property real _chromeHeight: searchRow.implicitHeight + 1 + (hints.visible ? hints.implicitHeight : 0)
+    readonly property real _chromeHeight: searchRow.implicitHeight + 1 + themeStrip.implicitHeight
+                                          + (hints.visible ? hints.implicitHeight : 0)
     /// Atrament's search row, its hairline and its hints (BPaletteAtrament's listRoom).
     readonly property real _atramentChrome: (Theme.touchUi ? 56 : 52) + 1 + (Theme.touchUi ? 0 : 34)
     /// The list's height (with its 6 + 6 px margins): all of it when it fits, else as many whole
@@ -222,6 +223,15 @@ T.Popup {
 
     /// Rows the list has created so far (each one re-measures _listHeight).
     property int _rowsCreated: 0
+    /// The theme the current row gives ("light", "dark", "system" — a theme command's icon
+    /// "theme:light" …; "" none): the theme preview under the list, floating only. (`filter.count`
+    /// read for its notification: the rows changed.)
+    readonly property string _previewTheme: {
+        if (fullScreen || filter.count <= 0 || currentIndex < 0)
+            return ""
+        const icon = filter.itemString(currentIndex, "icon")
+        return Js.startsWith(icon, "theme:") ? Js.sliceFrom(icon, 6) : ""
+    }
 
     onAboutToShow: {
         field.text = ""
@@ -437,6 +447,46 @@ T.Popup {
                 visible: control.fullScreen && filter.count > 0
             }
 
+            // A theme command under the keyboard shows what it gives: the page now → the page
+            // after, as Settings' theme cards draw it (DESIGN.md "Palette and switcher"; UX
+            // benchmark round 6: `theme` level with T3 Code, whose Appearance page wins on its
+            // preview cards — here they come at the shortest path, before Enter).
+            Item {
+                id: themeStrip
+                objectName: "paletteThemePreview"
+                Layout.fillWidth: true
+                visible: control._previewTheme !== ""
+                implicitHeight: visible ? stripRow.implicitHeight + 2 * Theme.space3 + 1 : 0
+                Accessible.ignored: true
+                Rectangle { width: parent.width; height: 1; color: Theme.border }
+                Row {
+                    id: stripRow
+                    // Centred under the list: the two pages side by side, the arrow between.
+                    x: Math.round((themeStrip.width - width) / 2)
+                    y: Theme.space3 + 1
+                    spacing: Theme.space3
+                    ThemeShot {
+                        objectName: "paletteThemePreviewNow"
+                        mode: Theme.dark ? "dark" : "light"
+                        caption: Theme.dark ? qsTr("Dark now") : qsTr("Light now")
+                    }
+                    BIcon {
+                        y: Math.round((control._shotHeight - height) / 2)
+                        name: "arrow-right"
+                        size: Theme.iconSize
+                        color: Theme.fgMuted
+                    }
+                    ThemeShot {
+                        objectName: "paletteThemePreviewNext"
+                        mode: control._previewTheme
+                        caption: control._previewTheme === "light" ? qsTr("Light")
+                                 : control._previewTheme === "dark" ? qsTr("Dark")
+                                 : qsTr("As the system")
+                        strong: true
+                    }
+                }
+            }
+
             // The key hints on the panel's own surface, under a hairline: Body-size words beside
             // caps of the Body line's height (DESIGN.md "Palette"; round 5: "tiny and faint").
             Item {
@@ -491,6 +541,45 @@ T.Popup {
                     color: Theme.fgMuted
                 }
             }
+        }
+    }
+
+    /// The theme preview's miniatures (16:10).
+    readonly property int _shotWidth: 168
+    readonly property int _shotHeight: 105
+
+    /// One miniature of the page in a theme with its caption under it (the theme preview).
+    component ThemeShot: Column {
+        id: shot
+        property string mode
+        property string caption
+        /// The theme it gives (ink, 600) rather than the one shown now (ink muted).
+        property bool strong: false
+        spacing: Theme.space2
+        BThemePreview {
+            width: control._shotWidth
+            height: control._shotHeight
+            mode: shot.mode
+            radius: Theme.radius
+            // A hairline keeps the miniature's edge on a panel of its own colour.
+            Rectangle {
+                anchors.fill: parent
+                radius: Theme.radius
+                color: "transparent"
+                border.width: shot.strong ? 2 : 1
+                border.color: shot.strong ? Theme.accent : Theme.border
+            }
+        }
+        Text {
+            width: control._shotWidth
+            horizontalAlignment: Text.AlignHCenter
+            textFormat: Text.PlainText
+            text: shot.caption
+            elide: Text.ElideRight
+            font.family: Theme.fontUi
+            font.pixelSize: Theme.textMargin
+            font.weight: shot.strong ? Theme.weightSemiBold : Theme.weightNormal
+            color: shot.strong ? Theme.fg : Theme.fgMuted
         }
     }
 

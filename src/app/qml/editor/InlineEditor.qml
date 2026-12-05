@@ -211,6 +211,50 @@ TextEdit {
         elide: Text.ElideRight
     }
 
+    // Touch UIs: the caret a 2-px bar in the accent that breathes (full, then a third, never gone)
+    // instead of Qt's 1-px blink in ink — a phone's edited block showed "no visible caret", only
+    // the margin's dot (UX benchmark round 6, `phone`: the dark run's shot fell on the blink's off
+    // half). Still right after it moves; "Reduce motion": no breathing. The delegate keeps it
+    // off unless the text has the keyboard (Qt only hides its own caret).
+    cursorDelegate: Theme.touchUi ? touchCaret : null
+    Component {
+        id: touchCaret
+        Item {
+            id: caretItem
+            objectName: "touchCaret"
+            width: 2
+            readonly property bool shown: edit.cursorVisible && edit.activeFocus && edit.active && !edit.vimCommands
+            /// The breathing's level (1 full … 0.35).
+            property real level: 1
+            Rectangle {
+                id: caretBar
+                width: 2
+                height: parent.height
+                radius: 1
+                color: Theme.accent
+                opacity: caretItem.shown ? caretItem.level : 0
+            }
+            SequentialAnimation {
+                id: breathing
+                running: caretItem.shown && Theme.durationSlow > 0
+                loops: Animation.Infinite
+                PauseAnimation { duration: 500 }
+                NumberAnimation { target: caretItem; property: "level"; to: 0.35; duration: 450; easing.type: Easing.InOutSine }
+                NumberAnimation { target: caretItem; property: "level"; to: 1; duration: 450; easing.type: Easing.InOutSine }
+                onStopped: caretItem.level = 1
+            }
+            Connections {
+                target: edit
+                function onCursorPositionChanged(): void {
+                    if (breathing.running) {
+                        caretItem.level = 1
+                        breathing.restart()
+                    }
+                }
+            }
+        }
+    }
+
     // Vim's block caret (normal mode; visual mode shows the selection).
     Rectangle {
         objectName: "vimCaret"

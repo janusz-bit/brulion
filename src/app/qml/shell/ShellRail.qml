@@ -491,7 +491,17 @@ Item {
         /// The name beside the icon (expanded): an extension's tooltip, else the label.
         readonly property string name: toolTip !== "" ? toolTip : label
         checked: selected
-        toolTipBeside: true
+        // The pointer's tooltip beside the icon; the keyboard's under it, inside the rail's column
+        // (UX benchmark round 6, `keyboard`: beside the icon "the 'Calendar' focus tooltip covers
+        // the sidebar's 'Learning' row", three judges) — over the next view's icon, which Tab
+        // reaches next and names then, never over the page panel's titles.
+        readonly property bool keyboardTip: visualFocus && !hovered
+        toolTipBeside: !keyboardTip
+        toolTipBelow: keyboardTip
+        toolTipEdge: keyboardTip ? 1 : 6
+        toolTipPadding: keyboardTip ? 6 : 8
+        // (Its keys would widen it over the titles: the name alone there.)
+        toolTipKeys: !keyboardTip
         // (Expandable: the name shows beside the icon instead while widened; the keyboard's focus,
         // which leaves it narrow, shows the tooltip.)
         showToolTip: !rail.labelled && (!rail.expandable || !rail.namesShown)

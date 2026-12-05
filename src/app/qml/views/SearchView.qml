@@ -440,8 +440,8 @@ FocusScope {
                     objectName: "searchCount"
                     text: results.count < results.totalCount ? qsTr("%1 of %n result(s)", "", results.totalCount).arg(results.count)
                                                              : qsTr("%n result(s)", "", results.count)
-                    variant: "caption"
-                    color: Theme.fgFaint
+                    // Body size in ink muted (UX benchmark round 6: "'4 results' small low-contrast grey").
+                    variant: "muted"
                 }
                 // The new look (docs/REDESIGN.md "Screens → Search and the palette"): the view's
                 // other actions in ⋯, each with its name — Replace in notebook.
@@ -678,7 +678,14 @@ FocusScope {
                             color: Theme.fgMuted
                         }
                         ContentHighlightText {
-                            Layout.fillWidth: true
+                            id: hitTitle
+                            // As wide as its text: the folder follows it (UX benchmark round 6: at
+                            // the row's far end "the folder label sits far to the right of the
+                            // title"), the title eliding first when both do not fit.
+                            Layout.fillWidth: false
+                            Layout.preferredWidth: implicitWidth
+                            Layout.maximumWidth: hitColumn.width - Theme.iconSizeSm - Theme.space2
+                                                 - (hitFolder.visible ? Math.min(hitFolder.implicitWidth, hitColumn.width * 0.4) + Theme.space2 : 0)
                             source: hit.heading
                             positions: hit.journal ? root.noMatches : hit.titleMatches
                             highlightColor: hit.matchColor
@@ -686,15 +693,20 @@ FocusScope {
                             font.weight: Theme.weightSemiBold
                             font.pixelSize: Theme.textBase
                         }
+                        // The folder after the title ("Home renovation · Projects", as the
+                        // switcher's "Spanish · Learning").
                         BText {
+                            id: hitFolder
+                            objectName: "searchHitFolder"
                             visible: hit.folder !== "" && !hit.journal
                             Layout.maximumWidth: hitColumn.width * 0.4
-                            text: hit.folder
+                            text: "· " + hit.folder
                             variant: "caption"
                             // (Ink muted: in faint ink it read as "very dim", UX benchmark round 4.)
                             color: Theme.fgMuted
                             elide: Text.ElideMiddle
                         }
+                        Item { Layout.fillWidth: true }
                     }
                     // Rendered as the note renders it (the new look): a date a chip, not its token.
                     BRichText {

@@ -320,7 +320,7 @@ components — no Material/Fusion look, so all targets look identical.
   look's bar: `bottomNavTabs`; the ones hidden in Settings → Appearance → Layout left out), then
   Agents (`railAgents`, the new look, unless the pill holds it) or Code mode (`modeSwitch`, the old
   look), Import notes (`drawerImportNotes`), then the extensions' entries (`sidebarNav_ext_<id>`) —
-  as 44-px rows (an 18-px line icon in ink faint, the name at Body, the flashcards to study as a
+  as 44-px rows (a 22-px line icon in ink muted, the name at Body, the flashcards to study as a
   trailing crimson count; the current place selected), the groups parted by thin inset dividers
   (`drawerPlacesDivider`); then the sections and "Pages" with the tree as on the desktop; at the
   foot, outside the scroll, `ShellDrawerFoot` (`drawerFoot`): the sync state (`drawerSync`: its

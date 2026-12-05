@@ -1133,6 +1133,43 @@ void checkTaskStatusMenus(QQuickWindow *window, AppController *app, const Check 
     QQuickItem *calendarView =
             shownWhere(window->contentItem(), [](QQuickItem *item) { return isA(item, "CalendarView"); });
     QObject *daySheet = calendarView ? calendarView->findChild<QObject *>(u"calendarDaySheet"_s) : nullptr;
+    // A day with nothing planned names what comes next ("Coming up": the next open entries with
+    // their dates; the UX benchmark's round 6, `tasks`: "'Nothing planned' while items hide behind
+    // '+3 more'"). The day in two days has dated tasks, so an empty day before it has some.
+    if (calendarView) {
+        QQuickItem *emptyPanel = nullptr;
+        QString emptyDay;
+        for (const int offset : {1, 0, -1, -2, -3, -4, -5}) {
+            const QString date = app->today(offset);
+            uidriver::callQml(calendarView, "showDay", {QVariant(date)});
+            QQuickItem *panel = nullptr;
+            waitFor([&] {
+                panel = findShown(window->contentItem(), [&](QQuickItem *item) {
+                    return isA(item, "CalendarDayPanel") && item->property("date").toString() == date;
+                });
+                return panel != nullptr;
+            }, 2000);
+            if (panel && panel->property("orderedItems").toList().isEmpty()) {
+                emptyPanel = panel;
+                emptyDay = date;
+                break;
+            }
+        }
+        if (emptyPanel) {
+            check(waitFor([&] {
+                      const QVariantList next = emptyPanel->property("upcoming").toList();
+                      return !next.isEmpty() && next.constFirst().toMap().value(u"date"_s).toString() > emptyDay
+                             && findShown(emptyPanel, [](QQuickItem *i) { return i->objectName() == u"dayComingUpHeader"; });
+                  }),
+                  qPrintable(u"a day with nothing planned (%1) lists what comes up next, with dates"_s.arg(emptyDay)));
+        } else {
+            std::fprintf(stderr, "selftest: no empty day near today in the sample: “Coming up” not checked\n");
+        }
+        if (daySheet && daySheet->property("opened").toBool()) {
+            QMetaObject::invokeMethod(daySheet, "close");
+            waitFor([&] { return !daySheet->property("visible").toBool(); });
+        }
+    }
     if (calendarView)
         uidriver::callQml(calendarView, "showDay", {QVariant(app->today(2))});
     const bool inSheet = daySheet && waitFor([&] { return daySheet->property("opened").toBool(); }, 1000);
@@ -2047,6 +2084,9 @@ void checkDrawerColumn(QQuickWindow *window, AppController *app, QObject *drawer
         check(name && pixelSize == theme->property("textBase").toInt() && !name->property("text").toString().isEmpty(),
               "a place's name is at Body size");
         check(row->width() >= list->width() - 16, "a place's row spans the drawer's column");
+        // Its icon 22 px (UX benchmark round 6: 18 px read as "small row icons").
+        QQuickItem *icon = findShownNamed(row, u"drawerPlaceIcon"_s);
+        check(icon && icon->property("size").toInt() >= 22, "a place's line icon is 22 px");
     }
     check(findShown(places, [](QQuickItem *item) { return item->objectName() == u"drawerPlacesDivider" && item->height() > 0; }),
           "thin dividers part the drawer's groups");
@@ -4222,6 +4262,34 @@ void checkAttachmentSearch(QQuickWindow *window, AppController *app, const Check
         workspace->deleteForever(workspace->deletePage(note));
     }
 
+    // A result's folder follows its title, not the row's far end (UX benchmark round 6: "the
+    // folder label sits far to the right of the title").
+    {
+        const QString note = u"Półka w folderze/Zeszyt źdźbła.md"_s;
+        workspace->write(note, u"- jedno źdźbło trawy\n"_s);
+        app->navigate({{u"view"_s, u"search"_s}, {u"query"_s, u"źdźbło"_s}});
+        int noteRow = -1;
+        QVariantMap noteHit;
+        QQuickItem *folderLabel = nullptr;
+        QQuickItem *title = nullptr;
+        check(waitFor([&] {
+                  noteRow = rowOf(note, &noteHit);
+                  QQuickItem *item = noteRow >= 0 ? rowItem(noteRow) : nullptr;
+                  folderLabel = item ? shownNamed(item, u"searchHitFolder"_s) : nullptr;
+                  title = folderLabel ? findShown(item, [](QQuickItem *i) { return isA(i, "ContentHighlightText"); }) : nullptr;
+                  return folderLabel && title;
+              }, 10000),
+              "a result in a folder shows its folder");
+        if (folderLabel && title) {
+            const qreal titleEnd = title->mapToScene(QPointF(title->width(), 0)).x();
+            const qreal folderStart = folderLabel->mapToScene(QPointF(0, 0)).x();
+            check(folderStart >= titleEnd && folderStart - titleEnd <= 12
+                      && folderLabel->property("text").toString().contains(u"Półka w folderze"_s),
+                  qPrintable(u"the folder follows the title (%1 px after it)"_s.arg(folderStart - titleEnd)));
+        }
+        workspace->deleteForever(workspace->deletePage(note));
+    }
+
     // OCR of a picture, where this device has Tesseract with Polish and English.
     waitFor([&] { return attachments->ocrUnavailableReason() != u"probing"_s; }, 20000);
     if (attachments->ocrAvailable() && attachments->ocrInstalledLanguages().contains(u"pol"_s)) {
@@ -6174,20 +6242,22 @@ void checkFindAndReplace(QQuickWindow *window, AppController *app, const Check &
             tapOrClick(window, pointIn(item), touch);
     };
     // A parent's fold arrow shows without the pointer on its block (the UX benchmark's round 5:
-    // "only appears on hover"), in ink faint at rest.
+    // "only appears on hover"), in ink muted at rest (round 6: ink faint, 3.6:1, read as missing).
+    QObject *themeObject = qmlEngine(window->contentItem())->singletonInstance<QObject *>("Brulion", "Theme");
     if (!touch)
         mouseMove(window, QPointF(1, 1));
     check(waitFor([&] {
               QQuickItem *arrow = named(u"foldArrow"_s);
-              return arrow && arrow->opacity() == 1.0;
+              QQuickItem *icon = named(u"foldArrowIcon"_s);
+              return arrow && icon && arrow->opacity() == 1.0 && themeObject
+                     && icon->property("color").value<QColor>() == themeObject->property("fgMuted").value<QColor>();
           }),
-          "the parent's fold arrow is shown at rest, not only on hover");
+          "the parent's fold arrow is shown at rest, not only on hover, in ink muted");
     QMetaObject::invokeMethod(controller, "toggleFold", Q_ARG(int, 0)); // the second block hidden
     // The folded block says what it hides: a "1 hidden" pill after its text (the UX benchmark's
     // rounds 3 and 4), at Label size or more. (Right after the short text "pierwszy żółw", not at
     // the far end of its line.)
     const QString oneHidden = QCoreApplication::translate("BlockDelegate", "%n hidden", "", 1);
-    QObject *themeObject = qmlEngine(window->contentItem())->singletonInstance<QObject *>("Brulion", "Theme");
     const auto themeInt = [themeObject](const char *name) { return themeObject ? themeObject->property(name).toInt() : 0; };
     check(waitFor([&] {
               QQuickItem *count = named(u"foldCount"_s);
@@ -6213,6 +6283,20 @@ void checkFindAndReplace(QQuickWindow *window, AppController *app, const Check &
               return status && status->property("text").toString().contains(u'3');
           }, 3000),
           "the bar counts three matches, without Polish letters and letter case");
+    // The count in its own slot, apart from the field, at Body size (UX benchmark round 6: "the
+    // '1 of 4' counter squeezed against the field").
+    {
+        qreal gap = 0;
+        const bool slotted = waitFor([&] {
+            QQuickItem *slot = named(u"findStatusSlot"_s);
+            if (!slot || !status)
+                return false;
+            gap = slot->mapToScene(QPointF(0, 0)).x() - field->mapToScene(QPointF(field->width(), 0)).x();
+            return gap >= themeInt("space2") && status->property("font").value<QFont>().pixelSize() >= themeInt("textBase")
+                   && slot->width() >= status->property("contentWidth").toReal() + 2 * themeInt("space3") - 1;
+        });
+        check(slotted, qPrintable(u"the count has its own padded slot a step from the field (gap %1 px)"_s.arg(gap)));
+    }
     check(waitFor([&] { return controller->property("editingRow").toInt() == 0; }), "the first match is being shown");
     check(field->hasActiveFocus(), "going to a match leaves the keyboard in the field");
     sendKey(window, Qt::Key_Return);
@@ -13333,6 +13417,33 @@ void checkAppearance(QQmlApplicationEngine *engine, QQuickWindow *window, AppCon
             check(calendarEntry->property("visualFocus").toBool() && railSurface->width() == narrowWidth
                           && calendarEntry->property("showToolTip").toBool(),
                   "the keyboard's focus in the rail leaves it narrow, the view named by its tooltip");
+            // That tooltip stays in the rail's column, under the icon, clear of the page panel's
+            // titles (the UX benchmark's round 6, `keyboard`: beside the icon it "covers the
+            // sidebar's 'Learning' row").
+            {
+                const QString name = calendarEntry->property("label").toString();
+                QQuickItem *tipText = nullptr;
+                check(waitFor([&] {
+                          tipText = findShown(window->contentItem(), [&](QQuickItem *i) {
+                              if (!isA(i, "QQuickText") || i->property("text").toString() != name)
+                                  return false;
+                              for (const QQuickItem *p = i->parentItem(); p; p = p->parentItem()) // in a popup
+                                  if (isA(p, "QQuickPopupItem"))
+                                      return true;
+                              return false;
+                          });
+                          return tipText != nullptr;
+                      }, 3000),
+                      "the focused view's tooltip shows");
+                if (tipText) {
+                    const QRectF tip = tipText->mapRectToScene(QRectF(0, 0, tipText->width(), tipText->height()));
+                    const qreal railEdge = railSurface->mapToScene(QPointF(railSurface->width(), 0)).x();
+                    const QRectF icon = calendarEntry->mapRectToScene(QRectF(0, 0, calendarEntry->width(), calendarEntry->height()));
+                    check(tip.top() >= icon.bottom() && tip.right() <= railEdge + 24,
+                          qPrintable(u"the keyboard's tooltip is under the icon, in the rail's column (to x %1, the rail to %2)"_s
+                                         .arg(tip.right()).arg(railEdge)));
+                }
+            }
             // (The keyboard out of the rail again: its tooltip would take the next clicks.)
             if (QQuickItem *view = findShown(window->contentItem(), [](QQuickItem *i) { return isA(i, "SettingsView"); }))
                 view->forceActiveFocus();
@@ -14694,6 +14805,29 @@ void checkPaletteFindsAndCreates(QQuickWindow *window, AppController *app, QObje
               return mini && mini->property("mode").toString() == u"light" && mini->width() >= 16;
           }),
           "“Switch to light theme” shows the light page's miniature as its icon");
+    // Under the list, what it gives: the dark page now → the light page (DESIGN.md "Palette and
+    // switcher"; UX benchmark round 6). Floating palettes only (a phone's is full screen).
+    if (!palette->property("fullScreen").toBool()) {
+        check(waitFor([&] {
+                  QQuickItem *now = findShownNamed(window->contentItem(), u"paletteThemePreviewNow"_s);
+                  QQuickItem *next = findShownNamed(window->contentItem(), u"paletteThemePreviewNext"_s);
+                  return now && next && now->property("mode").toString() == u"dark"
+                         && next->property("mode").toString() == u"light" && next->height() >= 80;
+              }),
+              "the palette previews the switch under its list: the dark page now → the light page");
+        // A row that gives no theme hides it ("Appearance settings", a few rows down).
+        const int settingsRow = int(rowTexts().indexOf(CommandModel::tr("Appearance settings")));
+        for (int i = 0; i < settingsRow; ++i)
+            sendKey(window, Qt::Key_Down);
+        check(settingsRow > 0 && waitFor([&] {
+                  return palette->property("currentIndex").toInt() == settingsRow
+                         && findShownNamed(window->contentItem(), u"paletteThemePreviewNext"_s) == nullptr;
+              }),
+              "“Appearance settings” shows no theme preview");
+        for (int i = 0; i < settingsRow; ++i)
+            sendKey(window, Qt::Key_Up);
+        check(waitFor([&] { return palette->property("currentIndex").toInt() == 0; }), "back on the first row");
+    }
     sendKey(window, Qt::Key_Return);
     check(waitFor([&] { return settings->themeMode() == u"light" && !palette->property("visible").toBool(); }),
           "Enter on it switches to the light theme");
@@ -15026,6 +15160,27 @@ void checkBlockEditor(QQmlApplicationEngine *engine, QQuickWindow *window, AppCo
                 mouseClick(window, text->mapToScene(QPointF(8, text->height() / 2)));
             check(waitFor([&] { return page->property("editingRow").toInt() >= 0; }) && editorFocused(),
                   "a click or tap on a block's text starts editing it");
+            // Touch: the caret a 2-px accent bar that breathes, never gone (UX benchmark round 6,
+            // `phone`: Qt's blinking caret was off in a shot — "no visible caret").
+            if (touch) {
+                QQuickItem *focus = window->activeFocusItem();
+                QQuickItem *caret = nullptr;
+                check(waitFor([&] {
+                          caret = focus ? findShown(focus, [](QQuickItem *i) { return i->objectName() == u"touchCaret"_s; })
+                                        : nullptr;
+                          return caret && caret->width() >= 2 && caret->height() > 8;
+                      }),
+                      "the edited block shows the touch caret");
+                if (caret) {
+                    bool alwaysShown = true;
+                    for (int i = 0; i < 12; ++i) { // over more than a breath (1.4 s)
+                        const QList<QQuickItem *> bars = caret->childItems();
+                        alwaysShown = alwaysShown && !bars.isEmpty() && bars.constFirst()->opacity() >= 0.3;
+                        settle(130);
+                    }
+                    check(alwaysShown, "the touch caret breathes but never disappears");
+                }
+            }
             QMetaObject::invokeMethod(page, "stopEditing");
             settle(100);
             // Scrolling with a finger that starts on text scrolls and never starts editing.

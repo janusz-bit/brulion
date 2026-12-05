@@ -83,7 +83,7 @@ below 720 px wide the phone's pill replaces the rail.
   drawer puts a dense icon rail beside the page list", "dense, with small labels"; the author's
   taste: flat menu-sheet lists, not rails) and built (stream G1, 2026-12-05): the left drawer is
   **one column, one scroll** — the notebook's row (mark, name, switcher chevron; New page at its
-  end), then the places the pill does not hold as 44-px rows (an 18-px line icon in ink faint, the
+  end), then the places the pill does not hold as 44-px rows (a 22-px line icon in ink muted, the
   name at Body, the flashcards' count as a trailing crimson count), the groups parted by thin inset
   dividers, then "Strony" with the tree as today, and at the foot, outside the scroll, one row of
   three labelled line icons: the sync state, Motyw, Ustawienia (DESIGN.md "Drawer (phone)"). The

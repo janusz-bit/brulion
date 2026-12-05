@@ -145,11 +145,13 @@ struct Scrim {
     double alpha = 0;
 };
 /// The scrim behind centred modal surfaces (the floating command palette and quick switcher, a
-/// centred dialog): the page recedes rather than darkens, so the panel holds the eye. Light: a wash
-/// of the page colour tinted 22 % toward the text (fg) at 62 % — page text falls from about 7:1 to
-/// about 2.5:1 while the panel's bgElevated stands out by its lighter fill (≥ 1.25:1); dark: the
-/// ink of Theme.scrim at 72 % instead of 62 % (page text about 2:1). Bottom sheets, the full-screen
-/// palette and the drawer keep Theme.scrim (an edge sheet dims the page).
+/// centred dialog): the page recedes rather than darkens, so the panel holds the eye while the
+/// page stays readable as context. Light: a wash of the page colour tinted 22 % toward the text
+/// (fg) at 54 % — page text falls from about 7:1 to about 3:1 while the panel's bgElevated stands
+/// out by its lighter fill (≥ 1.25:1); dark: the ink of Theme.scrim at 60 % (page text about
+/// 3.5:1). UX benchmark round 6: the darker 62 % / 72 % read as "the dimmed page behind very dark,
+/// almost black" (j03, j04, j05, j08 — of T3 Code's too). Bottom sheets, the full-screen palette
+/// and the drawer keep Theme.scrim (an edge sheet dims the page).
 Scrim modalScrim(bool dark, const Surface &s, const TextColors &t);
 /// "#aarrggbb" (QML's colour string with alpha), lower case.
 QString toHexArgb(const Rgb &c, double alpha);

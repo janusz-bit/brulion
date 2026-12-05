@@ -992,6 +992,16 @@ ApplicationWindow {
                   "the first page first and highlighted, Create page last: " + popup.currentIndex + " "
                   + Js.stringify(window.suggestionModel().get(0)))
         }
+        // Its place: under the caret while that stays within its editor (a journal day), above
+        // the caret when under it would cross the editor's end (the next day's divider and
+        // heading: UX benchmark round 6), under it again when there is no room above.
+        if (window.at()) {
+            const popup = editor.suggestions as SuggestionPopup
+            check(popup.placeY(100, 10, 80, 400, 600) === 100, "the list goes under the caret when it fits in its editor")
+            check(popup.placeY(300, 210, 80, 340, 600) === 210, "above the caret when under it would cross its editor's end")
+            check(popup.placeY(60, -24, 80, 100, 600) === 60, "under the caret when there is no room above")
+            check(popup.placeY(560, 470, 80, 600, 600) === 470, "above the caret at the visible part's bottom")
+        }
         if (window.at()) { key(Qt.Key_Up, Qt.NoModifier) }
         if (window.at()) check((editor.suggestions as SuggestionPopup).currentIndex === window.suggestionModel().count - 1,
                                "Up wraps to Create page: " + (editor.suggestions as SuggestionPopup).currentIndex)
