@@ -51,8 +51,11 @@ ColumnLayout {
         contentItem: RowLayout {
             spacing: Theme.space2
             Text {
-                Layout.fillWidth: section.count < 0
-                Layout.maximumWidth: implicitWidth
+                // Its whole width while the row has the room, elided only when it has not. (Two
+                // fillWidth items — the title without a count and the spacer — shared the row: a
+                // folded "Outline" came out "Outli…".)
+                Layout.preferredWidth: Math.min(implicitWidth, Math.max(0, header.availableWidth - Theme.iconSizeSm - 2 * Theme.space2
+                                                                        - (countPill.visible ? countPill.implicitWidth + Theme.space2 : 0)))
                 textFormat: Text.PlainText
                 text: section.title
                 // Sentence case, never tracked capitals (DESIGN.md's Sentence Case Rule).
@@ -64,6 +67,7 @@ ColumnLayout {
                 Accessible.ignored: true
             }
             Rectangle {
+                id: countPill
                 objectName: "sectionCount"
                 visible: section.count >= 0
                 implicitWidth: Math.max(implicitHeight, countText.implicitWidth + 2 * Theme.space2)

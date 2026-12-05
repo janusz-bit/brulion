@@ -3973,6 +3973,48 @@ void checkAttachmentSearch(QQuickWindow *window, AppController *app, const Check
     app->back();
     waitFor([&] { return app->currentView() == u"search"; });
 
+    // "+2 more in this note" unfolds the note's other lines with the words under its result, and
+    // one of them opens the note at its line (UX benchmark round 4: it was dim and led nowhere).
+    {
+        const QString note = u"Szukanie wiele linii.md"_s;
+        workspace->write(note, u"- pierwszy szczygieł\n- drugi wiersz\n- drugi szczygieł\n- trzeci szczygieł\n"_s);
+        app->navigate({{u"view"_s, u"search"_s}, {u"query"_s, u"szczygieł"_s}});
+        int noteRow = -1;
+        QVariantMap noteHit;
+        check(waitFor([&] { return (noteRow = rowOf(note, &noteHit)) >= 0 && noteHit.value(u"moreMatches"_s).toInt() == 2; }, 10000),
+              "a note with the word on three lines is one result with two more");
+        const auto moreLines = [&] {
+            QList<QQuickItem *> out;
+            if (QQuickItem *item = rowItem(noteRow))
+                for (QQuickItem *i : uidriver::allItems(item))
+                    if (i->objectName() == u"searchHitMoreLine" && shown(i))
+                        out.append(i);
+            return out;
+        };
+        QPointF at;
+        uidriver::mouseMoveNow(window, QPointF(2, window->height() - 2));
+        const bool pressed = steadyItem(window, [&]() -> QQuickItem * {
+            QQuickItem *item = rowItem(noteRow);
+            return item ? shownNamed(item, u"searchHitMore"_s) : nullptr;
+        }, &at, 5000);
+        if (pressed)
+            tapOrClick(window, at, touch);
+        check(pressed && waitFor([&] { return moreLines().size() == 2; }), "“+2 more in this note” lists the two other lines");
+        QPointF lineAt;
+        if (steadyItem(window, [&]() -> QQuickItem * { const auto lines = moreLines(); return lines.isEmpty() ? nullptr : lines.last(); },
+                       &lineAt, 5000))
+            tapOrClick(window, lineAt, touch);
+        const int expectedLine = noteHit.value(u"line"_s).toInt() == 3 ? 2 : 3;
+        check(waitFor([&] {
+                  return app->currentView() == u"page" && app->currentRoute().value(u"path"_s).toString() == note
+                         && app->currentRoute().value(u"line"_s).toInt() == expectedLine;
+              }, 5000),
+              "a listed line opens the note at that line");
+        app->back();
+        waitFor([&] { return app->currentView() == u"search"; });
+        workspace->deleteForever(workspace->deletePage(note));
+    }
+
     // OCR of a picture, where this device has Tesseract with Polish and English.
     waitFor([&] { return attachments->ocrUnavailableReason() != u"probing"_s; }, 20000);
     if (attachments->ocrAvailable() && attachments->ocrInstalledLanguages().contains(u"pol"_s)) {
