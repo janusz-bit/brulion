@@ -1,0 +1,14 @@
+Nowości w 0.37.0:
+• Wątek agenta, który da się śledzić
+• Prośby o zgodę słowami
+• Odpowiedzi, które dobrze się czyta
+• Rama trybu Kod
+• Agenci z Twoimi notatkami
+• Szybciej z klawiatury
+• Jasno albo ciemno
+• Szukanie i edytor
+• Ustawienia → AI
+• Dla autorów rozszerzeń
+• Zaczęło się przenoszenie kodu Brulionu do Rusta (plan w docs/RUST.md; w aplikacji jeszcze nic z tego nie ma).
+
+Pełny opis: https://github.com/janusz-bit/brulion/releases/tag/v0.37.0

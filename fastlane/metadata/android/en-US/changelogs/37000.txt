@@ -1,0 +1,14 @@
+What's new in 0.37.0:
+• An agent's thread you can follow
+• Permission requests in words
+• Answers that read well
+• Code mode's frame
+• Agents with your notes
+• Faster by keyboard
+• Light or dark
+• Search and the editor
+• Settings → AI
+• For extension authors
+• The move of Brulion's code to Rust has started (a plan in docs/RUST.md; nothing of it is in the app yet).
+
+Full release notes: https://github.com/janusz-bit/brulion/releases/tag/v0.37.0

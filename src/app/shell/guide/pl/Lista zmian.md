@@ -7,6 +7,20 @@ brulion: document
 
 Tu znajdziesz zmiany w każdej wersji Brulionu, od najnowszej. Pełne opisy wydań z plikami do pobrania są na GitHubie: https://github.com/janusz-bit/brulion/releases
 
+## 0.37.0 — 4 grudnia 2026
+
+**Zmiany**
+- **Wątek agenta, który da się śledzić** — kiedy agent pracuje, nad odpowiedzią widać na żywo czas pracy, jego plan jako listę do odhaczania i trwające wywołanie narzędzia (zakończone zwinięte); potem cichy wiersz „Czas pracy: N s”. Wywołania narzędzi są domyślnie zwinięte w jeden wiersz podsumowania. Esc zatrzymuje agenta.
+- **Prośby o zgodę słowami** — karta podaje polecenie i jego opis, surowy JSON pod Szczegółami; odpowiadasz klawiszami 1…9, Enter albo Esc.
+- **Odpowiedzi, które dobrze się czyta** — w Interze, bloki kodu z Kopiuj i kolorowaniem składni (także gdy odpowiedź spływa), podbarwione wiersze diffów, długie wiersze przewijane w bok, tabele z liniami, ścieżki plików jako linki.
+- **Rama trybu Kod** — panel Zmiany obok wątku, nigdy na nim, odświeżany w trakcie tury; Agenci otwierają ostatni wątek albo nowy w Twoim projekcie; wiersze wątków z wiekiem; kursor terminala stale widoczny, a terminal otwarty Ctrl+J przejmuje klawiaturę; powiadomienie z wątku agenta otwiera go w trybie Kod.
+- **Agenci z Twoimi notatkami** — rozmowy z czatu z AI są w Agentach pod Notatkami.
+- **Klawiatura** — paleta rozumie słowa po polsku i niemiecku, najlepsze trafienia stawia na początku i nie oddaje klawiatury podczas uruchamiania; Nowa strona z palety tworzy „Bez tytułu” z zaznaczonym tytułem; Ctrl+J stawia kursor na końcu dzisiejszego dnia; Ctrl+/ pokazuje skróty.
+- **Motyw** — domyślnie motyw systemu (ciemny, gdy system żadnego nie podaje); przycisk słońca/księżyca na pasku bocznym przełącza go z łagodnym przejściem.
+- **Szukanie i edytor** — wyniki pokazują tabele jako komórki, podświetlają słowa i mówią „+N więcej w tej notatce”, otwierają się z paskiem wyszukiwania; kursor nigdy nie staje za końcowym `^id`; pisownia domyślnie podkreślana tylko w edytowanym bloku (Ustawienia → Edytor → „Podkreślaj na całej stronie”), wcale w notatce w języku bez słownika; bez etykiet wielkimi literami.
+- **Ustawienia → AI** — claude.ai i ChatGPT, agenci AI i model na urządzeniu mają własną zakładkę. Przycisk szybkiej notatki zniknął z górnego paska i pigułki na telefonie (szybka notatka zostaje w palecie, pod Ctrl+Shift+N, w launcherze i w zasobniku).
+- **Rozszerzenia** — API Luau nazywa się teraz `brulion`; `b` zostaje jako stara nazwa i dalej działa, nowy kod pisze `brulion`. `brulion.app.settings()` nie ma już `captureButton`.
+
 ## 0.36.8 — 3 grudnia 2026
 
 **Zmiany**

@@ -7,6 +7,20 @@ brulion: document
 
 Here you'll find what changed in every version of Brulion, newest first. Full release notes with downloads are on GitHub: https://github.com/janusz-bit/brulion/releases
 
+## 0.37.0 — December 4, 2026
+
+**Changes**
+- **An agent's thread you can follow** — while the agent works, a live block above its answer shows the working time, its plan as a checklist and the running tool call (the finished ones folded); afterwards a quiet "Worked for N s" line. Tool calls are folded into one summary line by default. Esc stops the agent.
+- **Permission requests in words** — the card names the command and its description, the raw JSON under Details; answer with 1…9, Enter or Esc.
+- **Answers that read well** — in Inter, code blocks with Copy and syntax colours (also while the answer streams), diff lines tinted, long lines scrolling sideways, ruled tables, file paths as links.
+- **Code mode's frame** — the Changes panel beside the thread, never over it, updated during a turn; Agents opens the last thread or a new one in your project; thread rows with their age; the terminal's cursor stays drawn and the terminal Ctrl+J opens takes the keyboard; an agent thread's notification opens it in Code mode.
+- **Agents with your notes** — the AI chat's conversations are listed in Agents under Notes.
+- **Keyboard** — the palette understands Polish and German words, puts strong matches first and keeps the keyboard while the app starts; New page from the palette makes "Untitled" with its title selected; Ctrl+J puts the caret at the end of today; Ctrl+/ lists the shortcuts.
+- **Theme** — the system's theme by default (dark when the system has none); a sun/moon button on the rail switches it with a cross-fade.
+- **Search and the editor** — results show tables as cells, highlight the words and say "+N more in this note", and open with the find bar; the caret never lands after a trailing `^id`; spelling underlined only in the edited block by default (Settings → Editor → "Underline in the whole page"), none in a note whose language has no dictionary; no all-caps labels.
+- **Settings → AI** — claude.ai and ChatGPT, AI agents and the model on the device have their own tab. The capture button left the top bar and the phone's pill (quick capture stays in the palette, Ctrl+Shift+N, the launcher and the tray).
+- **Extensions** — the Luau API is called `brulion` now; `b` stays as its old name and keeps working, new code writes `brulion`. `brulion.app.settings()` has no `captureButton` any more.
+
 ## 0.36.8 — December 3, 2026
 
 **Changes**
