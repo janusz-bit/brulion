@@ -458,8 +458,11 @@ pub struct SyncProgress {
     pub elapsed_ms: i64,
 }
 
+/// Called with every progress update of a run.
+pub type ProgressCallback = std::rc::Rc<dyn Fn(&SyncProgress)>;
+
 /// Options of one sync run.
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
+#[derive(Clone, Default)]
 pub struct SyncRunOptions {
     /// Allow a run in which one side is empty although files were synced before.
     pub allow_empty_side: bool,
@@ -467,7 +470,21 @@ pub struct SyncRunOptions {
     pub confirm_deletions: bool,
     /// Forget the sync bookkeeping before this run: the first sync's rules.
     pub start_over: bool,
+    /// Called with every progress update (in addition to the engine's listeners).
+    pub on_progress: Option<ProgressCallback>,
     pub trigger: SyncTrigger,
+}
+
+impl std::fmt::Debug for SyncRunOptions {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("SyncRunOptions")
+            .field("allow_empty_side", &self.allow_empty_side)
+            .field("confirm_deletions", &self.confirm_deletions)
+            .field("start_over", &self.start_over)
+            .field("on_progress", &self.on_progress.is_some())
+            .field("trigger", &self.trigger)
+            .finish()
+    }
 }
 
 /// What a running sync is waiting for (stall detection).
