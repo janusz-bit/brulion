@@ -1,0 +1,108 @@
+[
+  {
+    "scenario": "keyboard",
+    "scores": {
+      "A": {"hierarchy": 6, "consistency": 7, "clarity": 6, "navigation": 6, "efficiency": 6, "feedback": 5, "accessibility": 4, "aesthetics": 6, "onboarding": null, "mobile": null},
+      "B": {"hierarchy": 8, "consistency": 8, "clarity": 8, "navigation": 9, "efficiency": 8, "feedback": 9, "accessibility": 7, "aesthetics": 8, "onboarding": null, "mobile": null}
+    },
+    "reasons": {
+      "A": "Every step works by keyboard and the note and link are created, but today's journal is reached only through the switcher (Ctrl+P, typing 'daily'), three more steps than a direct key. The Tab focus ring on the forward arrow (01) is a thin grey outline that barely stands out from the dark toolbar, and the link line is shown as raw '[[Groceries]]' outside the bullet list (05).",
+      "B": "The journal has its own key (Ctrl+J), the new page puts the caret in the title, a toast confirms the rename (03), and after following the link the page says 'From Friday, December 4, 2026' with the new linked reference (06). The Tab focus ring on the calendar icon is visible and comes with a tooltip (01), although the ring is a thin light line and the tooltip overlaps the sidebar edge."
+    },
+    "best": "B",
+    "worst_problems": [
+      {"app": "A", "screen": "keyboard-A-01.png", "problem": "The keyboard focus ring on the forward-arrow button is a faint 1px grey outline at low contrast against the dark bar, so a keyboard user can hardly see where focus is.", "fix": "Use a 2px accent-coloured focus ring with an offset (at least 3:1 against the background) on every focusable control."},
+      {"app": "A", "screen": "keyboard-A-04.png", "problem": "There is no direct shortcut to today's journal: the user has to open the switcher and type 'daily', which is a detour for an action people do daily.", "fix": "Give today's journal its own default shortcut and put it in the ribbon tooltip."},
+      {"app": "A", "screen": "keyboard-A-05.png", "problem": "The typed link becomes a loose paragraph with raw [[ ]] brackets under the bullet list instead of a new list item, and the followed page (06) gives no sign of where the user came from.", "fix": "Keep Enter at the end of a list inside the list; on the target note, show the backlink in context or a 'from' breadcrumb."}
+    ]
+  },
+  {
+    "scenario": "open-edit",
+    "scores": {
+      "A": {"hierarchy": 5, "consistency": 6, "clarity": 4, "navigation": 8, "efficiency": 8, "feedback": 4, "accessibility": 6, "aesthetics": 5, "onboarding": null, "mobile": null},
+      "B": {"hierarchy": 8, "consistency": 8, "clarity": 8, "navigation": 8, "efficiency": 8, "feedback": 8, "accessibility": 7, "aesthetics": 8, "onboarding": null, "mobile": null}
+    },
+    "reasons": {
+      "A": "It takes the same 4 steps, with a clear breadcrumb and the selected file in the explorer, but the result is messy. The sentence landed after the raw block id ('…cent more! ^budget1 Paint is ordered.'), the title appears twice (property header and H1), and the table shows raw formulas '=[Price]*[Qty]' instead of totals (03). There is no caret or editing mark showing where the text went.",
+      "B": "The note opens rendered: computed table totals, a calculation block with results, properties folded to one line. The sentence is put before the block id, which stays as a small marker, and an 'editing' mark and a 'Block 3 of 18' status show the state (03). The tag chip above the title and the small grey body text are the weak spots."
+    },
+    "best": "B",
+    "worst_problems": [
+      {"app": "A", "screen": "open-edit-A-03.png", "problem": "Clicking the end of the first item puts the caret after the raw '^budget1' block id, so the new sentence is appended after the id and the id is shown as plain text in the item.", "fix": "Hide block ids or render them as a small marker, and place the caret at the end of the visible text, before the id."},
+      {"app": "A", "screen": "open-edit-A-02.png", "problem": "The cost table shows formulas ('=[Price]*[Qty]', '=sum(above)') instead of computed values, and the title is repeated as a big H1 under the properties.", "fix": "Render the formula cells' results (show the formula on focus) and drop or merge the duplicate title."},
+      {"app": "B", "screen": "open-edit-B-02.png", "problem": "The body text and the properties line ('Properties 2 status: in progress') are small and low-contrast grey compared with the headings.", "fix": "Raise the body size a step and lighten secondary text to at least 4.5:1."}
+    ]
+  },
+  {
+    "scenario": "agent-switch",
+    "scores": {
+      "A": {"hierarchy": 7, "consistency": 5, "clarity": 7, "navigation": 7, "efficiency": 9, "feedback": 7, "accessibility": 6, "aesthetics": 7, "onboarding": null, "mobile": null},
+      "B": {"hierarchy": 8, "consistency": 8, "clarity": 8, "navigation": 9, "efficiency": 9, "feedback": 8, "accessibility": 7, "aesthetics": 8, "onboarding": null, "mobile": null}
+    },
+    "reasons": {
+      "A": "Switching takes a single click, the selected thread is highlighted, and the answers are typeset well. The right side changes shape between threads: a floating card of git and editor actions covers the corner in one thread (01) and a full diff panel appears in the other (02). The composer also loses its 'Supervised' chip in one thread, so the same layout behaves differently.",
+      "B": "The layout stays the same in both threads: breadcrumb title, selected row with an accent bar, and a Changes panel that either explains 'No changes in this turn' with 'Show uncommitted' (01) or shows the diff with Stage/Revert/Commit (02). Back/forward arrows support wayfinding. It is denser, with many small header controls."
+    },
+    "best": "B",
+    "worst_problems": [
+      {"app": "A", "screen": "agent-switch-A-01.png", "problem": "A floating card (nixos, Open in editor, main, Commit, Changes) hangs over the top-right of the conversation in one thread but is replaced by a diff panel in the other, so the right side has no stable role.", "fix": "Keep one right-hand panel per thread with the same structure, with an empty state when there is no diff, instead of a floating popover."},
+      {"app": "A", "screen": "agent-switch-A-02.png", "problem": "The composer shows a 'Supervised' chip in one thread and not in the other, which makes the thread's permission mode unclear.", "fix": "Always show the thread's access mode in the composer."},
+      {"app": "B", "screen": "agent-switch-B-02.png", "problem": "The header packs many small icon controls (Changes, Terminal, comment, search, bell, panel, more) at small size next to each other.", "fix": "Group the rarely used icons into the overflow menu and give the remaining ones 32px targets with labels in tooltips."}
+    ]
+  },
+  {
+    "scenario": "settings",
+    "scores": {
+      "A": {"hierarchy": 6, "consistency": 7, "clarity": 5, "navigation": 7, "efficiency": 6, "feedback": 4, "accessibility": 6, "aesthetics": 6, "onboarding": null, "mobile": null},
+      "B": {"hierarchy": 7, "consistency": 7, "clarity": 5, "navigation": 7, "efficiency": 4, "feedback": 5, "accessibility": 6, "aesthetics": 7, "onboarding": null, "mobile": null},
+      "C": {"hierarchy": 8, "consistency": 8, "clarity": 9, "navigation": 8, "efficiency": 10, "feedback": 9, "accessibility": 7, "aesthetics": 8, "onboarding": null, "mobile": null}
+    },
+    "reasons": {
+      "A": "There is a shortcut, and Appearance has a font size slider, but the slider sits at the very bottom edge of the dialog with its description cut off (02, 03). 'Two steps' jumps the size from 16 to 23, and the modal hides the text it changes, so the user cannot see the result. The settings open on General, filled with version, account and licence rows.",
+      "B": "The settings dialog is polished, with a breadcrumb and big theme previews. The text size, however, is a small '16 px' dropdown under 'Typography' that has to be found by scrolling past themes, contrast and chat options (03). After picking 18 px the view jumps away, so the changed control is no longer visible (04): five steps and no confirmation of the choice.",
+      "C": "The settings open directly on Appearance, and 'Text size: Small / Normal / Large / Larger' is a plain segmented control right there. One click enlarges the whole interface at once, including the dialog itself (02), so the result is its own feedback. The descriptions are small grey text, the one weak spot."
+    },
+    "best": "C",
+    "worst_problems": [
+      {"app": "B", "screen": "settings-B-03.png", "problem": "The interface font size is a small dropdown at the bottom of the long Appearance page under 'Typography', so it takes a scroll and two clicks to find.", "fix": "Put a 'Text size' segmented control near the top of Appearance and keep the pixel menu under Advanced."},
+      {"app": "A", "screen": "settings-A-03.png", "problem": "The font size slider is cut off at the dialog's bottom edge (description clipped), and two arrow steps jump from 16 to 23 px with no preview behind the modal.", "fix": "Scroll the focused row fully into view, step by 1–2 px, and show a live sample text next to the slider."},
+      {"app": "B", "screen": "settings-B-04.png", "problem": "After choosing 18 px the page scrolls so the changed control disappears and nothing confirms the new value.", "fix": "Keep the scroll position after a choice and show the selected value on the control."}
+    ]
+  },
+  {
+    "scenario": "first-run",
+    "scores": {
+      "A": {"hierarchy": 9, "consistency": 8, "clarity": 8, "navigation": 9, "efficiency": 8, "feedback": 8, "accessibility": 7, "aesthetics": 8, "onboarding": 9, "mobile": null},
+      "B": {"hierarchy": 6, "consistency": 6, "clarity": 6, "navigation": 6, "efficiency": 4, "feedback": 5, "accessibility": 6, "aesthetics": 6, "onboarding": 5, "mobile": null},
+      "C": {"hierarchy": 6, "consistency": 6, "clarity": 5, "navigation": 5, "efficiency": 2, "feedback": 5, "accessibility": 5, "aesthetics": 6, "onboarding": 2, "mobile": null}
+    },
+    "reasons": {
+      "A": "There are four clear steps with a progress bar ('Step 1 of 4'), Skip and Back, and one question per screen with sensible defaults. The notebook folder is suggested, and 'Start writing' lands with the caret in today's journal, with hints on what to do next (04). The language cards are slightly misaligned (English shorter than Polski) and the subtitle text is dim.",
+      "B": "To create the vault, the user must name it and pick a location in a system folder dialog (3 estimated steps), and the jargon 'vault' and a version number greet a new user. Then an empty 'New tab' appears with three floating buttons (03). The first note stays 'Untitled' because the user's text goes into the body (04).",
+      "C": "The first screen asks for agent sign-ins ('Not authenticated'). 'Start without an agent' is a low-contrast text button, and adding a project needs a 94-character path typed into a source picker (03). Even then the composer says 'Enable a provider in Settings to send a message' (04), so the user ends with typed text that cannot be sent."
+    },
+    "best": "A",
+    "worst_problems": [
+      {"app": "C", "screen": "first-run-C-04.png", "problem": "After onboarding and adding a project, the first thread still cannot be sent: 'Enable a provider in Settings to send a message', so the first run ends in a dead end.", "fix": "Let onboarding finish only with one working agent, or offer a guided sign-in inline in the composer."},
+      {"app": "B", "screen": "first-run-B-02.png", "problem": "A new user must invent a vault name and browse to a location through the system folder dialog before seeing anything.", "fix": "Suggest a default folder and name, so one 'Create' click is enough; keep Browse optional."},
+      {"app": "C", "screen": "first-run-C-01.png", "problem": "'Start without an agent' is dim plain text while the blue 'Start' button is disabled-looking ('Set up one agent to start'), so the way forward is unclear.", "fix": "Make 'Start without an agent' a visible secondary button and explain what works without an agent."}
+    ]
+  },
+  {
+    "scenario": "agent-stream",
+    "scores": {
+      "A": {"hierarchy": 7, "consistency": 6, "clarity": 6, "navigation": 6, "efficiency": null, "feedback": 6, "accessibility": 6, "aesthetics": 7, "onboarding": null, "mobile": null},
+      "B": {"hierarchy": 8, "consistency": 8, "clarity": 8, "navigation": 8, "efficiency": null, "feedback": 9, "accessibility": 7, "aesthetics": 8, "onboarding": null, "mobile": null}
+    },
+    "reasons": {
+      "A": "The answer streams cleanly and ends in a well-typeset result. The plan is folded into one line ('Tasks 0/3 · Read the unit converter', then 'Tasks 3/3'), and the tool calls are a single summary line, so the user cannot follow the steps without expanding them (01, 02). The running thread also jumps from the top of the sidebar into a separate 'Working' group at the bottom, and a floating git card covers the top-right corner.",
+      "B": "The plan is shown with each step checked off ('Plan: 2 of 3 done', 'Waiting for you'). A clear approval card shows the exact command with numbered Allow once / Always allow / Reject (01), and the sidebar marks the thread 'Needs approval'. 'Writing the answer…' shows during streaming, and the final view adds the diff (03). A stray empty bullet appears during streaming (02)."
+    },
+    "best": "B",
+    "worst_problems": [
+      {"app": "A", "screen": "agent-stream-A-01.png", "problem": "The plan and tool calls are collapsed into one-line summaries ('Tasks 0/3', 'Changed 1 file, ran 1 command…'), so while the agent works the user cannot see the steps or which one is running.", "fix": "Show the plan's steps expanded with per-step state while the turn runs, and collapse them only when it is done."},
+      {"app": "A", "screen": "agent-stream-A-01.png", "problem": "The running thread moves from its place in the list to a 'Working' section at the bottom of the sidebar, so the list reorders under the user.", "fix": "Keep the thread in place and mark it with a spinner, or animate the move and keep it selected and visible."},
+      {"app": "B", "screen": "agent-stream-B-02.png", "problem": "While the answer streams, an empty bullet sits under the list, and the activity line 'Read 1 file · edited 1 file · ran 1 command' is small and dim.", "fix": "Render list items only once they have text, and raise the activity line's contrast."}
+    ]
+  }
+]

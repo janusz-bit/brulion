@@ -454,13 +454,15 @@ async function agents(scenarios) {
       u = user(app, R('agent-approve'));
       u.shot('approval');
       u.click('Allow once', { text: 'Allow once', exact: true, type: 'BButton' });
-      // (The card follows the thread's last message since round 6: the pointer left on its place
-      // would rest over the answer and show its time — parked as park() does, without its wait for
-      // idle: the answer is being written.)
-      if (!phone) app.click({ x: 720, y: 886 });
       await sleep(1600);
       u = user(app, R('agent-stream'));
       u.shotNow('answer-streaming');
+      // (The card follows the thread's last message since round 6: the pointer left on its place
+      // rests over the answer and, once the answer is a message, shows its time — parked after the
+      // streaming shot: a gesture waits for a still window, at most 2 s before and 2 s after, so a
+      // park before it let the stream end first — round 7's artefact. The answer being written is
+      // the list's footer, which shows no time under the pointer.)
+      park(app);
       app.waitFor({ text: 'All tests pass' }, 40000);
       await sleep(800);
       u.shot('answer-done');

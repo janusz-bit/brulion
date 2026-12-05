@@ -1,0 +1,57 @@
+{
+  "app": "obsidian",
+  "variant": "desktop-dark",
+  "scenario": "switcher",
+  "title": "Quick switcher: open the note \"Spanish\" by typing part of its name",
+  "started": "2026-12-05T19:49:35.065Z",
+  "status": "ok",
+  "steps": [
+    {
+      "n": 1,
+      "kind": "key",
+      "what": "Ctrl+O",
+      "at": 6959
+    },
+    {
+      "n": 2,
+      "kind": "type",
+      "what": "span",
+      "at": 7304,
+      "chars": 4
+    },
+    {
+      "n": 3,
+      "kind": "key",
+      "what": "Enter",
+      "at": 7996
+    }
+  ],
+  "shots": [
+    {
+      "file": "01-switcher.png",
+      "name": "switcher",
+      "afterStep": 2,
+      "at": 7622
+    },
+    {
+      "file": "02-spanish.png",
+      "name": "spanish",
+      "afterStep": 3,
+      "at": 8834
+    }
+  ],
+  "timings": {
+    "windowMs": 3628,
+    "firstReadyMs": 3902,
+    "readyMs": 5139
+  },
+  "notes": [],
+  "counts": {
+    "clicks": 0,
+    "keys": 2,
+    "typed": 1,
+    "chars": 4,
+    "actions": 3
+  },
+  "durationMs": 9200
+}

@@ -1,0 +1,34 @@
+{
+  "app": "t3code",
+  "variant": "desktop-dark",
+  "scenario": "agent-approve",
+  "title": "Agent thread: the agent asks to run a command; approve it once",
+  "started": "2026-12-05T19:49:05.301Z",
+  "status": "ok",
+  "steps": [
+    {
+      "n": 1,
+      "kind": "click",
+      "what": "Approve",
+      "at": 7139
+    }
+  ],
+  "shots": [
+    {
+      "file": "01-approval.png",
+      "name": "approval",
+      "afterStep": 0,
+      "at": 6304
+    }
+  ],
+  "timings": {},
+  "notes": [],
+  "counts": {
+    "clicks": 1,
+    "keys": 0,
+    "typed": 0,
+    "chars": 0,
+    "actions": 1
+  },
+  "durationMs": 22739
+}
