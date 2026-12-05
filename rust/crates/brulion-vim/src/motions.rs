@@ -768,11 +768,23 @@ impl Ctx<'_> {
         for i in 0..n {
             let mut from = at;
             // ; after t / T: Vim (cpo without ';') skips the character right next to the caret.
+            // (The C++ steps one UTF-16 unit: from a character outside the BMP that is the middle
+            // of its pair, and the search then starts right after that character — as a byte
+            // inside it does here.)
             if till && (keys == ";" || keys == ",") && i == 0 {
+                let astral = |c: Option<char>| c.is_some_and(|c| c.len_utf16() == 2);
                 from = if forward {
-                    next_char_start(&s, at as usize) as isize
+                    if astral(char_at(&s, at as usize)) {
+                        at + 1
+                    } else {
+                        next_char_start(&s, at as usize) as isize
+                    }
                 } else if at > 0 {
-                    prev_char_start(&s, at as usize) as isize
+                    if astral(char_before(&s, at as usize)) {
+                        at - 1
+                    } else {
+                        prev_char_start(&s, at as usize) as isize
+                    }
                 } else {
                     -1
                 };

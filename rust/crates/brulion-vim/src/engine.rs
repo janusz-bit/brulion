@@ -5,7 +5,7 @@ use std::ops::{Deref, DerefMut};
 
 use crate::chars::{
     char_at, char_class, column_of_units, floor_boundary, indentation_of, is_mark, next_boundary,
-    previous_boundary, toggled, units_before, units_of,
+    next_char_start, previous_boundary, toggled, units_before, units_of,
 };
 use crate::keys::{
     BACKSPACE, DELETE, DOWN, END, ENTER, ESC, HOME, INSERT, Key, LEFT, PAGE_DOWN, PAGE_UP, RIGHT,
@@ -204,6 +204,18 @@ fn is_text_object_key(c: char) -> bool {
 }
 
 /// Where text ends that starts at `at`: on the same line, or on the line its last break starts.
+/// The C++'s `len - 1` of line `s` (its last UTF-16 unit) as a byte column: the last character's
+/// start, or a byte inside it when it is outside the BMP (the C++ column stands on the pair's
+/// second unit there) — clamp_normal() then walks back over the whole character and the ZWJ
+/// sequence it ends, as the C++ clampNormal() does (j onto "👨‍👩‍👧" lands on its start, not on 👧).
+pub(crate) fn last_unit_column(s: &str) -> usize {
+    let last = floor_boundary(s, s.len().saturating_sub(1));
+    match s[last..].chars().next() {
+        Some(c) if c.len_utf16() == 2 => last + 1,
+        _ => last,
+    }
+}
+
 pub(crate) fn end_of_text(at: Position, text: &str) -> Position {
     match text.rfind('\n') {
         None => Position::new(at.line, at.column + text.len()),
@@ -851,8 +863,16 @@ impl Ctx<'_> {
         self.e.replaced.push(old);
         let typed = t.to_string();
         if self.b.replace(cur, end, &typed) {
-            self.b
-                .set_cursor(Position::new(cur.line, cur.column + typed.len()));
+            // The caret after what was typed, counted in UTF-16 units on the line as it is now as
+            // the C++ counts it (a block editor may have changed the text before it: a list item
+            // drops the blank typed at its start); inside a character, after it.
+            let units = units_before(&s, cur.column) + units_of(&typed);
+            let now = self.line_text(cur.line);
+            let mut column = column_of_units(&now, units);
+            if column < now.len() && units_before(&now, column) < units {
+                column = next_char_start(&now, column);
+            }
+            self.b.set_cursor(Position::new(cur.line, column));
         }
         true
     }
@@ -1449,7 +1469,13 @@ impl Ctx<'_> {
     fn replaced_end(&self, from: Position, text: &str) -> Position {
         let s = self.line_text(from.line);
         let units = units_before(&s, from.column) + units_of(text);
-        Position::new(from.line, column_of_units(&s, units).max(from.column))
+        let mut end = column_of_units(&s, units);
+        // (The C++ replaces as many UTF-16 units: ending inside a pair, it takes the pair's first
+        // unit and the text is left without the character — the whole of it goes here.)
+        if end < s.len() && units_before(&s, end) < units {
+            end = next_char_start(&s, end);
+        }
+        Position::new(from.line, end.max(from.column))
     }
 
     pub(crate) fn finish_insert(&mut self) {
@@ -1931,10 +1957,10 @@ impl Ctx<'_> {
                 self.sync_want(cur);
                 let s = self.line_text(to.line);
                 to.column = if self.want_end {
-                    floor_boundary(&s, s.len().saturating_sub(1))
+                    last_unit_column(&s)
                 } else {
                     self.column_of_want(to.line, self.want)
-                        .min(floor_boundary(&s, s.len().saturating_sub(1)))
+                        .min(last_unit_column(&s))
                 };
                 self.move_to(to, true);
                 return;
@@ -2241,7 +2267,7 @@ impl Ctx<'_> {
                     s.len()
                 } else {
                     self.column_of_want(to.line, self.want)
-                        .min(floor_boundary(&s, s.len().saturating_sub(1)))
+                        .min(last_unit_column(&s))
                 };
                 if self.want_end {
                     let (anchor, shape) = (self.visual_anchor, self.visual_shape());

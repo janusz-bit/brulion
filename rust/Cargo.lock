@@ -728,6 +728,7 @@ dependencies = [
  "brulion-text-offsets",
  "brulion-util",
  "brulion-vault",
+ "brulion-vim",
  "brulion-webpicture",
  "flate2",
  "jiff",

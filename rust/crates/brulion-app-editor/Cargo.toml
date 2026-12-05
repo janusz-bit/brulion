@@ -20,6 +20,7 @@ brulion-stats.workspace = true
 brulion-text.workspace = true
 brulion-util.workspace = true
 brulion-vault.workspace = true
+brulion-vim = { path = "../brulion-vim" }
 brulion-webpicture.workspace = true
 jiff.workspace = true
 regex.workspace = true
