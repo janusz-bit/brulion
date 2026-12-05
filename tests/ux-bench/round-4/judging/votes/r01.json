@@ -1,0 +1,21 @@
+[
+  {
+    "scenario": "phone",
+    "scores": {
+      "A": {"hierarchy": 7, "consistency": 5, "clarity": 7, "navigation": 5, "efficiency": 5, "feedback": 5, "accessibility": 4, "aesthetics": 7, "onboarding": null, "mobile": 4},
+      "B": {"hierarchy": 8, "consistency": 8, "clarity": 8, "navigation": 9, "efficiency": 7, "feedback": 8, "accessibility": 6, "aesthetics": 8, "onboarding": null, "mobile": 8},
+      "C": {"hierarchy": 5, "consistency": 5, "clarity": 3, "navigation": 5, "efficiency": 6, "feedback": 3, "accessibility": 5, "aesthetics": 4, "onboarding": null, "mobile": 6}
+    },
+    "reasons": {
+      "A": "The thread view (A1, A3) is calm and readable with a clear breadcrumb title, but it is a desktop layout squeezed onto a phone: three tiny 16-20 px icons in the top bar, no bottom bar, and the search part of the task never happens. Tapping a thread in the drawer (A2) leaves the drawer open so an extra toggle tap is needed, and the composer changes shape between A1/A4 (tall, toolbar row) and A3 (compact), which reads as inconsistent.",
+      "B": "Strongest wayfinding: breadcrumb 'Projects > Home renovation' with a back arrow (B3), a floating bottom bar with labelled Journal/Tasks/Search/Agents, a rendered table with computed totals, and a search screen with filter tabs, a result count and highlighted matches grouped by note (B5). Weak points are the dense drawer combining a labelled rail and a page list (B2), small 10-11 px bottom-bar labels with low contrast, and the raw '^budget1' anchor appearing while editing (B4).",
+      "C": "A thumb-friendly floating bottom bar and a compact file drawer (C2), but the note view shows raw formulas '=[Price]*[Qty]' in the table instead of values, repeats the title 'Home renovation' twice, shows ISO dates, and the floating bar overlaps the table (C3). The edit put ' Paint is ordered.' after the '^budget1' anchor (C4), and search (C5) shows a blurred, empty-looking panel with the query duplicated top and bottom and only 'Enter to create' - no visible results, so the search task gives no answer."
+    },
+    "best": "B",
+    "worst_problems": [
+      {"app": "C", "screen": "phone-C-05.png", "problem": "Search for 'paint' shows no readable results: the panel behind is blurred and empty-looking, the query appears in two fields, and the only affordance is 'Enter to create'.", "fix": "Show live matching notes and lines with highlighted terms under a single search field, with a result count and an empty state that says no matches when there are none; keep 'create' as a secondary row."},
+      {"app": "C", "screen": "phone-C-03.png", "problem": "Table in reading view shows raw formulas '=[Price]*[Qty]' instead of computed totals, the title is repeated, and the floating bottom bar covers table rows.", "fix": "Render computed cell values outside editing, drop the duplicated heading, and add bottom padding equal to the bar height so content scrolls clear of it."},
+      {"app": "A", "screen": "phone-A-02.png", "problem": "Choosing a thread leaves the full-screen drawer open, forcing an extra tap on a tiny toggle; top-bar icons throughout are well under 44 px touch size and there is no bottom navigation.", "fix": "Close the drawer on selection on narrow screens, enlarge top-bar targets to 44 px, and move primary navigation (threads, search, new) to a bottom bar."}
+    ]
+  }
+]

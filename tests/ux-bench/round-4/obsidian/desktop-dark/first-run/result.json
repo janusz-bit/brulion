@@ -1,0 +1,110 @@
+{
+  "app": "obsidian",
+  "variant": "desktop-dark",
+  "scenario": "first-run",
+  "title": "First run: from the first launch to typing the first note (or the first agent thread)",
+  "started": "2026-12-05T02:01:16.013Z",
+  "status": "ok",
+  "steps": [
+    {
+      "n": 1,
+      "kind": "click",
+      "what": "Create (a new vault)",
+      "at": 4876
+    },
+    {
+      "n": 2,
+      "kind": "type",
+      "what": "My notes",
+      "at": 5608,
+      "chars": 8
+    },
+    {
+      "n": 3,
+      "kind": "click",
+      "what": "Browse (the location)",
+      "at": 5905
+    },
+    {
+      "n": 4,
+      "kind": "click",
+      "what": "the folder in the system dialog (estimated)",
+      "at": 5905,
+      "estimated": true
+    },
+    {
+      "n": 5,
+      "kind": "click",
+      "what": "Open in the system dialog (estimated)",
+      "at": 5905,
+      "estimated": true
+    },
+    {
+      "n": 6,
+      "kind": "click",
+      "what": "Create",
+      "at": 5905
+    },
+    {
+      "n": 7,
+      "kind": "click",
+      "what": "New note (Ctrl+N)",
+      "at": 14781
+    },
+    {
+      "n": 8,
+      "kind": "key",
+      "what": "Enter",
+      "at": 15260
+    },
+    {
+      "n": 9,
+      "kind": "type",
+      "what": "My first note",
+      "at": 15679,
+      "chars": 13
+    }
+  ],
+  "shots": [
+    {
+      "file": "01-vault-chooser.png",
+      "name": "vault-chooser",
+      "afterStep": 0,
+      "at": 4493
+    },
+    {
+      "file": "02-create-vault.png",
+      "name": "create-vault",
+      "afterStep": 1,
+      "at": 5244
+    },
+    {
+      "file": "03-empty-vault.png",
+      "name": "empty-vault",
+      "afterStep": 6,
+      "at": 14413
+    },
+    {
+      "file": "04-typing.png",
+      "name": "typing",
+      "afterStep": 9,
+      "at": 16097
+    }
+  ],
+  "timings": {
+    "windowMs": 4034,
+    "readyMs": 4491,
+    "vaultReadyMs": 5095
+  },
+  "notes": [
+    "Obsidian asks for the vault's location through the system folder dialog (3 steps estimated, not driven)"
+  ],
+  "counts": {
+    "clicks": 6,
+    "keys": 1,
+    "typed": 2,
+    "chars": 21,
+    "actions": 9
+  },
+  "durationMs": 19480
+}

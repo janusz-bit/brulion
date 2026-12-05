@@ -1,0 +1,107 @@
+{
+  "app": "brulion",
+  "variant": "phone-dark-new",
+  "scenario": "phone",
+  "title": "Phone (412×915, touch): the home screen, navigation to a note, editing it, and search",
+  "started": "2026-12-05T02:04:43.223Z",
+  "status": "ok",
+  "steps": [
+    {
+      "n": 1,
+      "kind": "tap",
+      "what": "the notebook's mark (opens the drawer)",
+      "at": 6762
+    },
+    {
+      "n": 2,
+      "kind": "tap",
+      "what": "Projects",
+      "at": 7430
+    },
+    {
+      "n": 3,
+      "kind": "tap",
+      "what": "Home renovation",
+      "at": 7759
+    },
+    {
+      "n": 4,
+      "kind": "tap",
+      "what": "the end of the first item",
+      "at": 8666
+    },
+    {
+      "n": 5,
+      "kind": "type",
+      "what": " Paint is ordered.",
+      "at": 9076,
+      "chars": 18
+    },
+    {
+      "n": 6,
+      "kind": "key",
+      "what": "Escape",
+      "at": 9795
+    },
+    {
+      "n": 7,
+      "kind": "tap",
+      "what": "Search in the bottom bar",
+      "at": 9967
+    },
+    {
+      "n": 8,
+      "kind": "type",
+      "what": "paint",
+      "at": 10591,
+      "chars": 5
+    }
+  ],
+  "shots": [
+    {
+      "file": "01-home.png",
+      "name": "home",
+      "afterStep": 0,
+      "at": 6703
+    },
+    {
+      "file": "02-drawer.png",
+      "name": "drawer",
+      "afterStep": 1,
+      "at": 7178
+    },
+    {
+      "file": "03-note.png",
+      "name": "note",
+      "afterStep": 3,
+      "at": 8610
+    },
+    {
+      "file": "04-editing.png",
+      "name": "editing",
+      "afterStep": 5,
+      "at": 9439
+    },
+    {
+      "file": "05-search.png",
+      "name": "search",
+      "afterStep": 8,
+      "at": 11201
+    }
+  ],
+  "timings": {
+    "controlMs": 483,
+    "firstReadyMs": 483,
+    "idleMs": 1003,
+    "viewsBuiltMs": 5855
+  },
+  "notes": [],
+  "counts": {
+    "clicks": 5,
+    "keys": 1,
+    "typed": 2,
+    "chars": 23,
+    "actions": 8
+  },
+  "durationMs": 11587
+}
