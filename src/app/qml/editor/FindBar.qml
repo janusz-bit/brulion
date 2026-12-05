@@ -263,6 +263,7 @@ Rectangle {
                 Text {
                     id: statusWidest
                     visible: false
+                    textFormat: Text.PlainText
                     text: qsTr("%1 of %2").arg(88).arg(88)
                     font: findStatus.font
                 }
