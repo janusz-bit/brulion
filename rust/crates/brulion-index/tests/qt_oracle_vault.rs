@@ -592,12 +592,15 @@ fn run_session(script: &str) -> Vec<String> {
             "PX" => {
                 let mut other = s.index.config().clone();
                 other.journals_folder = f[3].to_owned();
-                s.index
-                    .update_prepared(VaultIndex::prepare(f[1], f[2], &other), None);
+                s.index.update_prepared(
+                    VaultIndex::prepare(f[1], f[2], &other, &jiff::tz::TimeZone::UTC),
+                    None,
+                );
             }
             "RS" => base = s.index.reserve_sequence(f[1].parse().expect("count")),
             "PR" => {
-                let prepared = VaultIndex::prepare(f[1], f[2], s.index.config());
+                let prepared =
+                    VaultIndex::prepare(f[1], f[2], s.index.config(), &jiff::tz::TimeZone::UTC);
                 let seq = (f[3] != "-").then(|| base + f[3].parse::<u64>().expect("offset"));
                 s.index.update_prepared(prepared, seq);
             }

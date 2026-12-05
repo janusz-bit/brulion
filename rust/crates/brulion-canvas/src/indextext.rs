@@ -192,7 +192,8 @@ pub fn index_text_of_file(file_text: &str) -> IndexText {
 /// links, headings and tags left out (no tasks, reminders, properties, frontmatter, aliases, block
 /// ids, journal day); the title is the file's name without ".canvas".
 pub fn index_note(path: &str, index_text: &str, config: &VaultConfig) -> ParsedNote {
-    let mut note = parse_note(path, index_text, config);
+    // The tasks are dropped below, so the zone their clocks would be measured in cannot matter.
+    let mut note = parse_note(path, index_text, config, &jiff::tz::TimeZone::UTC);
     note.title = canvas_title(path);
     note.frontmatter.clear();
     note.properties.clear();

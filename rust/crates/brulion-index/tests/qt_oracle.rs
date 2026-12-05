@@ -214,7 +214,12 @@ fn answer(mode: &str, input: &[u8]) -> String {
                 }
             }
             let (after, applied) = retarget_query_names(content, &edits);
-            let note = parse_note("a.md", content, &VaultConfig::default());
+            let note = parse_note(
+                "a.md",
+                content,
+                &VaultConfig::default(),
+                &jiff::tz::TimeZone::UTC,
+            );
             format!(
                 "{}{R}{}{R}{applied}{R}{after}",
                 join(&out, F),

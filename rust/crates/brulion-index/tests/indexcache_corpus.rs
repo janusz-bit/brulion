@@ -23,7 +23,7 @@ fn corpus_bodies_are_the_cpps() {
             continue;
         }
         let content: Arc<str> = Arc::from(n.content.as_str());
-        let note = parse_note_shared(&n.path, &content, &config);
+        let note = parse_note_shared(&n.path, &content, &config, &jiff::tz::TimeZone::UTC);
         let ours = encode_note(&note, &content);
         compared += 1;
         if ours != n.body {
@@ -52,7 +52,7 @@ fn cpp_bodies_decode_to_the_parse() {
             continue;
         }
         let content: Arc<str> = Arc::from(n.content.as_str());
-        let parsed = parse_note_shared(&n.path, &content, &config);
+        let parsed = parse_note_shared(&n.path, &content, &config, &jiff::tz::TimeZone::UTC);
         let note = decode_note(body, &n.path, &content, &config)
             .unwrap_or_else(|| panic!("{} does not decode", n.path));
         assert_eq!(dump_note(&note), dump_note(&parsed), "{}", n.path);

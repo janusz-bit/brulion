@@ -14,6 +14,7 @@ brulion-qtjson.workspace = true
 brulion-qurl.workspace = true
 brulion-text.workspace = true
 brulion-util.workspace = true
+jiff.workspace = true
 regex.workspace = true
 
 [dev-dependencies]

@@ -263,9 +263,9 @@ fn prepared_updates_match_fresh_index() {
                     let (p, c) = (path.to_owned(), content.clone());
                     let prepared = std::thread::spawn(move || {
                         if save {
-                            VaultIndex::prepare_save(&p, &c, &config)
+                            VaultIndex::prepare_save(&p, &c, &config, &jiff::tz::TimeZone::UTC)
                         } else {
-                            VaultIndex::prepare(&p, &c, &config)
+                            VaultIndex::prepare(&p, &c, &config, &jiff::tz::TimeZone::UTC)
                         }
                     })
                     .join()
@@ -324,7 +324,12 @@ fn links_at_batch_end_match_fresh_index() {
                     };
                     files.insert(path.into(), content.clone());
                     if op < 30 && is_note(path) {
-                        let prepared = VaultIndex::prepare(path, &content, index.config());
+                        let prepared = VaultIndex::prepare(
+                            path,
+                            &content,
+                            index.config(),
+                            &jiff::tz::TimeZone::UTC,
+                        );
                         index.update_prepared(prepared, None);
                     } else {
                         index.update(path, &content);
@@ -372,7 +377,12 @@ fn prepared_save_keeps_tag_spellings() {
     let spelled = ["Żółw", "ŻÓŁW", "ŻÓŁW", "żółw"];
     for (i, v) in versions.iter().enumerate() {
         by_update.update("Zakupy.md", v);
-        let prepared = VaultIndex::prepare_save("Zakupy.md", v, by_prepared.config());
+        let prepared = VaultIndex::prepare_save(
+            "Zakupy.md",
+            v,
+            by_prepared.config(),
+            &jiff::tz::TimeZone::UTC,
+        );
         by_prepared.update_prepared(prepared, None);
         assert_eq!(
             describe_tags(&by_prepared.tags()),
@@ -390,7 +400,12 @@ fn update_prepared_rules() {
     let mut index = VaultIndex::default();
     index.update("A.md", "- [[B]] #żółw");
     let version = index.version();
-    let p = VaultIndex::prepare("A.md", "- [[B]] #żółw", index.config());
+    let p = VaultIndex::prepare(
+        "A.md",
+        "- [[B]] #żółw",
+        index.config(),
+        &jiff::tz::TimeZone::UTC,
+    );
     index.update_prepared(p, None);
     assert_eq!(index.version(), version);
     let other = VaultConfig {
@@ -398,7 +413,12 @@ fn update_prepared_rules() {
         ..Default::default()
     };
     index.update_prepared(
-        VaultIndex::prepare("dziennik/2026-10-28.md", "- dzień", &other),
+        VaultIndex::prepare(
+            "dziennik/2026-10-28.md",
+            "- dzień",
+            &other,
+            &jiff::tz::TimeZone::UTC,
+        ),
         None,
     );
     assert!(
@@ -410,7 +430,12 @@ fn update_prepared_rules() {
     );
     let mut journals = VaultIndex::new(other.clone());
     journals.update_prepared(
-        VaultIndex::prepare("dziennik/2026-10-28.md", "- dzień", &VaultConfig::default()),
+        VaultIndex::prepare(
+            "dziennik/2026-10-28.md",
+            "- dzień",
+            &VaultConfig::default(),
+            &jiff::tz::TimeZone::UTC,
+        ),
         None,
     );
     assert_eq!(
@@ -420,13 +445,19 @@ fn update_prepared_rules() {
             .journal_date,
         Some(common::date(2026, 10, 28))
     );
-    let p = VaultIndex::prepare(".trash/X.md", "- x", index.config());
+    let p = VaultIndex::prepare(
+        ".trash/X.md",
+        "- x",
+        index.config(),
+        &jiff::tz::TimeZone::UTC,
+    );
     index.update_prepared(p, None);
     assert!(index.note(".trash/X.md").is_none());
     let p = VaultIndex::prepare(
         "X.sync-conflict-20261028-120000-ABCDEFG.md",
         "- x",
         index.config(),
+        &jiff::tz::TimeZone::UTC,
     );
     index.update_prepared(p, None);
     assert_eq!(
@@ -462,7 +493,12 @@ fn reserved_sequences_keep_path_order() {
     let mut loaded = VaultIndex::default();
     let base = loaded.reserve_sequence(notes.len());
     for i in (0..notes.len()).rev() {
-        let p = VaultIndex::prepare(notes[i], &format!("- {}", notes[i]), loaded.config());
+        let p = VaultIndex::prepare(
+            notes[i],
+            &format!("- {}", notes[i]),
+            loaded.config(),
+            &jiff::tz::TimeZone::UTC,
+        );
         loaded.update_prepared(p, Some(base + i as u64));
     }
     assert_eq!(describe_recency(&loaded), describe_recency(&serial));
@@ -487,7 +523,12 @@ fn adopt_search_validates() {
         if path == "Bez dokumentu.md" {
             continue;
         }
-        let n = brulion_markdown::parse_note(path, text, &VaultConfig::default());
+        let n = brulion_markdown::parse_note(
+            path,
+            text,
+            &VaultConfig::default(),
+            &jiff::tz::TimeZone::UTC,
+        );
         built.set_document(
             path,
             SearchIndex::prepare(&n.title, &n.aliases, text),

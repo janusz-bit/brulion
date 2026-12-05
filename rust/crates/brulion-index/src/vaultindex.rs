@@ -28,6 +28,7 @@
 //! `Arc<Vec<_>>` patched copy-on-write (a list a consumer still holds is copied first, as Qt
 //! detaches a shared `QList`).
 
+use jiff::tz::TimeZone;
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::atomic::{AtomicU64, Ordering as AtomicOrdering};
@@ -513,11 +514,11 @@ fn indexed_text(path: &str, content: &str) -> String {
 }
 
 /// The ParsedNote of the text [`indexed_text`] kept.
-fn parse_indexed(path: &str, text: &Arc<str>, config: &VaultConfig) -> ParsedNote {
+fn parse_indexed(path: &str, text: &Arc<str>, config: &VaultConfig, zone: &TimeZone) -> ParsedNote {
     if canvasglue::is_canvas_path(path) {
         canvasglue::index_note(path, text, config)
     } else {
-        brulion_markdown::parse_note_shared(path, text, config)
+        brulion_markdown::parse_note_shared(path, text, config, zone)
     }
 }
 
@@ -872,6 +873,8 @@ static NEXT_SERIAL: AtomicU64 = AtomicU64::new(0);
 #[derive(Debug)]
 pub struct VaultIndex {
     pub(crate) config: VaultConfig,
+    /// The local zone task clocks are measured in (the C++ takes the system's; R7: the host's).
+    time_zone: TimeZone,
     fingerprint: String,
     pub(crate) entries: HashMap<PathRc, Slot>,
     pub(crate) attachment_set: HashSet<PathRc>,
@@ -922,10 +925,22 @@ pub const DEFAULT_SEARCH_LIMIT: usize = 50;
 pub const MAX_UNLINKED_REFERENCES: usize = 200;
 
 impl VaultIndex {
+    /// The local zone task clocks are measured in: the host's (UTC until it sets one). Set it
+    /// before loading notes — notes parsed earlier keep the clocks of the zone they were parsed in.
+    pub fn set_time_zone(&mut self, zone: TimeZone) {
+        self.time_zone = zone;
+    }
+
+    /// The zone given by [`Self::set_time_zone`].
+    pub fn time_zone(&self) -> &TimeZone {
+        &self.time_zone
+    }
+
     pub fn new(config: VaultConfig) -> Self {
         VaultIndex {
             fingerprint: parse_fingerprint(&config),
             config,
+            time_zone: TimeZone::UTC,
             entries: HashMap::new(),
             attachment_set: HashSet::new(),
             canvas_sources: HashMap::new(),
@@ -1254,7 +1269,7 @@ impl VaultIndex {
             self.canvas_sources
                 .insert(PathRc::from(path), Arc::from(content));
         }
-        let note = parse_indexed(path, &text, &self.config);
+        let note = parse_indexed(path, &text, &self.config, &self.time_zone);
         let e = make_entry(path, text, note);
         let keys = make_note_keys(&e, false);
         self.put_entry(e, keys, update_search, keep_seq)
@@ -1959,16 +1974,26 @@ impl VaultIndex {
     // ---- loading on other threads ---------------------------------------------------------------
 
     /// Parses note `path` on any thread: its record and lookup keys.
-    pub fn prepare(path: &str, content: &str, config: &VaultConfig) -> PreparedNote {
+    pub fn prepare(
+        path: &str,
+        content: &str,
+        config: &VaultConfig,
+        zone: &TimeZone,
+    ) -> PreparedNote {
         let text: Arc<str> = Arc::from(indexed_text(path, content));
-        let note = parse_indexed(path, &text, config);
+        let note = parse_indexed(path, &text, config, zone);
         Self::prepare_parsed_text(path, content, text, note, config)
     }
 
     /// [`Self::prepare`] for a new version of a note the index holds (an editor's save): also what
     /// the merge compares with the version it replaces (the tags as written).
-    pub fn prepare_save(path: &str, content: &str, config: &VaultConfig) -> PreparedNote {
-        let out = Self::prepare(path, content, config);
+    pub fn prepare_save(
+        path: &str,
+        content: &str,
+        config: &VaultConfig,
+        zone: &TimeZone,
+    ) -> PreparedNote {
+        let out = Self::prepare(path, content, config, zone);
         if let Some(e) = &out.entry
             && !e.note.tags.is_empty()
         {

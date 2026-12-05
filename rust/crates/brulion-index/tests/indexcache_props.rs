@@ -93,7 +93,7 @@ proptest! {
     fn record_decodes_to_its_parse(path in path(), text in note_text()) {
         let config = VaultConfig::default();
         let content: Arc<str> = Arc::from(text.as_str());
-        let parsed = parse_note_shared(&path, &content, &config);
+        let parsed = parse_note_shared(&path, &content, &config, &jiff::tz::TimeZone::UTC);
         let body = encode_note(&parsed, &content).expect("a record");
         let decoded = decode_note(&body, &path, &content, &config).expect("decodes");
         prop_assert_eq!(dump_note(&decoded), dump_note(&parsed));
@@ -115,7 +115,7 @@ proptest! {
     ) {
         let config = VaultConfig::default();
         let content: Arc<str> = Arc::from(text.as_str());
-        let mut body = encode_note(&parse_note_shared("a.md", &content, &config), &content).expect("a record");
+        let mut body = encode_note(&parse_note_shared("a.md", &content, &config, &jiff::tz::TimeZone::UTC), &content).expect("a record");
         for (at, v) in flips {
             let i = at.index(body.len());
             body[i] = v;
@@ -145,7 +145,7 @@ proptest! {
                 let content: Arc<str> = Arc::from(t.as_str());
                 SnapshotNote {
                     path: format!("n{i}.md"),
-                    note: Some(Arc::new(parse_note_shared(&format!("n{i}.md"), &content, &config))),
+                    note: Some(Arc::new(parse_note_shared(&format!("n{i}.md"), &content, &config, &jiff::tz::TimeZone::UTC))),
                     content_key: content_key(&content),
                     content: Some(content),
                     stat: Some(FileStat { size: t.len() as i64, mtime_ms: 1 }),

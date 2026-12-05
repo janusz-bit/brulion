@@ -516,7 +516,12 @@ fn prepare_on_threads(
                         if !files[i].attachment {
                             out.push((
                                 i,
-                                VaultIndex::prepare(&files[i].path, &files[i].content, config),
+                                VaultIndex::prepare(
+                                    &files[i].path,
+                                    &files[i].content,
+                                    config,
+                                    &jiff::tz::TimeZone::UTC,
+                                ),
                             ));
                         }
                         i += threads;
@@ -624,7 +629,13 @@ fn planned_resolution_as_before() {
                 continue;
             }
             let names = if aliases {
-                brulion_markdown::parse_note(&f.path, &f.content, &VaultConfig::default()).aliases
+                brulion_markdown::parse_note(
+                    &f.path,
+                    &f.content,
+                    &VaultConfig::default(),
+                    &jiff::tz::TimeZone::UTC,
+                )
+                .aliases
             } else {
                 Vec::new()
             };
@@ -732,7 +743,12 @@ fn prepared_keys_as_on_the_index_thread() {
         if f.attachment {
             continue;
         }
-        let parsed = brulion_markdown::parse_note(&f.path, &f.content, &VaultConfig::default());
+        let parsed = brulion_markdown::parse_note(
+            &f.path,
+            &f.content,
+            &VaultConfig::default(),
+            &jiff::tz::TimeZone::UTC,
+        );
         let e = Arc::new(make_entry(&f.path, Arc::from(f.content.as_str()), parsed));
         let e2 = e.clone();
         let on_worker = std::thread::spawn(move || {
@@ -899,9 +915,11 @@ fn prepared_merge_changes_like_update() {
             );
             by_update.update(&path, &text);
             let (p2, t2, c2) = (path.clone(), text.clone(), config.clone());
-            let p = std::thread::spawn(move || VaultIndex::prepare(&p2, &t2, &c2))
-                .join()
-                .expect("worker");
+            let p = std::thread::spawn(move || {
+                VaultIndex::prepare(&p2, &t2, &c2, &jiff::tz::TimeZone::UTC)
+            })
+            .join()
+            .expect("worker");
             by_prepared.update_prepared(p, None);
         }
         assert_eq!(by_prepared.version(), by_update.version());

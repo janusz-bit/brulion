@@ -35,7 +35,12 @@ fn identity() -> Identity {
 
 fn note_answer(path: &str, content: &str) -> String {
     let content: Arc<str> = Arc::from(content);
-    let note = parse_note_shared(path, &content, &VaultConfig::default());
+    let note = parse_note_shared(
+        path,
+        &content,
+        &VaultConfig::default(),
+        &jiff::tz::TimeZone::UTC,
+    );
     encode_note(&note, &content).map_or("-".into(), |b| hex(&b))
 }
 
@@ -92,7 +97,12 @@ fn file_answer(notes: &[(String, String, i64, i64)]) -> String {
                 let content: Arc<str> = Arc::from(content.as_str());
                 SnapshotNote {
                     path: path.clone(),
-                    note: Some(Arc::new(parse_note_shared(path, &content, &config))),
+                    note: Some(Arc::new(parse_note_shared(
+                        path,
+                        &content,
+                        &config,
+                        &jiff::tz::TimeZone::UTC,
+                    ))),
                     content_key: content_key(&content),
                     content: Some(content),
                     stat: (*size >= 0).then_some(FileStat {

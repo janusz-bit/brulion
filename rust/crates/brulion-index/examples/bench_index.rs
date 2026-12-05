@@ -799,7 +799,12 @@ fn main() {
             || Vec::<PreparedNote>::with_capacity(files.len()),
             |prepared| {
                 for f in files {
-                    prepared.push(VaultIndex::prepare(&f.path, &f.content, &config));
+                    prepared.push(VaultIndex::prepare(
+                        &f.path,
+                        &f.content,
+                        &config,
+                        &jiff::tz::TimeZone::UTC,
+                    ));
                 }
             },
         );
@@ -835,7 +840,14 @@ fn main() {
             || {
                 let prepared: Vec<Option<PreparedNote>> = files
                     .iter()
-                    .map(|f| Some(VaultIndex::prepare(&f.path, &f.content, &config)))
+                    .map(|f| {
+                        Some(VaultIndex::prepare(
+                            &f.path,
+                            &f.content,
+                            &config,
+                            &jiff::tz::TimeZone::UTC,
+                        ))
+                    })
                     .collect();
                 (prepared, VaultIndex::new(config.clone()))
             },

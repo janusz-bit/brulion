@@ -702,7 +702,12 @@ fn find_query_names_rows() {
             assert_eq!(&content[n.from..n.to], n.value, "{name}");
         }
         assert_eq!(got, names, "{name}");
-        let parsed = parse_note("Zapytania/Łąka.md", &content, &VaultConfig::default());
+        let parsed = parse_note(
+            "Zapytania/Łąka.md",
+            &content,
+            &VaultConfig::default(),
+            &jiff::tz::TimeZone::UTC,
+        );
         assert_eq!(find_query_names(&content, Some(&parsed)), found, "{name}");
     }
 }
@@ -852,7 +857,12 @@ fn has_query_blocks_rows() {
         ("zwykła notatka o query\n", false),
         ("```query\n```\n", false),
     ] {
-        let note = parse_note("a.md", content, &VaultConfig::default());
+        let note = parse_note(
+            "a.md",
+            content,
+            &VaultConfig::default(),
+            &jiff::tz::TimeZone::UTC,
+        );
         assert_eq!(has_query_blocks(content, &note), expected, "{content:?}");
     }
 }

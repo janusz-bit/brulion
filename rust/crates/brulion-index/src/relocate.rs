@@ -777,7 +777,13 @@ impl PlanData {
                 }
             }
             None => {
-                parsed = parse_note("", content, &VaultConfig::default());
+                // Only the links are read: the zone task clocks are measured in cannot matter.
+                parsed = parse_note(
+                    "",
+                    content,
+                    &VaultConfig::default(),
+                    &jiff::tz::TimeZone::UTC,
+                );
                 for link in &parsed.links {
                     let path_link = link.kind == LinkKind::Wiki
                         || link.kind == LinkKind::Embed

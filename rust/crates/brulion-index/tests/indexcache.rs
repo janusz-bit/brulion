@@ -22,7 +22,12 @@ use sha2::{Digest, Sha256};
 const RECORDS_DIGEST: &str = "71a0e9293767394c2791364b73d2dd6d";
 
 fn parse(path: &str, content: &Arc<str>) -> ParsedNote {
-    parse_note_shared(path, content, &VaultConfig::default())
+    parse_note_shared(
+        path,
+        content,
+        &VaultConfig::default(),
+        &jiff::tz::TimeZone::UTC,
+    )
 }
 
 /// The documentation pages of every language (guide/<language>/*.md), as "<language>/<name>".

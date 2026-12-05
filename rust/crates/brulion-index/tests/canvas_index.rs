@@ -251,12 +251,15 @@ fn prepared_like_updated() {
         "Zobacz [[Plany/Kuchnia.canvas]] i [[Kuchnia]]. Plan Kuchnia na tablicy.",
     );
     b.update("assets/płytki.jpg", "");
-    let prepared = VaultIndex::prepare(BOARD_PATH, &board(), b.config());
+    let prepared = VaultIndex::prepare(BOARD_PATH, &board(), b.config(), &jiff::tz::TimeZone::UTC);
     assert_eq!(prepared.text(), content(&a, BOARD_PATH));
     b.update_prepared(prepared, None);
     assert_eq!(describe_state(&b), describe_state(&a));
     let v = b.version();
-    b.update_prepared(VaultIndex::prepare(BOARD_PATH, &board(), b.config()), None);
+    b.update_prepared(
+        VaultIndex::prepare(BOARD_PATH, &board(), b.config(), &jiff::tz::TimeZone::UTC),
+        None,
+    );
     assert_eq!(b.version(), v); // the same file again: nothing
     // A changed config parses the canvas again from its file.
     let config = VaultConfig {

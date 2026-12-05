@@ -1866,7 +1866,13 @@ fn query_bodies(content: &str, parsed: Option<&ParsedNote>) -> Vec<(usize, usize
     let note = match parsed {
         Some(n) => n,
         None => {
-            own = brulion_markdown::parse_note("", content, &VaultConfig::default());
+            // Only the blocks are read: the zone task clocks are measured in cannot matter.
+            own = brulion_markdown::parse_note(
+                "",
+                content,
+                &VaultConfig::default(),
+                &jiff::tz::TimeZone::UTC,
+            );
             &own
         }
     };
