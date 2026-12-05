@@ -28,6 +28,8 @@ brulion-chat = { path = "crates/brulion-chat" }
 brulion-secretdrop = { path = "crates/brulion-secretdrop" }
 brulion-webpicture = { path = "crates/brulion-webpicture" }
 brulion-qurl = { path = "crates/brulion-qurl" }
+brulion-reminders = { path = "crates/brulion-reminders" }
+brulion-attachments = { path = "crates/brulion-attachments" }
 brulion-codefiles = { path = "crates/brulion-codefiles" }
 brulion-drawing = { path = "crates/brulion-drawing" }
 brulion-qtjson = { path = "crates/brulion-qtjson" }
