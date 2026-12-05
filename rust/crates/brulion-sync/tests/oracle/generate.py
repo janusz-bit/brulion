@@ -353,6 +353,37 @@ def crypto_records(r, n):
     return out
 
 
+PLAN_NAMES = ["a.md", "A.md", "a.MD", "Dziennik/2026-10-14.md", "dziennik/2026-10-14.md", "Łódź.md", "łÓDŹ.md",
+              "Zażółć.md", "ZAŻÓŁĆ.md", "b.png", "B.png", ".trash/x.md", ".brulion/config.json", ".GIT/hooks/x",
+              "notatka.txt", "ß.md", "SS.md", "ǅ.md", "ǆ.md", "İ.md", "i̇.md", "😀.md", "z/ż.md", "Z/Ż.md"]
+SYNC_PATHS = PLAN_NAMES + [".brulion/dictionary.txt", "x.tmp", ".x.md.swp", "logseq/bak/x.md", ".Obsidian/a.json",
+                           "a/.git/x", "Notatki/.DS_Store", "~$plik.docx", "plik.md~", "a.canvas", "r.excalidraw",
+                           "d.drawing", "a.csv", "x.MD", "y.Markdown", "c.json", "a.svg", "", "/", "a//b.md"]
+
+
+def plan_records(r, n):
+    out = []
+    for _ in range(n):
+        es = []
+        for _ in range(r.randrange(0, 9)):
+            flags = "".join(r.choice("01") for _ in range(5))
+            es.append(r.choice(PLAN_NAMES) + I + flags)
+        out.append(F.join(["EP", R.join(es)]))
+    for p in SYNC_PATHS:
+        out.append(F.join(["SP", p]))
+    for _ in range(n // 4):
+        out.append(F.join(["SP", r.choice(SYNC_PATHS) + r.choice(["", "/" + r.choice(SYNC_PATHS), ".tmp", "~"])]))
+    blobs = [b"", b"\xef\xbb\xbf", b"\xef\xbb\xbfZa\xc5\xbc\xc3\xb3\xc5\x82\xc4\x87\n", b"\xb3\xf3d\xbc",
+             "Zażółć gęślą jaźń\r\n".encode(), b"\xed\xa0\x80", b"\xf4\x90\x80\x80", b"\xc0\xaf", b"a\x00b",
+             "😀".encode(), "😀".encode()[:3], b"\xef\xbb\xbf\xef\xbb\xbf"]
+    for _ in range(n // 4):
+        b = r.choice(blobs) + r.choice(blobs)
+        out.append(F.join(["DT", b.hex()]))
+    for b in blobs:
+        out.append(F.join(["DT", b.hex()]))
+    return out
+
+
 def main():
     oracle = sys.argv[1]
     seed = int(sys.argv[2]) if len(sys.argv) > 2 else 2026
@@ -369,6 +400,7 @@ def main():
     records += [F.join(["X", multistatus(r)]) for _ in range(1200)]
     records += url_records(r, 300)
     records += crypto_records(r, 200)
+    records += plan_records(r, 1200)
     env = dict(os.environ, TZ="UTC")
 
     def ask(batch):
