@@ -19,6 +19,8 @@ Item {
 
     BIcon {
         anchors.centerIn: parent
+        // (In the arrow column's middle: the target reaches further left than the column.)
+        anchors.horizontalCenterOffset: (foldArrow.width - foldArrow.block.editor.arrowColumn) / 2
         name: "chevron-right"
         size: Theme.iconSizeSm
         color: arrowHover.hovered ? Theme.fg : foldArrow.block.collapsed || foldArrow.block.hovered ? Theme.fgMuted

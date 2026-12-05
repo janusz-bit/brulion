@@ -4387,6 +4387,18 @@ void checkPdfViewer(QQuickWindow *window, AppController *app, const Check &check
           "the PDF's thumbnail is drawn in the note");
     if (tile) {
         QQuickItem *frame = shownNamed(tile, u"pdfEmbedFrame"_s);
+        // (Where it rests: coming from Settings the page panel slides back in and moves it.)
+        if (frame) {
+            QPointF last(-1, -1);
+            waitFor([&] {
+                const QPointF now = frame->mapToScene(QPointF(0, 0));
+                const bool still = now == last;
+                last = now;
+                if (!still)
+                    settle(100);
+                return still;
+            });
+        }
         const QImage grab = window->grabWindow();
         const QPointF inside =
                 frame ? frame->mapToScene(QPointF(frame->width() / 2, frame->height() * 0.8)) : QPointF();
