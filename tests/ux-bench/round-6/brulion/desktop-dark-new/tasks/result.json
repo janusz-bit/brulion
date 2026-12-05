@@ -1,0 +1,51 @@
+{
+  "app": "brulion",
+  "variant": "desktop-dark-new",
+  "scenario": "tasks",
+  "title": "Tasks and calendar: see the open tasks with their dates, then this month's calendar",
+  "started": "2026-12-05T14:04:41.000Z",
+  "status": "ok",
+  "steps": [
+    {
+      "n": 1,
+      "kind": "click",
+      "what": "Tasks in the rail",
+      "at": 6678
+    },
+    {
+      "n": 2,
+      "kind": "click",
+      "what": "Calendar in the rail",
+      "at": 7956
+    }
+  ],
+  "shots": [
+    {
+      "file": "01-tasks.png",
+      "name": "tasks",
+      "afterStep": 1,
+      "at": 7894
+    },
+    {
+      "file": "02-calendar.png",
+      "name": "calendar",
+      "afterStep": 2,
+      "at": 8685
+    }
+  ],
+  "timings": {
+    "controlMs": 541,
+    "firstReadyMs": 541,
+    "idleMs": 1497,
+    "viewsBuiltMs": 5832
+  },
+  "notes": [],
+  "counts": {
+    "clicks": 2,
+    "keys": 0,
+    "typed": 0,
+    "chars": 0,
+    "actions": 2
+  },
+  "durationMs": 8755
+}

@@ -1,0 +1,181 @@
+{
+  "app": "obsidian",
+  "variant": "desktop-dark",
+  "scenario": "keyboard",
+  "title": "Keyboard only: create a note \"Groceries\" with two items, link it from today's journal and follow the link; the focus ring on Tab",
+  "started": "2026-12-05T14:05:56.551Z",
+  "status": "ok",
+  "steps": [
+    {
+      "n": 1,
+      "kind": "key",
+      "what": "Tab",
+      "at": 6925
+    },
+    {
+      "n": 2,
+      "kind": "key",
+      "what": "Tab",
+      "at": 7282
+    },
+    {
+      "n": 3,
+      "kind": "key",
+      "what": "Tab",
+      "at": 7632
+    },
+    {
+      "n": 4,
+      "kind": "key",
+      "what": "Escape",
+      "at": 8343
+    },
+    {
+      "n": 5,
+      "kind": "key",
+      "what": "Ctrl+N",
+      "at": 8756
+    },
+    {
+      "n": 6,
+      "kind": "type",
+      "what": "Groceries",
+      "at": 9580,
+      "chars": 9
+    },
+    {
+      "n": 7,
+      "kind": "key",
+      "what": "Enter",
+      "at": 9883
+    },
+    {
+      "n": 8,
+      "kind": "type",
+      "what": "- Milk",
+      "at": 10304,
+      "chars": 6
+    },
+    {
+      "n": 9,
+      "kind": "key",
+      "what": "Enter",
+      "at": 10715
+    },
+    {
+      "n": 10,
+      "kind": "type",
+      "what": "Bread",
+      "at": 11122,
+      "chars": 5
+    },
+    {
+      "n": 11,
+      "kind": "key",
+      "what": "Ctrl+P",
+      "at": 11889
+    },
+    {
+      "n": 12,
+      "kind": "type",
+      "what": "daily",
+      "at": 12308,
+      "chars": 5
+    },
+    {
+      "n": 13,
+      "kind": "key",
+      "what": "Enter",
+      "at": 12632
+    },
+    {
+      "n": 14,
+      "kind": "key",
+      "what": "Ctrl+End",
+      "at": 13423
+    },
+    {
+      "n": 15,
+      "kind": "key",
+      "what": "Enter",
+      "at": 13829
+    },
+    {
+      "n": 16,
+      "kind": "type",
+      "what": "See [[Groc",
+      "at": 14235,
+      "chars": 10
+    },
+    {
+      "n": 17,
+      "kind": "key",
+      "what": "Enter",
+      "at": 14641
+    },
+    {
+      "n": 18,
+      "kind": "key",
+      "what": "ArrowLeft",
+      "at": 15425
+    },
+    {
+      "n": 19,
+      "kind": "key",
+      "what": "Alt+Enter",
+      "at": 15829
+    }
+  ],
+  "shots": [
+    {
+      "file": "01-focus-ring.png",
+      "name": "focus-ring",
+      "afterStep": 3,
+      "at": 7969
+    },
+    {
+      "file": "02-new-note.png",
+      "name": "new-note",
+      "afterStep": 5,
+      "at": 9203
+    },
+    {
+      "file": "03-groceries.png",
+      "name": "groceries",
+      "afterStep": 10,
+      "at": 11530
+    },
+    {
+      "file": "04-journal-focus.png",
+      "name": "journal-focus",
+      "afterStep": 13,
+      "at": 13050
+    },
+    {
+      "file": "05-linked.png",
+      "name": "linked",
+      "afterStep": 17,
+      "at": 15049
+    },
+    {
+      "file": "06-followed.png",
+      "name": "followed",
+      "afterStep": 19,
+      "at": 16744
+    }
+  ],
+  "timings": {
+    "windowMs": 3615,
+    "firstReadyMs": 3856,
+    "readyMs": 5100
+  },
+  "notes": [],
+  "counts": {
+    "clicks": 0,
+    "keys": 14,
+    "typed": 5,
+    "chars": 35,
+    "actions": 19
+  },
+  "durationMs": 17102
+}

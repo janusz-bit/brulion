@@ -1,0 +1,365 @@
+[
+  {
+    "scenario": "phone",
+    "scores": {
+      "A": {
+        "hierarchy": 5,
+        "consistency": 5,
+        "clarity": 3,
+        "navigation": 4,
+        "efficiency": 4,
+        "feedback": 2,
+        "accessibility": 5,
+        "aesthetics": 4,
+        "onboarding": null,
+        "mobile": 5
+      },
+      "B": {
+        "hierarchy": 8,
+        "consistency": 8,
+        "clarity": 8,
+        "navigation": 9,
+        "efficiency": 8,
+        "feedback": 8,
+        "accessibility": 7,
+        "aesthetics": 8,
+        "onboarding": null,
+        "mobile": 8
+      },
+      "C": {
+        "hierarchy": 6,
+        "consistency": 6,
+        "clarity": 5,
+        "navigation": 5,
+        "efficiency": 6,
+        "feedback": 6,
+        "accessibility": 4,
+        "aesthetics": 6,
+        "onboarding": null,
+        "mobile": 4
+      }
+    },
+    "reasons": {
+      "A": "The floating bottom pill and large headings read well on the home screen (01), but the note shows its title twice and the cost table prints raw formulas (=[Price]*[Qty]) and a raw ^budget1 while editing (03-04). Worst: the search for 'paint' (05) lists no results at all, only 'Enter to create' over a blurred page, though several notes contain the word.",
+      "B": "A clear header with breadcrumb (Projects > Home renovation) and back arrow, a rendered table with computed totals, a labelled four-tab bottom bar and an editing toolbar above it (03-04). The search screen (05) is excellent: filters, result count, highlighted hits with context. Weak spots: small secondary text (Properties, 'status: in progress') and leaving editing needs Escape, which a phone keyboard lacks.",
+      "C": "The chat thread itself is readable and the composer sits at the bottom within thumb reach (04). But the drawer (02) is a mostly empty dark panel with one thread at the bottom and tiny icon-only controls; tapping the thread did not close it, so an extra toggle tap is needed, and header icons are small, desktop-sized targets."
+    },
+    "best": "B",
+    "worst_problems": [
+      {
+        "app": "A",
+        "screen": "phone-A-05.png",
+        "problem": "Searching 'paint' shows no matches at all, only 'Enter to create' on a blurred backdrop, although the just-edited note contains 'Paint'.",
+        "fix": "Show live full-text results under the field (note title, snippet with the hit highlighted) and put 'Create note' as the last row, not the only one."
+      },
+      {
+        "app": "A",
+        "screen": "phone-A-03.png",
+        "problem": "The note repeats its title (property header and H1) and the table shows raw formulas '=[Price]*[Qty]' instead of totals; while editing, '^budget1' appears raw in the text.",
+        "fix": "Render computed table cells, show the block id only as a subtle badge, and hide the duplicated H1 when it matches the page title."
+      },
+      {
+        "app": "C",
+        "screen": "phone-C-02.png",
+        "problem": "Choosing a thread leaves the full-width drawer open; the thread list floats at the bottom of an empty panel with small icon-only controls.",
+        "fix": "Close the drawer on selection on narrow screens, list threads from the top and give the footer icons labels and 44 px targets."
+      }
+    ]
+  },
+  {
+    "scenario": "outline",
+    "scores": {
+      "A": {
+        "hierarchy": 8,
+        "consistency": 8,
+        "clarity": 8,
+        "navigation": 8,
+        "efficiency": 9,
+        "feedback": 9,
+        "accessibility": 6,
+        "aesthetics": 8,
+        "onboarding": null,
+        "mobile": null
+      },
+      "B": {
+        "hierarchy": 6,
+        "consistency": 7,
+        "clarity": 6,
+        "navigation": 7,
+        "efficiency": 5,
+        "feedback": 5,
+        "accessibility": 5,
+        "aesthetics": 6,
+        "onboarding": null,
+        "mobile": null
+      }
+    },
+    "reasons": {
+      "A": "Moving the item is one chord (Alt+Up), the outline has indent guides and fold arrows, the block being edited is marked 'editing' with a dot in the gutter and a caret (03), and the collapsed parent says '2 hidden' (04). Weak spot: much small grey secondary text (sidebar counts, status bar) and the page shows several days at once, so the target is denser to scan.",
+      "B": "Clean and quiet with a breadcrumb and tab, and the collapsed parent shows a '...' marker (04). But there is no key for moving a line, so the user detours through the palette (two extra steps), no caret or edit marker is visible in the screenshots (02-03), and sub-items are only a few pixels further in with no guide lines, so the hierarchy is hard to read."
+    },
+    "best": "A",
+    "worst_problems": [
+      {
+        "app": "B",
+        "screen": "outline-B-03.png",
+        "problem": "Moving an item up needs Ctrl+P and typing 'move line up' because no default key exists.",
+        "fix": "Ship a default Alt+Up/Alt+Down for moving lines and list it in the context menu."
+      },
+      {
+        "app": "B",
+        "screen": "outline-B-02.png",
+        "problem": "Nested items are barely indented (a few px) without guides, and no caret or highlight shows which line is being edited.",
+        "fix": "Indent children by a full bullet width with a thin guide line, and highlight the active line."
+      },
+      {
+        "app": "A",
+        "screen": "outline-A-04.png",
+        "problem": "The fold arrow appears only on hover, so collapsing has no visible affordance until the pointer is in the gutter.",
+        "fix": "Show the fold arrow faintly at rest for items with children, full opacity on hover, and keep a keyboard shortcut for folding."
+      }
+    ]
+  },
+  {
+    "scenario": "theme",
+    "scores": {
+      "A": {
+        "hierarchy": 6,
+        "consistency": 7,
+        "clarity": 5,
+        "navigation": 6,
+        "efficiency": 5,
+        "feedback": 6,
+        "accessibility": 6,
+        "aesthetics": 6,
+        "onboarding": null,
+        "mobile": null
+      },
+      "B": {
+        "hierarchy": 8,
+        "consistency": 8,
+        "clarity": 9,
+        "navigation": 8,
+        "efficiency": 10,
+        "feedback": 8,
+        "accessibility": 7,
+        "aesthetics": 8,
+        "onboarding": null,
+        "mobile": null
+      },
+      "C": {
+        "hierarchy": 7,
+        "consistency": 8,
+        "clarity": 7,
+        "navigation": 8,
+        "efficiency": 4,
+        "feedback": 8,
+        "accessibility": 6,
+        "aesthetics": 8,
+        "onboarding": null,
+        "mobile": null
+      }
+    },
+    "reasons": {
+      "A": "'theme' in the palette offers only 'Change theme...' (02), which does not obviously switch light/dark; the user had to guess 'dark' to find 'Toggle light/dark mode' (03). The light result (04) is clean, but the palette is small, low-contrast and has no hint text.",
+      "B": "Typing 'theme' gives exactly the needed command first, 'Switch to light theme', plus 'Follow the system theme' and 'Appearance settings', each with a description and key hints (02); Enter applies it and the whole screen switches (03). Weak spot: the dimmed page behind the palette is very dark and some secondary text is small.",
+      "C": "The palette's 'theme' matches are about colour themes, not light/dark (02), so the user had to go to Settings > Appearance (03-04). That page is well made, with visual previews of System/Light/Dark and the selected card ringed (05), but it is three extra clicks, and the end screen still shows the settings dialog rather than the main screen."
+    },
+    "best": "B",
+    "worst_problems": [
+      {
+        "app": "C",
+        "screen": "theme-C-02.png",
+        "problem": "Searching 'theme' in the palette offers colour themes but no light/dark switch; the user must open Settings.",
+        "fix": "Add 'Switch to light/dark color scheme' commands and match them on 'theme', 'light' and 'dark'."
+      },
+      {
+        "app": "A",
+        "screen": "theme-A-02.png",
+        "problem": "'theme' only finds 'Change theme...', which hides the light/dark toggle behind the word 'dark'.",
+        "fix": "Index the toggle under 'theme' and name it 'Switch to light theme' or 'Switch to dark theme' depending on the current mode."
+      },
+      {
+        "app": "A",
+        "screen": "theme-A-03.png",
+        "problem": "The palette rows are small, grey on dark grey, with no descriptions or key hints.",
+        "fix": "Raise the text contrast, add a one-line description and Enter/Esc hints like a footer bar."
+      }
+    ]
+  },
+  {
+    "scenario": "agent-terminal",
+    "scores": {
+      "A": {
+        "hierarchy": 8,
+        "consistency": 8,
+        "clarity": 8,
+        "navigation": 8,
+        "efficiency": 9,
+        "feedback": 8,
+        "accessibility": 7,
+        "aesthetics": 8,
+        "onboarding": null,
+        "mobile": null
+      },
+      "B": {
+        "hierarchy": 7,
+        "consistency": 7,
+        "clarity": 7,
+        "navigation": 7,
+        "efficiency": 9,
+        "feedback": 6,
+        "accessibility": 6,
+        "aesthetics": 7,
+        "onboarding": null,
+        "mobile": null
+      }
+    },
+    "reasons": {
+      "A": "Ctrl+J opens a full-width terminal panel with its own tab ('bench-shell'), add/split controls, and the header's 'Terminal' button lights up to show the state (01-02); git status output is clear with the modified file in red. Weak spot: the top of the agent's message is cut off ('…tablespoons added' clipped under the header) and the 'Changes' and 'Terminal' header buttons look the same as unrelated pills.",
+      "B": "Same three keys; the terminal opens under the composer in the chat column and the output is readable (02). But the terminal has no title or tab, nothing separates it from the composer except a faint line, the icon-only controls are tiny, and the header gives no sign that a terminal is open. The diff panel on the right leaves most of its height empty."
+    },
+    "best": "A",
+    "worst_problems": [
+      {
+        "app": "B",
+        "screen": "agent-terminal-B-01.png",
+        "problem": "The terminal appears without a header or tab label, butting against the composer; its four tiny icon buttons are unlabeled.",
+        "fix": "Give the panel a header with the shell's name, a close button, and a visible border; give controls tooltips and 24 px targets."
+      },
+      {
+        "app": "A",
+        "screen": "agent-terminal-A-02.png",
+        "problem": "Opening the terminal squeezes the chat so the message's heading is clipped under the top bar.",
+        "fix": "Keep the transcript scrolled to a clean block boundary, or fade the cut edge, when the panel opens."
+      },
+      {
+        "app": "B",
+        "screen": "agent-terminal-B-02.png",
+        "problem": "The top bar does not show that the terminal is open, so Ctrl+J is the only discoverable toggle.",
+        "fix": "Add a terminal toggle button in the header that shows an active state."
+      }
+    ]
+  },
+  {
+    "scenario": "agent-approve",
+    "scores": {
+      "A": {
+        "hierarchy": 4,
+        "consistency": 6,
+        "clarity": 5,
+        "navigation": 6,
+        "efficiency": 6,
+        "feedback": 5,
+        "accessibility": 3,
+        "aesthetics": 5,
+        "onboarding": null,
+        "mobile": null
+      },
+      "B": {
+        "hierarchy": 9,
+        "consistency": 8,
+        "clarity": 9,
+        "navigation": 8,
+        "efficiency": 9,
+        "feedback": 8,
+        "accessibility": 8,
+        "aesthetics": 8,
+        "onboarding": null,
+        "mobile": null
+      }
+    },
+    "reasons": {
+      "A": "The thread list flags 'Approval' and the command shows 'Waiting for approval', but the actions are tiny inline text links ('Decline · Approve · More') under a monospace line (01); a project popover stays open in the top right and steals attention. One click, but a hard-to-hit, easy-to-miss target.",
+      "B": "A dedicated card says 'Bench Agent wants to run a command', shows the command and its purpose, with large buttons 'Allow once', 'Always allow', 'Reject' and number shortcuts 1-3; the card is outlined in focus colour, the plan marks the step 'Waiting for you' and the sidebar says 'Needs approval' (01). Weak spot: the transcript starts far down, leaving the upper third empty."
+    },
+    "best": "B",
+    "worst_problems": [
+      {
+        "app": "A",
+        "screen": "agent-approve-A-01.png",
+        "problem": "Approve and Decline are small text links (about 12 px high) inline with status text, low in weight and easy to miss.",
+        "fix": "Render an approval card with the command and real buttons (Approve primary, Decline secondary) and keyboard shortcuts."
+      },
+      {
+        "app": "A",
+        "screen": "agent-approve-A-01.png",
+        "problem": "An unrelated project popover (nixos, Open in editor, Publish repository) stays open over the page while approval is pending.",
+        "fix": "Close transient popovers when a thread needs input, and don't open them by default."
+      },
+      {
+        "app": "B",
+        "screen": "agent-approve-B-01.png",
+        "problem": "The conversation sits at the bottom with the top third of the pane empty.",
+        "fix": "Anchor short transcripts at the top, or show the thread title/summary above them."
+      }
+    ]
+  },
+  {
+    "scenario": "first-run",
+    "scores": {
+      "A": {
+        "hierarchy": 6,
+        "consistency": 7,
+        "clarity": 5,
+        "navigation": 6,
+        "efficiency": 3,
+        "feedback": 5,
+        "accessibility": 4,
+        "aesthetics": 6,
+        "onboarding": 3,
+        "mobile": null
+      },
+      "B": {
+        "hierarchy": 8,
+        "consistency": 8,
+        "clarity": 8,
+        "navigation": 8,
+        "efficiency": 8,
+        "feedback": 8,
+        "accessibility": 6,
+        "aesthetics": 8,
+        "onboarding": 9,
+        "mobile": null
+      },
+      "C": {
+        "hierarchy": 6,
+        "consistency": 7,
+        "clarity": 6,
+        "navigation": 6,
+        "efficiency": 4,
+        "feedback": 6,
+        "accessibility": 5,
+        "aesthetics": 6,
+        "onboarding": 5,
+        "mobile": null
+      }
+    },
+    "reasons": {
+      "A": "The welcome lists agents with 'Not authenticated' and sign-in buttons (01); starting without one leads to a project picker where the user types a 94-character path (03). The end (04-05) is a composer that says 'Enable a provider in Settings to send a message', so the first thread cannot actually be sent: no useful work is reached. Tiny low-contrast text throughout the onboarding screen.",
+      "B": "A four-step wizard with progress dots, 'Step n of 4', Skip and Back (01-03): language, look with previews and accent/text size, then outline vs document with a suggested folder. 'Start writing' lands in today's journal with the caret ready and an 'editing' marker, plus an empty-state hint (04-05). Weak spot: some helper text is small and dim, and four steps is more than strictly needed.",
+      "C": "A clear chooser with a prominent 'Quick start' and three options (01), but creating a vault asks for a name and a location through the system folder dialog (3 estimated steps), then lands on an empty tab where the user must pick 'New note' (03). The note starts as 'Untitled' with the typed text in the body (04); small, low-contrast controls in the empty vault."
+    },
+    "best": "B",
+    "worst_problems": [
+      {
+        "app": "A",
+        "screen": "first-run-A-04.png",
+        "problem": "After onboarding, the composer is disabled ('Enable a provider in Settings to send a message'), so the user cannot start a thread at all.",
+        "fix": "Offer provider sign-in inline in the onboarding flow, or allow drafting/saving a thread offline and say clearly what is needed to run it."
+      },
+      {
+        "app": "A",
+        "screen": "first-run-A-03.png",
+        "problem": "Adding a project requires typing an absolute path in a search-style field.",
+        "fix": "Open a folder picker for 'Local folder' and suggest recent or home folders."
+      },
+      {
+        "app": "C",
+        "screen": "first-run-C-02.png",
+        "problem": "Creating a vault needs a name and a location from the system dialog before any note can be written.",
+        "fix": "Prefill a default location (Documents/<name>) so Create works with one click; keep Browse optional."
+      }
+    ]
+  }
+]

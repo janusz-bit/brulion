@@ -1,0 +1,24 @@
+[
+  {
+    "scenario": "phone",
+    "scores": {
+      "A": {"hierarchy": 5, "consistency": 5, "clarity": 3, "navigation": 5, "efficiency": 5,
+            "feedback": 3, "accessibility": 5, "aesthetics": 4, "onboarding": null, "mobile": 6},
+      "B": {"hierarchy": 9, "consistency": 8, "clarity": 9, "navigation": 9, "efficiency": 9,
+            "feedback": 8, "accessibility": 7, "aesthetics": 9, "onboarding": null, "mobile": 9},
+      "C": {"hierarchy": 7, "consistency": 6, "clarity": 6, "navigation": 6, "efficiency": 6,
+            "feedback": 6, "accessibility": 4, "aesthetics": 7, "onboarding": null, "mobile": 4}
+    },
+    "reasons": {
+      "A": "The floating bottom pill and the edit toolbar are within thumb reach, but the note shows raw markup even when not editing (the table's Total column reads '=[Price]*[Qty]', the block id '^budget1' stays visible, 03/04) and the title 'Home renovation' appears twice. The search screen (05) is the worst: typing 'paint' shows a blurred, empty sheet with only 'Enter to create' although the note contains the word, and the query is echoed in two fields; the bottom bar also covers the table on 03.",
+      "B": "A phone-native layout throughout: one bottom bar with labelled tabs, a breadcrumb with a back arrow on the note (03), a rendered table with computed totals, and a search screen (05) with filter tabs, a result count, grouped results and highlighted matches including the just-typed sentence. Weak spots: the active edit block is marked only by a small red dot with no visible caret or field (04), and the format toolbar plus the tab bar stack two bars above the keyboard area; small grey metadata text (breadcrumb, 'status: in progress') is low in contrast.",
+      "C": "The chat thread itself reads cleanly with a breadcrumb title and a composer at the bottom, and the send button turns blue once text is typed (04). But it is a desktop layout on a phone: three panel-toggle icons of about 20 px in the top bar, a full-width drawer that is mostly empty space and stays open after picking a thread (02, needs an extra toggle tap), tiny footer icons, dim timestamps, and the composer changes shape between 03 and 04."
+    },
+    "best": "B",
+    "worst_problems": [
+      {"app": "A", "screen": "phone-A-05.png", "problem": "Search for 'paint' shows no results at all: a blurred empty sheet with only 'Enter to create', although the open note and the journal contain the word; the query also appears in two separate fields (top and bottom).", "fix": "List matching notes and blocks live under one search field with highlighted matches and a result count, and show an explicit 'No results' line before offering to create a page."},
+      {"app": "A", "screen": "phone-A-03.png", "problem": "Raw markup in reading view: the table's Total cells show '=[Price]*[Qty]' instead of numbers, the block id '^budget1' is printed in the text, and the floating bottom bar overlaps the table rows.", "fix": "Render formula results and hide block ids outside editing; add bottom padding equal to the bar's height so content scrolls clear of it."},
+      {"app": "C", "screen": "phone-C-02.png", "problem": "The thread drawer covers the whole screen, is mostly empty, and stays open after a thread is tapped; top-bar and footer icons are around 20 px, well under touch target size.", "fix": "Close the drawer automatically on selection, put threads near the top, and enlarge all touch targets to 44 px (or collapse the desktop panel toggles into one overflow menu on phones)."}
+    ]
+  }
+]

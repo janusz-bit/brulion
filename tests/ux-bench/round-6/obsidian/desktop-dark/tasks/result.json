@@ -1,0 +1,53 @@
+{
+  "app": "obsidian",
+  "variant": "desktop-dark",
+  "scenario": "tasks",
+  "title": "Tasks and calendar: see the open tasks with their dates, then this month's calendar",
+  "started": "2026-12-05T14:05:18.348Z",
+  "status": "ok",
+  "steps": [
+    {
+      "n": 1,
+      "kind": "key",
+      "what": "Ctrl+Shift+F",
+      "at": 6981
+    },
+    {
+      "n": 2,
+      "kind": "type",
+      "what": "task-todo:\"\"",
+      "at": 7338,
+      "chars": 12
+    },
+    {
+      "n": 3,
+      "kind": "key",
+      "what": "Enter",
+      "at": 7688
+    }
+  ],
+  "shots": [
+    {
+      "file": "01-open-tasks.png",
+      "name": "open-tasks",
+      "afterStep": 3,
+      "at": 8822
+    }
+  ],
+  "timings": {
+    "windowMs": 3631,
+    "firstReadyMs": 3917,
+    "readyMs": 5164
+  },
+  "notes": [
+    "Obsidian's core has no task view and no calendar: open tasks through search (task-todo:), no calendar"
+  ],
+  "counts": {
+    "clicks": 0,
+    "keys": 2,
+    "typed": 1,
+    "chars": 12,
+    "actions": 3
+  },
+  "durationMs": 9199
+}

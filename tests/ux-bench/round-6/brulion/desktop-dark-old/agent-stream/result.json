@@ -1,0 +1,39 @@
+{
+  "app": "brulion",
+  "variant": "desktop-dark-old",
+  "scenario": "agent-stream",
+  "title": "Agent thread: read the answer while it streams, the plan and the tool calls",
+  "started": "2026-12-05T14:12:56.772Z",
+  "status": "ok",
+  "steps": [],
+  "shots": [
+    {
+      "file": "01-working.png",
+      "name": "working",
+      "afterStep": 0,
+      "at": 6068
+    },
+    {
+      "file": "02-answer-streaming.png",
+      "name": "answer-streaming",
+      "afterStep": 0,
+      "at": 19032
+    },
+    {
+      "file": "03-answer-done.png",
+      "name": "answer-done",
+      "afterStep": 0,
+      "at": 21870
+    }
+  ],
+  "timings": {},
+  "notes": [],
+  "counts": {
+    "clicks": 0,
+    "keys": 0,
+    "typed": 0,
+    "chars": 0,
+    "actions": 0
+  },
+  "durationMs": 29487
+}

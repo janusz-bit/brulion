@@ -1,0 +1,52 @@
+{
+  "app": "t3code",
+  "variant": "desktop-dark",
+  "scenario": "agent-diff",
+  "title": "Agent thread: review the diff the turn made",
+  "started": "2026-12-05T14:04:11.099Z",
+  "status": "ok",
+  "steps": [
+    {
+      "n": 1,
+      "kind": "click",
+      "what": "Changes (the right panel's summary)",
+      "at": 13416
+    },
+    {
+      "n": 2,
+      "kind": "click",
+      "what": "the file pantry/units.py (expand)",
+      "at": 14467
+    }
+  ],
+  "shots": [
+    {
+      "file": "01-changes-panel.png",
+      "name": "changes-panel",
+      "afterStep": 0,
+      "at": 12958
+    },
+    {
+      "file": "02-diff-panel.png",
+      "name": "diff-panel",
+      "afterStep": 1,
+      "at": 14025
+    },
+    {
+      "file": "03-diff.png",
+      "name": "diff",
+      "afterStep": 2,
+      "at": 14843
+    }
+  ],
+  "timings": {},
+  "notes": [],
+  "counts": {
+    "clicks": 2,
+    "keys": 0,
+    "typed": 0,
+    "chars": 0,
+    "actions": 2
+  },
+  "durationMs": 22416
+}
