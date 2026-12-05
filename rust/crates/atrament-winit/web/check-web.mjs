@@ -6,7 +6,10 @@
 // channel but the statistics footer. Then the hidden textarea: a click focuses the search field
 // (the textarea takes the keyboard), keys type Polish letters, an Android-style `input` event
 // (insertText), an input method's composition (imeSetComposition, then its commit), Backspace and
-// a paste — the field's text read back from the textarea's mirror.
+// a paste — the field's text read back from the textarea's mirror. Then accessibility: the hidden
+// DOM mirror of the semantic tree (webaccessibility.rs) turned on by its "Enable accessibility"
+// button, read through Chromium's accessibility tree (CDP's Accessibility domain: what a screen
+// reader gets), a node activated and focused through its element.
 //
 //   node rust/crates/atrament-winit/web/check-web.mjs --dist DIR [--shots DIR]
 // (Node >= 22 and Chromium: `nix shell nixpkgs#nodejs nixpkgs#chromium`; check-web.sh runs it.)
@@ -25,6 +28,7 @@ const args = { shots: null };
 for (let i = 2; i < process.argv.length; i++) {
   if (process.argv[i] === '--dist') args.dist = resolve(process.argv[++i]);
   else if (process.argv[i] === '--shots') args.shots = resolve(process.argv[++i]);
+  else if (process.argv[i] === '--only') args.only = process.argv[++i]; // frames | a11y | services
 }
 if (!args.dist) throw new Error('--dist DIR');
 const W = 1280, H = 800, FOOTER = 31;
@@ -114,7 +118,7 @@ const say = (ok, text) => {
 };
 const goldens = join(repo, 'rust/crates/atrament-ui/tests/goldens');
 try {
-  for (const [mode, webgpu, query] of [['WebGPU', true, ''], ['WebGL2', false, '&renderer=webgl2']]) {
+  for (const [mode, webgpu, query] of args.only === 'a11y' || args.only === 'services' ? [] : [['WebGPU', true, ''], ['WebGL2', false, '&renderer=webgl2']]) {
     console.log(`${mode}:`);
     for (let section = 0; section < 4; section++) {
       const profile = join(tmpdir(), `atr-web-${process.pid}-${mode}-${section}`);
@@ -134,10 +138,81 @@ try {
       }
     }
   }
+  if (args.only !== 'frames' && args.only !== 'services') {
+  console.log('Accessibility:');
+  const b = await openPage(`${base}?section=1&size=${W}x${H}`, join(tmpdir(), `atr-web-${process.pid}-a11y`), true);
+  try {
+    await a11yChecks(b.cdp);
+    if (failed) console.log(b.logs.join('\n'));
+  } finally {
+    await b.close();
+  }
+  }
+  if (args.only !== 'frames' && args.only !== 'a11y') {
+    console.log('Services:');
+    const b = await openPage(`${base}?check=services&size=640x480`, join(tmpdir(), `atr-web-${process.pid}-services`), true);
+    try {
+      await servicesChecks(b);
+    } finally {
+      await b.close();
+    }
+  }
 } finally {
   server.close();
 }
 process.exit(failed ? 1 : 0);
+
+// The semantic tree as the browser's accessibility tree.
+async function a11yChecks(cdp) {
+  // (A headless page has no focus of its own: focus events as on a focused page.)
+  await cdp.send('Emulation.setFocusEmulationEnabled', { enabled: true });
+  const count = () => evaluate(cdp, "document.querySelectorAll('#atrament-a11y [id^=atrament-node-]').length");
+  say((await count()) === 0 && (await evaluate(cdp, "!!document.getElementById('atrament-a11y-enable')")),
+    'off until asked: no nodes, the enable button first on the page');
+  await evaluate(cdp, "document.getElementById('atrament-a11y-enable').click()");
+  for (const end = Date.now() + 5000; Date.now() < end && (await count()) === 0; await sleep(100));
+  say((await count()) > 20, `the enable button builds the hidden DOM (${await count()} nodes)`);
+  await cdp.send('Accessibility.enable');
+  const tree = async () => (await cdp.send('Accessibility.getFullAXTree')).nodes.filter((n) => !n.ignored);
+  const find = (nodes, role, name) => nodes.find((n) => n.role?.value === role && n.name?.value === name);
+  const value = (n) => n?.value?.value;
+  const prop = (n, k) => n?.properties?.find((p) => p.name === k)?.value?.value;
+  let nodes = await tree();
+  const want = [['button', 'Zapisz'], ['switch', 'Synchronizacja w tle'], ['slider', 'Rozmiar tekstu'],
+    ['textbox', 'Szukaj'], ['tab', 'Kontrolki'], ['tablist', 'Sekcje']];
+  for (const [role, name] of want)
+    say(!!find(nodes, role, name), `the browser's tree has ${role} "${name}"`);
+  say(prop(find(nodes, 'tab', 'Kontrolki'), 'selected') === true, 'the shown section\'s tab is selected');
+  const slider = find(nodes, 'slider', 'Rozmiar tekstu');
+  say(String(value(slider)) === '100' || prop(slider, 'valuetext') === '100 %',
+    `the slider's value (${value(slider)}, ${prop(slider, 'valuetext')})`);
+  const notes = find(nodes, 'textbox', 'Notatka');
+  say(!!notes, 'the note field is there');
+  // Its place over the canvas: the element where the button is drawn.
+  const box = await evaluate(cdp, `(() => { const r = document.querySelector('[role=button][aria-label="Zapisz"]').getBoundingClientRect();
+    return [r.left, r.top, r.width, r.height].map(Math.round).join(','); })()`);
+  const [bx, by, bw, bh] = box.split(',').map(Number);
+  say(bw > 20 && bh > 20 && bx >= 0 && by >= 0 && bx + bw <= W && by + bh <= H, `the button's element over its drawing (${box})`);
+  // A screen reader's activation: the element's click is the button's.
+  await evaluate(cdp, "document.querySelector('[role=button][aria-label=\"Zapisz\"]').click()");
+  let saved = null;
+  for (const end = Date.now() + 5000; Date.now() < end; await sleep(100)) {
+    nodes = await tree();
+    saved = nodes.find((n) => /Zapisano 1 raz/.test(n.name?.value ?? ''));
+    if (saved) break;
+  }
+  say(!!saved, `a click on the button's element saves (${saved?.name?.value ?? 'nothing'})`);
+  // Its focus: the field focused, the textarea takes the keyboard and its name.
+  await evaluate(cdp, "document.querySelector('[role=textbox][aria-label=\"Szukaj\"]').focus()");
+  let active = null;
+  for (const end = Date.now() + 5000; Date.now() < end; await sleep(100))
+    if ((active = await evaluate(cdp, 'document.activeElement?.id ?? null')) === 'atrament-input') break;
+  say(active === 'atrament-input', `focusing the field's element focuses the field (${active})`);
+  const label = await evaluate(cdp, "document.getElementById('atrament-input').getAttribute('aria-label')");
+  say(label === 'Szukaj', `the textarea is named as the field (${label})`);
+  const described = await evaluate(cdp, "document.getElementById('atrament').getAttribute('aria-activedescendant')");
+  say(/^atrament-node-[0-9a-f]+$/.test(described ?? ''), `the canvas's active descendant is the focused node (${described})`);
+}
 
 // The hidden textarea: what the field holds is its mirror (a sentinel space before the field's
 // start).
@@ -173,4 +248,46 @@ async function inputChecks(cdp) {
   await evaluate(cdp, `(() => { const dt = new DataTransfer(); dt.setData('text/plain', ' jaźń');
     document.getElementById('atrament-input').dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true })); })()`);
   say((await until(' Zażółćgę jaźń')) === ' Zażółćgę jaźń', `a paste: "${await value()}"`);
+}
+
+// The services page: its console lines.
+async function servicesChecks(b) {
+  const lines = (prefix) => b.logs.filter((l) => l.startsWith(`atrament-check: ${prefix}`));
+  for (const end = Date.now() + 10000; Date.now() < end && lines('decoded').length < 5; await sleep(100));
+  const decoded = (name) => lines(`decoded ${name}`)[0] ?? '(none)';
+  const largest = (line) => Number(/largest (\d+)/.exec(line)?.[1] ?? 999);
+  const sizes = (line) => /(\d+x\d+) own (\d+x\d+)/.exec(line);
+  for (const [name, within] of [['png-opaque', 0], ['png-translucent', 2], ['jpeg-small', 2]]) {
+    const line = decoded(name), s = sizes(line);
+    say(!!s && s[1] === s[2] && largest(line) <= within,
+      `createImageBitmap decodes ${name} as atrament-image does, within ${within} (${line})`);
+  }
+  // (33×21 within 16: the longer side 16, the other 21 × 16 / 33 rounded.)
+  say(decoded('scaled') === 'atrament-check: decoded scaled 16x10', `a picture decoded within a side (${decoded('scaled')})`);
+  say(decoded('gif') === 'atrament-check: decoded gif 2x1 [255, 0, 0, 255, 0, 0, 255, 255]',
+    `a GIF, which only the browser reads here (${decoded('gif')})`);
+  // The picker: Chromium's file chooser intercepted, files set on the input the page made.
+  const dir = join(tmpdir(), `atr-web-${process.pid}-files`);
+  mkdirSync(dir, { recursive: true });
+  const files = [join(dir, 'notatka-żółć.md'), join(dir, 'lista zakupów.txt')];
+  writeFileSync(files[0], 'Zażółć gęślą jaźń\n');
+  writeFileSync(files[1], 'chleb, masło, żurek\n');
+  await b.cdp.send('Page.setInterceptFileChooserDialog', { enabled: true });
+  let chooser = null;
+  b.cdp.on((m) => { if (m.method === 'Page.fileChooserOpened') chooser = m.params; });
+  const mouse = (type) => b.cdp.send('Input.dispatchMouseEvent', { type, x: 140, y: 44, button: 'left', clickCount: 1 });
+  await mouse('mouseMoved');
+  await mouse('mousePressed');
+  await mouse('mouseReleased');
+  for (const end = Date.now() + 5000; Date.now() < end && !chooser; await sleep(50));
+  say(!!chooser && chooser.mode === 'selectMultiple', `the file chooser opens for several files (${chooser?.mode})`);
+  if (!chooser) return;
+  await b.cdp.send('DOM.setFileInputFiles', { files, backendNodeId: chooser.backendNodeId });
+  for (const end = Date.now() + 5000; Date.now() < end && lines('picked').length === 0; await sleep(50));
+  const urls = (lines('picked')[0] ?? '').replace('atrament-check: picked ', '').split(' ').filter((u) => u);
+  say(urls.length === 2 && urls.every((u) => u.startsWith('blob:')), `two blob: URLs answered (${urls.length})`);
+  say(decodeURIComponent(urls[0]?.split('#')[1] ?? '') === 'notatka-żółć.md', `each named (${urls[0]?.split('#')[1]})`);
+  const text = await evaluate(b.cdp, `fetch(${JSON.stringify(urls[0] ?? '')}).then((r) => r.text())`, true).catch(() => null);
+  say(text === 'Zażółć gęślą jaźń\n', `the URL reads the file (${JSON.stringify(text)})`);
+  say(!(await evaluate(b.cdp, "!!document.querySelector('input[type=file]')")), 'the file input is gone');
 }

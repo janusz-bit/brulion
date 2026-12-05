@@ -4,7 +4,8 @@
 # what the app writes to the clipboard and the primary selection another client reads (xclip on
 # X11 under Xvfb; wl-paste on a headless sway — wlroots, a seat, both selection protocols), what
 # another client writes the app reads; a URL handed to xdg-open (a fake one on PATH); a picture
-# decoded by the host's decoder; the decorations (a server's on X11 and sway).
+# decoded by the host's decoder; the decorations (a server's on X11 and sway); on X11 files
+# dragged in from another app (tests/x11dnd.rs).
 # Run from anywhere: rust/crates/atrament-winit/check-services.sh
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
@@ -75,6 +76,13 @@ expect "the clipboards" "clipboards: x11" "$(grep '^clipboards:' "$work/x11.err"
 expect "xdg-open" "https://pl.wikipedia.org/wiki/Za%C5%BC%C3%B3%C5%82%C4%87" "$(cat "$work/opened" 2>/dev/null)"
 expect "decoded" "decoded: 33×21" "$(grep '^decoded:' "$work/x11.out")"
 expect "decorations" "Server" "$(sed -n 's/^decorations: \([A-Za-z]*\),.*/\1/p' "$work/x11.out")"
+# Files dragged in from another app (tests/x11dnd.rs: an XDND source of its own).
+if ATRAMENT_DND_APP=$app nix shell nixpkgs#cargo nixpkgs#rustc -c \
+    cargo test -q -p atrament-winit --test x11dnd >"$work/dnd.out" 2>&1; then
+    echo "  ok  files dropped from another app (XDND): two, with their paths and URIs"
+else
+    echo "  FAIL files dropped from another app (XDND):"; tail -20 "$work/dnd.out"; fail=1
+fi
 unset DISPLAY
 
 echo "Wayland (headless sway, wl-clipboard):"

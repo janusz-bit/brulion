@@ -1,0 +1,93 @@
+{
+  "app": "obsidian",
+  "variant": "desktop-dark",
+  "scenario": "link-backlinks",
+  "title": "Link and backlinks: link \"Recipes\" from today's journal through the link suggestions, follow the link, see the backlinks",
+  "started": "2026-12-04T18:40:13.437Z",
+  "status": "ok",
+  "steps": [
+    {
+      "n": 1,
+      "kind": "click",
+      "what": "the end of the last item, \"Quick notes…\"",
+      "at": 6821
+    },
+    {
+      "n": 2,
+      "kind": "key",
+      "what": "Enter",
+      "at": 7229
+    },
+    {
+      "n": 3,
+      "kind": "type",
+      "what": "Shopping for [[Rec",
+      "at": 7639,
+      "chars": 18
+    },
+    {
+      "n": 4,
+      "kind": "key",
+      "what": "Enter",
+      "at": 8412
+    },
+    {
+      "n": 5,
+      "kind": "key",
+      "what": "ArrowLeft",
+      "at": 9192
+    },
+    {
+      "n": 6,
+      "kind": "key",
+      "what": "Alt+Enter",
+      "at": 9596
+    },
+    {
+      "n": 7,
+      "kind": "click",
+      "what": "Expand the right sidebar",
+      "at": 11013
+    }
+  ],
+  "shots": [
+    {
+      "file": "01-link-suggestions.png",
+      "name": "link-suggestions",
+      "afterStep": 3,
+      "at": 8048
+    },
+    {
+      "file": "02-link-inserted.png",
+      "name": "link-inserted",
+      "afterStep": 4,
+      "at": 8822
+    },
+    {
+      "file": "03-after-follow.png",
+      "name": "after-follow",
+      "afterStep": 6,
+      "at": 10640
+    },
+    {
+      "file": "04-backlinks.png",
+      "name": "backlinks",
+      "afterStep": 7,
+      "at": 11642
+    }
+  ],
+  "timings": {
+    "windowMs": 3644,
+    "firstReadyMs": 3764,
+    "readyMs": 5002
+  },
+  "notes": [],
+  "counts": {
+    "clicks": 2,
+    "keys": 4,
+    "typed": 1,
+    "chars": 18,
+    "actions": 7
+  },
+  "durationMs": 12080
+}

@@ -418,11 +418,20 @@ components — no Material/Fusion look, so all targets look identical.
   ("Switch to light theme" / "Switch to dark theme", by the theme shown, `effectiveDark`), "Follow the
   system theme" (while another is chosen) and "Appearance settings" (Settings → Appearance).
   **New page from the palette** makes the page at once — "Untitled" (numbered when taken,
-  `Workspace.createUntitledPage`) in the notebook's default mode and new-pages folder — and opens it
-  with its title selected to type (route.open "rename"); Enter or ↓ in the title goes on into the
-  body (`ContentPageHeader.bodyRequested`, the caret in its first block). Shift+Enter on the row
-  (`BPalette.alternate`) opens the New page dialog instead (folder, mode), as Ctrl+N does; a page
-  made in the dialog opens with the caret in its first block (route.open "edit").
+  `Workspace.createUntitledPage`) in the note mode chosen last (`AppShell.newPageMode()`: the
+  dialog's last choice, else the notebook's default) and the new-pages folder — and opens it
+  with its title selected to type (route.open "rename"; the title edited in place, no boxed field,
+  the selection solid coral with on-coral ink); Enter or ↓ in the title goes on into the
+  body (`ContentPageHeader.bodyRequested`, the caret in its first block). **A command typed with its
+  argument** (`CommandModel.argumentRows(query)`, `BCommandPalette.argumentRows`, listed first and
+  preselected through `PaletteFilter.extrasFirst`): "new page Ideas" — the command's name in
+  English, Polish ("nowa strona …"), German ("neue Seite …") or the interface's language, case and
+  diacritics ignored, then a space or ": " and the name — gives the row "New page “Ideas”"; Enter
+  makes "Ideas" (`Workspace.createPage`) and opens it with the caret in its body (route.open
+  "edit"): three steps (docs/UX-BENCHMARK.md "Round 2"). Shift+Enter on a New page row
+  (`BPalette.alternate`) opens the New page dialog instead (folder, mode; the name typed after
+  "new page" in its field), as "New page in a folder…" does; a page made in the dialog opens with
+  the caret in its first block (route.open "edit").
   Quick switcher (`BQuickSwitcher`, fuzzy page search), quick capture (one
   line → today's journal; dates in the text become ⏰ / 📅; Android's home-screen widgets have a
   quick add of their own, outside the QML UI — date chips instead of words, docs/ANDROID.md
@@ -642,8 +651,11 @@ in rendered text" below).
   shows at the field, a moment after typing stops, Rename disabled; the subtitle only says what
   changes. The page header's title edit renames in place: a "/" there is part of the
   title ("TCP/IP" -> "TCP IP.md"), and its confirmation counts the same way.
-* **New page** (Ctrl+N, the top bar, the sidebar's pencil): in the folder of the page shown, as a
-  removable chip "In folder: Projekty ×" (a page at the root: "In the notebook root ×")
+* **New page** (Ctrl+N, the top bar, the sidebar's pencil — `AppShell.newPageAtOnce()`): the page
+  is made at once, "Untitled" in the folder of the page shown (else the new-pages folder), in the
+  note mode chosen last, its title selected to type over (docs/REDESIGN.md flow 7). **The dialog**
+  (the palette's "New page in a folder…", New page with Shift+Enter): in the folder of the page
+  shown, as a removable chip "In folder: Projekty ×" (a page at the root: "In the notebook root ×")
   with "Change…"; without it the notebook's folder for new pages. Pages created from `[[links]]`
   keep `newPagesFolder`. A new folder is shown in the tree. What would keep Create from making
   one is said at the field while typing, Create disabled, by the core's own checks and in its
@@ -1537,6 +1549,17 @@ docs/CODE-TERMINAL.md "Drawn by Atrament"); shown where agents run).
   open the sidebar's threads instead of the tabs (Ctrl+PgUp / PgDown still switch tabs), and Code mode's
   commands have shortcuts of their own (docs/CODE.md "Shortcuts": ShortcutMap's scope `code`; AppShell's
   Shortcut of a command that is everywhere is off in Code mode while a Code mode command has its key).
+* **One navigation column** (the new look, wide windows; DESIGN.md "Layout" → "Agents", UX benchmark
+  round 3): while CodeSidebar shows in Code mode the rail is hidden (`AppShell.railFolded`) and the
+  sidebar's name is the views button (`codeViewsButton`: "Agents ▾", Tab and Enter / Down or a click)
+  opening `CodeViewsMenu` (`codeViewsMenu`): the rail's views as AppSettings.railViews lists them
+  (`codeViews_<view>`, the ones hidden in Settings left out, each with its icon and `go.<view>` key,
+  the flashcards' count), Agents (`codeViews_agents`, checked on a thread, `mode.code`'s key
+  Ctrl+Shift+L), the extensions' rail entries (`codeViews_ext_<id>`), Sync (`codeViews_sync`), the
+  theme (`codeViews_theme`), Settings (`codeViews_settings`) and the notebooks
+  (`codeViews_notebooks`: the recent ones, the documentation, "Open another notebook…"). Hiding the
+  sidebar (Ctrl+B, `shellSidebarToggle`) brings the rail back; a view of the notebook leaves Code mode
+  and the rail comes back with it. The rail's Agents (`railAgents`) names its key in its tooltip.
 * **CodeSidebar** (`qml/code/CodeSidebar.qml`): "Projects" with the threads' order (`codeThreadSort`,
   `codeThreadSortMenu`: Last activity first `codeSortActivity` / Newest first `codeSortCreated`;
   CodeProjects.threadSort, this device's) and "Add a project…" (`codeAddProject`, a menu
@@ -1555,16 +1578,25 @@ docs/CODE-TERMINAL.md "Drawn by Atrament"); shown where agents run).
   Show the folder, Copy path, Pin / Unpin `codeProjectPin`, Move up / Move down, Project settings…
   `codeProjectSettings`, Remove from the list `codeProjectRemove` — confirmed: its folder and threads
   stay), a draft of a new thread when one was written and not sent (`codeDraft_<id>`, ChatView's draft
-  "code:<id>"), its threads (`CodeThreadRow`, `codeThread`, `ChatListModel { project: id }` with the
-  filter and the order) and "No threads yet" / "No thread matches". **A thread's row**: its state by
+  "code:<id>"), the new thread on screen as a selected row first in its project
+  (`codeNewThreadRow_<id>`: "New thread" — "New conversation" in Notes — or what is written so far, the
+  current thread's coral fill and bar; also for Agenci's plain route, whose project
+  `CommandModel.newThreadProject()` names; UX benchmark round 3), its threads (`CodeThreadRow`, `codeThread`, `ChatListModel { project: id }` with the
+  filter and the order) and "No threads yet" / "No thread matches" — Notes and "No project" with
+  nothing in them (no thread, draft or filter, not on screen: `CodeProjectSection.emptyFixed`) are left
+  out of the list (UX benchmark round 2: two "… yet" groups took the threads' room; "New thread in …"
+  and the breadcrumb's Where reach them). **A thread's row**: its state by
   priority (`codeThreadState`: a plan to approve — `list-checks` and "Plan" —, an approval asked for —
   `circle-help` and "Approve" —, a spinner while it works, the alert and "Failed" in the danger colour, an
   accent dot while its answer is unread), the title (semibold unread or current), a pin, `terminal`
   while a program runs in its terminal (`codeThreadTerminalBusy`: TerminalRegistry.isBusy, T3 Code's
   "Terminal process running"), `git-branch` for a worktree of its own (its branch in a tooltip), how
 long ago it changed, short and muted at the row's end (`codeThreadAge`: ChatListModel's `ageLabel` —
-"now", "5 min", "3 h", "2 d", "Nov 27"; the title keeps the room, the whole of it in a tooltip when
-cut); the current one selected; "⋯"
+"now", "5 min", "3 h", "2 d", "Nov 27"; the title keeps the room and takes a second line when one
+would cut it — the row 48 px then —, the whole of it in a tooltip when two lines still cut it); the
+current one selected — a coral-tinted fill (`codeThreadFill`, `Theme.accentBg`) and a 3-px coral bar
+at its left edge (`codeThreadCurrentBar`; DESIGN.md "Rows": the fill alone, then the bar on a faint
+fill, were too faint, UX benchmark rounds 2 and 3); "⋯"
   `codeThreadMore` on hover, a right click / long press: Rename… (`codeThreadRename`: a dialog
   `codeRenameThreadDialog` / `codeRenameThreadField`), Regenerate title (`codeThreadRegenerateTitle`,
   while the AI of Settings → AI is set up: T3 Code's — WorkspaceChats.regenerateTitle, the
@@ -1606,7 +1638,13 @@ cut); the current one selected; "⋯"
   (`CodeOpenIn`: `codeOpenEditor` opens the folder in the preferred editor, Ctrl+O; `codeOpenIn` the
   menu `codeOpenInMenu` of the editors, `codeOpenIn_<id>`: the one picked opens it and is remembered),
   the terminal's and the changes' toggles (`codeTerminalToggle`, `codeChangesToggle` Ctrl+D; kept in
-  `code/terminalOpen`, `code/changesOpen`). **The branch picker** (`CodeBranchPicker`,
+  `code/terminalOpen`, `code/changesOpen`). The right panel **waits for a change** (`changesShown`:
+  `changesOpen` and something to show or asked for; UX benchmark round 2 — an empty panel took a third
+  of a new thread's width): while the folder has no change and the thread's latest turn changed
+  nothing (a new thread, a question) it stays closed, and the first change — the agent's edit, seen
+  by the poll while the turn runs — opens it by itself; the toggle (Ctrl+D) or a tab asked for shows
+  it anyway (`changesAsked`), and once shown it stays while the threads are switched (a new thread
+  starts calm again). Closed, the toggle carries the number of changed files (`codeChangesBadge`). **The branch picker** (`CodeBranchPicker`,
   `codeBranchPicker`, a BPalette; Ctrl+Shift+G): the folder's branches with their badges in the rows'
   subtitles (current, default, remote, the worktree that has one, ↑ ahead ↓ behind), searched; typed text
   offers "Create branch “x”" for a new valid name and "Check out pull request #123" for `#123`, `123` or
@@ -1623,14 +1661,19 @@ cut); the current one selected; "⋯"
   `showList: false`, `project`, `wantsWorktree` / `worktreeWanted()`, `newWorktree` / `newBranch` /
   `newPullRequest`; only agents among the partners (`chatNewPartner` shown with one agent too; the
   project's default agent chosen); its empty state "What should the agent do?" with suggestions
-  (`codeSuggestions`) — over the terminal (`codeTerminal`, `TerminalPanel` — the thread's terminals, `TerminalRegistry.thread(path or the new
+  (`codeSuggestions`) — over the terminal, which spans the thread and the Changes panel (a vertical
+  SplitView `rows` under them; under the thread alone it squeezed the chat to a strip, UX benchmark
+  round 3) (`codeTerminal`, `TerminalPanel` — the thread's terminals, `TerminalRegistry.thread(path or the new
   thread's folder)`: tabs, splits, the find bar, the context menu with Add to chat into the thread's
   field, Ctrl+click on a file path opens it in the Files tab (another folder's in the editor); its commands `terminal.*` — Ctrl+J shows
   or hides it — are uiActions `terminal:…` CodeView carries out, docs/CODE-TERMINAL.md "Keys"), and the Changes panel
   beside them (`codeChanges`, `GitChangesPanel`:
   docs/CODE-GIT.md "The panel" — the diff sources Latest turn / Turn N / Uncommitted / Branch /
   Commits, `GitDiffView` with hunks, find and review comments, the file menu, the quick action, the
-  merge / rebase banner). CodeView gives it the thread's `checkpoints` and turns its signals into the
+  merge / rebase banner; a turn that changed one file shows its diff at once — `openOnlyChange()`,
+  not again for a turn whose diff the user closed, `dismissDiff()` —; a diff open widens the panel on
+  a wide window — `CodeView.diffWide`: 45 % of the room, at least 560 px, the thread keeping 480 —,
+  its code at 13 px and its box as tall as its rows, `gitDiffBox`). CodeView gives it the thread's `checkpoints` and turns its signals into the
   editor (`openFile`), the composer (`addToChat` → `chat.addToComposer`), the clipboard (`copyText`)
   and the browser (`openUrl`).
 * **The right panel's tabs** (`codeRightPanel`, `CodePanelTabs`: `codeTabChanges`, `codeTabFiles`,
@@ -1658,7 +1701,13 @@ cut); the current one selected; "⋯"
   ChatHeader, ComposerSurface, BranchToolbar, ModelPicker): the header is the breadcrumb **project /
   thread** — the project (`codeProjectChip`, a folder icon and the name in ink muted; a click starts a
   new thread of it, for a new thread the projects' menu `codeProjectPick`), "/", the thread's name
-  (`codeThreadTitle`) — with the actions on its right as before and the thread's own in "⋯"
+  (`codeThreadTitle`) — with the actions on its right as before; on a wide window that whole row is
+  **in the top bar**, in the title's place (CodeView's `topBar` component → ViewTraits `topBar` →
+  ShellRouteView `viewTopBar` → ShellTopBar `viewBar`, `topBarViewBar`, made in CodeView's context:
+  `headerHosted` hides the view's own row, `titleRef` / `envChipRef` / `openInRef` reach its parts) —
+  one row where the bar's title and the breadcrumb under it named the thread twice (UX benchmark
+  round 2); phones keep the row under the bar (the bar has the title, the row no title) —, the
+  thread's own actions in "⋯"
   (`codeThreadMenuButton` → `codeThreadMenu`: Rename… `codeThreadMenuRename`, Find in the
   conversation `codeThreadMenuFind`, Ask a side question `codeThreadMenuAside`, Open the conversation
   as a page `codeThreadMenuPage` — ChatView's chips row above the messages is gone there, but for a
@@ -1690,7 +1739,10 @@ cut); the current one selected; "⋯"
   opens its menu there), its pull request (`codePullRequestChip`), a spinner while the worktree is
   made, on the right the branch or a new worktree's base (`codeBaseBranch`); a thread's folder
   (`codeWhereKind`: Local / Worktree, the folder in its tooltip) and branch (`codeWhere`: the branch
-  picker). The new thread's empty state stands in the column above the card.
+  picker). The new thread's empty state stands in the column above the card; on a wide window the
+  two are one group in the middle of the pane (`chatCentreRoom` under the card, ChatView's
+  `centredStart`; T3 Code's new thread — UX benchmark round 2: the composer sat low under an empty
+  area), the empty state's text one sentence. Phones keep the card at the bottom, by the thumb.
 * **Notes in Agenci** (the new look; `CodeView.notesShown`, `CodeSidebar.notesShown`): Agenci is the
   one place of AI — the AI chat's conversations are its too, under **Notes** (`CodeProjects.notesId`,
   `":notes"`: no project of the device's — a colon no project's id has —, never kept nor in `list()`).
@@ -4277,15 +4329,21 @@ Its buttons never take focus, so the field keeps the keyboard. Options: "Aa" (ca
   the keyboard in the bar and the touch toolbar away. A tap in a block ends that. Closing on a touch
   screen leaves the block again, so no keyboard pops up. `PageController::locateText` maps a text
   offset to a row and edit-text range: a file line ends with the same line of the block's body.
-* **Limits:** a match in a list marker, a task marker, a fence line or a table (cells have their own
-  editors) cannot be selected: its block is selected and flashed, and the replace works all the same.
+* **Limits:** a match in a list marker, a task marker or a fence line cannot be selected: its block
+  is selected and flashed, and the replace works all the same. A match in a table (cells have their
+  own editors) marks its cell instead — the target's `cellRow` / `cellColumn`
+  (`PageController::locateText`), `BlockEditor.findCell…`, the cell outlined in the focus ring
+  over the find tint — with the matched words tinted in every cell, the table neither selected
+  nor flashed (docs/UX-BENCHMARK.md "Round 2": the judges read the whole table in an amber frame as
+  a glitch, the word itself unmarked).
   Source mode shows every one of them. A match in the frontmatter opens the block's "Edit as text"
   editor rather than a field of the properties panel.
 * **All matches:** tinted in rendered blocks (`InlineRenderer::withFindHighlight`: shown text only,
   entities whole, escaped output untouched; such a row becomes a tinted `TextEdit`, see `RichTextPills`) and
   in inline editors and source mode (`MarkdownHighlighter.findQuery`). What is only in the Markdown
-  (`**`, a link's target) is not tinted in rendered text, though counted. Text that tables, query
-  results and embeds draw themselves is not tinted either.
+  (`**`, a link's target) is not tinted in rendered text, though counted. Table cells are tinted
+  too (`TableBlockView`'s cells through `TextHelper.findHighlightedHtml`); text that query results
+  and embeds draw themselves is not.
 * **Replacing:** `PageController::replaceTextRanges` applies the change to the whole text through
   `applyText`: one undo step ("Replace all" too, with Undo in its toast), other blocks' bytes
   untouched, the usual debounced save and merge. "Replace" only replaces the match on show: with none,
@@ -4902,10 +4960,11 @@ A page is edited as a list of **blocks** (Logseq model), backed by `BlockDocumen
   a fence in each block). A fence-like line inside a display formula between `$$` lines is part
   of the formula, as in the parser: it opens nothing and gets no closing fence.
 * **Autocomplete popup** while typing (`SuggestionModel`, `SuggestionPopup`): `[[` pages
-  (+ "Create page “…”" as the first row whenever no page or alias has the typed name — folded
-  for case, diacritics and runs of spaces — or folder path, and `[[typed]]` resolves to nothing; on top of the `limit` matches, so a long list never hides it; the
-  highlighted row Enter/Tab take is still the first existing match, `SuggestionModel.defaultIndex`,
-  and Up reaches the create row), `((` blocks (creates the target's block id), `#` tags and pages (a tag names a
+  (+ "Create page “…”" as the last row whenever no page or alias has the typed name — folded
+  for case, diacritics and runs of spaces — or folder path, and `[[typed]]` resolves to nothing; on top of the `limit` matches, so a long list never drops it; an exact or prefix match ranks
+  above it — the highlighted row Enter/Tab take is the first, the best existing match
+  (`SuggestionModel.defaultIndex`), and Up from it wraps to the create row; docs/UX-BENCHMARK.md
+  "Round 2"), `((` blocks (creates the target's block id), `#` tags and pages (a tag names a
   page: tags in use first, with the page they open, then pages no tag names yet with their
   folder — a duplicate base name by the shortest path that names it, `VaultIndex::suggestTags` /
   `tagTarget` —; a name that is no simple tag is written
@@ -5614,7 +5673,10 @@ a phone 10 px from the edge (`BlockEditor.marginRuleX`). On it each block that n
 done — also one whose time has passed; a recurring one tells its next time —, crimson
 (`marginTickOverdue`) an open task whose due date (📅, a Logseq `DEADLINE:`) is before today, violet
 (`marginTickAgent`) an agent's change, blue (`marginTickConflict`) a sync conflict. The edited block
-shows a 9-px coral dot (`marginTickEdit`) ringed in the page's colour instead. The desktop puts a
+shows a 9-px coral dot (`marginTickEdit`) ringed in the page's colour instead, named "Editing this
+block" by its tooltip and accessible name and, on the desktop, by a quiet "editing" label beside it
+(`marginDotLabel`, ink faint, where no tick's label stands — the judges of round 2 read the bare dot
+in screenshots as an alarm, docs/UX-BENCHMARK.md "Round 2"). The desktop puts a
 meta label beside a tick (JetBrains Mono: "17:30" today, "jutro 17:30", "pn 16:00" within the week,
 else the chip's date; "−1 d" overdue) when it has the room; a phone shows ticks only, and a long
 press names them (a tooltip, as the pointer resting on one does on the desktop). A click on a tick
@@ -8203,13 +8265,13 @@ visible. The "Properties" panel never lists the key.
 
 Choosing and switching the mode:
 
-* **New page dialog** (`ShellNewPageDialog`, Ctrl+N, and `ContentNewPageDialog` in "All
+* **New page dialog** (`ShellNewPageDialog`, "New page in a folder…", and `ContentNewPageDialog` in "All
   pages", both with `ContentNoteModeChoice`): "Document (like Obsidian)" / "Outline (like
   Logseq)", preselected from the last choice on this device (as long as the notebook's
   `pageMode` is still the one it was made under), else from `pageMode`. The key is written only when the choice differs from
   what the resolution gives for the initial content (`markdown::withNoteModeChoice`). Pages
   created from unresolved `[[links]]` and by the quick switcher's "create" take the default
-  without asking.
+  without asking; Ctrl+N's page and the palette's New page the dialog's last choice (no dialog).
 * **Switching**: a compact toggle in the page header next to the star (its icon shows the current
   mode; tooltip "Document mode" / "Outline mode"), the page menu item "Switch to document" /
   "Switch to outline" and the command palette's "Toggle note mode" (in the journal stream:

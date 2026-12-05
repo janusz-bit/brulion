@@ -1049,8 +1049,12 @@ fn palettes() {
             "garbage", "\"><x", "", "#12", "#abc", true,
         )),
     ] {
-        for r in usize::from(Role::Background.0)..ROLE_COUNT {
-            assert!(hex(&p.colors[r]), "{r} {}", p.colors[r]);
+        for (r, c) in p.colors[..ROLE_COUNT]
+            .iter()
+            .enumerate()
+            .skip(usize::from(Role::Background.0))
+        {
+            assert!(hex(c), "{r} {c}");
         }
     }
     // The dark palette is dark, the light one light; the text reads on the nodes.

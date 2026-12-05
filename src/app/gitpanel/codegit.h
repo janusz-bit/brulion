@@ -402,6 +402,12 @@ public:
     Q_INVOKABLE int longestLine(const QVariantList &rows) const;
     Q_INVOKABLE QString lineHtml(const QString &text, const QVariantList &segs, const QString &changeColor,
                                  const QString &query, const QString &findColor, bool wrap) const;
+    /// … with the syntax colours of `language` (languageOf()) from `palette` (Theme.syntaxPalette).
+    Q_INVOKABLE QString codeLineHtml(const QString &text, const QVariantList &segs, const QString &changeColor,
+                                     const QString &query, const QString &findColor, bool wrap,
+                                     const QString &language, const QVariantMap &palette) const;
+    /// The language a file's diff is coloured in (by its name; "" none the lexer knows).
+    Q_INVOKABLE QString languageOf(const QString &path) const;
     Q_INVOKABLE QVariantList treeRows(const QVariantList &changes, const QStringList &collapsed) const;
     Q_INVOKABLE QString reviewComment(const QString &path, const QVariantList &rows, int from, int to,
                                       const QString &comment) const;

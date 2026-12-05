@@ -1,0 +1,22 @@
+[package]
+name = "brulion-qr"
+description = "QR codes of notes (src/core/qr): the text a note's codes carry, cut into several codes, and one code of its UTF-8 (Nayuki's QR Code generator)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+brulion-markdown = { workspace = true }
+brulion-qt = { workspace = true }
+qrcodegen = { workspace = true }
+
+[dev-dependencies]
+unicode-segmentation = { workspace = true }
+flate2 = { workspace = true }
+proptest = { workspace = true }
+sha2 = { workspace = true }
+
+[lints]
+workspace = true

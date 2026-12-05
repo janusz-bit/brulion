@@ -212,6 +212,26 @@ void TestGitDiffRows::html()
     // Nothing to mark: plain text.
     QCOMPARE(lineHtml(u"a <b>"_s, {}, u"#f00"_s, u"x"_s, u"#0f0"_s, true), QString());
     QCOMPARE(lineHtml(QString(), {}, u"#f00"_s, QString(), u"#0f0"_s, true), QString());
+
+    // The syntax colours of the file's language (UX benchmark round 2: the diff was monochrome).
+    const QVariantMap palette{{u"keyword"_s, u"#c3a6ff"_s}, {u"string"_s, u"#9bd8a9"_s}, {u"number"_s, u"#f2b33d"_s},
+                              {u"comment"_s, u"#777777"_s}};
+    QCOMPARE(lineHtml(u"x = \"żółw\"  # 1"_s, {}, u"#f00"_s, QString(), u"#0f0"_s, false, u"python"_s, palette),
+             u"<span style=\"white-space:pre\">x = <span style=\"color:#9bd8a9\">&quot;żółw&quot;</span>  "
+             "<span style=\"color:#777777;font-style:italic\"># 1</span></span>"_s);
+    // … with a changed word and a found one over them: both kept, the text escaped.
+    const QVariantList changed{QVariantMap{{u"text"_s, u"if "_s}, {u"changed"_s, true}},
+                               QVariantMap{{u"text"_s, u"a<2:"_s}, {u"changed"_s, false}}};
+    QCOMPARE(lineHtml(u"if a<2:"_s, changed, u"#f00"_s, u"a"_s, u"#0f0"_s, false, u"python"_s, palette),
+             u"<span style=\"white-space:pre\"><span style=\"background-color:#f00;color:#c3a6ff\">if</span>"
+             "<span style=\"background-color:#f00\"> </span><span style=\"background-color:#0f0\">a</span>&lt;"
+             "<span style=\"color:#f2b33d\">2</span>:</span>"_s);
+    // No colours: an unknown language, no palette, a colour that is no colour (a quote in it).
+    QCOMPARE(lineHtml(u"x = 1"_s, {}, u"#f00"_s, QString(), u"#0f0"_s, false, u"klingon"_s, palette), QString());
+    QCOMPARE(lineHtml(u"x = 1"_s, {}, u"#f00"_s, QString(), u"#0f0"_s, false, u"python"_s, {}), QString());
+    QCOMPARE(lineHtml(u"x = 1"_s, {}, u"#f00"_s, QString(), u"#0f0"_s, false, u"python"_s,
+                      QVariantMap{{u"number"_s, u"red\" onload=\"x"_s}}),
+             QString());
 }
 
 void TestGitDiffRows::tree()

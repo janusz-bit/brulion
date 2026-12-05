@@ -35,6 +35,13 @@ public:
     /// shown in Agenci; "" none. `route` is the current route (only a binding's dependency: Agenci's
     /// "New thread in <project>" follows it).
     Q_INVOKABLE QString newThreadProject(const QVariantMap &route) const;
+    /// The palette's rows for a command typed with its argument (docs/UI.md "Command palette"):
+    /// "new page Ideas" — the command's name in English, Polish, German or the interface's
+    /// language, case and diacritics ignored, then a space (or ": ") and the name — gives the row
+    /// { id: "page.new", title "New page “Ideas”", subtitle, icon, argument: "Ideas" }, which the
+    /// palette lists first and preselects: Enter makes the page and opens it, the caret in its
+    /// body. [] for anything else (and while the command is off).
+    Q_INVOKABLE QVariantList argumentRows(const QString &query) const;
     /// Ids of all commands (tests).
     QStringList ids() const;
     /// The actions ShortcutMap offers: the palette, then every command with its default shortcut —

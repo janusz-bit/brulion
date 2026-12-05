@@ -1179,6 +1179,10 @@ public:
         int from = -1;
         int to = -1;
         bool editable = false;
+        /// A match in a table's cell: its row (-1 the header, 0… the body's rows as written) and
+        /// column; cellRow -2 elsewhere (the find bar marks the cell, not the whole table).
+        int cellRow = -2;
+        int cellColumn = -1;
     };
     TextLocation locateText(qsizetype start, qsizetype length) const;
     /// Offset in text() of the first line of `row`.

@@ -1,0 +1,115 @@
+{
+  "app": "brulion",
+  "variant": "phone-dark-new",
+  "scenario": "phone",
+  "title": "Phone (412×915, touch): the home screen, navigation to a note, editing it, and search",
+  "started": "2026-12-04T18:42:45.425Z",
+  "status": "ok",
+  "steps": [
+    {
+      "n": 1,
+      "kind": "tap",
+      "what": "the notebook's mark (opens the drawer)",
+      "at": 6624
+    },
+    {
+      "n": 2,
+      "kind": "tap",
+      "what": "Projects",
+      "at": 7289
+    },
+    {
+      "n": 3,
+      "kind": "tap",
+      "what": "Home renovation",
+      "at": 7611
+    },
+    {
+      "n": 4,
+      "kind": "tap",
+      "what": "the end of the first item",
+      "at": 8425
+    },
+    {
+      "n": 5,
+      "kind": "type",
+      "what": " Paint is ordered.",
+      "at": 8799,
+      "chars": 18
+    },
+    {
+      "n": 6,
+      "kind": "key",
+      "what": "Escape",
+      "at": 9491
+    },
+    {
+      "n": 7,
+      "kind": "tap",
+      "what": "Search in the bottom bar",
+      "at": 9746
+    },
+    {
+      "n": 8,
+      "kind": "tap",
+      "what": "the search field",
+      "at": 10329
+    },
+    {
+      "n": 9,
+      "kind": "type",
+      "what": "paint",
+      "at": 10669,
+      "chars": 5
+    }
+  ],
+  "shots": [
+    {
+      "file": "01-home.png",
+      "name": "home",
+      "afterStep": 0,
+      "at": 6573
+    },
+    {
+      "file": "02-drawer.png",
+      "name": "drawer",
+      "afterStep": 1,
+      "at": 7026
+    },
+    {
+      "file": "03-note.png",
+      "name": "note",
+      "afterStep": 3,
+      "at": 8368
+    },
+    {
+      "file": "04-editing.png",
+      "name": "editing",
+      "afterStep": 5,
+      "at": 9147
+    },
+    {
+      "file": "05-search.png",
+      "name": "search",
+      "afterStep": 9,
+      "at": 11268
+    }
+  ],
+  "timings": {
+    "controlMs": 406,
+    "firstReadyMs": 406,
+    "idleMs": 964,
+    "viewsBuiltMs": 5744
+  },
+  "notes": [
+    "Search opens without the keyboard in its field: one more tap"
+  ],
+  "counts": {
+    "clicks": 6,
+    "keys": 1,
+    "typed": 2,
+    "chars": 23,
+    "actions": 9
+  },
+  "durationMs": 11658
+}

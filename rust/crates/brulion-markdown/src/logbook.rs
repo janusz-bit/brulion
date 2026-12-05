@@ -111,7 +111,7 @@ fn is_drawer_end_line(line: &str) -> bool {
 
 /// Seconds since the epoch of the local time `dt` in `zone` (a time in a gap or a fold as Qt
 /// reads it). Out of jiff's range (years near ±9999): the wall-clock time as if in UTC.
-fn epoch_seconds(dt: DateTime, zone: &TimeZone) -> i64 {
+pub fn epoch_seconds(dt: DateTime, zone: &TimeZone) -> i64 {
     match zone.to_ambiguous_timestamp(dt).compatible() {
         Ok(t) => t.as_second(),
         Err(_) => {
@@ -445,11 +445,6 @@ pub fn read_logbook_in(text: &str, zone: &TimeZone) -> Logbook {
         out.malformed += before - out.clocks.len();
     }
     out
-}
-
-/// [`read_logbook_in`] in the system's time zone.
-pub fn read_logbook(text: &str) -> Logbook {
-    read_logbook_in(text, &TimeZone::system())
 }
 
 /// Closed intervals [start, end) of the entries as instants (seconds since the epoch), merged
@@ -816,7 +811,7 @@ fn file_logbook(
 }
 
 fn parse_plain(content: &str) -> ParsedNote {
-    parse_note("", content, &VaultConfig::default())
+    parse_note("", content, &VaultConfig::default(), &TimeZone::UTC)
 }
 
 /// The logbook of the task block at `line` as the file has it now (empty for a line that holds

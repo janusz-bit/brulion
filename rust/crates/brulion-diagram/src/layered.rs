@@ -502,8 +502,8 @@ pub(crate) fn layered(
         PointF::new(x[v] - min_x, row_top[r] + row_height[r] / 2.0)
     };
     result.size = SizeF::new(max_x - min_x, row_top[ranks - 1] + row_height[ranks - 1]);
-    for v in 0..n {
-        result.centers[v] = center(v);
+    for (v, c) in result.centers.iter_mut().enumerate() {
+        *c = center(v);
     }
     for e in 0..edges.len() {
         let chain = &chains[e];

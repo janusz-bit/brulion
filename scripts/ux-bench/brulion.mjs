@@ -159,12 +159,23 @@ S['first-run'] = (sc) => withApp(sc, { firstRun: true }, async (app, rec) => {
   u.click('Continue (look)', { text: 'Continue', type: 'BButton' });
   u.click('Continue (permissions)', { text: 'Continue', type: 'BButton' });
   u.shot('intro-notes');
-  u.click('Choose a notebook', { text: 'Choose a notebook', type: 'BButton' });
-  u.shot('start-screen');
-  u.click('Open notebook (the suggested folder)', { text: 'Open notebook', exact: true, type: 'BButton' });
-  app.waitRoute('journals', 20000);
+  // Since round 3 the intro's last step opens the suggested folder itself ("Start writing", the
+  // desktop): no second welcome screen; round 2's "Choose a notebook" led to the start screen.
+  if (app.find({ text: 'Start writing', type: 'BButton' }).some((i) => i.onScreen)) {
+    u.click('Start writing (the suggested folder)', { text: 'Start writing', type: 'BButton' });
+  } else {
+    u.click('Choose a notebook', { text: 'Choose a notebook', type: 'BButton' });
+    u.shot('start-screen');
+    u.click('Open notebook (the suggested folder)', { text: 'Open notebook', exact: true, type: 'BButton' });
+  }
+  // (The notebook opens on its journals, or — "Start writing" — on today's journal.)
+  for (let t = Date.now(); Date.now() - t < 20000;) {
+    const st = app.state();
+    if (st.ready && ['journals', 'journal'].includes(st.currentRoute?.view)) break;
+    app.idle(500);
+  }
   u.shot('empty-journal');
-  u.click('"What\'s on today? Click to start writing."', { text: "What's on today" });
+  startWriting(app, rec, u, "today's journal", () => {}, { text: "What's on today" });
   u.type('My first note');
   u.shot('typing');
 });
@@ -236,7 +247,11 @@ S.daily = (sc) => withApp(sc, { route: JSON.stringify({ view: 'page', path: 'Rec
   u.key('Ctrl+J');
   app.waitRoute('journal');
   u.shot('journal');
-  u.clickEnd('the end of the last item of today', { text: 'Quick notes (Ctrl+Shift+N' });
+  // Since round 2 Ctrl+J puts the caret at the end of today's last item: a user presses Enter at
+  // once (clicking the end again would count a step nobody needs — round 2's artefact).
+  const e = app.state().editing;
+  if (e && /^Quick notes/.test(e.text) && e.cursorPosition === e.text.length) rec.note("Ctrl+J puts the caret at the end of today's last item");
+  else u.clickEnd('the end of the last item of today', { text: 'Quick notes (Ctrl+Shift+N' });
   u.key('Return');
   u.type('Call the plumber at 5 pm');
   u.shot('typed');
@@ -268,11 +283,10 @@ S.palette = (sc) => withApp(sc, {}, async (app, rec) => {
   const u = user(app, rec);
   u.key('Ctrl+K');
   u.shot('palette');
-  u.type('new page');
+  // Since round 3 the palette takes the name with the command ("new page Ideas": one Enter makes
+  // and opens the page, the caret in it); the round-2 flow (the name typed after) was 5 steps.
+  u.type('new page Ideas');
   u.shot('filtered');
-  u.key('Return');
-  u.shot('new-page-dialog');
-  u.type('Ideas');
   u.key('Return');
   app.idle();
   u.shot('created');
@@ -390,18 +404,29 @@ async function agents(scenarios) {
       else u.click('the Code mode switch at the top of the rail', { objectName: 'modeSwitch' });
       park(app);
       u.shot('agents');
-      if (phone) {
-        // The phone opens a new conversation; where it goes is the chip at its top (Notes, a project).
-        u.click('the "Notes" chip (where the conversation goes)', { objectName: 'codeProjectChip' });
-        u.click('pantry in its menu', { text: 'pantry', exact: true, type: 'BMenuItem' });
+      // Since round 2 Agents opens the last project's new thread (the field taking the keyboard): a
+      // user already there types at once (a "+" click would count a step nobody needs — round 2's
+      // artefact).
+      // (Its route is plain {view: "code"}: the view picks the thread; what shows is a new thread's
+      // empty state under the project's breadcrumb.)
+      const onScreen = (t) => app.find(t).some((i) => i.onScreen);
+      const chip = app.find({ objectName: 'codeProjectChip' }).find((i) => i.onScreen);
+      if (chip?.text === 'pantry' && onScreen({ text: 'What should the agent do?' })) {
+        rec0.note('Agents opens a new thread in pantry');
       } else {
-        u.click('"+" (new thread) of the project pantry', { objectName: 'codeNewThread_pantry' });
+        if (phone) {
+          // The phone opens a new conversation; where it goes is the chip at its top (Notes, a project).
+          u.click('the "Notes" chip (where the conversation goes)', { objectName: 'codeProjectChip' });
+          u.click('pantry in its menu', { text: 'pantry', exact: true, type: 'BMenuItem' });
+        } else {
+          u.click('"+" (new thread) of the project pantry', { objectName: 'codeNewThread_pantry' });
+        }
+        park(app);
+        u.shot('new-thread');
       }
-      park(app);
-      u.shot('new-thread');
       const focusedNow = app.state().focusedItem;
-      if (phone && !/TextEdit|TextArea|TextField/.test(focusedNow?.type ?? '')) {
-        rec0.note(`the phone opens the new thread without the keyboard in its field (the focus: ${focusedNow?.type ?? 'none'} ${focusedNow?.objectName ?? ''}): one more tap`);
+      if (!/TextEdit|TextArea|TextField/.test(focusedNow?.type ?? '')) {
+        rec0.note(`the ${phone ? 'phone' : 'app'} opens the new thread without the keyboard in its field (the focus: ${focusedNow?.type ?? 'none'} ${focusedNow?.objectName ?? ''}): one more tap`);
         u.click('the message field', { objectName: 'chatInput' });
       }
       u.type(PROMPT);
@@ -425,9 +450,14 @@ async function agents(scenarios) {
       // (The phone: the changes behind the header's toggle, in the thread's place.)
       if (phone) u.click('the Changes toggle in the header', { objectName: 'codeChangesToggle' });
       u.shot('changes-panel');
-      u.click('the changed file units.py in the Changes panel', { text: 'units.py', exact: true });
-      park(app);
-      u.shot('diff');
+      // (Since round 4 a turn that changed one file shows its diff at once: no click — round 3's gap 1.)
+      if (app.find({ objectName: 'gitDiffPath' }).some((i) => i.onScreen && /units\.py$/.test(i.text ?? ''))) {
+        R('agent-diff')?.note('the turn changed one file: the panel shows its diff at once');
+      } else {
+        u.click('the changed file units.py in the Changes panel', { text: 'units.py', exact: true });
+        park(app);
+        u.shot('diff');
+      }
       if (phone) { u.click('the Changes toggle again (back to the thread)', { objectName: 'codeChangesToggle' }); app.idle(); }
       u = user(app, R('agent-terminal'));
       if (phone) u.click('the terminal toggle in the header', { objectName: 'codeTerminalToggle' });

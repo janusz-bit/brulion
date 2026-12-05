@@ -20,6 +20,7 @@ use brulion_markdown::{
 };
 use jiff::ToSpan;
 use jiff::civil::{Date, date};
+use jiff::tz::TimeZone;
 
 // ---- benchdata.h --------------------------------------------------------------------------------
 
@@ -720,6 +721,7 @@ fn main() {
                 "Strony/Notatka.md",
                 std::hint::black_box(&shared),
                 &config,
+                &TimeZone::UTC,
             ));
         });
         println!("{name}\t{ns:.0}");

@@ -297,6 +297,8 @@ options kept per device in AppSettings (`code/diffSplit`, `code/diffWrap`,
 `code/diffHideWhitespace`, `code/diffTree`); read-only `git` (its CodeGit), `rows`, `selectedPath`,
 `mode` ("turn" | "all"); functions `setSource(value)` / `setMode(value)`, `showTurn(index)`,
 `setBase(ref)`, `pickCommit(oid, parent, title)`, `openDiff(path, oldPath)`, `closeDiff()`,
+`dismissDiff()` (the user's Back / ×: a turn's only file opens by itself no more — `openOnlyChange()`
+shows the diff of a turn that changed one file at once, UX benchmark round 3), read-only `showDiff`,
 `openCommit()`, `openPullRequest()`, `openBranchMenu()`, `openNewBranch()`, `run(action)`. Signals —
 the owner does what the panel cannot: `actionFinished(action, ok, message, url)` (toasts; a disabled
 entry chosen on a touch screen says why this way too), `openFile(absolutePath, line)` (CodeView:
@@ -355,7 +357,9 @@ entry chosen on a touch screen says why this way too), `openFile(absolutePath, l
   actionFinished(), a failure kept in `lastFetchError`), then refreshes: ahead / behind and Pull follow
   the remote.
 * Footer (`gitFooter`): the quick action `gitPrimary` (CodeGit.primaryAction: "Commit…", "Push N",
-  "Pull N", "Create PR…", "Open PR #12", "Publish…", "Initialize git"; "Up to date" disabled) and
+  "Pull N", "Create PR…", "Open PR #12", "Publish…", "Initialize git"; "Up to date" disabled — coral
+  for waiting work, a secondary button for Publish… and Initialize git, which set the repository up:
+  UX benchmark round 2, a new thread's orange "Publish…" competed with its composer) and
   `gitMoreActions` → `gitActionsMenu` (`gitCommit`, `gitPush`, `gitPull`, `gitFetch` — `git fetch
   --prune --quiet`, `Client::fetch()`, actionFinished("fetch") —, `gitCreatePr`,
   `gitPublish`, `gitStash`, `gitNewBranchAction`; a disabled entry says why in its tooltip:
@@ -378,8 +382,13 @@ that hunk into the index with `git apply --cached`, refused where the index's li
 source's base has them — a commit's own change is in the index already); an added or deleted file's
 one hunk too — reverted it goes or comes back —, and a turn's new file git does not track yet,
 which no diff against the work tree shows, is staged whole (`git add`) or reverted whole (to the
-trash)), "N unchanged lines" rows that show the whole file, changed words marked,
-line numbers; long lines wrapped or, stacked, scrolled sideways (side by side: elided); hidden
+trash); Stage and Unstage secondary buttons, Discard… and Revert… crimson words with their icons —
+keeping and throwing away never look alike), "N unchanged lines" rows that show the whole file,
+changed words marked, the lines in the **syntax colours** of the file's language
+(`CodeGit.languageOf(path)`: codefiles::languageForPath(); `codeLineHtml()` → `gitpanel::lineHtml()`
+with `Theme.syntaxPalette`, each line lexed on its own — the chat's code blocks' lexers, UX benchmark
+round 2: the diff was monochrome beside T3 Code's), a 3-px bar in the sign's colour at an added or
+removed line's edge (`gitDiffLineBar`), line numbers; long lines wrapped or, stacked, scrolled sideways (side by side: elided); hidden
 whitespace changes (`gitDiffIdentical` when nothing else changed). **Find** (Ctrl+F while the diff
 has focus, or the options' "Find in the diff"): `gitDiffFindBar` (`gitDiffFind`,
 `gitDiffFindCount` "3 of 12", `gitDiffFindPrevious` / `gitDiffFindNext` — Shift+Enter / Enter —,

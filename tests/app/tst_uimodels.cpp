@@ -5,6 +5,7 @@
 
 #include <QJSEngine>
 #include <QJSValue>
+#include <QSignalSpy>
 #include <QTest>
 
 using namespace Qt::StringLiterals;
@@ -264,6 +265,34 @@ private Q_SLOTS:
         QVERIFY(f.hasTitle(u"ŻÓŁW"_s));
         QVERIFY(f.hasTitle(u"zolw"_s));
         QVERIFY(!f.hasTitle(u"Żó"_s));
+    }
+
+    // extrasFirst (the command palette's "new page Ideas", docs/UX-BENCHMARK.md "Round 2"): the
+    // extras lead the list and are preselected, even when no item matches strongly.
+    void paletteFilterExtrasFirst()
+    {
+        PaletteFilter f;
+        QSignalSpy changed(&f, &PaletteFilter::extrasFirstChanged);
+        f.setStrongFirst(true);
+        f.setItems({row({{u"title"_s, u"New page"_s}}), row({{u"title"_s, u"Go to page…"_s}})});
+        f.setQuery(u"new page Pomysły"_s);
+        QCOMPARE(f.count(), 0); // no item has all the words
+        f.setExtras({row({{u"title"_s, u"New page “Pomysły”"_s}, {u"id"_s, u"page.new"_s}, {u"argument"_s, u"Pomysły"_s}})});
+        QVERIFY(f.isExtra(f.count() - 1)); // after the matches by default
+        f.setExtrasFirst(true);
+        QCOMPARE(changed.size(), 1);
+        QVERIFY(f.isExtra(0));
+        QCOMPARE(f.sourceIndex(0), -1);
+        QCOMPARE(f.itemString(0, u"argument"_s), u"Pomysły"_s);
+        QCOMPARE(f.rows().at(0).toMap().value(u"text"_s).toString(), u"New page “Pomysły”"_s);
+        QVERIFY(f.firstStrong());
+        for (int i = 1; i < f.count(); ++i)
+            QVERIFY(!f.isExtra(i));
+        // No extras: the matches as before.
+        f.setExtras({});
+        QCOMPARE(f.count(), 0);
+        f.setQuery(u"page"_s);
+        QVERIFY(f.count() == 2 && !f.isExtra(0));
     }
 
     void paletteFilterStrongFirst()

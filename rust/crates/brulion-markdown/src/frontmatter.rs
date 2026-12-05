@@ -388,22 +388,6 @@ fn is_yaml_number(t: &str) -> bool {
     i == b.len()
 }
 
-/// `QString::toDouble` of a text [`is_yaml_number`] accepts: `None` on an overflow (infinite) or
-/// when a non-zero number underflows to zero (Qt's `qt_asciiToDouble` fails both).
-fn qt_to_double(t: &str) -> Option<f64> {
-    let d: f64 = t.parse().ok()?;
-    if !d.is_finite() {
-        return None;
-    }
-    if d == 0.0 {
-        let mantissa = t.split(['e', 'E']).next().unwrap_or("");
-        if mantissa.bytes().any(|c| (b'1'..=b'9').contains(&c)) {
-            return None;
-        }
-    }
-    Some(d)
-}
-
 /// Resolve a plain scalar: null, booleans, numbers; everything else (dates too) is a string.
 fn resolve_plain(s: &str) -> Value {
     let t = s.trim();
@@ -420,7 +404,7 @@ fn resolve_plain(s: &str) -> Value {
             {
                 return Value::Int(n);
             }
-        } else if let Some(d) = qt_to_double(t) {
+        } else if let Some(d) = brulion_qt::to_double(t) {
             return Value::Double(d);
         }
     }

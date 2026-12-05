@@ -173,10 +173,13 @@ FocusScope {
     /// The rich text of a line (changed words: `hasSegs`, found text) — "" for plain text.
     function htmlOf(line: string, segs: list<var>, hasSegs: bool, strong: string): string {
         const query = view.finding ? view.query : ""
-        if (view.git === null || (!hasSegs && query === ""))
+        if (view.git === null || (!hasSegs && query === "" && view.language === ""))
             return ""
-        return view.git.lineHtml(line, segs, strong, query, view.markText, view.wrap)
+        return view.git.codeLineHtml(line, segs, strong, query, view.markText, view.wrap, view.language, Theme.syntaxPalette)
     }
+    /// The file's language: its lines in the syntax colours of the chat's code blocks (DESIGN.md
+    /// "Syntax"; UX benchmark round 2: the diff was monochrome beside T3 Code's coloured one).
+    readonly property string language: view.git !== null ? view.git.languageOf(view.path) : ""
 
     onPathChanged: view.clearSelection()
     onRowsChanged: {
@@ -187,6 +190,12 @@ FocusScope {
 
     implicitWidth: 640
     implicitHeight: 360
+    /// The code's size: 13 px (DESIGN.md "Layout" → "Agents"; UX benchmark round 3: "the diff text is
+    /// small"), the line numbers, hunk headers and folds at Label size.
+    readonly property int codePx: Theme.textSm + (Theme.touchUi ? 0 : 1)
+    /// The rows' box: as tall as the rows (the room under a short diff stays plain), any height for
+    /// Atrament's rows and the message of no differences.
+    readonly property real boxHeight: view.rows.length > 0 && !view.rowsAtrament ? Math.ceil(list.contentHeight) + 2 : 100000
 
     Accessible.role: Accessible.Grouping
     Accessible.name: qsTr("Changes of %1").arg(view.path)
@@ -194,7 +203,7 @@ FocusScope {
     FontMetrics {
         id: mono
         font.family: Theme.fontMono
-        font.pixelSize: Theme.textSm
+        font.pixelSize: view.codePx
     }
     Shortcut {
         sequences: [StandardKey.Find]
@@ -267,9 +276,14 @@ FocusScope {
         }
 
         // ---- The rows ------------------------------------------------------------------------------
+        // (As tall as its rows, the room under a short diff left plain: a box half blank read as a
+        // half-empty panel — UX benchmark round 3.)
         Rectangle {
+            objectName: "gitDiffBox"
             Layout.fillWidth: true
             Layout.fillHeight: true
+            Layout.maximumHeight: view.boxHeight
+            Layout.preferredHeight: view.boxHeight
             radius: Theme.radius
             color: Theme.bgElevated
             border.width: 1
@@ -400,6 +414,12 @@ FocusScope {
                 onClicked: view.clearSelection()
             }
         }
+        // The room under a short diff.
+        Item {
+            Layout.fillWidth: true
+            Layout.fillHeight: true
+            Layout.preferredHeight: 0
+        }
     }
 
     // ---- Rows ---------------------------------------------------------------------------------------
@@ -435,7 +455,7 @@ FocusScope {
         wrapMode: view.wrap ? Text.WrapAtWordBoundaryOrAnywhere : Text.NoWrap
         elide: view.wrap || !view.split ? Text.ElideNone : Text.ElideRight
         font.family: Theme.fontMono
-        font.pixelSize: Theme.textSm
+        font.pixelSize: view.codePx
         color: Theme.fg
         lineHeight: 1.15
     }
@@ -447,7 +467,7 @@ FocusScope {
         rightPadding: 6
         topPadding: 3
         font.family: Theme.fontMono
-        font.pixelSize: Theme.textXs + 1
+        font.pixelSize: Theme.textSm
         color: Theme.fgFaint
     }
 
@@ -484,15 +504,18 @@ FocusScope {
                     text: hrow.row ? hrow.row.line : ""
                     textFormat: Text.PlainText
                     font.family: Theme.fontMono
-                    font.pixelSize: Theme.textXs + 1
+                    font.pixelSize: Theme.textSm
                     color: Theme.fgMuted
                     elide: Text.ElideRight
                 }
+                // (Keeping is secondary, throwing away crimson words with their icon: never one look for
+                // both — UX benchmark round 2.)
                 BButton {
                     objectName: "gitHunkStage"
                     visible: view.canStage
                     text: qsTr("Stage")
-                    variant: "ghost"
+                    variant: "secondary"
+                    iconName: "plus"
                     size: "small"
                     onClicked: view.hunkRequested("stage", hrow.row.newFirst, hrow.row.newLast)
                 }
@@ -500,7 +523,8 @@ FocusScope {
                     objectName: "gitHunkUnstage"
                     visible: view.canUnstage
                     text: qsTr("Unstage")
-                    variant: "ghost"
+                    variant: "secondary"
+                    iconName: "minus"
                     size: "small"
                     onClicked: view.hunkRequested("unstage", hrow.row.oldFirst, hrow.row.oldLast)
                 }
@@ -509,6 +533,8 @@ FocusScope {
                     visible: view.canDiscard
                     text: qsTr("Discard…")
                     variant: "ghost"
+                    textColor: Theme.dangerText
+                    iconName: "trash-2"
                     size: "small"
                     onClicked: view.hunkRequested("discard", hrow.row.newFirst, hrow.row.newLast)
                 }
@@ -517,6 +543,8 @@ FocusScope {
                     visible: view.canRevert
                     text: qsTr("Revert…")
                     variant: "ghost"
+                    textColor: Theme.dangerText
+                    iconName: "undo-2"
                     size: "small"
                     onClicked: view.hunkRequested("revert", hrow.row.newFirst, hrow.row.newLast)
                 }
@@ -554,7 +582,7 @@ FocusScope {
                     textFormat: Text.PlainText
                     text: skip.text
                     font.family: Theme.fontUi
-                    font.pixelSize: Theme.textXs
+                    font.pixelSize: Theme.textSm
                     color: skip.hovered ? Theme.fg : Theme.fgMuted
                 }
             }
@@ -583,6 +611,14 @@ FocusScope {
                 color: Theme.selection
                 opacity: 0.35
             }
+            // An added or removed line's bar at its edge, in its sign's colour.
+            Rectangle {
+                objectName: "gitDiffLineBar"
+                visible: urow.del || urow.ins
+                width: 3
+                height: parent.height
+                color: urow.del ? Theme.diffDelFg : Theme.diffAddFg
+            }
             Row {
                 id: gutters
                 Gutter { text: urow.row && urow.row.oldNo > 0 ? "" + urow.row.oldNo : "" }
@@ -594,7 +630,7 @@ FocusScope {
                     text: urow.del ? "−" : urow.ins ? "+" : ""
                     color: urow.del ? Theme.diffDelFg : Theme.diffAddFg
                     font.family: Theme.fontMono
-                    font.pixelSize: Theme.textSm
+                    font.pixelSize: view.codePx
                     font.weight: Theme.weightSemiBold
                 }
             }
@@ -650,6 +686,19 @@ FocusScope {
                 opacity: 0.35
             }
             Rectangle { x: srow.half - 1; width: 1; height: parent.height; color: Theme.border }
+            Rectangle {
+                visible: srow.leftChanged
+                width: 3
+                height: parent.height
+                color: Theme.diffDelFg
+            }
+            Rectangle {
+                visible: srow.rightChanged
+                x: srow.half
+                width: 3
+                height: parent.height
+                color: Theme.diffAddFg
+            }
             Gutter {
                 id: leftNo
                 text: srow.row && srow.row.oldNo > 0 ? "" + srow.row.oldNo : ""

@@ -46,7 +46,20 @@ brulion-markdown = { path = "crates/brulion-markdown" }
 brulion-fsrsfit = { path = "crates/brulion-fsrsfit" }
 brulion-vault = { path = "crates/brulion-vault" }
 brulion-comments = { path = "crates/brulion-comments" }
+brulion-crypto = { path = "crates/brulion-crypto" }
+brulion-encryption = { path = "crates/brulion-encryption" }
+brulion-diagram = { path = "crates/brulion-diagram" }
+brulion-chart = { path = "crates/brulion-chart" }
+brulion-media = { path = "crates/brulion-media" }
+brulion-qr = { path = "crates/brulion-qr" }
+brulion-spell = { path = "crates/brulion-spell" }
+brulion-stats = { path = "crates/brulion-stats" }
+brulion-codethreads = { path = "crates/brulion-codethreads" }
+brulion-canvas = { path = "crates/brulion-canvas" }
+brulion-index = { path = "crates/brulion-index" }
 flate2 = "1"
+# Nayuki's QR Code generator (brulion-qr): the Rust port of the C++ in 3rdparty/qrcodegen, MIT.
+qrcodegen = "1.8"
 fancy-regex = "0.21"
 # Dates and times (QDate, QDateTime → jiff, docs/RUST.md "What replaces what"): civil dates only
 # here (P13); a crate that needs time zones names jiff's `tz-system`, `tzdb-zoneinfo` and
@@ -82,9 +95,6 @@ missing_debug_implementations = "warn"
 
 [workspace.lints.clippy]
 all = { level = "warn", priority = -1 }
-# Index loops stay where a port follows its C++ line by line (the loop's index also names the
-# position in a second array or in the result); Rust 1.100's clippy flags them.
-needless_range_loop = "allow"
 
 [profile.release]
 lto = "thin"
@@ -100,6 +110,9 @@ panic = "abort"
 # The ciphers and hashes optimised in debug builds too: the tests run PBKDF2 with 210 000 rounds.
 [profile.dev.package]
 brulion-calc = { opt-level = 1 }
+# PBKDF2's and HMAC's generic code is instantiated in brulion-crypto (Meld Encrypt's keys: 220 000
+# rounds a try): unoptimised, one derivation took most of a second in the tests.
+brulion-crypto = { opt-level = 3 }
 aes = { opt-level = 3 }
 ghash = { opt-level = 3 }
 polyval = { opt-level = 3 }

@@ -133,6 +133,16 @@ QtObject {
         if (window.at()) window.waitStep(page.editingRow === plainRow
                                          && (test.atrament || part(plainRow, "marginDot") !== null),
                                          "the edited block shows its dot")
+        // Named where it stands on the desktop: "editing" beside it (docs/UX-BENCHMARK.md "Round 2";
+        // a phone shows no labels, a long press names it), its accessible name and tooltip too.
+        if (window.at() && !test.atrament) {
+            const label = part(plainRow, "marginDotLabel") as Text
+            if (Theme.touchUi)
+                check(label === null, "a phone shows no label beside the dot")
+            else
+                check(label !== null && label.text !== "" && label.x >= 0,
+                      "the dot has its label beside it: " + (label !== null ? label.text : "none"))
+        }
         if (window.at()) page.setEditText(plainRow, "Zwykły blok bez stanu ⏰ 2026-10-16 09:00", -1)
         if (window.at()) page.stopEditing()
         if (window.at()) window.waitStep(hasTick(plainRow), "a reminder typed gives the block its tick")

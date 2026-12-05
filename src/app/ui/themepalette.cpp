@@ -343,19 +343,19 @@ TextColors textColors(bool dark, QStringView surfaceName)
     // coral), amber reminders, violet tags (and agents), blue links, green done; due, scheduled and
     // recurring chips neutral (their icon tells them apart); a missing page's link muted ink.
     if (dark && surfaceName == u"nocny2")
-        return {hex(0xededf0), hex(0xa9a9b1), hex(0x85858e), hex(0x86b7ff), hex(0xa9a9b1), hex(0xb9a2ff), hex(0xff5d7a),
+        return {hex(0xededf0), hex(0xa9a9b1), hex(0x94949c), hex(0x86b7ff), hex(0xa9a9b1), hex(0xb9a2ff), hex(0xff6e88),
                 hex(0xf2b33d), hex(0x7fd1a8), hex(0xa9a9b1), hex(0xa9a9b1), hex(0xf2b33d), hex(0xa9a9b1)};
     if (!dark && surfaceName == u"papier2")
-        return {hex(0x1f2430), hex(0x4c5361), hex(0x5f6673), hex(0x2a5fc0), hex(0x4c5361), hex(0x6a4bd6), hex(0xc01f43),
-                hex(0x8f5c00), hex(0x1b7046), hex(0x4c5361), hex(0x4c5361), hex(0x8f5c00), hex(0x4c5361)};
+        return {hex(0x1f2430), hex(0x4c5361), hex(0x5b616e), hex(0x2a5fc0), hex(0x4c5361), hex(0x6a4bd6), hex(0xc01f43),
+                hex(0x8a5900), hex(0x1b7046), hex(0x4c5361), hex(0x4c5361), hex(0x8a5900), hex(0x4c5361)};
     // "ink": warm paper-white text and the design's warm hues (Papier i atrament).
     if (dark && surfaceName == u"ink")
-        return {hex(0xede8de), hex(0xbdb6a8), hex(0x9a9385), hex(0x93bceb), hex(0xb9a3d8), hex(0xc9a2f0), hex(0xf3877c),
+        return {hex(0xede8de), hex(0xbdb6a8), hex(0xa19a8d), hex(0x93bceb), hex(0xb9a3d8), hex(0xc9a2f0), hex(0xf3877c),
                 hex(0xf2b33d), hex(0x84d0a6), hex(0xb9d4ee), hex(0xc7b5e2), hex(0xf2b33d), hex(0x8fd3a6)};
     if (dark)
-        return {hex(0xd3d8e2), hex(0xa9b0bf), hex(0x8f96a7), hex(0x8fb8ea), hex(0xb9a3d8), hex(0xc89bf0), hex(0xf3877c),
+        return {hex(0xd3d8e2), hex(0xa9b0bf), hex(0x979eae), hex(0x8fb8ea), hex(0xb9a3d8), hex(0xc89bf0), hex(0xf48b80),
                 hex(0xf2b33d), hex(0x7fd1a8), hex(0xb9d4ee), hex(0xc7b5e2), hex(0xf2b33d), hex(0x8fd3a6)};
-    return {hex(0x1f2430), hex(0x535a6a), hex(0x676c7b), hex(0x2a62a6), hex(0x7a5ea3), hex(0x7a4bb0), hex(0xa8382d),
+    return {hex(0x1f2430), hex(0x535a6a), hex(0x5f6472), hex(0x2a62a6), hex(0x715798), hex(0x7a4bb0), hex(0xa8382d),
             hex(0x835500), hex(0x2a6e44), hex(0x2b5f8f), hex(0x6a4f93), hex(0x8a5900), hex(0x2a6e44)};
 }
 
@@ -366,7 +366,9 @@ Roles roles(bool dark, QStringView surfaceName, const Accent &a, const TextColor
     r.tickOverdue = t.dangerText;
     r.tickConflict = t.link;
     if (surfaceName == u"nocny2" || surfaceName == u"papier2") {
-        r.tickReminder = dark ? hex(0xf2b33d) : hex(0x8f5c00);
+        r.tickReminder = dark ? hex(0xf2b33d) : hex(0x8a5900);
+        // (The brand crimson as a mark; its text, dangerText, a step lighter on Layer 4.)
+        r.tickOverdue = dark ? hex(0xff5d7a) : hex(0xc01f43);
         r.tickAgent = r.agent = dark ? hex(0xb9a2ff) : hex(0x6a4bd6);
         return r;
     }
@@ -424,7 +426,7 @@ QVariantMap newLookTokens(bool dark)
         put("chipReminderBg", amber, 0.13);
         put("chipRecurrenceBg", layer3);
         put("chipDoneBg", layer3);
-        put("chipDoneFg", hex(0x85858e));
+        put("chipDoneFg", hex(0x94949c));
         put("chipNeutralBg", layer3);
         put("selection", coral, 0.30);
         put("focusRing", hex(0x9fc3e6));
@@ -465,7 +467,7 @@ QVariantMap newLookTokens(bool dark)
     put("chipScheduledBg", layer3);
     put("chipRecurrenceBg", layer3);
     put("chipDoneBg", layer3);
-    put("chipDoneFg", hex(0x5f6673));
+    put("chipDoneFg", hex(0x5b616e));
     put("chipNeutralBg", layer3);
     put("selection", coral, 0.20);
     put("focusRing", hex(0x2f6fd0));

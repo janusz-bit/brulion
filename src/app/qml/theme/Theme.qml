@@ -170,7 +170,7 @@ QtObject {
     readonly property color scrimModal: palette.scrimModal
 
     // ---- Text ----------------------------------------------------------------------------
-    // fg #1f2430 / #d3d8e2, fgMuted #535a6a / #a9b0bf, fgFaint #676c7b / #8f96a7.
+    // fg #1f2430 / #d3d8e2, fgMuted #535a6a / #a9b0bf, fgFaint #5f6472 / #979eae.
     readonly property color fg: palette.fg
     readonly property color fgMuted: palette.fgMuted
     readonly property color fgFaint: palette.fgFaint
@@ -232,7 +232,7 @@ QtObject {
     readonly property color link: palette.link                             // #2a62a6 / #8fb8ea
     readonly property color _linkHoverBase: dark ? "#b8d2f2" : "#1f5486"
     readonly property color linkHover: theme._pick("linkHover", theme._linkHoverBase)
-    readonly property color linkMissing: palette.linkMissing               // #7a5ea3 / #b9a3d8
+    readonly property color linkMissing: palette.linkMissing               // #715798 / #b9a3d8
     // Tags and due dates: a light tint, well apart from the selection (bgSelected) it used to match.
     readonly property color _tagBgBase: dark ? theme._tagDarkBase.alpha(0.12) : theme._tagLightBase.alpha(0.10)
     readonly property color tagBg: theme._pick("tagBg", theme._tagBgBase)
@@ -245,7 +245,7 @@ QtObject {
     readonly property color dangerHover: theme._pick("dangerHover", theme._dangerHoverBase)
     readonly property color _dangerFgBase: "#ffffff"
     readonly property color dangerFg: theme._pick("dangerFg", theme._dangerFgBase)
-    readonly property color dangerText: palette.dangerText                 // also on dangerBg chips (#a8382d / #f3877c)
+    readonly property color dangerText: palette.dangerText                 // also on dangerBg chips (#a8382d / #f48b80)
     readonly property color _dangerBgBase: dark ? theme.marginRed.alpha(0.18) : theme.marginRed.alpha(0.12)
     readonly property color dangerBg: theme._pick("dangerBg", theme._dangerBgBase)
     readonly property color _warningBase: "#f2b33d"

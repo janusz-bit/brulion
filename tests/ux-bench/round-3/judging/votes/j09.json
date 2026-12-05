@@ -1,0 +1,104 @@
+[
+  {
+    "scenario": "keyboard",
+    "scores": {
+      "A": {"hierarchy": 8, "consistency": 8, "clarity": 8, "navigation": 8, "efficiency": 8, "feedback": 9, "accessibility": 8, "aesthetics": 8, "onboarding": null, "mobile": null},
+      "B": {"hierarchy": 6, "consistency": 7, "clarity": 6, "navigation": 7, "efficiency": 6, "feedback": 5, "accessibility": 5, "aesthetics": 6, "onboarding": null, "mobile": null}
+    },
+    "reasons": {
+      "A": "Ctrl+J lands straight in today's journal with the caret ready, the Tab focus ring on 'Calendar' (A1) is bright and unmistakable, and a 'Renamed to \"Groceries\"' toast plus the linked-reference panel on A6 confirm every step. Weak spot: the Groceries items render as plain lines with no bullets (A3, A6), so it is not obvious they became list items, and the sidebar grows a second 'Recent' list that duplicates the tree.",
+      "B": "The whole flow works by keyboard and tabs/breadcrumbs keep location clear. But reaching the journal needs the palette (Ctrl+P 'daily') and Ctrl+End, the link lands as a loose paragraph outside the bullet list (B5), the journal title is a raw ISO date, and the focus ring on Tab (B1) is a faint grey outline on a tiny arrow that is easy to miss; no confirmation appears when the note is named."
+    },
+    "best": "A",
+    "worst_problems": [
+      {"app": "B", "screen": "keyboard-B-01.png", "problem": "Keyboard focus after three Tabs is a thin dark-grey outline around a small forward arrow, barely distinguishable from the toolbar.", "fix": "Use a 2 px accent-coloured focus ring with offset on every focusable control and start Tab order in the sidebar/content, not on the history arrows."},
+      {"app": "B", "screen": "keyboard-B-05.png", "problem": "Ctrl+End then Enter puts 'See [[Groceries]]' as an unbulleted paragraph below the journal's list, breaking its structure.", "fix": "Give a direct 'today's journal' shortcut that places the caret in a new list item at the end of the day's list."},
+      {"app": "A", "screen": "keyboard-A-06.png", "problem": "Milk and Bread show as plain lines without bullets, so the user cannot tell they are list items rather than paragraphs.", "fix": "Show bullets (or a subtle block marker) for list blocks on ordinary pages as on the journal."}
+    ]
+  },
+  {
+    "scenario": "agent-diff",
+    "scores": {
+      "A": {"hierarchy": 8, "consistency": 8, "clarity": 8, "navigation": 8, "efficiency": 10, "feedback": 8, "accessibility": 7, "aesthetics": 8, "onboarding": null, "mobile": null},
+      "B": {"hierarchy": 7, "consistency": 7, "clarity": 6, "navigation": 6, "efficiency": 7, "feedback": 6, "accessibility": 5, "aesthetics": 7, "onboarding": null, "mobile": null}
+    },
+    "reasons": {
+      "A": "The Changes panel is open with the file listed, one click shows a unified diff with old/new line numbers, a '+' marker, hunk header, collapsed unchanged lines and per-hunk Stage/Revert (A2). The panel is narrow and its lower half sits empty, and the coral 'Revert...' text is small.",
+      "B": "The chat column reflows wide and the diff panel is tidy once expanded (B3), but it takes two clicks: first a small floating summary, then a second panel where the file still starts collapsed (B2, large empty area). The diff has a single line-number column and marks the added line only with a green tint, and the toolbar is a row of unlabelled icons."
+    },
+    "best": "A",
+    "worst_problems": [
+      {"app": "B", "screen": "agent-diff-B-02.png", "problem": "After opening the diff panel the only changed file is collapsed, leaving a big empty panel and requiring another click.", "fix": "Auto-expand the file when the turn changed just one (or a few) files."},
+      {"app": "B", "screen": "agent-diff-B-03.png", "problem": "The added line is distinguished only by a green background/bar with no '+' sign or old/new line numbers; colour is the only cue.", "fix": "Show a '+'/'-' gutter sign and both line-number columns in the unified view."},
+      {"app": "A", "screen": "agent-diff-A-02.png", "problem": "The diff panel is narrow while half its height is blank; long lines would wrap or cut.", "fix": "Let the diff panel widen (or open in the main area) when a file is selected."}
+    ]
+  },
+  {
+    "scenario": "agent-terminal",
+    "scores": {
+      "A": {"hierarchy": 6, "consistency": 7, "clarity": 7, "navigation": 6, "efficiency": 9, "feedback": 8, "accessibility": 6, "aesthetics": 6, "onboarding": null, "mobile": null},
+      "B": {"hierarchy": 8, "consistency": 8, "clarity": 8, "navigation": 8, "efficiency": 9, "feedback": 8, "accessibility": 7, "aesthetics": 8, "onboarding": null, "mobile": null}
+    },
+    "reasons": {
+      "A": "Ctrl+J opens a terminal under the chat and git status runs fine (A2), but the terminal has no tab or title, its text starts flush against the panel edge, and its tool icons float over the first output line. The terminal is squeezed into the chat column while the diff panel keeps its width.",
+      "B": "Ctrl+J opens a labelled 'bench-shell' tab with +, split and search controls and padded output (B2), so it is clear which shell this is and how to add another. The terminal is fairly short and shares the chat column, pushing the conversation up."
+    },
+    "best": "B",
+    "worst_problems": [
+      {"app": "A", "screen": "agent-terminal-A-02.png", "problem": "Terminal output touches the left edge with no padding and the toolbar icons overlap the right of the first output line; the shell has no name.", "fix": "Add a header strip with the shell's tab/name and the icons, and inner padding of 8-12 px."},
+      {"app": "A", "screen": "agent-terminal-A-01.png", "problem": "An empty terminal is just a prompt at the panel edge with nothing marking its boundary or purpose.", "fix": "Draw a clear divider/header ('Terminal · pantry') above it."},
+      {"app": "B", "screen": "agent-terminal-B-02.png", "problem": "The 'modified: pantry/units.py' line is dark red on black, weak contrast.", "fix": "Use a lighter red in the terminal palette for dark themes."}
+    ]
+  },
+  {
+    "scenario": "tasks",
+    "scores": {
+      "A": {"hierarchy": 4, "consistency": 5, "clarity": 2, "navigation": 4, "efficiency": 1, "feedback": 2, "accessibility": 5, "aesthetics": 4, "onboarding": null, "mobile": null},
+      "B": {"hierarchy": 8, "consistency": 8, "clarity": 8, "navigation": 9, "efficiency": 10, "feedback": 8, "accessibility": 6, "aesthetics": 8, "onboarding": null, "mobile": null}
+    },
+    "reasons": {
+      "A": "There is no task view or calendar; the user must type a search operator, the query ends up as 'task-todo:path' and the sidebar contradicts itself with '14 results' above 'No matches found.' (A1). The task fails: no tasks with dates and no calendar are shown.",
+      "B": "Two rail clicks give a task list grouped by Tomorrow/This week/Later with date, priority and source chips, a quick-add field and filters (B1), and a month calendar with today marked and a day sidebar (B2). Calendar chips truncate heavily ('Pull up the old...', 'A reminder with...') and some grey chip text is low contrast."
+    },
+    "best": "B",
+    "worst_problems": [
+      {"app": "A", "screen": "tasks-A-01.png", "problem": "The search shows '14 results' and 'No matches found.' at the same time, and the query was altered to 'task-todo:path'.", "fix": "Keep the count and list consistent, don't autocomplete over the typed operator, and offer a dedicated task view."},
+      {"app": "A", "screen": "tasks-A-01.png", "problem": "No calendar or task overview exists, so the task cannot be completed.", "fix": "Add a Tasks view (open tasks grouped by date) and a month calendar reachable from the ribbon."},
+      {"app": "B", "screen": "tasks-B-02.png", "problem": "Calendar entries are truncated to a few characters in grey chips, so most can't be read without opening them.", "fix": "Wrap to two lines, show full titles on hover/focus, and raise chip text contrast."}
+    ]
+  },
+  {
+    "scenario": "search",
+    "scores": {
+      "A": {"hierarchy": 6, "consistency": 6, "clarity": 4, "navigation": 6, "efficiency": 9, "feedback": 5, "accessibility": 6, "aesthetics": 5, "onboarding": null, "mobile": null},
+      "B": {"hierarchy": 9, "consistency": 8, "clarity": 9, "navigation": 9, "efficiency": 9, "feedback": 9, "accessibility": 7, "aesthetics": 9, "onboarding": null, "mobile": null}
+    },
+    "reasons": {
+      "A": "Results are grouped by note with hit counts and highlights (A1), but every snippet is raw Markdown ('- [ ] Go through [[Home renovation]]', '| Paint (gallon) | 45 | 6 | =[Price]*[Qty] |'). The opened note doesn't mark the hit, shows its title twice and its table formulas uncomputed, and the status bar overlaps the calc block (A2).",
+      "B": "A full search page with type filters and rendered snippets ('Paint (gallon) · 45 · 6', '+3 more in this note') (B1); opening the result keeps a find bar with '1 of 4' and highlights the exact table cell plus the other hits, with computed totals (B2). The find bar's option labels ('Aa', 'Word') are small and grey."
+    },
+    "best": "B",
+    "worst_problems": [
+      {"app": "A", "screen": "search-A-02.png", "problem": "After opening the result the 'paint' hit is not highlighted or scrolled to, and the table shows raw formulas '=[Price]*[Qty]'.", "fix": "Scroll to and highlight the clicked hit in the note; render computed table values."},
+      {"app": "A", "screen": "search-A-01.png", "problem": "Result snippets show raw Markdown syntax (checkbox brackets, wiki-link brackets, table pipes).", "fix": "Render snippets as inline rich text (checkbox icon, link text, table cells)."},
+      {"app": "A", "screen": "search-A-02.png", "problem": "The status bar sits on top of the 'calc' code block at the bottom of the note.", "fix": "Reserve space for the status bar or give the editor bottom padding."}
+    ]
+  },
+  {
+    "scenario": "agent-stream",
+    "scores": {
+      "A": {"hierarchy": 7, "consistency": 7, "clarity": 6, "navigation": 6, "efficiency": null, "feedback": 6, "accessibility": 6, "aesthetics": 7, "onboarding": null, "mobile": null},
+      "B": {"hierarchy": 8, "consistency": 8, "clarity": 8, "navigation": 8, "efficiency": null, "feedback": 9, "accessibility": 7, "aesthetics": 8, "onboarding": null, "mobile": null}
+    },
+    "reasons": {
+      "A": "The answer streams into a clean column with a 'Working for 4s' line and a stop button (A2), but the plan is folded into 'Tasks 0/3' / 'Tasks 3/3' and tool calls into 'Changed 1 file, ran 1 command, and performed 2 other actions', so the user can't watch steps without expanding. The running thread jumps from the top of the sidebar to a separate 'Working' section at the bottom, far from where it was.",
+      "B": "A live card shows 'Plan: 2 of 3 done' with checked/current steps and the commands (B1), an approval card with Allow once / Always allow / Reject and number shortcuts, an 'Approve' badge in the thread list, and the plan stays visible while the answer streams (B2). Minor: 'Reject' is styled unlike its sibling buttons and the composer hint 'Write on: it waits for the answer' reads awkwardly."
+    },
+    "best": "B",
+    "worst_problems": [
+      {"app": "A", "screen": "agent-stream-A-02.png", "problem": "The plan and tool calls are collapsed to counts ('Tasks 3/3', 'performed 2 other actions'), hiding what the agent is doing while it works.", "fix": "Show the plan's steps expanded with status icons while the turn runs, and list each tool call as its own row."},
+      {"app": "A", "screen": "agent-stream-A-01.png", "problem": "The active thread moves to a 'Working' group at the bottom of the sidebar, separated from its project and other threads.", "fix": "Keep the thread in place and show a spinner/status on its row instead of relocating it."},
+      {"app": "B", "screen": "agent-stream-B-01.png", "problem": "'Reject' is plain text while 'Allow once' and 'Always allow' are bordered/filled buttons, so it looks less clickable.", "fix": "Give Reject the same button shape (outlined or destructive style)."}
+    ]
+  }
+]

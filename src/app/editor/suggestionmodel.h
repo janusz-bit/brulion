@@ -17,7 +17,7 @@
 // Usage from QML: `detect(text, cursor)` gives the trigger at the caret ({ mode, filter, from,
 // to, token, closing }); set `mode`, `filter` and `token` from it; `get(i)` returns an item for
 // PageController.applyCompletion(row, trigger, item). `defaultIndex` is the row Enter/Tab takes
-// before the arrows move: the best existing match, not "create page" above it.
+// before the arrows move: the first, the best existing match ("Create page" ends the list).
 //
 // Roles: title, subtitle, icon, insertText, kind ("page" | "alias" | "create" | "block" | "tag" |
 // "command" | "date" | "journal" | "reminder" | "template" | "macro"), hint (syntax preview, right-aligned),

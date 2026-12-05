@@ -1,0 +1,88 @@
+{
+  "app": "brulion",
+  "variant": "desktop-dark-new",
+  "scenario": "outline",
+  "title": "Outline: in today's journal add a sub-item under \"Dinner idea\", move it above its sibling, then collapse \"Dinner idea\"",
+  "started": "2026-12-04T15:20:48.211Z",
+  "status": "ok",
+  "steps": [
+    {
+      "n": 1,
+      "kind": "click",
+      "what": "the end of the sub-item \"or tomato soup…\"",
+      "at": 10744
+    },
+    {
+      "n": 2,
+      "kind": "key",
+      "what": "Return",
+      "at": 11249
+    },
+    {
+      "n": 3,
+      "kind": "type",
+      "what": "or a salad",
+      "at": 11450,
+      "chars": 10
+    },
+    {
+      "n": 4,
+      "kind": "key",
+      "what": "Alt+Up",
+      "at": 12293
+    },
+    {
+      "n": 5,
+      "kind": "key",
+      "what": "Escape",
+      "at": 12882
+    },
+    {
+      "n": 6,
+      "kind": "click",
+      "what": "the fold arrow of \"Dinner idea\" (on hover)",
+      "at": 13375
+    }
+  ],
+  "shots": [
+    {
+      "file": "01-journal.png",
+      "name": "journal",
+      "afterStep": 0,
+      "at": 10572
+    },
+    {
+      "file": "02-new-sub-item.png",
+      "name": "new-sub-item",
+      "afterStep": 3,
+      "at": 11762
+    },
+    {
+      "file": "03-moved-up.png",
+      "name": "moved-up",
+      "afterStep": 4,
+      "at": 12493
+    },
+    {
+      "file": "04-collapsed.png",
+      "name": "collapsed",
+      "afterStep": 6,
+      "at": 13997
+    }
+  ],
+  "timings": {
+    "controlMs": 2105,
+    "firstReadyMs": 2105,
+    "idleMs": 2849,
+    "viewsBuiltMs": 9639
+  },
+  "notes": [],
+  "counts": {
+    "clicks": 2,
+    "keys": 3,
+    "typed": 1,
+    "chars": 10,
+    "actions": 6
+  },
+  "durationMs": 14207
+}

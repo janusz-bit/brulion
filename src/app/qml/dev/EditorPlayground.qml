@@ -975,8 +975,8 @@ ApplicationWindow {
         }
         if (window.at()) { key(Qt.Key_Return, Qt.NoModifier) }
         if (window.at()) check(Js.indexOf(info(r).plainText, "Remont kuchni") > 0 && !editor.suggestions.opened, "Enter accepts a suggestion: " + info(r).plainText)
-        // "Create page" leads the list (always in view), but Enter takes the existing page
-        // (above) and Up reaches "Create page".
+        // The existing page leads the list and is highlighted; "Create page" ends it and Up
+        // from the first row wraps to it (docs/UX-BENCHMARK.md "Round 2").
         if (window.at()) {
             const e = editor.activeEditor
             e.cursorPosition = e.length
@@ -985,14 +985,16 @@ ApplicationWindow {
         if (window.at()) {
             const popup = editor.suggestions as SuggestionPopup
             const list = findItem(popup.contentItem, "suggestionList") as ListView
-            check(popup.visible && window.suggestionAt(0, "kind") === "create" && window.suggestionAt(0, "title") === "Remo"
-                  && window.suggestionModel().count > 1 && popup.currentIndex === 1 && window.suggestionAt(1, "kind") === "page"
+            const last = window.suggestionModel().count - 1
+            check(popup.visible && last > 0 && window.suggestionAt(last, "kind") === "create" && window.suggestionAt(last, "title") === "Remo"
+                  && popup.currentIndex === 0 && window.suggestionAt(0, "kind") === "page"
                   && list.indexAt(1, list.contentY + 1) === 0,
-                  "Create page first, the first page highlighted: " + popup.currentIndex + " "
+                  "the first page first and highlighted, Create page last: " + popup.currentIndex + " "
                   + Js.stringify(window.suggestionModel().get(0)))
         }
         if (window.at()) { key(Qt.Key_Up, Qt.NoModifier) }
-        if (window.at()) check((editor.suggestions as SuggestionPopup).currentIndex === 0, "Up reaches Create page: " + (editor.suggestions as SuggestionPopup).currentIndex)
+        if (window.at()) check((editor.suggestions as SuggestionPopup).currentIndex === window.suggestionModel().count - 1,
+                               "Up wraps to Create page: " + (editor.suggestions as SuggestionPopup).currentIndex)
         if (window.at()) { key(Qt.Key_Return, Qt.NoModifier) }
         if (window.at()) check(Js.indexOf(editor.activeEditor.text, "[[Remont kuchni]] [[Remo]]") > 0 && !editor.suggestions.opened,
                     "Up + Enter links the new page: " + editor.activeEditor.text)

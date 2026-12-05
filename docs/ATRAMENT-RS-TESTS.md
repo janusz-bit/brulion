@@ -10,9 +10,9 @@ One row per C++ test function (a `_data` function is part of its test; `init`, `
 
 Rust tests are matched by what they check, not by name: the Rust names are descriptive snake_case, and most Rust test files name the C++ file they port in their `//!` header.
 
-**Keeping it current.** A new or changed C++ test in `tests/atrament/` adds or updates its row; a new Rust test that ports one changes that row's counterpart and status (and the summary below); a Rust test with no C++ counterpart goes under its directory's "Rust tests without a C++ test". The check scripts (`rust/crates/atrament-winit/check-*.sh`) run outside `cargo test`: `check-window.sh` (the gallery, GPU against CPU, on Xvfb and headless weston), `check-atspi.sh` (the AccessKit tree over AT-SPI), `check-services.sh` (the system clipboard and primary selection on X11 and sway, xdg-open, the decoder, decorations), `check-ime.sh` with `atrament-winit/tests/sway.rs` (input-method-v2 through a headless sway).
+**Keeping it current.** A new or changed C++ test in `tests/atrament/` adds or updates its row; a new Rust test that ports one changes that row's counterpart and status (and the summary below); a Rust test with no C++ counterpart goes under its directory's "Rust tests without a C++ test". The check scripts (`rust/crates/atrament-winit/check-*.sh`) run outside `cargo test`: `check-window.sh` (the gallery, GPU against CPU, on Xvfb and headless weston), `check-atspi.sh` (the AccessKit tree over AT-SPI), `check-services.sh` (the system clipboard and primary selection on X11 and sway, xdg-open, the decoder, decorations), `check-ime.sh` with `atrament-winit/tests/sway.rs` (input-method-v2 through a headless sway), `android/check-emulator.sh` (the APK on a headless emulator: the tree through uiautomator, a test input method, the services), `web/check-web.sh` (headless Chromium: frames, input, the accessibility DOM through CDP, the picker and decoder), `check-windows.sh` (Wine).
 
-Mapped at commit `304f647da` (branch `t3/atrament-rs-platforms`); the framework's rows brought up to date after `177ca3d86`, as their ports landed.
+Mapped at commit `304f647da` (branch `t3/atrament-rs-platforms`); the framework's rows brought up to date after `177ca3d86`, as their ports landed; the platforms' rows after wave 4 (branch `t3/atrament-rs-platforms-2`).
 
 ## Summary
 
@@ -25,18 +25,18 @@ Mapped at commit `304f647da` (branch `t3/atrament-rs-platforms`); the framework'
 | [text](#text) | 93 | 93 | 0 | 0 |
 | [gpu](#gpu) | 52 | 24 | 0 | 28 |
 | [ui](#ui) | 217 | 210 | 1 | 6 |
-| [freedesktop](#freedesktop) | 80 | 18 | 12 | 50 |
+| [freedesktop](#freedesktop) | 80 | 31 | 7 | 42 |
 | [wayland](#wayland) | 33 | 1 | 11 | 21 |
 | [x11](#x11) | 22 | 0 | 4 | 18 |
-| [web](#web) | 36 | 11 | 4 | 21 |
+| [web](#web) | 36 | 16 | 4 | 16 |
 | [win32](#win32) | 63 | 0 | 4 | 59 |
-| [android](#android) | 26 | 0 | 0 | 26 |
+| [android](#android) | 26 | 0 | 10 | 16 |
 | [qt](#qt) | 65 | 0 | 0 | 65 |
 | [qtloop](#qtloop) | 6 | 0 | 0 | 6 |
 | [editor](#editor) | 324 | 0 | 0 | 324 |
 | [views](#views) | 425 | 0 | 0 | 425 |
 | *framework (base … ui) without the WebGL2 renderer and the GPU hook* | *490* | *479* | *1* | *10* |
-| **all** | **1595** | **509** | **36** | **1050** |
+| **all** | **1595** | **527** | **41** | **1027** |
 
 The framework (base, scene, raster, layout, text, gpu, ui) is meant to be ported whole. Its 10 *not ported* rows outside the WebGL2 renderer and the GPU hook (the platforms still to come) are each not portable by design, for the reason in its row: the C++ arena's `Fn` (base), three features of wgpu-native's and the browser's that wgpu has otherwise (gpu), the frame arena, a re-entrant draw the borrow rules prevent, and four of the thread-safe task queue the Rust platforms do not share (ui). The other directories are the C++'s own platforms, the Qt host and the app built on Atrament: replaced (winit, AccessKit), not yet in Rust (wave 3/4) or Phase 9.
 
@@ -850,7 +850,7 @@ The web platform's WebGL2 renderer (OpenGL ES 3.0 through EGL). Its scene cases 
 
 ## freedesktop
 
-The C++'s own Linux platform layer. In Rust, winit is the host (`rust/crates/atrament-winit`: keys and XKB, the input method through text-input-v3 on Wayland and XIM on X11, the event loop), AccessKit exposes the tree over AT-SPI, and `atrament-freedesktop` (appearance, launch) and `atrament-image` (picture decoding) port the parts winit has no place for.
+The C++'s own Linux platform layer. In Rust, winit is the host (`rust/crates/atrament-winit`: keys and XKB, the input method — on Wayland the host's own text-input-v3 since wave 4 (`textinput.rs`, `imeedit.rs`), XIM on X11 —, the event loop), AccessKit exposes the tree over AT-SPI, and `atrament-freedesktop` (appearance, launch, the portal's file picker) and `atrament-image` (picture decoding) port the parts winit has no place for.
 
 ### tst_atrament_appearance.cpp
 
@@ -925,26 +925,26 @@ The C++ X11 platform speaks IBus's D-Bus protocol directly (`freedesktop/ibus.h`
 
 ### tst_atrament_imeedit.cpp
 
-`tests/atrament/freedesktop/tst_atrament_imeedit.cpp` — 14 functions: 0 ported, 5 covered by, 9 not ported.
+`tests/atrament/freedesktop/tst_atrament_imeedit.cpp` — 14 functions: 13 ported, 0 covered by, 1 not ported.
 
-The C++ Wayland platform applies text-input-v3's batched events itself (`freedesktop/imeedit.h`): UTF-8 offsets against UTF-16 text, delete-surrounding, the surrounding text sent back, and content types. In Rust, winit 0.30 speaks text-input-v3 and delivers only `Ime::{Enabled, Preedit, Commit, Disabled}`. `atrament-winit/src/ime.rs::apply` turns those into `InputHandler` calls. winit 0.30 neither sends the surrounding text nor applies `delete_surrounding_text`. `atrament-winit/tests/sway.rs` asserts this: the autocorrection's "ć" lands after the "w". So those rows cannot be ported until winit supports them. Rust text is UTF-8, so no offset conversion exists.
+The Wayland host's own text-input-v3 (wave 4, `atrament-winit/src/textinput.rs`; winit 0.30's has no surrounding text) applies the input method's edits through `atrament-winit/src/imeedit.rs`, the C++'s `freedesktop/imeedit` ported. Rust text is UTF-8, as the protocol is, so the offsets need no conversion.
 
 | C++ test | Rust counterpart | Status | Reason / note |
 |---|---|---|---|
-| `offsets` | — | not ported | UTF-8 bytes ↔ UTF-16 units of text-input-v3. Rust's text and winit's preedit cursor are both UTF-8 bytes, so there is no conversion to test. |
-| `commitAtTheCaret` | `atrament-winit/tests/ime.rs::a_composition_and_its_commit`, `atrament-winit/tests/ime.rs::a_password_asks_for_one` | covered by | `Ime::Commit` inserted at the caret, with the caret after it. The caret is only ever at the end of the text; a commit mid-text is untested. |
-| `commitOverTheSelection` | `atrament-winit/tests/ime.rs::a_commit_over_a_selection` | covered by | Decoding text-input-v3's commit is winit's. The resulting `Ime::Commit` replaces the selected word, the caret after it; a preedit started over a selection replaces it too, marked from the selection's start. |
-| `preeditMarkedThenCommitted` | `atrament-winit/tests/ime.rs::a_composition_and_its_commit` | covered by | Preedit shown and marked, then withdrawn and committed once, with nothing left marked. winit clears the preedit before the commit, so the stream differs from text-input-v3's single done. |
-| `preeditReplacedByTheNext` | `atrament-winit/tests/ime.rs::a_composition_and_its_commit`, `atrament-winit/tests/ime.rs::a_cursor_inside_the_preedit`, `atrament-winit/tests/ime.rs::withdrawn_and_disabled` | covered by | Ż→żó→żół→żółw, each replacing the last. A cursor inside the preedit. An empty preedit removing it with nothing committed. |
-| `preeditCaretHidden` | `atrament-ui/tests/textinput.rs::composition`, `atrament-ui/tests/ui.rs::input_handler_typing` | covered by | A preedit with no cursor (winit's `Preedit(text, None)`) shown and marked. The caret's place at its end is not asserted. |
-| `autocorrectDeletesBeforeTheCaret` | — | not ported | Delete_surrounding_text: winit 0.30 has no such Ime event. `atrament-winit/tests/sway.rs::input_method_composes_polish` pins the gap ("żółwć"). |
-| `deleteAroundTheSelectionKeepsIt` | — | not ported | Same reason: no delete-surrounding event in winit 0.30. |
-| `deleteAtTheEdges` | — | not ported | Same reason: no delete-surrounding event in winit 0.30. |
-| `surroundingWithoutThePreedit` | — | not ported | Winit 0.30 sends the input method no surrounding text (no API for it). |
-| `surroundingWithinItsBytes` | — | not ported | Same reason: no surrounding text in winit 0.30. |
-| `surroundingOfASelection` | — | not ported | Same reason: no surrounding text in winit 0.30. |
-| `contentTypes` | — | not ported | Text-input-v3 content hints and purposes are winit's. winit 0.30's `ImePurpose` has only Normal/Password/Terminal. `atrament-winit/tests/ime.rs::a_password_asks_for_one` checks the one mapping the host makes (Password). |
-| `emptyEvents` | — | not ported | Batching text-input-v3's events into a done happens inside winit. |
+| `offsets` | — | not ported | UTF-8 bytes ↔ UTF-16 units of text-input-v3: Rust's text and the protocol are both UTF-8, there is no conversion to test. |
+| `commitAtTheCaret` | `atrament-winit/tests/imeedit.rs::commit_at_the_caret` | ported | |
+| `commitOverTheSelection` | `atrament-winit/tests/imeedit.rs::commit_over_the_selection` | ported | |
+| `preeditMarkedThenCommitted` | `atrament-winit/tests/imeedit.rs::preedit_marked_then_committed` | ported | |
+| `preeditReplacedByTheNext` | `atrament-winit/tests/imeedit.rs::preedit_replaced_by_the_next` | ported | |
+| `preeditCaretHidden` | `atrament-winit/tests/imeedit.rs::preedit_caret_hidden_or_inside_a_letter` | ported | plus a caret inside a letter (malformed) |
+| `autocorrectDeletesBeforeTheCaret` | `atrament-winit/tests/imeedit.rs::autocorrect_deletes_before_the_caret`, `atrament-winit/tests/sway.rs::input_method_composes_polish` | ported | plus a deletion ending inside a letter; on a headless sway "żółw" becomes "żółć" |
+| `deleteAroundTheSelectionKeepsIt` | `atrament-winit/tests/imeedit.rs::delete_around_the_selection_keeps_it` | ported | |
+| `deleteAtTheEdges` | `atrament-winit/tests/imeedit.rs::delete_at_the_edges` | ported | |
+| `surroundingWithoutThePreedit` | `atrament-winit/tests/imeedit.rs::surrounding_without_the_preedit` | ported | |
+| `surroundingWithinItsBytes` | `atrament-winit/tests/imeedit.rs::surrounding_within_its_bytes`, `atrament-winit/tests/sway.rs::input_method_composes_polish` | ported | the input method reads it on sway |
+| `surroundingOfASelection` | `atrament-winit/tests/imeedit.rs::surrounding_of_a_selection` | ported | |
+| `contentTypes` | `atrament-winit/tests/imeedit.rs::content_types` | ported | |
+| `emptyEvents` | `atrament-winit/tests/imeedit.rs::empty_events` | ported | |
 
 ### tst_atrament_launch.cpp
 
@@ -1021,6 +1021,10 @@ The C++ Wayland and X11 platforms share their own input layer (`freedesktop/xkbi
 * `atrament-winit/tests/ime.rs::a_key_while_composing_commits_first` — winit's `Ime::Preedit`, then Backspace: the composition is committed before the key (tst_atrament_textinput's `keyWhileComposingCommitsFirst` through the winit host).
 * `atrament-winit/tests/ime.rs::the_candidate_window_follows_the_caret` — the cursor area the host gives winit moves with the preedit; no input method with nothing focused (tst_atrament_textinput's `imeBoundsFollowCaret` through the host).
 * `atrament-winit/tests/ime.rs::dead_keys_type_through_the_keymap` — a dead acute then "o" types "ó" through `keys::keystroke`.
+* `atrament-freedesktop/tests/filechooser.rs` (wave 4): the portal's FileChooser — the options a request becomes, the Request's path, file:// URIs as paths, OpenFile and SaveFile against a fake portal on a private bus (Polish names, a cancel, an answer before the call returns, no portal).
+* `atrament-winit/tests/imeedit.rs::no_field_no_edit`: no focused field, no edit and no surrounding text.
+* `atrament-winit/tests/x11dnd.rs` (wave 4, `check-services.sh`): files dragged in from another app over XDND on Xvfb.
+* `atrament-winit/check-window.sh` (wave 4): the CPU-only presenter (softbuffer) asked for and with no Vulkan driver, read back from the window on Xvfb.
 
 ## wayland
 
@@ -1127,7 +1131,7 @@ The browser platform.
 
 ### tst_atrament_web.cpp
 
-`tests/atrament/web/tst_atrament_web.cpp` — 36 functions: 11 ported, 4 covered by, 21 not ported.
+`tests/atrament/web/tst_atrament_web.cpp` — 36 functions: 16 ported, 4 covered by, 16 not ported.
 
 The browser platform (WebAssembly): DOM keys, pointers and wheel, the input mirror, ARIA, the clipboard and drag and drop through the DOM.
 
@@ -1150,25 +1154,25 @@ The browser platform (WebAssembly): DOM keys, pointers and wheel, the input mirr
 | `compositionCancelledLeavesNothing` | `rust/crates/atrament-winit/tests/webinput.rs::composition_cancelled_leaves_nothing` | ported |  |
 | `androidTextAndBackspace` | `rust/crates/atrament-winit/tests/webinput.rs::android_text_and_backspace` | ported |  |
 | `pasteSetsTheClipboardThenPastes` | `rust/crates/atrament-winit/web/check-web.sh` | covered by | a `paste` event in headless Chromium |
-| `ariaRoles` | — | not ported | wave 4: the web's accessibility (no AccessKit adapter for the browser; the C++'s hidden DOM mirror to port) |
-| `snapshotDescribesTheTree` | — | not ported | wave 4: the web's accessibility (no AccessKit adapter for the browser; the C++'s hidden DOM mirror to port) |
-| `nodeIdsRoundTrip` | — | not ported | wave 4: the web's accessibility (no AccessKit adapter for the browser; the C++'s hidden DOM mirror to port) |
+| `ariaRoles` | `rust/crates/atrament-winit/tests/webaccessibility.rs::aria_roles` | ported | plus Window as `application` |
+| `snapshotDescribesTheTree` | `rust/crates/atrament-winit/tests/webaccessibility.rs::snapshot_describes_the_tree`, `rust/crates/atrament-winit/web/check-web.sh` | ported | plus the elements' places and ARIA attributes, a focus action; in Chromium the DOM through CDP's Accessibility domain |
+| `nodeIdsRoundTrip` | `rust/crates/atrament-winit/tests/webaccessibility.rs::node_ids_round_trip` | ported | plus a sign and a space refused |
 | `galleryFontsAndOptions` | `rust/crates/atrament-winit/web/check-web.sh` | covered by | the gallery's fonts in the module, `?section=`/`?size=` in the page |
 | `mirrorIsTheTextAroundTheCaret` | `rust/crates/atrament-winit/tests/webinput.rs::mirror_is_the_text_around_the_caret` | ported |  |
 | `mirrorEditsReplaceTheirRange` | `rust/crates/atrament-winit/tests/webinput.rs::mirror_edits_replace_their_range` | ported |  |
-| `mirrorCompositionOverAWord` | — | not ported | the composition path is ported (`webinput::mirror_edited`); this row's word taken back by the input method: wave 4 |
+| `mirrorCompositionOverAWord` | — | not ported | the composition path is ported (`webinput::mirror_edited`); this row's word taken back by the input method is left (docs/RUST.md) |
 | `mirrorSentinelIsBackspace` | `rust/crates/atrament-winit/tests/webinput.rs::mirror_sentinel_is_backspace` | ported |  |
 | `appearanceFromMediaQueries` | `rust/crates/atrament-winit/tests/webinput.rs::appearance_and_utf16_offsets` | covered by | the mask's mapping; the page's queries read in `web.rs` |
 | `damageToPut` | — | not ported | the Rust web host draws with wgpu only (no putImageData CPU path) |
-| `touchpadPinchFromCtrlWheel` | — | not ported | wave 4 (the web: pinches, the file input, createImageBitmap, drag and drop through the DOM) |
-| `twoFingersPinch` | — | not ported | wave 4 (the web: pinches, the file input, createImageBitmap, drag and drop through the DOM) |
-| `fileInputFromAPickRequest` | — | not ported | wave 4 (the web: pinches, the file input, createImageBitmap, drag and drop through the DOM) |
-| `decodedSizeAndPremultiplied` | — | not ported | wave 4 (the web: pinches, the file input, createImageBitmap, drag and drop through the DOM) |
-| `dropEffectsFromTheDom` | — | not ported | wave 4 (the web: pinches, the file input, createImageBitmap, drag and drop through the DOM) |
-| `dragTypesAndLines` | — | not ported | wave 4 (the web: pinches, the file input, createImageBitmap, drag and drop through the DOM) |
-| `dragOverTheWindow` | — | not ported | wave 4 (the web: pinches, the file input, createImageBitmap, drag and drop through the DOM) |
-| `dropTextsAndFiles` | — | not ported | wave 4 (the web: pinches, the file input, createImageBitmap, drag and drop through the DOM) |
-| `dropRefusedOrLeft` | — | not ported | wave 4 (the web: pinches, the file input, createImageBitmap, drag and drop through the DOM) |
+| `touchpadPinchFromCtrlWheel` | — | not ported | left after wave 4: the web's pinches and drag and drop through the DOM (docs/RUST.md) |
+| `twoFingersPinch` | — | not ported | left after wave 4: the web's pinches and drag and drop through the DOM (docs/RUST.md) |
+| `fileInputFromAPickRequest` | `rust/crates/atrament-winit/tests/webinput.rs::file_input_from_a_pick_request`, `rust/crates/atrament-winit/web/check-web.sh` | ported | the answer is blob: URLs named by their fragment (no Emscripten file system): `picked_file_urls_carry_the_name`; in Chromium through CDP's file chooser |
+| `decodedSizeAndPremultiplied` | `rust/crates/atrament-winit/tests/webinput.rs::decoded_size_and_premultiplied`, `rust/crates/atrament-winit/web/check-web.sh` | ported | in Chromium createImageBitmap against atrament-image (PNG exact, translucent and JPEG within 2) and a GIF |
+| `dropEffectsFromTheDom` | — | not ported | left after wave 4: the web's pinches and drag and drop through the DOM (docs/RUST.md) |
+| `dragTypesAndLines` | — | not ported | left after wave 4: the web's pinches and drag and drop through the DOM (docs/RUST.md) |
+| `dragOverTheWindow` | — | not ported | left after wave 4: the web's pinches and drag and drop through the DOM (docs/RUST.md) |
+| `dropTextsAndFiles` | — | not ported | left after wave 4: the web's pinches and drag and drop through the DOM (docs/RUST.md) |
+| `dropRefusedOrLeft` | — | not ported | left after wave 4: the web's pinches and drag and drop through the DOM (docs/RUST.md) |
 
 ## win32
 
@@ -1252,47 +1256,47 @@ The Android platform.
 
 ### tst_atrament_android.cpp
 
-`tests/atrament/android/tst_atrament_android.cpp` — 19 functions: 0 ported, 0 covered by, 19 not ported.
+`tests/atrament/android/tst_atrament_android.cpp` — 19 functions: 0 ported, 8 covered by, 11 not ported.
 
 The Android platform's pure parts on the desktop: the window buffer, InputConnection with Gboard's call sequences, MotionEvent and KeyEvent.
 
 | C++ test | Rust counterpart | Status | Reason / note |
 |---|---|---|---|
-| `windowBufferAsView` | — | not ported | Platform not yet in Rust: wave 3/4 (Android) |
-| `lockedBoundsAsDamage` | — | not ported | Platform not yet in Rust: wave 3/4 (Android) |
-| `gboardComposesAWord` | — | not ported | Platform not yet in Rust: wave 3/4 (Android) |
-| `gboardBackspacesIntoAWord` | — | not ported | Platform not yet in Rust: wave 3/4 (Android) |
-| `gboardReplacesAWord` | — | not ported | Platform not yet in Rust: wave 3/4 (Android) |
-| `textAroundTheCaret` | — | not ported | Platform not yet in Rust: wave 3/4 (Android) |
-| `newCursorPosition` | — | not ported | Platform not yet in Rust: wave 3/4 (Android) |
-| `deletionsAroundTheCaret` | — | not ported | Platform not yet in Rust: wave 3/4 (Android) |
-| `deletionKeepsTheComposition` | — | not ported | Platform not yet in Rust: wave 3/4 (Android) |
-| `surrogatePairs` | — | not ported | Platform not yet in Rust: wave 3/4 (Android) |
-| `compositionIsOneUndoStep` | — | not ported | Platform not yet in Rust: wave 3/4 (Android) |
-| `stateToldOncePerBatch` | — | not ported | Platform not yet in Rust: wave 3/4 (Android) |
-| `noFieldNoConnection` | — | not ported | Platform not yet in Rust: wave 3/4 (Android) |
-| `fingerTaps` | — | not ported | Platform not yet in Rust: wave 3/4 (Android) |
-| `aSecondFingerCancels` | — | not ported | Platform not yet in Rust: wave 3/4 (Android) |
-| `twoFingersPinch` | — | not ported | Platform not yet in Rust: wave 3/4 (Android) |
-| `pensAndMice` | — | not ported | Platform not yet in Rust: wave 3/4 (Android) |
-| `keys` | — | not ported | Platform not yet in Rust: wave 3/4 (Android) |
-| `modifiers` | — | not ported | Platform not yet in Rust: wave 3/4 (Android) |
+| `windowBufferAsView` | — | not ported | the Rust host presents through wgpu (or softbuffer), not ANativeWindow's buffer |
+| `lockedBoundsAsDamage` | — | not ported | the same: no locked window buffer |
+| `gboardComposesAWord` | `atrament-winit/tests/androidime.rs::composing_polish_word_letter_by_letter`, `atrament-winit/android/check-emulator.sh` | covered by | a word composed letter by letter through the editable (the Java side is BaseInputConnection over an Editable, its states applied by `androidime::apply_edit`), no restart; on the emulator through a test input method |
+| `gboardBackspacesIntoAWord` | `atrament-winit/tests/androidime.rs::autocorrection_replaces_the_word` | covered by | a composing region set over a typed word, then replaced; Gboard's own call sequence is not replayed |
+| `gboardReplacesAWord` | `atrament-winit/tests/androidime.rs::autocorrection_replaces_the_word`, `atrament-winit/android/check-emulator.sh` | covered by | a region committed over, and a delete and a commit in one batch; on the emulator the same through the test input method |
+| `textAroundTheCaret` | `atrament-winit/tests/androidime.rs::window_around_the_caret`, `atrament-winit/android/check-emulator.sh` | covered by | the editable holds the text around the selection (all of it up to the window's bytes), Android's BaseInputConnection answers getTextBeforeCursor; the emulator's input method reads it back |
+| `newCursorPosition` | — | not ported | Android's own BaseInputConnection places the caret in the editable; the Rust side sees the resulting selection |
+| `deletionsAroundTheCaret` | `atrament-winit/tests/androidime.rs::deletes_and_selection_replaced` | covered by | deleteSurroundingText through the editable |
+| `deletionKeepsTheComposition` | — | not ported | BaseInputConnection's own behaviour on the editable |
+| `surrogatePairs` | `atrament-winit/tests/webinput.rs::appearance_and_utf16_offsets` | covered by | UTF-16 offsets converted at the JNI edge (`webinput::utf16_to_byte`, `byte_to_utf16`) |
+| `compositionIsOneUndoStep` | — | not ported | the TextInput's undo grouping is atrament-ui's (`textinput.rs` tests), not the platform's |
+| `stateToldOncePerBatch` | `atrament-winit/tests/androidime.rs::app_changes_are_told`, `atrament-winit/android/check-emulator.sh` | covered by | the Java side reports at a batch's end; the app tells the editable only what differs (no restart while typing, counted on the emulator) |
+| `noFieldNoConnection` | `atrament-winit/tests/androidime.rs::app_changes_are_told` | covered by | no field: the editor off (inputType 0: no connection) |
+| `fingerTaps` | — | not ported | winit's android backend translates MotionEvent |
+| `aSecondFingerCancels` | — | not ported | winit's android backend translates MotionEvent (the host follows one finger) |
+| `twoFingersPinch` | — | not ported | winit 0.30's android backend gives no pinch |
+| `pensAndMice` | — | not ported | winit 0.30's android backend gives touches only |
+| `keys` | — | not ported | winit's android backend translates KeyEvent; the input method's keys with a character go in as commits (AtramentInputConnection), checked on the emulator |
+| `modifiers` | — | not ported | winit 0.30's android backend reports no modifiers (left: docs/RUST.md) |
 
 ### tst_atrament_android_accessibility.cpp
 
-`tests/atrament/android/tst_atrament_android_accessibility.cpp` — 7 functions: 0 ported, 0 covered by, 7 not ported.
+`tests/atrament/android/tst_atrament_android_accessibility.cpp` — 7 functions: 0 ported, 2 covered by, 5 not ported.
 
 The semantic tree as Android's AccessibilityNodeInfo.
 
 | C++ test | Rust counterpart | Status | Reason / note |
 |---|---|---|---|
-| `theRootIsTheView` | — | not ported | Platform not yet in Rust: wave 3/4 (Android) |
-| `controls` | — | not ported | Platform not yet in Rust: wave 3/4 (Android) |
-| `auditedSemantics` | — | not ported | Platform not yet in Rust: wave 3/4 (Android) |
-| `liveRegionsAndPanes` | — | not ported | Platform not yet in Rust: wave 3/4 (Android) |
-| `clippedToTheScrollingArea` | — | not ported | Platform not yet in Rust: wave 3/4 (Android) |
-| `actions` | — | not ported | Platform not yet in Rust: wave 3/4 (Android) |
-| `events` | — | not ported | Platform not yet in Rust: wave 3/4 (Android) |
+| `theRootIsTheView` | `atrament-winit/android/check-emulator.sh` | covered by | AccessKit's Android adapter (accesskit_android's InjectingAdapter on AtramentView) builds the nodes; on the emulator the window's node is named |
+| `controls` | `atrament-winit/android/check-emulator.sh` | covered by | buttons, a switch, a slider with its value, text fields and tabs in `uiautomator dump` |
+| `auditedSemantics` | — | not ported | AccessKit's Android adapter maps the tree (its own tests); the bridge's tree is atrament-ui's |
+| `liveRegionsAndPanes` | — | not ported | the same: accesskit_android's |
+| `clippedToTheScrollingArea` | — | not ported | the same: accesskit_android's |
+| `actions` | — | not ported | accesskit_android's; TalkBack's actions on the emulator are left (no TalkBack in the image; explore-by-touch needs hover events winit 0.30 drops: docs/RUST.md) |
+| `events` | — | not ported | accesskit_android's |
 
 ## qt
 

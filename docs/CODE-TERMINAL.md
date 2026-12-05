@@ -404,9 +404,14 @@ existing file's path or a `file:` URL), `contextMenuRequested(x, y)`, `findReque
   `rows` are what fits inside `padding`, applied to the session (TIOCSWINSZ) once a frame
   (`polish()`), never while the view is too small for one cell (hidden, being laid out).
 * Colours: the default foreground / background (swapped by DECSCNM), the 16 ANSI colours of the
-  dark or light palette (readable on #16171b and #fbf7ee), xterm's 6×6×6 cube and greys for
-  16-255, RGB as given. Inverse swaps, dim mixes the foreground 45 % towards the background,
-  invisible draws nothing. Bold uses the bold face (no "bold as bright").
+  dark or light palette (`defaultAnsiColors()`: the hues at ≥ 4.5:1 on #16171b and #fbf7ee — UX
+  benchmark round 2: git's red read dim on the dark one; black on the dark palette and white on the
+  light one stay the background's tone, for a program's backgrounds), xterm's 6×6×6 cube and greys
+  for 16-255, RGB as given. Inverse swaps, dim mixes the foreground 45 % towards the background,
+  invisible draws nothing. Text is then drawn **readable on its own background** whatever the
+  program chose (`readableOn()`, VS Code's minimum contrast ratio): a foreground under 4.5:1 against
+  its cell's background (3:1 for dim text) moves towards white on a dark background, black on a
+  light one, just far enough (cached per pair of colours). Bold uses the bold face (no "bold as bright").
 * Cursor: block, underline or bar (DECSCUSR); steady by default, as T3 Code's and VS Code's
   terminals draw it (`cursorBlink: false`: the UX benchmark's round 1 caught a fresh terminal between
   two blinks, "pantry $" with nothing saying where typing goes) — with `cursorBlink` it blinks while
@@ -514,7 +519,8 @@ whether to open a web address a program printed —, `fileActivated(path, line, 
 The tab strip (one `TerminalTab` per tab: its focused terminal's title, dimmed once ended with
 "exit N" — green for 0, red otherwise —, a dot in the accent colour when output came while it was not
 shown, a bell when a program rang one, the number of terminals of a split tab, ×), "+" (new shell),
-split right, split down, Find; under it the shown tab's terminals (`TerminalPane` each, at their
+split right, split down, Find — full-size icon buttons (34 px, 16-px glyphs; UX benchmark round 3:
+"small, low-contrast glyphs"), each with its tooltip and key; under it the shown tab's terminals (`TerminalPane` each, at their
 parts of the tab — `TerminalGroup.share(i)` / `start(i)` —, 1-pixel gaps; an edge between two
 (`terminalSplitEdge`, the split cursor) dragged resizes those two, neither below `MinShare` = 10 % of
 the tab (`moveEdge(edge, at)` over the pure `movedEdge()`), a double click on it gives every pane the
@@ -682,7 +688,8 @@ cells on screen, not what changed.
   input method, selection by drag / double / triple click, wrapped lines, the scrollback with keys
   and wheel, mouse reporting, links under Ctrl and Ctrl+click, the find bar's matches through new
   output, Clear, a resize reflowing the text, the context menu's request, the chat's block, painting
-  at 0×0, 1×1 and other odd sizes, colours in both palettes, layout, a `yes` flood's paint count).
+  at 0×0, 1×1 and other odd sizes, colours in both palettes, every ANSI colour readable on the
+  background — `ansiColorsReadable` —, layout, a `yes` flood's paint count).
   Windows: the user's shell (PowerShell or cmd.exe) in its folder, commands through it with their
   exit codes (a native program's, a missing command's), a tab's label over the console's title, stop
   and restart.

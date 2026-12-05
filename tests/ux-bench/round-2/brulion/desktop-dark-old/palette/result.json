@@ -1,0 +1,83 @@
+{
+  "app": "brulion",
+  "variant": "desktop-dark-old",
+  "scenario": "palette",
+  "title": "Command palette: open it and create a new note (thread in T3 Code) through it",
+  "started": "2026-12-04T15:32:29.181Z",
+  "status": "ok",
+  "steps": [
+    {
+      "n": 1,
+      "kind": "key",
+      "what": "Ctrl+K",
+      "at": 8273
+    },
+    {
+      "n": 2,
+      "kind": "type",
+      "what": "new page",
+      "at": 9068,
+      "chars": 8
+    },
+    {
+      "n": 3,
+      "kind": "key",
+      "what": "Return",
+      "at": 9925
+    },
+    {
+      "n": 4,
+      "kind": "type",
+      "what": "Ideas",
+      "at": 11413,
+      "chars": 5
+    },
+    {
+      "n": 5,
+      "kind": "key",
+      "what": "Return",
+      "at": 11682
+    }
+  ],
+  "shots": [
+    {
+      "file": "01-palette.png",
+      "name": "palette",
+      "afterStep": 1,
+      "at": 8683
+    },
+    {
+      "file": "02-filtered.png",
+      "name": "filtered",
+      "afterStep": 2,
+      "at": 9542
+    },
+    {
+      "file": "03-new-page-dialog.png",
+      "name": "new-page-dialog",
+      "afterStep": 3,
+      "at": 10687
+    },
+    {
+      "file": "04-created.png",
+      "name": "created",
+      "afterStep": 5,
+      "at": 12721
+    }
+  ],
+  "timings": {
+    "controlMs": 485,
+    "firstReadyMs": 485,
+    "idleMs": 1414,
+    "viewsBuiltMs": 7398
+  },
+  "notes": [],
+  "counts": {
+    "clicks": 0,
+    "keys": 3,
+    "typed": 2,
+    "chars": 13,
+    "actions": 5
+  },
+  "durationMs": 12874
+}

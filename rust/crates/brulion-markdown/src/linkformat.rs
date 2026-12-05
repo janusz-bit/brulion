@@ -73,18 +73,6 @@ fn is_breaking(c: char) -> bool {
     matches!(c, '#' | '|' | '^' | ':' | '[' | ']' | '\\') || c.is_whitespace()
 }
 
-/// `QString::simplified`: trimmed, every run of white space one space.
-fn simplified(text: &str) -> String {
-    let mut out = String::with_capacity(text.len());
-    for word in text.split_whitespace() {
-        if !out.is_empty() {
-            out.push(' ');
-        }
-        out.push_str(word);
-    }
-    out
-}
-
 /// The fragment `[[Page#…]]` names a heading by (SYNTAX §2): the heading's text as shown —
 /// inline markup removed (`**`, `*`, `~~`, `==`, backticks; a link shows its alias, else its
 /// target; a Markdown link its label; `#tag` and `#[[tag]]` their name) — without a trailing
@@ -120,7 +108,7 @@ pub fn heading_fragment(heading_text: &str) -> String {
         }
         out.push(if is_breaking(c) { ' ' } else { c });
     }
-    nfc(&simplified(&out)).into_owned()
+    nfc(&brulion_qt::simplified(&out)).into_owned()
 }
 
 /// The comparison key of a heading as written: [`heading_fragment`] folded (case, diacritics:

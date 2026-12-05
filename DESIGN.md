@@ -10,7 +10,7 @@ colors:
   layer-4: "#26262b"
   ink: "#ededf0"
   ink-muted: "#a9a9b1"
-  ink-faint: "#85858e"
+  ink-faint: "#94949c"
   coral: "#ff7a66"
   coral-text: "#ff8a78"
   on-coral: "#1a0703"
@@ -19,6 +19,7 @@ colors:
   amber: "#f2b33d"
   amber-tint: "#f2b33d21"
   crimson: "#ff5d7a"
+  crimson-text: "#ff6e88"
   crimson-tint: "#ff5d7a29"
   violet: "#b9a2ff"
   violet-tint: "#b9a2ff21"
@@ -34,10 +35,10 @@ colors:
   paper-layer-4: "#d8dde4"
   paper-ink: "#1f2430"
   paper-ink-muted: "#4c5361"
-  paper-ink-faint: "#5f6673"
+  paper-ink-faint: "#5b616e"
   paper-coral: "#b8461c"
   paper-coral-text: "#a63f19"
-  paper-amber: "#8f5c00"
+  paper-amber: "#8a5900"
   paper-crimson: "#c01f43"
   paper-violet: "#6a4bd6"
   paper-link-blue: "#2a5fc0"
@@ -241,9 +242,10 @@ every role on cool paper.
   `#b8461c`, 5.3:1), drop targets. Never a warning, never destructive.
 
 ### Secondary
-- **Alarm Amber** (`#f2b33d`; on paper `#8f5c00`): reminders and alarms only — their chips (amber
+- **Alarm Amber** (`#f2b33d`; on paper `#8a5900`): reminders and alarms only — their chips (amber
   at 13 %, paper 22 %), the margin's amber tick, the status bar's next alarm.
-- **Overdue Crimson** (`#ff5d7a`; on paper `#c01f43`): overdue tasks, errors, destructive actions —
+- **Overdue Crimson** (`#ff5d7a`, as text `#ff6e88` — 4.5:1 on a hovered row of Layer 4, a menu's
+  "Delete" —; on paper `#c01f43`): overdue tasks, errors, destructive actions —
   a hue (≈ 348°) far from coral (≈ 8–16°), so "today" and "danger" never look alike. Destructive
   buttons also carry their word and a trash/x icon: colour is never the only cue.
 
@@ -267,8 +269,13 @@ every role on cool paper.
   paper, menus, cards and dialogs are white over the page with the Float shadow instead).
 - **Layer 4** (`#26262b`; `#d8dde4`): hover and pressed, the selected segment, dialogs over menus.
 - **Ink** (`#ededf0`; `#1f2430`) 18:1 / 15:1, **Ink muted** (`#a9a9b1`; `#4c5361`) ≥ 6.5:1,
-  **Ink faint** (`#85858e`; `#5f6673`) ≥ 4.1:1 on every layer — faint is for meta, never body text
-  on layer 4.
+  **Ink faint** (`#94949c`; `#5b616e`) ≥ 4.5:1 on every layer and on a hovered row over it — faint
+  is for meta, and a hovered row of Layer 4 uses ink muted. Every text colour — muted, faint, the
+  states', the chips', links, the margin's labels — reaches 4.5:1 on Layers 0–4 and their hover
+  shade, in both modes and in the old look too (`tst_ui_themepalette` secondaryTextOnEveryLayer;
+  the judges of round 2 of the UX benchmark named the palette's key hints, the status bar, the
+  linked references' context and the paper margin's amber label: faint went from `#85858e` /
+  `#5f6673` at ≥ 4.1:1 to these, amber on paper from `#8f5c00`).
 - **Selection** (coral at 30 %, paper 20 %), the scrims as today (`Theme.scrim`, `scrimModal`).
 
 ### Syntax
@@ -287,7 +294,11 @@ the new look (its due, scheduled and recurring chips are neutral).
 | numbers, constants, attributes | `syntaxNumber` (amber) | `#f2b33d` | `#7a4f00` |
 | preprocessor, decorators, markup tags | `syntaxMeta` (rose) | `#ff8ea1` | `#ad2340` |
 | comments (italic), a shell session's prompt | `fgFaint` | | |
-| a diff's added / removed lines | `diffAddFg` / `diffDelFg` on a full-width `diffAddBg` / `diffDelBg` tint | | |
+| a diff's added / removed lines | `diffAddFg` / `diffDelFg` on a full-width `diffAddBg` / `diffDelBg` tint; in the Changes panel's diff a 3-px bar in that colour at the line's edge and the line itself in its file's syntax colours | | |
+
+The terminal's 16 ANSI colours follow the same rule on its background (the hues ≥ 4.5:1 on both
+palettes, and any colour a program draws text in lifted to 4.5:1 on its cell: `tst_terminal`'s
+`ansiColorsReadable`; UX benchmark round 2: git's red read dim on black).
 
 Each is ≥ 4.5:1 on every surface text sits on in every look of its mode (`tst_ui_themepalette`), the
 same in every look (code reads the same on graphite as on Nocny 2); none is coral (the One Warm Light
@@ -375,6 +386,13 @@ and paths.
 **The Sentence Case Rule.** No uppercase tracked labels and no eyebrows above headings; a section
 is named in sentence case at Label size.
 
+**The State Label Rule.** A label that carries state — where a branch stands ("no remote", "not
+pushed"), a turn's date, what the model thinks, where a thread works (Local, main), its approvals
+(Ask first) — is at least `textSm` (12 px desktop, 13 px touch) in `fgMuted`, upright: never
+`textXs`, never `fgFaint`, never italic. Faint ink and the 11-px size are for what only decorates
+(a separator, a key cap's letter). (UX benchmark round 3: the agents' accessibility fell on "small
+italic grey" thoughts and "no remote" in faint 12 px.)
+
 ## Layout
 
 A 4-px grid (`Theme.space*`); groups tight (4–8), separations generous (16–24), more room above
@@ -408,6 +426,18 @@ a heading than below it.
   away with Ctrl+D): the transcript, the composer card and the strip under it are
   `min(measure, the room left of the panel)` wide, centred in that room, and the panel's actions wrap
   inside the panel (the UX benchmark's round 1: the panel lay over the send button and the branch).
+  **One navigation column** (UX benchmark round 3, `agent-switch`: "two navigation columns — the
+  icon rail and the thread list — crowd the screen"): while Agenci's thread list shows on the
+  desktop the rail folds into the list's header — its name becomes the views button ("Agents ▾",
+  `codeViewsButton`), whose menu holds every place of the rail with its icon, name and shortcut
+  (the views, the extensions' entries, Sync, the theme, Settings, another notebook) — and the list
+  takes the rail's 56 px. Hiding the list (Ctrl+B, the panel button) brings the rail back, so a
+  column of places is always there; leaving Agenci for a view of the notebook brings it back too.
+  The **terminal** spans the whole width under the thread and the Changes panel (a terminal under
+  the thread alone squeezed the chat column to a strip, round 3); a **diff** open in the panel
+  widens it (45 % of the room, at least 560 px, the thread keeping 480) and sets its code at 13 px.
+  A turn that changed one file opens that file's diff at once (the list is one click away, "‹").
+  The new-thread draft is a selected row "New thread" under its project while it is on screen.
 
 ## Elevation & Depth
 
@@ -447,7 +477,9 @@ where it applies selected, error (Crimson text + icon under the field), empty.
   opened), blue (a sync conflict in it); the edited block a 9-px coral dot ringed in Ground. Desktop
   shows a meta label beside a tick ("17:30", "−1 d", "agent"); the phone shows ticks only, a long
   press names them. Nothing in the margin is unexplained: the pointer resting on a tick names its
-  states, on the dot "Editing this block" (the judges of round 1 read the bare dot as noise). A click on a tick opens its subject (the reminder's dialog, the task's date
+  states, on the dot "Editing this block" (the judges of round 1 read the bare dot as noise), and on
+  the desktop the dot carries a quiet "editing" label in ink faint where a tick's label would stand
+  (round 2: still unexplained in screenshots, read as an alarm). A click on a tick opens its subject (the reminder's dialog, the task's date
   menu, the agent's change, the conflict). Each tick is in the accessibility tree as the block's
   state. Reading mode keeps the margin (it is how a read note shows what needs you); focus mode
   hides it.
@@ -457,7 +489,17 @@ where it applies selected, error (Crimson text + icon under the field), empty.
   children a capsule station (9 × 16 px); the inspector's **Dzień** draws the day as one vertical
   line at true scale with a "teraz" dot, overdue stops crimson, alarms amber.
 - **Buttons:** primary (coral fill, one per view), secondary (Layer 3), ghost (text, hover Layer 3),
-  danger (crimson tint, word + icon), icon buttons 32 px (44 px touch) with a tooltip.
+  danger (crimson tint, word + icon), icon buttons 32 px (44 px touch) with a tooltip. Coral is for
+  **work waiting** (commit the changes, push, pull, a pull request), never for an offer to set
+  something up (Publish…, Initialize git: secondary) — UX benchmark round 2, a new thread's orange
+  "Publish…" competed with its composer. Beside a keeping action (Stage) a throwing-away one
+  (Revert…, Discard…) is crimson words with their icon, never the same look.
+- **Inline title:** a page's title is renamed where it stands, in its own type — no boxed field: a
+  1-px rule under it, 2-px Focus Blue while it has the caret, crimson with an error; a text selected
+  to type over (the "Untitled" of a page just made) is solid coral with on-coral ink, not the
+  translucent selection (round 2 of the UX benchmark: "dark red on black, poor contrast").
+- **Calendar pills:** 12-px text (Label size), a title one line would cut gets a second line while
+  its day's cell has room, the first entries first; on hover the whole title.
 - **Fields:** Layer 3, no border at rest, the focus ring on focus, the error line below; search
   fields as capsules with the key cap at their end on desktop.
 - **Chips and tags:** capsules; due (Layer 3, ink muted, calendar icon), reminder / alarm (amber,
@@ -465,7 +507,13 @@ where it applies selected, error (Crimson text + icon under the field), empty.
   faint, check), tag (violet pill, Inter 500 at 0.82 em inside Literata).
 - **Rows (menu-sheet style):** a 18-px line icon in ink faint, the title, a trailing count or
   chevron; thin dividers only between groups; no cards and no coloured icon tiles. Tree rows 32 px
-  (44 px touch) with counters in meta; the selected row Layer 3 with ink text.
+  (44 px touch) with counters in meta; the selected row Layer 3 with ink text. **The current thread**
+  of a list of threads (Agenci's) adds a 3-px coral bar, inset and rounded, at its left edge, on a
+  coral-tinted fill (`accentBg`) in place of Layer 3: there the selection is where you are, and the
+  fill alone, then the bar on a faint fill, were too faint to find it (UX benchmark rounds 2 and 3,
+  `agent-switch`) — the one row with a side mark, and it marks place, not state. A group with nothing
+  in it that the user did not make (Notes, "No project") is left out of the list, not shown with "…
+  yet".
 - **Segmented control:** Layer 2 track, Label text; the selected segment Layer 4 on the night look,
   Ground with the Float shadow at a third of its strength on paper (Layer 4 on paper's track is
   only ~1.1:1).
@@ -493,6 +541,11 @@ where it applies selected, error (Crimson text + icon under the field), empty.
   the agent's options as filled chips, usage in ink faint — then attach and mic as small icon buttons
   and the coral round send (Stop: Layer 3); under the card, in ink muted at label size, where the
   thread works (Local / New worktree, a chevron where it opens a menu) and on the right the branch.
+  A **new thread** on a wide window has its question, its suggestions and the card as one group in
+  the middle of the pane, and nothing beside it (the Changes panel comes with the first change) —
+  the way a new conversation invites typing (UX benchmark round 2, `agent-start`: T3 Code's calm
+  centred start beat a composer low under an empty area beside an empty panel). The thread's
+  breadcrumb "project / thread" and its tools are the top bar's title row — one row, the title once.
 - **Model chooser** (desktop menu, the phone's sheet later): Layer 3 (Layer 4 at night) with Float,
   radius 14; the agents on the left as rows (the browsed one `bgSelected`, a coral dot on the one
   answering), the search field at the top of the models, models by provider under folding headings
@@ -520,15 +573,20 @@ where it applies selected, error (Crimson text + icon under the field), empty.
   the keyboard); a line icon of the action and the request as a sentence (Inter 600: "Agent wants
   to run a command"), its reason in ink muted, the command on one Layer 1 line in mono after "$ ",
   other values as name (ink muted) – value (mono) rows, "Details" (a chevron) over the raw input;
-  the options as buttons — the first filled coral, the second secondary, the rest ghost — each
-  with its key cap (1…, Alt+1… from the field).
+  the options as buttons — the first filled coral, the others outlined (secondary), a refusal
+  ("Reject", "Deny") outlined too and tinted crimson on hover and focus (`dangerBg`, crimson text and
+  border) — each with its **key cap inside the button**, after its name (1…; Alt+1… from the field),
+  drawn in the button's own ink: three equal buttons, the destructive one found by its tint, no
+  badge beside a button that reads as a counter (UX benchmark round 3).
 - **Agent row** (tree's Agenci, Code mode's threads): spinner or state icon in violet, title, project
   · state · files changed; waiting for you shows a violet "Czeka na Ciebie" chip. **A project's
-  thread row** (one line, 32 px): its state mark in a 16-px slot before the title (spinner working,
+  thread row** (32 px; two lines for a long title): its state mark in a 16-px slot before the title (spinner working,
   `circle-help` asking, `list-checks` a plan, `circle-alert` failed, a coral dot unread; nothing when
-  done and read), the title taking every pixel it can, and at the end how long ago in label size, ink
-  faint — "teraz", "5 min", "3 godz.", "2 dni", "27 lis" — or the word that needs the user ("Zgoda?",
-  "Plan", "Błąd") in its state's colour; the whole title in a tooltip when cut. A thread is listed
+  done and read), the title taking every pixel it can — a second line when one would cut it (the row
+  grows to 48 px; round 3: "Add tablespoons to th…" though the panel had room) —, and at the end of
+  its first line how long ago in label size, ink faint — "teraz", "5 min", "3 godz.", "2 dni",
+  "27 lis" — or the word that needs the user ("Zgoda?", "Plan", "Błąd") in its state's colour; the
+  whole title in a tooltip when two lines still cut it. A thread is listed
   once: this device's threads never repeat under "Pracują". (2026-12-04, the UX benchmark's round 1:
   "today 11:28" and a dated duplicate cut the titles to "Explain the con…".)
 - **Menus and sheets:** Layer 3 (menus) / Layer 2 (sheets) with Float, rows as above; bottom sheets
@@ -554,7 +612,8 @@ nothing).
 
 - **Do** keep the note the brightest thing on screen; **don't** put a coloured surface behind it.
 - **Do** mark state in the margin and in chips; **don't** add a coloured side stripe to a row,
-  a card or a block.
+  a card or a block (two marks of place, not state, are the exceptions: the current thread's coral
+  bar in a list of threads, and a diff's added / removed line's bar in its sign's colour).
 - **Do** give every colour one job; **don't** use coral for a warning or a delete.
 - **Do** keep the phone's bottom to one bar (the pill, or the keyboard's toolbar, or the composer);
   **don't** stack bars.

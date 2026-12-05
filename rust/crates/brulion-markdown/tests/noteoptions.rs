@@ -5,6 +5,8 @@
 //! pictureBacking (+ _data), fromNotes (+ _data) and writtenValuesReadBack (+ _data) read options
 //! from whole notes (`parse_note`) and write them with `pageprops`' edits.
 
+use jiff::tz::TimeZone;
+
 use brulion_markdown::{
     NoteOption, NoteOptions, NoteTextWidth, Properties, PropertyEditStatus, PropertyType, Value,
     VaultConfig, note_option_key, note_option_name, note_options, note_text_width_from_name,
@@ -152,7 +154,15 @@ fn note_options_from_properties() {
 }
 
 fn options_of(content: &str) -> NoteOptions {
-    note_options(&parse_note("Notatka.md", content, &VaultConfig::default()).properties)
+    note_options(
+        &parse_note(
+            "Notatka.md",
+            content,
+            &VaultConfig::default(),
+            &TimeZone::UTC,
+        )
+        .properties,
+    )
 }
 
 /// The light backing under pictures in a dark theme (`picture-backing` / `jasne-tlo`): a flag.

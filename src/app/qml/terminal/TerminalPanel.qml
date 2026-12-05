@@ -239,9 +239,11 @@ FocusScope {
         visible: root.available
 
         // The tabs and the panel's buttons.
+        // (The tools as full-size buttons — 34 px, 16-px glyphs — with their tooltips and keys: UX
+        // benchmark round 3, "the terminal's tab icons are small with low-contrast grey glyphs".)
         Rectangle {
             Layout.fillWidth: true
-            implicitHeight: Theme.controlHeightSm + Theme.space2
+            implicitHeight: Theme.controlHeight + Theme.space1
             color: Theme.bg
 
             RowLayout {
@@ -281,7 +283,7 @@ FocusScope {
                     objectName: "terminalNew"
                     Layout.alignment: Qt.AlignVCenter
                     iconName: "plus"
-                    size: "small"
+                    size: "normal"
                     label: qsTr("New terminal")
                     shortcut: ShortcutMap.sequences["terminal.new"] || ""
                     onClicked: root.newTerminal()
@@ -290,7 +292,7 @@ FocusScope {
                     objectName: "terminalSplitRight"
                     Layout.alignment: Qt.AlignVCenter
                     iconName: "columns-2"
-                    size: "small"
+                    size: "normal"
                     label: qsTr("Split right")
                     shortcut: ShortcutMap.sequences["terminal.splitRight"] || ""
                     enabled: root.group === null || root.group.canSplit
@@ -300,7 +302,7 @@ FocusScope {
                     objectName: "terminalSplitDown"
                     Layout.alignment: Qt.AlignVCenter
                     iconName: "rows-2"
-                    size: "small"
+                    size: "normal"
                     label: qsTr("Split down")
                     shortcut: ShortcutMap.sequences["terminal.splitDown"] || ""
                     enabled: root.group === null || root.group.canSplit
@@ -315,7 +317,7 @@ FocusScope {
                     objectName: "terminalFindButton"
                     Layout.alignment: Qt.AlignVCenter
                     iconName: "search"
-                    size: "small"
+                    size: "normal"
                     label: qsTr("Find in terminal")
                     shortcut: "Ctrl+Shift+F"
                     checked: findBar.open

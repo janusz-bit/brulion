@@ -1,0 +1,104 @@
+[
+  {
+    "scenario": "agent-start",
+    "scores": {
+      "A": {"hierarchy": 9, "consistency": 8, "clarity": 8, "navigation": 8, "efficiency": 7, "feedback": 7, "accessibility": 6, "aesthetics": 8, "onboarding": null, "mobile": null},
+      "B": {"hierarchy": 6, "consistency": 7, "clarity": 5, "navigation": 7, "efficiency": 8, "feedback": 7, "accessibility": 7, "aesthetics": 6, "onboarding": null, "mobile": null}
+    },
+    "reasons": {
+      "A": "The new-thread screen (02/03) is calm and centred: one big question naming the project, a composer under it, and the send button turning blue once text is in. Weak points: the thread starts in 'Full access', so it took two uncounted clicks to make it safe, and the footer chips (Current checkout, main, Supervised) are small grey text.",
+      "B": "One click on the rail lands in a new pantry thread with suggestion chips and a clear permission chip ('Ask first'), which is a safe default. But an empty Changes panel ('No changes') takes about 40% of the width on 02/03, pushing the composer into a narrow column at the bottom, and the explanatory paragraph plus a dense icon rail add noise."
+    },
+    "best": "A",
+    "worst_problems": [
+      {"app": "B", "screen": "agent-start-B-03.png", "problem": "The empty Changes panel (only 'No changes') takes almost half the window before any work exists, squeezing the composer and the empty state.", "fix": "Keep the Changes panel collapsed until the thread has a turn with changes, or show it as a small badge in the header."},
+      {"app": "A", "screen": "agent-start-A-02.png", "problem": "New threads default to 'Full access'; making the run supervised takes extra clicks on a small grey footer chip.", "fix": "Default to a supervised or ask-first mode and give the permission chip more contrast next to the send button."},
+      {"app": "A", "screen": "agent-start-A-03.png", "problem": "The floating project/git panel in the top right covers content area and repeats information unrelated to writing the prompt.", "fix": "Collapse it into the header by default and open it on demand."}
+    ]
+  },
+  {
+    "scenario": "open-edit",
+    "scores": {
+      "A": {"hierarchy": 8, "consistency": 8, "clarity": 9, "navigation": 9, "efficiency": 8, "feedback": 8, "accessibility": 7, "aesthetics": 8, "onboarding": null, "mobile": null},
+      "B": {"hierarchy": 5, "consistency": 6, "clarity": 4, "navigation": 8, "efficiency": 8, "feedback": 4, "accessibility": 6, "aesthetics": 5, "onboarding": null, "mobile": null}
+    },
+    "reasons": {
+      "A": "On 02/03 the note opens with breadcrumb and sidebar selection, a computed table and a calculation block. The typed sentence lands before the faint '^budget1' anchor, and a dot in the margin marks the edited block. The serif body text and the many small grey labels (Properties, status) are a little busy, but the reading order is clear.",
+      "B": "Breadcrumb and explorer selection are clear, but the page shows the title twice (heading and properties header) and the table shows raw formulas ('=[Price]*[Qty]', '=sum(above)') instead of values. On 03 the sentence lands after the block anchor ('^budget1 Paint is ordered.'), so the anchor is now inside the text, and no caret or edit state shows."
+    },
+    "best": "A",
+    "worst_problems": [
+      {"app": "B", "screen": "open-edit-B-03.png", "problem": "Typed text is appended after the block anchor '^budget1', so the anchor ends up mid-sentence and links to that block may break.", "fix": "Place the caret before a trailing block id when clicking at the end of an item, and keep the id at the end."},
+      {"app": "B", "screen": "open-edit-B-02.png", "problem": "The table's Total column shows raw formulas '=[Price]*[Qty]' and '=sum(above)' instead of computed numbers.", "fix": "Render formula cells as their results and show the formula only while that cell is edited."},
+      {"app": "B", "screen": "open-edit-B-02.png", "problem": "The title 'Home renovation' appears twice (title and a duplicate H1 under Properties), which wastes space and blurs the hierarchy.", "fix": "Hide an H1 that repeats the file title, or treat it as the title."}
+    ]
+  },
+  {
+    "scenario": "agent-stream",
+    "scores": {
+      "A": {"hierarchy": 8, "consistency": 8, "clarity": 8, "navigation": 8, "efficiency": null, "feedback": 6, "accessibility": 5, "aesthetics": 8, "onboarding": null, "mobile": null},
+      "B": {"hierarchy": 7, "consistency": 7, "clarity": 7, "navigation": 8, "efficiency": null, "feedback": 9, "accessibility": 7, "aesthetics": 7, "onboarding": null, "mobile": null}
+    },
+    "reasons": {
+      "A": "The work log on 01/02 is compact ('Working for 4s', Tasks 2/3, Running python3), and the final answer on 03 is well typeset with a clean table and code block. But the approval request is only a tiny orange line 'Waiting for approval · Decline Approve More' under the command, easy to miss, and the sidebar 'Approval' badge is the only other cue.",
+      "B": "On 01 the approval is a bordered card with the command, Allow once / Always allow / Reject and number shortcuts, and the plan shows its checkmarks. The Changes panel lists units.py +1 live, with Commit and Revert. Weak points: the thread title is repeated in the window title and the breadcrumb, and the answer's table on 03 is cramped into narrow columns."
+    },
+    "best": "B",
+    "worst_problems": [
+      {"app": "A", "screen": "agent-stream-A-01.png", "problem": "The command approval is a small line of 12 px text links (Decline, Approve, More) with no button styling or focus, so a blocked agent is easy to overlook.", "fix": "Show the approval as a card with real buttons and keyboard shortcuts, and give the approve action focus."},
+      {"app": "B", "screen": "agent-stream-B-01.png", "problem": "The thread title appears twice, in the top bar and in the breadcrumb row beneath it, taking two header rows.", "fix": "Merge the breadcrumb into the title bar ('pantry / Add tablespoons…')."},
+      {"app": "B", "screen": "agent-stream-B-03.png", "problem": "The answer's table uses tight columns with no width or rules, so it reads as loose text.", "fix": "Give rendered tables full content width, row dividers and right-aligned numbers."}
+    ]
+  },
+  {
+    "scenario": "daily",
+    "scores": {
+      "A": {"hierarchy": 8, "consistency": 8, "clarity": 8, "navigation": 9, "efficiency": 9, "feedback": 8, "accessibility": 7, "aesthetics": 8, "onboarding": null, "mobile": null},
+      "B": {"hierarchy": 5, "consistency": 7, "clarity": 6, "navigation": 6, "efficiency": 7, "feedback": 5, "accessibility": 6, "aesthetics": 5, "onboarding": null, "mobile": null}
+    },
+    "reasons": {
+      "A": "One chord opens today's journal with the caret already at the end, and the page reads 'Friday, December 4, 2026 / Today' with the day selected in the sidebar's Journal list and linked references below (02/03). The added item shows its caret and an edit dot. The small grey linked-reference text is the weakest part.",
+      "B": "The ribbon button opens the note, but it needs an extra click to place the caret. The page is titled '2026-12-04' with raw ISO dates in the items, the journals folder stays collapsed with nothing selected in the explorer, and on 03 no caret or edit mark shows that the line was added."
+    },
+    "best": "A",
+    "worst_problems": [
+      {"app": "B", "screen": "daily-B-02.png", "problem": "The daily note is titled with a bare ISO date and the reminders show '2026-12-05 17:30', so there is no weekday and no 'today' cue.", "fix": "Show a human date title (weekday, month, day) with a Today badge and relative dates for reminders."},
+      {"app": "B", "screen": "daily-B-02.png", "problem": "The file explorer does not reveal or select the open journal, so the location is clear only from the small breadcrumb.", "fix": "Auto-reveal and highlight the active file in the explorer."},
+      {"app": "A", "screen": "daily-A-03.png", "problem": "The linked-reference block under the journal uses small low-contrast grey text ('Where to start?') that competes little and reads poorly.", "fix": "Raise the secondary text contrast to at least 4.5:1 and enlarge it slightly."}
+    ]
+  },
+  {
+    "scenario": "link-backlinks",
+    "scores": {
+      "A": {"hierarchy": 8, "consistency": 8, "clarity": 8, "navigation": 9, "efficiency": 8, "feedback": 8, "accessibility": 7, "aesthetics": 8, "onboarding": null, "mobile": null},
+      "B": {"hierarchy": 5, "consistency": 7, "clarity": 4, "navigation": 7, "efficiency": 7, "feedback": 7, "accessibility": 5, "aesthetics": 5, "onboarding": null, "mobile": null}
+    },
+    "reasons": {
+      "A": "The suggestion popup on 01 highlights 'Recipes' (with 'Create page \"Rec\"' above it), and the link renders as [[Recipes]]. Following it selects Recipes in the sidebar, and on 04 a Context panel shows the outline, rendered backlinks grouped by page, and a small local graph. The 'Create page' row placed above the real match is a small oddity.",
+      "B": "The suggestions on 01 show match highlighting and hints for headings and blocks, and the link is inserted cleanly. But after following it (03) a stray '#' and caret show on the duplicated 'Recipes' heading, and the backlinks panel (04) shows raw markup like '[[Recipes#Pancakes|pancakes]]' in yellow highlight with a nearly invisible 'Unlinked mentions'."
+    },
+    "best": "A",
+    "worst_problems": [
+      {"app": "B", "screen": "link-backlinks-B-04.png", "problem": "Backlink snippets show raw Markdown ('- Dinner idea: [[Recipes#Pancakes|pancakes]] #idea') with a yellow highlight, hard to read.", "fix": "Render backlink snippets like the editor does: link text only, styled as a link."},
+      {"app": "B", "screen": "link-backlinks-B-03.png", "problem": "After following the link, the page shows its title twice and the second heading shows a raw '#' with the caret placed in it.", "fix": "Put the caret in the first body block (or none) when navigating and hide an H1 identical to the title."},
+      {"app": "A", "screen": "link-backlinks-A-01.png", "problem": "'Create page \"Rec\"' is listed above the exact page match, so the list order and the highlighted row disagree.", "fix": "List existing matches first and put the create option last."}
+    ]
+  },
+  {
+    "scenario": "tasks",
+    "scores": {
+      "A": {"hierarchy": 8, "consistency": 8, "clarity": 8, "navigation": 9, "efficiency": 9, "feedback": 8, "accessibility": 6, "aesthetics": 8, "onboarding": null, "mobile": null},
+      "B": {"hierarchy": 3, "consistency": 5, "clarity": 2, "navigation": 4, "efficiency": 1, "feedback": 1, "accessibility": 5, "aesthetics": 4, "onboarding": null, "mobile": null}
+    },
+    "reasons": {
+      "A": "Two rail clicks: Tasks (01) groups 18 open tasks under Tomorrow / This week / Later with date, priority and source chips, plus filters and a quick-add field. Calendar (02) shows the month with today circled and a day panel. Calendar chips are truncated to a few characters ('Water the pl...') and their text is tiny.",
+      "B": "There is no task view or calendar; a typed search query was needed, and the screen shows a mangled query 'task-todo:path:' with '14 results' next to 'No matches found.' The note on the right is unchanged, so the user sees neither tasks nor dates nor a calendar."
+    },
+    "best": "A",
+    "worst_problems": [
+      {"app": "B", "screen": "tasks-B-01.png", "problem": "The search reports '14 results' and 'No matches found.' at the same time, and the query got changed to 'task-todo:path:'; the task cannot be completed.", "fix": "Add a task view that lists open tasks with dates, and make the result count and the list agree."},
+      {"app": "B", "screen": "tasks-B-01.png", "problem": "No calendar exists, so the second half of the task is impossible.", "fix": "Add a month calendar that shows tasks and journal days."},
+      {"app": "A", "screen": "tasks-A-02.png", "problem": "Calendar entries are cut to a few characters in 11 px chips ('Pull up the old f...'), so items cannot be told apart without hovering.", "fix": "Let chips wrap to two lines or widen cells by narrowing the day panel; show full titles on focus."}
+    ]
+  }
+]

@@ -29,8 +29,9 @@ Während du tippst, sitzt die Werkzeugleiste direkt über der Tastatur — im Jo
 - Dialoge, die von unten hereingleiten (Schnellnotiz, Erinnerung, Umbenennen), Vorschläge beim Tippen und Formularfelder (z. B. in den Einstellungen) bleiben ebenfalls immer über der Tastatur.
 
 ## Neue Seite
-- **Ctrl+N**, die Stift-Schaltfläche neben dem Namen des Notizbuchs oder „+“ neben dem Bereich **Seiten** in der Seitenleiste (→ „Neue Seite“). Bist du auf einer Seite in einem Ordner, kommt die neue Seite in denselben Ordner — der Dialog zeigt das als „Im Ordner: Projekte“; das × daneben oder „Ändern…“ wählt einen anderen Ort. Der Name kann auch `/` enthalten, dann kommt die Seite in einen Ordner: `Projekte/Haus`.
-- Im Dialog wählst du den Modus: Dokument oder Gliederung (siehe [[Dokument und Gliederung|Dokument und Gliederung]]).
+- **Ctrl+N**, die Stift-Schaltfläche neben dem Namen des Notizbuchs oder „+“ neben dem Bereich **Seiten** in der Seitenleiste (→ „Neue Seite“) legen die Seite sofort an: „Unbenannt“, der Titel markiert — tippe den Namen und drücke Enter, um in der Seite weiterzuschreiben. Bist du auf einer Seite in einem Ordner, kommt die neue Seite in denselben Ordner. Sie bekommt den Modus, den du zuletzt gewählt hast (Dokument oder Gliederung, siehe [[Dokument und Gliederung|Dokument und Gliederung]]).
+- Noch schneller: **Ctrl+K**, tippe `neue Seite Ideen`, Enter — die Seite „Ideen“ entsteht und öffnet sich mit dem Cursor darin.
+- Um zuerst Ordner und Modus zu wählen: **Neue Seite in einem Ordner…** in der Befehlspalette (oder Neue Seite mit Shift+Enter). Der Dialog zeigt den Ordner als „Im Ordner: Projekte“; das × daneben oder „Ändern…“ wählt einen anderen Ort. Der Name kann auch `/` enthalten, dann kommt die Seite in einen Ordner: `Projekte/Haus`.
 - Abkürzung: Tippe in einer beliebigen Notiz `[[Name einer neuen Seite]]` und klicke auf den Link — die Seite wird erstellt.
 
 ## Schnellnotiz

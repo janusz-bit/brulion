@@ -104,22 +104,9 @@ fn skip_spaces(s: &str, mut i: usize) -> usize {
     i
 }
 
-/// `QString::toHtmlEscaped`: `<`, `>`, `&` and `"` as entities.
+/// `QString::toHtmlEscaped` (`brulion-qt`'s).
 fn escape_into(out: &mut String, s: &str) {
-    let mut last = 0;
-    for (i, b) in s.bytes().enumerate() {
-        let entity = match b {
-            b'<' => "&lt;",
-            b'>' => "&gt;",
-            b'&' => "&amp;",
-            b'"' => "&quot;",
-            _ => continue,
-        };
-        out.push_str(&s[last..i]);
-        out.push_str(entity);
-        last = i + 1;
-    }
-    out.push_str(&s[last..]);
+    out.push_str(&brulion_qt::to_html_escaped(s));
 }
 
 fn escaped(s: &str) -> String {

@@ -41,7 +41,13 @@ js-sys = "0.3"
 web-sys = "0.3"
 accesskit = "0.25"
 accesskit_winit = "0.34"
+# Android: AccessKit's adapter on our own view (NativeActivity, no GameActivity: docs/RUST.md), its
+# Java classes embedded as a dex; its jni crate is the host's for the IME, clipboard and intents.
+accesskit_android = { version = "0.9.1", features = ["embedded-dex"] }
 winit = "0.30"
+# The winit host's CPU-only presenter (no GPU adapter): X11 and Wayland through dlopen, GDI on
+# Windows, no KMS.
+softbuffer = { version = "0.4.8", default-features = false, features = ["x11", "x11-dlopen", "wayland", "wayland-dlopen"] }
 # The desktop's services over D-Bus (the portal's settings), blocking calls on zbus's async-io
 # executor — the runtime accesskit_unix already brings.
 # The winit host's clipboards: smithay-clipboard 0.7.2 is the last on winit's sctk 0.19 (0.7.3
@@ -49,12 +55,20 @@ winit = "0.30"
 smithay-clipboard = "=0.7.2"
 x11-clipboard = "0.9"
 wayland-client = "0.31"
+# The winit host's own text-input-v3 on winit's connection (its display taken as a foreign one).
+wayland-backend = { version = "0.3", features = ["client_system"] }
+wayland-protocols = { version = "0.32", features = ["client", "unstable"] }
 # The tests' virtual seat on a headless sway: a pointer and an input method.
 wayland-protocols-misc = { version = "0.3", features = ["client"] }
 wayland-protocols-wlr = { version = "0.3", features = ["client"] }
+# The tests' XDND source on Xvfb (the core protocol in pure Rust: winit's own x11rb).
+x11rb = "0.13"
 # The winit host on Windows: the clipboard, ShellExecute, the registry and the system's parameters.
 clipboard-win = "5.4"
 windows-sys = "0.61"
+# Windows' file dialog (IFileOpenDialog, IFileSaveDialog: COM interfaces windows-sys has no
+# methods for); the version wgpu's DX12 backend already brings.
+windows = { version = "0.62", features = ["Win32_Foundation", "Win32_System_Com", "Win32_UI_Shell", "Win32_UI_Shell_Common"] }
 zbus = { version = "5", default-features = false, features = ["async-io", "blocking-api"] }
 
 [workspace.lints.rust]
@@ -63,9 +77,6 @@ missing_debug_implementations = "warn"
 
 [workspace.lints.clippy]
 all = { level = "warn", priority = -1 }
-# Index loops stay where a port follows its C++ line by line (the loop's index also names the
-# position in a second array or in the result); Rust 1.100's clippy flags them.
-needless_range_loop = "allow"
 
 [profile.release]
 lto = "thin"

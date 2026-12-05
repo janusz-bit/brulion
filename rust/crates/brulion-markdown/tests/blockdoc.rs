@@ -14,6 +14,7 @@ use brulion_markdown::{
     parse_note,
 };
 use brulion_text_offsets::{utf8_offset, utf16_len};
+use jiff::tz::TimeZone;
 
 // --- helpers -------------------------------------------------------------------------------------
 
@@ -367,7 +368,12 @@ fn delta_operations() -> Vec<(&'static str, Operation)> {
 /// after — for every line (and none where index_at_line() has none). "" or what differed.
 fn locator_difference(content: &str) -> String {
     let doc = BlockDocument::new(content);
-    let note = parse_note("Notatki/Strona.md", content, &VaultConfig::default());
+    let note = parse_note(
+        "Notatki/Strona.md",
+        content,
+        &VaultConfig::default(),
+        &TimeZone::UTC,
+    );
     let blocks = Locator::new(content, &note);
     let lines = content.matches('\n').count() + content.matches('\r').count() + 3;
     for line in 0..lines {
@@ -1270,9 +1276,14 @@ fn display_math_never_swallows_later_blocks() {
     assert!(doc.set_body(0, "Wzór:\n$$\na").changed());
     assert_eq!(reread_entries(&doc), entries(&doc));
     assert_eq!(
-        parse_note("a.md", &doc.to_string(), &VaultConfig::default())
-            .tasks
-            .len(),
+        parse_note(
+            "a.md",
+            &doc.to_string(),
+            &VaultConfig::default(),
+            &TimeZone::UTC
+        )
+        .tasks
+        .len(),
         1
     );
     // Typed back, the formula is whole again.
@@ -3079,7 +3090,12 @@ fn ensure_block_ids() {
     let mut code = BlockDocument::new("```\nx\n```\nPo\n");
     let c = code.ensure_block_id(0, None);
     assert_eq!(code.to_string(), format!("```\nx\n```\n^{}\nPo\n", c.id));
-    let n = parse_note("a.md", &code.to_string(), &VaultConfig::default());
+    let n = parse_note(
+        "a.md",
+        &code.to_string(),
+        &VaultConfig::default(),
+        &TimeZone::UTC,
+    );
     assert_eq!(n.blocks[n.block_ids[&c.id]].kind, BlockKind::Code);
     assert_eq!(&*n.blocks.last().unwrap().text, "Po");
     assert!(

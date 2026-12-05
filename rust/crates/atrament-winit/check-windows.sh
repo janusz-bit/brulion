@@ -5,7 +5,8 @@
 #   1. the framework's tests (base, scene, raster, layout, text, ui, image, the host's pure parts);
 #   2. the gallery through the winit host (Win32 windows, wgpu) with --check: on Vulkan (Wine's
 #      winevulkan on the host's lavapipe) and on D3D12 (Wine's vkd3d), GPU against CPU;
-#   3. the services example: what the app copies is read back from Windows' clipboard.
+#   3. the services example: what the app copies is read back from Windows' clipboard;
+#   4. the file dialog (tests/windows_dialog.rs, also among 1.'s): chosen, cancelled, saved.
 # The real check is MSVC on Windows: .github/workflows/atrament-rs-windows.yml (by hand).
 # Run from anywhere: rust/crates/atrament-winit/check-windows.sh
 set -euo pipefail
@@ -69,4 +70,10 @@ WGPU_BACKEND=vulkan timeout 120 wine "$exe/services.exe" --copy "skopiowane: za�
 got=$(sed -n 's/^clipboard: //p' "$work/svc.out" | tr -d '\r')
 [ "$got" == "skopiowane: zażółć" ] && echo "   ok  the app's copy, read back from Windows' clipboard" ||
     { echo "   FAIL the app's copy read back: '$got'"; fail=1; }
+echo "4. the file dialog (IFileOpenDialog, IFileSaveDialog):"
+if cargo test -q --target $target -p atrament-winit --test windows_dialog >"$work/dialog.out" 2>&1; then
+    echo "   ok  a file chosen by its name, a cancel, a save as a name"
+else
+    echo "   FAIL the file dialog:"; tail -15 "$work/dialog.out"; fail=1
+fi
 exit $fail

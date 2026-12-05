@@ -14,11 +14,14 @@
 //! | `QString::fromUtf8` | [`from_utf8`] (a leading BOM dropped, one U+FFFD per bad byte) |
 //! | `QString::fromLatin1`, `toLatin1` | [`from_latin1`], [`to_latin1`], [`utf16_to_latin1`] |
 //! | `QString::simplified`, `left` (UTF-16 units) | [`simplified`], [`left`] |
+//! | `QString::arg` with strings (one or several) | [`arg`] |
+//! | `QString::toHtmlEscaped` | [`to_html_escaped`] |
+//! | `QTextBoundaryFinder::Grapheme` | [`grapheme_boundaries`], [`graphemes`] |
 //! | `compare`/`startsWith`/`endsWith`/`contains(…, Qt::CaseInsensitive)` | [`eq_ignoring_case`], [`starts_with_ignoring_case`], [`ends_with_ignoring_case`], [`strip_suffix_ignoring_case`], [`contains_ignoring_case`] |
 //! | `QString::toInt`, `toLongLong`, `toUInt` | [`string_to_i32`], [`string_to_i64`], [`string_to_u32`], [`utf16_to_u32`] |
 //! | `QByteArray::toInt`, `toLongLong`, `toUInt`, `toULongLong`; `qstrntoull`; `ascii_isspace` | [`bytes_to_i32`], [`bytes_to_i64`], [`bytes_to_u32`], [`bytes_to_u64`], [`strntoull`], [`ascii_space`] |
 //! | `QString::toDouble` | [`to_double`] |
-//! | `QString::number(double, 'f' \| 'e' \| 'g', precision)` | [`number_f`], [`number_e`], [`number_g`] |
+//! | `QString::number(double, 'f' \| 'e' \| 'g', precision)` | [`number_f`], [`number_e`], [`number_g`]; `QLocale::FloatingPointShortest`: [`number_f_shortest`], [`number_e_shortest`] (double-conversion's digits: [`shortest_digits`]) |
 //! | `QByteArray::toBase64`, `fromBase64`, `fromBase64Encoding` | [`base64::encode`], [`base64::decode_lenient`], [`base64::decode_strict`] |
 //! | `QByteArray::toPercentEncoding`, `fromPercentEncoding`; `QUrl`'s on text | [`to_percent_encoding`], [`from_percent_encoding`], [`percent_encoded`], [`percent_decoded`] |
 //! | `QDir::cleanPath` | [`clean_path`] |
@@ -30,7 +33,9 @@
 
 #![forbid(unsafe_code)]
 
+mod arg;
 pub mod base64;
+mod boundary;
 mod datetime;
 mod dir;
 pub mod geom;
@@ -39,16 +44,19 @@ mod number;
 mod percent;
 mod text;
 
+pub use arg::arg;
+pub use boundary::{grapheme_boundaries, graphemes};
 pub use datetime::{IsoDateTime, IsoZone, date_from_iso, date_time_from_iso};
 pub use dir::clean_path;
 pub use host_address::{HostAddress, Protocol};
 pub use number::{
-    ascii_space, bytes_to_i32, bytes_to_i64, bytes_to_u32, bytes_to_u64, number_e, number_f,
-    number_g, string_to_i32, string_to_i64, string_to_u32, strntoull, to_double, utf16_to_u32,
+    ascii_space, bytes_to_i32, bytes_to_i64, bytes_to_u32, bytes_to_u64, number_e,
+    number_e_shortest, number_f, number_f_shortest, number_g, shortest_digits, string_to_i32,
+    string_to_i64, string_to_u32, strntoull, to_double, utf16_to_u32,
 };
 pub use percent::{from_percent_encoding, percent_decoded, percent_encoded, to_percent_encoding};
 pub use text::{
     contains_ignoring_case, ends_with_ignoring_case, eq_ignoring_case, from_latin1, from_utf8,
-    left, simplified, starts_with_ignoring_case, strip_suffix_ignoring_case, to_latin1,
-    utf16_to_latin1,
+    left, simplified, starts_with_ignoring_case, strip_suffix_ignoring_case, to_html_escaped,
+    to_latin1, utf16_to_latin1,
 };

@@ -3,6 +3,7 @@
 //! of the frontmatter's tag key located in the YAML source. Used to rename tags and by the index's
 //! clients. Ranges are byte offsets.
 
+use jiff::tz::TimeZone;
 use std::sync::Arc;
 
 use brulion_util::unicode::{nfc, to_lower};
@@ -544,7 +545,7 @@ pub fn find_note_tags(content: &str) -> Vec<NoteTag> {
         "",
         &Arc::from(content),
         &VaultConfig::default(),
-        &ParseOptions::default(),
+        &ParseOptions::in_zone(TimeZone::UTC),
         Some(&mut tags),
     );
     let fm = frontmatter_tag_items(content);

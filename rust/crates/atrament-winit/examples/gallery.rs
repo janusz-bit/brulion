@@ -4,6 +4,10 @@
 //! [--decorations client|server] [--size 1280x800]`; on the web the same as the page's query
 //! (`?section=1&size=1280x800&renderer=webgl2`, `web/build-web.sh`).
 //!
+//! On the web `?check=services` shows a page of the platform's services instead (`web/check-web.mjs`):
+//! pictures decoded by the browser against the own decoder, a button that opens the file picker,
+//! each result a console line starting `atrament-check:`.
+//!
 //! `--check` draws one frame, draws it again offscreen and with the CPU renderer, compares the
 //! two (within 2 per channel) and exits — run under Xvfb or a headless compositor
 //! (`check-window.sh`), never on someone's screen. `--run-for` keeps it open that many seconds
@@ -72,6 +76,102 @@ fn arg(name: &str) -> Option<String> {
 #[path = "common/embedded_fonts.rs"]
 mod embedded_fonts;
 
+/// The web's services, scripted for check-web.mjs.
+#[cfg(target_arch = "wasm32")]
+mod services {
+    use atrament_ui::platform::{FilePickKind, FilePickRequest};
+    use atrament_ui::*;
+    use atrament_winit::web_log;
+
+    const PICTURES: [(&str, &[u8]); 3] = [
+        (
+            "png-opaque",
+            include_bytes!("../../atrament-image/tests/data/png-opaque.png"),
+        ),
+        (
+            "png-translucent",
+            include_bytes!("../../atrament-image/tests/data/png-translucent.png"),
+        ),
+        (
+            "jpeg-small",
+            include_bytes!("../../atrament-image/tests/data/jpeg-small.jpg"),
+        ),
+    ];
+    /// A 2×1 GIF (red, blue; Pillow's): a format only the browser reads here.
+    const GIF: &[u8] = &[
+        0x47, 0x49, 0x46, 0x38, 0x37, 0x61, 0x02, 0x00, 0x01, 0x00, 0x81, 0x00, 0x00, 0xff, 0x00,
+        0x00, 0x00, 0x00, 0xff, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x2c, 0x00, 0x00, 0x00, 0x00,
+        0x02, 0x00, 0x01, 0x00, 0x00, 0x08, 0x05, 0x00, 0x01, 0x04, 0x08, 0x08, 0x00, 0x3b,
+    ];
+
+    pub struct Services;
+
+    impl Render for Services {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            div().size_full().p(20.0).bg(atrament_base::WHITE).child(
+                div()
+                    .id("pick")
+                    .w(240.0)
+                    .h(48.0)
+                    .bg(atrament_base::rgb(0xdde3ff))
+                    .on_click(|_, _, cx| {
+                        let shown = cx.pick_files(
+                            &FilePickRequest {
+                                kind: FilePickKind::OpenFiles,
+                                title: "Wybierz pliki".into(),
+                                ..FilePickRequest::default()
+                            },
+                            |urls, _| {
+                                web_log(&format!("atrament-check: picked {}", urls.join(" ")))
+                            },
+                        );
+                        web_log(&format!("atrament-check: picker shown {shown}"));
+                    })
+                    .child("Wybierz pliki"),
+            )
+        }
+    }
+
+    /// Each picture decoded by the browser and by atrament-image: their sizes and largest
+    /// difference (premultiplied RGBA); one within a side; the GIF's pixels.
+    pub fn start(app: &mut App) {
+        for (name, bytes) in PICTURES {
+            let own = atrament_image::Decoder.decode(bytes, 0);
+            app.decode_image_async(bytes, 0, move |d, _| {
+                let line = match (d, own) {
+                    (Some(d), Some(o)) => {
+                        let largest = d
+                            .pixels
+                            .iter()
+                            .zip(&o.pixels)
+                            .map(|(a, b)| a.abs_diff(*b))
+                            .max()
+                            .unwrap_or(255);
+                        format!(
+                            "{name} {}x{} own {}x{} largest {largest}",
+                            d.width, d.height, o.width, o.height
+                        )
+                    }
+                    (d, o) => format!("{name} browser {} own {}", d.is_some(), o.is_some()),
+                };
+                web_log(&format!("atrament-check: decoded {line}"));
+            });
+        }
+        // Within a side: the size scaled.
+        app.decode_image_async(PICTURES[0].1, 16, |d, _| {
+            let size = d.map_or("none".into(), |d| format!("{}x{}", d.width, d.height));
+            web_log(&format!("atrament-check: decoded scaled {size}"));
+        });
+        app.decode_image_async(GIF, 0, |d, _| {
+            let line = match d {
+                Some(d) => format!("gif {}x{} {:?}", d.width, d.height, d.pixels),
+                None => "gif none".into(),
+            };
+            web_log(&format!("atrament-check: decoded {line}"));
+        });
+    }
+}
+
 fn main() {
     #[cfg(not(target_arch = "wasm32"))]
     let fonts = gallery_fonts(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../assets/fonts"));
@@ -108,6 +208,11 @@ fn main() {
         },
         fonts,
         move |app| {
+            #[cfg(target_arch = "wasm32")]
+            if atrament_winit::page_param("check").as_deref() == Some("services") {
+                services::start(app);
+                return app.new_entity(|_| services::Services).view();
+            }
             let gallery = app.new_entity(Gallery::new);
             gallery.update(app, |g, _| g.section = section);
             app.new_entity(|_| Framed { gallery }).view()

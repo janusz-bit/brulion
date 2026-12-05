@@ -35,6 +35,10 @@ Rectangle {
     id: bar
 
     property string title
+    /// The view's own content for the title's place (wide windows): Agenci's breadcrumb "project /
+    /// thread" with the thread's tools — one row where the bar's title and the view's header repeated
+    /// the thread's name (UX benchmark round 2). Made in the view's context: it reaches the view.
+    property Component viewBar: null
     /// Folder parts above the title (pages in folders): their titles, and the paths a crumb
     /// opens in All pages ("" = the notebook's root).
     property list<string> crumbs
@@ -206,8 +210,15 @@ Rectangle {
             // (The row itself starts 4 px in on narrow windows.)
             Layout.leftMargin: !Theme.narrow ? Theme.space2 : 4
 
+            Loader {
+                id: viewBarLoader
+                objectName: "topBarViewBar"
+                anchors.fill: parent
+                active: bar.viewBar !== null && !Theme.narrow
+                sourceComponent: bar.viewBar
+            }
             BText {
-                visible: bar.crumbs.length === 0
+                visible: bar.crumbs.length === 0 && !viewBarLoader.active
                 anchors.verticalCenter: parent.verticalCenter
                 width: parent.width
                 text: bar.title
@@ -216,7 +227,7 @@ Rectangle {
                 Accessible.role: Accessible.Heading
             }
             BBreadcrumb {
-                visible: bar.crumbs.length > 0
+                visible: bar.crumbs.length > 0 && !viewBarLoader.active
                 anchors.verticalCenter: parent.verticalCenter
                 width: parent.width
                 model: Js.appended(Js.fromStrings(bar.crumbs), bar.title)

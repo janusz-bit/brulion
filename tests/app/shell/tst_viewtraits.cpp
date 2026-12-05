@@ -59,6 +59,8 @@ import QtQml
 QtObject {
     property string title: "Zażółć gęślą jaźń"
     property Component sidePanel: Component { QtObject {} }
+    property Component topBar: null
+    property Component bar: Component { QtObject {} }
     property bool editing: false
     property bool toolbarDocked: true
     property var replacesBottomNav: true
@@ -87,6 +89,7 @@ QtObject {
         traits.setView(view.get());
         QCOMPARE(traits.title(), u"Zażółć gęślą jaźń"_s);
         QVERIFY(traits.sidePanel() != nullptr);
+        QVERIFY(traits.topBar() == nullptr);
         QCOMPARE(traits.noteMode(), u"outline"_s);
         QVERIFY(!traits.editing());
         QVERIFY(traits.toolbarDocked());
@@ -100,6 +103,12 @@ QtObject {
         view->setProperty("editing", true);
         QVERIFY(traits.editing());
         QCOMPARE(changed.size(), 2);
+        // The top bar's content (Agenci's breadcrumb and tools) set and taken back.
+        view->setProperty("topBar", view->property("bar"));
+        QVERIFY(traits.topBar() != nullptr);
+        QCOMPARE(changed.size(), 3);
+        view->setProperty("topBar", QVariant::fromValue<QQmlComponent *>(nullptr));
+        QVERIFY(traits.topBar() == nullptr);
         view->setProperty("title", u"Łódź"_s);
         QCOMPARE(traits.title(), u"Łódź"_s);
         view->setProperty("noteMode", u"document"_s);
@@ -157,6 +166,7 @@ QtObject {
         QCOMPARE(traits.noteMode(), QString());
         QCOMPARE(traits.statusText(), QString());
         QVERIFY(traits.sidePanel() == nullptr);
+        QVERIFY(traits.topBar() == nullptr);
         QCOMPARE(traits.viewState().value(u"page"_s).toString(), u"Gęś.md"_s);
         traits.restoreViewState({{u"row"_s, 2}});
         QCOMPARE(view->property("restored").toMap().value(u"row"_s).toInt(), 2);

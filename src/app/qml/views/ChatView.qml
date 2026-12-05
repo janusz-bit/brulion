@@ -81,6 +81,8 @@ FocusScope {
     readonly property bool t3Look: root.routeView === "code" && Theme.newLook
     /// That column's width.
     readonly property real columnWidth: Theme.measureList
+    /// A new conversation of Agenci on a wide window: its question and composer centred in the pane.
+    readonly property bool centredStart: root.t3Look && root.path === "" && !Theme.narrow && root.conversationShown
     /// Under the composer there: where the thread works (CodeView's environment and branch).
     property Component contextStrip: null
     /// The list of conversations beside the conversation (CodeView: its sidebar lists the threads).
@@ -2077,6 +2079,7 @@ FocusScope {
             }
 
             Item {
+                id: threadArea
                 Layout.fillWidth: true
                 Layout.fillHeight: true
 
@@ -2694,9 +2697,9 @@ FocusScope {
                                                 text: root.liveShown ? root.turn.thoughts : ""
                                                 mutabilityGroup: Item.DynamicMutabilityGroup
                                                 textFormat: Text.PlainText
-                                                variant: "muted"
-                                                font.italic: true
-                                                font.pixelSize: Theme.textSm
+                                                // (Upright fgMuted at textSm — DESIGN.md "The State Label
+                                                // Rule"; UX benchmark round 3: "small italic grey".)
+                                                variant: "caption"
                                                 elide: Text.ElideLeft
                                                 maximumLineCount: 1
                                             }
@@ -2714,8 +2717,6 @@ FocusScope {
                                         mutabilityGroup: Item.DynamicMutabilityGroup
                                         textFormat: Text.PlainText
                                         variant: "muted"
-                                        font.italic: true
-                                        font.pixelSize: Theme.textSm
                                         wrapMode: Text.Wrap
                                     }
 
@@ -3093,34 +3094,13 @@ FocusScope {
                                             elide: Text.ElideRight
                                         }
                                     }
-                                    Flow {
+                                    // The options, each with its key cap inside (ChatQuestionOptions).
+                                    ChatQuestionOptions {
                                         Layout.fillWidth: true
                                         Layout.topMargin: 2
-                                        spacing: Theme.space2
-                                        Repeater {
-                                            model: root.questionOptions
-                                            delegate: Row {
-                                                id: option
-                                                required property int index
-                                                required property string modelData
-                                                spacing: Theme.space1
-                                                BButton {
-                                                    objectName: "chatQuestionOption"
-                                                    anchors.verticalCenter: parent.verticalCenter
-                                                    text: option.modelData
-                                                    variant: option.index === 0 ? "primary" : option.index === 1 ? "secondary" : "ghost"
-                                                    onClicked: root.answerQuestion(option.index)
-                                                }
-                                                // Its key: the card's own digit when it has the focus, Alt+digit from the field.
-                                                BKbd {
-                                                    objectName: "chatQuestionKey"
-                                                    anchors.verticalCenter: parent.verticalCenter
-                                                    visible: option.index < 9 && !Theme.touchUi
-                                                    small: true
-                                                    sequence: questionCard.activeFocus ? "" + (option.index + 1) : "Alt+" + (option.index + 1)
-                                                }
-                                            }
-                                        }
+                                        options: root.questionOptions
+                                        cardFocused: questionCard.activeFocus
+                                        onAnswered: (index) => root.answerQuestion(index)
                                     }
                                 }
                             }
@@ -3317,7 +3297,7 @@ FocusScope {
                             iconName: root.codeThread ? "code" : "sparkles"
                             title: root.codeThread ? qsTr("What should the agent do?") : qsTr("Ask about your notes")
                             description: root.codeThread
-                                         ? qsTr("It works in the project's folder with your subscription; its changes show in the Changes panel after each turn, where you can revert a turn, commit and open a pull request.")
+                                         ? qsTr("It works in the project's folder; what it changes shows beside the thread, to review, commit or revert.")
                                          : qsTr("The AI searches and reads the whole notebook, looks at its pictures and, with your yes, changes it. The conversation is kept as a page.")
                         }
                         Flow {
@@ -3842,8 +3822,10 @@ FocusScope {
                                                          : root.chats.recognizing && root.dictating ? qsTr("Making what you said into text…")
                                                          : root.queuedHere ? qsTr("Waiting for the model on this device…")
                                                          // (No Ctrl+Enter on a touch screen: not named there.)
-                                                         : root.busyHere && Theme.touchUi ? qsTr("Write on: it waits for the answer")
-                                                         : root.busyHere ? qsTr("Write on: it waits for the answer (Ctrl+Enter: now)")
+                                                         // (UX benchmark round 3: "Write on: … (Ctrl+Enter: now)" read
+                                                         // as cryptic — what happens to the message, in words.)
+                                                         : root.busyHere && Theme.touchUi ? qsTr("Your next message: sent when the agent finishes")
+                                                         : root.busyHere ? qsTr("Your next message: sent when the agent finishes (Ctrl+Enter sends it now)")
                                                          : qsTr("Ask, or ask to do something…")
                                         accessibleName: qsTr("Message to the AI")
                                         onCursorRectangleChanged: inputFlick.keepCaret()
@@ -4038,6 +4020,8 @@ FocusScope {
                                         anchors.verticalCenter: parent.verticalCenter
                                         visible: root.chats.isAgent(modelButton.agent)
                                         size: "small"
+                                        // (A state at Label size — DESIGN.md "The State Label Rule".)
+                                        font.pixelSize: Theme.textSm
                                         iconName: "shield-check"
                                         text: root.approvalsLabel(root.approvalsHere)
                                         interactive: true
@@ -4103,6 +4087,18 @@ FocusScope {
                     visible: active
                     sourceComponent: root.contextStrip
                 }
+            }
+            // Agenci, a new thread on a wide window: the question and the composer one group in the
+            // middle of the pane (T3 Code's new thread; UX benchmark round 2: the composer sat low
+            // under a large empty area) — this room under the composer is what centres them. Phones
+            // keep the composer at the bottom, by the thumb (the keyboard takes the room anyway).
+            Item {
+                objectName: "chatCentreRoom"
+                Layout.fillWidth: true
+                Layout.preferredHeight: root.centredStart
+                                        ? Math.max(0, Math.round((conversationPane.height - threadArea.y - emptyColumn.implicitHeight
+                                                                  - composer.implicitHeight - composer.sideMargin - Theme.space1) / 2))
+                                        : 0
             }
         }
 

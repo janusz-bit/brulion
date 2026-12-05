@@ -269,13 +269,14 @@ QtObject {
         if (window.at()) test.typeKeys(" [[Remo")
         if (window.at()) {
             const popup = test.popup()
-            window.waitStep(popup.visible && window.suggestionAt(0, "kind") === "create" && window.suggestionAt(0, "title") === "Remo"
-                            && test.suggestionCount() > 1 && popup.currentIndex === 1,
-                            "Create page first, the first page highlighted: " + popup.currentIndex)
+            const last = test.suggestionCount() - 1
+            window.waitStep(popup.visible && last > 0 && window.suggestionAt(last, "kind") === "create"
+                            && window.suggestionAt(last, "title") === "Remo" && popup.currentIndex === 0,
+                            "the first page first and highlighted, Create page last: " + popup.currentIndex)
         }
         if (window.at()) test.key(Qt.Key_Up, Qt.NoModifier)
-        if (window.at()) test.check(test.popup().currentIndex === 0 && test.editing(test.r),
-                                    "Up reaches Create page (the block keeps its caret): " + test.popup().currentIndex)
+        if (window.at()) test.check(test.popup().currentIndex === test.suggestionCount() - 1 && test.editing(test.r),
+                                    "Up wraps to Create page (the block keeps its caret): " + test.popup().currentIndex)
         if (window.at()) test.key(Qt.Key_Return, Qt.NoModifier)
         if (window.at()) window.waitStep(Js.indexOf(test.editText(), "[[Remont kuchni]] [[Remo]]") > 0 && test.suggestionsClosed(),
                                          "Up + Enter links the new page: " + test.editText())
