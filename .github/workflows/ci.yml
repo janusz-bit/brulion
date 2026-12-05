@@ -108,9 +108,10 @@ jobs:
     runs-on: ubuntu-24.04
     # Warm cache: ~35 min (the build 13, ctest 19); a cold one (new compiler, Qt or flags, or a
     # tag's run after main's cache was evicted) built for more than 97 min (v0.30.0's release,
-    # 2026-11-25) — the build stops at 80 min instead, and its cache is saved all the same, so the
-    # next run finishes it.
-    timeout-minutes: 100
+    # 2026-11-25) and reached 4000 of 5381 steps in 80 min (v0.38.0's, 2026-12-05, with Rust's
+    # crates since Phase 0). The build may take 150 min, so a cold cache finishes in one run (a
+    # release no longer needs a rerun); its cache is saved all the same when it stops.
+    timeout-minutes: 200
     env:
       CCACHE_DIR: ${{ github.workspace }}/.ccache
       CCACHE_BASEDIR: ${{ github.workspace }}
@@ -182,7 +183,7 @@ jobs:
 
       - name: Build
         id: build
-        timeout-minutes: 80
+        timeout-minutes: 150
         run: |
           ccache -z
           cmake --build build --parallel
@@ -412,10 +413,11 @@ jobs:
       inputs.skip-perf-smoke != true && (github.event_name != 'push' || github.ref_type == 'tag' ||
       contains(join(github.event.commits.*.message, ' '), '[ci]'))
     runs-on: ubuntu-24.04
-    # Beside the sanitizers' job, never longer than it (100 min): no sanitizers, -O1 (a third of
-    # the sanitizers' build and test time), two ctest runs. Its steps' limits (55 + 25 min and the
+    # Beside the sanitizers' job, never longer than it (200 min): no sanitizers, -O1 (a third of
+    # the sanitizers' build and test time), two ctest runs. Its steps' limits (120 + 25 min and the
     # setup) stay under the job's: a job at its timeout is "cancelled", and so is the whole run.
-    timeout-minutes: 95
+    # (A cold cache stopped its build at 55 min on 2026-12-05.)
+    timeout-minutes: 180
     # NON-BLOCKING until a week of main's runs without a false alarm (from 2026-12-03): then drop
     # continue-on-error so a time bomb fails the series (TODO.md, Now → Atrament: "clock job").
     continue-on-error: true
@@ -477,7 +479,7 @@ jobs:
 
       - name: Build
         id: build
-        timeout-minutes: 55
+        timeout-minutes: 120
         run: cmake --build build --parallel
 
       - name: Save the compiler cache
