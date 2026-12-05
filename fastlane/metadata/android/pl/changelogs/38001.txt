@@ -1,0 +1,7 @@
+Nowości w 0.38.1:
+• Wątek agenta jeszcze czytelniejszy
+• Kalendarz
+• Notatki
+• Na telefonie
+
+Pełny opis: https://github.com/janusz-bit/brulion/releases/tag/v0.38.1
