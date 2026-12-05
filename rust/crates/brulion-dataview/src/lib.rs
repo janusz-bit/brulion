@@ -53,14 +53,16 @@
 //!
 //! ## Differences
 //!
-//! * Lone surrogates cannot reach Rust: `split(s, "")` and `reverse(s)` work on characters, not
-//!   UTF-16 units (Qt splits a character outside the BMP into two halves and reverses the halves),
-//!   and a cut inside a surrogate pair (`substring`, `padleft`'s fill, `truncate`, `slice`) leaves
-//!   the pair out.
+//! * Lone surrogates cannot reach Rust. What the C++ shows of them is matched — a cut inside a
+//!   surrogate pair (`substring`, `slice`, `padleft`'s fill, `truncate`) and `reverse()` drop the
+//!   halves, as `toUtf8()` drops the C++'s — but values made of them differ inside: `split(s, "")`
+//!   keeps a character outside the BMP whole (two halves in Qt), and `length()` of a cut text
+//!   counts no half.
 //! * Dates beyond the years jiff knows (±9999) are null (Qt goes on to years far beyond).
-//! * `date(text, format)` with time fields reads them strictly (one or two ASCII digits, two for a
-//!   doubled letter, AM/PM in any case); Qt's `QLocale::toDateTime` is more lenient. Date-only
-//!   formats go through `brulion-dates`' `parse_date`, as `QLocale::toDate`.
+//! * `date(text, format)`: date-only formats are read by `brulion-dates`' `parse_date`, which takes
+//!   either name form for `MMM` / `MMMM` and no sign before a year, where `QLocale::toDateTime`
+//!   differs (`date("15 October 2026", "d MMM yyyy")` is a date here, null in the C++); time fields
+//!   are read strictly (one or two ASCII digits, two for a doubled letter, AM/PM in any case).
 //! * A sort with a comparator that is no order (a lambda's) may order differently (a merge sort
 //!   here, `std::stable_sort` there); lambdas compare by address, which differs between the two.
 //! * Steps: comparisons inside sorts take different counts of calls, so a query at the edge of
