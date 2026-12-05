@@ -1143,3 +1143,306 @@ fn a_server_folder_rebuilt_from_copies_is_not_a_rename() {
         assert_eq!(p.server.files(FOLDER), p.a.files());
     }
 }
+
+#[test]
+fn nested_server_renames() {
+    for (in_a, in_x) in [(4, 2), (2, 4), (1, 6)] {
+        let p = Pair::new(&plus(plus(notes_in("A ą", in_a, 0), notes_in("A ą/x", in_x, 10)), notes_in("", 2, 20)));
+        p.settle();
+        assert!(p.a.write("A ą/nowa źdźbło.md", "jeszcze nie wysłana\n"));
+        assert!(p.server.move_node("Notatki/A ą", "Notatki/B ę"));
+        assert!(p.server.move_node("Notatki/B ę/x", "Notatki/C/x"));
+        let r = p.a.sync();
+        assert!(!r.failed(), "{}", r.failure_message());
+        assert_eq!(counts(&r), c(1, 0, 0, 0, 0, 0, 0), "{in_a} {in_x}");
+        let done: Vec<String> = r.local_folder_moves.iter().map(|m| format!("{} -> {}", m.from, m.to)).collect();
+        assert_eq!(done, vec!["A ą -> B ę", "B ę/x -> C/x"], "{in_a} {in_x}");
+        assert_eq!(r.folders_moved_here, 2);
+        assert_eq!(r.files_moved_here, 0);
+        assert!(p.a.trash().is_empty());
+        assert!(!is_local_dir(&p.a, "A ą"));
+        assert_eq!(p.server.text("Notatki/B ę/nowa źdźbło.md").as_deref(), Some("jeszcze nie wysłana\n"));
+        assert_eq!(p.server.files(FOLDER), p.a.files());
+        assert_eq!(p.a.sync().change_count(), 0);
+    }
+}
+
+#[test]
+fn nested_local_renames() {
+    let p = Pair::new(&plus(plus(notes_in("A ą", 1, 0), notes_in("A ą/x", 6, 10)), notes_in("", 2, 20)));
+    p.settle();
+    assert!(p.b.write("A ą/z telefonu ż.md", "z telefonu\n"));
+    assert_eq!(counts(&p.b.sync()), c(1, 0, 0, 0, 0, 0, 0));
+    assert!(p.a.rename("A ą", "B ę"));
+    assert!(p.a.rename("B ę/x", "C/x"));
+    p.server.clear_log();
+    let r = p.a.sync();
+    assert!(!r.failed(), "{}", r.failure_message());
+    assert_eq!(r.folder_moves, vec![SyncFolderMove { from: "A ą".into(), to: "B ę".into() }]);
+    assert_eq!(r.files_moved, 6);
+    assert_eq!(counts(&r), c(0, 1, 0, 0, 0, 0, 0));
+    assert!(p.server.requests("PUT").is_empty());
+    assert_eq!(p.a.read("B ę/z telefonu ż.md"), "z telefonu\n");
+    assert_eq!(p.server.files(FOLDER), p.a.files());
+    assert_eq!(p.a.sync().change_count(), 0);
+}
+
+#[test]
+fn remote_ids_are_backfilled() {
+    let p = Pair::with(&notes_in("Źródła", 3, 0), ServerOptions { file_ids: true, ..ServerOptions::default() });
+    p.a.sync();
+    let paths: Vec<String> = p.a.files().keys().cloned().collect();
+    for path in &paths {
+        assert!(p.a.engine.state_of(path).unwrap().remote_id.is_empty());
+    }
+    p.server.clear_log();
+    assert_eq!(p.a.sync().change_count(), 0);
+    assert_eq!(p.server.requests("PROPFIND").len(), p.server.requests("").len());
+    for path in &paths {
+        let id = p.server.file_id(&format!("{FOLDER}/{path}"));
+        assert!(!id.is_empty());
+        assert_eq!(p.a.engine.state_of(path).unwrap().remote_id, id);
+    }
+    p.b.sync();
+    assert_eq!(
+        p.b.engine.state_of(&paths[0]).unwrap().remote_id,
+        p.server.file_id(&format!("{FOLDER}/{}", paths[0]))
+    );
+}
+
+// ---- Pages renamed --------------------------------------------------------------------------------
+
+#[test]
+fn server_page_rename_is_renamed_here() {
+    for (file_ids, keeps, adopted) in SERVER_ROWS {
+        let mut files = notes_in("", 4, 0);
+        files.push(("Stara nazwa ąę.md".into(), "treść ąę\n".as_bytes().to_vec()));
+        let p = Pair::with(&files, row_options(file_ids, keeps));
+        p.settle();
+        assert!(p.server.move_node("Notatki/Stara nazwa ąę.md", "Notatki/Projekty/Nowa nazwa żółw.md"));
+        p.b.changes.borrow_mut().clear();
+        let rb = p.b.sync();
+        let what = format!("ids {file_ids} keeps {keeps}");
+        assert!(!rb.failed(), "{}", rb.failure_message());
+        assert_eq!(p.server.files(FOLDER), p.b.files());
+        assert_eq!(p.b.read("Projekty/Nowa nazwa żółw.md"), "treść ąę\n");
+        if !adopted {
+            assert_eq!(counts(&rb), c(0, 1, 1, 0, 0, 0, 0), "{what}");
+            assert_eq!(p.b.trash().len(), 1);
+            continue;
+        }
+        assert_eq!(counts(&rb), Counts::default(), "{what}");
+        assert_eq!(rb.files_moved_here, 1);
+        assert_eq!(
+            rb.local_file_moves,
+            vec![SyncFolderMove { from: "Stara nazwa ąę.md".into(), to: "Projekty/Nowa nazwa żółw.md".into() }]
+        );
+        let mut expected = BTreeMap::new();
+        expected.insert("Projekty/Nowa nazwa żółw.md".to_owned(), "Stara nazwa ąę.md".to_owned());
+        assert_eq!(sync_renames(&p.b), expected);
+        assert!(p.b.trash().is_empty());
+        assert!(p.b.engine.merge_base_of("Projekty/Nowa nazwa żółw.md").is_some());
+        assert_eq!(p.b.sync().change_count(), 0);
+    }
+}
+
+#[test]
+fn server_page_rename_while_edited_here() {
+    let p = Pair::with(&notes_in("", 4, 0), ServerOptions { file_ids: true, ..ServerOptions::default() });
+    p.settle();
+    let old = note_name(1);
+    let edited = format!("{}Dopisane na laptopie — ćma\n", p.a.read(&old));
+    assert!(p.a.write(&old, &edited));
+    assert!(p.server.move_node(&format!("{FOLDER}/{old}"), "Notatki/Przemianowana ń.md"));
+    let r = p.a.sync();
+    assert_eq!(r.files_moved_here, 1);
+    assert_eq!(counts(&r), c(1, 0, 0, 0, 0, 0, 0));
+    assert_eq!(p.server.text("Notatki/Przemianowana ń.md"), Some(edited));
+    assert!(!exists(&p.a, &old));
+    assert_eq!(p.server.files(FOLDER), p.a.files());
+}
+
+#[test]
+fn page_renamed_here_is_moved_on_the_server() {
+    let p = Pair::new(&plus(notes_in("", 4, 0), notes_in("Dom", 2, 10)));
+    p.settle();
+    let old = note_name(0);
+    let newer = format!("{}Z telefonu — gęś\n", p.b.read(&old));
+    assert!(p.b.write(&old, &newer));
+    assert_eq!(counts(&p.b.sync()), c(1, 0, 0, 0, 0, 0, 0));
+    assert!(p.a.rename(&old, "Dom/Nowe miejsce ź.md"));
+    p.server.clear_log();
+    let r = p.a.sync();
+    assert_eq!(r.file_moves, vec![SyncFolderMove { from: old.clone(), to: "Dom/Nowe miejsce ź.md".into() }]);
+    assert_eq!(folder_changes(&r, SyncAction::MoveFileRemote), vec!["Dom/Nowe miejsce ź.md"]);
+    assert_eq!(counts(&r), c(0, 1, 0, 0, 0, 0, 0));
+    assert_eq!(request_paths(&p.server, "MOVE"), vec![old.clone()]);
+    assert!(p.server.requests("PUT").is_empty());
+    assert!(p.server.requests("DELETE").is_empty());
+    assert_eq!(p.a.read("Dom/Nowe miejsce ź.md"), newer);
+    assert_eq!(p.server.files(FOLDER), p.a.files());
+    let rb = p.b.sync();
+    assert_eq!(rb.files_moved_here, 1);
+    assert_eq!(counts(&rb), Counts::default());
+    assert_eq!(p.b.files(), p.a.files());
+}
+
+#[test]
+fn look_alike_pages_are_not_moved() {
+    let same = "# Szablon\n- [ ] zadanie ą\n".as_bytes().to_vec();
+    let p = Pair::new(&[
+        ("Szablon 1.md".into(), same.clone()),
+        ("Szablon 2.md".into(), same),
+        ("Plan.md".into(), b"plan\n".to_vec()),
+        ("inna.md".into(), b"x\n".to_vec()),
+        ("Dom/x.md".into(), b"y\n".to_vec()),
+    ]);
+    p.settle();
+    let behind = |from: &str, to: &str| p.a.fs.rename(&format!("{ROOT}/{from}"), &format!("{ROOT}/{to}"));
+    assert!(behind("Szablon 1.md", "Nowy A.md"));
+    assert!(behind("Szablon 2.md", "Nowy B.md"));
+    p.a.write_behind("Plan kopia.md", b"plan\n");
+    assert!(behind("Plan.md", "Plan 2.md"));
+    p.a.rescan();
+    assert!(p.a.engine.renamed_from("Plan 2.md").is_empty());
+    let r = p.a.sync();
+    assert!(!r.needs_confirmation);
+    assert_eq!(r.files_moved, 0);
+    assert_eq!(counts(&r), c(4, 0, 0, 3, 0, 0, 0));
+    assert_eq!(p.server.files(FOLDER), p.a.files());
+    p.b.sync();
+    assert_eq!(p.b.files(), p.a.files());
+}
+
+#[test]
+fn rename_journal() {
+    let p = Pair::new(&plus(notes_in("Dom", 2, 0), notes_in("", 2, 10)));
+    p.a.sync();
+    let synced = format!("Dom/{}", note_name(0));
+    assert!(p.a.rename(&synced, "Plan ą.md"));
+    assert_eq!(p.a.engine.renamed_from("Plan ą.md"), synced);
+    assert!(p.a.rename("Plan ą.md", "Inne/Plan ę.md"));
+    assert!(p.a.engine.renamed_from("Plan ą.md").is_empty());
+    assert_eq!(p.a.engine.renamed_from("Inne/Plan ę.md"), synced);
+    assert!(p.a.rename("Inne/Plan ę.md", &synced));
+    assert!(p.a.engine.renamed_from(&synced).is_empty());
+    assert!(p.a.rename("Dom", "Mieszkanie ż"));
+    assert_eq!(p.a.engine.renamed_from(&format!("Mieszkanie ż/{}", note_name(1))), format!("Dom/{}", note_name(1)));
+    assert!(p.a.remove(&format!("Mieszkanie ż/{}", note_name(1))));
+    assert!(p.a.engine.renamed_from(&format!("Mieszkanie ż/{}", note_name(1))).is_empty());
+    assert!(p.a.write("nowa.md", "nowa\n"));
+    assert!(p.a.rename("nowa.md", "nowsza.md"));
+    assert!(p.a.engine.renamed_from("nowsza.md").is_empty());
+    assert!(!p.a.sync().failed());
+    assert!(p.a.engine.renamed_from(&format!("Mieszkanie ż/{}", note_name(0))).is_empty());
+    assert!(p.a.store.borrow().keys(&renamed_key("")).is_empty());
+    assert!(p.a.rename(&format!("Mieszkanie ż/{}", note_name(0)), "x.md"));
+    assert!(!p.a.engine.renamed_from("x.md").is_empty());
+    p.a.engine.reset_state();
+    assert!(p.a.engine.renamed_from("x.md").is_empty());
+}
+
+#[test]
+fn page_renamed_and_edited_is_moved_on_the_server() {
+    for (file_ids, keeps, folder) in [(true, true, false), (true, false, false), (true, true, true)] {
+        let p = Pair::with(&plus(notes_in("", 4, 0), notes_in("Dom", 2, 10)), row_options(file_ids, keeps));
+        p.settle();
+        let mut renamed = Vec::new();
+        if folder {
+            assert!(p.a.rename("Dom", "Mieszkanie ż"));
+            for i in 10..12 {
+                renamed.push(format!("Mieszkanie ż/{}", note_name(i)));
+            }
+        } else {
+            assert!(p.a.rename(&note_name(0), "Dom/Plan 2026 ź.md"));
+            renamed.push("Dom/Plan 2026 ź.md".to_owned());
+        }
+        for path in &renamed {
+            assert!(p.a.write(path, &format!("{}Dopisane po zmianie nazwy — ćma\n", p.a.read(path))));
+        }
+        p.server.clear_log();
+        let r = p.a.sync();
+        let what = format!("ids {file_ids} keeps {keeps} folder {folder}");
+        assert!(!r.failed(), "{}", r.failure_message());
+        assert_eq!(p.server.requests("MOVE").len(), 1, "{what}");
+        assert!(p.server.requests("DELETE").is_empty());
+        assert_eq!(r.folders_moved + r.files_moved, 1);
+        assert_eq!(counts(&r), c(renamed.len() as i32, 0, 0, 0, 0, 0, 0), "{what}");
+        assert_eq!(p.server.files(FOLDER), p.a.files());
+        assert!(p.a.store.borrow().keys(&renamed_key("")).is_empty());
+        p.b.changes.borrow_mut().clear();
+        let rb = p.b.sync();
+        assert!(!rb.failed(), "{}", rb.failure_message());
+        assert_eq!(rb.folders_moved_here + rb.files_moved_here, 1, "{what}");
+        assert_eq!(counts(&rb), c(0, renamed.len() as i32, 0, 0, 0, 0, 0), "{what}");
+        assert!(p.b.trash().is_empty());
+        assert_eq!(p.b.files(), p.a.files());
+        assert_eq!(p.a.sync().change_count(), 0);
+        assert_eq!(p.b.sync().change_count(), 0);
+    }
+}
+
+#[test]
+fn repeated_etags_prove_no_page_rename() {
+    let p = Pair::new(&[
+        ("notatka 1.md".into(), "pierwsza ą\n".as_bytes().to_vec()),
+        ("notatka 2.md".into(), "druga ęę\n".as_bytes().to_vec()),
+        ("inna.md".into(), b"x\n".to_vec()),
+        ("Dom/y.md".into(), b"y\n".to_vec()),
+    ]);
+    p.a.sync();
+    p.server.set_etag("Notatki/notatka 1.md", "5f1-12");
+    p.server.set_etag("Notatki/notatka 2.md", "5f1-12");
+    p.b.sync();
+    assert_eq!(
+        p.b.engine.state_of("notatka 1.md").unwrap().remote_etag,
+        p.b.engine.state_of("notatka 2.md").unwrap().remote_etag
+    );
+    assert!(p.server.move_node("Notatki/notatka 2.md", "Notatki/nowa 2.md"));
+    p.server.remove("Notatki/notatka 1.md");
+    let rb = p.b.sync();
+    assert!(!rb.failed(), "{}", rb.failure_message());
+    assert_eq!(rb.files_moved_here, 0);
+    assert_eq!(counts(&rb), c(0, 1, 2, 0, 0, 0, 0));
+    assert_eq!(p.b.read("nowa 2.md"), "druga ęę\n");
+    assert_eq!(p.server.files(FOLDER), p.b.files());
+}
+
+#[test]
+fn a_page_made_anew_under_the_old_name_is_not_moved() {
+    for how in ["journal", "behind", "folder"] {
+        let folder = how == "folder";
+        let old = if folder { "Dom/Zakupy ą.md" } else { "Zakupy ą.md" };
+        let renamed = if folder { "Mieszkanie ż/Zakupy ą.md" } else { "Zakupy 2025 ż.md" };
+        let mut files = plus(notes_in("", 3, 0), notes_in("Dom", usize::from(folder), 10));
+        files.push((old.into(), "stara lista — mąka, jaja\n".as_bytes().to_vec()));
+        let p = Pair::with(&files, ServerOptions { file_ids: true, ..ServerOptions::default() });
+        p.settle();
+        let old_id = p.server.file_id(&format!("{FOLDER}/{old}"));
+        assert!(p.a.remove(old));
+        assert!(!p.a.sync().failed());
+        assert!(p.a.write(old, "nowa lista — śliwki, żurek\n"));
+        assert!(!p.a.sync().failed());
+        assert_ne!(p.server.file_id(&format!("{FOLDER}/{old}")), old_id);
+        match how {
+            "journal" => assert!(p.b.rename(old, renamed)),
+            "behind" => {
+                assert!(p.b.fs.rename(&format!("{ROOT}/{old}"), &format!("{ROOT}/{renamed}")));
+                p.b.rescan();
+            }
+            _ => assert!(p.b.rename("Dom", "Mieszkanie ż")),
+        }
+        p.server.clear_log();
+        let rb = p.b.sync();
+        assert!(!rb.failed(), "{}", rb.failure_message());
+        assert_eq!(rb.folders_moved, 0, "{how}");
+        assert_eq!(rb.files_moved, i32::from(folder), "{how}");
+        assert!(!request_paths(&p.server, "MOVE").contains(&old.to_owned()));
+        assert_eq!(p.b.read(old), "nowa lista — śliwki, żurek\n", "{how}");
+        assert_eq!(p.b.read(renamed), "stara lista — mąka, jaja\n", "{how}");
+        assert_eq!(p.server.files(FOLDER), p.b.files());
+        assert!(!p.a.sync().failed());
+        assert_eq!(p.a.files(), p.b.files());
+        assert_eq!(p.a.read(old), "nowa lista — śliwki, żurek\n");
+    }
+}
