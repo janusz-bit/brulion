@@ -332,6 +332,98 @@ private Q_SLOTS:
         QVERIFY(m.marks(u"2026-10-31"_s, u"2026-10-01"_s).isEmpty());
     }
 
+    // A task's reminder on a day the task has a date: one entry, the task's, at the reminder's
+    // time with its bell (UX benchmark round 8: two chips on one day).
+    void taskReminderSameDay_data()
+    {
+        QTest::addColumn<QString>("note");
+        QTest::addColumn<QString>("day");
+        // Each entry of the day: "variant time withReminder alarm".
+        QTest::addColumn<QStringList>("entries");
+        QTest::addColumn<QStringList>("kinds"); // the day's marks (sorted)
+
+        QTest::newRow("same day") << u"- [ ] Odebrać listwy ze sklepu 📅 2026-10-16 ⏰ 2026-10-16 16:00\n"_s
+                                  << u"2026-10-16"_s << QStringList{u"due 16:00 1 0"_s}
+                                  << QStringList{u"due"_s, u"reminder"_s};
+        QTest::newRow("same day, alarm, scheduled")
+                << u"- [ ] Zerwać panele ⏳ 2026-10-16 ⏰! 2026-10-16 06:00\n"_s << u"2026-10-16"_s
+                << QStringList{u"scheduled 06:00 1 1"_s} << QStringList{u"alarm"_s, u"scheduled"_s};
+        QTest::newRow("same day and time as the date")
+                << u"- [ ] Wizyta u żółwia 📅 2026-10-16 09:00 ⏰ 2026-10-16 09:00\n"_s << u"2026-10-16"_s
+                << QStringList{u"due 09:00 1 0"_s} << QStringList{u"due"_s, u"reminder"_s};
+        QTest::newRow("another time than the date's")
+                << u"- [ ] Wizyta u żółwia 📅 2026-10-16 09:00 ⏰ 2026-10-16 08:00\n"_s << u"2026-10-16"_s
+                << QStringList{u"reminder 08:00 0 0"_s, u"due 09:00 0 0"_s} << QStringList{u"due"_s, u"reminder"_s};
+        QTest::newRow("bare bullet under the task")
+                << u"- [ ] Kupić łódź 📅 2026-10-16\n  - ⏰ 2026-10-16 07:30\n"_s << u"2026-10-16"_s
+                << QStringList{u"due 07:30 1 0"_s} << QStringList{u"due"_s, u"reminder"_s};
+        QTest::newRow("reminder the day before: its own day")
+                << u"- [ ] Zapłacić ratę 📅 2026-10-16 ⏰ 2026-10-15 18:00\n"_s << u"2026-10-16"_s
+                << QStringList{u"due  0 0"_s} << QStringList{u"due"_s};
+        QTest::newRow("reminder the day before: the 15th")
+                << u"- [ ] Zapłacić ratę 📅 2026-10-16 ⏰ 2026-10-15 18:00\n"_s << u"2026-10-15"_s
+                << QStringList{u"reminder 18:00 0 0"_s} << QStringList{u"reminder"_s};
+        QTest::newRow("reminder without a date")
+                << u"- [ ] Zadzwonić do mamy ⏰ 2026-10-16 12:00\n"_s << u"2026-10-16"_s
+                << QStringList{u"reminder 12:00 0 0"_s} << QStringList{u"reminder"_s};
+        QTest::newRow("not a task") << u"- Spotkanie z ekipą 📅 2026-10-16 ⏰ 2026-10-16 17:30\n"_s
+                                    << u"2026-10-16"_s << QStringList{u"reminder 17:30 0 0"_s}
+                                    << QStringList{u"reminder"_s};
+        QTest::newRow("another task's reminder")
+                << u"- [ ] Pierwsze 📅 2026-10-16\n- [ ] Drugie ⏰ 2026-10-16 10:00\n"_s << u"2026-10-16"_s
+                << QStringList{u"reminder 10:00 0 0"_s, u"due  0 0"_s} << QStringList{u"due"_s, u"reminder"_s};
+        QTest::newRow("done task") << u"- [x] Odebrane 📅 2026-10-16 ⏰ 2026-10-16 16:00\n"_s << u"2026-10-16"_s
+                                   << QStringList{u"done 16:00 1 0"_s} << QStringList{u"done"_s};
+    }
+
+    void taskReminderSameDay()
+    {
+        QFETCH(QString, note);
+        QFETCH(QString, day);
+        QFETCH(QStringList, entries);
+        QFETCH(QStringList, kinds);
+        auto index = makeIndex({{u"Dom.md"_s, note}});
+        CalendarModel m;
+        m.setToday(u"2026-10-14"_s);
+        m.setAnchorDate(u"2026-10-15"_s);
+        m.setVaultIndex(index.get());
+        const auto described = [](const QVariantList &items) {
+            QStringList out;
+            for (const QVariant &v : items) {
+                const QVariantMap e = v.toMap();
+                out << u"%1 %2 %3 %4"_s.arg(e.value(u"variant"_s).toString(), e.value(u"time"_s).toString())
+                                .arg(int(e.value(u"withReminder"_s).toBool()))
+                                .arg(int(e.value(u"alarm"_s).toBool()));
+            }
+            return out;
+        };
+        const QVariantList items = itemsOn(m, day);
+        QCOMPARE(described(items), entries);
+        // The week grid's timed entries and the day panel's lists agree.
+        QCOMPARE(described(m.dayItems(day)), entries);
+        QCOMPARE(role(m, m.rowForDate(day), CalendarModel::ItemCountRole).toInt(), entries.size());
+        QStringList marks = role(m, m.rowForDate(day), CalendarModel::KindsRole).toStringList();
+        marks.sort();
+        QCOMPARE(marks, kinds);
+        for (const QVariant &v : items) {
+            const QVariantMap e = v.toMap();
+            if (!e.value(u"withReminder"_s).toBool())
+                continue;
+            QCOMPARE(e.value(u"isTask"_s).toBool(), true);
+            QCOMPARE(e.value(u"allDay"_s).toBool(), false);
+            QVERIFY(e.value(u"reminderSpec"_s).toString().startsWith(day));
+            QVERIFY(!e.value(u"title"_s).toString().isEmpty());
+        }
+        // Coming up (from the day before): the same entries of the day.
+        QVariantList upcoming = m.upcomingEntries(QDate::fromString(day, Qt::ISODate).addDays(-1).toString(Qt::ISODate), 10);
+        upcoming.removeIf([&day](const QVariant &v) { return v.toMap().value(u"date"_s).toString() != day; });
+        QStringList open;
+        for (const QString &e : entries)
+            if (!e.startsWith(u"done"_s))
+                open << e;
+        QCOMPARE(described(upcoming), open);
+    }
+
     // ---- The grids' lists (pure functions) --------------------------------------------------
 
     void gridLists()
@@ -1109,12 +1201,19 @@ private Q_SLOTS:
         m.setToday(u"2026-10-15"_s);
         m.setVaultIndex(index.get());
         QVERIFY(calendar->lastSync().full);
+        // (A task's reminder on the day of its date is one entry with it: taskReminderSameDay().)
         const auto expected = [&](const CalendarModel &model) {
+            const QList<brulion::CalendarItem> items =
+                    brulion::calendarItems(*index, QDate::fromString(model.rangeStart(), Qt::ISODate),
+                                           QDate::fromString(model.rangeEnd(), Qt::ISODate));
             QStringList out;
-            for (const brulion::CalendarItem &item :
-                 brulion::calendarItems(*index, QDate::fromString(model.rangeStart(), Qt::ISODate),
-                                        QDate::fromString(model.rangeEnd(), Qt::ISODate))) {
-                if (item.kind != brulion::CalendarItem::Journal)
+            for (const brulion::CalendarItem &item : items) {
+                const bool merged = item.kind == brulion::CalendarItem::Reminder && item.status
+                                    && std::ranges::any_of(items, [&item](const brulion::CalendarItem &other) {
+                                           return other.kind == brulion::CalendarItem::Due && other.date == item.date
+                                                  && other.title == item.title;
+                                       });
+                if (item.kind != brulion::CalendarItem::Journal && !merged)
                     out << item.date.toString(Qt::ISODate) + u' ' + item.title;
             }
             return out;

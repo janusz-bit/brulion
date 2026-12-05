@@ -68,6 +68,7 @@ T.ItemDelegate {
     readonly property bool hasTokenMenu: AppController.routeText(entry, "spec") !== "" && entryKind !== "journal"
 
     readonly property bool isTask: AppController.routeFlag(entry, "isTask")
+    readonly property bool withReminder: AppController.routeFlag(entry, "withReminder")
     readonly property bool closed: AppController.routeFlag(entry, "closed")
     readonly property string entryVariant: AppController.routeText(entry, "variant")
     readonly property string variant: entryVariant !== "" ? entryVariant : "neutral"
@@ -260,8 +261,9 @@ T.ItemDelegate {
             visible: control.kindLabel !== "" && control.chipRoom
             size: "small"
             variant: control.variant
-            showIcon: control.recurring
-            iconName: "repeat"
+            // A task's date carrying its reminder of the day (one row): the bell, else the series'.
+            showIcon: control.recurring || control.withReminder
+            iconName: control.withReminder ? (AppController.routeFlag(control.entry, "alarm") ? "alarm-clock" : "bell") : "repeat"
             text: control.kindLabel
         }
     }
