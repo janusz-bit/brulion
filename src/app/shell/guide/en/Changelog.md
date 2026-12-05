@@ -7,6 +7,14 @@ brulion: document
 
 Here you'll find what changed in every version of Brulion, newest first. Full release notes with downloads are on GitHub: https://github.com/janusz-bit/brulion/releases
 
+## 0.38.1 — December 6, 2026
+
+**Changes**
+- **Agents** — an answer being written shows no empty bullet or bare heading; the Changes button's on state without a red border; a turn that changed nothing keeps the Changes panel folded; labelled terminal tools; larger diff line numbers, "Thoughts" and a new thread's question.
+- **Calendar** — a task and its reminder on the same day are one entry with the bell; busy weeks get more room; full titles on hover.
+- **Notes** — link suggestions under the caret unless the window has no room; find hits in amber; a heavier fold arrow; the rail's count on its icon's corner; line icons for the theme commands; Appearance starts with Theme and Text size.
+- **Phone** — a deeper backdrop behind the drawer, roomier rows.
+
 ## 0.38.0 — December 5, 2026
 
 **Changes**

@@ -7,6 +7,14 @@ brulion: document
 
 Tu znajdziesz zmiany w każdej wersji Brulionu, od najnowszej. Pełne opisy wydań z plikami do pobrania są na GitHubie: https://github.com/janusz-bit/brulion/releases
 
+## 0.38.1 — 6 grudnia 2026
+
+**Zmiany**
+- **Agenci** — pisana odpowiedź bez pustego punktora i samego nagłówka; włączony przycisk Zmiany bez czerwonej ramki; tura bez zmian trzyma panel Zmiany zwinięty; podpisane narzędzia terminala; większe numery linii w diffach, linia namysłu i pytanie nowego wątku.
+- **Kalendarz** — zadanie i jego przypomnienie tego samego dnia to jeden wpis z dzwonkiem; zajęte tygodnie dostają więcej miejsca; pełne tytuły po najechaniu.
+- **Notatki** — podpowiedzi linków pod kursorem, chyba że w oknie nie ma miejsca; trafienia wyszukiwania na bursztynowo; wyraźniejsza strzałka zwijania; licznik w rogu ikony na pasku bocznym; ikony liniowe poleceń motywu; Wygląd zaczyna się od Motywu i Rozmiaru tekstu.
+- **Telefon** — mocniej przyciemnione tło pod szufladą, luźniejsze wiersze.
+
 ## 0.38.0 — 5 grudnia 2026
 
 **Zmiany**
