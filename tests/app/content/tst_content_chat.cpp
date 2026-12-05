@@ -1305,6 +1305,22 @@ private Q_SLOTS:
         QVERIFY2(weather.contains(u"Jutro &lt;i&gt;"_s) && !weather.contains(u"<i>"_s), qPrintable(weather));
         QVERIFY2(weather.contains(u"0,6 | 2,4°C</td><td align=\"right\" style=\"padding-top:7px; padding-bottom:7px; padding-left:14px; padding-right:0px;\"></td></tr></table>"_s), qPrintable(weather));
         QVERIFY2(weather.contains(u"Źródło: Open-Meteo."_s), qPrintable(weather));
+        QVERIFY2(!weather.contains(u"width=\"100%\""_s), qPrintable(weather));
+        // Agenci's answers (wideTables): the table across the message (UX benchmark round 5: "the
+        // answer's table is cramped"), the rest as before.
+        {
+            QSignalSpy changed(&model, &ChatMessageModel::wideTablesChanged);
+            model.setWideTables(true);
+            QCOMPARE(changed.count(), 1);
+            QTRY_VERIFY2(value(model, 2, "messageHtml").toString().contains(u"cellpadding=\"0\" width=\"100%\" style="_s),
+                         qPrintable(value(model, 2, "messageHtml").toString()));
+            QVERIFY(value(model, 2, "messageHtml").toString().contains(u"\"><b>Min / Max</b></th><th align=\"right\""_s));
+            model.setWideTables(false);
+            QTRY_VERIFY(!value(model, 2, "messageHtml").toString().contains(u"width=\"100%\""_s));
+            const QString table = u"| Jednostka | ml |\n|---|---:|\n| łyżka | 14,79 |"_s;
+            QVERIFY(ChatMessageModel::renderMessage(table, {}, QString(), true).contains(u"width=\"100%\""_s));
+            QVERIFY(!ChatMessageModel::renderMessage(table, {}).contains(u"width=\"100%\""_s));
+        }
         QCOMPARE(model.textAt(1), value(model, 1, "markdown").toString());
         QCOMPARE(model.textAt(9), QString());
         // A message added: the rows before it stay, it comes last.

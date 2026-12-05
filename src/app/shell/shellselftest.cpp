@@ -9012,6 +9012,51 @@ QString checkCodeModeTitle(QQuickWindow *window, AppController *app, const Check
     return app->workspace()->exists(renamed) ? renamed : thread;
 }
 
+/// The CodeView around `item` (an item of its own: the thread, the right panel), nullptr none.
+QQuickItem *codeViewOf(QQuickItem *item)
+{
+    while (item && !item->property("turnHolds").isValid())
+        item = item->parentItem();
+    return item;
+}
+
+/// A change made while the thread's turn runs waits for the turn's end to open the Changes panel by
+/// itself (UX benchmark round 5, `agent-stream`: the diff beside the stream narrowed it to "three
+/// columns of small text"); a panel the user asked for stays. (A turn of an agent is no part of the
+/// self-test: its `turnHolds` bound for a while — the binding back once it is gone.)
+void checkChangesHeldByTurn(QQuickWindow *window, const Check &check)
+{
+    const auto named = [&](const QString &name) { return shownNamed(window->contentItem(), name); };
+    QQuickItem *view = codeViewOf(named(u"codeRightPanel"_s));
+    check(view != nullptr, "the Changes panel's view is found");
+    if (!view)
+        return;
+    QQmlComponent component(qmlEngine(window->contentItem()));
+    component.setData("import QtQml\nBinding { property: \"turnHolds\"; value: true }", QUrl(u"qrc:/selftest/TurnHolds.qml"_s));
+    // The panel shown by itself (not asked for) while a turn runs: away until it ends.
+    view->setProperty("changesAsked", false);
+    const QVariantMap on{{u"target"_s, QVariant::fromValue<QObject *>(view)}};
+    std::unique_ptr<QObject> holds(component.createWithInitialProperties(on));
+    check(holds != nullptr, qPrintable(u"the turn's binding is made (%1)"_s.arg(component.errorString())));
+    if (!holds)
+        return;
+    check(view->property("turnHolds").toBool() && waitFor([&] { return named(u"codeRightPanel"_s) == nullptr; }),
+          "a turn runs: the change it made does not open the panel beside the stream");
+    QQuickItem *toggle = named(u"codeChangesToggle"_s);
+    check(toggle && !toggle->property("checked").toBool()
+                  && (!toggle->property("count").isValid() || toggle->property("count").toInt() > 0),
+          "… the Changes toggle counts the changed files meanwhile");
+    holds.reset();
+    check(!view->property("turnHolds").toBool() && waitFor([&] { return named(u"codeRightPanel"_s) != nullptr; }),
+          "the turn ended: the panel opens with what it changed");
+    // Asked for (shown: kept for the thread), it stays while the next turn runs.
+    check(waitFor([&] { return view->property("changesAsked").toBool(); }), "shown, the panel is kept for the thread");
+    holds.reset(component.createWithInitialProperties(on));
+    check(holds && view->property("turnHolds").toBool() && named(u"codeRightPanel"_s) != nullptr,
+          "a panel already shown stays while a turn runs");
+    holds.reset();
+}
+
 /// Code mode (docs/CODE.md, docs/UI.md "Code mode"): a folder added as a project — a git repository
 /// with a change on a branch of its own where git runs —, a thread of it (its partner runs nowhere: no
 /// agent needed) shown in the mode's view with its header, the sidebar's row (wide), the Changes
@@ -9180,6 +9225,8 @@ void checkCodeMode(QQuickWindow *window, AppController *app, const Check &check)
         if (git)
             check(waitFor([&] { return named(u"gitChange_0"_s) != nullptr; }, 10000),
                   "the Changes panel shows the project's uncommitted change");
+        if (git)
+            checkChangesHeldByTurn(window, check);
 #if QT_CONFIG(process)
         if (git)
             checkChangesPanelOneFile(window, check, folder);
@@ -9422,6 +9469,12 @@ void checkCodeModeFrame(QQuickWindow *window, AppController *app, const Check &c
         const QRectF bar = sceneRect(named(u"shellTopBar"_s));
         check(!bar.isEmpty() && sceneRect(header).bottom() <= bar.bottom() + 0.5 && named(u"topBarViewBar"_s) != nullptr,
               "the thread's breadcrumb and tools are in the top bar's row");
+        // (The bar's search an icon beside it, the same key — UX benchmark round 5: "the thread
+        // title is cut".)
+        QQuickItem *search = named(u"topBarSearchButton"_s);
+        check(named(u"topBarSearchField"_s) == nullptr && search
+                      && !search->property("shortcut").toString().isEmpty(),
+              "beside the thread's bar the search is an icon with its key");
     }
     // The bar's toggles with their names, the editor's "Open in" in "⋯" (UX benchmark round 4: "about
     // eight small icon-only controls … compete with the breadcrumb").
@@ -9452,11 +9505,14 @@ void checkCodeModeFrame(QQuickWindow *window, AppController *app, const Check &c
     // "the coral send button blends with the selected sidebar row").
     if (QObject *theme = qmlEngine(window->contentItem())->singletonInstance<QObject *>("Brulion", "Theme")) {
         const QColor fg = theme->property("fg").value<QColor>();
-        const int small = theme->property("textSm").toInt();
+        // (Round 5: at Label size still "small and grey" — a button's size.)
+        const int control = theme->property("textControl").toInt();
         // (Shown with an agent or partners to choose: not every run has one.)
         if (QQuickItem *model = named(u"chatModelButtonText"_s))
-            check(model->property("color").value<QColor>() == fg && model->property("font").value<QFont>().pixelSize() == small,
-                  "the model's button in ink at Label size");
+            check(model->property("color").value<QColor>() == fg && model->property("font").value<QFont>().pixelSize() == control,
+                  "the model's button in ink at the controls' size");
+        if (QQuickItem *approvals = named(u"chatComposerApprovalsText"_s))
+            check(approvals->property("font").value<QFont>().pixelSize() == control, "the approvals' chip at the controls' size");
         QQuickItem *send = named(u"chatSend"_s);
         QQuickItem *field = named(u"chatInput"_s);
         check(send && field && field->property("text").toString().isEmpty() && send->property("variant").toString() == u"secondary"_s,
@@ -9499,6 +9555,38 @@ void checkCodeModeFrame(QQuickWindow *window, AppController *app, const Check &c
             check(beside, qPrintable(u"%1 ends where the Changes panel begins (%2)"_s.arg(name, isNew ? u"a new thread"_s
                                                                                                     : u"a thread"_s)));
         }
+    }
+    // The Changes toggle on (the panel shown): the accent's tint and a coral edge — the selected
+    // thread's marks, ≥ 3:1 against the bar (UX benchmark round 5: the open Terminal toggle marked by
+    // a 1.18:1 pill).
+    if (QObject *theme = qmlEngine(window->contentItem())->singletonInstance<QObject *>("Brulion", "Theme")) {
+        QQuickItem *toggle = named(u"codeChangesToggle"_s);
+        QQuickItem *fill = toggle ? shownNamed(toggle, u"codeBarToggleFill"_s) : nullptr;
+        QObject *border = fill ? fill->property("border").value<QObject *>() : nullptr;
+        check(toggle && toggle->property("checked").toBool() && fill
+                      && fill->property("color").value<QColor>() == theme->property("accentBg").value<QColor>() && border
+                      && border->property("width").toReal() >= 1
+                      && border->property("color").value<QColor>() == theme->property("accent").value<QColor>(),
+              "the Changes toggle on: the accent's tint with a coral edge");
+    }
+    // A short thread sits at the foot of its list, next to the composer (UX benchmark round 5: at the
+    // top a large empty gap parted it from the approval card on the composer).
+    {
+        QQuickItem *list = named(u"chatMessages"_s);
+        const auto atFoot = [&] {
+            if (!list || list->property("count").toInt() < 2)
+                return false;
+            const qreal top = list->property("topMargin").toReal();
+            const qreal bottom = list->property("bottomMargin").toReal();
+            const qreal content = list->property("contentHeight").toReal();
+            return top > 40 && qAbs(top + content + bottom - list->height()) < 1.5;
+        };
+        const bool foot = waitFor(atFoot);
+        if (!foot && list)
+            std::fprintf(stderr, "selftest: the messages' list %.0f high, its content %.0f, margins %.0f / %.0f\n", list->height(),
+                         list->property("contentHeight").toReal(), list->property("topMargin").toReal(),
+                         list->property("bottomMargin").toReal());
+        check(foot, "a short thread's messages sit at the foot of the list");
     }
     // The thread on screen marked in the list by the coral bar; the footer's quick action coral only
     // for work waiting — setting the repository up (Initialize git, Publish…) is secondary. (The
@@ -9631,6 +9719,61 @@ void checkCodeModeFrame(QQuickWindow *window, AppController *app, const Check &c
     QQuickItem *newThread = named(u"codeNewConversation"_s);
     check(newThread && newThread->property("text").toString().contains(u"spiżarnia"_s),
           "the main action names the project a new thread starts in");
+    // A long thread: its name takes the bar's room, cut only where the room ends, the whole of it in
+    // the tooltip (UX benchmark round 5: "the thread title is cut"); at its end, the list stays there
+    // when the terminal opens under it (round 5: "the answer scrolls up out of view").
+    {
+        QString body;
+        for (int i = 1; i <= 24; ++i)
+            body += u"- 🧑 Pytanie %1 o przelicznik łyżek\n- 🤖 Odpowiedź %1: gotowe, testy przechodzą.\n"_s.arg(i);
+        const QString longThread =
+                u"AI/2026-11-26 Dodaj łyżki stołowe do przelicznika jednostek i uruchom wszystkie testy jeszcze raz.md"_s;
+        app->workspace()->writeFile(longThread, u"---\ntasks: ignore\npartner: nikt/rozmowa\nproject: "_s + id + u"\n---\n"_s + body);
+        app->navigate({{u"view"_s, u"code"_s}, {u"path"_s, longThread}});
+        QQuickItem *title = nullptr;
+        check(waitFor([&] {
+                  title = nullptr;
+                  if (QQuickItem *header = named(u"codeHeader"_s))
+                      title = shownNamed(header, u"codeThreadTitle"_s);
+                  return title && title->property("text").toString().contains(u"jeszcze raz"_s);
+              }),
+              "the long thread's name in the bar");
+        if (title) {
+            QObject *tip = title->findChild<QObject *>(u"codeThreadTitleTip"_s);
+            const bool cut = title->property("cut").toBool();
+            check(!cut || (title->width() > 420 && tip && tip->property("text").toString().contains(u"jeszcze raz"_s)),
+                  qPrintable(u"the name takes the bar's room (%1 px), the whole of it in the tooltip when cut"_s.arg(title->width())));
+        }
+        QQuickItem *list = nullptr;
+        const bool opened = waitFor([&] {
+            list = named(u"chatMessages"_s);
+            return list && list->property("count").toInt() == 48 && list->property("atYEnd").toBool();
+        });
+        if (!opened && list)
+            std::fprintf(stderr, "selftest: the long thread's list: %d rows, contentY %.0f, content %.0f, %.0f high\n",
+                         list->property("count").toInt(), list->property("contentY").toReal(),
+                         list->property("contentHeight").toReal(), list->height());
+        check(opened, "the long thread opens at its end");
+        const bool terminalWas = settings->value(u"code/terminalOpen"_s).toBool();
+        const qreal tall = list ? list->height() : 0;
+        if (!terminalWas)
+            app->requestUiAction(u"terminal:toggle"_s);
+        const bool end = list && waitFor([&] {
+            return named(u"codeTerminal"_s) != nullptr && list->height() < tall - 60 && list->property("atYEnd").toBool()
+                   && !list->property("moving").toBool();
+        });
+        if (!end && list)
+            std::fprintf(stderr, "selftest: the list %.0f high (was %.0f), atYEnd %d\n", list->height(), tall,
+                         int(list->property("atYEnd").toBool()));
+        check(end, "the terminal opened under the thread: its list still shows its end");
+        if (!terminalWas)
+            app->requestUiAction(u"terminal:toggle"_s);
+        waitFor([&] { return named(u"codeTerminal"_s) == nullptr; });
+        settings->setValue(u"code/terminalOpen"_s, terminalWas);
+        app->navigate({{u"view"_s, u"code"_s}, {u"path"_s, thread}});
+        waitFor([&] { return app->currentRoute().value(u"path"_s).toString() == thread; });
+        app->workspace()->chats()->remove(longThread);
+    }
     // Away to the notes and back to Agenci (the rail's button sets the mode): the thread shown last.
     app->navigate({{u"view"_s, u"journals"_s}});
     waitFor([&] { return settings->appMode() == u"notes"_s; });

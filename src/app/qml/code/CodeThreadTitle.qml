@@ -39,7 +39,8 @@ Item {
     objectName: "codeThreadTitle"
     implicitWidth: title.editing ? 260 : label.implicitWidth
     implicitHeight: Math.max(label.implicitHeight, field.implicitHeight)
-    Layout.maximumWidth: 420
+    /// The name does not fit: it ends in "…", its whole text in the tooltip.
+    readonly property bool cut: label.truncated
     onPathChanged: title.editing = false
 
     BText {
@@ -58,12 +59,14 @@ Item {
         }
         HoverHandler {
             id: hover
-            enabled: title.path !== "" && !Theme.touchUi
+            enabled: (title.path !== "" || label.truncated) && !Theme.touchUi
             cursorShape: Qt.IBeamCursor
         }
+        // (Cut — UX benchmark round 5: "the thread title is cut" —: the whole name first.)
         BToolTip {
+            objectName: "codeThreadTitleTip"
             visible: hover.hovered
-            text: qsTr("Double click to rename")
+            text: label.truncated ? qsTr("%1 — double click to rename").arg(title.text) : qsTr("Double click to rename")
             shortcut: ShortcutMap.sequence("code.renameThread")
         }
     }

@@ -191,7 +191,9 @@ Rectangle {
                 objectName: "chatWorkingText"
                 text: qsTr("Working for %1").arg(card.durationText(Math.max(0, card.seconds)))
                 textFormat: Text.PlainText
-                font.pixelSize: Theme.textSm
+                // (A step over Label size — the meta beside reading text, as the margin's; UX
+                // benchmark round 5: "small grey metadata (… the 'Worked for…' summary)".)
+                font.pixelSize: Theme.textMargin
                 font.weight: Font.DemiBold
                 color: Theme.fg
             }
@@ -202,7 +204,7 @@ Rectangle {
                 text: card.statusShown
                 textFormat: Text.PlainText
                 variant: "muted"
-                font.pixelSize: Theme.textSm
+                font.pixelSize: Theme.textMargin
                 elide: Text.ElideRight
             }
             Item {
@@ -219,7 +221,7 @@ Rectangle {
             text: card.planText()
             textFormat: Text.PlainText
             variant: "muted"
-            font.pixelSize: Theme.textSm
+            font.pixelSize: Theme.textMargin
             font.weight: Font.DemiBold
         }
         Repeater {
@@ -269,7 +271,7 @@ Rectangle {
                     visible: step.waitsForYou
                     text: qsTr("waiting for you")
                     variant: "muted"
-                    font.pixelSize: Theme.textSm
+                    font.pixelSize: Theme.textMargin
                     topPadding: 1
                 }
                 Item {
@@ -304,7 +306,7 @@ Rectangle {
                     text: card.summary
                     textFormat: Text.PlainText
                     variant: "muted"
-                    font.pixelSize: Theme.textSm
+                    font.pixelSize: Theme.textMargin
                     font.weight: Font.DemiBold
                     elide: Text.ElideRight
                 }

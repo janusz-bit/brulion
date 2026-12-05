@@ -6656,14 +6656,14 @@
         </translation>
     </message>
     <message>
-        <location filename="../src/app/qml/views/ChatView.qml" line="3827"/>
-        <source>Your next message: sent when the agent finishes</source>
-        <translation>Deine nächste Nachricht: gesendet, wenn der Agent fertig ist</translation>
+        <location filename="../src/app/qml/views/ChatView.qml" line="3843"/>
+        <source>Your next message…</source>
+        <translation>Deine nächste Nachricht…</translation>
     </message>
     <message>
-        <location filename="../src/app/qml/views/ChatView.qml" line="3828"/>
-        <source>Your next message: sent when the agent finishes (Ctrl+Enter sends it now)</source>
-        <translation>Deine nächste Nachricht: gesendet, wenn der Agent fertig ist (Strg+Enter sendet sie sofort)</translation>
+        <location filename="../src/app/qml/views/ChatView.qml" line="3903"/>
+        <source>sends it now</source>
+        <translation>sendet sie sofort</translation>
     </message>
     <message>
         <source>Ask anything, or describe a task…</source>
@@ -8812,6 +8812,11 @@
         <location filename="../src/app/qml/code/CodeThreadTitle.qml" line="54"/>
         <source>Thread: %1 (double click to rename)</source>
         <translation>Thread: %1 (zum Umbenennen doppelklicken)</translation>
+    </message>
+    <message>
+        <location filename="../src/app/qml/code/CodeThreadTitle.qml" line="69"/>
+        <source>%1 — double click to rename</source>
+        <translation>%1 — zum Umbenennen doppelklicken</translation>
     </message>
     <message>
         <location filename="../src/app/qml/code/CodeThreadTitle.qml" line="66"/>

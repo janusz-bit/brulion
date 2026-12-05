@@ -196,8 +196,14 @@ FocusScope {
     readonly property bool changesEmpty: !changes.git.loaded
                                          || (changes.git.changeCount === 0
                                              && !(changes.turnMode && changes.git.compareChanges.length > 0))
-    /// The right panel shown (wide windows): open (the user's, kept) and something in it or asked for.
-    readonly property bool changesShown: root.changesOpen && (root.changesAsked || !root.changesEmpty)
+    /// A turn of the thread runs: a change it makes waits for its end to open the panel by itself
+    /// (UX benchmark round 5, `agent-stream`: the diff opened beside the stream narrowed it to "three
+    /// columns of small text") — the Changes toggle counts the files meanwhile. (Not readonly: the
+    /// self-test binds it.)
+    property bool turnHolds: root.path !== "" && chat.busyHere
+    /// The right panel shown (wide windows): open (the user's, kept) and something in it or asked for
+    /// — what a running turn changed once it ended.
+    readonly property bool changesShown: root.changesOpen && (root.changesAsked || (!root.changesEmpty && !root.turnHolds))
     // (Kept shown: after the change is handled — set from its own handler the binding would loop.)
     onChangesShownChanged: changesLatch.restart()
     Later {
@@ -1530,8 +1536,13 @@ FocusScope {
         C.ToolTip.visible: toggle.hovered && toggle.tip !== ""
         C.ToolTip.text: toggle.shortcut !== "" ? toggle.tip + "  (" + toggle.shortcut + ")" : toggle.tip
         background: Rectangle {
+            objectName: "codeBarToggleFill"
             radius: Theme.radius
-            color: toggle.down ? Theme.bgPressed : toggle.checked ? Theme.bgSelected : toggle.hovered ? Theme.bgHover : "transparent"
+            // (On: the selected thread's marks — the accent's tint and a coral edge, ≥ 3:1 against
+            // the bar; UX benchmark round 5: the open Terminal marked by a 1.18:1 pill only.)
+            color: toggle.down ? Theme.bgPressed : toggle.checked ? Theme.accentBg : toggle.hovered ? Theme.bgHover : "transparent"
+            border.width: toggle.checked ? 1 : 0
+            border.color: Theme.accent
             Behavior on color { ColorAnimation { duration: Theme.durationFast } }
             BFocusRing {
                 visible: toggle.visualFocus
