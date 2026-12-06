@@ -4,7 +4,7 @@
 //! are the owner's calls (`index_changed()`, `vault_index_changed()`, `events_changed()` …).
 
 use brulion_index::VaultIndex;
-use brulion_markdown::{MacroSpan, MacroView};
+use brulion_markdown::{MacroSpan, MacroView, MacroViewState};
 use jiff::civil::{Date, DateTime};
 
 /// The shell as the planning area sees it. All methods are `&self`: the host is shared as
@@ -23,10 +23,26 @@ pub trait PlanningHost {
         self.now().date()
     }
 
+    /// The host computes what macros of extensions show (`EditorHost::rendersMacros`); false: a
+    /// macro shows as written.
+    fn renders_macros(&self) -> bool {
+        false
+    }
+
     /// What a macro of an extension (`{{ext:…}}`) shows in a task of `path`, as the host computed
-    /// it (`EditorHost::macroView`); `None`: the macro shows as written.
-    fn macro_view(&self, _path: &str, _span: &MacroSpan) -> Option<MacroView> {
-        None
+    /// it (`EditorHost::macroView`; "…" until then): rendering never waits. Told when it changes
+    /// with `TaskListModel::macros_changed()`.
+    fn macro_view(&self, _span: &MacroSpan, _path: &str) -> MacroView {
+        MacroView {
+            state: MacroViewState::Unknown,
+            ..MacroView::default()
+        }
+    }
+
+    /// "3 tasks" in the interface's language, with its plural form (`%n tasks` in the
+    /// `TasksFilterBar` context).
+    fn tasks_label(&self, count: usize) -> String {
+        format!("{count} tasks")
     }
 
     /// An app icon of that name is in the build (`editor::availablePageIcon`).

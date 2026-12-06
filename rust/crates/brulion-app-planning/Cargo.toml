@@ -15,6 +15,7 @@ brulion-notebook.workspace = true
 brulion-qt.workspace = true
 brulion-reminders.workspace = true
 brulion-text.workspace = true
+brulion-tr = { path = "../brulion-tr" }
 brulion-util.workspace = true
 jiff.workspace = true
 regex.workspace = true

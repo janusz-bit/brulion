@@ -4,9 +4,10 @@
 //! test then tells each model (`index_changed()`).
 
 use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
 
 use brulion_index::{Links, VaultIndex};
-use brulion_markdown::VaultConfig;
+use brulion_markdown::{MacroSpan, MacroView, MacroViewState, VaultConfig};
 use jiff::civil::{Date, DateTime, date};
 
 use crate::host::PlanningHost;
@@ -16,6 +17,8 @@ use crate::host::PlanningHost;
 pub struct FakePlanningHost {
     index: RefCell<Option<VaultIndex>>,
     now: Cell<DateTime>,
+    macros_on: Cell<bool>,
+    macro_views: RefCell<HashMap<String, MacroView>>,
 }
 
 impl FakePlanningHost {
@@ -35,6 +38,8 @@ impl FakePlanningHost {
         FakePlanningHost {
             index: RefCell::new(Some(index)),
             now: Cell::new(date(2026, 10, 15).at(12, 0, 0, 0)),
+            macros_on: Cell::new(false),
+            macro_views: RefCell::new(HashMap::new()),
         }
     }
 
@@ -66,6 +71,15 @@ impl FakePlanningHost {
         self.now.set(day.at(12, 0, 0, 0));
     }
 
+    /// What the macro `extension/name[ arguments]` shows; the host computes macros from now on and
+    /// says so (the test tells the model: `macros_changed()`). A macro not set is pending.
+    pub fn set_macro_view(&self, macro_name: &str, view: MacroView) {
+        self.macros_on.set(true);
+        self.macro_views
+            .borrow_mut()
+            .insert(macro_name.to_owned(), view);
+    }
+
     /// Reads the index in a test.
     pub fn read<R>(&self, f: impl FnOnce(&VaultIndex) -> R) -> Option<R> {
         self.index.borrow().as_ref().map(f)
@@ -79,5 +93,26 @@ impl PlanningHost for FakePlanningHost {
 
     fn now(&self) -> DateTime {
         self.now.get()
+    }
+
+    fn renders_macros(&self) -> bool {
+        self.macros_on.get()
+    }
+
+    fn macro_view(&self, span: &MacroSpan, _path: &str) -> MacroView {
+        // By "extension/name arguments", as the editor's fake host keys them.
+        let mut name = format!("{}/{}", span.extension, span.name);
+        if !span.arguments.is_empty() {
+            name.push(' ');
+            name.push_str(&span.arguments);
+        }
+        self.macro_views
+            .borrow()
+            .get(&name)
+            .cloned()
+            .unwrap_or(MacroView {
+                state: MacroViewState::Pending,
+                ..MacroView::default()
+            })
     }
 }

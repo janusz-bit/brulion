@@ -72,7 +72,7 @@ impl Mirror {
                     }
                 }
                 ModelEvent::Removed { first, last } => {
-                    self.rows.drain(*first..=*last);
+                    drop(self.rows.drain(*first..=*last));
                 }
                 ModelEvent::Moved {
                     first,
