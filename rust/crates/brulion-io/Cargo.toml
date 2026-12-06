@@ -1,0 +1,26 @@
+[package]
+name = "brulion-io"
+description = "Import from other apps and export to other formats (src/core/io): archives (ZIP, tar, gzip), CSV and iCalendar, HTML and Markdown, the importers' and exporters' frameworks. Part A of the port: the foundation the importers (part B) and the exporters (part C) stand on"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+brulion-calc.workspace = true
+brulion-dates.workspace = true
+brulion-markdown.workspace = true
+brulion-qt.workspace = true
+brulion-text.workspace = true
+brulion-tr = { path = "../brulion-tr" }
+brulion-util.workspace = true
+flate2.workspace = true
+jiff.workspace = true
+regex.workspace = true
+
+[dev-dependencies]
+proptest.workspace = true
+
+[lints]
+workspace = true

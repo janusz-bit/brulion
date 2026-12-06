@@ -3,4 +3,27 @@
 // (bridge/translate.h).
 #include <QtGlobal>
 
-// (No tr! in the crates yet.)
+[[maybe_unused]] static const char *const rustTexts[] = {
+    //: rust/crates/brulion-io/src/tar.rs:169
+    QT_TRANSLATE_NOOP("IoMessages", "The tar archive could not be read."),
+    //: rust/crates/brulion-io/src/tar.rs:253
+    QT_TRANSLATE_NOOP("IoMessages", "The tar archive is damaged; only a part of it was read."),
+    //: rust/crates/brulion-io/src/tar.rs:264
+    QT_TRANSLATE_NOOP("IoMessages", "The tar archive is truncated; only a part of it was read."),
+    //: rust/crates/brulion-io/src/tar.rs:307
+    QT_TRANSLATE_NOOP("IoMessages", "“%1” is too large and was skipped."),
+    //: rust/crates/brulion-io/src/tar.rs:317
+    QT_TRANSLATE_NOOP("IoMessages", "The archive is too large; only a part of it was read."),
+    //: rust/crates/brulion-io/src/tar.rs:342
+    QT_TRANSLATE_NOOP("IoMessages", "“%1” could not be unpacked: the disk may be full."),
+    //: rust/crates/brulion-io/src/zip.rs:206
+    QT_TRANSLATE_NOOP("IoMessages", "The file is not a valid ZIP archive."),
+    //: rust/crates/brulion-io/src/zip.rs:610
+    QT_TRANSLATE_NOOP("IoMessages", "“%1” is encrypted and was skipped."),
+    //: rust/crates/brulion-io/src/zip.rs:618
+    QT_TRANSLATE_NOOP("IoMessages", "“%1” uses an unsupported compression method and was skipped."),
+    //: rust/crates/brulion-io/src/zip.rs:636
+    QT_TRANSLATE_NOOP("IoMessages", "“%1” is damaged and was skipped."),
+    //: rust/crates/brulion-io/src/zip.rs:721
+    QT_TRANSLATE_NOOP("IoMessages", "“%1” is not a valid ZIP archive."),
+};

@@ -512,6 +512,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "brulion-io"
+version = "0.36.8"
+dependencies = [
+ "brulion-calc",
+ "brulion-dates",
+ "brulion-markdown",
+ "brulion-qt",
+ "brulion-text",
+ "brulion-tr",
+ "brulion-util",
+ "flate2",
+ "jiff",
+ "proptest",
+ "regex",
+]
+
+[[package]]
 name = "brulion-log"
 version = "0.36.8"
 dependencies = [

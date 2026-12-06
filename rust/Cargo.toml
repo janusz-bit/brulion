@@ -67,6 +67,7 @@ brulion-ai = { path = "crates/brulion-ai" }
 brulion-github = { path = "crates/brulion-github" }
 brulion-acp = { path = "crates/brulion-acp" }
 brulion-notebook = { path = "crates/brulion-notebook" }
+brulion-io = { path = "crates/brulion-io" }
 flate2 = "1"
 # Nayuki's QR Code generator (brulion-qr): the Rust port of the C++ in 3rdparty/qrcodegen, MIT.
 qrcodegen = "1.8"
@@ -129,3 +130,6 @@ polyval = { opt-level = 3 }
 sha2 = { opt-level = 3 }
 hmac = { opt-level = 3 }
 pbkdf2 = { opt-level = 3 }
+# brulion-io's tests pack and unpack tens of megabytes (a 24 MB film, a 50 MB zip bomb).
+miniz_oxide = { opt-level = 3 }
+crc32fast = { opt-level = 3 }
