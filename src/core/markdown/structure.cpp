@@ -148,7 +148,9 @@ std::optional<CalloutHeader> matchCalloutHeader(QStringView t)
 
 namespace {
 
-/// Number of table cells in a row (pipes escaped with '\' don't count).
+/// Number of table cells in a row. A `|` directly after a `\` is escaped, whatever precedes that
+/// backslash (markdown-it's rule, calc::splitTableRow()'s and the renderer's: `\\|` is a
+/// backslash and an escaped pipe, which is what the table writer produces for the cell `\|`).
 int cellCount(QStringView row)
 {
     QStringView t = row.trimmed();
@@ -158,9 +160,7 @@ int cellCount(QStringView row)
         t.chop(1);
     int n = 1;
     for (qsizetype i = 0; i < t.size(); ++i) {
-        if (t[i] == u'\\')
-            ++i;
-        else if (t[i] == u'|')
+        if (t[i] == u'|' && (i == 0 || t[i - 1] != u'\\'))
             ++n;
     }
     return n;
