@@ -155,6 +155,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "brulion-agentusage"
+version = "0.36.8"
+dependencies = [
+ "brulion-agentlimits",
+ "brulion-host",
+ "brulion-qt",
+ "brulion-qtjson",
+ "brulion-util",
+ "jiff",
+ "log",
+ "proptest",
+ "ruzstd",
+ "sha1",
+]
+
+[[package]]
 name = "brulion-app-editor"
 version = "0.36.8"
 dependencies = [
@@ -1553,6 +1569,12 @@ dependencies = [
  "tempfile",
  "wait-timeout",
 ]
+
+[[package]]
+name = "ruzstd"
+version = "0.8.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a7c1c839d570d835527c9a5e4db7cb2198683a988cb9d7293fc8674e6bd58fc8"
 
 [[package]]
 name = "scratch"

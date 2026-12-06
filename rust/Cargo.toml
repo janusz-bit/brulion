@@ -64,6 +64,9 @@ brulion-views = { path = "crates/brulion-views" }
 brulion-sync = { path = "crates/brulion-sync" }
 brulion-host = { path = "crates/brulion-host" }
 brulion-agentlimits = { path = "crates/brulion-agentlimits" }
+brulion-agentusage = { path = "crates/brulion-agentusage" }
+# Zstandard decoding (brulion-agentusage: Codex's compressed rollouts): the pure-Rust decoder, MIT.
+ruzstd = { version = "0.8", default-features = false, features = ["std"] }
 flate2 = "1"
 # Nayuki's QR Code generator (brulion-qr): the Rust port of the C++ in 3rdparty/qrcodegen, MIT.
 qrcodegen = "1.8"

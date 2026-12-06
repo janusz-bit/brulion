@@ -106,18 +106,6 @@ pub fn provider_of<S: AsRef<str>>(command: &[S], agent_name: &str) -> Provider {
     }
 }
 
-/// `QDir(dir).filePath(name)` for a name that is not absolute.
-fn file_path(dir: &str, name: &str) -> String {
-    let dir = if dir.is_empty() { "." } else { dir };
-    if name.starts_with('/') {
-        name.to_owned()
-    } else if dir.ends_with('/') {
-        format!("{dir}{name}")
-    } else {
-        format!("{dir}/{name}")
-    }
-}
-
 /// The file with the account's sign-in: Claude's `.credentials.json` in `CLAUDE_CONFIG_DIR`,
 /// Codex's `auth.json` in `CODEX_HOME` — as the agent's command sets them (`VAR=value program …`,
 /// `env VAR=value …`), else as `environment` does, else under `home` (~/.claude, ~/.codex). ""
@@ -163,7 +151,7 @@ pub fn credentials_file<S: AsRef<str>>(
         dir = format!("{home}{}", &dir[1..]);
     }
     if dir.trim().is_empty() {
-        dir = file_path(
+        dir = brulion_qt::dir_file_path(
             home,
             if provider == Provider::Claude {
                 ".claude"
@@ -172,7 +160,7 @@ pub fn credentials_file<S: AsRef<str>>(
             },
         );
     }
-    brulion_qt::clean_path(&file_path(
+    brulion_qt::clean_path(&brulion_qt::dir_file_path(
         &dir,
         if provider == Provider::Claude {
             ".credentials.json"
@@ -483,16 +471,21 @@ fn shorten_fractions(text: &str) -> String {
     out
 }
 
-/// An ISO time as the providers write it ("2026-11-22T18:00:00.123456+00:00", "…Z"), in UTC ms.
-/// A time without a zone is read as UTC (the C++ takes the system's zone).
+/// An ISO time as the agents and providers write it ("2026-11-22T18:00:00.123456+00:00", "…Z"),
+/// in UTC ms: more than three digits of a fraction are read as three (Python's microseconds). A
+/// time without a zone is read as UTC (the C++ takes the system's zone).
+pub fn iso_text_ms(text: &str) -> Option<i64> {
+    let time = date_time_from_iso(text).or_else(|| date_time_from_iso(&shorten_fractions(text)))?;
+    Some(time.utc_ms(0))
+}
+
+/// A string member as an ISO time (`None`: empty or not a time).
 fn iso_time(value: &Value) -> Option<i64> {
     let text = trimmed(value);
     if text.is_empty() {
         return None;
     }
-    let time =
-        date_time_from_iso(&text).or_else(|| date_time_from_iso(&shorten_fractions(&text)))?;
-    Some(time.utc_ms(0))
+    iso_text_ms(&text)
 }
 
 /// A time given in Unix seconds (0 or none: `None`), in ms.

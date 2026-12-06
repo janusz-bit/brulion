@@ -92,11 +92,7 @@ fn providers() {
         ("nothing", &[], "", ""),
     ];
     for (name, command, agent_name, provider) in rows {
-        assert_eq!(
-            provider_of(*command, agent_name).name(),
-            *provider,
-            "{name}"
-        );
+        assert_eq!(provider_of(command, agent_name).name(), *provider, "{name}");
     }
 }
 
@@ -190,7 +186,7 @@ fn files() {
             env.insert(key.to_owned(), value.to_owned());
         }
         assert_eq!(
-            credentials_file(provider_named(provider), *command, &env, "/home/żaneta"),
+            credentials_file(provider_named(provider), command, &env, "/home/żaneta"),
             *file,
             "{name}"
         );
