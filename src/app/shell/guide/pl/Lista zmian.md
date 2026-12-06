@@ -7,6 +7,11 @@ brulion: document
 
 Tu znajdziesz zmiany w każdej wersji Brulionu, od najnowszej. Pełne opisy wydań z plikami do pobrania są na GitHubie: https://github.com/janusz-bit/brulion/releases
 
+## 0.38.2 — 6 grudnia 2026
+
+**Zmiany**
+- **Porządki** — w aplikacji nic się nie zmienia: przesunięcie zadania na telefonie („Jutro”, „Usuń”) jest niezawodnie testowane na obciążonej maszynie, a testowe buildy Windowsa i Linuksa dostają więcej czasu.
+
 ## 0.38.1 — 6 grudnia 2026
 
 **Zmiany**

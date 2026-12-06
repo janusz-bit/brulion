@@ -7,6 +7,11 @@ brulion: document
 
 Here you'll find what changed in every version of Brulion, newest first. Full release notes with downloads are on GitHub: https://github.com/janusz-bit/brulion/releases
 
+## 0.38.2 — December 6, 2026
+
+**Changes**
+- **Maintenance** — nothing changes in the app: the phone's swipe on a task ("Tomorrow", "Delete") is tested reliably on a busy machine, and the Windows and Linux test builds get more time.
+
 ## 0.38.1 — December 6, 2026
 
 **Changes**

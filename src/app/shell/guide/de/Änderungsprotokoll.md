@@ -7,6 +7,11 @@ brulion: document
 
 Hier findest du, was sich in jeder Version von Brulion geändert hat, die neueste zuerst. Die vollständigen Versionshinweise mit Downloads stehen auf GitHub: https://github.com/janusz-bit/brulion/releases
 
+## 0.38.2 — 6. Dezember 2026
+
+**Änderungen**
+- **Wartung** — in der App ändert sich nichts: das Wischen über eine Aufgabe auf dem Telefon („Morgen“, „Löschen“) wird auch auf einem ausgelasteten Rechner zuverlässig getestet, und die Test-Builds für Windows und Linux bekommen mehr Zeit.
+
 ## 0.38.1 — 6. Dezember 2026
 
 **Änderungen**

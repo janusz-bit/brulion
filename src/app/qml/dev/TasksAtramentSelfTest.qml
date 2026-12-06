@@ -157,6 +157,58 @@ Item {
         else
             events.touchRelease(test.list, x - 160, y)
     }
+    /// A swipe left on the task, then a tap on its action `part` (a step after step, until `done`):
+    /// again when the action is not there or the file did not change. (A model's refresh, the file
+    /// changed a moment before, puts a swiped row back: on a loaded machine it came between the swipe
+    /// and the tap, which then hit nothing — tst_views_qml_atrament_newlook_phone failed now and then.)
+    property int swipeStage: 0
+    property int swipeTicks: 0
+    property int swipeTries: 0
+    property bool actionSeen: false
+    function swipeTapped(part: string, done: bool): bool {
+        if (done) {
+            test.swipeStage = 0
+            test.swipeTries = 0
+            return true
+        }
+        const row = test.model.rowOfKey(test.taskPath + ":" + test.taskLine)
+        if (test.swipeStage < 3)
+            test.swipeStep(row)
+        else if (test.swipeStage === 3)
+            test.tapAction(row, part)
+        else if (++test.swipeTicks > 24)
+            test.swipeAgain()
+        return false
+    }
+    /// The swipe's next stage (its press only on a row in sight).
+    function swipeStep(row: int): void {
+        if (test.swipeStage === 0 && (row < 0 || !test.shown(row, "row")))
+            return
+        test.swipeLeft(row, test.swipeStage)
+        test.swipeStage += 1
+        test.swipeTicks = 0
+    }
+    /// A tap on the action as soon as it is drawn (checked just before it: no tap on a row put back).
+    function tapAction(row: int, part: string): void {
+        if (row >= 0 && test.partRect(row, part).width > 0) {
+            test.actionSeen = true
+            test.tap(row, part)
+            test.swipeStage = 4
+            test.swipeTicks = 0
+        } else if (++test.swipeTicks > 8) {
+            test.swipeAgain()
+        }
+    }
+    /// The swipe once more, with the step's time from the start (five tries at most).
+    function swipeAgain(): void {
+        test.swipeStage = 0
+        test.swipeTicks = 0
+        if (++test.swipeTries < 5)
+            test.waited = 0
+    }
+    function lineDeleted(): bool {
+        return Js.indexOf(Workspace.readFile(test.taskPath), test.deletedLine) < 0
+    }
     /// A finger's tap on a part of `row`.
     /// A phone in the new look.
     readonly property bool phoneLook: Theme.newLook && Theme.compact && Theme.touchUi
@@ -329,40 +381,18 @@ Item {
             test.waitFor(test.shown(test.taskRow, "row"))
         }
         if (test.swipes && test.at())
-            test.swipeLeft(test.model.rowOfKey(test.taskPath + ":" + test.taskLine), 0)
-        if (test.swipes && test.at())
-            test.swipeLeft(test.model.rowOfKey(test.taskPath + ":" + test.taskLine), 1)
-        if (test.swipes && test.at())
-            test.swipeLeft(test.model.rowOfKey(test.taskPath + ":" + test.taskLine), 2)
-        if (test.swipes && test.at())
-            test.waitFor(test.partRect(test.model.rowOfKey(test.taskPath + ":" + test.taskLine), "tomorrow").width > 0)
+            test.waitFor(test.swipeTapped("tomorrow", test.lineHasTomorrow()))
         if (test.swipes && test.at()) {
-            test.check(test._rect.width > 0, "a swipe left reveals \"Tomorrow\" and \"Delete\"")
-            test.tap(test.model.rowOfKey(test.taskPath + ":" + test.taskLine), "tomorrow")
-        }
-        if (test.swipes && test.at())
-            test.waitFor(test.lineHas(DatesHelper.addDays(DatesHelper.today, 1)))
-        if (test.swipes && test.at()) {
-            test.check(test.lineHas(DatesHelper.addDays(DatesHelper.today, 1)),
+            test.check(test.actionSeen, "a swipe left reveals \"Tomorrow\" and \"Delete\"")
+            test.check(test.lineHasTomorrow(),
                        "\"Tomorrow\" gives the task tomorrow's date in its file: " + test.fileLines[test.taskLine])
             test.deletedLine = test.fileLines[test.taskLine]
             test.waitFor(test.shown(test.model.rowOfKey(test.taskPath + ":" + test.taskLine), "row"))
         }
         if (test.swipes && test.at())
-            test.swipeLeft(test.model.rowOfKey(test.taskPath + ":" + test.taskLine), 0)
+            test.waitFor(test.swipeTapped("delete", test.lineDeleted()))
         if (test.swipes && test.at())
-            test.swipeLeft(test.model.rowOfKey(test.taskPath + ":" + test.taskLine), 1)
-        if (test.swipes && test.at())
-            test.swipeLeft(test.model.rowOfKey(test.taskPath + ":" + test.taskLine), 2)
-        if (test.swipes && test.at())
-            test.waitFor(test.partRect(test.model.rowOfKey(test.taskPath + ":" + test.taskLine), "delete").width > 0)
-        if (test.swipes && test.at())
-            test.tap(test.model.rowOfKey(test.taskPath + ":" + test.taskLine), "delete")
-        if (test.swipes && test.at())
-            test.waitFor(Js.indexOf(Workspace.readFile(test.taskPath), test.deletedLine) < 0)
-        if (test.swipes && test.at())
-            test.check(test.deletedLine !== "" && Js.indexOf(Workspace.readFile(test.taskPath), test.deletedLine) < 0,
-                       "\"Delete\" deletes the task from its file: " + test.deletedLine)
+            test.check(test.deletedLine !== "" && test.lineDeleted(), "\"Delete\" deletes the task from its file: " + test.deletedLine)
         // ---- Keys ---------------------------------------------------------------------------------
         if (test.at()) {
             test.list.forceActiveFocus()
