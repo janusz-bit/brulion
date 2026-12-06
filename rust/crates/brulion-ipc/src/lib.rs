@@ -25,7 +25,8 @@
 //!   [`ProfileChoice::exported`] the value to put into `BRULION_PROFILE` (`set_var` is `unsafe`).
 //! * A profile name with a trailing newline is no name (the C++'s `^…$` accepts one).
 //! * [`protocol::check_request`]'s range messages print the limits as `QString::arg(double)`
-//!   does (`'g'`, six digits: `1e+07`; an open point to check against Qt).
+//!   does (`'g'`, six digits: `1e+07`; every limit the protocol has is a row of
+//!   `tst_ipc_settings_ini`'s `rangeLimits`, which runs `QString::arg(double)` itself).
 //! * Windows' named pipes and the SID check are not ported yet (the transport is `cfg(unix)`);
 //!   macOS and the other Unixes tell no peer uid here (`-1`), which [`transport`] treats as
 //!   Qt's does on them (any peer, the socket file's mode decides).

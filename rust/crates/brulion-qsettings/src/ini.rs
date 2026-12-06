@@ -87,43 +87,43 @@ pub fn unescaped_key(key: &[u8]) -> String {
 
 // ---- Values -------------------------------------------------------------------------------------
 
-/// `iniEscapedString`: a value as it stands after the `=`; ASCII control characters and every
-/// UTF-16 unit from U+007F on as `\xhhhh` (hexadecimal in small letters, the digit after one
-/// escaped too), `\0` `\a` `\b` `\f` `\n` `\r` `\t` `\v` `\"` `\\`; the whole in quotes when it
-/// holds `;`, `,` or `=`, or begins or ends with a space.
+/// `iniEscapedString`: a value as it stands after the `=`; ASCII control characters and U+007F
+/// as `\xhh` (hexadecimal in small letters, the hexadecimal digit after one escaped too), `\0`
+/// `\a` `\b` `\f` `\n` `\r` `\t` `\v` `\"` `\\`; every other character as it is (Qt 6 writes the
+/// file in UTF-8: the oracle `tst_ipc_settings_ini` checks it against `tests/data/qsettings`);
+/// the whole in quotes when it holds `;`, `,` or `=`, or begins or ends with a space.
 pub fn escaped_string(text: &str, out: &mut String) {
     let start = out.len();
     let mut needs_quotes = false;
     let mut escape_next_if_hex = false;
-    for unit in text.encode_utf16() {
-        if unit == u16::from(b';') || unit == u16::from(b',') || unit == u16::from(b'=') {
+    for ch in text.chars() {
+        if matches!(ch, ';' | ',' | '=') {
             needs_quotes = true;
         }
-        let is_hex_digit = u8::try_from(unit).is_ok_and(|b| b.is_ascii_hexdigit());
-        if escape_next_if_hex && is_hex_digit {
-            push_hex_escape(unit, out);
+        if escape_next_if_hex && ch.is_ascii_hexdigit() {
+            push_hex_escape(u32::from(ch), out);
             continue;
         }
         escape_next_if_hex = false;
-        match unit {
-            0 => {
+        match ch {
+            '\0' => {
                 out.push_str("\\0");
                 escape_next_if_hex = true;
             }
-            7 => out.push_str("\\a"),
-            8 => out.push_str("\\b"),
-            12 => out.push_str("\\f"),
-            10 => out.push_str("\\n"),
-            13 => out.push_str("\\r"),
-            9 => out.push_str("\\t"),
-            11 => out.push_str("\\v"),
-            0x22 => out.push_str("\\\""),
-            0x5C => out.push_str("\\\\"),
-            u if !(0x20..0x7F).contains(&u) => {
-                push_hex_escape(u, out);
+            '\u{7}' => out.push_str("\\a"),
+            '\u{8}' => out.push_str("\\b"),
+            '\u{c}' => out.push_str("\\f"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            '\u{b}' => out.push_str("\\v"),
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            c if u32::from(c) < 0x20 || c == '\u{7f}' => {
+                push_hex_escape(u32::from(c), out);
                 escape_next_if_hex = true;
             }
-            u => out.push(char::from(u8::try_from(u).unwrap_or(b'?'))),
+            c => out.push(c),
         }
     }
     let written = &out[start..];
@@ -133,7 +133,7 @@ pub fn escaped_string(text: &str, out: &mut String) {
     }
 }
 
-fn push_hex_escape(unit: u16, out: &mut String) {
+fn push_hex_escape(unit: u32, out: &mut String) {
     out.push_str("\\x");
     out.push_str(&format!("{unit:x}"));
 }

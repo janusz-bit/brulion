@@ -15,6 +15,7 @@ on:
       - tests/core/**
       - tests/cli/**
       - tests/ipc/**
+      - tests/data/qsettings/**
       - tests/common/**
       - tests/rust/**
       - rust/crates/brulion-bridge/**

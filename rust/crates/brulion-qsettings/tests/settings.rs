@@ -164,6 +164,7 @@ fn remove_takes_the_group_with_it() {
 fn keys_are_normalized() {
     assert_eq!(normalized_key("a//b/"), "a/b");
     assert_eq!(normalized_key("/a"), "a");
+    assert_eq!(normalized_key("a\\b"), "a/b");
     assert_eq!(normalized_key("a"), "a");
     let mut s = Settings::new();
     s.set("a//b", string("1"));
@@ -191,7 +192,6 @@ fn recent_notebooks_are_a_variant_and_come_back() {
         let mut s = Settings::new();
         s.set("vaults/recent", Value::List(entries.clone()));
         let bytes = s.to_bytes(LineEnding::Lf);
-        assert!(bytes.is_ascii(), "the file stays ASCII");
         let back = Settings::parse(&bytes);
         assert_eq!(
             back.value("vaults/recent"),

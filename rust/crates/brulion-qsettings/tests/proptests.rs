@@ -33,7 +33,6 @@ proptest! {
     fn a_string_comes_back(text in any_text()) {
         let mut escaped = String::new();
         escaped_string(&text, &mut escaped);
-        prop_assert!(escaped.is_ascii());
         let read = unescape_string_list(escaped.as_bytes());
         prop_assert!(!read.is_list);
         prop_assert_eq!(read.string, text);

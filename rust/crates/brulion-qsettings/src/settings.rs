@@ -37,9 +37,10 @@ pub struct Settings {
     format_error: bool,
 }
 
-/// `QSettingsPrivate::normalizedKey`: empty segments (`a//b`, `/a`, `a/`) left out.
+/// `QSettingsPrivate::normalizedKey`: a backslash is a `/` (`a\b` is `a/b`), empty segments
+/// (`a//b`, `/a`, `a/`) left out.
 pub fn normalized_key(key: &str) -> String {
-    key.split('/')
+    key.split(['/', '\\'])
         .filter(|s| !s.is_empty())
         .collect::<Vec<_>>()
         .join("/")
