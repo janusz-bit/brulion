@@ -540,7 +540,7 @@ fn client_input_and_size() {
     );
     t.resize(5000, 0); // (clamped)
     host.answer(i, 500, &api_error("x", "x"));
-    clock.advance(1000);
+    clock.advance(2000); // (the second failure in a row: the second wait)
     t.run_timers();
     i = host.find("POST", "/resize").expect("again");
     assert_eq!(

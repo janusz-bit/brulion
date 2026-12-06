@@ -755,12 +755,10 @@ fn failed_try(core: &StreamCore, st: &mut StreamState, error: &RemoteError, agai
             st.end(End::Version, &error.detail, &error.code);
             return false;
         }
-        RemoteErrorKind::Refused => {
-            if error.status == 404 || error.status == 410 {
-                st.end(End::Gone, &error.detail, &error.code);
-                return false;
-            }
-            // (Another refusal of a request that was fine before — 409, 429 —: tried again.)
+        // (Another refusal of a request that was fine before — 409, 429 —: tried again.)
+        RemoteErrorKind::Refused if error.status == 404 || error.status == 410 => {
+            st.end(End::Gone, &error.detail, &error.code);
+            return false;
         }
         _ => {}
     }

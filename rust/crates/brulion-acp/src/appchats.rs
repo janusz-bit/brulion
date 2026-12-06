@@ -743,7 +743,7 @@ fn picture_from_json(value: &Value) -> Result<RemotePicture, String> {
     }
     // (Base64 of MAX_REMOTE_PICTURE_BYTES at most: refused before it is decoded.)
     let too_long = match data.as_str() {
-        Some(s) => utf16_len(s) > (MAX_REMOTE_PICTURE_BYTES + 2) / 3 * 4,
+        Some(s) => utf16_len(s) > MAX_REMOTE_PICTURE_BYTES.div_ceil(3) * 4,
         None => true,
     };
     if too_long {
