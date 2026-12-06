@@ -45,6 +45,15 @@ pub(crate) struct AppState {
 }
 
 impl AppState {
+    /// Whether any extension declared anything.
+    pub(crate) fn has_state(&self) -> bool {
+        !(self.contributions.is_empty()
+            && self.themes.is_empty()
+            && self.input_rules.is_empty()
+            && self.tag_styles.is_empty()
+            && self.view_replacements.is_empty())
+    }
+
     /// Drops everything `extension` declared; whether it declared anything.
     pub(crate) fn drop_extension(&mut self, extension: &str) -> bool {
         let before = self.contributions.len()

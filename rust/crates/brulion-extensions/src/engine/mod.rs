@@ -474,6 +474,9 @@ pub(crate) struct Shared {
 pub struct Engine {
     shared: RefCell<Option<Rc<Shared>>>,
     limits: Cell<Limits>,
+    /// What the app revisions of the VMs stopped so far came to: the counter goes on over a
+    /// restart, and a stop that drops app state counts as a change.
+    app_revision_base: Cell<i64>,
 }
 
 impl std::fmt::Debug for Engine {
@@ -496,6 +499,7 @@ impl Engine {
         Engine {
             shared: RefCell::new(None),
             limits: Cell::new(Limits::default()),
+            app_revision_base: Cell::new(0),
         }
     }
 
@@ -526,7 +530,10 @@ impl Engine {
         let old = self.shared.borrow_mut().take();
         if let Some(sh) = old {
             // The registrations hold references into the VM: let them go before it closes.
-            *sh.st.borrow_mut() = State::default();
+            let gone = std::mem::take(&mut *sh.st.borrow_mut());
+            let had = gone.app.has_state();
+            self.app_revision_base
+                .set(self.app_revision_base.get() + gone.app.revision + i64::from(had));
         }
     }
 
@@ -703,7 +710,7 @@ impl Engine {
     /// Counts the changes of [`Engine::contributions`], [`Engine::themes`], [`Engine::input_rules`],
     /// [`Engine::tag_styles`] and [`Engine::view_replacements`].
     pub fn app_revision(&self) -> i64 {
-        self.sh().map_or(0, |sh| sh.st.borrow().app.revision)
+        self.app_revision_base.get() + self.sh().map_or(0, |sh| sh.st.borrow().app.revision)
     }
 
     /// Sorted by extension, then name.
