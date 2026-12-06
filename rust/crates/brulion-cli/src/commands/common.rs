@@ -317,7 +317,7 @@ pub(crate) fn backlinks_json(vault: &mut Vault, index: &VaultIndex, path: &str) 
     };
     let mut out = Vec::new();
     for b in index.backlinks(path) {
-        let (mut o, _) = mention("link", &*b.path, b.block);
+        let (mut o, _) = mention("link", &b.path, b.block);
         let line = i64::try_from(b.link.line).unwrap_or(-1);
         o.insert("line", line);
         let text = note_text(vault, index, &b.path);
@@ -325,7 +325,7 @@ pub(crate) fn backlinks_json(vault: &mut Vault, index: &VaultIndex, path: &str) 
         out.push(Value::Object(o));
     }
     for t in index.tag_references(path) {
-        let (mut o, block_line) = mention("tag", &*t.path, t.block);
+        let (mut o, block_line) = mention("tag", &t.path, t.block);
         o.insert("tag", t.tag.as_str());
         o.insert(
             "line",

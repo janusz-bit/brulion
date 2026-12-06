@@ -10,8 +10,10 @@ fn main() {
     let argv: Vec<String> = std::env::args_os()
         .map(|a| a.to_string_lossy().into_owned())
         .collect();
-    let stdin = std::io::stdin();
-    let mut stdin = stdin.lock();
+    // Not `stdin().lock()`: a command that reads standard input (`--stdin`) does it through
+    // `std::io::stdin()` itself (Context's default source), and a lock held here would be
+    // waited on forever by that read. A `BufReader` over the handle locks per read.
+    let mut stdin = std::io::BufReader::new(std::io::stdin());
     let mut stdout = std::io::stdout();
     let mut stderr = std::io::stderr();
     let stdout_is_terminal = stdout.is_terminal();

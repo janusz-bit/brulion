@@ -14,13 +14,17 @@
 //! `messagesInTheSystemLanguage`, `polishMessagesKeepTheMachineFieldsEnglish` (the catalogs),
 //! `app*`, `uriCommands`, `mcp`, `remoteMcpServe`, `publishing`, `protectedPublishing`.
 
-use std::io::Write;
+use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::time::{Duration, Instant};
 
 use brulion_qtjson::{Object, Value, parse};
 
 const NOW: &str = "2026-10-14 10:30"; // a Wednesday
+
+/// A run of the binary that lasts longer is killed and fails its test with what it said.
+const TIME_LIMIT: Duration = Duration::from_secs(20);
 
 /// A private home and the notebooks in it; removed when dropped.
 struct Sandbox {
@@ -118,18 +122,50 @@ impl Sandbox {
             command.env(name, value);
         }
         let mut child = command.spawn().expect("the binary starts");
-        if let Some(mut stdin) = child.stdin.take() {
-            // (A command that reads no input may exit before it: the pipe is then closed.)
-            let _ = stdin.write_all(input);
+        // Input and output go through threads, so a child that reads nothing (or stops reading)
+        // cannot block the test, and a child that never ends is killed after `TIME_LIMIT`.
+        let writer = child.stdin.take().map(|mut stdin| {
+            let input = input.to_vec();
+            std::thread::spawn(move || {
+                // (A command that reads no input may exit before it: the pipe is then closed.)
+                let _ = stdin.write_all(&input);
+            })
+        });
+        let reader = child.stdout.take().map(|mut stdout| {
+            std::thread::spawn(move || {
+                let mut bytes = Vec::new();
+                let _ = stdout.read_to_end(&mut bytes);
+                bytes
+            })
+        });
+        let started = Instant::now();
+        let mut timed_out = false;
+        let status = loop {
+            if let Some(status) = child.try_wait().expect("the binary's state") {
+                break status;
+            }
+            if started.elapsed() > TIME_LIMIT {
+                timed_out = true;
+                let _ = child.kill();
+                break child.wait().expect("the killed binary ends");
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        };
+        if let Some(writer) = writer {
+            let _ = writer.join();
         }
-        let output = child.wait_with_output().expect("the binary ends");
-        let out = String::from_utf8_lossy(&output.stdout).into_owned();
+        let stdout = reader.map(|r| r.join().unwrap_or_default());
+        let out = String::from_utf8_lossy(&stdout.unwrap_or_default()).into_owned();
+        assert!(
+            !timed_out,
+            "{args:?} ran longer than {TIME_LIMIT:?} and was killed; its output so far: {out}"
+        );
         let json = match parse(out.as_bytes()) {
             Ok(Value::Object(o)) => o,
             _ => Object::new(),
         };
         Run {
-            code: output.status.code().unwrap_or(-2),
+            code: status.code().unwrap_or(-2),
             json,
             out,
         }
