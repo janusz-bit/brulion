@@ -1,0 +1,28 @@
+[package]
+name = "brulion-github"
+description = "Brulion's github module (src/core/github): a notebook kept in a GitHub, GitLab or Forgejo repository — addresses, Git object ids, the REST clients over the host's Http, and RepoSync (pull, commit, propose)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+brulion-canvas.workspace = true
+brulion-drawing.workspace = true
+brulion-host.workspace = true
+brulion-log.workspace = true
+brulion-qt.workspace = true
+brulion-qtjson.workspace = true
+brulion-qurl.workspace = true
+brulion-sync.workspace = true
+brulion-util.workspace = true
+brulion-vault.workspace = true
+jiff.workspace = true
+sha1.workspace = true
+
+[dev-dependencies]
+proptest.workspace = true
+
+[lints]
+workspace = true

@@ -23,6 +23,9 @@ use brulion_qtjson::{JsonFormat, Object, Value, to_json};
 use brulion_qurl::Url;
 use common::{Agent, j, jo, q, s};
 
+/// What a callback hands back to the test.
+type Shared<T> = Arc<Mutex<Option<T>>>;
+
 fn st(x: &str) -> String {
     x.to_owned()
 }
@@ -804,7 +807,7 @@ fn branches() {
     let mut body = Object::new();
     body.insert("branches", Value::Array(remote_branches_json(&sent)));
     transport.set(200, &to_json(&Value::Object(body), JsonFormat::Compact));
-    let got: Arc<Mutex<Option<(Vec<RemoteBranch>, RemoteError)>>> = Arc::new(Mutex::new(None));
+    let got: Shared<(Vec<RemoteBranch>, RemoteError)> = Arc::new(Mutex::new(None));
     let base = Url::new("https://pi.example.ts.net:8790");
     let sink = Arc::clone(&got);
     fetch_remote_branches(
