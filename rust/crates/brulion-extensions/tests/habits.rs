@@ -18,6 +18,9 @@
 //!   when not understood or taken), `tick`, the interface languages, the empty state;
 //! * a notebook of 2000 daily notes × 8 habits drawn within the time limit.
 
+// The rows of the tables are `Vec`s: their element types come from the annotation.
+#![allow(clippy::useless_vec)]
+
 mod common;
 
 use std::cell::Cell;
@@ -832,7 +835,7 @@ fn scheduled() {
             "- Medytacja\n  habit:: {}\n  start:: {}\n",
             r.schedule, r.start
         );
-        let h = open_with(&[("Nawyki.md", &page)], &o);
+        let h = open_with(&[("Nawyki.md", page.as_str())], &o);
         let s = h.schedule(r.schedule);
         check_sched(&s, &r.expected, r.name);
         let day_after = plus_days(r.day, 1).to_string();
@@ -869,7 +872,7 @@ fn names() {
     ];
     for (row, input, name) in rows {
         let page = format!("- {input}\n  habit:: codziennie\n");
-        let h = open(&[("Nawyki.md", &page)]);
+        let h = open(&[("Nawyki.md", page.as_str())]);
         let habits = h.list7("").get("habits").to_list();
         if name.is_empty() {
             assert!(habits.is_empty(), "{row}");
@@ -1815,7 +1818,7 @@ fn edit_checks() {
     for (row, before, name, mark, after, created) in rows {
         let clean = simplified(name);
         let definition = format!("- {clean}\n  habit:: codziennie\n");
-        let h = open(&[("Nawyki.md", &definition), (path, before)]);
+        let h = open(&[("Nawyki.md", definition.as_str()), (path, before)]);
         let r = h.act(&params([
             ("name", vtext(name)),
             ("page", Variant::Bool(false)),

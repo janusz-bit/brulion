@@ -4,6 +4,9 @@
 //! with progression, today's view and its actions, a stale line, the catalog, English notes,
 //! hostile lines, two years of workouts.
 
+// The rows of the tables are `Vec`s: their element types come from the annotation.
+#![allow(clippy::useless_vec)]
+
 mod common;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -1360,7 +1363,7 @@ fn volume_of_no_workouts() {
 #[test]
 fn weigh_ins() {
     // (name, line, weight, unit ("": no weigh-in), fat (-1: none), notes)
-    let mut rows: Vec<(&str, String, f64, &str, f64, String)> = vec![
+    let rows: Vec<(&str, String, f64, &str, f64, String)> = vec![
         (
             "plain",
             "- 82,5 kg #waga".into(),
@@ -1460,7 +1463,7 @@ fn weigh_ins() {
             "%".into(),
         ),
     ];
-    for (name, line, weight, unit, fat, notes) in rows.drain(..) {
+    for (name, line, weight, unit, fat, notes) in rows {
         let text = format!("{line}\n");
         let nb = open_pl(&[("journals/2026-11-02.md", text.as_str())]);
         let clock = Instant::now();
