@@ -15,13 +15,22 @@ fn diag_g() {
             r#"
             brulion.command("x", function()
               local env = getfenv(1)
+              zzz = 5
+              local g = _G
               return {
-                eq = tostring(_G == env), rawG = tostring(rawget(env, "_G") == env),
-                tG = type(_G), mt = tostring(getmetatable(_G)), envmt = tostring(getmetatable(env)),
-                g2 = tostring(env._G == env), fe = tostring(getfenv(0) == env),
-                hasbrulion = tostring(rawget(_G, "brulion") ~= nil),
-                hasgetfenv = tostring(rawget(_G, "getfenv") ~= nil),
-                gname = tostring(_G), ename = tostring(env),
+                zzz_env = tostring(rawget(env, "zzz")),
+                zzz_G = tostring(rawget(g, "zzz")),
+                eq = tostring(g == env),
+                raw_g = tostring(rawget(env, "_G") == env),
+                nested = tostring((function() return _G == env end)()),
+                nested_get = tostring((function() return rawget(env, "_G") == env end)()),
+                pcall_src = tostring(debug.info(pcall, "s")),
+                xpcall_src = tostring(debug.info(xpcall, "s")),
+                find_src = tostring(debug.info(string.find, "s")),
+                g_pcall_src = tostring(rawget(g, "pcall") and debug.info(rawget(g, "pcall"), "s")),
+                env_pcall = tostring(rawget(env, "pcall")),
+                same_pcall = tostring(pcall == rawget(g, "pcall")),
+                resume_src = tostring(debug.info(coroutine.resume, "s")),
               }
             end)
         "#,
@@ -42,8 +51,8 @@ fn diag_memory() {
             r#"
             brulion.command("x", function()
               local ok, e = pcall(function() local s = 'x' while true do s = s .. s end end)
-              return { ok = tostring(ok), t = type(e), e = tostring(e), eq = tostring(e == "not enough memory"),
-                       pc = tostring(pcall) }
+              return { ok = tostring(ok), e = tostring(e), eq = tostring(e == "not enough memory"),
+                       src = tostring(debug.info(pcall, "s")) }
             end)
         "#,
             true,
