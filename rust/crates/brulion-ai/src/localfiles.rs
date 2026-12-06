@@ -31,6 +31,7 @@ use std::collections::VecDeque;
 use std::fs::{File, OpenOptions};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 use std::sync::Arc;
 
 use brulion_host::Clock;
@@ -95,7 +96,7 @@ pub type FreeSpace = Box<dyn Fn(&Path) -> Option<i64>>;
 pub struct LocalModelFiles {
     folder: String,
     spare_bytes: i64,
-    transport: Arc<dyn FileTransport>,
+    transport: Rc<dyn FileTransport>,
     clock: Arc<dyn Clock + Send + Sync>,
     free_space: Option<FreeSpace>,
     /// The model being downloaded.
@@ -132,7 +133,7 @@ impl std::fmt::Debug for LocalModelFiles {
 impl LocalModelFiles {
     pub fn new(
         folder: &str,
-        transport: Arc<dyn FileTransport>,
+        transport: Rc<dyn FileTransport>,
         clock: Arc<dyn Clock + Send + Sync>,
     ) -> Self {
         Self {
