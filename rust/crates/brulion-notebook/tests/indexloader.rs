@@ -249,7 +249,7 @@ fn changes_during_load() {
             let mut fresh_fixture = Fixture::open(&[]);
             // The disk as it is now, in a vault of its own.
             for file in f.vault.files() {
-                if let Some(bytes) = f.fs.file(&f.abs(&file.path)) {
+                if let Some(bytes) = f.fs.file(&f.vault.absolute_path(&file.path)) {
                     fresh_fixture.write_behind(&file.path, &bytes);
                 }
             }
@@ -366,11 +366,12 @@ fn back_pressure_with_tiny_steps() {
             loader.start(&mut f.vault, &mut index, &files);
             let start = Instant::now();
             loop {
+                // (Before the step: a waker that fires during it is not lost.)
+                wake.store(false, Ordering::SeqCst);
                 match loader.step(&mut f.vault, &mut index, &mut || true) {
                     LoaderStep::Done => break,
                     LoaderStep::Waiting => {
                         // As the app: nothing until the waker (no polling).
-                        wake.store(false, Ordering::SeqCst);
                         while !wake.load(Ordering::SeqCst)
                             && start.elapsed() < Duration::from_secs(30)
                         {

@@ -708,7 +708,8 @@ fn to_json_round_trip() {
 #[test]
 fn split_open_arguments_rows() {
     // (name, arguments, options, files)
-    let rows: Vec<(&str, Vec<&str>, Vec<&str>, Vec<&str>)> = vec![
+    type Strs<'a> = Vec<&'a str>;
+    let rows: Vec<(&str, Strs, Strs, Strs)> = vec![
         ("program only", vec!["brulion"], vec!["brulion"], vec![]),
         (
             "open without files",
@@ -756,7 +757,8 @@ const UP: &str = "/tmp/brulion-share-test";
 fn opened_files_share_rows() {
     // "<wd>" is the working directory, "<up>" its parent. Paths are "" for an entry without one.
     // (name, arguments, paths, names, errors)
-    let rows: Vec<(&str, Vec<&str>, Vec<&str>, Vec<&str>, Vec<&str>)> = vec![
+    type Strs<'a> = Vec<&'a str>;
+    let rows: Vec<(&str, Strs, Strs, Strs, Strs)> = vec![
         (
             "relative",
             vec!["Lista zakupów.md"],
