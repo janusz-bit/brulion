@@ -639,6 +639,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "brulion-semantic"
+version = "0.36.8"
+dependencies = [
+ "brulion-ai",
+ "brulion-markdown",
+ "brulion-qtjson",
+ "brulion-qurl",
+ "brulion-text",
+ "brulion-util",
+ "proptest",
+ "regex",
+]
+
+[[package]]
 name = "brulion-spell"
 version = "0.36.8"
 dependencies = [
