@@ -85,6 +85,7 @@ pub mod clipboardhtml;
 pub mod csv;
 pub mod csvimport;
 pub mod exporter;
+pub mod exportpandoc;
 pub mod exportutil;
 pub mod files;
 pub mod htmldom;

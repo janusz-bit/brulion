@@ -4,19 +4,21 @@
 #include <QtGlobal>
 
 [[maybe_unused]] static const char *const rustTexts[] = {
-    //: rust/crates/brulion-io/src/htmlrender.rs:260
+    //: rust/crates/brulion-io/src/exportpandoc.rs:382
+    QT_TRANSLATE_NOOP("IoMessages", "Pandoc Markdown (ZIP)"),
+    //: rust/crates/brulion-io/src/htmlrender.rs:256
     QT_TRANSLATE_NOOP("IoMessages", "Diagram"),
-    //: rust/crates/brulion-io/src/htmlrender.rs:261
+    //: rust/crates/brulion-io/src/htmlrender.rs:257
     QT_TRANSLATE_NOOP("IoMessages", "Diagram source"),
     //: rust/crates/brulion-io/src/htmlrender.rs:1082
     QT_TRANSLATE_NOOP("IoMessages", "Chart data and source"),
     //: rust/crates/brulion-io/src/ical.rs:223
     QT_TRANSLATE_NOOP("IoMessages", "The calendar contains malformed lines; they were ignored."),
-    //: rust/crates/brulion-io/src/importer.rs:307
+    //: rust/crates/brulion-io/src/importer.rs:310
     QT_TRANSLATE_NOOP("IoMessages", "“%1” appears twice in the input; the first copy was used."),
-    //: rust/crates/brulion-io/src/importer.rs:418
+    //: rust/crates/brulion-io/src/importer.rs:421
     QT_TRANSLATE_NOOP("IoMessages", "“%1” would be saved in a protected folder and was skipped."),
-    //: rust/crates/brulion-io/src/importer.rs:443
+    //: rust/crates/brulion-io/src/importer.rs:446
     QT_TRANSLATE_NOOP("IoMessages", "“%1” already exists; it was saved as “%2”."),
     //: rust/crates/brulion-io/src/pandocrender.rs:260
     QT_TRANSLATE_NOOP("IoMessages", "highest"),
@@ -30,25 +32,25 @@
     QT_TRANSLATE_NOOP("IoMessages", "lowest"),
     //: rust/crates/brulion-io/src/pandocrender.rs:281
     QT_TRANSLATE_NOOP("IoMessages", "due: %1"),
-    //: rust/crates/brulion-io/src/pandocrender.rs:282
-    QT_TRANSLATE_NOOP("IoMessages", "scheduled: %1"),
     //: rust/crates/brulion-io/src/pandocrender.rs:283
-    QT_TRANSLATE_NOOP("IoMessages", "starts: %1"),
-    //: rust/crates/brulion-io/src/pandocrender.rs:284
-    QT_TRANSLATE_NOOP("IoMessages", "done: %1"),
+    QT_TRANSLATE_NOOP("IoMessages", "scheduled: %1"),
     //: rust/crates/brulion-io/src/pandocrender.rs:285
+    QT_TRANSLATE_NOOP("IoMessages", "starts: %1"),
+    //: rust/crates/brulion-io/src/pandocrender.rs:286
+    QT_TRANSLATE_NOOP("IoMessages", "done: %1"),
+    //: rust/crates/brulion-io/src/pandocrender.rs:288
     QT_TRANSLATE_NOOP("IoMessages", "cancelled: %1"),
-    //: rust/crates/brulion-io/src/pandocrender.rs:300
+    //: rust/crates/brulion-io/src/pandocrender.rs:304
     QT_TRANSLATE_NOOP("IoMessages", "repeats: %1"),
-    //: rust/crates/brulion-io/src/pandocrender.rs:308
+    //: rust/crates/brulion-io/src/pandocrender.rs:312
     QT_TRANSLATE_NOOP("IoMessages", "priority: %1"),
-    //: rust/crates/brulion-io/src/pandocrender.rs:314
+    //: rust/crates/brulion-io/src/pandocrender.rs:318
     QT_TRANSLATE_NOOP("IoMessages", "alarm: %1"),
-    //: rust/crates/brulion-io/src/pandocrender.rs:316
+    //: rust/crates/brulion-io/src/pandocrender.rs:320
     QT_TRANSLATE_NOOP("IoMessages", "reminder: %1"),
-    //: rust/crates/brulion-io/src/pandocrender.rs:872
+    //: rust/crates/brulion-io/src/pandocrender.rs:885
     QT_TRANSLATE_NOOP("IoMessages", "in progress"),
-    //: rust/crates/brulion-io/src/pandocrender.rs:876
+    //: rust/crates/brulion-io/src/pandocrender.rs:891
     QT_TRANSLATE_NOOP("IoMessages", "deferred"),
     //: rust/crates/brulion-io/src/tar.rs:169
     QT_TRANSLATE_NOOP("IoMessages", "The tar archive could not be read."),
