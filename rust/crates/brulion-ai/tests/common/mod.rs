@@ -44,3 +44,4 @@ pub fn write(path: &Path, bytes: &[u8]) {
 pub mod fakes;
 pub mod file_server;
 pub mod gguf_writer;
+pub mod local_helpers;
