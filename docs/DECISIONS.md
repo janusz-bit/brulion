@@ -21,6 +21,8 @@ project, add a line here in the same commit.
 
 ## Chosen
 
+* **2026-12-06 — The move to Rust is the only "Now".** AI, Atrament, the new look and every
+  other item wait in TODO.md's Later until the user asks for them.
 * **2026-12-04 — The whole project moves to Rust**, incrementally, its interface ending on
   atrament-rs (docs/RUST.md). Asked before on 2026-11-05 and 2026-11-19. Runs together with the UX
   loop against Obsidian and T3 Code (docs/UX-BENCHMARK.md).
