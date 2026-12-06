@@ -385,6 +385,69 @@ headers stay as they are, no second code generator in four build targets), with 
 members generated from the header by a script if their number makes it worth it. To be settled
 by the trial the phase's start calls for — this area is ready for it (its facade is the next step).
 
+#### The planning area's logic (`brulion-app-planning`) — the second area
+
+Ported before the bridge (2026-12-06), the C++ still the source of truth:
+`rust/crates/brulion-app-planning`, `#![forbid(unsafe_code)]`, no Qt, no I/O, no clock of its own,
+the editor's shape.
+
+* **What moved** (from `src/app/planning`, 13 of its 19 `.cpp` files): `planningutil` (`util`:
+  plain text and rich text of a task, the renderer's palette, `taskLine` / `reminderLine` /
+  `appendBlock`, quick add, query values, names' collation), `eventsource.h` (`EventSource`,
+  `ExternalEvent`), `CalendarModel` (`calendar`: months, weeks, the agenda, entries per day with
+  the merged reminders, overdue, marks, row heights, the grids' lists, the caches), `TaskListModel`
+  (`tasks`: sections, the filters as a query, sorting by the page titles' collation, subtasks and
+  folds, dependencies and time, choices, the time summary, incremental rows), `PlanningActions`
+  (`actions`: toggles, statuses, clocks, dependencies, undo, token edits, dates, deletes,
+  reminders, snoozing, the link menu), and the graph (`graph`): `ForceLayout` (the numbers of the
+  C++: d3's LCG, the seeded start, Barnes–Hut), `GraphSimulation` (the worker as a state machine:
+  commands, pacing, fast cooling, frames), `graphgeometry` (the meshes of the scene-graph renderer,
+  the label rule), `graphframe` (camera, frame, hit test, labels), `GraphModel` (kinds, toggles,
+  the local graph read from the focus's neighbourhood, the cap, positions carried over, dragging).
+  What stays C++ until Phase 9: `GraphItem` (input, painting with the scene graph and with
+  `QPainter`: `graphitem.cpp`), `GraphSceneNode` (`graphscene.cpp`: the scene-graph nodes that hold
+  the meshes), `planningqml.h` and the `PlanningContext` singleton, and the QObject shells of every
+  class above.
+* **`PlanningHost`** (`host.rs`): the open vault's index (`with_index`: a closure over
+  `Option<&VaultIndex>` — the models read the **ported** `brulion-index` directly, never through
+  copies), the clock (`now`, `today`, `monotonic_ns`), what the shell computes for the views
+  (`macro_view` / `renders_macros`, `has_app_icon`, `templates_folder`, `tasks_label`).
+  `PlanningActions` also takes the editor's `EditorHost` (files, links, navigation, the history
+  setting). `FakePlanningHost` is `planningtest.h`'s `makeIndex` in memory with a clock the test
+  moves.
+* **Events instead of signals.** Each model collects `CalendarEvent` / `TaskListEvent` /
+  `GraphEvent` / `ActionsEvent` (the property signals one variant each, `Model(ModelEvent<Role>)`
+  for the rows' `rowsInserted` / `Removed` / `Moved` / `dataChanged` with their roles) and the
+  owner takes them with `take_events()`. Timers are state the host drives
+  (`refresh_timer_active()` / `fire_refresh_timer()`, `midnight_timer_ms()` / `fire_midnight()`,
+  `run_timer_interval_ms()` / `fire_run_timer()`); `class_begin()` / `component_complete()` are
+  `QQmlParserStatus`'s. `index_changed()` is `VaultIndex::changed`, `vault_index_changed()` a new
+  index. An entry (`QVariantMap`) is a struct with a field per key; a row's roles are the fields of
+  `CalendarRow` / `TaskListRow`.
+* **Differences** (each pinned by a test or named in the module): no queue between the owner and a
+  worker thread — a `SimCommand` applies at once; the simulation's clock is the host's; the
+  QML palette is a map of colour texts; "not shown" is `None` where the C++ gives -1; the plural
+  "%n tasks" is the host's `tasks_label`; the model's own midnight delay counts wall-clock time;
+  the random sequences of the tests are the tests' (the C++ uses `QRandomGenerator`).
+* **Tests.** The C++'s 33 `tst_planning_calendar`, 24 `tst_planning_tasks`, 2 `tst_planning_macros`
+  and 25 `tst_planning_actions` test functions, every row (the calendar's DST days are the civil
+  dates' arithmetic: a month grid of 42 consecutive days on both change days); of
+  `tst_planning_graph` the ForceLayout's 7 and GraphModel's 10 functions, the simulation's runs
+  against manual steps, pause and resume, dragging and rebuilds during a run, reduced motion, the
+  geometry's discs, rings, segments, lines, chunks and label placement and the frame's camera and
+  hit test; plus pinned numbers of the layout (the LCG, the hash and the start positions computed
+  independently) and property tests (the layout never gives NaN, stays bounded and repeats bit
+  for bit for a seed; zooming keeps the point under the pointer; every mesh is finite and its
+  indices in range). Not ported: `tst_planning_graph_sg` and, of `tst_planning_graph`, what tests
+  `GraphItem` (`softwareCanvasIsPaintedAllOver`, `movingRepaintInterval`,
+  `slowFramesLeaveOutLabelsWhileMoving`, `labelsElideLongTitles`, `painterLabelsUseTheSharedRule`,
+  `meshOfTheGraph`, `selectionFollowsRebuilds`, `paintsNodesEdgesAndLabels`,
+  `bigGraphPerformance`), what needs a thread or the wall clock (`framesCoalesceWhenTheGuiIsBusy`,
+  `destroyWhileRunning`, `frameIntervalReachesTheRunningLayout`, `pacingUnfoldsSmallGraphs`,
+  `reducedMotionSettlesThroughRebuilds`), `tst_planning_qml`'s smoke run, and the shell parts of
+  `deleteTask` (a `PlanningActions` without a host) and `changeNamingManyNotesStaysCheap` (its
+  timing). Differential tests against the C++ (R6) are not made yet.
+
 ### Phase 8 — `atrament-rs`, the framework
 
 Atrament's Qt-free parts become crates (`atrament-base`, `-layout`, `-text`, `-scene`, `-raster`,
