@@ -34,9 +34,10 @@
 //!   UTC (the C++ reads it in the system's zone).
 //! * The log lines (`qCDebug`, `qCInfo`, `qCWarning` of the sync and net categories) are not
 //!   written.
-//! * `ForgejoClient` and `GitLabClient` are constructors of a [`RestHost`] (the C++ subclasses).
+//! * [`ForgejoClient::create`] and [`GitLabClient::create`] make a [`RestHost`] (the C++ subclasses).
 //! * [`RepoSync::refresh_proposal`]'s callback takes the error and the proposal.
-//! * Sizes and counts in reports are `i32`/`i64` as the C++'s ints and `qint64`s.
+//! * Sizes and counts in reports are `i32`/`i64` as the C++'s ints and `qint64`s; a pull's unchanged
+//!   folder is listed from the bookkeeping sorted by path (the C++: `QHash`'s order).
 #![forbid(unsafe_code)]
 
 pub mod address;

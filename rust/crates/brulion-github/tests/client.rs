@@ -460,3 +460,51 @@ fn github_pages() {
         "https://notatki.example.org/"
     );
 }
+
+#[test]
+fn rest_hosts_keep_the_servers_path_and_send_their_token() {
+    // (No C++ test: the requests of Forgejo's and GitLab's clients, as the servers see them.)
+    let lp = EventLoop::new();
+    let log: Rc<RefCell<Vec<HttpRequest>>> = Rc::new(RefCell::new(Vec::new()));
+    let seen = log.clone();
+    let net = Net::new(move |request| {
+        seen.borrow_mut().push(request.clone());
+        Some(ok("{}"))
+    });
+    lp.add_net(&net);
+    let base = brulion_qurl::Url::new("https://example.org/git");
+    let forgejo = ForgejoClient::create(net.clone() as Rc<dyn Http>, lp.post(), &base);
+    let gitlab = GitLabClient::create(net as Rc<dyn Http>, lp.post(), &base);
+    // Without a token none is sent.
+    let _ = wait_for(&lp, |done| forgejo.user(done));
+    forgejo.set_token(" forgejo-token ");
+    gitlab.set_token("gitlab-token");
+    let _ = wait_for(&lp, |done| forgejo.user(done));
+    let _ = wait_for(&lp, |done| {
+        forgejo.branch_names(&repo(), "x", done);
+    });
+    let _ = wait_for(&lp, |done| gitlab.user(done));
+    let _ = wait_for(&lp, |done| {
+        gitlab.commits(&repo(), "main", "Notatki/a.md", 500, done);
+    });
+    let log = log.borrow();
+    assert_eq!(log[0].url, "https://example.org/git/api/v1/user");
+    assert_eq!(header(&log[0], "Authorization"), None);
+    assert_eq!(header(&log[0], "Accept"), Some("application/json"));
+    assert_eq!(
+        header(&log[1], "Authorization"),
+        Some("token forgejo-token")
+    );
+    assert_eq!(
+        log[2].url,
+        "https://example.org/git/api/v1/repos/jan/notatki/branches?limit=100"
+    );
+    assert_eq!(log[3].url, "https://example.org/git/api/v4/user");
+    assert_eq!(header(&log[3], "PRIVATE-TOKEN"), Some("gitlab-token"));
+    assert_eq!(header(&log[3], "Authorization"), None);
+    assert_eq!(
+        log[4].url,
+        "https://example.org/git/api/v4/projects/jan%2Fnotatki/repository/commits?ref_name=main&path=Notatki%2Fa.md&per_page=100"
+    );
+    assert_eq!(log[0].timeout_ms, 60_000);
+}

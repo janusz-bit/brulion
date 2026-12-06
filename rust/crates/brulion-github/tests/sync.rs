@@ -1398,3 +1398,63 @@ fn other_host_calls() {
         assert!(!host.client.has_token(), "{kind}");
     }
 }
+
+/// `refresh_proposal`'s answer.
+fn refresh(nb: &Notebook) -> (GitHubError, Option<Proposal>) {
+    let out: Rc<RefCell<Option<(GitHubError, Option<Proposal>)>>> = Rc::new(RefCell::new(None));
+    let o = out.clone();
+    nb.sync.refresh_proposal(Box::new(move |error, proposal| {
+        *o.borrow_mut() = Some((error, proposal));
+    }));
+    assert!(nb.lp.run_until(|| out.borrow().is_some()));
+    out.borrow_mut().take().expect("an answer")
+}
+
+#[test]
+fn refresh_proposal_tells_the_state() {
+    // (No C++ test: what GitHub says of the pull request, asked on its own.)
+    let github = FakeGitHub::new();
+    make_repo(&github, &[("Plan.md", b"plan\n".to_vec())]);
+    let nb = Notebook::new(&github, "");
+    let (error, proposal) = refresh(&nb);
+    assert!(!error.is_error());
+    assert!(proposal.is_none());
+    assert!(!nb.pull().failed());
+    nb.write("Plan.md", b"plan B\n");
+    let report = nb.propose("Plan B", "");
+    assert!(
+        !report.failed(),
+        "{} {}",
+        report.error.message,
+        report.refused
+    );
+    let (_, open) = refresh(&nb);
+    assert_eq!(open.expect("a proposal").state, "open");
+    github.merge(1);
+    let (error, merged) = refresh(&nb);
+    assert!(!error.is_error());
+    assert_eq!(merged.expect("a proposal").state, "merged");
+    assert_eq!(nb.sync.proposal().expect("a proposal").state, "merged");
+    assert!(!nb.sync.busy());
+    nb.sync.forget_proposal();
+    assert!(nb.sync.proposal().is_none());
+}
+
+#[test]
+fn an_unlinked_notebook_refuses() {
+    let github = FakeGitHub::new();
+    make_repo(&github, &[("Plan.md", b"plan\n".to_vec())]);
+    let nb = Notebook::new(&github, "");
+    nb.sync.set_link(&RepoLink::default());
+    let report = nb.pull();
+    assert_eq!(report.refused, "not-linked");
+    assert!(report.failed());
+    assert_eq!(nb.commit("Nic", &[]).refused, "not-linked");
+    // The calls beside an operation answer at once.
+    let (error, commits) = nb.history("Plan.md", 30);
+    assert_eq!(error.code, ErrorCode::NotFound);
+    assert!(commits.is_empty());
+    let (error, _) = nb.version_at("Plan.md", &"a".repeat(40));
+    assert_eq!(error.code, ErrorCode::Validation);
+    assert_eq!(github.requests().len(), 0);
+}
