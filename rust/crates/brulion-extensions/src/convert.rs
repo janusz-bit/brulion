@@ -165,7 +165,7 @@ mod tests {
     fn tables_cross_both_ways() {
         let lua = Lua::new();
         let value: Value = lua
-            .load(r#"return { 1, "dwa", { x = 3, [2] = "b" }, ś = true }"#)
+            .load(r#"return { 1, "dwa", { x = 3, [2] = "b" }, ["ś"] = true }"#)
             .eval()
             .unwrap();
         // a mixed table is a map with the keys as texts

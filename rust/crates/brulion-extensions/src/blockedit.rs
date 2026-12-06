@@ -719,7 +719,8 @@ mod tests {
             insert_block_lines("- a\n", 0, 0, " \n", Placement::After, ""),
             None
         );
-        assert_eq!(remove_block_lines("a\nb\nc", 1, 2).as_deref(), Some("a\n"));
+        // the note ended without a line break: it still does
+        assert_eq!(remove_block_lines("a\nb\nc", 1, 2).as_deref(), Some("a"));
         assert_eq!(
             remove_block_lines("a\nb\nc\n", 0, 1).as_deref(),
             Some("c\n")
