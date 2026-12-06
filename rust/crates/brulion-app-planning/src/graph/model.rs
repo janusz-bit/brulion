@@ -118,6 +118,7 @@ pub struct NodeInfo {
 
 /// What the model tells its owner (the C++'s signals).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[allow(clippy::enum_variant_names)]
 pub enum GraphEvent {
     VaultIndexChanged,
     SettingsChanged,

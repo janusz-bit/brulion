@@ -419,7 +419,7 @@ proptest! {
         let screen = Point::new(sx, sy);
         let world = cam.to_world(screen, size);
         let zoomed = zoomed_at(&cam, new_zoom, world, screen, size, &fit);
-        prop_assert!(zoomed.zoom >= fit.min_zoom && zoomed.zoom <= fit.max_zoom);
+        prop_assert!((fit.min_zoom..=fit.max_zoom).contains(&zoomed.zoom));
         let back = zoomed.to_screen(world.x, world.y, size);
         prop_assert!((back.x - sx).abs() < 1e-6 && (back.y - sy).abs() < 1e-6);
         prop_assert!(wheel_factor(120) > 1.0 && wheel_factor(-120) < 1.0);

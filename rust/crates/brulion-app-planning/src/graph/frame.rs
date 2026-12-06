@@ -159,7 +159,7 @@ pub fn disc_radius(node: &Node, zoom: f64) -> f64 {
 /// An edge's width at `zoom`: never thinner than 1 px (the links stay visible zoomed out), at most
 /// 2.
 pub fn edge_width_at(zoom: f64) -> f64 {
-    (zoom * 1.1).max(1.0).min(2.0)
+    (zoom * 1.1).clamp(1.0, 2.0)
 }
 
 /// The highlight among the first `n` nodes: the hovered, else the selected node, with its
