@@ -61,8 +61,9 @@ impl FakePlanningHost {
         };
         index.begin_batch(Links::Now);
         f(index);
-        index.end_batch(Links::Now);
-        index.take_changed()
+        // (`end_batch` hands the coalesced notification over when it ends the outermost batch.)
+        let ended = index.end_batch(Links::Now);
+        index.take_changed() || ended
     }
 
     /// Sets the host's clock.

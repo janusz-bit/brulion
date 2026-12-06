@@ -79,13 +79,16 @@ pub fn palette_from_map(map: &HashMap<String, String>) -> Palette {
     p
 }
 
+/// Whether an app icon of that name is in the build.
+pub type AppIconCheck<'a> = Rc<dyn Fn(&str) -> bool + 'a>;
+
 /// What `render_inline` takes besides the text.
 #[derive(Clone, Default)]
 pub struct InlineOptions<'a> {
     /// What a macro of an extension shows (`RenderContext::macro_view`); `None`: as written.
     pub macro_view: Option<MacroCallback<'a>>,
     /// Whether an app icon of that name is in the build (`None`: every one is).
-    pub has_app_icon: Option<Rc<dyn Fn(&str) -> bool + 'a>>,
+    pub has_app_icon: Option<AppIconCheck<'a>>,
 }
 
 impl std::fmt::Debug for InlineOptions<'_> {
