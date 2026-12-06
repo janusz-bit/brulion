@@ -20,6 +20,9 @@ use brulion_io::importutil::{
 use brulion_io::{FileEntry, InputFile, ZipReadOptions, ZipWriteOptions, bytes_of, write_zip};
 use common::*;
 
+/// (name, the existing note, the imported text, the expected note)
+type ByteRow = (&'static str, &'static [u8], &'static [u8], &'static [u8]);
+
 /// An importer returning a fixed result (for the path rules of `run_import`).
 struct FixedImporter {
     files: Vec<ImportedFile>,
@@ -269,7 +272,7 @@ fn prepare_limits_unpacked_total() {
 
 #[test]
 fn append_imported_rows() {
-    let rows: Vec<(&str, &[u8], &[u8], &[u8])> = vec![
+    let rows: Vec<ByteRow> = vec![
         (
             "crlf, frontmatter dropped",
             b"# Dziennik\r\n\r\n- rano\r\n",
