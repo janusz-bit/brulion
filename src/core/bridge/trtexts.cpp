@@ -24,6 +24,24 @@
     QT_TRANSLATE_NOOP("IoMessages", "Chart data and source"),
     //: rust/crates/brulion-io/src/ical.rs:223
     QT_TRANSLATE_NOOP("IoMessages", "The calendar contains malformed lines; they were ignored."),
+    //: rust/crates/brulion-io/src/import_applenotes.rs:296
+    QT_TRANSLATE_NOOP("IoMessages", "No NoteStore.sqlite was found: choose the group.com.apple.notes folder copied from the Mac."),
+    //: rust/crates/brulion-io/src/import_applenotes.rs:409
+    QT_TRANSLATE_NOOP("IoMessages", "NoteStore.sqlite cannot be read: %1"),
+    //: rust/crates/brulion-io/src/import_applenotes.rs:422
+    QT_TRANSLATE_NOOP("IoMessages", "This NoteStore.sqlite has no notes Brulion can read (it may come from a macOS version before 10.11)."),
+    //: rust/crates/brulion-io/src/import_applenotes.rs:536
+    QT_TRANSLATE_NOOP("IoMessages", "NoteStore.sqlite is damaged; the notes Brulion could read were imported."),
+    //: rust/crates/brulion-io/src/import_applenotes.rs:588
+    QT_TRANSLATE_NOOP("IoMessages", "Untitled note"),
+    //: rust/crates/brulion-io/src/import_applenotes.rs:638
+    QT_TRANSLATE_NOOP("IoMessages", "No notes were found in NoteStore.sqlite."),
+    //: rust/crates/brulion-io/src/import_applenotes.rs:1090
+    QT_TRANSLATE_NOOP("IoMessages", "Drawing"),
+    //: rust/crates/brulion-io/src/import_applenotes.rs:1132
+    QT_TRANSLATE_NOOP("IoMessages", "Scan page"),
+    //: rust/crates/brulion-io/src/import_applenotes.rs:1212
+    QT_TRANSLATE_NOOP("IoMessages", "Scan"),
     //: rust/crates/brulion-io/src/import_csv.rs:116
     QT_TRANSLATE_NOOP("IoMessages", "No CSV file with rows was found."),
     //: rust/crates/brulion-io/src/import_csv.rs:414
@@ -68,6 +86,18 @@
     QT_TRANSLATE_NOOP("IoMessages", "Some attachments could not be read and were left out."),
     //: rust/crates/brulion-io/src/import_mstodo.rs:502
     QT_TRANSLATE_NOOP("IoMessages", "Some dates could not be read and were left out."),
+    //: rust/crates/brulion-io/src/import_onenote.rs:132
+    QT_TRANSLATE_NOOP("IoMessages", "Section"),
+    //: rust/crates/brulion-io/src/import_onenote.rs:170
+    QT_TRANSLATE_NOOP("IoMessages", "Section group"),
+    //: rust/crates/brulion-io/src/import_onenote.rs:188
+    QT_TRANSLATE_NOOP("IoMessages", "Untitled page"),
+    //: rust/crates/brulion-io/src/import_onenote.rs:497
+    QT_TRANSLATE_NOOP("IoMessages", "Notebook"),
+    //: rust/crates/brulion-io/src/import_onenote.rs:580
+    QT_TRANSLATE_NOOP("IoMessages", "“%1” is not a OneNote download and was skipped."),
+    //: rust/crates/brulion-io/src/import_onenote.rs:597
+    QT_TRANSLATE_NOOP("IoMessages", "No OneNote download was found: sign in to Microsoft to download the notebooks."),
     //: rust/crates/brulion-io/src/import_simplenote.rs:83
     QT_TRANSLATE_NOOP("IoMessages", "“%1” is not a Simplenote export and was skipped."),
     //: rust/crates/brulion-io/src/import_simplenote.rs:97
@@ -122,6 +152,12 @@
     QT_TRANSLATE_NOOP("IoMessages", "in progress"),
     //: rust/crates/brulion-io/src/pandocrender.rs:892
     QT_TRANSLATE_NOOP("IoMessages", "deferred"),
+    //: rust/crates/brulion-io/src/sqlitereader.rs:331
+    QT_TRANSLATE_NOOP("IoMessages", "The file is no SQLite database."),
+    //: rust/crates/brulion-io/src/sqlitereader.rs:343
+    QT_TRANSLATE_NOOP("IoMessages", "The database is damaged (page size)."),
+    //: rust/crates/brulion-io/src/sqlitereader.rs:563
+    QT_TRANSLATE_NOOP("IoMessages", "The database is damaged (schema)."),
     //: rust/crates/brulion-io/src/tar.rs:169
     QT_TRANSLATE_NOOP("IoMessages", "The tar archive could not be read."),
     //: rust/crates/brulion-io/src/tar.rs:253

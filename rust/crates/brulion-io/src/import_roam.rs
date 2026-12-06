@@ -58,12 +58,12 @@ fn block_id(uid: &str) -> String {
 fn replace_in_line(
     line: &str,
     re: &Regex,
-    f: &dyn Fn(&fancy_regex::Captures, &str) -> String,
+    f: &dyn Fn(&fancy_regex::Captures<'_, str>, &str) -> String,
 ) -> String {
     let masked = mask_inline_code(line);
     let mut out = String::new();
     let mut last = 0;
-    for m in re.captures_iter(&masked).flatten() {
+    for m in re.captures_iter(masked.as_str()).flatten() {
         let whole = m.get(0).expect("group 0");
         out.push_str(&line[last..whole.start()]);
         out.push_str(&f(&m, line));
@@ -76,7 +76,7 @@ fn replace_in_line(
     out
 }
 
-fn group<'a>(m: &fancy_regex::Captures, line: &'a str, n: usize) -> &'a str {
+fn group<'a>(m: &fancy_regex::Captures<'_, str>, line: &'a str, n: usize) -> &'a str {
     m.get(n).map_or("", |g| &line[g.start()..g.end()])
 }
 
@@ -149,7 +149,8 @@ fn collect_refs(blocks: &[Json], refs: &mut HashSet<String>, depth: usize) {
         return;
     }
     for b in blocks {
-        for m in REF.captures_iter(&b.get("string").to_qstring()).flatten() {
+        let text = b.get("string").to_qstring();
+        for m in REF.captures_iter(text.as_str()).flatten() {
             refs.insert(m[1].to_owned());
         }
         collect_refs(b.get("children").items(), refs, depth + 1);

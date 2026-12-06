@@ -3,6 +3,7 @@
 //! joplin, simplenote, roam, trilium, bear, airtable, markdown, html, csv, ics. The C++ keeps them
 //! as a process-wide list; here the registry is a value.
 
+use crate::import_applenotes::make_applenotes_importer;
 use crate::import_csv::{make_airtable_importer, make_csv_importer};
 use crate::import_evernote::make_evernote_importer;
 use crate::import_html::make_html_importer;
@@ -12,6 +13,7 @@ use crate::import_keep::make_keep_importer;
 use crate::import_logseq::make_logseq_importer;
 use crate::import_mstodo::make_mstodo_importer;
 use crate::import_notion::make_notion_importer;
+use crate::import_onenote::make_onenote_importer;
 use crate::import_roam::make_roam_importer;
 use crate::import_simplenote::make_simplenote_importer;
 use crate::import_todoist::make_todoist_importer;
@@ -26,6 +28,8 @@ pub fn builtin_registry() -> Registry {
         make_notion_importer(),
         make_evernote_importer(),
         make_keep_importer(),
+        make_onenote_importer(),
+        make_applenotes_importer(),
         make_mstodo_importer(),
         make_todoist_importer(),
         make_joplin_importer(),
