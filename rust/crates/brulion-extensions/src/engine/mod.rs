@@ -427,7 +427,6 @@ pub(crate) struct Waiting {
 }
 
 pub(crate) struct Running {
-    pub thread: Thread,
     pub extension: String,
     /// Its id when it waited before, else 0.
     pub call: i64,
@@ -1237,7 +1236,6 @@ impl Shared {
         {
             let mut st = self.st.borrow_mut();
             st.running = Some(Running {
-                thread: thread.clone(),
                 extension: extension.to_string(),
                 call: 0,
             });
@@ -1277,7 +1275,6 @@ impl Shared {
         {
             let mut st = self.st.borrow_mut();
             st.running = Some(Running {
-                thread: w.thread.clone(),
                 extension: w.extension.clone(),
                 call,
             });
