@@ -1,60 +1,86 @@
+// Is a newer Brulion released? (appupdate.h): a facade over brulion-appupdate (Rust, docs/RUST.md;
+// the bridge is rust/crates/brulion-bridge/src/appupdate.rs). The versions and GitHub's answer are
+// Rust's; UpdateChecker keeps the QNetworkAccessManager and asks Rust's state machine what to send,
+// when to abort a reply and what the reply means. tst_appupdate_differential keeps a frozen copy of
+// the C++ this replaced and checks both against it.
 #include "appupdate.h"
 
-#include <QJsonDocument>
-#include <QJsonObject>
+#include "bridge/qstring.h"
+#include "brulion-bridge/appupdate.rs.h"
+
 #include <QNetworkAccessManager>
 #include <QNetworkReply>
 #include <QNetworkRequest>
-#include <QRegularExpression>
-#include <QVersionNumber>
 
 using namespace Qt::StringLiterals;
 
 namespace brulion::appupdate {
 
+namespace {
+
+namespace rsa = rs::appupdate;
+
+/// Rust counts sizes unsigned; a negative one (never a real size) is none.
+quint64 unsignedOf(qint64 bytes)
+{
+    return quint64(qMax<qint64>(bytes, 0));
+}
+
+} // namespace
+
 QUrl latestReleaseApiUrl()
 {
-    return QUrl(u"https://api.github.com/repos/janusz-bit/brulion/releases/latest"_s);
+    return QUrl(bridge::toQString(rsa::latest_release_api_url()));
 }
 
 QUrl releasePageUrl(const QString &version)
 {
-    return QUrl(u"https://github.com/janusz-bit/brulion/releases/tag/v"_s + version);
+    const bridge::Utf8 utf8(version);
+    return QUrl(bridge::toQString(rsa::release_page_url(utf8.str())));
 }
 
 QString normalizedVersion(const QString &text)
 {
-    // At most 9 digits: every part fits an int.
-    static const QRegularExpression plain(uR"(\Av?(\d{1,9}\.\d{1,9}\.\d{1,9})\z)"_s);
-    const QRegularExpressionMatch match = plain.match(text);
-    return match.hasMatch() ? QVersionNumber::fromString(match.captured(1)).toString() : QString();
+    const bridge::Utf8 utf8(text);
+    return bridge::toQString(rsa::normalized_version(utf8.str()));
 }
 
 bool isNewerVersion(const QString &candidate, const QString &current)
 {
-    const QString newer = normalizedVersion(candidate);
-    const QString base = normalizedVersion(current);
-    return !newer.isEmpty() && !base.isEmpty() && QVersionNumber::fromString(newer) > QVersionNumber::fromString(base);
+    const bridge::Utf8 newer(candidate);
+    const bridge::Utf8 base(current);
+    return rsa::is_newer_version(newer.str(), base.str());
 }
 
 QString versionFromRelease(const QByteArray &json)
 {
-    const QJsonDocument document = QJsonDocument::fromJson(json);
-    if (!document.isObject())
-        return {};
-    const QJsonObject release = document.object();
-    if (release.value("draft"_L1).toBool() || release.value("prerelease"_L1).toBool())
-        return {};
-    return normalizedVersion(release.value("tag_name"_L1).toString());
+    return bridge::toQString(rsa::version_from_release(bridge::toSlice(json)));
 }
 
-UpdateChecker::UpdateChecker(const QUrl &apiUrl, QObject *parent) : QObject(parent), m_apiUrl(apiUrl) { }
+struct UpdateChecker::State {
+    explicit State(const QUrl &apiUrl)
+        : checker(rsa::checker_new(bridge::Utf8(apiUrl.toString(QUrl::FullyEncoded)).str()))
+    { }
+    rust::Box<rsa::Checker> checker;
+};
+
+UpdateChecker::UpdateChecker(const QUrl &apiUrl, QObject *parent)
+    : QObject(parent), m_apiUrl(apiUrl), m_state(std::make_unique<State>(apiUrl))
+{ }
 
 UpdateChecker::~UpdateChecker() = default;
+
+void UpdateChecker::setMaxBytes(qint64 bytes)
+{
+    m_state->checker->set_max_bytes(unsignedOf(bytes));
+}
 
 void UpdateChecker::check()
 {
     if (m_reply)
+        return;
+    const rsa::Check next = m_state->checker->check();
+    if (!next.send)
         return;
     if (!m_manager)
         m_manager = new QNetworkAccessManager(this);
@@ -62,16 +88,14 @@ void UpdateChecker::check()
     request.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::NoLessSafeRedirectPolicy);
     request.setAttribute(QNetworkRequest::CookieLoadControlAttribute, QNetworkRequest::Manual);
     request.setAttribute(QNetworkRequest::CookieSaveControlAttribute, QNetworkRequest::Manual);
-    // GitHub refuses requests without an agent.
-    request.setHeader(QNetworkRequest::UserAgentHeader, u"Brulion"_s);
-    request.setRawHeader("Accept", "application/vnd.github+json");
-    request.setRawHeader("Accept-Language", "*");
-    request.setTransferTimeout(TimeoutMs);
+    for (const rsa::Header &header : next.request.headers)
+        request.setRawHeader(bridge::toQString(header.name).toLatin1(), bridge::toQString(header.value).toLatin1());
+    request.setTransferTimeout(int(next.request.timeout_ms));
     m_tooLarge = false;
     QNetworkReply *reply = m_manager->get(request);
     m_reply = reply;
     const auto limit = [this, reply](qint64 bytes) {
-        if (bytes > m_maxBytes && !m_tooLarge) {
+        if (m_state->checker->exceeds_limit(unsignedOf(bytes)) && !m_tooLarge) {
             m_tooLarge = true;
             reply->abort();
         }
@@ -86,24 +110,16 @@ void UpdateChecker::finish(QNetworkReply *reply)
 {
     reply->deleteLater();
     m_reply = nullptr;
-    if (m_tooLarge) {
-        Q_EMIT failed(u"more than %1 bytes"_s.arg(m_maxBytes));
-        return;
-    }
     const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
-    if (status != 0 && status != 200) {
-        Q_EMIT failed(u"HTTP %1"_s.arg(status));
-        return;
-    }
-    if (reply->error() != QNetworkReply::NoError) {
-        Q_EMIT failed(reply->errorString());
-        return;
-    }
-    const QString version = versionFromRelease(reply->readAll());
-    if (version.isEmpty())
-        Q_EMIT failed(u"no version in the answer"_s);
+    const bool hasError = reply->error() != QNetworkReply::NoError;
+    const bridge::Utf8 error(hasError ? reply->errorString() : QString());
+    const QByteArray body = reply->readAll();
+    const rsa::Outcome outcome = m_state->checker->finish(quint16(qBound(0, status, 65535)), hasError, error.str(),
+                                                          bridge::toSlice(body), m_tooLarge);
+    if (outcome.ok)
+        Q_EMIT checked(bridge::toQString(outcome.text));
     else
-        Q_EMIT checked(version);
+        Q_EMIT failed(bridge::toQString(outcome.text));
 }
 
 } // namespace brulion::appupdate

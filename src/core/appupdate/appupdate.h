@@ -8,6 +8,10 @@
 // UpdateChecker asks for the latest release and tells nothing else about the device: no cookies,
 // no language, the app's name without its version. At most MaxBytes are read, a stall of TimeoutMs
 // fails.
+//
+// A facade over Rust (brulion-appupdate, docs/RUST.md): the versions, GitHub's answer and the
+// check's decisions — what to send, when a reply is too large, what a reply means — are Rust's;
+// UpdateChecker is the host (R7) that owns the QNetworkAccessManager and sends and reads.
 #pragma once
 
 #include <QByteArray>
@@ -15,6 +19,8 @@
 #include <QPointer>
 #include <QString>
 #include <QUrl>
+
+#include <memory>
 
 class QNetworkAccessManager;
 class QNetworkReply;
@@ -48,7 +54,7 @@ public:
     /// checked() or failed() follows from the event loop. Ignored while a check is running.
     void check();
     bool isChecking() const { return m_reply != nullptr; }
-    void setMaxBytes(qint64 bytes) { m_maxBytes = bytes; }
+    void setMaxBytes(qint64 bytes);
 
 Q_SIGNALS:
     /// `version` is the latest release's (normalizedVersion()'s form).
@@ -59,10 +65,12 @@ Q_SIGNALS:
 private:
     void finish(QNetworkReply *reply);
 
+    struct State;
+
     QUrl m_apiUrl;
     QNetworkAccessManager *m_manager = nullptr;
     QPointer<QNetworkReply> m_reply;
-    qint64 m_maxBytes = MaxBytes;
+    std::unique_ptr<State> m_state;
     bool m_tooLarge = false;
 };
 
