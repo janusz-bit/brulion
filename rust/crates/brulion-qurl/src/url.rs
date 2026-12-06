@@ -889,11 +889,6 @@ impl Url {
         url.to_string_with(Encoding::default(), false, false)
     }
 
-    /// `QUrl::userInfo().isEmpty()` is false: a user name or a password is there.
-    pub fn has_user_info(&self) -> bool {
-        self.user_name.is_some() || self.password.is_some()
-    }
-
     /// `QUrl::toDisplayString()`: readable, without the password.
     pub fn to_display_string(&self) -> String {
         self.to_string_with(Encoding::default(), true, false)
