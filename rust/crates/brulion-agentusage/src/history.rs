@@ -390,11 +390,8 @@ fn keys_from(text: &Value, keys: &mut HashSet<u64>) -> bool {
     if !bytes.len().is_multiple_of(8) {
         return false;
     }
-    for chunk in bytes.chunks_exact(8) {
-        let mut b = [0u8; 8];
-        b.copy_from_slice(chunk);
-        keys.insert(u64::from_le_bytes(b));
-    }
+    let (chunks, _) = bytes.as_chunks::<8>();
+    keys.extend(chunks.iter().map(|chunk| u64::from_le_bytes(*chunk)));
     true
 }
 
