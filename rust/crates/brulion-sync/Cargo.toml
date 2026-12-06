@@ -1,6 +1,6 @@
 [package]
 name = "brulion-sync"
-description = "Brulion's sync (src/core/sync), its pure parts: line diff and three-way merge of notes, flashcard state merge, conflict copies, WebDAV URLs and multistatus XML, the sync history file, the encrypted sync's formats, and the sync engine's planning over a transport trait"
+description = "Brulion's sync (src/core/sync): line diff and three-way merge of notes, flashcard state merge, conflict copies, WebDAV URLs and multistatus XML, the sync history file, the encrypted sync's formats and layer, the sync engine and scheduler, the WebDAV client over an HTTP seam, the folder transport and the Syncthing client"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -11,6 +11,7 @@ publish.workspace = true
 brulion-canvas.workspace = true
 brulion-crypto.workspace = true
 brulion-drawing.workspace = true
+brulion-host.workspace = true
 brulion-log.workspace = true
 brulion-qt.workspace = true
 brulion-qurl.workspace = true

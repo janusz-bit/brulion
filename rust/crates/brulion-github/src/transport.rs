@@ -1,12 +1,13 @@
 //! The clients' requests over the host's [`Http`] (R7): what `sync::HttpTransport` and
 //! `NetworkHttpTransport` are in the C++.
 //!
-//! [`Http::send`]'s callback is `Send`, the clients' callbacks (and a [`crate::RepoSync`]'s run)
-//! are not: they share `Rc`s, as brulion-sync's do. The callback given to the host therefore holds
-//! only the number of its call; the handler waits in a table of the thread the client lives on
-//! (the host's main thread: "its callbacks run on the host's main thread") and is taken from it
-//! when the answer comes. A client that is dropped takes its handlers out of the table: late
-//! answers are dropped, as the C++ clients' `QPointer`s drop them.
+//! [`Http::send`]'s callback runs on the host's main thread and is not `Send`, as the clients'
+//! callbacks (and a [`crate::RepoSync`]'s run), which share `Rc`s as brulion-sync's do. The
+//! callback given to the host holds only the number of its call; the handler waits in a table of
+//! the thread the client lives on (the host's main thread) and is taken from it when the answer
+//! comes. A client that is dropped takes its handlers out of the table: late answers are dropped,
+//! as the C++ clients' `QPointer`s drop them (a callback holding the handler itself could not be
+//! taken back).
 
 use std::cell::RefCell;
 use std::collections::HashMap;
