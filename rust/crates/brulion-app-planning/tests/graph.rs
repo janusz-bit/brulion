@@ -61,7 +61,7 @@ fn big_vault(pages: usize, links_per_page: usize) -> Vec<(String, String)> {
         let mut content = format!("Strona {p}\n");
         for _ in 0..links_per_page {
             // Mostly local links (clusters), some long ones.
-            let target = if next() % 4 == 0 {
+            let target = if next().is_multiple_of(4) {
                 (next() as usize) % pages
             } else {
                 (p + 1 + (next() % 12) as usize) % pages
@@ -80,7 +80,7 @@ fn local_vault(seed: u32) -> Vec<(String, String)> {
     let pages = 40;
     let mut files = Vec::new();
     for p in 0..pages {
-        let mut content = if p % 7 == 0 {
+        let mut content = if p.is_multiple_of(7) {
             format!("---\naliases: [Alias {p}]\ntags: projekt\n---\n")
         } else {
             String::new()
