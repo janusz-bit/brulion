@@ -512,11 +512,8 @@ fn a_share_grant_serves_the_methods_a_device_needs() {
     let (mut server, _) = server_with_connection();
     let share = server.add_grant("agent sharing", GrantScope::Share, words(1));
     let chat = server.add_grant("Claude Code", GrantScope::Chat, words(2));
-    let mut next = 200;
-    for open in [false, true] {
+    for (conn, open) in (201..).zip([false, true]) {
         server.set_open(open);
-        next += 1;
-        let conn = next;
         server.accept(conn, 1000, 1000);
         let out = exchange(&mut server, conn, &hello_with_token(1, &share));
         assert!(
