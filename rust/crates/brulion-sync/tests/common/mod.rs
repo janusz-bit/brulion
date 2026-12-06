@@ -2,6 +2,8 @@
 #![allow(dead_code)]
 
 pub mod engine;
+pub mod fakeserver;
+pub mod webdav;
 
 /// `std::mt19937` (its raw output is specified by the C++ standard), so the C++ tests' random
 /// rounds are the same rounds here.

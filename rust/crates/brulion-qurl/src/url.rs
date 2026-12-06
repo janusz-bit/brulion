@@ -797,6 +797,28 @@ impl Url {
         )
     }
 
+    /// `QUrl::toString(QUrl::PrettyDecoded | options)` with `RemoveUserInfo`, `RemoveQuery` and
+    /// `RemoveFragment` as asked: the address as a person reads it ("" for an invalid URL).
+    pub fn to_string_removing(&self, user_info: bool, query: bool, fragment: bool) -> String {
+        let mut url = self.clone();
+        if user_info {
+            url.user_name = None;
+            url.password = None;
+        }
+        if query {
+            url.query = None;
+        }
+        if fragment {
+            url.fragment = None;
+        }
+        url.to_string_with(Encoding::default(), false, false)
+    }
+
+    /// `QUrl::userInfo().isEmpty()` is false: a user name or a password is there.
+    pub fn has_user_info(&self) -> bool {
+        self.user_name.is_some() || self.password.is_some()
+    }
+
     /// `QUrl::toDisplayString()`: readable, without the password.
     pub fn to_display_string(&self) -> String {
         self.to_string_with(Encoding::default(), true, false)
