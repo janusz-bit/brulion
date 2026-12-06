@@ -240,7 +240,7 @@ pub fn list_backups(folder: &str, notebook_name: &str) -> Vec<BackupFile> {
         };
         names.push((name, meta));
     }
-    names.sort_by(|a, b| to_lower(&a.0).cmp(&to_lower(&b.0)));
+    names.sort_by_key(|a| to_lower(&a.0));
     let mut out = Vec::new();
     for (name, meta) in names {
         let Some(time) = backup_file_time(&name, notebook_name) else {
@@ -264,7 +264,7 @@ pub fn list_backups(folder: &str, notebook_name: &str) -> Vec<BackupFile> {
             complete: manifest.valid && manifest.complete,
         });
     }
-    out.sort_by(|a, b| b.time.cmp(&a.time));
+    out.sort_by_key(|a| std::cmp::Reverse(a.time));
     out
 }
 

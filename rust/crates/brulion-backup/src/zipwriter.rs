@@ -400,9 +400,9 @@ impl<W: Write + Seek> ZipWriter<W> {
                         if consumed == 0 && produced == 0 {
                             return self.fail(ZipError::Compression);
                         }
-                    } else if data.is_empty() && produced < buffer.len() {
-                        return true;
-                    } else if consumed == 0 && produced == 0 {
+                    } else if (data.is_empty() && produced < buffer.len())
+                        || (consumed == 0 && produced == 0)
+                    {
                         return true;
                     }
                 }

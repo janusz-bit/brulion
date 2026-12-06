@@ -125,10 +125,10 @@ pub(crate) fn read_directory<R: Read + Seek>(
         return Err(DirectoryError::Corrupted);
     }
     // ZIP64: a field that is saturated is in the record before the end record's locator.
-    if found.entries == 0xFFFF || found.size == MAX32 || found.offset == MAX32 {
-        if let Some(zip64) = read_zip64(file, record_offset, size) {
-            found = zip64;
-        }
+    if (found.entries == 0xFFFF || found.size == MAX32 || found.offset == MAX32)
+        && let Some(zip64) = read_zip64(file, record_offset, size)
+    {
+        found = zip64;
     }
     let minimum = found
         .entries
