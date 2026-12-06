@@ -38,13 +38,14 @@ fn session(project: &str, worktree: &str, branch: &str) -> CodeSession {
 
 #[test]
 fn slug() {
+    let forty = "a".repeat(40);
     let rows = [
         ("words", st("Mój Projekt (2)!"), "moj-projekt-2"),
         ("Polish", st("Łódź — żółw"), "lodz-zolw"),
         ("a title", st("Napraw błąd #12"), "napraw-blad-12"),
         ("nothing left", st("…"), "project"),
         ("empty", String::new(), "project"),
-        ("long", "a".repeat(60), &"a".repeat(40)),
+        ("long", "a".repeat(60), forty.as_str()),
         ("dashes", st("--a--b--"), "a-b"),
     ];
     for (name, text, slug) in rows {
@@ -306,19 +307,7 @@ fn client_hears_the_checkpoint() {
     let init = agent.last("initialize");
     agent.reply(&init, j(r#"{"protocolVersion":1,"agentCapabilities":{}}"#));
     let created = agent.last("session/new");
-    assert_eq!(s(&created, "params._meta.brulion/code.project"), "");
-    assert_eq!(
-        created
-            .value("params")
-            .to_object()
-            .value("_meta")
-            .to_object()
-            .value(CODE_META_KEY)
-            .to_object()
-            .value("project")
-            .to_qstring(),
-        "zolw"
-    );
+    assert_eq!(s(&created, "params._meta.brulion/code.project"), "zolw");
     agent.reply(&created, j(r#"{"sessionId":"s1"}"#));
     let heard = |agent: &mut Agent| -> Vec<(String, String, Object)> {
         agent
