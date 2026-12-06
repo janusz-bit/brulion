@@ -44,6 +44,12 @@ fn fit_text(r: &FitResult) -> String {
     )
 }
 
+/// What `card fit` returns of a fit (`saved` false: [`card_fit`] sets it).
+fn fit_json(r: &FitResult) -> Object {
+    let mut o = fit_json(&r);
+    o
+}
+
 /// `weights` as the notebook's FSRS parameters, under the lock (nothing written by a dry run);
 /// false, with the call's error, when the settings could not be saved.
 fn save_weights(call: &mut Call<'_>, weights: &[f64]) -> bool {
@@ -86,21 +92,7 @@ pub(super) fn card_fit(call: &mut Call<'_>) -> CommandResult {
     };
     let log = review_log(vault);
     let r = fit(&log, &start, &Options::default());
-    let mut o = Object::new();
-    o.insert("fitted", r.fitted);
-    o.insert("cards", int(r.cards));
-    o.insert("reviews", int(r.reviews));
-    o.insert("needed", int(Options::default().min_reviews));
-    o.insert("lossBefore", r.loss_before);
-    o.insert("lossAfter", r.loss_after);
-    o.insert(
-        "weights",
-        r.weights
-            .iter()
-            .map(|&w| Value::Double(w))
-            .collect::<Vec<Value>>(),
-    );
-    o.insert("saved", false);
+    let mut o = fit_json(&r);
     let mut text = fit_text(&r);
     if r.fitted && call.flag("save") {
         if !save_weights(call, &r.weights) {
@@ -121,6 +113,27 @@ pub(super) fn card_fit(call: &mut Call<'_>) -> CommandResult {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use brulion_fsrsfit::DEFAULT_WEIGHTS;
+    use brulion_qtjson::{JsonFormat, to_json};
+
+    #[test]
+    fn a_fit_as_json_byte_for_byte() {
+        let r = FitResult {
+            weights: DEFAULT_WEIGHTS,
+            reviews: 1,
+            cards: 1,
+            loss_before: 0.5,
+            loss_after: 0.5,
+            ..FitResult::default()
+        };
+        assert_eq!(
+            to_json(&Value::Object(fit_json(&r)), JsonFormat::Compact),
+            "{\"cards\":1,\"fitted\":false,\"lossAfter\":0.5,\"lossBefore\":0.5,\"needed\":64,\
+             \"reviews\":1,\"saved\":false,\"weights\":[0.212,1.2931,2.3065,8.2956,6.4133,0.8334,\
+             3.0194,0.001,1.8722,0.1666,0.796,1.4835,0.0614,0.2629,1.6483,0.6014,1.8729,0.5425,\
+             0.0912,0.0658,0.1542]}"
+        );
+    }
 
     #[test]
     fn what_a_fit_says() {

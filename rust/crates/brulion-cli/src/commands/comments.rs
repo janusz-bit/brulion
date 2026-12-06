@@ -209,6 +209,31 @@ mod tests {
     }
 
     #[test]
+    fn a_comment_as_json_byte_for_byte() {
+        use brulion_qtjson::{JsonFormat, to_json};
+        let c = comment();
+        assert_eq!(
+            to_json(&Value::Object(comment_json(&c)), JsonFormat::Compact),
+            "{\"author\":\"Ania Żółwińska\",\"block\":\"k3f9ab\",\"created\":\"2026-11-29T10:12:07\",\
+             \"id\":\"20261129-101200-ania-k3f9\",\"page\":\"Projekty/Dom.md\",\"resolved\":false,\
+             \"text\":\"Czy **parter**\\nzostaje?\"}"
+        );
+        let reply = Comment {
+            reply_to: "20261129-101200-ania-k3f9".to_owned(),
+            block: String::new(),
+            resolved: true,
+            text: "Tak.\n".to_owned(),
+            ..c
+        };
+        assert_eq!(
+            to_json(&Value::Object(comment_json(&reply)), JsonFormat::Compact),
+            "{\"author\":\"Ania Żółwińska\",\"created\":\"2026-11-29T10:12:07\",\
+             \"id\":\"20261129-101200-ania-k3f9\",\"page\":\"Projekty/Dom.md\",\
+             \"replyTo\":\"20261129-101200-ania-k3f9\",\"resolved\":true,\"text\":\"Tak.\"}"
+        );
+    }
+
+    #[test]
     fn a_comment_as_a_line() {
         let c = comment();
         assert_eq!(

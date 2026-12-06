@@ -274,11 +274,11 @@
     QT_TRANSLATE_NOOP("brulion::cli", "The parameters in use already fit the %1 reviews best (log loss %2)"),
     //: rust/crates/brulion-cli/src/commands/cards.rs:37
     QT_TRANSLATE_NOOP("brulion::cli", "Fitted to %1 reviews of %2 cards: log loss %3 → %4"),
-    //: rust/crates/brulion-cli/src/commands/cards.rs:68
+    //: rust/crates/brulion-cli/src/commands/cards.rs:74
     QT_TRANSLATE_NOOP("brulion::cli", "The notebook's settings could not be saved"),
-    //: rust/crates/brulion-cli/src/commands/cards.rs:112
+    //: rust/crates/brulion-cli/src/commands/cards.rs:104
     QT_TRANSLATE_NOOP("brulion::cli", "; not saved (a dry run)"),
-    //: rust/crates/brulion-cli/src/commands/cards.rs:114
+    //: rust/crates/brulion-cli/src/commands/cards.rs:106
     QT_TRANSLATE_NOOP("brulion::cli", "; saved in the notebook's settings"),
     //: rust/crates/brulion-cli/src/commands/comments.rs:102
     QT_TRANSLATE_NOOP("brulion::cli", "No comments on %1"),
