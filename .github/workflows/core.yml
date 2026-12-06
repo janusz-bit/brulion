@@ -23,6 +23,8 @@ on:
       - cmake/**
       - CMakeLists.txt
       - .github/workflows/core.yml
+      # Rust's interface texts for the catalogs (scripts/rust-tr.py writes it): no reason for a run.
+      - '!src/core/bridge/trtexts.cpp'
   workflow_dispatch:
     inputs:
       tests:
