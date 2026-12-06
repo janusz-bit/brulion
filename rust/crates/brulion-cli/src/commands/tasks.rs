@@ -68,8 +68,7 @@ fn ascii_space(c: char) -> bool {
 /// Where a new task or reminder goes: --page, else the daily note of --date, else today's.
 fn place_for(call: &mut Call<'_>) -> Option<String> {
     call.nb()?;
-    let day: Date;
-    if call.has("page") {
+    let day: Date = if call.has("page") {
         let raw = call.str("page");
         let page = call.page(&raw, false)?;
         if page.journal.is_none() && !page.exists {
@@ -90,11 +89,11 @@ fn place_for(call: &mut Call<'_>) -> Option<String> {
         if page.exists {
             return Some(page.path);
         }
-        day = page.journal?;
+        page.journal?
     } else {
         let phrase = call.str("date");
-        day = call.date(&phrase)?;
-    }
+        call.date(&phrase)?
+    };
     Some(journal_file_for(call.nb()?.vault(), day))
 }
 
