@@ -158,6 +158,36 @@ dependencies = [
 ]
 
 [[package]]
+name = "brulion-agentlimits"
+version = "0.36.8"
+dependencies = [
+ "brulion-host",
+ "brulion-log",
+ "brulion-qt",
+ "brulion-qtjson",
+ "brulion-util",
+ "jiff",
+ "log",
+ "proptest",
+]
+
+[[package]]
+name = "brulion-agentusage"
+version = "0.36.8"
+dependencies = [
+ "brulion-agentlimits",
+ "brulion-host",
+ "brulion-qt",
+ "brulion-qtjson",
+ "brulion-util",
+ "jiff",
+ "log",
+ "proptest",
+ "ruzstd",
+ "sha1",
+]
+
+[[package]]
 name = "brulion-ai"
 version = "0.36.8"
 dependencies = [
@@ -172,6 +202,18 @@ dependencies = [
  "regex",
  "sha1",
  "sha2",
+]
+
+[[package]]
+name = "brulion-aireport"
+version = "0.36.8"
+dependencies = [
+ "brulion-ai",
+ "brulion-qt",
+ "brulion-qurl",
+ "brulion-util",
+ "proptest",
+ "regex",
 ]
 
 [[package]]
@@ -306,6 +348,19 @@ dependencies = [
  "proptest",
  "regex",
  "sha2",
+]
+
+[[package]]
+name = "brulion-codeai"
+version = "0.36.8"
+dependencies = [
+ "brulion-ai",
+ "brulion-chat",
+ "brulion-qt",
+ "brulion-qtjson",
+ "brulion-util",
+ "proptest",
+ "regex",
 ]
 
 [[package]]
@@ -560,6 +615,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "brulion-mstodo"
+version = "0.36.8"
+dependencies = [
+ "brulion-host",
+ "brulion-log",
+ "brulion-qt",
+ "brulion-qtjson",
+ "brulion-qurl",
+ "brulion-tr",
+ "brulion-util",
+ "jiff",
+ "proptest",
+]
+
+[[package]]
 name = "brulion-notebook"
 version = "0.36.8"
 dependencies = [
@@ -678,6 +748,35 @@ dependencies = [
  "brulion-log",
  "brulion-qt",
  "brulion-util",
+]
+
+[[package]]
+name = "brulion-semantic"
+version = "0.36.8"
+dependencies = [
+ "brulion-ai",
+ "brulion-markdown",
+ "brulion-qtjson",
+ "brulion-qurl",
+ "brulion-text",
+ "brulion-util",
+ "proptest",
+ "regex",
+]
+
+[[package]]
+name = "brulion-speech"
+version = "0.36.8"
+dependencies = [
+ "brulion-ai",
+ "brulion-host",
+ "brulion-media",
+ "brulion-qt",
+ "brulion-qurl",
+ "brulion-util",
+ "jiff",
+ "proptest",
+ "regex",
 ]
 
 [[package]]
@@ -865,6 +964,17 @@ dependencies = [
  "proptest",
  "sha1",
  "sha2",
+]
+
+[[package]]
+name = "brulion-writing"
+version = "0.36.8"
+dependencies = [
+ "brulion-ai",
+ "brulion-qt",
+ "brulion-util",
+ "proptest",
+ "regex",
 ]
 
 [[package]]
@@ -1625,6 +1735,12 @@ dependencies = [
  "tempfile",
  "wait-timeout",
 ]
+
+[[package]]
+name = "ruzstd"
+version = "0.8.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a7c1c839d570d835527c9a5e4db7cb2198683a988cb9d7293fc8674e6bd58fc8"
 
 [[package]]
 name = "scratch"

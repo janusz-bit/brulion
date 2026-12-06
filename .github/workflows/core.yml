@@ -23,6 +23,8 @@ on:
       - cmake/**
       - CMakeLists.txt
       - .github/workflows/core.yml
+      # Rust's interface texts for the catalogs (scripts/rust-tr.py writes it): no reason for a run.
+      - '!src/core/bridge/trtexts.cpp'
   workflow_dispatch:
     inputs:
       tests:
@@ -42,8 +44,35 @@ env:
   QT_VERSION: 6.12.0
 
 jobs:
+  # A branch that merged main gets main's C++ changes in its push without changing any C++ of its
+  # own: the build runs only when the branch itself (against main) changes what the paths above
+  # name — or by hand.
+  changes:
+    name: Does the branch change the core's C++?
+    runs-on: ubuntu-24.04
+    outputs:
+      cpp: ${{ steps.diff.outputs.cpp }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: The branch's own changes against main
+        id: diff
+        run: |
+          if git diff --name-only "$(git merge-base origin/main HEAD)" HEAD |
+            grep -E '^(src/(core|cli|ipc)/|tests/(core|cli|ipc|common|rust)/|rust/crates/brulion-bridge/|cmake/|CMakeLists\.txt$|\.github/workflows/core\.yml$)' |
+            grep -v '^src/core/bridge/trtexts\.cpp$'; then
+            echo "cpp=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "No C++ of the branch's own: nothing to build."
+            echo "cpp=false" >> "$GITHUB_OUTPUT"
+          fi
+
   core:
     name: Core, ipc and brulion-cli with their tests (Qt 6.12.0, Clang 18, -Werror, sanitizers)
+    needs: changes
+    if: ${{ github.event_name == 'workflow_dispatch' || needs.changes.outputs.cpp == 'true' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 150
     env:
@@ -98,7 +127,8 @@ jobs:
       - name: Build
         run: |
           ccache -z
-          cmake --build build --parallel --target tests/core/all tests/ipc/all tests/cli/all src/cli/all
+          # -k 0: every file that compiles is built, so one run reports every compile error.
+          cmake --build build --parallel --target tests/core/all tests/ipc/all tests/cli/all src/cli/all -- -k 0
           ccache -s
 
       # The built folders' tests only (Rust's own checks, rust_*, are rust.yml's).

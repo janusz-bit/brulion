@@ -45,6 +45,25 @@ Failure failureOf(const Connection::Error &error)
     return Failure{error.code == Connection::ClosedCode ? Failure::Kind::Closed : Failure::Kind::Error, error.message};
 }
 
+/// How many of `tools` went on in the background (ToolCall::background).
+int backgroundCalls(const QList<ToolCall> &tools)
+{
+    return static_cast<int>(std::ranges::count_if(tools, &ToolCall::background));
+}
+
+/// An update of what the agent does (its words, thoughts, tool calls, plan): one that comes with
+/// no turn running starts a turn of its own.
+bool agentWork(const QString &kind)
+{
+    return kind == u"agent_message_chunk" || kind == u"agent_thought_chunk" || kind == u"tool_call"
+           || kind == u"tool_call_update" || kind == u"plan";
+}
+
+/// How long a stopped turn's last words may come after it ended (no turn of the agent's own).
+constexpr qint64 StoppedQuietMs = 3000;
+/// How often the turns of the agent's own are looked at (one quiet too long ends).
+constexpr int OwnTurnCheckMs = 15000;
+
 } // namespace
 
 // ---- Block ------------------------------------------------------------------------------------------
@@ -464,6 +483,9 @@ int TurnState::apply(const QJsonObject &update)
         call->kind = update.value(u"kind"_s).toString();
     if (!state.isEmpty())
         call->status = state;
+    // (Claude Code's Bash and Agent: a command or a subagent that goes on after the call.)
+    if (update.value(u"rawInput"_s).toObject().value(u"run_in_background"_s).toBool())
+        call->background = true;
     const auto addPath = [&call](const QString &path) {
         if (!path.isEmpty() && !call->paths.contains(path))
             call->paths.append(path);
@@ -767,6 +789,7 @@ Client::Client(Connection::Send send, const QString &version, QObject *parent)
     m_connection.onNotification = [this](const QString &method, const QJsonObject &params) {
         onNotification(method, params);
     };
+    m_clock.start();
 }
 
 Client::~Client()
@@ -829,6 +852,20 @@ const TurnState *Client::lastTurn(const QString &key) const
     return it == m_sessions.cend() || !it->last ? nullptr : &*it->last;
 }
 
+int Client::background(const QString &key) const
+{
+    return m_sessions.value(key).background;
+}
+
+void Client::setBackground(const QString &key, int count)
+{
+    const auto it = m_sessions.find(key);
+    if (it == m_sessions.end() || it->background == count)
+        return;
+    it->background = count;
+    Q_EMIT backgroundChanged(key, count);
+}
+
 Client::Session &Client::entry(const QString &key)
 {
     auto it = m_sessions.find(key);
@@ -853,6 +890,9 @@ bool Client::prompt(const QString &key, const TurnInput &input)
     if (running(key))
         return false;
     Session &s = entry(key);
+    // (What went on in the background may end within this turn: the agent says so there, if at all.)
+    s.carried = 0;
+    setBackground(key, 0);
     if (s.turn && s.turn->openOnly && !s.turn->cancelled) {
         // (The session being made by open() takes this turn.)
         s.turn->input.firstPrompt = input.firstPrompt;
@@ -1232,6 +1272,8 @@ void Client::sendPrompt(const QString &key)
                              if (key.isEmpty() || it == m_sessions.end() || !it->turn)
                                  return;
                              if (it->turn->cancelled) {
+                                 // (Its last words may still come: no turn of the agent's own.)
+                                 it->quietUntil = m_clock.elapsed() + StoppedQuietMs;
                                  endTurn(key);
                                  return;
                              }
@@ -1253,7 +1295,9 @@ void Client::sendPrompt(const QString &key)
                                  return;
                              }
                              it->last = it->turn->state;
+                             const int left = it->carried + backgroundCalls(it->last->tools);
                              endTurn(key);
+                             setBackground(key, left);
                              Q_EMIT finished(key, text, reason);
                          });
 }
@@ -1270,7 +1314,12 @@ void Client::cancel(const QString &key)
     for (const auto &[id, question] : std::as_const(t.questions))
         m_connection.respond(id, cancelledOutcome());
     t.questions.clear();
-    if (t.prompting) {
+    if (t.own) {
+        // (No prompt answers it: ended here, what it still says meanwhile not heard.)
+        m_connection.notify(u"session/cancel"_s, QJsonObject{{u"sessionId"_s, it->id}});
+        it->turn.reset();
+        it->quietUntil = m_clock.elapsed() + StoppedQuietMs;
+    } else if (t.prompting) {
         t.cancelled = true;
         m_connection.notify(u"session/cancel"_s, QJsonObject{{u"sessionId"_s, it->id}});
     } else if (it->creating) {
@@ -1314,6 +1363,63 @@ void Client::endTurn(const QString &key)
         fail(key, m_startFailure.value_or(Failure{Failure::Kind::Closed, QString()}));
 }
 
+bool Client::startOwnTurn(const QString &key)
+{
+    // (Not while its session is being made — session/load replays its history then —, nor
+    // within a stopped turn's last words.)
+    const auto it = m_sessions.find(key);
+    if (it == m_sessions.end() || it->turn || it->next || it->creating || it->id.isEmpty()
+        || m_phase != Phase::Ready || m_clock.elapsed() < it->quietUntil)
+        return false;
+    it->turn = Turn{};
+    it->turn->own = true;
+    it->turn->prompting = true;
+    it->turn->heard = m_clock.elapsed();
+    // (Its work in the background ended, one piece of it at least.)
+    it->carried = std::max(0, it->background - 1);
+    setBackground(key, 0);
+    if (!m_ownTimer) {
+        m_ownTimer = new QTimer(this);
+        connect(m_ownTimer, &QTimer::timeout, this, &Client::checkOwnTurns);
+    }
+    if (!m_ownTimer->isActive())
+        m_ownTimer->start(std::min(OwnTurnCheckMs, std::max(10, m_ownQuietMs / 2)));
+    Q_EMIT ownTurnStarted(key);
+    return true;
+}
+
+void Client::endOwnTurn(const QString &key)
+{
+    const auto it = m_sessions.find(key);
+    if (it == m_sessions.end() || !it->turn || !it->turn->own)
+        return;
+    const QString text = it->turn->state.text.trimmed();
+    it->last = it->turn->state;
+    const int left = it->carried + backgroundCalls(it->last->tools);
+    it->turn.reset();
+    setBackground(key, left);
+    Q_EMIT finished(key, text, u"end_turn"_s);
+}
+
+void Client::checkOwnTurns()
+{
+    const qint64 now = m_clock.elapsed();
+    QStringList quiet;
+    int own = 0;
+    for (auto it = m_sessions.cbegin(); it != m_sessions.cend(); ++it) {
+        if (!it->turn || !it->turn->own)
+            continue;
+        ++own;
+        // (Not while it asks the user: the answer may take long.)
+        if (it->turn->questions.isEmpty() && now - it->turn->heard >= m_ownQuietMs)
+            quiet << it.key();
+    }
+    for (const QString &key : std::as_const(quiet))
+        endOwnTurn(key);
+    if (own == quiet.size())
+        m_ownTimer->stop();
+}
+
 void Client::fail(const QString &key, const Failure &failure)
 {
     const auto it = m_sessions.find(key);
@@ -1334,8 +1440,11 @@ void Client::failAll(const Failure &failure)
         if (it == m_sessions.end())
             continue;
         it->creating = false;
-        if (failure.kind == Failure::Kind::Closed)
+        if (failure.kind == Failure::Kind::Closed) {
             it->id.clear();
+            it->carried = 0;
+            setBackground(key, 0); // (its work in the background ended with it)
+        }
         fail(key, failure);
     }
 }
@@ -1361,16 +1470,36 @@ void Client::onNotification(const QString &method, const QJsonObject &params)
     if (method != u"session/update")
         return; // (nothing else is said to a client)
     const QString key = keyOf(params.value(u"sessionId"_s).toString());
-    const auto it = m_sessions.find(key);
+    auto it = m_sessions.find(key);
     if (key.isEmpty() || it == m_sessions.end())
         return;
     const QJsonObject update = params.value(u"update"_s).toObject();
-    if (it->info.apply(update)) {
+    const QString kind = update.value(u"sessionUpdate"_s).toString();
+    const bool infoChanged = it->info.apply(update);
+    if (infoChanged)
         Q_EMIT sessionChanged(key);
+    // A turn of the agent's own ends with its result: Claude Code says what it cost then (the usage
+    // it says meanwhile has no cost).
+    if (kind == u"usage_update" && update.contains(u"cost"_s) && it->turn && it->turn->own) {
+        endOwnTurn(key);
         return;
+    }
+    if (infoChanged)
+        return;
+    if (!it->turn && agentWork(kind)) {
+        // (A late word of a call of the last turn starts nothing.)
+        const QString call = update.value(u"toolCallId"_s).toString();
+        const bool earlier = kind == u"tool_call_update" && it->last
+                             && std::ranges::any_of(it->last->tools, [&call](const ToolCall &t) { return t.id == call; });
+        if (earlier || !startOwnTurn(key))
+            return;
+        it = m_sessions.find(key); // (whoever heard of it may have asked the client)
+        if (it == m_sessions.end())
+            return;
     }
     if (!it->turn || it->turn->cancelled || !it->turn->prompting)
         return; // (a session's history replayed by session/load, or a cancelled turn's last words)
+    it->turn->heard = m_clock.elapsed();
     TurnState &state = it->turn->state;
     const QString was = state.status;
     const int changed = state.apply(update);
