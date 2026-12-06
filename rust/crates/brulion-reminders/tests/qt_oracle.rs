@@ -111,7 +111,7 @@ fn dump_item(i: &CalendarItem) -> String {
         brulion_dates::iso_date(i.date),
         time_of(i.time),
         kind_number(i.kind).to_string(),
-        i.title.clone(),
+        i.title.to_string(),
         i.path.to_string(),
         i.line.to_string(),
         status(i.status),

@@ -5,8 +5,8 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use brulion_dates::DateSpec;
+use brulion_index::VaultIndex;
 use brulion_index::notecache::{NoteCache, NoteCacheSync};
-use brulion_index::{ReminderRef, VaultIndex};
 use brulion_markdown::{ParsedNote, Priority, Task, TaskStatus};
 use jiff::civil::{Date, Time};
 
@@ -30,6 +30,86 @@ pub enum CalendarKind {
     Done,
 }
 
+/// A text shared by many items (`QString`'s implicit sharing in the C++): a block with thousands
+/// of reminders gives every item its title, which must not be copied for each of them. Reads like
+/// a `str` (dereferences to one, compares with strings, displays as the text).
+#[derive(Clone, Default, PartialEq, Eq, Hash)]
+pub struct SharedText(Arc<str>);
+
+impl SharedText {
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl std::ops::Deref for SharedText {
+    type Target = str;
+
+    fn deref(&self) -> &str {
+        &self.0
+    }
+}
+
+impl std::fmt::Debug for SharedText {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        std::fmt::Debug::fmt(&*self.0, f)
+    }
+}
+
+impl std::fmt::Display for SharedText {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl AsRef<str> for SharedText {
+    fn as_ref(&self) -> &str {
+        &self.0
+    }
+}
+
+impl From<String> for SharedText {
+    fn from(text: String) -> Self {
+        SharedText(Arc::from(text))
+    }
+}
+
+impl From<&str> for SharedText {
+    fn from(text: &str) -> Self {
+        SharedText(Arc::from(text))
+    }
+}
+
+impl PartialEq<str> for SharedText {
+    fn eq(&self, other: &str) -> bool {
+        *self.0 == *other
+    }
+}
+
+impl PartialEq<&str> for SharedText {
+    fn eq(&self, other: &&str) -> bool {
+        *self.0 == **other
+    }
+}
+
+impl PartialEq<String> for SharedText {
+    fn eq(&self, other: &String) -> bool {
+        *self.0 == **other
+    }
+}
+
+impl PartialEq<SharedText> for String {
+    fn eq(&self, other: &SharedText) -> bool {
+        **self == *other.0
+    }
+}
+
+impl PartialEq<SharedText> for &str {
+    fn eq(&self, other: &SharedText) -> bool {
+        **self == *other.0
+    }
+}
+
 /// One entry of the calendar.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct CalendarItem {
@@ -39,7 +119,7 @@ pub struct CalendarItem {
     pub kind: CalendarKind,
     /// Plain text: the page title for journals, the task text for task dates, the block text for
     /// reminders (page title when empty). Not elided.
-    pub title: String,
+    pub title: SharedText,
     pub path: Arc<str>,
     /// 0-based line to open (0 for journals).
     pub line: usize,
@@ -64,7 +144,7 @@ struct CalendarBuilder<'a> {
     note: Option<&'a ParsedNote>,
     block: Option<(Arc<str>, usize)>,
     block_source: ReminderSource,
-    block_title: Option<String>,
+    block_title: Option<SharedText>,
 }
 
 impl<'a> CalendarBuilder<'a> {
@@ -90,7 +170,7 @@ impl<'a> CalendarBuilder<'a> {
             self.items.push(CalendarItem {
                 date: j.date,
                 kind: CalendarKind::Journal,
-                title: self.page_title(&j.path),
+                title: self.page_title(&j.path).into(),
                 path: j.path.clone(),
                 ..CalendarItem::default()
             });
@@ -109,7 +189,7 @@ impl<'a> CalendarBuilder<'a> {
     fn add_reminders(&mut self, path: &Arc<str>, note: &'a ParsedNote) {
         self.note = Some(note);
         for r in reminders_of(path, note, self.from, self.to) {
-            self.add_reminder(&r);
+            self.add_reminder(r);
         }
         self.note = None;
     }
@@ -118,13 +198,13 @@ impl<'a> CalendarBuilder<'a> {
         let rule = rule_of(&task.recurrence);
         let expand = if is_closed(task) { None } else { rule.as_ref() };
         let reference = series_reference(task);
-        let mut title: Option<String> = None;
+        let mut title: Option<SharedText> = None;
         let mut add = |items: &mut Vec<CalendarItem>,
                        kind: CalendarKind,
                        spec: DateSpec,
                        written: DateSpec| {
             let t = title
-                .get_or_insert_with(|| self.title_for(&task.text, path))
+                .get_or_insert_with(|| self.title_for(&task.text, path).into())
                 .clone();
             items.push(CalendarItem {
                 date: spec.date,
@@ -167,11 +247,11 @@ impl<'a> CalendarBuilder<'a> {
         self.items.append(&mut items);
     }
 
-    fn add_reminder(&mut self, r: &ReminderRef) {
+    fn add_reminder(&mut self, r: ReminderView<'_>) {
         if self
             .block
             .as_ref()
-            .is_none_or(|(p, b)| *p != r.path || *b != r.block)
+            .is_none_or(|(p, b)| p != r.path || *b != r.block)
         {
             self.block = Some((r.path.clone(), r.block));
             let note = self.note.or_else(|| self.index.note(&r.path));
@@ -189,7 +269,7 @@ impl<'a> CalendarBuilder<'a> {
         }
         let recurring = rule_of(&r.reminder.recurrence).is_some();
         if self.block_title.is_none() {
-            self.block_title = Some(self.title_for(&self.block_source.text, &r.path));
+            self.block_title = Some(self.title_for(&self.block_source.text, &r.path).into());
         }
         let title = self.block_title.clone().unwrap_or_default();
         let task = self.block_source.task.clone();
@@ -306,7 +386,7 @@ impl CalendarCache {
             }
             for_each_note_reminders(index, from, to, &mut |path, refs| {
                 let mut b = CalendarBuilder::new(index, from, to);
-                for r in refs {
+                for &r in refs {
                     b.add_reminder(r);
                 }
                 if !b.items.is_empty() {

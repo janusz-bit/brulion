@@ -5,8 +5,8 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use brulion_dates::{DateSpec, UiLocale, format_human};
+use brulion_index::VaultIndex;
 use brulion_index::notecache::{NoteCache, NoteCacheSync};
-use brulion_index::{ReminderRef, VaultIndex};
 use brulion_markdown::ParsedNote;
 use jiff::ZonedDateTime;
 use jiff::civil::{Date, Time};
@@ -184,7 +184,7 @@ struct BlockInfo<'a> {
 }
 
 impl<'a> BlockInfo<'a> {
-    fn new(index: &'a VaultIndex, note: Option<&ParsedNote>, r: &ReminderRef) -> Self {
+    fn new(index: &'a VaultIndex, note: Option<&ParsedNote>, r: ReminderView<'_>) -> Self {
         let note = note.or_else(|| index.note(&r.path));
         BlockInfo {
             index,
@@ -196,8 +196,8 @@ impl<'a> BlockInfo<'a> {
         }
     }
 
-    fn is_for(&self, r: &ReminderRef) -> bool {
-        r.block == self.block && r.path == self.path
+    fn is_for(&self, r: ReminderView<'_>) -> bool {
+        r.block == self.block && *r.path == self.path
     }
 
     fn text_hash(&mut self) -> &str {
@@ -224,7 +224,7 @@ impl<'a> BlockInfo<'a> {
 fn collect_refs(
     index: &VaultIndex,
     note: Option<&ParsedNote>,
-    refs: &[ReminderRef],
+    refs: &[ReminderView<'_>],
     from: &ZonedDateTime,
     to: &ZonedDateTime,
     locale: UiLocale,
@@ -234,7 +234,7 @@ fn collect_refs(
     let mut capped = false;
     let mut by_id: HashMap<String, usize> = HashMap::new();
     let mut block: Option<BlockInfo<'_>> = None;
-    for r in refs {
+    for &r in refs {
         if !block.as_ref().is_some_and(|b| b.is_for(r)) {
             block = Some(BlockInfo::new(index, note, r));
         }
