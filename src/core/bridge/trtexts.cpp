@@ -4,6 +4,16 @@
 #include <QtGlobal>
 
 [[maybe_unused]] static const char *const rustTexts[] = {
+    //: rust/crates/brulion-io/src/csvmap.rs:908
+    QT_TRANSLATE_NOOP("IoMessages", "Column %1"),
+    //: rust/crates/brulion-io/src/csvmap.rs:1306
+    QT_TRANSLATE_NOOP("IoMessages", "“%1” holds no rows and was skipped."),
+    //: rust/crates/brulion-io/src/csvmap.rs:1314
+    QT_TRANSLATE_NOOP("IoMessages", "“%1” is larger than Brulion imports (%2 rows, %3 columns, %4 characters a cell); the rest was left out."),
+    //: rust/crates/brulion-io/src/csvmap.rs:1392
+    QT_TRANSLATE_NOOP("IoMessages", "“%1” has no column “%2”; Brulion chose the column that names the pages."),
+    //: rust/crates/brulion-io/src/csvmap.rs:1798
+    QT_TRANSLATE_NOOP("IoMessages", "“%1” has more than %2 rows; the table page holds the first %2. Import it as one page per row to keep all of them."),
     //: rust/crates/brulion-io/src/exportpandoc.rs:382
     QT_TRANSLATE_NOOP("IoMessages", "Pandoc Markdown (ZIP)"),
     //: rust/crates/brulion-io/src/htmlrender.rs:256
@@ -14,6 +24,38 @@
     QT_TRANSLATE_NOOP("IoMessages", "Chart data and source"),
     //: rust/crates/brulion-io/src/ical.rs:223
     QT_TRANSLATE_NOOP("IoMessages", "The calendar contains malformed lines; they were ignored."),
+    //: rust/crates/brulion-io/src/import_csv.rs:116
+    QT_TRANSLATE_NOOP("IoMessages", "No CSV file with rows was found."),
+    //: rust/crates/brulion-io/src/import_csv.rs:414
+    QT_TRANSLATE_NOOP("IoMessages", "“%1” is not an Airtable download and was skipped."),
+    //: rust/crates/brulion-io/src/import_csv.rs:425
+    QT_TRANSLATE_NOOP("IoMessages", "No Airtable table with records was found."),
+    //: rust/crates/brulion-io/src/import_html.rs:285
+    QT_TRANSLATE_NOOP("IoMessages", "Some images referenced by the HTML files are missing and were left out."),
+    //: rust/crates/brulion-io/src/import_ics.rs:155
+    QT_TRANSLATE_NOOP("IoMessages", "Events without a start date were skipped."),
+    //: rust/crates/brulion-io/src/import_ics.rs:182
+    QT_TRANSLATE_NOOP("IoMessages", "Some time zones of the calendar are unknown; their times were kept as written."),
+    //: rust/crates/brulion-io/src/import_ics.rs:188
+    QT_TRANSLATE_NOOP("IoMessages", "Some recurrence rules have an end (COUNT/UNTIL) or details that are not supported; they were simplified."),
+    //: rust/crates/brulion-io/src/import_ics.rs:194
+    QT_TRANSLATE_NOOP("IoMessages", "Some recurrence rules are not supported; only the first occurrence was imported."),
+    //: rust/crates/brulion-io/src/import_ics.rs:340
+    QT_TRANSLATE_NOOP("IoMessages", "(no title)"),
+    //: rust/crates/brulion-io/src/import_logseq.rs:199
+    QT_TRANSLATE_NOOP("IoMessages", "Org-mode pages are not converted; they were imported as attachments."),
+    //: rust/crates/brulion-io/src/import_todoist.rs:940
+    QT_TRANSLATE_NOOP("IoMessages", "“%1” is not a Todoist template and was skipped."),
+    //: rust/crates/brulion-io/src/import_todoist.rs:953
+    QT_TRANSLATE_NOOP("IoMessages", "“%1” is not a Todoist export and was skipped."),
+    //: rust/crates/brulion-io/src/import_todoist.rs:977
+    QT_TRANSLATE_NOOP("IoMessages", "Relative dates (“tomorrow”, “every monday”) could not be resolved."),
+    //: rust/crates/brulion-io/src/import_todoist.rs:984
+    QT_TRANSLATE_NOOP("IoMessages", "Task durations are not imported."),
+    //: rust/crates/brulion-io/src/import_todoist.rs:987
+    QT_TRANSLATE_NOOP("IoMessages", "Assignments to people are not imported."),
+    //: rust/crates/brulion-io/src/import_todoist.rs:1001
+    QT_TRANSLATE_NOOP("IoMessages", "No Todoist project was found."),
     //: rust/crates/brulion-io/src/importer.rs:310
     QT_TRANSLATE_NOOP("IoMessages", "“%1” appears twice in the input; the first copy was used."),
     //: rust/crates/brulion-io/src/importer.rs:421

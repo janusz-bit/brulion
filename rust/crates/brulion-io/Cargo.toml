@@ -19,11 +19,13 @@ brulion-index.workspace = true
 brulion-markdown.workspace = true
 brulion-notebook.workspace = true
 brulion-qt.workspace = true
+brulion-qtjson.workspace = true
 brulion-qurl.workspace = true
 brulion-text.workspace = true
 brulion-tr = { path = "../brulion-tr" }
 brulion-util.workspace = true
 brulion-vault.workspace = true
+fancy-regex.workspace = true
 flate2.workspace = true
 jiff = { workspace = true, features = ["tz-system", "tzdb-zoneinfo", "tzdb-bundle-platform"] }
 regex.workspace = true
@@ -33,6 +35,7 @@ unicode-properties.workspace = true
 [dev-dependencies]
 jiff = { workspace = true, features = ["tzdb-bundle-always"] }
 proptest.workspace = true
+serde_json.workspace = true
 
 [lints]
 workspace = true

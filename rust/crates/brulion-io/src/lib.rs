@@ -20,7 +20,16 @@
 //! | [`htmlmarkdown`] | `htmlmarkdown.h` | HTML → Markdown: [`htmlmarkdown::html_to_markdown`], [`htmlmarkdown::html_to_plain_text`], [`htmlmarkdown::escape_markdown_text`] |
 //! | [`importer`] | `importer.h`, `importer.cpp` | the importers' interface ([`importer::Importer`], [`importer::Registry`]), what an import takes and produces, [`importer::prepare_import_files`], [`importer::run_import`] (the path rules), [`importer::append_imported`] |
 //! | [`importutil`] | `importutil_p.h` | what the importers share: [`importutil::ImportContext`], [`importutil::PathClaims`], [`importutil::SourceTree`], [`importutil::import_tree`], names, tags, titles, data URIs |
-//! | [`csvimport`] | `csvimport.h` | the types of the CSV import ([`csvimport::CsvImportOptions`], the analysis); its functions are part B's |
+//! | [`csvimport`] | `csvimport.h` | the types of the CSV import ([`csvimport::CsvImportOptions`], the analysis) and its functions ([`csvimport::analyze_csv`], [`csvimport::csv_cell_value`], …: part B, in [`csvmap`]) |
+//! | [`csvmap`] | `csvimport.cpp`, `csvimport_p.h` | part B: a CSV file read ([`csvmap::read_csv`]), typed cells, the plan of a table ([`csvmap::plan_csv`]), a row's page, the table page, the base, [`csvmap::import_csv_plans`], [`csvimport::analyze_csv`] |
+//! | [`import_tree`] | `import_tree.cpp` | part B: the "markdown", "obsidian" and "bear" importers |
+//! | [`import_logseq`] | `import_logseq.cpp` | part B: the "logseq" importer |
+//! | [`import_html`] | `import_html.cpp` | part B: the "html" importer |
+//! | [`import_ics`] | `import_ics.cpp` | part B: the "ics" importer |
+//! | [`import_csv`] | `import_csv.cpp` | part B: the "csv" and "airtable" importers |
+//! | [`import_todoist`] | `import_todoist.cpp` | part B: the "todoist" importer |
+//! | [`importers`] | `importer.cpp` | part B: [`importers::builtin_registry`], the importers in presentation order |
+//! | [`isotime`], [`iomsg`] | — | part B: ISO texts as instants (`QDateTime::fromString`), plural texts (`%n`) |
 //! | [`exporter`] | `exporter.h`, `exporter.cpp` | the exporters' interface ([`exporter::Exporter`], [`exporter::ExporterRegistry`]), [`exporter::ExportInput`], [`exporter::clean_export_input`], [`exporter::prepare_export_input`] (macros and the inline calculations and queries of the documents), [`exporter::run_export`], [`exporter::web_picture_targets`], [`exporter::html_site_files`] |
 //! | [`exportutil`] | `exportutil_p.h`, `exportutil.cpp` | [`exportutil::ExportVault`] (the vault parsed and indexed for the exporters: link resolution, block ids, the pictures of drawings and canvases), [`exportutil::ordered_notes`], MIME types, picture file names, Logseq UUIDs, Obsidian's date formats, block texts and sections |
 //! | [`rendercommon`] | `rendercommon_p.h` | what the HTML and Pandoc renderers share: inline atoms and emphasis, list levels, table cells, callout titles |
@@ -96,6 +105,7 @@
 pub mod clipboardhtml;
 pub mod csv;
 pub mod csvimport;
+pub mod csvmap;
 pub mod exporter;
 pub mod exportpandoc;
 pub mod exportutil;
@@ -106,8 +116,17 @@ pub mod htmlmath;
 pub mod htmlrender;
 pub mod htmlutil;
 pub mod ical;
+pub mod import_csv;
+pub mod import_html;
+pub mod import_ics;
+pub mod import_logseq;
+pub mod import_todoist;
+pub mod import_tree;
 pub mod importer;
+pub mod importers;
 pub mod importutil;
+pub mod iomsg;
+pub mod isotime;
 pub mod links;
 pub mod logseq;
 pub mod pandocrender;
