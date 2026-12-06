@@ -3,4 +3,45 @@
 // (bridge/translate.h).
 #include <QtGlobal>
 
-// (No tr! in the crates yet.)
+[[maybe_unused]] static const char *const rustTexts[] = {
+    //: rust/crates/brulion-app-content/src/chat.rs:1584
+    QT_TRANSLATE_NOOP("brulion::content::ChatListModel", "Reported response"),
+    //: rust/crates/brulion-app-content/src/chat.rs:1585
+    QT_TRANSLATE_NOOP("brulion::content::ChatListModel", "Hidden response"),
+    //: rust/crates/brulion-app-content/src/history.rs:83
+    QT_TRANSLATE_NOOP("brulion::content::HistoryModel", "Replaced by your edit"),
+    //: rust/crates/brulion-app-content/src/history.rs:84
+    QT_TRANSLATE_NOOP("brulion::content::HistoryModel", "Replaced by another program"),
+    //: rust/crates/brulion-app-content/src/history.rs:88
+    QT_TRANSLATE_NOOP("brulion::content::HistoryModel", "Replaced by sync"),
+    //: rust/crates/brulion-app-content/src/history.rs:89
+    QT_TRANSLATE_NOOP("brulion::content::HistoryModel", "Replaced by an import"),
+    //: rust/crates/brulion-app-content/src/history.rs:90
+    QT_TRANSLATE_NOOP("brulion::content::HistoryModel", "Replaced by a restored version"),
+    //: rust/crates/brulion-app-content/src/history.rs:95
+    QT_TRANSLATE_NOOP("brulion::content::HistoryModel", "Replaced from the command line (agent)"),
+    //: rust/crates/brulion-app-content/src/history.rs:99
+    QT_TRANSLATE_NOOP("brulion::content::HistoryModel", "Replaced by Find and replace in the notebook"),
+    //: rust/crates/brulion-app-content/src/history.rs:103
+    QT_TRANSLATE_NOOP("brulion::content::HistoryModel", "Replaced by Brulion"),
+    //: rust/crates/brulion-app-content/src/history.rs:127
+    QT_TRANSLATE_NOOP("brulion::content::HistoryModel", "In the repository: %1"),
+    //: rust/crates/brulion-app-content/src/history.rs:135
+    QT_TRANSLATE_NOOP("brulion::content::HistoryModel", "On the server"),
+    //: rust/crates/brulion-app-content/src/history.rs:137
+    QT_TRANSLATE_NOOP("brulion::content::HistoryModel", "On the server, by %1"),
+    //: rust/crates/brulion-app-content/src/history.rs:451
+    QT_TRANSLATE_NOOP("brulion::content::HistoryModel", "Today"),
+    //: rust/crates/brulion-app-content/src/history.rs:453
+    QT_TRANSLATE_NOOP("brulion::content::HistoryModel", "Yesterday"),
+    //: rust/crates/brulion-app-content/src/pagetools.rs:800
+    QT_TRANSLATE_NOOP("brulion::content::PageTools", "Enter a title."),
+    //: rust/crates/brulion-app-content/src/pagetools.rs:804
+    QT_TRANSLATE_NOOP("brulion::content::PageTools", "The title has no characters a file name can use."),
+    //: rust/crates/brulion-app-content/src/pagetools.rs:820
+    QT_TRANSLATE_NOOP("brulion::content::PageTools", "A page named “%1” already exists in this folder."),
+    //: rust/crates/brulion-app-content/src/pagetools.rs:1096
+    QT_TRANSLATE_NOOP("brulion::content::PageTools", "Markdown"),
+    //: rust/crates/brulion-app-content/src/pagetools.rs:1101
+    QT_TRANSLATE_NOOP("brulion::content::PageTools", "HTML document"),
+};
