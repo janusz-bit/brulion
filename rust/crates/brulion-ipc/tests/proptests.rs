@@ -72,7 +72,7 @@ proptest! {
         let line = format!("{{\"id\":{n},\"method\":\"{method}\",\"params\":{{\"{param}\":{flag}}}}}\n");
         server.receive(1, line.as_bytes());
         let actions = server.take_actions();
-        prop_assert_eq!(actions.len(), 1, "{}", line);
+        prop_assert_eq!(actions.len(), 1, "{line}");
         let request = parse_request(line.as_bytes()).unwrap();
         let refused = check_request(&request).is_some();
         prop_assert_eq!(matches!(actions[0], ServerAction::Write { .. }), refused);

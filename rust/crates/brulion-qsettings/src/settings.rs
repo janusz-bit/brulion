@@ -226,7 +226,7 @@ impl Settings {
             LineEnding::Lf => "\n",
             LineEnding::CrLf => "\r\n",
         };
-        let mut sections: Vec<(&str, Vec<(Option<u32>, &str, &Value)>)> = Vec::new();
+        let mut sections: Vec<Section<'_>> = Vec::new();
         for entry in self.entries.values() {
             let (section, key) = match entry.key.find('/') {
                 Some(slash) => (&entry.key[..slash], &entry.key[slash + 1..]),
@@ -266,8 +266,14 @@ impl Settings {
     }
 }
 
+/// A key of a section as it is written: its place in the file it was read from, its name, its value.
+type SectionKey<'a> = (Option<u32>, &'a str, &'a Value);
+
+/// A section with its keys.
+type Section<'a> = (&'a str, Vec<SectionKey<'a>>);
+
 /// `QSettingsIniKey`'s order: by position (none last), then by name.
-fn compare_keys(a: (Option<u32>, &str, &Value), b: (Option<u32>, &str, &Value)) -> Ordering {
+fn compare_keys(a: SectionKey<'_>, b: SectionKey<'_>) -> Ordering {
     match (a.0, b.0) {
         (Some(x), Some(y)) if x != y => x.cmp(&y),
         (Some(_), None) => Ordering::Less,

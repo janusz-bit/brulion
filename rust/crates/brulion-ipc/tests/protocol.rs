@@ -2,6 +2,8 @@
 //! everyMethodIsDescribed, modifiersAndButtons, routes, clientNamesAndLists, keyNextToTheSingleInstanceOne,
 //! peersOfThisUserOnly's pure half, onlyInAPrivateFolder's pure half).
 
+#![allow(clippy::type_complexity)]
+
 mod common;
 
 use brulion_ipc::protocol::control_error;

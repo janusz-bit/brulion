@@ -481,12 +481,11 @@ impl ControlServer {
             return true;
         }
         // A name for a connection without a grant (a grant's name stays).
-        if request.params.contains_key("client") {
-            if let Some(peer) = self.peers.get_mut(&conn) {
-                if !peer.granted {
-                    peer.client = clean_client_name(&request.params.value("client").to_qstring());
-                }
-            }
+        if request.params.contains_key("client")
+            && let Some(peer) = self.peers.get_mut(&conn)
+            && !peer.granted
+        {
+            peer.client = clean_client_name(&request.params.value("client").to_qstring());
         }
         true
     }

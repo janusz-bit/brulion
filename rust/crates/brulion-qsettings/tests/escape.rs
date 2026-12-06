@@ -85,7 +85,7 @@ fn strings_are_escaped() {
         ("a,\n", "\"a,\\n\""),
         (
             "zażółć gęślą jaźń",
-            "za\\x17c\\xf3\\x142\\x107 g\\x119\\x15b\\x142\\x105 ja\\x17a\\x144",
+            "za\\x17c\\xf3\\x142\\x107 g\\x119\\x15bl\\x105 ja\\x17a\\x144",
         ),
     ];
     for (text, want) in rows {

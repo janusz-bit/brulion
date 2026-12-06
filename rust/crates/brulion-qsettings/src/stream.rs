@@ -159,10 +159,8 @@ impl Reader<'_> {
             return None;
         }
         let bytes = self.take(len)?;
-        let units: Vec<u16> = bytes
-            .chunks_exact(2)
-            .map(|c| u16::from_be_bytes([c[0], c[1]]))
-            .collect();
+        let (pairs, _) = bytes.as_chunks::<2>();
+        let units: Vec<u16> = pairs.iter().map(|c| u16::from_be_bytes(*c)).collect();
         Some(Some(String::from_utf16_lossy(&units)))
     }
 

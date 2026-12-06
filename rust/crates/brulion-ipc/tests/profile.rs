@@ -1,5 +1,7 @@
 //! The app's profile (tst_ipc_profile).
 
+#![allow(clippy::type_complexity)]
+
 use brulion_ipc::profile::{ProcessEnvironment, settings_file};
 use brulion_ipc::{
     Environment, Platform, apply_profile, choose_profile, is_valid_profile_name, organization_name,

@@ -1,6 +1,8 @@
 //! The single-instance messages (tst_ipc_singleinstance: parseMessages, shareMessageThroughTheSocket's
 //! encoding half, openMessageFromTheCommandLine's).
 
+#![allow(clippy::type_complexity)]
+
 mod common;
 
 use brulion_ipc::{

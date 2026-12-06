@@ -296,7 +296,7 @@ fn a_socket_lives_only_in_a_private_folder() {
     assert!(c.connect(SECOND));
     assert_eq!(c.error_string(), "");
     server.close();
-    assert_eq!(socket_folder_problem(&key, "x").is_empty(), true);
+    assert!(socket_folder_problem(&key, "x").is_empty());
 }
 
 #[test]

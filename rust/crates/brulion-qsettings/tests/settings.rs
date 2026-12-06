@@ -233,6 +233,6 @@ fn a_hand_edited_file_with_escapes_in_keys_and_values() {
     // Raw UTF-8 in a key reads as Latin-1 characters, as Qt reads it.
     assert_eq!(s.keys().len(), 1);
     assert_eq!(s.value("ui/zażółć"), None);
-    let s = Settings::parse(b"[ui]\nza%U017C%F3%U0142%U0107=g\\x119\\x15b\\x142\\x105\n");
+    let s = Settings::parse(b"[ui]\nza%U017C%F3%U0142%U0107=g\\x119\\x15bl\\x105\n");
     assert_eq!(s.value("ui/zażółć"), Some(&string("gęślą")));
 }
