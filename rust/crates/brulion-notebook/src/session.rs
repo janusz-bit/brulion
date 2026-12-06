@@ -489,6 +489,14 @@ impl Notebook {
         self.index.get_or_insert_with(VaultIndex::default)
     }
 
+    /// The vault and the index (loaded, up to date) together: code that reads both (brulion's
+    /// automation plans) cannot borrow them through [`Self::vault`] and [`Self::index`] at once.
+    pub fn vault_and_index(&mut self) -> (&mut Vault, &VaultIndex) {
+        self.index();
+        let index = self.index.get_or_insert_with(VaultIndex::default);
+        (&mut self.vault, &*index)
+    }
+
     fn load_index(&mut self) {
         let mut index = VaultIndex::new(dialect_config(self.vault.config()));
         let options = LoaderOptions {
