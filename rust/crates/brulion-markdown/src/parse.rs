@@ -540,12 +540,10 @@ fn cell_formulas(scan: &Scan<'_>) -> Vec<MathSpan> {
         let mut from = row_from;
         while from < row_to {
             let mut to = from;
-            while to < row_to && b[to] != b'|' {
-                to += if b[to] == b'\\' && to + 1 < row_to {
-                    2
-                } else {
-                    1
-                };
+            // A `|` directly after a `\` is escaped, whatever precedes the backslash (as in
+            // `split_table_row`).
+            while to < row_to && (b[to] != b'|' || (to > row_from && b[to - 1] == b'\\')) {
+                to += 1;
             }
             let cell = &masked[from..ceil_boundary(masked, to)];
             if !cell.trim().starts_with('=') {

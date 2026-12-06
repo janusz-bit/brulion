@@ -22,9 +22,9 @@
 //! | `QByteArray::toInt`, `toLongLong`, `toUInt`, `toULongLong`; `qstrntoull`; `ascii_isspace` | [`bytes_to_i32`], [`bytes_to_i64`], [`bytes_to_u32`], [`bytes_to_u64`], [`strntoull`], [`ascii_space`] |
 //! | `QString::toDouble` | [`to_double`] |
 //! | `QString::number(double, 'f' \| 'e' \| 'g', precision)` | [`number_f`], [`number_e`], [`number_g`]; `QLocale::FloatingPointShortest`: [`number_f_shortest`], [`number_e_shortest`] (double-conversion's digits: [`shortest_digits`]) |
-//! | `QByteArray::toBase64`, `fromBase64`, `fromBase64Encoding` | [`base64::encode`], [`base64::decode_lenient`], [`base64::decode_strict`] |
+//! | `QByteArray::toBase64`, `fromBase64`, `fromBase64Encoding` | [`base64::encode`], [`base64::decode_lenient`] (and `Base64UrlEncoding`: [`base64::decode_lenient_url`]), [`base64::decode_strict`] |
 //! | `QByteArray::toPercentEncoding`, `fromPercentEncoding`; `QUrl`'s on text | [`to_percent_encoding`], [`from_percent_encoding`], [`percent_encoded`], [`percent_decoded`] |
-//! | `QDir::cleanPath` | [`clean_path`] |
+//! | `QDir::cleanPath`, `QDir(dir).filePath(name)` | [`clean_path`], [`dir_file_path`] |
 //! | `QDate::fromString`, `QDateTime::fromString` with `Qt::ISODate` | [`date_from_iso`], [`date_time_from_iso`] (`tests/qt_isodatetime.rs`) |
 //! | `QTime::fromString(text, u"HH:mm")`, `u"HH:mm:ss"` | [`time_from_hh_mm`] (`tests/qtime.rs`), [`time_from_hh_mm_ss`] (brulion-dataview's oracle) |
 //! | `QHostAddress`, `QIPAddressUtils::parseIp4` | [`HostAddress`], [`host_address::parse_ip4`] |
@@ -50,7 +50,7 @@ pub use boundary::{grapheme_boundaries, graphemes};
 pub use datetime::{
     IsoDateTime, IsoZone, date_from_iso, date_time_from_iso, time_from_hh_mm, time_from_hh_mm_ss,
 };
-pub use dir::clean_path;
+pub use dir::{clean_path, dir_file_path};
 pub use host_address::{HostAddress, Protocol};
 pub use number::{
     ascii_space, bytes_to_i32, bytes_to_i64, bytes_to_u32, bytes_to_u64, number_e,
