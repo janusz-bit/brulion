@@ -421,7 +421,7 @@ fn vector_index_many_changes_compact() {
     for round in 0..20u32 {
         for i in (round as usize..300).step_by(7) {
             let id = format!("notatka-{i}.md");
-            if (i + round as usize) % 3 == 0 {
+            if (i + round as usize).is_multiple_of(3) {
                 index.remove(&id);
             } else {
                 index.set(
@@ -597,9 +597,7 @@ fn vector_index_load_refuses() {
     // Damaged counts or a vector that is not a number.
     let mut huge = bytes.clone();
     let middle = huge.len() / 2;
-    for byte in &mut huge[middle..middle + 4] {
-        *byte = 0xff;
-    }
+    huge[middle..middle + 4].fill(0xff);
     let _ = VectorIndex::load(&huge, "e5"); // (refused or read: either, but no crash and no huge allocation)
     // An empty index: no dimension yet, nothing worth keeping.
     assert!(VectorIndex::load(&VectorIndex::default().save("e5"), "e5").is_none());

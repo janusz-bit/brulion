@@ -23,7 +23,7 @@ proptest! {
         let lines = content.split('\n').count() as i32;
         for c in &chunks {
             prop_assert!(c.text.starts_with(&format!("{title}\n")));
-            prop_assert!(c.line >= 0 && c.line <= lines);
+            prop_assert!((0..=lines).contains(&c.line));
             let body = &c.text[title.len() + 1..];
             // No chunk is longer than the limit, but a part of one word per ASCII space.
             prop_assert!(body.split_whitespace().count() <= max, "{body:?}");

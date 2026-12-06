@@ -165,9 +165,7 @@ impl VectorIndex {
             return;
         };
         let s = std::mem::take(&mut self.slots[slot]);
-        for k in s.first..s.first + s.count {
-            self.owner[k] = None;
-        }
+        self.owner[s.first..s.first + s.count].fill(None);
         self.dead += s.count;
         self.free.push(slot);
         // The arrays are compacted once a good part of them is gone (a note edited again and
@@ -464,8 +462,10 @@ impl VectorIndex {
                 let en = r.take(1)?[0];
                 let bytes = r.take(d * 2)?;
                 let mut v: Vector = bytes
-                    .chunks_exact(2)
-                    .map(|b| f16_to_f32(u16::from_le_bytes([b[0], b[1]])))
+                    .as_chunks::<2>()
+                    .0
+                    .iter()
+                    .map(|&b| f16_to_f32(u16::from_le_bytes(b)))
                     .collect();
                 if v.iter().any(|x| !x.is_finite()) {
                     return None;
@@ -524,13 +524,15 @@ impl<'a> Reader<'a> {
         if len == u32::MAX {
             return Some(String::new());
         }
-        if len % 2 != 0 {
+        if !len.is_multiple_of(2) {
             return None;
         }
         let bytes = self.take(len as usize)?;
         let units: Vec<u16> = bytes
-            .chunks_exact(2)
-            .map(|b| u16::from_le_bytes([b[0], b[1]]))
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|&b| u16::from_le_bytes(b))
             .collect();
         Some(String::from_utf16_lossy(&units))
     }

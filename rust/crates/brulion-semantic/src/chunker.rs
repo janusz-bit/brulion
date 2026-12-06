@@ -54,7 +54,7 @@ fn body_start(lines: &[&str]) -> usize {
 /// The words a part is split into: what `\s+` of `QRegularExpression` (ASCII, without the Unicode
 /// option) leaves between them.
 fn split_ascii_words(text: &str) -> Vec<&str> {
-    text.split(|c: char| matches!(c, ' ' | '\t' | '\n' | '\u{b}' | '\u{c}' | '\r'))
+    text.split([' ', '\t', '\n', '\u{b}', '\u{c}', '\r'])
         .filter(|w| !w.is_empty())
         .collect()
 }

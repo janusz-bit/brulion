@@ -853,11 +853,7 @@ fn read_title_answer() {
             "Naprawa dodawania i odejmowania w kalkulatorze oraz testy jednostkowe dla nich",
             "Naprawa dodawania i odejmowania w kalkulatorze oraz testy",
         ),
-        (
-            "one long word",
-            &"ż".repeat(70),
-            &"ż".repeat(MAX_TITLE_CHARS),
-        ),
+        ("one long word", long_word.as_str(), long_cut.as_str()),
         (
             "its only space in the first half: cut where it ends",
             only_space.as_str(),

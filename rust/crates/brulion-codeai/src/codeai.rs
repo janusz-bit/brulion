@@ -307,7 +307,7 @@ pub fn pull_request_template_in(root: &str) -> String {
         for name in ["pull_request_template.md", "PULL_REQUEST_TEMPLATE.md"] {
             let path = Path::new(root).join(format!("{folder}{name}"));
             // (`QFile::open` fails on a folder.)
-            let Ok(file) = File::open(&path) else {
+            let Ok(file) = File::open(path) else {
                 continue;
             };
             if file.metadata().is_ok_and(|m| m.is_dir()) {

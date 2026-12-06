@@ -29,7 +29,7 @@ proptest! {
         // of the same run.
         for pair in d.windows(2) {
             prop_assert!(pair[0].kind != pair[1].kind);
-            prop_assert!(!(pair[0].kind == ChangeKind::Added && pair[1].kind == ChangeKind::Removed));
+            prop_assert!(pair[0].kind != ChangeKind::Added || pair[1].kind != ChangeKind::Removed);
         }
         prop_assert!(d.iter().all(|c| !c.text.is_empty()));
     }
