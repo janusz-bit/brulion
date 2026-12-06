@@ -77,9 +77,12 @@ jobs:
         if: ${{ !cancelled() }}
         run: cargo clippy --workspace --all-targets -- -D warnings
 
-      # brulion-bridge is tested from C++ (ctest tst_bridge).
+      # brulion-bridge is tested from C++ (ctest tst_bridge). A test that hangs fails the step after
+      # 30 minutes instead of holding the runner for the job's 75 (cargo test names a test running
+      # over 60 s in the log).
       - name: Tests
         if: ${{ !cancelled() }}
+        timeout-minutes: 30
         run: cargo test --workspace --exclude brulion-bridge --no-fail-fast
 
       - name: cargo-deny (licenses, bans, sources), the bridge's rules, tr!'s texts
