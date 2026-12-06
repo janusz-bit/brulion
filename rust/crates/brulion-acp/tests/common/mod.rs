@@ -290,7 +290,6 @@ impl Agent {
 
 // ---- the host the remote tests answer (`fakehost.h` and the tests' own hosts) ----------------------------
 
-use std::rc::Rc;
 use std::sync::{Arc, Mutex};
 
 use brulion_acp::{ClockHandle, HttpHandle};
