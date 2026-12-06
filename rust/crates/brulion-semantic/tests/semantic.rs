@@ -476,8 +476,9 @@ fn compaction_keeps_every_note_searchable() {
         );
     }
     let query = random_vector(8, 3);
+    // Every note's hit (the limit above the 2400 notes), so the odd ones are all of them.
     let before: Vec<_> = index
-        .search(&query, 2000, false)
+        .search(&query, 2400, false)
         .into_iter()
         .filter(|h| {
             let n: usize = h.id[1..5].parse().unwrap();
@@ -489,7 +490,7 @@ fn compaction_keeps_every_note_searchable() {
     }
     assert_eq!(index.len(), 1200);
     assert_eq!(index.chunk_count(), 1200);
-    let after = index.search(&query, 2000, false);
+    let after = index.search(&query, 2400, false);
     assert_eq!(after, before);
     assert_eq!(index.key("n0001.md"), 2);
 }
