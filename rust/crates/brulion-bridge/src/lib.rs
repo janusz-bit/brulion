@@ -12,6 +12,7 @@ pub mod applock;
 pub mod appupdate;
 pub mod crypto;
 pub mod dates;
+pub mod fsrsfit;
 pub mod host;
 pub mod log;
 pub mod runtime;

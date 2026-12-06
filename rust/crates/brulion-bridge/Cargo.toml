@@ -20,6 +20,7 @@ doctest = false
 brulion-applock = { path = "../brulion-applock" }
 brulion-appupdate = { path = "../brulion-appupdate" }
 brulion-crypto = { path = "../brulion-crypto" }
+brulion-fsrsfit = { path = "../brulion-fsrsfit" }
 brulion-host = { path = "../brulion-host" }
 brulion-syntax = { path = "../brulion-syntax" }
 brulion-text-offsets = { path = "../brulion-text-offsets" }

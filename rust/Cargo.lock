@@ -219,6 +219,7 @@ dependencies = [
  "brulion-applock",
  "brulion-appupdate",
  "brulion-crypto",
+ "brulion-fsrsfit",
  "brulion-host",
  "brulion-syntax",
  "brulion-text-offsets",
