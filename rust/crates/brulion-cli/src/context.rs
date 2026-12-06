@@ -414,7 +414,8 @@ pub fn parse_fixed_now(text: &str) -> Option<DateTime> {
         return None;
     }
     let digits = |range: std::ops::Range<usize>| b[range].iter().all(u8::is_ascii_digit);
-    if !(digits(0..4) && digits(5..7) && digits(8..10)) {
+    let shaped = digits(0..4) && digits(5..7) && digits(8..10);
+    if !shaped {
         return None;
     }
     let (year, month, day) = brulion_qt::date_from_iso(text.get(..10)?)?;
@@ -474,8 +475,11 @@ impl<'a> Call<'a> {
 
     /// Was the argument given (and not an empty text)?
     pub fn has(&self, name: &str) -> bool {
-        let v = self.args.value(name);
-        !v.is_undefined() && !(v.is_string() && v.to_qstring().is_empty())
+        match self.args.value(name) {
+            Value::Undefined => false,
+            Value::String(text) => !text.as_str().is_empty(),
+            _ => true,
+        }
     }
 
     pub fn flag(&self, name: &str) -> bool {
@@ -777,7 +781,7 @@ mod tests {
         let error = ctx.resolve_vault().expect_err("a file");
         assert_eq!(error.code, "vault_not_a_folder");
         assert_eq!(error.exit, EXIT_UNAVAILABLE);
-        let _ = std::fs::remove_file(&file);
+        let _ = std::fs::remove_file(file);
         // "~/…" is the home folder's.
         let mut ctx = Context::new().with_environment(Box::new(|name| {
             (name == "HOME").then(|| "/nie/ma/domu".to_owned())

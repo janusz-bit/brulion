@@ -164,12 +164,26 @@ pub fn is_modern(request: &Object) -> bool {
 /// Is the command a tool under the policy?
 pub fn offered(c: &Command, policy: &McpPolicy) -> bool {
     let d = c.def;
-    d.mcp
-        && !(policy.no_notes && !d.app_chat && !d.app_control)
-        && !(policy.read_only && d.writes)
-        && !(d.destructive && !policy.allow_destructive)
-        && !(d.app_control && !policy.app_control && !(d.app_chat && policy.app_chat))
-        && !(policy.remote && d.id.starts_with("app."))
+    if !d.mcp {
+        return false;
+    }
+    // No notebook tools: only the app's.
+    if policy.no_notes && !d.app_chat && !d.app_control {
+        return false;
+    }
+    if policy.read_only && d.writes {
+        return false;
+    }
+    if d.destructive && !policy.allow_destructive {
+        return false;
+    }
+    // The app's own tools need --app-control; its chat's also --app-chat.
+    let chat_allowed = d.app_chat && policy.app_chat;
+    if d.app_control && !policy.app_control && !chat_allowed {
+        return false;
+    }
+    // Over the network: nothing of this computer's app.
+    !(policy.remote && d.id.starts_with("app."))
 }
 
 /// The command behind a tool name the policy offers.

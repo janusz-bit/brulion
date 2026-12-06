@@ -514,7 +514,7 @@ fn init_creates_a_folder() {
     // --read-only refuses it: init writes.
     let (code, _) = cli(&["init", &path, "--read-only"]);
     assert_eq!(code, 7);
-    let _ = std::fs::remove_dir_all(&dir);
+    let _ = std::fs::remove_dir_all(dir);
 }
 
 #[test]
