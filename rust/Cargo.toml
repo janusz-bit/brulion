@@ -63,6 +63,8 @@ brulion-dataview = { path = "crates/brulion-dataview" }
 brulion-views = { path = "crates/brulion-views" }
 brulion-sync = { path = "crates/brulion-sync" }
 brulion-host = { path = "crates/brulion-host" }
+brulion-ai = { path = "crates/brulion-ai" }
+brulion-github = { path = "crates/brulion-github" }
 brulion-agentlimits = { path = "crates/brulion-agentlimits" }
 brulion-agentusage = { path = "crates/brulion-agentusage" }
 brulion-mstodo = { path = "crates/brulion-mstodo" }

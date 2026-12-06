@@ -132,6 +132,10 @@ From docs/RUST.md ("Rules while the move runs"):
   such as the Pi. There, `nix shell --inputs-from . nixpkgs#cargo nixpkgs#rustfmt -c …` gives
   `cargo fmt --all` and `cargo metadata --format-version 1 > /dev/null` (updates `rust/Cargo.lock`
   for a new crate or dependency) without compiling anything.
+* Every pushed branch that changes the core's, the CLI's or ipc's C++ (or the bridge) runs
+  `.github/workflows/core.yml`: the core and `brulion-cli` without the app (`BRULION_BUILD_APP=OFF`)
+  and their ctest, with ci.yml's compiler cache — the C++ check for facades over Rust written on the
+  Pi (`gh workflow run core.yml --ref <branch> -f tests='<regex>'` for chosen tests).
 
 ## Conventions
 
