@@ -13,7 +13,9 @@
 //!   [`language_for_path`], [`parse_file_link`], [`relative_inside`], [`mention_at`],
 //!   [`with_mention`], [`hash_at`], [`mentioned_paths`], [`dropped_files`], [`review_comment`] —
 //!   the viewer's and the composer's helpers;
-//! * [`lex_code_line`] — syntax colours of code, a table-driven lexer per language.
+//! * [`lex_code_line`] — syntax colours of code, a table-driven lexer per language (and shell
+//!   sessions, `console`); [`language_for_fence`] — a Markdown fence's info string as the lexer's
+//!   language.
 //!
 //! # Where it matches Qt on purpose
 //!
@@ -57,7 +59,9 @@ pub use fuzzy::{
     FuzzyMatch, FuzzyQuery, MAX_PATH_LENGTH, MAX_QUERY_LENGTH, fold_unit, match_path,
     prepare_query, score_path,
 };
-pub use highlight::{CodeSpan, CodeState, CodeToken, code_token_name, has_syntax, lex_code_line};
+pub use highlight::{
+    CodeSpan, CodeState, CodeToken, code_token_name, has_syntax, language_for_fence, lex_code_line,
+};
 pub use search::{
     MAX_LINE_LENGTH, SearchExpression, SearchMatch, SearchOptions, clipped, git_grep_arguments,
     match_ranges, match_ranges_of, parse_git_grep, parse_ripgrep_line, pattern_error,

@@ -12,6 +12,7 @@ use brulion_syntax::{LuauState, LuauStateKind, LuauToken, lex_luau_line};
 
 use crate::languages::{LanguageSpec, Lexer, language_spec};
 use crate::qchar::{self, units};
+use crate::viewer::language_for_path;
 
 /// A span's colour.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -1329,9 +1330,163 @@ fn lex_luau(line: &[u16], state: &mut CodeState, out: &mut Out) {
     };
 }
 
+/// Where a shell session's prompt ends ("$ ", "user@host:~/x$ ", "% ", "❯ "): the command's
+/// start, `None` for a line that has none (output). The prompt is one word that ends in its sign.
+fn prompt_end(line: &[u16]) -> Option<usize> {
+    let mut i = 0;
+    while i < line.len() && line[i] == u(b' ') {
+        i += 1;
+    }
+    for j in i..line.len() {
+        let c = line[j];
+        if c == u(b' ') || c == u(b'\t') {
+            return None;
+        }
+        if (c == u(b'$') || c == u(b'%') || c == 0x276F)
+            && (j + 1 == line.len() || line[j + 1] == u(b' '))
+        {
+            return Some((j + 2).min(line.len()));
+        }
+    }
+    None
+}
+
+/// A shell session (```console): the prompt faint, the command as a shell's, its output plain; a
+/// "# " line a comment; what the shell's lexer leaves open goes on in the next line.
+fn lex_console(line: &[u16], state: &mut CodeState, out: &mut Out) {
+    let mut from = 0;
+    if state.kind == PLAIN {
+        let first = line.iter().position(|&c| !qchar::is_space(c));
+        if first.is_some_and(|i| line[i] == u(b'#')) {
+            let hash = line.iter().position(|&c| c == u(b'#')).unwrap_or(0);
+            out.add(hash, line.len(), CodeToken::Comment);
+            return;
+        }
+        let Some(end) = prompt_end(line) else { return };
+        from = end;
+        out.add(0, from, CodeToken::Comment);
+    }
+    for (at, length, kind) in lex_units("sh", &line[from..], state) {
+        out.spans.push((at + from, length, kind));
+    }
+}
+
 /// The lexer knows `language`.
 pub fn has_syntax(language: &str) -> bool {
-    !language.is_empty() && language_spec(language).is_some()
+    !language.is_empty() && (language == "console" || language_spec(language).is_some())
+}
+
+/// The usual aliases of a Markdown fence's language (to the lexer's names).
+const FENCE_ALIASES: &[(&str, &str)] = &[
+    ("py", "python"),
+    ("py3", "python"),
+    ("python3", "python"),
+    ("gyp", "python"),
+    ("javascript", "js"),
+    ("node", "js"),
+    ("typescript", "ts"),
+    ("shell", "sh"),
+    ("bash", "sh"),
+    ("zsh", "sh"),
+    ("ksh", "sh"),
+    ("shellscript", "sh"),
+    ("console", "console"),
+    ("shell-session", "console"),
+    ("shellsession", "console"),
+    ("sh-session", "console"),
+    ("terminal", "console"),
+    ("patch", "diff"),
+    ("udiff", "diff"),
+    ("c++", "cpp"),
+    ("cxx", "cpp"),
+    ("objc", "objectivec"),
+    ("objective-c", "objectivec"),
+    ("c#", "cs"),
+    ("csharp", "cs"),
+    ("golang", "go"),
+    ("rs", "rust"),
+    ("kt", "kotlin"),
+    ("rb", "ruby"),
+    ("ps", "powershell"),
+    ("ps1", "powershell"),
+    ("pwsh", "powershell"),
+    ("docker", "dockerfile"),
+    ("make", "makefile"),
+    ("mk", "makefile"),
+    ("yml", "yaml"),
+    ("json5", "jsonc"),
+    ("md", "markdown"),
+    ("terraform", "hcl"),
+    ("tf", "hcl"),
+    ("htm", "html"),
+    ("xhtml", "html"),
+    ("svg", "xml"),
+    ("hs", "haskell"),
+    ("ml", "ocaml"),
+    ("ex", "elixir"),
+    ("exs", "elixir"),
+    ("erl", "erlang"),
+    ("clj", "clojure"),
+    ("jl", "julia"),
+    ("tex", "latex"),
+    ("proto", "protobuf"),
+    ("gql", "graphql"),
+    ("vimscript", "vim"),
+    ("viml", "vim"),
+    ("bat", "bat"),
+    ("cmd", "bat"),
+    ("batch", "bat"),
+    ("git-ignore", "gitignore"),
+    ("ignore", "gitignore"),
+];
+
+/// The language of a Markdown fence's info string (```` ```py ````, ```` ```TypeScript ````,
+/// ```` ```{.bash} ````, ```` ```console ````) as [`lex_code_line`] names it: its first word, its
+/// usual aliases (py, ts, js, sh, shell, zsh, yml, rs, c++, patch, shell-session …), a file
+/// extension ("h", "mjs") or a file's name ("Dockerfile"); "" for one the lexer does not know
+/// (text, plain).
+pub fn language_for_fence(info: &str) -> String {
+    // The first word: "python title=x.py" → "python"; Pandoc's "{.python}" and "{python}" too.
+    let units = units(info);
+    let mut start = 0;
+    let mut end_of_text = units.len();
+    while start < end_of_text && qchar::is_space(units[start]) {
+        start += 1;
+    }
+    while end_of_text > start && qchar::is_space(units[end_of_text - 1]) {
+        end_of_text -= 1;
+    }
+    let mut word = &units[start..end_of_text];
+    while let Some(&c) = word.first() {
+        if c != u(b'{') && c != u(b'.') {
+            break;
+        }
+        word = &word[1..];
+    }
+    let end = word
+        .iter()
+        .position(|&c| {
+            qchar::is_space(c) || c == u(b'{') || c == u(b'}') || c == u(b',') || c == u(b':')
+        })
+        .unwrap_or(word.len());
+    let name = brulion_util::unicode::to_lower(&qchar::text(&word[..end]));
+    if name.is_empty() {
+        return String::new();
+    }
+    if let Some((_, language)) = FENCE_ALIASES.iter().find(|(alias, _)| *alias == name) {
+        return (*language).to_owned();
+    }
+    if has_syntax(&name) {
+        return name;
+    }
+    // An extension ("h", "mjs", "pyi") or a file's name ("Dockerfile", "CMakeLists.txt").
+    for path in [format!("x.{name}"), name] {
+        let language = language_for_path(&path);
+        if has_syntax(language) {
+            return language.to_owned();
+        }
+    }
+    String::new()
 }
 
 /// The spans over UTF-16 units of the line (what the C++ gives).
@@ -1341,6 +1496,10 @@ pub(crate) fn lex_units(
     state: &mut CodeState,
 ) -> Vec<(usize, usize, CodeToken)> {
     let mut out = Out::default();
+    if language == "console" {
+        lex_console(&line[..line.len().min(MAX_LEXED_LENGTH)], state, &mut out);
+        return out.spans;
+    }
     let Some(spec) = (if language.is_empty() {
         None
     } else {
