@@ -36,7 +36,7 @@ pub fn start<M: WorkspaceList + ListView>(
 /// Recomputes the rows now and checks the view followed.
 pub fn refresh<M: WorkspaceList + ListView>(model: &mut M, mirror: &mut ViewMirror) {
     model.refresh_now();
-    mirror.assert_current(model);
+    mirror.assert_current(&*model);
 }
 
 /// The host tells the models what the real one does after a write: the revision and the index.

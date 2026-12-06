@@ -555,7 +555,10 @@ impl PageTools {
 
     /// That tag's sub-tags.
     pub fn sub_tags(&self) -> &[SubTag] {
-        self.summary.tag.as_ref().map_or(&[], |t| &t.sub_tags)
+        self.summary
+            .tag
+            .as_ref()
+            .map_or(&[][..], |t| t.sub_tags.as_slice())
     }
 
     // ---- following the notebook -----------------------------------------------------------------

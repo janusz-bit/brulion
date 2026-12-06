@@ -31,7 +31,7 @@ fn settle<M: WorkspaceList + ListView>(m: &mut M, mirror: &mut ViewMirror) {
     if m.pending_refresh_ms().is_some() {
         m.fire_timer();
     }
-    mirror.assert_current(m);
+    mirror.assert_current(&*m);
 }
 
 #[test]

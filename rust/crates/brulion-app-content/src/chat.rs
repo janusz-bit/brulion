@@ -1583,7 +1583,7 @@ impl WorkspaceList for ChatListModel {
                 let preview = match last.flag {
                     Flag::Reported => tr!("brulion::content::ChatListModel", "Reported response"),
                     Flag::Hidden => tr!("brulion::content::ChatListModel", "Hidden response"),
-                    Flag::None => brulion_chat::preview(&last.text, 300),
+                    Flag::None => brulion_chat::preview(&last.text, 120),
                 };
                 let first = &conversation.messages[0];
                 let started: Option<DateTime> = first
