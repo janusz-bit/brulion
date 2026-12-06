@@ -15,13 +15,20 @@
 //! | the program (`run.cpp`) | [`run`] |
 //! | the MCP server's protocol layer: JSON-RPC over stdio, `initialize`, `tools/list`, `tools/call` (`mcp.cpp`, `mcp_p.h`) | [`mcp`] |
 //! | the commands that need no notebook (`commands_meta.cpp`, `commands_tools.cpp`) | [`commands`]: `version`, `help`, `schema`, `completion`, `init`, `date parse`, `calc` |
+//! | what a call does with the notebook: references, the write lock, edits, the write JSON (`context.cpp`'s `Call`) | `notes` |
+//! | pages and folders (`commands_pages.cpp`) | `commands::pages`: `page list\|read\|create\|append\|write\|rename\|move\|delete`, `file delete`, `folder list\|create\|move\|rename\|delete` |
+//! | daily, weekly and monthly notes, quick capture (`commands_journal.cpp`) | `commands::journal`: `journal`, `week`, `month` `read\|path\|append`, `capture` |
+//! | reading through the index (`commands_index.cpp`) | `commands::index`: `info`, `query`, `base`, `search`, `tags`, `tag`, `backlinks`, `links`, `unlinked`, `calendar` |
+//! | tasks and reminders (`commands_tasks.cpp`) | `commands::tasks`: `task list\|add\|set\|start\|stop\|time\|depend`, `task done\|doing\|todo\|cancel\|defer`, `remind add\|list\|snooze` |
 //!
 //! # What waits for other ports
 //!
-//! * **The notebook** (`brulion-notebook`, being ported in another stream): every command that
-//!   opens it — 150-odd of the 183 — answers `not_ported` (exit 1) for now. The seam is
-//!   [`context::NotebookOpener`] / [`context::Notebook`]; [`context::Call`] has no `page()`,
-//!   `vault_path()`, `edit()` or `lock()` yet (they come with the notebook's types).
+//! * **The notebook** is `brulion_notebook::Notebook`, opened over the real file system by
+//!   [`context::Context::notebook`]; the commands of the table above run in Rust. Every other
+//!   command that opens it (calendar events and invites, cards, comments, habits, gym, `block
+//!   link`, `history`, `calc page`, `clip`, `import`, `publish`, `extension …`, `uri …`, `app …`)
+//!   still answers `not_ported` (exit 1). docs/RUST.md's Phase 6 paragraph lists which test rows
+//!   of `tst_cli_process` are ported (`tests/commands.rs`) and which wait.
 //! * **The settings file** (QSettings' INI, `brulion-qsettings`): [`context::Settings`], with no
 //!   implementation here ([`context::NoSettings`]); the app's language, current notebook and
 //!   recent ones are unknown to this binary until it lands.
@@ -42,6 +49,11 @@
 //!   converted from this crate's byte offsets (R5) where they leave the program.
 //! * `--profile` stands for `BRULION_PROFILE` through [`Context::env`]; the process's environment
 //!   is not changed.
+//! * The index is read on the calling thread (`info`'s `workers` is 0; the C++ parses on up to
+//!   four); `info`'s `gui.running` is false (the single-instance lock is `brulion-ipc`'s);
+//!   `search --semantic` answers `semantic_unavailable` (no model plugin); a documentation
+//!   notebook as the app's current one gives `no_vault` (the recent notebooks are in the settings
+//!   file).
 
 #![forbid(unsafe_code)]
 

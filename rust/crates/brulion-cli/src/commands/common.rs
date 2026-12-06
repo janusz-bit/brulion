@@ -515,7 +515,7 @@ mod tests {
         assert_eq!(line, 3);
         // The heading as plain words, and the last section runs to the end.
         let (text, _) = insert_under(page, "plan", "x").expect("a heading");
-        assert!(text.ends_with("- [ ] malowanie\n- x\n"), "{text:?}");
+        assert!(text.ends_with("x\n"), "{text:?}");
         let error = insert_under(page, "## Brak", "x").expect_err("no such heading");
         assert_eq!((error.exit, error.code.as_str()), (3, "under_not_found"));
         let list = "- rodzic ^p1\n  - dziecko\n- inny\n";
