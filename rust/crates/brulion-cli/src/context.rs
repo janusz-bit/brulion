@@ -663,3 +663,314 @@ fn surrounded_by_spaces(text: &str, found: &NaturalDate) -> bool {
     let after = text.get(found.end()..).unwrap_or("x");
     before.trim().is_empty() && after.trim().is_empty()
 }
+
+#[cfg(test)]
+mod tests {
+    use std::collections::HashMap;
+
+    use super::*;
+    use crate::registry::find_command;
+    use crate::types::EXIT_PARSE;
+
+    struct MapSettings(HashMap<&'static str, &'static str>);
+
+    impl Settings for MapSettings {
+        fn value(&self, key: &str) -> Option<String> {
+            self.0.get(key).map(|v| (*v).to_owned())
+        }
+    }
+
+    fn no_env() -> Environment {
+        Box::new(|_| None)
+    }
+
+    #[test]
+    fn the_fixed_clock() {
+        let rows: &[(&str, bool)] = &[
+            ("2026-10-14 10:30", true),
+            ("2026-02-29 10:30", false), // 2026 is no leap year
+            ("2028-02-29 00:00", true),
+            ("2026-10-14 24:00", false),
+            ("2026-10-14 10:60", false),
+            ("2026-10-14T10:30", false),
+            ("2026-10-14 10:30:00", false),
+            ("2026-1-14 10:30", false),
+            ("2026/10/14 10:30", false),
+            ("2026", false),
+            ("", false),
+            ("żółw żółw żółwżółw", false),
+        ];
+        for &(text, valid) in rows {
+            assert_eq!(parse_fixed_now(text).is_some(), valid, "{text:?}");
+        }
+        let fixed = parse_fixed_now("2026-10-14 10:30").expect("valid");
+        assert_eq!((fixed.hour(), fixed.minute()), (10, 30));
+        let mut ctx = Context::new().with_environment(no_env());
+        ctx.globals.now = "2026-10-14 10:30".to_owned();
+        assert_eq!(ctx.now().datetime, fixed);
+        assert_eq!(ctx.today().to_string(), "2026-10-14");
+    }
+
+    #[test]
+    fn profile_names() {
+        for name in ["zrzuty", "A_b-9", "x", &"a".repeat(32), "name\n"] {
+            assert!(is_valid_profile_name(name), "{name:?}");
+        }
+        for name in ["", "../Brulion", "a b", "żółw", &"a".repeat(33), "a\nb"] {
+            assert!(!is_valid_profile_name(name), "{name:?}");
+        }
+    }
+
+    #[test]
+    fn language_from_the_options_then_the_settings() {
+        let settings = MapSettings(HashMap::from([("ui/language", "pl")]));
+        let mut ctx = Context::new()
+            .with_environment(no_env())
+            .with_settings(Box::new(settings));
+        assert_eq!(ctx.language(), "pl");
+        ctx.globals.lang = "de".to_owned();
+        assert_eq!(ctx.language(), "de");
+        // Never chosen: English.
+        let ctx = Context::new().with_environment(no_env());
+        assert_eq!(ctx.language(), "en");
+        assert_eq!(ctx.week_start(), Weekday::Monday);
+    }
+
+    #[test]
+    fn the_notebook_is_found_from_the_option_the_environment_or_the_settings() {
+        let temp = std::env::temp_dir()
+            .to_string_lossy()
+            .trim_end_matches('/')
+            .to_owned();
+        // The option wins.
+        let mut ctx = Context::new().with_environment(Box::new(|name| {
+            (name == "BRULION_VAULT").then(|| "/nie/ma".to_owned())
+        }));
+        ctx.globals.vault = temp.clone();
+        ctx.resolve_vault().expect("exists");
+        assert_eq!(ctx.vault_root(), temp);
+        assert_eq!(ctx.vault_source(), "option");
+        // The environment next.
+        let value = temp.clone();
+        let mut ctx = Context::new().with_environment(Box::new(move |name| {
+            (name == "BRULION_VAULT").then(|| value.clone())
+        }));
+        ctx.resolve_vault().expect("exists");
+        assert_eq!(ctx.vault_source(), "environment");
+        // Then the app's current notebook.
+        let settings = MapSettings(HashMap::from([(
+            "vaults/current",
+            Box::leak(temp.clone().into_boxed_str()) as &'static str,
+        )]));
+        let mut ctx = Context::new()
+            .with_environment(no_env())
+            .with_settings(Box::new(settings));
+        ctx.resolve_vault().expect("exists");
+        assert_eq!(ctx.vault_source(), "settings");
+        // A path is cleaned and a file is no notebook.
+        let mut ctx = Context::new().with_environment(no_env());
+        ctx.globals.vault = format!("{temp}/./");
+        ctx.resolve_vault().expect("exists");
+        assert_eq!(ctx.vault_root(), temp);
+        let file = std::env::temp_dir().join(format!("brulion-cli-file-{}", std::process::id()));
+        std::fs::write(&file, "x").expect("a file");
+        let mut ctx = Context::new().with_environment(no_env());
+        ctx.globals.vault = file.to_string_lossy().into_owned();
+        let error = ctx.resolve_vault().expect_err("a file");
+        assert_eq!(error.code, "vault_not_a_folder");
+        assert_eq!(error.exit, EXIT_UNAVAILABLE);
+        let _ = std::fs::remove_file(&file);
+        // "~/…" is the home folder's.
+        let mut ctx = Context::new().with_environment(Box::new(|name| {
+            (name == "HOME").then(|| "/nie/ma/domu".to_owned())
+        }));
+        ctx.globals.vault = "~/Notatki".to_owned();
+        let error = ctx.resolve_vault().expect_err("no such folder");
+        assert_eq!(error.code, "vault_missing");
+        assert_eq!(
+            error.details.value("path").to_qstring(),
+            "/nie/ma/domu/Notatki"
+        );
+        // Nothing named: no_vault. Without an opener the notebook cannot be opened.
+        let mut ctx = Context::new().with_environment(no_env());
+        assert_eq!(ctx.resolve_vault().expect_err("none").code, "no_vault");
+        ctx.globals.vault = temp;
+        assert_eq!(
+            ctx.notebook().err().map(|e| e.code),
+            Some("not_ported".to_owned())
+        );
+    }
+
+    #[test]
+    fn a_notebook_from_the_opener() {
+        struct Fake(String);
+        impl Notebook for Fake {
+            fn root(&self) -> &str {
+                &self.0
+            }
+        }
+        struct Opener;
+        impl NotebookOpener for Opener {
+            fn open(
+                &self,
+                root: &str,
+                options: &NotebookOptions,
+            ) -> Result<Box<dyn Notebook>, CliError> {
+                assert_eq!(options.history_reason, "cli");
+                assert!(options.watch);
+                Ok(Box::new(Fake(root.to_owned())))
+            }
+        }
+        let temp = std::env::temp_dir()
+            .to_string_lossy()
+            .trim_end_matches('/')
+            .to_owned();
+        let mut ctx = Context::new()
+            .with_environment(no_env())
+            .with_opener(Box::new(Opener));
+        ctx.serving = true;
+        ctx.globals.vault = temp.clone();
+        assert_eq!(ctx.notebook().expect("opened").root(), temp);
+        // --no-history: no device state.
+        ctx.globals.no_history = true;
+        assert_eq!(ctx.state_dir(), "");
+        ctx.close_notebook();
+    }
+
+    #[test]
+    fn standard_input() {
+        let mut ctx = Context::new()
+            .with_environment(no_env())
+            .with_stdin_source(Box::new(|| b"\xEF\xBB\xBFzolc\xFF\n".to_vec()));
+        let text = ctx.read_stdin();
+        assert!(text.starts_with("zolc"), "{text:?}");
+        assert!(text.ends_with("\u{fffd}\n"), "{text:?}");
+        assert!(ctx.stdin_invalid_utf8);
+        // Read once.
+        assert_eq!(ctx.read_stdin(), text);
+        let mut ctx = Context::new().with_environment(no_env());
+        ctx.set_stdin("żółw");
+        assert_eq!(ctx.read_stdin(), "żółw");
+        assert!(!ctx.stdin_invalid_utf8);
+    }
+
+    fn new_call<'a>(ctx: &'a mut Context, id: &str, args: Object) -> Call<'a> {
+        Call::new(ctx, find_command(id).expect("a command"), args)
+    }
+
+    #[test]
+    fn arguments_of_a_call() {
+        let mut ctx = Context::new().with_environment(no_env());
+        let mut args = Object::new();
+        args.insert("text", "żółw");
+        args.insert("limit", 7);
+        args.insert("blocks", true);
+        args.insert("empty", "");
+        args.insert("huge", i64::MAX);
+        args.insert("number", "42");
+        let call = new_call(&mut ctx, "search", args);
+        assert_eq!(call.str("text"), "żółw");
+        assert_eq!(call.str("limit"), "7");
+        assert_eq!(call.str("missing"), "");
+        assert!(
+            call.has("text") && call.has("limit") && !call.has("empty") && !call.has("missing")
+        );
+        assert!(call.flag("blocks") && !call.flag("text"));
+        assert_eq!(call.integer("limit", 1), 7);
+        assert_eq!(call.integer("number", 1), 42);
+        assert_eq!(call.integer("text", 1), 1);
+        assert_eq!(call.integer("missing", 9), 9);
+        // Saturated, never wrapped.
+        assert_eq!(call.integer("huge", 0), i32::MAX);
+    }
+
+    #[test]
+    fn text_from_standard_input_and_warnings() {
+        let mut ctx = Context::new()
+            .with_environment(no_env())
+            .with_stdin_source(Box::new(|| b"a\xFFb".to_vec()));
+        ctx.globals.stdin_text = true;
+        let mut args = Object::new();
+        args.insert("text", "z argumentu");
+        let mut call = new_call(&mut ctx, "capture", args);
+        // `capture`'s text may come from standard input.
+        assert_eq!(call.text("text"), "a\u{fffd}b");
+        assert_eq!(call.warnings.len(), 1);
+        // The same warning is kept once.
+        let _ = call.text("text");
+        assert_eq!(call.warnings.len(), 1);
+        assert_eq!(
+            call.warnings[0].get("code").to_qstring(),
+            "stdin_invalid_utf8"
+        );
+        // An argument that cannot come from standard input stays as given.
+        let mut ctx = Context::new().with_environment(no_env());
+        ctx.globals.stdin_text = true;
+        let mut args = Object::new();
+        args.insert("ref", "Dom");
+        let mut call = new_call(&mut ctx, "page.read", args);
+        assert_eq!(call.text("ref"), "Dom");
+        // Errors are recorded for `failed()`.
+        assert_eq!(
+            call.failed().error.map(|e| e.code),
+            Some("internal".to_owned())
+        );
+        call.set_error(3, "not_found", "No page", Object::new());
+        let failed = call.failed();
+        assert_eq!(failed.error.as_ref().map(|e| e.exit), Some(3));
+    }
+
+    #[test]
+    fn dates_of_a_call() {
+        let mut ctx = Context::new().with_environment(no_env());
+        ctx.globals.now = "2026-10-14 10:30".to_owned();
+        ctx.globals.lang = "pl".to_owned();
+        let mut call = new_call(&mut ctx, "journal.read", Object::new());
+        // "" is today, an ISO date as it is, a phrase read as the app reads it.
+        assert_eq!(
+            call.date("").map(|d| d.to_string()),
+            Some("2026-10-14".to_owned())
+        );
+        assert_eq!(
+            call.date("2026-12-24").map(|d| d.to_string()),
+            Some("2026-12-24".to_owned())
+        );
+        assert_eq!(
+            call.date("  wczoraj ").map(|d| d.to_string()),
+            Some("2026-10-13".to_owned())
+        );
+        // Words around the date are no day.
+        assert_eq!(call.date("kupić mleko wczoraj"), None);
+        let error = call.error.take().expect("an error");
+        assert_eq!(error.exit, EXIT_PARSE);
+        assert_eq!(error.code, "date_not_understood");
+        assert_eq!(error.message, "Not a date: kupić mleko wczoraj");
+        assert_eq!(error.details.value("examples").to_array().len(), 5);
+        // A date with a time; ignored words are a warning.
+        let spec = call.date_spec("jutro 9:00", "due").expect("a date");
+        assert_eq!(spec.to_string(), "2026-10-15 09:00");
+        assert!(call.warnings.is_empty());
+        let spec = call
+            .date_spec("Kupić mleko jutro 9:00", "due")
+            .expect("a date");
+        assert_eq!(spec.to_string(), "2026-10-15 09:00");
+        assert_eq!(call.warnings.len(), 1);
+        assert_eq!(call.warnings[0].get("code").to_qstring(), "ignored_words");
+        assert_eq!(
+            call.warnings[0].get("details").get("argument").to_qstring(),
+            "due"
+        );
+        assert_eq!(
+            call.warnings[0].get("details").get("ignored").to_qstring(),
+            "Kupić mleko"
+        );
+        assert_eq!(
+            call.warnings[0].get("message").to_qstring(),
+            "Words that are no date were ignored in --due: Kupić mleko"
+        );
+        // Not a date at all.
+        assert_eq!(call.date_spec("nic", "remind"), None);
+        let error = call.error.take().expect("an error");
+        assert_eq!(error.details.value("argument").to_qstring(), "remind");
+    }
+}

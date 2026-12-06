@@ -633,3 +633,53 @@ pub fn serve(
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use std::io::{BufReader, Cursor};
+
+    use super::*;
+
+    /// Every line of `input` read with `limit`, a line over it as `None`.
+    fn lines(input: &[u8], capacity: usize, limit: usize) -> Vec<Option<String>> {
+        let mut reader = BufReader::with_capacity(capacity, Cursor::new(input.to_vec()));
+        let mut out = Vec::new();
+        while let Some(line) = read_line(&mut reader, limit).expect("in memory") {
+            out.push(match line {
+                Line::Text(bytes) => Some(String::from_utf8(bytes).expect("UTF-8")),
+                Line::TooLong => None,
+            });
+        }
+        out
+    }
+
+    #[test]
+    fn lines_up_to_the_limit() {
+        // The limit is on the line's bytes: 4 fit, 5 are skipped to the line feed; a line cut
+        // by the reader's buffer is still one line; the last line needs no line feed.
+        for capacity in [1, 2, 3, 16] {
+            assert_eq!(
+                lines("abcd\nabcde\n\nżółw\nkoniec".as_bytes(), capacity, 4),
+                vec![
+                    Some("abcd".to_owned()),
+                    None,
+                    Some(String::new()),
+                    None, // "żółw" is 7 bytes
+                    None, // "koniec" is 6, and has no line feed
+                ],
+                "capacity {capacity}"
+            );
+        }
+        assert_eq!(lines(b"", 4, 4), Vec::<Option<String>>::new());
+        assert_eq!(lines(b"\n", 4, 4), vec![Some(String::new())]);
+        assert_eq!(lines(b"a\n", 4, 4), vec![Some("a".to_owned())]);
+        assert_eq!(lines(b"abcde", 2, 4), vec![None]);
+    }
+
+    #[test]
+    fn blank_lines() {
+        assert!(is_blank(b""));
+        assert!(is_blank(b" \t\r\x0b\x0c"));
+        assert!(!is_blank(b" {"));
+    }
+}
