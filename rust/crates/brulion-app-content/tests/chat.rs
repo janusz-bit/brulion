@@ -497,7 +497,7 @@ fn pinned_and_archived() {
         (
             "AI/2026-11-10 Gęś.md",
             "---\nprzypięta: tak\nzarchiwizowana: tak\n---\n- 🧑 Gęś\n- 🤖 Gę.\n",
-            at(10),
+            at(13),
         ),
         (
             "AI/2026-11-11 Ćma.md",

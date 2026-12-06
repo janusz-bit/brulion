@@ -490,7 +490,7 @@ fn search_excerpt_rendered() {
     );
     assert_eq!(
         marked(&rt.text, &model.row(home).unwrap().excerpt_html_matches),
-        "remont| #remont " // (the tag whole, its pill's padding too)
+        "remont|\u{a0}#remont\u{a0}" // (the tag whole, its pill's padding too)
     );
     // A task's marker is not drawn (no box to tick in a result); the match then at the start.
     let task = rendered_text_from_html(&val(&model, kitchen, "excerptHtml"), &[]);
