@@ -18,7 +18,7 @@ use imp::*;
 
 #[test]
 fn markdown_folder() {
-    let files = vec![
+    let files = [
         text(
             "notes/Projekty/Dom.md",
             "# Dom\n\n![plan](../img/plan%201.png) [[Budżet]] ![[plan 1.png]] [x](https://x.org/a b)\n```\n[[nie link]](../img/plan%201.png)\n```\n",
@@ -386,7 +386,7 @@ fn bear_bundles() {
 
 #[test]
 fn html_site() {
-    let files = vec![
+    let files = [
         text(
             "site/index.html",
             "<html><head><title>Strona główna</title></head><body><h1>Strona główna</h1><p>Zobacz <a href=\"o-nas.html#zespol\">O nas</a> i <a href=\"pliki/cennik.pdf\">cennik</a>.</p><p><img src=\"img/logo.png\"><img src=\"data:image/png;base64,iVBORw0KGgo=\"><img src=\"https://x.org/a.png\" alt=\"Zew\"><img src=\"brak.png\" alt=\"brak\"></p></body></html>",

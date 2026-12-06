@@ -61,7 +61,7 @@ fn encodings() {
     let csv = "Nazwa;Miasto\nŻółć;Łódź\nźdźbło;Gdańsk\n";
     let mut bom = b"\xEF\xBB\xBF".to_vec();
     bom.extend(csv.as_bytes());
-    let rows: Vec<(&str, Vec<u8>, &str)> = vec![
+    let rows = [
         ("utf-8", csv.as_bytes().to_vec(), "utf-8"),
         ("utf-8 bom", bom, "utf-8"),
         ("utf-16le bom", utf16le(csv, true), "utf-16le"),
@@ -181,7 +181,7 @@ fn quoting_and_multiline() {
 fn cell_values() {
     let d = |y, m, dd| Some(Value::Date(date(y, m, dd)));
     let s = |t: &str| Some(Value::String(t.to_owned()));
-    let rows: Vec<(&str, &str, &str, Option<Value>)> = vec![
+    let rows = [
         ("integer", "1834", "number", Some(Value::Int(1834))),
         (
             "decimal comma",
@@ -563,7 +563,7 @@ fn airtable_api_bundle() {
         "version": 1,
         "bases": [{"id": "appX", "name": "Biuro", "tables": [people, tasks]}],
     });
-    let files = vec![bytes("airtable.json", bundle.to_string().as_bytes())];
+    let files = [bytes("airtable.json", bundle.to_string().as_bytes())];
     assert_eq!(detected_id(&files).as_deref(), Some("airtable"));
     let r = import_with("airtable", &files, &csv_options("Import/Airtable"));
     assert_eq!(
@@ -587,7 +587,7 @@ section,Łazienka,,,,,,,,,,,,\n\
 task,Wymienić silikon,,2,1,Jan (123),,every 2 weeks on saturday,en,Europe/Warsaw,30,minute,2026-12-01,en\n\
 task,Podlać kwiaty #1,,3,1,Jan (123),,co tydzień,pl,Europe/Warsaw,,,,\n\
 meta,view_style=list,,,,,,,,,,,,\n";
-    let files = vec![text("Remont [2203306141].csv", csv)];
+    let files = [text("Remont [2203306141].csv", csv)];
     assert_eq!(detected_id(&files).as_deref(), Some("todoist"));
     let r = import_with("todoist", &files, &csv_options("Import/Todoist"));
     assert_eq!(
@@ -628,7 +628,7 @@ fn todoist_sync_json() {
                    "file_attachment": {"file_name": "szablon.xlsx", "file_url": url}}],
         "reminders": [{"id": "r1", "item_id": "i1", "type": "relative", "minute_offset": 30}],
     });
-    let files = vec![
+    let files = [
         bytes("todoist.json", sync.to_string().as_bytes()),
         bytes(&csv_attachment_input_path(url, "szablon.xlsx"), b"XLSX"),
     ];

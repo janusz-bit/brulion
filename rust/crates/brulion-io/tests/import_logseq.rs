@@ -118,7 +118,7 @@ fn import_graph() {
 
 #[test]
 fn import_custom_journal_formats() {
-    let files = vec![
+    let files = [
         text(
             "logseq/config.edn",
             "{:journal/page-title-format \"dd.MM.yyyy\" :journal/file-name-format \"yyyy-MM-dd\"}",
