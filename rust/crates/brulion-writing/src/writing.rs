@@ -290,11 +290,10 @@ pub fn clean(answer: &str, input: &Input, partial: bool) -> String {
     }
     // Quotes around all of it that the text did not have.
     for (first, last) in QUOTES {
-        let mut chars = s.chars();
-        if chars.next() == Some(first)
-            && chars.next_back() == Some(last)
+        if s.starts_with(first)
+            && s.ends_with(last)
             && s.chars().count() >= 2
-            && original.chars().next() != Some(first)
+            && !original.starts_with(first)
         {
             let inner = &s[first.len_utf8()..s.len() - last.len_utf8()];
             // ("a" and "b": no quote around all)
