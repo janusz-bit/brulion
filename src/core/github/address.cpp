@@ -141,13 +141,18 @@ bool isValidBranchName(QStringView branch)
 
 std::optional<QString> normalizeFolder(const QString &folder)
 {
-    const QStringList segments = unicode::nfc(folder.trimmed()).split(u'/', Qt::SkipEmptyParts);
-    const bool invalid = std::ranges::any_of(segments, [](const QString &segment) {
-        return segment == u"."_s || segment == u".."_s || segment.contains(u'\\')
-               || std::ranges::any_of(segment, isAsciiControl);
-    });
-    if (invalid)
-        return std::nullopt;
+    // Trimmed as a whole and segment by segment ("/ A" is "A"), so a normalised folder is
+    // normalised again to itself.
+    QStringList segments;
+    for (const QString &segment : unicode::nfc(folder.trimmed()).split(u'/', Qt::SkipEmptyParts)) {
+        if (segment.contains(u'\\') || std::ranges::any_of(segment, isAsciiControl))
+            return std::nullopt;
+        const QString name = segment.trimmed();
+        if (name == u"."_s || name == u".."_s)
+            return std::nullopt;
+        if (!name.isEmpty())
+            segments.append(name);
+    }
     return segments.join(u'/');
 }
 
