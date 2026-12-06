@@ -1,0 +1,35 @@
+[package]
+name = "brulion-notebook"
+description = "What the app and the command line do to a notebook (src/core/notebook): quick capture, journals and periodic notes, pages and folders, copied links, item references, the JSON of the model, shares from other apps, replace in the whole notebook, cleanup, the headless Notebook session, the index's loader and cache keeper"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+brulion-dataview.workspace = true
+brulion-dates.workspace = true
+brulion-drawing.workspace = true
+brulion-fsrsfit.workspace = true
+brulion-index.workspace = true
+brulion-log.workspace = true
+brulion-markdown.workspace = true
+brulion-periodic.workspace = true
+brulion-qt.workspace = true
+brulion-qtjson.workspace = true
+brulion-qurl.workspace = true
+brulion-reminders.workspace = true
+brulion-text.workspace = true
+brulion-util.workspace = true
+brulion-vault.workspace = true
+brulion-views.workspace = true
+jiff.workspace = true
+regex.workspace = true
+
+[dev-dependencies]
+jiff = { workspace = true, features = ["tzdb-bundle-always"] }
+proptest.workspace = true
+
+[lints]
+workspace = true
