@@ -48,9 +48,9 @@
     QT_TRANSLATE_NOOP("IoMessages", "alarm: %1"),
     //: rust/crates/brulion-io/src/pandocrender.rs:320
     QT_TRANSLATE_NOOP("IoMessages", "reminder: %1"),
-    //: rust/crates/brulion-io/src/pandocrender.rs:885
+    //: rust/crates/brulion-io/src/pandocrender.rs:886
     QT_TRANSLATE_NOOP("IoMessages", "in progress"),
-    //: rust/crates/brulion-io/src/pandocrender.rs:891
+    //: rust/crates/brulion-io/src/pandocrender.rs:892
     QT_TRANSLATE_NOOP("IoMessages", "deferred"),
     //: rust/crates/brulion-io/src/tar.rs:169
     QT_TRANSLATE_NOOP("IoMessages", "The tar archive could not be read."),
