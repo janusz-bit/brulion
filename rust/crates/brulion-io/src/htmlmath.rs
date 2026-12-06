@@ -1420,7 +1420,7 @@ impl<'a> Extractor<'a> {
     }
 
     /// The first formula inside the element between the start tag `from` and the end tag `to`.
-    fn from_range(&self, from: usize, to: usize) -> Option<Found> {
+    fn first_formula_in(&self, from: usize, to: usize) -> Option<Found> {
         let mut k = from + 1;
         while k < to {
             let c = &self.tags[k];
@@ -1472,7 +1472,7 @@ impl<'a> Extractor<'a> {
         let Some(matched) = t.matched else {
             return false;
         };
-        let mut found = self.from_range(i, matched);
+        let mut found = self.first_formula_in(i, matched);
         if found.is_none() {
             for name in ["data-tex", "data-latex", "data-formula"] {
                 if let Some(value) = self.attr_of(&t, name).filter(|v| !v.trim().is_empty()) {
@@ -1534,7 +1534,7 @@ impl<'a> Extractor<'a> {
         let classes = self.classes_of(&t);
         let has = |name: &str| classes.iter().any(|c| c == name);
         if has("katex-display") || has("katex") || has("katex-mathml") {
-            let found = self.from_range(i, end);
+            let found = self.first_formula_in(i, end);
             return match found {
                 Some(found) => {
                     let display = has("katex-display") || found.display;
@@ -1544,7 +1544,7 @@ impl<'a> Extractor<'a> {
             };
         }
         if has("mwe-math-element") {
-            let mut found = self.from_range(i, end);
+            let mut found = self.first_formula_in(i, end);
             let mut display =
                 has("mwe-math-element-block") || found.as_ref().is_some_and(|f| f.display);
             if found.is_none() {
@@ -1576,7 +1576,7 @@ impl<'a> Extractor<'a> {
                 self.drop_range(i, end);
                 return true;
             }
-            let found = self.from_range(i, end);
+            let found = self.first_formula_in(i, end);
             return match found {
                 Some(found) => {
                     let display =

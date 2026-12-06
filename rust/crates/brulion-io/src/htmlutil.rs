@@ -518,8 +518,8 @@ fn leave_out_lines(s: &mut DollarScan, callout: bool) {
             fence = Some(open);
             blank = true;
         } else if match_property_line(content).is_some() {
-            for k in start + c..end {
-                s.fixed[k] = true;
+            for flag in s.fixed.iter_mut().take(end).skip(start + c) {
+                *flag = true;
             }
         }
         if blank {

@@ -415,9 +415,9 @@ fn convert_block(
     }
     // A drawer without :END: is not a drawer: its lines stay.
     if let Some(start) = logbook_start {
-        for k in start..block.rest.len() {
-            if !block.rest_is_code[k] {
-                removed[block.rest[k]] = false;
+        for (&line, &is_code) in block.rest.iter().zip(&block.rest_is_code).skip(start) {
+            if !is_code {
+                removed[line] = false;
             }
         }
     }

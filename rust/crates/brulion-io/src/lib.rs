@@ -95,6 +95,7 @@ pub mod importer;
 pub mod importutil;
 pub mod links;
 pub mod logseq;
+pub mod rendercommon;
 pub mod staging;
 pub mod tablecells;
 pub mod tablecsv;
