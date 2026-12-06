@@ -34,7 +34,7 @@ use crate::remote::{
 use crate::text::{left, tail_plain, trimmed};
 
 /// What a request that answers with nothing but its error tells.
-pub type DoneError = Box<dyn FnOnce(RemoteError) + Send>;
+pub type DoneError = Box<dyn FnOnce(RemoteError)>;
 
 /// The feature a host names (GET info's `features`) while the app on that computer shares its own
 /// conversations.

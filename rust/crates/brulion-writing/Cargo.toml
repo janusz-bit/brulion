@@ -1,0 +1,20 @@
+[package]
+name = "brulion-writing"
+description = "Brulion's editor assistant (src/core/writing): the request for rewriting, continuing or summing up a text, the model's answer cleaned for the note, where it goes (a pure edit) and the change word by word"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+brulion-ai.workspace = true
+brulion-qt.workspace = true
+brulion-util.workspace = true
+regex.workspace = true
+
+[dev-dependencies]
+proptest.workspace = true
+
+[lints]
+workspace = true

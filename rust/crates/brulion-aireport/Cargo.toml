@@ -1,0 +1,21 @@
+[package]
+name = "brulion-aireport"
+description = "Brulion's report of an AI response (src/core/aireport): the reasons, the report's text, the GitHub issue's and the email's link with the long texts cut to fit, where the response was shown and the model the settings name"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+brulion-ai.workspace = true
+brulion-qt.workspace = true
+brulion-qurl.workspace = true
+brulion-util.workspace = true
+regex.workspace = true
+
+[dev-dependencies]
+proptest.workspace = true
+
+[lints]
+workspace = true
