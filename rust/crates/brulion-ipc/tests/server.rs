@@ -483,6 +483,7 @@ fn a_hook_grant_serves_only_the_webhooks_method() {
             "bad_params"
         );
         // Nobody else calls it: a chat grant, a full grant.
+        let mut next = conn * 10;
         for token in [&chat, &full] {
             next += 1;
             let other = next;
