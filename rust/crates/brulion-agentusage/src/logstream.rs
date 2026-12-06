@@ -77,6 +77,9 @@ pub struct LogStream {
     position: u64,
     failed: bool,
     ended: bool,
+    /// A frame (or a skippable one) has ended: the file's end after it is the text's end; a file
+    /// with no frame at all is no zstd.
+    frames_done: bool,
     source: Source,
 }
 
@@ -105,7 +108,7 @@ fn read_up_to(reader: &mut impl Read, buf: &mut [u8]) -> usize {
 
 /// The next frame's header (skippable frames passed over); a frame asking for a window beyond
 /// [`MAX_WINDOW_LOG`] is refused here, before anything of it is decoded.
-fn begin_frame(reader: &mut BufReader<File>) -> Begin {
+fn begin_frame(reader: &mut BufReader<File>, passed: &mut bool) -> Begin {
     loop {
         let mut magic = [0u8; 4];
         let got = read_up_to(reader, &mut magic);
@@ -123,7 +126,10 @@ fn begin_frame(reader: &mut BufReader<File>) -> Begin {
             }
             let length = u64::from(u32::from_le_bytes(size));
             match std::io::copy(&mut reader.by_ref().take(length), &mut std::io::sink()) {
-                Ok(copied) if copied == length => continue,
+                Ok(copied) if copied == length => {
+                    *passed = true;
+                    continue;
+                }
                 _ => return Begin::Failed,
             }
         }
@@ -136,6 +142,10 @@ fn begin_frame(reader: &mut BufReader<File>) -> Begin {
             return Begin::Failed;
         }
         let d = descriptor[0];
+        // (The reserved bit must be zero: the pure decoder does not check it.)
+        if d & 0x08 != 0 {
+            return Begin::Failed;
+        }
         header.push(d);
         let single = d & 0x20 != 0;
         let dictionary = [0usize, 1, 2, 4][usize::from(d & 3)];
@@ -182,6 +192,7 @@ impl LogStream {
             position: 0,
             failed: false,
             ended: false,
+            frames_done: false,
             source: Source::Closed,
         }
     }
@@ -283,20 +294,24 @@ impl LogStream {
         loop {
             match std::mem::replace(frames, Frames::Done) {
                 Frames::Done => return (0, Step::End),
-                Frames::Boundary(mut reader) => match begin_frame(&mut reader) {
-                    Begin::End => return (0, Step::End),
-                    Begin::Failed => return (0, Step::Failed),
-                    Begin::Header(header) => {
-                        match StreamingDecoder::new(Cursor::new(header).chain(reader)) {
-                            Ok(decoder) => *frames = Frames::Inside(Box::new(decoder)),
-                            Err(_) => return (0, Step::Failed),
+                Frames::Boundary(mut reader) => {
+                    match begin_frame(&mut reader, &mut self.frames_done) {
+                        Begin::End if self.frames_done => return (0, Step::End),
+                        Begin::End => return (0, Step::Failed),
+                        Begin::Failed => return (0, Step::Failed),
+                        Begin::Header(header) => {
+                            match StreamingDecoder::new(Cursor::new(header).chain(reader)) {
+                                Ok(decoder) => *frames = Frames::Inside(Box::new(decoder)),
+                                Err(_) => return (0, Step::Failed),
+                            }
                         }
                     }
-                },
+                }
                 Frames::Inside(mut decoder) => match decoder.read(buf) {
                     Ok(0) => {
                         // The frame's end: on to the next one.
                         let (_, reader) = (*decoder).into_inner().into_inner();
+                        self.frames_done = true;
                         *frames = Frames::Boundary(reader);
                     }
                     Ok(n) => {
