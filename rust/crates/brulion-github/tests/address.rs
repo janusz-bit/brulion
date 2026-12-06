@@ -1,6 +1,8 @@
 //! Repository addresses, Git's object ids, which files of a folder are the notebook's, and how the
 //! client explains GitHub's answers (the C++ `tst_github_address`).
 
+#![allow(clippy::type_complexity)]
+
 mod common;
 
 use std::rc::Rc;

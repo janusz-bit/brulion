@@ -249,14 +249,14 @@ impl FakeGitLab {
         if rest == "repository/commits" && request.method == "POST" {
             return self.commit_actions(repo, &parse(&request.body).unwrap_or(Value::Undefined));
         }
-        if let Some(file) = rest.strip_prefix("repository/files/") {
-            if request.method == "POST" {
-                return self.put_file(
-                    repo,
-                    &percent_decoded(file),
-                    &parse(&request.body).unwrap_or(Value::Undefined),
-                );
-            }
+        if let Some(file) = rest.strip_prefix("repository/files/")
+            && request.method == "POST"
+        {
+            return self.put_file(
+                repo,
+                &percent_decoded(file),
+                &parse(&request.body).unwrap_or(Value::Undefined),
+            );
         }
         not_found()
     }

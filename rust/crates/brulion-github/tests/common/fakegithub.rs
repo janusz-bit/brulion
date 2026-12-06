@@ -678,11 +678,11 @@ impl Gh {
         if !self.repos.contains_key(&name) {
             return message(404, "Not Found");
         }
-        if let Some(wait) = self.fork_waits.get_mut(&name) {
-            if *wait > 0 {
-                *wait -= 1;
-                return message(404, "Not Found");
-            }
+        if let Some(wait) = self.fork_waits.get_mut(&name)
+            && *wait > 0
+        {
+            *wait -= 1;
+            return message(404, "Not Found");
         }
         let r = self.repos[&name].clone();
         if r.is_private
@@ -1558,11 +1558,11 @@ impl FakeGitHub {
             }
         }
         let hook = self.st.borrow().hook.clone();
-        if let Some(hook) = hook {
-            if let Some(hooked) = hook(request, &logged) {
-                self.st.borrow_mut().requests.push(logged);
-                return Some(Ok(hooked));
-            }
+        if let Some(hook) = hook
+            && let Some(hooked) = hook(request, &logged)
+        {
+            self.st.borrow_mut().requests.push(logged);
+            return Some(Ok(hooked));
         }
         let mut st = self.st.borrow_mut();
         let response = st.answer(request, &logged);

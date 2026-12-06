@@ -4,6 +4,8 @@
 //! request (a branch of the repository or of the user's fork; updated while open), with the
 //! guards that keep notes from being lost (the C++ `tst_github_sync`).
 
+#![allow(clippy::type_complexity)]
+
 mod common;
 
 use std::cell::{Cell, RefCell};

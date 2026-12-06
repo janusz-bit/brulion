@@ -2,6 +2,8 @@
 //! /src/branch/…, GitLab's /-/tree/…, subgroups, SSH remotes), the server's kind told by its API's
 //! answer, and the RepoHost made for a kind (the C++ `tst_github_hosts`).
 
+#![allow(clippy::type_complexity)]
+
 mod common;
 
 use std::cell::RefCell;

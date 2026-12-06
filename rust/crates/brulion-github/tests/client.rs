@@ -2,6 +2,8 @@
 //! tested these only through RepoSync): headers, URLs, request bodies byte for byte, dates, scopes,
 //! the rate limit, cancelling and dropping a client, and GitHub Pages.
 
+#![allow(clippy::type_complexity)]
+
 mod common;
 
 use std::cell::{Cell, RefCell};
@@ -12,7 +14,7 @@ use brulion_host::{Header, Http, HttpError, HttpRequest, HttpResponse, HttpResul
 use common::{EventLoop, FakeGitHub, Net, civil_ms, wait_for};
 
 /// A client whose requests are all logged and answered by `answer`.
-fn client(
+fn make_client(
     answer: impl Fn(&HttpRequest) -> HttpResult + 'static,
 ) -> (Rc<EventLoop>, GitHubClient, Rc<RefCell<Vec<HttpRequest>>>) {
     let lp = EventLoop::new();
@@ -49,7 +51,7 @@ fn repo() -> RepoId {
 
 #[test]
 fn requests_carry_the_headers() {
-    let (lp, client, log) = client(|_| ok("{}"));
+    let (lp, client, log) = make_client(|_| ok("{}"));
     client.set_token("  ghp_token \n");
     let (_, _) = wait_for(&lp, |done| client.repository(&repo(), done));
     let (_, _) = wait_for(&lp, |done| {
@@ -87,7 +89,7 @@ fn requests_carry_the_headers() {
 
 #[test]
 fn a_browser_sends_no_user_agent() {
-    let (lp, client, log) = client(|_| ok("{}"));
+    let (lp, client, log) = make_client(|_| ok("{}"));
     client.set_browser(true);
     client.set_timeout_ms(5000);
     let (_, _) = wait_for(&lp, |done| client.repository(&repo(), done));
@@ -99,7 +101,7 @@ fn a_browser_sends_no_user_agent() {
 
 #[test]
 fn bodies_are_written_as_qt_writes_them() {
-    let (lp, client, log) = client(|_| ok("{}"));
+    let (lp, client, log) = make_client(|_| ok("{}"));
     client.set_token("t");
     let entries = vec![
         {
@@ -183,7 +185,7 @@ fn bodies_are_written_as_qt_writes_them() {
 
 #[test]
 fn urls_of_the_reads() {
-    let (lp, client, log) = client(|_| ok("[]"));
+    let (lp, client, log) = make_client(|_| ok("[]"));
     let _ = wait_for(&lp, |done| {
         client.branch(
             &repo(),
@@ -246,7 +248,7 @@ fn commits_are_read_with_their_dates() {
         sha('c'),
         sha('d')
     );
-    let (lp, client, _) = client(move |_| ok(&json));
+    let (lp, client, _) = make_client(move |_| ok(&json));
     let (error, commits) = wait_for(&lp, |done| {
         client.commits(&repo(), "main", "a.md", 30, done)
     });
@@ -266,7 +268,7 @@ fn commits_are_read_with_their_dates() {
 
 #[test]
 fn the_user_and_the_scopes_of_a_token() {
-    let (lp, client, _) = client(|_| {
+    let (lp, client, _) = make_client(|_| {
         Ok(HttpResponse {
             status: 200,
             headers: vec![Header::new("X-OAuth-Scopes", "repo, read:org ,, ")],
@@ -281,18 +283,18 @@ fn the_user_and_the_scopes_of_a_token() {
     assert_eq!(user.scopes, vec!["repo".to_owned(), "read:org".to_owned()]);
 
     // A fine-grained token sends none; an answer without a login is no user.
-    let (lp, client, _) = client(|_| ok(r#"{"login":"jan"}"#));
+    let (lp, client, _) = make_client(|_| ok(r#"{"login":"jan"}"#));
     let (_, user) = wait_for(&lp, |done| client.user(done));
     assert!(!user.scopes_known);
     assert!(user.scopes.is_empty());
-    let (lp, client, _) = client(|_| ok("{}"));
+    let (lp, client, _) = make_client(|_| ok("{}"));
     let (error, _) = wait_for(&lp, |done| client.user(done));
     assert_eq!(error.code, ErrorCode::Parse);
 }
 
 #[test]
 fn the_rate_limit_is_noted() {
-    let (lp, client, _) = client(|_| {
+    let (lp, client, _) = make_client(|_| {
         Ok(HttpResponse {
             status: 200,
             headers: vec![
@@ -318,20 +320,20 @@ fn the_rate_limit_is_noted() {
 #[test]
 fn what_is_not_what_was_asked_for() {
     // Not JSON, no body, a body that holds nothing the call needs, a 304.
-    let (lp, client, _) = client(|_| ok("<html>"));
+    let (lp, client, _) = make_client(|_| ok("<html>"));
     let (error, _) = wait_for(&lp, |done| client.repository(&repo(), done));
     assert_eq!(error.code, ErrorCode::Parse);
     assert!(error.message.starts_with("Not JSON: "), "{}", error.message);
-    let (lp, client, _) = client(|_| ok("  \n"));
+    let (lp, client, _) = make_client(|_| ok("  \n"));
     let (error, _) = wait_for(&lp, |done| client.repository(&repo(), done));
     assert_eq!(error.code, ErrorCode::Parse);
     assert_eq!(error.message, "No repository in the answer");
-    let (lp, client, _) = client(|_| ok("{}"));
+    let (lp, client, _) = make_client(|_| ok("{}"));
     let (error, _) = wait_for(&lp, |done| client.create_blob(&repo(), b"x", done));
     assert_eq!(error.message, "No blob in the answer");
     let (error, _) = wait_for(&lp, |done| client.folder(&repo(), "a", "main", done));
     assert_eq!(error.code, ErrorCode::NotFound); // a file, not a folder
-    let (lp, client, _) = client(|_| {
+    let (lp, client, _) = make_client(|_| {
         Ok(HttpResponse {
             status: 304,
             ..HttpResponse::default()
@@ -358,7 +360,7 @@ fn what_is_not_what_was_asked_for() {
 
 #[test]
 fn cancelling_answers_cancelled_once() {
-    let (lp, client, _) = client(|_| ok("{}"));
+    let (lp, client, _) = make_client(|_| ok("{}"));
     let answers = Rc::new(RefCell::new(Vec::new()));
     let seen = answers.clone();
     client.repository(
@@ -374,7 +376,7 @@ fn cancelling_answers_cancelled_once() {
 
 #[test]
 fn a_dropped_client_answers_nothing() {
-    let (lp, client, _) = client(|_| ok("{}"));
+    let (lp, client, _) = make_client(|_| ok("{}"));
     let calls = Rc::new(Cell::new(0));
     let seen = calls.clone();
     client.repository(&repo(), Box::new(move |_, _| seen.set(seen.get() + 1)));
@@ -385,7 +387,7 @@ fn a_dropped_client_answers_nothing() {
 
 #[test]
 fn a_network_that_fails_is_told() {
-    let (lp, client, _) = client(|_| {
+    let (lp, client, _) = make_client(|_| {
         Err(HttpError::Network(
             "Host api.github.com not found".to_owned(),
         ))
@@ -393,7 +395,7 @@ fn a_network_that_fails_is_told() {
     let (error, _) = wait_for(&lp, |done| client.repository(&repo(), done));
     assert_eq!(error.code, ErrorCode::Network);
     assert_eq!(error.message, "Host api.github.com not found");
-    let (lp, client, _) = client(|_| Err(HttpError::Timeout));
+    let (lp, client, _) = make_client(|_| Err(HttpError::Timeout));
     let (error, _) = wait_for(&lp, |done| client.repository(&repo(), done));
     assert_eq!(error.code, ErrorCode::Timeout);
 }

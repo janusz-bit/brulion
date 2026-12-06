@@ -93,8 +93,7 @@ pub fn wait_for<T: 'static>(lp: &Rc<EventLoop>, call: impl FnOnce(Done<T>)) -> (
         lp.run_until(|| result.borrow().is_some()),
         "the host did not answer"
     );
-    let answer = result.borrow_mut().take().expect("an answer");
-    answer
+    result.borrow_mut().take().expect("an answer")
 }
 
 /// A vault in memory linked to a folder of a repository.
@@ -230,8 +229,7 @@ impl Notebook {
             "pull did not finish"
         );
         self.pump();
-        let report = out.borrow_mut().take().expect("report");
-        report
+        out.borrow_mut().take().expect("report")
     }
 
     pub fn commit(&self, message: &str, paths: &[&str]) -> CommitReport {
@@ -249,8 +247,7 @@ impl Notebook {
             "commit did not finish"
         );
         self.pump();
-        let report = out.borrow_mut().take().expect("report");
-        report
+        out.borrow_mut().take().expect("report")
     }
 
     pub fn propose(&self, title: &str, body: &str) -> CommitReport {
@@ -268,8 +265,7 @@ impl Notebook {
             "propose did not finish"
         );
         self.pump();
-        let report = out.borrow_mut().take().expect("report");
-        report
+        out.borrow_mut().take().expect("report")
     }
 
     pub fn history(&self, path: &str, limit: i32) -> (GitHubError, Vec<FileCommit>) {
