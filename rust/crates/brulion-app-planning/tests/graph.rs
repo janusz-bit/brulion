@@ -77,7 +77,7 @@ fn big_vault(pages: usize, links_per_page: usize) -> Vec<(String, String)> {
 /// templates, daily notes, attachments and missing pages (deterministic for `seed`).
 fn local_vault(seed: u32) -> Vec<(String, String)> {
     let mut rng = Rng::new(seed);
-    let pages = 40_u32;
+    let pages = 40_usize;
     let mut files = Vec::new();
     for p in 0..pages {
         let mut content = if p.is_multiple_of(7) {
