@@ -294,14 +294,15 @@ fn the_policy_comes_before_the_notebook() {
     assert_eq!(error.value("code").to_qstring(), "vault_missing");
     assert_eq!(error.value("details").get("source").to_qstring(), "option");
     // BRULION_VAULT names it too (the C++ reads the environment): a folder that exists, a command
-    // whose module is not ported answers not_ported (exit 1) and the envelope names the notebook.
+    // whose module is not ported answers not_ported (exit 1) and the envelope names the notebook
+    // (`habit list`: `task list` is ported, it would list the folder's notes).
     let dir = std::env::temp_dir();
     let dir_text = dir.to_string_lossy().trim_end_matches('/').to_owned();
     let env_dir = dir_text.clone();
     let ctx = Context::new().with_environment(Box::new(move |name| {
         (name == "BRULION_VAULT").then(|| env_dir.clone())
     }));
-    let (code, out) = cli_with(ctx, &["task", "list"], "");
+    let (code, out) = cli_with(ctx, &["habit", "list"], "");
     assert_eq!(code, 1);
     let doc = json(&out);
     assert_eq!(doc.value("error").get("code").to_qstring(), "not_ported");

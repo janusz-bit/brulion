@@ -79,6 +79,8 @@ ruzstd = { version = "0.8", default-features = false, features = ["std"] }
 brulion-acp = { path = "crates/brulion-acp" }
 brulion-cli = { path = "crates/brulion-cli" }
 brulion-notebook = { path = "crates/brulion-notebook" }
+brulion-app-planning = { path = "crates/brulion-app-planning" }
+brulion-app-content = { path = "crates/brulion-app-content" }
 flate2 = "1"
 # Nayuki's QR Code generator (brulion-qr): the Rust port of the C++ in 3rdparty/qrcodegen, MIT.
 qrcodegen = "1.8"

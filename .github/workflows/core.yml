@@ -127,7 +127,8 @@ jobs:
       - name: Build
         run: |
           ccache -z
-          cmake --build build --parallel --target tests/core/all tests/ipc/all tests/cli/all src/cli/all
+          # -k 0: every file that compiles is built, so one run reports every compile error.
+          cmake --build build --parallel --target tests/core/all tests/ipc/all tests/cli/all src/cli/all -- -k 0
           ccache -s
 
       # The built folders' tests only (Rust's own checks, rust_*, are rust.yml's).

@@ -1,0 +1,29 @@
+[package]
+name = "brulion-app-planning"
+description = "The planning views' logic without Qt and without drawing (src/app/planning): CalendarModel, TaskListModel, PlanningActions, the graph's model, layout and physics, the PlanningHost trait and its in-memory FakePlanningHost"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+brulion-app-editor = { path = "../brulion-app-editor" }
+brulion-dates.workspace = true
+brulion-index.workspace = true
+brulion-markdown.workspace = true
+brulion-notebook.workspace = true
+brulion-qt.workspace = true
+brulion-reminders.workspace = true
+brulion-text.workspace = true
+brulion-tr = { path = "../brulion-tr" }
+brulion-util.workspace = true
+jiff.workspace = true
+regex.workspace = true
+
+[dev-dependencies]
+jiff = { workspace = true, features = ["tzdb-bundle-always"] }
+proptest.workspace = true
+
+[lints]
+workspace = true

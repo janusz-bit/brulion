@@ -490,6 +490,143 @@ headers stay as they are, no second code generator in four build targets), with 
 members generated from the header by a script if their number makes it worth it. To be settled
 by the trial the phase's start calls for — this area is ready for it (its facade is the next step).
 
+#### The planning area's logic (`brulion-app-planning`) — the second area
+
+Ported before the bridge (2026-12-06), the C++ still the source of truth:
+`rust/crates/brulion-app-planning`, `#![forbid(unsafe_code)]`, no Qt, no I/O, no clock of its own,
+the editor's shape.
+
+* **What moved** (from `src/app/planning`, 13 of its 19 `.cpp` files): `planningutil` (`util`:
+  plain text and rich text of a task, the renderer's palette, `taskLine` / `reminderLine` /
+  `appendBlock`, quick add, query values, names' collation), `eventsource.h` (`EventSource`,
+  `ExternalEvent`), `CalendarModel` (`calendar`: months, weeks, the agenda, entries per day with
+  the merged reminders, overdue, marks, row heights, the grids' lists, the caches), `TaskListModel`
+  (`tasks`: sections, the filters as a query, sorting by the page titles' collation, subtasks and
+  folds, dependencies and time, choices, the time summary, incremental rows), `PlanningActions`
+  (`actions`: toggles, statuses, clocks, dependencies, undo, token edits, dates, deletes,
+  reminders, snoozing, the link menu), and the graph (`graph`): `ForceLayout` (the numbers of the
+  C++: d3's LCG, the seeded start, Barnes–Hut), `GraphSimulation` (the worker as a state machine:
+  commands, pacing, fast cooling, frames), `graphgeometry` (the meshes of the scene-graph renderer,
+  the label rule), `graphframe` (camera, frame, hit test, labels), `GraphModel` (kinds, toggles,
+  the local graph read from the focus's neighbourhood, the cap, positions carried over, dragging).
+  What stays C++ until Phase 9: `GraphItem` (input, painting with the scene graph and with
+  `QPainter`: `graphitem.cpp`), `GraphSceneNode` (`graphscene.cpp`: the scene-graph nodes that hold
+  the meshes), `planningqml.h` and the `PlanningContext` singleton, and the QObject shells of every
+  class above.
+* **`PlanningHost`** (`host.rs`): the open vault's index (`with_index`: a closure over
+  `Option<&VaultIndex>` — the models read the **ported** `brulion-index` directly, never through
+  copies), the clock (`now`, `today`, `monotonic_ns`), what the shell computes for the views
+  (`macro_view` / `renders_macros`, `has_app_icon`, `templates_folder`, `tasks_label`).
+  `PlanningActions` also takes the editor's `EditorHost` (files, links, navigation, the history
+  setting). `FakePlanningHost` is `planningtest.h`'s `makeIndex` in memory with a clock the test
+  moves.
+* **Events instead of signals.** Each model collects `CalendarEvent` / `TaskListEvent` /
+  `GraphEvent` / `ActionsEvent` (the property signals one variant each, `Model(ModelEvent<Role>)`
+  for the rows' `rowsInserted` / `Removed` / `Moved` / `dataChanged` with their roles) and the
+  owner takes them with `take_events()`. Timers are state the host drives
+  (`refresh_timer_active()` / `fire_refresh_timer()`, `midnight_timer_ms()` / `fire_midnight()`,
+  `run_timer_interval_ms()` / `fire_run_timer()`); `class_begin()` / `component_complete()` are
+  `QQmlParserStatus`'s. `index_changed()` is `VaultIndex::changed`, `vault_index_changed()` a new
+  index. An entry (`QVariantMap`) is a struct with a field per key; a row's roles are the fields of
+  `CalendarRow` / `TaskListRow`.
+* **Differences** (each pinned by a test or named in the module): no queue between the owner and a
+  worker thread — a `SimCommand` applies at once; the simulation's clock is the host's; the
+  QML palette is a map of colour texts; "not shown" is `None` where the C++ gives -1; the plural
+  "%n tasks" is the host's `tasks_label`; the model's own midnight delay counts wall-clock time;
+  the random sequences of the tests are the tests' (the C++ uses `QRandomGenerator`).
+* **Tests.** The C++'s 33 `tst_planning_calendar`, 24 `tst_planning_tasks`, 2 `tst_planning_macros`
+  and 25 `tst_planning_actions` test functions, every row (the calendar's DST days are the civil
+  dates' arithmetic: a month grid of 42 consecutive days on both change days); of
+  `tst_planning_graph` the ForceLayout's 7 and GraphModel's 10 functions, the simulation's runs
+  against manual steps, pause and resume, dragging and rebuilds during a run, reduced motion, the
+  geometry's discs, rings, segments, lines, chunks and label placement and the frame's camera and
+  hit test; plus pinned numbers of the layout (the LCG, the hash and the start positions computed
+  independently) and property tests (the layout never gives NaN, stays bounded and repeats bit
+  for bit for a seed; zooming keeps the point under the pointer; every mesh is finite and its
+  indices in range). Not ported: `tst_planning_graph_sg` and, of `tst_planning_graph`, what tests
+  `GraphItem` (`softwareCanvasIsPaintedAllOver`, `movingRepaintInterval`,
+  `slowFramesLeaveOutLabelsWhileMoving`, `labelsElideLongTitles`, `painterLabelsUseTheSharedRule`,
+  `meshOfTheGraph`, `selectionFollowsRebuilds`, `paintsNodesEdgesAndLabels`,
+  `bigGraphPerformance`), what needs a thread or the wall clock (`framesCoalesceWhenTheGuiIsBusy`,
+  `destroyWhileRunning`, `frameIntervalReachesTheRunningLayout`, `pacingUnfoldsSmallGraphs`,
+  `reducedMotionSettlesThroughRebuilds`), `tst_planning_qml`'s smoke run, and the shell parts of
+  `deleteTask` (a `PlanningActions` without a host) and `changeNamingManyNotesStaysCheap` (its
+  timing). Differential tests against the C++ (R6) are not made yet.
+#### The content area's logic (`brulion-app-content`) — the third area
+
+Ported before the bridge (2026-12-06), the C++ still the source of truth: `rust/crates/brulion-app-content`,
+`#![forbid(unsafe_code)]`, no Qt, no I/O, no clock of its own. Built on the editor's model (rows as
+structs with every QML role a field, events instead of signals, timers as state the host drives).
+
+* **What moved** (from `src/app/content`, 20 of its 31 files): `WorkspaceListModel`'s logic
+  (`listcore.rs`: the refresh coalesced after a delay, `active` / stale rows of a hidden view, the
+  index-change filter `affectedBy`, and `applyRows`' diff into removals, moves, insertions and
+  `dataChanged`), `PageListModel` (All pages: listing, sorting by a key with Polish collation,
+  filter, folders, journals, backlink counts), `JournalListModel`, `TagListModel`, `OutlineModel`
+  (over an `OutlineSource` trait the block editor's model implements), `SearchResultModel` (scopes,
+  folders, the query's own filters, attachments merged with notes, search by meaning, the excerpts
+  rendered, "+N more" lines), `BacklinksModel` / `TagBlocksModel` (`GroupedRefsModel`: groups and
+  refs, collapsing, the limit, the render reads that decide whether another note's change touches
+  the rows, macros, task checkboxes written through the host, unlinked mentions turned into links),
+  `HistoryModel` (device-local, GitHub and server versions), `ChatListModel` / `ChatMessageModel`
+  (sections, search, what needs the user, Code mode's threads, the messages with days, pictures,
+  flags) with the live answer's `split_live_tail` / `shown_tail`, `PageTools` (rename impact, title
+  checks, the summary and the header's chips following only what they show, wiki links, `openLink`,
+  calendar marks, tag suggestions, exports) and `contentutil` (`util.rs`: mentions turned into
+  links, search terms and highlight positions, plain text of inline Markdown, the render context,
+  sizes and ages, tags and names). What stays C++ until Phase 9: the QObject shells and
+  `contentqml.h`, `workspacemodel`'s Qt plumbing (`QTimer`, signals), the rich text of a chat
+  message (`renderParts`: QTextDocument HTML with tables, charts, diagrams and formulas as
+  segments — the model asks a `MessageRenderer` the host gives), and what lives in the shell's
+  `Workspace` (turns, the attachments' text, the semantic index, the exporters, GitHub and
+  Nextcloud, extensions' macros).
+* **`ContentHost`** (`host.rs`, `&self` throughout, shared as `Rc<dyn ContentHost>`): the open
+  notebook's `VaultIndex` (`index() -> Option<Ref<VaultIndex>>`: `brulion-index` is in Rust, so the
+  models read the real index and its change log), the clock and local times, files (`read`,
+  `write_file`, `stat`, `markdown_files`), the daily note's path, task status writes, history and
+  its remote versions, navigation, the calendar's entries, the attachments' search and the
+  semantic fusion (`SemanticAnswer`), the chats' state (`chat_asking`, `chat_unread` …), the
+  exporters and the clipboard. `FakeContentHost` is the C++ tests' `Workspace` on a temporary
+  folder in memory over a real `VaultIndex` (files with times, history, a calendar, what the models
+  asked the app to do).
+* **Events instead of signals.** A model's `QAbstractItemModel` signals are `ModelEvent`s
+  (`events()`, read through the `ListView` trait: row count, role names, a role's value as text),
+  its property signals `ModelEvent::Signal("totalCountChanged")`, `countChanged` follows each
+  insertion, removal and reset as in the C++. The workspace's signals are calls (`on_open_changed`,
+  `on_revision_changed`, `on_index_changed`, `on_ready`), the timers state the host drives
+  (`pending_refresh_ms()` / `fire_timer()`, the search's meaning wait, the chat list's wake and
+  state timers, `PageTools`' posted refresh).
+* **Differences** (each pinned by a test): highlight positions (`titleMatches`, `excerptMatches`,
+  `matches` …) are byte offsets of the matched characters (R5; the C++'s UTF-16 units are mapped by
+  the facade, a character outside the BMP is one position); `QVariantMap` results are typed
+  structs (`RefRow`, `SearchRow`, `PageSummary` …); a remote history version arrives with the
+  refresh (the host answers at once, the C++ asked and refreshed again); `modifiedLabel`, `day` and
+  the ages use the host's local time; `excerptMarkedHtml` tints the found words without the ink
+  colour (`brulion-markdown`'s `with_find_highlight` has no ink argument yet: the C++ added it
+  after the port); `humanSize` keeps the C++'s Polish decimal comma for German too; interface texts
+  are `tr!("brulion::content::<Class>", …)` with the C++'s contexts, English unless a translator
+  is set.
+* **Tests.** 55 of the 90 test functions of `tests/app/content` that test this logic — the 10 of
+  `tst_content_util` (every row), 34 of the 38 of `tst_content_models` and 11 of the 42 of
+  `tst_content_chat` (8 whole, 3 in the part that does not need a turn) — in the crate's
+  `tests/*.rs` (`util`, `journal`, `pages`, `refs`, `tools`, `chat`), each model's events
+  followed by a `ViewMirror` that checks every role of every row against the model after every
+  refresh; property tests (`props`) over random changes of the notebook and of the models'
+  properties: the page list, the journal's days, the tags, the backlinks and the conversations'
+  list keep unique rows, sorted by the key asked for, equal to a fresh build. Not ported: from
+  `tst_content_models` `referencesShowMacros` (extensions' Luau), `searchAttachments`,
+  `searchDocuments` (the attachments' text index, a PDF) and `manyNotes` (timing of 3 700 files);
+  from `tst_content_chat` the 31 that drive `WorkspaceChats` (turns against a played model server,
+  stop, failure, pictures from the browser's picker, partners, wake-ups of side chats and
+  sub-conversations, notifications, reports) and the rendering ones (`segments`, `answerTypography`,
+  `filePathLinks`, the chart and conversation segments: the host's `renderParts`);
+  `tst_content_codethreads`, `tst_content_computerchats` and `tst_content_semantic` (the
+  workspace's chats, computers and semantic index; the sections' rules are `brulion-codethreads`'
+  own tests). In part: `renameImpactCountsQueries` (`PageTools`' impact; `Workspace::renameImpact`
+  and the rename stay in the shell), `pageTools` (the HTML export is the host's exporter),
+  `calendarMarksAndEntries` (the entries are the host's), `journalsShowTheCompleteIndexAtOnce`
+  (`on_ready`), `backlinksOfABusyPage` (a smaller notebook, no timings).
+
 ### Phase 8 — `atrament-rs`, the framework
 
 Atrament's Qt-free parts become crates (`atrament-base`, `-layout`, `-text`, `-scene`, `-raster`,
@@ -849,6 +986,7 @@ test and listed in the crate's documentation.
 | `brulion-canvas` | `canvas`: the whole module — the model (`Canvas`, `Node`, `Edge` with their origins and the file's `Layout`), `read_canvas` / `write_canvas` byte for byte (unknown keys, key order, duplicates, every layout: Obsidian's, pretty-printed, compact, a BOM with CRLF; limits), the span-keeping JSON reader with JSON.stringify's strings and numbers, fragments, `node_style`, geometry (rectangles, sides, Bézier edges with arrowheads, hit tests, groups' contents, colours), the pure edits, the merge (three-way, union, counts, `merge_canvas_files`), the index text (`index_text`, `index_note`, `node_at_line`, `file_link`, `rewrite_canvas`) and the SVG picture | 63/63 (tst_canvas 25, tst_canvas_edit 16, tst_canvas_merge 10, tst_canvas_index 12), 75 of 75 rows (`jsonStrings`' lone-surrogate assertion has no counterpart) + 5 beyond them + 9 proptests (byte-for-byte round trips in four layouts, edits that keep every other node's bytes, merges, JSON strings and numbers, index segments, no panic on any or broken text); C++ oracle (`tests/oracle/`: `oracle.cpp` linked against `brulion_core_canvas`, `generate.py`, `run.sh`) on 7986 generated inputs — 933 canvases read (model, written text, geometry and hit tests, index text and its ParsedNote, a fragment) and rewritten, 720 drawn in both themes, 1440 edit scripts (24 kinds of seeded edits drawn from one LCG in both) and 349 three-way merges written back, 300 file merges, 1165 mutated (mostly broken) files, 720 fragments, 400 card-line wraps, 718 JSON numbers, 200 strings, 108 paths and colours — every answer the C++'s, byte for byte | byte offsets (R5); a lone surrogate written as a `\u` escape reads as U+FFFD (the C++ keeps the lone unit, writes it back as `\udXXX` when the node changes and Qt's `toUtf8()` drops it); out-parameters returned (`connect_nodes`/`group` the new id, `duplicate`/`paste` the copies, `rewrite_canvas` the paths changed, `plain_lines` each line's heading level), `None` for −1; an id source is `&mut dyn FnMut() -> String`; `regex`'s `\s` takes U+0085 where PCRE2's does not; `QLocale::toDouble`, `QString::number` ('f' 0, 'f' 2 and the shortest forms, through `brulion-qt`'s new `shortest_digits`: double-conversion's tie to the even digit, where Rust's formatter takes the upper one), `QRectF`'s `contains(QRectF)`/`intersects` (added to `brulion-qt`), `QUrl` and `QJsonDocument` are the shared crates' |
 | `brulion-index` | `index`: the whole module — `VaultIndex` (incremental upkeep, the change log, link resolution with `NameTable`/`ResolvePlan`, backlinks, unlinked references, block ids, tags as page links, tasks and their dependencies, reminders, journals, attachments, page properties, the graph, suggestions, the full-text index's upkeep driven by the host), the relocation planner, `SearchIndex` (BM25+, prefix and fuzzy), the query language (parser, key tokens, names in query blocks, `run_query`, `QueryCache`), `IndexFollower`/`NoteCache`, task time summaries, the index cache (note codec, header, directory, footer, the stepped `Writer`, `Reader`, snapshots) | every test function of the 15 `tst_index_*` files (235) with every `_data()` row — but `cacheDigest`'s search half (two corpus notes hold lone surrogates, whose content keys the section stores) — in 275 Rust tests, + 15 property tests; C++ oracles: the parser and the full-text index 23 861 inputs (generated queries PL/EN with mutations, notes with query blocks and their edits, 700 search sessions with scores bit for bit and the cache's search section, 1 250 broken sections); the index cache 10 151 inputs (4 000 notes and 150 whole files written byte for byte, 6 000 mutated records) and the frozen corpus; the whole `VaultIndex` (`tests/qt_oracle_vault.txt.gz`): 600 sessions of generated vaults (Polish, NFD and case-variant names, emoji, every link and tag form, tasks with dependencies and clocks, reminders, journals, query blocks, properties, canvases, attachments, ignored paths) and operations (updates, removes, renames in `Now`/`AtEnd` batches, config changes, prepared notes), 4 445 checkpoints each comparing every list, per-note view, resolution probe, suggestion, search, graph, `changes_since`, `describe_state`, 3 600 queries through `run_query` and a `QueryCache` kept across the checkpoints, and 1 500 relocation plans — no difference (25 000 checkpoints of other seeds checked too) | byte offsets (R5); `None` for the C++'s -1; `Tr` for translated texts (a group's label: English text + `Tr`); time zones passed in; no QObject, timers or threads — the notification, the full-text upkeep, the planner, the snapshot and the writer are driven by the host (API decisions below); `NoteCache` values in UTF-8 order; lone surrogates cannot reach Rust; the cache: one empty string for Qt's null and empty (a record no parse made re-encodes in the parser's form), positions inside surrogate pairs, dates beyond jiff's years and invalid dates/times refused (the note is parsed instead), `Identity::current` takes the versions as arguments; `retarget_query_names` sorts its edits stably; a `Document`'s terms and `ids()` sorted (nothing observable). Found while porting (kept): `firstUnclosedQuote` finds the last `"` itself, so a query body with an unclosed „ is cut there and its names after it are not found |
 | `brulion-app-editor` | `src/app/editor`'s logic (Phase 7's first area): `PageController` whole (loading, saving, conflicts and the three-way merge, undo, typing, structure, zoom and folds, tasks, tokens and chips, completions and slash commands, links, page properties and the look, tables and CSV, attachments, pictures from the internet, drawings, PDFs, selection and clipboard, find and replace, source mode and its sync, note mode, Vim), `BlockListModel` with every role, `NoteFind`, `StreamSelection`, `StreamFind`, suggestions, the pure helpers, `FakeEditorHost`; the host as the `EditorHost` trait (R7), signals as events | 513/519 of 20 `tst_editor_*` files, every row (not ported: `editorhost.h`'s three link-part tests, `chartData`/`chartView`, `aRealTextEdit`), + property tests; differential (R6) against the real C++ classes: 2500 edit scripts (44 022 steps), 2000 selection/clipboard scripts, 3000 Vim scripts, 4100 blocktext and 9600 helper inputs, no difference | byte offsets (R5; the facade maps UTF-16), never inside a character; rendered links, Vim's marks and jumps and UTF-16 limits stay in units; typed results for `QVariantMap`s; the clipboard a per-thread trait; events instead of signals, timers driven by the host. Found while porting, kept: a block move's plan on an outline that skips a level can end with a step that changes nothing (the C++ plans it too; 8 of the oracle's 1903 plans). Not copied (UTF-8 cannot hold it): `plainTextOf` cut at its limit can keep a lone high surrogate before the "…" |
+| `brulion-app-content` | `src/app/content`'s logic (Phase 7's second area): the list models of the content views — journal days, All pages, tags, search (notes and attachments, by meaning), grouped references (backlinks, tag blocks, unlinked mentions turned into links), history (local, GitHub, server), the AI conversations' list and messages, the outline —, `PageTools` and `contentutil`; the notebook as the `ContentHost` trait over the real `VaultIndex`, signals as `ModelEvent`s, timers driven by the host | 53 of the 90 test functions of this logic of `tests/app/content` (`util` 10/10 with every row, `models` 34/38, `chat` 9/42), each model's events followed by a `ViewMirror`, + property tests (unique, sorted, equal to a fresh build); not ported: the workspace's turns, attachments' text, semantic index, extensions' macros, `renderParts` | highlight positions are byte offsets of characters (R5); a remote history version arrives with the refresh; `excerptMarkedHtml` without the ink colour (`with_find_highlight` lacks the argument); chat messages' rich text is the host's `MessageRenderer` |
 | `brulion-dataview` | `dataview`: the whole module — the Dataview Query Language (lexer, parser with its depth and nesting limits, `parse_query`), `run_query` (FROM sources, WHERE, SORT, GROUP BY, FLATTEN, LIMIT, the four query types, the result's cells as Markdown), the expression evaluator with Dataview's ordering, equality and truthiness, its 60 functions, the page / file / attachment / task objects (frontmatter and `key:: value` fields), standalone expressions (`parse_expression`, `Evaluator`) in Dataview and in Obsidian Bases' syntax (its parser and 70 `b:` built-ins), inline queries (`evaluate_inline`, `is_calendar_query`), the value, step and result limits | every test function of the 3 `tst_dataview*` files (45) with every `_data()` row, in 45 Rust tests, + 3 property tests (the parsers and the evaluator on any text); C++ oracle (`tests/qt_oracle.txt.gz`, Europe/Warsaw): 300 sessions of generated notebooks (Polish, emoji, frontmatter of every kind, inline fields, tasks, links, journals, attachments) asking 15 447 things — 3 929 queries (some mutated), 7 942 Dataview and Bases expressions (value, Markdown, plain text, property, formulas), 1 964 inline queries, 602 CALENDAR tests, and the edge cases (DST gaps and overlaps, limits, odd numbers, surrogate pairs) — no difference; 8 000 sessions of other seeds (380 000 items) differ only in `date(text, format)` (below) | byte offsets (R5) with Qt's UTF-16 lengths kept for `length()` and the limits; objects are handed the run's `Context` instead of holding it; errors are values (`Msg`, translated through the host's `Translate`: R12); `Options::now`, `time_zone` and `random` come from the host (R7); dates are a wall-clock time or an instant, resolved in the run's zone when read (as a local `QDateTime` does when made); lone surrogates cannot reach Rust (a cut or reversal inside a pair drops the half, as `toUtf8()` shows the C++'s); dates beyond jiff's ±9999 years are null; `date(text, format)` reads date-only formats with `brulion-dates`' `parse_date` (either name form for `MMM`/`MMMM`, no sign before a year — `QLocale::toDateTime` differs on such texts) and time fields strictly; sorts with a comparator that is no order (a lambda's) and lambdas' order by address may differ; steps of comparisons differ |
 | `brulion-views` | `views`: the whole module — views of a query's results (`build_query_view`: default and written columns with their edit types and sort keys, cells of built-ins, page and block properties and Dataview formulas, covers, boards with their groups and drops, calendars with their grid, summaries, the new row), `summarize`, the pure edits (`apply_row_edit` of page and block properties and task fields, `move_edit`, `date_edit`, `new_page_content`, `new_task_lines`, `set_query_option`, `query_list`, `column_names`), Obsidian Bases (`parse_base` with its filters, formulas in dependency order, display names, custom summaries and views; `run_base`; `set_base_view_order` / `set_base_view_sort` writing the YAML back byte for byte, verified by reading it) | 35/35 (tst_views 13, tst_views_edits 7 with every `_data()` row, tst_views_bases 12 over the same `.base` fixtures, tst_views_perf 3) + 6 property tests (write-backs read back as asked and leave the other views, an option set is the query's one, an edit that changes nothing or is refused keeps the note byte for byte, no panic on any base, edit or summary); C++ oracle (`tests/oracle/`, `tests/qt_oracle.txt.gz`, Europe/Warsaw): 300 sessions of generated notebooks (Polish, emoji, YAML and Logseq properties, tasks with every date and priority, block properties, covers, journals, attachments, CRLF) asking 5 251 things — 1 062 query views (some mutated; 680 built: every column, row, cell value, group and new row, with ~5 900 board moves and calendar days applied to the notes and ~10 200 new pages and tasks), 594 bases (the base read and its view run, with their edits), 1 188 `.base` write-backs, 608 summaries, 1 044 row edits, 455 query-text options, 300 query lists — no difference; 5 000 sessions of other seeds (88 000 items, 79 500 rows) no difference either. `tst_views_perf` (x86-64, medians; C++ Release, Rust release): three property filters and a property sort over 4 000 notes 5 ms C++ / 8 ms Rust (`brulion-index`'s `run_query`), a `QueryCache` after one edit 1.0 ms / 0.035 ms (a full run 6–7 / 5–6 ms), a board of 4 000 notes 15 / 14 ms, a base over 4 000 notes 60 / 30 ms | indices `Option<usize>` for the C++'s -1, dates `Option<Date>` for an invalid `QDate`, a query's offsets in bytes (R5); a cell's `QVariant` is `brulion_markdown::Value`; texts translated through the host's `Translate` (`ViewOptions::translate`, a parameter of `apply_row_edit` and `parse_base`: R12) and local times read in `ViewOptions::time_zone` (R7); maps of a base's YAML and a note's properties iterate in UTF-8 order (the C++'s `QMap` in UTF-16: different only between keys with U+E000…U+FFFF and keys above U+FFFF); where the C++'s `Value::map` / `Value::list` throws past Dataview's value limits out of `runBase` (an uncaught exception: formulas of a row together too large, a custom summary's values too large), the value is null here; lone surrogates cannot reach Rust (a base's list read from a string with a character above U+FFFF: two nulls for its two halves) |
 | `brulion-cli` | `cli`'s framework (Phase 6): `args` (the parser, `checkArguments`), `registry` (183 descriptors generated from the C++ by `tools/gen_registry.py`, usage, help, JSON Schema, completion), `output` (envelope, text, terminal-safe text, unified diffs), `context` and `execute` (the run's context, a call's helpers, the policy, exit codes), `run`, `mcp` (JSON-RPC over stdio, both protocol eras, the tools offered by policy), and the commands that need no notebook (`version`, `help`, `schema`, `completion`, `init`, `date parse`, `calc`), and (part 1) the 49 commands of `commands_pages`, `commands_journal`, `commands_index` and `commands_tasks` over `brulion-notebook`; the settings file behind a trait (`Settings`); binary `brulion-cli-rs` | 10/10 of `tst_cli_args` (every row) + 36 tests of the envelope, text output, the run, MCP, the context and six properties + 20 process tests of `tst_cli_process`'s rows and table tests of the commands' helpers (the other rows and `tst_cli_*` come with the rest of the commands) | no Qt: `version`'s `qt` is "" and its plugins `found: false`; UTF-16 positions of `date parse` converted from bytes; `--profile` through the context, not the process's environment; texts English until the catalogs are compiled in (R12); the index is read on one thread; `info`'s `gui.running` is false; `search --semantic` unavailable; the remaining notebook commands answer `not_ported` |

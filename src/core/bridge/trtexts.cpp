@@ -4,6 +4,72 @@
 #include <QtGlobal>
 
 [[maybe_unused]] static const char *const rustTexts[] = {
+    //: rust/crates/brulion-app-content/src/chat.rs:1582
+    QT_TRANSLATE_NOOP("brulion::content::ChatListModel", "Reported response"),
+    //: rust/crates/brulion-app-content/src/chat.rs:1583
+    QT_TRANSLATE_NOOP("brulion::content::ChatListModel", "Hidden response"),
+    //: rust/crates/brulion-app-content/src/history.rs:83
+    QT_TRANSLATE_NOOP("brulion::content::HistoryModel", "Replaced by your edit"),
+    //: rust/crates/brulion-app-content/src/history.rs:84
+    QT_TRANSLATE_NOOP("brulion::content::HistoryModel", "Replaced by another program"),
+    //: rust/crates/brulion-app-content/src/history.rs:88
+    QT_TRANSLATE_NOOP("brulion::content::HistoryModel", "Replaced by sync"),
+    //: rust/crates/brulion-app-content/src/history.rs:89
+    QT_TRANSLATE_NOOP("brulion::content::HistoryModel", "Replaced by an import"),
+    //: rust/crates/brulion-app-content/src/history.rs:90
+    QT_TRANSLATE_NOOP("brulion::content::HistoryModel", "Replaced by a restored version"),
+    //: rust/crates/brulion-app-content/src/history.rs:95
+    QT_TRANSLATE_NOOP("brulion::content::HistoryModel", "Replaced from the command line (agent)"),
+    //: rust/crates/brulion-app-content/src/history.rs:99
+    QT_TRANSLATE_NOOP("brulion::content::HistoryModel", "Replaced by Find and replace in the notebook"),
+    //: rust/crates/brulion-app-content/src/history.rs:103
+    QT_TRANSLATE_NOOP("brulion::content::HistoryModel", "Replaced by Brulion"),
+    //: rust/crates/brulion-app-content/src/history.rs:127
+    QT_TRANSLATE_NOOP("brulion::content::HistoryModel", "In the repository: %1"),
+    //: rust/crates/brulion-app-content/src/history.rs:135
+    QT_TRANSLATE_NOOP("brulion::content::HistoryModel", "On the server"),
+    //: rust/crates/brulion-app-content/src/history.rs:137
+    QT_TRANSLATE_NOOP("brulion::content::HistoryModel", "On the server, by %1"),
+    //: rust/crates/brulion-app-content/src/history.rs:451
+    QT_TRANSLATE_NOOP("brulion::content::HistoryModel", "Today"),
+    //: rust/crates/brulion-app-content/src/history.rs:453
+    QT_TRANSLATE_NOOP("brulion::content::HistoryModel", "Yesterday"),
+    //: rust/crates/brulion-app-content/src/pagetools.rs:803
+    QT_TRANSLATE_NOOP("brulion::content::PageTools", "Enter a title."),
+    //: rust/crates/brulion-app-content/src/pagetools.rs:807
+    QT_TRANSLATE_NOOP("brulion::content::PageTools", "The title has no characters a file name can use."),
+    //: rust/crates/brulion-app-content/src/pagetools.rs:823
+    QT_TRANSLATE_NOOP("brulion::content::PageTools", "A page named “%1” already exists in this folder."),
+    //: rust/crates/brulion-app-content/src/pagetools.rs:1099
+    QT_TRANSLATE_NOOP("brulion::content::PageTools", "Markdown"),
+    //: rust/crates/brulion-app-content/src/pagetools.rs:1104
+    QT_TRANSLATE_NOOP("brulion::content::PageTools", "HTML document"),
+    //: rust/crates/brulion-app-planning/src/actions.rs:201
+    QT_TRANSLATE_NOOP("brulion::planning::PlanningActions", "The change could not be saved."),
+    //: rust/crates/brulion-app-planning/src/actions.rs:216
+    QT_TRANSLATE_NOOP("brulion::planning::PlanningActions", "The page could not be read."),
+    //: rust/crates/brulion-app-planning/src/actions.rs:223
+    QT_TRANSLATE_NOOP("brulion::planning::PlanningActions", "The task was changed in the meantime."),
+    //: rust/crates/brulion-app-planning/src/actions.rs:488
+    QT_TRANSLATE_NOOP("brulion::planning::PlanningActions", "The page changed in the meantime; nothing was undone."),
+    //: rust/crates/brulion-app-planning/src/actions.rs:770
+    QT_TRANSLATE_NOOP("brulion::planning::PlanningActions", "The reminder was changed in the meantime."),
+    //: rust/crates/brulion-app-planning/src/actions.rs:882
+    QT_TRANSLATE_NOOP("brulion::planning::PlanningActions", "No task in the notebook has the id %1"),
+    //: rust/crates/brulion-app-planning/src/tasks.rs:51
+    QT_TRANSLATE_NOOP("brulion::planning::TaskListModel", "Overdue"),
+    //: rust/crates/brulion-app-planning/src/tasks.rs:52
+    QT_TRANSLATE_NOOP("brulion::planning::TaskListModel", "Today"),
+    //: rust/crates/brulion-app-planning/src/tasks.rs:53
+    QT_TRANSLATE_NOOP("brulion::planning::TaskListModel", "Tomorrow"),
+    //: rust/crates/brulion-app-planning/src/tasks.rs:54
+    QT_TRANSLATE_NOOP("brulion::planning::TaskListModel", "This week"),
+    //: rust/crates/brulion-app-planning/src/tasks.rs:55
+    QT_TRANSLATE_NOOP("brulion::planning::TaskListModel", "Later"),
+    //: rust/crates/brulion-app-planning/src/tasks.rs:56
+    QT_TRANSLATE_NOOP("brulion::planning::TaskListModel", "No date"),
+    //: rust/crates/brulion-app-planning/src/tasks.rs:57
+    QT_TRANSLATE_NOOP("brulion::planning::TaskListModel", "Done"),
     //: rust/crates/brulion-cli/src/args.rs:118
     QT_TRANSLATE_NOOP("brulion::cli", "--format is json or text"),
     //: rust/crates/brulion-cli/src/args.rs:125
