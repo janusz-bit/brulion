@@ -9,7 +9,9 @@ use proptest::prelude::*;
 fn any_text() -> impl Strategy<Value = String> {
     prop::collection::vec(
         prop_oneof![
-            4 => any::<char>(),
+            // U+FEFF is left out: `QString::fromUtf8` drops a BOM at the start of each run of
+            // plain text, so Qt itself does not give it back (tests/escape.rs, case `value_bom`).
+            4 => any::<char>().prop_filter("no BOM", |c| *c != '\u{feff}'),
             3 => prop::sample::select(vec![' ', ',', ';', '=', '"', '\\', '@', '\n', '\r', '\t', '\0', 'a', 'f', '1', 'ł', '😀', '[', ']', '%', '/']),
         ],
         0..24,

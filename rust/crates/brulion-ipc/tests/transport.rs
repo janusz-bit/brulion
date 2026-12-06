@@ -464,11 +464,11 @@ fn keys_are_per_app_data_folder_in_the_runtime_folder() {
     // No runtime folder: the bare name.
     let bare = instance::key_for("/a", "");
     assert!(bare.starts_with("brulion-") && !bare.contains('/'));
-    // SHA-1 of "/a" is 86f7e437faa5a7fce15d1ddcb9eaeaea377667b8.
-    assert_eq!(bare, "brulion-86f7e437faa5a7fc");
+    // SHA-1 of "/a" is 2256c6ac80d3eb2693897a53c615c4840981e5aa.
+    assert_eq!(bare, "brulion-2256c6ac80d3eb26");
     assert_eq!(
         instance::key_for("/a", "/run/user/1000/"),
-        "/run/user/1000/brulion-86f7e437faa5a7fc"
+        "/run/user/1000/brulion-2256c6ac80d3eb26"
     );
 }
 

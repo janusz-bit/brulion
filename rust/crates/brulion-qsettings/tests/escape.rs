@@ -323,3 +323,14 @@ fn conversions_are_qvariants() {
     assert_eq!(Value::Double(2.0).to_int(), Some(2));
     assert_eq!(Value::Double(2.5).to_int(), None);
 }
+
+/// `QString::fromUtf8` drops a BOM at the start of a run of plain text: the one that follows an
+/// escape or a comma starts a run too. (Case `value_bom` of the Qt oracle.)
+#[test]
+fn a_bom_starting_a_run_of_text_is_dropped() {
+    let read = |raw: &str| unescape_string_list(raw.as_bytes()).string;
+    assert_eq!(read("\u{feff}x"), "x");
+    assert_eq!(read("a\u{feff}b"), "a\u{feff}b");
+    assert_eq!(read("a\\n\u{feff}b"), "a\nb");
+    assert_eq!(read("\"\u{feff}x\""), "x");
+}

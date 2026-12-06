@@ -193,6 +193,19 @@ fn value_unicode() {
 }
 
 #[test]
+fn value_bom() {
+    check(
+        "value_bom",
+        "",
+        vec![
+            row("bom/lead", string("\u{feff}x"), string("x")),
+            same("bom/mid", string("a\u{feff}b")),
+            row("bom/after_escape", string("a\n\u{feff}b"), string("a\nb")),
+        ],
+    );
+}
+
+#[test]
 fn string_lists() {
     check(
         "string_lists",

@@ -98,9 +98,9 @@ QMap<QString, Case> makeCases()
             same(u"e/newline"_s, u"line1\nline2"_s),
             same(u"e/tab"_s, u"a\tb"_s),
             same(u"e/cr"_s, u"a\rb"_s),
-            same(u"e/control"_s, QString(QChar(1)) + u"abc"_s),
+            same(u"e/control"_s, QString(QString(QChar(1)) + u"abc"_s)),
             same(u"e/del"_s, QString(QChar(0x7f))),
-            same(u"e/bell"_s, QString(QChar(7)) + QChar(8) + QChar(12) + QChar(11)),
+            same(u"e/bell"_s, QString(QString(QChar(7)) + QChar(8) + QChar(12) + QChar(11))),
     };
 
     // Non-ASCII in values: raw UTF-8, or \xhhhh escapes of UTF-16 units?
@@ -108,6 +108,13 @@ QMap<QString, Case> makeCases()
             same(u"u/pl"_s, u"zażółć gęślą jaźń"_s),
             same(u"u/emoji"_s, QString::fromUtf8("\xf0\x9f\x98\x80")),
             same(u"u/latin1"_s, u"é"_s),
+    };
+
+    // QString::fromUtf8 drops a BOM at the start of every run of plain text, so U+FEFF there is lost.
+    cases[u"value_bom"_s].rows = {
+            {u"bom/lead"_s, QString(QString(QChar(0xfeff)) + QChar(u'x')), QVariant(u"x"_s)},
+            same(u"bom/mid"_s, QString(u"a"_s + QChar(0xfeff) + u"b"_s)),
+            {u"bom/after_escape"_s, QString(u"a\n"_s + QChar(0xfeff) + u"b"_s), QVariant(u"a\nb"_s)},
     };
 
     cases[u"string_lists"_s].rows = {
@@ -290,7 +297,7 @@ QString cString(const QByteArray &bytes)
         else if (b >= 0x20 && b < 0x7f)
             out += QLatin1Char(c);
         else
-            out += QString::asprintf("\\%03o", b);
+            out += QString::asprintf("\\%03o", static_cast<unsigned>(b));
     }
     return out + u"\""_s;
 }
@@ -320,7 +327,7 @@ private Q_SLOTS:
         const Case &c = cases().value(name);
         QTemporaryDir dir;
         QVERIFY(dir.isValid());
-        const QString path = dir.filePath(name + u".ini"_s);
+        const QString path = dir.filePath(QString(name + u".ini"_s));
         if (!c.seed.isEmpty())
             QVERIFY(writeBytes(path, c.seed));
         {
@@ -352,9 +359,9 @@ private Q_SLOTS:
         const Case &c = cases().value(name);
         QTemporaryDir dir;
         QVERIFY(dir.isValid());
-        const QString path = dir.filePath(name + u".ini"_s);
+        const QString path = dir.filePath(QString(name + u".ini"_s));
         const QByteArray golden = readBytes(goldenPath(name));
-        QVERIFY2(!golden.isEmpty(), qPrintable(u"missing or empty golden file "_s + goldenPath(name)));
+        QVERIFY2(!golden.isEmpty(), qPrintable(QString(u"missing or empty golden file "_s + goldenPath(name))));
         QVERIFY(writeBytes(path, golden));
 
         QSettings settings(path, QSettings::IniFormat);
@@ -377,7 +384,7 @@ private Q_SLOTS:
             if (keys != expected)
                 problems += u"allKeys: %1, expected %2"_s.arg(keys.join(u'|'), expected.join(u'|'));
         }
-        QVERIFY2(problems.isEmpty(), qPrintable(u"case "_s + name + u":\n"_s + problems.join(u'\n')));
+        QVERIFY2(problems.isEmpty(), qPrintable(QString(u"case "_s + name + u":\n"_s + problems.join(u'\n'))));
     }
 
     // The range messages of the remote control ("line is between 0 and 1e+07", src/ipc/controlprotocol.cpp)
