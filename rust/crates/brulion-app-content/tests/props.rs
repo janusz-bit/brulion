@@ -155,20 +155,22 @@ proptest! {
             "tags" => prop_assert!(ordered(&numbers("tagCount"))),
             "folder" => {
                 let folders = col(&model, "folder");
-                prop_assert!(folders.windows(2).all(|w| {
+                let in_order = folders.windows(2).all(|w| {
                     let c = compare_names(&w[0], &w[1]);
                     if desc { c.is_ge() } else { c.is_le() }
-                }));
+                });
+                prop_assert!(in_order);
             }
             _ => {
                 // By title: titles in order (daily notes in date order among themselves).
                 let titles = col(&model, "title");
                 let dates = col(&model, "journalDate");
                 if dates.iter().all(|d| d.is_empty()) {
-                    prop_assert!(titles.windows(2).all(|w| {
+                    let in_order = titles.windows(2).all(|w| {
                         let c = compare_names(&w[0], &w[1]);
                         if desc { c.is_ge() } else { c.is_le() }
-                    }));
+                    });
+                    prop_assert!(in_order);
                 }
             }
         }

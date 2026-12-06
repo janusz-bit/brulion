@@ -241,9 +241,7 @@ fn bare_markers(line: &[char]) -> bool {
     let mut any = false;
     while i < n {
         let c = line[i];
-        if c == '>' {
-            i += 1;
-        } else if (c == '-' || c == '*' || c == '+') && ends_here(i + 1) {
+        if c == '>' || ((c == '-' || c == '*' || c == '+') && ends_here(i + 1)) {
             i += 1;
         } else if is_digit(c) {
             let mut d = i;
