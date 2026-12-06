@@ -19,6 +19,7 @@ unicode-normalization = { workspace = true }
 unicode-properties = { workspace = true }
 
 [dev-dependencies]
+jiff = { workspace = true }
 proptest = { workspace = true }
 
 [lints]

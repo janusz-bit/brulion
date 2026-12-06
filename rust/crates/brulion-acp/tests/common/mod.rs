@@ -287,3 +287,203 @@ impl Agent {
         self.events().iter().filter(|e| pick(e)).count()
     }
 }
+
+// ---- the host the remote tests answer (`fakehost.h` and the tests' own hosts) ----------------------------
+
+use std::sync::{Arc, Mutex};
+
+use brulion_acp::{ClockHandle, HttpHandle};
+use brulion_host::testing::FixedClock;
+use brulion_host::{
+    Header, Http, HttpCallback, HttpError, HttpRequest, HttpResponse, HttpResult, RequestId,
+};
+use brulion_qurl::{Url, UrlQuery};
+
+/// A request waiting for its answer.
+pub struct Pending {
+    pub request: HttpRequest,
+    pub done: HttpCallback,
+}
+
+impl Pending {
+    pub fn url(&self) -> Url {
+        Url::new(&self.request.url)
+    }
+
+    /// The path under /acp/v1/ ("" when there is none).
+    pub fn endpoint(&self) -> String {
+        endpoint_of(&self.request)
+    }
+
+    pub fn body(&self) -> Object {
+        body_of(&self.request)
+    }
+
+    pub fn query(&self) -> UrlQuery {
+        UrlQuery::from_url(&self.url())
+    }
+}
+
+pub fn endpoint_of(request: &HttpRequest) -> String {
+    let path = Url::new(&request.url).path_decoded();
+    match path.find("/acp/v1/") {
+        Some(at) => path[at + 8..].to_owned(),
+        None => path,
+    }
+}
+
+pub fn body_of(request: &HttpRequest) -> Object {
+    match brulion_qtjson::parse(&request.body) {
+        Ok(Value::Object(o)) => o,
+        _ => Object::new(),
+    }
+}
+
+#[derive(Default)]
+struct HostInner {
+    pending: Vec<Pending>,
+    log: Vec<HttpRequest>,
+}
+
+/// A host the test answers: every request waits in `pending` until answered.
+#[derive(Default)]
+pub struct FakeHost {
+    inner: Mutex<HostInner>,
+}
+
+impl std::fmt::Debug for FakeHost {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("FakeHost")
+    }
+}
+
+impl Http for FakeHost {
+    fn send(&self, request: HttpRequest, done: HttpCallback) -> RequestId {
+        let mut inner = self.inner.lock().unwrap();
+        inner.log.push(request.clone());
+        inner.pending.push(Pending { request, done });
+        RequestId(inner.log.len() as u64)
+    }
+
+    fn cancel(&self, _id: RequestId) {}
+}
+
+impl FakeHost {
+    pub fn new() -> Arc<FakeHost> {
+        Arc::new(FakeHost::default())
+    }
+
+    pub fn handle(self: &Arc<Self>) -> HttpHandle {
+        Arc::clone(self) as HttpHandle
+    }
+
+    /// Every request sent, in order.
+    pub fn log(&self) -> Vec<HttpRequest> {
+        self.inner.lock().unwrap().log.clone()
+    }
+
+    pub fn pending_len(&self) -> usize {
+        self.inner.lock().unwrap().pending.len()
+    }
+
+    pub fn clear_pending(&self) {
+        self.inner.lock().unwrap().pending.clear();
+    }
+
+    /// The first request waiting whose endpoint ends with `suffix` (`None`: none), taken.
+    pub fn take(&self, suffix: &str) -> Option<Pending> {
+        let mut inner = self.inner.lock().unwrap();
+        let at = inner
+            .pending
+            .iter()
+            .position(|p| p.endpoint().ends_with(suffix))?;
+        Some(inner.pending.remove(at))
+    }
+
+    pub fn waiting(&self, suffix: &str) -> bool {
+        self.inner
+            .lock()
+            .unwrap()
+            .pending
+            .iter()
+            .any(|p| p.endpoint().ends_with(suffix))
+    }
+
+    /// The oldest request waiting whose method is `method` and whose path ends with `end`.
+    pub fn find(&self, method: &str, end: &str) -> Option<usize> {
+        self.inner
+            .lock()
+            .unwrap()
+            .pending
+            .iter()
+            .position(|p| p.request.method == method && p.url().path_decoded().ends_with(end))
+    }
+
+    pub fn request_at(&self, i: usize) -> HttpRequest {
+        self.inner.lock().unwrap().pending[i].request.clone()
+    }
+
+    pub fn body_at(&self, i: usize) -> Object {
+        body_of(&self.request_at(i))
+    }
+
+    pub fn query_at(&self, i: usize) -> UrlQuery {
+        UrlQuery::from_url(&Url::new(&self.request_at(i).url))
+    }
+
+    /// Answers the request `i` with a JSON body (status 0: no answer at all; 204: no body).
+    pub fn answer(&self, i: usize, status: u16, body: &str) {
+        let pending = self.inner.lock().unwrap().pending.remove(i);
+        let result = if status == 0 {
+            Err(HttpError::Network(String::new()))
+        } else if status == 204 {
+            Ok(HttpResponse {
+                status,
+                ..HttpResponse::default()
+            })
+        } else {
+            json_response(status, body)
+        };
+        (pending.done)(result);
+    }
+}
+
+/// An answer with a JSON body.
+pub fn json_response(status: u16, body: &str) -> HttpResult {
+    Ok(HttpResponse {
+        status,
+        headers: vec![Header::new("content-type", "application/json")],
+        body: to_json(
+            &Value::Object(jo(if body.is_empty() { "{}" } else { body })),
+            JsonFormat::Compact,
+        )
+        .into_bytes(),
+    })
+}
+
+/// The host's error answer.
+pub fn error_response(status: u16, code: &str, message: &str) -> HttpResult {
+    json_response(
+        status,
+        &format!(
+            r#"{{"error":{{"code":{},"message":{}}}}}"#,
+            q(code),
+            q(message)
+        ),
+    )
+}
+
+/// No answer at all (the transport's words).
+pub fn offline() -> HttpResult {
+    Err(HttpError::Network("Network unreachable".to_owned()))
+}
+
+/// A clock the test moves.
+pub fn test_clock() -> (Arc<FixedClock>, ClockHandle) {
+    let clock = Arc::new(FixedClock::new(
+        jiff::civil::date(2026, 12, 6).at(12, 0, 0, 0),
+        0,
+    ));
+    let handle: ClockHandle = clock.clone();
+    (clock, handle)
+}

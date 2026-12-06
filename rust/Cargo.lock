@@ -151,7 +151,10 @@ dependencies = [
  "brulion-qurl",
  "brulion-tailscale",
  "brulion-util",
+ "jiff",
  "proptest",
+ "unicode-normalization",
+ "unicode-properties",
 ]
 
 [[package]]
@@ -672,6 +675,7 @@ version = "0.36.8"
 dependencies = [
  "brulion-qt",
  "brulion-qtjson",
+ "brulion-qurl",
  "brulion-util",
  "proptest",
 ]
