@@ -18,7 +18,7 @@
 //! Not yet: `discard`, `resolve`, `apply_hunk` and its kin (`apply_lines`, `revert_hunk`,
 //! `stage_hunk_of`).
 
-use brulion_codefiles::FileStat;
+use brulion_codefiles::{FileStat, ViewerFs};
 use brulion_gitcli::{
     has_conflict_markers, is_safe_relative_path, is_safe_revision, is_valid_branch_name,
     looks_binary, subject_of,
@@ -26,7 +26,7 @@ use brulion_gitcli::{
 use brulion_tr::tr;
 use std::sync::Arc;
 
-use crate::gitclient::{GitClient, Outcome, args};
+use crate::gitclient::{GitClient, Outcome, args, stat_of};
 use crate::runtime::{GitOptions, RunResult};
 
 /// The biggest file whose conflict markers are looked for (the viewer's limit: 2 MiB).
@@ -349,7 +349,7 @@ impl GitClient {
                 }
                 let full = format!("{folder}/{p}");
                 if !matches!(
-                    brulion_codefiles::ViewerFs::stat(fs.as_ref(), &full),
+                    stat_of(&fs, &full),
                     FileStat::File { size } if size <= MAX_TEXT_BYTES
                 ) {
                     continue;
@@ -489,7 +489,7 @@ fn with_work_tree(
 ) -> FileTexts {
     let full = format!("{}/{}", folder.trim_end_matches('/'), t.path);
     let mut new: Vec<u8> = Vec::new();
-    match brulion_codefiles::ViewerFs::stat(fs.as_ref(), &full) {
+    match stat_of(fs, &full) {
         FileStat::Missing => {}
         FileStat::Folder => {
             // (a submodule)
@@ -501,11 +501,8 @@ fn with_work_tree(
             if size as usize > MAX_TEXT_BYTES_OF_A_DIFF {
                 t.too_large = true;
             } else {
-                match brulion_codefiles::ViewerFs::read_start(
-                    fs.as_ref(),
-                    &full,
-                    MAX_TEXT_BYTES_OF_A_DIFF as i64 + 1,
-                ) {
+                let start = fs.read_start(&full, MAX_TEXT_BYTES_OF_A_DIFF as i64 + 1);
+                match start {
                     Some(bytes) if bytes.len() > MAX_TEXT_BYTES_OF_A_DIFF => t.too_large = true,
                     Some(bytes) => new = bytes,
                     None => t.error = tr!("GitMessages", "The file could not be read"),

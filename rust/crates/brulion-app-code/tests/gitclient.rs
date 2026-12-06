@@ -5,7 +5,9 @@
 mod support;
 
 use brulion_app_code::gitclient::{GitClient, Outcome, PullRequest, RepoInfo, StatusReport};
-use brulion_app_code::gitfiles::{CommitRequest, FileTexts, FileTextsRequest, MAX_TEXT_BYTES_OF_A_DIFF};
+use brulion_app_code::gitfiles::{
+    CommitRequest, FileTexts, FileTextsRequest, MAX_TEXT_BYTES_OF_A_DIFF,
+};
 use brulion_host::{Command, Exit, Output};
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -678,9 +680,7 @@ fn the_default_branch() {
 
 #[test]
 fn the_pull_request_of_a_branch() {
-    let json = format!(
-        "{{\"number\":84,\"url\":\"https://github.com/janusz-bit/brulion/pull/84\",\"state\":\"OPEN\",\"isDraft\":true,\"title\":\"Żółw\",\"baseRefName\":\"main\"}}"
-    );
+    let json = r#"{"number":84,"url":"https://github.com/janusz-bit/brulion/pull/84","state":"OPEN","isDraft":true,"title":"Żółw","baseRefName":"main"}"#;
     let (w, client, log) = rig(vec![("gh pr view", output(0, json.as_bytes()))]);
     let (cell, put) = slot();
     client.pull_request_for("/p", "ja:poprawka", "janusz-bit/brulion", put);
@@ -1118,8 +1118,14 @@ fn request(path: &str) -> FileTextsRequest {
 #[test]
 fn the_texts_of_a_changed_file() {
     let (w, client, log) = rig(vec![
-        ("cat-file blob HEAD:src/a.txt", output(0, "stary żółw\n".as_bytes())),
-        ("cat-file blob HEAD:stara.txt", output(0, b"przed zmianą nazwy\n")),
+        (
+            "cat-file blob HEAD:src/a.txt",
+            output(0, "stary żółw\n".as_bytes()),
+        ),
+        (
+            "cat-file blob HEAD:stara.txt",
+            output(0, "przed zmianą nazwy\n".as_bytes()),
+        ),
         ("cat-file blob HEAD:binarny.bin", output(0, b"\0\x01\x02")),
         ("cat-file blob HEAD:usuniety.txt", output(0, b"byl\n")),
     ]);
@@ -1129,11 +1135,21 @@ fn the_texts_of_a_changed_file() {
     w.fs.write("/p/tylko-nowy.txt", b"nowy\n");
     let t = texts_of(&w, &client, &request("src/a.txt"));
     assert!(t.ok, "{}", t.error);
-    assert_eq!((t.old_text.as_str(), t.new_text.as_str()), ("stary żółw\n", "nowy żółw\n"));
+    assert_eq!(
+        (t.old_text.as_str(), t.new_text.as_str()),
+        ("stary żółw\n", "nowy żółw\n")
+    );
     assert!(t.old_exists && t.new_exists && !t.binary && !t.too_large);
     let command = log.lock().unwrap()[0].clone();
-    assert!(command.args.ends_with(&strings(&["cat-file", "blob", "HEAD:src/a.txt"])));
-    assert_eq!(env_of(&command, "GIT_OPTIONAL_LOCKS"), Some(Some("0".to_string())));
+    assert!(
+        command
+            .args
+            .ends_with(&strings(&["cat-file", "blob", "HEAD:src/a.txt"]))
+    );
+    assert_eq!(
+        env_of(&command, "GIT_OPTIONAL_LOCKS"),
+        Some(Some("0".to_string()))
+    );
     // A rename: the old text from the old path.
     let t = texts_of(
         &w,
@@ -1143,7 +1159,10 @@ fn the_texts_of_a_changed_file() {
             ..request("nowa.txt")
         },
     );
-    assert_eq!((t.old_text.as_str(), t.new_text.as_str()), ("przed zmianą nazwy\n", "po zmianie nazwy\n"));
+    assert_eq!(
+        (t.old_text.as_str(), t.new_text.as_str()),
+        ("przed zmianą nazwy\n", "po zmianie nazwy\n")
+    );
     // A new file (not in the base); a deleted one (not in the work tree).
     let t = texts_of(&w, &client, &request("tylko-nowy.txt"));
     assert!(t.ok && !t.old_exists && t.new_exists);
@@ -1187,10 +1206,24 @@ fn the_texts_of_a_file_in_two_revisions() {
     assert_eq!((t.old_text.as_str(), t.new_text.as_str()), ("a\n", "b\n"));
     assert!(t.old_exists && t.new_exists);
     // Not there in the target: deleted. No base: all new.
-    let t = texts_of(&w, &client, &FileTextsRequest { path: "g.txt".to_string(), ..both.clone() });
+    let t = texts_of(
+        &w,
+        &client,
+        &FileTextsRequest {
+            path: "g.txt".to_string(),
+            ..both.clone()
+        },
+    );
     assert!(t.old_exists && !t.new_exists);
     assert_eq!(t.old_text, "g\n");
-    let t = texts_of(&w, &client, &FileTextsRequest { base: String::new(), ..both });
+    let t = texts_of(
+        &w,
+        &client,
+        &FileTextsRequest {
+            base: String::new(),
+            ..both
+        },
+    );
     assert!(!t.old_exists && t.new_exists);
     assert_eq!((t.old_text.as_str(), t.new_text.as_str()), ("", "b\n"));
     assert_eq!(lines(&log).len(), 5);

@@ -36,7 +36,7 @@ use crate::host::CodeFs;
 use crate::runtime::{
     GitOptions, RunResult, RunSpec, Runner, gh_command, git_command, output_lines,
 };
-use brulion_codefiles::FileStat;
+use brulion_codefiles::{FileStat, ViewerFs};
 use brulion_gitcli::EntryKind;
 
 /// The result of an action (commit, push, a branch …).
@@ -185,6 +185,12 @@ impl std::fmt::Debug for GitClient {
 /// An argument list.
 pub fn args<const N: usize>(a: [&str; N]) -> Vec<String> {
     a.iter().map(|s| (*s).to_string()).collect()
+}
+
+/// A file's or folder's kind on disk.
+pub(crate) fn stat_of(fs: &Arc<dyn CodeFs>, path: &str) -> FileStat {
+    let fs: &dyn CodeFs = fs.as_ref();
+    ViewerFs::stat(fs, path)
 }
 
 const DEFAULT_MAX_OUTPUT: usize = 256 * 1024 * 1024;
@@ -357,9 +363,7 @@ impl GitClient {
 
     /// Whether `folder` is in a work tree, and its folders.
     pub fn repository(&self, folder: &str, done: impl FnOnce(RepoInfo) + 'static) {
-        let is_dir = !folder.is_empty()
-            && brulion_codefiles::ViewerFs::stat(self.inner.fs.as_ref(), folder)
-                == FileStat::Folder;
+        let is_dir = !folder.is_empty() && stat_of(&self.inner.fs, folder) == FileStat::Folder;
         if !is_dir {
             let info = RepoInfo {
                 error: if folder.is_empty() {
@@ -1251,9 +1255,7 @@ impl GitClient {
 
     /// `git init` in `folder` (it must exist).
     pub fn init_repository(&self, folder: &str, done: impl FnOnce(Outcome) + 'static) {
-        if folder.is_empty()
-            || brulion_codefiles::ViewerFs::stat(self.inner.fs.as_ref(), folder) != FileStat::Folder
-        {
+        if folder.is_empty() || stat_of(&self.inner.fs, folder) != FileStat::Folder {
             self.later(move || done(failed(tr!("GitMessages", "The folder does not exist"))));
             return;
         }
