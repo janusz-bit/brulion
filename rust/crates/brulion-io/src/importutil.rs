@@ -709,7 +709,7 @@ pub fn decode_text(data: &[u8]) -> String {
 
 /// "yyyy-MM-dd HH:mm" wall-clock time of `instant` in `zone`.
 pub fn wall_clock(instant: &Timestamp, zone: &TimeZone) -> String {
-    let local = instant.to_zoned(zone.clone()).datetime();
+    let local = instant.to_zoned_datetime(zone.clone()).datetime();
     format!(
         "{:04}-{:02}-{:02} {:02}:{:02}",
         local.year(),
