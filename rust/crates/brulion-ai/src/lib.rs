@@ -25,6 +25,12 @@
 //!   its body piece by piece, which that trait does not give, so a host that can implements
 //!   [`StreamingHttp`] as well ([`Transport::Streaming`]); with a plain [`Transport::Plain`] the
 //!   answer comes whole at the end (as with the C++'s transport that hands nothing to `onData`).
+//! * One thread, as the other crates: the host calls every callback ([`DoneCallback`],
+//!   [`DataCallback`], [`Task`], and `brulion-host`'s `HttpCallback`, which is not `Send`) on its
+//!   main thread (R7), so the client, its [`Transport`] (`Rc<dyn Http>`), its [`Post`]
+//!   (`Rc<dyn Fn(Task)>`) and a [`LocalBackend`] are `Rc`s and not `Send`. `Send` stays where
+//!   work really crosses threads: [`PartialCallback`], which a model's worker thread calls (and
+//!   the partial answer's lock in a [`Pending`] with it), and [`localrunner`]'s callbacks.
 //! * What the C++ does "from the event loop" (`QTimer::singleShot(0, …)`) is a task given to the
 //!   host's [`Post`]; [`Pending::stop`] cancels the request through the host's `cancel`.
 //! * [`localfiles::LocalModelFiles`] is a plain struct: the host starts its downloads

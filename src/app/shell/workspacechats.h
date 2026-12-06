@@ -128,6 +128,9 @@ class ChatTurn : public QObject {
     /// another computer of the user's runs, followed here as it works (ComputerChats) — its question
     /// answered, Stop and the next message go there.
     Q_PROPERTY(QString remoteHost READ remoteHost NOTIFY stateChanged FINAL)
+    /// What its AI agent waits for in the background after its turn ended ("Claude Code is waiting
+    /// for 2 tasks running in the background…"; "" nothing): it goes on by itself once they end.
+    Q_PROPERTY(QString background READ background NOTIFY stateChanged FINAL)
 
 public:
     explicit ChatTurn(const QString &path, QObject *parent = nullptr);
@@ -149,6 +152,7 @@ public:
     QVariantList plan() const { return m_plan; }
     int toolsDone() const { return doneCount(m_tools); }
     QString remoteHost() const { return m_remoteHost; }
+    QString background() const { return m_background; }
     /// How long the running turn has worked, in seconds (0 none): the thread's "Working for 12 s",
     /// asked again by the view every second.
     Q_INVOKABLE int elapsedSeconds() const;
@@ -185,6 +189,7 @@ private:
     QString m_speed;
     QVariantList m_tools;
     QVariantList m_plan;
+    QString m_background;       // background()
     QString m_remoteHost;       // another computer's turn: that computer's name (WorkspaceChats::mirror)
     QString m_remoteQuestion;   // … what it asks, as one string (a change: questionsMoved)
     QStringList m_remoteWaiting; // … the messages waiting there

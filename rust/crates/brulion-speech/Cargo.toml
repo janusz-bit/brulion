@@ -1,0 +1,24 @@
+[package]
+name = "brulion-speech"
+description = "Brulion's speech recognition on the device (src/core/speech): the Whisper models, the languages, what is kept of what was heard, text while recording (windows heard again and again), the threads on a busy processor, and the recognizer's interface"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+brulion-ai.workspace = true
+brulion-host.workspace = true
+brulion-media.workspace = true
+brulion-qt.workspace = true
+brulion-util.workspace = true
+regex.workspace = true
+
+[dev-dependencies]
+brulion-qurl.workspace = true
+jiff.workspace = true
+proptest.workspace = true
+
+[lints]
+workspace = true

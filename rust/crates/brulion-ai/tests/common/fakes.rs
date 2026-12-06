@@ -7,7 +7,9 @@ use brulion_ai::ai::{
     Settings, StreamingHttp, Task,
 };
 use brulion_host::{Http, HttpCallback, HttpError, HttpRequest, HttpResponse, RequestId};
+use std::cell::RefCell;
 use std::collections::VecDeque;
+use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
@@ -18,7 +20,7 @@ pub fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 /// The host's event loop: what is posted runs when the test says.
 #[derive(Clone, Default)]
 pub struct EventLoop {
-    tasks: Arc<Mutex<VecDeque<Task>>>,
+    tasks: Rc<RefCell<VecDeque<Task>>>,
 }
 
 impl std::fmt::Debug for EventLoop {
@@ -34,14 +36,14 @@ impl EventLoop {
 
     pub fn post(&self) -> Post {
         let tasks = self.tasks.clone();
-        Arc::new(move |task| lock(&tasks).push_back(task))
+        Rc::new(move |task| tasks.borrow_mut().push_back(task))
     }
 
     /// Runs what is posted (and what that posts), in order.
     pub fn run(&self) -> usize {
         let mut ran = 0;
         loop {
-            let task = lock(&self.tasks).pop_front();
+            let task = self.tasks.borrow_mut().pop_front();
             let Some(task) = task else {
                 return ran;
             };
@@ -107,10 +109,10 @@ impl std::fmt::Debug for Transport {
 }
 
 impl Transport {
-    pub fn new() -> Arc<Self> {
+    pub fn new() -> Rc<Self> {
         let t = Self::default();
         *lock(&t.status) = 200;
-        Arc::new(t)
+        Rc::new(t)
     }
 
     pub fn answer(&self, status: u16, body: &[u8]) {
@@ -206,8 +208,8 @@ impl std::fmt::Debug for FakeLocal {
 }
 
 impl FakeLocal {
-    pub fn new(post: Post) -> Arc<Self> {
-        Arc::new(Self {
+    pub fn new(post: Post) -> Rc<Self> {
+        Rc::new(Self {
             post,
             requests: Mutex::new(Vec::new()),
             settings: Mutex::new(Vec::new()),
