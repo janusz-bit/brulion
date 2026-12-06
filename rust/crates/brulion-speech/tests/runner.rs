@@ -64,9 +64,7 @@ fn the_plugin_is_found() {
 }
 
 /// A recognizer of the host's: it hears every sample as one segment, as a plugin would answer.
-struct Fake {
-    heard_calls: usize,
-}
+struct Fake;
 
 impl SpeechRunner for Fake {
     fn device(&self) -> String {
@@ -74,7 +72,6 @@ impl SpeechRunner for Fake {
     }
 
     fn transcribe(&mut self, samples: &[f32], params: &mut Params) -> Transcription {
-        self.heard_calls += 1;
         if params
             .cancel
             .as_ref()
@@ -121,7 +118,7 @@ impl SpeechRunnerPlugin for FakePlugin {
         if options.model_path.is_empty() {
             return Ok(None);
         }
-        Ok(Some(Box::new(Fake { heard_calls: 0 })))
+        Ok(Some(Box::new(Fake)))
     }
 }
 
