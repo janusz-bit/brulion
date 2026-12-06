@@ -55,3 +55,19 @@ fn reads_the_grammar() {
         assert_eq!(fields(text), expected, "{text:?}");
     }
 }
+
+#[test]
+fn hex_as_qbytearray_reads_and_writes_it() {
+    use brulion_qt::{from_hex, to_hex};
+    assert_eq!(from_hex(b"4a4B"), [0x4a, 0x4b]);
+    assert_eq!(from_hex(b"ABC"), [0x0a, 0xbc]);
+    assert_eq!(from_hex(b"A?B"), [0xab]);
+    assert_eq!(from_hex(b" f f "), [0xff]);
+    assert_eq!(from_hex(b"zz"), Vec::<u8>::new());
+    assert_eq!(from_hex(b""), Vec::<u8>::new());
+    assert_eq!(to_hex(&[0, 0x0f, 0xff, 0xa5]), "000fffa5");
+    assert_eq!(
+        from_hex(to_hex(b"\xfe\xff\x01\x7c").as_bytes()),
+        b"\xfe\xff\x01\x7c"
+    );
+}

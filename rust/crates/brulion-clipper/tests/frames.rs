@@ -1,5 +1,7 @@
 //! Native messaging frames (`tst_clipper`: frames, tooLargeNeverAllocates, encodeRoundTrip).
 
+#![allow(clippy::type_complexity)]
+
 use brulion_clipper::{
     FrameDecoder, FrameError, MAX_OUTGOING_BYTES, encode_frame, frame_error_code, frame_length,
 };

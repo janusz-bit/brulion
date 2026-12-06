@@ -268,7 +268,8 @@ proptest! {
         let mut pictures = PictureList::new();
         let c = convert_html(&html, &Url::new(BASE), &mut pictures, true);
         let shown = replace_picture_tokens(&c.markdown, &|_, _| String::new());
-        prop_assert!(!shown.contains('\u{E0B0}') && !shown.contains('\u{E0B1}'));
+        let token_left = shown.contains(['\u{E0B0}', '\u{E0B1}']);
+        prop_assert!(!token_left, "a picture token is left");
         prop_assert!(pictures.pictures().len() <= MAX_PICTURES);
     }
 

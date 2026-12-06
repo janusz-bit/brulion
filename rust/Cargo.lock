@@ -694,6 +694,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "brulion-pdfoutline"
+version = "0.36.8"
+dependencies = [
+ "brulion-io",
+ "brulion-qt",
+ "brulion-util",
+ "flate2",
+ "jiff",
+ "proptest",
+]
+
+[[package]]
 name = "brulion-periodic"
 version = "0.36.8"
 dependencies = [
