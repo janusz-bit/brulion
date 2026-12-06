@@ -6,3 +6,4 @@
 # everyone who runs the test benefits from these saved cases.
 cc f53c5f7158e6e55c9748b2e79748197b78cb2812c01a7fe7d24d05209e8d28c4 # shrinks to s = Scenario { initial: [0, 1, 0, 0, 0, 0], binary: false, a: [], b: [Write(1, 1)], server: [] }
 cc 0d68a25a549f360c667dd00a21a033e3df410d132907f84f8c251dc467f243e7 # shrinks to s = Scenario { initial: [0, 1, 1, 0, 0, 0], binary: false, a: [Delete(2)], b: [], server: [Delete(1)] }
+cc 7ee722565d03b0b79bb96c63744ca87df53ced3641fe3eb5d7c29001e2be2266 # shrinks to s = Scenario { initial: [0, 0, 0, 0, 3, 1], binary: false, a: [Delete(5), Write(0, 3), Delete(4), Write(1, 1)], b: [], server: [] }
