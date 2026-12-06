@@ -28,7 +28,7 @@ fn split_title_of_a_conversation() {
 #[test]
 fn live_tail_split() {
     // found, lang, code, before, after, closed
-    let rows: Vec<(&str, &str, [&str; 6])> = vec![
+    let rows = [
         (
             "no fence",
             "Zwykły tekst `kod`",
@@ -137,111 +137,147 @@ fn live_tail_grows() {
 fn live_tail_holds_back() {
     let list = "- tbsp: 14,79 ml\n- łyżeczka: 4,93 ml";
     let with = |tail: &str| format!("{list}{tail}");
-    let rows: Vec<(&str, String, String)> = vec![
+    let rows = [
         ("bare bullet", with("\n- "), list.to_string()),
         ("bare bullet, no space yet", with("\n-"), list.to_string()),
         ("bullet's first letter", with("\n- ż"), with("\n- ż")),
-        ("star bullet", "Lista:\n* ".into(), "Lista:".into()),
-        ("plus bullet", "+".into(), "".into()),
+        (
+            "star bullet",
+            "Lista:\n* ".to_string(),
+            "Lista:".to_string(),
+        ),
+        ("plus bullet", "+".to_string(), "".to_string()),
         ("nested bullet", with("\n  - "), list.to_string()),
-        ("bare number", "1. Jeden\n2.".into(), "1. Jeden".into()),
+        (
+            "bare number",
+            "1. Jeden\n2.".to_string(),
+            "1. Jeden".to_string(),
+        ),
         (
             "bare number, paren",
-            "1) Jeden\n2) ".into(),
-            "1) Jeden".into(),
+            "1) Jeden\n2) ".to_string(),
+            "1) Jeden".to_string(),
         ),
         (
             "number's text",
-            "1. Jeden\n2. D".into(),
-            "1. Jeden\n2. D".into(),
+            "1. Jeden\n2. D".to_string(),
+            "1. Jeden\n2. D".to_string(),
         ),
         (
             "a number, no list",
-            "Wynik:\n12".into(),
-            "Wynik:\n12".into(),
+            "Wynik:\n12".to_string(),
+            "Wynik:\n12".to_string(),
         ),
-        ("negative number", "Wynik:\n-3".into(), "Wynik:\n-3".into()),
+        (
+            "negative number",
+            "Wynik:\n-3".to_string(),
+            "Wynik:\n-3".to_string(),
+        ),
         (
             "task box begun",
-            "- [x] Mąka\n- [".into(),
-            "- [x] Mąka".into(),
+            "- [x] Mąka\n- [".to_string(),
+            "- [x] Mąka".to_string(),
         ),
-        ("task box", "- [x] Mąka\n- [ ] ".into(), "- [x] Mąka".into()),
-        ("task's text", "- [ ] C".into(), "- [ ] C".into()),
+        (
+            "task box",
+            "- [x] Mąka\n- [ ] ".to_string(),
+            "- [x] Mąka".to_string(),
+        ),
+        ("task's text", "- [ ] C".to_string(), "- [ ] C".to_string()),
         (
             "link, not a box",
-            "- [Groceries](g.md)".into(),
-            "- [Groceries](g.md)".into(),
+            "- [Groceries](g.md)".to_string(),
+            "- [Groceries](g.md)".to_string(),
         ),
-        ("bare quote", "> Cytat\n>".into(), "> Cytat".into()),
-        ("quoted bullet", "> - ".into(), "".into()),
-        ("lone hash", "Wstęp.\n\n#".into(), "Wstęp.".into()),
-        ("heading's hashes", "## ".into(), "".into()),
-        ("heading's text", "## Ł".into(), "## Ł".into()),
-        ("a tag", "#zakupy".into(), "#zakupy".into()),
-        ("seven hashes", "#######".into(), "#######".into()),
-        ("fence's first backticks", "Kod:\n``".into(), "Kod:".into()),
-        ("fence opened, no code", "Kod:\n```py".into(), "Kod:".into()),
+        (
+            "bare quote",
+            "> Cytat\n>".to_string(),
+            "> Cytat".to_string(),
+        ),
+        ("quoted bullet", "> - ".to_string(), "".to_string()),
+        ("lone hash", "Wstęp.\n\n#".to_string(), "Wstęp.".to_string()),
+        ("heading's hashes", "## ".to_string(), "".to_string()),
+        ("heading's text", "## Ł".to_string(), "## Ł".to_string()),
+        ("a tag", "#zakupy".to_string(), "#zakupy".to_string()),
+        ("seven hashes", "#######".to_string(), "#######".to_string()),
+        (
+            "fence's first backticks",
+            "Kod:\n``".to_string(),
+            "Kod:".to_string(),
+        ),
+        (
+            "fence opened, no code",
+            "Kod:\n```py".to_string(),
+            "Kod:".to_string(),
+        ),
         (
             "fence opened, its newline",
-            "Kod:\n```py\n".into(),
-            "Kod:".into(),
+            "Kod:\n```py\n".to_string(),
+            "Kod:".to_string(),
         ),
         (
             "fence's first code",
-            "Kod:\n```py\nx".into(),
-            "Kod:\n```py\nx".into(),
+            "Kod:\n```py\nx".to_string(),
+            "Kod:\n```py\nx".to_string(),
         ),
-        ("a bullet in code", "```md\n- ".into(), "```md\n- ".into()),
+        (
+            "a bullet in code",
+            "```md\n- ".to_string(),
+            "```md\n- ".to_string(),
+        ),
         (
             "after a closed fence",
-            "```\nx\n```\n- ".into(),
-            "```\nx\n```".into(),
+            "```\nx\n```\n- ".to_string(),
+            "```\nx\n```".to_string(),
         ),
-        ("inline code", "Użyj `".into(), "Użyj `".into()),
+        ("inline code", "Użyj `".to_string(), "Użyj `".to_string()),
         (
             "table's header alone",
-            "Jednostki:\n| Nazwa | ml |".into(),
-            "Jednostki:".into(),
+            "Jednostki:\n| Nazwa | ml |".to_string(),
+            "Jednostki:".to_string(),
         ),
         (
             "table's header ended",
-            "Jednostki:\n| Nazwa | ml |\n".into(),
-            "Jednostki:".into(),
+            "Jednostki:\n| Nazwa | ml |\n".to_string(),
+            "Jednostki:".to_string(),
         ),
         (
             "delimiter being written",
-            "Jednostki:\n| Nazwa | ml |\n|---|--".into(),
-            "Jednostki:".into(),
+            "Jednostki:\n| Nazwa | ml |\n|---|--".to_string(),
+            "Jednostki:".to_string(),
         ),
         (
             "delimiter ended: header alone",
-            "Jednostki:\n| Nazwa | ml |\n|---|--:|\n".into(),
-            "Jednostki:".into(),
+            "Jednostki:\n| Nazwa | ml |\n|---|--:|\n".to_string(),
+            "Jednostki:".to_string(),
         ),
         (
             "first row open",
-            "| Nazwa | ml |\n|---|--:|\n| łyżka | 14".into(),
-            "".into(),
+            "| Nazwa | ml |\n|---|--:|\n| łyżka | 14".to_string(),
+            "".to_string(),
         ),
         (
             "first row ended",
-            "| Nazwa | ml |\n|---|--:|\n| łyżka | 14,79 |\n".into(),
-            "| Nazwa | ml |\n|---|--:|\n| łyżka | 14,79 |\n".into(),
+            "| Nazwa | ml |\n|---|--:|\n| łyżka | 14,79 |\n".to_string(),
+            "| Nazwa | ml |\n|---|--:|\n| łyżka | 14,79 |\n".to_string(),
         ),
         (
             "second row open",
-            "| Nazwa | ml |\n|---|--:|\n| łyżka | 14,79 |\n| szklanka | 2".into(),
-            "| Nazwa | ml |\n|---|--:|\n| łyżka | 14,79 |".into(),
+            "| Nazwa | ml |\n|---|--:|\n| łyżka | 14,79 |\n| szklanka | 2".to_string(),
+            "| Nazwa | ml |\n|---|--:|\n| łyżka | 14,79 |".to_string(),
         ),
         (
             "no delimiter: paragraph of pipes",
-            "| a |\n| b |\n".into(),
-            "".into(),
+            "| a |\n| b |\n".to_string(),
+            "".to_string(),
         ),
-        ("plain text", "Dodałem łyżki".into(), "Dodałem łyżki".into()),
-        ("empty", "".into(), "".into()),
-        ("CR LF", "- a\r\n- ".into(), "- a".into()),
+        (
+            "plain text",
+            "Dodałem łyżki".to_string(),
+            "Dodałem łyżki".to_string(),
+        ),
+        ("empty", "".to_string(), "".to_string()),
+        ("CR LF", "- a\r\n- ".to_string(), "- a".to_string()),
     ];
     for (row, tail, shown) in rows {
         assert_eq!(shown_tail(&tail), shown, "{row}");
@@ -334,7 +370,7 @@ fn chars_at(text: &str, positions: &[usize]) -> String {
 #[test]
 fn searching_the_conversations() {
     // query, titles, matchText, marked characters, matchLine
-    let rows: Vec<(&str, &str, Vec<&str>, &str, &str, i64)> = vec![
+    let rows = [
         (
             "nothing",
             "",

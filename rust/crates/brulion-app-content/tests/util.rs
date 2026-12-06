@@ -39,7 +39,7 @@ fn marked(text: &str, positions: &[usize]) -> String {
 #[test]
 fn link_mention_rows() {
     let remont = names(&["Remont mieszkania"]);
-    let rows: Vec<(&str, &str, i64, Vec<String>, &str)> = vec![
+    let rows = [
         (
             "plain, lower case",
             "- Zadzwonić w sprawie remont mieszkania jutro\n",
@@ -250,7 +250,7 @@ fn sizes_and_names() {
 fn short_ages() {
     use UiLocale::{English as En, German as De, Polish as Pl};
     // (now: 2026-12-04 12:00 — a week back is 27 November, this year.)
-    let rows: Vec<(&str, i64, UiLocale, &str)> = vec![
+    let rows = [
         ("seconds", 30, En, "now"),
         ("seconds pl", 30, Pl, "teraz"),
         ("seconds de", 30, De, "jetzt"),
@@ -301,7 +301,7 @@ fn path_parts_in_references() {
             "<a href=\"part:1:{target}\" style=\"color:#7a5ea3;text-decoration:none\">{text}</a>"
         )
     };
-    let rows: Vec<(&str, &str, &str, String)> = vec![
+    let rows = [
         (
             "a Polish folder",
             "[[Zażółć/Gęślą]]",

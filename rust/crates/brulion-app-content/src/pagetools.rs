@@ -20,7 +20,7 @@ use std::sync::OnceLock;
 
 use brulion_index::query::{QueryFilterKind, QueryNameRef, find_query_names};
 use brulion_index::{IndexChanges, VaultIndex};
-use brulion_markdown::{LinkKind, ParsedNote, Value, VaultConfig, tag_syntax, tags_to_rename};
+use brulion_markdown::{LinkKind, ParsedNote, Value, tag_syntax, tags_to_rename};
 use brulion_notebook::page_link_target_in;
 use brulion_qt::{eq_ignoring_case, percent_decoded};
 use brulion_tr::tr;
@@ -904,7 +904,7 @@ impl PageTools {
             let config = idx
                 .as_deref()
                 .map(|i| i.config().clone())
-                .unwrap_or_else(VaultConfig::default);
+                .unwrap_or_default();
             return format!(
                 "[[{}]]",
                 page_link_target_in(&path, &config, idx.as_deref())

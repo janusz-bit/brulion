@@ -455,7 +455,7 @@ fn calendar_marks_and_entries() {
     let marks = tools.calendar_marks("2026-10-10", "2026-10-20", "2026-10-14");
     // A journal comes first, then at most three kinds a day, each once.
     let monday = &marks["2026-10-12"];
-    assert_eq!(monday.len(), 2); // (the done task is no "overdue": the same kind is not repeated)
+    assert_eq!(monday.len(), 3); // the journal, the open task overdue, the done one due
     assert_eq!(monday[0], "journal");
     assert!(monday.contains(&"overdue".to_string()), "{monday:?}");
     let thursday = &marks["2026-10-15"];
