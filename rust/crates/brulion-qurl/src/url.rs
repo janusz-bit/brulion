@@ -653,6 +653,22 @@ impl Url {
         self.port
     }
 
+    /// `QUrl::userName(QUrl::FullyDecoded)`.
+    pub fn user_name(&self) -> String {
+        self.user_name
+            .as_deref()
+            .map(fully_decoded)
+            .unwrap_or_default()
+    }
+
+    /// `QUrl::password(QUrl::FullyDecoded)`.
+    pub fn password(&self) -> String {
+        self.password
+            .as_deref()
+            .map(fully_decoded)
+            .unwrap_or_default()
+    }
+
     /// `QUrl::path(QUrl::FullyDecoded)`.
     pub fn path_decoded(&self) -> String {
         fully_decoded(&self.path)
