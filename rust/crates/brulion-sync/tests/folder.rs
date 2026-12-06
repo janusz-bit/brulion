@@ -286,10 +286,10 @@ fn read_file(path: &str) -> Vec<u8> {
 // A vault and a folder of the device, synced by an engine through FolderDavTransport
 
 struct FolderDevice {
-    lp: Rc<common::engine::EventLoop>,
     dev: DavDevice,
     clock: TestClock,
-    tmp: TempDir,
+    /// (Removed with the device.)
+    _tmp: TempDir,
     folder_root: String,
     storage: Rc<TestStorage>,
     transport: Rc<FolderDavTransport>,
@@ -331,10 +331,9 @@ impl FolderDevice {
         dev.engine.set_concurrency(1);
         client.on_exchange(dev.engine.exchange_sink());
         Self {
-            lp,
             dev,
             clock,
-            tmp,
+            _tmp: tmp,
             folder_root,
             storage,
             transport,

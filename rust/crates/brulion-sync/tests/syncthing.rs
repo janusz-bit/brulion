@@ -28,12 +28,15 @@ fn json(body: &str, status: i32) -> TransportResponse {
     )
 }
 
+/// A request as the fake saw it: its URL and headers.
+type Seen = (String, Vec<(String, String)>);
+
 /// A fake Syncthing REST API (API key "klucz").
 struct FakeSyncthing {
     lp: Rc<EventLoop>,
     api_key: String,
     down: Cell<bool>,
-    requests: RefCell<Vec<(String, Vec<(String, String)>)>>,
+    requests: RefCell<Vec<Seen>>,
 }
 
 impl FakeSyncthing {
@@ -161,7 +164,7 @@ fn lists_folders() {
     let c = client(&lp, &fake, "klucz", "http://127.0.0.1:8384/");
     let r = await_(&lp, |cb| c.folders(cb));
     assert!(!r.error.is_error());
-    let expected = vec![
+    let expected = [
         SyncthingFolder {
             id: "notatki-1".to_owned(),
             label: "Notatki".to_owned(),
@@ -399,7 +402,7 @@ fn guesses_the_home() {
 
 #[test]
 fn find_folder_prefers_the_longest_prefix_and_respects_segments() {
-    let folders = vec![
+    let folders = [
         folder("/data", ""),
         folder("/data/notes", ""),
         folder("/data/notes-old", ""),

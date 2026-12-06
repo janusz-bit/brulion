@@ -19,6 +19,7 @@ use std::sync::Arc;
 
 use brulion_qtjson::Value;
 use brulion_sync::*;
+use brulion_vault::fs::VaultClock;
 use brulion_vault::{LocalStore, MemFs, Vault};
 use common::engine::{Counts, EventLoop, ROOT, TestClock, c, counts};
 use common::fakeserver::FakeWebDavServer;

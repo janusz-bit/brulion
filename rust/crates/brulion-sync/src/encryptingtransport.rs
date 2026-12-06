@@ -354,17 +354,17 @@ impl EncryptingTransport {
     pub fn encrypted(
         &self,
         mut request: TransportRequest,
-    ) -> Result<TransportRequest, TransportResponse> {
+    ) -> Result<TransportRequest, Box<TransportResponse>> {
         let url = self
             .folder
             .server_url(&request.url)
-            .map_err(|r| refused_response(&r))?;
+            .map_err(|r| Box::new(refused_response(&r)))?;
         for (name, value) in &mut request.headers {
             if name.eq_ignore_ascii_case("destination") {
                 let destination = self
                     .folder
                     .destination(value.as_bytes())
-                    .map_err(|r| refused_response(&r))?;
+                    .map_err(|r| Box::new(refused_response(&r)))?;
                 *value = String::from_utf8_lossy(&destination).into_owned();
             }
         }
@@ -466,7 +466,7 @@ impl HttpTransport for EncryptingTransport {
         let out = match self.encrypted(request) {
             Ok(out) => out,
             Err(refusal) => {
-                done(refusal);
+                done(*refusal);
                 return;
             }
         };

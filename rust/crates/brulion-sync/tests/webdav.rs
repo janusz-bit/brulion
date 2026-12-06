@@ -61,8 +61,6 @@ fn no_options() -> PutOptions {
 /// What a [`FixedTransport`] saw of a request.
 #[derive(Debug, Clone)]
 struct Seen {
-    method: String,
-    url: String,
     timeout_ms: i32,
     max_body_bytes: i64,
 }
@@ -89,8 +87,6 @@ impl FixedTransport {
 impl HttpTransport for FixedTransport {
     fn send(&self, request: TransportRequest, done: Callback<TransportResponse>) {
         self.requests.borrow_mut().push(Seen {
-            method: request.method.clone(),
-            url: request.url.clone(),
             timeout_ms: request.timeout_ms,
             max_body_bytes: request.max_body_bytes,
         });
@@ -1869,4 +1865,91 @@ fn put_from_does_not_stream_through_a_transport_that_does_not() {
         r.error.message
     );
     assert!(s.server.requests("PUT").is_empty());
+}
+
+#[test]
+fn the_clients_log_lines_carry_no_password_typed_into_the_address() {
+    // tst_sync_secrets' client half: the server address as a user might type it, with the user
+    // name and the password in it (the worst case), a wrong password, a server error, a stalled
+    // connection and a login page — no line the client logs holds the password, its encoded
+    // form, the Basic token or a header.
+    const PASSWORD: &str = "Zażółć-Gęślą-Jaźń-42!";
+    let s = Setup::with_options(FakeOptions {
+        password: PASSWORD.to_owned(),
+        ..FakeOptions::default()
+    });
+    let encoded = brulion_qt::to_percent_encoding(PASSWORD.as_bytes(), b"", b"");
+    let base = s
+        .server
+        .url(FOLDER)
+        .replacen("https://", &format!("https://jan:{encoded}@"), 1);
+    assert!(base.contains(&encoded));
+    let client = WebDavClient::new(
+        &base,
+        "jan",
+        PASSWORD,
+        Some(s.server.as_transport()),
+        s.lp.post(),
+        s.mono.now_fn(),
+    );
+    let lines: Rc<RefCell<Vec<String>>> = Rc::new(RefCell::new(Vec::new()));
+    let sink = Rc::clone(&lines);
+    client.set_net_log(Some(Rc::new(move |_: Level, line: &str| {
+        sink.borrow_mut().push(line.to_owned());
+    })));
+    client.set_timeout(150);
+    s.server.put_text("Notatki/zdalny.md", "z serwera\n");
+    // 1. Wrong password (401).
+    s.server.set_hooks(vec![Rc::new(
+        |_: &TransportRequest, _: &str| -> Option<TransportResponse> { Some(status(401)) },
+    )]);
+    assert!(s.run(|cb| client.test(cb)).error.is(WebDavErrorCode::Auth));
+    // 2. A server error for one file (500).
+    s.server.set_hooks(vec![Rc::new(
+        |request: &TransportRequest, _: &str| -> Option<TransportResponse> {
+            (request.method == "PUT").then(|| status(500))
+        },
+    )]);
+    assert!(
+        s.run(|cb| client.put("Żółw.md", b"x".to_vec(), PutOptions::default(), cb))
+            .error
+            .is(WebDavErrorCode::Server)
+    );
+    // 3. A stalled connection: timeout.
+    s.server.set_hooks(vec![Rc::new(
+        |_: &TransportRequest, _: &str| -> Option<TransportResponse> { Some(no_response()) },
+    )]);
+    assert!(
+        s.run(|cb| client.test(cb))
+            .error
+            .is(WebDavErrorCode::Timeout)
+    );
+    // 4. A login page instead of WebDAV: parse error.
+    s.server.set_hooks(vec![Rc::new(
+        |request: &TransportRequest, _: &str| -> Option<TransportResponse> {
+            (request.method == "PROPFIND").then(|| {
+                TransportResponse::with_headers(
+                    200,
+                    b"<html><form>login</form></html>",
+                    &[("content-type", "text/html")],
+                )
+            })
+        },
+    )]);
+    assert!(s.run(|cb| client.test(cb)).error.is(WebDavErrorCode::Parse));
+    let all = lines.borrow().join("\n");
+    // (The scenarios really were logged, so the checks below look at something.)
+    assert!(all.contains("PROPFIND (base) -> 401"), "{all}");
+    assert!(all.contains("PUT Żółw.md -> 500"), "{all}");
+    assert!(all.contains("timed out after"), "{all}");
+    assert!(all.contains("not a WebDAV answer"), "{all}");
+    let token = basic_auth("jan", PASSWORD)[6..].to_owned();
+    assert!(!all.contains(PASSWORD), "{all}");
+    assert!(!all.contains(&encoded), "{all}");
+    assert!(!all.contains(&encoded.to_lowercase()), "{all}");
+    assert!(!all.contains(&token), "{all}");
+    assert!(
+        !all.to_lowercase().contains("authorization: basic"),
+        "{all}"
+    );
 }
