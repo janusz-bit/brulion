@@ -81,6 +81,7 @@ brulion-notebook = { path = "crates/brulion-notebook" }
 brulion-extensions = { path = "crates/brulion-extensions" }
 # Luau (brulion-extensions): mlua builds the Luau VM from source (luau0-src, MIT) with `cc`.
 mlua = { version = "0.12.3", default-features = false, features = ["luau"] }
+brulion-app-planning = { path = "crates/brulion-app-planning" }
 flate2 = "1"
 # Nayuki's QR Code generator (brulion-qr): the Rust port of the C++ in 3rdparty/qrcodegen, MIT.
 qrcodegen = "1.8"
