@@ -440,11 +440,8 @@ fn a_hook_grant_serves_only_the_webhooks_method() {
         r#"{{"id":2,"method":"chatHook","params":{{"token":"{}","text":"{{\"a\": 1}}","kind":"json","bytes":8,"cut":false}}}}"#,
         "a".repeat(43)
     );
-    let mut next = 100;
-    for open in [false, true] {
+    for (conn, open) in (101..).zip([false, true]) {
         server.set_open(open);
-        next += 1;
-        let conn = next;
         server.accept(conn, 1000, 1000);
         let out = exchange(&mut server, conn, &hello_with_token(1, &hooks));
         assert!(
