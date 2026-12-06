@@ -2,8 +2,8 @@
 //! back.
 
 use brulion_ipc::{
-    AsyncControlClient, ControlRequest, ControlServer, Value, check_request, encode_message,
-    encode_request, parse_message, parse_request,
+    AsyncControlClient, ControlServer, ServerAction, check_request, encode_message, encode_request,
+    parse_message, parse_request,
 };
 use brulion_qtjson::{Object, Value as Json};
 use proptest::prelude::*;
