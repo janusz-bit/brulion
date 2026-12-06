@@ -667,19 +667,25 @@ pub(crate) mod detail {
     /// `QDateTime::fromString(text, Qt::ISODate).toUTC()` in ms since the epoch.
     pub(crate) fn iso_utc_ms(text: &str) -> Option<i64> {
         let date = date_time_from_iso(text)?;
-        let civil = jiff::civil::DateTime::new(
-            i16::try_from(date.year).ok()?,
-            i8::try_from(date.month).ok()?,
-            i8::try_from(date.day).ok()?,
-            i8::try_from(date.hour).ok()?,
-            i8::try_from(date.minute).ok()?,
-            i8::try_from(date.second).ok()?,
-            i32::from(date.msec) * 1_000_000,
-        )
-        .ok()?;
-        let utc = civil.to_zoned(jiff::tz::TimeZone::UTC).ok()?;
-        let ms = utc.timestamp().as_millisecond();
-        Some(ms - i64::from(date.offset_seconds().unwrap_or(0)) * 1000)
+        // Days since 1970-01-01 of the civil date (Howard Hinnant's algorithm).
+        let (year, month, day) = (
+            i64::from(date.year),
+            i64::from(date.month),
+            i64::from(date.day),
+        );
+        let y = if month <= 2 { year - 1 } else { year };
+        let era = y.div_euclid(400);
+        let yoe = y - era * 400;
+        let mp = (month + 9) % 12;
+        let doy = (153 * mp + 2) / 5 + day - 1;
+        let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+        let days = era * 146_097 + doe - 719_468;
+        let seconds = days * 86_400
+            + i64::from(date.hour) * 3600
+            + i64::from(date.minute) * 60
+            + i64::from(date.second)
+            - i64::from(date.offset_seconds().unwrap_or(0));
+        Some(seconds * 1000 + i64::from(date.msec))
     }
 }
 

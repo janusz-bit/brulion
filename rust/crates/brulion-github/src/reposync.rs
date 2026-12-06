@@ -2180,7 +2180,7 @@ impl RepoSync {
         let was_busy = core.busy();
         let client = core.client();
         let (Some(current), Some(client), false) = (current.clone(), client, was_busy) else {
-            core.post(Box::new(move || {
+            core.post_task(Box::new(move || {
                 done(
                     if was_busy {
                         busy_error()
