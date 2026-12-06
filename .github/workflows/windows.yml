@@ -50,7 +50,7 @@ jobs:
     name: Windows (x86_64, MSVC 2022)
     if: github.event_name != 'push' || github.ref_type == 'tag' || contains(join(github.event.commits.*.message, ' '), '[ci]')
     runs-on: windows-2022
-    timeout-minutes: 150
+    timeout-minutes: 240
     outputs:
       version: ${{ steps.package.outputs.version }}
     env:
@@ -136,11 +136,12 @@ jobs:
           restore-keys: ccache-windows-msvc-${{ env.QT_VERSION }}-
 
       # Its own limit under the job's: a build that runs out of time (a cold compiler cache, the
-      # first run on a branch whose main cache is gone: 2026-12-04, over two hours) still saves
-      # the cache below, so the next run is warm.
+      # first run on a branch whose main cache is gone: 2026-12-04, over two hours; v0.38.1's tag
+      # reached 4962 of 5635 steps in 120 min on 2026-12-06) still saves the cache below, so the
+      # next run is warm.
       - name: Build (CMake, Ninja, Release)
         id: build
-        timeout-minutes: 120
+        timeout-minutes: 180
         run: |
           $ccache = Get-Command ccache -ErrorAction SilentlyContinue
           if ($ccache) { ccache -z }
