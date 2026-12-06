@@ -1,144 +1,175 @@
+// The app lock (applock.h): a facade over brulion-applock (Rust, docs/RUST.md; the bridge is
+// rust/crates/brulion-bridge/src/applock.rs). LockState owns Rust's state machine; the PIN's
+// validity and hash are Rust's too. tst_applock_differential keeps a frozen copy of the C++ this
+// replaced and checks both against it.
 #include "applock/applock.h"
 
-#include "crypto/secrethash.h"
+#include "bridge/qstring.h"
+#include "brulion-bridge/applock.rs.h"
 
-#include <array>
+#include <utility>
 
 namespace brulion::applock {
 
 namespace {
 
-constexpr qint64 Minute = 60 * 1000;
-constexpr int FreeAttempts = 4;
+namespace rsl = rs::applock;
+
+rsl::Policy toRust(const Policy &policy)
+{
+    return rsl::Policy{policy.enabled, policy.method == Method::Device ? rsl::Method::Device : rsl::Method::Pin,
+                       policy.lockOnStart, policy.backgroundMinutes, policy.idleMinutes};
+}
+
+Policy toQt(const rsl::Policy &policy)
+{
+    Policy out;
+    out.enabled = policy.enabled;
+    out.method = policy.method == rsl::Method::Device ? Method::Device : Method::Pin;
+    out.lockOnStart = policy.lock_on_start;
+    out.backgroundMinutes = policy.background_minutes;
+    out.idleMinutes = policy.idle_minutes;
+    return out;
+}
 
 } // namespace
 
 qint64 retryDelayMs(int failures)
 {
-    static constexpr std::array<qint64, 5> Waits = {30 * 1000, 1 * Minute, 2 * Minute, 5 * Minute, 15 * Minute};
-    if (failures <= FreeAttempts)
-        return 0;
-    const qsizetype step = qMin<qsizetype>(failures - FreeAttempts - 1, Waits.size() - 1);
-    return Waits[std::size_t(step)];
+    return qint64(rsl::retry_delay_ms(failures));
 }
+
+struct LockState::State {
+    State() : state(rsl::lock_state_new()) { }
+    State(const State &other) : state(other.state->copy()) { }
+    rust::Box<rsl::LockState> state;
+};
+
+LockState::LockState() : m_state(std::make_unique<State>()) { }
+
+LockState::LockState(const LockState &other)
+    : m_state(std::make_unique<State>(*other.m_state)), m_policy(other.m_policy)
+{ }
+
+LockState &LockState::operator=(const LockState &other)
+{
+    if (this != &other) {
+        m_state = std::make_unique<State>(*other.m_state);
+        m_policy = other.m_policy;
+    }
+    return *this;
+}
+
+LockState::LockState(LockState &&) noexcept = default;
+
+LockState &LockState::operator=(LockState &&) noexcept = default;
+
+LockState::~LockState() = default;
 
 void LockState::setPolicy(const Policy &policy)
 {
-    m_policy = policy;
-    if (!m_policy.enabled)
-        m_locked = false;
+    m_state->state->set_policy(toRust(policy));
+}
+
+const Policy &LockState::policy() const
+{
+    m_policy = toQt(m_state->state->policy());
+    return m_policy;
+}
+
+bool LockState::locked() const
+{
+    return m_state->state->locked();
 }
 
 void LockState::started(qint64 now)
 {
-    m_inBackground = false;
-    m_lastActivity = now;
-    m_locked = m_policy.enabled && m_policy.lockOnStart;
+    m_state->state->started(now);
 }
 
 void LockState::wentToBackground(qint64 now)
 {
-    if (m_inBackground)
-        return;
-    m_inBackground = true;
-    m_backgroundSince = now;
+    m_state->state->went_to_background(now);
 }
 
 bool LockState::cameToForeground(qint64 now)
 {
-    if (!m_inBackground)
-        return false;
-    m_inBackground = false;
-    m_lastActivity = now;
-    if (!m_policy.enabled || m_locked)
-        return false;
-    const qint64 away = now - m_backgroundSince;
-    // (A clock that went back — negative — counts as away: lock.)
-    if (away < 0 || away >= qint64(qMax(0, m_policy.backgroundMinutes)) * Minute) {
-        m_locked = true;
-        return true;
-    }
-    return false;
+    return m_state->state->came_to_foreground(now);
 }
 
 void LockState::activity(qint64 now)
 {
-    m_lastActivity = now;
+    m_state->state->activity(now);
 }
 
 bool LockState::tick(qint64 now)
 {
-    const qint64 deadline = nextDeadline();
-    if (deadline < 0 || now < deadline)
-        return false;
-    m_locked = true;
-    return true;
+    return m_state->state->tick(now);
 }
 
 qint64 LockState::nextDeadline() const
 {
-    if (!m_policy.enabled || m_locked || m_inBackground || m_policy.idleMinutes <= 0)
-        return -1;
-    return m_lastActivity + qint64(m_policy.idleMinutes) * Minute;
+    return qint64(m_state->state->next_deadline());
 }
 
 void LockState::lockNow()
 {
-    if (m_policy.enabled)
-        m_locked = true;
+    m_state->state->lock_now();
 }
 
 void LockState::unlocked(qint64 now)
 {
-    m_locked = false;
-    m_lastActivity = now;
-    m_attempts = {};
+    m_state->state->unlocked(now);
 }
 
 void LockState::disable()
 {
-    m_policy.enabled = false;
-    m_locked = false;
-    m_attempts = {};
+    m_state->state->disable();
 }
 
 void LockState::failedAttempt(qint64 wallNow)
 {
-    ++m_attempts.failures;
-    m_attempts.lastFailure = wallNow;
+    m_state->state->failed_attempt(wallNow);
 }
 
 bool LockState::attemptAllowed(qint64 wallNow) const
 {
-    const qint64 at = retryAt();
-    return at == 0 || wallNow >= at || wallNow < m_attempts.lastFailure;
+    return m_state->state->attempt_allowed(wallNow);
 }
 
 qint64 LockState::retryAt() const
 {
-    const qint64 delay = retryDelayMs(m_attempts.failures);
-    return delay == 0 ? 0 : m_attempts.lastFailure + delay;
+    return qint64(m_state->state->retry_at());
+}
+
+Attempts LockState::attempts() const
+{
+    const rsl::Attempts attempts = m_state->state->attempts();
+    return Attempts{attempts.failures, qint64(attempts.last_failure)};
+}
+
+void LockState::restoreAttempts(const Attempts &attempts)
+{
+    m_state->state->restore_attempts(rsl::Attempts{attempts.failures, attempts.lastFailure});
 }
 
 bool isValidPin(QStringView pin)
 {
-    if (pin.size() < 4 || pin.size() > 16)
-        return false;
-    for (const QChar c : pin) {
-        if (c < u'0' || c > u'9')
-            return false;
-    }
-    return true;
+    const bridge::Utf8 utf8(pin);
+    return rsl::is_valid_pin(utf8.str());
 }
 
 QString hashPin(QStringView pin)
 {
-    return isValidPin(pin) ? crypto::hashSecret(pin) : QString();
+    const bridge::Utf8 utf8(pin);
+    return bridge::toQString(rsl::hash_pin(utf8.str()));
 }
 
 bool verifyPin(QStringView stored, QStringView pin)
 {
-    return isValidPin(pin) && crypto::verifySecret(stored, pin);
+    const bridge::Utf8 storedUtf8(stored);
+    const bridge::Utf8 pinUtf8(pin);
+    return rsl::verify_pin(storedUtf8.str(), pinUtf8.str());
 }
 
 } // namespace brulion::applock

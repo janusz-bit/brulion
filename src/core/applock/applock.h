@@ -12,10 +12,15 @@
 //              (attempts() / restoreAttempts(): wall-clock times the app stores)
 //   PIN        isValidPin() (4–16 digits), hashPin() / verifyPin() — PBKDF2-SHA512, 210 000 rounds,
 //              a random salt (crypto/secrethash.h), stored per device, never synced
+//
+// A facade over Rust (brulion-applock, docs/RUST.md): the state machine, the waits and the PIN's
+// hash are there; LockState owns a Rust value, copyable as a value is.
 #pragma once
 
 #include <QString>
 #include <QStringView>
+
+#include <memory>
 
 namespace brulion::applock {
 
@@ -51,10 +56,19 @@ qint64 retryDelayMs(int failures);
 /// times of PIN attempts are wall-clock ms (they must survive a restart).
 class LockState {
 public:
-    void setPolicy(const Policy &policy);
-    const Policy &policy() const { return m_policy; }
+    LockState();
+    LockState(const LockState &other);
+    LockState &operator=(const LockState &other);
+    LockState(LockState &&) noexcept;
+    LockState &operator=(LockState &&) noexcept;
+    ~LockState();
 
-    bool locked() const { return m_locked; }
+    void setPolicy(const Policy &policy);
+    /// The policy last set (disable() leaves it switched off). The reference is valid until the
+    /// next call on this object.
+    const Policy &policy() const;
+
+    bool locked() const;
 
     /// The app started (its window is about to show): locked when the lock is on and lockOnStart.
     void started(qint64 now);
@@ -85,16 +99,14 @@ public:
     bool attemptAllowed(qint64 wallNow) const;
     /// When the next PIN may be tried (wall-clock ms), 0 when at once.
     qint64 retryAt() const;
-    Attempts attempts() const { return m_attempts; }
-    void restoreAttempts(const Attempts &attempts) { m_attempts = attempts; }
+    Attempts attempts() const;
+    void restoreAttempts(const Attempts &attempts);
 
 private:
-    Policy m_policy;
-    bool m_locked = false;
-    bool m_inBackground = false;
-    qint64 m_backgroundSince = 0;
-    qint64 m_lastActivity = 0;
-    Attempts m_attempts;
+    struct State;
+    std::unique_ptr<State> m_state;
+    /// policy()'s answer, read from Rust's state when asked.
+    mutable Policy m_policy;
 };
 
 /// A PIN Brulion accepts: 4 to 16 ASCII digits.

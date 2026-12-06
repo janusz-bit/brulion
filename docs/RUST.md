@@ -805,7 +805,7 @@ crate's documentation lists where it matches Qt's behaviour on purpose and how i
 | Crate | Tests ported | Known differences |
 |---|---|---|
 | `brulion-crypto` | 25 of 26 functions, 84 of 84 rows, + property tests | RustCrypto instead of BearSSL (GCM composed from `aes` + `ghash` for IVs of any length); text is UTF-8, so a lone surrogate is the facade's U+FFFD; SHA-2/HMAC states inside RustCrypto are not wiped; `wipe(QString &)`/`wipe(QByteArray &)` and their test have no counterpart |
-| `brulion-applock` | 13 of 13 functions, 14 of 14 rows, + property tests | none |
+| `brulion-applock` | 13 of 13 functions, 14 of 14 rows, + property tests — **moved 2026-12-06 (Phase 1):** `src/core/applock` is a facade over it, changed in Rust only (R4); `tst_applock_differential` keeps the C++ it replaced (a frozen copy) against the crate and the facade on random event sequences (policies, times going back, restored attempts), the waits, PIN validity and PBKDF2 hashes made by BearSSL (crypto/) and RustCrypto and verified by each other; `LockState` owns Rust's state machine and copies it as a value | none |
 | `brulion-fsrsfit` | 19 of 19 functions, 14 of 14 rows, + property tests (the simulations use the same mt19937 streams) | none; PCRE2's ASCII `\s`/`\d`, its `$` before a final newline and `QDate`'s Julian days matched and pinned |
 | `brulion-syntax` | 6 of 6 functions, 41 of 41 rows, + property tests | positions are UTF-8 byte offsets (R5); a lone surrogate is the facade's U+FFFD |
 | `brulion-uilayout` | 6 of 6 functions, 8 of 8 rows, + property tests — **moved 2026-12-06 (Phase 1):** `src/core/uilayout` is a facade over it, changed in Rust only (R4); `tst_uilayout_differential` keeps the C++ it replaced (a frozen copy) against the crate and the facade on the C++ test's rows and generated layouts and notes | none (`QString::trimmed()` = `str::trim()`, pinned) |
@@ -932,7 +932,7 @@ These go into CLAUDE.md when Phase 0 lands:
 | Phase | Started | Done |
 |---|---|---|
 | 0 — foundation | 2026-12-04 | 2026-12-04, the gate but the release (branch `t3/rust-phase0-foundation`: every artifact's build calls Rust; `nix flake check`, CI's sanitizer job and the other workflows green; sizes and build times in docs/PERFORMANCE.md "Rust in every build"). The release that closes the gate is the coordinator's. |
-| 1 — leaves | 2026-12-06 | — (Phase 1 under way, branch `t3/rust-phase1-leaves-a`; moved: `appupdate`) |
+| 1 — leaves | 2026-12-06 | — (Phase 1 under way, branch `t3/rust-phase1-leaves-a`; moved: `applock`) |
 | 2 — text, dates, calc, Markdown | — | — |
 | 3 — notebook on disk | — | — |
 | 4 — network and sync | — | — |
