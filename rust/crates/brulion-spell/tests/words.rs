@@ -84,6 +84,27 @@ fn words() {
             &["plik", "tak"],
         ),
         ("sentence end", "Koniec. Początek", &["Koniec", "Początek"]),
+        // Shortcuts and key names (UX benchmark round 5: "Ctrl" underlined in "(Ctrl+Shift+N, …)").
+        (
+            "shortcuts",
+            "Naciśnij (Ctrl+Shift+N, potem Alt+↑) albo Cmd++ i Strg + J teraz",
+            &["Naciśnij", "potem", "albo", "teraz"],
+        ),
+        (
+            "key names",
+            "Ctrl albo Esc, AltGr i PgUp zostają",
+            &["albo", "zostają"],
+        ),
+        (
+            "modifier words without a key",
+            "Control panel, Shift happens, Alternative",
+            &["Control", "panel", "Shift", "happens", "Alternative"],
+        ),
+        (
+            "key names inside words",
+            "Escape Ctrlx",
+            &["Escape", "Ctrlx"],
+        ),
         (
             "email",
             "pisz na jan.kowalski@example.com dziś",

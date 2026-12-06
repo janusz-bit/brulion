@@ -734,7 +734,9 @@ version = "0.36.8"
 dependencies = [
  "brulion-markdown",
  "brulion-qt",
+ "brulion-text",
  "brulion-util",
+ "fancy-regex",
  "flate2",
  "proptest",
  "regex",
