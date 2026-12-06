@@ -1,24 +1,30 @@
 //! The state of a run and of one command call (`context.cpp`, `cli_p.h`'s `Context` and `Call`).
 //!
-//! What waits for the notebook (docs/RUST.md, Phase 6): the notebook itself is behind
-//! [`NotebookOpener`] / [`Notebook`], traits the `brulion-notebook` port will implement (the
-//! C++'s `notebook::Notebook`: pages, references, edits with the device's write lock, the index);
-//! the app's settings file, QSettings' INI dialect, behind [`Settings`] (`brulion-qsettings` is
-//! not merged). Neither has an implementation here, so a command that needs the notebook gets
-//! `not_ported`, and the language and the notebook's folder come from the options and the
-//! environment alone.
+//! The notebook is `brulion_notebook::Notebook` (the port of `notebook::Notebook`: pages,
+//! references, edits with the device's write lock, the index), opened over the real file system
+//! ([`brulion_vault::StdFs`]) with every worker inline (one thread: the index is read on the
+//! calling thread; the C++ parses on up to four). What still waits for another port is the app's
+//! settings file, QSettings' INI dialect, behind [`Settings`] (`brulion-qsettings` is not merged):
+//! without it the language, the current notebook and the recent ones are unknown to this binary.
 
 use std::fmt;
+use std::sync::Arc;
 
 use brulion_dates::{
     DateSpec, NaturalDate, Now, UiLocale, Weekday, parse_date_spec, parse_iso_date,
-    parse_natural_date, strip_natural_date, ui_language, ui_locale_or,
+    parse_natural_date, strip_natural_date, ui_language, ui_locale_or, weekday_of,
+};
+use brulion_notebook::{
+    Notebook, NotebookLock, NotebookOptions, OpenError, WorkerPool, device_state_path,
+    docs_notebook_language, keep_device_state_private,
 };
 use brulion_qt::{clean_path, from_utf8, string_to_i32};
 use brulion_qtjson::{Object, Value};
 use brulion_tr::tr;
 use jiff::civil::{Date, DateTime, Time};
 use jiff::tz::TimeZone;
+
+use brulion_vault::{StdFs, SystemClock, VaultClock, VaultFs};
 
 use crate::registry::{Command, option_name};
 use crate::types::{CliError, CommandResult, EXIT_PARSE, EXIT_UNAVAILABLE, Globals};
@@ -48,33 +54,19 @@ impl Settings for NoSettings {
     }
 }
 
-/// How the notebook is opened (`notebook::Notebook::Options`, the parts the CLI sets).
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct NotebookOptions {
-    /// The device's state folder ("" = none: no history).
-    pub state_dir: String,
-    /// The MCP server keeps the notebook watched.
-    pub watch: bool,
-    /// The version history's reason for every write: "cli".
-    pub history_reason: String,
-    /// The app's setting `vaults/followOutsideLinks`.
-    pub follow_outside_links: bool,
-    /// `--now` as written ("" = the real clock).
-    pub fixed_now: String,
+/// The clock of a run with `--now`: the fixed local wall-clock time in the system's zone.
+#[derive(Clone, Debug)]
+struct FixedClock {
+    now_ms: i64,
 }
 
-/// An opened notebook. TODO(Phase 6): the `brulion-notebook` port's `Notebook` is what a handler
-/// asks for (pages, references, edits, the index); this trait only names the seam.
-pub trait Notebook {
-    /// The notebook's folder.
-    fn root(&self) -> &str;
-}
-
-/// Opens notebooks: the host's (the `brulion-notebook` port's) implementation.
-pub trait NotebookOpener {
-    /// Opens the notebook at `root`, or says why not (`vault_missing`, `vault_not_a_folder`,
-    /// `vault_unavailable`, exit 5).
-    fn open(&self, root: &str, options: &NotebookOptions) -> Result<Box<dyn Notebook>, CliError>;
+impl VaultClock for FixedClock {
+    fn now_ms(&self) -> i64 {
+        self.now_ms
+    }
+    fn time_zone(&self) -> TimeZone {
+        TimeZone::system()
+    }
 }
 
 /// The environment variables of a run (a function so tests need not touch the process's).
@@ -93,8 +85,8 @@ pub struct Context {
     pub stdin_invalid_utf8: bool,
     settings: Box<dyn Settings>,
     environment: Environment,
-    opener: Option<Box<dyn NotebookOpener>>,
-    notebook: Option<Box<dyn Notebook>>,
+    notebook: Option<Notebook>,
+    week_start: Weekday,
     stdin_source: StdinSource,
     stdin: Option<String>,
     root: String,
@@ -130,8 +122,8 @@ impl Context {
             stdin_invalid_utf8: false,
             settings: Box::new(NoSettings),
             environment: Box::new(|name| std::env::var(name).ok()),
-            opener: None,
             notebook: None,
+            week_start: Weekday::Monday,
             stdin_source: Box::new(|| {
                 let mut bytes = Vec::new();
                 let _ = std::io::Read::read_to_end(&mut std::io::stdin(), &mut bytes);
@@ -152,12 +144,6 @@ impl Context {
     /// The environment variables (tests).
     pub fn with_environment(mut self, environment: Environment) -> Self {
         self.environment = environment;
-        self
-    }
-
-    /// Opens notebooks with `opener`.
-    pub fn with_opener(mut self, opener: Box<dyn NotebookOpener>) -> Self {
-        self.opener = Some(opener);
         self
     }
 
@@ -209,11 +195,9 @@ impl Context {
         ui_locale_or(&self.language())
     }
 
-    /// The first day of the week: the notebook's setting, Monday without a notebook.
-    ///
-    /// TODO(Phase 6): `vault().config().weekStartsOn` once the notebook is behind the seam.
+    /// The first day of the week: the notebook's setting once it is open, Monday before.
     pub fn week_start(&self) -> Weekday {
-        Weekday::Monday
+        self.week_start
     }
 
     /// A value of the app's settings, as text ("" when not set).
@@ -238,9 +222,8 @@ impl Context {
     /// Finds the notebook folder (`--vault`, `BRULION_VAULT`, the app's current notebook) and
     /// checks it is a folder.
     ///
-    /// TODO(Phase 6): the C++ also skips the app's documentation notebook
-    /// (`notebook::docsNotebookLanguage`) and falls back to the last other recent notebook; that
-    /// needs the notebook port and the recent list (`vaults/recent`).
+    /// TODO(Phase 6): the C++ falls back to the last other recent notebook when the app shows its
+    /// documentation; the recent list (`vaults/recent`) comes with `brulion-qsettings`.
     pub fn resolve_vault(&mut self) -> Result<(), CliError> {
         if !self.root.is_empty() {
             return Ok(());
@@ -256,6 +239,20 @@ impl Context {
             (self.settings_value("vaults/current"), "settings")
         };
         self.source = source.to_owned();
+        // The app's documentation notebook is for reading, never where quick capture, the journal
+        // or reminders go. The C++ then takes the last other recent notebook (`vaults/recent`, a
+        // list of maps `Settings` does not give); without it there is none to take.
+        if source == "settings" && !docs_notebook_language(&self.app_data_dir(), &path).is_empty() {
+            return Err(CliError::new(
+                EXIT_UNAVAILABLE,
+                "no_vault",
+                tr!(
+                    "brulion::cli",
+                    "The app shows its documentation, not a notebook of yours: give --vault <folder> or set BRULION_VAULT"
+                ),
+            )
+            .detail("source", source));
+        }
         if path.trim().is_empty() {
             return Err(CliError::new(
                 EXIT_UNAVAILABLE,
@@ -303,9 +300,8 @@ impl Context {
         &self.source
     }
 
-    /// The device's state folder: none with `--no-history`, the one named with `--state-dir`.
-    ///
-    /// TODO(Phase 6): without either, `notebook::deviceStatePath(appDataDir, root)`.
+    /// The device's state folder: none with `--no-history`, the one named with `--state-dir`, else
+    /// the app's own for this notebook (`notebook::deviceStatePath`).
     pub fn state_dir(&self) -> String {
         if self.globals.no_history {
             return String::new();
@@ -315,32 +311,69 @@ impl Context {
                 &self.absolute_file_path(&self.expand_home(self.globals.state_dir.trim())),
             );
         }
-        String::new()
+        device_state_path(&StdFs::new(), &self.app_data_dir(), &self.root)
     }
 
-    /// The opened notebook (opened on first use): the opener's, or `not_ported` without one.
-    pub fn notebook(&mut self) -> Result<&dyn Notebook, CliError> {
+    /// The opened notebook (opened on first use over the real file system, with the options the
+    /// C++ CLI sets: the device's state folder, the History reason "cli", the index cache unless
+    /// `BRULION_NO_INDEX_CACHE` is set, the app's `vaults/followOutsideLinks`).
+    pub fn notebook(&mut self) -> Result<&mut Notebook, CliError> {
         if self.notebook.is_none() {
             self.resolve_vault()?;
-            let Some(opener) = self.opener.as_ref() else {
-                return Err(not_ported_notebook());
-            };
-            let options = NotebookOptions {
-                state_dir: self.state_dir(),
-                watch: self.serving,
-                history_reason: "cli".to_owned(),
-                follow_outside_links: matches!(
-                    self.settings_value("vaults/followOutsideLinks").as_str(),
-                    "true" | "1"
-                ),
-                fixed_now: self.globals.now.clone(),
-            };
-            self.notebook = Some(opener.open(&self.root, &options)?);
+            let opened = self.open_notebook()?;
+            self.notebook = Some(opened);
         }
-        match self.notebook.as_deref() {
-            Some(notebook) => Ok(notebook),
-            None => Err(not_ported_notebook()),
+        match self.notebook.as_mut() {
+            Some(notebook) => {
+                self.week_start = weekday_of(i32::from(notebook.vault().config().week_starts_on))
+                    .unwrap_or(Weekday::Monday);
+                Ok(notebook)
+            }
+            None => Err(CliError::new(
+                crate::types::EXIT_INTERNAL,
+                "internal",
+                tr!("brulion::cli", "Something went wrong"),
+            )),
         }
+    }
+
+    fn open_notebook(&self) -> Result<Notebook, CliError> {
+        let state_dir = self.state_dir();
+        // The app's own state folder is the user's alone; one named with --state-dir is as they
+        // made it.
+        if self.globals.state_dir.trim().is_empty() {
+            keep_device_state_private(&state_dir);
+        }
+        let options = NotebookOptions {
+            state_dir,
+            watch: self.serving,
+            history_reason: "cli".to_owned(),
+            workers: WorkerPool::default(),
+            index_cache: self.env("BRULION_NO_INDEX_CACHE").is_none(),
+            follow_outside_links: matches!(
+                self.settings_value("vaults/followOutsideLinks").as_str(),
+                "true" | "1"
+            ),
+            app_version: env!("CARGO_PKG_VERSION").to_owned(),
+            ..NotebookOptions::default()
+        };
+        let fs: Arc<dyn VaultFs> = Arc::new(StdFs::new());
+        let clock: Arc<dyn VaultClock> = match parse_fixed_now(&self.globals.now)
+            .and_then(|fixed| TimeZone::system().to_timestamp(fixed).ok())
+        {
+            Some(timestamp) => Arc::new(FixedClock {
+                now_ms: timestamp.as_millisecond(),
+            }),
+            None => Arc::new(SystemClock),
+        };
+        Notebook::open(&self.root, options, fs, clock).map_err(|(kind, message)| {
+            let code = match kind {
+                OpenError::Missing => "vault_missing",
+                OpenError::NotAFolder => "vault_not_a_folder",
+                OpenError::None | OpenError::Failed => "vault_unavailable",
+            };
+            CliError::new(EXIT_UNAVAILABLE, code, message).detail("path", self.root.as_str())
+        })
     }
 
     /// Closes the notebook (the MCP server, between runs).
@@ -382,18 +415,6 @@ impl Context {
             .unwrap_or_default();
         format!("{cwd}/{path}")
     }
-}
-
-/// What a command that needs the notebook says while the notebook is not behind the seam.
-pub(crate) fn not_ported_notebook() -> CliError {
-    CliError::new(
-        crate::types::EXIT_INTERNAL,
-        "not_ported",
-        tr!(
-            "brulion::cli",
-            "This build of brulion-cli cannot open a notebook yet (the notebook is not ported to Rust)"
-        ),
-    )
 }
 
 /// `^[A-Za-z0-9_-]{1,32}$` (`ipc::isValidProfileName`; PCRE's `$` also stands before a final
@@ -439,6 +460,8 @@ pub struct Call<'a> {
     /// Set by a helper that failed (it returned nothing); [`Call::failed`] turns it into the
     /// result.
     pub error: Option<CliError>,
+    /// The device's write lock, taken by the first write of the call and kept to its end.
+    pub(crate) lock: Option<NotebookLock>,
 }
 
 impl fmt::Debug for Call<'_> {
@@ -458,6 +481,7 @@ impl<'a> Call<'a> {
             args,
             warnings: Vec::new(),
             error: None,
+            lock: None,
         }
     }
 
@@ -561,16 +585,7 @@ impl<'a> Call<'a> {
 
     /// Adds a warning (once: the same warning twice is one).
     pub fn warn(&mut self, code: &str, message: &str, details: Object) {
-        let mut w = Object::new();
-        w.insert("code", code);
-        w.insert("message", message);
-        if !details.is_empty() {
-            w.insert("details", details);
-        }
-        let w = Value::Object(w);
-        if !self.warnings.contains(&w) {
-            self.warnings.push(w);
-        }
+        push_warning(&mut self.warnings, code, message, details);
     }
 
     // ---- dates
@@ -656,6 +671,20 @@ impl<'a> Call<'a> {
             );
         }
         Some(found.spec)
+    }
+}
+
+/// A warning `{code, message, details?}` added to `warnings` once (the same warning twice is one).
+pub(crate) fn push_warning(warnings: &mut Vec<Value>, code: &str, message: &str, details: Object) {
+    let mut w = Object::new();
+    w.insert("code", code);
+    w.insert("message", message);
+    if !details.is_empty() {
+        w.insert("details", details);
+    }
+    let w = Value::Object(w);
+    if !warnings.contains(&w) {
+        warnings.push(w);
     }
 }
 
@@ -793,50 +822,10 @@ mod tests {
             error.details.value("path").to_qstring(),
             "/nie/ma/domu/Notatki"
         );
-        // Nothing named: no_vault. Without an opener the notebook cannot be opened.
+        // Nothing named: no_vault.
         let mut ctx = Context::new().with_environment(no_env());
         assert_eq!(ctx.resolve_vault().expect_err("none").code, "no_vault");
-        ctx.globals.vault = temp;
-        assert_eq!(
-            ctx.notebook().err().map(|e| e.code),
-            Some("not_ported".to_owned())
-        );
-    }
-
-    #[test]
-    fn a_notebook_from_the_opener() {
-        struct Fake(String);
-        impl Notebook for Fake {
-            fn root(&self) -> &str {
-                &self.0
-            }
-        }
-        struct Opener;
-        impl NotebookOpener for Opener {
-            fn open(
-                &self,
-                root: &str,
-                options: &NotebookOptions,
-            ) -> Result<Box<dyn Notebook>, CliError> {
-                assert_eq!(options.history_reason, "cli");
-                assert!(options.watch);
-                Ok(Box::new(Fake(root.to_owned())))
-            }
-        }
-        let temp = std::env::temp_dir()
-            .to_string_lossy()
-            .trim_end_matches('/')
-            .to_owned();
-        let mut ctx = Context::new()
-            .with_environment(no_env())
-            .with_opener(Box::new(Opener));
-        ctx.serving = true;
-        ctx.globals.vault = temp.clone();
-        assert_eq!(ctx.notebook().expect("opened").root(), temp);
-        // --no-history: no device state.
-        ctx.globals.no_history = true;
-        assert_eq!(ctx.state_dir(), "");
-        ctx.close_notebook();
+        let _ = temp;
     }
 
     #[test]

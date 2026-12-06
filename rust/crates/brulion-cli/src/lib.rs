@@ -51,6 +51,7 @@ pub mod context;
 pub mod execute;
 pub mod mcp;
 mod mcp_texts;
+mod notes;
 pub mod output;
 pub mod registry;
 pub mod run;

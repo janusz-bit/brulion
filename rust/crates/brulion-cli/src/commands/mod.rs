@@ -7,7 +7,9 @@
 //! drive the running app (`ipc`'s remote control), `mcp serve`, `acp …` (the HTTPS servers) and
 //! `import` (`brulion-io`).
 
+mod common;
 mod meta;
+mod pages;
 mod tools;
 
 use brulion_qtjson::Object;
@@ -27,6 +29,20 @@ pub fn handler_for(id: &str) -> Handler {
         "init" => meta::init,
         "date.parse" => tools::date_parse,
         "calc" => tools::calc_eval,
+        "page.list" => pages::page_list,
+        "page.read" => pages::page_read,
+        "page.create" => pages::page_create,
+        "page.append" => pages::page_append,
+        "page.write" => pages::page_write,
+        "page.rename" => pages::page_rename,
+        "page.move" => pages::page_move,
+        "page.delete" => pages::page_delete,
+        "file.delete" => pages::file_delete,
+        "folder.list" => pages::folder_list,
+        "folder.create" => pages::folder_create,
+        "folder.move" => pages::folder_move,
+        "folder.rename" => pages::folder_rename,
+        "folder.delete" => pages::folder_delete,
         _ => not_ported,
     }
 }
