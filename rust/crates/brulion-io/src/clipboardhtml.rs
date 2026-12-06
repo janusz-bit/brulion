@@ -6,24 +6,18 @@ use jiff::tz::TimeZone;
 
 use crate::htmlrender::{HtmlLinks, HtmlRenderer};
 
+/// A text by one text (the options' callbacks).
+pub type TextCallback<'a> = Box<dyn Fn(&str) -> String + 'a>;
+
 /// How [`clipboard_html`] resolves what the blocks point to (all optional).
+#[derive(Default)]
 pub struct ClipboardHtmlOptions<'a> {
     pub config: VaultConfig,
     /// URL of an attachment named by a note (target as written): a file URL, or "" when it is
     /// missing or has no file URL (the browser's data: URLs) — the picture is its name then.
-    pub attachment_url: Option<Box<dyn Fn(&str) -> String + 'a>>,
+    pub attachment_url: Option<TextCallback<'a>>,
     /// Text of a referenced block (`((id))`); "" when unknown.
-    pub block_text: Option<Box<dyn Fn(&str) -> String + 'a>>,
-}
-
-impl Default for ClipboardHtmlOptions<'_> {
-    fn default() -> Self {
-        ClipboardHtmlOptions {
-            config: VaultConfig::default(),
-            attachment_url: None,
-            block_text: None,
-        }
-    }
+    pub block_text: Option<TextCallback<'a>>,
 }
 
 impl std::fmt::Debug for ClipboardHtmlOptions<'_> {

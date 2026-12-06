@@ -31,6 +31,11 @@ use crate::importutil::{decode_text, page_segment};
 use crate::logseq::uuid_from_seed;
 use crate::zip::{ZipWriteOptions, write_zip};
 
+/// The files by path ([`ExportVault`]'s canvas pictures read them).
+type FileMap = Rc<RefCell<HashMap<String, Rc<FileEntry>>>>;
+/// The notes' texts by path.
+type TextMap = Rc<HashMap<String, Rc<str>>>;
+
 /// A note of the vault being exported.
 #[derive(Debug, Clone)]
 pub struct VaultNote {
@@ -116,8 +121,12 @@ impl ExportVault {
 
     /// Obsidian Excalidraw plugin drawings: their pictures ([`ExportVault::drawing_picture`]).
     fn make_drawing_pictures(&mut self) {
-        for i in 0..self.notes.len() {
-            let (path, content) = (self.notes[i].path.clone(), self.notes[i].content.clone());
+        let notes: Vec<(String, Rc<str>)> = self
+            .notes
+            .iter()
+            .map(|n| (n.path.clone(), n.content.clone()))
+            .collect();
+        for (path, content) in notes {
             let bytes = content.as_bytes();
             if !looks_like_excalidraw_markdown(&bytes[..bytes.len().min(HEAD_BYTES)]) {
                 continue;
@@ -175,7 +184,7 @@ impl ExportVault {
     fn make_canvas_pictures(&mut self) {
         // What the canvas's closures read (they outlive the borrow of the vault): the files by
         // path — the attachments, then the pictures made so far — and the notes' texts.
-        let files: Rc<RefCell<HashMap<String, Rc<FileEntry>>>> = Rc::new(RefCell::new(
+        let files: FileMap = Rc::new(RefCell::new(
             self.attachments
                 .iter()
                 .map(|a| (a.path.clone(), a.clone()))
@@ -187,7 +196,7 @@ impl ExportVault {
                 .entry(m.path.clone())
                 .or_insert_with(|| m.clone());
         }
-        let texts: Rc<HashMap<String, Rc<str>>> = Rc::new(
+        let texts: TextMap = Rc::new(
             self.notes
                 .iter()
                 .map(|n| (n.path.clone(), n.content.clone()))

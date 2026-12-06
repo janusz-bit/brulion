@@ -672,10 +672,10 @@ impl<'a> PandocRenderer<'a> {
                 } else {
                     self.page_url(l)
                 };
-                if url.is_none() {
-                    if let Some(attachment) = &self.links.attachment {
-                        url = attachment(&l.target);
-                    }
+                if url.is_none()
+                    && let Some(attachment) = &self.links.attachment
+                {
+                    url = attachment(&l.target);
                 }
                 if url.is_none() && !image {
                     url = self.page_url(l);
@@ -748,14 +748,15 @@ impl<'a> PandocRenderer<'a> {
                 spans.push(span);
             }
         }
-        if let Some(task) = &block.task {
-            if !recurrence && !task.recurrence.is_empty() {
-                // a Logseq repeater
-                spans.push(class_span(
-                    "recurrence",
-                    &tr!("IoMessages", "repeats: %1", task.recurrence),
-                ));
-            }
+        if let Some(task) = &block.task
+            && !recurrence
+            && !task.recurrence.is_empty()
+        {
+            // a Logseq repeater
+            spans.push(class_span(
+                "recurrence",
+                &tr!("IoMessages", "repeats: %1", task.recurrence),
+            ));
         }
         for r in &block.reminders {
             spans.push(if r.alarm {
@@ -1080,8 +1081,8 @@ impl<'a> PandocRenderer<'a> {
                 let mut current: Vec<&str> = Vec::new();
                 for line in b.text.split('\n') {
                     let mut v = trimmed(line);
-                    while v.starts_with('>') {
-                        v = trimmed(&v[1..]);
+                    while let Some(rest) = v.strip_prefix('>') {
+                        v = trimmed(rest);
                     }
                     if v.is_empty() {
                         if !current.is_empty() {

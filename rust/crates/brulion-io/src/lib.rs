@@ -21,18 +21,20 @@
 //! | [`importer`] | `importer.h`, `importer.cpp` | the importers' interface ([`importer::Importer`], [`importer::Registry`]), what an import takes and produces, [`importer::prepare_import_files`], [`importer::run_import`] (the path rules), [`importer::append_imported`] |
 //! | [`importutil`] | `importutil_p.h` | what the importers share: [`importutil::ImportContext`], [`importutil::PathClaims`], [`importutil::SourceTree`], [`importutil::import_tree`], names, tags, titles, data URIs |
 //! | [`csvimport`] | `csvimport.h` | the types of the CSV import ([`csvimport::CsvImportOptions`], the analysis); its functions are part B's |
-//! | [`exporter`] | `exporter.h`, `exporter.cpp` | the exporters' interface ([`exporter::Exporter`], [`exporter::ExporterRegistry`]), [`exporter::ExportInput`], [`exporter::clean_export_input`], [`exporter::prepare_export_input`], [`exporter::run_export`] |
-//! | [`exportutil`] | `exportutil_p.h` | MIME types, picture file names, Logseq UUIDs, Obsidian's date formats, block texts and sections |
+//! | [`exporter`] | `exporter.h`, `exporter.cpp` | the exporters' interface ([`exporter::Exporter`], [`exporter::ExporterRegistry`]), [`exporter::ExportInput`], [`exporter::clean_export_input`], [`exporter::prepare_export_input`] (macros and the inline calculations and queries of the documents), [`exporter::run_export`], [`exporter::web_picture_targets`], [`exporter::html_site_files`] |
+//! | [`exportutil`] | `exportutil_p.h`, `exportutil.cpp` | [`exportutil::ExportVault`] (the vault parsed and indexed for the exporters: link resolution, block ids, the pictures of drawings and canvases), [`exportutil::ordered_notes`], MIME types, picture file names, Logseq UUIDs, Obsidian's date formats, block texts and sections |
+//! | [`rendercommon`] | `rendercommon_p.h` | what the HTML and Pandoc renderers share: inline atoms and emphasis, list levels, table cells, callout titles |
+//! | [`htmlrender`] | `htmlrender_p.h` | Markdown → semantic HTML for the exports: [`htmlrender::HtmlRenderer`], [`htmlrender::HtmlLinks`], [`htmlrender::tint_style`] |
+//! | [`pandocrender`] | `pandocrender_p.h` | Markdown → Pandoc Markdown: [`pandocrender::PandocRenderer`], [`pandocrender::PandocLinks`] |
+//! | [`exportpandoc`] | `export_pandoc.cpp` | the "pandoc" exporter ([`exportpandoc::PandocExporter`]) — the one exporter part A has, so that the renderer's tests read the document |
+//! | [`clipboardhtml`] | `clipboardhtml.h` | [`clipboardhtml::clipboard_html`]: the HTML flavour of copied blocks |
 //!
-//! # What is not yet in part A
+//! # What part A leaves to the others
 //!
-//! The rest of the frameworks (the next session's work): `exportutil`'s `ExportVault` and
-//! `ordered_notes` (the vault parsed and indexed for the exporters; the pictures of drawings and
-//! canvases), `rendercommon`, `htmlrender` (Markdown → HTML for exports), `pandocrender`,
-//! `exporter`'s `web_picture_targets` and `html_site_files` and the inline values
-//! `prepare_export_input` puts in the documents, `clipboardhtml`, and the tests of `tst_io_html`
-//! (the clipboard's functions), `tst_io_pandoc`, `tst_io_export` and `tst_io_import` that exercise
-//! them.
+//! * [`exporter::html_site_files`] takes the function that writes the site's pages
+//!   (`htmlSiteEntries`, `export_html.cpp`: part C's HTML exporter); the rest of it is here.
+//! * The registry of exporters is a value ([`exporter::ExporterRegistry`]); only the "pandoc"
+//!   exporter is written ([`exportpandoc::make_pandoc_exporter`]).
 //!
 //! # What parts B and C add
 //!
@@ -66,17 +68,27 @@
 //!   tags) are ASCII-insensitive (Qt's folding also matches `ſ` for `s`).
 //! * The Windows time zone ids of iCalendar files go through a table written by hand
 //!   ([`brulion_qt::windows_id_to_default_iana_id`]), the zones through `jiff`'s database.
+//! * [`htmlrender::HtmlLinks`] and [`pandocrender::PandocLinks`] borrow what their callbacks read
+//!   (a lifetime parameter); the chart's query runner ([`htmlrender::HtmlLinks::chart_query`]) is an
+//!   `Rc` of a closure that owns what it reads (the exporter holds its vault in an `Rc`), because the
+//!   chart crate's runner is `'static`.
+//! * [`exportutil::VaultNote::parsed`] is an `Arc<ParsedNote>` of the index (the C++ points into
+//!   it); the vault's attachments and made pictures are `Rc<FileEntry>` (the canvas pictures' closures
+//!   read them); inline Dataview values are in English (`brulion_dataview`'s default translator —
+//!   the host sets the notebook's).
 //! * The importers' registry and the exporters' are values ([`importer::Registry`],
 //!   [`exporter::ExporterRegistry`]) part B and part C fill, not process-wide singletons; the
 //!   interfaces' text getters return `&str` / `String`.
 //! * [`importer::ImportOptions::config`] is the notebook's full `VaultConfig` (the C++ has one
 //!   type); [`importer::ImportOptions::time_zone`] defaults to the system's zone.
 //! * `tst_io_html` is ported but for `escapedTextShowsAsWritten` and the dollar count of
-//!   `randomTextShowsItsDollars` (they read the result with `QTextDocument` and the renderers), the
-//!   clipboard functions (they need the HTML renderer) and the exact random documents of
-//!   `generatedDocumentsConvert` (an own generator replaces `QRandomGenerator`); `tst_io_logseq`'s
+//!   `randomTextShowsItsDollars` (they read the result with `QTextDocument` and the renderers) and
+//!   the exact random documents of `generatedDocumentsConvert` (an own generator replaces
+//!   `QRandomGenerator`); `tst_io_pandoc` but for `throughPandoc` (it needs the `pandoc` program and
+//!   is skipped without it); `tst_io_logseq`'s
 //!   importer functions and `tst_io_import`'s importer ones are part B's; `tst_io_robust`'s importer
-//!   and exporter rows are B's and C's. The ZIP tests keep the C++'s sizes (a 24 MB film, a 50 MB
+//!   and exporter rows are B's and C's; `tst_io_export`'s are C's but for the rows the framework
+//!   reaches (`momentFormats`, `webPictureTargets`, `clipboardWebPictureEmbed`, the inline values). The ZIP tests keep the C++'s sizes (a 24 MB film, a 50 MB
 //!   zip bomb); the dev profile optimises `miniz_oxide` for them.
 
 #![forbid(unsafe_code)]

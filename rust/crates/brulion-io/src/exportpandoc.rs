@@ -178,18 +178,18 @@ impl<'v> Document<'v> {
             // The identifier the heading itself gets: its block id's, else its text's.
             let parsed = self.vault.note(target).and_then(|n| n.parsed.as_ref());
             let found = parsed.and_then(|p| linked_heading(p, heading).map(|f| (p, f)));
-            if let Some((p, at)) = found {
-                if self.title_headings.get(target) != Some(&at) {
-                    let b = &p.blocks[at];
-                    return format!(
-                        "{prefix}{}",
-                        if b.id.is_empty() {
-                            PandocRenderer::heading_anchor(&b.text)
-                        } else {
-                            PandocRenderer::block_anchor(&b.id)
-                        }
-                    );
-                }
+            if let Some((p, at)) = found
+                && self.title_headings.get(target) != Some(&at)
+            {
+                let b = &p.blocks[at];
+                return format!(
+                    "{prefix}{}",
+                    if b.id.is_empty() {
+                        PandocRenderer::heading_anchor(&b.text)
+                    } else {
+                        PandocRenderer::block_anchor(&b.id)
+                    }
+                );
             }
         }
         self.anchors.get(target).cloned().unwrap_or_default()
@@ -211,10 +211,10 @@ impl<'v> Document<'v> {
         let mut href = encode_link_path(path);
         let colon = href.find(':');
         let slash = href.find('/');
-        if let Some(c) = colon {
-            if slash.is_none_or(|s| c < s) {
-                href.insert_str(0, "./");
-            }
+        if let Some(c) = colon
+            && slash.is_none_or(|s| c < s)
+        {
+            href.insert_str(0, "./");
         }
         href
     }

@@ -1183,8 +1183,8 @@ impl<'a> HtmlRenderer<'a> {
                 };
                 for line in b.text.split('\n') {
                     let mut v = trimmed(line);
-                    while v.starts_with('>') {
-                        v = trimmed(&v[1..]);
+                    while let Some(rest) = v.strip_prefix('>') {
+                        v = trimmed(rest);
                     }
                     if v.is_empty() {
                         end_paragraph(&mut paragraph, &mut out);
