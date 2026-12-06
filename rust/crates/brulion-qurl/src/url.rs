@@ -648,6 +648,15 @@ impl Url {
         }
     }
 
+    /// Whether `QUrl::userInfo()` is not empty: a user name, or a password (even an empty one
+    /// after its ':' — "u:" has the user info "u:").
+    pub fn has_user_info(&self) -> bool {
+        self.user_name
+            .as_deref()
+            .is_some_and(|name| !name.is_empty())
+            || self.password.is_some()
+    }
+
     /// `QUrl::port()`: -1 when none.
     pub fn port(&self) -> i32 {
         self.port
@@ -878,11 +887,6 @@ impl Url {
             url.fragment = None;
         }
         url.to_string_with(Encoding::default(), false, false)
-    }
-
-    /// `QUrl::userInfo().isEmpty()` is false: a user name or a password is there.
-    pub fn has_user_info(&self) -> bool {
-        self.user_name.is_some() || self.password.is_some()
     }
 
     /// `QUrl::toDisplayString()`: readable, without the password.
