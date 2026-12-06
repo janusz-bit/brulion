@@ -407,7 +407,9 @@ version = "0.36.8"
 dependencies = [
  "brulion-attachments",
  "brulion-calc",
+ "brulion-comments",
  "brulion-dates",
+ "brulion-fsrsfit",
  "brulion-index",
  "brulion-markdown",
  "brulion-notebook",

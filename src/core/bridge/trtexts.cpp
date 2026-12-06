@@ -268,6 +268,26 @@
     QT_TRANSLATE_NOOP("brulion::cli", "%1 must be a string"),
     //: rust/crates/brulion-cli/src/args.rs:432
     QT_TRANSLATE_NOOP("brulion::cli", "Missing argument: %1"),
+    //: rust/crates/brulion-cli/src/commands/cards.rs:22
+    QT_TRANSLATE_NOOP("brulion::cli", "Not enough reviews to fit FSRS: %1 of the %2 needed (reviews a day or more after the last, of cards first seen in the log)"),
+    //: rust/crates/brulion-cli/src/commands/cards.rs:30
+    QT_TRANSLATE_NOOP("brulion::cli", "The parameters in use already fit the %1 reviews best (log loss %2)"),
+    //: rust/crates/brulion-cli/src/commands/cards.rs:37
+    QT_TRANSLATE_NOOP("brulion::cli", "Fitted to %1 reviews of %2 cards: log loss %3 → %4"),
+    //: rust/crates/brulion-cli/src/commands/cards.rs:68
+    QT_TRANSLATE_NOOP("brulion::cli", "The notebook's settings could not be saved"),
+    //: rust/crates/brulion-cli/src/commands/cards.rs:112
+    QT_TRANSLATE_NOOP("brulion::cli", "; not saved (a dry run)"),
+    //: rust/crates/brulion-cli/src/commands/cards.rs:114
+    QT_TRANSLATE_NOOP("brulion::cli", "; saved in the notebook's settings"),
+    //: rust/crates/brulion-cli/src/commands/comments.rs:102
+    QT_TRANSLATE_NOOP("brulion::cli", "No comments on %1"),
+    //: rust/crates/brulion-cli/src/commands/comments.rs:122
+    QT_TRANSLATE_NOOP("brulion::cli", "Write the comment's text."),
+    //: rust/crates/brulion-cli/src/commands/comments.rs:130
+    QT_TRANSLATE_NOOP("brulion::cli", "Name the comment's author with --author."),
+    //: rust/crates/brulion-cli/src/commands/comments.rs:167
+    QT_TRANSLATE_NOOP("brulion::cli", "The comment could not be written."),
     //: rust/crates/brulion-cli/src/commands/common.rs:38
     QT_TRANSLATE_NOOP("brulion::cli", "Something went wrong"),
     //: rust/crates/brulion-cli/src/commands/common.rs:43
@@ -322,7 +342,7 @@
     QT_TRANSLATE_NOOP("brulion::cli", "%1 is a file"),
     //: rust/crates/brulion-cli/src/commands/meta.rs:237
     QT_TRANSLATE_NOOP("brulion::cli", "Cannot create the folder %1"),
-    //: rust/crates/brulion-cli/src/commands/mod.rs:96
+    //: rust/crates/brulion-cli/src/commands/mod.rs:106
     QT_TRANSLATE_NOOP("brulion::cli", "%1 is not available in this build of brulion-cli yet"),
     //: rust/crates/brulion-cli/src/commands/pages.rs:165
     QT_TRANSLATE_NOOP("brulion::cli", "The notebook settings could not be updated: %1"),
@@ -394,14 +414,26 @@
     QT_TRANSLATE_NOOP("brulion::cli", "--minutes must be positive"),
     //: rust/crates/brulion-cli/src/commands/tasks.rs:1237
     QT_TRANSLATE_NOOP("brulion::cli", "There is no reminder on that line"),
-    //: rust/crates/brulion-cli/src/commands/tools.rs:52
+    //: rust/crates/brulion-cli/src/commands/tools.rs:68
     QT_TRANSLATE_NOOP("brulion::cli", "error: %1"),
-    //: rust/crates/brulion-cli/src/commands/tools.rs:73
+    //: rust/crates/brulion-cli/src/commands/tools.rs:89
     QT_TRANSLATE_NOOP("brulion::cli", "No date in: %1"),
-    //: rust/crates/brulion-cli/src/commands/tools.rs:123
+    //: rust/crates/brulion-cli/src/commands/tools.rs:139
     QT_TRANSLATE_NOOP("brulion::cli", "What to calculate?"),
-    //: rust/crates/brulion-cli/src/commands/tools.rs:143
+    //: rust/crates/brulion-cli/src/commands/tools.rs:159
     QT_TRANSLATE_NOOP("brulion::cli", "The calculation has errors"),
+    //: rust/crates/brulion-cli/src/commands/tools.rs:248
+    QT_TRANSLATE_NOOP("brulion::cli", "Point at a block: Dom.md#L12@hash (from page read --blocks) or ^id"),
+    //: rust/crates/brulion-cli/src/commands/tools.rs:298
+    QT_TRANSLATE_NOOP("brulion::cli", "No such line or block"),
+    //: rust/crates/brulion-cli/src/commands/tools.rs:309
+    QT_TRANSLATE_NOOP("brulion::cli", "That line is no block that can carry an id"),
+    //: rust/crates/brulion-cli/src/commands/tools.rs:342
+    QT_TRANSLATE_NOOP("brulion::cli", "No version history here (--no-history, or no device state folder)"),
+    //: rust/crates/brulion-cli/src/commands/tools.rs:416
+    QT_TRANSLATE_NOOP("brulion::cli", "No version %1"),
+    //: rust/crates/brulion-cli/src/commands/tools.rs:458
+    QT_TRANSLATE_NOOP("brulion::cli", "Version %1 is not one of %2 (history list shows them)"),
     //: rust/crates/brulion-cli/src/context.rs:263
     QT_TRANSLATE_NOOP("brulion::cli", "The app shows its documentation, not a notebook of yours: give --vault <folder> or set BRULION_VAULT"),
     //: rust/crates/brulion-cli/src/context.rs:274

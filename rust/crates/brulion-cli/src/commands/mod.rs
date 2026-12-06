@@ -7,6 +7,8 @@
 //! drive the running app (`ipc`'s remote control), `mcp serve`, `acp …` (the HTTPS servers) and
 //! `import` (`brulion-io`).
 
+mod cards;
+mod comments;
 mod common;
 mod index;
 mod journal;
@@ -32,6 +34,14 @@ pub fn handler_for(id: &str) -> Handler {
         "init" => meta::init,
         "date.parse" => tools::date_parse,
         "calc" => tools::calc_eval,
+        "calc.page" => tools::calc_page,
+        "block.link" => tools::block_link,
+        "history.list" => tools::history_list,
+        "history.show" => tools::history_show,
+        "history.restore" => tools::history_restore,
+        "comment.list" => comments::comment_list,
+        "comment.add" => comments::comment_add,
+        "card.fit" => cards::card_fit,
         "journal.read" => journal::journal_read,
         "journal.path" => journal::journal_path,
         "journal.append" => journal::journal_append,
