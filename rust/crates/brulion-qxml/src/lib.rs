@@ -3418,7 +3418,7 @@ mod tests {
 
     #[test]
     fn auto_formatting_indents_markup_not_text() {
-        let u = |t: &str| utf16(t);
+        let u = utf16;
         let mut w = Writer::new();
         w.set_auto_formatting(true);
         w.set_auto_formatting_indent(2);

@@ -226,7 +226,7 @@ fn convert_first_line(content: &str) -> ConvertedLine {
         repeater.clear();
         removals.retain(|&(from, _)| !rest[from..].starts_with(RECURRENCE));
     }
-    removals.sort_by(|a, b| b.0.cmp(&a.0));
+    removals.sort_by_key(|r| std::cmp::Reverse(r.0));
     for (r_from, r_to) in removals {
         let mut from = r_from;
         if from > 0 && rest.as_bytes()[from - 1] == b' ' {
