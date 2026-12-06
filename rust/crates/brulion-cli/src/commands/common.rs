@@ -460,3 +460,143 @@ pub(crate) fn message_text(message: &brulion_index::Tr) -> String {
         &args,
     )
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn item_text_is_one_clean_line() {
+        let rows = [
+            ("- [ ] Kupić mleko", "Kupić mleko"),
+            ("  1. zadanie  ", "zadanie"),
+            ("a\n  b", "a b"),
+            ("[x] zrobione", "zrobione"),
+            ("- [/] w toku", "w toku"),
+            ("-x", "-x"),
+            ("* żółw\r\nzażółć", "żółw zażółć"),
+            ("2) drugie\n\n\ntrzecie", "drugie trzecie"),
+            ("", ""),
+            ("   ", ""),
+        ];
+        for (input, want) in rows {
+            assert_eq!(clean_item_text(input), want, "{input:?}");
+        }
+    }
+
+    #[test]
+    fn list_markers_are_stripped_from_the_first_line_only() {
+        let rows = [
+            ("- a", "a"),
+            ("*   b", "b"),
+            ("+\tc", "c"),
+            ("12. d", "d"),
+            ("3) e", "e"),
+            ("-f", "-f"),
+            ("1.g", "1.g"),
+            ("plain", "plain"),
+            ("  - nested", "  - nested"),
+        ];
+        for (input, want) in rows {
+            assert_eq!(strip_list_marker(input), want, "{input:?}");
+        }
+        assert_eq!(item_body("- a\n  b\n  c"), "a\nb\nc");
+        assert_eq!(item_body("zażółć\n  gęślą\n jaźń"), "zażółć\ngęślą\n jaźń");
+    }
+
+    #[test]
+    fn a_block_goes_under_a_heading_or_a_block() {
+        let page = "# Dom\n## Zakupy\n- farba\n## Plan\n- [ ] malowanie\n";
+        let (text, line) = insert_under(page, "## Zakupy", "pędzel").expect("a heading");
+        assert_eq!(
+            text,
+            "# Dom\n## Zakupy\n- farba\n- pędzel\n\n## Plan\n- [ ] malowanie\n"
+        );
+        assert_eq!(line, 3);
+        // The heading as plain words, and the last section runs to the end.
+        let (text, _) = insert_under(page, "plan", "x").expect("a heading");
+        assert!(text.ends_with("- [ ] malowanie\n- x\n"), "{text:?}");
+        let error = insert_under(page, "## Brak", "x").expect_err("no such heading");
+        assert_eq!((error.exit, error.code.as_str()), (3, "under_not_found"));
+        let list = "- rodzic ^p1\n  - dziecko\n- inny\n";
+        let (text, line) = insert_under(list, "^p1", "nowe").expect("a block");
+        assert_eq!(text, "- rodzic ^p1\n  - dziecko\n  - nowe\n- inny\n");
+        assert_eq!(line, 2);
+        // A malformed ref is no block.
+        assert!(insert_under(list, "((p1", "x").is_err());
+        assert!(insert_under(list, "^nie-ma", "x").is_err());
+    }
+
+    #[test]
+    fn lines_of_a_page() {
+        assert_eq!(appended_line("- a\n- b\n", "- b"), 1);
+        assert_eq!(appended_line("- a\n- x\n  y\n", "- x\n  y"), 1);
+        assert_eq!(appended_line("- a", "- a"), 0);
+        assert_eq!(line_text("a\nżółw\n", 1), "żółw");
+        assert_eq!(line_text("a\nb\n", 5), "");
+        assert_eq!(line_text("a\nb\n", -1), "");
+    }
+
+    #[test]
+    fn frontmatter_values_as_json() {
+        use std::collections::BTreeMap;
+        let mut map = BTreeMap::new();
+        map.insert("a".to_owned(), Variant::Int(1));
+        map.insert(
+            "b".to_owned(),
+            Variant::StringList(vec!["x".into(), "ż".into()]),
+        );
+        let rows: Vec<(Variant, Value)> = vec![
+            (Variant::Null, Value::Null),
+            (Variant::Bool(true), Value::Bool(true)),
+            (Variant::Int(5), Value::Integer(5)),
+            (Variant::Double(1.5), Value::Double(1.5)),
+            (Variant::String("żółw".into()), Value::from("żółw")),
+            (
+                Variant::StringList(vec!["a".into(), "b".into()]),
+                Value::Array(vec![Value::from("a"), Value::from("b")]),
+            ),
+            (
+                Variant::List(vec![Variant::Int(1), Variant::Null]),
+                Value::Array(vec![Value::Integer(1), Value::Null]),
+            ),
+        ];
+        for (variant, want) in rows {
+            assert_eq!(variant_json(&variant), want, "{variant:?}");
+        }
+        let json = variant_json(&Variant::Map(map));
+        assert_eq!(json.get("a"), &Value::Integer(1));
+        assert_eq!(json.get("b").as_array().map(Vec::len), Some(2));
+    }
+
+    #[test]
+    fn problems_become_errors() {
+        let rows = [
+            (PathProblemKind::Missing, 3, "not_found"),
+            (PathProblemKind::NoName, 2, "name_required"),
+            (PathProblemKind::IntoItself, 2, "into_itself"),
+            (PathProblemKind::HiddenPath, 2, "hidden_name"),
+            (PathProblemKind::HiddenFolder, 2, "hidden_name"),
+            (PathProblemKind::NotAFolder, 2, "not_a_folder"),
+            (PathProblemKind::FolderExists, 4, "target_exists"),
+            (PathProblemKind::PageExists, 4, "target_exists"),
+            (PathProblemKind::FileExists, 4, "target_exists"),
+            (PathProblemKind::Failed, 1, "io_error"),
+        ];
+        for (kind, exit, code) in rows {
+            let error = problem_error(&PathProblem {
+                kind,
+                name: "Żółw".to_owned(),
+                detail: "disk".to_owned(),
+            });
+            assert_eq!((error.exit, error.code.as_str()), (exit, code), "{kind:?}");
+            assert_eq!(error.details.value("name").to_qstring(), "Żółw");
+        }
+        let missing = problem_error(&PathProblem {
+            kind: PathProblemKind::Missing,
+            name: "Dom".to_owned(),
+            detail: String::new(),
+        });
+        assert_eq!(missing.message, "Dom does not exist");
+    }
+}

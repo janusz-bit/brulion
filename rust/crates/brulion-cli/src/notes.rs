@@ -641,3 +641,73 @@ impl Call<'_> {
         o
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn user_paths_stay_in_the_notebook() {
+        let ok = [
+            ("Projekty/Dom.md", "Projekty/Dom.md"),
+            ("  Dom  ", "Dom"),
+            ("./Dom.md", "Dom.md"),
+            ("/n/Projekty/Dom.md", "Projekty/Dom.md"),
+            ("/n", ""),
+            ("a\\b.md", "a/b.md"),
+            ("Zażółć/gęślą.md", "Zażółć/gęślą.md"),
+        ];
+        for (raw, want) in ok {
+            assert_eq!(
+                vault_path_of(raw, "/n", "/h").as_deref(),
+                Ok(want),
+                "{raw:?}"
+            );
+        }
+        let refused = [
+            ("", "path_required"),
+            ("a\0b", "bad_path"),
+            ("/etc/passwd", "outside_vault"),
+            ("/nn/x.md", "outside_vault"),
+            ("../x.md", "outside_vault"),
+            ("a/../../x.md", "outside_vault"),
+            ("~/x.md", "outside_vault"),
+            (".brulion/config.json", "ignored_path"),
+            (".trash/x.md", "ignored_path"),
+            (".git/hooks/x.md", "ignored_path"),
+        ];
+        for (raw, code) in refused {
+            let error = vault_path_of(raw, "/n", "/h").expect_err(raw);
+            assert_eq!(error.code, code, "{raw:?}");
+            assert_eq!(error.exit, 2, "{raw:?}");
+        }
+        // "~/…" is the home folder's: inside the notebook when the notebook is there.
+        assert_eq!(
+            vault_path_of("~/Notatki/x.md", "/h/Notatki", "/h").as_deref(),
+            Ok("x.md")
+        );
+    }
+
+    #[test]
+    fn line_refs_hash_the_line() {
+        let text = "- a\n- żółw\n";
+        let reference = line_ref("Dom.md", text, 1);
+        assert!(reference.starts_with("Dom.md#L2@"), "{reference}");
+        assert_eq!(reference.len(), "Dom.md#L2@".len() + 8);
+        assert_eq!(line_ref("Dom.md", text, 7), "");
+        assert_eq!(line_ref("Dom.md", text, -1), "");
+        // The same line gives the same ref, another text another one.
+        assert_eq!(reference, line_ref("Dom.md", "x\n- żółw\n", 1));
+        assert_ne!(reference, line_ref("Dom.md", "- a\n- żółw!\n", 1));
+    }
+
+    #[test]
+    fn a_diag_collects_once() {
+        let mut diag = Diag::default();
+        diag.warn("moved", "The line moved", Object::new());
+        diag.warn("moved", "The line moved", Object::new());
+        assert_eq!(diag.warnings.len(), 1);
+        diag.set_error(3, "line_not_found", "No line", Object::new());
+        assert_eq!(diag.error.as_ref().map(|e| e.exit), Some(3));
+    }
+}

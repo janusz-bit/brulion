@@ -1261,3 +1261,54 @@ pub(super) fn remind_snooze(call: &mut Call<'_>) -> CommandResult {
     o.insert("ref", line_ref(&target.path, &written.after, at));
     call.ok(o, "")
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_task_query_starts_with_its_type() {
+        let rows = [
+            ("status:open", "type:tasks status:open"),
+            ("typ:zadania x", "typ:zadania x"),
+            ("-type:pages", "-type:pages"),
+            ("x type:blocks", "x type:blocks"),
+            ("xtype:tasks", "type:tasks xtype:tasks"),
+            ("TYPE:Tasks", "TYPE:Tasks"),
+            ("tag:żółw", "type:tasks tag:żółw"),
+            ("", "type:tasks "),
+        ];
+        for (input, want) in rows {
+            assert_eq!(task_query(input), want, "{input:?}");
+        }
+    }
+
+    #[test]
+    fn status_words() {
+        let rows = [
+            ("done", true, Some(TaskStatus::Done)),
+            ("Zrobione", true, Some(TaskStatus::Done)),
+            ("w toku", true, Some(TaskStatus::Doing)),
+            ("odłożone", true, Some(TaskStatus::Deferred)),
+            ("brak", true, None),
+            ("None", true, None),
+            ("bez statusu", true, None),
+            ("gotowe", false, None),
+            ("", false, None),
+        ];
+        for (word, valid, status) in rows {
+            let found = status_word(word);
+            assert_eq!((found.valid, found.status), (valid, status), "{word:?}");
+        }
+    }
+
+    #[test]
+    fn seconds_between_local_times() {
+        let zone = TimeZone::UTC;
+        let from = Date::new(2026, 10, 14).expect("a date").at(10, 0, 0, 0);
+        let to = Date::new(2026, 10, 14).expect("a date").at(10, 25, 30, 0);
+        assert_eq!(secs_to(&zone, from, to), 25 * 60 + 30);
+        assert_eq!(secs_to(&zone, to, from), -(25 * 60 + 30));
+        assert_eq!(format_timestamp(to), "2026-10-14T10:25:30");
+    }
+}
