@@ -8,6 +8,7 @@
 //! `panic = "abort"`) after the panic hook has logged it through the C++ logger, so the crash
 //! report names it. Unsafe code only here, each block with a `// SAFETY:` comment.
 
+pub mod appupdate;
 pub mod crypto;
 pub mod dates;
 pub mod host;
