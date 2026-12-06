@@ -831,7 +831,7 @@ fn programs_that_are_missing_or_do_not_start() {
         done(&w, &cell).message,
         "git could not be started: No such file or directory"
     );
-    let (cell, put) = slot::<Outcome>();
+    let (cell, put) = slot::<brulion_app_code::gitclient::PullRequestStatus>();
     client.pull_request_for("/p", "", "", put);
     let s: brulion_app_code::gitclient::PullRequestStatus = done(&w, &cell);
     assert_eq!(
