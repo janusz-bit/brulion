@@ -63,6 +63,7 @@ brulion-dataview = { path = "crates/brulion-dataview" }
 brulion-views = { path = "crates/brulion-views" }
 brulion-sync = { path = "crates/brulion-sync" }
 brulion-qsettings = { path = "crates/brulion-qsettings" }
+brulion-ipc = { path = "crates/brulion-ipc" }
 flate2 = "1"
 # Nayuki's QR Code generator (brulion-qr): the Rust port of the C++ in 3rdparty/qrcodegen, MIT.
 qrcodegen = "1.8"
@@ -93,6 +94,8 @@ subtle = "2.6.1"
 zeroize = "1.8.1"
 # Text
 unicode-general-category = "1.1"
+# Unix sockets and processes (brulion-ipc's transport): rustix's safe API, SO_PEERCRED and kill(pid, 0).
+rustix = { version = "1.1", default-features = false, features = ["std", "fs", "net", "process"] }
 # Tests
 quick-xml = "0.41"
 [workspace.lints.rust]

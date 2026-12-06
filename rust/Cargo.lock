@@ -459,6 +459,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "brulion-ipc"
+version = "0.36.8"
+dependencies = [
+ "brulion-qsettings",
+ "brulion-qt",
+ "brulion-qtjson",
+ "brulion-util",
+ "proptest",
+ "rustix",
+ "sha1",
+ "unicode-properties",
+]
+
+[[package]]
 name = "brulion-log"
 version = "0.36.8"
 dependencies = [
