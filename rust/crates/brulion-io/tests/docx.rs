@@ -1093,3 +1093,29 @@ fn huge_table_is_cut() {
         MAX_TABLE_CELLS / 50
     );
 }
+
+#[test]
+fn deep_lists_are_clamped() {
+    // (The C++ reads the `QTextList` indents of the laid-out document; the DOCX of the same list
+    // has the last level and every item's text.)
+    let mut deep = String::new();
+    for d in 0..30 {
+        deep.push_str(&format!("{}- poziom {d}\n", " ".repeat(d * 2)));
+    }
+    let input = ExportInput {
+        files: vec![text("Głęboko.md", &deep)],
+        ..ExportInput::default()
+    };
+    let document = document_of(&input);
+    let xml = show(&document);
+    assert!(xml.contains("<w:ilvl w:val=\"7\"/>"));
+    assert!(!xml.contains("<w:ilvl w:val=\"8\"/>"));
+    assert!(word_text(&document).contains("poziom 29"));
+    // Every level has its own item, in order.
+    let words = word_text(&document);
+    let mut at = 0;
+    for d in 0..30 {
+        let found = words[at..].find(&format!("poziom {d}")).expect("the item");
+        at += found;
+    }
+}
