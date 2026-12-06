@@ -298,7 +298,10 @@ fn models_share_a_file() {
     assert!(f.run(&plain).1);
     assert!(f.files.remove(&adapted, &models));
     assert!(f.files.has(&plain));
-    assert_eq!(files_in(&f.folder(), false), ["model.gguf", "test.downloaded"]);
+    assert_eq!(
+        files_in(&f.folder(), false),
+        ["model.gguf", "test.downloaded"]
+    );
     assert!(f.files.remove(&plain, &models));
 
     // Only the same file stays for another model, not one that has its name (another checksum: a
@@ -312,7 +315,10 @@ fn models_share_a_file() {
     assert!(f.files.remove(&plain, &[plain.clone(), namesake.clone()]));
     assert!(!Path::new(&f.files.path_of(&plain.file)).exists());
     assert!(!f.files.has(&namesake));
-    assert!(f.files.remove(&namesake, &[plain.clone(), namesake.clone()]));
+    assert!(
+        f.files
+            .remove(&namesake, &[plain.clone(), namesake.clone()])
+    );
     assert!(files_in(&f.folder(), true).is_empty());
 
     // A file of a model being downloaded stays too (it may be the one being written). The adapter
@@ -674,7 +680,10 @@ fn remove() {
 fn a_folder_that_cannot_be_made() {
     let mut f = Fixture::new("lf-blocked");
     // A file where the folder should be.
-    write(Path::new(&format!("{}/models", f.dir.path().display())), b"");
+    write(
+        Path::new(&format!("{}/models", f.dir.path().display())),
+        b"",
+    );
     let model = f.model.clone();
     let ended = f.run(&model);
     assert!(!ended.1);

@@ -41,5 +41,6 @@ pub fn write(path: &Path, bytes: &[u8]) {
     std::fs::write(path, bytes).expect("a file");
 }
 
-pub mod gguf_writer;
+pub mod fakes;
 pub mod file_server;
+pub mod gguf_writer;

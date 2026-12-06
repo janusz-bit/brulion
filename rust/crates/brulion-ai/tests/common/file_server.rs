@@ -149,7 +149,9 @@ impl FileTransport for FileServer {
     }
 
     fn abort(&self, id: TransferId) {
-        self.queue.borrow_mut().retain(|(queued, _, _)| *queued != id);
+        self.queue
+            .borrow_mut()
+            .retain(|(queued, _, _)| *queued != id);
         let mut active = self.active.borrow_mut();
         if active.as_ref().is_some_and(|a| a.id == id) {
             *active = None;
