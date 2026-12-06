@@ -16,6 +16,7 @@
 //! | [`actions`] (`planningactions.h`) | [`actions::PlanningActions`]: toggles, statuses, clocks, dependencies, undo, token edits, dates, reminders, links, the lines the views write |
 //! | [`calendar`] (`calendarmodel.h`) | [`calendar::CalendarModel`], [`calendar::CalendarEntry`], [`calendar::OverdueCache`], [`calendar::merge_reminders`], the grids' lists |
 //! | [`tasks`] (`tasklistmodel.h`) | [`tasks::TaskListModel`], [`tasks::TaskListRow`], [`tasks::TaskRole`], sections, filters, the equivalent query, sorting, subtasks and folding, choices, time summary |
+//! | [`graph`] (`graphmodel.h`, `forcelayout.h`, `graphsimulation.h`, `graphgeometry.h`, `graphframe.h`) | [`graph::model::GraphModel`], [`graph::forcelayout::ForceLayout`], [`graph::simulation::GraphSimulation`], [`graph::geometry`] (meshes, label placement), [`graph::frame`] (camera, frame, hit test, labels) |
 //! | [`fake_host`] (the tests' `planningtest.h`) | [`fake_host::FakePlanningHost`]: an in-memory vault index and a clock the test moves |
 //!
 //! # Differences
@@ -31,6 +32,7 @@ pub mod calendar;
 pub mod events;
 pub mod eventsource;
 pub mod fake_host;
+pub mod graph;
 pub mod host;
 pub mod tasks;
 pub mod util;

@@ -18,6 +18,18 @@ pub trait PlanningHost {
     /// The local wall-clock date and time (the clock the C++ reads with `QDateTime::currentDateTime()`).
     fn now(&self) -> DateTime;
 
+    /// A monotonic clock in nanoseconds (`QElapsedTimer`): only differences count. The default
+    /// reads `now()` (a wall clock: fine for short spans, wrong across a clock change).
+    fn monotonic_ns(&self) -> i64 {
+        let now = self.now();
+        let days = brulion_dates::days_to(jiff::civil::date(2000, 1, 1), now.date());
+        let secs = days * 86_400
+            + i64::from(now.hour()) * 3600
+            + i64::from(now.minute()) * 60
+            + i64::from(now.second());
+        secs * 1_000_000_000 + i64::from(now.subsec_nanosecond())
+    }
+
     /// The local date (`QDate::currentDate()`).
     fn today(&self) -> Date {
         self.now().date()
@@ -43,6 +55,12 @@ pub trait PlanningHost {
     /// `TasksFilterBar` context).
     fn tasks_label(&self, count: usize) -> String {
         format!("{count} tasks")
+    }
+
+    /// The vault's templates folder (`VaultConfig::templatesFolder`, default "templates"): the
+    /// graph hides its pages by default.
+    fn templates_folder(&self) -> String {
+        "templates".to_owned()
     }
 
     /// An app icon of that name is in the build (`editor::availablePageIcon`).

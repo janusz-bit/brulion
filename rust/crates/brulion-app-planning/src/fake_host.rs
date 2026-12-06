@@ -17,6 +17,8 @@ use crate::host::PlanningHost;
 pub struct FakePlanningHost {
     index: RefCell<Option<VaultIndex>>,
     now: Cell<DateTime>,
+    mono: Cell<i64>,
+    mono_step: Cell<i64>,
     macros_on: Cell<bool>,
     macro_views: RefCell<HashMap<String, MacroView>>,
 }
@@ -38,6 +40,8 @@ impl FakePlanningHost {
         FakePlanningHost {
             index: RefCell::new(Some(index)),
             now: Cell::new(date(2026, 10, 15).at(12, 0, 0, 0)),
+            mono: Cell::new(0),
+            mono_step: Cell::new(0),
             macros_on: Cell::new(false),
             macro_views: RefCell::new(HashMap::new()),
         }
@@ -80,6 +84,16 @@ impl FakePlanningHost {
             .insert(macro_name.to_owned(), view);
     }
 
+    /// Every reading of the monotonic clock moves it on by `ns` (what a step "costs" in a test).
+    pub fn set_clock_step_ns(&self, ns: i64) {
+        self.mono_step.set(ns);
+    }
+
+    /// Moves the monotonic clock on.
+    pub fn advance_ns(&self, ns: i64) {
+        self.mono.set(self.mono.get() + ns);
+    }
+
     /// Reads the index in a test.
     pub fn read<R>(&self, f: impl FnOnce(&VaultIndex) -> R) -> Option<R> {
         self.index.borrow().as_ref().map(f)
@@ -93,6 +107,12 @@ impl PlanningHost for FakePlanningHost {
 
     fn now(&self) -> DateTime {
         self.now.get()
+    }
+
+    fn monotonic_ns(&self) -> i64 {
+        let now = self.mono.get();
+        self.mono.set(now + self.mono_step.get());
+        now
     }
 
     fn renders_macros(&self) -> bool {
