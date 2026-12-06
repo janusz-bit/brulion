@@ -28,6 +28,12 @@ pub struct Options {
     pub backend_dir: String,
 }
 
+/// A callback of the recognizer: how much is heard (0–100).
+pub type ProgressFn = Box<dyn FnMut(i32) + Send>;
+
+/// A callback of the recognizer: a segment as it is heard.
+pub type HeardFn = Box<dyn FnMut(&Segment) + Send>;
+
 /// What one recording is heard with.
 pub struct Params {
     /// [`crate::SPEECH_LANGUAGES`]: "auto", "pl", "en".
@@ -36,9 +42,9 @@ pub struct Params {
     pub cancel: Option<Arc<AtomicBool>>,
     /// Called now and then with how much of the recording is heard (0–100), on the thread that
     /// transcribes.
-    pub progress: Option<Box<dyn FnMut(i32) + Send>>,
+    pub progress: Option<ProgressFn>,
     /// Called with each segment as it is heard, on the thread that transcribes.
-    pub heard: Option<Box<dyn FnMut(&Segment) + Send>>,
+    pub heard: Option<HeardFn>,
     /// A window of a recording still going (text while recording, [`crate::LiveWindows`]): heard
     /// fast rather than best — one greedy pass without fallbacks, no text of earlier windows.
     pub live: bool,

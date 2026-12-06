@@ -54,8 +54,9 @@ pub use load::{
     parse_process_time, sample_cpu, speech_threads,
 };
 pub use runner::{
-    NO_SPEECH_RUNNER, Options, Params, SPEECH_RUNNER_OPEN, SPEECH_RUNNER_PLUGIN, SpeechRunner,
-    SpeechRunnerPlugin, Status, Transcription, has_speech_runner, plugin_file_in,
+    HeardFn, NO_SPEECH_RUNNER, Options, Params, ProgressFn, SPEECH_RUNNER_OPEN,
+    SPEECH_RUNNER_PLUGIN, SpeechRunner, SpeechRunnerPlugin, Status, Transcription,
+    has_speech_runner, plugin_file_in,
 };
 pub use speech::{
     SPEECH_LANGUAGES, Segment, known_language, speech_model, speech_models, spoken_segments,
