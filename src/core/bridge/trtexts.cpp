@@ -44,6 +44,32 @@
     QT_TRANSLATE_NOOP("brulion::content::PageTools", "Markdown"),
     //: rust/crates/brulion-app-content/src/pagetools.rs:1104
     QT_TRANSLATE_NOOP("brulion::content::PageTools", "HTML document"),
+    //: rust/crates/brulion-app-planning/src/actions.rs:201
+    QT_TRANSLATE_NOOP("brulion::planning::PlanningActions", "The change could not be saved."),
+    //: rust/crates/brulion-app-planning/src/actions.rs:216
+    QT_TRANSLATE_NOOP("brulion::planning::PlanningActions", "The page could not be read."),
+    //: rust/crates/brulion-app-planning/src/actions.rs:223
+    QT_TRANSLATE_NOOP("brulion::planning::PlanningActions", "The task was changed in the meantime."),
+    //: rust/crates/brulion-app-planning/src/actions.rs:488
+    QT_TRANSLATE_NOOP("brulion::planning::PlanningActions", "The page changed in the meantime; nothing was undone."),
+    //: rust/crates/brulion-app-planning/src/actions.rs:770
+    QT_TRANSLATE_NOOP("brulion::planning::PlanningActions", "The reminder was changed in the meantime."),
+    //: rust/crates/brulion-app-planning/src/actions.rs:882
+    QT_TRANSLATE_NOOP("brulion::planning::PlanningActions", "No task in the notebook has the id %1"),
+    //: rust/crates/brulion-app-planning/src/tasks.rs:51
+    QT_TRANSLATE_NOOP("brulion::planning::TaskListModel", "Overdue"),
+    //: rust/crates/brulion-app-planning/src/tasks.rs:52
+    QT_TRANSLATE_NOOP("brulion::planning::TaskListModel", "Today"),
+    //: rust/crates/brulion-app-planning/src/tasks.rs:53
+    QT_TRANSLATE_NOOP("brulion::planning::TaskListModel", "Tomorrow"),
+    //: rust/crates/brulion-app-planning/src/tasks.rs:54
+    QT_TRANSLATE_NOOP("brulion::planning::TaskListModel", "This week"),
+    //: rust/crates/brulion-app-planning/src/tasks.rs:55
+    QT_TRANSLATE_NOOP("brulion::planning::TaskListModel", "Later"),
+    //: rust/crates/brulion-app-planning/src/tasks.rs:56
+    QT_TRANSLATE_NOOP("brulion::planning::TaskListModel", "No date"),
+    //: rust/crates/brulion-app-planning/src/tasks.rs:57
+    QT_TRANSLATE_NOOP("brulion::planning::TaskListModel", "Done"),
     //: rust/crates/brulion-mstodo/src/auth.rs:60
     QT_TRANSLATE_NOOP("MsTodoMessages", "Enter the Application (client) ID of your app registration."),
     //: rust/crates/brulion-mstodo/src/auth.rs:66
