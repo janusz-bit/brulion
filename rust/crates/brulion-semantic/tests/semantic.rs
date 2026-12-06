@@ -419,9 +419,10 @@ fn vector_index_many_changes_compact() {
     // searches exactly as an index built from it alone.
     let mut index = random_index(300, 16, 1);
     for round in 0..20u32 {
-        for i in (round as usize..300).step_by(7) {
+        let first = round as usize;
+        for i in (first..300).step_by(7) {
             let id = format!("notatka-{i}.md");
-            if (i + round as usize).is_multiple_of(3) {
+            if (i + first).is_multiple_of(3) {
                 index.remove(&id);
             } else {
                 index.set(
