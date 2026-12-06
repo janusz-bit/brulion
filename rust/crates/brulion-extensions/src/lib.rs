@@ -38,6 +38,7 @@ mod convert;
 pub mod engine;
 pub mod events;
 pub mod host;
+pub mod macros;
 pub mod pageextension;
 pub mod search;
 pub mod selftest;
