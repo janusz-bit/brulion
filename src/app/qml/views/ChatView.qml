@@ -124,6 +124,9 @@ FocusScope {
     /// The computer whose app runs this turn ("" this device's own): followed here — its question
     /// answered, Stop and what is written go there (Workspace.chats.computerChats).
     readonly property string remoteHere: root.busyHere ? root.turn.remoteHost : ""
+    /// What its agent waits for in the background after its turn ("" nothing, or while it works).
+    readonly property string backgroundHere: root.path !== "" && root.turn !== null && !root.turn.running
+                                             && !root.turn.queued ? root.turn.background : ""
     /// What the desktop app on the user's other computers runs (ChatComputerList's rows).
     readonly property list<var> computerRows: root.chats.computerChats(root.chats.computerSerial)
     /// A new thread the app on its project's computer starts (Workspace.chats.startThreadThere): the
@@ -2896,6 +2899,43 @@ FocusScope {
                                     }
                                 }
                                 Item { Layout.fillWidth: true }
+                            }
+
+                            // Its turn ended, its work in the background goes on: the agent
+                            // goes on by itself once it ends (ChatTurn.background).
+                            RowLayout {
+                                objectName: "chatBackground"
+                                Layout.fillWidth: true
+                                visible: root.backgroundHere !== ""
+                                spacing: Theme.space2
+                                Rectangle {
+                                    // (The whole width on a phone: its sentence is long.)
+                                    Layout.maximumWidth: 520
+                                    Layout.fillWidth: true
+                                    implicitHeight: backgroundRow.implicitHeight + 2 * Theme.space2
+                                    radius: Theme.radiusXl
+                                    color: Theme.bgElevated
+                                    border.color: Theme.borderSubtle
+                                    RowLayout {
+                                        id: backgroundRow
+                                        x: Theme.space3
+                                        y: Theme.space2
+                                        width: parent.width - 2 * Theme.space3
+                                        spacing: Theme.space2
+                                        BSpinner {
+                                            running: root.backgroundHere !== "" && root.visible
+                                            size: Theme.iconSizeSm
+                                            calm: true
+                                        }
+                                        BText {
+                                            objectName: "chatBackgroundText"
+                                            Layout.fillWidth: true
+                                            text: root.backgroundHere
+                                            variant: "muted"
+                                            wrapMode: Text.Wrap
+                                        }
+                                    }
+                                }
                             }
 
                             // A secret the agent asks for: a private card (chatsecrets.h).

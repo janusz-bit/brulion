@@ -53,6 +53,7 @@
 // terminals and words the failures for the user.
 
 #include <QByteArray>
+#include <QElapsedTimer>
 #include <QHash>
 #include <QJsonArray>
 #include <QJsonObject>
@@ -61,6 +62,7 @@
 #include <QObject>
 #include <QString>
 #include <QStringList>
+#include <QTimer>
 
 #include <functional>
 #include <optional>
@@ -262,6 +264,9 @@ struct ToolCall
     /// The files it works on: its `locations` and its diffs' paths (absolute, as the agent
     /// names them), each once.
     QStringList paths{};
+    /// It goes on in the background (its input's `run_in_background`, Claude Code's commands and
+    /// subagents): it ends after the turn, and the agent goes on by itself then (Client::ownTurnStarted).
+    bool background = false;
     friend bool operator==(const ToolCall &, const ToolCall &) = default;
 };
 
@@ -487,6 +492,14 @@ public:
     const TurnState *turn(const QString &key) const;
     /// What the last finished turn of `key` did (nullptr: none).
     const TurnState *lastTurn(const QString &key) const;
+    /// How much of the agent's work in `key` goes on in the background after its turn ended (its
+    /// tool calls with ToolCall::background, less each turn of its own since): 0 none, or while a
+    /// turn runs.
+    int background(const QString &key) const;
+    /// How long a turn of the agent's own (ownTurnStarted) runs without a word of it before it is
+    /// taken as ended (an agent that says nothing of its end); DefaultOwnTurnQuietMs.
+    void setOwnTurnQuietMs(int ms) { m_ownQuietMs = ms; }
+    static constexpr int DefaultOwnTurnQuietMs = 10 * 60 * 1000;
 
 Q_SIGNALS:
     /// The answer and the thoughts so far of `key`'s turn.
@@ -508,6 +521,13 @@ Q_SIGNALS:
     void authRequired(const QString &key, const QList<brulion::acp::AuthMethod> &methods, const QString &message);
     void finished(const QString &key, const QString &text, const QString &stopReason);
     void failed(const QString &key, const brulion::acp::Failure &failure);
+    /// The agent works in `key` with no prompt of the client's — Claude Code after its work in the
+    /// background ended: a turn of its own, running (progress, status, activityChanged come as
+    /// for any turn) until finished() — its result's `usage_update` with a cost, or
+    /// setOwnTurnQuietMs() without a word — or failed(); cancel() stops it.
+    void ownTurnStarted(const QString &key);
+    /// background() of `key` changed.
+    void backgroundChanged(const QString &key, int count);
     /// A notification of an extension method (a name starting with "_": `_brulion/checkpoint`, a
     /// computer relaying the protocol telling the app, acp/codehost.h): the conversation of its
     /// params' `sessionId` ("" none known), its method and params.
@@ -521,6 +541,8 @@ private:
         bool cancelled = false;
         bool prompting = false; // session/prompt sent
         bool fresh = false;     // its session was made for it: the first prompt goes
+        bool own = false;       // the agent's own (ownTurnStarted): no prompt answers it
+        qint64 heard = 0;       // … when its last update came (m_clock)
         TurnState state;
         /// The agent's questions waiting, the first one shown ({its request's id, the question}).
         QList<std::pair<QJsonValue, Permission>> questions;
@@ -537,6 +559,9 @@ private:
         SessionInfo info;
         QHash<QString, QJsonValue> wanted; // options set before the session came
         std::optional<TurnState> last;     // the last turn that finished
+        int background = 0; // background()
+        int carried = 0;     // … of earlier turns, still going on while a turn of the agent's own runs
+        qint64 quietUntil = 0; // a stopped turn's last words come until then (m_clock): no turn of its own
     };
 
     /// The session of `key`, made (with a serial of its own) when there is none.
@@ -554,6 +579,11 @@ private:
     void fail(const QString &key, const Failure &failure);
     void failAll(const Failure &failure);
     void endTurn(const QString &key);
+    /// Starts a turn of the agent's own in `key` (an update came with no turn running); false: none.
+    bool startOwnTurn(const QString &key);
+    void endOwnTurn(const QString &key);
+    void checkOwnTurns();
+    void setBackground(const QString &key, int count);
     void onRequest(const QJsonValue &id, const QString &method, const QJsonObject &params);
     void onNotification(const QString &method, const QJsonObject &params);
     QJsonObject sessionParams(const TurnInput &input) const;
@@ -576,6 +606,9 @@ private:
     QList<AuthMethod> m_authMethods;
     QHash<QString, Session> m_sessions; // by conversation
     quint64 m_serials = 0;              // the last Session::serial given
+    QElapsedTimer m_clock;              // Turn::heard, Session::quietUntil
+    QTimer *m_ownTimer = nullptr;       // looks at the turns of the agent's own: one said nothing too long
+    int m_ownQuietMs = DefaultOwnTurnQuietMs;
 };
 
 } // namespace brulion::acp

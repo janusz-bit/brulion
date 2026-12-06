@@ -12,7 +12,8 @@
 // loaded, a failed load followed by a new session; commands, usage, the plan, tool calls with
 // their output and terminals, messages by id; the agent's requests for files and terminals handed
 // on; pictures and embedded text falling back to links; open(), forget(), rename() — also while a
-// stopped turn's answer or an option is on its way —, close() and a new session under the same key.
+// stopped turn's answer or an option is on its way —, close() and a new session under the same key;
+// the agent's work in the background after its turn, and its turns of its own when that work ends.
 #include "acp/acp.h"
 
 #include <QJsonArray>
@@ -1136,6 +1137,138 @@ private Q_SLOTS:
         QVERIFY(s.apply({{u"sessionUpdate"_s, u"agent_message_chunk"_s},
                          {u"content"_s, QJsonObject{{u"type"_s, u"text"_s}, {u"text"_s, u"Dalej"_s}}}}));
         QCOMPARE(s.text, u"Mam.\n\nDalej"_s);
+    }
+
+    void ownTurn()
+    {
+        Agent agent;
+        Client client(agent.sender());
+        agent.client = &client;
+        QSignalSpy own(&client, &Client::ownTurnStarted);
+        QSignalSpy background(&client, &Client::backgroundChanged);
+        QSignalSpy progress(&client, &Client::progress);
+        QSignalSpy finished(&client, &Client::finished);
+        const QString key = u"Kod/Wątek budowy.md"_s;
+        client.prompt(key, input(u"Zbuduj"_s, u"Zbuduj"_s));
+        agent.initialize();
+        agent.reply(agent.last(u"session/new"_s), QJsonObject{{u"sessionId"_s, u"s"_s}});
+
+        // A turn that leaves two commands in the background (one said so in an update only), and
+        // a command of its own that does not.
+        const auto bash = [&agent](const QString &id, bool inBackground, const QString &kind) {
+            QJsonObject call{{u"sessionUpdate"_s, kind}, {u"toolCallId"_s, id}, {u"title"_s, u"Budowa „brulion”"_s}};
+            if (inBackground)
+                call.insert(u"rawInput"_s, QJsonObject{{u"command"_s, u"make"_s}, {u"run_in_background"_s, true}});
+            agent.update(u"s"_s, call);
+        };
+        bash(u"b1"_s, true, u"tool_call"_s);
+        bash(u"b2"_s, false, u"tool_call"_s);
+        bash(u"b2"_s, true, u"tool_call_update"_s);
+        bash(u"f1"_s, false, u"tool_call"_s);
+        QCOMPARE(client.turn(key)->tools.size(), 3);
+        QVERIFY(client.turn(key)->tools.at(0).background);
+        QVERIFY(client.turn(key)->tools.at(1).background);
+        QVERIFY(!client.turn(key)->tools.at(2).background);
+        QCOMPARE(client.background(key), 0); // (not while the turn runs)
+        agent.chunk(u"s"_s, u"Czekam na wyniki budowy i testów."_s);
+        agent.reply(agent.last(u"session/prompt"_s), QJsonObject{{u"stopReason"_s, u"end_turn"_s}});
+        QCOMPARE(finished.size(), 1);
+        QCOMPARE(client.background(key), 2);
+        QCOMPARE(background.last().at(1).toInt(), 2);
+        QVERIFY(own.isEmpty());
+
+        // A late word of the last turn's call, usage without a cost: no turn.
+        agent.update(u"s"_s, {{u"sessionUpdate"_s, u"tool_call_update"_s}, {u"toolCallId"_s, u"b1"_s},
+                              {u"status"_s, u"completed"_s}});
+        agent.update(u"s"_s, {{u"sessionUpdate"_s, u"usage_update"_s}, {u"used"_s, 1000}, {u"size"_s, 200000}});
+        QVERIFY(own.isEmpty());
+        QVERIFY(!client.running(key));
+
+        // A command ended: the agent goes on by itself — a turn of its own, one command still left.
+        agent.chunk(u"s"_s, u"Budowa przeszła. "_s);
+        QCOMPARE(own.size(), 1);
+        QCOMPARE(own.first().at(0).toString(), key);
+        QVERIFY(client.running(key));
+        QCOMPARE(client.background(key), 0);
+        QVERIFY(!client.prompt(key, input(u"x"_s, u"I jak?"_s))); // (one turn at a time)
+        agent.chunk(u"s"_s, u"Testy też."_s);
+        QCOMPARE(progress.last().at(1).toString(), u"Budowa przeszła. Testy też."_s);
+        // Usage meanwhile has no cost; its result's has.
+        agent.update(u"s"_s, {{u"sessionUpdate"_s, u"usage_update"_s}, {u"used"_s, 2000}, {u"size"_s, 200000}});
+        QVERIFY(client.running(key));
+        agent.update(u"s"_s, {{u"sessionUpdate"_s, u"usage_update"_s},
+                              {u"used"_s, 2100},
+                              {u"size"_s, 200000},
+                              {u"cost"_s, QJsonObject{{u"amount"_s, 0.12}, {u"currency"_s, u"USD"_s}}}});
+        QVERIFY(!client.running(key));
+        QCOMPARE(finished.size(), 2);
+        QCOMPARE(finished.last().at(1).toString(), u"Budowa przeszła. Testy też."_s);
+        QCOMPARE(client.background(key), 1);
+        QCOMPARE(client.session(key).usage.used, 2100);
+
+        // The user's next turn: what went on in the background is not known any more.
+        QVERIFY(client.prompt(key, input(u"x"_s, u"Dzięki"_s)));
+        QCOMPARE(client.background(key), 0);
+        agent.chunk(u"s"_s, u"Proszę."_s);
+        agent.reply(agent.last(u"session/prompt"_s), QJsonObject{{u"stopReason"_s, u"end_turn"_s}});
+        QCOMPARE(client.background(key), 0);
+        QCOMPARE(own.size(), 1);
+
+        // Stopped: session/cancel, ended at once, its last words not a turn.
+        agent.chunk(u"s"_s, u"Jeszcze coś."_s);
+        QCOMPARE(own.size(), 2);
+        const int cancels = agent.count(u"session/cancel"_s);
+        client.cancel(key);
+        QCOMPARE(agent.count(u"session/cancel"_s), cancels + 1);
+        QVERIFY(!client.running(key));
+        agent.chunk(u"s"_s, u" i jeszcze."_s);
+        QCOMPARE(own.size(), 2);
+        QCOMPARE(finished.size(), 3); // (a stopped turn says nothing more)
+    }
+
+    void ownTurnQuiet()
+    {
+        // An agent that never says its turn ended: it ends after a while without a word.
+        Agent agent;
+        Client client(agent.sender());
+        agent.client = &client;
+        client.setOwnTurnQuietMs(50);
+        QSignalSpy finished(&client, &Client::finished);
+        QSignalSpy own(&client, &Client::ownTurnStarted);
+        const QString key = u"k"_s;
+        client.prompt(key, input(u"p"_s, u"p"_s));
+        agent.initialize();
+        agent.reply(agent.last(u"session/new"_s), QJsonObject{{u"sessionId"_s, u"s"_s}});
+        agent.chunk(u"s"_s, u"Zaczynam."_s);
+        agent.reply(agent.last(u"session/prompt"_s), QJsonObject{{u"stopReason"_s, u"end_turn"_s}});
+        agent.update(u"s"_s, {{u"sessionUpdate"_s, u"tool_call"_s}, {u"toolCallId"_s, u"t9"_s},
+                              {u"title"_s, u"Read Dom.md"_s}, {u"kind"_s, u"read"_s}});
+        QCOMPARE(own.size(), 1);
+        QTRY_COMPARE(finished.size(), 2);
+        QCOMPARE(finished.last().at(1).toString(), QString()); // (tool calls only)
+        QCOMPARE(client.lastTurn(key)->tools.size(), 1);
+        QVERIFY(!client.running(key));
+
+        // Not for a session not made yet (session/load replays its history before it is), and a
+        // turn of its own fails when the agent goes away.
+        Agent second;
+        Client other(second.sender());
+        second.client = &other;
+        QSignalSpy otherOwn(&other, &Client::ownTurnStarted);
+        QSignalSpy otherFailed(&other, &Client::failed);
+        other.prompt(key, input(u"p"_s, u"p"_s));
+        second.initialize();
+        second.chunk(u"s2"_s, u"stara historia"_s); // (no session of that id yet)
+        second.reply(second.last(u"session/new"_s), QJsonObject{{u"sessionId"_s, u"s2"_s}});
+        second.chunk(u"s2"_s, u"Gotowe."_s);
+        second.reply(second.last(u"session/prompt"_s), QJsonObject{{u"stopReason"_s, u"end_turn"_s}});
+        QVERIFY(otherOwn.isEmpty());
+        second.chunk(u"s2"_s, u"Sam z siebie."_s);
+        QCOMPARE(otherOwn.size(), 1);
+        other.closed(u"zakończony"_s);
+        QCOMPARE(otherFailed.size(), 1);
+        QCOMPARE(otherFailed.first().at(1).value<Failure>().kind, Failure::Kind::Closed);
+        QVERIFY(!other.running(key));
     }
 };
 

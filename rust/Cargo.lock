@@ -175,6 +175,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "brulion-aireport"
+version = "0.36.8"
+dependencies = [
+ "brulion-ai",
+ "brulion-qt",
+ "brulion-qurl",
+ "brulion-util",
+ "proptest",
+ "regex",
+]
+
+[[package]]
 name = "brulion-app-content"
 version = "0.36.8"
 dependencies = [
@@ -322,6 +334,19 @@ dependencies = [
  "proptest",
  "regex",
  "sha2",
+]
+
+[[package]]
+name = "brulion-codeai"
+version = "0.36.8"
+dependencies = [
+ "brulion-ai",
+ "brulion-chat",
+ "brulion-qt",
+ "brulion-qtjson",
+ "brulion-util",
+ "proptest",
+ "regex",
 ]
 
 [[package]]
@@ -697,6 +722,35 @@ dependencies = [
 ]
 
 [[package]]
+name = "brulion-semantic"
+version = "0.36.8"
+dependencies = [
+ "brulion-ai",
+ "brulion-markdown",
+ "brulion-qtjson",
+ "brulion-qurl",
+ "brulion-text",
+ "brulion-util",
+ "proptest",
+ "regex",
+]
+
+[[package]]
+name = "brulion-speech"
+version = "0.36.8"
+dependencies = [
+ "brulion-ai",
+ "brulion-host",
+ "brulion-media",
+ "brulion-qt",
+ "brulion-qurl",
+ "brulion-util",
+ "jiff",
+ "proptest",
+ "regex",
+]
+
+[[package]]
 name = "brulion-spell"
 version = "0.36.8"
 dependencies = [
@@ -881,6 +935,17 @@ dependencies = [
  "proptest",
  "sha1",
  "sha2",
+]
+
+[[package]]
+name = "brulion-writing"
+version = "0.36.8"
+dependencies = [
+ "brulion-ai",
+ "brulion-qt",
+ "brulion-util",
+ "proptest",
+ "regex",
 ]
 
 [[package]]

@@ -1,0 +1,23 @@
+[package]
+name = "brulion-semantic"
+description = "Brulion's search by meaning (src/core/semantic): notes cut into chunks, the calibration of embedding vectors, the vector index kept on the device, fusion with full-text hits, the embedding models, and the runner's interface"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+brulion-ai.workspace = true
+brulion-markdown.workspace = true
+brulion-qtjson.workspace = true
+brulion-text.workspace = true
+brulion-util.workspace = true
+regex.workspace = true
+
+[dev-dependencies]
+brulion-qurl.workspace = true
+proptest.workspace = true
+
+[lints]
+workspace = true
