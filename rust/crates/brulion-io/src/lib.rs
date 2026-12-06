@@ -10,10 +10,29 @@
 //! | [`tar`] | `tar.h` | [`read_tar`], [`read_tar_file`], [`is_tar`] |
 //! | [`csv`] | `csv.h` | [`parse_csv`], [`csv_field`], [`csv_row`], [`csv_safe_text`] |
 //! | [`tablecsv`] | `tablecsv.h` | one Markdown table as CSV and back: [`table_to_csv`], [`table_from_csv`], [`detect_csv_separator`] |
+//! | [`tablecells`] | `tablecells.h` | a rectangle of table cells copied as TSV or Markdown, pasted, cleared |
 //! | [`ical`] | `ical.h` | iCalendar: [`ical::parse`], TEXT escaping and folding, DATE/DATE-TIME values and zones ([`ical::to_wall_clock`]), durations, the RRULE subset ([`ical::parse_rrule`], [`ical::format_rrule`]), [`ical::Writer`] |
 //! | [`links`] | `links_p.h` | [`links::replace_links`] (the links `parse_note` reports, spliced byte for byte), [`links::wiki_link`], [`links::markdown_link`], [`links::encode_link_path`], [`links::percent_decode`], [`links::relative_path`] |
 //! | [`logseq`] | `logseq_p.h` | Logseq syntax: [`logseq::logseq_blocks_to_brulion`], [`logseq::JournalTitleFormat`], page properties, namespace file names, [`logseq::uuid_from_seed`], [`logseq::logseq_timestamp`] |
-//! | [`tablecells`] | `tablecells.h` | a rectangle of table cells copied as TSV or Markdown, pasted, cleared |
+//! | [`htmldom`] | `htmldom.h` | the own HTML parser: [`htmldom::Document`], [`htmldom::decode_character_references`] |
+//! | [`htmlutil`] | `htmlutil_p.h` | [`htmlutil::remove_elements`], [`htmlutil::limit_nesting`], [`htmlutil::html_attribute`], [`htmlutil::decode_html_entities`], [`htmlutil::escape_text_formulas`], [`htmlutil::code_fence_for`] |
+//! | [`htmlmath`] | `htmlmath_p.h` | the formulas of web pages (KaTeX, MathJax, Wikipedia, MathML → TeX): [`htmlmath::extract_math`], [`htmlmath::mathml_to_tex`] |
+//! | [`htmlmarkdown`] | `htmlmarkdown.h` | HTML → Markdown: [`htmlmarkdown::html_to_markdown`], [`htmlmarkdown::html_to_plain_text`], [`htmlmarkdown::escape_markdown_text`] |
+//! | [`importer`] | `importer.h`, `importer.cpp` | the importers' interface ([`importer::Importer`], [`importer::Registry`]), what an import takes and produces, [`importer::prepare_import_files`], [`importer::run_import`] (the path rules), [`importer::append_imported`] |
+//! | [`importutil`] | `importutil_p.h` | what the importers share: [`importutil::ImportContext`], [`importutil::PathClaims`], [`importutil::SourceTree`], [`importutil::import_tree`], names, tags, titles, data URIs |
+//! | [`csvimport`] | `csvimport.h` | the types of the CSV import ([`csvimport::CsvImportOptions`], the analysis); its functions are part B's |
+//! | [`exporter`] | `exporter.h`, `exporter.cpp` | the exporters' interface ([`exporter::Exporter`], [`exporter::ExporterRegistry`]), [`exporter::ExportInput`], [`exporter::clean_export_input`], [`exporter::prepare_export_input`], [`exporter::run_export`] |
+//! | [`exportutil`] | `exportutil_p.h` | MIME types, picture file names, Logseq UUIDs, Obsidian's date formats, block texts and sections |
+//!
+//! # What is not yet in part A
+//!
+//! The rest of the frameworks (the next session's work): `exportutil`'s `ExportVault` and
+//! `ordered_notes` (the vault parsed and indexed for the exporters; the pictures of drawings and
+//! canvases), `rendercommon`, `htmlrender` (Markdown → HTML for exports), `pandocrender`,
+//! `exporter`'s `web_picture_targets` and `html_site_files` and the inline values
+//! `prepare_export_input` puts in the documents, `clipboardhtml`, and the tests of `tst_io_html`
+//! (the clipboard's functions), `tst_io_pandoc`, `tst_io_export` and `tst_io_import` that exercise
+//! them.
 //!
 //! # What parts B and C add
 //!
@@ -43,11 +62,29 @@
 //!   `QDateTime` through `localtime`, which gives the same fields except in a time-zone gap).
 //! * `ZipReadOptions::on_staged_piece` is an `Rc<dyn Fn(i64)>` (the core is single-threaded).
 //! * A lone UTF-16 surrogate cannot occur in a Rust string (the facade folds it to U+FFFD).
+//! * Case-insensitive searches of tag names in the HTML passes (`</script`, `<img`, the math
+//!   tags) are ASCII-insensitive (Qt's folding also matches `ſ` for `s`).
+//! * The Windows time zone ids of iCalendar files go through a table written by hand
+//!   ([`brulion_qt::windows_id_to_default_iana_id`]), the zones through `jiff`'s database.
+//! * The importers' registry and the exporters' are values ([`importer::Registry`],
+//!   [`exporter::ExporterRegistry`]) part B and part C fill, not process-wide singletons; the
+//!   interfaces' text getters return `&str` / `String`.
+//! * [`importer::ImportOptions::config`] is the notebook's full `VaultConfig` (the C++ has one
+//!   type); [`importer::ImportOptions::time_zone`] defaults to the system's zone.
+//! * `tst_io_html` is ported but for `escapedTextShowsAsWritten` and the dollar count of
+//!   `randomTextShowsItsDollars` (they read the result with `QTextDocument` and the renderers), the
+//!   clipboard functions (they need the HTML renderer) and the exact random documents of
+//!   `generatedDocumentsConvert` (an own generator replaces `QRandomGenerator`); `tst_io_logseq`'s
+//!   importer functions and `tst_io_import`'s importer ones are part B's; `tst_io_robust`'s importer
+//!   and exporter rows are B's and C's. The ZIP tests keep the C++'s sizes (a 24 MB film, a 50 MB
+//!   zip bomb); the dev profile optimises `miniz_oxide` for them.
 
 #![forbid(unsafe_code)]
 
 pub mod csv;
 pub mod csvimport;
+pub mod exporter;
+pub mod exportutil;
 pub mod files;
 pub mod htmldom;
 pub mod htmlmarkdown;
