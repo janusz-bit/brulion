@@ -18,6 +18,7 @@ brulion-util.workspace = true
 sha1.workspace = true
 
 [dev-dependencies]
+jiff.workspace = true
 proptest.workspace = true
 
 [lints]
