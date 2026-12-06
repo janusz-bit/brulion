@@ -141,6 +141,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "brulion-ai"
+version = "0.36.8"
+dependencies = [
+ "brulion-host",
+ "brulion-markdown",
+ "brulion-qt",
+ "brulion-qtjson",
+ "brulion-qurl",
+ "brulion-util",
+ "proptest",
+ "regex",
+]
+
+[[package]]
 name = "brulion-app-editor"
 version = "0.36.8"
 dependencies = [

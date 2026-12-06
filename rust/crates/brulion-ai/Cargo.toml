@@ -1,0 +1,23 @@
+[package]
+name = "brulion-ai"
+description = "Brulion's AI (src/core/ai): the requests to Anthropic's and OpenAI-compatible APIs and their answers, streaming, the models on the device (catalogue, chat formats, tool grammars, files, the user's own GGUF models) and the runner's interface"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+brulion-host.workspace = true
+brulion-markdown.workspace = true
+brulion-qt.workspace = true
+brulion-qtjson.workspace = true
+brulion-qurl.workspace = true
+brulion-util.workspace = true
+regex.workspace = true
+
+[dev-dependencies]
+proptest.workspace = true
+
+[lints]
+workspace = true
