@@ -59,10 +59,6 @@ pub fn section_label(key: &str) -> String {
     }
 }
 
-fn section_key(rank: usize) -> &'static str {
-    SECTION_KEYS.get(rank).copied().unwrap_or("noDate")
-}
-
 /// Like the query engine: highest, high, medium, none, low, lowest.
 fn priority_rank(p: Priority) -> i32 {
     match p {
@@ -391,10 +387,10 @@ pub enum TaskListEvent {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum SortMode {
-    ByDue,
-    ByPriority,
-    ByCreated,
-    ByPage,
+    Due,
+    Priority,
+    Created,
+    Page,
 }
 
 struct Item {
@@ -550,7 +546,7 @@ impl TaskListModel {
             follower: IndexFollower::default(),
             title_keys: HashMap::new(),
             title_rank: HashMap::new(),
-            sort_mode: SortMode::ByDue,
+            sort_mode: SortMode::Due,
             items: Vec::new(),
             nest_subtasks: true,
             layout: Vec::new(),
@@ -1873,10 +1869,9 @@ impl TaskListModel {
             }
         }
         for title in &titles {
-            if !self.title_keys.contains_key(title) {
-                self.title_keys
-                    .insert(title.clone(), brulion_text::name_sort_key(title));
-            }
+            self.title_keys
+                .entry(title.clone())
+                .or_insert_with(|| brulion_text::name_sort_key(title));
         }
         let keys = &self.title_keys;
         titles.sort_by(|a, b| brulion_text::compare_name_keys(&keys[a], a, &keys[b], b));
@@ -1902,10 +1897,10 @@ impl TaskListModel {
     fn rebuild_with(&mut self, index: Option<&VaultIndex>, today: Date) {
         let ws = self.week_start_with(index);
         self.sort_mode = match self.sort.as_str() {
-            "priority" => SortMode::ByPriority,
-            "created" => SortMode::ByCreated,
-            "page" => SortMode::ByPage,
-            _ => SortMode::ByDue,
+            "priority" => SortMode::Priority,
+            "created" => SortMode::Created,
+            "page" => SortMode::Page,
+            _ => SortMode::Due,
         };
         let query: Option<Query> =
             index.and_then(|i| parse_query(&self.query_text_with(Some(i))).ok());
@@ -2391,13 +2386,13 @@ fn item_less(mode: SortMode, a: &Item, b: &Item) -> bool {
     if done && a.finished != b.finished {
         return a.finished > b.finished;
     }
-    if !done && mode == SortMode::ByPriority && a.priority != b.priority {
+    if !done && mode == SortMode::Priority && a.priority != b.priority {
         return a.priority < b.priority;
     }
-    if !done && mode == SortMode::ByCreated && ta.created != tb.created {
+    if !done && mode == SortMode::Created && ta.created != tb.created {
         return ta.created > tb.created;
     }
-    if done || mode != SortMode::ByPage {
+    if done || mode != SortMode::Page {
         let c = compare_optional_specs(a.date.as_ref(), b.date.as_ref());
         if c != std::cmp::Ordering::Equal {
             return c.is_lt();
