@@ -651,7 +651,7 @@ fn what_a_terminal_is_shown() {
         for c in for_terminal(&text).chars() {
             let u = c as u32;
             assert!(
-                c == '\n' || c == '\t' || c == '\r' || (u >= 0x20 && (u < 0x7f || u >= 0xa0)),
+                c == '\n' || c == '\t' || c == '\r' || (u >= 0x20 && !(0x7f..0xa0).contains(&u)),
                 "{u:x}"
             );
         }

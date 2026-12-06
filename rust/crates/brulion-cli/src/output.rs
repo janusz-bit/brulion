@@ -219,7 +219,7 @@ pub fn for_terminal(text: &str) -> String {
             '\n' | '\t' => false,
             // (alone it writes over the line)
             '\r' => chars.get(i + 1) != Some(&'\n'),
-            _ => (c as u32) < 0x20 || ((c as u32) >= 0x7f && (c as u32) < 0xa0),
+            _ => (c as u32) < 0x20 || (0x7f..0xa0).contains(&(c as u32)),
         }
     };
     if !(0..chars.len()).any(unsafe_at) {
