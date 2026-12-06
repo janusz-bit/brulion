@@ -14,6 +14,9 @@ use brulion_io::{
 use common::*;
 use jiff::civil::datetime;
 
+/// The largest piece, the total and the callback that counts a piece.
+type PieceCounters = (Rc<Cell<i64>>, Rc<Cell<i64>>, Rc<dyn Fn(i64)>);
+
 fn entry(path: &str, data: &[u8]) -> FileEntry {
     FileEntry::new(path, data)
 }
@@ -506,7 +509,7 @@ fn tar_read_members() {
     assert_eq!(entry_data(&read, &long), b"long body");
 }
 
-fn piece_counters() -> (Rc<Cell<i64>>, Rc<Cell<i64>>, Rc<dyn Fn(i64)>) {
+fn piece_counters() -> PieceCounters {
     let largest = Rc::new(Cell::new(0i64));
     let total = Rc::new(Cell::new(0i64));
     let (l, t) = (Rc::clone(&largest), Rc::clone(&total));
@@ -640,7 +643,7 @@ fn tar_file_boundaries() {
     let three = tar_archive(&[
         member("1.md", &vec![b'1'; 600], b'0', ""),
         member("2.md", &vec![b'2'; 400], b'0', ""),
-        member("3.md", &vec![b'3'; 10], b'0', ""),
+        member("3.md", &[b'3'; 10], b'0', ""),
     ]);
     let file = saved(&work, "trzy.tar", &three);
     let mut limits = ZipReadOptions {
@@ -665,7 +668,7 @@ fn tar_file_boundaries() {
         &work,
         "filmy.tar",
         &tar_archive(&[
-            member("równo.mp4", &vec![b'r'; 100], b'0', ""),
+            member("równo.mp4", &[b'r'; 100], b'0', ""),
             member("film.mp4", &film, b'0', ""),
         ]),
     );
