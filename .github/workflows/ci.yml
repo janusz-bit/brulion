@@ -20,13 +20,21 @@
 #              scales with input size, and the index's memory; no absolute timings, so shared
 #              runners are fine — docs/PERFORMANCE.md). A failure warns, it never fails the run;
 #              nor does a slow runner cancel it (a time budget and step timeouts well inside the
-#              job's). Not run for a release (release.yml: skip-perf-smoke), which never waits
-#              for it.
+#              job's). Not run for a release (input `release`), which never waits for it.
 #  * clock   — non-blocking (for now): the whole ctest suite again under a clock moved +3 days and
 #              +40 days (libfaketime; monotonic time untouched, so timers keep their pace) — tests
 #              that read today's date and hold a fixed one (the time bombs that kept v0.36.0 and
 #              v0.36.1 from publishing) fail here, in main's run, not first in a release. Not run
-#              for a release (release.yml: skip-perf-smoke), which never waits for it.
+#              for a release (input `release`), which never waits for it.
+# A release (release.yml, input `release`) runs the lean set: the full ctest once on Linux (linux,
+# with the sanitizers) — Windows (windows.yml) runs it there —, and Nix builds the package and the
+# cheap checks without the suite (checks.<system>.tests: the same nixpkgs and suite as the
+# `nix develop` ctest a release is made after, docs/RELEASE.md) and without the VM test; lint,
+# atrament-rs (no binary links it), clock and perf stay in main's and by-hand runs.
+# The compiler caches (ccache) are saved by main's runs (a release runs on main: release.yml) and by
+# a run whose restore found none: a branch's or a tag's run restores main's and saves nothing, so
+# its caches never push main's out of the Actions cache's 10 GB (until v0.38.2 every release's tag
+# filled it, and every release built cold).
 # Android (android.yml) and the browser build (wasm.yml) have their own workflows.
 name: CI
 
@@ -35,11 +43,19 @@ on:
   # Under workflow_call the event is the caller's (release.yml: the push of a tag, or by hand).
   push:
     branches: [main]
+  # By hand, `-f release=true` runs a release's lean set (to try it without a release).
   workflow_dispatch:
+    inputs:
+      release:
+        description: A release's lean set (as release.yml runs it)
+        type: boolean
+        default: false
   workflow_call:
     inputs:
-      skip-perf-smoke:
-        description: Leave out the non-blocking performance smoke (a release does not wait for it)
+      release:
+        description: >-
+          A release's lean set: the full ctest once (Linux, sanitizers), Nix without its ctest and
+          VM test; no lint, atrament-rs, clock or performance smoke
         type: boolean
         default: false
 
@@ -49,9 +65,11 @@ permissions:
 # As in android.yml: github.workflow is the caller's name ("Release") under workflow_call, so a
 # run by hand never cancels the tests of a release. The event is part of the group: a push
 # without "[ci]" (its jobs skipped) must not cancel a run started by hand moments before.
+# A release (on main since release.yml hands the tag over) has a group of its own: the next
+# release, moments later, must not cancel its tests.
 concurrency:
-  group: ci-${{ github.workflow }}-${{ github.ref }}-${{ github.event_name }}
-  cancel-in-progress: ${{ github.ref_type == 'branch' }}
+  group: ci-${{ github.workflow }}-${{ github.ref }}-${{ github.event_name }}${{ github.workflow == 'Release' && format('-{0}', github.run_id) || '' }}
+  cancel-in-progress: ${{ github.ref_type == 'branch' && github.workflow != 'Release' }}
 
 env:
   QT_VERSION: 6.12.0
@@ -83,11 +101,19 @@ jobs:
       # checks.x86_64-linux.web-vm is a NixOS VM test and needs KVM, which not every runner
       # has (e.g. some private-repository runners): without /dev/kvm every other check is
       # built and the VM test is skipped with a warning.
+      # A release: every check evaluates, and the package, brulion-cli, the NixOS module and the
+      # .nix files' format build — not checks.<system>.tests (the whole app compiled again with
+      # every test, then the suite: 50 of the job's 110 min on 2026-12-05) nor the VM test.
       - name: nix flake check
         env:
           SYSTEM: ${{ matrix.system }}
+          RELEASE: ${{ inputs.release == true }}
         run: |
-          if [ -e /dev/kvm ] || [ "$SYSTEM" != x86_64-linux ]; then
+          if [ "$RELEASE" = true ]; then
+            nix flake check -L --no-build
+            nix build -L --no-link ".#checks.$SYSTEM.brulion" ".#checks.$SYSTEM.brulion-cli" \
+              ".#checks.$SYSTEM.nixos-module" ".#checks.$SYSTEM.nixfmt"
+          elif [ -e /dev/kvm ] || [ "$SYSTEM" != x86_64-linux ]; then
             nix flake check -L
           else
             echo "::warning title=web-vm skipped::no /dev/kvm on this runner: the NixOS VM test checks.$SYSTEM.web-vm was not run"
@@ -158,6 +184,7 @@ jobs:
       # The newest cache of an earlier run (a tag's run sees main's caches); saved again right
       # after the build, so a failing test does not lose it.
       - name: Restore the compiler cache
+        id: restore
         uses: actions/cache/restore@v6
         with:
           path: .ccache
@@ -189,8 +216,11 @@ jobs:
           cmake --build build --parallel
           ccache -s
 
+      # On main, or when nothing was restored (the header: main's caches stay).
       - name: Save the compiler cache
-        if: ${{ !cancelled() && steps.build.outcome != 'skipped' }}
+        if: >-
+          ${{ !cancelled() && steps.build.outcome != 'skipped' &&
+          (github.ref == 'refs/heads/main' || steps.restore.outputs.cache-matched-key == '') }}
         uses: actions/cache/save@v6
         with:
           path: .ccache
@@ -229,6 +259,7 @@ jobs:
 
       # qmllint over the app's QML modules; advisory (warnings show up as annotations).
       - name: QML lint
+        if: ${{ inputs.release != true }}
         continue-on-error: true
         run: |
           if cmake --build build --target help | grep -q '^all_qmllint'; then
@@ -239,7 +270,9 @@ jobs:
 
   lint:
     name: Lint (actionlint, shellcheck, clang-format)
-    if: github.event_name != 'push' || github.ref_type == 'tag' || contains(join(github.event.commits.*.message, ' '), '[ci]')
+    if: >-
+      inputs.release != true && (github.event_name != 'push' || github.ref_type == 'tag' ||
+      contains(join(github.event.commits.*.message, ' '), '[ci]'))
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -353,7 +386,9 @@ jobs:
   # methods' checks are the scripts in rust/crates/atrament-winit (docs/ATRAMENT-RS-TESTS.md).
   atrament-rs:
     name: atrament-rs (rustfmt, clippy, cargo-deny, tests)
-    if: github.event_name != 'push' || github.ref_type == 'tag' || contains(join(github.event.commits.*.message, ' '), '[ci]')
+    if: >-
+      inputs.release != true && (github.event_name != 'push' || github.ref_type == 'tag' ||
+      contains(join(github.event.commits.*.message, ' '), '[ci]'))
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     defaults:
@@ -377,7 +412,10 @@ jobs:
         working-directory: .
         run: scripts/rust-setup.sh
 
-      - uses: actions/cache@v6
+      # 1.9 GB: saved as the compiler caches are (the header), and only for a new key.
+      - name: Restore Cargo's cache
+        id: restore
+        uses: actions/cache/restore@v6
         with:
           path: |
             ~/.cargo/registry
@@ -397,6 +435,18 @@ jobs:
       - name: Tests
         run: cargo test --workspace --locked
 
+      - name: Save Cargo's cache
+        if: >-
+          ${{ !cancelled() && steps.restore.outputs.cache-hit != 'true' &&
+          (github.ref == 'refs/heads/main' || steps.restore.outputs.cache-matched-key == '') }}
+        uses: actions/cache/save@v6
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            rust/atrament/target
+          key: atrament-rs-linux-${{ hashFiles('rust/atrament/Cargo.lock', 'rust/rust-toolchain.toml') }}
+
       - name: RustSec's advisories (cargo-deny)
         continue-on-error: true
         run: |
@@ -410,7 +460,7 @@ jobs:
     name: Tests on a moved clock (+3 d, +40 d; non-blocking)
     # The same `if` as perf: not for a release, which never waits for it.
     if: >-
-      inputs.skip-perf-smoke != true && (github.event_name != 'push' || github.ref_type == 'tag' ||
+      inputs.release != true && (github.event_name != 'push' || github.ref_type == 'tag' ||
       contains(join(github.event.commits.*.message, ' '), '[ci]'))
     runs-on: ubuntu-24.04
     # Beside the sanitizers' job, never longer than it (200 min): no sanitizers, -O1 (a third of
@@ -462,6 +512,7 @@ jobs:
           make -C "$RUNNER_TEMP/libfaketime/src" -j"$(nproc)" FAKETIME_COMPILE_CFLAGS=-Wno-error > /dev/null
 
       - name: Restore the compiler cache
+        id: restore
         uses: actions/cache/restore@v6
         with:
           path: .ccache
@@ -482,8 +533,11 @@ jobs:
         timeout-minutes: 120
         run: cmake --build build --parallel
 
+      # On main, or when nothing was restored (the header: main's caches stay).
       - name: Save the compiler cache
-        if: ${{ !cancelled() && steps.build.outcome != 'skipped' }}
+        if: >-
+          ${{ !cancelled() && steps.build.outcome != 'skipped' &&
+          (github.ref == 'refs/heads/main' || steps.restore.outputs.cache-matched-key == '') }}
         uses: actions/cache/save@v6
         with:
           path: .ccache
@@ -541,7 +595,7 @@ jobs:
     name: Performance smoke (scaling + memory, non-blocking)
     # (`!= true`: a missing input is null, and GitHub's loose comparison has null == false.)
     if: >-
-      inputs.skip-perf-smoke != true && (github.event_name != 'push' || github.ref_type == 'tag' ||
+      inputs.release != true && (github.event_name != 'push' || github.ref_type == 'tag' ||
       contains(join(github.event.commits.*.message, ' '), '[ci]'))
     runs-on: ubuntu-24.04
     # A job that reaches its timeout ends "cancelled", and so does the whole run (and, through

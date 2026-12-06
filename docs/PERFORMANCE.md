@@ -5052,7 +5052,7 @@ running one finishes; what is left is listed and its rows are `MISSING`, a warni
 succeeds when nothing that was measured failed), the steps have timeouts of their own (Qt 15,
 build 20, the check 40 min) and the job's limit (80 min) is above their sum. On 2026-11-19 the
 same code took 18.7 min on one runner and 25.5 min on another, every benchmark about 1.4× slower:
-the old budget of 25 min left one out. `release.yml` calls `ci.yml` with `skip-perf-smoke: true`: a release never
+the old budget of 25 min left one out. `release.yml` calls `ci.yml` with `release: true`, which leaves the smoke out: a release never
 waits for the smoke, which runs in CI by hand and with `[ci]`.
 
 Why it can run on shared runners without flaking: on the laptop's 4 E-cores, 16 runs of

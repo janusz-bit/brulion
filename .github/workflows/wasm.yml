@@ -50,8 +50,8 @@ permissions:
   contents: read
 
 concurrency:
-  group: wasm-${{ github.workflow }}-${{ github.ref }}-${{ github.event_name }}
-  cancel-in-progress: ${{ github.ref_type == 'branch' }}
+  group: wasm-${{ github.workflow }}-${{ github.ref }}-${{ github.event_name }}${{ github.workflow == 'Release' && format('-{0}', github.run_id) || '' }}
+  cancel-in-progress: ${{ github.ref_type == 'branch' && github.workflow != 'Release' }}
 
 env:
   # Keep in sync with scripts/wasm-build.sh (Qt 6.12 requires exactly Emscripten 5.0.5).

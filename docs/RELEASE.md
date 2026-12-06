@@ -12,20 +12,61 @@ Tests in GitHub Actions do not start on their own at every push. They run:
   `git commit -m "Fix the export [ci]"`) — then `ci.yml` starts, and `android.yml`,
   `appimage.yml`, `windows.yml` and `wasm.yml` when the push changes their paths; a push without
   the marker shows up in Actions as a run with skipped jobs;
-* **always on a release** — `release.yml` runs `ci.yml` and every build with its tests, and
-  publishes the release only when everything passes.
+* **always on a release** — `release.yml` runs `ci.yml`'s lean set and every build, and
+  publishes the release only when everything passes (below, "What a release tests").
+
+### What a release tests
+
+A release is made after the whole `ctest` passed locally in `nix develop` (the same nixpkgs and
+suite as `checks.<system>.tests`), so CI does not run the same suite again in the Nix sandbox. A
+release (`ci.yml` with `release: true`) runs:
+
+* the whole `ctest` **once on Linux** — the **linux** job, with AddressSanitizer + UBSan, which
+  find what a local build does not — and once on **Windows** (`windows.yml`, with the packages'
+  checks);
+* **nix** on x86_64 and aarch64 without the suite and the VM test: `nix flake check --no-build`
+  (every check evaluates) and the builds of `checks.<system>.brulion`, `brulion-cli`,
+  `nixos-module` and `nixfmt` — the package's sources (`package.nix`'s source set) and its
+  dependencies still build;
+* the builds and their own checks: the AppImages start packed, the APK's Kotlin tests and lint,
+  the site's smoke test and the browser tests.
+
+Left to main's `[ci]` runs and the runs by hand: `checks.<system>.tests` (the suite in the Nix
+sandbox, x86_64 and aarch64), `web-vm`, **lint** (its Rust checks are also `ctest`'s `rust_*`
+entries), **atrament-rs** (no binary links it), `qmllint`, **clock** and **perf**. Up to v0.38.2 a
+release ran the whole suite four times (Nix x86_64 and aarch64, sanitizers, Windows); its Nix job
+alone took 104–167 minutes.
+
+### Caches: why a release runs on main
+
+The Actions cache holds 10 GB per repository, and a run sees only the caches of its own ref and of
+`main`. A run of a tag saved its compiler caches under the tag, where no later run sees them, and
+pushed `main`'s out: on 2026-12-06 all 10.8 GB of caches belonged to the tags v0.38.1 and v0.38.2,
+none to `main`, and every release built cold (the sanitizers' build over 150 minutes, Windows' over
+120: v0.37.0 took three attempts and 6 hours, v0.38.1 three and 5¼ hours). So:
+
+* the push of a tag `vX.Y.Z` only hands the release over: `release.yml`'s job **handoff** starts
+  `release.yml` by hand on `main` (`gh workflow run release.yml --ref main -f tag=vX.Y.Z`) when the
+  tag is `main`'s head — as `scripts/release.sh --push` leaves it —, else on the tag. On `main`,
+  every build restores `main`'s caches and saves its own there, warm for the next release and for
+  every branch's run;
+* the compiler caches (`ccache-*` in `ci.yml`, `windows.yml`, `appimage.yml`, and atrament-rs'
+  Cargo cache) are saved by `main`'s runs and by a run whose restore found none; a branch's or a
+  tag's run restores `main`'s and saves nothing;
+* the workflows a release calls have concurrency groups of their own per release (`github.run_id`
+  in the group), so two releases on `main` never cancel each other.
 
 ## Workflows
 
 | File | When | What it does |
 |---|---|---|
-| `.github/workflows/ci.yml` | by hand, a push to `main` with the `[ci]` marker, from `release.yml` | **nix** (x86_64 and aarch64): `nix flake check` (with the whole `ctest` in the Nix sandbox: `checks.<system>.tests`) + `nix build .#brulion` (the package without tests — `doCheck = false`; the VM test `web-vm` needs KVM — a runner without `/dev/kvm` builds the other checks and skips it with a warning); **linux**: CMake + Qt 6.11.2 from aqt (`jurplel/install-qt-action`), `-DBRULION_WERROR=ON`, AddressSanitizer + UBSan at `-O1` (assertions on), ccache between runs (`actions/cache`, saved right after the build), `ctest` (GUI tests alongside the others, the longest start first — `tests/ctest-costs.txt`; test times as the artifact `ctest-junit-linux-asan`), `qmllint` (warnings only); **lint**: actionlint, shellcheck of `scripts/*.sh` and `tests/scripts/*.sh`, clang-format of the changed lines; **perf** (non-blocking): `scripts/perf-check.sh -s` on the benchmark suites in Release — how the time scales with the data size and the index's memory, no absolute times; a regression gives a warning and a summary, the results as the artifact `perf-smoke` (docs/PERFORMANCE.md); the benchmarks have a time limit (`bench.sh -T 1500`, the steps their own timeouts, the job 80 min), so a slow runner does not cancel the run; `release.yml` skips it (`skip-perf-smoke: true`) — a release does not wait for it |
+| `.github/workflows/ci.yml` | by hand, a push to `main` with the `[ci]` marker, from `release.yml` (`release: true`: the lean set of "What a release tests") | **nix** (x86_64 and aarch64): `nix flake check` (with the whole `ctest` in the Nix sandbox: `checks.<system>.tests`) + `nix build .#brulion` (the package without tests — `doCheck = false`; the VM test `web-vm` needs KVM — a runner without `/dev/kvm` builds the other checks and skips it with a warning); **linux**: CMake + Qt 6.11.2 from aqt (`jurplel/install-qt-action`), `-DBRULION_WERROR=ON`, AddressSanitizer + UBSan at `-O1` (assertions on), ccache between runs (`actions/cache`, saved right after the build, by `main`'s runs and cold ones: "Caches: why a release runs on main"), `ctest` (GUI tests alongside the others, the longest start first — `tests/ctest-costs.txt`; test times as the artifact `ctest-junit-linux-asan`), `qmllint` (warnings only); **lint**: actionlint, shellcheck of `scripts/*.sh` and `tests/scripts/*.sh`, clang-format of the changed lines; **perf** (non-blocking): `scripts/perf-check.sh -s` on the benchmark suites in Release — how the time scales with the data size and the index's memory, no absolute times; a regression gives a warning and a summary, the results as the artifact `perf-smoke` (docs/PERFORMANCE.md); the benchmarks have a time limit (`bench.sh -T 1500`, the steps their own timeouts, the job 80 min), so a slow runner does not cancel the run; `release.yml` skips it (`release: true`, with lint, atrament-rs and clock) — a release does not wait for it |
 | `.github/workflows/android.yml` | by hand, a push to `main` with the `[ci]` marker (changes in `src/`, `android/`…), from `release.yml` | `scripts/android-build.sh`: a signed arm64 APK + Kotlin tests + Android lint → the artifact `brulion-android-apk`; with the input `play` the app for Google Play instead (`BRULION_ANDROID_PLAY=1`: its APK and AAB, signed with the upload key of the `PLAY_UPLOAD_KEYSTORE_*` secrets, else the release key) → the artifact `brulion-android-play` (docs/GOOGLE_PLAY.md) |
 | `.github/workflows/wasm.yml` | by hand, a push to `main` with the `[ci]` marker (changes in `src/`, `wasm/`…), from `release.yml` | `scripts/wasm-build.sh --setup`, a smoke test in Chrome (`scripts/wasm-smoke.mjs`: start, notes that persist, the index without input, an offline start; the single HTML file from `file://`) → the artifacts `brulion-web` (the site) and `brulion-web-html` (a single file, docs/WEB.md "Single HTML file"); **browsers**: Playwright tests in Chromium and Firefox (`scripts/web-test.sh`, `tests/web`: pictures from the internet — CORS, mixed content, no preflight, export with copies —, stylus pressure and eraser, address parameters, the single HTML file from disk; the report and the traces of failed tests → the artifact `web-browser-tests`, docs/WEB.md "Browser tests"); **keyboard-android** (not for releases: `skip-emulator`): the on-screen keyboard in browsers on an Android emulator. Deploys nothing (GitHub Pages get the published release's zip through `fdroid.yml`) — a release that calls `wasm.yml` also waits for `browsers` |
 | `.github/workflows/fdroid.yml` | by hand (from `main` or a `v*` tag), from `release.yml`, a push to `main` changing the site's sources (`packaging/fdroid-repo/`, `scripts/fdroid-repo.sh`, `scripts/markdown-page.py`, `docs/PRIVACY.md`, `fastlane/metadata/android/`, `assets/logo.svg`; not a "Release v…" commit) | Brulion's own F-Droid repository on GitHub Pages: `scripts/fdroid-repo.sh` (fdroidserver 2.4.5 from PyPI) with the APKs of the last three releases, the index signed with the repository's key (the `FDROID_*` secrets), a page with the QR code and the newest release's files, that release's browser version in `app/` (its `brulion-web-<version>.zip` unpacked, opened by the page's **Open in the browser**: docs/WEB.md "On GitHub Pages") and `privacy.html`, the privacy policy of `docs/PRIVACY.md` (docs/GOOGLE_PLAY.md "Privacy policy") → deployed to Pages (docs/ANDROID.md "Brulion's own F-Droid repository") |
 | `.github/workflows/appimage.yml` | by hand, a push to `main` with the `[ci]` marker (changes in `src/`, `tests/`…), from `release.yml` | `scripts/appimage-build.sh` for x86_64 (an Ubuntu 22.04 container) and aarch64 (Ubuntu 24.04): a Release build with llama.cpp and whisper.cpp (their archives and ccache kept in the Actions cache), tests (not from `release.yml`), the AppImage, a trial run with its plugins over llama.cpp loaded → the artifacts `brulion-appimage-<arch>` |
 | `.github/workflows/windows.yml` | by hand, a push to `main` with the `[ci]` marker (changes in `src/`, `tests/`, `packaging/windows/`…), from `release.yml` | `scripts/windows-build.ps1` on `windows-2022` (Qt 6.12.0 MSVC 2022 from aqt, MSVC, Ninja): a Release build with llama.cpp and whisper.cpp, offscreen tests, `windeployqt`, the portable ZIP and the Inno Setup installer, both checked without Qt in `PATH` (the unpacked ZIP, a silent per-user install, the plugins over llama.cpp loaded, the shell's self-test, a silent uninstall) → the artifact `brulion-windows` (the test version, docs/WINDOWS.md) |
-| `.github/workflows/release.yml` | a `v*` tag or by hand | checks the version, creates a draft release, runs the tests (`ci.yml` without **perf**), the four builds above + `git archive` and the Web Clipper's packages (`scripts/clipper-pack.sh`, docs/CLIPPER.md), attaches the files and `SHA256SUMS.txt`, publishes the release and rebuilds the F-Droid repository on GitHub Pages with its APK, the download page with its files and its browser version in `app/` (`fdroid.yml`; not for a pre-release or an APK signed with a throwaway key); beside them (not for a pre-release, not waited for) the app for Google Play (`android.yml` with `play`: the artifact `brulion-android-play`, for a manual upload; CI never publishes an AAB to Play — docs/GOOGLE_PLAY.md "Releases from CI") |
+| `.github/workflows/release.yml` | a `v*` tag (handed over to a run by hand on `main`) or by hand | checks the version, creates a draft release, runs the tests (`ci.yml`'s lean set), the four builds above + `git archive` and the Web Clipper's packages (`scripts/clipper-pack.sh`, docs/CLIPPER.md), attaches the files and `SHA256SUMS.txt`, publishes the release and rebuilds the F-Droid repository on GitHub Pages with its APK, the download page with its files and its browser version in `app/` (`fdroid.yml`; not for a pre-release or an APK signed with a throwaway key); beside them (not for a pre-release, not waited for) the app for Google Play (`android.yml` with `play`: the artifact `brulion-android-play`, for a manual upload; CI never publishes an AAB to Play — docs/GOOGLE_PLAY.md "Releases from CI") |
 
 The tools' versions are pinned in the scripts (Qt 6.12.0, aqtinstall 3.3.0, NDK r27c, Emscripten
 5.0.5, linuxdeploy with SHA-256 sums); `dependabot.yml` updates the GitHub actions once a month in
@@ -189,15 +230,15 @@ what a real run on `main` would do (it reads the versions from the local `main`,
 `origin/main`); what a real run would refuse, it prints as warnings. `--yes` skips the
 confirmation question.
 
-Pushing the tag starts `release.yml`:
+Pushing the tag starts `release.yml`, whose job **handoff** runs it again by hand on `main` (on the
+tag when `main` has moved on: "Caches: why a release runs on main"); that run:
 
 1. **draft** — the tag must match the version in `CMakeLists.txt` and `nix/package.nix`; a draft
    release is created with the description from `.github/release-notes.md` (English, with the
    Polish text below; `{{VERSION}}`, `{{FILE_VERSION}}`, `{{TAG}}`, `{{REPO}}`, `{{PAGES_URL}}`
    are filled in) and the automatic list of changes.
-2. In parallel: **Tests** (`ci.yml`: the Nix build on x86_64 and aarch64, the build with
-   sanitizers and `ctest`, lint — without the non-blocking performance measurement, which a
-   release does not wait for), **Android** (`android.yml`), **Linux** (`appimage.yml`, without
+2. In parallel: **Tests** (`ci.yml`'s lean set: the Nix package on x86_64 and aarch64 without
+   its `ctest`, the build with sanitizers and `ctest` — "What a release tests"), **Android** (`android.yml`), **Linux** (`appimage.yml`, without
    `ctest` — **Tests** runs it on Linux; the packed AppImage still starts headless), **Web**
    (`wasm.yml`: the site and the single HTML file) and the **sources** (`git archive`, and the Web
    Clipper's packages: `scripts/clipper-pack.sh`).
@@ -216,8 +257,8 @@ Pushing the tag starts `release.yml`:
    key adds a warning (in English and Polish) to the release notes.
 4. **fdroid** — after publishing, `fdroid.yml` rebuilds the F-Droid repository on GitHub Pages
    with the APK of this release and the two previous ones; a test release (`-rc.1`), a run by hand
-   from a branch (not from a tag) and an APK signed with a throwaway key leave the repository as
-   it is. Without the `FDROID_*` secrets this job fails (the release is published already).
+   from a branch other than `main` (not from a tag) and an APK signed with a throwaway key leave
+   the repository as it is. Without the `FDROID_*` secrets this job fails (the release is published already).
 
 The app on Android and Windows asks once a day for the latest release (`releases/latest`) and
 shows a notice with its tag's page (`shell/appupdates.h`). Only a `vX.Y.Z` tag counts: a draft and
@@ -228,9 +269,11 @@ After publishing: the stores' manifests (Flathub, winget, AUR, Homebrew) from th
 `SHA256SUMS.txt` — `scripts/store-manifests.py --version X.Y.Z --sums SHA256SUMS.txt`, committed,
 then submitted by hand as packaging/STORES.md says.
 
-A failed build: "Re-run failed jobs" in the Actions tab (the draft release is reused). A run by
-hand (Actions → Release → Run workflow) for an existing tag has to be started **from that tag**
-("Use workflow from" → Tags); a new tag is created on the selected branch when publishing.
+A failed build: "Re-run failed jobs" in the Actions tab, in the run on `main` (the draft release
+is reused). A run by hand (Actions → Release → Run workflow) for an existing tag has to be started
+from the commit the tag points to: from `main` while the tag is its head (warm caches), else
+**from that tag** ("Use workflow from" → Tags); a new tag is created on the selected branch when
+publishing.
 
 ## F-Droid and IzzyOnDroid
 
