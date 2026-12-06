@@ -286,7 +286,7 @@
     QT_TRANSLATE_NOOP("brulion::cli", "Write the comment's text."),
     //: rust/crates/brulion-cli/src/commands/comments.rs:130
     QT_TRANSLATE_NOOP("brulion::cli", "Name the comment's author with --author."),
-    //: rust/crates/brulion-cli/src/commands/comments.rs:167
+    //: rust/crates/brulion-cli/src/commands/comments.rs:164
     QT_TRANSLATE_NOOP("brulion::cli", "The comment could not be written."),
     //: rust/crates/brulion-cli/src/commands/common.rs:38
     QT_TRANSLATE_NOOP("brulion::cli", "Something went wrong"),
@@ -342,7 +342,7 @@
     QT_TRANSLATE_NOOP("brulion::cli", "%1 is a file"),
     //: rust/crates/brulion-cli/src/commands/meta.rs:237
     QT_TRANSLATE_NOOP("brulion::cli", "Cannot create the folder %1"),
-    //: rust/crates/brulion-cli/src/commands/mod.rs:106
+    //: rust/crates/brulion-cli/src/commands/mod.rs:109
     QT_TRANSLATE_NOOP("brulion::cli", "%1 is not available in this build of brulion-cli yet"),
     //: rust/crates/brulion-cli/src/commands/pages.rs:165
     QT_TRANSLATE_NOOP("brulion::cli", "The notebook settings could not be updated: %1"),

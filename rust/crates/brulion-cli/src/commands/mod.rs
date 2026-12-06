@@ -1,11 +1,14 @@
 //! The commands' handlers. [`handler_for`] gives a command its handler: what is ported (the
 //! commands that need no notebook: `version`, `help`, `schema`, `completion`, `init`,
-//! `date parse`, `calc`) and, for every other command, one that answers `not_ported`.
+//! `date parse`, `calc`; those over the notebook: pages, folders, journals, capture, the index
+//! commands, tasks, reminders, comments, `card fit`, `calc page`, `block link`, `history`) and,
+//! for every other command, one that answers `not_ported`.
 //!
-//! What waits for other ports (docs/RUST.md, Phase 6): every command that opens the notebook (it
-//! needs `brulion-notebook`), `uri parse` / `build` (`brulion-automation`), the commands that
-//! drive the running app (`ipc`'s remote control), `mcp serve`, `acp …` (the HTTPS servers) and
-//! `import` (`brulion-io`).
+//! What waits for other ports (docs/RUST.md, Phase 6): `calendar list|events|add|edit|delete|
+//! answer` (`brulion-caldav`), `card list|due|…|stats`, `habit …`, `gym …` (the built-in Luau
+//! extensions: `brulion-extensions`), `uri parse` / `build` (`brulion-automation`), the commands
+//! that drive the running app (`ipc`'s remote control), `mcp serve`, `acp …` (the HTTPS servers),
+//! `clip …` (`brulion-clipper`), `publish`, `extension …` and `import` (`brulion-io`).
 
 mod cards;
 mod comments;

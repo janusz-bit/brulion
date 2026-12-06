@@ -478,3 +478,37 @@ pub fn history_restore(call: &mut Call<'_>) -> CommandResult {
     o.insert("restored", id.as_str());
     call.ok(o, "")
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn inline_calculations_are_code_spans_that_start_with_an_equals_sign() {
+        let rows: [(&str, Vec<&str>); 10] = [
+            ("`=1+2`", vec!["1+2"]),
+            ("a `=x` b `=y z`", vec!["x", "y z"]),
+            ("`=`", vec![]),
+            ("``=1``", vec!["1"]),
+            ("`=a", vec![]),
+            ("`= ż`", vec![" ż"]),
+            ("`=1` `=2`", vec!["1", "2"]),
+            ("`=1`=2`", vec!["1"]),
+            ("`x=1`", vec![]),
+            ("zażółć `=2 zł * 3` gęślą", vec!["2 zł * 3"]),
+        ];
+        for (line, want) in rows {
+            assert_eq!(inline_calculations(line), want, "{line:?}");
+        }
+    }
+
+    #[test]
+    fn a_version_time_is_the_local_wall_clock() {
+        // The stamp has the shape the C++'s "yyyy-MM-dd HH:mm:ss" has, whatever the zone.
+        let stamp = local_stamp(1_760_437_800_000);
+        assert_eq!(stamp.len(), 19, "{stamp}");
+        assert_eq!(&stamp[4..5], "-");
+        assert_eq!(&stamp[10..11], " ");
+        assert_eq!(&stamp[13..14], ":");
+    }
+}

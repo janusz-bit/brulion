@@ -1,13 +1,15 @@
 //! The commands that open a notebook (`brulion-cli-rs` as a process, a private HOME / XDG
 //! folders): the rows of `tests/cli/tst_cli_process.cpp` that exercise pages, folders, journals,
-//! weekly and monthly notes, capture, the index commands, tasks and reminders — the JSON envelope
-//! and exit code of each command on temporary notebooks with Polish text, the files they write
-//! byte for byte (line endings, BOM), refusals and dry runs.
+//! weekly and monthly notes, capture, the index commands, tasks and reminders, comments, `card
+//! fit`, `calc page`, `block link` and the version history — the JSON envelope and exit code of
+//! each command on temporary notebooks with Polish text, the files they write byte for byte (line
+//! endings, BOM), refusals and dry runs.
 //!
 //! Not ported yet (they wait for their commands or for the settings file, docs/RUST.md Phase 6):
-//! `calendars`, `calendarInvites`, `calendarChanges*`, `cardFit`, `cardNotes`, `comments`,
-//! `habits`, `gym`, `obsidianVaultSettings`, `searchAttachments` (needs the app's text cache
-//! written by `brulion-attachments`' writer), `searchSemantic` (no model plugin), `blockLink*`,
+//! `calendars`, `calendarInvites`, `calendarChanges*` (they need `brulion-caldav`, not on `main`),
+//! `cardNotes`, `habits`, `gym` (the built-in Luau extensions: `brulion-extensions`, not on
+//! `main`), `obsidianVaultSettings`, `searchAttachments` (needs the app's text cache
+//! written by `brulion-attachments`' writer), `searchSemantic` (no model plugin),
 //! `notebookAndLanguageAsTheApp`, `outsideFolderLinksAsTheApp`,
 //! `documentationOfEitherLanguageIsNoNotebook` and the settings half of
 //! `notebookFromTheEnvironmentAndTheAppSettings` (the app's settings file), `extensions*`,
@@ -1054,6 +1056,18 @@ fn the_index_commands() {
     let r = sandbox.run(&dir, &["calendar", "--from", "dziś", "--to", "jutro"]);
     assert_eq!(r.code, 0, "{}", r.describe());
     assert_eq!(r.array("items")[0].get("kind").to_qstring(), "reminder");
+    let r = sandbox.run(&dir, &["calc", "page", "Budżet"]);
+    assert_eq!(r.code, 0, "{}", r.describe());
+    let blocks = r.array("blocks");
+    let lines = blocks[0]
+        .get("lines")
+        .as_array()
+        .cloned()
+        .unwrap_or_default();
+    assert_eq!(
+        lines.last().map(|l| l.get("value").to_qstring()),
+        Some("25 zł".to_owned())
+    );
     let r = sandbox.run(&dir, &["calc", "2 + 2 * 3"]);
     assert_eq!(r.text("value"), "8");
     let r = sandbox.run(&dir, &["calc", "2 +"]);
@@ -1577,4 +1591,495 @@ fn no_reminder_state_and_no_settings_file() {
     let store = std::fs::read_to_string(Path::new(&state).join("store.json")).unwrap_or_default();
     assert!(!store.contains("reminders/"));
     assert!(!sandbox.home().join("config").exists());
+}
+
+#[test]
+fn comments() {
+    // A shared notebook's comments: added (a file of its own), answered, listed as threads;
+    // --dry-run writes nothing; an author is required.
+    let mut sandbox = Sandbox::new("comments");
+    let dir = sandbox.vault(&[("Projekty/Dom.md", "- parter ^k3f9ab\n")]);
+    let r = sandbox.run(
+        &dir,
+        &[
+            "comment",
+            "add",
+            "Dom",
+            "Czy parter zostaje?",
+            "--author",
+            "Ania",
+            "--block",
+            "k3f9ab",
+        ],
+    );
+    assert_eq!(r.code, 0, "{}", r.describe());
+    let comment = r.result("comment").to_object();
+    let id = comment.value("id").to_qstring();
+    assert!(id.starts_with("20261014-103000-ania-"), "{id}");
+    assert_eq!(comment.value("page").to_qstring(), "Projekty/Dom.md");
+    assert_eq!(comment.value("author").to_qstring(), "Ania");
+    assert_eq!(comment.value("created").to_qstring(), "2026-10-14T10:30:00");
+    assert_eq!(comment.value("text").to_qstring(), "Czy parter zostaje?");
+    assert_eq!(comment.value("block").to_qstring(), "k3f9ab");
+    assert!(!comment.value("resolved").to_bool());
+    assert!(!comment.contains_key("replyTo"));
+    let file = read_text(&dir, &format!(".brulion/comments/{id}.md"));
+    assert!(file.starts_with("---\n"), "{file}");
+    assert!(file.ends_with("---\nCzy parter zostaje?\n"), "{file}");
+    let r = sandbox.run(
+        &dir,
+        &[
+            "comment",
+            "add",
+            "Dom",
+            "Tak.",
+            "--author",
+            "Jan",
+            "--reply-to",
+            &id,
+        ],
+    );
+    assert_eq!(r.code, 0, "{}", r.describe());
+    assert_eq!(
+        r.result("comment").get("replyTo").to_qstring(),
+        id,
+        "{}",
+        r.describe()
+    );
+    // A dry run writes nothing and says so.
+    let r = sandbox.run(
+        &dir,
+        &[
+            "--dry-run",
+            "comment",
+            "add",
+            "Dom",
+            "Na próbę",
+            "--author",
+            "Jan",
+        ],
+    );
+    assert_eq!(r.code, 0, "{}", r.describe());
+    assert!(r.flag("dryRun"));
+    assert_eq!(r.result("comment").get("text").to_qstring(), "Na próbę");
+    let kept = std::fs::read_dir(Path::new(&dir).join(".brulion/comments"))
+        .map(|d| d.count())
+        .unwrap_or(0);
+    assert_eq!(kept, 2);
+    // No author, no text, no such page, read-only.
+    let r = sandbox.run(&dir, &["comment", "add", "Dom", "Bez autora"]);
+    assert_eq!((r.code, r.error_code()), (2, "no_author".to_owned()));
+    let r = sandbox.run(&dir, &["comment", "add", "Dom", "   ", "--author", "Jan"]);
+    assert_eq!((r.code, r.error_code()), (2, "empty_text".to_owned()));
+    let r = sandbox.run(&dir, &["comment", "add", "Brak", "x", "--author", "Jan"]);
+    assert_eq!(r.code, 3, "{}", r.describe());
+    let r = sandbox.run(
+        &dir,
+        &[
+            "--read-only",
+            "comment",
+            "add",
+            "Dom",
+            "x",
+            "--author",
+            "Jan",
+        ],
+    );
+    assert_eq!((r.code, r.error_code()), (7, "read_only".to_owned()));
+    // The text can come from standard input.
+    let r = sandbox.run_with(
+        &dir,
+        &["--stdin", "comment", "add", "Dom", "--author", "Zosia"],
+        "z wejścia — żółw\n".as_bytes(),
+    );
+    assert_eq!(r.code, 0, "{}", r.describe());
+    assert_eq!(
+        r.result("comment").get("text").to_qstring(),
+        "z wejścia — żółw"
+    );
+    // The threads: the first comment with its answers (Zosia's has no answer: a thread of its own).
+    let r = sandbox.run(&dir, &["comment", "list", "Projekty/Dom.md"]);
+    assert_eq!(r.code, 0, "{}", r.describe());
+    assert_eq!(r.text("page"), "Projekty/Dom.md");
+    let threads = r.array("threads");
+    assert_eq!(threads.len(), 2);
+    assert_eq!(threads[0].get("author").to_qstring(), "Ania");
+    assert_eq!(threads[0].get("block").to_qstring(), "k3f9ab");
+    assert_eq!(threads[0].get("id").to_qstring(), id);
+    let replies = threads[0]
+        .get("replies")
+        .as_array()
+        .cloned()
+        .unwrap_or_default();
+    assert_eq!(replies.len(), 1);
+    assert_eq!(replies[0].get("text").to_qstring(), "Tak.");
+    assert_eq!(replies[0].get("author").to_qstring(), "Jan");
+    assert!(
+        threads[1]
+            .get("replies")
+            .as_array()
+            .is_some_and(|r| r.is_empty())
+    );
+    // The text for people: answers indented.
+    let r = sandbox.run(&dir, &["--format", "text", "comment", "list", "Dom"]);
+    assert_eq!(
+        r.out,
+        "Ania (2026-10-14 10:30): Czy parter zostaje?\n    Jan (2026-10-14 10:30): Tak.\n\
+         Zosia (2026-10-14 10:30): z wejścia — żółw\n"
+    );
+    // A page without comments.
+    let other = sandbox.vault(&[("Pusta.md", "- nic\n")]);
+    let r = sandbox.run(&other, &["comment", "list", "Pusta"]);
+    assert_eq!(r.code, 0, "{}", r.describe());
+    assert!(r.array("threads").is_empty());
+    let r = sandbox.run(&other, &["--format", "text", "comment", "list", "Pusta"]);
+    assert_eq!(r.out, "No comments on Pusta.md\n");
+}
+
+#[test]
+fn card_fit() {
+    // docs/SYNTAX.md "Fitting the parameters": the review log read back, FSRS fitted to it, saved
+    // in the notebook's settings only with --save (and not by a dry run).
+    let mut sandbox = Sandbox::new("fit");
+    // A hundred cards all remembered twenty and forty days after a first Good: FSRS's defaults
+    // expect much less.
+    let mut log = String::from("Powtórki fiszek: 2026-10.\n\n");
+    for i in 0..100 {
+        let card = format!(" · Karta {i} <!--k{i}-->\n");
+        log.push_str(&format!("- 2026-08-01 10:00 dobrze · nowa{card}"));
+        log.push_str(&format!("- 2026-08-21 10:00 dobrze · powtórka{card}"));
+        log.push_str(&format!("- 2026-09-30 10:00 dobrze · powtórka{card}"));
+    }
+    let dir = sandbox.vault(&[
+        ("Fiszki/Powtórki 2026-10.md", log.as_str()),
+        ("Nauka.md", "#fiszki\nA::B\n"),
+    ]);
+    let r = sandbox.run(&dir, &["card", "fit"]);
+    assert_eq!(r.code, 0, "{}", r.describe());
+    assert!(r.flag("fitted"), "{}", r.describe());
+    assert_eq!(r.int("cards"), 100);
+    assert_eq!(r.int("reviews"), 200);
+    assert_eq!(r.int("needed"), 64);
+    assert!(r.result("lossAfter").to_double() < r.result("lossBefore").to_double());
+    assert_eq!(r.array("weights").len(), 21);
+    assert!(!r.flag("saved"));
+    assert!(!exists(&dir, ".brulion/config.json"));
+    let r = sandbox.run(&dir, &["--dry-run", "card", "fit", "--save"]);
+    assert_eq!(r.code, 0, "{}", r.describe());
+    assert!(!r.flag("saved"));
+    assert!(!exists(&dir, ".brulion/config.json"));
+    let r = sandbox.run(&dir, &["card", "fit", "--save"]);
+    assert_eq!(r.code, 0, "{}", r.describe());
+    assert!(r.flag("saved"));
+    let config = parse(&read(&dir, ".brulion/config.json")).expect("the settings file is JSON");
+    assert_eq!(
+        config.get("flashcards").get("fsrsWeights"),
+        r.result("weights"),
+        "{}",
+        r.describe()
+    );
+    // The next fit starts from what is saved (--from-defaults: from FSRS's defaults again).
+    let saved = r.result("lossAfter").to_double();
+    let defaults = r.result("lossBefore").to_double();
+    let r = sandbox.run(&dir, &["card", "fit"]);
+    assert_eq!(r.code, 0, "{}", r.describe());
+    assert!((r.result("lossBefore").to_double() - saved).abs() < 1e-9);
+    let r = sandbox.run(&dir, &["card", "fit", "--from-defaults"]);
+    assert!((r.result("lossBefore").to_double() - defaults).abs() < 1e-9);
+    // The text for people.
+    let r = sandbox.run(
+        &dir,
+        &["--format", "text", "card", "fit", "--from-defaults"],
+    );
+    assert!(
+        r.out
+            .starts_with("Fitted to 200 reviews of 100 cards: log loss "),
+        "{}",
+        r.out
+    );
+    assert!(r.out.ends_with("\n"));
+    // Too few reviews: said, nothing fitted.
+    let small = sandbox.vault(&[(
+        "Flashcards/Reviews 2026-10.md",
+        "- 2026-10-01 10:00 good · new · A\n- 2026-10-05 10:00 again · review · A\n",
+    )]);
+    let r = sandbox.run(&small, &["card", "fit", "--save"]);
+    assert_eq!(r.code, 0, "{}", r.describe());
+    assert!(!r.flag("fitted"));
+    assert_eq!(r.int("reviews"), 1);
+    assert!(!exists(&small, ".brulion/config.json"));
+    let r = sandbox.run(&small, &["--format", "text", "card", "fit"]);
+    assert_eq!(
+        r.out,
+        "Not enough reviews to fit FSRS: 1 of the 64 needed (reviews a day or more after the last, of cards first seen in the log)\n"
+    );
+}
+
+#[test]
+fn calc_page_blocks_and_inline_calculations() {
+    let mut sandbox = Sandbox::new("calcpage");
+    let dir = sandbox.vault(&[(
+        "Budżet.md",
+        "```calc\na = 2\nb = a * 3\n```\nTekst `=2 + 3 * 4` i `=2 +` oraz `x`.\n",
+    )]);
+    let r = sandbox.run(&dir, &["calc", "page", "Budżet"]);
+    assert_eq!(r.code, 0, "{}", r.describe());
+    assert_eq!(r.text("path"), "Budżet.md");
+    let blocks = r.array("blocks");
+    assert_eq!(blocks.len(), 1);
+    assert_eq!(blocks[0].get("startLine").to_integer(), 0);
+    assert_eq!(blocks[0].get("endLine").to_integer(), 3);
+    let lines = blocks[0]
+        .get("lines")
+        .as_array()
+        .cloned()
+        .unwrap_or_default();
+    assert_eq!(lines.len(), 2);
+    // The line numbers are the page's.
+    assert_eq!(lines[0].get("line").to_integer(), 1);
+    assert_eq!(lines[1].get("line").to_integer(), 2);
+    assert_eq!(lines[1].get("input").to_qstring(), "b = a * 3");
+    assert_eq!(lines[1].get("value").to_qstring(), "6");
+    assert_eq!(lines[1].get("assigned").to_qstring(), "b");
+    let inline = r.array("inline");
+    assert_eq!(inline.len(), 2);
+    assert_eq!(inline[0].get("line").to_integer(), 4);
+    assert_eq!(inline[0].get("expression").to_qstring(), "2 + 3 * 4");
+    assert_eq!(inline[0].get("value").to_qstring(), "14");
+    assert!(
+        inline[0]
+            .as_object()
+            .is_some_and(|o| !o.contains_key("error"))
+    );
+    assert_eq!(inline[1].get("expression").to_qstring(), "2 +");
+    assert!(!inline[1].get("error").to_qstring().is_empty());
+    // The text: one line per result.
+    let r = sandbox.run(&dir, &["--format", "text", "calc", "page", "Budżet"]);
+    assert!(r.out.starts_with("a = 2  =  "), "{}", r.out);
+    assert!(r.out.ends_with("b = a * 3  =  6\n"), "{}", r.out);
+    // A page without calculations.
+    let plain = sandbox.vault(&[("Zwykła.md", "- nic\n")]);
+    let r = sandbox.run(&plain, &["calc", "page", "Zwykła"]);
+    assert_eq!(r.code, 0, "{}", r.describe());
+    assert!(r.array("blocks").is_empty());
+    assert!(r.array("inline").is_empty());
+    let r = sandbox.run(&plain, &["calc", "page", "Brak"]);
+    assert_eq!(r.code, 3, "{}", r.describe());
+}
+
+#[test]
+fn block_links_and_the_history() {
+    let mut sandbox = Sandbox::new("history");
+    let dir = sandbox.vault(&[("Dom.md", "# Dom\n- farba\n")]);
+    let r = sandbox.run(&dir, &["page", "read", "Dom", "--blocks"]);
+    let farba = r
+        .array("blocks")
+        .iter()
+        .find(|b| b.get("text").to_qstring() == "farba")
+        .map(|b| b.get("ref").to_qstring())
+        .unwrap_or_default();
+    assert!(!farba.is_empty(), "{}", r.describe());
+    // A dry run shows the change and writes nothing.
+    let r = sandbox.run(&dir, &["--dry-run", "block", "link", &farba]);
+    assert_eq!(r.code, 0, "{}", r.describe());
+    assert!(r.flag("dryRun"));
+    assert!(r.flag("added"));
+    assert!(r.text("diff").contains("^"), "{}", r.describe());
+    assert_eq!(read_text(&dir, "Dom.md"), "# Dom\n- farba\n");
+    let r = sandbox.run(&dir, &["block", "link", &farba]);
+    assert_eq!(r.code, 0, "{}", r.describe());
+    let id = r.text("id");
+    assert_eq!(id.chars().count(), 6);
+    assert_eq!(r.text("ref"), format!("(({id}))"));
+    assert_eq!(r.text("wikiLink"), format!("[[Dom#^{id}]]"));
+    assert_eq!(r.text("embed"), format!("!(({id}))"));
+    assert!(r.flag("added"));
+    assert!(r.flag("changed"));
+    assert_eq!(r.int("line"), 1);
+    assert!(r.result("headingLink").is_undefined());
+    assert_eq!(read_text(&dir, "Dom.md"), format!("# Dom\n- farba ^{id}\n"));
+    // The same block again: the same id, nothing written.
+    let r = sandbox.run(&dir, &["block", "link", &format!("Dom.md#^{id}")]);
+    assert_eq!(r.text("id"), id);
+    assert!(!r.flag("changed"));
+    assert!(!r.flag("added"));
+    // The text for people: its two links.
+    let r = sandbox.run(
+        &dir,
+        &[
+            "--format",
+            "text",
+            "block",
+            "link",
+            &format!("Dom.md#^{id}"),
+        ],
+    );
+    assert_eq!(r.out, format!("(({id}))\n[[Dom#^{id}]]\n"));
+    // A heading: also its link.
+    let r = sandbox.run(&dir, &["block", "link", "Dom.md#L1"]);
+    assert_eq!(r.code, 0, "{}", r.describe());
+    assert_eq!(r.text("headingLink"), "[[Dom#Dom]]");
+    // Refusals: no block named, a ref taken from another text, no such line.
+    let r = sandbox.run(&dir, &["block", "link", "Dom"]);
+    assert_eq!(
+        (r.code, r.error_code()),
+        (2, "item_ref_required".to_owned())
+    );
+    let r = sandbox.run(&dir, &["block", "link", "Dom.md#L2@deadbeef"]);
+    assert_eq!(
+        (r.code, r.error_code()),
+        (4, "stale_ref".to_owned()),
+        "{}",
+        r.describe()
+    );
+    let r = sandbox.run(&dir, &["block", "link", "Dom.md#L99"]);
+    assert_eq!(
+        (r.code, r.error_code()),
+        (3, "line_not_found".to_owned()),
+        "{}",
+        r.describe()
+    );
+    let r = sandbox.run(&dir, &["--read-only", "block", "link", "Dom.md#L2"]);
+    assert_eq!(r.code, 7);
+    // History: every write of the command line is a version with the reason "cli".
+    let r = sandbox.run(&dir, &["history", "list", "Dom"]);
+    assert_eq!(r.code, 0, "{}", r.describe());
+    assert_eq!(r.text("path"), "Dom.md");
+    let versions = r.array("versions");
+    assert!(!versions.is_empty(), "{}", r.describe());
+    assert_eq!(versions[0].get("reason").to_qstring(), "cli");
+    let time = versions[0].get("time").to_qstring();
+    assert!(looks_like_stamp(&time), "{time}");
+    assert!(versions[0].get("size").to_integer() > 0);
+    let oldest = versions[versions.len() - 1].get("id").to_qstring();
+    let r = sandbox.run(&dir, &["history", "show", &oldest]);
+    assert_eq!(r.code, 0, "{}", r.describe());
+    assert_eq!(r.text("content"), "# Dom\n- farba\n");
+    assert_eq!(r.int("size"), 14);
+    assert_eq!(r.text("id"), oldest);
+    assert!(!r.text("hash").is_empty());
+    let r = sandbox.run(&dir, &["--format", "text", "history", "show", &oldest]);
+    assert_eq!(r.out, "# Dom\n- farba\n");
+    // Restoring replaces the page: only with --allow-destructive.
+    let r = sandbox.run(&dir, &["history", "restore", "Dom", &oldest]);
+    assert_eq!(r.code, 7, "{}", r.describe());
+    let r = sandbox.run(
+        &dir,
+        &["--allow-destructive", "history", "restore", "Dom", &oldest],
+    );
+    assert_eq!(r.code, 0, "{}", r.describe());
+    assert_eq!(r.text("restored"), oldest);
+    assert_eq!(read_text(&dir, "Dom.md"), "# Dom\n- farba\n");
+    // A version is of one page only.
+    write_file(&Path::new(&dir).join("Inny.md"), b"- inny\n");
+    let r = sandbox.run(
+        &dir,
+        &["--allow-destructive", "history", "restore", "Inny", &oldest],
+    );
+    assert_eq!(
+        (r.code, r.error_code()),
+        (4, "version_of_another_page".to_owned()),
+        "{}",
+        r.describe()
+    );
+    assert_eq!(read_text(&dir, "Inny.md"), "- inny\n");
+    // No such version.
+    let r = sandbox.run(&dir, &["history", "show", "nie-ma"]);
+    assert_eq!(
+        (r.code, r.error_code()),
+        (3, "version_not_found".to_owned())
+    );
+    assert_eq!(
+        r.json.value("error").get("details").get("id").to_qstring(),
+        "nie-ma"
+    );
+    // A deleted page keeps its versions (named by its path) and comes back by one of them.
+    let kept = sandbox
+        .run(&dir, &["history", "list", "Dom.md"])
+        .array("versions");
+    let newest = kept[0].get("id").to_qstring();
+    let text = sandbox
+        .run(&dir, &["history", "show", &newest])
+        .text("content");
+    let r = sandbox.run(&dir, &["--allow-destructive", "page", "delete", "Dom"]);
+    assert_eq!(r.code, 0, "{}", r.describe());
+    assert!(!exists(&dir, "Dom.md"));
+    let r = sandbox.run(&dir, &["history", "list", "Dom.md"]);
+    assert_eq!(r.code, 0, "{}", r.describe());
+    assert!(!r.array("versions").is_empty());
+    let r = sandbox.run(
+        &dir,
+        &[
+            "--allow-destructive",
+            "history",
+            "restore",
+            "Dom.md",
+            &newest,
+        ],
+    );
+    assert_eq!(r.code, 0, "{}", r.describe());
+    assert_eq!(read_text(&dir, "Dom.md"), text);
+    // Without the device's history.
+    let r = sandbox.run(&dir, &["--no-history", "history", "list", "Dom"]);
+    assert_eq!(
+        (r.code, r.error_code()),
+        (5, "no_history".to_owned()),
+        "{}",
+        r.describe()
+    );
+}
+
+/// "2026-10-14 10:30:00".
+fn looks_like_stamp(text: &str) -> bool {
+    let b = text.as_bytes();
+    b.len() == 19
+        && b.iter().enumerate().all(|(i, c)| match i {
+            4 | 7 => *c == b'-',
+            10 => *c == b' ',
+            13 | 16 => *c == b':',
+            _ => c.is_ascii_digit(),
+        })
+}
+
+#[test]
+fn block_links_name_a_page_by_its_shortest_path() {
+    // A page whose title another page has too: the link names it by the shortest folder path that
+    // tells them apart (the app's "Copy link" and page menu alike).
+    let mut sandbox = Sandbox::new("samenames");
+    let dir = sandbox.vault(&[
+        ("Dom.md", "- główny\n"),
+        (
+            "Archiwum/Projekty/Dom.md",
+            "## Zażółć gęślą jaźń\n- farba\n",
+        ),
+        ("journals/2026-10-14.md", "- dziś\n"),
+        ("Stare/2026-10-14.md", "- kopia\n"),
+    ]);
+    let r = sandbox.run(&dir, &["block", "link", "Archiwum/Projekty/Dom.md#L2"]); // "- farba"
+    assert_eq!(r.code, 0, "{}", r.describe());
+    let id = r.text("id");
+    assert_eq!(r.text("wikiLink"), format!("[[Projekty/Dom#^{id}]]"));
+    let r = sandbox.run(&dir, &["block", "link", "Archiwum/Projekty/Dom.md#L1"]); // the heading
+    assert_eq!(r.text("headingLink"), "[[Projekty/Dom#Zażółć gęślą jaźń]]");
+    assert_eq!(r.text("embed"), "![[Projekty/Dom#Zażółć gęślą jaźń]]");
+    // A daily note keeps its file name (it reads as the date).
+    let r = sandbox.run(&dir, &["block", "link", "journals/2026-10-14.md#L1"]);
+    assert_eq!(r.code, 0, "{}", r.describe());
+    assert_eq!(
+        r.text("wikiLink"),
+        format!("[[2026-10-14#^{}]]", r.text("id"))
+    );
+    // A line that cannot carry an id (the frontmatter).
+    let with_front = sandbox.vault(&[("Metadane.md", "---\ntytuł: x\n---\n- a\n")]);
+    let r = sandbox.run(&with_front, &["block", "link", "Metadane.md#L2"]);
+    assert_eq!(
+        (r.code, r.error_code()),
+        (4, "no_block".to_owned()),
+        "{}",
+        r.describe()
+    );
+    assert_eq!(
+        read_text(&with_front, "Metadane.md"),
+        "---\ntytuł: x\n---\n- a\n"
+    );
 }

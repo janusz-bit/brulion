@@ -358,7 +358,7 @@ is borrowed while it runs, so the lambda gets a `Diag` and the call takes it ove
 `Notebook::vault_and_index()` (new in `brulion-notebook`) hands out the vault and the index
 together, as the C++'s two pointers.
 
-* **Run in Rust now (49 commands):** `page list|read|create|append|write|rename|move|delete`,
+* **Run in Rust now (49 commands; part 2 adds eight):** `page list|read|create|append|write|rename|move|delete`,
   `file delete`, `folder list|create|move|rename|delete` (`commands_pages.cpp`); `journal
   read|path|append`, `week`/`month read|path|append`, `capture` (`commands_journal.cpp`); `info`,
   `query` (and its views), `base`, `search` (the search field's filters, attachments from the app's
@@ -384,12 +384,44 @@ together, as the C++'s two pointers.
   `noReminderStateAndSettingsUntouched`, and the environment half of
   `notebookFromTheEnvironmentAndTheAppSettings`; table tests of the helpers (`insert_under`,
   `clean_item_text`, `vault_path_of`, `line_ref`, `task_query`, `status_word`, problem errors).
-  Left for later parts: `calendars`, `calendarInvites`, `calendarChanges*`, `cardFit`, `cardNotes`,
-  `comments`, `habits`, `gym`, `obsidianVaultSettings`, `searchAttachments`, `searchSemantic`,
-  `blockLinkAndHistory`, `blockLinkSameNames`, `notebookAndLanguageAsTheApp`,
+  Left for later parts (part 2 ported `comments`, `cardFit`, `blockLinkAndHistory`,
+  `blockLinkSameNames`; `calendars`, `calendarInvites`, `calendarChanges*` wait for `brulion-caldav`,
+  `cardNotes`, `habits`, `gym` for `brulion-extensions`): `obsidianVaultSettings`,
+  `searchAttachments`, `searchSemantic`, `notebookAndLanguageAsTheApp`,
   `outsideFolderLinksAsTheApp`, `documentationOfEitherLanguageIsNoNotebook`, `extensions*`,
   `messagesInTheSystemLanguage`, `polishMessagesKeepTheMachineFieldsEnglish`, the `app*` and `mcp`
   rows, `uriCommands`, `publishing`, `protectedPublishing`.
+
+#### The CLI's commands, part 2 (`t3/rust-cli-commands-2`)
+
+Started 2026-12-06 on top of part 1 (the same notebook seam: `Call::page()`, `lock()`, `edit()`,
+`write_json()`).
+
+* **Run in Rust now (8 more, 57 in all):** `comment list|add` (`commands_comments.cpp`, over
+  `brulion-comments`' `CommentStore` on the notebook's vault: one file each under
+  `.brulion/comments`, `--dry-run` writes nothing); `card fit [--save] [--from-defaults]`
+  (`commands_cards.cpp`, over `brulion-fsrsfit` and the notebook's `review_log`; the weights are saved
+  through `Vault::save_config` under the lock); `calc page`, `block link`, `history list|show|restore`
+  (`commands_tools.cpp`). `block link` takes the ids of every block of the index before the edit
+  (the C++ asks the index from inside the edit's lambda; here the notebook is borrowed by the edit),
+  and the closure refuses as the C++ does (`stale_ref`, `line_not_found`, `no_block`); the page's
+  link is `page_link_target_in` over the index. `history` reads `Vault::history()` (`no_history`, exit 5,
+  without a device state folder or with `--no-history`); a version's time is shown in the system's zone.
+* **Still `not_ported`, and why** (found reading the C++, not the plan's guess): the **calendar**
+  commands (`list`, `events`, `add`, `edit`, `delete`, `answer`) read and write `caldav::CalendarStore`,
+  the pending-change inbox and the expanded events — all of `brulion-caldav`, on branch
+  `t3/rust-port-caldav`, not on `main`; the **cards** commands but `fit` (`list`, `due`, `show`, `review`,
+  `grade`, `notes`, `review-note`, `stats`), **`habit …`** and **`gym …`** run the built-in Luau
+  extensions `fiszki.luau`, `nawyki.luau` and `silownia.luau` on an engine over a dry-run
+  `NotebookHost` — `brulion-extensions` (branch `t3/rust-port-extensions`, not on `main`) is their one
+  implementation: the extension is the source of truth (users copy and change it), so the commands
+  are not rewritten natively beside it. They come when the crate is on `main`.
+* **Tests:** `tests/commands.rs` adds the rows of `tst_cli_process.cpp` `comments`, `cardFit`,
+  `blockLinkAndHistory`, `blockLinkSameNames` and the `calc page` row of `indexCommands` as process
+  tests, plus the shapes of the JSON and the text for people (comments' threads and replies,
+  `calc page`'s blocks with the page's line numbers and inline spans, `block link`'s ids and links,
+  a deleted page's history and its restore, `no_history`); table tests of the inline-calculation
+  scan, the comment's line and the stamps.
 
 ### Phase 7 — the app's logic under the interface (≈ 100 k lines)
 
