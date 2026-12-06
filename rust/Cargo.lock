@@ -524,6 +524,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "brulion-qsettings"
+version = "0.36.8"
+dependencies = [
+ "brulion-qt",
+ "brulion-qtjson",
+ "brulion-util",
+ "proptest",
+]
+
+[[package]]
 name = "brulion-qt"
 version = "0.36.8"
 dependencies = [
