@@ -1415,13 +1415,10 @@ fn to_utc(_sh: &Rc<Shared>, c: &Ctx<'_>, a: &[Value]) -> ApiResult {
         return Err(format!("brulion.toUtc: not a date and time: {original}"));
     };
     let local = date.at(h, m, s, 0);
-    let zoned = jiff::tz::TimeZone::system()
-        .to_zoned(local)
+    let timestamp = jiff::tz::TimeZone::system()
+        .to_timestamp(local)
         .map_err(|_| format!("brulion.toUtc: not a date and time: {original}"))?;
-    let utc = zoned
-        .timestamp()
-        .to_zoned(jiff::tz::TimeZone::UTC)
-        .datetime();
+    let utc = jiff::tz::TimeZone::UTC.to_datetime(timestamp);
     text_value(
         c.lua,
         &format!(
@@ -1453,12 +1450,10 @@ fn from_utc(_sh: &Rc<Shared>, c: &Ctx<'_>, a: &[Value]) -> ApiResult {
     let Ok(offset) = jiff::tz::Offset::from_seconds(offset) else {
         return one(Value::Nil);
     };
-    let Ok(zoned) = jiff::tz::TimeZone::fixed(offset).to_zoned(civil) else {
+    let Ok(timestamp) = jiff::tz::TimeZone::fixed(offset).to_timestamp(civil) else {
         return one(Value::Nil);
     };
-    let local = zoned
-        .with_time_zone(jiff::tz::TimeZone::system())
-        .datetime();
+    let local = jiff::tz::TimeZone::system().to_datetime(timestamp);
     text_value(
         c.lua,
         &format!(
