@@ -253,12 +253,12 @@ impl LiveWindows {
 
     fn drop_before(&mut self, sample: i64) {
         let most = i64::try_from(self.samples.len()).unwrap_or(i64::MAX);
-        let drop = (sample - self.buffer_start).clamp(0, most);
-        if drop <= 0 {
+        let gone = (sample - self.buffer_start).clamp(0, most);
+        if gone <= 0 {
             return;
         }
-        self.samples = self.samples.split_off(drop as usize);
-        self.buffer_start += drop;
+        self.samples = self.samples.split_off(gone as usize);
+        self.buffer_start += gone;
     }
 
     /// The text kept so far.
