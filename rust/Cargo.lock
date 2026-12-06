@@ -501,6 +501,30 @@ dependencies = [
 ]
 
 [[package]]
+name = "brulion-notebook"
+version = "0.36.8"
+dependencies = [
+ "brulion-dataview",
+ "brulion-dates",
+ "brulion-drawing",
+ "brulion-fsrsfit",
+ "brulion-index",
+ "brulion-log",
+ "brulion-markdown",
+ "brulion-periodic",
+ "brulion-qt",
+ "brulion-qtjson",
+ "brulion-qurl",
+ "brulion-reminders",
+ "brulion-text",
+ "brulion-util",
+ "brulion-vault",
+ "brulion-views",
+ "jiff",
+ "proptest",
+]
+
+[[package]]
 name = "brulion-periodic"
 version = "0.36.8"
 dependencies = [
