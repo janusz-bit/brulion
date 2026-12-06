@@ -9,7 +9,7 @@ use brulion_automation::{
 };
 use brulion_dates::{Now, UiLocale};
 use brulion_notebook::{Notebook, NotebookOptions};
-use brulion_vault::{MemFs, VaultClock, VaultFs};
+use brulion_vault::{MemFs, VaultClock};
 use jiff::civil::date;
 use jiff::tz::TimeZone;
 

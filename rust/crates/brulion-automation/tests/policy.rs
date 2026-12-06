@@ -291,7 +291,9 @@ fn damaged_key_file() {
 proptest! {
     #[test]
     fn a_key_matches_itself_in_any_spelling(key in "[a-z2-7]{16,40}", pad in "[ \\t]{0,3}") {
-        prop_assert!(key_matches(&format!("{pad}{}{pad}", key.to_uppercase()), &key));
-        prop_assert!(!key_matches(&format!("{key}x"), &key));
+        let padded = format!("{pad}{}{pad}", key.to_uppercase());
+        let longer = format!("{key}x");
+        prop_assert!(key_matches(&padded, &key));
+        prop_assert!(!key_matches(&longer, &key));
     }
 }

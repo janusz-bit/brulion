@@ -389,17 +389,16 @@ fn target(
     if !trimmed(&page_value).is_empty() && !trimmed(&date_value).is_empty() {
         return failed(plan, "unknown_parameter", "page and date");
     }
-    let where_;
-    let mut page_ref = PageRef::default();
-    if !trimmed(&page_value).is_empty() {
-        page_ref = split_ref(&page_value);
-        where_ = resolve_page(
+    let (where_, page_ref) = if !trimmed(&page_value).is_empty() {
+        let page_ref = split_ref(&page_value);
+        let resolved = resolve_page(
             &page_ref.name,
             vault,
             index,
             context,
             yes(request, "create", false),
         );
+        (resolved, page_ref)
     } else if !trimmed(&date_value).is_empty() {
         let Some(day) = day_of(
             &date_value,
@@ -409,10 +408,10 @@ fn target(
         ) else {
             return failed(plan, "date_not_understood", "date");
         };
-        where_ = journal_of(vault, day);
+        (journal_of(vault, day), PageRef::default())
     } else {
-        where_ = journal_of(vault, context.now.date());
-    }
+        (journal_of(vault, context.now.date()), PageRef::default())
+    };
     if !where_.error.is_empty() {
         return failed(plan, &where_.error, &where_.detail);
     }
