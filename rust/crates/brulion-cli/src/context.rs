@@ -187,7 +187,8 @@ impl Context {
         if let Some(fixed) = parse_fixed_now(&self.globals.now) {
             return Now::new(fixed, TimeZone::system());
         }
-        Now::from(&jiff::Zoned::now())
+        let zone = TimeZone::system();
+        Now::new(zone.to_datetime(jiff::Timestamp::now()), zone)
     }
 
     /// Today's date.
