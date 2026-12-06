@@ -1309,10 +1309,8 @@ impl Shared {
                 && st.asking.is_some()
                 && !t.timed_out.get()
                 && !t.out_of_memory.get();
-            if !waits {
-                if let Some(l) = st.loaded.get_mut(&extension) {
-                    l.requiring.clear();
-                }
+            if !waits && let Some(l) = st.loaded.get_mut(&extension) {
+                l.requiring.clear();
             }
             (extension, call)
         };
@@ -1393,12 +1391,10 @@ impl Shared {
                     error: String::new(),
                     call,
                 };
-                if !loading {
-                    if let Some(first) = values.iter().next() {
-                        match to_variant(first, 0) {
-                            Ok(v) => r.value = v,
-                            Err(e) => r = CallResult::failed(Status::Error, e),
-                        }
+                if !loading && let Some(first) = values.iter().next() {
+                    match to_variant(first, 0) {
+                        Ok(v) => r.value = v,
+                        Err(e) => r = CallResult::failed(Status::Error, e),
                     }
                 }
                 release(self);

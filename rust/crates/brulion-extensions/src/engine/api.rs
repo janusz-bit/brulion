@@ -1777,10 +1777,10 @@ fn require_impl(
     }
     let module = sh.host().borrow_mut().module(extension, &name);
     // A macro that requires a page read it (its extension loads again when it changes, too).
-    if !module.path.is_empty() {
-        if let Some(reads) = sh.st.borrow_mut().reads.as_mut() {
-            reads.paths.insert(module.path.clone());
-        }
+    if !module.path.is_empty()
+        && let Some(reads) = sh.st.borrow_mut().reads.as_mut()
+    {
+        reads.paths.insert(module.path.clone());
     }
     if !module.error.is_empty() {
         return require_failed(lua, &module.error);

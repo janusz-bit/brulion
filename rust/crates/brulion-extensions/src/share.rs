@@ -100,10 +100,10 @@ pub fn copy_extension(
             .unwrap_or_default();
         let page = read_page_extension(&current, note, &content);
         for name in required_names(&page.code) {
-            if let Some(required) = index.resolve_link(&name, &current) {
-                if brulion_util::paths::is_markdown(&required) {
-                    queue.push_back(required.to_string());
-                }
+            if let Some(required) = index.resolve_link(&name, &current)
+                && brulion_util::paths::is_markdown(&required)
+            {
+                queue.push_back(required.to_string());
             }
         }
         let there = if target.exists(&current) {

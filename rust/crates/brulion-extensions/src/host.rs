@@ -224,11 +224,11 @@ pub trait Host {
         offset: usize,
     ) -> Result<VariantMap, HostError> {
         let mut result = self.query(source, limit + offset)?;
-        if offset > 0 {
-            if let Some(Variant::List(items)) = result.get_mut("items") {
-                let rest: Vec<Variant> = items.iter().skip(offset).take(limit).cloned().collect();
-                *items = rest;
-            }
+        if offset > 0
+            && let Some(Variant::List(items)) = result.get_mut("items")
+        {
+            let rest: Vec<Variant> = items.iter().skip(offset).take(limit).cloned().collect();
+            *items = rest;
         }
         Ok(result)
     }

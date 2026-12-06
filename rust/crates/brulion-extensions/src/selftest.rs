@@ -323,11 +323,12 @@ pub fn hostile_self_test(limit_ms: i64) -> SelfTestReport {
                 first_line(&text)
             );
         }
-        if let Some(needle) = c.contains {
-            if ok && !text.contains(needle) {
-                ok = false;
-                detail = format!("no “{needle}” in: {}", first_line(&text));
-            }
+        if let Some(needle) = c.contains
+            && ok
+            && !text.contains(needle)
+        {
+            ok = false;
+            detail = format!("no “{needle}” in: {}", first_line(&text));
         }
         if ok && r.status == Status::Suspended {
             // What a dialog gets of it: cut to what it shows.

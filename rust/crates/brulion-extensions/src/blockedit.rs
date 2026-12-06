@@ -54,10 +54,10 @@ fn join(lines: &[Ln]) -> String {
 
 /// A line inserted next to line `index` ends as that line does, else as the first line that ends.
 fn preferred_eol(lines: &[Ln], index: usize) -> Eol {
-    if let Some(l) = lines.get(index) {
-        if !l.eol.is_none() {
-            return l.eol;
-        }
+    if let Some(l) = lines.get(index)
+        && !l.eol.is_none()
+    {
+        return l.eol;
     }
     lines
         .iter()
@@ -229,16 +229,16 @@ pub fn replace_block_text(
     lines[line].text = format!("{}{}", &old[..start], new_text);
     let mut result = join(&lines);
 
-    if let Some(task) = task {
-        if brulion_util::strings::utf16_len(task) == 1 {
-            let current = task_character(&lines[line].text);
-            let wanted = brulion_markdown::status_from_checkbox(task.chars().next().unwrap_or(' '));
-            let same = current.as_deref().is_some_and(|c| {
-                brulion_markdown::status_from_checkbox(c.chars().next().unwrap_or(' ')) == wanted
-            });
-            if !same {
-                result = brulion_markdown::set_task_status(&result, line, wanted, today);
-            }
+    if let Some(task) = task
+        && brulion_util::strings::utf16_len(task) == 1
+    {
+        let current = task_character(&lines[line].text);
+        let wanted = brulion_markdown::status_from_checkbox(task.chars().next().unwrap_or(' '));
+        let same = current.as_deref().is_some_and(|c| {
+            brulion_markdown::status_from_checkbox(c.chars().next().unwrap_or(' ')) == wanted
+        });
+        if !same {
+            result = brulion_markdown::set_task_status(&result, line, wanted, today);
         }
     }
     Some(result)
@@ -409,10 +409,8 @@ pub fn remove_block_lines(content: &str, line: usize, end_line: usize) -> Option
     }
     let was_last = end_line == lines.len() - 1;
     lines.drain(line..=end_line);
-    if was_last {
-        if let Some(last) = lines.last_mut() {
-            last.eol = Eol::None; // the note ended without a line break: it still does
-        }
+    if was_last && let Some(last) = lines.last_mut() {
+        last.eol = Eol::None; // the note ended without a line break: it still does
     }
     Some(join(&lines))
 }

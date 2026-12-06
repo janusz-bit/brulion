@@ -204,10 +204,10 @@ fn setting_field(value: &Variant, index: usize) -> Result<VariantMap, String> {
                 }
                 field.insert(bound.into(), Variant::Double(v.to_f64()));
             }
-            if let (Some(lo), Some(hi)) = (field.get("min"), field.get("max")) {
-                if lo.to_f64() > hi.to_f64() {
-                    return Err(format!("the setting \"{key}\": min is more than max"));
-                }
+            if let (Some(lo), Some(hi)) = (field.get("min"), field.get("max"))
+                && lo.to_f64() > hi.to_f64()
+            {
+                return Err(format!("the setting \"{key}\": min is more than max"));
             }
             let start = if valid {
                 initial.clone()
@@ -426,18 +426,18 @@ pub(crate) fn set_setting(sh: &Rc<Shared>, c: &Ctx<'_>, a: &[Value]) -> ApiResul
         }
     }
     let value = arg_value(a, 1, "brulion.setSetting")?;
-    if let Variant::String(s) = &value {
-        if brulion_util::strings::utf16_len(s) > QuestionLimits::SETTING_TEXT {
-            return Err(format!(
-                "brulion.setSetting: a text of at most {} characters",
-                QuestionLimits::SETTING_TEXT
-            ));
-        }
+    if let Variant::String(s) = &value
+        && brulion_util::strings::utf16_len(s) > QuestionLimits::SETTING_TEXT
+    {
+        return Err(format!(
+            "brulion.setSetting: a text of at most {} characters",
+            QuestionLimits::SETTING_TEXT
+        ));
     }
-    if let Variant::Double(d) = &value {
-        if !d.is_finite() {
-            return Err("brulion.setSetting: the number is none".into());
-        }
+    if let Variant::Double(d) = &value
+        && !d.is_finite()
+    {
+        return Err("brulion.setSetting: the number is none".into());
     }
     let fields: Vec<Variant> = sh
         .st

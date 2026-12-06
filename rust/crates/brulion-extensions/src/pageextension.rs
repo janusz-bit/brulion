@@ -241,19 +241,15 @@ fn code_blocks(lines: &[String], first: usize, language: &str) -> Vec<CodeBlock>
             continue;
         };
         if closes_fence(line, open) {
-            if code {
-                if let Some(last) = out.last_mut() {
-                    last.close = Some(i);
-                }
+            if code && let Some(last) = out.last_mut() {
+                last.close = Some(i);
             }
             fence = None;
             code = false;
             continue;
         }
-        if code {
-            if let Some(last) = out.last_mut() {
-                last.lines.push(line.clone());
-            }
+        if code && let Some(last) = out.last_mut() {
+            last.lines.push(line.clone());
         }
     }
     out
