@@ -1970,6 +1970,6 @@ fn versions_of(resources: &[DavResource]) -> Vec<FileVersion> {
             });
         }
     }
-    versions.sort_by(|a, b| b.mtime.cmp(&a.mtime));
+    versions.sort_by_key(|v| std::cmp::Reverse(v.mtime));
     versions
 }
