@@ -58,9 +58,7 @@ pub fn parse_iso_date(text: &str) -> Option<Date> {
 }
 
 /// A date as "YYYY-MM-DD" (`isoDate`).
-pub fn iso_date(date: Date) -> String {
-    format!("{:04}-{:02}-{:02}", date.year(), date.month(), date.day())
-}
+pub use brulion_dates::iso_date;
 
 /// The models' `today` property: `iso_today` when it is a valid date, else the workspace clock's.
 pub fn effective_today(iso_today: &str, now: DateTime) -> Date {

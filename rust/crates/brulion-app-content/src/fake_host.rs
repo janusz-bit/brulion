@@ -49,6 +49,8 @@ pub struct FakeContentHost {
     clipboard: RefCell<Option<String>>,
     app_icons: RefCell<Vec<String>>,
     fail_writes: Cell<bool>,
+    attachment_hits: RefCell<Vec<brulion_attachments::Hit>>,
+    semantic: RefCell<crate::host::SemanticAnswer>,
 }
 
 impl std::fmt::Debug for FakeContentHost {
@@ -62,8 +64,9 @@ impl std::fmt::Debug for FakeContentHost {
 
 /// The moment (ms since the epoch) of a local wall-clock time, the zone being UTC.
 pub fn epoch_ms(t: DateTime) -> i64 {
-    t.to_zoned(TimeZone::UTC)
-        .map(|z| z.timestamp().as_millisecond())
+    TimeZone::UTC
+        .to_timestamp(t)
+        .map(|ts| ts.as_millisecond())
         .unwrap_or(0)
 }
 
@@ -89,6 +92,8 @@ impl FakeContentHost {
             clipboard: RefCell::new(None),
             app_icons: RefCell::new(Vec::new()),
             fail_writes: Cell::new(false),
+            attachment_hits: RefCell::new(Vec::new()),
+            semantic: RefCell::new(crate::host::SemanticAnswer::Inactive),
         }
     }
 
@@ -247,7 +252,7 @@ impl ContentHost for FakeContentHost {
 
     fn local_datetime(&self, ms: i64) -> Option<DateTime> {
         let ts = jiff::Timestamp::from_millisecond(ms).ok()?;
-        Some(ts.to_zoned(TimeZone::UTC).datetime())
+        Some(TimeZone::UTC.to_datetime(ts))
     }
 
     fn journal_path(&self, date: &str) -> String {
@@ -395,8 +400,51 @@ impl ContentHost for FakeContentHost {
             .collect()
     }
 
+    fn search_attachments(
+        &self,
+        _text: &str,
+        limit: usize,
+        scopes: brulion_attachments::Scopes,
+    ) -> Vec<brulion_attachments::Hit> {
+        self.attachment_hits
+            .borrow()
+            .iter()
+            .filter(|h| {
+                let bit = match h.kind {
+                    brulion_attachments::Kind::Pdf => brulion_attachments::SCOPE_PDF,
+                    brulion_attachments::Kind::Picture => brulion_attachments::SCOPE_PICTURES,
+                    _ => brulion_attachments::SCOPE_DOCUMENTS,
+                };
+                scopes & bit != 0
+            })
+            .take(limit)
+            .cloned()
+            .collect()
+    }
+
+    fn semantic_search(
+        &self,
+        _text: &str,
+        _lexical: &[(String, f64)],
+        _want: usize,
+    ) -> crate::host::SemanticAnswer {
+        self.semantic.borrow().clone()
+    }
+
     fn copy_text(&self, text: &str) -> bool {
         *self.clipboard.borrow_mut() = Some(text.to_string());
         true
+    }
+}
+
+impl FakeContentHost {
+    /// What `search_attachments` answers (the hits as the attachments' search found them).
+    pub fn set_attachment_hits(&self, hits: Vec<brulion_attachments::Hit>) {
+        *self.attachment_hits.borrow_mut() = hits;
+    }
+
+    /// What `semantic_search` answers.
+    pub fn set_semantic(&self, answer: crate::host::SemanticAnswer) {
+        *self.semantic.borrow_mut() = answer;
     }
 }

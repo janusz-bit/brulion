@@ -178,11 +178,13 @@ dependencies = [
 name = "brulion-app-content"
 version = "0.36.8"
 dependencies = [
+ "brulion-attachments",
  "brulion-dates",
  "brulion-index",
  "brulion-markdown",
  "brulion-qt",
  "brulion-text",
+ "brulion-tr",
  "brulion-util",
  "brulion-vault",
  "fancy-regex",

@@ -25,6 +25,13 @@
 
 pub mod events;
 pub mod fake_host;
+pub mod history;
 pub mod host;
+pub mod journal;
 pub mod listcore;
+pub mod outline;
+pub mod pagelist;
+pub mod refs;
+pub mod search;
+pub mod taglist;
 pub mod util;

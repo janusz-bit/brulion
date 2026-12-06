@@ -61,6 +61,31 @@ pub struct RemoteVersion {
     pub author: String,
 }
 
+/// One note of the semantic search's answer (`semantic::HybridHit`).
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct FusedHit {
+    /// The note's path.
+    pub id: String,
+    /// The fused score (0.8 meaning + 0.2 words).
+    pub score: f64,
+    /// Where the note's closest passage starts (0-based line), for a note found by meaning alone.
+    pub line: Option<usize>,
+    /// The closest passage's text (`semantic::passageExcerpt`), for a note found by meaning
+    /// alone; markdown.
+    pub passage: String,
+}
+
+/// What the semantic search says of a query (`Workspace.semantic`).
+#[derive(Debug, Clone, PartialEq)]
+pub enum SemanticAnswer {
+    /// Not active (off, no model on this device, no vectors): exactly the full-text search.
+    Inactive,
+    /// The query's vector is not there yet (it comes from another thread).
+    Waiting,
+    /// The full-text hits fused with the notes closest in meaning, best first.
+    Fused(Vec<FusedHit>),
+}
+
 /// The notebook around a content model.
 pub trait ContentHost {
     /// A notebook is open (its vault and index exist).
@@ -126,6 +151,26 @@ pub trait ContentHost {
     /// What a macro of the note `path` shows now.
     fn macro_view(&self, _macro: &MacroSpan, _path: &str) -> MacroView {
         MacroView::default()
+    }
+    /// The notebook's PDFs, pictures and documents whose text (and OCR) matches `text`, best
+    /// first, for the kinds in `scopes` (`brulion_attachments`' scope bits).
+    fn search_attachments(
+        &self,
+        _text: &str,
+        _limit: usize,
+        _scopes: brulion_attachments::Scopes,
+    ) -> Vec<brulion_attachments::Hit> {
+        Vec::new()
+    }
+    /// Fuses the notes' full-text hits (`lexical`: path and score, best first) with the notes
+    /// closest in meaning to `text`, at most `want`.
+    fn semantic_search(
+        &self,
+        _text: &str,
+        _lexical: &[(String, f64)],
+        _want: usize,
+    ) -> SemanticAnswer {
+        SemanticAnswer::Inactive
     }
     /// Every linking file must be known (the index finishes its work).
     fn finish_indexing(&self) {}

@@ -224,6 +224,27 @@ impl ListBase {
     }
 }
 
+impl ListBase {
+    /// Schedules a refresh after `ms` (coalesced; an earlier pending one wins).
+    pub fn schedule(&mut self, ms: u32) {
+        if let Some(pending) = self.timer
+            && pending <= ms
+        {
+            return;
+        }
+        self.timer = Some(ms);
+    }
+
+    /// Marks the rows stale while inactive; else schedules a refresh now.
+    pub fn mark_shown_changed(&mut self) {
+        if self.active {
+            self.schedule(0);
+        } else {
+            self.stale = true;
+        }
+    }
+}
+
 /// The behaviour of `WorkspaceListModel`. A model gives its [`ListBase`], its rows' count and its
 /// [`WorkspaceList::refresh`]; the rest is here.
 pub trait WorkspaceList {
@@ -285,13 +306,7 @@ pub trait WorkspaceList {
 
     /// Schedules a refresh after `ms` (coalesced; an earlier pending one wins).
     fn schedule_refresh(&mut self, ms: u32) {
-        let base = self.base_mut();
-        if let Some(pending) = base.timer
-            && pending <= ms
-        {
-            return;
-        }
-        base.timer = Some(ms);
+        self.base_mut().schedule(ms);
     }
 
     /// After how many milliseconds the pending refresh runs (`None`: none is pending).
@@ -350,11 +365,7 @@ pub trait WorkspaceList {
     /// Something the rows show changed that the index does not log (what a macro of an extension
     /// shows): a refresh now, or the rows marked stale while inactive.
     fn mark_shown_changed(&mut self) {
-        if self.base().active {
-            self.schedule_refresh(0);
-        } else {
-            self.base_mut().stale = true;
-        }
+        self.base_mut().mark_shown_changed();
     }
 
     /// Something else the rows come from changed (the attachments' text): as a change of the
@@ -410,10 +421,6 @@ pub trait WorkspaceList {
         if self.host().is_some() {
             self.schedule_refresh(0);
         }
-    }
-
-    fn events(&self) -> &[ModelEvent] {
-        self.base().core.events()
     }
 
     fn take_events(&mut self) -> Vec<ModelEvent> {
