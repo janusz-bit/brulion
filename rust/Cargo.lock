@@ -799,6 +799,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "brulion-writing"
+version = "0.36.8"
+dependencies = [
+ "brulion-ai",
+ "brulion-qt",
+ "brulion-util",
+ "proptest",
+ "regex",
+]
+
+[[package]]
 name = "bytes"
 version = "1.12.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
