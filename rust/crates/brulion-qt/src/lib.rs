@@ -29,6 +29,7 @@
 //! | `QTime::fromString(text, u"HH:mm")`, `u"HH:mm:ss"` | [`time_from_hh_mm`] (`tests/qtime.rs`), [`time_from_hh_mm_ss`] (brulion-dataview's oracle) |
 //! | `QHostAddress`, `QIPAddressUtils::parseIp4` | [`HostAddress`], [`host_address::parse_ip4`] |
 //! | `QPointF`, `QSizeF`, `QRectF`, `QLineF`, `qFuzzyCompare` | [`geom`] |
+//! | `QTimeZone::windowsIdToDefaultIanaId` | [`windows_id_to_default_iana_id`] (CLDR's "001" column, by hand) |
 //!
 //! Text is UTF-8 (R5): where Qt counts UTF-16 units the functions say so. No I/O (R7).
 
@@ -44,6 +45,7 @@ pub mod host_address;
 mod number;
 mod percent;
 mod text;
+mod windows_zones;
 
 pub use arg::arg;
 pub use boundary::{grapheme_boundaries, graphemes};
@@ -63,3 +65,4 @@ pub use text::{
     left, simplified, starts_with_ignoring_case, strip_suffix_ignoring_case, to_html_escaped,
     to_latin1, utf16_to_latin1,
 };
+pub use windows_zones::windows_id_to_default_iana_id;

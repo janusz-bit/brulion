@@ -4,6 +4,8 @@
 #include <QtGlobal>
 
 [[maybe_unused]] static const char *const rustTexts[] = {
+    //: rust/crates/brulion-io/src/ical.rs:223
+    QT_TRANSLATE_NOOP("IoMessages", "The calendar contains malformed lines; they were ignored."),
     //: rust/crates/brulion-io/src/tar.rs:169
     QT_TRANSLATE_NOOP("IoMessages", "The tar archive could not be read."),
     //: rust/crates/brulion-io/src/tar.rs:253

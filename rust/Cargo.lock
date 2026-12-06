@@ -526,6 +526,7 @@ dependencies = [
  "jiff",
  "proptest",
  "regex",
+ "sha1",
 ]
 
 [[package]]
