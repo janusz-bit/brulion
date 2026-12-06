@@ -524,6 +524,7 @@ dependencies = [
 name = "brulion-extensions"
 version = "0.36.8"
 dependencies = [
+ "brulion-ai",
  "brulion-crypto",
  "brulion-dates",
  "brulion-index",
