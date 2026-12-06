@@ -216,6 +216,7 @@ dependencies = [
 name = "brulion-bridge"
 version = "0.36.8"
 dependencies = [
+ "brulion-applock",
  "brulion-appupdate",
  "brulion-crypto",
  "brulion-host",

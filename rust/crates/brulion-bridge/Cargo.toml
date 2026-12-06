@@ -17,6 +17,7 @@ test = false
 doctest = false
 
 [dependencies]
+brulion-applock = { path = "../brulion-applock" }
 brulion-appupdate = { path = "../brulion-appupdate" }
 brulion-crypto = { path = "../brulion-crypto" }
 brulion-host = { path = "../brulion-host" }
