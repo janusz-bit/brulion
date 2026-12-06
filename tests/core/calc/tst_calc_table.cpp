@@ -54,6 +54,13 @@ private Q_SLOTS:
         QTest::newRow("empty cell") << u"||  x |"_s << QStringList{QString(), u"x"_s};
         QTest::newRow("polish") << u"| zażółć | gęślą |"_s << QStringList{u"zażółć"_s, u"gęślą"_s};
         QTest::newRow("indented") << u"  | indented |  "_s << QStringList{u"indented"_s};
+        // A `|` directly after a `\` is escaped, whatever precedes that backslash (markdown-it's rule).
+        QTest::newRow("escaped backslash then pipe") << u"| \\\\| | b |"_s << QStringList{u"\\|"_s, u"b"_s};
+        QTest::newRow("backslash at the end of a cell") << u"| a\\ | b |"_s << QStringList{u"a\\"_s, u"b"_s};
+        QTest::newRow("double backslash") << u"| \\\\ | b |"_s << QStringList{u"\\\\"_s, u"b"_s};
+        QTest::newRow("three backslashes then pipe") << u"| a \\\\\\| b | c |"_s << QStringList{u"a \\\\| b"_s, u"c"_s};
+        QTest::newRow("escaped pipe, polish")
+                << u"| zażółć \\| gęślą | ż |"_s << QStringList{u"zażółć | gęślą"_s, u"ż"_s};
     }
     void splitRow()
     {
@@ -257,6 +264,22 @@ private Q_SLOTS:
         QVERIFY(parsed);
         QCOMPARE(*parsed, model);
         QCOMPARE(serializeTable(*brulion::calc::parseTable(serializeTable(model))), serializeTable(model));
+    }
+
+    void roundTripBackslashes()
+    {
+        // The writer escapes `|` as `\|` and leaves a backslash before it: `\|` becomes `\\|`, which the
+        // readers (calc's, the block structure's) read back as the cell `\|`.
+        TableModel model;
+        model.header = {u"\\|"_s, u"a\\"_s, u"\\\\"_s, u"x \\| y"_s, u"zażółć\\|ę"_s};
+        model.aligns = {N, N, N, N, N};
+        model.rows = {{u"\\\\|"_s, u"b\\"_s, u"|\\"_s, u"\\| \\|"_s, u"Gęś | ż"_s}};
+        const QString text = serializeTable(model);
+        QVERIFY2(text.startsWith(u"| \\\\|"_s), qPrintable(text));
+        const auto parsed = brulion::calc::parseTable(text);
+        QVERIFY2(parsed, qPrintable(text));
+        QCOMPARE(*parsed, model);
+        QCOMPARE(serializeTable(*parsed), text);
     }
 
     void serializesManyRows()
