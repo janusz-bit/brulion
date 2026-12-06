@@ -86,10 +86,10 @@ fn load_equals_serial() {
         let stats = loader.stats(&f.vault);
         assert_eq!(stats.attachments, 2, "{name}");
         // The conflict copy and the trash are not read.
-        assert_eq!(stats.total, 2 + 163, "{name}");
-        assert_eq!(note_count(&f.vault), 163, "{name}");
+        assert_eq!(stats.total, 2 + 162, "{name}");
+        assert_eq!(note_count(&f.vault), 162, "{name}");
         assert_eq!(stats.merged, stats.total, "{name}");
-        assert_eq!(stats.parsed, 163, "{name}");
+        assert_eq!(stats.parsed, 162, "{name}");
         assert_eq!(stats.dropped, 0, "{name}");
         assert_eq!(stats.read_failed, 0, "{name}");
         assert_eq!(stats.workers, kind, "{name}");

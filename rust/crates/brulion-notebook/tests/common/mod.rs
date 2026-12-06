@@ -162,10 +162,16 @@ use brulion_index::VaultIndex;
 use brulion_vault::FileStat;
 
 /// A pool whose jobs run only when the test says so (on `std::thread`s).
-#[derive(Debug, Default)]
+#[derive(Default)]
 pub struct ManualPool {
     jobs: std::sync::Mutex<Vec<brulion_notebook::pool::Job>>,
     threads: std::sync::Mutex<Vec<std::thread::JoinHandle<()>>>,
+}
+
+impl std::fmt::Debug for ManualPool {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ManualPool").finish_non_exhaustive()
+    }
 }
 
 impl ManualPool {
