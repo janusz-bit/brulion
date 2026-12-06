@@ -2,7 +2,8 @@
 // that splits one line of Luau into coloured spans, carrying what a line leaves open — a long
 // string `[[…]]` / `[=[…]=]`, a long comment `--[[…]]`, a backtick string continued by `\` — to
 // the next line as a small state. Pure functions, no Qt GUI: the editor's MarkdownHighlighter
-// paints the spans, tests check them. Part of the syntax module.
+// paints the spans, tests check them. Part of the syntax module — a facade over Rust
+// (brulion-syntax, docs/RUST.md): the lexer is there, positions here are UTF-16 as before.
 //
 //   LuauState state;                                   // the first line's
 //   for (const QString &line : lines) {
