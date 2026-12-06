@@ -141,6 +141,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "brulion-acp"
+version = "0.36.8"
+dependencies = [
+ "brulion-chat",
+ "brulion-host",
+ "brulion-qt",
+ "brulion-qtjson",
+ "brulion-qurl",
+ "brulion-tailscale",
+ "brulion-util",
+ "jiff",
+ "proptest",
+ "unicode-normalization",
+ "unicode-properties",
+]
+
+[[package]]
 name = "brulion-ai"
 version = "0.36.8"
 dependencies = [
@@ -475,6 +492,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "brulion-github"
+version = "0.36.8"
+dependencies = [
+ "brulion-canvas",
+ "brulion-drawing",
+ "brulion-host",
+ "brulion-log",
+ "brulion-qt",
+ "brulion-qtjson",
+ "brulion-qurl",
+ "brulion-sync",
+ "brulion-util",
+ "brulion-vault",
+ "jiff",
+ "proptest",
+ "sha1",
+]
+
+[[package]]
 name = "brulion-host"
 version = "0.36.8"
 dependencies = [
@@ -540,6 +576,31 @@ dependencies = [
  "proptest",
  "sha2",
  "unicode-general-category",
+]
+
+[[package]]
+name = "brulion-notebook"
+version = "0.36.8"
+dependencies = [
+ "brulion-dataview",
+ "brulion-dates",
+ "brulion-drawing",
+ "brulion-fsrsfit",
+ "brulion-index",
+ "brulion-log",
+ "brulion-markdown",
+ "brulion-periodic",
+ "brulion-qt",
+ "brulion-qtjson",
+ "brulion-qurl",
+ "brulion-reminders",
+ "brulion-text",
+ "brulion-util",
+ "brulion-vault",
+ "brulion-views",
+ "jiff",
+ "proptest",
+ "regex",
 ]
 
 [[package]]
@@ -729,6 +790,7 @@ version = "0.36.8"
 dependencies = [
  "brulion-qt",
  "brulion-qtjson",
+ "brulion-qurl",
  "brulion-util",
  "proptest",
 ]

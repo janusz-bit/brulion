@@ -69,6 +69,9 @@ brulion-aireport = { path = "crates/brulion-aireport" }
 brulion-codeai = { path = "crates/brulion-codeai" }
 brulion-semantic = { path = "crates/brulion-semantic" }
 brulion-speech = { path = "crates/brulion-speech" }
+brulion-github = { path = "crates/brulion-github" }
+brulion-acp = { path = "crates/brulion-acp" }
+brulion-notebook = { path = "crates/brulion-notebook" }
 flate2 = "1"
 # Nayuki's QR Code generator (brulion-qr): the Rust port of the C++ in 3rdparty/qrcodegen, MIT.
 qrcodegen = "1.8"
