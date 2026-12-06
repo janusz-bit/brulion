@@ -141,6 +141,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "brulion-acp"
+version = "0.36.8"
+dependencies = [
+ "brulion-chat",
+ "brulion-host",
+ "brulion-qt",
+ "brulion-qtjson",
+ "brulion-qurl",
+ "brulion-tailscale",
+ "brulion-util",
+ "proptest",
+]
+
+[[package]]
 name = "brulion-app-editor"
 version = "0.36.8"
 dependencies = [
