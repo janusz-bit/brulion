@@ -7,6 +7,9 @@
 // the parameters kept inside fsrs-rs's bounds, with a weak pull towards where they started so a
 // short log moves them little. Pure and GUI-free; the log comes from anywhere (a sync), so a line
 // that is none is skipped and the sizes are bounded.
+//
+// A facade over Rust (brulion-fsrsfit, docs/RUST.md): the formulas, the log's reader and the fit are
+// there; this header's API is the C++ users'.
 #pragma once
 
 #include <QList>
@@ -54,19 +57,19 @@ bool isLogPath(QStringView path);
 QList<Review> parseLog(QStringView text);
 
 struct Options {
-    int iterations = 300;     ///< Adam's steps over the whole log
+    int iterations = 300; ///< Adam's steps over the whole log
     double learningRate = 0.04;
     int minReviews = 64;      ///< scored reviews (a day or more after the last) needed to fit at all
     int maxReviews = 200'000; ///< the log's newest are used beyond it
 };
 
 struct Result {
-    Weights weights{};       ///< the fitted parameters, or the start's when not `fitted`
-    bool fitted = false;     ///< false: too few reviews, or no better than the start
-    int cards = 0;           ///< cards whose reviews start with their first (a new card's)
-    int reviews = 0;         ///< reviews scored (a day or more after the card's last)
-    double lossBefore = 0;   ///< the mean log loss with the start's parameters
-    double lossAfter = 0;    ///< … with the fitted ones (= lossBefore when not fitted)
+    Weights weights{};     ///< the fitted parameters, or the start's when not `fitted`
+    bool fitted = false;   ///< false: too few reviews, or no better than the start
+    int cards = 0;         ///< cards whose reviews start with their first (a new card's)
+    int reviews = 0;       ///< reviews scored (a day or more after the card's last)
+    double lossBefore = 0; ///< the mean log loss with the start's parameters
+    double lossAfter = 0;  ///< … with the fitted ones (= lossBefore when not fitted)
 };
 
 /// The parameters that predict `log`'s recalls best, from `start`. Only the cards whose first
