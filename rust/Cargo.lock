@@ -220,6 +220,7 @@ dependencies = [
  "brulion-host",
  "brulion-text-offsets",
  "brulion-tr",
+ "brulion-uilayout",
  "cxx",
  "cxx-gen",
  "jiff",

@@ -21,6 +21,7 @@ brulion-crypto = { path = "../brulion-crypto" }
 brulion-host = { path = "../brulion-host" }
 brulion-text-offsets = { path = "../brulion-text-offsets" }
 brulion-tr = { path = "../brulion-tr" }
+brulion-uilayout = { path = "../brulion-uilayout" }
 cxx = { workspace = true }
 jiff = { workspace = true }
 log = { workspace = true }
