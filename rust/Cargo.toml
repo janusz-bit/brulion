@@ -72,6 +72,7 @@ brulion-speech = { path = "crates/brulion-speech" }
 brulion-github = { path = "crates/brulion-github" }
 brulion-acp = { path = "crates/brulion-acp" }
 brulion-notebook = { path = "crates/brulion-notebook" }
+brulion-io = { path = "crates/brulion-io" }
 flate2 = "1"
 # Nayuki's QR Code generator (brulion-qr): the Rust port of the C++ in 3rdparty/qrcodegen, MIT.
 qrcodegen = "1.8"
@@ -125,6 +126,8 @@ panic = "abort"
 # The ciphers and hashes optimised in debug builds too: the tests run PBKDF2 with 210 000 rounds.
 [profile.dev.package]
 brulion-calc = { opt-level = 1 }
+# brulion-io's HTML, ZIP and CSV tests run over megabytes of text.
+brulion-io = { opt-level = 1 }
 # PBKDF2's and HMAC's generic code is instantiated in brulion-crypto (Meld Encrypt's keys: 220 000
 # rounds a try): unoptimised, one derivation took most of a second in the tests.
 brulion-crypto = { opt-level = 3 }
@@ -134,3 +137,6 @@ polyval = { opt-level = 3 }
 sha2 = { opt-level = 3 }
 hmac = { opt-level = 3 }
 pbkdf2 = { opt-level = 3 }
+# brulion-io's tests pack and unpack tens of megabytes (a 24 MB film, a 50 MB zip bomb).
+miniz_oxide = { opt-level = 3 }
+crc32fast = { opt-level = 3 }

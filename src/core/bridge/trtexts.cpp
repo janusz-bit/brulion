@@ -3,4 +3,75 @@
 // (bridge/translate.h).
 #include <QtGlobal>
 
-// (No tr! in the crates yet.)
+[[maybe_unused]] static const char *const rustTexts[] = {
+    //: rust/crates/brulion-io/src/exportpandoc.rs:382
+    QT_TRANSLATE_NOOP("IoMessages", "Pandoc Markdown (ZIP)"),
+    //: rust/crates/brulion-io/src/htmlrender.rs:256
+    QT_TRANSLATE_NOOP("IoMessages", "Diagram"),
+    //: rust/crates/brulion-io/src/htmlrender.rs:257
+    QT_TRANSLATE_NOOP("IoMessages", "Diagram source"),
+    //: rust/crates/brulion-io/src/htmlrender.rs:1082
+    QT_TRANSLATE_NOOP("IoMessages", "Chart data and source"),
+    //: rust/crates/brulion-io/src/ical.rs:223
+    QT_TRANSLATE_NOOP("IoMessages", "The calendar contains malformed lines; they were ignored."),
+    //: rust/crates/brulion-io/src/importer.rs:310
+    QT_TRANSLATE_NOOP("IoMessages", "“%1” appears twice in the input; the first copy was used."),
+    //: rust/crates/brulion-io/src/importer.rs:421
+    QT_TRANSLATE_NOOP("IoMessages", "“%1” would be saved in a protected folder and was skipped."),
+    //: rust/crates/brulion-io/src/importer.rs:446
+    QT_TRANSLATE_NOOP("IoMessages", "“%1” already exists; it was saved as “%2”."),
+    //: rust/crates/brulion-io/src/pandocrender.rs:260
+    QT_TRANSLATE_NOOP("IoMessages", "highest"),
+    //: rust/crates/brulion-io/src/pandocrender.rs:261
+    QT_TRANSLATE_NOOP("IoMessages", "high"),
+    //: rust/crates/brulion-io/src/pandocrender.rs:262
+    QT_TRANSLATE_NOOP("IoMessages", "medium"),
+    //: rust/crates/brulion-io/src/pandocrender.rs:263
+    QT_TRANSLATE_NOOP("IoMessages", "low"),
+    //: rust/crates/brulion-io/src/pandocrender.rs:264
+    QT_TRANSLATE_NOOP("IoMessages", "lowest"),
+    //: rust/crates/brulion-io/src/pandocrender.rs:281
+    QT_TRANSLATE_NOOP("IoMessages", "due: %1"),
+    //: rust/crates/brulion-io/src/pandocrender.rs:283
+    QT_TRANSLATE_NOOP("IoMessages", "scheduled: %1"),
+    //: rust/crates/brulion-io/src/pandocrender.rs:285
+    QT_TRANSLATE_NOOP("IoMessages", "starts: %1"),
+    //: rust/crates/brulion-io/src/pandocrender.rs:286
+    QT_TRANSLATE_NOOP("IoMessages", "done: %1"),
+    //: rust/crates/brulion-io/src/pandocrender.rs:288
+    QT_TRANSLATE_NOOP("IoMessages", "cancelled: %1"),
+    //: rust/crates/brulion-io/src/pandocrender.rs:304
+    QT_TRANSLATE_NOOP("IoMessages", "repeats: %1"),
+    //: rust/crates/brulion-io/src/pandocrender.rs:312
+    QT_TRANSLATE_NOOP("IoMessages", "priority: %1"),
+    //: rust/crates/brulion-io/src/pandocrender.rs:318
+    QT_TRANSLATE_NOOP("IoMessages", "alarm: %1"),
+    //: rust/crates/brulion-io/src/pandocrender.rs:320
+    QT_TRANSLATE_NOOP("IoMessages", "reminder: %1"),
+    //: rust/crates/brulion-io/src/pandocrender.rs:886
+    QT_TRANSLATE_NOOP("IoMessages", "in progress"),
+    //: rust/crates/brulion-io/src/pandocrender.rs:892
+    QT_TRANSLATE_NOOP("IoMessages", "deferred"),
+    //: rust/crates/brulion-io/src/tar.rs:169
+    QT_TRANSLATE_NOOP("IoMessages", "The tar archive could not be read."),
+    //: rust/crates/brulion-io/src/tar.rs:253
+    QT_TRANSLATE_NOOP("IoMessages", "The tar archive is damaged; only a part of it was read."),
+    //: rust/crates/brulion-io/src/tar.rs:264
+    QT_TRANSLATE_NOOP("IoMessages", "The tar archive is truncated; only a part of it was read."),
+    //: rust/crates/brulion-io/src/tar.rs:307
+    QT_TRANSLATE_NOOP("IoMessages", "“%1” is too large and was skipped."),
+    //: rust/crates/brulion-io/src/tar.rs:317
+    QT_TRANSLATE_NOOP("IoMessages", "The archive is too large; only a part of it was read."),
+    //: rust/crates/brulion-io/src/tar.rs:342
+    QT_TRANSLATE_NOOP("IoMessages", "“%1” could not be unpacked: the disk may be full."),
+    //: rust/crates/brulion-io/src/zip.rs:207
+    QT_TRANSLATE_NOOP("IoMessages", "The file is not a valid ZIP archive."),
+    //: rust/crates/brulion-io/src/zip.rs:611
+    QT_TRANSLATE_NOOP("IoMessages", "“%1” is encrypted and was skipped."),
+    //: rust/crates/brulion-io/src/zip.rs:619
+    QT_TRANSLATE_NOOP("IoMessages", "“%1” uses an unsupported compression method and was skipped."),
+    //: rust/crates/brulion-io/src/zip.rs:637
+    QT_TRANSLATE_NOOP("IoMessages", "“%1” is damaged and was skipped."),
+    //: rust/crates/brulion-io/src/zip.rs:721
+    QT_TRANSLATE_NOOP("IoMessages", "“%1” is not a valid ZIP archive."),
+};
