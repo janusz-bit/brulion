@@ -310,7 +310,7 @@ Ported before the bridge (2026-12-04/05), the C++ still the source of truth: `ru
   their chips, completions and slash commands, links and block references, page properties and the
   look, tables with CSV in and out, attachments, pictures from the internet, drawings, PDFs, the
   selection with the clipboard, find and replace, source mode with its text sync, note mode, Vim),
-  `BlockListModel` (every QML role as a field of `RowData`, transclusions, margin ticks), the pure
+  `BlockListModel` (every QML role as a field of `RowData`, `hiddenCount` included, transclusions, margin ticks), the pure
   helpers (`blocktext`, `blockmargin`, `blockmove`, `inputrules`, `sourceinputrules`,
   `sourcetextsync`, `undostack`, `taskhelpers`, `dayclock`, `picturesize`), `NoteFind`,
   `StreamSelection`, `StreamFind`, the suggestion list, Vim's page and source buffers and its session,
@@ -362,7 +362,9 @@ Ported before the bridge (2026-12-04/05), the C++ still the source of truth: `ru
   `FakeEditorHost` (`tests/oracle/*.cpp`, answers committed): 2500 edit scripts (44 022 steps:
   every step's page and file bytes, caret, selection, model events and every row's roles), 2000
   selection and clipboard scripts, 3000 Vim key scripts (the page and source mode), 4100 blocktext
-  and 9600 helper inputs — no difference.
+  and 9600 helper inputs — no difference. (The recorded scripts predate the C++'s `hiddenCount` role
+  of a collapsed block: the two script oracles leave its name out of the events' roles until they are
+  written again by a build of the C++.)
 
 **CXX-Qt or hand-written wrappers** (the open question below; a comparison on this area's shape,
 not yet a trial build): the editor's QML-facing surface is `PageController` (49 properties, 212

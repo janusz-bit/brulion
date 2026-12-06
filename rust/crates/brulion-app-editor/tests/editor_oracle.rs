@@ -12,7 +12,7 @@ use std::rc::Rc;
 use brulion_app_editor::controller::PageController;
 use brulion_app_editor::fake_host::FakeEditorHost;
 use brulion_app_editor::host::{EditorHost, HostEvent};
-use brulion_app_editor::model::{BlockListModel, ModelEvent};
+use brulion_app_editor::model::{BlockListModel, ModelEvent, Role};
 use brulion_markdown::Value;
 use brulion_text_offsets::utf16_offset;
 
@@ -54,7 +54,13 @@ fn event_text(e: &ModelEvent) -> Option<String> {
             destination,
         } => format!("M{first}-{last}>{destination}"),
         ModelEvent::Changed { first, last, roles } => {
-            let mut names: Vec<&str> = roles.roles().iter().map(|r| r.name()).collect();
+            // (`hiddenCount` came after the C++ wrote the recorded scripts: its role is not named.)
+            let mut names: Vec<&str> = roles
+                .roles()
+                .iter()
+                .filter(|r| **r != Role::HiddenCount)
+                .map(|r| r.name())
+                .collect();
             names.sort_unstable();
             let names = if roles.is_all() {
                 "*".to_owned()
