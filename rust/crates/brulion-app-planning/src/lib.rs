@@ -13,6 +13,7 @@
 //! | [`host`] (`PlanningContext`, `EditorHost`'s part) | [`host::PlanningHost`], [`host::read_index`] |
 //! | [`eventsource`] (`eventsource.h`) | [`eventsource::EventSource`], [`eventsource::ExternalEvent`] |
 //! | [`events`] (`QAbstractItemModel`'s signals) | [`events::ModelEvent`] |
+//! | [`actions`] (`planningactions.h`) | [`actions::PlanningActions`]: toggles, statuses, clocks, dependencies, undo, token edits, dates, reminders, links, the lines the views write |
 //! | [`calendar`] (`calendarmodel.h`) | [`calendar::CalendarModel`], [`calendar::CalendarEntry`], [`calendar::OverdueCache`], [`calendar::merge_reminders`], the grids' lists |
 //! | [`tasks`] (`tasklistmodel.h`) | [`tasks::TaskListModel`], [`tasks::TaskListRow`], [`tasks::TaskRole`], sections, filters, the equivalent query, sorting, subtasks and folding, choices, time summary |
 //! | [`fake_host`] (the tests' `planningtest.h`) | [`fake_host::FakePlanningHost`]: an in-memory vault index and a clock the test moves |
@@ -25,6 +26,7 @@
 
 #![forbid(unsafe_code)]
 
+pub mod actions;
 pub mod calendar;
 pub mod events;
 pub mod eventsource;

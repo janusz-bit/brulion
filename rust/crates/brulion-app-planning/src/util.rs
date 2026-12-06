@@ -300,12 +300,14 @@ pub fn task_line(
     line
 }
 
-/// The reminder line written by "Add reminder": `- <text> ⏰ <at>` (`⏰!` for alarms) and
+/// The reminder line written by "Add reminder": `- <text> ⏰ <at>` (`⏰!` for alarms; no `at`: none) and
 /// ` 🔁 <recurrence>` when given (canonical English, as BReminderDialog returns it).
-pub fn reminder_line(text: &str, at: &DateSpec, alarm: bool, recurrence: &str) -> String {
+pub fn reminder_line(text: &str, at: Option<&DateSpec>, alarm: bool, recurrence: &str) -> String {
     let mut line = format!("- {}", clean_item_text(text));
-    line.push(' ');
-    line.push_str(&brulion_markdown::format_reminder_token(at, alarm));
+    if let Some(at) = at {
+        line.push(' ');
+        line.push_str(&brulion_markdown::format_reminder_token(at, alarm));
+    }
     let rule = recurrence.trim();
     if !rule.is_empty() {
         line.push_str(&format!(" {} {rule}", brulion_markdown::tokens::RECURRENCE));

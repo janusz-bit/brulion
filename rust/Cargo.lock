@@ -203,6 +203,7 @@ dependencies = [
 name = "brulion-app-planning"
 version = "0.36.8"
 dependencies = [
+ "brulion-app-editor",
  "brulion-dates",
  "brulion-index",
  "brulion-markdown",
@@ -210,6 +211,7 @@ dependencies = [
  "brulion-qt",
  "brulion-reminders",
  "brulion-text",
+ "brulion-tr",
  "brulion-util",
  "jiff",
  "proptest",

@@ -8,6 +8,7 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
+brulion-app-editor = { path = "../brulion-app-editor" }
 brulion-dates.workspace = true
 brulion-index.workspace = true
 brulion-markdown.workspace = true
