@@ -12,9 +12,13 @@ use brulion_extensions::pageextension::{
     extension_id, extension_page_text, is_extension_page, new_extension_page, permissions_from,
     read_page_extension,
 };
-use brulion_extensions::{Extension, Status, VariantExt, VariantMap, source_bytes, source_text};
+use brulion_extensions::{
+    Extension, Status, Variant, VariantExt, VariantMap, source_bytes, source_text, vmap, vtext,
+};
 use brulion_markdown::{VaultConfig, find_frontmatter, parse_note};
+use common::nb::{Nb, options_at};
 use common::{fixture, load_ok};
+use jiff::civil::date;
 
 fn note_of(path: &str, content: &str) -> brulion_markdown::ParsedNote {
     parse_note(path, content, &VaultConfig::default(), &TimeZone::UTC)
@@ -563,4 +567,66 @@ fn builtin_source_as_a_page() {
         assert_eq!(builtin_for(&page.id), gym.id); // "Siłownia" and "Gym" both name it too
         assert!(builtin_for("licznik-slow").is_empty());
     }
+}
+
+#[test]
+fn assistant_answers_a_chat_turn() {
+    // The built-in AI assistant: a turn of a conversation goes to brulion.ai with the text of the
+    // page it is about and the agent's tools (tst_extensions_assistant: the tools on a notebook);
+    // the answer is the command's value, as the model wrote it (the app writes it into the
+    // conversation), and nothing is written by the command itself.
+    let nb = Nb::open(
+        &[(
+            "Trening A.md",
+            "tags:: plan-treningowy\n\n- [[Przysiad]] 3×5\n",
+        )],
+        options_at(date(2026, 11, 11).at(9, 0, 0, 0), false),
+    );
+    let assistant = builtin_extension("asystent");
+    assert!(assistant.permissions.contains(&"ai".to_string()));
+    load_ok(&nb.engine, &assistant);
+    assert_eq!(nb.engine.commands().len(), 1);
+    let messages = Variant::List(vec![vmap([
+        ("role", vtext("user")),
+        ("content", vtext("O czym to jest?")),
+    ])]);
+    let mut ctx = VariantMap::new();
+    ctx.insert("page".into(), vtext("Trening A"));
+    ctx.insert("messages".into(), messages.clone());
+    let mut r = nb.engine.run_command("asystent", "chat", &ctx);
+    assert_eq!(r.status, Status::Suspended);
+    let request = r.value.get("request");
+    assert_eq!(r.value.get("kind").to_qstring(), "ai");
+    let first = request.get("messages").to_list()[0]
+        .get("content")
+        .to_qstring();
+    assert!(first.contains("[[Przysiad]] 3×5"), "{first}");
+    assert!(first.ends_with("O czym to jest?"));
+    assert!(!request.get("system").to_qstring().is_empty());
+    assert!(!request.get("tools").to_list().is_empty());
+    let answer = "Plan siłowy.\n\n## Ćwiczenia\n- Przysiad\n1. Martwy ciąg\n```\nkod\n```";
+    r = nb.engine.resume_call(
+        r.call,
+        &vmap([("text", vtext(answer)), ("raw", vtext("[]"))]),
+    );
+    assert!(r.ok(), "{}", r.error);
+    assert_eq!(r.value.to_qstring(), answer);
+    assert_eq!(nb.on_disk("journals/2026-11-11.md"), "<missing>");
+    // An error of the model is the command's error.
+    let mut ctx = VariantMap::new();
+    ctx.insert("page".into(), vtext(""));
+    ctx.insert("messages".into(), messages);
+    r = nb.engine.run_command("asystent", "chat", &ctx);
+    assert_eq!(r.status, Status::Suspended);
+    r = nb.engine.resume_call(
+        r.call,
+        &vmap([("error", vtext("the API key was refused (HTTP 401)"))]),
+    );
+    assert_eq!(r.status, Status::Error);
+    assert!(
+        r.error.contains("brulion.ai: the API key was refused"),
+        "{}",
+        r.error
+    );
+    assert_eq!(nb.on_disk("journals/2026-11-11.md"), "<missing>");
 }
