@@ -147,6 +147,7 @@ pub mod staging;
 pub mod tablecells;
 pub mod tablecsv;
 pub mod tar;
+pub mod trilium;
 pub mod zip;
 
 pub use csv::{csv_field, csv_row, csv_safe_text, parse_csv};
