@@ -10,6 +10,9 @@ use brulion_io::{
 };
 use common::strings;
 
+/// (name, CSV text, header, body rows)
+type CsvRow = (&'static str, &'static str, Vec<String>, Vec<Vec<String>>);
+
 #[test]
 fn separator() {
     let rows = [
@@ -37,7 +40,7 @@ fn grid(items: &[&[&str]]) -> Vec<Vec<String>> {
 
 #[test]
 fn import() {
-    let rows: Vec<(&str, &str, Vec<String>, Vec<Vec<String>>)> = vec![
+    let rows: Vec<CsvRow> = vec![
         (
             "comma, LF",
             "Imię,Miasto\nŻaneta,Łódź\nĆwiek,Gdańsk\n",
