@@ -399,7 +399,8 @@ fn day_items_and_marks() {
 #[test]
 fn task_reminder_same_day() {
     // (name, note, day, entries "variant time withReminder alarm", the day's marks sorted)
-    let rows: [(&str, &str, &str, &[&str], &[&str]); 11] = [
+    type Row<'a> = (&'a str, &'a str, &'a str, &'a [&'a str], &'a [&'a str]);
+    let rows: [Row; 11] = [
         (
             "same day",
             "- [ ] Odebrać listwy ze sklepu 📅 2026-10-16 ⏰ 2026-10-16 16:00\n",

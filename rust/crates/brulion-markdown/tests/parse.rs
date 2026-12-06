@@ -1551,6 +1551,46 @@ fn list_markers() {
 }
 
 #[test]
+fn table_start_escaped_pipes() {
+    // A `|` directly after a `\` is escaped, whatever precedes that backslash — what the table
+    // writer produces for a cell that is `\|`, `a\` or `x \| y`.
+    let rows: &[(&str, &str, &str, bool)] = &[
+        (
+            "escaped backslash then pipe",
+            "| \\\\| | b |",
+            "|---|---|",
+            true,
+        ),
+        (
+            "header cell \\|",
+            "| \\\\|           | Ilość |        Cena | Kolumna 4 |",
+            "| ----------- | ----: | ----------: | --------- |",
+            true,
+        ),
+        ("one cell", "| \\\\| |", "|---|", true),
+        (
+            "backslash at the end of a cell",
+            "| a\\ | b |",
+            "|---|---|",
+            true,
+        ),
+        ("double backslash", "| \\\\ | b |", "|---|---|", true),
+        (
+            "three backslashes then pipe",
+            "| a \\\\\\| b | c |",
+            "|---|---|",
+            true,
+        ),
+        ("polish", "| zażółć \\| gęślą | ż |", "|---|---|", true),
+        ("escaped pipe at the end", "| a | b \\|", "|---|---|", true),
+        ("too few cells", "| \\\\| | b |", "|---|---|---|", false),
+    ];
+    for (name, header, delimiter, table) in rows {
+        assert_eq!(is_table_start(header, Some(delimiter)), *table, "{name}");
+    }
+}
+
+#[test]
 fn headings() {
     let st = structure("# One\n## Two ##\nSetext\n===\nAlso\n---\n#nottag");
     let got: Vec<String> = st

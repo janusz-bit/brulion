@@ -1,5 +1,6 @@
 //! Base64 as `QByteArray::toBase64()` writes it and `fromBase64()` / `fromBase64Encoding()` read
-//! it (Qt 6.12's `fromBase64_helper`; the standard alphabet only, no `Base64UrlEncoding`).
+//! it (Qt 6.12's `fromBase64_helper`; the standard alphabet, and the URL-safe one in the tolerant
+//! mode only: [`decode_lenient_url`]).
 //!
 //! (`brulion-crypto` has its own base64 — canonical and strict, or as a browser's `atob()` —
 //! for formats with secrets, which C++ `crypto/base64.h` writes without Qt.)
@@ -100,6 +101,32 @@ pub fn decode_lenient(input: &[u8]) -> Vec<u8> {
     out
 }
 
+/// `QByteArray::fromBase64(input, Base64UrlEncoding | OmitTrailingEquals)` (the tolerant mode):
+/// the URL-safe alphabet ('-' and '_' for 62 and 63, as in a JWT); every other character —
+/// '+', '/', '=' too — is skipped.
+pub fn decode_lenient_url(input: &[u8]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(input.len() / 4 * 3 + 3);
+    let (mut buf, mut nbits) = (0u32, 0u32);
+    for &ch in input {
+        let d = match ch {
+            b'-' => Some(62),
+            b'_' => Some(63),
+            b'+' | b'/' => None,
+            other => digit(other),
+        };
+        if let Some(d) = d {
+            buf = (buf << 6) | d;
+            nbits += 6;
+            if nbits >= 8 {
+                nbits -= 8;
+                out.push((buf >> nbits) as u8);
+                buf &= (1 << nbits) - 1;
+            }
+        }
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -122,5 +149,16 @@ mod tests {
         assert_eq!(encode(b"a"), "YQ==");
         assert_eq!(decode_lenient(b"Y Q=\n=x"), b"a\x0c".to_vec());
         assert_eq!(decode_lenient("żółw".as_bytes()), b"".to_vec());
+    }
+
+    #[test]
+    fn url_alphabet_is_read_tolerantly() {
+        // "\xfb\xff\xfe" is "-__-" in the URL alphabet, "+//+" in the standard one.
+        assert_eq!(decode_lenient_url(b"-__-"), vec![0xfb, 0xff, 0xfe]);
+        assert_eq!(decode_lenient(b"+//+"), vec![0xfb, 0xff, 0xfe]);
+        assert_eq!(decode_lenient_url(b"+//+"), Vec::<u8>::new());
+        assert_eq!(decode_lenient_url(b"YQ"), b"a".to_vec());
+        assert_eq!(decode_lenient_url(b"YQ=="), b"a".to_vec());
+        assert_eq!(decode_lenient_url(b"!!!"), Vec::<u8>::new());
     }
 }

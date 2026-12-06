@@ -678,7 +678,17 @@ fn stale_line_with_an_equal_token() {
 #[test]
 fn token_menu_info() {
     // (name, page, kind, value, menu, rule, priority, logseq)
-    let rows: [(&str, &str, &str, &str, bool, &str, &str, bool); 7] = [
+    type Row<'a> = (
+        &'a str,
+        &'a str,
+        &'a str,
+        &'a str,
+        bool,
+        &'a str,
+        &'a str,
+        bool,
+    );
+    let rows: [Row; 7] = [
         // The index's rule is the whole token's text; the menu edits the rule at its start.
         (
             "rule with words after it",
