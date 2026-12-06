@@ -400,6 +400,13 @@ impl FakeHost {
         Some(inner.pending.remove(at))
     }
 
+    /// The first request waiting, taken (`FakeHost::take()` of `fakehost.h`).
+    pub fn take_first(&self) -> Pending {
+        let mut inner = self.inner.lock().unwrap();
+        assert!(!inner.pending.is_empty(), "no request waits");
+        inner.pending.remove(0)
+    }
+
     pub fn waiting(&self, suffix: &str) -> bool {
         self.inner
             .lock()

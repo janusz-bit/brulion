@@ -59,3 +59,21 @@ pub(crate) fn upper_first(s: &str) -> String {
         None => String::new(),
     }
 }
+
+/// The end of `text`, at most `max` UTF-16 units, no ellipsis (a cut inside a surrogate pair moves
+/// on to the character after it).
+pub(crate) fn tail_plain(text: &str, max: usize) -> String {
+    let size = utf16_len(text);
+    if size <= max {
+        return text.to_owned();
+    }
+    let from = size - max;
+    let mut units = 0;
+    for (byte, c) in text.char_indices() {
+        if units >= from {
+            return text[byte..].to_owned();
+        }
+        units += c.len_utf16();
+    }
+    String::new()
+}
