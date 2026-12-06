@@ -25,6 +25,7 @@ brulion-util.workspace = true
 brulion-vault.workspace = true
 brulion-views.workspace = true
 jiff.workspace = true
+regex.workspace = true
 
 [dev-dependencies]
 jiff = { workspace = true, features = ["tzdb-bundle-always"] }

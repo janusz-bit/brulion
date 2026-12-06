@@ -13,6 +13,7 @@
 //! | [`pages`] | `pages.h` | pages and folders: [`create_page`], [`create_folder`], [`relocate`] (rename and move keeping every link and tag), [`delete_path`] |
 //! | [`replace`] | `replace.h` | text replaced in the whole notebook with a preview: [`plan_replace`], [`ReplaceScan`], [`apply_replace`], [`undo_replaced_file`] |
 //! | [`pool`] | `indexloader.h`'s `WorkerPool` | the threads the host lends |
+//! | [`share`] | `share.h` | what another app shares ("Share → Brulion", `--open`): the platform's JSON, the share target's query, [`compose_shared_text`], [`page_for_opened_file`], decoding, titles and blocks of shared files |
 //! | [`cleanup`] | `cleanup.h` | [`unreferenced_files`] |
 //! | [`tasktools`] | `tasktools.h` | task dependencies and clocks for the app's views |
 //! | [`reviewlog`] | `reviewlog.h` | the flashcards' review log and the notebook's FSRS weights |
@@ -37,6 +38,7 @@ pub mod periodicnotes;
 pub mod pool;
 pub mod replace;
 pub mod reviewlog;
+pub mod share;
 mod support;
 pub mod tasktools;
 
@@ -75,6 +77,7 @@ pub use replace::{
     undo_replaced_file,
 };
 pub use reviewlog::{notebook_weights, review_log};
+pub use share::*;
 pub use support::dialect_config;
 pub use tasktools::{
     TaskPlace, dependency_candidates, first_task_with_id, running_clock_places, task_at,
