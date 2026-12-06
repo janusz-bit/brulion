@@ -6,10 +6,11 @@ use std::cell::RefCell;
 use std::rc::Rc;
 use std::sync::Arc;
 
+use brulion_extensions::VariantMap;
 use brulion_extensions::notebookhost::{NotebookHost, Options};
 use brulion_extensions::{CallResult, Engine, Extension, Limits, Status};
 use brulion_index::VaultIndex;
-use brulion_vault::{MemFs, Vault, VaultClock};
+use brulion_vault::{ChangeSource, MemFs, Vault, VaultClock};
 use jiff::civil::{DateTime, date};
 use jiff::tz::TimeZone;
 
@@ -48,6 +49,8 @@ pub struct Nb {
     pub index: Rc<RefCell<VaultIndex>>,
     pub host: Rc<RefCell<NotebookHost>>,
     pub engine: Engine,
+    /// What `brulion.timer` (the rest timer of the gym) asked: `(seconds, label)`.
+    pub timers: Rc<RefCell<Vec<(i64, String)>>>,
 }
 
 impl Nb {
@@ -72,6 +75,13 @@ impl Nb {
             index.clone(),
             options,
         )));
+        let timers: Rc<RefCell<Vec<(i64, String)>>> = Rc::new(RefCell::new(Vec::new()));
+        {
+            let timers = timers.clone();
+            host.borrow_mut().on_timer = Some(Box::new(move |_extension, seconds, label| {
+                timers.borrow_mut().push((seconds, label.to_string()));
+            }));
+        }
         let engine = Engine::new();
         engine
             .start(
@@ -88,7 +98,57 @@ impl Nb {
             index,
             host,
             engine,
+            timers,
         }
+    }
+
+    /// A notebook as the tests of the built-in extensions open it: `files`, the host's clock at
+    /// `now`, the languages `language` (the interface's and the notebook's), the index kept up to
+    /// date, and the built-in extension `id` loaded.
+    pub fn open_builtin(files: &[(&str, &str)], id: &str, language: &str, now: DateTime) -> Nb {
+        let nb = Nb::open(
+            files,
+            Options {
+                language: language.into(),
+                ui_language: language.into(),
+                update_index: true,
+                ..options_at(now, false)
+            },
+        );
+        let loaded = nb
+            .engine
+            .load(&brulion_extensions::builtin::builtin_extension(id));
+        assert!(loaded.ok(), "{}", loaded.error);
+        nb
+    }
+
+    /// The text of a note through the vault (`Vault::readText`), "" when it is none.
+    pub fn file(&self, path: &str) -> String {
+        self.vault.borrow_mut().read_text(path).unwrap_or_default()
+    }
+
+    /// The 0-based `line` of a note's text split at `\n`, "" past the end.
+    pub fn line_of(&self, path: &str, line: usize) -> String {
+        self.file(path)
+            .split('\n')
+            .nth(line)
+            .unwrap_or("")
+            .to_string()
+    }
+
+    /// Writes a note as a sync would (the vault and the index), outside any extension.
+    pub fn write_outside(&self, path: &str, content: &str) {
+        assert!(
+            self.vault
+                .borrow_mut()
+                .write_text(path, content, ChangeSource::User)
+        );
+        self.index.borrow_mut().update(path, content);
+    }
+
+    /// `engine.runCommand(id, name, ctx)`.
+    pub fn command(&self, id: &str, name: &str, ctx: &VariantMap) -> CallResult {
+        self.engine.run_command(id, name, ctx)
     }
 
     /// Loads an extension `id` that may write.
