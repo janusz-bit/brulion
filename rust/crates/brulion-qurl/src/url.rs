@@ -801,6 +801,56 @@ impl Url {
         url
     }
 
+    /// `QUrl::setPath(path)` (its default, DecodedMode: a '%' is a character).
+    pub fn set_path_decoded(&mut self, path: &str) {
+        self.path = recoded(
+            &path.replace('%', "%25"),
+            Encoding::default(),
+            path_in_isolation(),
+        );
+    }
+
+    /// `QUrl::path()` (PrettyDecoded).
+    pub fn path_pretty(&self) -> String {
+        recoded(&self.path, Encoding::default(), path_in_url())
+    }
+
+    /// `QUrl::setQuery(text)` (tolerant): the text as the user typed it.
+    pub fn set_query(&mut self, query: &str) {
+        self.query = Some(recoded(query, Encoding::default(), query_in_isolation()));
+    }
+
+    /// `QUrl::hasQuery()`.
+    pub fn has_query(&self) -> bool {
+        self.query.is_some()
+    }
+
+    /// `QUrl::query()` (PrettyDecoded), `None` when the URL has no query.
+    pub fn query_pretty(&self) -> Option<String> {
+        self.query
+            .as_deref()
+            .map(|q| recoded(q, Encoding::default(), &USER_NAME_IN_URL[6..]))
+    }
+
+    /// `QUrl::setFragment(text)` (tolerant); `None` takes it away.
+    pub fn set_fragment(&mut self, fragment: Option<&str>) {
+        self.fragment = fragment.map(|f| recoded(f, Encoding::default(), fragment_in_isolation()));
+    }
+
+    /// `QUrl::fragment()` (PrettyDecoded).
+    pub fn fragment_pretty(&self) -> String {
+        self.fragment
+            .as_deref()
+            .map(|f| recoded(f, Encoding::default(), &[]))
+            .unwrap_or_default()
+    }
+
+    /// `QUrl::userInfo().isEmpty()`.
+    pub fn user_info_is_empty(&self) -> bool {
+        self.user_name.as_deref().is_none_or(str::is_empty)
+            && self.password.as_deref().is_none_or(str::is_empty)
+    }
+
     /// `QUrl::toEncoded()` (as text: it is ASCII): every part percent-encoded, the host in ACE.
     pub fn to_encoded(&self) -> String {
         self.to_string_with(
@@ -1019,4 +1069,10 @@ fn normalize_path_segments(path: &str, remote: bool) -> String {
         result = ".".to_owned();
     }
     result
+}
+
+/// A component as `QUrlQuery` hands it back (PrettyDecoded): escapes of unreserved characters
+/// and of UTF-8 decoded, the others kept.
+pub(crate) fn pretty_component(text: &str) -> String {
+    recoded(text, Encoding::default(), &[])
 }

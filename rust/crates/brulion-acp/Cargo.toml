@@ -1,0 +1,26 @@
+[package]
+name = "brulion-acp"
+description = "The Agent Client Protocol from the client's side and the relay to agents on other computers (src/core/acp): JSON-RPC over lines, sessions and turns, remote streams over HTTP, devices, Code mode hosts, the app's chats"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+brulion-chat = { workspace = true }
+brulion-qt = { workspace = true }
+brulion-qtjson = { workspace = true }
+brulion-qurl = { workspace = true }
+brulion-util = { workspace = true }
+brulion-host = { path = "../brulion-host" }
+brulion-tailscale = { path = "../brulion-tailscale" }
+unicode-normalization = { workspace = true }
+unicode-properties = { workspace = true }
+
+[dev-dependencies]
+jiff = { workspace = true }
+proptest = { workspace = true }
+
+[lints]
+workspace = true
