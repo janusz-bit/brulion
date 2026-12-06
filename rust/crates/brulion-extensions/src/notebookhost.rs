@@ -290,7 +290,7 @@ impl NotebookHost {
     fn clock(&self) -> DateTime {
         match &self.options.now {
             Some(now) => now(),
-            None => jiff::Zoned::now().datetime(),
+            None => jiff::tz::TimeZone::system().to_datetime(jiff::Timestamp::now()),
         }
     }
 

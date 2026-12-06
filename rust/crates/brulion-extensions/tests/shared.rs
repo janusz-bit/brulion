@@ -15,8 +15,8 @@ use brulion_extensions::notebookhost::{NotebookHost, Options, settings_store_key
 use brulion_extensions::pageextension::{DiffKind, code_diff, read_page_extension};
 use brulion_extensions::share::required_names;
 use brulion_extensions::{
-    CallResult, Engine, Extension, Limits, QuestionLimits, Status, TimerSpec, Variant, VariantExt,
-    VariantMap, vmap, vtext,
+    CallResult, Engine, Extension, Host, Limits, QuestionLimits, Status, TimerSpec, Variant,
+    VariantExt, VariantMap, vmap, vtext,
 };
 use brulion_markdown::{VaultConfig, parse_note};
 use brulion_util::strings::utf16_len;
