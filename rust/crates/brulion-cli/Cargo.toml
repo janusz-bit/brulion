@@ -18,6 +18,7 @@ name = "brulion-cli-rs"
 path = "src/main.rs"
 
 [dependencies]
+brulion-attachments.workspace = true
 brulion-calc.workspace = true
 brulion-dates.workspace = true
 brulion-index.workspace = true

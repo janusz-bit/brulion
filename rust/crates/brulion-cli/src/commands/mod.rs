@@ -8,6 +8,8 @@
 //! `import` (`brulion-io`).
 
 mod common;
+mod index;
+mod journal;
 mod meta;
 mod pages;
 mod tools;
@@ -29,6 +31,26 @@ pub fn handler_for(id: &str) -> Handler {
         "init" => meta::init,
         "date.parse" => tools::date_parse,
         "calc" => tools::calc_eval,
+        "journal.read" => journal::journal_read,
+        "journal.path" => journal::journal_path,
+        "journal.append" => journal::journal_append,
+        "capture" => journal::capture,
+        "week.read" => journal::week_read,
+        "week.path" => journal::week_path,
+        "week.append" => journal::week_append,
+        "month.read" => journal::month_read,
+        "month.path" => journal::month_path,
+        "month.append" => journal::month_append,
+        "info" => index::info,
+        "query" => index::query,
+        "base" => index::base,
+        "search" => index::search,
+        "tags" => index::tags,
+        "tag" => index::tag,
+        "backlinks" => index::backlinks,
+        "links" => index::links,
+        "unlinked" => index::unlinked,
+        "calendar" => index::calendar,
         "page.list" => pages::page_list,
         "page.read" => pages::page_read,
         "page.create" => pages::page_create,

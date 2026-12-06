@@ -446,3 +446,17 @@ pub(crate) fn parts<'a>(call: &'a mut Call<'_>) -> Option<(&'a mut Vault, &'a mu
 pub(crate) fn int(n: usize) -> i64 {
     i64::try_from(n).unwrap_or(i64::MAX)
 }
+
+/// A message of a core crate (`Tr`: its source text and arguments) as the interface's language
+/// has it.
+pub(crate) fn message_text(message: &brulion_index::Tr) -> String {
+    let args: Vec<&dyn std::fmt::Display> = message
+        .args
+        .iter()
+        .map(|a| a as &dyn std::fmt::Display)
+        .collect();
+    brulion_tr::arg(
+        &brulion_tr::translate(message.context, message.source, ""),
+        &args,
+    )
+}

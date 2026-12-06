@@ -306,6 +306,7 @@ dependencies = [
 name = "brulion-cli"
 version = "0.36.8"
 dependencies = [
+ "brulion-attachments",
  "brulion-calc",
  "brulion-dates",
  "brulion-index",

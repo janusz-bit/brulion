@@ -219,6 +219,20 @@ impl Context {
         format!("{base}/{organization}/Brulion")
     }
 
+    /// The app's cache folder (`QStandardPaths::CacheLocation`: `$XDG_CACHE_HOME/Brulion/Brulion`,
+    /// else `~/.cache/Brulion/Brulion`, with the profile's organisation name).
+    pub fn app_cache_dir(&self) -> String {
+        let base = match self.env("XDG_CACHE_HOME").filter(|d| !d.is_empty()) {
+            Some(dir) => dir,
+            None => format!("{}/.cache", self.env("HOME").unwrap_or_default()),
+        };
+        let organization = match self.env("BRULION_PROFILE") {
+            Some(profile) if is_valid_profile_name(&profile) => format!("Brulion-{profile}"),
+            _ => "Brulion".to_owned(),
+        };
+        format!("{base}/{organization}/Brulion")
+    }
+
     /// Finds the notebook folder (`--vault`, `BRULION_VAULT`, the app's current notebook) and
     /// checks it is a folder.
     ///
