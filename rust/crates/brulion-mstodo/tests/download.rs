@@ -471,6 +471,33 @@ fn task_limit() {
     assert!(list_named(&out.bundle, "Zakupy ąę").contains_key("tasks@odata.nextLink"));
 }
 
+/// The minimal input proptest found: the lists are collected page by page under the same limit as
+/// the tasks (download.cpp's `collect`), so with `max_tasks` 1 and one list per page only the
+/// first list comes, and the answer says it is incomplete.
+#[test]
+fn the_list_paging_stops_at_the_task_limit() {
+    let ms = FakeMicrosoft::new();
+    ms.with(|m| {
+        for l in 0..2 {
+            m.lists.push(obj(vec![
+                ("id", s(&format!("L{l}"))),
+                ("displayName", s(&format!("Lista {l}"))),
+            ]));
+            m.tasks.insert(format!("L{l}"), Vec::new());
+        }
+        m.list_page_size = 1;
+    });
+    let http = ms.http();
+    let limits = DownloadLimits {
+        max_tasks: 1,
+        ..DownloadLimits::default()
+    };
+    let out = download_with(&ms, &http, None, limits);
+    assert_eq!(out.failed_code, "", "{}", out.failed_message);
+    assert_eq!(out.bundle.get("lists").items().len(), 1);
+    assert_eq!(out.warnings.len(), 1);
+}
+
 #[test]
 fn list_deleted_meanwhile() {
     let ms = FakeMicrosoft::with_sample_data();

@@ -129,8 +129,12 @@ proptest! {
                 .iter()
                 .map(|l| l.get("tasks").items().len())
                 .sum();
-            prop_assert_eq!(got, (lists * tasks_per_list).min(max_tasks as usize));
-            prop_assert_eq!(value.get("lists").items().len(), lists);
+            // The lists are collected page by page like the tasks (download.cpp): the paging
+            // stops once `max_tasks` items are in, so only whole pages of lists come.
+            let max = max_tasks as usize;
+            let seen = lists.min(max.div_ceil(list_page) * list_page);
+            prop_assert_eq!(got, (seen * tasks_per_list).min(max));
+            prop_assert_eq!(value.get("lists").items().len(), seen);
         } else {
             prop_assert!(false, "{:?}", ends[0]);
         }
