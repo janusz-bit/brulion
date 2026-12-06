@@ -38,6 +38,9 @@ using brulion::fsrsfit::Result;
 using brulion::fsrsfit::Review;
 using brulion::fsrsfit::Weights;
 
+// (Declared before the helpers below that use it, as the header did.)
+Weights clipped(const Weights &w);
+
 namespace {
 
 constexpr double SMin = 0.001;
@@ -510,6 +513,10 @@ struct Nums {
     QList<double> values;
     double tolerance = 1e-9;
 
+    Nums(const QString &tagOf, const QList<double> &valuesOf, double toleranceOf = 1e-9)
+        : tag(tagOf), values(valuesOf), tolerance(toleranceOf)
+    { }
+
     bool operator==(const Nums &other) const
     {
         if (tag != other.tag || values.size() != other.values.size())
@@ -926,7 +933,12 @@ void TestFsrsFitDifferential::losses()
     const auto oracle = [](const Case &c) { return Nums{QString(), {OldCpp::logLoss(c.log, c.w)}}; };
     QVERIFY(test::agree(
             "C++ / Rust", inputs, oracle,
-            [](const Case &c) { return Nums{QString(), {rsf::log_loss(rustLog(c.log), slice(c.w))}}; }, show));
+            [](const Case &c) {
+                const rust::Vec<rsf::Review> log = rustLog(c.log);
+                return Nums{QString(),
+                            {rsf::log_loss(rust::Slice<const rsf::Review>(log.data(), log.size()), slice(c.w))}};
+            },
+            show));
     QVERIFY(test::agree(
             "C++ / logLoss", inputs, oracle,
             [](const Case &c) { return Nums{QString(), {brulion::fsrsfit::logLoss(c.log, c.w)}}; }, show));

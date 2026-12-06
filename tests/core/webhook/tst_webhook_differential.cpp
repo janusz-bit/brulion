@@ -948,7 +948,7 @@ void TestWebhookDifferential::messages()
 {
     QList<brulion::webhook::Body> list = messageBodies();
     for (const Request &r : requests(300)) {
-        if (const auto body = OldCpp::readBody(r.body, r.contentType))
+        if (const auto body = OldCpp::readBody(r.body, r.contentType, nullptr))
             list.append(*body);
     }
     struct Case {

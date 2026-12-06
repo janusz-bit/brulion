@@ -674,18 +674,18 @@ QList<Script> scripts(int count)
                                 u"--[[ a ]] x --[==[ b ]==]"_s,
                                 u"s = `a{b.c}d` .. `{`{x}`}`"_s,
                                 u"`a{`b{`c`}`}`"_s,
-                                u"x = `{"_s + QString(40, u'{') + u"`"_s})
-        out.append({{line}, {}});
-    out.append({{u"local s = [["_s, u"w środku"_s, u"]] .. 1"_s}, {}});
-    out.append({{u"--[==["_s, u"komentarz ]] ]=]"_s, u"]==] x = 1"_s}, {}});
-    out.append({{u"s = `a\\"_s, u"b` .. x"_s}, {}});
-    out.append({{u"s = `a{b}\\"_s, u"{c}`"_s}, {}});
-    out.append({{u"x"_s}, {LuauState::LongString, 0}});
-    out.append({{u"x ]] y"_s}, {LuauState::LongString, 0}});
-    out.append({{u"x ]=] y"_s}, {LuauState::LongString, 1}});
-    out.append({{u"x ]] ]=] ]==] y"_s}, {LuauState::LongComment, 2}});
-    out.append({{u"x `y` z"_s}, {LuauState::Backtick, 0}});
-    out.append({{u"x ]] y"_s}, {LuauState::LongString, 255}});
+                                QString(u"x = `{"_s + QString(40, u'{') + u"`"_s)})
+        out.append(Script{{line}, {}});
+    out.append(Script{{u"local s = [["_s, u"w środku"_s, u"]] .. 1"_s}, {}});
+    out.append(Script{{u"--[==["_s, u"komentarz ]] ]=]"_s, u"]==] x = 1"_s}, {}});
+    out.append(Script{{u"s = `a\\"_s, u"b` .. x"_s}, {}});
+    out.append(Script{{u"s = `a{b}\\"_s, u"{c}`"_s}, {}});
+    out.append(Script{{u"x"_s}, {LuauState::LongString, 0}});
+    out.append(Script{{u"x ]] y"_s}, {LuauState::LongString, 0}});
+    out.append(Script{{u"x ]=] y"_s}, {LuauState::LongString, 1}});
+    out.append(Script{{u"x ]] ]=] ]==] y"_s}, {LuauState::LongComment, 2}});
+    out.append(Script{{u"x `y` z"_s}, {LuauState::Backtick, 0}});
+    out.append(Script{{u"x ]] y"_s}, {LuauState::LongString, 255}});
     QRandomGenerator random(20261206);
     while (out.size() < count) {
         Script script;
@@ -699,10 +699,10 @@ QList<Script> scripts(int count)
         out.append(script);
     }
     // Very long lines of one kind.
-    out.append({{u"x = [[ ]] y "_s.repeated(5000)}, {}});
-    out.append({{u"`{"_s.repeated(3000)}, {}});
-    out.append({{u"local x = `a{b.c}` .. \"s\" -- "_s + u"x = [[ ]] y "_s.repeated(3000)}, {}});
-    out.append({{u"Żółw 😀 \"zażółć\" -- "_s.repeated(500)}, {}});
+    out.append(Script{{u"x = [[ ]] y "_s.repeated(5000)}, {}});
+    out.append(Script{{u"`{"_s.repeated(3000)}, {}});
+    out.append(Script{{u"local x = `a{b.c}` .. \"s\" -- "_s + u"x = [[ ]] y "_s.repeated(3000)}, {}});
+    out.append(Script{{u"Żółw 😀 \"zażółć\" -- "_s.repeated(500)}, {}});
     return out;
 }
 
