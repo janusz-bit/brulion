@@ -1953,3 +1953,54 @@ fn the_clients_log_lines_carry_no_password_typed_into_the_address() {
         "{all}"
     );
 }
+
+// ---------------------------------------------------------------------------------------------
+// Properties
+
+mod properties {
+    use super::*;
+    use proptest::prelude::*;
+
+    proptest! {
+        #![proptest_config(ProptestConfig::with_cases(300))]
+
+        /// Whatever Polish name and bytes: a file put is the file got, listed, with its size.
+        #[test]
+        fn a_file_put_is_the_file_got(
+            folder in "[a-zA-Z0-9ąęłóśżźćń]{0,10}",
+            name in "[a-zA-Z0-9ąęłóśżźćń]{1,12}( [a-zA-Z0-9ąęłó]{1,8})?\\.md",
+            data in proptest::collection::vec(any::<u8>(), 0..2000),
+        ) {
+            let s = Setup::new();
+            let path = if folder.is_empty() { name } else { format!("{folder}/{name}") };
+            let put = s.run(|cb| s.client.put(&path, data.clone(), PutOptions::default(), cb));
+            prop_assert!(!put.error.is_error(), "{}", put.error.message);
+            let got = s.run(|cb| s.client.get(&path, GetOptions::default(), cb));
+            prop_assert_eq!(&got.data, &data);
+            prop_assert_eq!(&got.etag, &put.etag);
+            let stat = s.run(|cb| s.client.stat(&path, cb));
+            prop_assert_eq!(stat.entry.map(|e| e.size), Some(data.len() as i64));
+            let listed = s.run(|cb| s.client.list(ListOptions::default(), cb));
+            prop_assert!(!listed.error.is_error());
+            prop_assert!(listed.entries.iter().any(|e| e.path == path && !e.is_dir));
+        }
+
+        /// A redirect to the very same address stays with the server.
+        #[test]
+        fn an_address_is_its_own_server(
+            secure in any::<bool>(),
+            host in "[a-z]{1,8}(\\.[a-z]{2,4})?",
+            port in proptest::option::of(1025u16..60000),
+            path in "(/[a-z]{1,6}){0,3}",
+        ) {
+            let scheme = if secure { "https" } else { "http" };
+            let port = port.map_or_else(String::new, |p| format!(":{p}"));
+            let url = format!("{scheme}://{host}{port}{path}/");
+            prop_assert!(is_same_server(&url, &url));
+            // Never down from https to http.
+            if secure {
+                prop_assert!(!is_same_server(&url, &url.replacen("https", "http", 1)));
+            }
+        }
+    }
+}

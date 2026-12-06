@@ -479,3 +479,40 @@ fn the_stignore_template() {
     assert!(polish_comment);
     assert!(template.contains("każde urządzenie"));
 }
+
+mod properties {
+    use super::*;
+    use proptest::prelude::*;
+
+    proptest! {
+        #![proptest_config(ProptestConfig::with_cases(2000))]
+
+        /// A normalised path is normal: normalising it again changes nothing.
+        #[test]
+        fn normalizing_a_path_twice_is_normalizing_it_once(path in "[a-zA-Z0-9/\\\\~:._ąęłóśżźćń-]{0,30}") {
+            let once = normalize_fs_path(&path, "");
+            prop_assert_eq!(normalize_fs_path(&once, ""), once);
+        }
+
+        /// Whatever the byte counts the REST API gives, a folder is 0 to 100 % in sync.
+        #[test]
+        fn a_completion_is_a_percentage(need in 0i64..i64::MAX, global in 0i64..i64::MAX) {
+            let pct = completion_percent(need, global);
+            prop_assert!((0.0..=100.0).contains(&pct));
+        }
+
+        /// The folder found for a path contains it, whatever the other folders are.
+        #[test]
+        fn the_folder_found_contains_the_path(
+            dirs in proptest::collection::vec("(/[a-z]{1,4}){1,3}", 1..5),
+            sub in "(/[a-z]{1,4}){0,3}",
+        ) {
+            let folders: Vec<SyncthingFolder> = dirs.iter().map(|d| folder(d, "")).collect();
+            let target = format!("{}{sub}", dirs[0]);
+            let found = find_folder_for_path(&folders, &target, "").expect("the first folder contains it");
+            prop_assert!(target == found.path || target.starts_with(&format!("{}/", found.path)));
+            // (The longest one wins.)
+            prop_assert!(found.path.len() >= dirs[0].len());
+        }
+    }
+}

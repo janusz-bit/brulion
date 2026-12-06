@@ -49,6 +49,10 @@
 //! * `brulion-host`'s `HttpCallback` is no longer `Send` (the core's state lives on the host's
 //!   main thread), and `brulion-qurl` gained `Url::to_string_removing` (`QUrl::toString` with
 //!   `RemoveUserInfo`, `RemoveQuery` and `RemoveFragment`).
+//! * [`encryptingtransport::EncryptingTransport`] hands pieces of at most the transport's size
+//!   ([`http::STREAM_PIECE_BYTES`], 256 KiB, `HttpRequest::StreamPieceBytes`) to a sink, where the
+//!   framing's own [`encryptingtransport::STREAM_PIECE_BYTES`] (part 1) is 64 KiB: a sink sees
+//!   either, both are "at most".
 //! * Times of reports and the history are [`brulion_qt::IsoDateTime`]s (the wall clock as
 //!   written, its zone if any); [`SyncHistory`] owns its `LocalStore` and has no signal:
 //!   [`SyncHistory::clear`] says whether anything changed.

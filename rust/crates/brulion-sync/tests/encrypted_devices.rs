@@ -485,8 +485,7 @@ fn ask(transport: &EncryptingTransport, request: TransportRequest) -> TransportR
     let answer: Rc<RefCell<TransportResponse>> = Rc::default();
     let a = Rc::clone(&answer);
     transport.send(request, Box::new(move |r| *a.borrow_mut() = r));
-    let out = answer.borrow().clone();
-    out
+    answer.take()
 }
 
 fn layer(inner: &Rc<Canned>) -> EncryptingTransport {

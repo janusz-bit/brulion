@@ -1309,3 +1309,31 @@ fn an_upload_shorter_than_its_size_is_refused() {
     assert!(ask(&storage, &mut r).status >= 400);
     assert!(!std::path::Path::new(&tmp.join("krótki.bin")).exists());
 }
+
+mod properties {
+    use super::*;
+    use proptest::prelude::*;
+
+    proptest! {
+        #![proptest_config(ProptestConfig::with_cases(100))]
+
+        /// A file put to a folder of the device is the file read, with the ETag the PUT gave
+        /// (modification time and size), and a request outside the folder is refused.
+        #[test]
+        fn a_put_file_is_the_file_got(
+            name in "[a-zA-Z0-9ąęłóśżźćń]{1,12}\\.md",
+            data in proptest::collection::vec(any::<u8>(), 0..3000),
+        ) {
+            let tmp = TempDir::new("prop");
+            let storage = LocalFolderStorage::new(&tmp.path());
+            let put = ask_with(&storage, "PUT", &name, &[], &data);
+            prop_assert_eq!(put.status, 201);
+            let got = ask_with(&storage, "GET", &name, &[], b"");
+            prop_assert_eq!(got.status, 200);
+            prop_assert_eq!(&got.body, &data);
+            prop_assert_eq!(got.header("etag"), put.header("etag"));
+            let mut outside = TransportRequest::new("GET", "brulion-folder://device/0000/a.md");
+            prop_assert_eq!(ask(&storage, &mut outside).status, 403);
+        }
+    }
+}
