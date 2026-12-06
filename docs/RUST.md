@@ -30,6 +30,22 @@ its gate holds but for the release itself (Progress).
 | R12 | **Translations stay in Qt's `.ts` catalogs** (`i18n/`, 9600 messages in Polish and German) until Qt is gone: Rust marks strings with a `tr!` macro, a script adds them to the catalogs beside lupdate's, `build.rs` compiles the catalogs into tables. | One place for the translators of three languages, no second format in the middle of the move. |
 | R13 | **AGPL-3.0 stays;** every crate's license is checked by `cargo deny` in CI; crates are vendored for offline builds (Nix, F-Droid). | Brulion's license (LICENSE); Nix and F-Droid build without network. |
 
+**Recording the oracles' answers again.** The fixtures of the differential tests
+(`rust/crates/*/tests/*.txt.gz`) are what the C++ answered when they were recorded; when the C++
+changes (a new role, a different signal order, a spell-check rule) they go stale and the Rust tests
+that replay them fail. Where nothing compiles (the Raspberry Pi) GitHub records them:
+`.github/workflows/oracle.yml` runs on every pushed branch `oracle/**` and by hand. The request is a
+commit, `.github/oracle-request.txt`, one line per oracle — `<crate> <generator.py> <count> <output
+path in the repository> [seed]` (count `-` for a generator that takes only the oracle, as
+brulion-spell's `generate.py`); the counts and seeds are those the committed fixture was made with
+(the count a Rust test asserts, the fixture's line count). The job configures as ci.yml's Linux job (Qt 6.12.0,
+Clang 18, sanitizers, main's compiler cache), reads the build recipe in the header of the oracle's
+`.cpp` (`scripts/oracle.py`: the libraries it names become CMake targets, so the link comes from the
+project's CMake), builds only those programs, runs each generator (TZ=UTC, offscreen, fresh HOME)
+and uploads the files under their repository paths as the artifact `oracle-<branch>` (`/` as `-`).
+Then `gh run download <run> -n oracle-<branch> -D <folder>` and commit the files on the branch that
+needs them. A generator must not name a folder of its own machine (a hard-coded `/tmp/…`).
+
 ## Where it starts (measured 2026-12-04, v0.36.8)
 
 | Part | Lines | Notes |

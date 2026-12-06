@@ -126,12 +126,12 @@ def main():
     rng = random.Random(int(sys.argv[4]) if len(sys.argv) > 4 else 20261204)
     scripts = [script(rng) for _ in range(count)]
     env = dict(os.environ, TZ="UTC", QT_QPA_PLATFORM="offscreen")
-    with tempfile.TemporaryDirectory(prefix="eo", dir="/tmp/claude-1000") as tmp:
+    with tempfile.TemporaryDirectory(prefix="eo") as tmp:
         for d in ("h", "c", "d", "r"):
             os.makedirs(os.path.join(tmp, d), exist_ok=True)
         env.update(HOME=os.path.join(tmp, "h"), XDG_CONFIG_HOME=os.path.join(tmp, "c"),
                    XDG_DATA_HOME=os.path.join(tmp, "d"), XDG_RUNTIME_DIR=os.path.join(tmp, "r"))
-        with tempfile.NamedTemporaryFile(prefix="eo-in", dir="/tmp/claude-1000") as inp:
+        with tempfile.NamedTemporaryFile(prefix="eo-in") as inp:
             inp.write("".join(s.encode().hex() + "\n" for s in scripts).encode())
             inp.flush()
             inp.seek(0)
