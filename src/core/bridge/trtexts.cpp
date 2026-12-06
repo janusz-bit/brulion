@@ -132,24 +132,26 @@
     QT_TRANSLATE_NOOP("GitMessages", "The GitHub CLI (gh) is not installed: install it to publish repositories"),
     //: rust/crates/brulion-app-code/src/gitclient.rs:1319
     QT_TRANSLATE_NOOP("GitMessages", "Published the repository on GitHub"),
-    //: rust/crates/brulion-app-code/src/gitfiles.rs:134
+    //: rust/crates/brulion-app-code/src/gitfiles.rs:140
     QT_TRANSLATE_NOOP("GitMessages", "Nothing is staged to commit"),
-    //: rust/crates/brulion-app-code/src/gitfiles.rs:265
+    //: rust/crates/brulion-app-code/src/gitfiles.rs:271
     QT_TRANSLATE_NOOP("GitMessages", "No file to stage"),
-    //: rust/crates/brulion-app-code/src/gitfiles.rs:267
+    //: rust/crates/brulion-app-code/src/gitfiles.rs:273
     QT_TRANSLATE_NOOP("GitMessages", "Not a path inside the repository: %1"),
-    //: rust/crates/brulion-app-code/src/gitfiles.rs:279
+    //: rust/crates/brulion-app-code/src/gitfiles.rs:285
     QT_TRANSLATE_NOOP("GitMessages", "Staged %n file(s)"),
-    //: rust/crates/brulion-app-code/src/gitfiles.rs:294
+    //: rust/crates/brulion-app-code/src/gitfiles.rs:300
     QT_TRANSLATE_NOOP("GitMessages", "No file to unstage"),
-    //: rust/crates/brulion-app-code/src/gitfiles.rs:318
+    //: rust/crates/brulion-app-code/src/gitfiles.rs:324
     QT_TRANSLATE_NOOP("GitMessages", "Unstaged %n file(s)"),
-    //: rust/crates/brulion-app-code/src/gitfiles.rs:375
+    //: rust/crates/brulion-app-code/src/gitfiles.rs:381
     QT_TRANSLATE_NOOP("GitMessages", "Not a way to commit"),
-    //: rust/crates/brulion-app-code/src/gitfiles.rs:388
+    //: rust/crates/brulion-app-code/src/gitfiles.rs:394
     QT_TRANSLATE_NOOP("GitMessages", "Choose the files to commit"),
-    //: rust/crates/brulion-app-code/src/gitfiles.rs:407
+    //: rust/crates/brulion-app-code/src/gitfiles.rs:413
     QT_TRANSLATE_NOOP("GitMessages", "Resolve the conflicts first — conflict markers in: %1"),
+    //: rust/crates/brulion-app-code/src/gitfiles.rs:511
+    QT_TRANSLATE_NOOP("GitMessages", "The file could not be read"),
     //: rust/crates/brulion-app-code/src/runtime.rs:55
     QT_TRANSLATE_NOOP("GitMessages", "The command ended with code %1"),
     //: rust/crates/brulion-app-code/src/runtime.rs:268

@@ -11,14 +11,20 @@
 //!   turns of the event loop) and cannot tell a symbolic link from a file: [`crate::host::CodeFs`]
 //!   has no `lstat`.
 //!
+//! Also here: `file_texts` (`client.cpp`): a file's text in a revision and in the work tree, for the
+//! diff view. It cannot tell a symbolic link from a file (no `lstat` in [`crate::host::CodeFs`]):
+//! one is read as the file it points to.
+//!
 //! Not yet: `discard`, `resolve`, `apply_hunk` and its kin (`apply_lines`, `revert_hunk`,
 //! `stage_hunk_of`).
 
 use brulion_codefiles::FileStat;
 use brulion_gitcli::{
-    has_conflict_markers, is_safe_relative_path, is_valid_branch_name, looks_binary, subject_of,
+    has_conflict_markers, is_safe_relative_path, is_safe_revision, is_valid_branch_name,
+    looks_binary, subject_of,
 };
 use brulion_tr::tr;
+use std::sync::Arc;
 
 use crate::gitclient::{GitClient, Outcome, args};
 use crate::runtime::{GitOptions, RunResult};
@@ -426,5 +432,225 @@ impl GitClient {
                 commit_checked(next, dir, request, done);
             });
         });
+    }
+}
+
+/// The biggest text a diff shows (each side): 2 MiB.
+pub const MAX_TEXT_BYTES_OF_A_DIFF: usize = 2 * 1024 * 1024;
+
+/// The two texts of a file's diff.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct FileTexts {
+    pub ok: bool,
+    pub error: String,
+    pub path: String,
+    pub old_text: String,
+    pub new_text: String,
+    /// The file was in the base / is in the work tree.
+    pub old_exists: bool,
+    pub new_exists: bool,
+    pub binary: bool,
+    /// One side is longer than [`MAX_TEXT_BYTES_OF_A_DIFF`]: no texts.
+    pub too_large: bool,
+}
+
+/// Which texts [`GitClient::file_texts`] reads.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FileTextsRequest {
+    pub path: String,
+    /// A rename: the path in the base.
+    pub old_path: String,
+    /// The revision of the old text: "HEAD", a commit, a checkpoint's ref; "" none (all new).
+    pub base: String,
+    /// The revision of the new text: "" the work tree (read from disk), else a commit, a
+    /// checkpoint's ref — `path` in it (none there: the file was deleted).
+    pub target: String,
+}
+
+impl Default for FileTextsRequest {
+    fn default() -> Self {
+        Self {
+            path: String::new(),
+            old_path: String::new(),
+            base: "HEAD".to_string(),
+            target: String::new(),
+        }
+    }
+}
+
+type TextsDone = Box<dyn FnOnce(FileTexts)>;
+
+/// The work tree's side of a file, with the old bytes: the texts, or why not.
+fn with_work_tree(
+    fs: &Arc<dyn crate::host::CodeFs>,
+    folder: &str,
+    mut t: FileTexts,
+    old: Vec<u8>,
+) -> FileTexts {
+    let full = format!("{}/{}", folder.trim_end_matches('/'), t.path);
+    let mut new: Vec<u8> = Vec::new();
+    match brulion_codefiles::ViewerFs::stat(fs.as_ref(), &full) {
+        FileStat::Missing => {}
+        FileStat::Folder => {
+            // (a submodule)
+            t.new_exists = true;
+            t.binary = true;
+        }
+        FileStat::File { size } => {
+            t.new_exists = true;
+            if size as usize > MAX_TEXT_BYTES_OF_A_DIFF {
+                t.too_large = true;
+            } else {
+                match brulion_codefiles::ViewerFs::read_start(
+                    fs.as_ref(),
+                    &full,
+                    MAX_TEXT_BYTES_OF_A_DIFF as i64 + 1,
+                ) {
+                    Some(bytes) if bytes.len() > MAX_TEXT_BYTES_OF_A_DIFF => t.too_large = true,
+                    Some(bytes) => new = bytes,
+                    None => t.error = tr!("GitMessages", "The file could not be read"),
+                }
+            }
+        }
+    }
+    if !t.error.is_empty() {
+        return t;
+    }
+    t.ok = true;
+    if t.too_large {
+        return t;
+    }
+    t.binary = t.binary || looks_binary(&old) || looks_binary(&new);
+    if !t.binary {
+        t.old_text = brulion_qt::from_utf8(&old);
+        t.new_text = brulion_qt::from_utf8(&new);
+    }
+    t
+}
+
+fn blob(base: &str, path: &str) -> Vec<String> {
+    vec![
+        "cat-file".to_string(),
+        "blob".to_string(),
+        format!("{base}:{path}"),
+    ]
+}
+
+impl GitClient {
+    /// A file's text in `request.base` and in `request.target` (a revision; "" the work tree
+    /// now, read from disk).
+    pub fn file_texts(
+        &self,
+        folder: &str,
+        request: &FileTextsRequest,
+        done: impl FnOnce(FileTexts) + 'static,
+    ) {
+        let mut texts = FileTexts {
+            path: request.path.clone(),
+            ..FileTexts::default()
+        };
+        let base_path = if request.old_path.is_empty() {
+            request.path.clone()
+        } else {
+            request.old_path.clone()
+        };
+        if !is_safe_relative_path(&request.path) || !is_safe_relative_path(&base_path) {
+            texts.error = tr!(
+                "GitMessages",
+                "Not a path inside the repository: %1",
+                request.path
+            );
+            self.later(move || done(texts));
+            return;
+        }
+        if (!request.base.is_empty() && !is_safe_revision(&request.base))
+            || (!request.target.is_empty() && !is_safe_revision(&request.target))
+        {
+            texts.error = tr!(
+                "GitMessages",
+                "Not a revision: %1",
+                format!("{} {}", request.base, request.target)
+            );
+            self.later(move || done(texts));
+            return;
+        }
+        let o = GitOptions {
+            read_only: true,
+            max_output: MAX_TEXT_BYTES_OF_A_DIFF,
+            ..GitOptions::default()
+        };
+        let client = self.clone();
+        let fs = Arc::clone(self.fs());
+        let folder = folder.to_string();
+        let request = request.clone();
+        let done: TextsDone = Box::new(done);
+        if !request.target.is_empty() {
+            // Both sides in git: the base's and the target's blobs.
+            let with_old = {
+                let client = client.clone();
+                let folder = folder.clone();
+                let o = o.clone();
+                let request = request.clone();
+                move |mut t: FileTexts, old: Vec<u8>, done: TextsDone| {
+                    let a = blob(&request.target, &request.path);
+                    client.git(&folder, &a, &o, move |r| {
+                        t.ok = true;
+                        if r.output_cut {
+                            t.too_large = true;
+                            t.new_exists = true;
+                            done(t);
+                            return;
+                        }
+                        t.new_exists = r.ok();
+                        let new = if r.ok() { r.out } else { Vec::new() };
+                        t.binary = looks_binary(&old) || looks_binary(&new);
+                        if !t.binary {
+                            t.old_text = brulion_qt::from_utf8(&old);
+                            t.new_text = brulion_qt::from_utf8(&new);
+                        }
+                        done(t);
+                    });
+                }
+            };
+            if request.base.is_empty() {
+                self.later(move || with_old(texts, Vec::new(), done));
+                return;
+            }
+            client.git(&folder, &blob(&request.base, &base_path), &o, move |r| {
+                if r.output_cut {
+                    texts.too_large = true;
+                    texts.old_exists = true;
+                    texts.ok = true;
+                    done(texts);
+                    return;
+                }
+                texts.old_exists = r.ok();
+                let old = if r.ok() { r.out } else { Vec::new() };
+                with_old(texts, old, done);
+            });
+            return;
+        }
+        if request.base.is_empty() {
+            self.later(move || done(with_work_tree(&fs, &folder, texts, Vec::new())));
+            return;
+        }
+        client.git(
+            &folder.clone(),
+            &blob(&request.base, &base_path),
+            &o,
+            move |r| {
+                if r.output_cut {
+                    texts.too_large = true;
+                    texts.old_exists = true;
+                    texts.ok = true;
+                    done(texts);
+                    return;
+                }
+                // (Not in the base — a new file, a submodule's commit —: no old text.)
+                texts.old_exists = r.ok();
+                let old = if r.ok() { r.out } else { Vec::new() };
+                done(with_work_tree(&fs, &folder, texts, old));
+            },
+        );
     }
 }

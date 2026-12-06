@@ -5,7 +5,7 @@
 mod support;
 
 use brulion_app_code::gitclient::{GitClient, Outcome, PullRequest, RepoInfo, StatusReport};
-use brulion_app_code::gitfiles::CommitRequest;
+use brulion_app_code::gitfiles::{CommitRequest, FileTexts, FileTextsRequest, MAX_TEXT_BYTES_OF_A_DIFF};
 use brulion_host::{Command, Exit, Output};
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -1100,4 +1100,126 @@ fn a_commit_of_chosen_files() {
     client.commit("/p", &request, put);
     assert!(done(&w, &cell).ok);
     assert_eq!(lines(&log).len(), 3);
+}
+
+fn texts_of(w: &World, client: &GitClient, request: &FileTextsRequest) -> FileTexts {
+    let (cell, put) = slot::<FileTexts>();
+    client.file_texts("/p", request, put);
+    done(w, &cell)
+}
+
+fn request(path: &str) -> FileTextsRequest {
+    FileTextsRequest {
+        path: path.to_string(),
+        ..FileTextsRequest::default()
+    }
+}
+
+#[test]
+fn the_texts_of_a_changed_file() {
+    let (w, client, log) = rig(vec![
+        ("cat-file blob HEAD:src/a.txt", output(0, "stary żółw\n".as_bytes())),
+        ("cat-file blob HEAD:stara.txt", output(0, b"przed zmianą nazwy\n")),
+        ("cat-file blob HEAD:binarny.bin", output(0, b"\0\x01\x02")),
+        ("cat-file blob HEAD:usuniety.txt", output(0, b"byl\n")),
+    ]);
+    w.fs.write("/p/src/a.txt", "nowy żółw\n".as_bytes());
+    w.fs.write("/p/nowa.txt", b"po zmianie nazwy\n");
+    w.fs.write("/p/binarny.bin", b"\0\x01\x03");
+    w.fs.write("/p/tylko-nowy.txt", b"nowy\n");
+    let t = texts_of(&w, &client, &request("src/a.txt"));
+    assert!(t.ok, "{}", t.error);
+    assert_eq!((t.old_text.as_str(), t.new_text.as_str()), ("stary żółw\n", "nowy żółw\n"));
+    assert!(t.old_exists && t.new_exists && !t.binary && !t.too_large);
+    let command = log.lock().unwrap()[0].clone();
+    assert!(command.args.ends_with(&strings(&["cat-file", "blob", "HEAD:src/a.txt"])));
+    assert_eq!(env_of(&command, "GIT_OPTIONAL_LOCKS"), Some(Some("0".to_string())));
+    // A rename: the old text from the old path.
+    let t = texts_of(
+        &w,
+        &client,
+        &FileTextsRequest {
+            old_path: "stara.txt".to_string(),
+            ..request("nowa.txt")
+        },
+    );
+    assert_eq!((t.old_text.as_str(), t.new_text.as_str()), ("przed zmianą nazwy\n", "po zmianie nazwy\n"));
+    // A new file (not in the base); a deleted one (not in the work tree).
+    let t = texts_of(&w, &client, &request("tylko-nowy.txt"));
+    assert!(t.ok && !t.old_exists && t.new_exists);
+    assert_eq!((t.old_text.as_str(), t.new_text.as_str()), ("", "nowy\n"));
+    let t = texts_of(&w, &client, &request("usuniety.txt"));
+    assert!(t.ok && t.old_exists && !t.new_exists);
+    assert_eq!((t.old_text.as_str(), t.new_text.as_str()), ("byl\n", ""));
+    // A binary file: no texts.
+    let t = texts_of(&w, &client, &request("binarny.bin"));
+    assert!(t.ok && t.binary);
+    assert_eq!((t.old_text.as_str(), t.new_text.as_str()), ("", ""));
+    // Nothing to compare with: all new, git not asked.
+    let before = log.lock().unwrap().len();
+    let t = texts_of(
+        &w,
+        &client,
+        &FileTextsRequest {
+            base: String::new(),
+            ..request("tylko-nowy.txt")
+        },
+    );
+    assert!(t.ok && !t.old_exists);
+    assert_eq!(t.new_text, "nowy\n");
+    assert_eq!(log.lock().unwrap().len(), before);
+}
+
+#[test]
+fn the_texts_of_a_file_in_two_revisions() {
+    let (w, client, log) = rig(vec![
+        ("cat-file blob abc123:f.txt", output(0, b"a\n")),
+        ("cat-file blob def456:f.txt", output(0, b"b\n")),
+        ("cat-file blob abc123:g.txt", output(0, b"g\n")),
+    ]);
+    let both = FileTextsRequest {
+        base: "abc123".to_string(),
+        target: "def456".to_string(),
+        ..request("f.txt")
+    };
+    let t = texts_of(&w, &client, &both);
+    assert!(t.ok);
+    assert_eq!((t.old_text.as_str(), t.new_text.as_str()), ("a\n", "b\n"));
+    assert!(t.old_exists && t.new_exists);
+    // Not there in the target: deleted. No base: all new.
+    let t = texts_of(&w, &client, &FileTextsRequest { path: "g.txt".to_string(), ..both.clone() });
+    assert!(t.old_exists && !t.new_exists);
+    assert_eq!(t.old_text, "g\n");
+    let t = texts_of(&w, &client, &FileTextsRequest { base: String::new(), ..both });
+    assert!(!t.old_exists && t.new_exists);
+    assert_eq!((t.old_text.as_str(), t.new_text.as_str()), ("", "b\n"));
+    assert_eq!(lines(&log).len(), 5);
+}
+
+#[test]
+fn texts_too_large_and_texts_refused() {
+    let big = vec![b'x'; MAX_TEXT_BYTES_OF_A_DIFF + 1];
+    let (w, client, _) = rig(vec![("cat-file blob HEAD:duzy.txt", output(0, &big))]);
+    let t = texts_of(&w, &client, &request("duzy.txt"));
+    assert!(t.ok && t.too_large && t.old_exists);
+    assert_eq!((t.old_text.as_str(), t.new_text.as_str()), ("", ""));
+    // A work tree file over the limit.
+    let (w, client, _) = rig(vec![("cat-file blob HEAD:wielki.txt", output(0, b"x"))]);
+    w.fs.write("/p/wielki.txt", &big);
+    let t = texts_of(&w, &client, &request("wielki.txt"));
+    assert!(t.ok && t.too_large && t.new_exists);
+    // Paths and revisions that are not.
+    let t = texts_of(&w, &client, &request("../x"));
+    assert!(!t.ok);
+    assert_eq!(t.error, "Not a path inside the repository: ../x");
+    let t = texts_of(
+        &w,
+        &client,
+        &FileTextsRequest {
+            base: "--output=x".to_string(),
+            ..request("a.txt")
+        },
+    );
+    assert!(!t.ok);
+    assert!(t.error.starts_with("Not a revision: --output=x"));
 }
