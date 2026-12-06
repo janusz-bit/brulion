@@ -13,7 +13,14 @@ use brulion_qurl::Url;
 use common::*;
 
 /// (error, description, codes, scope, code, a part of the message)
-type ErrorRow = (&'static str, &'static str, Vec<i32>, &'static str, &'static str, &'static str);
+type ErrorRow = (
+    &'static str,
+    &'static str,
+    Vec<i32>,
+    &'static str,
+    &'static str,
+    &'static str,
+);
 
 fn new_login(clock: &std::sync::Arc<brulion_host::testing::FixedClock>) -> DeviceCodeLogin {
     let mut login = DeviceCodeLogin::new(clock.clone());
