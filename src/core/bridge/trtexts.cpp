@@ -66,17 +66,85 @@
     QT_TRANSLATE_NOOP("brulion::codefiles::CodeFileDocument", "The file changed on disk since it was opened: reload it, then edit it again."),
     //: rust/crates/brulion-app-code/src/document.rs:775
     QT_TRANSLATE_NOOP("brulion::codefiles::CodeFileDocument", "The file could not be saved: %1"),
-    //: rust/crates/brulion-app-code/src/runtime.rs:203
+    //: rust/crates/brulion-app-code/src/gitclient.rs:207
+    QT_TRANSLATE_NOOP("GitMessages", "Sign in to GitHub first: run “gh auth login” in a terminal"),
+    //: rust/crates/brulion-app-code/src/gitclient.rs:307
+    QT_TRANSLATE_NOOP("GitMessages", "git is not installed (it was not found on PATH)"),
+    //: rust/crates/brulion-app-code/src/gitclient.rs:332
+    QT_TRANSLATE_NOOP("GitMessages", "The GitHub CLI (gh) is not installed"),
+    //: rust/crates/brulion-app-code/src/gitclient.rs:356
+    QT_TRANSLATE_NOOP("GitMessages", "No folder"),
+    //: rust/crates/brulion-app-code/src/gitclient.rs:358
+    QT_TRANSLATE_NOOP("GitMessages", "The folder does not exist"),
+    //: rust/crates/brulion-app-code/src/gitclient.rs:383
+    QT_TRANSLATE_NOOP("GitMessages", "A bare repository has no working tree"),
+    //: rust/crates/brulion-app-code/src/gitclient.rs:545
+    QT_TRANSLATE_NOOP("GitMessages", "Write a commit message first"),
+    //: rust/crates/brulion-app-code/src/gitclient.rs:572
+    QT_TRANSLATE_NOOP("GitMessages", "Nothing to commit"),
+    //: rust/crates/brulion-app-code/src/gitclient.rs:581
+    QT_TRANSLATE_NOOP("GitMessages", "Committed"),
+    //: rust/crates/brulion-app-code/src/gitclient.rs:583
+    QT_TRANSLATE_NOOP("GitMessages", "Committed %1"),
+    //: rust/crates/brulion-app-code/src/gitclient.rs:610
+    QT_TRANSLATE_NOOP("GitMessages", "HEAD is detached: switch to a branch to push it"),
+    //: rust/crates/brulion-app-code/src/gitclient.rs:635
+    QT_TRANSLATE_NOOP("GitMessages", "Pushed %1 to %2"),
+    //: rust/crates/brulion-app-code/src/gitclient.rs:652
+    QT_TRANSLATE_NOOP("GitMessages", "The repository has no remote to push to"),
+    //: rust/crates/brulion-app-code/src/gitclient.rs:693
+    QT_TRANSLATE_NOOP("GitMessages", "Already up to date"),
+    //: rust/crates/brulion-app-code/src/gitclient.rs:695
+    QT_TRANSLATE_NOOP("GitMessages", "Pulled"),
+    //: rust/crates/brulion-app-code/src/gitclient.rs:711
+    QT_TRANSLATE_NOOP("GitMessages", "Fetched"),
+    //: rust/crates/brulion-app-code/src/gitclient.rs:724
+    QT_TRANSLATE_NOOP("GitMessages", "“%1” cannot be a branch's name"),
+    //: rust/crates/brulion-app-code/src/gitclient.rs:739
+    QT_TRANSLATE_NOOP("GitMessages", "Created the branch %1"),
+    //: rust/crates/brulion-app-code/src/gitclient.rs:771
+    QT_TRANSLATE_NOOP("GitMessages", "Switched to %1"),
+    //: rust/crates/brulion-app-code/src/gitclient.rs:832
+    QT_TRANSLATE_NOOP("GitMessages", "No folder for the worktree"),
+    //: rust/crates/brulion-app-code/src/gitclient.rs:852
+    QT_TRANSLATE_NOOP("GitMessages", "Added a worktree at %1"),
+    //: rust/crates/brulion-app-code/src/gitclient.rs:878
+    QT_TRANSLATE_NOOP("GitMessages", "Removed the worktree %1"),
+    //: rust/crates/brulion-app-code/src/gitclient.rs:895
+    QT_TRANSLATE_NOOP("GitMessages", "A pull request needs a title"),
+    //: rust/crates/brulion-app-code/src/gitclient.rs:900
+    QT_TRANSLATE_NOOP("GitMessages", "The GitHub CLI (gh) is not installed: install it to create pull requests"),
+    //: rust/crates/brulion-app-code/src/gitclient.rs:937
+    QT_TRANSLATE_NOOP("GitMessages", "Created the pull request"),
+    //: rust/crates/brulion-app-code/src/gitclient.rs:940
+    QT_TRANSLATE_NOOP("GitMessages", "A pull request for this branch exists already"),
+    //: rust/crates/brulion-app-code/src/gitclient.rs:978
+    QT_TRANSLATE_NOOP("GitMessages", "Not a revision: %1"),
+    //: rust/crates/brulion-app-code/src/gitclient.rs:1021
+    QT_TRANSLATE_NOOP("GitMessages", "Not a revision to compare with"),
+    //: rust/crates/brulion-app-code/src/gitclient.rs:1035
+    QT_TRANSLATE_NOOP("GitMessages", "%1 and %2 have no commit in common"),
+    //: rust/crates/brulion-app-code/src/gitclient.rs:1254
+    QT_TRANSLATE_NOOP("GitMessages", "Made a git repository"),
+    //: rust/crates/brulion-app-code/src/gitclient.rs:1275
+    QT_TRANSLATE_NOOP("GitMessages", "“%1” cannot be a repository's name"),
+    //: rust/crates/brulion-app-code/src/gitclient.rs:1285
+    QT_TRANSLATE_NOOP("GitMessages", "The GitHub CLI (gh) is not installed: install it to publish repositories"),
+    //: rust/crates/brulion-app-code/src/gitclient.rs:1309
+    QT_TRANSLATE_NOOP("GitMessages", "Published the repository on GitHub"),
+    //: rust/crates/brulion-app-code/src/runtime.rs:55
+    QT_TRANSLATE_NOOP("GitMessages", "The command ended with code %1"),
+    //: rust/crates/brulion-app-code/src/runtime.rs:268
     QT_TRANSLATE_NOOP("GitMessages", "The output was too long"),
-    //: rust/crates/brulion-app-code/src/runtime.rs:215
+    //: rust/crates/brulion-app-code/src/runtime.rs:280
     QT_TRANSLATE_NOOP("GitMessages", "Stopped"),
-    //: rust/crates/brulion-app-code/src/runtime.rs:217
+    //: rust/crates/brulion-app-code/src/runtime.rs:282
     QT_TRANSLATE_NOOP("GitMessages", "%1 did not finish within %2 s"),
-    //: rust/crates/brulion-app-code/src/runtime.rs:224
+    //: rust/crates/brulion-app-code/src/runtime.rs:289
     QT_TRANSLATE_NOOP("GitMessages", "%1 stopped unexpectedly"),
-    //: rust/crates/brulion-app-code/src/runtime.rs:231
+    //: rust/crates/brulion-app-code/src/runtime.rs:296
     QT_TRANSLATE_NOOP("GitMessages", "The GitHub CLI (gh) could not be started: %1"),
-    //: rust/crates/brulion-app-code/src/runtime.rs:236
+    //: rust/crates/brulion-app-code/src/runtime.rs:301
     QT_TRANSLATE_NOOP("GitMessages", "git could not be started: %1"),
     //: rust/crates/brulion-app-code/src/search.rs:327
     QT_TRANSLATE_NOOP("brulion::codefiles::CodeSearch", "The search stopped."),

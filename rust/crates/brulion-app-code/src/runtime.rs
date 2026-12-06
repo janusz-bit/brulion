@@ -36,6 +36,58 @@ impl RunResult {
     pub fn ok(&self) -> bool {
         self.failure.is_empty() && self.exit_code == 0
     }
+
+    /// For the user: the failure, else the last lines of standard error ("fatal: " / "error: "
+    /// taken off), else of standard output, else the exit code.
+    pub fn message(&self) -> String {
+        if !self.failure.is_empty() {
+            return self.failure.clone();
+        }
+        let e = last_lines(&self.err);
+        if !e.is_empty() {
+            return e;
+        }
+        let head = &self.out[..self.out.len().min(64 * 1024)];
+        let o = last_lines(&brulion_qt::from_utf8(head));
+        if !o.is_empty() {
+            return o;
+        }
+        tr!(
+            "GitMessages",
+            "The command ended with code %1",
+            self.exit_code
+        )
+    }
+}
+
+/// The lines worth showing of a program's output: those git starts with "fatal:" / "error:"
+/// (the prefix taken off), else the last few.
+fn last_lines(text: &str) -> String {
+    let mut lines: Vec<&str> = Vec::new();
+    let mut errors: Vec<&str> = Vec::new();
+    for raw in text.split('\n') {
+        let line = raw.trim();
+        if line.is_empty() {
+            continue;
+        }
+        if let Some(rest) = line.strip_prefix("fatal: ") {
+            errors.push(rest);
+        } else if let Some(rest) = line.strip_prefix("error: ") {
+            errors.push(rest);
+        }
+        lines.push(line);
+    }
+    let pick = if errors.is_empty() { &lines } else { &errors };
+    pick[pick.len().saturating_sub(4)..].join("\n")
+}
+
+/// A program's output as lines, empty ones left out: '\n'-separated, a '\r' before it dropped.
+pub fn output_lines(out: &[u8]) -> Vec<String> {
+    brulion_qt::from_utf8(out)
+        .split('\n')
+        .map(|l| l.strip_suffix('\r').unwrap_or(l).to_string())
+        .filter(|l| !l.is_empty())
+        .collect()
 }
 
 /// How a run is limited and named.
@@ -72,6 +124,7 @@ pub struct Runner {
     clock: Rc<dyn Clock>,
     inbox: Arc<Mutex<Vec<(u64, Output)>>>,
     pending: RefCell<HashMap<u64, Pending>>,
+    deferred: RefCell<Vec<Box<dyn FnOnce()>>>,
     next: Cell<u64>,
 }
 
@@ -90,8 +143,15 @@ impl Runner {
             clock,
             inbox: Arc::new(Mutex::new(Vec::new())),
             pending: RefCell::new(HashMap::new()),
+            deferred: RefCell::new(Vec::new()),
             next: Cell::new(1),
         })
+    }
+
+    /// Runs `f` from a later [`Runner::poll`], never from inside the call that asks (an early
+    /// failure the client reports as it would a process's end).
+    pub fn defer(&self, f: impl FnOnce() + 'static) {
+        self.deferred.borrow_mut().push(Box::new(f));
     }
 
     /// Starts `command`; `done` gets its result from a later [`Runner::poll`] (never before `run`
@@ -135,10 +195,15 @@ impl Runner {
     pub fn poll(&self) -> usize {
         let mut count = 0;
         loop {
+            let deferred: Vec<Box<dyn FnOnce()>> = std::mem::take(&mut *self.deferred.borrow_mut());
             let ended: Vec<(u64, Output)> =
                 std::mem::take(&mut *self.inbox.lock().unwrap_or_else(|e| e.into_inner()));
-            if ended.is_empty() {
+            if ended.is_empty() && deferred.is_empty() {
                 return count;
+            }
+            for f in deferred {
+                f();
+                count += 1;
             }
             for (token, output) in ended {
                 let pending = self.pending.borrow_mut().remove(&token);
