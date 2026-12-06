@@ -11,6 +11,15 @@
 //! |---|---|
 //! | [`diff`] (`ui/diffhelper.cpp`'s `diffSequences`) | [`diff::diff_sequences`], [`diff::DiffOp`] |
 //! | [`diffrows`] (`gitdiffrows.{h,cpp}`) | [`diffrows::diff_rows`], [`diffrows::find_rows`], [`diffrows::longest_line`], [`diffrows::line_html`], [`diffrows::tree_rows`], [`diffrows::review_comment`], [`diffrows::selected_ranges`], [`diffrows::language_of`] |
+//! | [`files`] (`codefiles.cpp`, the `CodeFiles` singleton) | [`files::link_target`], [`files::absolute_path`], [`files::relative_paths`], [`files::with_recent`], [`files::recent_key`], [`files::file_icon`] |
+//! | [`index`] (`codefileindex.cpp`) | [`index::FileIndexCache`], [`index::CodeFileIndex`], [`index::file_rows`] |
+//! | [`document`] (`codefiledocument.cpp`) | [`document::CodeFileDocument`], [`document::line_segments`], [`document::line_html`], [`document::archive_lines`] |
+//! | [`table`] (`codefiletable.cpp`) | [`table::CodeFileTable`], [`table::table_of`] |
+//! | [`search`] (`codesearch.cpp`) | [`search::CodeSearch`], [`search::match_html`] |
+//! | [`highlighter`] (`codehighlighter.cpp`'s logic) | [`highlighter::CodeHighlighter`], [`highlighter::diff_tints`] |
+//! | [`runtime`] (`codefilesbackground_p.h`, the processes of `gitcli::Client`) | [`runtime::Runner`], [`runtime::Background`], [`runtime::on_background`], [`runtime::ModelEvent`], [`runtime::git_command`] |
+//! | [`host`] | [`host::CodeFs`], [`host::DocServices`] |
+//! | [`testing`] | [`testing::FakeFs`], [`testing::FakeBackground`], [`testing::FakeServices`] |
 //!
 //! # Differences
 //!
@@ -21,3 +30,12 @@
 
 pub mod diff;
 pub mod diffrows;
+pub mod document;
+pub mod files;
+pub mod highlighter;
+pub mod host;
+pub mod index;
+pub mod runtime;
+pub mod search;
+pub mod table;
+pub mod testing;

@@ -195,8 +195,10 @@ dependencies = [
  "brulion-host",
  "brulion-qt",
  "brulion-text",
+ "brulion-tr",
  "brulion-util",
  "proptest",
+ "sha1",
 ]
 
 [[package]]

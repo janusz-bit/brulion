@@ -13,7 +13,9 @@ brulion-gitcli = { path = "../brulion-gitcli" }
 brulion-host.workspace = true
 brulion-qt.workspace = true
 brulion-text.workspace = true
+brulion-tr = { path = "../brulion-tr" }
 brulion-util.workspace = true
+sha1.workspace = true
 
 [dev-dependencies]
 proptest.workspace = true
