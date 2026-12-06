@@ -1945,8 +1945,7 @@ impl Client {
             finish(&for_done, &reply);
         });
         let host_request = call.to_host();
-        let abort: Box<dyn FnOnce() + Send>;
-        match &self.transport {
+        let abort: Box<dyn FnOnce() + Send> = match &self.transport {
             Transport::None => {
                 fail("no network here".into());
                 return pending;
@@ -1954,7 +1953,7 @@ impl Client {
             Transport::Plain(http) => {
                 let id = http.send(host_request, done);
                 let http = http.clone();
-                abort = Box::new(move || http.cancel(id));
+                Box::new(move || http.cancel(id))
             }
             Transport::Streaming(http) => {
                 let id = if let Some(on_partial) = on_partial {
@@ -1969,9 +1968,9 @@ impl Client {
                     http.send(host_request, done)
                 };
                 let http = http.clone();
-                abort = Box::new(move || http.cancel(id));
+                Box::new(move || http.cancel(id))
             }
-        }
+        };
         state.lock().unwrap_or_else(|e| e.into_inner()).abort = Some(abort);
         pending
     }

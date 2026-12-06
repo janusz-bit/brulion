@@ -373,13 +373,6 @@ pub fn gbnf_literal(text: &str) -> String {
     out
 }
 
-/// The rule name of a tool (letters, digits and '-' only).
-pub fn rule_name(tool: &str) -> String {
-    tool.chars()
-        .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
-        .collect()
-}
-
 /// The rules of JSON values every grammar shares (value, object, array, string, number, ws).
 pub fn json_rules() -> Vec<String> {
     [

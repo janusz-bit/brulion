@@ -16,9 +16,15 @@ pub fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 }
 
 /// The host's event loop: what is posted runs when the test says.
-#[derive(Debug, Clone, Default)]
+#[derive(Clone, Default)]
 pub struct EventLoop {
     tasks: Arc<Mutex<VecDeque<Task>>>,
+}
+
+impl std::fmt::Debug for EventLoop {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("EventLoop").finish_non_exhaustive()
+    }
 }
 
 impl EventLoop {

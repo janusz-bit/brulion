@@ -4,7 +4,7 @@
 
 use brulion_qtjson::{JsonFormat, Object, Value as Json, parse, to_json};
 
-use crate::ai::{Partial, Reply, Request, Tool, ToolCall, object_to_map};
+use crate::ai::{Reply, Request, Tool, ToolCall, object_to_map};
 use crate::localdetail::{
     Call, Writer, gbnf_literal, json_text, parameter_type, spaced_json, turn_of, value_json,
 };
