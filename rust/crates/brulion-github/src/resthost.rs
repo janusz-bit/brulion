@@ -110,10 +110,6 @@ impl std::fmt::Debug for RestInner {
 }
 
 impl RestInner {
-    pub(crate) fn flavor(&self) -> &dyn Flavor {
-        self.flavor.as_ref()
-    }
-
     /// The URL of `path` (after the prefix; its query after "?") at the server.
     pub(crate) fn url_of(&self, path: &str) -> String {
         let base_path = self.base.path_fully_encoded();

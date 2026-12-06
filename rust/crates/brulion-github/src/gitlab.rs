@@ -503,7 +503,7 @@ pub struct GitLabClient;
 
 impl GitLabClient {
     /// The client of the server at `base` ("https://gitlab.com").
-    pub fn new(http: Rc<dyn Http>, post: Post, base: &Url) -> RestHost {
+    pub fn create(http: Rc<dyn Http>, post: Post, base: &Url) -> RestHost {
         RestHost::new(http, post, base.clone(), Box::new(GitLab::default()))
     }
 }

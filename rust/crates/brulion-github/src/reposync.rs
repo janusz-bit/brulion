@@ -526,6 +526,8 @@ impl std::fmt::Debug for RepoSyncEnv {
     }
 }
 
+/// What gets the phase of a running operation, and how far it is.
+pub type ProgressFn = Box<dyn Fn(&str, i32, i32)>;
 type ProgressListener = Rc<dyn Fn(&str, i32, i32)>;
 
 /// The state of a [`RepoSync`], shared with the callbacks of its operations.
@@ -851,10 +853,11 @@ impl Core {
         if stat.size > self.max_file_size.get() {
             return None;
         }
-        if let Some(cached) = self.shas.borrow().get(path) {
-            if cached.size == stat.size && cached.mtime == stat.mtime {
-                return Some(cached.sha.clone());
-            }
+        if let Some(cached) = self.shas.borrow().get(path)
+            && cached.size == stat.size
+            && cached.mtime == stat.mtime
+        {
+            return Some(cached.sha.clone());
         }
         let bytes = vault.borrow_mut().read_binary(path)?;
         let sha = blob_sha(&bytes);
@@ -1045,10 +1048,10 @@ impl Core {
         run.borrow_mut().pull_done = Some(Box::new(move |report| done(report.clone())));
         let weak = Rc::downgrade(self);
         self.post_task(Box::new(move || {
-            if let Some(core) = weak.upgrade() {
-                if run.borrow().generation == core.generation.get() {
-                    start_pull(&core, &run);
-                }
+            if let Some(core) = weak.upgrade()
+                && run.borrow().generation == core.generation.get()
+            {
+                start_pull(&core, &run);
             }
         }));
     }
@@ -1977,26 +1980,28 @@ pub(crate) fn end_pull(core: &Rc<Core>, run: &RunRc) {
         let r = run.borrow();
         (r.operation, r.pull.failed(), r.pull.up_to_date)
     };
-    if operation == Operation::Pull && !failed && !up_to_date {
-        if let (Some(open), Some(client)) = (open.filter(Proposal::is_open), core.client()) {
-            let run = run.clone();
-            let repo = core.link().repo;
-            client.pull_request(
-                &repo,
-                open.number,
-                Box::new(move |error, pr| {
-                    let Some(core) = alive(&run) else {
-                        return;
-                    };
-                    if !error.is_error() {
-                        let updated = update_proposal(&core, &open, &pr);
-                        run.borrow_mut().pull.proposal = Some(updated);
-                    }
-                    report_pull(&core, &run);
-                }),
-            );
-            return;
-        }
+    if operation == Operation::Pull
+        && !failed
+        && !up_to_date
+        && let (Some(open), Some(client)) = (open.filter(Proposal::is_open), core.client())
+    {
+        let run = run.clone();
+        let repo = core.link().repo;
+        client.pull_request(
+            &repo,
+            open.number,
+            Box::new(move |error, pr| {
+                let Some(core) = alive(&run) else {
+                    return;
+                };
+                if !error.is_error() {
+                    let updated = update_proposal(&core, &open, &pr);
+                    run.borrow_mut().pull.proposal = Some(updated);
+                }
+                report_pull(&core, &run);
+            }),
+        );
+        return;
     }
     if operation == Operation::Pull {
         report_pull(core, run);
@@ -2142,7 +2147,7 @@ impl RepoSync {
 
     /// "branch", "tree", "download" (done / total files), "upload", "commit", "fork",
     /// "proposal", "done".
-    pub fn on_progress(&self, listener: Box<dyn Fn(&str, i32, i32)>) {
+    pub fn on_progress(&self, listener: ProgressFn) {
         self.core.progress.borrow_mut().push(Rc::from(listener));
     }
 
@@ -2216,10 +2221,10 @@ impl RepoSync {
 
     /// Stop the running operation: what is written stays, its callback reports Cancelled.
     pub fn cancel(&self) {
-        if let Some(client) = self.core.client() {
-            if self.core.busy() {
-                client.cancel();
-            }
+        if let Some(client) = self.core.client()
+            && self.core.busy()
+        {
+            client.cancel();
         }
     }
 

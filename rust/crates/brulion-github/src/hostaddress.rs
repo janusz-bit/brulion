@@ -131,18 +131,19 @@ fn read_path(segments: &[String], repo: &mut HostedRepo) -> bool {
         }
         return take_repo(segments, dash, repo);
     }
-    if let Some(src) = segments.iter().position(|s| s == "src") {
-        if src >= 2 && value(src + 1) == "branch" {
-            repo.kind = Some(HostKind::Forgejo);
-            repo.ref_path = segments.iter().skip(src + 2).cloned().collect();
-            // (Forgejo names a file and a folder alike: a note's name says a file.)
-            repo.file = repo.ref_path.len() >= 2
-                && repo
-                    .ref_path
-                    .last()
-                    .is_some_and(|last| ends_with_ignoring_case(last, ".md"));
-            return take_repo(segments, src, repo);
-        }
+    if let Some(src) = segments.iter().position(|s| s == "src")
+        && src >= 2
+        && value(src + 1) == "branch"
+    {
+        repo.kind = Some(HostKind::Forgejo);
+        repo.ref_path = segments.iter().skip(src + 2).cloned().collect();
+        // (Forgejo names a file and a folder alike: a note's name says a file.)
+        repo.file = repo.ref_path.len() >= 2
+            && repo
+                .ref_path
+                .last()
+                .is_some_and(|last| ends_with_ignoring_case(last, ".md"));
+        return take_repo(segments, src, repo);
     }
     take_repo(segments, segments.len(), repo)
 }
@@ -326,8 +327,8 @@ pub fn host_token_url(kind: HostKind, server: &Url) -> Url {
 /// The client of a kind at `server` (GitHub's ignores it).
 pub fn make_host(kind: HostKind, http: Rc<dyn Http>, post: Post, server: &Url) -> Rc<dyn RepoHost> {
     match kind {
-        HostKind::Forgejo => Rc::new(ForgejoClient::new(http, post, server)),
-        HostKind::GitLab => Rc::new(GitLabClient::new(http, post, server)),
+        HostKind::Forgejo => Rc::new(ForgejoClient::create(http, post, server)),
+        HostKind::GitLab => Rc::new(GitLabClient::create(http, post, server)),
         HostKind::GitHub => Rc::new(GitHubClient::new(http, post)),
     }
 }

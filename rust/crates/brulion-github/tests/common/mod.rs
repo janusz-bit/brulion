@@ -663,7 +663,7 @@ impl OtherHost {
                 move |request| Some(fake.handle(request))
             });
             lp.add_net(&net);
-            let client = ForgejoClient::new(
+            let client = ForgejoClient::create(
                 net as Rc<dyn Http>,
                 lp.post(),
                 &Url::new("https://codeberg.org"),
@@ -676,7 +676,7 @@ impl OtherHost {
                 move |request| Some(fake.handle(request))
             });
             lp.add_net(&net);
-            let client = GitLabClient::new(
+            let client = GitLabClient::create(
                 net as Rc<dyn Http>,
                 lp.post(),
                 &Url::new("https://gitlab.com"),

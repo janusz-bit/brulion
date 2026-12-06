@@ -103,10 +103,10 @@ fn queue_commit(
     }
     let weak = Rc::downgrade(core);
     core.post_task(Box::new(move || {
-        if let Some(core) = weak.upgrade() {
-            if run.borrow().generation == core.generation.get() {
-                start_commit(&core, &run);
-            }
+        if let Some(core) = weak.upgrade()
+            && run.borrow().generation == core.generation.get()
+        {
+            start_commit(&core, &run);
         }
     }));
 }
@@ -251,10 +251,10 @@ fn select_targets(core: &Rc<Core>, run: &RunRc) -> bool {
     let mut waiting: HashSet<VaultPath> = HashSet::new();
     let files = vault.borrow().files();
     for file in files {
-        if let Some(copy) = parse_brulion_conflict(&file.path) {
-            if copy.device == CONFLICT_DEVICE {
-                waiting.insert(copy.original);
-            }
+        if let Some(copy) = parse_brulion_conflict(&file.path)
+            && copy.device == CONFLICT_DEVICE
+        {
+            waiting.insert(copy.original);
         }
     }
     {

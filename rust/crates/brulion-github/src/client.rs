@@ -760,10 +760,10 @@ pub(crate) fn error_of(reply: &Reply) -> GitHubError {
             if remaining == "0" {
                 error.reset_at = rate_limit_reset_ms(reply);
             }
-            if let Some(seconds) = bytes_to_i32(retry_after.as_bytes()) {
-                if seconds >= 0 {
-                    error.retry_after_seconds = seconds;
-                }
+            if let Some(seconds) = bytes_to_i32(retry_after.as_bytes())
+                && seconds >= 0
+            {
+                error.retry_after_seconds = seconds;
             }
             return error;
         }

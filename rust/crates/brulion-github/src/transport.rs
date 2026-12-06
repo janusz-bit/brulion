@@ -151,10 +151,6 @@ impl Transport {
         }
     }
 
-    pub(crate) fn post(&self) -> &Post {
-        &self.post
-    }
-
     /// Sends `request`; `handler` gets the reply once, later — unless the call is cancelled or the
     /// transport dropped first.
     pub(crate) fn send(&self, request: HttpRequest, handler: Handler) {
