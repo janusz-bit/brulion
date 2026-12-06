@@ -647,7 +647,7 @@ fn an_unreadable_file_is_reported() {
     let sources = sources_of(&root);
     std::fs::set_permissions(
         format!("{root}/tajne.md"),
-        std::fs::Permissions::from_mode(0),
+        std::fs::Permissions::from_mode(0o000),
     )
     .expect("modes");
     if std::fs::File::open(format!("{root}/tajne.md")).is_ok() {

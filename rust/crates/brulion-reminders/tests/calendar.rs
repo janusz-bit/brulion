@@ -387,10 +387,12 @@ fn titles() {
     }
 }
 
-#[test]
-fn many_reminders_in_one_huge_block() {
-    let mut content = "- ".to_owned() + &"słowo ".repeat(20_000);
-    for i in 0..3_000i64 {
+/// One block of `reminders` reminders in a text that grows with them (20 000 words for 3 000),
+/// spread over October 2026 (100 a day).
+fn huge_block(reminders: i64) -> String {
+    let mut content =
+        "- ".to_owned() + &"słowo ".repeat(usize::try_from(reminders).unwrap() * 20 / 3);
+    for i in 0..reminders {
         let at = date(2026, 10, (1 + i / 100) as i8).at(8, 0, 0, 0)
             + jiff::SignedDuration::from_secs(60 * (i % 100));
         content += &format!(
@@ -400,21 +402,38 @@ fn many_reminders_in_one_huge_block() {
             at.minute()
         );
     }
-    let index = index_of(&files(&[("Duży.md", &content)]));
-    let start = Instant::now();
-    let items = calendar_items(&index, date(2026, 10, 1), date(2026, 10, 31));
-    // Linear, not a wall-clock benchmark: the limit grows with BRULION_TEST_SLOWDOWN (sanitizers)
-    // and 4× for an unoptimised build, as brulion-index's perf tests do — CI's Windows runner
-    // took 1.12 s under the old flat 1 s beside the Qt tests (2026-12-05).
-    let slowdown: u128 = std::env::var("BRULION_TEST_SLOWDOWN")
-        .ok()
-        .and_then(|v| v.parse().ok())
-        .unwrap_or(1)
-        * if cfg!(debug_assertions) { 4 } else { 1 };
+    content
+}
+
+/// Linear, not quadratic, in the number of reminders of one block. No wall-clock limit (a shared
+/// runner is slow by an unknown factor, 4 s against 1 s on 2026-12-06): the same process times the
+/// calendar of 750 and of 3 000 reminders, each the fastest of a few runs (a pause of the runner
+/// hits one run, not all), and the larger may take at most twice the 4× of linear time — a
+/// quadratic calendar takes 16×.
+#[test]
+fn many_reminders_in_one_huge_block() {
+    const SMALL: i64 = 750;
+    const LARGE: i64 = 3_000;
+    const RUNS: usize = 5;
+    let small = index_of(&files(&[("Mały.md", &huge_block(SMALL))]));
+    let large = index_of(&files(&[("Duży.md", &huge_block(LARGE))]));
+    let mut fastest_small = std::time::Duration::MAX;
+    let mut fastest_large = std::time::Duration::MAX;
+    let mut items = Vec::new();
+    for _ in 0..RUNS {
+        let start = Instant::now();
+        let found = calendar_items(&small, date(2026, 10, 1), date(2026, 10, 31));
+        fastest_small = fastest_small.min(start.elapsed());
+        assert_eq!(found.len(), usize::try_from(SMALL).unwrap());
+        let start = Instant::now();
+        items = calendar_items(&large, date(2026, 10, 1), date(2026, 10, 31));
+        fastest_large = fastest_large.min(start.elapsed());
+    }
+    // (Under a millisecond the clock's resolution and the allocator decide, not the algorithm.)
+    let floor = std::time::Duration::from_millis(1);
     assert!(
-        start.elapsed().as_millis() < 1000 * slowdown,
-        "took {:?}",
-        start.elapsed()
+        fastest_large < 8 * fastest_small.max(floor),
+        "750 reminders took {fastest_small:?}, 3 000 took {fastest_large:?}: not linear"
     );
     assert_eq!(items.len(), 3_000);
     assert!(items[0].title.starts_with("słowo słowo"));
