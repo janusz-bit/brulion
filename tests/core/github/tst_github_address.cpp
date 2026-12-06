@@ -162,6 +162,11 @@ void TestGitHubAddress::folders_data()
     QTest::newRow("dot") << u"./Notatki"_s << false << QString();
     QTest::newRow("backslash") << u"Notatki\\Dziennik"_s << false << QString();
     QTest::newRow("control character") << u"Nota\ttki"_s << false << QString();
+    QTest::newRow("spaces around a segment") << u"/ A"_s << true << u"A"_s;
+    QTest::newRow("spaces around the slashes") << u"Notatki / Dziennik "_s << true << u"Notatki/Dziennik"_s;
+    QTest::newRow("a segment of spaces") << u"a/ /b"_s << true << u"a/b"_s;
+    QTest::newRow("a dot with a space") << u"x/ ./y"_s << false << QString();
+    QTest::newRow("a tab at a segment's start") << u"/\tx"_s << false << QString();
 }
 
 void TestGitHubAddress::folders()
