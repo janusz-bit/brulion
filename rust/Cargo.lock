@@ -303,6 +303,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "brulion-cli"
+version = "0.36.8"
+dependencies = [
+ "brulion-calc",
+ "brulion-dates",
+ "brulion-qt",
+ "brulion-qtjson",
+ "brulion-sync",
+ "brulion-text",
+ "brulion-text-offsets",
+ "brulion-tr",
+ "jiff",
+ "proptest",
+]
+
+[[package]]
 name = "brulion-codefiles"
 version = "0.36.8"
 dependencies = [

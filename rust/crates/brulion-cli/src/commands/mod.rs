@@ -1,0 +1,49 @@
+//! The commands' handlers. [`handler_for`] gives a command its handler: what is ported (the
+//! commands that need no notebook: `version`, `help`, `schema`, `completion`, `init`,
+//! `date parse`, `calc`) and, for every other command, one that answers `not_ported`.
+//!
+//! What waits for other ports (docs/RUST.md, Phase 6): every command that opens the notebook (it
+//! needs `brulion-notebook`), `uri parse` / `build` (`brulion-automation`), the commands that
+//! drive the running app (`ipc`'s remote control), `mcp serve`, `acp …` (the HTTPS servers) and
+//! `import` (`brulion-io`).
+
+mod meta;
+mod tools;
+
+use brulion_qtjson::Object;
+use brulion_tr::tr;
+
+use crate::context::{Call, Handler};
+use crate::types::{CommandResult, EXIT_INTERNAL};
+
+/// The handler of the command `id`.
+pub fn handler_for(id: &str) -> Handler {
+    match id {
+        "version" => meta::version,
+        "help" => meta::help,
+        "schema" => meta::schema,
+        "completion" => meta::completion,
+        "mcp" => meta::mcp,
+        "init" => meta::init,
+        "date.parse" => tools::date_parse,
+        "calc" => tools::calc_eval,
+        _ => not_ported,
+    }
+}
+
+/// What a command whose module is not ported yet answers.
+fn not_ported(call: &mut Call<'_>) -> CommandResult {
+    let name = call.cmd.name();
+    let mut details = Object::new();
+    details.insert("command", call.cmd.def.id);
+    call.fail(
+        EXIT_INTERNAL,
+        "not_ported",
+        &tr!(
+            "brulion::cli",
+            "%1 is not available in this build of brulion-cli yet",
+            name
+        ),
+        details,
+    )
+}

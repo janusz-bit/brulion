@@ -1,0 +1,635 @@
+//! The MCP server's protocol layer (`mcp.cpp`, `mcp_p.h`): JSON-RPC 2.0, one message per line on
+//! standard input / output (the MCP stdio transport; requests up to 16 MiB), tools only.
+//! [`McpDispatcher`] holds the methods — `initialize`, `ping`, `tools/list`, `tools/call` of the
+//! handshake protocol (up to 2025-11-25) and the per-request one (2026-07-28: `_meta` on every
+//! request, `server/discover`, no sessions) — shared with `mcp serve` over HTTP (later); [`serve`]
+//! reads standard input.
+//!
+//! Not ported yet: the notebook staying open, watched and rescanned between calls (needs the
+//! notebook port), the screenshot of `app screenshot` as a picture, the tunnel of `acp serve` for
+//! the app tools (`ipc::ControlClient`), and `mcp serve`'s HTTPS transport with its sign-in.
+
+use std::io::{BufRead, Write};
+
+use brulion_qt::arg;
+use brulion_qtjson::{JsonFormat, Object, Value, parse, to_json};
+use brulion_tr::tr;
+
+use crate::context::Context;
+use crate::execute::execute;
+use crate::mcp_texts as texts;
+use crate::output::envelope;
+use crate::registry::{Command, commands, input_schema, tool_name};
+use crate::types::{CliError, CommandResult, EXIT_USAGE};
+
+/// The tools/list and server/discover answers stay fresh this long.
+const TOOL_LIST_TTL_MS: i64 = 5 * 60 * 1000;
+
+/// The longest request line read. A request is a tool call the agent's model wrote: at most some
+/// 128 000 tokens, about 0.5 MB of text, 3 MB if the client escapes every character as `\uXXXX`
+/// (a whole page for `page write`). A longer line is refused, skipped to its end without being
+/// kept.
+pub const MAX_LINE_BYTES: usize = 16 * 1024 * 1024;
+
+/// The per-request protocol's key in `params._meta`.
+pub const PROTOCOL_VERSION_KEY: &str = "io.modelcontextprotocol/protocolVersion";
+
+const CLIENT_CAPABILITIES_KEY: &str = "io.modelcontextprotocol/clientCapabilities";
+const SERVER_INFO_KEY: &str = "io.modelcontextprotocol/serverInfo";
+
+/// What a caller may use (`McpPolicy`).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct McpPolicy {
+    pub read_only: bool,
+    pub allow_destructive: bool,
+    /// The tools that drive the running app (never over the network).
+    pub app_control: bool,
+    /// The running app's AI chat alone (`mcp --app-chat`, what every AI agent the app starts with
+    /// Brulion's tools gets; `--app-control` has them too).
+    pub app_chat: bool,
+    /// No notebook tools: only the app's (`mcp --no-notes`: a thread of Code mode, working in a
+    /// project and not in the notebook — docs/CODE.md).
+    pub no_notes: bool,
+    /// Over the network: no `app.*` tools at all, no paths of this computer.
+    pub remote: bool,
+    /// The app tools reach the app on another device through `acp serve`'s tunnel: its name
+    /// ("" the app on this desktop).
+    pub app_device: String,
+    pub tunnelled: bool,
+}
+
+/// JSON-RPC and MCP error codes.
+pub const MCP_PARSE_ERROR: i32 = -32700;
+pub const MCP_INVALID_REQUEST: i32 = -32600;
+pub const MCP_METHOD_NOT_FOUND: i32 = -32601;
+pub const MCP_INVALID_PARAMS: i32 = -32602;
+pub const MCP_INTERNAL_ERROR: i32 = -32603;
+pub const MCP_HEADER_MISMATCH: i32 = -32020;
+pub const MCP_MISSING_CAPABILITY: i32 = -32021;
+pub const MCP_UNSUPPORTED_VERSION: i32 = -32022;
+
+/// The handshake (`initialize`) versions, newest first: the first is offered for an unknown one.
+pub fn legacy_versions() -> &'static [&'static str] {
+    &["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"]
+}
+
+/// The per-request versions, newest first.
+pub fn modern_versions() -> &'static [&'static str] {
+    &["2026-07-28"]
+}
+
+/// All of them, newest first.
+pub fn mcp_protocol_versions() -> Vec<&'static str> {
+    let mut all = modern_versions().to_vec();
+    all.extend_from_slice(legacy_versions());
+    all
+}
+
+/// The newest MCP protocol version these servers speak.
+pub fn mcp_protocol_version() -> &'static str {
+    modern_versions()[0]
+}
+
+fn string_list(values: &[&str]) -> Value {
+    Value::Array(values.iter().map(|v| Value::from(*v)).collect())
+}
+
+/// What one message gives back (`McpDispatcher::Outcome`).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Outcome {
+    /// None for a notification.
+    pub response: Option<Object>,
+    /// For HTTP: 400, 404 … where the modern protocol says so.
+    pub http_status: u16,
+    /// `initialize`: the version agreed.
+    pub negotiated: String,
+    /// A per-request (2026-07-28) request.
+    pub modern: bool,
+}
+
+impl Default for Outcome {
+    fn default() -> Self {
+        Outcome {
+            response: None,
+            http_status: 200,
+            negotiated: String::new(),
+            modern: false,
+        }
+    }
+}
+
+/// A JSON-RPC error response; a missing `id` is `null`, `data` is left out when undefined or null.
+pub fn error_response(id: &Value, code: i32, message: &str, data: &Value) -> Object {
+    let mut error = Object::new();
+    error.insert("code", code);
+    error.insert("message", message);
+    if !data.is_undefined() && !data.is_null() {
+        error.insert("data", data.clone());
+    }
+    let mut o = Object::new();
+    o.insert("jsonrpc", "2.0");
+    o.insert(
+        "id",
+        if id.is_undefined() {
+            Value::Null
+        } else {
+            id.clone()
+        },
+    );
+    o.insert("error", error);
+    o
+}
+
+/// A JSON-RPC result response.
+pub fn result_response(id: &Value, result: Object) -> Object {
+    let mut o = Object::new();
+    o.insert("jsonrpc", "2.0");
+    if !id.is_undefined() {
+        o.insert("id", id.clone());
+    }
+    o.insert("result", result);
+    o
+}
+
+/// Is the request (an object) one of the per-request protocol (`params._meta` names a protocol
+/// version)?
+pub fn is_modern(request: &Object) -> bool {
+    request
+        .value("params")
+        .get("_meta")
+        .as_object()
+        .is_some_and(|meta| meta.contains_key(PROTOCOL_VERSION_KEY))
+}
+
+/// Is the command a tool under the policy?
+pub fn offered(c: &Command, policy: &McpPolicy) -> bool {
+    let d = c.def;
+    d.mcp
+        && !(policy.no_notes && !d.app_chat && !d.app_control)
+        && !(policy.read_only && d.writes)
+        && !(d.destructive && !policy.allow_destructive)
+        && !(d.app_control && !policy.app_control && !(d.app_chat && policy.app_chat))
+        && !(policy.remote && d.id.starts_with("app."))
+}
+
+/// The command behind a tool name the policy offers.
+pub fn find_tool(name: &str, policy: &McpPolicy) -> Option<&'static Command> {
+    commands()
+        .iter()
+        .find(|c| offered(c, policy) && tool_name(c) == name)
+}
+
+/// The MCP methods over one context.
+#[derive(Debug)]
+pub struct McpDispatcher<'a> {
+    ctx: &'a mut Context,
+}
+
+impl<'a> McpDispatcher<'a> {
+    pub fn new(ctx: &'a mut Context) -> Self {
+        ctx.serving = true;
+        ctx.globals.dry_run = false;
+        ctx.globals.stdin_text = false;
+        McpDispatcher { ctx }
+    }
+
+    fn server_info() -> Object {
+        let mut o = Object::new();
+        o.insert("name", "brulion");
+        o.insert("title", "Brulion notes");
+        o.insert("version", env!("CARGO_PKG_VERSION"));
+        o
+    }
+
+    /// For the agent, English like the tool descriptions (the registry's source texts): stable
+    /// whatever the language of the help printed for people.
+    fn instructions(&self, policy: &McpPolicy) -> String {
+        let device = if policy.app_device.is_empty() {
+            texts::NAME_UNKNOWN.to_owned()
+        } else {
+            format!("\"{}\"", policy.app_device)
+        };
+        let mut text = if policy.no_notes {
+            texts::NO_NOTES_TOOLS.to_owned()
+        } else {
+            texts::NOTES_TOOLS.to_owned()
+        };
+        let root = self.ctx.vault_root();
+        if !policy.no_notes && !root.is_empty() {
+            if policy.remote {
+                let name = root.rsplit('/').next().unwrap_or(root);
+                text.push_str(&format!(" \"{name}\""));
+            } else {
+                text.push_str(&format!(" at {root}"));
+            }
+        }
+        text.push_str(texts::RESULTS);
+        if policy.app_control && policy.tunnelled {
+            text.push_str(&arg(texts::APP_TUNNELLED, &[device.as_str()]));
+        }
+        if policy.app_control && !policy.tunnelled {
+            text.push_str(texts::APP_LOCAL);
+        }
+        if policy.app_control {
+            text.push_str(texts::APP_LIVE);
+        }
+        if policy.app_control || policy.app_chat {
+            if policy.tunnelled {
+                text.push_str(&arg(texts::CHAT_TUNNELLED, &[device.as_str()]));
+            } else {
+                text.push_str(texts::CHAT_LOCAL);
+            }
+            text.push_str(texts::CHAT_BODY);
+            text.push_str(if policy.tunnelled {
+                texts::SECRET_TUNNELLED
+            } else {
+                texts::SECRET_LOCAL
+            });
+            text.push_str(texts::CHAT_END);
+        }
+        if policy.read_only {
+            text.push_str(texts::READ_ONLY);
+        }
+        text
+    }
+
+    fn tool_list(policy: &McpPolicy) -> Value {
+        let mut tools: Vec<Value> = Vec::new();
+        for c in commands() {
+            if !offered(c, policy) {
+                continue;
+            }
+            let mut annotations = Object::new();
+            annotations.insert("readOnlyHint", !c.def.writes);
+            annotations.insert("destructiveHint", c.def.destructive);
+            annotations.insert("openWorldHint", false);
+            let mut tool = Object::new();
+            tool.insert("name", tool_name(c));
+            tool.insert("title", c.name());
+            tool.insert(
+                "description",
+                if c.def.help.is_empty() {
+                    c.def.summary.to_owned()
+                } else {
+                    format!("{}. {}", c.def.summary, c.def.help)
+                },
+            );
+            tool.insert("inputSchema", input_schema(c, true));
+            tool.insert("annotations", annotations);
+            tools.push(Value::Object(tool));
+        }
+        Value::Array(tools)
+    }
+
+    /// One JSON-RPC message, parsed.
+    pub fn handle(&mut self, request: &Object, policy: &McpPolicy) -> Outcome {
+        let mut out = Outcome::default();
+        let id = request.value("id").clone();
+        let notification = !request.contains_key("id");
+        let method = request.value("method").to_qstring();
+        if request.value("jsonrpc").to_qstring() != "2.0" || method.is_empty() {
+            // A response the client sent (this server sends no requests), or no JSON-RPC at all.
+            let response = request.contains_key("result") || request.contains_key("error");
+            if !notification && !response {
+                out.response = Some(error_response(
+                    &id,
+                    MCP_INVALID_REQUEST,
+                    &tr!("brulion::cli", "Not a JSON-RPC 2.0 request"),
+                    &Value::Undefined,
+                ));
+                out.http_status = 400;
+            }
+            return out;
+        }
+        let params = request.value("params").to_object();
+        out.modern = method != "initialize" && is_modern(request);
+        if out.modern {
+            return self.handle_modern(&method, &id, notification, &params, policy, out);
+        }
+        // A notification (no id: initialized, cancelled, …) is never answered (JSON-RPC 2.0),
+        // and the methods here that do something are requests: none runs for a notification.
+        if notification || method.starts_with("notifications/") {
+            return out;
+        }
+        match method.as_str() {
+            "initialize" => {
+                let asked = params.value("protocolVersion").to_qstring();
+                out.negotiated = if legacy_versions().contains(&asked.as_str()) {
+                    asked
+                } else {
+                    legacy_versions()[0].to_owned()
+                };
+                let mut tools = Object::new();
+                tools.insert("listChanged", false);
+                let mut capabilities = Object::new();
+                capabilities.insert("tools", tools);
+                let mut result = Object::new();
+                result.insert("protocolVersion", out.negotiated.as_str());
+                result.insert("capabilities", capabilities);
+                result.insert("serverInfo", Self::server_info());
+                result.insert("instructions", self.instructions(policy));
+                out.response = Some(result_response(&id, result));
+            }
+            "ping" => out.response = Some(result_response(&id, Object::new())),
+            "tools/list" => {
+                let mut result = Object::new();
+                result.insert("tools", Self::tool_list(policy));
+                out.response = Some(result_response(&id, result));
+            }
+            "tools/call" => {
+                out.response = Some(match self.call_tool(&params, policy) {
+                    Ok(result) => result_response(&id, result),
+                    Err((code, message)) => error_response(&id, code, &message, &Value::Undefined),
+                });
+            }
+            _ => {
+                out.response = Some(error_response(
+                    &id,
+                    MCP_METHOD_NOT_FOUND,
+                    &tr!("brulion::cli", "Method not found: %1", method),
+                    &Value::Undefined,
+                ));
+            }
+        }
+        out
+    }
+
+    fn handle_modern(
+        &mut self,
+        method: &str,
+        id: &Value,
+        notification: bool,
+        params: &Object,
+        policy: &McpPolicy,
+        mut out: Outcome,
+    ) -> Outcome {
+        let meta = params.value("_meta").to_object();
+        let version = meta.value(PROTOCOL_VERSION_KEY);
+        let supported = version
+            .as_str()
+            .is_some_and(|v| modern_versions().contains(&v));
+        if !supported {
+            let mut data = Object::new();
+            data.insert("supported", string_list(&mcp_protocol_versions()));
+            if !version.is_undefined() {
+                data.insert("requested", version.clone());
+            }
+            out.response = Some(error_response(
+                id,
+                MCP_UNSUPPORTED_VERSION,
+                &tr!("brulion::cli", "Unsupported protocol version"),
+                &Value::Object(data),
+            ));
+            out.http_status = 400;
+            return out;
+        }
+        if !meta.value(CLIENT_CAPABILITIES_KEY).is_object() {
+            out.response = Some(error_response(
+                id,
+                MCP_INVALID_PARAMS,
+                &tr!(
+                    "brulion::cli",
+                    "%1 is required in _meta",
+                    CLIENT_CAPABILITIES_KEY
+                ),
+                &Value::Undefined,
+            ));
+            out.http_status = 400;
+            return out;
+        }
+        if notification {
+            return out;
+        }
+        let complete = |mut result: Object| {
+            result.insert("resultType", "complete");
+            let mut meta = Object::new();
+            meta.insert(SERVER_INFO_KEY, Self::server_info());
+            result.insert("_meta", meta);
+            result_response(id, result)
+        };
+        match method {
+            "server/discover" => {
+                let mut tools = Object::new();
+                tools.insert("listChanged", false);
+                let mut capabilities = Object::new();
+                capabilities.insert("tools", tools);
+                let mut result = Object::new();
+                result.insert("supportedVersions", string_list(modern_versions()));
+                result.insert("capabilities", capabilities);
+                result.insert("instructions", self.instructions(policy));
+                result.insert("ttlMs", TOOL_LIST_TTL_MS);
+                result.insert("cacheScope", "private");
+                out.response = Some(complete(result));
+            }
+            "tools/list" => {
+                let mut result = Object::new();
+                result.insert("tools", Self::tool_list(policy));
+                result.insert("ttlMs", TOOL_LIST_TTL_MS);
+                result.insert("cacheScope", "private");
+                out.response = Some(complete(result));
+            }
+            "tools/call" => {
+                out.response = Some(match self.call_tool(params, policy) {
+                    Ok(result) => complete(result),
+                    Err((code, message)) => error_response(id, code, &message, &Value::Undefined),
+                });
+            }
+            "ping" => out.response = Some(complete(Object::new())),
+            _ => {
+                out.response = Some(error_response(
+                    id,
+                    MCP_METHOD_NOT_FOUND,
+                    &tr!("brulion::cli", "Method not found: %1", method),
+                    &Value::Undefined,
+                ));
+                out.http_status = 404;
+            }
+        }
+        out
+    }
+
+    /// `tools/call`: the tool's envelope as text and as structured content, or a protocol error
+    /// `(code, message)`.
+    fn call_tool(&mut self, params: &Object, policy: &McpPolicy) -> Result<Object, (i32, String)> {
+        let name = params.value("name").to_qstring();
+        let Some(command) = find_tool(&name, policy) else {
+            return Err((
+                MCP_INVALID_PARAMS,
+                tr!("brulion::cli", "Unknown tool: %1", name),
+            ));
+        };
+        let raw_args = params.value("arguments");
+        if !raw_args.is_undefined() && !raw_args.is_null() && !raw_args.is_object() {
+            return Err((
+                MCP_INVALID_PARAMS,
+                tr!("brulion::cli", "arguments must be an object"),
+            ));
+        }
+        let mut args = raw_args.to_object();
+        // TODO(Phase 6): other programs' changes since the last call — the watcher's pending
+        // events, and a rescan now and then for in-place edits watchers do not report — once the
+        // notebook is behind the seam.
+        // The caller's policy for this call (over HTTP it is the token's).
+        self.ctx.globals.read_only = policy.read_only;
+        self.ctx.globals.allow_destructive = policy.allow_destructive;
+        // MCP's own `dryRun` (inputSchema), no argument of the command. Another type than a
+        // boolean (also "true") is refused: taken for false, it would write.
+        let dry_run = args.remove("dryRun").unwrap_or(Value::Undefined);
+        let result = if dry_run.is_bool() || dry_run.is_null() || dry_run.is_undefined() {
+            self.ctx.globals.dry_run = dry_run.to_bool() && command.def.writes;
+            let result = execute(self.ctx, command, &args);
+            self.ctx.globals.dry_run = false;
+            result
+        } else {
+            CommandResult::failure(
+                CliError::new(
+                    EXIT_USAGE,
+                    "bad_argument",
+                    tr!("brulion::cli", "%1 must be true or false", "dryRun"),
+                )
+                .detail("argument", "dryRun"),
+            )
+        };
+        let envelope_json = envelope(self.ctx.vault_root(), Some(command), &result);
+        let text = to_json(&Value::Object(envelope_json.clone()), JsonFormat::Compact);
+        let mut item = Object::new();
+        item.insert("type", "text");
+        item.insert("text", text);
+        // TODO(Phase 6): a screenshot (`app screenshot`) as a picture the agent can look at.
+        let mut out = Object::new();
+        out.insert("content", vec![Value::Object(item)]);
+        out.insert("structuredContent", envelope_json);
+        out.insert("isError", result.error.is_some());
+        Ok(out)
+    }
+}
+
+/// What was read of a line.
+enum Line {
+    Text(Vec<u8>),
+    /// Longer than [`MAX_LINE_BYTES`] (skipped unread): its id is unknown.
+    TooLong,
+}
+
+/// The next line of `input` without its line feed; a line over `limit` bytes is skipped to its
+/// end without being kept. `None` at the end of input.
+fn read_line(input: &mut dyn BufRead, limit: usize) -> std::io::Result<Option<Line>> {
+    let mut line: Vec<u8> = Vec::new();
+    let mut too_long = false;
+    let mut any = false;
+    loop {
+        let (used, found) = {
+            let buf = input.fill_buf()?;
+            if buf.is_empty() {
+                return Ok(if any {
+                    Some(if too_long {
+                        Line::TooLong
+                    } else {
+                        Line::Text(line)
+                    })
+                } else {
+                    None
+                });
+            }
+            any = true;
+            let end = buf.iter().position(|&b| b == b'\n');
+            let chunk = &buf[..end.unwrap_or(buf.len())];
+            if !too_long {
+                if line.len() + chunk.len() > limit {
+                    too_long = true;
+                    line = Vec::new(); // its memory freed now
+                } else {
+                    line.extend_from_slice(chunk);
+                }
+            }
+            (chunk.len() + usize::from(end.is_some()), end.is_some())
+        };
+        input.consume(used);
+        if found {
+            return Ok(Some(if too_long {
+                Line::TooLong
+            } else {
+                Line::Text(line)
+            }));
+        }
+    }
+}
+
+fn send(output: &mut dyn Write, message: &Object) -> std::io::Result<()> {
+    let mut text = to_json(&Value::Object(message.clone()), JsonFormat::Compact);
+    text.push('\n');
+    output.write_all(text.as_bytes())?;
+    output.flush()
+}
+
+/// Is the line empty after `QByteArray::trimmed()`?
+fn is_blank(line: &[u8]) -> bool {
+    line.iter()
+        .all(|b| matches!(b, b' ' | b'\t' | b'\n' | b'\r' | 0x0b | 0x0c))
+}
+
+/// Handles one request line: its answer, if any.
+pub fn handle_line(
+    dispatcher: &mut McpDispatcher<'_>,
+    policy: &McpPolicy,
+    line: &[u8],
+) -> Option<Object> {
+    if is_blank(line) {
+        return None;
+    }
+    match parse(line) {
+        Err(error) => Some(error_response(
+            &Value::Undefined,
+            MCP_PARSE_ERROR,
+            &tr!("brulion::cli", "Parse error: %1", error.error_string()),
+            &Value::Undefined,
+        )),
+        Ok(Value::Object(request)) => dispatcher.handle(&request, policy).response,
+        Ok(_) => Some(error_response(
+            &Value::Undefined,
+            MCP_INVALID_REQUEST,
+            &tr!("brulion::cli", "Expected one JSON-RPC request object"),
+            &Value::Undefined,
+        )),
+    }
+}
+
+/// The MCP server on `input` / `output` (`brulion-cli mcp`): serves until the input ends and
+/// returns the exit code. `Context::serving` is set.
+pub fn serve(
+    context: &mut Context,
+    policy: &McpPolicy,
+    input: &mut dyn BufRead,
+    output: &mut dyn Write,
+) -> i32 {
+    // Open the notebook before the first request: its index is ready (warm) for the first call.
+    // A missing notebook is reported by every tool call instead.
+    if !policy.no_notes && context.resolve_vault().is_ok() {
+        let _ = context.notebook();
+    }
+    let mut dispatcher = McpDispatcher::new(context);
+    loop {
+        let line = match read_line(input, MAX_LINE_BYTES) {
+            Ok(Some(line)) => line,
+            Ok(None) | Err(_) => return 0,
+        };
+        let answer = match line {
+            Line::Text(bytes) => handle_line(&mut dispatcher, policy, &bytes),
+            Line::TooLong => Some(error_response(
+                &Value::Undefined,
+                MCP_INVALID_REQUEST,
+                &tr!(
+                    "brulion::cli",
+                    "The request is longer than %1 bytes",
+                    MAX_LINE_BYTES
+                ),
+                &Value::Undefined,
+            )),
+        };
+        if let Some(answer) = answer
+            && send(output, &answer).is_err()
+        {
+            return 0;
+        }
+    }
+}

@@ -1,0 +1,35 @@
+[package]
+name = "brulion-cli"
+description = "Brulion's command line (src/cli) in Rust: arguments, the command registry with help and JSON Schema, the JSON envelope, the MCP server's protocol layer, the commands that need no notebook"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lib]
+name = "brulion_cli"
+path = "src/lib.rs"
+
+# `-rs` while the C++ brulion-cli still ships (docs/RUST.md Phase 6): the name is taken.
+[[bin]]
+name = "brulion-cli-rs"
+path = "src/main.rs"
+
+[dependencies]
+brulion-calc.workspace = true
+brulion-dates.workspace = true
+brulion-qt.workspace = true
+brulion-qtjson.workspace = true
+brulion-sync.workspace = true
+brulion-text.workspace = true
+brulion-text-offsets = { path = "../brulion-text-offsets" }
+brulion-tr.workspace = true
+jiff = { workspace = true, features = ["tz-system", "tzdb-zoneinfo", "tzdb-bundle-platform"] }
+
+[dev-dependencies]
+proptest.workspace = true
+
+[lints]
+workspace = true
