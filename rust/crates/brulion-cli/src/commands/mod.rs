@@ -12,6 +12,7 @@ mod index;
 mod journal;
 mod meta;
 mod pages;
+mod tasks;
 mod tools;
 
 use brulion_qtjson::Object;
@@ -51,6 +52,21 @@ pub fn handler_for(id: &str) -> Handler {
         "links" => index::links,
         "unlinked" => index::unlinked,
         "calendar" => index::calendar,
+        "task.list" => tasks::task_list,
+        "task.add" => tasks::task_add,
+        "task.set" => tasks::task_set,
+        "task.start" => tasks::task_start,
+        "task.stop" => tasks::task_stop,
+        "task.time" => tasks::task_time,
+        "task.depend" => tasks::task_depend,
+        "task.done" => tasks::task_done,
+        "task.doing" => tasks::task_doing,
+        "task.todo" => tasks::task_todo,
+        "task.cancel" => tasks::task_cancel,
+        "task.defer" => tasks::task_defer,
+        "remind.add" => tasks::remind_add,
+        "remind.list" => tasks::remind_list,
+        "remind.snooze" => tasks::remind_snooze,
         "page.list" => pages::page_list,
         "page.read" => pages::page_read,
         "page.create" => pages::page_create,
