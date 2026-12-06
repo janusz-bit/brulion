@@ -223,6 +223,7 @@ dependencies = [
  "brulion-text-offsets",
  "brulion-tr",
  "brulion-uilayout",
+ "brulion-webhook",
  "cxx",
  "cxx-gen",
  "jiff",
