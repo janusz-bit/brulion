@@ -3,4 +3,61 @@
 // (bridge/translate.h).
 #include <QtGlobal>
 
-// (No tr! in the crates yet.)
+[[maybe_unused]] static const char *const rustTexts[] = {
+    //: rust/crates/brulion-mstodo/src/auth.rs:60
+    QT_TRANSLATE_NOOP("MsTodoMessages", "Enter the Application (client) ID of your app registration."),
+    //: rust/crates/brulion-mstodo/src/auth.rs:66
+    QT_TRANSLATE_NOOP("MsTodoMessages", "An Application (client) ID looks like 3f2504e0-4f89-41d3-9a0c-0305e82c3301 (32 hexadecimal digits with dashes)."),
+    //: rust/crates/brulion-mstodo/src/auth.rs:115
+    QT_TRANSLATE_NOOP("MsTodoMessages", "Use consumers (personal Microsoft accounts), organizations (work or school accounts), common (both), or your directory's tenant ID or domain."),
+    //: rust/crates/brulion-mstodo/src/auth.rs:170
+    QT_TRANSLATE_NOOP("MsTodoMessages", "The app registration does not allow this sign-in. In the Microsoft Entra admin center open the app → Authentication and turn on “Allow public client flows”."),
+    //: rust/crates/brulion-mstodo/src/auth.rs:180
+    QT_TRANSLATE_NOOP("MsTodoMessages", "Microsoft does not know this Application (client) ID here. Check the ID; an app registered for personal accounts needs the authority “consumers”."),
+    //: rust/crates/brulion-mstodo/src/auth.rs:190
+    QT_TRANSLATE_NOOP("MsTodoMessages", "The app registration does not accept this kind of account. For a personal account set the authority to “consumers” and register the app for personal accounts; for a work account use “organizations” or your tenant."),
+    //: rust/crates/brulion-mstodo/src/auth.rs:203
+    QT_TRANSLATE_NOOP("MsTodoMessages", "Permission to read your notebooks was not granted. Add the delegated permission Notes.Read to the app registration; at work an administrator may have to approve it."),
+    //: rust/crates/brulion-mstodo/src/auth.rs:210
+    QT_TRANSLATE_NOOP("MsTodoMessages", "Permission to read your tasks was not granted. Add the delegated permission Tasks.Read to the app registration; at work an administrator may have to approve it."),
+    //: rust/crates/brulion-mstodo/src/auth.rs:222
+    QT_TRANSLATE_NOOP("MsTodoMessages", "The sign-in was declined. Nothing was imported."),
+    //: rust/crates/brulion-mstodo/src/auth.rs:228
+    QT_TRANSLATE_NOOP("MsTodoMessages", "The code expired before the sign-in finished. Sign in again."),
+    //: rust/crates/brulion-mstodo/src/auth.rs:237
+    QT_TRANSLATE_NOOP("MsTodoMessages", "Microsoft did not accept the sign-in code. Sign in again."),
+    //: rust/crates/brulion-mstodo/src/auth.rs:252
+    QT_TRANSLATE_NOOP("MsTodoMessages", "Microsoft refused the sign-in."),
+    //: rust/crates/brulion-mstodo/src/auth.rs:254
+    QT_TRANSLATE_NOOP("MsTodoMessages", "Microsoft refused the sign-in: %1"),
+    //: rust/crates/brulion-mstodo/src/auth.rs:560
+    QT_TRANSLATE_NOOP("MsTodoMessages", "Microsoft's sign-in page cannot be reached. Check the internet connection."),
+    //: rust/crates/brulion-mstodo/src/auth.rs:570
+    QT_TRANSLATE_NOOP("MsTodoMessages", "Microsoft sent an answer Brulion does not understand."),
+    //: rust/crates/brulion-mstodo/src/download.rs:379
+    QT_TRANSLATE_NOOP("MsTodoMessages", "Microsoft Graph sent an answer Brulion does not understand."),
+    //: rust/crates/brulion-mstodo/src/download.rs:456
+    QT_TRANSLATE_NOOP("MsTodoMessages", "Not every list could be downloaded."),
+    //: rust/crates/brulion-mstodo/src/download.rs:486
+    QT_TRANSLATE_NOOP("MsTodoMessages", "Some steps, links or attachments could not be downloaded."),
+    //: rust/crates/brulion-mstodo/src/download.rs:505
+    QT_TRANSLATE_NOOP("MsTodoMessages", "Microsoft Graph did not answer in time. Try again."),
+    //: rust/crates/brulion-mstodo/src/download.rs:510
+    QT_TRANSLATE_NOOP("MsTodoMessages", "Microsoft Graph cannot be reached. Check the internet connection."),
+    //: rust/crates/brulion-mstodo/src/download.rs:519
+    QT_TRANSLATE_NOOP("MsTodoMessages", "Microsoft did not accept the sign-in (it may have expired). Sign in again."),
+    //: rust/crates/brulion-mstodo/src/download.rs:527
+    QT_TRANSLATE_NOOP("MsTodoMessages", "Brulion may not read your tasks. Add the delegated permission Tasks.Read to the app registration and sign in again."),
+    //: rust/crates/brulion-mstodo/src/download.rs:536
+    QT_TRANSLATE_NOOP("MsTodoMessages", "Microsoft To Do is not available for this account (it has no Exchange Online mailbox)."),
+    //: rust/crates/brulion-mstodo/src/download.rs:545
+    QT_TRANSLATE_NOOP("MsTodoMessages", "Microsoft is limiting requests right now. Try again in a few minutes."),
+    //: rust/crates/brulion-mstodo/src/download.rs:556
+    QT_TRANSLATE_NOOP("MsTodoMessages", "Microsoft Graph answered with an error (HTTP %1)."),
+    //: rust/crates/brulion-mstodo/src/download.rs:562
+    QT_TRANSLATE_NOOP("MsTodoMessages", "Microsoft Graph answered with an error (HTTP %1): %2"),
+    //: rust/crates/brulion-mstodo/src/download.rs:774
+    QT_TRANSLATE_NOOP("MsTodoMessages", "Attachments larger than 25 MB were left out."),
+    //: rust/crates/brulion-mstodo/src/download.rs:781
+    QT_TRANSLATE_NOOP("MsTodoMessages", "Some attachments were left out: together they are too large to import at once."),
+};

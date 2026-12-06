@@ -65,6 +65,8 @@ brulion-sync = { path = "crates/brulion-sync" }
 brulion-host = { path = "crates/brulion-host" }
 brulion-agentlimits = { path = "crates/brulion-agentlimits" }
 brulion-agentusage = { path = "crates/brulion-agentusage" }
+brulion-mstodo = { path = "crates/brulion-mstodo" }
+brulion-tr = { path = "crates/brulion-tr" }
 # Zstandard decoding (brulion-agentusage: Codex's compressed rollouts): the pure-Rust decoder, MIT.
 ruzstd = { version = "0.8", default-features = false, features = ["std"] }
 flate2 = "1"
