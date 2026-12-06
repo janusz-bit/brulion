@@ -298,6 +298,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "brulion-codeai"
+version = "0.36.8"
+dependencies = [
+ "brulion-ai",
+ "brulion-chat",
+ "brulion-qt",
+ "brulion-qtjson",
+ "brulion-util",
+ "proptest",
+ "regex",
+]
+
+[[package]]
 name = "brulion-codefiles"
 version = "0.36.8"
 dependencies = [

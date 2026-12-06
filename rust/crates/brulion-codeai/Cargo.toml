@@ -1,0 +1,22 @@
+[package]
+name = "brulion-codeai"
+description = "Code mode's texts written by the AI (src/core/codeai): the questions for a commit message, a pull request's title and description, a worktree's branch name and a thread's title, and their answers read"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+brulion-ai.workspace = true
+brulion-chat.workspace = true
+brulion-qt.workspace = true
+brulion-qtjson.workspace = true
+brulion-util.workspace = true
+regex.workspace = true
+
+[dev-dependencies]
+proptest.workspace = true
+
+[lints]
+workspace = true
