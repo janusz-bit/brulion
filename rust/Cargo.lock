@@ -220,6 +220,7 @@ dependencies = [
  "brulion-appupdate",
  "brulion-crypto",
  "brulion-host",
+ "brulion-syntax",
  "brulion-text-offsets",
  "brulion-tr",
  "brulion-uilayout",

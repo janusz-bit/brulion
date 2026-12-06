@@ -21,6 +21,7 @@ brulion-applock = { path = "../brulion-applock" }
 brulion-appupdate = { path = "../brulion-appupdate" }
 brulion-crypto = { path = "../brulion-crypto" }
 brulion-host = { path = "../brulion-host" }
+brulion-syntax = { path = "../brulion-syntax" }
 brulion-text-offsets = { path = "../brulion-text-offsets" }
 brulion-tr = { path = "../brulion-tr" }
 brulion-uilayout = { path = "../brulion-uilayout" }
