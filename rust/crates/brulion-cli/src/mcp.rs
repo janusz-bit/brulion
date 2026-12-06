@@ -123,7 +123,8 @@ pub fn error_response(id: &Value, code: i32, message: &str, data: &Value) -> Obj
     let mut error = Object::new();
     error.insert("code", code);
     error.insert("message", message);
-    if !data.is_undefined() && !data.is_null() {
+    let absent = data.is_undefined() || data.is_null();
+    if !absent {
         error.insert("data", data.clone());
     }
     let mut o = Object::new();
@@ -168,7 +169,8 @@ pub fn offered(c: &Command, policy: &McpPolicy) -> bool {
         return false;
     }
     // No notebook tools: only the app's.
-    if policy.no_notes && !d.app_chat && !d.app_control {
+    let app_tool = d.app_chat || d.app_control;
+    if policy.no_notes && !app_tool {
         return false;
     }
     if policy.read_only && d.writes {
@@ -179,7 +181,8 @@ pub fn offered(c: &Command, policy: &McpPolicy) -> bool {
     }
     // The app's own tools need --app-control; its chat's also --app-chat.
     let chat_allowed = d.app_chat && policy.app_chat;
-    if d.app_control && !policy.app_control && !chat_allowed {
+    let app_allowed = policy.app_control || chat_allowed;
+    if d.app_control && !app_allowed {
         return false;
     }
     // Over the network: nothing of this computer's app.
@@ -229,7 +232,8 @@ impl<'a> McpDispatcher<'a> {
             texts::NOTES_TOOLS.to_owned()
         };
         let root = self.ctx.vault_root();
-        if !policy.no_notes && !root.is_empty() {
+        let names_notebook = !(policy.no_notes || root.is_empty());
+        if names_notebook {
             if policy.remote {
                 let name = root.rsplit('/').next().unwrap_or(root);
                 text.push_str(&format!(" \"{name}\""));
@@ -304,15 +308,16 @@ impl<'a> McpDispatcher<'a> {
         if request.value("jsonrpc").to_qstring() != "2.0" || method.is_empty() {
             // A response the client sent (this server sends no requests), or no JSON-RPC at all.
             let response = request.contains_key("result") || request.contains_key("error");
-            if !notification && !response {
-                out.response = Some(error_response(
-                    &id,
-                    MCP_INVALID_REQUEST,
-                    &tr!("brulion::cli", "Not a JSON-RPC 2.0 request"),
-                    &Value::Undefined,
-                ));
-                out.http_status = 400;
+            if notification || response {
+                return out;
             }
+            out.response = Some(error_response(
+                &id,
+                MCP_INVALID_REQUEST,
+                &tr!("brulion::cli", "Not a JSON-RPC 2.0 request"),
+                &Value::Undefined,
+            ));
+            out.http_status = 400;
             return out;
         }
         let params = request.value("params").to_object();
@@ -473,7 +478,8 @@ impl<'a> McpDispatcher<'a> {
             ));
         };
         let raw_args = params.value("arguments");
-        if !raw_args.is_undefined() && !raw_args.is_null() && !raw_args.is_object() {
+        let acceptable = raw_args.is_undefined() || raw_args.is_null() || raw_args.is_object();
+        if !acceptable {
             return Err((
                 MCP_INVALID_PARAMS,
                 tr!("brulion::cli", "arguments must be an object"),

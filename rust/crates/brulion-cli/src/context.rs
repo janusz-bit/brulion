@@ -874,10 +874,11 @@ mod tests {
         assert_eq!(call.str("text"), "żółw");
         assert_eq!(call.str("limit"), "7");
         assert_eq!(call.str("missing"), "");
-        assert!(
-            call.has("text") && call.has("limit") && !call.has("empty") && !call.has("missing")
-        );
-        assert!(call.flag("blocks") && !call.flag("text"));
+        assert!(call.has("text") && call.has("limit"));
+        assert!(!call.has("empty"), "an empty text is not given");
+        assert!(!call.has("missing"));
+        assert!(call.flag("blocks"));
+        assert!(!call.flag("text"));
         assert_eq!(call.integer("limit", 1), 7);
         assert_eq!(call.integer("number", 1), 42);
         assert_eq!(call.integer("text", 1), 1);

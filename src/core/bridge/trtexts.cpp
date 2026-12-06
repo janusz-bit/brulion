@@ -30,11 +30,11 @@
     QT_TRANSLATE_NOOP("brulion::cli", "%1 must be true or false"),
     //: rust/crates/brulion-cli/src/args.rs:397
     QT_TRANSLATE_NOOP("brulion::cli", "%1 must be a whole number"),
-    //: rust/crates/brulion-cli/src/args.rs:408
+    //: rust/crates/brulion-cli/src/args.rs:409
     QT_TRANSLATE_NOOP("brulion::cli", "%1 must be one of: %2"),
-    //: rust/crates/brulion-cli/src/args.rs:415
+    //: rust/crates/brulion-cli/src/args.rs:416
     QT_TRANSLATE_NOOP("brulion::cli", "%1 must be a string"),
-    //: rust/crates/brulion-cli/src/args.rs:430
+    //: rust/crates/brulion-cli/src/args.rs:432
     QT_TRANSLATE_NOOP("brulion::cli", "Missing argument: %1"),
     //: rust/crates/brulion-cli/src/commands/meta.rs:41
     QT_TRANSLATE_NOOP("brulion::cli", "the model on the device"),
@@ -80,23 +80,23 @@
     QT_TRANSLATE_NOOP("brulion::cli", "%1 writes notes: refused in read-only mode"),
     //: rust/crates/brulion-cli/src/execute.rs:42
     QT_TRANSLATE_NOOP("brulion::cli", "%1 replaces, moves or removes existing notes: run it with --allow-destructive"),
-    //: rust/crates/brulion-cli/src/mcp.rs:311
+    //: rust/crates/brulion-cli/src/mcp.rs:317
     QT_TRANSLATE_NOOP("brulion::cli", "Not a JSON-RPC 2.0 request"),
-    //: rust/crates/brulion-cli/src/mcp.rs:363
+    //: rust/crates/brulion-cli/src/mcp.rs:368
     QT_TRANSLATE_NOOP("brulion::cli", "Method not found: %1"),
-    //: rust/crates/brulion-cli/src/mcp.rs:394
+    //: rust/crates/brulion-cli/src/mcp.rs:399
     QT_TRANSLATE_NOOP("brulion::cli", "Unsupported protocol version"),
-    //: rust/crates/brulion-cli/src/mcp.rs:404
+    //: rust/crates/brulion-cli/src/mcp.rs:409
     QT_TRANSLATE_NOOP("brulion::cli", "%1 is required in _meta"),
-    //: rust/crates/brulion-cli/src/mcp.rs:472
+    //: rust/crates/brulion-cli/src/mcp.rs:477
     QT_TRANSLATE_NOOP("brulion::cli", "Unknown tool: %1"),
-    //: rust/crates/brulion-cli/src/mcp.rs:479
+    //: rust/crates/brulion-cli/src/mcp.rs:485
     QT_TRANSLATE_NOOP("brulion::cli", "arguments must be an object"),
-    //: rust/crates/brulion-cli/src/mcp.rs:598
+    //: rust/crates/brulion-cli/src/mcp.rs:604
     QT_TRANSLATE_NOOP("brulion::cli", "Parse error: %1"),
-    //: rust/crates/brulion-cli/src/mcp.rs:605
+    //: rust/crates/brulion-cli/src/mcp.rs:611
     QT_TRANSLATE_NOOP("brulion::cli", "Expected one JSON-RPC request object"),
-    //: rust/crates/brulion-cli/src/mcp.rs:635
+    //: rust/crates/brulion-cli/src/mcp.rs:641
     QT_TRANSLATE_NOOP("brulion::cli", "The request is longer than %1 bytes"),
     //: rust/crates/brulion-cli/src/output.rs:47
     QT_TRANSLATE_NOOP("brulion::cli", "yes"),

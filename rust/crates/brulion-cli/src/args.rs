@@ -138,7 +138,7 @@ fn check_globals(g: &Globals) -> Option<CliError> {
             .detail("now", g.now.as_str()),
         );
     }
-    if !g.profile.is_empty() && !is_valid_profile_name(&g.profile) {
+    if !(g.profile.is_empty() || is_valid_profile_name(&g.profile)) {
         return Some(
             usage(
                 "bad_profile",
@@ -401,7 +401,8 @@ pub fn check_arguments(command: &Command, args: &Object) -> Result<Object, CliEr
             }
             ArgType::Enum => {
                 let value = v.to_qstring().trim().to_lowercase();
-                if !v.is_string() || !arg.values.contains(&value.as_str()) {
+                let known = v.is_string() && arg.values.contains(&value.as_str());
+                if !known {
                     let values = arg.values.join(", ");
                     return Err(wrong_type(
                         key,
@@ -419,7 +420,8 @@ pub fn check_arguments(command: &Command, args: &Object) -> Result<Object, CliEr
         }
     }
     for a in command.def.args {
-        if a.required && !a.from_stdin && !out.contains_key(a.name) {
+        let provided = a.from_stdin || out.contains_key(a.name);
+        if a.required && !provided {
             let shown = if a.positional {
                 a.name.to_owned()
             } else {

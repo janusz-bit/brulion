@@ -78,13 +78,12 @@ proptest! {
         if let (None, Some(command)) = (&inv.error, inv.command)
             && !inv.globals.help
         {
-            match check_arguments(command, &inv.args) {
-                Ok(_) => {}
-                Err(error) => prop_assert!(
+            if let Err(error) = check_arguments(command, &inv.args) {
+                prop_assert!(
                     error.code == "bad_argument" || error.code == "missing_argument",
                     "{}",
                     error.code
-                ),
+                );
             }
         }
     }

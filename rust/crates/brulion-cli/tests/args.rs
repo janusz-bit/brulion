@@ -309,11 +309,9 @@ fn registry() {
                 assert!(!rest_seen, "{}", c.def.id);
                 rest_seen = a.rest;
             }
-            assert!(
-                a.ty != ArgType::Enum || !a.values.is_empty(),
-                "{}",
-                c.def.id
-            );
+            if a.ty == ArgType::Enum {
+                assert!(!a.values.is_empty(), "{}", c.def.id);
+            }
         }
     }
     // The commands the design and the docs promise.
@@ -410,7 +408,7 @@ fn registry() {
     // mode (they can change notes).
     for c in commands().iter().filter(|c| c.def.app_control) {
         assert!(c.def.id.starts_with("app."), "{}", c.def.id);
-        assert!(!c.def.needs_vault && !c.def.destructive, "{}", c.def.id);
+        assert!(!(c.def.needs_vault || c.def.destructive), "{}", c.def.id);
     }
     for id in [
         "app.click",
