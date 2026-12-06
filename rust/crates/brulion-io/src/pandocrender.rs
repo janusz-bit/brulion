@@ -958,8 +958,8 @@ impl<'a> PandocRenderer<'a> {
         } else {
             Vec::new()
         };
-        let has_delimiter = !second.is_empty()
-            && trimmed(&second.concat().replace('-', "").replace(':', "")).is_empty();
+        let has_delimiter =
+            !second.is_empty() && trimmed(&second.concat().replace(['-', ':'], "")).is_empty();
         let delimiter: Vec<&str> = (0..header.len())
             .map(|c| {
                 let cell = if has_delimiter {

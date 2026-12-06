@@ -792,11 +792,9 @@ impl<'a> HtmlRenderer<'a> {
                     TokenKind::Due => chips.push(chip("due", &format!("📅 {when}"))),
                     TokenKind::Done => chips.push(chip("done", &format!("✅ {when}"))),
                     TokenKind::Cancelled => chips.push(chip("done", &format!("❌ {when}"))),
-                    TokenKind::Recurrence => {
-                        if block.reminders.is_empty() {
-                            // else the reminder's chip has it
-                            chips.push(chip("recurrence", &format!("🔁 {}", recurrence_of(&tok))));
-                        }
+                    // (with reminders, the reminder's chip has it)
+                    TokenKind::Recurrence if block.reminders.is_empty() => {
+                        chips.push(chip("recurrence", &format!("🔁 {}", recurrence_of(&tok))));
                     }
                     _ => {}
                 }
@@ -960,8 +958,8 @@ impl<'a> HtmlRenderer<'a> {
         } else {
             Vec::new()
         };
-        let has_delimiter = rows.len() > 1
-            && trimmed(&delimiter.concat().replace('-', "").replace(':', "")).is_empty();
+        let has_delimiter =
+            rows.len() > 1 && trimmed(&delimiter.concat().replace(['-', ':'], "")).is_empty();
         let mut aligns: Vec<&'static str> = Vec::new();
         if has_delimiter {
             for cell in &delimiter {

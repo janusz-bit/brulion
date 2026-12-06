@@ -566,7 +566,7 @@ pub fn ordered_notes(vault: &ExportVault) -> Vec<&VaultNote> {
             pages.push(n);
         }
     }
-    journals.sort_by(|a, b| b.journal.cmp(&a.journal)); // (stable, as `std::ranges::stable_sort`)
+    journals.sort_by_key(|n| std::cmp::Reverse(n.journal)); // (stable, as `std::ranges::stable_sort`)
     pages.extend(journals);
     pages
 }
