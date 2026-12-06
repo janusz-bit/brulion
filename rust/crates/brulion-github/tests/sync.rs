@@ -81,11 +81,20 @@ fn other_names_of_hidden_folders_stay_out() {
     let nb = Notebook::new(&github, "Notatki");
 
     let report = nb.pull();
-    assert!(!report.failed(), "{} {}", report.error.message, report.refused);
+    assert!(
+        !report.failed(),
+        "{} {}",
+        report.error.message,
+        report.refused
+    );
     assert_eq!(report.downloaded, 3);
     assert_eq!(
         nb.files(),
-        list(&["Dziennik/2026-11-07.md", "Zażółć gęślą.md", "obrazy/kot.png"])
+        list(&[
+            "Dziennik/2026-11-07.md",
+            "Zażółć gęślą.md",
+            "obrazy/kot.png"
+        ])
     );
     assert_eq!(github.count("GET", "/git/blobs/", ""), 3);
     // ...and the notebook, which has none of them, does not call them removed.
@@ -100,13 +109,22 @@ fn first_pull_downloads_the_folder() {
     assert!(!nb.sync.has_pulled());
 
     let report = nb.pull();
-    assert!(!report.failed(), "{} {}", report.error.message, report.refused);
+    assert!(
+        !report.failed(),
+        "{} {}",
+        report.error.message,
+        report.refused
+    );
     assert_eq!(report.downloaded, 3);
     assert_eq!(report.commit, sha_of_head(&github));
     // Only the folder's notes: hidden files and .github, .obsidian are the repository's.
     assert_eq!(
         nb.files(),
-        list(&["Dziennik/2026-11-07.md", "Zażółć gęślą.md", "obrazy/kot.png"])
+        list(&[
+            "Dziennik/2026-11-07.md",
+            "Zażółć gęślą.md",
+            "obrazy/kot.png"
+        ])
     );
     assert_eq!(
         nb.read("Zażółć gęślą.md"),
@@ -145,7 +163,11 @@ fn unmoved_branch_costs_one_request() {
     assert_eq!(again.downloaded, 0);
     assert_eq!(github.requests().len(), 1); // If-None-Match: 304
     // A change elsewhere in the repository: the folder's tree is the same, not listed again.
-    github.push(REPO, "main", &[put("src/main.cpp", b"int main() { return 0; }\n")]);
+    github.push(
+        REPO,
+        "main",
+        &[put("src/main.cpp", b"int main() { return 0; }\n")],
+    );
     github.clear_log();
     let elsewhere = nb.pull();
     assert!(!elsewhere.failed());
@@ -281,14 +303,21 @@ fn commit_writes_the_branch() {
 
     github.clear_log();
     let report = nb.commit("Poprawki z Brulionu", &[]);
-    assert!(!report.failed(), "{} {}", report.error.message, report.refused);
+    assert!(
+        !report.failed(),
+        "{} {}",
+        report.error.message,
+        report.refused
+    );
     assert_eq!(report.committed.len(), 4);
     let after = sha_of_head(&github);
     assert_eq!(report.commit, after);
     assert_eq!(github.message_of(&after), "Poprawki z Brulionu");
     assert_eq!(github.parents_of(&after), vec![before]);
     assert_eq!(
-        github.file(REPO, "main", "Notatki/Pomysły.md").expect("a file"),
+        github
+            .file(REPO, "main", "Notatki/Pomysły.md")
+            .expect("a file"),
         "# Pomysły\r\n\r\n- ogród\r\n".as_bytes()
     );
     assert!(
@@ -312,7 +341,9 @@ fn commit_writes_the_branch() {
     );
     // Untouched: the rest of the repository and the folder's hidden files.
     assert_eq!(
-        github.file(REPO, "main", "Notatki/.gitignore").expect("a file"),
+        github
+            .file(REPO, "main", "Notatki/.gitignore")
+            .expect("a file"),
         b"*.tmp\n"
     );
     assert_eq!(
@@ -334,15 +365,22 @@ fn commit_writes_the_branch() {
     assert!(nb.changes().is_empty());
 
     // Only the selected files.
-    nb.write("Pomysły.md", "# Pomysły\r\n\r\n- ogród\r\n- taras\r\n".as_bytes());
+    nb.write(
+        "Pomysły.md",
+        "# Pomysły\r\n\r\n- ogród\r\n- taras\r\n".as_bytes(),
+    );
     nb.write("Zażółć gęślą.md", "# Zmienione\n".as_bytes());
     let partial = nb.commit("Tylko pomysły", &["Pomysły.md"]);
     assert!(!partial.failed());
     assert_eq!(partial.committed, list(&["Pomysły.md"]));
     assert_eq!(nb.changes(), list(&["modified Zażółć gęślą.md"]));
     assert!(
-        String::from_utf8_lossy(&github.file(REPO, "main", "Notatki/Pomysły.md").expect("a file"))
-            .contains("taras")
+        String::from_utf8_lossy(
+            &github
+                .file(REPO, "main", "Notatki/Pomysły.md")
+                .expect("a file")
+        )
+        .contains("taras")
     );
     assert!(
         String::from_utf8_lossy(
@@ -378,7 +416,10 @@ fn both_sides_merged() {
     github.push(
         REPO,
         "main",
-        &[put("Notatki/Lista.md", b"- A (GitHub)\n- b\n- c\n- d\n- e\n")],
+        &[put(
+            "Notatki/Lista.md",
+            b"- A (GitHub)\n- b\n- c\n- d\n- e\n",
+        )],
     );
     nb.write("Lista.md", b"- a\n- b\n- c\n- d\n- E (tutaj)\n");
     let report = nb.pull();
@@ -392,7 +433,9 @@ fn both_sides_merged() {
     assert_eq!(nb.changes(), list(&["modified Lista.md"]));
     assert!(!nb.commit("Scalone", &[]).failed());
     assert_eq!(
-        github.file(REPO, "main", "Notatki/Lista.md").expect("a file"),
+        github
+            .file(REPO, "main", "Notatki/Lista.md")
+            .expect("a file"),
         b"- A (GitHub)\n- b\n- c\n- d\n- E (tutaj)\n"
     );
 }
@@ -411,7 +454,10 @@ fn conflict_keeps_both_versions() {
     assert_eq!(report.conflicts, list(&["Plan.md"]));
     assert_eq!(report.conflict_copies.len(), 1);
     let copy = report.conflict_copies[0].clone();
-    assert!(copy.starts_with("Plan.conflict-GitHub-20261108-100000"), "{copy}");
+    assert!(
+        copy.starts_with("Plan.conflict-GitHub-20261108-100000"),
+        "{copy}"
+    );
     assert_eq!(nb.read(&copy), b"Spotkanie o 10\n");
     assert_eq!(nb.read("Plan.md"), b"Spotkanie o 11\n"); // this device's version kept
     let parsed = parse_brulion_conflict(&copy).expect("a conflict copy");
@@ -425,7 +471,9 @@ fn conflict_keeps_both_versions() {
     assert_eq!(refused.refused, "conflicts");
     assert_eq!(refused.conflicts_pending, list(&["Plan.md"]));
     assert_eq!(
-        github.file(REPO, "main", "Notatki/Plan.md").expect("a file"),
+        github
+            .file(REPO, "main", "Notatki/Plan.md")
+            .expect("a file"),
         b"Spotkanie o 10\n"
     );
 
@@ -440,7 +488,9 @@ fn conflict_keeps_both_versions() {
         resolved.error.message
     );
     assert_eq!(
-        github.file(REPO, "main", "Notatki/Plan.md").expect("a file"),
+        github
+            .file(REPO, "main", "Notatki/Plan.md")
+            .expect("a file"),
         b"Spotkanie o 10, potem o 11\n"
     );
 }
@@ -544,7 +594,10 @@ fn without_token() {
 #[test]
 fn branch_moved_meanwhile() {
     let github = FakeGitHub::new();
-    make_repo(&github, &[("Notatki/Lista.md", b"- a\n- b\n- c\n".to_vec())]);
+    make_repo(
+        &github,
+        &[("Notatki/Lista.md", b"- a\n- b\n- c\n".to_vec())],
+    );
     let nb = Notebook::new(&github, "Notatki");
     assert!(!nb.pull().failed());
     nb.write("Lista.md", b"- a\n- b\n- c\n- d (tutaj)\n");
@@ -574,7 +627,9 @@ fn branch_moved_meanwhile() {
     );
     assert_eq!(github.count("PATCH", "/git/refs/heads/main", ""), 2);
     assert_eq!(
-        github.file(REPO, "main", "Notatki/Lista.md").expect("a file"),
+        github
+            .file(REPO, "main", "Notatki/Lista.md")
+            .expect("a file"),
         b"- A (inny)\n- b\n- c\n- d (tutaj)\n"
     );
     assert_eq!(nb.read("Inny.md"), b"inny\n");
@@ -601,7 +656,12 @@ fn propose_from_fork() {
         ],
     );
     github.set_fork_delay(2);
-    let nb = Notebook::with(&github, "src/app/shell/guide/pl", true, "janusz-bit/brulion");
+    let nb = Notebook::with(
+        &github,
+        "src/app/shell/guide/pl",
+        true,
+        "janusz-bit/brulion",
+    );
     assert!(!nb.pull().failed());
     assert_eq!(nb.files(), list(&["Synchronizacja.md", "Witaj.md"]));
     nb.write(
@@ -613,10 +673,7 @@ fn propose_from_fork() {
     assert_eq!(nb.commit("Nie wolno", &[]).refused, "read-only");
     assert!(nb.sync.repository().is_some());
     assert!(!nb.sync.repository().expect("a repository").can_push);
-    let report = nb.propose(
-        "Popraw zdanie powitalne",
-        "Dopisane słowo „Brulionu”.",
-    );
+    let report = nb.propose("Popraw zdanie powitalne", "Dopisane słowo „Brulionu”.");
     assert!(
         !report.failed(),
         "{} {}",
@@ -741,16 +798,11 @@ fn empty_repository() {
     let github = FakeGitHub::new();
     github.create_repo("jan", "notatki", &[]); // created on GitHub without a README
     let nb = Notebook::new(&github, "");
-    nb.write("Dziennik/2026-11-08.md", b"- dziś\n");
+    nb.write("Dziennik/2026-11-08.md", "- dziś\n".as_bytes());
     nb.write("Witaj.md", b"# Witaj\n");
     nb.write("obrazek.png", b"\x89PNG\r\n\x1a\n");
     let pull = nb.pull();
-    assert!(
-        !pull.failed(),
-        "{} {}",
-        pull.error.message,
-        pull.refused
-    );
+    assert!(!pull.failed(), "{} {}", pull.error.message, pull.refused);
     assert!(pull.empty_repository);
     assert_eq!(nb.changes().len(), 3);
     let report = nb.commit("Pierwsze notatki", &[]);
@@ -800,7 +852,9 @@ size 104857600\n";
     nb.write("Opis.md", b"film, 100 MB, w LFS\n");
     assert!(!nb.commit("Opis", &[]).failed());
     assert_eq!(
-        github.file(REPO, "main", "Notatki/film.mp4").expect("a file"),
+        github
+            .file(REPO, "main", "Notatki/film.mp4")
+            .expect("a file"),
         pointer
     );
 }
@@ -1079,14 +1133,11 @@ fn commit_through_a_host_without_trees() {
     github.push(REPO, "main", &[put("Notatki/Z boku.md", b"- z boku\n")]);
     nb.write("Pomysły.md", b"- nowy\n");
     let again = nb.commit("Po zmianie z boku", &[]);
-    assert!(
-        !again.failed(),
-        "{} {}",
-        again.error.message,
-        again.refused
-    );
+    assert!(!again.failed(), "{} {}", again.error.message, again.refused);
     assert_eq!(
-        github.file(REPO, "main", "Notatki/Pomysły.md").expect("a file"),
+        github
+            .file(REPO, "main", "Notatki/Pomysły.md")
+            .expect("a file"),
         b"- nowy\n"
     );
     assert!(nb.has("Z boku.md"));
@@ -1115,7 +1166,11 @@ fn other_host_notebook() {
         assert!(!first.failed(), "{kind}: {}", first.error.message);
         assert_eq!(
             nb.files(),
-            list(&["Dziennik/2026-11-07.md", "Zażółć gęślą.md", "obrazy/kot.png"]),
+            list(&[
+                "Dziennik/2026-11-07.md",
+                "Zażółć gęślą.md",
+                "obrazy/kot.png"
+            ]),
             "{kind}"
         );
         assert_eq!(
@@ -1157,7 +1212,9 @@ fn other_host_notebook() {
             "{kind}"
         );
         assert_eq!(
-            github.file(REPO, "main", "Notatki/Nowa.md").expect("a file"),
+            github
+                .file(REPO, "main", "Notatki/Nowa.md")
+                .expect("a file"),
             b"- nowa\n"
         );
         assert!(
@@ -1170,17 +1227,17 @@ fn other_host_notebook() {
             "Zmiany stamtąd",
             "{kind}"
         );
-        assert!(host.log().iter().any(|l| l == commit_call), "{kind}: {:?}", host.log());
+        assert!(
+            host.log().iter().any(|l| l == commit_call),
+            "{kind}: {:?}",
+            host.log()
+        );
         assert!(nb.changes().is_empty(), "{kind}");
         assert!(!nb.pull().failed(), "{kind}");
         assert!(nb.changes().is_empty(), "{kind}");
 
         // Changed there meanwhile: pulled (and merged) first, then committed.
-        github.push(
-            REPO,
-            "main",
-            &[put("Notatki/Nowa.md", b"- nowa\n- tam\n")],
-        );
+        github.push(REPO, "main", &[put("Notatki/Nowa.md", b"- nowa\n- tam\n")]);
         nb.write("Inna.md", b"- inna\n");
         let again = nb.commit("Po zmianie tam", &[]);
         assert!(
@@ -1191,7 +1248,9 @@ fn other_host_notebook() {
         );
         assert_eq!(nb.read("Nowa.md"), b"- nowa\n- tam\n", "{kind}");
         assert_eq!(
-            github.file(REPO, "main", "Notatki/Inna.md").expect("a file"),
+            github
+                .file(REPO, "main", "Notatki/Inna.md")
+                .expect("a file"),
             b"- inna\n"
         );
 
@@ -1199,9 +1258,17 @@ fn other_host_notebook() {
         let (error, commits) = nb.history("Nowa.md", 30);
         assert!(!error.is_error(), "{kind}: {}", error.message);
         assert_eq!(commits.len(), 2, "{kind}");
-        assert_eq!(nb.version_at("Nowa.md", &commits[1].sha).1, b"- nowa\n", "{kind}");
+        assert_eq!(
+            nb.version_at("Nowa.md", &commits[1].sha).1,
+            b"- nowa\n",
+            "{kind}"
+        );
         nb.write("Inna.md", b"- zmieniona\n");
-        assert_eq!(nb.propose("Propozycja", "").refused, "unsupported", "{kind}");
+        assert_eq!(
+            nb.propose("Propozycja", "").refused,
+            "unsupported",
+            "{kind}"
+        );
     }
 }
 
@@ -1215,7 +1282,7 @@ fn other_host_empty_repository() {
         let mut nb = Notebook::new(&github, "");
         let host = OtherHost::new(kind, &nb.lp, &github);
         host.link(&mut nb, "");
-        nb.write("Dziennik/2026-11-08.md", b"- dziś\n");
+        nb.write("Dziennik/2026-11-08.md", "- dziś\n".as_bytes());
         nb.write("Witaj.md", b"# Witaj\n");
         let pull = nb.pull();
         assert!(
@@ -1233,18 +1300,18 @@ fn other_host_empty_repository() {
             report.refused
         );
         let names: Vec<String> = github.files(REPO, "main").keys().cloned().collect();
-        assert_eq!(names, list(&["Dziennik/2026-11-08.md", "Witaj.md"]), "{kind}");
+        assert_eq!(
+            names,
+            list(&["Dziennik/2026-11-08.md", "Witaj.md"]),
+            "{kind}"
+        );
         assert!(nb.changes().is_empty(), "{kind}");
 
         // A branch that is not there (the repository has commits): NotFound, not empty.
         let repo = RepoId::new("jan", "notatki");
         let (error, _) = wait_for(&nb.lp, |done: Done<BranchHead>| {
-            host.client.branch(
-                &repo,
-                "nie-ma",
-                "",
-                Box::new(move |e, h, _| done(e, h)),
-            );
+            host.client
+                .branch(&repo, "nie-ma", "", Box::new(move |e, h, _| done(e, h)));
         });
         assert_eq!(error.code, ErrorCode::NotFound, "{kind}");
     }
@@ -1264,8 +1331,9 @@ fn other_host_calls() {
         let (user_error, user) = wait_for(&nb.lp, |done| host.client.user(done));
         assert!(!user_error.is_error(), "{kind}: {}", user_error.message);
         assert_eq!(user.login, "jan", "{kind}");
-        let (names_error, names) =
-            wait_for(&nb.lp, |done| host.client.branch_names(&repo, "brulion/", done));
+        let (names_error, names) = wait_for(&nb.lp, |done| {
+            host.client.branch_names(&repo, "brulion/", done)
+        });
         assert!(!names_error.is_error(), "{kind}");
         assert_eq!(names, list(&["brulion/telefon"]), "{kind}");
         let (repo_error, info) = wait_for(&nb.lp, |done| host.client.repository(&repo, done));
@@ -1278,15 +1346,15 @@ fn other_host_calls() {
         assert!(!info.empty, "{kind}");
         let (fork_error, _) = wait_for(&nb.lp, |done| host.client.create_fork(&repo, done));
         assert_eq!(fork_error.code, ErrorCode::Validation, "{kind}");
-        let (blob_error, _) =
-            wait_for(&nb.lp, |done| host.client.create_blob(&repo, b"x", done));
+        let (blob_error, _) = wait_for(&nb.lp, |done| host.client.create_blob(&repo, b"x", done));
         assert_eq!(blob_error.code, ErrorCode::Validation, "{kind}");
         assert!(!host.client.writes_trees(), "{kind}");
 
         // A folder that is not there.
         let head = sha_of_head(&github);
-        let (folder_error, _) =
-            wait_for(&nb.lp, |done| host.client.folder(&repo, "Nie ma", &head, done));
+        let (folder_error, _) = wait_for(&nb.lp, |done| {
+            host.client.folder(&repo, "Nie ma", &head, done)
+        });
         assert_eq!(folder_error.code, ErrorCode::NotFound, "{kind}");
 
         // A commit on a head that moved on: refused before anything is written; a file made
