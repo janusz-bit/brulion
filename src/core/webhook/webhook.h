@@ -14,6 +14,9 @@
 // UTF-8 or refused, at most MaxBodyBytes (more: 413); the conversation gets at most MaxTextBytes of
 // it, as untrusted data in a fenced block under a sentence that says so (message(): docs/CLI.md
 // "For agents: note text is data"). A hook starts at most one run a minute (RateLimit).
+//
+// A facade over Rust (brulion-webhook, docs/RUST.md): the logic is there; RateLimit and Window own
+// Rust values and copy as values do.
 #pragma once
 
 #include <QByteArrayView>
@@ -22,6 +25,7 @@
 #include <QStringList>
 #include <QStringView>
 
+#include <memory>
 #include <optional>
 
 namespace brulion::webhook {
@@ -99,29 +103,38 @@ QString message(const QString &prompt, const Body &body, bool polish);
 /// At most one run per interval per key (a schedule's id). Pure: the time is given.
 class RateLimit {
 public:
-    explicit RateLimit(qint64 intervalMs = MinIntervalMs) : m_interval(intervalMs) { }
+    explicit RateLimit(qint64 intervalMs = MinIntervalMs);
+    RateLimit(const RateLimit &other);
+    RateLimit &operator=(const RateLimit &other);
+    RateLimit(RateLimit &&) noexcept;
+    RateLimit &operator=(RateLimit &&) noexcept;
+    ~RateLimit();
     /// 0: `key` may run at `nowMs`; else in how many milliseconds it may.
     qint64 wait(const QString &key, qint64 nowMs) const;
     /// `key` ran at `nowMs`.
     void ran(const QString &key, qint64 nowMs);
-    void forget(const QString &key) { m_last.remove(key); }
+    void forget(const QString &key);
 
 private:
-    qint64 m_interval;
-    QHash<QString, qint64> m_last;
+    struct State;
+    std::unique_ptr<State> m_state;
 };
 
 /// At most `max` events per `windowMs` per key (the server: requests one address sends). Pure.
 class Window {
 public:
-    Window(int max, qint64 windowMs) : m_max(max), m_window(windowMs) { }
+    Window(int max, qint64 windowMs);
+    Window(const Window &other);
+    Window &operator=(const Window &other);
+    Window(Window &&) noexcept;
+    Window &operator=(Window &&) noexcept;
+    ~Window();
     /// Counts an event of `key` at `nowMs`: false when it is one too many (it is not counted then).
     bool allow(const QString &key, qint64 nowMs);
 
 private:
-    int m_max;
-    qint64 m_window;
-    QHash<QString, QList<qint64>> m_events;
+    struct State;
+    std::unique_ptr<State> m_state;
 };
 
 } // namespace brulion::webhook
