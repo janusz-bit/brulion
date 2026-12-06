@@ -18,9 +18,11 @@ on:
       - .github/workflows/rust.yml
   workflow_dispatch:
 
+# A run in progress always finishes (a branch pushed every few minutes would otherwise never reach
+# its tests); of the pushes made meanwhile only the newest waits, the others are dropped.
 concurrency:
   group: rust-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 permissions:
   contents: read
