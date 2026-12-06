@@ -624,3 +624,135 @@ fn the_messages_as_shown() {
     assert!(!model.exists());
     assert_eq!(model.row_count(), 0);
 }
+
+/// The list's titles in order, a section's name before its first one ("[pinned] Żółw").
+fn listed_by_section(list: &ChatListModel) -> Vec<String> {
+    let mut section = String::new();
+    (0..list.row_count())
+        .map(|i| {
+            let s = val(list, i, "section");
+            let title = val(list, i, "title");
+            let shown = if s != section {
+                format!("[{s}] {title}")
+            } else {
+                title
+            };
+            section = s;
+            shown
+        })
+        .collect()
+}
+
+// (`tst_content_chat.cpp`'s `timesAsShown`.)
+#[test]
+fn times_as_shown() {
+    let path = "AI/2026-11-14 Plan.md";
+    let host = chat_host(&[(
+        path,
+        "- 🧑 Wczoraj\n  czas:: 2026-11-14 22:10\n- 🤖 Tak\n  czas:: 2026-11-14 22:11\n- 🧑 Dziś\n  czas:: 2026-11-15 08:05\n- 🤖 Bez czasu\n",
+        at(14),
+    )]);
+    let (mut model, mut mirror) = start(ChatMessageModel::new(), &host);
+    model.set_path(path);
+    refresh(&mut model, &mut mirror);
+    assert_eq!(model.row_count(), 4);
+    assert_eq!(val(&model, 0, "time"), "22:10");
+    assert!(!val(&model, 0, "day").is_empty()); // (the first day)
+    assert_eq!(val(&model, 1, "day"), ""); // (the same day)
+    assert_eq!(val(&model, 2, "time"), "08:05");
+    assert!(!val(&model, 2, "day").is_empty()); // (a new day)
+    assert_ne!(val(&model, 0, "day"), val(&model, 2, "day"));
+    assert_eq!(val(&model, 3, "time"), "");
+    assert_eq!(val(&model, 1, "markdown"), "Tak"); // (no time line in the text)
+    // Their numbers in the page (a work log's key) and find in the conversation.
+    assert_eq!(val(&model, 3, "number"), "4");
+    assert!(model.rows_matching("  ").is_empty());
+    assert_eq!(model.rows_matching("DZIŚ"), [2]);
+    assert_eq!(model.rows_matching("bez"), [3]);
+    assert_eq!(model.rows_matching("czasu bez"), [3]); // (every word, any order)
+    assert!(model.rows_matching("22:10").is_empty()); // (the time is no part of the text)
+    let longer = format!("{}- 🧑 Żółw i dziś\n- 🤖 Zolw, tak\n", host.file(path));
+    host.put_at(path, &longer, at(14));
+    refresh(&mut model, &mut mirror);
+    assert_eq!(model.rows_matching("zolw"), [4, 5]);
+    assert_eq!(model.rows_matching("dzis"), [2, 4]);
+}
+
+// (`tst_content_chat.cpp`'s `codeThreadsListed`.)
+#[test]
+fn code_threads_listed() {
+    let t = |day: i8, hour: i8| epoch_ms(date(2026, 11, day).at(hour, 0, 0, 0));
+    // (Changed last: Koszyk, then Napraw, then Rabat.)
+    let host = chat_host(&[
+        (
+            "AI/2026-11-20 Napraw kalkulator.md",
+            "---\nproject: sklep\nworktree: \"/drzewa/sklep/napraw\"\nbranch: brulion/napraw-kalkulator\n---\n- 🧑 Napraw ułamki\n  czas:: 2026-11-20 09:00\n- 🤖 Gotowe.\n",
+            t(22, 12),
+        ),
+        (
+            "AI/2026-11-21 Rabat.md",
+            "---\nproject: sklep\n---\n- 🧑 Dodaj rabat żółwia\n  czas:: 2026-11-21 08:00\n- 🤖 Dodany.\n",
+            t(21, 12),
+        ),
+        (
+            "AI/2026-11-19 Koszyk.md",
+            "---\nproject: sklep\nworktree: \"/drzewa/sklep/koszyk\"\nbranch: brulion/koszyk-zolwia\n---\n- 🧑 Koszyk\n  czas:: 2026-11-19 10:00\n- 🤖 Jest.\n",
+            t(23, 12),
+        ),
+        (
+            "AI/2026-11-22 Inny.md",
+            "---\nproject: inny\n---\n- 🧑 Inny projekt\n- 🤖 Tak.\n",
+            t(22, 9),
+        ),
+        (
+            "AI/2026-11-18 Notatki.md",
+            "- 🧑 O notatkach\n- 🤖 Tak.\n",
+            t(18, 9),
+        ),
+    ]);
+    let (mut list, mut mirror) = start(ChatListModel::new(), &host);
+    list.set_project("sklep");
+    refresh(&mut list, &mut mirror);
+    assert_eq!(
+        listed_by_section(&list),
+        strings(&["[recent] Koszyk", "Napraw kalkulator", "Rabat"])
+    );
+    assert_eq!(val(&list, 0, "branch"), "brulion/koszyk-zolwia");
+    assert_eq!(val(&list, 0, "worktree"), "/drzewa/sklep/koszyk");
+    assert_eq!(val(&list, 2, "branch"), "");
+    assert_eq!(
+        list.paths(),
+        strings(&[
+            "AI/2026-11-19 Koszyk.md",
+            "AI/2026-11-20 Napraw kalkulator.md",
+            "AI/2026-11-21 Rabat.md"
+        ])
+    );
+    // Newest first by when they started.
+    let sorted = signals(&list, "sortByChanged");
+    list.set_sort_by("created");
+    mirror.assert_current(&list);
+    assert_eq!(signals(&list, "sortByChanged"), sorted + 1);
+    assert_eq!(
+        listed_by_section(&list),
+        strings(&["[recent] Rabat", "Napraw kalkulator", "Koszyk"])
+    );
+    list.set_sort_by("losowo");
+    assert_eq!(list.sort_by(), "activity");
+    // The filter: the title or the branch, diacritics aside; never the messages.
+    let filtered = signals(&list, "filterChanged");
+    list.set_filter("zółwia");
+    mirror.assert_current(&list);
+    assert_eq!(signals(&list, "filterChanged"), filtered + 1);
+    assert_eq!(listed_by_section(&list), strings(&["[recent] Koszyk"]));
+    list.set_filter("napraw KALK");
+    assert_eq!(
+        listed_by_section(&list),
+        strings(&["[recent] Napraw kalkulator"])
+    );
+    list.set_filter("ułamki"); // (only in a message)
+    assert_eq!(list.row_count(), 0);
+    list.set_filter("");
+    mirror.assert_current(&list);
+    assert_eq!(list.row_count(), 3);
+}
