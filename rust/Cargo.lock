@@ -519,6 +519,7 @@ dependencies = [
  "brulion-dates",
  "brulion-markdown",
  "brulion-qt",
+ "brulion-qurl",
  "brulion-text",
  "brulion-tr",
  "brulion-util",

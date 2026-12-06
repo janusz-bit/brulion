@@ -18,13 +18,13 @@
     QT_TRANSLATE_NOOP("IoMessages", "The archive is too large; only a part of it was read."),
     //: rust/crates/brulion-io/src/tar.rs:342
     QT_TRANSLATE_NOOP("IoMessages", "“%1” could not be unpacked: the disk may be full."),
-    //: rust/crates/brulion-io/src/zip.rs:206
+    //: rust/crates/brulion-io/src/zip.rs:207
     QT_TRANSLATE_NOOP("IoMessages", "The file is not a valid ZIP archive."),
-    //: rust/crates/brulion-io/src/zip.rs:610
+    //: rust/crates/brulion-io/src/zip.rs:611
     QT_TRANSLATE_NOOP("IoMessages", "“%1” is encrypted and was skipped."),
-    //: rust/crates/brulion-io/src/zip.rs:618
+    //: rust/crates/brulion-io/src/zip.rs:619
     QT_TRANSLATE_NOOP("IoMessages", "“%1” uses an unsupported compression method and was skipped."),
-    //: rust/crates/brulion-io/src/zip.rs:636
+    //: rust/crates/brulion-io/src/zip.rs:637
     QT_TRANSLATE_NOOP("IoMessages", "“%1” is damaged and was skipped."),
     //: rust/crates/brulion-io/src/zip.rs:721
     QT_TRANSLATE_NOOP("IoMessages", "“%1” is not a valid ZIP archive."),

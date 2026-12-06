@@ -121,6 +121,8 @@ panic = "abort"
 # The ciphers and hashes optimised in debug builds too: the tests run PBKDF2 with 210 000 rounds.
 [profile.dev.package]
 brulion-calc = { opt-level = 1 }
+# brulion-io's HTML, ZIP and CSV tests run over megabytes of text.
+brulion-io = { opt-level = 1 }
 # PBKDF2's and HMAC's generic code is instantiated in brulion-crypto (Meld Encrypt's keys: 220 000
 # rounds a try): unoptimised, one derivation took most of a second in the tests.
 brulion-crypto = { opt-level = 3 }

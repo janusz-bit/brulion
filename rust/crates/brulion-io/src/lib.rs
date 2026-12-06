@@ -49,6 +49,9 @@
 pub mod csv;
 pub mod files;
 pub mod htmldom;
+pub mod htmlmarkdown;
+pub mod htmlmath;
+pub mod htmlutil;
 pub mod ical;
 pub mod links;
 pub mod logseq;
