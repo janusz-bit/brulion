@@ -1658,3 +1658,28 @@ fn a_tool_name_with_a_final_newline_is_one() {
     assert!(request_from(&tools(&"a".repeat(65)), None).is_err());
     assert!(request_from(&tools(""), None).is_err());
 }
+
+#[test]
+fn a_long_provider_message_is_cut_between_letters() {
+    // The message is cut at 400 UTF-16 units (399 and "…"). Emoji take two units: the C++ keeps
+    // the first half of one that straddles the cut, which a `String` cannot hold (the facade
+    // would make it U+FFFD); here the whole letter is left out.
+    let message = "😀".repeat(300);
+    let body = format!(r#"{{"error":{{"message":"{message}"}}}}"#);
+    let r = read_reply(&claude(), &json(400, &body));
+    let shown = r
+        .error
+        .strip_prefix("the request was refused (HTTP 400): ")
+        .expect("a prefix");
+    assert_eq!(shown.chars().filter(|c| *c == '😀').count(), 199);
+    assert!(shown.ends_with("😀…"));
+    // A message of exactly 400 units is shown whole.
+    let r = read_reply(
+        &claude(),
+        &json(
+            400,
+            &format!(r#"{{"error":{{"message":"{}"}}}}"#, "a".repeat(400)),
+        ),
+    );
+    assert!(r.error.ends_with(&"a".repeat(400)));
+}

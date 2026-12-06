@@ -474,3 +474,17 @@ fn the_devices_memory() {
         assert_eq!(mem_total_from(meminfo), bytes, "{name}");
     }
 }
+
+#[test]
+fn the_type_most_of_the_parameters_are_in_wins_the_lowest_on_a_tie() {
+    // The C++ walks a hash: of two types with as many elements it takes either. Here the lowest.
+    let mut g = Gguf::new();
+    g.text("general.architecture", "llama");
+    g.tensor("a", &[100], 8, 0);
+    g.tensor("b", &[100], 2, 0);
+    g.tensor("c", &[50], 0, 0);
+    let info = read(&g.bytes());
+    assert!(info.ok, "{}", info.error);
+    assert_eq!(info.common_tensor_type, 2);
+    assert_eq!(quantization_name(&info), "Q4_0");
+}
