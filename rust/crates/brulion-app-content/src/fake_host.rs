@@ -49,7 +49,10 @@ pub struct FakeContentHost {
     clipboard: RefCell<Option<String>>,
     app_icons: RefCell<Vec<String>>,
     fail_writes: Cell<bool>,
+    history_reason: RefCell<String>,
+    tick: Cell<i64>,
     attachment_hits: RefCell<Vec<brulion_attachments::Hit>>,
+    saved: RefCell<Vec<(String, Vec<u8>)>>,
     semantic: RefCell<crate::host::SemanticAnswer>,
 }
 
@@ -92,7 +95,10 @@ impl FakeContentHost {
             clipboard: RefCell::new(None),
             app_icons: RefCell::new(Vec::new()),
             fail_writes: Cell::new(false),
+            history_reason: RefCell::new("user".to_string()),
+            tick: Cell::new(0),
             attachment_hits: RefCell::new(Vec::new()),
+            saved: RefCell::new(Vec::new()),
             semantic: RefCell::new(crate::host::SemanticAnswer::Inactive),
         }
     }
@@ -182,6 +188,19 @@ impl FakeContentHost {
             text: text.to_string(),
         });
         id
+    }
+
+    /// The moment of the next version: the clock's, a millisecond later each time (the notebook's
+    /// history reads the real clock).
+    fn next_version_ms(&self) -> i64 {
+        let t = self.tick.get() + 1;
+        self.tick.set(t);
+        self.now_ms() + t
+    }
+
+    /// The reason the next versions are kept for ("user", "cli" …).
+    pub fn set_history_reason(&self, reason: &str) {
+        *self.history_reason.borrow_mut() = reason.to_string();
     }
 
     pub fn set_calendar(&self, items: Vec<CalendarItem>) {
@@ -295,18 +314,37 @@ impl ContentHost for FakeContentHost {
         if let Some(old) = self.read(path)
             && old != content
         {
-            let ms = self.now_ms();
-            self.add_version(path, ms, "user", &old);
+            let ms = self.next_version_ms();
+            let reason = self.history_reason.borrow().clone();
+            self.add_version(path, ms, &reason, &old);
         }
         self.put(path, content);
         true
     }
 
     fn set_task_status(&self, path: &str, line: usize, status: &str) -> bool {
+        use brulion_markdown::TaskStatus;
         self.task_calls
             .borrow_mut()
             .push((path.to_string(), line, status.to_string()));
-        true
+        let Some(content) = self.read(path) else {
+            return false;
+        };
+        let today = self.now.get().date();
+        let status = match status {
+            "" => {
+                let next = brulion_markdown::remove_task_marker(&content, line);
+                return next != content && self.write_file(path, &next);
+            }
+            "todo" => TaskStatus::Todo,
+            "doing" => TaskStatus::Doing,
+            "done" => TaskStatus::Done,
+            "deferred" => TaskStatus::Deferred,
+            "cancelled" => TaskStatus::Cancelled,
+            _ => return false,
+        };
+        let next = brulion_markdown::set_task_status(&content, line, status, today);
+        next != content && self.write_file(path, &next)
     }
 
     fn history_list(&self, path: &str) -> Vec<HistoryEntry> {
@@ -317,7 +355,7 @@ impl ContentHost for FakeContentHost {
             .filter(|v| v.path == path)
             .map(|v| v.entry.clone())
             .collect();
-        list.sort_by(|a, b| b.time_ms.cmp(&a.time_ms));
+        list.sort_by_key(|a| std::cmp::Reverse(a.time_ms));
         list
     }
 
@@ -339,7 +377,7 @@ impl ContentHost for FakeContentHost {
             .map(|v| v.text.clone());
         let Some(text) = text else { return false };
         if let Some(current) = self.read(path) {
-            let ms = self.now_ms();
+            let ms = self.next_version_ms();
             self.add_version(path, ms, "restore", &current);
         }
         self.put(path, &text);
@@ -435,6 +473,21 @@ impl ContentHost for FakeContentHost {
         self.semantic.borrow().clone()
     }
 
+    fn export_page(&self, path: &str, format: &str) -> Vec<u8> {
+        // (The exporters stay with the host: Markdown is the page itself.)
+        if format == "html" {
+            return Vec::new();
+        }
+        self.read(path).map(String::into_bytes).unwrap_or_default()
+    }
+
+    fn save_file(&self, target: &str, data: &[u8]) -> bool {
+        self.saved
+            .borrow_mut()
+            .push((target.to_string(), data.to_vec()));
+        true
+    }
+
     fn copy_text(&self, text: &str) -> bool {
         *self.clipboard.borrow_mut() = Some(text.to_string());
         true
@@ -445,6 +498,11 @@ impl FakeContentHost {
     /// What `search_attachments` answers (the hits as the attachments' search found them).
     pub fn set_attachment_hits(&self, hits: Vec<brulion_attachments::Hit>) {
         *self.attachment_hits.borrow_mut() = hits;
+    }
+
+    /// The files the models asked to save: (target, bytes).
+    pub fn saved_files(&self) -> Vec<(String, Vec<u8>)> {
+        self.saved.borrow().clone()
     }
 
     /// What `semantic_search` answers.

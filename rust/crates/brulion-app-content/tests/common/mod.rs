@@ -232,3 +232,18 @@ impl ViewMirror {
         assert!(stale.is_empty(), "the view is stale: {stale:?}");
     }
 }
+
+/// The characters of `text` at `positions` (byte offsets), joined (to check highlights readably).
+pub fn marked(text: &str, positions: &[usize]) -> String {
+    let mut out = String::new();
+    let mut last_end: Option<usize> = None;
+    for &p in positions {
+        if last_end != Some(p) && !out.is_empty() {
+            out.push('|');
+        }
+        let c = text[p..].chars().next().expect("a position at a character");
+        out.push(c);
+        last_end = Some(p + c.len_utf8());
+    }
+    out
+}

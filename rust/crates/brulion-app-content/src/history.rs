@@ -381,7 +381,7 @@ impl WorkspaceList for HistoryModel {
         }
         next.extend(self.github.iter().cloned());
         next.extend(self.server.iter().cloned());
-        next.sort_by(|a, b| b.time_ms.cmp(&a.time_ms));
+        next.sort_by_key(|a| std::cmp::Reverse(a.time_ms));
         self.base
             .core
             .apply_rows(&mut self.rows, next, |v| v.id.clone(), |a, b| a == b);

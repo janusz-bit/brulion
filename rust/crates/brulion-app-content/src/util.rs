@@ -306,7 +306,7 @@ pub fn search_terms(query: &str) -> Vec<String> {
         out.push(folded);
     }
     // Longer terms first: "dom" must not hide the end of "domek".
-    out.sort_by(|a, b| utf16_len(b).cmp(&utf16_len(a)));
+    out.sort_by_key(|a| std::cmp::Reverse(utf16_len(a)));
     out
 }
 
