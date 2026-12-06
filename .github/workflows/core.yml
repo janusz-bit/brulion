@@ -1,8 +1,10 @@
-# The core, brulion-cli and their tests on every pushed branch that changes them (docs/RUST.md): the
-# C++ side of the move to Rust — facades over Rust crates, the bridge, the CLI — built where nothing
-# compiles locally (the Raspberry Pi). The app is left out (BRULION_BUILD_APP=OFF), so a run takes
-# minutes, not ci.yml's hours. Same compiler, Qt and flags as ci.yml's Linux job (sanitizers), so its
-# compiler cache from main serves here. By hand, `-f tests=<ctest regex>` picks the tests.
+# The core, ipc, brulion-cli and their tests on every pushed branch that changes them (docs/RUST.md):
+# the C++ side of the move to Rust — facades over Rust crates, the bridge, the CLI — built where
+# nothing compiles locally (the Raspberry Pi). Configured exactly as ci.yml's Linux job (Clang 18,
+# sanitizers, -Werror, the app included, so its compiler cache from main serves every object), but
+# only tests/core, tests/ipc, tests/cli and brulion-cli are built and run: minutes, not ci.yml's
+# hours. (BRULION_BUILD_APP=OFF would leave out brulion_platform, which the vault's tests link.)
+# By hand, `-f tests=<ctest regex>` picks the tests.
 name: Core
 
 on:
@@ -41,7 +43,7 @@ env:
 
 jobs:
   core:
-    name: Core and brulion-cli (Qt 6.12.0, Clang 18, -Werror, sanitizers)
+    name: Core, ipc and brulion-cli with their tests (Qt 6.12.0, Clang 18, -Werror, sanitizers)
     runs-on: ubuntu-24.04
     timeout-minutes: 150
     env:
@@ -86,28 +88,32 @@ jobs:
           -DCMAKE_BUILD_TYPE=Debug
           -DCMAKE_C_COMPILER_LAUNCHER=ccache
           -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
-          -DBRULION_BUILD_APP=OFF
           -DBRULION_WERROR=ON
           -DBRULION_PCH=OFF
           "-DCMAKE_CXX_FLAGS_DEBUG=-g1 -O1"
           "-DCMAKE_CXX_FLAGS=-fsanitize=address,undefined -fno-sanitize-recover=undefined -fno-omit-frame-pointer -fno-optimize-sibling-calls"
           "-DCMAKE_EXE_LINKER_FLAGS=-fsanitize=address,undefined"
 
+      # Ninja's per-folder targets: the core's, ipc's and the CLI's tests and the CLI itself.
       - name: Build
         run: |
           ccache -z
-          cmake --build build --parallel
+          cmake --build build --parallel --target tests/core/all tests/ipc/all tests/cli/all src/cli/all
           ccache -s
 
-      # Rust's own checks (rust_*) are rust.yml's.
+      # The built folders' tests only (Rust's own checks, rust_*, are rust.yml's).
       - name: Unit tests (ctest)
         env:
           ASAN_OPTIONS: detect_leaks=0:strict_string_checks=1:detect_stack_use_after_return=1
           UBSAN_OPTIONS: print_stacktrace=1:halt_on_error=1
           TESTS: ${{ inputs.tests }}
         run: |
-          if [ -n "$TESTS" ]; then
-            ctest --test-dir build --output-on-failure --parallel "$(nproc)" --timeout 300 -R "$TESTS"
-          else
-            ctest --test-dir build --output-on-failure --parallel "$(nproc)" --timeout 300 -E '^rust_'
-          fi
+          status=0
+          for dir in tests/core tests/ipc tests/cli; do
+            if [ -n "$TESTS" ]; then
+              ctest --test-dir "build/$dir" --output-on-failure --parallel "$(nproc)" --timeout 300 -R "$TESTS" --no-tests=ignore || status=1
+            else
+              ctest --test-dir "build/$dir" --output-on-failure --parallel "$(nproc)" --timeout 300 || status=1
+            fi
+          done
+          exit "$status"
