@@ -245,20 +245,17 @@ impl Context {
         if !self.root.is_empty() {
             return Ok(());
         }
-        let path;
-        if !self.globals.vault.trim().is_empty() {
-            path = self.globals.vault.clone();
-            self.source = "option".to_owned();
+        let (path, source) = if !self.globals.vault.trim().is_empty() {
+            (self.globals.vault.clone(), "option")
         } else if let Some(env) = self
             .env("BRULION_VAULT")
             .filter(|value| !value.trim().is_empty())
         {
-            path = env;
-            self.source = "environment".to_owned();
+            (env, "environment")
         } else {
-            path = self.settings_value("vaults/current");
-            self.source = "settings".to_owned();
-        }
+            (self.settings_value("vaults/current"), "settings")
+        };
+        self.source = source.to_owned();
         if path.trim().is_empty() {
             return Err(CliError::new(
                 EXIT_UNAVAILABLE,

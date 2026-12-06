@@ -60,21 +60,21 @@
     QT_TRANSLATE_NOOP("brulion::cli", "What to calculate?"),
     //: rust/crates/brulion-cli/src/commands/tools.rs:143
     QT_TRANSLATE_NOOP("brulion::cli", "The calculation has errors"),
-    //: rust/crates/brulion-cli/src/context.rs:265
+    //: rust/crates/brulion-cli/src/context.rs:263
     QT_TRANSLATE_NOOP("brulion::cli", "No notebook: give --vault <folder>, set BRULION_VAULT, or open a notebook in the app"),
-    //: rust/crates/brulion-cli/src/context.rs:276
+    //: rust/crates/brulion-cli/src/context.rs:274
     QT_TRANSLATE_NOOP("brulion::cli", "The notebook folder %1 does not exist (brulion-cli init <folder> creates one)"),
-    //: rust/crates/brulion-cli/src/context.rs:287
+    //: rust/crates/brulion-cli/src/context.rs:285
     QT_TRANSLATE_NOOP("brulion::cli", "%1 is not a folder"),
-    //: rust/crates/brulion-cli/src/context.rs:394
+    //: rust/crates/brulion-cli/src/context.rs:392
     QT_TRANSLATE_NOOP("brulion::cli", "This build of brulion-cli cannot open a notebook yet (the notebook is not ported to Rust)"),
-    //: rust/crates/brulion-cli/src/context.rs:516
+    //: rust/crates/brulion-cli/src/context.rs:514
     QT_TRANSLATE_NOOP("brulion::cli", "Standard input was not valid UTF-8: invalid bytes were replaced"),
-    //: rust/crates/brulion-cli/src/context.rs:550
+    //: rust/crates/brulion-cli/src/context.rs:548
     QT_TRANSLATE_NOOP("brulion::cli", "Something went wrong"),
-    //: rust/crates/brulion-cli/src/context.rs:602
+    //: rust/crates/brulion-cli/src/context.rs:600
     QT_TRANSLATE_NOOP("brulion::cli", "Not a date: %1"),
-    //: rust/crates/brulion-cli/src/context.rs:647
+    //: rust/crates/brulion-cli/src/context.rs:645
     QT_TRANSLATE_NOOP("brulion::cli", "Words that are no date were ignored in %1: %2"),
     //: rust/crates/brulion-cli/src/execute.rs:31
     QT_TRANSLATE_NOOP("brulion::cli", "%1 writes notes: refused in read-only mode"),
