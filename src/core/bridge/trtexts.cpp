@@ -3,4 +3,31 @@
 // (bridge/translate.h).
 #include <QtGlobal>
 
-// (No tr! in the crates yet.)
+[[maybe_unused]] static const char *const rustTexts[] = {
+    //: rust/crates/brulion-app-code/src/document.rs:264
+    QT_TRANSLATE_NOOP("brulion::codefiles::CodeFileDocument", " (encrypted)"),
+    //: rust/crates/brulion-app-code/src/document.rs:272
+    QT_TRANSLATE_NOOP("brulion::codefiles::CodeFileDocument", "… and more files (%n listed)"),
+    //: rust/crates/brulion-app-code/src/document.rs:757
+    QT_TRANSLATE_NOOP("brulion::codefiles::CodeFileDocument", "This file cannot be edited here."),
+    //: rust/crates/brulion-app-code/src/document.rs:767
+    QT_TRANSLATE_NOOP("brulion::codefiles::CodeFileDocument", "The file changed on disk since it was opened: reload it, then edit it again."),
+    //: rust/crates/brulion-app-code/src/document.rs:775
+    QT_TRANSLATE_NOOP("brulion::codefiles::CodeFileDocument", "The file could not be saved: %1"),
+    //: rust/crates/brulion-app-code/src/runtime.rs:203
+    QT_TRANSLATE_NOOP("GitMessages", "The output was too long"),
+    //: rust/crates/brulion-app-code/src/runtime.rs:215
+    QT_TRANSLATE_NOOP("GitMessages", "Stopped"),
+    //: rust/crates/brulion-app-code/src/runtime.rs:217
+    QT_TRANSLATE_NOOP("GitMessages", "%1 did not finish within %2 s"),
+    //: rust/crates/brulion-app-code/src/runtime.rs:224
+    QT_TRANSLATE_NOOP("GitMessages", "%1 stopped unexpectedly"),
+    //: rust/crates/brulion-app-code/src/runtime.rs:231
+    QT_TRANSLATE_NOOP("GitMessages", "The GitHub CLI (gh) could not be started: %1"),
+    //: rust/crates/brulion-app-code/src/runtime.rs:236
+    QT_TRANSLATE_NOOP("GitMessages", "git could not be started: %1"),
+    //: rust/crates/brulion-app-code/src/search.rs:327
+    QT_TRANSLATE_NOOP("brulion::codefiles::CodeSearch", "The search stopped."),
+    //: rust/crates/brulion-app-code/src/search.rs:649
+    QT_TRANSLATE_NOOP("brulion::codefiles::CodeSearch", "This is no regular expression: %1"),
+};
