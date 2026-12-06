@@ -233,6 +233,28 @@ dependencies = [
 ]
 
 [[package]]
+name = "brulion-app-content"
+version = "0.36.8"
+dependencies = [
+ "brulion-attachments",
+ "brulion-chat",
+ "brulion-codethreads",
+ "brulion-dates",
+ "brulion-index",
+ "brulion-markdown",
+ "brulion-notebook",
+ "brulion-qt",
+ "brulion-text",
+ "brulion-tr",
+ "brulion-util",
+ "brulion-vault",
+ "fancy-regex",
+ "jiff",
+ "proptest",
+ "regex",
+]
+
+[[package]]
 name = "brulion-app-editor"
 version = "0.36.8"
 dependencies = [
@@ -252,6 +274,25 @@ dependencies = [
  "brulion-vim",
  "brulion-webpicture",
  "flate2",
+ "jiff",
+ "proptest",
+ "regex",
+]
+
+[[package]]
+name = "brulion-app-planning"
+version = "0.36.8"
+dependencies = [
+ "brulion-app-editor",
+ "brulion-dates",
+ "brulion-index",
+ "brulion-markdown",
+ "brulion-notebook",
+ "brulion-qt",
+ "brulion-reminders",
+ "brulion-text",
+ "brulion-tr",
+ "brulion-util",
  "jiff",
  "proptest",
  "regex",
