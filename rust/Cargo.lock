@@ -200,6 +200,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "brulion-app-planning"
+version = "0.36.8"
+dependencies = [
+ "brulion-dates",
+ "brulion-index",
+ "brulion-markdown",
+ "brulion-notebook",
+ "brulion-qt",
+ "brulion-reminders",
+ "brulion-text",
+ "brulion-util",
+ "jiff",
+ "proptest",
+ "regex",
+]
+
+[[package]]
 name = "brulion-applock"
 version = "0.36.8"
 dependencies = [
