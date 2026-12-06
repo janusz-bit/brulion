@@ -704,7 +704,7 @@ void TestWebhookDifferential::newTokens()
 void TestWebhookDifferential::tokenShapes()
 {
     const QList<QString> inputs = tokenTexts(700);
-    const auto show = [](const QString &in) { return test::shown(in); };
+    const auto show = [](const QString &in) -> QString { return test::shown(in); };
     const auto oracle = [](const QString &in) { return OldCpp::isToken(carried(in)); };
     QVERIFY(test::agree(
             "C++ / Rust", inputs, oracle,
@@ -732,7 +732,7 @@ void TestWebhookDifferential::comparing()
             pairs.append({texts.at(i), texts.at(i).left(texts.at(i).size() - 1)});
         }
     }
-    const auto show = [](const QPair<QString, QString> &in) {
+    const auto show = [](const QPair<QString, QString> &in) -> QString {
         return test::shown(in.first) + u" = "_s + test::shown(in.second);
     };
     const auto oracle = [](const QPair<QString, QString> &in) {
@@ -784,7 +784,7 @@ void TestWebhookDifferential::comparing()
 void TestWebhookDifferential::pathsOfTokens()
 {
     const QList<QByteArray> inputs = paths(900);
-    const auto show = [](const QByteArray &in) { return test::shown(in); };
+    const auto show = [](const QByteArray &in) -> QString { return test::shown(in); };
     const auto oracle = [](const QByteArray &in) { return OldCpp::tokenOfPath(in); };
     QVERIFY(test::agree(
             "C++ / Rust", inputs, oracle,
@@ -804,7 +804,7 @@ void TestWebhookDifferential::maskedTokens()
             inputs.append(text);
     }
     QVERIFY(inputs.size() > 300);
-    const auto show = [](const QString &in) { return test::shown(in); };
+    const auto show = [](const QString &in) -> QString { return test::shown(in); };
     const auto oracle = [](const QString &in) { return OldCpp::masked(in); };
     QVERIFY(test::agree(
             "C++ / Rust", inputs, oracle,
@@ -824,7 +824,7 @@ void TestWebhookDifferential::maskedTokens()
 void TestWebhookDifferential::maskedPaths()
 {
     const QList<QString> inputs = pathTexts(500);
-    const auto show = [](const QString &in) { return test::shown(in); };
+    const auto show = [](const QString &in) -> QString { return test::shown(in); };
     const auto oracle = [](const QString &in) { return OldCpp::maskPaths(carried(in)); };
     QVERIFY(test::agree(
             "C++ / Rust", inputs, oracle,
@@ -878,7 +878,7 @@ void TestWebhookDifferential::cutting()
     inputs.append({u"\uFEFFabc"_s, 4});
     inputs.append({u"x\uFEFFabc"_s, 4});
     inputs.append({u"\uFEFFabc"_s, 3});
-    const auto show = [](const Cut &c) {
+    const auto show = [](const Cut &c) -> QString {
         return QStringLiteral("%1 max %2").arg(test::shown(c.text), QString::number(c.max));
     };
     const auto text = [](const QString &t, bool cut) { return QStringLiteral("%1|%2").arg(t).arg(cut); };
@@ -965,7 +965,7 @@ void TestWebhookDifferential::messages()
     for (const brulion::webhook::Body &body : messageBodies())
         for (const QString &prompt : prompts)
             inputs.append({body, prompt, true});
-    const auto show = [](const Case &c) {
+    const auto show = [](const Case &c) -> QString {
         return dumpBody(c.body) + u" / "_s + test::shown(c.prompt) + (c.polish ? u" pl"_s : u" en"_s);
     };
     const auto oracle = [](const Case &c) { return OldCpp::message(carried(c.prompt), c.body, c.polish); };
@@ -1018,7 +1018,7 @@ QList<QList<LimitOp>> limitSequences(int count)
 void TestWebhookDifferential::rateLimits()
 {
     const QList<QList<LimitOp>> inputs = limitSequences(800);
-    const auto show = [](const QList<LimitOp> &ops) { return QString::number(ops.size()) + u" events"_s; };
+    const auto show = [](const QList<LimitOp> &ops) -> QString { return QString::number(ops.size()) + u" events"_s; };
     const auto keyOf = [](int key) { return QStringLiteral("harmonogram-%1-ż").arg(key); };
     const auto oracle = [&](const QList<LimitOp> &ops) {
         OldCpp::RateLimit limit(60 * 1000);
@@ -1101,7 +1101,7 @@ void TestWebhookDifferential::windows()
         inputs.append({1, 60000, many});
         inputs.append({2, 1000, many});
     }
-    const auto show = [](const Run &r) {
+    const auto show = [](const Run &r) -> QString {
         return QStringLiteral("max %1 window %2, %3 events").arg(r.max).arg(r.window).arg(r.ops.size());
     };
     const auto keyOf = [](int key) { return QStringLiteral("adres-%1").arg(key); };

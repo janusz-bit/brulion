@@ -721,7 +721,9 @@ private Q_SLOTS:
 void TestSyntaxDifferential::lines()
 {
     const QList<Script> inputs = scripts(1200);
-    const auto show = [](const Script &s) { return test::shown(s.lines.join(u'\n')) + u' ' + describe(s.start); };
+    const auto show = [](const Script &s) -> QString {
+        return test::shown(s.lines.join(u'\n')) + u' ' + describe(s.start);
+    };
     const auto run = [](const Script &script, auto lexer, bool carry) {
         QString trace;
         LuauState state = script.start;
@@ -769,7 +771,7 @@ void TestSyntaxDifferential::texts()
         }
         inputs.append(text);
     }
-    const auto show = [](const QString &in) { return test::shown(in); };
+    const auto show = [](const QString &in) -> QString { return test::shown(in); };
     const auto oracle = [](const QString &in) { return describe(OldCpp::lexLuau(carried(in))); };
     QVERIFY(test::agree(
             "C++ / Rust", inputs, oracle, [](const QString &in) { return describe(viaRustText(in)); }, show));
@@ -793,7 +795,7 @@ void TestSyntaxDifferential::languages()
     inputs.append({u"luau"_s, u"lua"_s, u"LUAU"_s, u"Lua"_s, u"lUaU"_s, u"luau "_s, u" lua"_s, u"lu"_s, u"luaus"_s,
                    u"lua\n"_s, u"ʟuau"_s, u"LUAU"_s, u"ǅ"_s, u"İ"_s, u"ſ"_s, u"K"_s, u"luaŭ"_s, u"ｌｕａ"_s,
                    QString()});
-    const auto show = [](const QString &in) { return test::shown(in); };
+    const auto show = [](const QString &in) -> QString { return test::shown(in); };
     const auto oracle = [](const QString &in) { return OldCpp::isLuauLanguage(carried(in)); };
     QVERIFY(test::agree(
             "C++ / Rust", inputs, oracle,

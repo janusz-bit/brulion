@@ -231,7 +231,7 @@ void TestAppUpdateDifferential::urls()
 void TestAppUpdateDifferential::normalized()
 {
     const QList<QString> inputs = versionTexts(900);
-    const auto show = [](const QString &in) { return test::shown(in); };
+    const auto show = [](const QString &in) -> QString { return test::shown(in); };
     const auto oracle = [](const QString &in) { return OldCpp::normalizedVersion(carried(in)); };
     QVERIFY(test::agree("C++ / Rust", inputs, oracle, viaRustNormalized, show));
     QVERIFY(test::agree(
@@ -249,7 +249,7 @@ void TestAppUpdateDifferential::newer()
     for (const QString &version : {u"0.6.4"_s, u"0.10.0"_s, u"1.0.0"_s, u"0.6.3"_s, u"0.7.0"_s})
         for (const QString &other : {u"0.6.3"_s, u"0.9.0"_s, u"0.99.99"_s, u"v0.6.9"_s})
             pairs.append({version, other});
-    const auto show = [](const QPair<QString, QString> &in) {
+    const auto show = [](const QPair<QString, QString> &in) -> QString {
         return test::shown(in.first) + u" > "_s + test::shown(in.second);
     };
     const auto oracle = [](const QPair<QString, QString> &in) {
@@ -271,7 +271,7 @@ void TestAppUpdateDifferential::newer()
 void TestAppUpdateDifferential::release()
 {
     const QList<QByteArray> inputs = releases(900);
-    const auto show = [](const QByteArray &in) { return test::shown(in); };
+    const auto show = [](const QByteArray &in) -> QString { return test::shown(in); };
     const auto oracle = [](const QByteArray &in) { return OldCpp::versionFromRelease(in); };
     QVERIFY(test::agree(
             "C++ / Rust", inputs, oracle,
@@ -306,7 +306,7 @@ void TestAppUpdateDifferential::checkerFinishes()
                 for (qsizetype i = 0; i < bodies.size(); i += 7)
                     replies.append({tooLarge, status % 3 == 0 ? 1024 : appupdate::UpdateChecker::MaxBytes, status,
                                     hasError, errors.at((i + status) % errors.size()), bodies.at(i)});
-    const auto show = [](const Reply &r) {
+    const auto show = [](const Reply &r) -> QString {
         return QStringLiteral("status %1, error %2 \"%3\", too large %4, max %5, %6")
                                       .arg(r.status)
                                       .arg(r.hasError)
@@ -320,7 +320,7 @@ void TestAppUpdateDifferential::checkerFinishes()
             [](const Reply &r) {
                 return OldCpp::outcome(r.tooLarge, r.maxBytes, r.status, r.hasError, carried(r.error), r.body);
             },
-            [](const Reply &r) {
+            [](const Reply &r) -> QString {
                 rust::Box<rsa::Checker> checker = rsa::checker_new(rust::Str(""));
                 checker->set_max_bytes(quint64(r.maxBytes));
                 const bridge::Utf8 error(r.error);

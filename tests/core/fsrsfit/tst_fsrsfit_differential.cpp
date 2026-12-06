@@ -779,7 +779,7 @@ void TestFsrsFitDifferential::clippedWeights()
         }
         inputs.append(w);
     }
-    const auto show = [](const Weights &w) {
+    const auto show = [](const Weights &w) -> QString {
         QString out;
         QDebug(&out).nospace() << nums(w);
         return out;
@@ -826,7 +826,7 @@ void TestFsrsFitDifferential::formulas()
                        random.bounded(1, 5),
                        std::floor(random.bounded(1.0) * 400)});
     }
-    const auto show = [](const Case &c) {
+    const auto show = [](const Case &c) -> QString {
         return QStringLiteral("grade %1 days %2 before %3 (%4, %5)")
                                       .arg(c.grade)
                                       .arg(c.days)
@@ -862,7 +862,7 @@ void TestFsrsFitDifferential::formulas()
 void TestFsrsFitDifferential::logPages()
 {
     const QList<QString> inputs = pathTexts();
-    const auto show = [](const QString &in) { return test::shown(in); };
+    const auto show = [](const QString &in) -> QString { return test::shown(in); };
     const auto oracle = [](const QString &in) { return OldCpp::isLogPath(carried(in)); };
     QVERIFY(test::agree(
             "C++ / Rust", inputs, oracle,
@@ -879,7 +879,7 @@ void TestFsrsFitDifferential::logPages()
 void TestFsrsFitDifferential::logLines()
 {
     const QList<QString> inputs = logTexts(1500);
-    const auto show = [](const QString &in) { return test::shown(in, 300); };
+    const auto show = [](const QString &in) -> QString { return test::shown(in, 300); };
     const auto oracle = [](const QString &in) { return dump(OldCpp::parseLog(carried(in))); };
     QVERIFY(test::agree(
             "C++ / Rust", inputs, oracle,
@@ -922,7 +922,7 @@ void TestFsrsFitDifferential::losses()
     for (const QList<Review> &log : logs)
         for (const Weights &w : {OldCpp::defaultWeights(), withFirstStabilities(2), withFirstStabilities(0.5)})
             inputs.append({log, w});
-    const auto show = [](const Case &c) { return QStringLiteral("%1 reviews").arg(c.log.size()); };
+    const auto show = [](const Case &c) -> QString { return QStringLiteral("%1 reviews").arg(c.log.size()); };
     const auto oracle = [](const Case &c) { return Nums{QString(), {OldCpp::logLoss(c.log, c.w)}}; };
     QVERIFY(test::agree(
             "C++ / Rust", inputs, oracle,
@@ -968,7 +968,7 @@ void TestFsrsFitDifferential::fits()
     OldCpp::Options none = quick;
     none.iterations = 0;
     inputs.append({u"no steps"_s, simulate(withFirstStabilities(2), 60, 4, 19), OldCpp::defaultWeights(), none});
-    const auto show = [](const FitCase &c) { return c.name; };
+    const auto show = [](const FitCase &c) -> QString { return c.name; };
     const double tolerance = 1e-6;
     const auto oracle = [&](const FitCase &c) { return nums(OldCpp::fit(c.log, c.start, c.options), tolerance); };
     QVERIFY(test::agree(

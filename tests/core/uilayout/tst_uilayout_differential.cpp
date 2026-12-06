@@ -374,7 +374,7 @@ void TestUiLayoutDifferential::parse()
                                                            {u"journals"_s, u"tasks"_s, u"search"_s, u"calendar"_s,
                                                             u"graph"_s, u"tags"_s, u"habits"_s}}};
     const QList<QString> inputs = layoutTexts(700);
-    const auto show = [](const QString &in) { return test::shown(in); };
+    const auto show = [](const QString &in) -> QString { return test::shown(in); };
     const auto oracle = [&](const QString &in) { return dump(OldCpp::parse(carried(in), vocabulary)); };
     QVERIFY(test::agree(
             "C++ / Rust", inputs, oracle, [&](const QString &in) { return dump(viaRust(in, vocabulary)); }, show));
@@ -400,7 +400,7 @@ void TestUiLayoutDifferential::print()
     QList<int> indexes;
     for (int i = 0; i < layouts.size(); ++i)
         indexes.append(i);
-    const auto show = [&](int i) { return dump(layouts.at(i)); };
+    const auto show = [&](int i) -> QString { return dump(layouts.at(i)); };
     QVERIFY(test::agree(
             "C++ / Rust", indexes, [&](int i) { return OldCpp::print(layouts.at(i)); },
             [&](int i) { return bridge::toQString(rsl::print(rustLayout(layouts.at(i)))); }, show));
@@ -412,7 +412,7 @@ void TestUiLayoutDifferential::print()
 void TestUiLayoutDifferential::blockOf()
 {
     const QList<QString> inputs = notes(600);
-    const auto show = [](const QString &in) { return test::shown(in); };
+    const auto show = [](const QString &in) -> QString { return test::shown(in); };
     const auto oracle = [](const QString &in) { return OldCpp::blockOf(carried(in)); };
     QVERIFY(test::agree(
             "C++ / Rust", inputs, oracle,
@@ -440,7 +440,7 @@ void TestUiLayoutDifferential::shown()
         for (const QString &place : {u"rail"_s, u"panel"_s, u"tabs"_s, u"more"_s, u"bottom"_s, u"nowhere"_s, QString()})
             cases.append({i, place});
     const QStringList fallback = {u"żółw"_s, u"|"_s, u"-x"_s};
-    const auto show = [&](const Case &c) { return c.place + u": "_s + dump(layouts.at(c.layout)); };
+    const auto show = [&](const Case &c) -> QString { return c.place + u": "_s + dump(layouts.at(c.layout)); };
     QVERIFY(test::agree(
             "C++ / Rust", cases, [&](const Case &c) { return OldCpp::shown(layouts.at(c.layout), c.place, fallback); },
             [&](const Case &c) {

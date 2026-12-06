@@ -329,7 +329,7 @@ private Q_SLOTS:
 void TestAppLockDifferential::stateMachine()
 {
     const QList<QList<Op>> inputs = sequences(1500);
-    const auto show = [](const QList<Op> &ops) {
+    const auto show = [](const QList<Op> &ops) -> QString {
         QStringList parts;
         for (const Op &op : ops)
             parts << describe(op);
@@ -349,7 +349,7 @@ void TestAppLockDifferential::retryDelays()
         failures.append(i);
     for (const int big : {1000, 100000, 2147483647})
         failures.append(big);
-    const auto show = [](int n) { return QString::number(n); };
+    const auto show = [](int n) -> QString { return QString::number(n); };
     const auto oracle = [](int n) { return OldCpp::retryDelayMs(n); };
     QVERIFY(test::agree("C++ / Rust", failures, oracle, [](int n) { return qint64(rsl::retry_delay_ms(n)); }, show));
     QVERIFY(test::agree("C++ / retryDelayMs", failures, oracle, [](int n) { return applock::retryDelayMs(n); }, show));
@@ -369,7 +369,7 @@ void TestAppLockDifferential::pinValidity()
                                            : QString::number(random.bounded(10));
         pins.append(pin);
     }
-    const auto show = [](const QString &in) { return test::shown(in); };
+    const auto show = [](const QString &in) -> QString { return test::shown(in); };
     const auto oracle = [](const QString &in) { return OldCpp::isValidPin(in); };
     QVERIFY(test::agree(
             "C++ / Rust", pins, oracle,
