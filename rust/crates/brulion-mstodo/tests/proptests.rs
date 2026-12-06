@@ -72,7 +72,7 @@ proptest! {
             .iter()
             .filter(|e| matches!(e, LoginEvent::SignedIn { .. } | LoginEvent::Failed { .. }))
             .count();
-        prop_assert_eq!(ends, 1, "{:?}", events);
+        prop_assert_eq!(ends, 1, "{events:?}");
         prop_assert!(!login.active());
         for e in &events {
             if let LoginEvent::Failed { message, .. } = e {
@@ -119,7 +119,7 @@ proptest! {
             .iter()
             .filter(|e| matches!(e, DownloadEvent::Finished { .. } | DownloadEvent::Failed { .. }))
             .collect();
-        prop_assert_eq!(ends.len(), 1, "{:?}", ends);
+        prop_assert_eq!(ends.len(), 1, "{ends:?}");
         prop_assert!(!d.active());
         if let DownloadEvent::Finished { bundle, .. } = ends[0] {
             let value = brulion_qtjson::parse(bundle).unwrap();

@@ -300,7 +300,12 @@ fn buckets_json(buckets: &BTreeMap<BucketKey, Bucket>, names: &mut Vec<String>) 
 }
 
 fn hex(bytes: &[u8]) -> String {
-    bytes.iter().map(|b| format!("{b:02x}")).collect()
+    use std::fmt::Write;
+    let mut out = String::with_capacity(bytes.len() * 2);
+    for b in bytes {
+        let _ = write!(out, "{b:02x}");
+    }
+    out
 }
 
 /// `QByteArray::fromHex`: characters that are no hexadecimal digit are skipped; read from the

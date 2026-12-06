@@ -480,15 +480,18 @@ fn validation() {
 
 #[test]
 fn domains_and_ids_in_detail() {
+    let longest = format!("{}.pl", "a".repeat(63));
     for authority in [
         "a.pl",
         "a-b.c-d.example",
         "contoso.onmicrosoft.com",
         "x1.y2.zz",
-        &format!("{}.pl", "a".repeat(63)),
+        longest.as_str(),
     ] {
         assert!(validate_authority(authority).is_empty(), "{authority}");
     }
+    let too_long = format!("{}.pl", "a".repeat(64));
+    let too_many = format!("{}pl", "a.".repeat(130));
     for authority in [
         "a",
         "pl",
@@ -500,8 +503,8 @@ fn domains_and_ids_in_detail() {
         "a.p1",
         "a.PL1",
         "a_b.pl",
-        &format!("{}.pl", "a".repeat(64)),
-        &format!("{}.pl", "a.".repeat(130)),
+        too_long.as_str(),
+        too_many.as_str(),
         "a.pl/",
         "a.pl:80",
         "user@a.pl",

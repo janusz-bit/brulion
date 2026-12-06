@@ -352,11 +352,8 @@ fn codex_auto_review() {
     // them: the model is "codex-auto-review", priced as gpt-5.6-luna.
     for row in auto_review::ROWS {
         let dir = TempDir::new();
-        let log = row
-            .lines
-            .iter()
-            .map(|l| format!("{l}\n"))
-            .collect::<String>();
+        let mut log = row.lines.join("\n");
+        log.push('\n');
         write_file(
             &dir.file("sessions/2026/09/26/rollout-2026-09-26T02-26-09-01a0db1a.jsonl"),
             log.as_bytes(),
@@ -569,7 +566,7 @@ fn archived_rollout_counts_once() {
     assert_eq!(requests(&h), 2);
     let archived = dir.file(&format!("archived_sessions/{name}"));
     std::fs::create_dir_all(dir.file("archived_sessions")).unwrap();
-    std::fs::rename(&live, &archived).unwrap();
+    std::fs::rename(&live, archived).unwrap();
     let (h, stats) = read_stats(&codex_source(dir.path()), &cache);
     assert_eq!(requests(&h), 2);
     assert_eq!(total_of(&h).tokens.input, 1500);
