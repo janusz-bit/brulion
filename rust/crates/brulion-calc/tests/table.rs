@@ -66,6 +66,28 @@ fn split_row() {
         ("empty cell", "||  x |", &["", "x"]),
         ("polish", "| zażółć | gęślą |", &["zażółć", "gęślą"]),
         ("indented", "  | indented |  ", &["indented"]),
+        // A `|` directly after a `\` is escaped, whatever precedes that backslash (markdown-it's rule).
+        (
+            "escaped backslash then pipe",
+            "| \\\\| | b |",
+            &["\\|", "b"],
+        ),
+        (
+            "backslash at the end of a cell",
+            "| a\\ | b |",
+            &["a\\", "b"],
+        ),
+        ("double backslash", "| \\\\ | b |", &["\\\\", "b"]),
+        (
+            "three backslashes then pipe",
+            "| a \\\\\\| b | c |",
+            &["a \\\\| b", "c"],
+        ),
+        (
+            "escaped pipe, polish",
+            "| zażółć \\| gęślą | ż |",
+            &["zażółć | gęślą", "ż"],
+        ),
     ];
     for (name, line, cells) in rows {
         assert_eq!(split_table_row(line), sl(cells), "{name}");
@@ -304,6 +326,21 @@ fn round_trip() {
         serialize_table(&parse(&serialize_table(&m))),
         serialize_table(&m)
     );
+}
+
+#[test]
+fn round_trip_backslashes() {
+    // The writer escapes `|` as `\|` and leaves a backslash before it: `\|` becomes `\\|`, which the
+    // readers (calc's, the block structure's) read back as the cell `\|`.
+    let m = model(
+        &["\\|", "a\\", "\\\\", "x \\| y", "zażółć\\|ę"],
+        &[N, N, N, N, N],
+        &[&["\\\\|", "b\\", "|\\", "\\| \\|", "Gęś | ż"]],
+    );
+    let text = serialize_table(&m);
+    assert!(text.starts_with("| \\\\|"), "{text}");
+    assert_eq!(parse(&text), m);
+    assert_eq!(serialize_table(&parse(&text)), text);
 }
 
 #[test]

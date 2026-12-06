@@ -137,6 +137,19 @@ pub fn to_lower_char(c: char) -> char {
     }
 }
 
+/// One character's simple upper-case mapping (`QChar::toUpper` of a code point): a character
+/// whose upper case is more than one character (ß) stays as it is.
+pub fn to_upper_char(c: char) -> char {
+    if c.is_ascii() {
+        return c.to_ascii_uppercase();
+    }
+    let mut upper = c.to_uppercase();
+    match (upper.next(), upper.next()) {
+        (Some(one), None) => one,
+        _ => c,
+    }
+}
+
 /// One character's simple case folding (CaseFolding.txt, status C and S), as
 /// `QChar::toCaseFolded` gives it: one character for one (ß stays ß, ſ becomes s).
 pub fn case_fold_char(c: char) -> char {

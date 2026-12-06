@@ -224,8 +224,10 @@ QList<MathSpan> cellFormulas(const ScannedText &scan)
         const qsizetype rowTo = k + 1 < scan.seg.pos.size() ? scan.seg.pos[k + 1] - 1 : masked.size();
         for (qsizetype from = rowFrom; from < rowTo;) {
             qsizetype to = from;
-            while (to < rowTo && masked[to] != u'|')
-                to += masked[to] == u'\\' && to + 1 < rowTo ? 2 : 1;
+            // A `|` directly after a `\` is escaped, whatever precedes the backslash (as in
+            // calc::splitTableRow()).
+            while (to < rowTo && (masked[to] != u'|' || (to > rowFrom && masked[to - 1] == u'\\')))
+                ++to;
             const QStringView cell = masked.sliced(from, to - from);
             if (!cell.trimmed().startsWith(u'=')) {
                 for (MathSpan s : findMathSpans(cell)) {
