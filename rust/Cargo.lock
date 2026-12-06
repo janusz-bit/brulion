@@ -450,13 +450,16 @@ dependencies = [
 name = "brulion-extensions"
 version = "0.36.8"
 dependencies = [
+ "brulion-crypto",
  "brulion-dates",
  "brulion-markdown",
  "brulion-notebook",
  "brulion-qt",
  "brulion-qtjson",
+ "brulion-sync",
  "brulion-text",
  "brulion-util",
+ "brulion-webpicture",
  "fancy-regex",
  "jiff",
  "mlua",

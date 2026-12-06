@@ -85,6 +85,12 @@ impl Default for Limits {
 pub enum DataValue {
     Value(Variant),
     File(String),
+    /// A file built into the program (a built-in extension's resource): read as `File` is, from
+    /// its text; `name` ends in ".json" for a parsed one.
+    Embedded {
+        name: &'static str,
+        text: &'static str,
+    },
 }
 
 /// An extension to load.
@@ -100,9 +106,11 @@ pub struct Extension {
     pub data: BTreeMap<String, DataValue>,
     /// The name in error messages ("Licznik słów:14: …"); "" = the id.
     pub name: String,
-    /// Or, instead of `source`, the file that holds it (UTF-8: a built-in's), read when it is
-    /// loaded and let go ("": `source`).
+    /// Or, instead of `source`, the file that holds it (UTF-8), read when it is loaded and let
+    /// go ("": `source`).
     pub source_file: String,
+    /// Or the source built into the program (a built-in extension's): no copy of it is kept.
+    pub embedded_source: Option<&'static str>,
 }
 
 impl Extension {
@@ -135,6 +143,9 @@ impl Extension {
 
 /// What `extension` runs as UTF-8 bytes: its `source`, or its `source_file` read now.
 pub fn source_bytes(extension: &Extension) -> Vec<u8> {
+    if let Some(text) = extension.embedded_source {
+        return text.as_bytes().to_vec();
+    }
     if extension.source_file.is_empty() {
         extension.source.clone().into_bytes()
     } else {
@@ -144,6 +155,9 @@ pub fn source_bytes(extension: &Extension) -> Vec<u8> {
 
 /// What `extension` runs as text (its page, a type check).
 pub fn source_text(extension: &Extension) -> String {
+    if let Some(text) = extension.embedded_source {
+        return text.to_string();
+    }
     if extension.source_file.is_empty() {
         extension.source.clone()
     } else {
@@ -159,15 +173,21 @@ pub fn resolved_data(stored: &DataValue) -> Variant {
             let Ok(bytes) = std::fs::read(path) else {
                 return Variant::Null;
             };
-            if path.to_ascii_lowercase().ends_with(".json") {
-                match brulion_qtjson::parse(&bytes) {
-                    Ok(json) => json_to_variant(&json),
-                    Err(_) => Variant::Null,
-                }
-            } else {
-                Variant::String(String::from_utf8_lossy(&bytes).into_owned())
-            }
+            data_from_bytes(path, &bytes)
         }
+        DataValue::Embedded { name, text } => data_from_bytes(name, text.as_bytes()),
+    }
+}
+
+/// What a data file holds: a ".json" file parsed, any other as its text.
+fn data_from_bytes(name: &str, bytes: &[u8]) -> Variant {
+    if name.to_ascii_lowercase().ends_with(".json") {
+        match brulion_qtjson::parse(bytes) {
+            Ok(json) => json_to_variant(&json),
+            Err(_) => Variant::Null,
+        }
+    } else {
+        Variant::String(String::from_utf8_lossy(bytes).into_owned())
     }
 }
 

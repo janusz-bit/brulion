@@ -33,10 +33,12 @@
 #![forbid(unsafe_code)]
 
 pub mod blockedit;
+pub mod builtin;
 mod convert;
 pub mod engine;
 pub mod events;
 pub mod host;
+pub mod pageextension;
 pub mod search;
 pub mod selftest;
 pub mod text;

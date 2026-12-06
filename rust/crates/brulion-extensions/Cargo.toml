@@ -8,11 +8,13 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
+brulion-crypto.workspace = true
 brulion-dates.workspace = true
 brulion-markdown.workspace = true
 brulion-notebook.workspace = true
 brulion-qt.workspace = true
 brulion-qtjson.workspace = true
+brulion-sync.workspace = true
 brulion-text.workspace = true
 brulion-util.workspace = true
 brulion-webpicture.workspace = true

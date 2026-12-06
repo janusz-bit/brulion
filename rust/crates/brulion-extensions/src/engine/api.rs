@@ -1488,13 +1488,18 @@ fn data(sh: &Rc<Shared>, c: &Ctx<'_>, a: &[Value]) -> ApiResult {
     let mut value = match stored {
         None => Variant::Null,
         // A file: read and parsed when first asked for, kept until drop_data().
-        Some(DataValue::File(path)) => {
-            let held = sh.st.borrow().data_files.get(&path).cloned();
+        Some(file @ (DataValue::File(_) | DataValue::Embedded { .. })) => {
+            let key = match &file {
+                DataValue::File(path) => path.clone(),
+                DataValue::Embedded { name, .. } => format!("embedded:{name}"),
+                DataValue::Value(_) => String::new(),
+            };
+            let held = sh.st.borrow().data_files.get(&key).cloned();
             match held {
                 Some(v) => v,
                 None => {
-                    let v = resolved_data(&DataValue::File(path.clone()));
-                    sh.st.borrow_mut().data_files.insert(path, v.clone());
+                    let v = resolved_data(&file);
+                    sh.st.borrow_mut().data_files.insert(key, v.clone());
                     v
                 }
             }
