@@ -289,6 +289,7 @@ fn write_json(v: &Variant, out: &mut String) {
             }
             out.push(']');
         }
+        Variant::Date(_) | Variant::DateTime(_) => write_json_text(&v.to_qstring(), out),
         Variant::Map(m) => {
             out.push('{');
             for (i, (k, item)) in m.iter().enumerate() {
@@ -326,4 +327,9 @@ pub fn approx(a: f64, b: f64) -> bool {
 /// The `Variant` of a text list.
 pub fn vlist<S: AsRef<str>>(items: impl IntoIterator<Item = S>) -> Variant {
     Variant::List(items.into_iter().map(|s| vtext(s.as_ref())).collect())
+}
+
+/// A map from key–value pairs.
+pub fn params<const N: usize>(pairs: [(&str, Variant); N]) -> VariantMap {
+    pairs.into_iter().map(|(k, v)| (k.to_string(), v)).collect()
 }

@@ -56,6 +56,16 @@ pub struct Nb {
 impl Nb {
     /// A notebook holding `files` (path, text), its host with `options` and an engine on it.
     pub fn open(files: &[(&str, &str)], options: Options) -> Nb {
+        Nb::open_configured(files, options, |_| {})
+    }
+
+    /// The same with the index's settings changed by `tweak` before the notes are indexed (the
+    /// first day of the week, the daily notes' file name format): the vault keeps its own.
+    pub fn open_configured(
+        files: &[(&str, &str)],
+        options: Options,
+        tweak: impl FnOnce(&mut brulion_markdown::VaultConfig),
+    ) -> Nb {
         let fs = MemFs::new();
         assert!(fs.mkdir_p(ROOT));
         for (path, text) in files {
@@ -66,7 +76,17 @@ impl Nb {
         }
         let mut vault = Vault::new(ROOT, STATE, Arc::new(fs.clone()), Arc::new(TestClock));
         vault.open().expect("the vault opens");
-        let index = brulion_notebook::build_index(&mut vault);
+        let mut config = brulion_notebook::dialect_config(vault.config());
+        tweak(&mut config);
+        let mut index = VaultIndex::new(config);
+        for f in vault.files() {
+            let text = if brulion_index::reads_text(&f.path) {
+                vault.read_text(&f.path).unwrap_or_default()
+            } else {
+                String::new()
+            };
+            index.update(&f.path, &text);
+        }
         vault.take_events();
         let vault = Rc::new(RefCell::new(vault));
         let index = Rc::new(RefCell::new(index));

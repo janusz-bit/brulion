@@ -14,7 +14,7 @@ use brulion_extensions::{
     CallResult, Host, Status, Variant, VariantExt, VariantMap, resolved_data, vmap, vtext,
 };
 use common::nb::Nb;
-use common::{approx, json_text};
+use common::{approx, json_text, params};
 use jiff::Span;
 use jiff::civil::date;
 
@@ -73,10 +73,6 @@ fn ctx_at(nb: &Nb, path: &str, line: usize) -> VariantMap {
         ctx.insert("block".into(), Variant::Map(block));
     }
     ctx
-}
-
-fn params<const N: usize>(pairs: [(&str, Variant); N]) -> VariantMap {
-    pairs.into_iter().map(|(k, v)| (k.to_string(), v)).collect()
 }
 
 fn render(nb: &Nb, view: &str, params: &VariantMap) -> Variant {
