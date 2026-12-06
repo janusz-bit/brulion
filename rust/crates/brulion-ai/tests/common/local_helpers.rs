@@ -138,7 +138,7 @@ pub fn assistant_raw(
 ) -> Vec<u8> {
     let mut raw = Object::new();
     raw.insert("role", "assistant");
-    raw.insert("content", content.map_or(Json::Null, |c| Json::from(c)));
+    raw.insert("content", content.map_or(Json::Null, Json::from));
     if let Some(thoughts) = thoughts {
         raw.insert("reasoning_content", thoughts);
     }
