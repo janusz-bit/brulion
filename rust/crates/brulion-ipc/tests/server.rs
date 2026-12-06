@@ -483,10 +483,7 @@ fn a_hook_grant_serves_only_the_webhooks_method() {
             "bad_params"
         );
         // Nobody else calls it: a chat grant, a full grant.
-        let mut next = conn * 10;
-        for token in [&chat, &full] {
-            next += 1;
-            let other = next;
+        for (other, token) in (conn * 10 + 1..).zip([&chat, &full]) {
             server.accept(other, 1000, 1000);
             let out = exchange(&mut server, other, &hello_with_token(1, token));
             let _ = echo_request(&mut server, other, &out);
