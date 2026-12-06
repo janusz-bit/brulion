@@ -233,8 +233,10 @@ impl ControlFailure {
 
 /// Parses one request line (without the line break). A failure carries the request's id when it
 /// had one (`parse_error` / `invalid_request`).
-pub fn parse_request(raw_line: &[u8]) -> Result<ControlRequest, ControlFailure> {
-    let fail = |id: Value, code: &str, message: String| Err(ControlFailure::new(id, code, message));
+pub fn parse_request(raw_line: &[u8]) -> Result<ControlRequest, Box<ControlFailure>> {
+    let fail = |id: Value, code: &str, message: String| {
+        Err(Box::new(ControlFailure::new(id, code, message)))
+    };
     if raw_line.len() > MAX_LINE_BYTES {
         return fail(
             Value::Null,
