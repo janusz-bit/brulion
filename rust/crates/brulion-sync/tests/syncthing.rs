@@ -510,7 +510,8 @@ mod properties {
             let folders: Vec<SyncthingFolder> = dirs.iter().map(|d| folder(d, "")).collect();
             let target = format!("{}{sub}", dirs[0]);
             let found = find_folder_for_path(&folders, &target, "").expect("the first folder contains it");
-            prop_assert!(target == found.path || target.starts_with(&format!("{}/", found.path)));
+            let inside = target == found.path || target.starts_with(&format!("{}/", found.path));
+            prop_assert!(inside);
             // (The longest one wins.)
             prop_assert!(found.path.len() >= dirs[0].len());
         }

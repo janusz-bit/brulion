@@ -1338,11 +1338,14 @@ fn the_body_limit_has_a_default() {
     );
 }
 
+/// What the host's answer to a request is.
+type Responder = Rc<dyn Fn(&HttpRequest) -> Result<HttpResponse, HttpError>>;
+
 /// The host's `Http`, answering from the loop with what the responder says.
 struct LoopHttp {
     lp: Rc<EventLoop>,
     seen: Rc<RefCell<Vec<HttpRequest>>>,
-    responder: Rc<dyn Fn(&HttpRequest) -> Result<HttpResponse, HttpError>>,
+    responder: Responder,
 }
 
 impl Http for LoopHttp {
