@@ -193,9 +193,9 @@ impl ViewMirror {
                         if roles.is_all() {
                             row.iter_mut().for_each(|v| *v = None);
                         } else {
-                            for k in 0..self.roles {
+                            for (k, cell) in row.iter_mut().enumerate() {
                                 if roles.has(k) {
-                                    row[k] = None;
+                                    *cell = None;
                                 }
                             }
                         }

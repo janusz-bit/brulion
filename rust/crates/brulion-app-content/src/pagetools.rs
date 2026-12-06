@@ -1051,7 +1051,7 @@ impl PageTools {
             {
                 "overdue".to_string()
             } else if item.kind == "reminder" {
-                if item.alarm { "alarm" } else { "reminder" }.to_string()
+                String::from(if item.alarm { "alarm" } else { "reminder" })
             } else {
                 item.kind.clone()
             };

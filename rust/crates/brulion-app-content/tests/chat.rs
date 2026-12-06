@@ -8,8 +8,8 @@ mod common;
 use brulion_app_content::chat::{
     ChatListModel, ChatMessageModel, match_excerpt, shown_tail, split_live_tail,
 };
+use brulion_app_content::events::ListView;
 use brulion_app_content::fake_host::epoch_ms;
-use brulion_app_content::listcore::WorkspaceList;
 use common::*;
 use jiff::civil::date;
 
@@ -111,8 +111,8 @@ fn live_tail_split() {
 /// The prefixes of `text` at character boundaries.
 fn prefixes(text: &str) -> impl Iterator<Item = &str> {
     (0..=text.len())
-        .filter(|n| text.is_char_boundary(*n))
-        .map(|n| &text[..n])
+        .filter(move |n| text.is_char_boundary(*n))
+        .map(move |n| &text[..n])
 }
 
 #[test]
@@ -377,7 +377,7 @@ fn searching_the_conversations() {
             vec!["Wakacje w górach", "Przepis na żurek"],
             "",
             "",
-            -1,
+            -1_i64,
         ),
         (
             "a name, without diacritics",
@@ -513,7 +513,6 @@ fn pinned_and_archived() {
             .map(|i| format!("[{}] {}", val(l, i, "section"), val(l, i, "title")))
             .collect()
     };
-    use brulion_app_content::events::ListView;
     assert_eq!(
         listed(&list),
         strings(&["[pinned] Żółw", "[recent] Źródło", "[recent] Łąka"])

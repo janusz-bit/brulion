@@ -481,7 +481,7 @@ fn search_excerpt_rendered() {
         html.contains("#6a4bd6") && html.contains("#123456"),
         "{html}"
     );
-    let rt = rendered_text_from_html(&html);
+    let rt = rendered_text_from_html(&html, &[]);
     assert!(!rt.text.contains("2026-10-16"), "{}", rt.text); // the chip's date in words
     assert!(
         rt.text.starts_with("zamówić farbę na remont") && rt.text.contains('📅'),
@@ -493,7 +493,7 @@ fn search_excerpt_rendered() {
         "remont| #remont " // (the tag whole, its pill's padding too)
     );
     // A task's marker is not drawn (no box to tick in a result); the match then at the start.
-    let task = rendered_text_from_html(&val(&model, kitchen, "excerptHtml"));
+    let task = rendered_text_from_html(&val(&model, kitchen, "excerptHtml"), &[]);
     assert!(task.text.starts_with("remont kuchni"), "{}", task.text);
     assert_eq!(
         marked(
