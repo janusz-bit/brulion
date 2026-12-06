@@ -1,7 +1,8 @@
 //! Agent limits — the port of the C++ core module `agentlimits` (`src/core/agentlimits`): the
 //! subscription limits of an AI agent's account (docs/UI.md "AI agents (ACP)", "Its limits").
 //! UI-free, no I/O of its own (R7: HTTP through [`brulion_host::Http`], time through
-//! [`brulion_host::Clock`]; the sign-in file is read with `std::fs`), any thread.
+//! [`brulion_host::Clock`]; the sign-in file is read with `std::fs`). One thread, the host's main one: a reader holds `Rc` state its
+//! callbacks reach (the host's callbacks are not `Send`).
 //!
 //! | Module | C++ files | Holds |
 //! |---|---|---|

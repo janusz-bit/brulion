@@ -23,10 +23,11 @@
 //!   ([`RepoSync::on_progress`], [`RepoSync::on_state_changed`]) and is told of the vault's
 //!   changes by [`RepoSync::on_vault_changed`] (`Vault::changed`); its clock, event loop, delayed
 //!   tasks and monotonic clock come as a [`RepoSyncEnv`], `QTimer::singleShot` is the host's.
-//! * The clients answer through [`brulion_host::Http`]. Its callbacks are `Send` and the
-//!   clients' are not (they share `Rc`s, as brulion-sync's do), so the handlers wait in a table of
-//!   the host's main thread and the callback given to the host holds the call's number only
-//!   (`transport`). A client that is dropped answers nothing, as a destroyed `QObject`.
+//! * The clients answer through [`brulion_host::Http`], whose callbacks run on the host's main
+//!   thread and are not `Send` (the clients share `Rc`s, as brulion-sync's do). The handlers wait
+//!   in a table of that thread and the callback given to the host holds the call's number only
+//!   (`transport`): a client that is dropped takes its handlers out and answers nothing, as a
+//!   destroyed `QObject`.
 //! * [`Reply`] is `sync::HttpResponse` (a failed request's [`brulion_host::HttpError`] is status 0,
 //!   a cancelled call status −1).
 //! * URLs are [`brulion_qurl::Url`]s (`QUrl`); request URLs are their `to_encoded()`.

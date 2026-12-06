@@ -1,0 +1,256 @@
+//! `tst_notebook_journals`: appending a block keeps every other byte (line endings, a BOM, no
+//! final newline) and fills a template's empty last bullet; free text becomes one block; the note
+//! of a day is found under any name the journal folder accepts and created from the journal
+//! template (in Polish or English, with the configured file name format; `new_journal_text`
+//! without writing), never over a note another program created a moment ago.
+
+mod common;
+
+use brulion_dates::{UiLocale, ui_locale_or};
+use brulion_notebook::{
+    append_block, block_from_text, ensure_journal, existing_journal, journal_file_for,
+    new_journal_text, template_text,
+};
+use brulion_vault::ChangeSource;
+use common::{Fixture, now};
+use jiff::civil::date;
+
+#[test]
+fn append_block_rows() {
+    // (name, content, block, expected)
+    let rows: Vec<(&str, &str, &str, &str)> = vec![
+        ("empty note", "", "- [ ] Kupić mleko", "- [ ] Kupić mleko\n"),
+        ("LF", "- a\n", "- b", "- a\n- b\n"),
+        (
+            "CRLF",
+            "- a\r\n- b\r\n",
+            "- c\n  dalej",
+            "- a\r\n- b\r\n- c\r\n  dalej\r\n",
+        ),
+        ("no final newline", "- a", "- b", "- a\n- b\n"),
+        (
+            "no final newline, CRLF",
+            "- a\r\n- b",
+            "- c",
+            "- a\r\n- b\r\n- c\r\n",
+        ),
+        ("trailing blank lines", "- a\n\n\n", "- b", "- a\n- b\n"),
+        (
+            "template's empty bullet",
+            "## Plan dnia\n- \n",
+            "- [ ] Zadzwonić do Łukasza",
+            "## Plan dnia\n- [ ] Zadzwonić do Łukasza\n",
+        ),
+        (
+            "empty bullet with CRLF",
+            "# Środa\r\n-\r\n\r\n",
+            "- notatka",
+            "# Środa\r\n- notatka\r\n",
+        ),
+        ("a BOM stays", "\u{FEFF}- a\n", "- ż", "\u{FEFF}- a\n- ż\n"),
+        ("lone CR", "- a\r- b\r", "- c", "- a\r- b\r- c\r"),
+        ("blank block", "- a\n", "  \n", "- a\n"),
+        ("only blank lines", "\n\n", "- x", "- x\n"),
+    ];
+    for (name, content, block, expected) in rows {
+        assert_eq!(append_block(content, block), expected, "{name}");
+    }
+}
+
+#[test]
+fn block_from_text_rows() {
+    let rows: Vec<(&str, &str, &str)> = vec![
+        ("one line", "Pomysł na prezent", "- Pomysł na prezent"),
+        ("list marker kept", "* gwiazdka", "* gwiazdka"),
+        ("numbered", "1. pierwszy", "1. pierwszy"),
+        ("task", "- [ ] zadanie", "- [ ] zadanie"),
+        (
+            "more lines",
+            "\n  Zakupy:\r\nmleko\n  chleb \n\n",
+            "- Zakupy:\n  mleko\n  chleb",
+        ),
+        ("blank", " \n\t\n", ""),
+        ("dash without space is text", "-5 stopni", "- -5 stopni"),
+    ];
+    for (name, text, block) in rows {
+        assert_eq!(block_from_text(text), block, "{name}");
+    }
+}
+
+/// What a new daily note starts with (a dry run shows it): the template filled for its day.
+#[test]
+fn new_journal_text_fills_the_template() {
+    let mut f = Fixture::open(&[("templates/journal.md", "# {{weekday}} {{date}}\n- \n")]);
+    let day = date(2026, 10, 15);
+    assert_eq!(
+        new_journal_text(&mut f.vault, day, &now(), UiLocale::Polish),
+        "# czwartek 2026-10-15\n- \n"
+    );
+    assert_eq!(
+        new_journal_text(&mut f.vault, day, &now(), UiLocale::English),
+        "# Thursday 2026-10-15\n- \n"
+    );
+    assert!(!f.exists_behind("journals")); // never writes
+    let mut plain = Fixture::open(&[]);
+    assert_eq!(
+        new_journal_text(&mut plain.vault, day, &now(), UiLocale::Polish),
+        ""
+    );
+}
+
+#[test]
+fn ensure_journal_from_the_template() {
+    for (language, expected) in [
+        ("pl", "# środa 2026-10-14\n- \n"),
+        ("en", "# Wednesday 2026-10-14\n- \n"),
+    ] {
+        let mut f = Fixture::open(&[("templates/journal.md", "# {{weekday}} {{date}}\n- \n")]);
+        let day = date(2026, 10, 14);
+        let j = ensure_journal(
+            &mut f.vault,
+            day,
+            &now(),
+            ui_locale_or(language),
+            ChangeSource::User,
+        );
+        assert_eq!(j.path, "journals/2026-10-14.md", "{language}");
+        assert!(j.created, "{language}");
+        assert_eq!(f.read_str("journals/2026-10-14.md"), expected, "{language}");
+        // Again: it exists, nothing written.
+        f.write_behind("journals/2026-10-14.md", b"- moje\n");
+        let again = ensure_journal(
+            &mut f.vault,
+            day,
+            &now(),
+            ui_locale_or(language),
+            ChangeSource::User,
+        );
+        assert_eq!(again.path, j.path, "{language}");
+        assert!(!again.created, "{language}");
+        assert_eq!(
+            f.read_raw("journals/2026-10-14.md"),
+            b"- moje\n",
+            "{language}"
+        );
+    }
+}
+
+#[test]
+fn journal_file_format_and_folder() {
+    let mut f = Fixture::open(&[
+        (
+            ".brulion/config.json",
+            r#"{"journalsFolder": "Dziennik", "journalFileFormat": "dd.MM.yyyy"}"#,
+        ),
+        ("templates/journal.md", "- {{date:dddd, d MMMM yyyy}}\n"),
+    ]);
+    let day = date(2026, 10, 14);
+    assert_eq!(
+        journal_file_for(&mut f.vault, day),
+        "Dziennik/14.10.2026.md"
+    );
+    let j = ensure_journal(
+        &mut f.vault,
+        day,
+        &now(),
+        UiLocale::Polish,
+        ChangeSource::User,
+    );
+    assert_eq!(j.path, "Dziennik/14.10.2026.md");
+    assert_eq!(
+        f.read_str("Dziennik/14.10.2026.md"),
+        "- środa, 14 października 2026\n"
+    );
+}
+
+#[test]
+fn existing_notes_under_other_names() {
+    // Logseq's name and a capitalised folder from another device: no second note for the day.
+    let mut f = Fixture::open(&[
+        ("journals/2026_10_14.md", "- z Logseqa\n"),
+        ("Journals/2026-10-13.md", "- inny\n"),
+    ]);
+    let d14 = date(2026, 10, 14);
+    assert_eq!(
+        journal_file_for(&mut f.vault, d14),
+        "journals/2026_10_14.md"
+    );
+    assert_eq!(existing_journal(&f.vault, d14), "journals/2026_10_14.md");
+    let j = ensure_journal(
+        &mut f.vault,
+        d14,
+        &now(),
+        UiLocale::Polish,
+        ChangeSource::User,
+    );
+    assert_eq!(j.path, "journals/2026_10_14.md");
+    assert!(!j.created);
+    assert_eq!(f.read_raw("journals/2026_10_14.md"), b"- z Logseqa\n");
+    assert_eq!(
+        journal_file_for(&mut f.vault, date(2026, 10, 13)),
+        "Journals/2026-10-13.md"
+    );
+    assert!(existing_journal(&f.vault, date(2026, 10, 12)).is_empty());
+    assert_eq!(
+        journal_file_for(&mut f.vault, date(2026, 10, 12)),
+        "journals/2026-10-12.md"
+    );
+}
+
+#[test]
+fn never_over_a_journal_created_meanwhile() {
+    let mut f = Fixture::open(&[("templates/journal.md", "## Plan\n- \n")]);
+    // Created on disk by another program after the vault listed the folder: kept.
+    f.write_behind("journals/2026-10-15.md", b"- z telefonu\n");
+    let day = date(2026, 10, 15);
+    let j = ensure_journal(
+        &mut f.vault,
+        day,
+        &now(),
+        UiLocale::Polish,
+        ChangeSource::User,
+    );
+    assert_eq!(j.path, "journals/2026-10-15.md");
+    assert!(!j.created);
+    assert_eq!(f.read_raw("journals/2026-10-15.md"), b"- z telefonu\n");
+    // Without a template the note starts empty.
+    let mut bare = Fixture::open(&[]);
+    let empty = ensure_journal(
+        &mut bare.vault,
+        day,
+        &now(),
+        UiLocale::Polish,
+        ChangeSource::User,
+    );
+    assert!(empty.created);
+    assert_eq!(bare.vault.read_text(&empty.path).unwrap_or_default(), "");
+}
+
+#[test]
+fn template_text_fills_a_template() {
+    let mut f = Fixture::open(&[(
+        "templates/Spotkanie.md",
+        "# {{title}}\n- {{date}} {{time}}{{cursor}}\n",
+    )]);
+    let when = date(2026, 10, 14).at(10, 30, 0, 0);
+    assert_eq!(
+        template_text(
+            &mut f.vault,
+            "templates/Spotkanie.md",
+            when,
+            "Zebranie",
+            UiLocale::Polish
+        ),
+        "# Zebranie\n- 2026-10-14 10:30\n"
+    );
+    assert!(
+        template_text(
+            &mut f.vault,
+            "templates/brak.md",
+            when,
+            "x",
+            UiLocale::Polish
+        )
+        .is_empty()
+    );
+}

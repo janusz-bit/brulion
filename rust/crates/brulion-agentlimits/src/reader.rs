@@ -10,10 +10,12 @@
 //!
 //! The Qt signal `changed(key)` is [`LimitsReader::take_changed`]: the keys of the accounts whose
 //! limits or busy state changed since the last call. The answer arrives through the host's
-//! callback on its main thread; a reader dropped with a request on its way ignores it.
+//! callback on its main thread (R7: the reader's state is that thread's, an `Rc`); a reader dropped with a request on its way ignores it.
 
+use std::cell::{RefCell, RefMut};
 use std::collections::HashMap;
-use std::sync::{Arc, Mutex, MutexGuard, Weak};
+use std::rc::{Rc, Weak};
+use std::sync::Arc;
 
 use brulion_host::{Clock, Http, HttpResult};
 use brulion_log::ScopedSecret;
@@ -52,7 +54,7 @@ impl Account {
 }
 
 /// How a sign-in file is read (default: [`read_credentials`]) — tests.
-pub type CredentialsReader = Box<dyn Fn(Provider, &str) -> Credentials + Send + Sync>;
+pub type CredentialsReader = Box<dyn Fn(Provider, &str) -> Credentials>;
 
 #[derive(Debug, Default)]
 struct Entry {
@@ -79,7 +81,7 @@ impl State {
 
 /// The limits of agents' accounts, read at most every five minutes each.
 pub struct LimitsReader {
-    state: Arc<Mutex<State>>,
+    state: Rc<RefCell<State>>,
     clock: Arc<dyn Clock>,
     read: CredentialsReader,
 }
@@ -96,7 +98,7 @@ impl LimitsReader {
 
     pub fn new(clock: Arc<dyn Clock>) -> Self {
         Self {
-            state: Arc::new(Mutex::new(State::default())),
+            state: Rc::new(RefCell::new(State::default())),
             clock,
             read: Box::new(read_credentials),
         }
@@ -105,13 +107,15 @@ impl LimitsReader {
     /// How a sign-in file is read (default: [`read_credentials`]) — tests.
     pub fn set_credentials_reader(
         &mut self,
-        read: impl Fn(Provider, &str) -> Credentials + Send + Sync + 'static,
+        read: impl Fn(Provider, &str) -> Credentials + 'static,
     ) {
         self.read = Box::new(read);
     }
 
-    fn lock(&self) -> MutexGuard<'_, State> {
-        self.state.lock().unwrap_or_else(|e| e.into_inner())
+    /// The state, for one short step: never held across a call into the host, whose callbacks
+    /// come later (and not inside `send`), so no borrow is ever taken twice.
+    fn lock(&self) -> RefMut<'_, State> {
+        self.state.borrow_mut()
     }
 
     /// The last limits of `account` (`checked_at_ms` `None`: never read).
@@ -207,7 +211,7 @@ impl LimitsReader {
         // (The token in the log's redaction while the request is on its way.)
         let secret = ScopedSecret::new(credentials.token.clone());
         let provider = account.provider;
-        let state = Arc::downgrade(&self.state);
+        let state = Rc::downgrade(&self.state);
         let clock = Arc::clone(&self.clock);
         http.send(
             request,
@@ -222,7 +226,7 @@ impl LimitsReader {
 
 /// The answer of a request: stored, unless the reader is gone.
 fn finish(
-    state: &Weak<Mutex<State>>,
+    state: &Weak<RefCell<State>>,
     clock: &dyn Clock,
     key: &str,
     provider: Provider,
@@ -248,8 +252,5 @@ fn finish(
             read.status
         );
     }
-    state
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .store(key, read);
+    state.borrow_mut().store(key, read);
 }

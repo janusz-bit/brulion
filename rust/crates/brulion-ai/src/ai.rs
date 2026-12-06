@@ -3,6 +3,8 @@
 //! Building the HTTP request and reading the answer are pure functions; [`Client`] sends through
 //! the host's [`Http`] and hands a request of the provider "local" to a [`LocalBackend`].
 
+use std::cell::RefCell;
+use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
@@ -1684,16 +1686,19 @@ pub fn read_stream(settings: &Settings, response: &Response) -> Reply {
 
 // ---- Requests ----------------------------------------------------------------------------------------
 
-/// A task for the host's event loop.
-pub type Task = Box<dyn FnOnce() + Send>;
+/// A task for the host's event loop. Not `Send`: it runs on the host's main thread, where the
+/// callers' single-threaded state lives (R7).
+pub type Task = Box<dyn FnOnce()>;
 /// Runs a task from the event loop, never inside the call.
-pub type Post = Arc<dyn Fn(Task) + Send + Sync>;
-/// Called once with the answer.
-pub type DoneCallback = Box<dyn FnOnce(&Reply) + Send>;
-/// Called with the answer so far, as often as it changes.
+pub type Post = Rc<dyn Fn(Task)>;
+/// Called once with the answer, on the host's main thread.
+pub type DoneCallback = Box<dyn FnOnce(&Reply)>;
+/// Called with the answer so far, as often as it changes. The one callback that is `Send`: a model
+/// on the device writes on a worker thread, and its [`LocalBackend`] hands each state of the
+/// answer on from there (a provider on the network calls it on the main thread).
 pub type PartialCallback = Arc<dyn Fn(&Partial) + Send + Sync>;
-/// The body's pieces of a streamed answer, in order.
-pub type DataCallback = Box<dyn FnMut(&[u8]) + Send>;
+/// The body's pieces of a streamed answer, in order, on the host's main thread.
+pub type DataCallback = Box<dyn FnMut(&[u8])>;
 
 /// An [`Http`] that hands the body of an answer on as it arrives (`HttpRequest::onData`: an
 /// answer read while it comes — a model's, as server-sent events). The response still carries all
@@ -1710,10 +1715,12 @@ pub trait StreamingHttp: Http {
 }
 
 /// What the provider "local" is answered by: the app's model runner in builds that have one.
-/// `done` is called once, from the event loop; `partial` (when given) gets the answer while the
+/// [`Client::send`] calls it on the host's main thread (so it is not `Send`: it may hold the
+/// [`Post`]); the model itself runs on its own worker thread, which only `partial` and `stopped`
+/// reach. `done` is called once, from the event loop (the main thread); `partial` (when given) gets the answer while the
 /// model writes it; `stopped` set ([`Pending::stop`], or the backend's own: a model removed) ends
 /// the request — a model writing it stops, one still waiting is never asked.
-pub trait LocalBackend: Send + Sync {
+pub trait LocalBackend {
     fn send(
         &self,
         settings: &Settings,
@@ -1735,24 +1742,34 @@ pub trait LocalBackend: Send + Sync {
     }
 }
 
-struct State {
-    done: Option<DoneCallback>,
+/// What a model's worker thread reaches (through the partial answers' callback).
+struct Shared {
     partial: Option<PartialCallback>,
     /// `done` was called (or is on its way).
     over: bool,
-    abort: Option<Box<dyn FnOnce() + Send>>,
 }
 
-fn finish(state: &Mutex<State>, reply: &Reply) {
-    let done = {
-        let mut state = state.lock().unwrap_or_else(|e| e.into_inner());
-        if state.over {
+/// A request's state: [`Shared`] behind a lock, the rest on the host's main thread only.
+struct State {
+    shared: Arc<Mutex<Shared>>,
+    done: RefCell<Option<DoneCallback>>,
+    abort: RefCell<Option<Box<dyn FnOnce()>>>,
+}
+
+fn lock(shared: &Mutex<Shared>) -> std::sync::MutexGuard<'_, Shared> {
+    shared.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+fn finish(state: &State, reply: &Reply) {
+    {
+        let mut shared = lock(&state.shared);
+        if shared.over {
             return;
         }
-        state.over = true;
-        state.partial = None;
-        state.done.take()
-    };
+        shared.over = true;
+        shared.partial = None;
+    }
+    let done = state.done.borrow_mut().take();
     if let Some(done) = done {
         done(reply);
     }
@@ -1762,7 +1779,7 @@ fn finish(state: &Mutex<State>, reply: &Reply) {
 /// answer comes, `done` gets the error "stopped" (from the event loop), the provider's connection
 /// is closed and the model on the device stops writing.
 pub struct Pending {
-    state: Arc<Mutex<State>>,
+    state: Rc<State>,
     stopped: Arc<AtomicBool>,
     post: Post,
 }
@@ -1777,16 +1794,17 @@ impl std::fmt::Debug for Pending {
 
 impl Pending {
     pub fn stop(&self) {
-        let (done, abort) = {
-            let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
-            if state.over {
+        {
+            let mut shared = lock(&self.state.shared);
+            if shared.over {
                 return;
             }
             self.stopped.store(true, Ordering::SeqCst);
-            state.partial = None;
-            state.over = true;
-            (state.done.take(), state.abort.take())
-        };
+            shared.partial = None;
+            shared.over = true;
+        }
+        let done = self.state.done.borrow_mut().take();
+        let abort = self.state.abort.borrow_mut().take();
         // Said at once — whatever the transport or the model do now is not waited for.
         if let Some(abort) = abort {
             abort();
@@ -1809,9 +1827,9 @@ pub enum Transport {
     /// No network here.
     None,
     /// A host that gives an answer whole.
-    Plain(Arc<dyn Http + Send + Sync>),
+    Plain(Rc<dyn Http>),
     /// A host that hands an answer on as it comes.
-    Streaming(Arc<dyn StreamingHttp + Send + Sync>),
+    Streaming(Rc<dyn StreamingHttp>),
 }
 
 impl std::fmt::Debug for Transport {
@@ -1828,7 +1846,7 @@ impl std::fmt::Debug for Transport {
 pub struct Client {
     transport: Transport,
     post: Post,
-    local: Option<Arc<dyn LocalBackend>>,
+    local: Option<Rc<dyn LocalBackend>>,
 }
 
 impl std::fmt::Debug for Client {
@@ -1851,7 +1869,7 @@ impl Client {
     }
 
     /// What answers the provider "local" (none: this build runs no model itself).
-    pub fn set_local(&mut self, backend: Option<Arc<dyn LocalBackend>>) {
+    pub fn set_local(&mut self, backend: Option<Rc<dyn LocalBackend>>) {
         self.local = backend;
     }
 
@@ -1865,12 +1883,14 @@ impl Client {
         done: DoneCallback,
         partial: Option<PartialCallback>,
     ) -> Pending {
-        let state = Arc::new(Mutex::new(State {
-            done: Some(done),
-            partial,
-            over: false,
-            abort: None,
-        }));
+        let state = Rc::new(State {
+            shared: Arc::new(Mutex::new(Shared {
+                partial,
+                over: false,
+            })),
+            done: RefCell::new(Some(done)),
+            abort: RefCell::new(None),
+        });
         let pending = Pending {
             state: state.clone(),
             stopped: Arc::new(AtomicBool::new(false)),
@@ -1883,20 +1903,16 @@ impl Client {
         };
         // (Partial answers go through `state`: none after the end or a stop.)
         let on_partial: Option<PartialCallback> = {
-            let has = state
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .partial
-                .is_some();
+            let has = lock(&state.shared).partial.is_some();
             has.then(|| {
-                let state = state.clone();
+                let shared = state.shared.clone();
                 Arc::new(move |p: &Partial| {
                     let f = {
-                        let state = state.lock().unwrap_or_else(|e| e.into_inner());
-                        if state.over {
+                        let shared = lock(&shared);
+                        if shared.over {
                             return;
                         }
-                        state.partial.clone()
+                        shared.partial.clone()
                     };
                     if let Some(f) = f {
                         f(p); // (it may stop the request)
@@ -1945,7 +1961,7 @@ impl Client {
             finish(&for_done, &reply);
         });
         let host_request = call.to_host();
-        let abort: Box<dyn FnOnce() + Send> = match &self.transport {
+        let abort: Box<dyn FnOnce()> = match &self.transport {
             Transport::None => {
                 fail("no network here".into());
                 return pending;
@@ -1971,7 +1987,7 @@ impl Client {
                 Box::new(move || http.cancel(id))
             }
         };
-        state.lock().unwrap_or_else(|e| e.into_inner()).abort = Some(abort);
+        *state.abort.borrow_mut() = Some(abort);
         pending
     }
 }
