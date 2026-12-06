@@ -14,9 +14,12 @@ fn clock() -> FixedClock {
     FixedClock::new(jiff::civil::date(2026, 12, 6).at(9, 0, 0, 0), 0)
 }
 
+/// A row of the table: its name, the text read and (busy, total) when it is a line of the processor.
+type StatRow<'a> = (&'a str, &'a [u8], Option<(i64, i64)>);
+
 #[test]
 fn proc_stat() {
-    let rows: [(&str, &[u8], Option<(i64, i64)>); 7] = [
+    let rows: [StatRow; 7] = [
         (
             "Linux 6",
             b"cpu  4705 356 584 3699 23 23 0 0 0 0\ncpu0 1 2 3 4 5 6 7 8 9 10\n",

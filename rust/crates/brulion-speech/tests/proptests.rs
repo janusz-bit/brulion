@@ -36,7 +36,8 @@ proptest! {
                 live.heard(&w, &heard[i]);
             }
             prop_assert!(live.recorded_ms() >= 0);
-            prop_assert_eq!(live.text().trim(), live.text());
+            let text = live.text();
+            prop_assert_eq!(text.trim(), text.as_str());
         }
     }
 
