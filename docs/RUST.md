@@ -439,9 +439,9 @@ structs with every QML role a field, events instead of signals, timers as state 
   after the port); `humanSize` keeps the C++'s Polish decimal comma for German too; interface texts
   are `tr!("brulion::content::<Class>", …)` with the C++'s contexts, English unless a translator
   is set.
-* **Tests.** 53 of the 90 test functions of `tests/app/content` that test this logic — the 10 of
-  `tst_content_util` (every row), 34 of the 38 of `tst_content_models` and 9 of the 42 of
-  `tst_content_chat` (6 whole, 3 in the part that does not need a turn) — in the crate's
+* **Tests.** 55 of the 90 test functions of `tests/app/content` that test this logic — the 10 of
+  `tst_content_util` (every row), 34 of the 38 of `tst_content_models` and 11 of the 42 of
+  `tst_content_chat` (8 whole, 3 in the part that does not need a turn) — in the crate's
   `tests/*.rs` (`util`, `journal`, `pages`, `refs`, `tools`, `chat`), each model's events
   followed by a `ViewMirror` that checks every role of every row against the model after every
   refresh; property tests (`props`) over random changes of the notebook and of the models'
@@ -449,7 +449,7 @@ structs with every QML role a field, events instead of signals, timers as state 
   list keep unique rows, sorted by the key asked for, equal to a fresh build. Not ported: from
   `tst_content_models` `referencesShowMacros` (extensions' Luau), `searchAttachments`,
   `searchDocuments` (the attachments' text index, a PDF) and `manyNotes` (timing of 3 700 files);
-  from `tst_content_chat` the 33 that drive `WorkspaceChats` (turns against a played model server,
+  from `tst_content_chat` the 31 that drive `WorkspaceChats` (turns against a played model server,
   stop, failure, pictures from the browser's picker, partners, wake-ups of side chats and
   sub-conversations, notifications, reports) and the rendering ones (`segments`, `answerTypography`,
   `filePathLinks`, the chart and conversation segments: the host's `renderParts`);
