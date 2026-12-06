@@ -69,6 +69,9 @@ pub fn settings_store_key(extension: &str) -> String {
     format!("extensions/settings/{extension}")
 }
 
+/// `brulion.require`'s gate: the page's path and the code's hash, "" when the page may run.
+pub type ModuleAllowedFn = Rc<dyn Fn(&str, &str) -> String>;
+
 /// How a host is set up.
 #[derive(Clone)]
 pub struct Options {
@@ -87,9 +90,21 @@ pub struct Options {
     /// `brulion.require`: whether this device lets the extension page `path` with the code `hash`
     /// run — "" when it does, else why not ("waits for approval on this device"). Unset: every
     /// extension page may (a sandbox: `brulion-cli extension …`, `brulion.checkExtension`).
-    pub module_allowed: Option<Rc<dyn Fn(&str, &str) -> String>>,
+    pub module_allowed: Option<ModuleAllowedFn>,
     /// Luau's type checker for `brulion.checkExtension` (none: nothing is checked).
     pub type_checker: Option<Rc<dyn TypeChecker>>,
+}
+
+impl std::fmt::Debug for Options {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Options")
+            .field("language", &self.language)
+            .field("ui_language", &self.ui_language)
+            .field("update_index", &self.update_index)
+            .field("max_blocks", &self.max_blocks)
+            .field("dry_run", &self.dry_run)
+            .finish_non_exhaustive()
+    }
 }
 
 impl Default for Options {
@@ -165,6 +180,16 @@ pub struct NotebookHost {
     pub on_app_changed: Option<ExtensionFn>,
     /// `brulion.aiModel`; unset: `{}`.
     pub on_ai_model: Option<AiModelFn>,
+}
+
+impl std::fmt::Debug for NotebookHost {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("NotebookHost")
+            .field("options", &self.options)
+            .field("dry_writes", &self.dry_writes)
+            .field("writes", &self.writes)
+            .finish_non_exhaustive()
+    }
 }
 
 // ---- blocks as maps --------------------------------------------------------------------------------

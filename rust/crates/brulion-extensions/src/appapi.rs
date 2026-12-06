@@ -148,7 +148,7 @@ pub fn theme_tokens() -> Vec<ThemeToken> {
     let mut tokens: Vec<ThemeToken> = COLORS
         .iter()
         .map(|name| ThemeToken {
-            name: *name,
+            name,
             kind: ThemeTokenKind::Color,
             min: 0.0,
             max: 0.0,
@@ -161,7 +161,7 @@ pub fn theme_tokens() -> Vec<ThemeToken> {
         max,
     }));
     tokens.extend(FONTS.iter().map(|name| ThemeToken {
-        name: *name,
+        name,
         kind: ThemeTokenKind::Font,
         min: 0.0,
         max: 0.0,

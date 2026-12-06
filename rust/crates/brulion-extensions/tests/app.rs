@@ -1461,8 +1461,11 @@ fn tag_styles_from_luau() {
     assert!(!styles[1].fill);
     // The same tag (any case, with its '#'): replaced, and last now.
     assert!(
-        app.eval(r#"brulion.app.tagStyle({ tag = "#PILNE", tint = "warning" })"#, "kolory")
-            .ok()
+        app.eval(
+            r##"brulion.app.tagStyle({ tag = "#PILNE", tint = "warning" })"##,
+            "kolory"
+        )
+        .ok()
     );
     let styles = app.engine.tag_styles();
     assert_eq!(styles.len(), 2);
