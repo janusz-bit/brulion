@@ -369,12 +369,12 @@ impl Http for FakeHost {
 }
 
 impl FakeHost {
-    pub fn new() -> Arc<FakeHost> {
-        Arc::new(FakeHost::default())
+    pub fn new() -> Rc<FakeHost> {
+        Rc::new(FakeHost::default())
     }
 
-    pub fn handle(self: &Arc<Self>) -> HttpHandle {
-        Arc::clone(self) as HttpHandle
+    pub fn handle(self: &Rc<Self>) -> HttpHandle {
+        Rc::clone(self) as HttpHandle
     }
 
     /// Every request sent, in order.

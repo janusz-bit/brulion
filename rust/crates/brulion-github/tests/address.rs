@@ -199,6 +199,11 @@ fn folders() {
         ("./Notatki", None),
         ("Notatki\\Dziennik", None),
         ("Nota\ttki", None),
+        ("/ A", Some("A")),
+        ("Notatki / Dziennik ", Some("Notatki/Dziennik")),
+        ("a/ /b", Some("a/b")),
+        ("x/ ./y", None),
+        ("/\tx", None),
     ];
     for (folder, normalized) in rows {
         assert_eq!(

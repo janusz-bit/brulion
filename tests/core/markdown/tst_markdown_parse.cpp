@@ -1161,6 +1161,32 @@ private Q_SLOTS:
         QVERIFY(!detail::isTableStart(u"| a | b |", QStringView(u"|---|")));
     }
 
+    void tableStartEscapedPipes_data()
+    {
+        QTest::addColumn<QString>("header");
+        QTest::addColumn<QString>("delimiter");
+        QTest::addColumn<bool>("table");
+        // A `|` directly after a `\` is escaped, whatever precedes that backslash — what the table writer
+        // produces for a cell that is `\|`, `a\` or `x \| y`.
+        QTest::newRow("escaped backslash then pipe") << u"| \\\\| | b |"_s << u"|---|---|"_s << true;
+        QTest::newRow("header cell \\|") << u"| \\\\|           | Ilość |        Cena | Kolumna 4 |"_s
+                                         << u"| ----------- | ----: | ----------: | --------- |"_s << true;
+        QTest::newRow("escaped backslash then pipe is one cell") << u"| \\\\| |"_s << u"|---|"_s << true;
+        QTest::newRow("backslash at the end of a cell") << u"| a\\ | b |"_s << u"|---|---|"_s << true;
+        QTest::newRow("double backslash") << u"| \\\\ | b |"_s << u"|---|---|"_s << true;
+        QTest::newRow("three backslashes then pipe") << u"| a \\\\\\| b | c |"_s << u"|---|---|"_s << true;
+        QTest::newRow("escaped pipe, polish") << u"| zażółć \\| gęślą | ż |"_s << u"|---|---|"_s << true;
+        QTest::newRow("escaped pipe at the end") << u"| a | b \\|"_s << u"|---|---|"_s << true; // `b |`
+        QTest::newRow("too few cells") << u"| \\\\| | b |"_s << u"|---|---|---|"_s << false;
+    }
+    void tableStartEscapedPipes()
+    {
+        QFETCH(QString, header);
+        QFETCH(QString, delimiter);
+        QFETCH(bool, table);
+        QCOMPARE(detail::isTableStart(header, QStringView(delimiter)), table);
+    }
+
     void headings()
     {
         const detail::Structure st = detail::parseStructure(u"# One\n## Two ##\nSetext\n===\nAlso\n---\n#nottag"_s);

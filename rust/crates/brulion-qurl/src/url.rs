@@ -648,6 +648,15 @@ impl Url {
         }
     }
 
+    /// Whether `QUrl::userInfo()` is not empty: a user name, or a password (even an empty one
+    /// after its ':' — "u:" has the user info "u:").
+    pub fn has_user_info(&self) -> bool {
+        self.user_name
+            .as_deref()
+            .is_some_and(|name| !name.is_empty())
+            || self.password.is_some()
+    }
+
     /// `QUrl::port()`: -1 when none.
     pub fn port(&self) -> i32 {
         self.port
@@ -861,6 +870,23 @@ impl Url {
             false,
             true,
         )
+    }
+
+    /// `QUrl::toString(QUrl::PrettyDecoded | options)` with `RemoveUserInfo`, `RemoveQuery` and
+    /// `RemoveFragment` as asked: the address as a person reads it ("" for an invalid URL).
+    pub fn to_string_removing(&self, user_info: bool, query: bool, fragment: bool) -> String {
+        let mut url = self.clone();
+        if user_info {
+            url.user_name = None;
+            url.password = None;
+        }
+        if query {
+            url.query = None;
+        }
+        if fragment {
+            url.fragment = None;
+        }
+        url.to_string_with(Encoding::default(), false, false)
     }
 
     /// `QUrl::toDisplayString()`: readable, without the password.

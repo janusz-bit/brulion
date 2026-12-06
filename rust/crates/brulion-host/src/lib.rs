@@ -93,8 +93,9 @@ impl HttpResponse {
 /// What a request's callback gets.
 pub type HttpResult = Result<HttpResponse, HttpError>;
 
-/// Called once, on the host's main thread, with the request's result.
-pub type HttpCallback = Box<dyn FnOnce(HttpResult) + Send>;
+/// Called once, on the host's main thread, with the request's result. Not `Send`: the host's
+/// main thread is where the core's single-threaded state lives (R7), so a callback may hold it.
+pub type HttpCallback = Box<dyn FnOnce(HttpResult)>;
 
 /// A request on its way; [`Http::cancel`] takes it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]

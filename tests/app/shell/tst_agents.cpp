@@ -2117,6 +2117,37 @@ private Q_SLOTS:
         QCOMPARE(logged(u"session/prompt"_s).size(), 2);
     }
 
+    void backgroundWork()
+    {
+        // A turn that leaves a command running in the background says so under its answer; once it
+        // ends, the agent goes on by itself: a turn of its own, shown running, its answer written.
+        auto ws = open({fake()});
+        WorkspaceChats *chats = ws->chats();
+        QSignalSpy own(chats->agents(), &WorkspaceAgents::ownTurn);
+        const QString path = chats->send(QString(), u"Zbuduj w tle"_s, QString(), {}, u"acp:fake"_s);
+        shell::ChatTurn *turn = chats->turn(path);
+        QTRY_VERIFY_WITH_TIMEOUT(ws->read(path).contains(u"- 🤖 Czekam na wyniki budowy."_s), 20000);
+        QTRY_VERIFY(!turn->running());
+        QVERIFY2(turn->background().startsWith(u"Fałszywy is waiting for "_s), qPrintable(turn->background()));
+        QVERIFY(own.isEmpty());
+        QTRY_COMPARE_WITH_TIMEOUT(own.size(), 1, 20000);
+        QCOMPARE(own.first().at(0).toString(), path);
+        QTRY_VERIFY_WITH_TIMEOUT(ws->read(path).contains(u"Budowa skończona."_s), 20000);
+        QVERIFY(!turn->running());
+        QCOMPARE(turn->failure(), QString());
+        QVERIFY2(ws->read(path).endsWith(u"- 🤖 Czekam na wyniki budowy.\n  czas:: 2026-11-20 09:15\n"
+                                         "- 🤖 Budowa skończona.\n  czas:: 2026-11-20 09:15\n"_s),
+                 qPrintable(ws->read(path)));
+        QCOMPARE(turn->background(), QString());
+        QCOMPARE(logged(u"session/prompt"_s).size(), 1);
+        // The session saw its own answer: the next message goes on in it.
+        QCOMPARE(chats->send(path, u"Dzięki"_s), path);
+        QTRY_VERIFY_WITH_TIMEOUT(ws->read(path).contains(u"Odpowiedź na: Dzięki"_s), 20000);
+        QCOMPARE(logged(u"session/new"_s).size(), 1);
+        QCOMPARE(promptOf(logged(u"session/prompt"_s).last()).first().toObject().value(u"text"_s).toString(),
+                 u"Dzięki"_s);
+    }
+
     void agentDies()
     {
         auto ws = open({fake()});
