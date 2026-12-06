@@ -24,12 +24,6 @@ use flate2::Crc;
 
 const ZIP_NAME: &str = "Brulion-N-2026-11-02-143005.zip";
 
-fn crc32(bytes: &[u8]) -> u32 {
-    let mut crc = Crc::new();
-    crc.update(bytes);
-    crc.sum()
-}
-
 /// A repeatable pseudo-random byte stream (xorshift).
 fn random_bytes(size: usize, seed: u32) -> Vec<u8> {
     let mut x = seed.wrapping_mul(2_654_435_761).max(1);
@@ -503,10 +497,10 @@ fn a_file_changing_during_the_run_is_read_again() {
                 if read == "edytowana.md" && offset > 0 && !flag.swap(true, Ordering::SeqCst) {
                     // Rewritten in place, as some editors do (an atomic rename never tears a
                     // read).
-                    std::fs::write(&file, &content).expect("rewritten");
+                    std::fs::write(file.as_str(), content.as_slice()).expect("rewritten");
                     let again = std::fs::OpenOptions::new()
                         .write(true)
-                        .open(&file)
+                        .open(file.as_str())
                         .expect("opened again");
                     again
                         .set_modified(stamp + std::time::Duration::from_secs(5))
@@ -550,7 +544,7 @@ fn a_file_that_keeps_changing_is_reported_not_torn() {
             if read == "log.txt" && offset > 0 {
                 let mut file = std::fs::OpenOptions::new()
                     .append(true)
-                    .open(&log)
+                    .open(log.as_str())
                     .expect("opened");
                 let _ = file.write_all(b"dopisek");
             }

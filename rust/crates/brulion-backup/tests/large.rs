@@ -6,7 +6,6 @@
 //! `#[ignore]`d (`cargo test -- --ignored`); the same path is walked every run with a file just
 //! over the 4 MiB a restore streams.
 
-#[macro_use]
 mod common;
 
 use std::io::{Read, Seek, SeekFrom, Write};
@@ -141,7 +140,7 @@ fn through_a_backup_and_a_restore(size: u64, whole_is_refused: bool) {
     let mut file = std::fs::File::open(&restored).expect("the restored file");
     for at in [0, size / 2, size - MARK.len() as u64] {
         file.seek(SeekFrom::Start(at)).expect("a seek");
-        let mut mark = vec![0u8; MARK.len()];
+        let mut mark = [0u8; MARK.len()];
         file.read_exact(&mut mark).expect("a mark");
         assert_eq!(mark, MARK);
     }

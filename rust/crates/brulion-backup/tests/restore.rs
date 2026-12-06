@@ -68,7 +68,7 @@ fn leftovers(root: &str) -> Vec<String> {
     let mut out = Vec::new();
     let mut todo = vec![std::path::PathBuf::from(root)];
     while let Some(dir) = todo.pop() {
-        for entry in std::fs::read_dir(&dir).into_iter().flatten().flatten() {
+        for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
             let path = entry.path();
             if path.is_dir() {
                 todo.push(path);
