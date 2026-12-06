@@ -580,7 +580,7 @@ pub fn publish_device(
 }
 
 /// What an inbox poll tells: the requests, the conversations others follow, the error.
-pub type InboxDone = Box<dyn FnOnce(Vec<InboxRequest>, Vec<String>, RemoteError) + Send>;
+pub type InboxDone = Box<dyn FnOnce(Vec<InboxRequest>, Vec<String>, RemoteError)>;
 
 /// GET devices/inbox?wait=: what others ask of this device (a long poll, `wait_seconds` at most
 /// [`INBOX_WAIT_SECONDS`]), and the conversations they follow now.

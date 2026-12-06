@@ -691,7 +691,7 @@ impl Default for RemoteChange {
 }
 
 /// What a changes' request tells: the changes, whether there were more, the error.
-pub type ChangesDone = Box<dyn FnOnce(Vec<RemoteChange>, bool, RemoteError) + Send>;
+pub type ChangesDone = Box<dyn FnOnce(Vec<RemoteChange>, bool, RemoteError)>;
 
 /// The files of the project's folder (or its worktree `worktree`) that changed since the
 /// checkpoint `since` ("" against HEAD: every change not committed); `truncated`: more than

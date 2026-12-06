@@ -20,6 +20,11 @@
 //! the agent's own process (`QProcess`) stays the app's (`src/app/shell/workspaceagents.h`), so no
 //! `Spawner` is used. The C++ stays the source of truth until the facade replaces it.
 //!
+//! One thread: the host calls every `Http` callback on its main thread (R7), where the streams and
+//! the terminal live, so [`HttpHandle`] is an `Rc<dyn Http>`, a stream's and a terminal's state a
+//! `RefCell` behind an `Rc`, and the callbacks of the requests ([`Done`], [`DoneError`], …) are not
+//! `Send`. A [`ClockHandle`] stays an `Arc` (a clock is shared state of its own).
+//!
 //! # Known differences from the C++ (each pinned by `tests/differences.rs` or the test of its row)
 //!
 //! * Qt's signals are events: [`Client::take_events`] ([`ClientEvent`]), [`RemoteStream::take_events`]
