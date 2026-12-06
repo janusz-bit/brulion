@@ -23,6 +23,7 @@
 
 #![forbid(unsafe_code)]
 
+pub mod chat;
 pub mod events;
 pub mod fake_host;
 pub mod history;
@@ -31,6 +32,7 @@ pub mod journal;
 pub mod listcore;
 pub mod outline;
 pub mod pagelist;
+pub mod pagetools;
 pub mod refs;
 pub mod search;
 pub mod taglist;

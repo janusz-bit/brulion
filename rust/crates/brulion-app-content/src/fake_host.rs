@@ -400,6 +400,10 @@ impl ContentHost for FakeContentHost {
             .collect()
     }
 
+    fn epoch_ms(&self, local: DateTime) -> i64 {
+        epoch_ms(local)
+    }
+
     fn search_attachments(
         &self,
         _text: &str,

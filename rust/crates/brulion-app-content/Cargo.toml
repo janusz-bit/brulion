@@ -9,9 +9,12 @@ publish.workspace = true
 
 [dependencies]
 brulion-attachments.workspace = true
+brulion-chat.workspace = true
+brulion-codethreads.workspace = true
 brulion-dates.workspace = true
 brulion-index.workspace = true
 brulion-markdown.workspace = true
+brulion-notebook.workspace = true
 brulion-qt.workspace = true
 brulion-text.workspace = true
 brulion-tr = { path = "../brulion-tr" }

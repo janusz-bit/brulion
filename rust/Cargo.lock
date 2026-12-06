@@ -179,9 +179,12 @@ name = "brulion-app-content"
 version = "0.36.8"
 dependencies = [
  "brulion-attachments",
+ "brulion-chat",
+ "brulion-codethreads",
  "brulion-dates",
  "brulion-index",
  "brulion-markdown",
+ "brulion-notebook",
  "brulion-qt",
  "brulion-text",
  "brulion-tr",

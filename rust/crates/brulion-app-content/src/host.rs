@@ -172,6 +172,79 @@ pub trait ContentHost {
     ) -> SemanticAnswer {
         SemanticAnswer::Inactive
     }
+    /// The moment (ms since the epoch) of a local wall-clock time (`QDateTime::toMSecsSinceEpoch`).
+    fn epoch_ms(&self, _local: DateTime) -> i64 {
+        0
+    }
+
+    // ---- the AI chats (`Workspace::chats()`) ----------------------------------------------
+
+    /// A conversation another computer's app runs: its page as that computer has it ("" none).
+    fn computer_page(&self, _path: &str) -> String {
+        String::new()
+    }
+    /// The conversation a link (`side:`, a wake message's `from`) names, seen from `from`
+    /// ("" when it is gone).
+    fn resolve_parent(&self, _link: &str, _from: &str) -> String {
+        String::new()
+    }
+    /// A conversation's name (its page's title without the date).
+    fn chat_name(&self, path: &str) -> String {
+        brulion_util::paths::page_title(path).to_string()
+    }
+    /// The address a picture of a conversation is shown from; `None` when it cannot be.
+    fn picture_url(&self, _picture: &str, _page: &str) -> Option<String> {
+        None
+    }
+    /// The vault path a picture of a conversation names ("" when it names none).
+    fn picture_path(&self, _picture: &str, _page: &str) -> String {
+        String::new()
+    }
+    /// The conversation's turn asks the user something.
+    fn chat_asking(&self, _path: &str) -> bool {
+        false
+    }
+    /// Why the conversation's turn failed ("" none).
+    fn chat_failure(&self, _path: &str) -> String {
+        String::new()
+    }
+    /// The question its turn asks.
+    fn chat_question(&self, _path: &str) -> String {
+        String::new()
+    }
+    /// An answer no chat view showed yet.
+    fn chat_unread(&self, _path: &str) -> bool {
+        false
+    }
+    /// When the conversation came back to the user (ms; 0 never).
+    fn chat_came_back(&self, _path: &str) -> i64 {
+        0
+    }
+    fn chat_running(&self, _path: &str) -> bool {
+        false
+    }
+    fn chat_queued(&self, _path: &str) -> bool {
+        false
+    }
+
+    /// The route a `part:` link of rendered text opens (a path part of a link), seen from `from`;
+    /// `None` for a part that opens nothing.
+    fn link_part_route(&self, _url: &str, _from: &str) -> Option<Route> {
+        None
+    }
+    /// The page exported as `format` ("markdown" | "html"): the bytes of the file; empty when the
+    /// page cannot be read or exported (the exporters stay with the host).
+    fn export_page(&self, _path: &str, _format: &str) -> Vec<u8> {
+        Vec::new()
+    }
+    /// Puts rich text on the clipboard with its plain text; false without one.
+    fn copy_html(&self, _html: &str, _plain: &str) -> bool {
+        false
+    }
+    /// Writes `data` to the file or content address `target`; false when it failed.
+    fn save_file(&self, _target: &str, _data: &[u8]) -> bool {
+        false
+    }
     /// Every linking file must be known (the index finishes its work).
     fn finish_indexing(&self) {}
     /// Follows a route (`Workspace::navigate`).
@@ -200,5 +273,11 @@ pub trait ContentHost {
     /// Puts plain text on the clipboard; false without one.
     fn copy_text(&self, _text: &str) -> bool {
         false
+    }
+}
+
+impl std::fmt::Debug for dyn ContentHost + '_ {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "ContentHost(open: {})", self.is_open())
     }
 }
