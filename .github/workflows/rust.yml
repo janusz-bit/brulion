@@ -1,0 +1,101 @@
+# Brulion's Rust workspace (rust/, docs/RUST.md) on every pushed branch: Cargo.lock up to date,
+# rustfmt, clippy without warnings, every crate's tests, cargo-deny, the bridge's rules and tr!'s
+# texts — minutes after a push, without the C++ build. Ports written where nothing compiles (the
+# Raspberry Pi) get their first compiler here. Each check runs even when one before it failed, so
+# one run reports all of them. main runs it too: its cache is the one every branch starts from.
+# ci.yml runs the same checks on main (lint; ctest's rust_* entries in the Linux and Nix jobs);
+# atrament-rs (rust/atrament, P16) has its own job there.
+name: Rust
+
+on:
+  push:
+    branches-ignore: [release]
+    paths:
+      - rust/**
+      - scripts/rust-setup.sh
+      - scripts/rust-bridge-check.py
+      - scripts/rust-tr.py
+      - .github/workflows/rust.yml
+  workflow_dispatch:
+
+concurrency:
+  group: rust-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  rust:
+    name: Rust workspace (lock, rustfmt, clippy, tests, cargo-deny)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 75
+    defaults:
+      run:
+        working-directory: rust
+    env:
+      CARGO_TERM_COLOR: always
+      CARGO_INCREMENTAL: 0
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: DeterminateSystems/nix-installer-action@v23
+
+      - name: cargo-deny from the flake's nixpkgs
+        working-directory: .
+        run: |
+          path=$(nix build --no-link --print-out-paths --inputs-from . nixpkgs#cargo-deny)
+          echo "$path/bin" >> "$GITHUB_PATH"
+
+      - name: Rust
+        working-directory: .
+        run: scripts/rust-setup.sh
+
+      - name: Restore Cargo's cache
+        id: restore
+        uses: actions/cache/restore@v6
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            rust/target
+          key: rust-linux-${{ hashFiles('rust/Cargo.lock', 'rust/rust-toolchain.toml') }}
+          restore-keys: rust-linux-
+
+      # A stale lock fails here; the steps after it let Cargo update it, so they still report.
+      - name: Cargo.lock up to date
+        id: lock
+        run: cargo metadata --format-version 1 --locked > /dev/null
+
+      - name: rustfmt
+        if: ${{ !cancelled() }}
+        run: cargo fmt --all --check
+
+      - name: clippy
+        if: ${{ !cancelled() }}
+        run: cargo clippy --workspace --all-targets -- -D warnings
+
+      # brulion-bridge is tested from C++ (ctest tst_bridge).
+      - name: Tests
+        if: ${{ !cancelled() }}
+        run: cargo test --workspace --exclude brulion-bridge --no-fail-fast
+
+      - name: cargo-deny (licenses, bans, sources), the bridge's rules, tr!'s texts
+        if: ${{ !cancelled() }}
+        run: |
+          cargo deny check licenses bans sources
+          python3 ../scripts/rust-bridge-check.py ..
+          python3 ../scripts/rust-tr.py --check ..
+
+      # main saves the cache every branch restores; a branch saves only when nothing matched.
+      - name: Save Cargo's cache
+        if: >-
+          ${{ !cancelled() && steps.lock.outcome == 'success' && steps.restore.outputs.cache-hit != 'true' &&
+          (github.ref == 'refs/heads/main' || steps.restore.outputs.cache-matched-key == '') }}
+        uses: actions/cache/save@v6
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            rust/target
+          key: rust-linux-${{ hashFiles('rust/Cargo.lock', 'rust/rust-toolchain.toml') }}

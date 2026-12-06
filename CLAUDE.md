@@ -127,6 +127,11 @@ From docs/RUST.md ("Rules while the move runs"):
   sources`. atrament-rs: the same commands in `rust/atrament` (ctest leaves it out; CI's
   `atrament-rs` job and its crates' `check-*.sh` scripts run it). Outside Nix,
   `scripts/rust-setup.sh [targets…]` installs the pinned Rust with rustup.
+* Every pushed branch that touches `rust/` runs `.github/workflows/rust.yml` (Cargo.lock, rustfmt,
+  clippy, the crates' tests, cargo-deny; no C++): the check for Rust written where nothing compiles,
+  such as the Pi. There, `nix shell --inputs-from . nixpkgs#cargo nixpkgs#rustfmt -c …` gives
+  `cargo fmt --all` and `cargo metadata --format-version 1 > /dev/null` (updates `rust/Cargo.lock`
+  for a new crate or dependency) without compiling anything.
 
 ## Conventions
 
