@@ -260,7 +260,9 @@ fn big_index_queries_run_in_the_background() {
     assert_eq!(index.file_count(), 20_500);
     index.set_query("plik1");
     index.set_query("plik20499");
-    assert!(index.rows().is_empty(), "the rows come a moment later");
+    // (The rows of the empty query stay until the newest query's come: C++'s setRows is called
+    // from the pool's callback only.)
+    assert_ne!(index.rows().len(), 1, "the rows come a moment later");
     w.settle_with(&[&index], None);
     assert_eq!(index.rows().len(), 1);
     assert_eq!(index.path_at(0), "d204/plik20499.txt");

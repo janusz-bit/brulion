@@ -494,7 +494,9 @@ pub fn match_callout_header(t: &str) -> Option<CalloutHeader> {
     Some(out)
 }
 
-/// Number of table cells in a row (pipes escaped with '\' don't count).
+/// Number of table cells in a row. A `|` directly after a `\` is escaped, whatever precedes that
+/// backslash (markdown-it's rule, `split_table_row`'s and the renderer's: `\\|` is a backslash and
+/// an escaped pipe, which is what the table writer produces for the cell `\|`).
 fn cell_count(row: &str) -> usize {
     let mut t = row.trim();
     if let Some(rest) = t.strip_prefix('|') {
@@ -505,14 +507,10 @@ fn cell_count(row: &str) -> usize {
     }
     let b = t.as_bytes();
     let mut n = 1;
-    let mut i = 0;
-    while i < b.len() {
-        if b[i] == b'\\' {
-            i += 1;
-        } else if b[i] == b'|' {
+    for (i, &c) in b.iter().enumerate() {
+        if c == b'|' && (i == 0 || b[i - 1] != b'\\') {
             n += 1;
         }
-        i += 1;
     }
     n
 }

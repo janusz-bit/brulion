@@ -1206,6 +1206,26 @@ fn run(page: &mut PageController, row: isize, e: &Edit) {
     }
 }
 
+/// A cell that is a backslash and a pipe (`\|`) is written `\\|`, and the block stays a table
+/// (the proptest's minimal case: `AddColumn`, then `Cell(-1, 0, "\\|")`).
+#[test]
+fn backslash_before_escaped_pipe_keeps_the_table() {
+    let content = "Przed ąę\n\n| Pozycja | Ilość | Cena |\n|:--|--:|--:|\n| Żółta farba | 2 | 40 |\n\nPo 😀\n";
+    let mut f = Fixture::controller(content);
+    run(&mut f.page, 1, &Edit::AddColumn);
+    run(&mut f.page, 1, &Edit::Cell(-1, 0, "\\|".to_owned(), false));
+    assert_eq!(f.view(1), "table", "{}", f.text());
+    assert!(f.text().contains("| \\\\| "), "{}", f.text());
+    assert_eq!(f.page.table_cells_text(1, &[-1], 0, 0, "tsv"), "\\|");
+    run(&mut f.page, 1, &Edit::Cell(0, 0, "a\\".to_owned(), false));
+    assert_eq!(f.view(1), "table", "{}", f.text());
+    assert_eq!(f.page.table_cells_text(1, &[0], 0, 0, "tsv"), "a\\");
+    while f.page.can_undo() {
+        f.page.undo();
+    }
+    assert_eq!(f.text(), content);
+}
+
 proptest! {
     #![proptest_config(ProptestConfig { cases: 128, ..ProptestConfig::default() })]
 
