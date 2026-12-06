@@ -36,6 +36,11 @@
 //! * [`notebookhost::NotebookHost`] holds the vault and the index as `Rc<RefCell<…>>` (shared with
 //!   the app or the test, borrowed only inside a call); its callbacks (`on_log`, `on_app` …) are
 //!   `Box<dyn FnMut>` fields; the local time is jiff's system zone (`Options::now` replaces it).
+//! * The compiler is told that `_G`, `pcall` and `xpcall` are mutable globals
+//!   (`engine/env.rs`): Luau 0.748 resolves a global read against the loading thread's globals
+//!   and compiles a call of `pcall` as a fast call that ignores the global, so an extension's own
+//!   `_G` and the wrapped `pcall` would never be seen (the patched 0.743 of the C++ resolved
+//!   them in the extension's environment).
 //! * `brulion.checkExtension` reports `types` through [`typecheck::TypeChecker`] (none by default:
 //!   `typesChecked` false); [`Engine::app_revision`] goes on over a restart of the engine.
 //! * [`appapi`]: a contribution's `id` has no trailing newline (the C++'s `$` accepted one) and a
