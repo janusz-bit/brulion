@@ -5,7 +5,7 @@
 use std::rc::Rc;
 
 use brulion_dates::{
-    Date, NameForm, RecurrenceRule, add_days, add_months, day_of_week, days_to, format_recurrence,
+    NameForm, RecurrenceRule, add_days, add_months, day_of_week, days_to, format_recurrence,
     iso_date, language_code, make_date, month_name, parse_recurrence, parse_weekday_list,
     ui_locale_for, ui_locale_or, ui_locales, weekday_name,
 };
@@ -18,7 +18,7 @@ use crate::host::{
     BlockQuery, Host, InsertAt, NotifySpec, PageQuery, TimerSpec, Variant, VariantExt, VariantMap,
     vmap, vtext,
 };
-use crate::text::{QuestionLimits, count_from, cut_text, left, question_text, tag_name};
+use crate::text::{QuestionLimits, count_from, cut_text, left, parse_day, question_text, tag_name};
 
 /// What a function of the API gives: its results, or why it failed.
 pub(crate) type ApiResult = Result<Vec<Value>, String>;
@@ -77,7 +77,7 @@ impl Shared {
         })
     }
 
-    fn host(&self) -> Rc<std::cell::RefCell<dyn Host>> {
+    pub(crate) fn host(&self) -> Rc<std::cell::RefCell<dyn Host>> {
         self.host.clone()
     }
 
@@ -229,12 +229,6 @@ fn variant_value(lua: &Lua, v: &Variant) -> ApiResult {
 
 fn strings_value(lua: &Lua, list: &[String]) -> ApiResult {
     variant_value(lua, &Variant::StringList(list.to_vec()))
-}
-
-/// The date `s` names (`QDate::fromString(s, Qt::ISODate)`).
-pub(crate) fn parse_day(s: &str) -> Option<Date> {
-    let (y, m, d) = brulion_qt::date_from_iso(s)?;
-    make_date(i64::from(y), i64::from(m), i64::from(d))
 }
 
 /// A property filter as a script writes it: "habit" or { "habit", "nawyk" } (keys in any case).
@@ -1421,8 +1415,8 @@ fn to_utc(_sh: &Rc<Shared>, c: &Ctx<'_>, a: &[Value]) -> ApiResult {
         return Err(format!("brulion.toUtc: not a date and time: {original}"));
     };
     let local = date.at(h, m, s, 0);
-    let zoned = local
-        .to_zoned(jiff::tz::TimeZone::system())
+    let zoned = jiff::tz::TimeZone::system()
+        .to_zoned(local)
         .map_err(|_| format!("brulion.toUtc: not a date and time: {original}"))?;
     let utc = zoned
         .timestamp()
@@ -1459,7 +1453,7 @@ fn from_utc(_sh: &Rc<Shared>, c: &Ctx<'_>, a: &[Value]) -> ApiResult {
     let Ok(offset) = jiff::tz::Offset::from_seconds(offset) else {
         return one(Value::Nil);
     };
-    let Ok(zoned) = civil.to_zoned(jiff::tz::TimeZone::fixed(offset)) else {
+    let Ok(zoned) = jiff::tz::TimeZone::fixed(offset).to_zoned(civil) else {
         return one(Value::Nil);
     };
     let local = zoned
@@ -1839,7 +1833,7 @@ fn require_impl(
         .load(module.source.as_bytes())
         .set_name(format!("={}", module.title))
         .set_environment(env)
-        .set_mode(mlua::ChunkMode::Text)
+        .set_mode(mlua::chunk::ChunkMode::Text)
         .into_function();
     let func = match chunk {
         Ok(f) => f,

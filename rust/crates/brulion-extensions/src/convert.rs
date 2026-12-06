@@ -30,14 +30,14 @@ pub fn number_to_variant(d: f64) -> Variant {
 /// A Luau number (mlua keeps two kinds).
 pub fn as_number(value: &Value) -> Option<f64> {
     match value {
-        Value::Integer(i) => Some(f64::from(*i)),
+        Value::Integer(i) => Some(*i as f64),
         Value::Number(n) => Some(*n),
         _ => None,
     }
 }
 
 /// A Luau string as text (invalid UTF-8 is replaced, as `QString::fromUtf8` does).
-pub fn lua_text(s: &mlua::String) -> String {
+pub fn lua_text(s: &mlua::LuaString) -> String {
     String::from_utf8_lossy(&s.as_bytes()).into_owned()
 }
 

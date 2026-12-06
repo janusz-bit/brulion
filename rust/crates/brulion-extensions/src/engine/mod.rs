@@ -48,7 +48,8 @@ use std::ffi::c_void;
 use std::rc::Rc;
 use std::time::Instant;
 
-use mlua::{Function, Lua, MultiValue, Table, Thread, ThreadStatus, Value};
+use mlua::thread::ThreadStatus;
+use mlua::{Function, Lua, MultiValue, Table, Thread, Value};
 
 use crate::convert::{push_variant, to_variant};
 use crate::host::{Host, Variant, VariantExt, VariantMap, vmap, vtext};
@@ -560,7 +561,7 @@ impl Engine {
             .load(&source[..])
             .set_name(format!("={name}"))
             .set_environment(env)
-            .set_mode(mlua::ChunkMode::Text)
+            .set_mode(mlua::chunk::ChunkMode::Text)
             .into_function();
         let func = match func {
             Ok(f) => f,
@@ -898,7 +899,7 @@ impl Engine {
             .load(expression.as_str())
             .set_name(chunk_name.clone())
             .set_environment(env.clone())
-            .set_mode(mlua::ChunkMode::Text)
+            .set_mode(mlua::chunk::ChunkMode::Text)
             .into_function();
         let func = match first {
             Ok(f) => Ok(f),
@@ -907,7 +908,7 @@ impl Engine {
                 .load(code)
                 .set_name(chunk_name)
                 .set_environment(env)
-                .set_mode(mlua::ChunkMode::Text)
+                .set_mode(mlua::chunk::ChunkMode::Text)
                 .into_function(),
         };
         match func {

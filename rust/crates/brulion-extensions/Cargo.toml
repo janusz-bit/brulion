@@ -10,12 +10,16 @@ publish.workspace = true
 [dependencies]
 brulion-dates.workspace = true
 brulion-markdown.workspace = true
+brulion-notebook.workspace = true
 brulion-qt.workspace = true
 brulion-qtjson.workspace = true
 brulion-text.workspace = true
 brulion-util.workspace = true
+brulion-webpicture.workspace = true
+fancy-regex.workspace = true
 jiff = { workspace = true, features = ["tz-system", "tzdb-zoneinfo", "tzdb-bundle-platform"] }
 mlua.workspace = true
+regex.workspace = true
 
 [dev-dependencies]
 jiff = { workspace = true, features = ["tzdb-bundle-always"] }

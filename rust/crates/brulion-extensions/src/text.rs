@@ -5,6 +5,7 @@ use brulion_util::strings::{cut_length, utf16_len};
 
 /// What the questions and the settings may show: a question's text is cut to fit — a megabyte of
 /// prompt never reaches a dialog —, a list or a form that is too long is an error.
+#[derive(Debug, Clone, Copy)]
 pub struct QuestionLimits;
 
 impl QuestionLimits {
@@ -103,6 +104,12 @@ pub fn count_from(value: f64, low: i64, high: i64, fallback: i64) -> i64 {
     } else {
         value.clamp(low as f64, high as f64) as i64
     }
+}
+
+/// The date `s` names (`QDate::fromString(s, Qt::ISODate)`).
+pub fn parse_day(s: &str) -> Option<brulion_dates::Date> {
+    let (y, m, d) = brulion_qt::date_from_iso(s)?;
+    brulion_dates::make_date(i64::from(y), i64::from(m), i64::from(d))
 }
 
 /// `QString::left(n)` in UTF-16 units.

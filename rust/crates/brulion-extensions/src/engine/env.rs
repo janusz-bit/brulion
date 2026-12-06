@@ -70,7 +70,7 @@ pub(crate) fn create(host: Rc<RefCell<dyn Host>>, limits: Limits) -> Result<Rc<S
     };
     let find_plain = lua
         .create_function(
-            |_, (s, pattern, init): (mlua::String, mlua::String, Option<f64>)| {
+            |_, (s, pattern, init): (mlua::LuaString, mlua::LuaString, Option<f64>)| {
                 let hay_bytes = s.as_bytes();
                 let needle_bytes = pattern.as_bytes();
                 let hay: &[u8] = &hay_bytes;

@@ -7,7 +7,10 @@
 //! | [`host`] | `host.h` | [`Host`]: what an extension may ask of Brulion; [`Variant`] (the `QVariant`s) |
 //! | [`engine`] | `engine.h`, `engine.cpp` | [`Engine`]: the sandboxed VM, every extension in an environment of its own, the `brulion` API, questions that suspend a call, the limits |
 //! | [`selftest`] | `selftest.h` | [`hostile_self_test`]: hostile scripts that must end as the limits say |
-//! | [`blockedit`] | `blockedit.h` | content edits of blocks (so far [`blockedit::plain_words`]) |
+//! | [`blockedit`] | `blockedit.h`, `blockedit.cpp` | pure edits of blocks and lines: [`blockedit::replace_block_text`] (the Obsidian Tasks fields and the block id kept), [`blockedit::insert_block_lines`], [`blockedit::remove_block_lines`], [`blockedit::set_block_property`], [`blockedit::replace_line_text`], [`blockedit::insert_lines_at`], [`blockedit::remove_line_at`], [`blockedit::plain_words`] |
+//! | [`events`] | `events.h`, `events.cpp` | what the hooks hear of a burst of changes: [`events::task_states`], [`events::changed_tasks`], [`events::ChangeBatch`] |
+//! | [`viewtree`] | `viewtree.h`, `viewtree.cpp` | the typed tree of a view: [`viewtree::parse_view`] → lines and controls, [`viewtree::parse_number`], [`viewtree::step_number`] |
+//! | [`typecheck`] | `typecheck.h` | the [`typecheck::TypeChecker`] seam (Luau's Analysis has no Rust binding) |
 //!
 //! Luau's **Analysis** (the type checker, `typecheck.cpp` against `brulion.d.luau`) has no Rust
 //! binding: [`typecheck::TypeChecker`] is the seam for the C++ shim a later phase puts behind cxx
@@ -32,11 +35,13 @@
 pub mod blockedit;
 mod convert;
 pub mod engine;
+pub mod events;
 pub mod host;
 pub mod search;
 pub mod selftest;
 pub mod text;
 pub mod typecheck;
+pub mod viewtree;
 
 pub use engine::{
     CallResult, CommandInfo, DataValue, Engine, Extension, HookInfo, Limits, MacroInfo, Reads,
