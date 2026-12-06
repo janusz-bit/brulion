@@ -1,6 +1,8 @@
 //! The fake host of the engine's tests (`tst_extensions_engine.cpp`'s `FakeHost`) and helpers.
 #![allow(dead_code)]
 
+pub mod nb;
+
 use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::rc::Rc;

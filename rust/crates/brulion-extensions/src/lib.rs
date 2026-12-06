@@ -11,6 +11,10 @@
 //! | [`events`] | `events.h`, `events.cpp` | what the hooks hear of a burst of changes: [`events::task_states`], [`events::changed_tasks`], [`events::ChangeBatch`] |
 //! | [`viewtree`] | `viewtree.h`, `viewtree.cpp` | the typed tree of a view: [`viewtree::parse_view`] → lines and controls, [`viewtree::parse_number`], [`viewtree::step_number`] |
 //! | [`typecheck`] | `typecheck.h` | the [`typecheck::TypeChecker`] seam (Luau's Analysis has no Rust binding) |
+//! | [`appapi`] | `appapi.h`, `appapi.cpp` | what the engine checks before the app sees it: the theme's tokens ([`appapi::theme_layer_from`]), the UI slots ([`appapi::contribution_from`]), input rules, styles of blocks by tag, replaced built-in views, the notebook's own settings; `brulion.app`'s functions are in [`engine`] |
+//! | [`notebookhost`] | `notebookhost.h`, `notebookhost.cpp` | [`notebookhost::NotebookHost`]: the [`Host`] over a vault and its index (content-preserving writes, the dry run) |
+//! | [`sandbox`] | `sandbox.h`, `sandbox.cpp` | [`sandbox::check_extension_page`]: a page loaded in an engine of its own over a dry-run host |
+//! | [`themepage`] | `themepage.h`, `themepage.cpp` | theme pages: [`themepage::parse_theme_page`], [`themepage::theme_block_text`] |
 //!
 //! Luau's **Analysis** (the type checker, `typecheck.cpp` against `brulion.d.luau`) has no Rust
 //! binding: [`typecheck::TypeChecker`] is the seam for the C++ shim a later phase puts behind cxx
@@ -32,6 +36,7 @@
 
 #![forbid(unsafe_code)]
 
+pub mod appapi;
 pub mod blockedit;
 pub mod builtin;
 mod convert;
@@ -39,17 +44,20 @@ pub mod engine;
 pub mod events;
 pub mod host;
 pub mod macros;
+pub mod notebookhost;
 pub mod pageextension;
+pub mod sandbox;
 pub mod search;
 pub mod selftest;
 pub mod share;
 pub mod text;
+pub mod themepage;
 pub mod typecheck;
 pub mod viewtree;
 
 pub use engine::{
     CallResult, CommandInfo, DataValue, Engine, Extension, HookInfo, Limits, MacroInfo, Reads,
-    Status, VariableInfo, ViewInfo, resolved_data, source_bytes, source_text,
+    Status, ThemeInfo, VariableInfo, ViewInfo, resolved_data, source_bytes, source_text,
 };
 pub use host::{
     BlockQuery, Host, InsertAt, ModuleSource, NotifySpec, PageQuery, TimerSpec, Variant,

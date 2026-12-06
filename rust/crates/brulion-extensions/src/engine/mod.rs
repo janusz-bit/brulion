@@ -42,6 +42,8 @@ mod app;
 mod env;
 mod settings;
 
+pub use app::ThemeInfo;
+
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::ffi::c_void;
@@ -51,6 +53,7 @@ use std::time::Instant;
 use mlua::thread::ThreadStatus;
 use mlua::{Function, Lua, MultiValue, Table, Thread, Value};
 
+use crate::appapi::{Contribution, InputRule, TagStyle, ViewReplacement};
 use crate::convert::{push_variant, to_variant};
 use crate::host::{Host, Variant, VariantExt, VariantMap, vmap, vtext};
 
@@ -452,6 +455,8 @@ pub(crate) struct State {
     pub no_writes: bool,
     /// `load()`: what the top level returns is no result (a library's table).
     pub loading: bool,
+    /// What the extensions declared for the app (`brulion.app`).
+    pub app: app::AppState,
 }
 
 /// Everything the VM's callbacks reach.
@@ -648,6 +653,57 @@ impl Engine {
     /// The data files held now (tests).
     pub fn held_data_files(&self) -> usize {
         self.sh().map_or(0, |sh| sh.st.borrow().data_files.len())
+    }
+
+    // ---- The app (`brulion.app`; docs/EXTENSIONS.md "The app (`brulion.app`)") ---------------------
+    /// The UI items extensions contributed (`brulion.app.contribute`) to `slot` ("" = every slot),
+    /// by their `order`, then in the order contributed. Dropped with their extension.
+    pub fn contributions(&self, slot: &str) -> Vec<Contribution> {
+        self.sh()
+            .map(|sh| sh.st.borrow().app.contributions_in(slot))
+            .unwrap_or_default()
+    }
+
+    /// The extensions' overrides of the theme, the first set first (a later one wins per token).
+    pub fn themes(&self) -> Vec<ThemeInfo> {
+        self.sh()
+            .map(|sh| sh.st.borrow().app.themes.clone())
+            .unwrap_or_default()
+    }
+
+    /// The input rules extensions declared (`brulion.app.inputRule`), the first declared first.
+    pub fn input_rules(&self) -> Vec<InputRule> {
+        self.sh()
+            .map(|sh| sh.st.borrow().app.input_rules.clone())
+            .unwrap_or_default()
+    }
+
+    /// The styles of blocks by tag extensions declared (`brulion.app.tagStyle`), the first
+    /// declared first (a later one wins a tag).
+    pub fn tag_styles(&self) -> Vec<TagStyle> {
+        self.sh()
+            .map(|sh| sh.st.borrow().app.tag_styles.clone())
+            .unwrap_or_default()
+    }
+
+    /// The built-in views extensions replaced (`brulion.app.replaceView`), the first declared
+    /// first.
+    pub fn view_replacements(&self) -> Vec<ViewReplacement> {
+        self.sh()
+            .map(|sh| sh.st.borrow().app.view_replacements.clone())
+            .unwrap_or_default()
+    }
+
+    /// What the app shows for the built-in view `builtin`: the last replacement declared for it
+    /// whose extension has its view; none — the built-in view — otherwise.
+    pub fn view_replacement(&self, builtin: &str) -> Option<ViewReplacement> {
+        self.sh()?.st.borrow().view_replacement(builtin)
+    }
+
+    /// Counts the changes of [`Engine::contributions`], [`Engine::themes`], [`Engine::input_rules`],
+    /// [`Engine::tag_styles`] and [`Engine::view_replacements`].
+    pub fn app_revision(&self) -> i64 {
+        self.sh().map_or(0, |sh| sh.st.borrow().app.revision)
     }
 
     /// Sorted by extension, then name.
@@ -1198,14 +1254,20 @@ impl Shared {
 
     /// Drops every registration of `extension` (and its waiting calls).
     pub(crate) fn drop_extension(&self, extension: &str) {
-        let mut st = self.st.borrow_mut();
-        st.commands.retain(|_, h| h.extension != extension);
-        st.views.retain(|_, h| h.extension != extension);
-        st.hooks.retain(|_, h| h.extension != extension);
-        st.macros.retain(|_, m| m.extension != extension);
-        st.variables.retain(|_, m| m.extension != extension);
-        st.waiting.retain(|_, w| w.extension != extension);
-        st.loaded.remove(extension);
+        let app_changed = {
+            let mut st = self.st.borrow_mut();
+            st.commands.retain(|_, h| h.extension != extension);
+            st.views.retain(|_, h| h.extension != extension);
+            st.hooks.retain(|_, h| h.extension != extension);
+            st.macros.retain(|_, m| m.extension != extension);
+            st.variables.retain(|_, m| m.extension != extension);
+            st.waiting.retain(|_, w| w.extension != extension);
+            st.loaded.remove(extension);
+            st.app.drop_extension(extension)
+        };
+        if app_changed {
+            self.host.borrow_mut().app_changed(extension);
+        }
     }
 
     pub(crate) fn cancel_call(&self, call: i64) {
@@ -1301,7 +1363,7 @@ impl Shared {
                 .unwrap_or_default();
             // A call that ends (not one that waits for an answer) leaves no module half-required:
             // the next brulion.require of a module it was running when it stopped is no cycle.
-            let waits = matches!(&result, Ok(_))
+            let waits = result.is_ok()
                 && thread.status() == ThreadStatus::Resumable
                 && st.asking.is_some()
                 && !t.timed_out.get()

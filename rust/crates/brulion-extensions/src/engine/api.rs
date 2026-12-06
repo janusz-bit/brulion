@@ -81,7 +81,7 @@ impl Shared {
         self.host.clone()
     }
 
-    fn has_permission(&self, extension: &str, permission: &str) -> bool {
+    pub(crate) fn has_permission(&self, extension: &str, permission: &str) -> bool {
         self.st
             .borrow()
             .loaded
@@ -89,11 +89,11 @@ impl Shared {
             .is_some_and(|l| l.permissions.iter().any(|p| p == permission))
     }
 
-    fn no_writes(&self) -> bool {
+    pub(crate) fn no_writes(&self) -> bool {
         self.st.borrow().no_writes
     }
 
-    fn loading(&self) -> bool {
+    pub(crate) fn loading(&self) -> bool {
         self.st.borrow().loading
     }
 
@@ -207,21 +207,21 @@ pub(crate) fn arg_value(args: &[Value], i: usize, function: &str) -> Result<Vari
     }
 }
 
-fn one(v: Value) -> ApiResult {
+pub(crate) fn one(v: Value) -> ApiResult {
     Ok(vec![v])
 }
 
-fn none() -> ApiResult {
+pub(crate) fn none() -> ApiResult {
     Ok(Vec::new())
 }
 
-fn text_value(lua: &Lua, s: &str) -> ApiResult {
+pub(crate) fn text_value(lua: &Lua, s: &str) -> ApiResult {
     lua.create_string(s)
         .map(|s| vec![Value::String(s)])
         .map_err(|e| e.to_string())
 }
 
-fn variant_value(lua: &Lua, v: &Variant) -> ApiResult {
+pub(crate) fn variant_value(lua: &Lua, v: &Variant) -> ApiResult {
     push_variant(lua, v, 0)
         .map(|v| vec![v])
         .map_err(|e| e.to_string())
@@ -1845,11 +1845,9 @@ fn require_impl(
             ]));
         }
     };
-    sh.st
-        .borrow_mut()
-        .loaded
-        .get_mut(extension)
-        .map(|l| l.requiring.push(module.path.clone()));
+    if let Some(l) = sh.st.borrow_mut().loaded.get_mut(extension) {
+        l.requiring.push(module.path.clone());
+    }
     Ok(MultiValue::from_vec(vec![
         Value::Boolean(false),
         Value::Function(func),
