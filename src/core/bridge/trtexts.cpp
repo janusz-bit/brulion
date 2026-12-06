@@ -6,6 +6,12 @@
 [[maybe_unused]] static const char *const rustTexts[] = {
     //: rust/crates/brulion-io/src/ical.rs:223
     QT_TRANSLATE_NOOP("IoMessages", "The calendar contains malformed lines; they were ignored."),
+    //: rust/crates/brulion-io/src/importer.rs:307
+    QT_TRANSLATE_NOOP("IoMessages", "“%1” appears twice in the input; the first copy was used."),
+    //: rust/crates/brulion-io/src/importer.rs:418
+    QT_TRANSLATE_NOOP("IoMessages", "“%1” would be saved in a protected folder and was skipped."),
+    //: rust/crates/brulion-io/src/importer.rs:443
+    QT_TRANSLATE_NOOP("IoMessages", "“%1” already exists; it was saved as “%2”."),
     //: rust/crates/brulion-io/src/tar.rs:169
     QT_TRANSLATE_NOOP("IoMessages", "The tar archive could not be read."),
     //: rust/crates/brulion-io/src/tar.rs:253

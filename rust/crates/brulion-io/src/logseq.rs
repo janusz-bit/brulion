@@ -313,7 +313,6 @@ struct BlockSpan {
 struct OwnedLine {
     text: String,
     eol: &'static str,
-    start: usize,
 }
 
 /// What to do with a `:LOGBOOK:` drawer (time tracking and status history, read by Brulion as
@@ -762,7 +761,6 @@ pub fn logseq_blocks_to_brulion(content: &str, logbook: LogbookDrawers) -> Strin
         .map(|l| OwnedLine {
             text: l.text.to_owned(),
             eol: l.eol.as_str(),
-            start: l.start,
         })
         .collect();
     let mut removed = vec![false; lines.len()];

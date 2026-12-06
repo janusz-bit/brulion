@@ -518,16 +518,19 @@ dependencies = [
  "brulion-calc",
  "brulion-dates",
  "brulion-markdown",
+ "brulion-notebook",
  "brulion-qt",
  "brulion-qurl",
  "brulion-text",
  "brulion-tr",
  "brulion-util",
+ "brulion-vault",
  "flate2",
  "jiff",
  "proptest",
  "regex",
  "sha1",
+ "unicode-properties",
 ]
 
 [[package]]

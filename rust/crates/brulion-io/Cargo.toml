@@ -11,15 +11,18 @@ publish.workspace = true
 brulion-calc.workspace = true
 brulion-dates.workspace = true
 brulion-markdown.workspace = true
+brulion-notebook.workspace = true
 brulion-qt.workspace = true
 brulion-qurl.workspace = true
 brulion-text.workspace = true
 brulion-tr = { path = "../brulion-tr" }
 brulion-util.workspace = true
+brulion-vault.workspace = true
 flate2.workspace = true
 jiff = { workspace = true, features = ["tz-system", "tzdb-zoneinfo", "tzdb-bundle-platform"] }
 regex.workspace = true
 sha1.workspace = true
+unicode-properties.workspace = true
 
 [dev-dependencies]
 jiff = { workspace = true, features = ["tzdb-bundle-always"] }

@@ -47,12 +47,15 @@
 #![forbid(unsafe_code)]
 
 pub mod csv;
+pub mod csvimport;
 pub mod files;
 pub mod htmldom;
 pub mod htmlmarkdown;
 pub mod htmlmath;
 pub mod htmlutil;
 pub mod ical;
+pub mod importer;
+pub mod importutil;
 pub mod links;
 pub mod logseq;
 pub mod staging;
