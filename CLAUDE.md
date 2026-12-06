@@ -31,7 +31,7 @@ Read before changing code:
 * `docs/NOTEBOOK-SETTINGS.md` — the notebook's settings in a note and the interface layout as text
   (design, and what is built of it).
 * `src/core/types.h` — shared data model. Change only when strictly needed, keep compatible.
-* `TODO.md` — ideas and known gaps in two parts, Now (AI, Atrament, the new look) and Later, by
+* `TODO.md` — ideas and known gaps in two parts, Now (the move to Rust, nothing else) and Later, by
   category with no order or "in progress" marks. Implement an item only when the user asks for it
   (fully: tests, docs, i18n); once it is done in the repository, delete its entry.
 * `docs/DECISIONS.md` — directions the user has already settled (dropped, paused, chosen). Read it

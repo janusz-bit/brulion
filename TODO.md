@@ -1,10 +1,19 @@
 # To do
 
-A list of ideas and known gaps in two parts: **Now** — where the work goes (AI, Atrament — its Rust port,
-the new look) — and **Later**, everything else, for after them. Within a part the order means nothing. An
-item that gets done in the repository simply disappears from the list.
+A list of ideas and known gaps in two parts: **Now** — where the work goes: the move to Rust, and
+nothing else (the user, 2026-12-06) — and **Later**, everything else, for after it. Within a part the
+order means nothing. An item that gets done in the repository simply disappears from the list.
 
 ## Now
+
+### The move to Rust
+
+* **Brulion in Rust** — the whole project, incrementally, its interface ending on atrament-rs: the
+  only work for now (the user, 2026-12-06). The decisions, the phases and what each one has done:
+  docs/RUST.md ("Phases", "Progress"); the rules while it runs: CLAUDE.md "Rust while the move runs". Work
+  from Later only when the user asks for it.
+
+## Later
 
 ### AI
 
@@ -158,8 +167,6 @@ the codec) is parked on the branch `t3/atrament-e5-pictures`.
 * **"Nowy wygląd" on every screen** — the design system in DESIGN.md, the screens, flows and the
   order of work in docs/REDESIGN.md ("The setting and the order of work", "Screens"); behind
   Settings → Wygląd → "Nowy wygląd" until every screen has it, then the default.
-
-## Later
 
 ### Features
 
