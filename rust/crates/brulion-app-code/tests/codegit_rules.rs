@@ -67,12 +67,13 @@ fn lines_counted_from_numstat() {
         ..entry(EntryKind::Renamed, 'R', '.', "nowa.txt")
     });
     renamed.change = Change::Renamed;
-    let mut changes = vec![
+    let mut changes = [
         file_change_of(&entry(EntryKind::Ordinary, '.', 'M', "a.txt")),
         renamed,
         file_change_of(&entry(EntryKind::Ordinary, '.', 'M', "logo.png")),
         file_change_of(&entry(EntryKind::Ordinary, '.', 'M', "bez-liczb.txt")),
-    ];
+    ]
+    .to_vec();
     let numstat = [
         NumstatEntry {
             path: "a.txt".to_string(),
@@ -185,7 +186,7 @@ fn turns_of_the_checkpoints() {
         format!("refs/brulion/checkpoints/{}", id('9'))
     );
     assert!(!rows[1].latest);
-    // Else the next checkpoint's start (here the invalid one: not a ref).
+    // Else the next checkpoint's start.
     assert_eq!(rows[2].number, 1);
     assert_eq!(
         rows[2].target,
