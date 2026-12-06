@@ -322,14 +322,14 @@ fn vector_index_best_chunk_wins() {
 fn vector_index_replace_and_remove() {
     let mut index = VectorIndex::default();
     let none = Chunk::default();
-    index.set("a", &[none.clone()], &[vec(&[1.0, 0.0])], 0);
+    index.set("a", std::slice::from_ref(&none), &[vec(&[1.0, 0.0])], 0);
     index.set(
         "b",
         &[none.clone(), none.clone()],
         &[vec(&[0.0, 1.0]), vec(&[1.0, 1.0])],
         0,
     );
-    index.set("a", &[none.clone()], &[vec(&[0.0, 1.0])], 0); // replace
+    index.set("a", std::slice::from_ref(&none), &[vec(&[0.0, 1.0])], 0); // replace
     assert_eq!(index.len(), 2);
     assert_eq!(index.chunk_count(), 3);
     index.remove("b");
@@ -384,8 +384,8 @@ fn vector_index_calibration_changes_ranking() {
 fn vector_index_keys_and_ids() {
     let mut index = VectorIndex::default();
     let none = Chunk::default();
-    index.set("b.md", &[none.clone()], &[vec(&[1.0, 0.0])], 42);
-    index.set("a.md", &[none.clone()], &[vec(&[0.0, 1.0])], 0);
+    index.set("b.md", std::slice::from_ref(&none), &[vec(&[1.0, 0.0])], 42);
+    index.set("a.md", std::slice::from_ref(&none), &[vec(&[0.0, 1.0])], 0);
     assert_eq!(index.key("b.md"), 42);
     assert_eq!(index.key("a.md"), 0);
     assert_eq!(index.key("nieznany.md"), 0);
@@ -403,7 +403,12 @@ fn ids_sort_as_utf16_units() {
     // first unit is 0xD83D): `QString`'s order.
     let mut index = VectorIndex::default();
     let none = Chunk::default();
-    index.set("\u{ff21}", &[none.clone()], &[vec(&[1.0, 0.0])], 0);
+    index.set(
+        "\u{ff21}",
+        std::slice::from_ref(&none),
+        &[vec(&[1.0, 0.0])],
+        0,
+    );
     index.set("😀", &[none], &[vec(&[1.0, 0.0])], 0);
     assert_eq!(index.ids(), strings(&["😀", "\u{ff21}"]));
     // Equal scores: by id in that order.
@@ -565,7 +570,10 @@ fn vector_index_save_and_load() {
         assert_eq!(b.len(), a.len());
         for (x, y) in a.iter().zip(&b) {
             assert!((x.score - y.score).abs() < 2e-3);
-            assert_eq!(y.line, index.score(&[y.id.clone()], &query, false)[0].line);
+            assert_eq!(
+                y.line,
+                index.score(std::slice::from_ref(&y.id), &query, false)[0].line
+            );
         }
     }
     // The languages of the chunks are kept (the calibration is estimated from them).
@@ -750,9 +758,24 @@ fn excerpts_beyond_the_rows() {
 fn diff() {
     let mut index = VectorIndex::default();
     let none = Chunk::default();
-    index.set("stara.md", &[none.clone()], &[vec(&[1.0, 0.0])], 1);
-    index.set("bez zmian.md", &[none.clone()], &[vec(&[0.0, 1.0])], 2);
-    index.set("zmieniona.md", &[none.clone()], &[vec(&[1.0, 1.0])], 3);
+    index.set(
+        "stara.md",
+        std::slice::from_ref(&none),
+        &[vec(&[1.0, 0.0])],
+        1,
+    );
+    index.set(
+        "bez zmian.md",
+        std::slice::from_ref(&none),
+        &[vec(&[0.0, 1.0])],
+        2,
+    );
+    index.set(
+        "zmieniona.md",
+        std::slice::from_ref(&none),
+        &[vec(&[1.0, 1.0])],
+        3,
+    );
     let notes = [
         ("nowa.md".to_string(), 10),
         ("zmieniona.md".to_string(), 33),

@@ -193,7 +193,7 @@ fn a_null_string_reads_as_the_empty_one() {
 fn only_vectors_of_the_dimension_are_kept() {
     let mut index = VectorIndex::default();
     let c = Chunk::default();
-    index.set("a", &[c.clone()], &[vec(&[1.0, 0.0])], 1);
+    index.set("a", std::slice::from_ref(&c), &[vec(&[1.0, 0.0])], 1);
     index.set("b", &[c], &[vec(&[1.0, 0.0, 0.0])], 2);
     let loaded = VectorIndex::load(&index.save("e5"), "e5").unwrap();
     assert_eq!(loaded.ids(), ["a", "b"]);

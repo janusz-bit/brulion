@@ -47,7 +47,7 @@ fn the_plugin_is_found() {
     )
     .unwrap();
     let dir = with.path();
-    assert!(has_speech_runner(&[dir.clone()]));
+    assert!(has_speech_runner(std::slice::from_ref(&dir)));
     assert!(!has_speech_runner(&[empty.path()]));
     assert!(!has_speech_runner(&[]));
     assert!(has_speech_runner(&[empty.path(), dir.clone()]));

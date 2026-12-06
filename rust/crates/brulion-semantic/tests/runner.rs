@@ -46,7 +46,7 @@ fn the_plugin_is_found() {
     )
     .unwrap();
     let dir = with.path();
-    assert!(has_semantic_runner(&[dir.clone()]));
+    assert!(has_semantic_runner(std::slice::from_ref(&dir)));
     assert!(!has_semantic_runner(&[empty.path()]));
     assert!(!has_semantic_runner(&[]));
     assert!(has_semantic_runner(&[empty.path(), dir.clone()]));
@@ -169,8 +169,8 @@ fn the_runner_is_shared_between_threads() {
         passages: AtomicUsize::new(0),
         queries: AtomicUsize::new(0),
     });
+    let many: Vec<String> = (0..64).map(|i| format!("Notatka {i}")).collect();
     std::thread::scope(|scope| {
-        let many: Vec<String> = (0..64).map(|i| format!("Notatka {i}")).collect();
         let passages = scope.spawn(|| runner.embed_passages(&many));
         for _ in 0..3 {
             assert_eq!(runner.embed_query("przepis na chleb"), [0.0, 1.0]);
