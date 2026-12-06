@@ -75,9 +75,14 @@ fn bounded_text() {
 fn head_and_tail_of_text() {
     let cut = "\n[Content truncated]\n";
     let thirty = "b".repeat(30);
-    let rows: Vec<(&str, String, usize, String)> = vec![
-        ("fits", "Zażółć".into(), 10, "Zażółć".into()),
-        ("exactly the limit", "Zażółć".into(), 6, "Zażółć".into()),
+    let rows = [
+        ("fits", "Zażółć".to_string(), 10, "Zażółć".to_string()),
+        (
+            "exactly the limit",
+            "Zażółć".to_string(),
+            6,
+            "Zażółć".to_string(),
+        ),
         (
             "the mark alone does not fit",
             thirty.clone(),
@@ -561,7 +566,7 @@ fn read_semantic_branch_name() {
 fn read_branch_name_answer() {
     let too_long = "a".repeat(MAX_BRANCH_CHARS + 1);
     let longest = "a".repeat(MAX_BRANCH_CHARS);
-    let rows: Vec<(&str, &str, &str)> = vec![
+    let rows = [
         ("a name", "fix-cart-total", "fix-cart-total"),
         ("spaces around", "  fix-cart-total \n", "fix-cart-total"),
         ("backticks", "`fix-cart-total`", "fix-cart-total"),
@@ -754,7 +759,7 @@ fn read_title_answer() {
     let exact = format!("{} {}", "a".repeat(40), "b".repeat(19));
     let only_space = format!("{} {}", "ż".repeat(30), "ó".repeat(40));
     let only_space_cut = format!("{} {}", "ż".repeat(30), "ó".repeat(29));
-    let rows: Vec<(&str, &str, &str)> = vec![
+    let rows = [
         (
             "a title",
             "Naprawa dodawania w kalkulatorze",

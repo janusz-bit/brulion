@@ -653,6 +653,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "brulion-speech"
+version = "0.36.8"
+dependencies = [
+ "brulion-ai",
+ "brulion-host",
+ "brulion-media",
+ "brulion-qt",
+ "brulion-qurl",
+ "brulion-util",
+ "jiff",
+ "proptest",
+ "regex",
+]
+
+[[package]]
 name = "brulion-spell"
 version = "0.36.8"
 dependencies = [
