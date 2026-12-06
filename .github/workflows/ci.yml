@@ -101,8 +101,8 @@ jobs:
       # checks.x86_64-linux.web-vm is a NixOS VM test and needs KVM, which not every runner
       # has (e.g. some private-repository runners): without /dev/kvm every other check is
       # built and the VM test is skipped with a warning.
-      # A release: every check evaluates and the NixOS module and the .nix files' format build;
-      # on aarch64 also the package and brulion-cli. Not checks.<system>.tests (the whole app
+      # A release: every check evaluates and the .nix files' format builds; on aarch64 also the
+      # package, brulion-cli and the NixOS module (its autostart entry needs the package). Not checks.<system>.tests (the whole app
       # compiled again with every test, then the suite: 50 of the job's 110 min on 2026-12-05)
       # nor the VM test. x86_64 leaves the package to aarch64 (the same package.nix, source set and
       # derivations, built in 43 min there against 74 on the x86_64 runner on 2026-12-06): x86_64
@@ -114,8 +114,8 @@ jobs:
         run: |
           if [ "$RELEASE" = true ]; then
             nix flake check -L --no-build
-            checks=(nixos-module nixfmt)
-            if [ "$SYSTEM" = aarch64-linux ]; then checks+=(brulion brulion-cli); fi
+            checks=(nixfmt)
+            if [ "$SYSTEM" = aarch64-linux ]; then checks+=(brulion brulion-cli nixos-module); fi
             nix build -L --no-link "${checks[@]/#/.#checks.$SYSTEM.}"
           elif [ -e /dev/kvm ] || [ "$SYSTEM" != x86_64-linux ]; then
             nix flake check -L

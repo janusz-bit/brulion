@@ -25,8 +25,8 @@ release (`ci.yml` with `release: true`) runs:
   find what a local build does not — and once on **Windows** (`windows.yml`, with the packages'
   checks);
 * **nix** without the suite and the VM test: `nix flake check --no-build` (every check of both
-  systems evaluates) and the builds of `nixos-module` and `nixfmt`; on aarch64 also
-  `checks.aarch64-linux.brulion` and `brulion-cli` — the package's sources (`package.nix`'s source
+  systems evaluates) and the build of `nixfmt`; on aarch64 also `checks.aarch64-linux.brulion`,
+  `brulion-cli` and `nixos-module` (its autostart entry needs the package) — the package's sources (`package.nix`'s source
   set) and its dependencies still build. x86_64 leaves the package to aarch64 (the same
   `package.nix`, source set and derivations; 43 minutes there, 74 on the x86_64 runner on
   2026-12-06, where it would be the release's longest job): x86_64 is what `nix develop` builds
