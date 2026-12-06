@@ -20,7 +20,7 @@
     QT_TRANSLATE_NOOP("IoMessages", "Diagram"),
     //: rust/crates/brulion-io/src/htmlrender.rs:257
     QT_TRANSLATE_NOOP("IoMessages", "Diagram source"),
-    //: rust/crates/brulion-io/src/htmlrender.rs:1082
+    //: rust/crates/brulion-io/src/htmlrender.rs:1080
     QT_TRANSLATE_NOOP("IoMessages", "Chart data and source"),
     //: rust/crates/brulion-io/src/ical.rs:223
     QT_TRANSLATE_NOOP("IoMessages", "The calendar contains malformed lines; they were ignored."),
