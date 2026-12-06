@@ -12,6 +12,9 @@ use brulion_mstodo::{
 use brulion_qurl::Url;
 use common::*;
 
+/// (error, description, codes, scope, code, a part of the message)
+type ErrorRow = (&'static str, &'static str, Vec<i32>, &'static str, &'static str, &'static str);
+
 fn new_login(clock: &std::sync::Arc<brulion_host::testing::FixedClock>) -> DeviceCodeLogin {
     let mut login = DeviceCodeLogin::new(clock.clone());
     login.set_time_unit_ms(1);
@@ -683,7 +686,7 @@ fn the_notes_scope_is_asked_for_and_named() {
 #[test]
 fn errors_are_explained() {
     // (error, description, codes, scope) -> code, a part of the message
-    let rows: Vec<(&str, &str, Vec<i32>, &str, &str, &str)> = vec![
+    let rows: Vec<ErrorRow> = vec![
         (
             "invalid_client",
             "AADSTS7000215: bad secret",
