@@ -252,12 +252,22 @@ impl GitClient {
         self.inner.commit_timeout_ms.set(commit_ms);
     }
 
+    /// The project's files the client reads (its folders, the conflict markers of a file).
+    pub(crate) fn fs(&self) -> &Arc<dyn CodeFs> {
+        &self.inner.fs
+    }
+
+    /// A commit's time limit (its hooks run).
+    pub(crate) fn commit_timeout_ms(&self) -> u64 {
+        self.inner.commit_timeout_ms.get()
+    }
+
     /// The runner the client runs its programs through.
     pub fn runner(&self) -> &Rc<Runner> {
         &self.inner.runner
     }
 
-    fn later(&self, f: impl FnOnce() + 'static) {
+    pub(crate) fn later(&self, f: impl FnOnce() + 'static) {
         self.inner.runner.defer(f);
     }
 

@@ -5,6 +5,7 @@
 mod support;
 
 use brulion_app_code::gitclient::{GitClient, Outcome, PullRequest, RepoInfo, StatusReport};
+use brulion_app_code::gitfiles::CommitRequest;
 use brulion_host::{Command, Exit, Output};
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -837,4 +838,266 @@ fn programs_that_are_missing_or_do_not_start() {
         s.error,
         "The GitHub CLI (gh) could not be started: No such file or directory"
     );
+}
+
+fn strings(items: &[&str]) -> Vec<String> {
+    items.iter().map(|s| s.to_string()).collect()
+}
+
+#[test]
+fn files_are_staged_and_unstaged() {
+    let (w, client, log) = rig(vec![
+        ("add -A", output(0, b"")),
+        ("rev-parse -q --verify", output(0, b"")),
+        ("restore --staged", output(0, b"")),
+    ]);
+    let (cell, put) = slot::<Outcome>();
+    client.stage("/p", &strings(&["a.txt", "żółw.txt"]), put);
+    let o = done(&w, &cell);
+    assert!(o.ok);
+    assert_eq!(o.message, "Staged 2 file(s)");
+    let command = log.lock().unwrap()[0].clone();
+    assert!(command.args.ends_with(&strings(&[
+        "add",
+        "-A",
+        "--pathspec-from-file=-",
+        "--pathspec-file-nul"
+    ])));
+    assert_eq!(command.stdin, "a.txt\0żółw.txt\0".as_bytes());
+    assert_eq!(
+        env_of(&command, "GIT_LITERAL_PATHSPECS"),
+        Some(Some("1".to_string()))
+    );
+    let (cell, put) = slot::<Outcome>();
+    client.stage("/p", &strings(&["../x"]), put);
+    assert_eq!(
+        done(&w, &cell).message,
+        "Not a path inside the repository: ../x"
+    );
+    let (cell, put) = slot::<Outcome>();
+    client.stage("/p", &[], put);
+    assert_eq!(done(&w, &cell).message, "No file to stage");
+    assert_eq!(log.lock().unwrap().len(), 1, "nothing ran for those");
+    // Unstaged with `restore`; before the first commit with `rm --cached`.
+    let (cell, put) = slot::<Outcome>();
+    client.unstage("/p", &strings(&["a.txt"]), put);
+    assert_eq!(done(&w, &cell).message, "Unstaged 1 file(s)");
+    assert!(
+        lines(&log)
+            .last()
+            .unwrap()
+            .contains("restore --staged --pathspec-from-file=-")
+    );
+    let (w, client, log) = rig(vec![
+        ("rev-parse -q --verify", failure(1, "")),
+        ("rm --cached", output(0, b"")),
+    ]);
+    let (cell, put) = slot::<Outcome>();
+    client.unstage("/p", &strings(&["a.txt", "b.txt"]), put);
+    assert_eq!(done(&w, &cell).message, "Unstaged 2 file(s)");
+    assert!(
+        lines(&log)
+            .last()
+            .unwrap()
+            .contains("rm --cached -q -r --ignore-unmatch --pathspec-from-file=-")
+    );
+}
+
+#[test]
+fn conflict_markers_are_found() {
+    let (w, client, _) = rig(vec![]);
+    w.fs.write(
+        "/p/zły.txt",
+        "a\n<<<<<<< HEAD\nx\n=======\ny\n>>>>>>> gałąź\n".as_bytes(),
+    );
+    w.fs.write("/p/dobry.txt", b"a\nb\n");
+    w.fs.write("/p/obraz.bin", b"\0<<<<<<< HEAD\n");
+    let (cell, put) = slot::<Vec<String>>();
+    client.conflict_markers(
+        "/p",
+        &strings(&[
+            "zły.txt",
+            "dobry.txt",
+            "obraz.bin",
+            "brak.txt",
+            "../zły.txt",
+        ]),
+        put,
+    );
+    assert!(cell.borrow().is_none());
+    assert_eq!(done(&w, &cell), ["zły.txt"]);
+}
+
+#[test]
+fn a_commit_of_everything_or_of_the_staged() {
+    let (w, client, log) = rig(vec![
+        ("add -A", output(0, b"")),
+        ("commit --file=-", output(0, b"")),
+        ("rev-parse HEAD", output(0, format!("{OID1}\n").as_bytes())),
+        ("switch -c", output(0, b"")),
+    ]);
+    let request = CommitRequest {
+        message: "Poprawka".to_string(),
+        ..CommitRequest::default()
+    };
+    let (cell, put) = slot::<Outcome>();
+    client.commit("/p", &request, put);
+    let o = done(&w, &cell);
+    assert!(o.ok, "{}", o.message);
+    assert_eq!(o.value, OID1);
+    assert!(lines(&log)[0].ends_with("add -A"));
+    assert!(lines(&log)[1].ends_with("commit --file=-"));
+    // The index as it is: no `add`.
+    let before = lines(&log).len();
+    let staged = CommitRequest {
+        mode: "staged".to_string(),
+        message: "Z indeksu".to_string(),
+        ..CommitRequest::default()
+    };
+    let (cell, put) = slot::<Outcome>();
+    client.commit("/p", &staged, put);
+    assert!(done(&w, &cell).ok);
+    assert!(lines(&log)[before].ends_with("commit --file=-"));
+    // On a new branch, made first.
+    let on_branch = CommitRequest {
+        message: "Na gałęzi".to_string(),
+        new_branch: "poprawka".to_string(),
+        ..CommitRequest::default()
+    };
+    let before = lines(&log).len();
+    let (cell, put) = slot::<Outcome>();
+    client.commit("/p", &on_branch, put);
+    assert!(done(&w, &cell).ok);
+    assert!(lines(&log)[before].ends_with("switch -c poprawka"));
+    assert!(lines(&log)[before + 1].ends_with("add -A"));
+}
+
+#[test]
+fn a_commit_that_is_refused() {
+    let (w, client, log) = rig(vec![]);
+    w.fs.write("/p/zły.txt", b"<<<<<<< HEAD\nx\n>>>>>>> b\n");
+    let refused = |request: CommitRequest| {
+        let (cell, put) = slot::<Outcome>();
+        client.commit("/p", &request, put);
+        let o = done(&w, &cell);
+        assert!(!o.ok);
+        o.message
+    };
+    let base = CommitRequest {
+        message: "x".to_string(),
+        ..CommitRequest::default()
+    };
+    assert_eq!(
+        refused(CommitRequest {
+            message: "  ".to_string(),
+            ..base.clone()
+        }),
+        "Write a commit message first"
+    );
+    assert_eq!(
+        refused(CommitRequest {
+            mode: "wszystko".to_string(),
+            ..base.clone()
+        }),
+        "Not a way to commit"
+    );
+    assert_eq!(
+        refused(CommitRequest {
+            mode: "paths".to_string(),
+            ..base.clone()
+        }),
+        "Choose the files to commit"
+    );
+    assert_eq!(
+        refused(CommitRequest {
+            paths: strings(&["/etc/passwd"]),
+            ..base.clone()
+        }),
+        "Not a path inside the repository: /etc/passwd"
+    );
+    assert_eq!(
+        refused(CommitRequest {
+            new_branch: "a b".to_string(),
+            ..base.clone()
+        }),
+        "“a b” cannot be a branch's name"
+    );
+    assert_eq!(
+        refused(CommitRequest {
+            paths: strings(&["zły.txt"]),
+            ..base.clone()
+        }),
+        "Resolve the conflicts first — conflict markers in: zły.txt"
+    );
+    assert!(lines(&log).is_empty(), "no program ran for any of them");
+}
+
+#[test]
+fn a_commit_of_chosen_files() {
+    let (w, client, log) = rig(vec![
+        ("ls-files -z --others", output(0, b"nowy.txt\0")),
+        ("add --pathspec-from-file", output(0, b"")),
+        ("commit --only", output(0, b"")),
+        ("rev-parse HEAD", output(0, format!("{OID1}\n").as_bytes())),
+    ]);
+    let request = CommitRequest {
+        message: "Dwa pliki".to_string(),
+        mode: "paths".to_string(),
+        paths: strings(&["stary.txt", "nowy.txt"]),
+        ..CommitRequest::default()
+    };
+    let (cell, put) = slot::<Outcome>();
+    client.commit("/p", &request, put);
+    let o = done(&w, &cell);
+    assert!(o.ok, "{}", o.message);
+    let commands = log.lock().unwrap().clone();
+    // The untracked ones asked git for, added first; then the commit of only these.
+    assert!(commands[0].args.ends_with(&strings(&[
+        "--",
+        ":(literal)stary.txt",
+        ":(literal)nowy.txt"
+    ])));
+    assert_eq!(commands[1].stdin, "nowy.txt\0".as_bytes());
+    assert!(commands[1].args.contains(&"add".to_string()));
+    assert!(commands[2].args.ends_with(&strings(&[
+        "commit",
+        "--only",
+        "-m",
+        "Dwa pliki",
+        "--pathspec-from-file=-",
+        "--pathspec-file-nul"
+    ])));
+    assert_eq!(commands[2].stdin, "stary.txt\0nowy.txt\0".as_bytes());
+    assert_eq!(
+        env_of(&commands[2], "GIT_LITERAL_PATHSPECS"),
+        Some(Some("1".to_string()))
+    );
+    // A commit that fails takes the new files out of the index again.
+    let (w, client, log) = rig(vec![
+        ("ls-files -z --others", output(0, b"nowy.txt\0")),
+        ("add --pathspec-from-file", output(0, b"")),
+        ("commit --only", failure(1, "error: nie wyszło\n")),
+        ("rm --cached", output(0, b"")),
+    ]);
+    let (cell, put) = slot::<Outcome>();
+    client.commit("/p", &request, put);
+    let o = done(&w, &cell);
+    assert!(!o.ok);
+    assert_eq!(o.message, "nie wyszło");
+    assert!(
+        lines(&log)
+            .last()
+            .unwrap()
+            .contains("rm --cached -q --ignore-unmatch")
+    );
+    // Nothing untracked: no `add`.
+    let (w, client, log) = rig(vec![
+        ("ls-files -z --others", output(0, b"")),
+        ("commit --only", output(0, b"")),
+        ("rev-parse HEAD", output(0, format!("{OID1}\n").as_bytes())),
+    ]);
+    let (cell, put) = slot::<Outcome>();
+    client.commit("/p", &request, put);
+    assert!(done(&w, &cell).ok);
+    assert_eq!(lines(&log).len(), 3);
 }
