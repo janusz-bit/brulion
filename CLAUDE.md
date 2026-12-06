@@ -34,10 +34,36 @@ Read before changing code:
 * `TODO.md` — ideas and known gaps in two parts, Now (AI, Atrament, the new look) and Later, by
   category with no order or "in progress" marks. Implement an item only when the user asks for it
   (fully: tests, docs, i18n); once it is done in the repository, delete its entry.
+* `docs/DECISIONS.md` — directions the user has already settled (dropped, paused, chosen). Read it
+  before proposing a rewrite, a framework, model training, a distribution channel or any other
+  direction; reopen one only when the user does.
 * Branch `archive/web-v1` holds the previous TypeScript/Tauri implementation (well-tested
   logic for dates, markdown, calc, sync, storage, platform + an Android Kotlin plugin). Use it
   as a reference and port test cases from it: `git show archive/web-v1:src/core/dates/natural.ts`,
   `git ls-tree -r --name-only archive/web-v1 src/core`.
+
+## Working with the user
+
+* **Talk to the user in Polish** — replies, questions, summaries, PR comments addressed to them.
+  The repository itself stays English (Conventions). Answer questions directly; no tutoring.
+* **Done means merged.** Finish a task on its own branch: commit, open a PR, merge it into `main`
+  once the build and the tests of the touched area pass locally, delete the branch. Leave no PR
+  open unless the user asked to see it first. A release only when the user asks for one; it is
+  made from a locally built and fully tested `main` (docs/RELEASE.md) and does not wait for CI.
+* **A choice of look is the user's.** A UI change comes with screenshots of the desktop and the
+  phone width, before and after, in the PR. When there is more than one reasonable look, show 2–3
+  variants as images first, labelled A/B/C, and build the one picked.
+* **One thread, one worktree, one branch, one PR.** Before starting, check open PRs and branches
+  for the same area (`gh pr list`) and build on them rather than beside them. Never commit in the
+  shared main checkout — other sessions' changes live there — and never use `git stash`: the stash
+  list is shared by every worktree.
+* **Pausing and resuming.** When the user stops the work or moves it to another machine, commit
+  the work in progress, push the branch and write the state into the PR description (done, next,
+  open questions), so "kontynuuj" works after a compaction or from another environment.
+* **Report without being asked.** In a long task, after each finished step: two lines — what is
+  done, what comes next.
+* **Clean up after a merge.** Delete the worktree's build directories (`build*`, `rust/target`):
+  ccache keeps the compiled objects. Worktrees each keeping their own builds once filled 1.1 TB.
 
 ## Commands
 
