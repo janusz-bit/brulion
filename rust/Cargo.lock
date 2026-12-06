@@ -345,6 +345,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "brulion-clipper"
+version = "0.36.8"
+dependencies = [
+ "brulion-dates",
+ "brulion-io",
+ "brulion-markdown",
+ "brulion-qt",
+ "brulion-qtjson",
+ "brulion-qurl",
+ "brulion-util",
+ "brulion-webpicture",
+ "jiff",
+ "proptest",
+ "regex",
+]
+
+[[package]]
 name = "brulion-codeai"
 version = "0.36.8"
 dependencies = [
