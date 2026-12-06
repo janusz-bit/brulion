@@ -6,9 +6,9 @@
 # release up to v0.38.2 built cold, 3-6 hours with reruns). It checks the tag
 # against the version in CMakeLists.txt and nix/package.nix, creates a draft GitHub release
 # (notes: .github/release-notes.md), runs the tests (ci.yml's lean set for a release, input
-# `release`: the whole ctest once on Linux with the sanitizers, the Nix package without its ctest —
-# the release is made after the same suite in `nix develop` (docs/RELEASE.md) —; the Windows build
-# runs its ctest too, the AppImages only start the packed app), builds
+# `release`: the whole ctest once on Linux with the sanitizers, the Nix package on aarch64 without
+# its ctest — the release is made after the same suite in `nix develop` (docs/RELEASE.md) —; the
+# Windows build runs its ctest too, the AppImages only start the packed app), builds
 #   brulion-<version>-arm64-v8a.apk          Android (android.yml, signed with the release key)
 #   Brulion-<version>-<arch>.AppImage(.zsync) Linux x86_64 + aarch64 (appimage.yml)
 #   Brulion-<version>-windows-x86_64-setup.exe, brulion-<version>-windows-x86_64.zip

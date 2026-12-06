@@ -27,8 +27,8 @@
 #              v0.36.1 from publishing) fail here, in main's run, not first in a release. Not run
 #              for a release (input `release`), which never waits for it.
 # A release (release.yml, input `release`) runs the lean set: the full ctest once on Linux (linux,
-# with the sanitizers) — Windows (windows.yml) runs it there —, and Nix builds the package and the
-# cheap checks without the suite (checks.<system>.tests: the same nixpkgs and suite as the
+# with the sanitizers) — Windows (windows.yml) runs it there —, and Nix the package (on aarch64)
+# and the cheap checks without the suite (checks.<system>.tests: the same nixpkgs and suite as the
 # `nix develop` ctest a release is made after, docs/RELEASE.md) and without the VM test; lint,
 # atrament-rs (no binary links it), clock and perf stay in main's and by-hand runs.
 # The compiler caches (ccache) are saved by main's runs (a release runs on main: release.yml) and by
@@ -101,9 +101,12 @@ jobs:
       # checks.x86_64-linux.web-vm is a NixOS VM test and needs KVM, which not every runner
       # has (e.g. some private-repository runners): without /dev/kvm every other check is
       # built and the VM test is skipped with a warning.
-      # A release: every check evaluates, and the package, brulion-cli, the NixOS module and the
-      # .nix files' format build — not checks.<system>.tests (the whole app compiled again with
-      # every test, then the suite: 50 of the job's 110 min on 2026-12-05) nor the VM test.
+      # A release: every check evaluates and the NixOS module and the .nix files' format build;
+      # on aarch64 also the package and brulion-cli. Not checks.<system>.tests (the whole app
+      # compiled again with every test, then the suite: 50 of the job's 110 min on 2026-12-05)
+      # nor the VM test. x86_64 leaves the package to aarch64 (the same package.nix, source set and
+      # derivations, built in 43 min there against 74 on the x86_64 runner on 2026-12-06): x86_64
+      # is what `nix develop` builds every day, and the release's sanitizers and AppImage build it.
       - name: nix flake check
         env:
           SYSTEM: ${{ matrix.system }}
@@ -111,8 +114,9 @@ jobs:
         run: |
           if [ "$RELEASE" = true ]; then
             nix flake check -L --no-build
-            nix build -L --no-link ".#checks.$SYSTEM.brulion" ".#checks.$SYSTEM.brulion-cli" \
-              ".#checks.$SYSTEM.nixos-module" ".#checks.$SYSTEM.nixfmt"
+            checks=(nixos-module nixfmt)
+            if [ "$SYSTEM" = aarch64-linux ]; then checks+=(brulion brulion-cli); fi
+            nix build -L --no-link "${checks[@]/#/.#checks.$SYSTEM.}"
           elif [ -e /dev/kvm ] || [ "$SYSTEM" != x86_64-linux ]; then
             nix flake check -L
           else
@@ -126,6 +130,7 @@ jobs:
           fi
 
       - name: nix build .#brulion
+        if: ${{ inputs.release != true || matrix.system == 'aarch64-linux' }}
         run: nix build .#brulion -L --print-out-paths
 
   linux:

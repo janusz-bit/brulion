@@ -24,15 +24,18 @@ release (`ci.yml` with `release: true`) runs:
 * the whole `ctest` **once on Linux** — the **linux** job, with AddressSanitizer + UBSan, which
   find what a local build does not — and once on **Windows** (`windows.yml`, with the packages'
   checks);
-* **nix** on x86_64 and aarch64 without the suite and the VM test: `nix flake check --no-build`
-  (every check evaluates) and the builds of `checks.<system>.brulion`, `brulion-cli`,
-  `nixos-module` and `nixfmt` — the package's sources (`package.nix`'s source set) and its
-  dependencies still build;
+* **nix** without the suite and the VM test: `nix flake check --no-build` (every check of both
+  systems evaluates) and the builds of `nixos-module` and `nixfmt`; on aarch64 also
+  `checks.aarch64-linux.brulion` and `brulion-cli` — the package's sources (`package.nix`'s source
+  set) and its dependencies still build. x86_64 leaves the package to aarch64 (the same
+  `package.nix`, source set and derivations; 43 minutes there, 74 on the x86_64 runner on
+  2026-12-06, where it would be the release's longest job): x86_64 is what `nix develop` builds
+  every day, and the release's sanitizers and AppImage build it;
 * the builds and their own checks: the AppImages start packed, the APK's Kotlin tests and lint,
   the site's smoke test and the browser tests.
 
 Left to main's `[ci]` runs and the runs by hand: `checks.<system>.tests` (the suite in the Nix
-sandbox, x86_64 and aarch64), `web-vm`, **lint** (its Rust checks are also `ctest`'s `rust_*`
+sandbox, x86_64 and aarch64), the x86_64 package, `web-vm`, **lint** (its Rust checks are also `ctest`'s `rust_*`
 entries), **atrament-rs** (no binary links it), `qmllint`, **clock** and **perf**. Up to v0.38.2 a
 release ran the whole suite four times (Nix x86_64 and aarch64, sanitizers, Windows); its Nix job
 alone took 104–167 minutes.
