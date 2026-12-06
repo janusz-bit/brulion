@@ -46,7 +46,7 @@ pub(crate) fn create(host: Rc<RefCell<dyn Host>>, limits: Limits) -> Result<Rc<S
     // runs the builtin and ignores the global. An extension's `_G` is its own environment and
     // `pcall` is the wrapper that notices a memory error, so those three are looked up at run
     // time, in the environment (the patched 0.743 of the C++ resolved imports in it).
-    lua.set_compiler(mlua::Compiler::new().set_mutable_globals(["_G", "pcall", "xpcall"]));
+    lua.set_compiler(mlua::chunk::Compiler::new().set_mutable_globals(["_G", "pcall", "xpcall"]));
     let timing = Rc::new(Timing::new());
     lua.set_interrupt(interrupt_handler(timing.clone()));
 
