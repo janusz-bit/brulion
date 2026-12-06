@@ -1008,10 +1008,8 @@ impl TaskListModel {
     pub fn set_tag_filter(&mut self, tag: &str) {
         let mut t = tag.trim();
         t = t.strip_prefix('#').unwrap_or(t);
-        let inner;
         if t.starts_with("[[") && t.ends_with("]]") && t.len() >= 4 {
-            inner = t[2..t.len() - 2].trim();
-            t = inner;
+            t = t[2..t.len() - 2].trim();
         }
         let lower = brulion_util::unicode::to_lower(t);
         if self.tag == lower {
