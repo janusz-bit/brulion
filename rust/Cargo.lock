@@ -583,6 +583,7 @@ dependencies = [
  "brulion-qt",
  "brulion-qtjson",
  "brulion-qurl",
+ "brulion-qxml",
  "brulion-text",
  "brulion-tr",
  "brulion-util",

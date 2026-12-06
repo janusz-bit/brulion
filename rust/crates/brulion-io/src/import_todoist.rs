@@ -809,7 +809,10 @@ fn from_sync(o: &Json, st: &mut State, inputs: &HashMap<&str, &InputFile>) -> Ve
         if t.done
             && let Some(at) = iso_instant(&x.get("completed_at").to_qstring())
         {
-            t.completed = Some(at.to_zoned(st.ctx.options().time_zone.clone()).date());
+            t.completed = Some(
+                at.to_zoned_datetime(st.ctx.options().time_zone.clone())
+                    .date(),
+            );
         }
         if let Some(r) = reminders.get(&t.id) {
             let relative = r.get("type").to_qstring() == "relative";

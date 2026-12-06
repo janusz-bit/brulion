@@ -30,6 +30,12 @@
     QT_TRANSLATE_NOOP("IoMessages", "“%1” is not an Airtable download and was skipped."),
     //: rust/crates/brulion-io/src/import_csv.rs:425
     QT_TRANSLATE_NOOP("IoMessages", "No Airtable table with records was found."),
+    //: rust/crates/brulion-io/src/import_evernote.rs:403
+    QT_TRANSLATE_NOOP("IoMessages", "Untitled"),
+    //: rust/crates/brulion-io/src/import_evernote.rs:473
+    QT_TRANSLATE_NOOP("IoMessages", "Some attachments referenced by notes are missing in the export."),
+    //: rust/crates/brulion-io/src/import_evernote.rs:508
+    QT_TRANSLATE_NOOP("IoMessages", "Encrypted parts of notes cannot be imported and were left out."),
     //: rust/crates/brulion-io/src/import_html.rs:285
     QT_TRANSLATE_NOOP("IoMessages", "Some images referenced by the HTML files are missing and were left out."),
     //: rust/crates/brulion-io/src/import_ics.rs:155
@@ -42,19 +48,41 @@
     QT_TRANSLATE_NOOP("IoMessages", "Some recurrence rules are not supported; only the first occurrence was imported."),
     //: rust/crates/brulion-io/src/import_ics.rs:340
     QT_TRANSLATE_NOOP("IoMessages", "(no title)"),
+    //: rust/crates/brulion-io/src/import_keep.rs:166
+    QT_TRANSLATE_NOOP("IoMessages", "“%1” is not valid JSON and was skipped."),
     //: rust/crates/brulion-io/src/import_logseq.rs:199
     QT_TRANSLATE_NOOP("IoMessages", "Org-mode pages are not converted; they were imported as attachments."),
-    //: rust/crates/brulion-io/src/import_todoist.rs:940
+    //: rust/crates/brulion-io/src/import_mstodo.rs:443
+    QT_TRANSLATE_NOOP("IoMessages", "“%1” is not a Microsoft To Do export and was skipped."),
+    //: rust/crates/brulion-io/src/import_mstodo.rs:466
+    QT_TRANSLATE_NOOP("IoMessages", "The download is incomplete: Microsoft To Do has more tasks than Brulion downloaded."),
+    //: rust/crates/brulion-io/src/import_mstodo.rs:472
+    QT_TRANSLATE_NOOP("IoMessages", "The export is incomplete: Microsoft To Do sent more tasks than the file holds. Use “Sign in to Microsoft”, or export each list separately."),
+    //: rust/crates/brulion-io/src/import_mstodo.rs:478
+    QT_TRANSLATE_NOOP("IoMessages", "The file holds only the first tasks of the list: Microsoft Graph sends long lists in parts. Use “Sign in to Microsoft” to import all of them."),
+    //: rust/crates/brulion-io/src/import_mstodo.rs:484
+    QT_TRANSLATE_NOOP("IoMessages", "Some tasks have attachments that are not in this file; sign in to Microsoft to import them."),
+    //: rust/crates/brulion-io/src/import_mstodo.rs:490
+    QT_TRANSLATE_NOOP("IoMessages", "Attachments larger than 25 MB were left out."),
+    //: rust/crates/brulion-io/src/import_mstodo.rs:496
+    QT_TRANSLATE_NOOP("IoMessages", "Some attachments could not be read and were left out."),
+    //: rust/crates/brulion-io/src/import_mstodo.rs:502
+    QT_TRANSLATE_NOOP("IoMessages", "Some dates could not be read and were left out."),
+    //: rust/crates/brulion-io/src/import_simplenote.rs:83
+    QT_TRANSLATE_NOOP("IoMessages", "“%1” is not a Simplenote export and was skipped."),
+    //: rust/crates/brulion-io/src/import_simplenote.rs:97
+    QT_TRANSLATE_NOOP("IoMessages", "No Simplenote notes (notes.json) were found."),
+    //: rust/crates/brulion-io/src/import_todoist.rs:943
     QT_TRANSLATE_NOOP("IoMessages", "“%1” is not a Todoist template and was skipped."),
-    //: rust/crates/brulion-io/src/import_todoist.rs:953
+    //: rust/crates/brulion-io/src/import_todoist.rs:956
     QT_TRANSLATE_NOOP("IoMessages", "“%1” is not a Todoist export and was skipped."),
-    //: rust/crates/brulion-io/src/import_todoist.rs:977
+    //: rust/crates/brulion-io/src/import_todoist.rs:980
     QT_TRANSLATE_NOOP("IoMessages", "Relative dates (“tomorrow”, “every monday”) could not be resolved."),
-    //: rust/crates/brulion-io/src/import_todoist.rs:984
-    QT_TRANSLATE_NOOP("IoMessages", "Task durations are not imported."),
     //: rust/crates/brulion-io/src/import_todoist.rs:987
+    QT_TRANSLATE_NOOP("IoMessages", "Task durations are not imported."),
+    //: rust/crates/brulion-io/src/import_todoist.rs:990
     QT_TRANSLATE_NOOP("IoMessages", "Assignments to people are not imported."),
-    //: rust/crates/brulion-io/src/import_todoist.rs:1001
+    //: rust/crates/brulion-io/src/import_todoist.rs:1004
     QT_TRANSLATE_NOOP("IoMessages", "No Todoist project was found."),
     //: rust/crates/brulion-io/src/importer.rs:310
     QT_TRANSLATE_NOOP("IoMessages", "“%1” appears twice in the input; the first copy was used."),

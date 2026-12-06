@@ -12,7 +12,7 @@ use brulion_tr::tr;
 use brulion_util::paths;
 use jiff::civil::Time;
 use jiff::tz::TimeZone;
-use jiff::{SignedDuration, Zoned};
+use jiff::{SignedDuration, ZonedDateTime};
 
 use crate::files::InputFile;
 use crate::htmlmarkdown::escape_markdown_text;
@@ -48,9 +48,9 @@ fn shifted(base: &DateSpec, d: &Duration, zone: &TimeZone) -> DateSpec {
         return DateSpec::new(day, None);
     }
     let time = base.time.unwrap_or(Time::midnight());
-    let moved: Option<Zoned> = day
+    let moved: Option<ZonedDateTime> = day
         .to_datetime(time)
-        .to_zoned(zone.clone())
+        .to_zoned_datetime(zone.clone())
         .ok()
         .and_then(|z| z.checked_add(SignedDuration::from_secs(d.seconds)).ok());
     match moved {
