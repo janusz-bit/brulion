@@ -392,7 +392,7 @@ Ported before the bridge (2026-12-06), the C++ still the source of truth: `rust/
 project's files (`src/app/codefiles`), the changes panel's rows and rules (`src/app/gitpanel`) and
 about half of `gitcli::Client` are ported; `CodeGit`'s asynchronous half (its refresh, its queue of
 actions, the watcher, the pull-request question, checkpoints) and the rest of the client (the
-checkpoints and `restore`, `file_texts`, `discard`, `resolve` and the hunks, merges, stashes, clone) are **not yet**. The client is `src/core/gitcli`'s unported half: `brulion-gitcli` still has
+checkpoints and `restore`, `discard`, `resolve` and the hunks, merges, stashes, clone) are **not yet**. The client is `src/core/gitcli`'s unported half: `brulion-gitcli` still has
 the parsers only (its crate row above) and the ported calls live here until that half moves, in
 `gitclient`, over the same runner.
 
@@ -418,8 +418,8 @@ the parsers only (its crate row above) and the ported calls live here until that
     tracked files), `branches`, `worktrees`, `commit_all`, `push`, `pull`, `fetch`, `create_branch`,
     `checkout`, `add_worktree`, `remove_worktree`, `create_pull_request`, `log`, `merge_base`,
     `default_branch`, `remotes`, `pull_request_target`, `pull_request_for`, `init_repository`,
-    `publish`, and (`gitfiles`) `stage`, `unstage`, `conflict_markers`, `commit` (all, staged, or chosen
-    files, on a new branch) — each as the C++ runs it (the commands, the environment, the messages in
+    `publish`, and (`gitfiles`) `file_texts`, `stage`, `unstage`, `conflict_markers`, `commit` (all,
+    staged, or chosen files, on a new branch) — each as the C++ runs it (the commands, the environment, the messages in
     the `GitMessages` context), over `brulion-gitcli`'s parsers.
   * `brulion-codefiles` gained `language_for_fence` (the C++ had it, the crate did not).
 * **What stays C++ until Phase 9.** `CodeGit` (a `QObject` over `gitcli::Client`: until the rest of
