@@ -5,7 +5,7 @@
 //! hostile lines, two years of workouts.
 
 // The rows of the tables are `Vec`s: their element types come from the annotation.
-#![allow(clippy::useless_vec)]
+#![allow(clippy::useless_vec, clippy::type_complexity)]
 
 mod common;
 

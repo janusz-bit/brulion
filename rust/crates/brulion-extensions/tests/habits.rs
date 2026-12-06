@@ -19,7 +19,7 @@
 //! * a notebook of 2000 daily notes × 8 habits drawn within the time limit.
 
 // The rows of the tables are `Vec`s: their element types come from the annotation.
-#![allow(clippy::useless_vec)]
+#![allow(clippy::useless_vec, clippy::type_complexity)]
 
 mod common;
 

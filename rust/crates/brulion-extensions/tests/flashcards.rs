@@ -19,7 +19,7 @@
 //! * 5000 cards counted and drawn within the time limit, and again after another note changed.
 
 // The rows of the tables are `Vec`s: their element types come from the annotation.
-#![allow(clippy::useless_vec)]
+#![allow(clippy::useless_vec, clippy::type_complexity)]
 
 mod common;
 
@@ -164,9 +164,7 @@ impl Cards {
         args.entry("fuzz".into()).or_insert(Variant::Bool(false));
         args.entry("start".into())
             .or_insert(vtext("2022-11-29 12:30"));
-        self.command("schedule", args.as_str())
-            .get("steps")
-            .to_list()
+        self.command("schedule", &args).get("steps").to_list()
     }
 
     fn steps0(&self, grades: &[i64]) -> Vec<Variant> {
@@ -825,7 +823,7 @@ fn end_marker_state() {
     assert_eq!(list.len(), 2);
     args.insert("id".into(), list[0].get("id"));
     args.insert("grade".into(), vtext("good"));
-    let r = c.command("grade", args.as_str());
+    let r = c.command("grade", &args);
     assert!(t(&r, "error").is_empty(), "{}", t(&r, "message"));
     let text = c.on_disk("Nauka.md");
     let lines: Vec<&str> = text.split('\n').collect();
@@ -898,7 +896,7 @@ fn folders_as_decks() {
     assert_eq!(with_deck("tag:Żywność"), 1);
     // The decks by tag are the folders, shown without a "#".
     assert_eq!(
-        deck_titles(&c.render("decks", on.as_str())),
+        deck_titles(&c.render("decks", &on)),
         vec![
             "Ucz się wszystkich|",
             "#fiszki|tag:fiszki",
@@ -1219,15 +1217,15 @@ fn clozes_as_inputs() {
         ("fuzz", Variant::Bool(false)),
         ("clozesAsInputs", Variant::Bool(true)),
     ]);
-    let mut view = c.render("review", inputs.as_str());
+    let mut view = c.render("review", &inputs);
     let cloze = nodes(&view).iter().any(|n| t(n, "text").contains("[…]"));
     let field = first_of_type(&view, "input", "");
     if cloze {
         assert_eq!(t(&field, "action"), "typed");
         let mut args = field.get("args").to_map();
         args.insert("value".into(), vtext("rysy"));
-        assert!(c.act("typed", args.as_str()).ok());
-        view = c.render("review", inputs.as_str());
+        assert!(c.act("typed", &args).ok());
+        view = c.render("review", &inputs);
         let right = nodes(&view)
             .iter()
             .any(|n| t(n, "text").contains("rysy") && t(n, "tone") == "success");
@@ -1238,7 +1236,7 @@ fn clozes_as_inputs() {
     // The basic card alone: no field.
     let c = open(&[("Nauka.md", "---\ntags: [fiszki]\n---\nStolica Peru::Lima\n")]);
     assert!(is_empty(&first_of_type(
-        &c.render("review", inputs.as_str()),
+        &c.render("review", &inputs),
         "input",
         ""
     )));
@@ -1248,7 +1246,7 @@ fn clozes_as_inputs() {
         "---\ntags: [fiszki]\n---\nNajwyższe są ==Rysy== w Tatrach.\n",
     )]);
     assert!(!is_empty(&first_of_type(
-        &c.render("review", inputs.as_str()),
+        &c.render("review", &inputs),
         "input",
         ""
     )));
@@ -1271,14 +1269,14 @@ fn typing_the_answer() {
         ("fuzz", Variant::Bool(false)),
         ("typeAnswer", Variant::Bool(true)),
     ]);
-    let mut view = c.render("review", typing.as_str());
+    let mut view = c.render("review", &typing);
     let field = first_of_type(&view, "input", "");
     assert_eq!(t(&field, "action"), "typed");
     assert!(!is_empty(&first_of_type(&view, "button", "reveal"))); // (the answer can still be shown)
     let mut args = field.get("args").to_map();
     args.insert("value".into(), vtext("  LIMA "));
-    assert!(c.act("typed", args.as_str()).ok());
-    view = c.render("review", typing.as_str());
+    assert!(c.act("typed", &args).ok());
+    view = c.render("review", &typing);
     let said = nodes(&view)
         .into_iter()
         .filter(|n| t(n, "type") == "text" && t(n, "text").contains("LIMA"))
@@ -1289,11 +1287,11 @@ fn typing_the_answer() {
     assert_eq!(grades.len(), 4);
     assert!(c.act("grade", &grades[2].get("args").to_map()).ok());
     // The next card: a wrong answer, then without the setting no field at all.
-    view = c.render("review", typing.as_str());
+    view = c.render("review", &typing);
     args = first_of_type(&view, "input", "").get("args").to_map();
     args.insert("value".into(), vtext("Valparaíso"));
-    assert!(c.act("typed", args.as_str()).ok());
-    view = c.render("review", typing.as_str());
+    assert!(c.act("typed", &args).ok());
+    view = c.render("review", &typing);
     let wrong = nodes(&view).iter().any(|n| {
         t(n, "type") == "text" && t(n, "text").contains("Valparaíso") && t(n, "tone") == "danger"
     });
@@ -1320,7 +1318,7 @@ fn review_session() {
     let note = "---\ntags: [fiszki]\n---\nStolica Peru::Lima\nStolica Chile::Santiago\n";
     let c = open(&[("Nauka.md", note)]);
     let no_fuzz = params([("fuzz", Variant::Bool(false))]);
-    let mut view = c.render("review", no_fuzz.as_str());
+    let mut view = c.render("review", &no_fuzz);
     let reveal = first_of_type(&view, "button", "reveal");
     assert_eq!(t(&reveal, "key"), "space");
     assert_eq!(
@@ -1328,7 +1326,7 @@ fn review_session() {
         "Stolica Peru"
     );
     assert!(c.act("reveal", &reveal.get("args").to_map()).ok());
-    view = c.render("review", no_fuzz.as_str());
+    view = c.render("review", &no_fuzz);
     let grades = grade_nodes(&view);
     assert_eq!(grades.len(), 4);
     assert_eq!(t(&grades[0], "hint"), "1 min");
@@ -1369,7 +1367,7 @@ fn review_session() {
     let stale = first_of_type(&view, "button", "grade").get("args").to_map();
     let changed = format!("{note}nowa::linia\n").replace("Lima", "Lima!");
     c.write("Nauka.md", changed.as_str());
-    let r = c.act("grade", stale.as_str());
+    let r = c.act("grade", &stale);
     assert!(r.ok());
     assert_eq!(t(&r.value, "tone"), "warning");
     assert!(!c.on_disk("Nauka.md").contains("<!--SR:"));
@@ -1860,7 +1858,7 @@ fn note_schedule() {
                 ),
             );
         }
-        let out = c.command("schedule-note", args.as_str());
+        let out = c.command("schedule-note", &args);
         assert!(
             t(&out, "error").is_empty(),
             "{}: {}",
@@ -2088,7 +2086,7 @@ fn ignored_tags_and_folders() {
         vec!["basic 1/1 K → L", "basic 1/1 A → B"]
     );
     let notes: Vec<String> = c
-        .command("notes", ignoring.as_str())
+        .command("notes", &ignoring)
         .get("notes")
         .to_list()
         .iter()
@@ -2188,7 +2186,7 @@ fn note_queue() {
     // A tag of one's own (the setting): only those notes.
     let c = open(&[("X.md", "#powtórka\n"), ("Y.md", "#review\n")]);
     let total = |args: VariantMap| {
-        c.command("notes", args.as_str())
+        c.command("notes", &args)
             .get("counts")
             .get("total")
             .to_i64()
@@ -2251,9 +2249,9 @@ fn random_note() {
         let now = shown(&random);
         assert_eq!(shown(&random), now); // (drawn again: the same)
         seen.push(now);
-        let view = c.render("notes", random.as_str());
+        let view = c.render("notes", &random);
         let args = first_of_type(&view, "button", "skip").get("args").to_map();
-        assert!(c.act2("skip", args.as_str()).ok());
+        assert!(c.act2("skip", &args).ok());
     }
     // The due ones first, in some order not by path; the new one last.
     assert_eq!(seen.last().unwrap(), "#review\n\nNowa notatka");
@@ -2357,7 +2355,7 @@ fn note_session() {
     let stale = grade_nodes(&view)[0].get("args").to_map();
     let edited = first.replace("sr-ease: 260", "sr-ease: 300");
     c.write("Notatka.md", edited.as_str());
-    let r = c.act2("grade", stale.as_str());
+    let r = c.act2("grade", &stale);
     assert!(r.ok());
     assert_eq!(t(&r.value, "tone"), "warning");
     assert_eq!(c.on_disk("Notatka.md"), edited);

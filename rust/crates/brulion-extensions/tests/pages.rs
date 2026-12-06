@@ -3,6 +3,8 @@
 //! either language, the hash an approval covers, the new-extension page. (What needs the built-in
 //! extensions — the built-in sources as pages, the assistant's chat turn — comes with `builtin`.)
 
+#![allow(clippy::type_complexity)]
+
 mod common;
 
 use brulion_dates::TimeZone;

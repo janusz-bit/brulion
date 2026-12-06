@@ -2254,6 +2254,7 @@ fn hostile_items() {
 // ---- a dry run (brulion-cli extension run / check) -------------------------------------------------------
 
 /// A vault in memory with a dry-run host over it.
+#[allow(clippy::type_complexity)]
 fn dry_run_host(
     config: Option<&str>,
 ) -> (
