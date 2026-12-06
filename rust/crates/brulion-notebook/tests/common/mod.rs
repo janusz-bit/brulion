@@ -90,3 +90,68 @@ impl Fixture {
         self.fs.metadata(&self.abs(rel)).is_some()
     }
 }
+
+/// Threads started by the tests' pools, joined at the end.
+#[derive(Debug, Default)]
+pub struct Threads {
+    handles: std::sync::Mutex<Vec<std::thread::JoinHandle<()>>>,
+}
+
+impl Threads {
+    pub fn new() -> Arc<Self> {
+        Arc::new(Self::default())
+    }
+
+    /// A pool of `threads` workers on plain `std::thread`s.
+    pub fn pool(self: &Arc<Self>, threads: usize) -> brulion_notebook::pool::WorkerPool {
+        let me = self.clone();
+        brulion_notebook::pool::WorkerPool::new(threads, move |job| {
+            let handle = std::thread::spawn(job);
+            me.handles.lock().expect("lock").push(handle);
+        })
+    }
+
+    pub fn join(&self) {
+        let handles: Vec<_> = std::mem::take(&mut *self.handles.lock().expect("lock"));
+        for handle in handles {
+            handle.join().expect("a worker");
+        }
+    }
+}
+
+impl Drop for Threads {
+    fn drop(&mut self) {
+        self.join();
+    }
+}
+
+/// A vault and an index that follows its changes (what the app's Workspace and `Notebook` do).
+pub struct Env {
+    pub fixture: Fixture,
+    pub index: brulion_index::VaultIndex,
+}
+
+impl Env {
+    pub fn open(files: &[(&str, &str)]) -> Self {
+        let bytes: Vec<(&str, &[u8])> = files.iter().map(|(p, c)| (*p, c.as_bytes())).collect();
+        Self::open_bytes(&bytes)
+    }
+
+    pub fn open_bytes(files: &[(&str, &[u8])]) -> Self {
+        let mut fixture = Fixture::open_bytes(files);
+        let index = brulion_notebook::pages::build_index(&mut fixture.vault);
+        // (The events of opening are the index's already.)
+        fixture.vault.take_events();
+        Env { fixture, index }
+    }
+
+    /// Delivers the vault's events since the last call to the index.
+    pub fn pump(&mut self) {
+        let events = self.fixture.vault.take_events();
+        brulion_notebook::follow_events(&mut self.fixture.vault, &mut self.index, events);
+    }
+
+    pub fn vault(&mut self) -> &mut brulion_vault::Vault {
+        &mut self.fixture.vault
+    }
+}
