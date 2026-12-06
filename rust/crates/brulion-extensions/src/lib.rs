@@ -33,6 +33,13 @@
 //!   it names the script's line as `luaL_where(L, 1)` does and a script's `pcall` gets a text.
 //! * `Result` is [`CallResult`]; a host's write returns `Result<_, String>` (the C++ returns the
 //!   error text, "" = done, and fills an out-parameter).
+//! * [`notebookhost::NotebookHost`] holds the vault and the index as `Rc<RefCell<…>>` (shared with
+//!   the app or the test, borrowed only inside a call); its callbacks (`on_log`, `on_app` …) are
+//!   `Box<dyn FnMut>` fields; the local time is jiff's system zone (`Options::now` replaces it).
+//! * `brulion.checkExtension` reports `types` through [`typecheck::TypeChecker`] (none by default:
+//!   `typesChecked` false); [`Engine::app_revision`] goes on over a restart of the engine.
+//! * [`appapi`]: a contribution's `id` has no trailing newline (the C++'s `$` accepted one) and a
+//!   colour's digits are ASCII — pinned by `appapi`'s unit tests.
 
 #![forbid(unsafe_code)]
 

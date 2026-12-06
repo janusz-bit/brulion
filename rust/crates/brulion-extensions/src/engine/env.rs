@@ -40,6 +40,13 @@ pub(crate) fn create(host: Rc<RefCell<dyn Host>>, limits: Limits) -> Result<Rc<S
         | StdLib::DEBUG;
     let lua = Lua::new_with(libs, LuaOptions::default())
         .map_err(|e| fail("could not create the Luau VM", e))?;
+    // Luau 0.748 resolves the imports of a chunk (a global read like `_G` or `pcall`, compiled
+    // as GETIMPORT) against the globals of the thread that loads it, never against the chunk's
+    // own environment, and compiles a call of the global `pcall` / `xpcall` as FASTPCALL, which
+    // runs the builtin and ignores the global. An extension's `_G` is its own environment and
+    // `pcall` is the wrapper that notices a memory error, so those three are looked up at run
+    // time, in the environment (the patched 0.743 of the C++ resolved imports in it).
+    lua.set_compiler(mlua::Compiler::new().set_mutable_globals(["_G", "pcall", "xpcall"]));
     let timing = Rc::new(Timing::new());
     lua.set_interrupt(interrupt_handler(timing.clone()));
 
