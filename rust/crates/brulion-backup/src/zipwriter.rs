@@ -102,7 +102,7 @@ fn dos_time(zone: &TimeZone, mtime_ms: i64) -> (u16, u16) {
     let earliest = midnight_secs(zone, 1980, 1, 2, 315_619_200);
     let latest = midnight_secs(zone, 2107, 12, 30, 4_354_646_400);
     let secs = (mtime_ms / 1000).clamp(earliest, latest);
-    let local = jiff::Timestamp::from_second(secs)
+    let local = jiff::Timestamp::from_millisecond(secs * 1000)
         .map(|ts| zone.to_datetime(ts))
         .unwrap_or_else(|_| jiff::civil::date(1980, 1, 2).at(0, 0, 0, 0));
     let time = (u16::try_from(local.hour()).unwrap_or(0) << 11)

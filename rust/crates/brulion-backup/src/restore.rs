@@ -896,6 +896,15 @@ impl RestoreApplier {
             if step == Step::More {
                 return true;
             }
+            if step == Step::Failed && self.cancel.load(Ordering::SeqCst) {
+                // Cancelled: the staging file goes, the file stays as it was, and nothing is
+                // counted as failed (the next turn of `step` ends the run).
+                if let Some(cancelled) = self.staging.take() {
+                    drop(cancelled.writer);
+                    vault.fs().remove_file(&cancelled.path);
+                }
+                return false;
+            }
             let mut done = step == Step::Done;
             if done {
                 done = staging.writer.flush().is_ok() && staging.writer.sync().is_ok();
