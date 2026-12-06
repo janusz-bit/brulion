@@ -24,8 +24,10 @@
 //! state the host drives ([`RemoteStream::run_timers`], [`RemoteStream::next_timer_ms`]), time comes
 //! from the host's [`Clock`] and HTTP from [`Http`]; callbacks are posted by the host.
 
+use std::cell::{RefCell, RefMut};
 use std::collections::VecDeque;
-use std::sync::{Arc, Mutex, MutexGuard, Weak};
+use std::rc::{Rc, Weak};
+use std::sync::Arc;
 
 use brulion_host::{Clock, Header, Http, HttpCallback, HttpError, HttpRequest, HttpResult};
 use brulion_qt::from_utf8;
@@ -37,8 +39,9 @@ use crate::codehost::read_checkpoint;
 use crate::json::{array, compact, obj, object, string, strings};
 use crate::text::trimmed;
 
-/// What the host lent for HTTP (callbacks run on its thread: `Send`).
-pub type HttpHandle = Arc<dyn Http + Send + Sync>;
+/// What the host lent for HTTP (its callbacks run on the host's main thread, where the streams
+/// live: not `Send`).
+pub type HttpHandle = Rc<dyn Http>;
 /// What the host lent for time.
 pub type ClockHandle = Arc<dyn Clock + Send + Sync>;
 
@@ -354,7 +357,7 @@ pub struct RemotePairing {
 }
 
 /// What a finished request tells its owner (the C++'s `std::function` callbacks).
-pub type Done<T> = Box<dyn FnOnce(T, RemoteError) + Send>;
+pub type Done<T> = Box<dyn FnOnce(T, RemoteError)>;
 
 /// POST pair: `code` ([`normalize_pairing_code`]) for a token; `device` the name the host lists it
 /// by.
@@ -686,12 +689,12 @@ struct StreamCore {
     base: Url,
     token: String,
     agent: String,
-    state: Mutex<StreamState>,
+    state: RefCell<StreamState>,
 }
 
 impl StreamCore {
-    fn lock(&self) -> MutexGuard<'_, StreamState> {
-        self.state.lock().unwrap_or_else(|e| e.into_inner())
+    fn state_mut(&self) -> RefMut<'_, StreamState> {
+        self.state.borrow_mut()
     }
 
     fn request(&self, method: &str, endpoint: &str, body: Option<&Object>) -> HttpRequest {
@@ -704,11 +707,11 @@ impl StreamCore {
 
     /// Sends a request; its answer goes to `then` while the stream lives.
     fn send(
-        self: &Arc<Self>,
+        self: &Rc<Self>,
         request: HttpRequest,
-        then: impl FnOnce(&Arc<StreamCore>, HttpResult) + Send + 'static,
+        then: impl FnOnce(&Rc<StreamCore>, HttpResult) + 'static,
     ) {
-        let weak: Weak<StreamCore> = Arc::downgrade(self);
+        let weak: Weak<StreamCore> = Rc::downgrade(self);
         self.http.send(
             request,
             Box::new(move |result| {
@@ -776,9 +779,9 @@ fn failed_try(core: &StreamCore, st: &mut StreamState, error: &RemoteError, agai
     true
 }
 
-fn open(core: &Arc<StreamCore>) {
+fn open(core: &Rc<StreamCore>) {
     let request = {
-        let mut st = core.lock();
+        let mut st = core.state_mut();
         st.opening = true;
         let mut body = obj([("agent", core.agent.as_str().into())]);
         if !st.features.is_empty() {
@@ -789,7 +792,7 @@ fn open(core: &Arc<StreamCore>) {
     core.send(request, |core, result| {
         let mut o = Object::new();
         let e = remote_error_of(&result, Some(&mut o));
-        let mut st = core.lock();
+        let mut st = core.state_mut();
         if st.ended {
             return;
         }
@@ -829,9 +832,9 @@ fn open(core: &Arc<StreamCore>) {
     });
 }
 
-fn flush(core: &Arc<StreamCore>) {
+fn flush(core: &Rc<StreamCore>) {
     let request = {
-        let mut st = core.lock();
+        let mut st = core.state_mut();
         if st.ended || st.sending || st.queue.is_empty() || st.id.is_empty() {
             return;
         }
@@ -862,7 +865,7 @@ fn flush(core: &Arc<StreamCore>) {
         let mut o = Object::new();
         let e = remote_error_of(&result, Some(&mut o));
         {
-            let mut st = core.lock();
+            let mut st = core.state_mut();
             if st.ended {
                 return;
             }
@@ -885,9 +888,9 @@ fn flush(core: &Arc<StreamCore>) {
     });
 }
 
-fn poll(core: &Arc<StreamCore>) {
+fn poll(core: &Rc<StreamCore>) {
     let request = {
-        let mut st = core.lock();
+        let mut st = core.state_mut();
         if st.ended || st.polling || st.id.is_empty() {
             return;
         }
@@ -904,7 +907,7 @@ fn poll(core: &Arc<StreamCore>) {
         let mut o = Object::new();
         let e = remote_error_of(&result, Some(&mut o));
         {
-            let mut st = core.lock();
+            let mut st = core.state_mut();
             if st.ended {
                 return;
             }
@@ -944,12 +947,12 @@ fn poll(core: &Arc<StreamCore>) {
 
 /// One agent's process on the host and the protocol's lines to and from it.
 pub struct RemoteStream {
-    core: Arc<StreamCore>,
+    core: Rc<StreamCore>,
 }
 
 impl std::fmt::Debug for RemoteStream {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        let st = self.core.lock();
+        let st = self.core.state_mut();
         f.debug_struct("RemoteStream")
             .field("id", &st.id)
             .field("ended", &st.ended)
@@ -961,13 +964,13 @@ impl RemoteStream {
     /// A stream of `agent` on the host at `base` (a device's address too), the device's `token`.
     pub fn new(http: HttpHandle, clock: ClockHandle, base: &Url, token: &str, agent: &str) -> Self {
         Self {
-            core: Arc::new(StreamCore {
+            core: Rc::new(StreamCore {
                 http,
                 clock,
                 base: base.clone(),
                 token: token.to_owned(),
                 agent: agent.to_owned(),
-                state: Mutex::new(StreamState {
+                state: RefCell::new(StreamState {
                     id: String::new(),
                     root: String::new(),
                     features: Vec::new(),
@@ -995,19 +998,19 @@ impl RemoteStream {
     /// What the device does besides the protocol, named in the stream's request (before
     /// [`Self::start`]: "app" when the app answers the calls of the agent's tools).
     pub fn set_features(&self, features: &[String]) {
-        self.core.lock().features = features.to_vec();
+        self.core.state_mut().features = features.to_vec();
     }
 
     /// Of those, what the host takes for this stream (its answer; none before `Started`, and none
     /// from an older host).
     pub fn host_features(&self) -> Vec<String> {
-        self.core.lock().host_features.clone()
+        self.core.state_mut().host_features.clone()
     }
 
     /// Starts the agent on the host (POST streams), then receives from it.
     pub fn start(&self) {
         {
-            let st = self.core.lock();
+            let st = self.core.state_mut();
             if st.ended || st.opening || !st.id.is_empty() {
                 return;
             }
@@ -1019,7 +1022,7 @@ impl RemoteStream {
     /// batches (the lines written before the host runs the timers go together), again after a
     /// failure — once each.
     pub fn write(&self, line: &[u8]) {
-        let mut st = self.core.lock();
+        let mut st = self.core.state_mut();
         if st.ended {
             return;
         }
@@ -1043,7 +1046,7 @@ impl RemoteStream {
     /// Ends the stream (DELETE: the agent's process ends on the host); nothing more is heard.
     pub fn stop(&self) {
         let request = {
-            let mut st = self.core.lock();
+            let mut st = self.core.state_mut();
             if st.ended {
                 return;
             }
@@ -1064,7 +1067,7 @@ impl RemoteStream {
         let now = self.core.now() as u64;
         loop {
             let due = {
-                let mut st = self.core.lock();
+                let mut st = self.core.state_mut();
                 // (The earliest first, those due together in the order they were set.)
                 let Some(first) = st
                     .timers
@@ -1080,17 +1083,17 @@ impl RemoteStream {
             };
             match due {
                 Timer::Flush => {
-                    self.core.lock().flush_due = false;
+                    self.core.state_mut().flush_due = false;
                     flush(&self.core);
                 }
                 Timer::Open => {
-                    if !self.core.lock().ended {
+                    if !self.core.state_mut().ended {
                         open(&self.core);
                     }
                 }
                 Timer::Send => {
                     {
-                        let mut st = self.core.lock();
+                        let mut st = self.core.state_mut();
                         if st.ended {
                             continue;
                         }
@@ -1100,7 +1103,7 @@ impl RemoteStream {
                 }
                 Timer::Poll => {
                     {
-                        let mut st = self.core.lock();
+                        let mut st = self.core.state_mut();
                         if st.ended {
                             continue;
                         }
@@ -1114,47 +1117,52 @@ impl RemoteStream {
 
     /// The time (the clock's monotonic milliseconds) the next timer is due, if one waits.
     pub fn next_timer_ms(&self) -> Option<u64> {
-        self.core.lock().timers.iter().map(|(due, _)| *due).min()
+        self.core
+            .state_mut()
+            .timers
+            .iter()
+            .map(|(due, _)| *due)
+            .min()
     }
 
     /// What the stream's signals said since the last call.
     pub fn take_events(&self) -> Vec<StreamEvent> {
-        std::mem::take(&mut self.core.lock().events)
+        std::mem::take(&mut self.core.state_mut().events)
     }
 
     pub fn is_started(&self) -> bool {
-        !self.core.lock().id.is_empty()
+        !self.core.state_mut().id.is_empty()
     }
 
     pub fn is_ended(&self) -> bool {
-        self.core.lock().ended
+        self.core.state_mut().ended
     }
 
     pub fn id(&self) -> String {
-        self.core.lock().id.clone()
+        self.core.state_mut().id.clone()
     }
 
     /// The host's notebook folder ("" before `Started`).
     pub fn root(&self) -> String {
-        self.core.lock().root.clone()
+        self.core.state_mut().root.clone()
     }
 
     /// How long the host may stay unreachable before the stream ends (default 15 minutes).
     pub fn set_unreachable_ms(&self, ms: i64) {
-        self.core.lock().unreachable_ms = ms;
+        self.core.state_mut().unreachable_ms = ms;
     }
 
     pub fn unreachable_ms(&self) -> i64 {
-        self.core.lock().unreachable_ms
+        self.core.state_mut().unreachable_ms
     }
 
     /// The waits between tries after a failure (default 1, 2, 5, 10, 30 s; the last one repeats).
     pub fn set_retry_delays(&self, ms: &[i32]) {
-        self.core.lock().retry_delays = ms.to_vec();
+        self.core.state_mut().retry_delays = ms.to_vec();
     }
 
     /// How long a receive waits on the host (seconds, default [`REMOTE_WAIT_SECONDS`]).
     pub fn set_wait_seconds(&self, seconds: i32) {
-        self.core.lock().wait_seconds = seconds;
+        self.core.state_mut().wait_seconds = seconds;
     }
 }

@@ -16,8 +16,9 @@
 //! come out of [`RemoteTerminal::take_events`], its retry timers are state the host drives
 //! ([`RemoteTerminal::run_timers`]), time comes from the host's `Clock`.
 
+use std::cell::{RefCell, RefMut};
 use std::collections::VecDeque;
-use std::sync::{Arc, Mutex, MutexGuard, Weak};
+use std::rc::{Rc, Weak};
 
 use brulion_host::{HttpRequest, HttpResult};
 use brulion_qt::base64;
@@ -260,12 +261,12 @@ struct TermCore {
     clock: ClockHandle,
     base: Url,
     token: String,
-    state: Mutex<TermState>,
+    state: RefCell<TermState>,
 }
 
 impl TermCore {
-    fn lock(&self) -> MutexGuard<'_, TermState> {
-        self.state.lock().unwrap_or_else(|e| e.into_inner())
+    fn state_mut(&self) -> RefMut<'_, TermState> {
+        self.state.borrow_mut()
     }
 
     fn request(&self, method: &str, endpoint: &str, body: Option<&Object>) -> HttpRequest {
@@ -273,11 +274,11 @@ impl TermCore {
     }
 
     fn send(
-        self: &Arc<Self>,
+        self: &Rc<Self>,
         request: HttpRequest,
-        then: impl FnOnce(&Arc<TermCore>, HttpResult) + Send + 'static,
+        then: impl FnOnce(&Rc<TermCore>, HttpResult) + 'static,
     ) {
-        let weak: Weak<TermCore> = Arc::downgrade(self);
+        let weak: Weak<TermCore> = Rc::downgrade(self);
         self.http.send(
             request,
             Box::new(move |result| {
@@ -290,10 +291,10 @@ impl TermCore {
 
     /// A POST of `endpoint`; `done` with the host's error (none: fine).
     fn post(
-        self: &Arc<Self>,
+        self: &Rc<Self>,
         endpoint: &str,
         body: &Object,
-        done: impl FnOnce(&Arc<TermCore>, RemoteError) + Send + 'static,
+        done: impl FnOnce(&Rc<TermCore>, RemoteError) + 'static,
     ) {
         let request = self.request("POST", endpoint, Some(body));
         // (Stopped meanwhile: what `done` starts asks `over` itself.)
@@ -340,9 +341,9 @@ fn retry(core: &TermCore, st: &mut TermState, error: &RemoteError, again: Again)
     st.timers.push((now as u64 + delay, again));
 }
 
-fn flush(core: &Arc<TermCore>) {
+fn flush(core: &Rc<TermCore>) {
     let (endpoint, body) = {
-        let mut st = core.lock();
+        let mut st = core.state_mut();
         if st.over || st.id.is_empty() || st.sending {
             return;
         }
@@ -355,7 +356,7 @@ fn flush(core: &Arc<TermCore>) {
     };
     core.post(&endpoint, &body, |core, e| {
         {
-            let mut st = core.lock();
+            let mut st = core.state_mut();
             st.sending = false;
             if e.status == 409 {
                 // (the program ended: the output's poll tells)
@@ -372,9 +373,9 @@ fn flush(core: &Arc<TermCore>) {
     });
 }
 
-fn send_size(core: &Arc<TermCore>) {
+fn send_size(core: &Rc<TermCore>) {
     let (endpoint, body, size) = {
-        let mut st = core.lock();
+        let mut st = core.state_mut();
         let Some(size) = st.size else { return };
         if st.over || st.id.is_empty() || st.sizing {
             return;
@@ -384,7 +385,7 @@ fn send_size(core: &Arc<TermCore>) {
     };
     core.post(&endpoint, &body, move |core, e| {
         let again = {
-            let mut st = core.lock();
+            let mut st = core.state_mut();
             st.sizing = false;
             if e.failed() {
                 retry(core, &mut st, &e, Again::SendSize);
@@ -400,9 +401,9 @@ fn send_size(core: &Arc<TermCore>) {
 }
 
 // (Asked only while it runs: after the start, an answer, a wait after a failure.)
-fn poll(core: &Arc<TermCore>) {
+fn poll(core: &Rc<TermCore>) {
     let request = {
-        let st = core.lock();
+        let st = core.state_mut();
         let endpoint = format!(
             "terminals/{}/output?from={}&wait={}",
             st.id, st.next, st.wait_seconds
@@ -415,7 +416,7 @@ fn poll(core: &Arc<TermCore>) {
         let mut o = Object::new();
         let e = remote_error_of(&result, Some(&mut o));
         {
-            let mut st = core.lock();
+            let mut st = core.state_mut();
             if st.over {
                 return;
             }
@@ -446,12 +447,12 @@ fn poll(core: &Arc<TermCore>) {
 /// sent. A host unreachable for a while is tried again (1, 2, 5, 10 s …) for
 /// [`Self::unreachable_ms`].
 pub struct RemoteTerminal {
-    core: Arc<TermCore>,
+    core: Rc<TermCore>,
 }
 
 impl std::fmt::Debug for RemoteTerminal {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        let st = self.core.lock();
+        let st = self.core.state_mut();
         f.debug_struct("RemoteTerminal")
             .field("id", &st.id)
             .field("over", &st.over)
@@ -462,12 +463,12 @@ impl std::fmt::Debug for RemoteTerminal {
 impl RemoteTerminal {
     pub fn new(http: HttpHandle, clock: ClockHandle, base: &Url, token: &str) -> Self {
         Self {
-            core: Arc::new(TermCore {
+            core: Rc::new(TermCore {
                 http,
                 clock,
                 base: base.clone(),
                 token: token.to_owned(),
-                state: Mutex::new(TermState {
+                state: RefCell::new(TermState {
                     id: String::new(),
                     asked: false,
                     over: false,
@@ -491,7 +492,7 @@ impl RemoteTerminal {
     /// Opens a terminal of `project` (the host's id) at `open`'s worktree and size.
     pub fn start(&self, project: &str, open: &RemoteTerminalOpen) {
         {
-            let mut st = self.core.lock();
+            let mut st = self.core.state_mut();
             if st.asked || st.over {
                 return;
             }
@@ -507,7 +508,7 @@ impl RemoteTerminal {
             let mut o = Object::new();
             let e = remote_error_of(&result, Some(&mut o));
             {
-                let mut st = core.lock();
+                let mut st = core.state_mut();
                 if st.over {
                     return;
                 }
@@ -537,7 +538,7 @@ impl RemoteTerminal {
     /// Bytes for the program; false when none runs (not started, ended, stopped).
     pub fn write(&self, bytes: &[u8]) -> bool {
         {
-            let mut st = self.core.lock();
+            let mut st = self.core.state_mut();
             if st.over {
                 return false;
             }
@@ -555,7 +556,7 @@ impl RemoteTerminal {
             rows: rows.clamp(1, MAX_TERMINAL_ROWS),
         };
         {
-            let mut st = self.core.lock();
+            let mut st = self.core.state_mut();
             if st.size == Some(size) {
                 return;
             }
@@ -567,7 +568,7 @@ impl RemoteTerminal {
     /// Hangs up on the program there (DELETE); nothing more is heard.
     pub fn stop(&self) {
         let request = {
-            let mut st = self.core.lock();
+            let mut st = self.core.state_mut();
             if st.over {
                 return;
             }
@@ -582,26 +583,26 @@ impl RemoteTerminal {
     }
 
     pub fn is_running(&self) -> bool {
-        let st = self.core.lock();
+        let st = self.core.state_mut();
         !st.id.is_empty() && !st.over
     }
 
     pub fn id(&self) -> String {
-        self.core.lock().id.clone()
+        self.core.state_mut().id.clone()
     }
 
     pub fn set_unreachable_ms(&self, ms: i64) {
-        self.core.lock().unreachable_ms = ms;
+        self.core.state_mut().unreachable_ms = ms;
     }
 
     pub fn unreachable_ms(&self) -> i64 {
-        self.core.lock().unreachable_ms
+        self.core.state_mut().unreachable_ms
     }
 
     /// The waits between tries after a failure (default 1, 2, 5, 10, 30 s; the last one repeats;
     /// none: 1 s).
     pub fn set_retry_delays(&self, ms: &[i32]) {
-        self.core.lock().retry_delays = if ms.is_empty() {
+        self.core.state_mut().retry_delays = if ms.is_empty() {
             vec![1000]
         } else {
             ms.to_vec()
@@ -610,12 +611,12 @@ impl RemoteTerminal {
 
     /// How long an output request waits on the host (seconds; default 25).
     pub fn set_wait_seconds(&self, seconds: i32) {
-        self.core.lock().wait_seconds = seconds;
+        self.core.state_mut().wait_seconds = seconds;
     }
 
     /// What the terminal's signals said since the last call.
     pub fn take_events(&self) -> Vec<TerminalEvent> {
-        std::mem::take(&mut self.core.lock().events)
+        std::mem::take(&mut self.core.state_mut().events)
     }
 
     /// Runs the retries that are due (the terminal's `QTimer`s).
@@ -623,7 +624,7 @@ impl RemoteTerminal {
         let now = self.core.clock.monotonic_ms();
         loop {
             let again = {
-                let mut st = self.core.lock();
+                let mut st = self.core.state_mut();
                 let Some(first) = st
                     .timers
                     .iter()
@@ -650,7 +651,12 @@ impl RemoteTerminal {
 
     /// The time (the clock's monotonic milliseconds) the next retry is due, if one waits.
     pub fn next_timer_ms(&self) -> Option<u64> {
-        self.core.lock().timers.iter().map(|(due, _)| *due).min()
+        self.core
+            .state_mut()
+            .timers
+            .iter()
+            .map(|(due, _)| *due)
+            .min()
     }
 }
 

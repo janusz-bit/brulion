@@ -5,6 +5,7 @@
 
 mod common;
 
+use std::rc::Rc;
 use std::sync::Arc;
 
 use brulion_acp::{
@@ -44,7 +45,7 @@ fn base() -> Url {
 }
 
 struct Rig {
-    host: Arc<FakeHost>,
+    host: Rc<FakeHost>,
     clock: Arc<FixedClock>,
     t: RemoteTerminal,
 }
@@ -56,7 +57,7 @@ fn rig() -> Rig {
     Rig { host, clock, t }
 }
 
-fn other_terminal(host: &Arc<FakeHost>) -> (Arc<FixedClock>, RemoteTerminal) {
+fn other_terminal(host: &Rc<FakeHost>) -> (Arc<FixedClock>, RemoteTerminal) {
     let (clock, handle) = test_clock();
     (
         clock.clone(),

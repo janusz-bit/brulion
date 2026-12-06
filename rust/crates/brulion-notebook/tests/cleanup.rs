@@ -1,0 +1,275 @@
+//! `tst_notebook_cleanup`: what "Clean up" offers — notes and attachments nothing refers to; every
+//! kind of reference keeps a file off the list, and what nobody links to on purpose is never on
+//! it.
+
+use brulion_index::VaultIndex;
+use brulion_notebook::{UnreferencedFile, dialect_config, unreferenced_files};
+use brulion_vault::config::VaultConfig;
+
+fn listed(files: &[(&str, &str)], config: &VaultConfig) -> Vec<String> {
+    let mut index = VaultIndex::default();
+    index.set_config(dialect_config(config));
+    for (path, content) in files {
+        index.update(path, content);
+    }
+    unreferenced_files(&index, config)
+        .into_iter()
+        .map(|f| f.path)
+        .collect()
+}
+
+fn listed_default(files: &[(&str, &str)]) -> Vec<String> {
+    listed(files, &VaultConfig::default())
+}
+
+fn strings(list: &[&str]) -> Vec<String> {
+    list.iter().map(|s| (*s).to_owned()).collect()
+}
+
+#[test]
+fn references() {
+    let page = "Żółw domowy.md";
+    let picture = "assets/Zdjęcie żółwia.png";
+    let no_extension = "LICENSE";
+    // (name, the text of Inna.md, which is linked itself, the file it may refer to, listed)
+    let rows: Vec<(&str, &str, &str, bool)> = vec![
+        ("no reference", "- nic\n", page, true),
+        ("plain mention of a page", "- Żółw domowy\n", page, true),
+        ("wiki link", "- [[Żółw domowy]]\n", page, false),
+        (
+            "wiki link, letter case",
+            "- [[żółw DOMOWY|on]]\n",
+            page,
+            false,
+        ),
+        ("embed", "- ![[Żółw domowy]]\n", page, false),
+        (
+            "Markdown link",
+            "- [on](%C5%BB%C3%B3%C5%82w%20domowy.md)\n",
+            page,
+            false,
+        ),
+        ("tag", "- #[[Żółw domowy]]\n", page, false),
+        (
+            "page tag",
+            "---\ntags: [Żółw domowy]\n---\n- a\n",
+            page,
+            false,
+        ),
+        (
+            "query ref",
+            "```query\nref:[[Żółw domowy]]\n```\n",
+            page,
+            false,
+        ),
+        (
+            "query page",
+            "```query\npage:\"Żółw domowy\"\n```\n",
+            page,
+            false,
+        ),
+        (
+            "query tag",
+            "```query\ntag:[[Żółw domowy]]\n```\n",
+            page,
+            false,
+        ),
+        (
+            "link in frontmatter",
+            "---\nrodzic: \"[[Żółw domowy]]\"\n---\n- a\n",
+            page,
+            false,
+        ),
+        (
+            "link in a property",
+            "rodzic:: [[Żółw domowy]]\n\n- a\n",
+            page,
+            false,
+        ),
+        ("a link to another page", "- [[Żółw]]\n", page, true),
+        ("attachment: no reference", "- nic\n", picture, true),
+        (
+            "attachment: embed",
+            "- ![[Zdjęcie żółwia.png]]\n",
+            picture,
+            false,
+        ),
+        (
+            "attachment: link",
+            "- [[assets/Zdjęcie żółwia.png]]\n",
+            picture,
+            false,
+        ),
+        (
+            "attachment: Markdown, encoded",
+            "- ![](assets/Zdj%C4%99cie%20%C5%BC%C3%B3%C5%82wia.png)\n",
+            picture,
+            false,
+        ),
+        (
+            "attachment: raw HTML",
+            "<img src=\"assets/Zdjęcie żółwia.png\" width=\"100\">\n",
+            picture,
+            false,
+        ),
+        (
+            "attachment: raw HTML, encoded, other case",
+            "<img src='assets/zdj%C4%99cie%20%C5%BC%C3%B3%C5%82wia.PNG'>\n",
+            picture,
+            false,
+        ),
+        (
+            "attachment: in frontmatter",
+            "---\ncover: assets/Zdjęcie żółwia.png\n---\n- a\n",
+            picture,
+            false,
+        ),
+        (
+            "attachment: name inside a longer word",
+            "- MojeZdjęcie żółwia.png\n",
+            picture,
+            true,
+        ),
+        (
+            "attachment: another extension",
+            "- Zdjęcie żółwia.pngx\n",
+            picture,
+            true,
+        ),
+        (
+            "attachment without an extension: a word is no reference",
+            "- LICENSE\n",
+            no_extension,
+            true,
+        ),
+        (
+            "attachment without an extension: a link",
+            "- [[LICENSE]]\n",
+            no_extension,
+            false,
+        ),
+    ];
+    for (name, linking, file, is_listed) in rows {
+        let content = if file.ends_with(".md") {
+            "- treść\n"
+        } else {
+            ""
+        };
+        let out = listed_default(&[
+            ("Strona główna.md", "- [[Inna]]\n"),
+            ("Inna.md", linking),
+            (file, content),
+        ]);
+        assert_eq!(out.iter().any(|p| p == file), is_listed, "{name}");
+        assert!(!out.iter().any(|p| p == "Inna.md"), "{name}");
+    }
+}
+
+#[test]
+fn own_references_do_not_count() {
+    let own =
+        "# Żółw\n- [[Żółw]] ![[Żółw]] #Żółw ((abc))\n- blok ^abc\n```query\nref:[[Żółw]]\n```\n";
+    assert_eq!(listed_default(&[("Żółw.md", own)]), strings(&["Żółw.md"]));
+}
+
+#[test]
+fn block_reference() {
+    let files = [
+        ("Bloki.md", "- blok ^abc123\n"),
+        ("Inna.md", "- ((abc123))\n"),
+    ];
+    assert_eq!(listed_default(&files), strings(&["Inna.md"]));
+}
+
+#[test]
+fn a_reference_from_an_unreferenced_note_counts() {
+    let files = [
+        ("A.md", "- [[B]]\n"),
+        ("B.md", "- [[C]]\n"),
+        ("C.md", "- c\n"),
+    ];
+    assert_eq!(listed_default(&files), strings(&["A.md"]));
+}
+
+#[test]
+fn a_reference_from_a_journal_or_template_counts() {
+    let files = [
+        ("journals/2026-10-14.md", "- [[A]]\n"),
+        ("templates/Spotkanie.md", "- ![[logo.png]]\n"),
+        ("A.md", "- a\n"),
+        ("assets/logo.png", ""),
+    ];
+    assert!(listed_default(&files).is_empty());
+}
+
+#[test]
+fn never_listed() {
+    let config = VaultConfig {
+        templates_folder: "Szablony".into(),
+        journal_template: "Inne/dziennik.md".into(),
+        ..VaultConfig::default()
+    };
+    let files = [
+        ("journals/2026-10-14.md", "- dziś\n"),
+        ("Szablony/Spotkanie.md", "- szablon\n"),
+        ("Szablony/logo.png", ""),
+        ("Inne/dziennik.md", "- szablon\n"),
+        (".sync_abc.db", ""),
+        (".ukryte/plik.txt", ""),
+        ("Szablony2/Notatka.md", "- nie szablon\n"),
+        ("journals/Notatka w dziennikach.md", "- nie dziennik\n"),
+    ];
+    assert_eq!(
+        listed(&files, &config),
+        strings(&["Szablony2/Notatka.md", "journals/Notatka w dziennikach.md"])
+    );
+}
+
+#[test]
+fn notes_first_each_sorted_with_what_deleting_would_take() {
+    let mut index = VaultIndex::default();
+    index.update(
+        "B.md",
+        "- [ ] do zrobienia\n- [/] w toku\n- [>] odłożone\n- [x] zrobione\n- [-] anulowane\n",
+    );
+    index.update(
+        "A.md",
+        "- spotkanie ⏰ 2026-11-05 10:00\n- [x] zrobione ⏰ 2026-11-05 10:00\n",
+    );
+    index.update("z.png", "");
+    index.update("assets/a.pdf", "");
+    let file =
+        |path: &str, attachment: bool, open_tasks: usize, reminders: usize| UnreferencedFile {
+            path: path.into(),
+            attachment,
+            open_tasks,
+            reminders,
+        };
+    let expected = vec![
+        file("A.md", false, 0, 1),
+        file("B.md", false, 3, 0),
+        file("assets/a.pdf", true, 0, 0),
+        file("z.png", true, 0, 0),
+    ];
+    assert_eq!(
+        unreferenced_files(&index, &VaultConfig::default()),
+        expected
+    );
+}
+
+#[test]
+fn empty() {
+    assert!(listed_default(&[]).is_empty());
+}
+
+#[test]
+fn malformed_notes() {
+    // Dots with nothing around them, an unclosed link and fence, a name at the text's edges.
+    let files = [
+        ("A.md", "...\n[[\n```query\n.png\n"),
+        ("B.md", "x.png"),
+        ("x.png", ""),
+        ("y.png", ""),
+    ];
+    assert_eq!(listed_default(&files), strings(&["A.md", "B.md", "y.png"]));
+}

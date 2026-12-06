@@ -1063,9 +1063,42 @@ void WorkspaceAgents::connectClient(Process *p)
                     q.text += u'\n' + details.join(u'\n');
                 setQuestion(path, q);
             });
+    // The agent goes on by itself (its work in the background ended): a turn of its own.
+    connect(client, &acp::Client::ownTurnStarted, this, [this, id, name](const QString &path) {
+        if (path == CheckKey || m_turns.contains(path) || m_recovering.contains(path))
+            return;
+        m_turns.insert(path, id);
+        m_ownTurns.insert(path);
+        // (The session sees its own answer. The history it is given joins the messages of one
+        // side that follow each other: after the agent's answer, this one makes it no longer.)
+        const std::optional<Stored> record = stored(path);
+        bool ok = false;
+        const chat::Conversation c = chat::parse(m_workspace->read(path, &ok));
+        const bool afterAnswer = ok && !c.messages.isEmpty() && c.messages.last().role == chat::Role::Assistant;
+        m_seen.insert(path, record && record->agent == id && record->seen >= 0 ? record->seen + (afterAnswer ? 0 : 1) : -1);
+        noteWorking();
+        Q_EMIT ownTurn(path);
+        Q_EMIT status(path, tr("%1 is working…").arg(name()));
+    });
+    connect(client, &acp::Client::backgroundChanged, this, [this, name](const QString &path, int count) {
+        if (path == CheckKey)
+            return;
+        Q_EMIT backgroundChanged(path, count > 0 ? tr("%1 is waiting for %n task(s) running in the background and "
+                                                      "goes on when they end.",
+                                                      nullptr, count)
+                                                           .arg(name())
+                                                 : QString());
+    });
     connect(client, &acp::Client::finished, this, [this, id, client](const QString &path, const QString &text, const QString &) {
         if (!m_turns.contains(path))
             return;
+        const bool own = m_ownTurns.remove(path);
+        if (own && text.isEmpty() && (!client->lastTurn(path) || client->lastTurn(path)->tools.isEmpty())) {
+            // (Its turn of its own said nothing and did nothing: no message of it.)
+            finish(path);
+            Q_EMIT ownTurnEmpty(path);
+            return;
+        }
         QString answer = text;
         if (answer.isEmpty()) {
             // A turn of tool calls only: what it did, in words and as a list (chattools.h).
@@ -1625,6 +1658,7 @@ void WorkspaceAgents::stop(const QString &path)
     m_released.removeIf([&path](const auto &entry) { return entry.value().first == path; });
     settleChanges(path);
     const QString id = m_turns.take(path);
+    m_ownTurns.remove(path);
     m_remoteTurns.remove(path);
     noteWorking();
     m_activityPending.remove(path);
@@ -1946,6 +1980,7 @@ void WorkspaceAgents::finish(const QString &path)
     m_remoteTurns.remove(path);
     m_released.removeIf([&path](const auto &entry) { return entry.value().first == path; });
     m_turns.remove(path);
+    m_ownTurns.remove(path);
     m_seen.remove(path);
     noteWorking();
     m_activityPending.remove(path);
@@ -3015,6 +3050,7 @@ void WorkspaceAgents::abandon()
     m_recovering.clear();
     m_turns.clear();
     m_seen.clear();
+    m_ownTurns.clear();
     m_renamedDuringTurn.clear();
     for (Process *p : std::as_const(m_processes)) {
         releaseGrant(p);
@@ -3050,6 +3086,7 @@ void WorkspaceAgents::reset()
     m_alive = std::make_shared<bool>(true); // (what is on its way is not heard)
     noteWorking();
     m_seen.clear();
+    m_ownTurns.clear();
     m_activityPending.clear();
     m_checks.clear();
     const QStringList asked = m_questions.keys();

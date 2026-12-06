@@ -5,6 +5,7 @@
 
 mod common;
 
+use std::rc::Rc;
 use std::sync::{Arc, Mutex};
 
 use brulion_acp::{
@@ -28,7 +29,7 @@ fn compact(o: &Object) -> String {
 }
 
 /// A stream started: POST streams answered.
-fn started(host: &Arc<FakeHost>) -> (RemoteStream, Arc<FixedClock>) {
+fn started(host: &Rc<FakeHost>) -> (RemoteStream, Arc<FixedClock>) {
     let (clock, handle) = test_clock();
     let stream = RemoteStream::new(host.handle(), handle, &m_base(), "bat_token", "claude");
     stream.set_retry_delays(&[10]);

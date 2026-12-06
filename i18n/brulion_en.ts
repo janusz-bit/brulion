@@ -3215,6 +3215,14 @@
             <numerusform>%n AI agents are answering…</numerusform>
         </translation>
     </message>
+    <message numerus="yes">
+        <location filename="../src/app/shell/workspaceagents.cpp" line="990"/>
+        <source>%1 is waiting for %n task(s) running in the background and goes on when they end.</source>
+        <translation>
+            <numerusform>%1 is waiting for a task running in the background and goes on when it ends.</numerusform>
+            <numerusform>%1 is waiting for %n tasks running in the background and goes on when they end.</numerusform>
+        </translation>
+    </message>
 </context>
 <context>
     <name>brulion::shell::WorkspaceBackups</name>

@@ -2841,6 +2841,21 @@ Codex 2.8 and OpenCode 1.19 (the opt-in test `tst_shell_agents realAgent`,
   time, as any partner's; a turn of tool calls without words writes their summary line and their
   titles as a list ("Edited 1 file", then "- Edit Dom.md"; an agent on another computer keeps only
   the titles: "Took 2 steps").
+* **Work in the background and the agent's own turns**: a turn that leaves work going on after it
+  ended — Claude Code's commands and subagents run with `run_in_background` (`acp::ToolCall::background`)
+  — says so under its answer: a calm spinner and "Claude Code is waiting for 2 tasks running in the
+  background and goes on when they end." (`chatBackground`, `chatBackgroundText`; `ChatTurn.background`,
+  `acp::Client::background()`; plural forms through the translation). When such work ends the agent
+  goes on by itself, with no prompt of the client's (Claude Code's adapter sends its updates outside
+  any turn): `acp::Client` takes the first word, thought, tool call or plan that comes with no turn
+  running — not while a session is made, not within 3 s of a stopped turn, not a late update of the
+  last turn's call — as a **turn of the agent's own** (`ownTurnStarted`), shown as any running turn
+  (`WorkspaceAgents::ownTurn`: "Working for …", Stop, a message written meanwhile waits for it) and
+  ended by its result's `usage_update` with a cost (the usage said meanwhile has none) — or after 10
+  minutes without a word, for an agent that never says so; its answer is the AI's message as any
+  turn's (one that said and did nothing writes none: `ownTurnEmpty`). The count goes down by one
+  with each such turn and up by what it leaves in the background; the user's next message starts
+  it anew (what ended within that turn is not known), and the agent's process ending clears it.
 * **The work log** (T3 Code's "Worked for …"): once a turn with tool calls or a plan answered, what
   it did stays above its answer — one quiet folded line, no card (`chatWorkLog`, ChatActivity with
   `finished`: "Worked for 25 s · Edited 1 file · ran 1 command") that opens, on a Layer 2 card, its

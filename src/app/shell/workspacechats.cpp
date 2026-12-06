@@ -263,11 +263,13 @@ WorkspaceChats::WorkspaceChats(Workspace *workspace, WorkspaceExtensions *extens
     // A pairing without a code the computer did not take: its code is asked for.
     connect(m_agents, &WorkspaceAgents::codeNeeded, this, &WorkspaceChats::agentHostNeedsCode);
     // A turn an agent on another computer went on with while this device was gone (Android ended
-    // the app): running here again until that computer says how it ended.
-    connect(m_agents, &WorkspaceAgents::recovering, this, [this](const QString &path) {
+    // the app): running here again until that computer says how it ended — and one the agent takes
+    // by itself (its work in the background ended), no message of the user's starting it.
+    const auto runsHere = [this](const QString &path) {
         ChatTurn *t = turn(path);
         if (t->m_running)
             return;
+        t->m_background.clear();
         t->m_key = path;
         m_byKey.insert(path, t);
         t->m_running = true;
@@ -280,6 +282,23 @@ WorkspaceChats::WorkspaceChats(Workspace *workspace, WorkspaceExtensions *extens
         t->clearPartial();
         Q_EMIT t->stateChanged();
         Q_EMIT stateChanged();
+    };
+    connect(m_agents, &WorkspaceAgents::recovering, this, runsHere);
+    connect(m_agents, &WorkspaceAgents::ownTurn, this, runsHere);
+    // (A turn of the agent's own that said nothing ends without a message.)
+    connect(m_agents, &WorkspaceAgents::ownTurnEmpty, this, [this](const QString &path) {
+        if (ChatTurn *t = m_byKey.value(path)) {
+            endTurn(t);
+            sendNextQueued(t->m_path);
+        }
+    });
+    // What the agent waits for in the background after its turn: said under its answer.
+    connect(m_agents, &WorkspaceAgents::backgroundChanged, this, [this](const QString &path, const QString &text) {
+        ChatTurn *t = text.isEmpty() ? find(path) : turn(path);
+        if (!t || t->m_background == text)
+            return;
+        t->m_background = text;
+        Q_EMIT t->stateChanged();
     });
     // A secret an agent asks for (chatsecrets.h): the conversation asks meanwhile; nobody sees it:
     // said where the user is, as a question is (never with the value: there is none yet).

@@ -10,6 +10,11 @@
 //   "… długo …"       "Długo: " and 70 000 × "ż" as the answer being written, then nothing until the
 //                     turn is cancelled (an answer longer than a device is given at once)
 //   "… powoli …"      a tool call ("Read Dom.md"), "Powoli: ", 1.5 s later "gotowe."
+//   "… w tle …"       a command run in the background (Claude Code's Bash with run_in_background):
+//                     "Czekam na wyniki budowy."; 1 s ($FAKE_ACP_BACKGROUND_MS, for screenshots) after
+//                     its turn ended it goes on by itself, as
+//                     Claude Code does once that command ended: "Budowa skończona." and its usage
+//                     with a cost, with no prompt
 //   "… koniec …"      writes "fake agent: koniec" to its standard error and exits with code 3
 //   "… czytaj …"      reads the first line of Dom.md through the client (fs/read_text_file):
 //                     "Przeczytano: <it>"
@@ -404,6 +409,22 @@ int main(int argc, char **argv)
                 say(session, u"Powoli: "_s);
                 QThread::msleep(1500);
                 end(u"gotowe."_s);
+                continue;
+            }
+            if (text.contains(u"w tle"_s)) {
+                update(session, {{u"sessionUpdate"_s, u"tool_call"_s},
+                                 {u"toolCallId"_s, u"bg1"_s},
+                                 {u"title"_s, u"make test"_s},
+                                 {u"kind"_s, u"execute"_s},
+                                 {u"status"_s, u"completed"_s},
+                                 {u"rawInput"_s, QJsonObject{{u"command"_s, u"make test"_s},
+                                                             {u"run_in_background"_s, true}}}});
+                end(u"Czekam na wyniki budowy."_s);
+                QThread::msleep(qEnvironmentVariableIntegerValue("FAKE_ACP_BACKGROUND_MS").value_or(1000));
+                // (Its command ended: a turn of its own, no prompt answered.)
+                say(session, u"Budowa skończona."_s);
+                update(session, {{u"sessionUpdate"_s, u"usage_update"_s}, {u"used"_s, 41000}, {u"size"_s, 200000},
+                                 {u"cost"_s, QJsonObject{{u"amount"_s, 0.3}, {u"currency"_s, u"USD"_s}}}});
                 continue;
             }
             if (text.contains(u"długo"_s)) {
