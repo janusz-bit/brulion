@@ -18,6 +18,7 @@ use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};
 use std::rc::Rc;
 
+use brulion_qt::ends_with_ignoring_case;
 use brulion_tr::tr;
 use brulion_util::unicode::{is_letter, nfc, to_lower};
 use flate2::Compression;
@@ -685,8 +686,7 @@ fn read_into(
         state.count += 1;
         if options.expand_nested
             && depth < options.max_nesting_depth
-            && path.len() >= 4
-            && to_lower(&path[path.len() - 4..]) == ".zip"
+            && ends_with_ignoring_case(&path, ".zip")
         {
             let head = if kept.on_disk() {
                 file_head(&kept.file, 512)
@@ -864,8 +864,7 @@ pub fn write_zip(entries: &[FileEntry], options: &ZipWriteOptions) -> Vec<u8> {
 pub fn gunzip(data: &[u8], max_size: i64) -> Option<Vec<u8>> {
     let byte = |i: usize| usize::from(data[i]);
     let mut start = 0usize;
-    let zlib;
-    if data.len() >= 18 && data[0] == 0x1F && data[1] == 0x8B && data[2] == 8 {
+    let zlib = if data.len() >= 18 && data[0] == 0x1F && data[1] == 0x8B && data[2] == 8 {
         // gzip: a 10-byte header, optional extra field, name, comment and header CRC.
         let flg = byte(3);
         start = 10;
@@ -890,12 +889,12 @@ pub fn gunzip(data: &[u8], max_size: i64) -> Option<Vec<u8>> {
         if start >= data.len() {
             return None;
         }
-        zlib = false;
+        false
     } else if data.len() >= 2 && (byte(0) & 0x0F) == 8 && ((byte(0) << 8) | byte(1)) % 31 == 0 {
-        zlib = true;
+        true
     } else {
         return None;
-    }
+    };
     if max_size <= 0 {
         return None;
     }
