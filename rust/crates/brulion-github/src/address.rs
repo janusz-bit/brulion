@@ -3,7 +3,7 @@
 
 use brulion_qt::{percent_decoded, percent_encoded};
 use brulion_qurl::{ParsingMode, Url};
-use brulion_util::unicode::{nfc, to_lower};
+use brulion_util::unicode::{is_space, nfc, to_lower};
 
 /// github.com, its API and the host of its raw files: the only hosts the module ever contacts.
 pub const WEB_HOST: &str = "github.com";
@@ -237,16 +237,21 @@ pub fn is_valid_branch_name(branch: &str) -> bool {
 /// trailing, doubled slashes) dropped, NFC; "" is the repository's root. `None` for "." or ".."
 /// segments, backslashes and control characters.
 pub fn normalize_folder(folder: &str) -> Option<String> {
+    // Trimmed as a whole and segment by segment ("/ A" is "A"), so a normalised folder is
+    // normalised again to itself.
     let composed = nfc(folder.trim());
-    let segments: Vec<&str> = composed.split('/').filter(|s| !s.is_empty()).collect();
-    let invalid = segments.iter().any(|segment| {
-        *segment == "."
-            || *segment == ".."
-            || segment.contains('\\')
-            || segment.chars().any(is_ascii_control)
-    });
-    if invalid {
-        return None;
+    let mut segments: Vec<&str> = Vec::new();
+    for segment in composed.split('/').filter(|s| !s.is_empty()) {
+        if segment.contains('\\') || segment.chars().any(is_ascii_control) {
+            return None;
+        }
+        let name = segment.trim_matches(is_space);
+        if name == "." || name == ".." {
+            return None;
+        }
+        if !name.is_empty() {
+            segments.push(name);
+        }
     }
     Some(segments.join("/"))
 }

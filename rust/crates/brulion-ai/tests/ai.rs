@@ -15,7 +15,7 @@ use brulion_markdown::Value as Variant;
 use brulion_qtjson::{JsonFormat, Object, Value as Json, parse, to_json};
 use common::fakes::{EventLoop, FakeLocal, Got, Seen, Transport as FakeTransport};
 use std::cell::RefCell;
-use std::sync::Arc;
+use std::rc::Rc;
 use std::sync::atomic::Ordering;
 
 // ---- Builders of a script's tables ----------------------------------------------------------------
@@ -1081,7 +1081,7 @@ fn the_model_on_the_device() {
     let transport = FakeTransport::new();
     let device = FakeLocal::new(event_loop.post());
     let mut client = Client::new(Transport::Plain(transport.clone()), event_loop.post());
-    let backend: Arc<dyn LocalBackend> = device.clone();
+    let backend: Rc<dyn LocalBackend> = device.clone();
     client.set_local(Some(backend));
     let got = Got::default();
     let mut request = ask("Co słychać?");
@@ -1587,7 +1587,7 @@ fn client_hands_the_model_on_the_device_its_watchers() {
     let local = FakeLocal::new(event_loop.post());
     let transport = FakeTransport::new();
     let mut client = Client::new(Transport::Plain(transport), event_loop.post());
-    let backend: Arc<dyn LocalBackend> = local.clone();
+    let backend: Rc<dyn LocalBackend> = local.clone();
     client.set_local(Some(backend));
     let device = Settings {
         provider: "local".into(),

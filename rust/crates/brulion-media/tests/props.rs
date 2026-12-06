@@ -54,7 +54,11 @@ proptest! {
         if from == to || n == 0 {
             prop_assert_eq!(out.len(), n);
         } else {
-            prop_assert_eq!(out.len(), (n as f64 * f64::from(to) / f64::from(from)).floor() as usize);
+            // The ratio first, as resample (and the C++) computes it: n·to/from in another order
+            // can land on the other side of a whole number (178 · 24336 / 2848 is 1521, 178 ·
+            // (24336 / 2848) is 1520.999…).
+            let ratio = f64::from(to) / f64::from(from);
+            prop_assert_eq!(out.len(), (n as f64 * ratio).floor() as usize);
             prop_assert!(out.iter().all(|s| (s - 0.25).abs() < 1e-3));
         }
     }

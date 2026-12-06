@@ -1,4 +1,4 @@
-//! `QDir::cleanPath()`.
+//! `QDir::cleanPath()` and `QDir::filePath()`.
 
 /// `QDir::cleanPath` (Unix: '/' the only separator; `qt_normalizePathSegments` ported): no empty
 /// or "." segments, ".." resolved where it can be — a ".." above the root stays ("/../a"), as
@@ -116,6 +116,19 @@ pub fn clean_path(path: &str) -> String {
     String::from_utf8(p).unwrap_or_default()
 }
 
+/// `QDir(dir).filePath(name)`: `name` itself when it is absolute, else `dir` (`"."` for an empty
+/// one) and `name` joined with one "/" (not cleaned: [`clean_path`] does that).
+pub fn dir_file_path(dir: &str, name: &str) -> String {
+    let dir = if dir.is_empty() { "." } else { dir };
+    if name.starts_with('/') {
+        name.to_owned()
+    } else if dir.ends_with('/') {
+        format!("{dir}{name}")
+    } else {
+        format!("{dir}/{name}")
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -157,6 +170,20 @@ mod tests {
             ("żółw/./gęś/../", "żółw"),
         ] {
             assert_eq!(clean_path(path), clean, "{path:?}");
+        }
+    }
+
+    #[test]
+    fn file_paths() {
+        for (dir, name, path) in [
+            ("/opt/codex", "auth.json", "/opt/codex/auth.json"),
+            ("/opt/codex/", "auth.json", "/opt/codex/auth.json"),
+            ("/", "x", "/x"),
+            ("", ".claude", "./.claude"),
+            ("żółw", "gęś.md", "żółw/gęś.md"),
+            ("/a", "/b/c", "/b/c"),
+        ] {
+            assert_eq!(dir_file_path(dir, name), path, "{dir:?} {name:?}");
         }
     }
 }

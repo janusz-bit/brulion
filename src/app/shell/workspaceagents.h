@@ -458,6 +458,14 @@ Q_SIGNALS:
     /// A turn of `path` is recovered (recover(), or its stream ended while it ran): the chat shows it
     /// as running.
     void recovering(const QString &path);
+    /// The agent of `path` works by itself, with no message of the user's (acp::Client::
+    /// ownTurnStarted: Claude Code once its work in the background ended): the chat shows the turn
+    /// as running; answered() or failed() end it — or ownTurnEmpty(), a turn without a word.
+    void ownTurn(const QString &path);
+    void ownTurnEmpty(const QString &path);
+    /// What the agent of `path` waits for in the background after its turn ("Claude Code is
+    /// waiting for 2 background tasks…"; "" nothing).
+    void backgroundChanged(const QString &path, const QString &text);
     void paired(bool ok, const QString &text, const QList<brulion::shell::AgentConfig> &agents);
     /// A pairing without a code: the computer at `address` wants its code (pair()).
     void codeNeeded(const QString &address);
@@ -646,6 +654,7 @@ private:
     QList<AgentConfig> m_agents;
     QHash<QString, Process *> m_processes; // by agent id
     QHash<QString, QString> m_turns;       // conversation → agent id, of the turns running
+    QSet<QString> m_ownTurns;              // … of them, the agent's own (ownTurn)
     QHash<QString, int> m_seen;            // conversation → the messages its running turn will have seen
     /// Conversations renamed while their turn ran (from → to): their session and its record go along
     /// when the turn ends (followRename()).
