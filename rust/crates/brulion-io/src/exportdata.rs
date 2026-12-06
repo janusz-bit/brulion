@@ -15,7 +15,6 @@ use brulion_qtjson::{JsonFormat, Object, Value as Json, qt_double, to_json};
 use brulion_qxml::Writer as XmlWriter;
 use brulion_text::{fnv1a64_hex, split_lines};
 use brulion_tr::tr;
-use brulion_util::paths;
 use brulion_util::unicode::is_space;
 use brulion_vault::config::VaultConfig;
 use jiff::civil::DateTime;
