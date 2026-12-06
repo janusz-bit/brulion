@@ -10,6 +10,7 @@
 //! | Module (C++ file) | API |
 //! |---|---|
 //! | [`diff`] (`ui/diffhelper.cpp`'s `diffSequences`) | [`diff::diff_sequences`], [`diff::DiffOp`] |
+//! | [`codegit`] (`codegit.cpp`'s rules without processes) | [`codegit::PanelState`] (`primary_action`, `unavailable_reason`, `commit_mode_for`), [`codegit::change_rows`], [`codegit::turn_rows`], [`codegit::branch_name_for`], [`codegit::when_text`] |
 //! | [`diffrows`] (`gitdiffrows.{h,cpp}`) | [`diffrows::diff_rows`], [`diffrows::find_rows`], [`diffrows::longest_line`], [`diffrows::line_html`], [`diffrows::tree_rows`], [`diffrows::review_comment`], [`diffrows::selected_ranges`], [`diffrows::language_of`] |
 //! | [`files`] (`codefiles.cpp`, the `CodeFiles` singleton) | [`files::link_target`], [`files::absolute_path`], [`files::relative_paths`], [`files::with_recent`], [`files::recent_key`], [`files::file_icon`] |
 //! | [`index`] (`codefileindex.cpp`) | [`index::FileIndexCache`], [`index::CodeFileIndex`], [`index::file_rows`] |
@@ -28,6 +29,7 @@
 
 #![forbid(unsafe_code)]
 
+pub mod codegit;
 pub mod diff;
 pub mod diffrows;
 pub mod document;

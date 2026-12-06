@@ -4,6 +4,58 @@
 #include <QtGlobal>
 
 [[maybe_unused]] static const char *const rustTexts[] = {
+    //: rust/crates/brulion-app-code/src/codegit.rs:145
+    QT_TRANSLATE_NOOP("brulion::gitpanel::CodeGit", "just now"),
+    //: rust/crates/brulion-app-code/src/codegit.rs:149
+    QT_TRANSLATE_NOOP("brulion::gitpanel::CodeGit", "%n minute(s) ago"),
+    //: rust/crates/brulion-app-code/src/codegit.rs:155
+    QT_TRANSLATE_NOOP("brulion::gitpanel::CodeGit", "%n hour(s) ago"),
+    //: rust/crates/brulion-app-code/src/codegit.rs:161
+    QT_TRANSLATE_NOOP("brulion::gitpanel::CodeGit", "%n day(s) ago"),
+    //: rust/crates/brulion-app-code/src/codegit.rs:257
+    QT_TRANSLATE_NOOP("brulion::gitpanel::CodeGit", "Turn %1"),
+    //: rust/crates/brulion-app-code/src/codegit.rs:386
+    QT_TRANSLATE_NOOP("brulion::gitpanel::CodeGit", "Wait for the action that runs"),
+    //: rust/crates/brulion-app-code/src/codegit.rs:393
+    QT_TRANSLATE_NOOP("brulion::gitpanel::CodeGit", "This is a git repository already"),
+    //: rust/crates/brulion-app-code/src/codegit.rs:398
+    QT_TRANSLATE_NOOP("brulion::gitpanel::CodeGit", "git is not installed"),
+    //: rust/crates/brulion-app-code/src/codegit.rs:404
+    QT_TRANSLATE_NOOP("brulion::gitpanel::CodeGit", "Not a git repository"),
+    //: rust/crates/brulion-app-code/src/codegit.rs:409
+    QT_TRANSLATE_NOOP("brulion::gitpanel::CodeGit", "There are no changes to commit"),
+    //: rust/crates/brulion-app-code/src/codegit.rs:415
+    QT_TRANSLATE_NOOP("brulion::gitpanel::CodeGit", "Finish or abort what is in progress first"),
+    //: rust/crates/brulion-app-code/src/codegit.rs:424
+    QT_TRANSLATE_NOOP("brulion::gitpanel::CodeGit", "There are no changes to stash"),
+    //: rust/crates/brulion-app-code/src/codegit.rs:434
+    QT_TRANSLATE_NOOP("brulion::gitpanel::CodeGit", "HEAD is detached: switch to a branch to push it"),
+    //: rust/crates/brulion-app-code/src/codegit.rs:440
+    QT_TRANSLATE_NOOP("brulion::gitpanel::CodeGit", "Nothing is committed yet"),
+    //: rust/crates/brulion-app-code/src/codegit.rs:443
+    QT_TRANSLATE_NOOP("brulion::gitpanel::CodeGit", "The repository has no remote: publish it first"),
+    //: rust/crates/brulion-app-code/src/codegit.rs:450
+    QT_TRANSLATE_NOOP("brulion::gitpanel::CodeGit", "The remote has %n new commit(s): pull first"),
+    //: rust/crates/brulion-app-code/src/codegit.rs:458
+    QT_TRANSLATE_NOOP("brulion::gitpanel::CodeGit", "Everything is pushed"),
+    //: rust/crates/brulion-app-code/src/codegit.rs:464
+    QT_TRANSLATE_NOOP("brulion::gitpanel::CodeGit", "The branch has no upstream to pull from"),
+    //: rust/crates/brulion-app-code/src/codegit.rs:474
+    QT_TRANSLATE_NOOP("brulion::gitpanel::CodeGit", "The branch has no upstream to fetch from"),
+    //: rust/crates/brulion-app-code/src/codegit.rs:484
+    QT_TRANSLATE_NOOP("brulion::gitpanel::CodeGit", "Install the GitHub CLI (gh) to create pull requests"),
+    //: rust/crates/brulion-app-code/src/codegit.rs:490
+    QT_TRANSLATE_NOOP("brulion::gitpanel::CodeGit", "HEAD is detached: switch to a branch first"),
+    //: rust/crates/brulion-app-code/src/codegit.rs:505
+    QT_TRANSLATE_NOOP("brulion::gitpanel::CodeGit", "This is the default branch: make a branch for the pull request"),
+    //: rust/crates/brulion-app-code/src/codegit.rs:512
+    QT_TRANSLATE_NOOP("brulion::gitpanel::CodeGit", "The branch has a pull request: #%1"),
+    //: rust/crates/brulion-app-code/src/codegit.rs:522
+    QT_TRANSLATE_NOOP("brulion::gitpanel::CodeGit", "Install the GitHub CLI (gh) to publish repositories"),
+    //: rust/crates/brulion-app-code/src/codegit.rs:528
+    QT_TRANSLATE_NOOP("brulion::gitpanel::CodeGit", "The repository has a remote already"),
+    //: rust/crates/brulion-app-code/src/codegit.rs:534
+    QT_TRANSLATE_NOOP("brulion::gitpanel::CodeGit", "Commit something first"),
     //: rust/crates/brulion-app-code/src/document.rs:264
     QT_TRANSLATE_NOOP("brulion::codefiles::CodeFileDocument", " (encrypted)"),
     //: rust/crates/brulion-app-code/src/document.rs:272
