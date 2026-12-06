@@ -41,11 +41,3 @@ pub(crate) fn compact(o: &Object) -> String {
 pub(crate) fn indented(o: &Object) -> String {
     to_json(&Value::Object(o.clone()), JsonFormat::Indented)
 }
-
-/// `QJsonDocument::fromJson(bytes).object()`: an empty object for anything else.
-pub(crate) fn parse_object(bytes: &[u8]) -> Object {
-    match brulion_qtjson::parse(bytes) {
-        Ok(Value::Object(o)) => o,
-        _ => Object::new(),
-    }
-}
