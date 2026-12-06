@@ -36,7 +36,16 @@ fn block(page: &str, id: &str) -> ItemRef {
 fn parse() {
     let long = "a".repeat(10000);
     // (name, text, valid, page, line (0-based), hash, block id)
-    let rows: Vec<(&str, &str, bool, &str, Option<usize>, &str, &str)> = vec![
+    type Row<'a> = (
+        &'a str,
+        &'a str,
+        bool,
+        &'a str,
+        Option<usize>,
+        &'a str,
+        &'a str,
+    );
+    let rows: Vec<Row> = vec![
         (
             "line and hash",
             "Projekty/Dom.md#L12@3f9a01bc",

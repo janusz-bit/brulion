@@ -13,7 +13,7 @@ use brulion_notebook::replace::{
     apply_replace, is_replaceable_note, plan_file, plan_replace, undo_replaced_file,
 };
 use brulion_text::FindOptions;
-use brulion_vault::ChangeSource;
+use brulion_vault::{ChangeSource, VaultFs};
 use common::{Fixture, Threads};
 
 fn plan(f: &Fixture, query: &str) -> brulion_notebook::replace::ReplacePlan {
