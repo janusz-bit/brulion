@@ -223,3 +223,28 @@ proptest! {
         prop_assert_eq!(nfc(&once), once.as_str());
     }
 }
+
+#[test]
+fn simple_upper_case_of_a_character() {
+    // QChar::toUpper: the simple mapping; a character whose upper case is several stays.
+    for (lower, upper) in [
+        ('a', 'A'),
+        ('ą', 'Ą'),
+        ('ż', 'Ż'),
+        ('ж', 'Ж'),
+        ('\u{01C6}', '\u{01C4}'),
+        ('ß', 'ß'),
+        ('\u{0149}', '\u{0149}'),
+        ('1', '1'),
+        ('中', '中'),
+        (' ', ' '),
+    ] {
+        assert_eq!(to_upper_char(lower), upper, "{lower}");
+    }
+    // Where the full mapping has one character the simple one is it.
+    for c in "zażółć gęślą jaźń".chars() {
+        let full = to_upper(&c.to_string());
+        assert_eq!(full.chars().count(), 1);
+        assert_eq!(to_upper_char(c).to_string(), full);
+    }
+}

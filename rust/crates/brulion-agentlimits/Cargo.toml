@@ -1,0 +1,23 @@
+[package]
+name = "brulion-agentlimits"
+description = "Brulion's AI agents' subscription limits (src/core/agentlimits): Claude Code's and Codex's sign-in files and usage answers as windows, the requests that read them, and the reader's five-minute rhythm per account over the host's HTTP"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+brulion-host.workspace = true
+brulion-log.workspace = true
+brulion-qt.workspace = true
+brulion-qtjson.workspace = true
+brulion-util.workspace = true
+log.workspace = true
+
+[dev-dependencies]
+jiff.workspace = true
+proptest.workspace = true
+
+[lints]
+workspace = true

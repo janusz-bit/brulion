@@ -932,6 +932,12 @@ frontmatter's `tags:`.
   editor, the exports and the calculator alike. A table whose rows have their cells written out
   never reaches it; one of 20 columns does only with over 3000 rows that leave out nearly all
   their cells.
+  **A pipe in a cell** is written `\|`. Every reader — the block structure, the renderer, the
+  editor, the exports, the calculator — follows markdown-it's rule: a `|` directly after a `\` is
+  escaped, whatever precedes that backslash, and the reader drops that one backslash. So the cell
+  `a | b` is written `a \| b`, the cell `\|` is written `\\|` (a backslash and an escaped pipe),
+  and a cell that ends in a backslash (`a\`) needs nothing: the writer always puts a blank
+  before the next `|`.
 * **Block id**: ` ^abc-123` (caret + `[A-Za-z0-9-]+`) at the end of a block's first or last
   line (Obsidian style; Brulion writes it at the end of the first line for list items and
   at the end of the last line for paragraphs). Generated ids are 6 chars `[a-z0-9]`.
