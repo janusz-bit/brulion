@@ -286,7 +286,11 @@ impl Shared {
     }
 
     /// The note of `item` from the cache, when it has a valid record for the text `read` holds.
-    fn from_cache(&self, item: &Item, read: &DetachedRead) -> Option<brulion_markdown::ParsedNote> {
+    fn cached_note(
+        &self,
+        item: &Item,
+        read: &DetachedRead,
+    ) -> Option<brulion_markdown::ParsedNote> {
         let (cache, config) = {
             let s = self.lock();
             (s.cache.clone(), s.cache_config.clone())
@@ -322,7 +326,7 @@ impl Shared {
         };
         if result.read.ok {
             let build_search = self.lock().build_search;
-            let cached = self.from_cache(item, &result.read);
+            let cached = self.cached_note(item, &result.read);
             let prepared = match cached {
                 Some(note) => {
                     // Prepared with the config the cache was written for: a config changed since

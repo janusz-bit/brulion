@@ -541,7 +541,6 @@ impl Notebook {
             format!("{}/cli.lock", self.state_dir)
         };
         let started = self.fs.monotonic_ns();
-        let mut held_by_a_live_process = false;
         loop {
             match self.fs.create_new(&file) {
                 Ok(mut writer) => {
@@ -575,7 +574,6 @@ impl Notebook {
                     {
                         continue;
                     }
-                    held_by_a_live_process = true;
                 }
                 Err(_) => {
                     return Err(format!("Cannot create the lock file {file}"));
@@ -588,11 +586,7 @@ impl Notebook {
             }
             self.fs.sleep_ms(10);
         }
-        if held_by_a_live_process {
-            Err(format!("Another brulion-cli process holds {file}"))
-        } else {
-            Err(format!("Cannot create the lock file {file}"))
-        }
+        Err(format!("Another brulion-cli process holds {file}"))
     }
 
     /// The file as it is on disk now.

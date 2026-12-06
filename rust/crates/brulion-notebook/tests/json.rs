@@ -261,9 +261,7 @@ fn config_and_notifications() {
         native_id: 0,
         title: "Zadzwonić do Łukasza".into(),
         body: String::new(),
-        at: date(2026, 10, 15)
-            .at(9, 0, 0, 0)
-            .to_zoned(TimeZone::UTC)
+        at: brulion_reminders::local(date(2026, 10, 15).at(9, 0, 0, 0), &TimeZone::UTC)
             .expect("a zoned time"),
         alarm: false,
         ring_minutes: 0,
