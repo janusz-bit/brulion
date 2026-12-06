@@ -1,0 +1,453 @@
+//! `tst_notebook_session`: Notebook — a missing folder is never created and a file is refused;
+//! the index is built on first use and follows the vault; edits are intents applied to the
+//! current text — retried when another writer changes the file between reading and writing, a
+//! conflict after the last attempt —, recorded in History with the reason "cli", refused on a
+//! wrong expected hash or invalid UTF-8, and a dry run writes nothing (a new file starts from its
+//! initial text in both); the write lock keeps a second writer out.
+
+mod common;
+
+use std::cell::Cell;
+use std::rc::Rc;
+use std::sync::Arc;
+
+use brulion_notebook::{
+    Notebook, NotebookOptions, OpenError, WriteOptions, WriteResult, WriteStatus, append_block,
+    content_hash, decode_text, device_state_path, docs_notebook_folder, docs_notebook_language,
+};
+use brulion_vault::{MemFs, Vault, VaultFs};
+use common::{TMP, TestClock};
+
+const STATE: &str = "/tmp/t/state";
+
+struct Env {
+    fs: MemFs,
+    root: String,
+}
+
+impl Env {
+    fn new(files: &[(&str, &[u8])]) -> Env {
+        let fs = MemFs::new();
+        let root = format!("{TMP}/v");
+        assert!(fs.mkdir_p(&root));
+        for (path, bytes) in files {
+            assert!(fs.write_file(&format!("{root}/{path}"), bytes, None));
+        }
+        Env { fs, root }
+    }
+
+    fn options(&self) -> NotebookOptions {
+        NotebookOptions {
+            state_dir: STATE.into(),
+            temp_dir: format!("{TMP}/tmp"),
+            ..NotebookOptions::default()
+        }
+    }
+
+    fn open(&self, options: NotebookOptions) -> Notebook {
+        Notebook::open(
+            &self.root,
+            options,
+            Arc::new(self.fs.clone()),
+            Arc::new(TestClock),
+        )
+        .map_err(|(_, e)| e)
+        .expect("the notebook opens")
+    }
+
+    fn abs(&self, rel: &str) -> String {
+        format!("{}/{rel}", self.root)
+    }
+
+    fn raw(&self, rel: &str) -> Vec<u8> {
+        self.fs.file(&self.abs(rel)).unwrap_or_default()
+    }
+
+    fn write(&self, rel: &str, bytes: &[u8]) {
+        assert!(self.fs.write_file(&self.abs(rel), bytes, None));
+    }
+}
+
+fn opts(expect_hash: &str, dry_run: bool, may_create: bool, attempts: usize) -> WriteOptions {
+    WriteOptions {
+        expect_hash: expect_hash.into(),
+        dry_run,
+        may_create,
+        attempts,
+        ..WriteOptions::default()
+    }
+}
+
+fn plain() -> WriteOptions {
+    opts("", false, false, 3)
+}
+
+/// An edit that appends a block (what `journal append` does).
+fn append(nb: &mut Notebook, path: &str, block: &str, options: &WriteOptions) -> WriteResult {
+    nb.edit(
+        path,
+        &mut |current, _| Some(append_block(current, block)),
+        options,
+    )
+}
+
+#[test]
+fn missing_folder_is_not_created() {
+    let env = Env::new(&[]);
+    let fs: Arc<dyn VaultFs> = Arc::new(env.fs.clone());
+    let missing = format!("{TMP}/brak/Notatki");
+    let (kind, error) = Notebook::open(&missing, env.options(), fs.clone(), Arc::new(TestClock))
+        .expect_err("a missing folder");
+    assert_eq!(kind, OpenError::Missing);
+    assert!(env.fs.metadata(&missing).is_none());
+    assert!(env.fs.metadata(&format!("{TMP}/brak")).is_none());
+    assert!(!error.is_empty());
+    let (kind, _) =
+        Notebook::open("", env.options(), fs.clone(), Arc::new(TestClock)).expect_err("no folder");
+    assert_eq!(kind, OpenError::Missing);
+    // A file is no notebook.
+    assert!(env.fs.write_file(&format!("{TMP}/plik.md"), b"x", None));
+    let (kind, _) = Notebook::open(
+        &format!("{TMP}/plik.md"),
+        env.options(),
+        fs,
+        Arc::new(TestClock),
+    )
+    .expect_err("a file");
+    assert_eq!(kind, OpenError::NotAFolder);
+}
+
+#[test]
+fn lazy_index_follows_the_vault() {
+    let env = Env::new(&[
+        ("Dom.md", "- [[Ogród]] #żółw\n".as_bytes()),
+        ("Ogród.md", b"x"),
+    ]);
+    let mut nb = env.open(env.options());
+    assert!(!nb.has_index());
+    assert_eq!(nb.index().backlinks("Ogród.md").len(), 1);
+    assert!(nb.has_index());
+    let r = append(&mut nb, "Nowa.md", "- [[Ogród]]", &opts("", false, true, 3));
+    assert_eq!(r.status, WriteStatus::Written);
+    assert!(r.created);
+    assert_eq!(nb.index().backlinks("Ogród.md").len(), 2); // the vault's change reached the index
+    assert_eq!(nb.index().search("zolw", 50).len(), 1);
+}
+
+/// The index cache in the state folder: written when the notebook closes after a load that
+/// parsed, used by the next process; a note changed on disk meanwhile is parsed; without a state
+/// folder or with the cache off, no file.
+#[test]
+fn index_cache_across_notebooks() {
+    let mut files: Vec<(String, Vec<u8>)> = (0..60)
+        .map(|i| {
+            (
+                format!("Strony/Strona {i}.md"),
+                "- [[Strona 0]] żółw #t\n".as_bytes().to_vec(),
+            )
+        })
+        .collect();
+    files.push(("Zadania.md".into(), "- [ ] stare\n".as_bytes().to_vec()));
+    let refs: Vec<(&str, &[u8])> = files
+        .iter()
+        .map(|(p, b)| (p.as_str(), b.as_slice()))
+        .collect();
+    let env = Env::new(&refs);
+    let cache = format!("{STATE}/index-cache.bin");
+    {
+        let mut nb = env.open(env.options());
+        nb.set_index_cache_min_notes(10);
+        assert_eq!(nb.index_cache_path(), cache);
+        assert_eq!(nb.index().paths().len(), 61);
+        assert_eq!(nb.index_stats().cache, "absent");
+        assert_eq!(nb.index_stats().parsed, 61);
+    } // closed: saved
+    assert!(env.fs.metadata(&cache).is_some());
+    env.write("Zadania.md", "- [ ] nowe z innego programu\n".as_bytes());
+    {
+        let mut nb = env.open(env.options());
+        nb.set_index_cache_min_notes(10);
+        let tasks = nb.index().tasks();
+        assert_eq!(tasks.len(), 1);
+        assert_eq!(tasks[0].task.text, "nowe z innego programu");
+        assert_eq!(nb.index_stats().cache, "used");
+        assert_eq!(nb.index_stats().from_cache, 60);
+        assert_eq!(nb.index_stats().parsed, 1);
+    }
+    // Cache off: not read, not written.
+    assert!(env.fs.remove_file(&cache));
+    {
+        let mut nb = env.open(NotebookOptions {
+            index_cache: false,
+            ..env.options()
+        });
+        nb.set_index_cache_min_notes(10);
+        assert!(nb.index_cache_path().is_empty());
+        assert_eq!(nb.index().paths().len(), 61);
+        assert_eq!(nb.index_stats().cache, "disabled");
+    }
+    assert!(env.fs.metadata(&cache).is_none());
+    // Small notebooks (the default minimum of 200 notes): none.
+    {
+        let mut nb = env.open(env.options());
+        nb.index();
+    }
+    assert!(env.fs.metadata(&cache).is_none());
+}
+
+#[test]
+fn edit_keeps_bytes_and_history() {
+    let mut original = b"\xEF\xBB\xBF".to_vec();
+    original.extend_from_slice(b"- rano\r\n");
+    let env = Env::new(&[("journals/2026-10-14.md", &original)]);
+    let mut nb = env.open(env.options());
+    let path = "journals/2026-10-14.md";
+    let before = nb.read(path);
+    assert!(before.exists);
+    assert_eq!(before.text, "- rano\r\n");
+    assert_eq!(before.hash, content_hash(&original));
+    let r = append(&mut nb, path, "- [ ] Zadzwonić do Łukasza", &plain());
+    assert_eq!(r.status, WriteStatus::Written);
+    assert_eq!(r.hash_before, before.hash);
+    let mut expected = b"\xEF\xBB\xBF".to_vec();
+    expected.extend_from_slice("- rano\r\n- [ ] Zadzwonić do Łukasza\r\n".as_bytes());
+    assert_eq!(env.raw(path), expected);
+    assert_eq!(r.hash_after, content_hash(&env.raw(path)));
+    // Every replaced text is kept, with the reason "cli" (no five-minute throttle).
+    let again = append(&mut nb, path, "- drugi", &plain());
+    assert_eq!(again.status, WriteStatus::Written);
+    let history = nb.vault().history().expect("history").clone();
+    let versions = history.list(path);
+    assert_eq!(versions.len(), 2);
+    assert_eq!(versions[0].reason, "cli");
+    assert_eq!(versions[versions.len() - 1].reason, "cli");
+    assert_eq!(
+        history
+            .read_bytes(&versions[versions.len() - 1].id)
+            .unwrap_or_default(),
+        original
+    );
+    // Unchanged: nothing written.
+    let same = nb.edit(path, &mut |current, _| Some(current.to_owned()), &plain());
+    assert_eq!(same.status, WriteStatus::Unchanged);
+    assert_eq!(history.list(path).len(), 2);
+}
+
+/// A missing file created by an edit starts from `initial_text` (a daily note's template): the
+/// dry run shows what the real run writes; an existing file never gets it.
+#[test]
+fn initial_text_of_a_new_file() {
+    let env = Env::new(&[]);
+    let mut nb = env.open(env.options());
+    let path = "journals/2026-10-14.md";
+    let mut o = opts("", true, true, 3);
+    o.initial_text = "## środa\n- \n".into();
+    let dry = append(&mut nb, path, "- żółw", &o);
+    assert_eq!(dry.status, WriteStatus::DryRun);
+    assert!(dry.created);
+    assert_eq!(dry.before, "");
+    assert_eq!(dry.after, "## środa\n- żółw\n");
+    assert!(env.fs.metadata(&env.abs(path)).is_none());
+    o.dry_run = false;
+    let real = append(&mut nb, path, "- żółw", &o);
+    assert_eq!(real.status, WriteStatus::Written);
+    assert!(real.created);
+    assert_eq!(real.after, dry.after);
+    assert_eq!(env.raw(path), "## środa\n- żółw\n".as_bytes());
+    let again = append(&mut nb, path, "- kot", &o);
+    assert!(!again.created);
+    assert_eq!(env.raw(path), "## środa\n- żółw\n- kot\n".as_bytes());
+}
+
+#[test]
+fn retries_when_another_writer_changes_the_file() {
+    let env = Env::new(&[("a.md", b"- 1\n")]);
+    let mut nb = env.open(env.options());
+    // Between reading and writing another program appends (twice): the intent is applied to its
+    // text each time and nothing is lost.
+    let calls = Rc::new(Cell::new(0));
+    {
+        let (fs, abs, calls) = (env.fs.clone(), env.abs("a.md"), calls.clone());
+        nb.set_before_write(Some(Box::new(move |_, attempt| {
+            calls.set(calls.get() + 1);
+            if attempt < 2 {
+                let mut bytes = fs.file(&abs).unwrap_or_default();
+                bytes.extend_from_slice(format!("- z Syncthinga {attempt}\n").as_bytes());
+                assert!(fs.write_file(&abs, &bytes, None));
+            }
+        })));
+    }
+    let r = append(&mut nb, "a.md", "- od agenta", &plain());
+    assert_eq!(r.status, WriteStatus::Written);
+    assert_eq!(calls.get(), 3);
+    assert_eq!(
+        env.raw("a.md"),
+        b"- 1\n- z Syncthinga 0\n- z Syncthinga 1\n- od agenta\n"
+    );
+    // A writer that never stops: a conflict, the file left to it.
+    {
+        let (fs, abs) = (env.fs.clone(), env.abs("a.md"));
+        nb.set_before_write(Some(Box::new(move |_, attempt| {
+            assert!(fs.write_file(&abs, format!("- inny {attempt}\n").as_bytes(), None));
+        })));
+    }
+    let conflict = append(&mut nb, "a.md", "- moje", &opts("", false, false, 3));
+    assert_eq!(conflict.status, WriteStatus::Conflict);
+    assert_eq!(env.raw("a.md"), b"- inny 2\n");
+}
+
+#[test]
+fn refusals() {
+    let env = Env::new(&[("a.md", b"- a\n"), ("zly.md", b"\xFF\xFE- z\xC5\x82y\n")]);
+    let mut nb = env.open(env.options());
+    let hash = nb.read("a.md").hash;
+    // A wrong expected hash.
+    let r = append(
+        &mut nb,
+        "a.md",
+        "- b",
+        &opts("0000000000000000", false, false, 3),
+    );
+    assert_eq!(r.status, WriteStatus::HashMismatch);
+    let r = append(&mut nb, "a.md", "- b", &opts(&hash, false, false, 3));
+    assert_eq!(r.status, WriteStatus::Written);
+    // A dry run computes, writes nothing.
+    let now = env.raw("a.md");
+    let r = append(&mut nb, "a.md", "- c", &opts("", true, false, 3));
+    assert_eq!(r.status, WriteStatus::DryRun);
+    assert_eq!(r.after, "- a\n- b\n- c\n");
+    assert_eq!(env.raw("a.md"), now);
+    // Missing and not allowed to create.
+    assert_eq!(
+        append(&mut nb, "brak.md", "- x", &plain()).status,
+        WriteStatus::NotFound
+    );
+    assert!(env.fs.metadata(&env.abs("brak.md")).is_none());
+    // Not UTF-8: rewriting would change bytes nobody touched.
+    assert_eq!(
+        append(&mut nb, "zly.md", "- x", &plain()).status,
+        WriteStatus::Encoding
+    );
+    assert_eq!(env.raw("zly.md"), b"\xFF\xFE- z\xC5\x82y\n");
+    assert!(!nb.read("zly.md").valid_utf8);
+    // The edit itself refuses.
+    assert_eq!(
+        nb.edit("a.md", &mut |_, _| None, &plain()).status,
+        WriteStatus::Refused
+    );
+}
+
+#[test]
+fn write_lock() {
+    let env = Env::new(&[]);
+    let a = env.open(env.options());
+    let lock = a.lock(1000).expect("the lock");
+    assert!(env.fs.metadata(&format!("{STATE}/cli.lock")).is_some());
+    let b = env.open(env.options());
+    let error = b.lock(50).expect_err("held");
+    assert!(error.contains("cli.lock"), "{error}");
+    drop(lock);
+    assert!(b.lock(1000).is_ok());
+    // Without a state folder the lock is in the temp folder, named by the vault.
+    assert!(env.fs.mkdir_p(&format!("{TMP}/tmp")));
+    let c = env.open(NotebookOptions {
+        state_dir: String::new(),
+        ..env.options()
+    });
+    assert!(c.lock(1000).is_ok());
+}
+
+#[test]
+fn device_state_path_is_the_apps() {
+    let env = Env::new(&[]);
+    assert_eq!(
+        device_state_path(&env.fs, "/home/ala/.local/share/Brulion/Brulion", &env.root),
+        format!(
+            "/home/ala/.local/share/Brulion/Brulion/vaults/{}",
+            Vault::id_for_path(&env.fs, &env.root)
+        )
+    );
+    assert_eq!(
+        decode_text(b"\xEF\xBB\xBF\xC5\xBC\xC3\xB3\xC5\x82w"),
+        "żółw"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn the_device_state_is_the_owners_alone() {
+    // The history, the texts a sync merges with and the search index hold the notes: their folder
+    // is closed to other users of the device — a new one, and one an older version left open.
+    use std::os::unix::fs::PermissionsExt;
+    let base = std::env::temp_dir().join(format!("brulion-notebook-state-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base);
+    let open = base.join("dane/vaults/żółw");
+    std::fs::create_dir_all(&open).expect("a folder");
+    std::fs::set_permissions(&open, std::fs::Permissions::from_mode(0o777)).expect("chmod");
+    std::fs::write(open.join("store.json"), b"{}").expect("a file");
+    brulion_notebook::keep_device_state_private(open.to_str().expect("utf-8"));
+    let mode = std::fs::metadata(&open).expect("meta").permissions().mode();
+    assert_eq!(mode & 0o077, 0);
+    assert_eq!(mode & 0o700, 0o700);
+    assert!(open.join("store.json").exists()); // what was there stays
+    let fresh = base.join("dane/vaults/nowy");
+    brulion_notebook::keep_device_state_private(fresh.to_str().expect("utf-8"));
+    assert!(fresh.is_dir());
+    assert_eq!(
+        std::fs::metadata(&fresh)
+            .expect("meta")
+            .permissions()
+            .mode()
+            & 0o077,
+        0
+    );
+    // The folders above it are as the system makes them: only the notebook's state is closed.
+    assert_eq!(
+        std::fs::metadata(base.join("dane"))
+            .expect("meta")
+            .permissions()
+            .mode()
+            & 0o700,
+        0o700
+    );
+    // No state folder (brulion-cli --no-history): nothing is made.
+    brulion_notebook::keep_device_state_private("");
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+#[test]
+fn documentation_notebook_folders() {
+    // Each language's documentation has its own folder; both are recognised whatever the UI
+    // language is now (a Polish notebook stays the documentation after a switch to English).
+    let data = "/home/ala/.local/share/Brulion/Brulion";
+    assert_eq!(docs_notebook_folder("pl"), "Dokumentacja Brulionu");
+    assert_eq!(docs_notebook_folder("en"), "Brulion Documentation");
+    assert_eq!(docs_notebook_folder("de"), "Brulion-Dokumentation");
+    assert_eq!(docs_notebook_folder("fr"), "Brulion Documentation");
+    assert_eq!(
+        docs_notebook_language(data, &format!("{data}/Dokumentacja Brulionu")),
+        "pl"
+    );
+    assert_eq!(
+        docs_notebook_language(data, &format!("{data}/Brulion Documentation/")),
+        "en"
+    );
+    assert_eq!(
+        docs_notebook_language(data, &format!("{data}/./Brulion Documentation")),
+        "en"
+    );
+    assert_eq!(
+        docs_notebook_language(data, &format!("{data}/Brulion-Dokumentation")),
+        "de"
+    );
+    assert_eq!(
+        docs_notebook_language(data, &format!("{data}/Przykładowy brulion")),
+        ""
+    );
+    assert_eq!(
+        docs_notebook_language(data, "/home/ala/Dokumentacja Brulionu"),
+        ""
+    );
+    assert_eq!(docs_notebook_language(data, ""), "");
+    assert_eq!(docs_notebook_language("", "/Dokumentacja Brulionu"), "");
+}
