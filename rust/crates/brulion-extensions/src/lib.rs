@@ -42,6 +42,7 @@ pub mod macros;
 pub mod pageextension;
 pub mod search;
 pub mod selftest;
+pub mod share;
 pub mod text;
 pub mod typecheck;
 pub mod viewtree;

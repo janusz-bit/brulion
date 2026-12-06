@@ -192,7 +192,7 @@ fn data_from_bytes(name: &str, bytes: &[u8]) -> Variant {
 }
 
 /// `QJsonValue::toVariant()`.
-fn json_to_variant(value: &brulion_qtjson::Value) -> Variant {
+pub(crate) fn json_to_variant(value: &brulion_qtjson::Value) -> Variant {
     use brulion_qtjson::Value as J;
     match value {
         J::Null | J::Undefined => Variant::Null,

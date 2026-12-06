@@ -452,6 +452,7 @@ version = "0.36.8"
 dependencies = [
  "brulion-crypto",
  "brulion-dates",
+ "brulion-index",
  "brulion-markdown",
  "brulion-notebook",
  "brulion-qt",
@@ -459,6 +460,7 @@ dependencies = [
  "brulion-sync",
  "brulion-text",
  "brulion-util",
+ "brulion-vault",
  "brulion-webpicture",
  "fancy-regex",
  "jiff",
