@@ -83,6 +83,9 @@ pub struct ImportResult {
     pub warnings: Vec<String>,
 }
 
+/// Does a vault path exist already ([`ImportOptions::exists`])?
+pub type ExistsFn = Rc<dyn Fn(&str) -> bool>;
+
 /// What an import is told.
 #[derive(Clone)]
 pub struct ImportOptions {
@@ -98,7 +101,7 @@ pub struct ImportOptions {
     pub time_zone: TimeZone,
     /// Does a vault path exist already (compare case-insensitively)? New pages and attachments then
     /// get a unique name ("Page 2.md"). `None`: the vault is treated as empty.
-    pub exists: Option<Rc<dyn Fn(&str) -> bool>>,
+    pub exists: Option<ExistsFn>,
     /// The mapping of spreadsheet columns ("csv" and "airtable" importers).
     pub csv: CsvImportOptions,
     /// "Now" for relative dates in the source ("tomorrow" in a Todoist template), wall-clock time;

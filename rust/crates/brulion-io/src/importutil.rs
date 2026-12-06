@@ -1008,6 +1008,9 @@ pub fn map_lines_outside_code(content: &str, f: &dyn Fn(&str, &str) -> String) -
     out
 }
 
+/// Content conversion of a tree import: (path, content) → the content to import.
+pub type ConvertContent<'a> = &'a dyn Fn(&str, &str) -> String;
+
 /// Import of a tree of Markdown pages and attachments (a vault, an export folder).
 #[derive(Default)]
 pub struct TreeImport<'a> {
@@ -1022,7 +1025,7 @@ pub struct TreeImport<'a> {
     /// source path.
     pub attachment_relative: Option<&'a dyn Fn(&str) -> String>,
     /// Content conversion before links are rewritten (default: none).
-    pub convert: Option<&'a dyn Fn(&str, &str) -> String>,
+    pub convert: Option<ConvertContent<'a>>,
     pub links: PageLinks,
 }
 

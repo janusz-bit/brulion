@@ -9,7 +9,13 @@ publish.workspace = true
 
 [dependencies]
 brulion-calc.workspace = true
+brulion-canvas.workspace = true
+brulion-chart.workspace = true
+brulion-dataview.workspace = true
 brulion-dates.workspace = true
+brulion-diagram.workspace = true
+brulion-drawing.workspace = true
+brulion-index.workspace = true
 brulion-markdown.workspace = true
 brulion-notebook.workspace = true
 brulion-qt.workspace = true

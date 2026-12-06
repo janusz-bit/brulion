@@ -516,7 +516,13 @@ name = "brulion-io"
 version = "0.36.8"
 dependencies = [
  "brulion-calc",
+ "brulion-canvas",
+ "brulion-chart",
+ "brulion-dataview",
  "brulion-dates",
+ "brulion-diagram",
+ "brulion-drawing",
+ "brulion-index",
  "brulion-markdown",
  "brulion-notebook",
  "brulion-qt",

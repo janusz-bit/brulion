@@ -81,6 +81,7 @@
 
 #![forbid(unsafe_code)]
 
+pub mod clipboardhtml;
 pub mod csv;
 pub mod csvimport;
 pub mod exporter;
@@ -89,12 +90,14 @@ pub mod files;
 pub mod htmldom;
 pub mod htmlmarkdown;
 pub mod htmlmath;
+pub mod htmlrender;
 pub mod htmlutil;
 pub mod ical;
 pub mod importer;
 pub mod importutil;
 pub mod links;
 pub mod logseq;
+pub mod pandocrender;
 pub mod rendercommon;
 pub mod staging;
 pub mod tablecells;

@@ -75,10 +75,12 @@ fn atoms_replace_spans_and_hide() {
     );
     // An empty span is no atom.
     assert_eq!(render("abc", vec![InlineAtom::new(1, 1, "X")]), "abc");
-    // A hidden atom is like a space next to a delimiter run; a shown one like a letter.
+    // A hidden atom is like a space next to a delimiter run (this `*` cannot open: a space follows
+    // it, `rendercommon.cpp`); a shown one like a letter.
+    assert_eq!(render("*%%x%%a*", vec![InlineAtom::new(1, 6, "")]), "*a*");
     assert_eq!(
-        render("*%%x%%a*", vec![InlineAtom::new(1, 6, "")]),
-        "<em>a</em>"
+        render("*a%%x%%b*", vec![InlineAtom::new(2, 7, "")]),
+        "<em>ab</em>"
     );
     assert_eq!(
         render("*[x]*", vec![InlineAtom::new(1, 4, "[X]")]),
