@@ -6,7 +6,8 @@
 //   #bottom(journals, tasks, search, calendar, allPages)
 //
 // Pure: no evaluation — the places are a fixed set, the arguments names. What does not read is left
-// out with a warning; the rest applies.
+// out with a warning; the rest applies. A facade over Rust (brulion-uilayout, docs/RUST.md): the
+// reading and printing are there; this header's API is the C++ users'.
 #pragma once
 
 #include <QHash>
