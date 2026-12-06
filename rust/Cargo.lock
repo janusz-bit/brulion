@@ -158,6 +158,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "brulion-aireport"
+version = "0.36.8"
+dependencies = [
+ "brulion-ai",
+ "brulion-qt",
+ "brulion-qurl",
+ "brulion-util",
+ "proptest",
+ "regex",
+]
+
+[[package]]
 name = "brulion-app-editor"
 version = "0.36.8"
 dependencies = [
