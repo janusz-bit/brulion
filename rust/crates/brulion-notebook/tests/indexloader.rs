@@ -10,7 +10,7 @@
 mod common;
 
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
 use brulion_index::{DEFAULT_SEARCH_LIMIT, VaultIndex};
@@ -353,12 +353,16 @@ fn back_pressure_with_tiny_steps() {
         let mut f = Fixture::tricky(150, false);
         let mut index = new_index(&f);
         let threads = Threads::new();
-        let wake = Arc::new(AtomicBool::new(false));
+        // The host's event loop: a waker call posts `on_posted` to the owner's thread, delivered
+        // before the next step (the C++'s queued invocation).
+        let posts = Arc::new(AtomicUsize::new(0));
         {
-            let woken = wake.clone();
+            let counted = posts.clone();
             let options = LoaderOptions {
                 max_pending,
-                results_ready: Some(Arc::new(move || woken.store(true, Ordering::SeqCst))),
+                results_ready: Some(Arc::new(move || {
+                    counted.fetch_add(1, Ordering::SeqCst);
+                })),
                 ..LoaderOptions::default()
             };
             let mut loader = IndexLoader::new(threads.pool(3), options);
@@ -366,18 +370,18 @@ fn back_pressure_with_tiny_steps() {
             loader.start(&mut f.vault, &mut index, &files);
             let start = Instant::now();
             loop {
-                // (Before the step: a waker that fires during it is not lost.)
-                wake.store(false, Ordering::SeqCst);
+                if posts.swap(0, Ordering::SeqCst) > 0 {
+                    loader.on_posted();
+                }
                 match loader.step(&mut f.vault, &mut index, &mut || true) {
                     LoaderStep::Done => break,
                     LoaderStep::Waiting => {
                         // As the app: nothing until the waker (no polling).
-                        while !wake.load(Ordering::SeqCst)
+                        while posts.load(Ordering::SeqCst) == 0
                             && start.elapsed() < Duration::from_secs(30)
                         {
                             std::thread::sleep(Duration::from_millis(1));
                         }
-                        loader.on_posted();
                     }
                     LoaderStep::More => {}
                 }
