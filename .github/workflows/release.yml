@@ -1,10 +1,14 @@
 # Release: push a tag v<version> (scripts/release.sh commits the version on main, fast-forwards
-# the release branch to that commit and tags it), or run this workflow by hand. It checks the tag
+# the release branch to that commit and tags it), or run this workflow by hand. The tag's push only
+# hands the release over (job handoff): it runs this workflow by hand on main when the tag is main's
+# head, else on the tag — on main, its builds restore and save main's compiler caches (a tag's run
+# could only save caches of its own, which no later run sees and which pushed main's out: every
+# release up to v0.38.2 built cold, 3-6 hours with reruns). It checks the tag
 # against the version in CMakeLists.txt and nix/package.nix, creates a draft GitHub release
-# (notes: .github/release-notes.md), runs the tests (ci.yml without its non-blocking performance
-# smoke — a push to main runs them only with "[ci]" in a commit message, a release always; the
-# Windows build runs its tests too, the AppImages only start the packed app: the Tests job covers
-# Linux), builds
+# (notes: .github/release-notes.md), runs the tests (ci.yml's lean set for a release, input
+# `release`: the whole ctest once on Linux with the sanitizers, the Nix package on aarch64 without
+# its ctest — the release is made after the same suite in `nix develop` (docs/RELEASE.md) —; the
+# Windows build runs its ctest too, the AppImages only start the packed app), builds
 #   brulion-<version>-arm64-v8a.apk          Android (android.yml, signed with the release key)
 #   Brulion-<version>-<arch>.AppImage(.zsync) Linux x86_64 + aarch64 (appimage.yml)
 #   Brulion-<version>-windows-x86_64-setup.exe, brulion-<version>-windows-x86_64.zip
@@ -57,8 +61,34 @@ env:
   GH_REPO: ${{ github.repository }}
 
 jobs:
+  # The push of a tag: the release itself runs by hand (workflow_dispatch, which GITHUB_TOKEN may
+  # start) on main when the tag is main's head — the release's caches are then main's, warm for the
+  # next release and every branch's run —, else on the tag. Every other job waits for draft, which
+  # a push skips. (The run by hand waits for this one: the same concurrency group.)
+  handoff:
+    name: Hand the release over to a run on main
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: write
+      contents: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - run: |
+          main=$(gh api "repos/$GH_REPO/commits/main" --jq .sha)
+          ref=main
+          if [ "$main" != "$GITHUB_SHA" ]; then
+            ref=$TAG
+            echo "::notice::main is at $main, $TAG at $GITHUB_SHA: the release runs on the tag (its caches are the tag's)"
+          fi
+          gh workflow run release.yml --repo "$GH_REPO" --ref "$ref" -f tag="$TAG"
+          echo "### $TAG: released by a run of Release on \`$ref\`" >> "$GITHUB_STEP_SUMMARY"
+
   draft:
     name: Check the version, draft the release
+    if: github.event_name != 'push'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -181,9 +211,11 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
-  # Without the non-blocking performance smoke: its result never decides a release, and a slow
-  # runner that reached its job's timeout ended the run "cancelled" — the release with it (v0.6.0's
-  # first run). It runs in CI by hand and with "[ci]".
+  # ci.yml's lean set (input `release`): the whole ctest once on Linux (sanitizers), Nix's package
+  # and cheap checks without its ctest and VM test; no lint, atrament-rs, clock or performance smoke
+  # (main's "[ci]" runs and the runs by hand have them; the non-blocking two never decided a
+  # release, and a slow runner that reached its job's timeout ended the run "cancelled" — the
+  # release with it, v0.6.0's first run).
   tests:
     name: Tests
     needs: draft
@@ -191,10 +223,10 @@ jobs:
       contents: read
     uses: ./.github/workflows/ci.yml
     with:
-      skip-perf-smoke: true
+      release: true
 
-  # Without the unit tests: the Tests job above runs them on Linux (aqt's Qt with sanitizers, the
-  # Nix build on x86_64 and aarch64); the AppImages still start headless once packed.
+  # Without the unit tests: the Tests job above runs them on Linux (aqt's Qt with sanitizers); the
+  # AppImages still start headless once packed.
   appimage:
     name: Linux
     needs: draft
@@ -304,13 +336,16 @@ jobs:
   # Google Play: the AAB is built as the artifact brulion-android-play for a manual upload in
   # Play Console; releases from CI never upload it to any track.
   # The F-Droid repository on GitHub Pages, with the APK and the browser version (app/) of this
-  # release (fdroid.yml): from a tag only (the github-pages environment admits main and the tags v*),
-  # not for a pre-release (the repository stays at the last release), and not for an APK signed with
-  # a throwaway key (it would not update the installed app).
+  # release (fdroid.yml): from main or a tag only (the github-pages environment admits main and the
+  # tags v*; a tag's push runs the release on main), not for a pre-release (the repository stays at
+  # the last release), and not for an APK signed with a throwaway key (it would not update the
+  # installed app).
   fdroid:
     name: F-Droid repository
-    needs: [android, publish]
-    if: github.ref_type == 'tag' && !contains(github.ref_name, '-') && needs.android.outputs.signing == 'release'
+    needs: [draft, android, publish]
+    if: >-
+      (github.ref_type == 'tag' || github.ref == 'refs/heads/main') &&
+      !contains(needs.draft.outputs.version, '-') && needs.android.outputs.signing == 'release'
     permissions:
       contents: read
       pages: write

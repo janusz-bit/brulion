@@ -88,8 +88,8 @@ permissions:
 # APK build of a release (and vice versa). The app for Google Play has a group of its own: a release
 # builds both at once, and one group would hold the second until the first is done.
 concurrency:
-  group: android-${{ github.workflow }}-${{ github.ref }}-${{ github.event_name }}${{ inputs.play && '-play' || '' }}
-  cancel-in-progress: ${{ github.ref_type == 'branch' }}
+  group: android-${{ github.workflow }}-${{ github.ref }}-${{ github.event_name }}${{ github.workflow == 'Release' && format('-{0}', github.run_id) || '' }}${{ inputs.play && '-play' || '' }}
+  cancel-in-progress: ${{ github.ref_type == 'branch' && github.workflow != 'Release' }}
 
 env:
   # Keep in sync with scripts/android-build.sh.

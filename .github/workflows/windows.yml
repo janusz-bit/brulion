@@ -39,8 +39,8 @@ permissions:
   contents: read
 
 concurrency:
-  group: windows-${{ github.workflow }}-${{ github.ref }}-${{ github.event_name }}
-  cancel-in-progress: ${{ github.ref_type == 'branch' }}
+  group: windows-${{ github.workflow }}-${{ github.ref }}-${{ github.event_name }}${{ github.workflow == 'Release' && format('-{0}', github.run_id) || '' }}
+  cancel-in-progress: ${{ github.ref_type == 'branch' && github.workflow != 'Release' }}
 
 env:
   QT_VERSION: 6.12.0
@@ -129,6 +129,7 @@ jobs:
       # The newest cache of an earlier run (a tag's run sees main's caches); saved again right
       # after the build, so a failing test does not lose it.
       - name: Restore the compiler cache
+        id: restore
         uses: actions/cache/restore@v6
         with:
           path: .ccache
@@ -148,8 +149,12 @@ jobs:
           scripts/windows-build.ps1 -Steps build
           if ($ccache) { ccache -s }
 
+      # On main (a release runs there: release.yml), or when nothing was restored: a branch's or a
+      # tag's run never pushes main's caches out of the Actions cache's 10 GB (ci.yml's header).
       - name: Save the compiler cache
-        if: ${{ !cancelled() && steps.build.outcome != 'skipped' }}
+        if: >-
+          ${{ !cancelled() && steps.build.outcome != 'skipped' &&
+          (github.ref == 'refs/heads/main' || steps.restore.outputs.cache-matched-key == '') }}
         uses: actions/cache/save@v6
         with:
           path: .ccache
