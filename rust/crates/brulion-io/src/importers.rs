@@ -18,6 +18,7 @@ use crate::import_roam::make_roam_importer;
 use crate::import_simplenote::make_simplenote_importer;
 use crate::import_todoist::make_todoist_importer;
 use crate::import_tree::{make_bear_importer, make_markdown_importer, make_obsidian_importer};
+use crate::import_trilium::make_trilium_importer;
 use crate::importer::Registry;
 
 /// The built-in importers, in presentation order.
@@ -35,6 +36,7 @@ pub fn builtin_registry() -> Registry {
         make_joplin_importer(),
         make_simplenote_importer(),
         make_roam_importer(),
+        make_trilium_importer(),
         make_bear_importer(),
         make_airtable_importer(),
         make_markdown_importer(),

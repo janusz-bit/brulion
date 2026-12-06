@@ -131,6 +131,7 @@ pub mod import_roam;
 pub mod import_simplenote;
 pub mod import_todoist;
 pub mod import_tree;
+pub mod import_trilium;
 pub mod importer;
 pub mod importers;
 pub mod importutil;
