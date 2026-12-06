@@ -217,6 +217,28 @@ dependencies = [
 ]
 
 [[package]]
+name = "brulion-app-content"
+version = "0.36.8"
+dependencies = [
+ "brulion-attachments",
+ "brulion-chat",
+ "brulion-codethreads",
+ "brulion-dates",
+ "brulion-index",
+ "brulion-markdown",
+ "brulion-notebook",
+ "brulion-qt",
+ "brulion-text",
+ "brulion-tr",
+ "brulion-util",
+ "brulion-vault",
+ "fancy-regex",
+ "jiff",
+ "proptest",
+ "regex",
+]
+
+[[package]]
 name = "brulion-app-editor"
 version = "0.36.8"
 dependencies = [
