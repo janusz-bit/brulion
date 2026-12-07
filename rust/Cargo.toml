@@ -119,6 +119,7 @@ brulion-app-ai-devices = { path = "crates/brulion-app-ai-devices" }
 brulion-app-calendars = { path = "crates/brulion-app-calendars" }
 brulion-app-sync = { path = "crates/brulion-app-sync" }
 brulion-app-services = { path = "crates/brulion-app-services" }
+brulion-app-workspace = { path = "crates/brulion-app-workspace" }
 brulion-applock = { path = "crates/brulion-applock" }
 brulion-appupdate = { path = "crates/brulion-appupdate" }
 brulion-tailscale = { path = "crates/brulion-tailscale" }
