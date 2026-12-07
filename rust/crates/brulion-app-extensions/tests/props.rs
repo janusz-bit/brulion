@@ -164,7 +164,7 @@ proptest! {
         prop_assert_eq!(format_value(&Variant::Int(n), 0), n.to_string());
         let expected_bool = if b { "true" } else { "false" };
         prop_assert_eq!(format_value(&Variant::Bool(b), 0), expected_bool);
-        prop_assert_eq!(format_value(&vtext(&s), 0), s);
+        prop_assert_eq!(format_value(&vtext(&s), 0), s.as_str());
         let nested = vmap([("k", Variant::List(vec![vtext(&s), Variant::Int(n)]))]);
         let formatted = format_value(&nested, 0);
         let braced = formatted.starts_with('{') && formatted.ends_with('}');
