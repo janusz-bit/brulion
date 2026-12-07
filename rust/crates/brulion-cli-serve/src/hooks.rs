@@ -7,7 +7,7 @@
 
 use std::fmt;
 
-use brulion_cli::types::{CliError, EXIT_UNAVAILABLE, EXIT_USAGE};
+use crate::cli_types::{CliError, EXIT_UNAVAILABLE, EXIT_USAGE};
 use brulion_ipc::{control_key_for, instance::key_for};
 use brulion_qt::{HostAddress, Protocol};
 use brulion_qtjson::{Object, Value};

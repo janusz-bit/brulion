@@ -12,6 +12,7 @@ use std::fmt;
 use std::path::Path;
 use std::rc::Rc;
 use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
 
 use brulion_dates::{
     DateSpec, NaturalDate, Now, UiLocale, Weekday, parse_date_spec, parse_iso_date,
@@ -277,6 +278,8 @@ pub struct Context {
     stdin: Option<String>,
     root: String,
     source: String,
+    stop_signal: Option<Arc<AtomicBool>>,
+    on_listening: Option<Rc<dyn Fn(u16)>>,
 }
 
 impl fmt::Debug for Context {
@@ -319,6 +322,8 @@ impl Context {
             stdin: None,
             root: String::new(),
             source: String::new(),
+            stop_signal: None,
+            on_listening: None,
         }
     }
 
@@ -344,7 +349,39 @@ impl Context {
             stdin: None,
             root: String::new(),
             source: String::new(),
+            stop_signal: self.stop_signal.as_ref().map(Arc::clone),
+            on_listening: self.on_listening.as_ref().map(Rc::clone),
         }
+    }
+
+    /// Installs an external shutdown flag checked by long-running server commands
+    /// (`mcp serve`, `acp serve`).
+    pub fn with_stop_signal(mut self, stop: Arc<AtomicBool>) -> Self {
+        self.stop_signal = Some(stop);
+        self
+    }
+
+    /// The external shutdown flag, if installed via [`Self::with_stop_signal`].
+    pub fn stop_signal(&self) -> Option<Arc<AtomicBool>> {
+        self.stop_signal.as_ref().map(Arc::clone)
+    }
+
+    /// Installs a hook called with the bound TCP port once a server starts listening.
+    pub fn with_on_listening(mut self, hook: Box<dyn Fn(u16)>) -> Self {
+        self.on_listening = Some(Rc::from(hook));
+        self
+    }
+
+    /// Notifies the listening hook (if installed) that the server bound `port`.
+    pub(crate) fn notify_listening(&self, port: u16) {
+        if let Some(hook) = &self.on_listening {
+            hook(port);
+        }
+    }
+
+    /// Takes the listening hook out of the context (for servers that consume `Context`).
+    pub(crate) fn take_on_listening(&mut self) -> Option<Rc<dyn Fn(u16)>> {
+        self.on_listening.take()
     }
 
     /// Overrides the app's settings (see [`Settings`]).

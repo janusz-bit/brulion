@@ -76,8 +76,20 @@ fn write_to(stream: &mut dyn Write, is_terminal: bool, text: &str) {
 }
 
 /// Prints a command's result as the run's format asks and gives the exit code.
-fn output(
+pub(crate) fn output(
     ctx: &Context,
+    command: Option<&Command>,
+    result: &CommandResult,
+    streams: &mut Streams<'_>,
+) -> i32 {
+    output_with_vault(&ctx.globals, ctx.vault_root(), command, result, streams)
+}
+
+/// Prints a command's result using explicit `globals` and `vault_root` (used by server
+/// entrypoints that consume [`Context`]).
+pub(crate) fn output_with_vault(
+    globals: &crate::types::Globals,
+    vault_root: &str,
     command: Option<&Command>,
     result: &CommandResult,
     streams: &mut Streams<'_>,
@@ -85,11 +97,11 @@ fn output(
     let mut print = |text: &str| write_to(streams.stdout, streams.stdout_is_terminal, text);
     if result.raw {
         print(&result.text);
-    } else if ctx.globals.format == "text" {
+    } else if globals.format == "text" {
         print(&render_text(result));
     } else {
-        let doc = Value::Object(envelope(ctx.vault_root(), command, result));
-        if ctx.globals.compact {
+        let doc = Value::Object(envelope(vault_root, command, result));
+        if globals.compact {
             print(&to_json(&doc, JsonFormat::Compact));
             print("\n");
         } else {
@@ -103,9 +115,9 @@ fn output(
 /// exit code (docs/CLI.md "Exit codes"). `context` brings the environment, the settings and the
 /// notebook's opener ([`Context::new`] for the process's own).
 ///
-/// Not ported yet: the translator of the interface's language ([`message_language`] says which;
-/// the catalogs compiled into tables wait for R12's `build.rs`: texts are English until then),
-/// and the servers `mcp serve`, `acp serve`, `acp agent`, `app hooks serve`.
+/// All 183 registered commands run in Rust (`mcp`, `mcp serve`, `acp serve`, `acp agent`,
+/// `clip host`, and every command handler). The catalogs compiled into tables (R12's `build.rs`,
+/// [`message_language`]) wait for the Qt removal: texts are English until then.
 pub fn run(argv: &[String], mut context: Context, streams: &mut Streams<'_>) -> i32 {
     let program_path = argv.first().map(String::as_str).unwrap_or("brulion-cli");
     let arguments: &[String] = argv.get(1..).unwrap_or(&[]);
@@ -177,6 +189,15 @@ pub fn run(argv: &[String], mut context: Context, streams: &mut Streams<'_>) -> 
             ..McpPolicy::default()
         };
         return serve(&mut context, &policy, streams.stdin, streams.stdout);
+    }
+    if command.def.id == "mcp.serve" {
+        return crate::commands::serve::serve_remote_mcp(context, command, &inv.args, streams);
+    }
+    if command.def.id == "acp.serve" {
+        return crate::commands::serve::serve_acp_host(&mut context, command, &inv.args, streams);
+    }
+    if command.def.id == "acp.agent" {
+        return crate::commands::serve::serve_acp_agent(&mut context, command, &inv.args, streams);
     }
     let result = execute(&mut context, command, &inv.args);
     output(&context, Some(command), &result, streams)

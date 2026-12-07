@@ -19,10 +19,12 @@ path = "src/main.rs"
 
 [dependencies]
 brulion-acp.workspace = true
+brulion-ai.workspace = true
 brulion-attachments.workspace = true
 brulion-automation.workspace = true
 brulion-calc.workspace = true
 brulion-caldav = { workspace = true, features = ["std-fs"] }
+brulion-cli-serve.workspace = true
 brulion-clipper.workspace = true
 brulion-cloudimport.workspace = true
 brulion-comments.workspace = true

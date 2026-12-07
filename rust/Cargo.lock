@@ -1067,10 +1067,12 @@ name = "brulion-cli"
 version = "0.36.8"
 dependencies = [
  "brulion-acp",
+ "brulion-ai",
  "brulion-attachments",
  "brulion-automation",
  "brulion-calc",
  "brulion-caldav",
+ "brulion-cli-serve",
  "brulion-clipper",
  "brulion-cloudimport",
  "brulion-comments",

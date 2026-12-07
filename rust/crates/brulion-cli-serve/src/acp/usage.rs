@@ -3,12 +3,12 @@
 
 use std::collections::HashMap;
 
+use crate::cli_types::{CliError, CommandResult, EXIT_UNAVAILABLE, EXIT_USAGE};
 use brulion_agentlimits::{Provider, provider_name};
 use brulion_agentusage::{
     PRICES_AS_OF, ReadOptions, Totals, cache_file_for, last_days, price_of, read_history, report,
     source_of,
 };
-use brulion_cli::types::{CliError, CommandResult, EXIT_USAGE};
 use brulion_dates::iso_date;
 use brulion_qt::number_f;
 use brulion_qtjson::{Object, Value};
@@ -127,7 +127,7 @@ pub fn run_acp_usage(req: &AcpUsageRequest) -> CommandResult {
             Some(root) if !root.is_empty() => root.clone(),
             _ => {
                 return CommandResult::failure(CliError::new(
-                    brulion_cli::types::EXIT_UNAVAILABLE,
+                    EXIT_UNAVAILABLE,
                     "no_vault",
                     "No notebook specified for --notebook",
                 ));

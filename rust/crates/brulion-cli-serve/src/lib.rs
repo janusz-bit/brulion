@@ -24,6 +24,7 @@
 
 pub mod acp;
 pub mod authserver;
+pub mod cli_types;
 pub mod hooks;
 pub mod host;
 pub mod hostsync;

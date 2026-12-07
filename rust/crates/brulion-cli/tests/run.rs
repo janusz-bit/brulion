@@ -4,6 +4,7 @@
 
 use std::io::Cursor;
 
+use brulion_cli::commands::find_handler;
 use brulion_cli::mcp::{
     McpDispatcher, McpPolicy, handle_line, mcp_protocol_version, mcp_protocol_versions, offered,
     serve,
@@ -293,10 +294,9 @@ fn the_policy_comes_before_the_notebook() {
     let error = json(&out).value("error").to_object();
     assert_eq!(error.value("code").to_qstring(), "vault_missing");
     assert_eq!(error.value("details").get("source").to_qstring(), "option");
-    // BRULION_VAULT names it too (the C++ reads the environment): a folder that exists, a command
-    // whose module is not ported answers not_ported (exit 1) and the envelope names the notebook
-    // (`acp serve`: `task list`, `habit list`, and `calendar list` are ported, they would read the
-    // folder's notes).
+    // BRULION_VAULT names it too (the C++ reads the environment): a folder that exists; `acp serve`
+    // without `--agent` refuses with `cannot_serve` (exit 5) and the envelope names the resolved
+    // notebook.
     let dir = std::env::temp_dir();
     let dir_text = dir.to_string_lossy().trim_end_matches('/').to_owned();
     let env_dir = dir_text.clone();
@@ -304,10 +304,24 @@ fn the_policy_comes_before_the_notebook() {
         (name == "BRULION_VAULT").then(|| env_dir.clone())
     }));
     let (code, out) = cli_with(ctx, &["acp", "serve"], "");
-    assert_eq!(code, 1);
+    assert_eq!(code, 5, "{out}");
     let doc = json(&out);
-    assert_eq!(doc.value("error").get("code").to_qstring(), "not_ported");
+    assert_eq!(doc.value("error").get("code").to_qstring(), "cannot_serve");
     assert_eq!(doc.value("vault").to_qstring(), dir_text);
+}
+
+#[test]
+fn every_registered_command_is_ported() {
+    let all = commands();
+    assert_eq!(all.len(), 183);
+    for cmd in all {
+        assert!(
+            find_handler(cmd.def.id).is_some(),
+            "command {} still falls through to not_ported",
+            cmd.def.id
+        );
+    }
+    assert!(find_handler("does.not.exist").is_none());
 }
 
 #[test]

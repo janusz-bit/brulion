@@ -1,0 +1,1192 @@
+//! Integration tests for the 11 server, OAuth, ACP host, ACP stdio agent, and ACP usage commands
+//! wired from `brulion-cli-serve` into `brulion-cli`:
+//! `mcp.{serve,password,clients,revoke}` and `acp.{serve,pair,clients,revoke,grant,agent,usage}`,
+//! plus the 183/183 registry completeness invariant.
+
+use std::fs;
+use std::io::{Cursor, Read, Write};
+use std::net::TcpStream;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
+use std::thread;
+use std::time::Duration;
+
+use brulion_acp::{Scope, Scopes};
+use brulion_cli::commands::{find_handler, handler_for};
+use brulion_cli::registry::{commands, find_command};
+use brulion_cli::{Context, Streams, execute, run};
+use brulion_cli_serve::acp::host::{HostStateStore, PairedDevice, secret_hash};
+use brulion_cli_serve::oauth::{self, Client, Grant, Store, Token};
+use brulion_qtjson::{JsonFormat, Object, Value, parse, to_json};
+
+static TEMP_SEQ: AtomicU64 = AtomicU64::new(1);
+
+struct TempDir {
+    path: PathBuf,
+}
+
+impl TempDir {
+    fn new(tag: &str) -> Self {
+        let id = TEMP_SEQ.fetch_add(1, Ordering::Relaxed);
+        let path = std::env::temp_dir().join(format!(
+            "brulion-cli-serve-wire-{tag}-{}-{id}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&path);
+        fs::create_dir_all(&path).expect("create temp dir");
+        Self { path }
+    }
+
+    fn join(&self, rel: &str) -> PathBuf {
+        self.path.join(rel)
+    }
+
+    fn join_str(&self, rel: &str) -> String {
+        self.path.join(rel).to_string_lossy().into_owned()
+    }
+}
+
+impl Drop for TempDir {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.path);
+    }
+}
+
+fn empty_context() -> Context {
+    Context::new().with_environment(Box::new(|_| None))
+}
+
+fn cli_with(context: Context, words: &[&str], stdin: &str) -> (i32, String, String) {
+    let mut argv = vec!["brulion-cli".to_owned()];
+    argv.extend(words.iter().map(|w| (*w).to_owned()));
+    let mut input = Cursor::new(stdin.as_bytes().to_vec());
+    let mut out: Vec<u8> = Vec::new();
+    let mut err: Vec<u8> = Vec::new();
+    let code = {
+        let mut streams = Streams {
+            stdin: &mut input,
+            stdout: &mut out,
+            stderr: &mut err,
+            stdout_is_terminal: false,
+            stderr_is_terminal: false,
+        };
+        run(&argv, context, &mut streams)
+    };
+    (
+        code,
+        String::from_utf8(out).expect("UTF-8 stdout"),
+        String::from_utf8(err).expect("UTF-8 stderr"),
+    )
+}
+
+fn json(text: &str) -> Object {
+    match parse(text.as_bytes()) {
+        Ok(Value::Object(o)) => o,
+        other => panic!("expected JSON object: {other:?}: {text}"),
+    }
+}
+
+fn write_file(path: &Path, bytes: &[u8]) {
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent).expect("create parent dirs");
+    }
+    fs::write(path, bytes).expect("write file");
+}
+
+fn http_get_loopback(port: u16, path: &str, auth_header: Option<&str>) -> String {
+    let addr = format!("127.0.0.1:{port}");
+    let mut stream = TcpStream::connect(&addr).expect("connect loopback server");
+    stream
+        .set_read_timeout(Some(Duration::from_secs(5)))
+        .expect("set read timeout");
+    let auth = match auth_header {
+        Some(h) => format!("Authorization: {h}\r\n"),
+        None => String::new(),
+    };
+    let req = format!("GET {path} HTTP/1.1\r\nHost: {addr}\r\n{auth}Connection: close\r\n\r\n");
+    stream.write_all(req.as_bytes()).expect("write HTTP GET");
+    let mut resp = Vec::new();
+    stream.read_to_end(&mut resp).expect("read HTTP response");
+    String::from_utf8_lossy(&resp).into_owned()
+}
+
+// ---- 1. Registry completeness (183/183 commands mapped, zero `not_ported`) ----------------------
+
+#[test]
+fn all_183_commands_have_real_handlers() {
+    let all = commands();
+    assert_eq!(all.len(), 183);
+    for cmd in all {
+        assert!(
+            find_handler(cmd.def.id).is_some(),
+            "command {} has no real handler",
+            cmd.def.id
+        );
+    }
+    assert!(find_handler("unknown.command").is_none());
+
+    // Direct `execute()` on server/stdio commands returns `not_a_tool` (exit 2), never `not_ported`.
+    for id in ["mcp.serve", "acp.serve", "acp.agent"] {
+        let cmd = find_command(id).expect("registered command");
+        let tmp = TempDir::new("exec");
+        let mut ctx = empty_context();
+        ctx.globals.vault = tmp.path.to_string_lossy().into_owned();
+        let res = execute(&mut ctx, cmd, &Object::new());
+        let err = res.error.expect("server command is not a tool");
+        assert_eq!(err.exit, 2, "{id}");
+        assert_eq!(err.code, "not_a_tool", "{id}");
+    }
+
+    // Unknown command still falls back to `not_ported` via `handler_for`.
+    let fallback_cmd = find_command("version").expect("version");
+    let mut ctx = empty_context();
+    let mut call = brulion_cli::Call::new(&mut ctx, fallback_cmd, Object::new());
+    let fallback = handler_for("no.such.command")(&mut call);
+    assert_eq!(
+        fallback.error.as_ref().map(|e| e.code.as_str()),
+        Some("not_ported")
+    );
+}
+
+// ---- 2. `mcp password`, `mcp clients`, `mcp revoke` --------------------------------------------
+
+#[test]
+fn mcp_password_clients_and_revoke_round_trip() {
+    let tmp = TempDir::new("mcp-mgmt");
+    let auth_file = tmp.join_str("state/mcp-remote.json");
+
+    // Missing --stdin -> password_needs_stdin (exit 2).
+    let (code, out, _) = cli_with(
+        empty_context(),
+        &["mcp", "password", "--auth-file", &auth_file],
+        "",
+    );
+    assert_eq!(code, 2, "{out}");
+    assert_eq!(
+        json(&out).value("error").get("code").to_qstring(),
+        "password_needs_stdin"
+    );
+
+    // Too short password -> password_too_short (exit 2).
+    let mut ctx = empty_context();
+    ctx.set_stdin("krótkie\n");
+    let (code, out, _) = cli_with(
+        ctx,
+        &["--stdin", "mcp", "password", "--auth-file", &auth_file],
+        "",
+    );
+    assert_eq!(code, 2, "{out}");
+    assert_eq!(
+        json(&out).value("error").get("code").to_qstring(),
+        "password_too_short"
+    );
+
+    // --print-hash prints a PBKDF2-SHA256 hash without writing the state file.
+    let mut ctx = empty_context();
+    ctx.set_stdin("Hasło do notatek 1\n");
+    let (code, out, _) = cli_with(ctx, &["--stdin", "mcp", "password", "--print-hash"], "");
+    assert_eq!(code, 0, "{out}");
+    let printed_hash = json(&out).value("result").get("hash").to_qstring();
+    assert!(
+        printed_hash.starts_with("pbkdf2-sha256$600000$"),
+        "{printed_hash}"
+    );
+    assert!(!Path::new(&auth_file).exists());
+
+    // --dry-run creates nothing.
+    let mut ctx = empty_context();
+    ctx.set_stdin("Hasło do notatek 1\n");
+    let (code, out, _) = cli_with(
+        ctx,
+        &[
+            "--stdin",
+            "--dry-run",
+            "mcp",
+            "password",
+            "--auth-file",
+            &auth_file,
+        ],
+        "",
+    );
+    assert_eq!(code, 0, "{out}");
+    assert!(json(&out).value("result").get("dryRun").to_bool());
+    assert!(!Path::new(&auth_file).exists());
+
+    // Real password write persists the OAuth state file.
+    let mut ctx = empty_context();
+    ctx.set_stdin("Hasło do notatek 1\n");
+    let (code, out, _) = cli_with(
+        ctx,
+        &["--stdin", "mcp", "password", "--auth-file", &auth_file],
+        "",
+    );
+    assert_eq!(code, 0, "{out}");
+    let res = json(&out).value("result").to_object();
+    assert!(res.value("changed").to_bool());
+    assert_eq!(res.value("authFile").to_qstring(), auth_file);
+    assert!(Path::new(&auth_file).is_file());
+
+    // `mcp clients` on freshly initialized state: passwordSet=true, 0 connections.
+    let (code, out, _) = cli_with(
+        empty_context(),
+        &["mcp", "clients", "--auth-file", &auth_file],
+        "",
+    );
+    assert_eq!(code, 0, "{out}");
+    let res = json(&out).value("result").to_object();
+    assert!(res.value("passwordSet").to_bool());
+    assert!(res.value("connections").to_array().is_empty());
+
+    let (code, text, _) = cli_with(
+        empty_context(),
+        &[
+            "--format",
+            "text",
+            "mcp",
+            "clients",
+            "--auth-file",
+            &auth_file,
+        ],
+        "",
+    );
+    assert_eq!(code, 0, "{text}");
+    assert!(text.contains("No connections."), "{text}");
+
+    // Seed two OAuth connections and one registered client into the state file.
+    let mut store = Store::new(auth_file.as_str());
+    store
+        .update(|s| {
+            s.clients.push(Client {
+                id: "bcl_claude".to_owned(),
+                name: "Claude Desktop".to_owned(),
+                redirect_uris: vec!["https://claude.ai/api/mcp/auth_callback".to_owned()],
+                created: Some(1_791_970_000_000),
+                ..Client::default()
+            });
+            s.grants.push(Grant {
+                id: "bgr_one".to_owned(),
+                client_id: "bcl_claude".to_owned(),
+                client_name: "Claude Desktop".to_owned(),
+                redirect_uri: "https://claude.ai/api/mcp/auth_callback".to_owned(),
+                scopes: vec!["notes:read".to_owned(), "notes:write".to_owned()],
+                created: Some(1_791_970_000_000),
+                last_used: Some(1_791_973_000_000),
+                refresh: Token {
+                    hash: "h_ref_1".to_owned(),
+                    expires: Some(1_893_456_000_000),
+                },
+                ..Grant::default()
+            });
+            s.grants.push(Grant {
+                id: "bgr_two".to_owned(),
+                client_id: "https://chatgpt.com/mcp".to_owned(),
+                client_name: "ChatGPT".to_owned(),
+                client_kind: "metadata".to_owned(),
+                redirect_uri: "https://chatgpt.com/callback".to_owned(),
+                scopes: vec!["notes:read".to_owned()],
+                created: Some(1_791_971_000_000),
+                last_used: Some(1_791_973_500_000),
+                refresh: Token {
+                    hash: "h_ref_2".to_owned(),
+                    expires: Some(1_893_456_000_000),
+                },
+                ..Grant::default()
+            });
+            true
+        })
+        .expect("seed oauth grants");
+
+    // `mcp clients` lists both grants.
+    let (code, out, _) = cli_with(
+        empty_context(),
+        &[
+            "mcp",
+            "clients",
+            "--auth-file",
+            &auth_file,
+            "--now",
+            "2026-10-14 10:30",
+        ],
+        "",
+    );
+    assert_eq!(code, 0, "{out}");
+    let conns = json(&out).value("result").get("connections").to_array();
+    assert_eq!(conns.len(), 2);
+    assert_eq!(conns[0].get("id").to_qstring(), "bgr_one");
+    assert_eq!(conns[0].get("returnsTo").to_qstring(), "claude.ai");
+    assert!(conns[0].get("write").to_bool());
+    assert!(!conns[1].get("write").to_bool());
+
+    // `mcp revoke` usage and not_found checks.
+    let (code, out, _) = cli_with(
+        empty_context(),
+        &["mcp", "revoke", "--auth-file", &auth_file],
+        "",
+    );
+    assert_eq!(code, 2, "{out}");
+    assert_eq!(
+        json(&out).value("error").get("code").to_qstring(),
+        "revoke_what"
+    );
+
+    let (code, out, _) = cli_with(
+        empty_context(),
+        &["mcp", "revoke", "bgr_missing", "--auth-file", &auth_file],
+        "",
+    );
+    assert_eq!(code, 3, "{out}");
+    assert_eq!(
+        json(&out).value("error").get("code").to_qstring(),
+        "not_found"
+    );
+
+    // Revoke one connection by id.
+    let (code, out, _) = cli_with(
+        empty_context(),
+        &["mcp", "revoke", "bgr_one", "--auth-file", &auth_file],
+        "",
+    );
+    assert_eq!(code, 0, "{out}");
+    let revoked = json(&out).value("result").get("revoked").to_array();
+    assert_eq!(revoked, vec![Value::from("bgr_one")]);
+
+    // Revoke all remaining connections.
+    let (code, out, _) = cli_with(
+        empty_context(),
+        &["mcp", "revoke", "--all", "--auth-file", &auth_file],
+        "",
+    );
+    assert_eq!(code, 0, "{out}");
+    let revoked = json(&out).value("result").get("revoked").to_array();
+    assert_eq!(revoked, vec![Value::from("bgr_two")]);
+
+    let (code, out, _) = cli_with(
+        empty_context(),
+        &["mcp", "clients", "--auth-file", &auth_file],
+        "",
+    );
+    assert_eq!(code, 0, "{out}");
+    assert!(
+        json(&out)
+            .value("result")
+            .get("connections")
+            .to_array()
+            .is_empty()
+    );
+}
+
+// ---- 3. `acp pair`, `acp clients`, `acp grant`, `acp revoke` -----------------------------------
+
+#[test]
+fn acp_pair_clients_grant_and_revoke_round_trip() {
+    let tmp = TempDir::new("acp-mgmt");
+    let state_file = tmp.join_str("state/acp-remote.json");
+
+    // --dry-run does not create the state file.
+    let (code, out, _) = cli_with(
+        empty_context(),
+        &["--dry-run", "acp", "pair", "--state-file", &state_file],
+        "",
+    );
+    assert_eq!(code, 0, "{out}");
+    assert!(json(&out).value("result").get("dryRun").to_bool());
+    assert!(!Path::new(&state_file).exists());
+
+    // Seed public URL so `acp pair` produces a pairing link and terminal QR code.
+    let mut store = HostStateStore::with_std_fs(state_file.as_str());
+    store
+        .update(|s| {
+            s.public_url = "https://agent.example.com".to_owned();
+            true
+        })
+        .expect("seed host state");
+
+    // `acp pair` in JSON.
+    let (code, out, _) = cli_with(
+        empty_context(),
+        &[
+            "acp",
+            "pair",
+            "--state-file",
+            &state_file,
+            "--now",
+            "2026-10-14 10:30",
+        ],
+        "",
+    );
+    assert_eq!(code, 0, "{out}");
+    let res = json(&out).value("result").to_object();
+    let pairing_code = res.value("code").to_qstring();
+    assert_eq!(pairing_code.len(), 9, "{pairing_code}");
+    assert_eq!(pairing_code.as_bytes()[4], b'-');
+    assert_eq!(res.value("url").to_qstring(), "https://agent.example.com");
+    assert!(
+        res.value("link")
+            .to_qstring()
+            .starts_with("brulion://pair?"),
+        "{}",
+        res.value("link").to_qstring()
+    );
+
+    // `acp pair` in text includes QR blocks, code, and address.
+    let (code, text, _) = cli_with(
+        empty_context(),
+        &[
+            "--format",
+            "text",
+            "acp",
+            "pair",
+            "--state-file",
+            &state_file,
+        ],
+        "",
+    );
+    assert_eq!(code, 0, "{text}");
+    assert!(
+        text.contains('█') || text.contains('▀') || text.contains('▄'),
+        "expected terminal QR in text output: {text}"
+    );
+    assert!(text.contains("Pairing code:"), "{text}");
+    assert!(
+        text.contains("Address: https://agent.example.com"),
+        "{text}"
+    );
+
+    // `acp clients` shows pairingCodeValid=true and empty device list.
+    let (code, out, _) = cli_with(
+        empty_context(),
+        &["acp", "clients", "--state-file", &state_file],
+        "",
+    );
+    assert_eq!(code, 0, "{out}");
+    let res = json(&out).value("result").to_object();
+    assert!(res.value("pairingCodeValid").to_bool());
+    assert!(res.value("devices").to_array().is_empty());
+
+    // Seed two paired devices into the host state file.
+    store
+        .update(|s| {
+            s.devices.push(PairedDevice {
+                id: "dev_phone".to_owned(),
+                name: "Telefon".to_owned(),
+                token_hash: secret_hash("tok-phone"),
+                created_ms: Some(1_791_970_000_000),
+                last_used_ms: Some(1_791_973_000_000),
+                scopes: Scopes::ALL,
+            });
+            s.devices.push(PairedDevice {
+                id: "dev_tablet".to_owned(),
+                name: "Tablet".to_owned(),
+                token_hash: secret_hash("tok-tablet"),
+                created_ms: Some(1_791_971_000_000),
+                last_used_ms: Some(1_791_973_500_000),
+                scopes: Scopes::of(Scope::See),
+            });
+            true
+        })
+        .expect("seed paired devices");
+
+    // `acp clients` lists both devices.
+    let (code, out, _) = cli_with(
+        empty_context(),
+        &["acp", "clients", "--state-file", &state_file],
+        "",
+    );
+    assert_eq!(code, 0, "{out}");
+    let devices = json(&out).value("result").get("devices").to_array();
+    assert_eq!(devices.len(), 2);
+    assert_eq!(devices[0].get("id").to_qstring(), "dev_phone");
+    assert_eq!(devices[1].get("id").to_qstring(), "dev_tablet");
+
+    // `acp grant` replaces scopes; invalid scope -> exit 2; missing device -> exit 3.
+    let (code, out, _) = cli_with(
+        empty_context(),
+        &[
+            "acp",
+            "grant",
+            "dev_phone",
+            "see,steer",
+            "--state-file",
+            &state_file,
+        ],
+        "",
+    );
+    assert_eq!(code, 0, "{out}");
+    assert_eq!(
+        json(&out).value("result").get("scopes").to_array(),
+        vec![Value::from("see"), Value::from("steer")]
+    );
+
+    let (code, out, _) = cli_with(
+        empty_context(),
+        &[
+            "acp",
+            "grant",
+            "dev_phone",
+            "bogus",
+            "--state-file",
+            &state_file,
+        ],
+        "",
+    );
+    assert_eq!(code, 2, "{out}");
+    assert_eq!(
+        json(&out).value("error").get("code").to_qstring(),
+        "bad_scope"
+    );
+
+    let (code, out, _) = cli_with(
+        empty_context(),
+        &[
+            "acp",
+            "grant",
+            "dev_none",
+            "see",
+            "--state-file",
+            &state_file,
+        ],
+        "",
+    );
+    assert_eq!(code, 3, "{out}");
+    assert_eq!(
+        json(&out).value("error").get("code").to_qstring(),
+        "not_found"
+    );
+
+    // `acp revoke --scope steer` removes only `steer`, keeping `dev_phone` paired with `see`.
+    let (code, out, _) = cli_with(
+        empty_context(),
+        &[
+            "acp",
+            "revoke",
+            "dev_phone",
+            "--scope",
+            "steer",
+            "--state-file",
+            &state_file,
+        ],
+        "",
+    );
+    assert_eq!(code, 0, "{out}");
+    assert_eq!(
+        json(&out).value("result").get("revokedScope").to_qstring(),
+        "steer"
+    );
+
+    // Unpair one device.
+    let (code, out, _) = cli_with(
+        empty_context(),
+        &["acp", "revoke", "dev_phone", "--state-file", &state_file],
+        "",
+    );
+    assert_eq!(code, 0, "{out}");
+    assert_eq!(
+        json(&out).value("result").get("revoked").to_array(),
+        vec![Value::from("dev_phone")]
+    );
+
+    // Unpair all remaining devices and invalidate active pairing code.
+    let (code, out, _) = cli_with(
+        empty_context(),
+        &["acp", "revoke", "--all", "--state-file", &state_file],
+        "",
+    );
+    assert_eq!(code, 0, "{out}");
+    assert_eq!(
+        json(&out).value("result").get("revoked").to_array(),
+        vec![Value::from("dev_tablet")]
+    );
+
+    let (code, out, _) = cli_with(
+        empty_context(),
+        &["acp", "clients", "--state-file", &state_file],
+        "",
+    );
+    assert_eq!(code, 0, "{out}");
+    let res = json(&out).value("result").to_object();
+    assert!(res.value("devices").to_array().is_empty());
+    assert!(!res.value("pairingCodeValid").to_bool());
+}
+
+// ---- 4. `acp usage` ----------------------------------------------------------------------------
+
+fn claude_usage_line(id: &str, ts: &str, cwd: &str, input: i64, output: i64) -> String {
+    let mut usage = Object::new();
+    usage.insert("input_tokens", input);
+    usage.insert("output_tokens", output);
+    let mut msg = Object::new();
+    msg.insert("id", format!("msg_{id}"));
+    msg.insert("model", "claude-opus-5-5");
+    msg.insert("usage", usage);
+    let mut row = Object::new();
+    row.insert("type", "assistant");
+    row.insert("timestamp", ts);
+    row.insert("cwd", cwd);
+    row.insert("requestId", format!("req_{id}"));
+    row.insert("message", msg);
+    format!("{}\n", to_json(&Value::Object(row), JsonFormat::Compact))
+}
+
+#[test]
+fn acp_usage_reads_seeded_logs_and_validates_flags() {
+    let tmp = TempDir::new("acp-usage");
+    let home = tmp.join("home");
+    let notebook = tmp.join("Notatki Żółwia");
+    let claude_dir = tmp.join("claude-cfg");
+    let codex_dir = tmp.join("codex-home");
+    let cache_dir = tmp.join("cache");
+    fs::create_dir_all(&home).expect("mkdir home");
+    fs::create_dir_all(&notebook).expect("mkdir notebook");
+    fs::create_dir_all(&cache_dir).expect("mkdir cache");
+
+    let nb_str = notebook.to_string_lossy().into_owned();
+    let claude_log = claude_dir.join("projects/-x-Notatki/session.jsonl");
+    let mut claude_text = String::new();
+    claude_text.push_str(&claude_usage_line(
+        "1",
+        "2026-11-24T10:00:00Z",
+        &nb_str,
+        300,
+        100,
+    ));
+    claude_text.push_str(&claude_usage_line(
+        "2",
+        "2026-11-23T10:00:00Z",
+        "/other/project",
+        1000,
+        200,
+    ));
+    write_file(&claude_log, claude_text.as_bytes());
+
+    let make_ctx = || {
+        let home_s = home.to_string_lossy().into_owned();
+        let claude_s = claude_dir.to_string_lossy().into_owned();
+        let codex_s = codex_dir.to_string_lossy().into_owned();
+        let cache_s = cache_dir.to_string_lossy().into_owned();
+        Context::new().with_environment(Box::new(move |name| match name {
+            "HOME" => Some(home_s.clone()),
+            "CLAUDE_CONFIG_DIR" => Some(claude_s.clone()),
+            "CODEX_HOME" => Some(codex_s.clone()),
+            "XDG_CACHE_HOME" => Some(cache_s.clone()),
+            _ => None,
+        }))
+    };
+
+    // Full JSON output across all projects.
+    let (code, out, _) = cli_with(
+        make_ctx(),
+        &["acp", "usage", "--now", "2026-11-24 12:00"],
+        "",
+    );
+    assert_eq!(code, 0, "{out}");
+    let res = json(&out).value("result").to_object();
+    assert_eq!(res.value("days").to_int(), 30);
+    let agents = res.value("agents").to_array();
+    assert_eq!(agents.len(), 2);
+    assert_eq!(agents[0].get("agent").to_qstring(), "claude");
+    assert!(agents[0].get("found").to_bool());
+    assert_eq!(agents[0].get("total").get("tokens").to_int(), 1600);
+    assert_eq!(agents[0].get("total").get("requests").to_int(), 2);
+
+    // Filtered to `--agent claude --notebook --vault <notebook>`.
+    let (code, out, _) = cli_with(
+        make_ctx(),
+        &[
+            "acp",
+            "usage",
+            "--agent",
+            "claude",
+            "--days",
+            "7",
+            "--notebook",
+            "--vault",
+            &nb_str,
+            "--now",
+            "2026-11-24 12:00",
+        ],
+        "",
+    );
+    assert_eq!(code, 0, "{out}");
+    let res = json(&out).value("result").to_object();
+    assert_eq!(res.value("folder").to_qstring(), nb_str);
+    let agents = res.value("agents").to_array();
+    assert_eq!(agents.len(), 1);
+    assert_eq!(agents[0].get("total").get("tokens").to_int(), 400);
+
+    // Text output format.
+    let (code, text, _) = cli_with(
+        make_ctx(),
+        &[
+            "--format",
+            "text",
+            "acp",
+            "usage",
+            "--agent",
+            "claude",
+            "--now",
+            "2026-11-24 12:00",
+        ],
+        "",
+    );
+    assert_eq!(code, 0, "{text}");
+    assert!(text.contains("The last 30 days"), "{text}");
+    assert!(text.contains("Claude Code"), "{text}");
+
+    // Argument validation errors.
+    let (code, out, _) = cli_with(make_ctx(), &["acp", "usage", "--days", "0"], "");
+    assert_eq!(code, 2, "{out}");
+    assert_eq!(
+        json(&out).value("error").get("code").to_qstring(),
+        "bad_days"
+    );
+
+    let (code, out, _) = cli_with(make_ctx(), &["acp", "usage", "--notebook", "--all"], "");
+    assert_eq!(code, 2, "{out}");
+    assert_eq!(
+        json(&out).value("error").get("code").to_qstring(),
+        "bad_scope"
+    );
+}
+
+// ---- 5. `mcp serve` validation + live loopback HTTP smoke test ---------------------------------
+
+#[test]
+fn mcp_serve_validation_and_live_http_smoke() {
+    let tmp = TempDir::new("mcp-serve");
+    let vault = tmp.join_str("Notatki");
+    let state_dir = tmp.join_str("state");
+    let auth_file = tmp.join_str("state/mcp-remote.json");
+    fs::create_dir_all(&vault).expect("mkdir vault");
+    write_file(&tmp.join("Notatki/Ogród.md"), "- żółw\n".as_bytes());
+
+    // Invalid listen IP -> bad_listen (exit 2).
+    let (code, out, _) = cli_with(
+        empty_context(),
+        &[
+            "mcp",
+            "serve",
+            "--vault",
+            &vault,
+            "--state-dir",
+            &state_dir,
+            "--listen",
+            "not-an-ip",
+        ],
+        "",
+    );
+    assert_eq!(code, 2, "{out}");
+    assert_eq!(
+        json(&out).value("error").get("code").to_qstring(),
+        "bad_listen"
+    );
+
+    // Invalid port -> bad_port (exit 2).
+    let (code, out, _) = cli_with(
+        empty_context(),
+        &[
+            "mcp",
+            "serve",
+            "--vault",
+            &vault,
+            "--state-dir",
+            &state_dir,
+            "--port",
+            "70000",
+        ],
+        "",
+    );
+    assert_eq!(code, 2, "{out}");
+    assert_eq!(
+        json(&out).value("error").get("code").to_qstring(),
+        "bad_port"
+    );
+
+    // Missing TLS pair -> cannot_serve (exit 5).
+    let (code, out, _) = cli_with(
+        empty_context(),
+        &[
+            "mcp",
+            "serve",
+            "--vault",
+            &vault,
+            "--auth-file",
+            &auth_file,
+            "--tls-cert",
+            "/tmp/only-cert.pem",
+        ],
+        "",
+    );
+    assert_eq!(code, 5, "{out}");
+    assert_eq!(
+        json(&out).value("error").get("code").to_qstring(),
+        "cannot_serve"
+    );
+
+    // Wildcard without --public-url -> cannot_serve (exit 5).
+    let (code, out, _) = cli_with(
+        empty_context(),
+        &[
+            "mcp",
+            "serve",
+            "--vault",
+            &vault,
+            "--auth-file",
+            &auth_file,
+            "--listen",
+            "0.0.0.0",
+        ],
+        "",
+    );
+    assert_eq!(code, 5, "{out}");
+    assert_eq!(
+        json(&out).value("error").get("code").to_qstring(),
+        "cannot_serve"
+    );
+
+    // Missing password -> cannot_serve (exit 5).
+    let (code, out, _) = cli_with(
+        empty_context(),
+        &[
+            "mcp",
+            "serve",
+            "--vault",
+            &vault,
+            "--auth-file",
+            &auth_file,
+            "--port",
+            "0",
+        ],
+        "",
+    );
+    assert_eq!(code, 5, "{out}");
+    assert_eq!(
+        json(&out).value("error").get("code").to_qstring(),
+        "cannot_serve"
+    );
+
+    // Seed a fast-iteration password hash so we can start the real TCP server and query metadata.
+    let mut store = Store::new(auth_file.as_str());
+    store
+        .update(|s| {
+            s.password = oauth::hash_password("Hasło właściciela 1", 1000);
+            true
+        })
+        .expect("seed password");
+
+    let stop = Arc::new(AtomicBool::new(false));
+    let client_stop = Arc::clone(&stop);
+    let client_resp: Arc<Mutex<Option<String>>> = Arc::new(Mutex::new(None));
+    let client_resp_out = Arc::clone(&client_resp);
+    let client_handle: Arc<Mutex<Option<thread::JoinHandle<()>>>> = Arc::new(Mutex::new(None));
+    let client_handle_in = Arc::clone(&client_handle);
+
+    let ctx = empty_context()
+        .with_stop_signal(stop)
+        .with_on_listening(Box::new(move |port| {
+            let stop_flag = Arc::clone(&client_stop);
+            let resp_slot = Arc::clone(&client_resp_out);
+            let handle = thread::spawn(move || {
+                let raw = http_get_loopback(port, "/.well-known/oauth-protected-resource", None);
+                *resp_slot.lock().expect("lock resp") = Some(raw);
+                stop_flag.store(true, Ordering::Relaxed);
+            });
+            *client_handle_in.lock().expect("lock handle") = Some(handle);
+        }));
+
+    let (code, out, err) = cli_with(
+        ctx,
+        &[
+            "mcp",
+            "serve",
+            "--vault",
+            &vault,
+            "--state-dir",
+            &state_dir,
+            "--auth-file",
+            &auth_file,
+            "--port",
+            "0",
+        ],
+        "",
+    );
+    if let Some(handle) = client_handle.lock().expect("lock join").take() {
+        handle.join().expect("join HTTP client thread");
+    }
+
+    assert_eq!(code, 0, "stdout={out} stderr={err}");
+    let first_line = out.lines().next().expect("startup JSON line");
+    let doc = json(first_line);
+    assert!(doc.value("ok").to_bool());
+    assert_eq!(doc.value("command").to_qstring(), "mcp.serve");
+    let res = doc.value("result").to_object();
+    let bound_port = res.value("port").to_int();
+    assert!(bound_port > 0, "{first_line}");
+    assert_eq!(
+        res.value("endpoint").to_qstring(),
+        format!("http://127.0.0.1:{bound_port}/mcp")
+    );
+
+    let http_resp = client_resp
+        .lock()
+        .expect("lock resp")
+        .clone()
+        .expect("HTTP response captured");
+    assert!(http_resp.starts_with("HTTP/1.1 200 OK"), "{http_resp}");
+    assert!(
+        http_resp.contains(&format!("http://127.0.0.1:{bound_port}/mcp")),
+        "{http_resp}"
+    );
+}
+
+// ---- 6. `acp serve` validation + live loopback HTTP smoke test ---------------------------------
+
+#[test]
+fn acp_serve_validation_and_live_http_smoke() {
+    let tmp = TempDir::new("acp-serve");
+    let vault = tmp.join_str("Notatki");
+    let state_dir = tmp.join_str("state");
+    let state_file = tmp.join_str("state/acp-remote.json");
+    fs::create_dir_all(&vault).expect("mkdir vault");
+
+    // Bad listen IP -> bad_listen (exit 2).
+    let (code, out, _) = cli_with(
+        empty_context(),
+        &[
+            "acp",
+            "serve",
+            "--vault",
+            &vault,
+            "--state-file",
+            &state_file,
+            "--listen",
+            "bogus-host",
+        ],
+        "",
+    );
+    assert_eq!(code, 2, "{out}");
+    assert_eq!(
+        json(&out).value("error").get("code").to_qstring(),
+        "bad_listen"
+    );
+
+    // Duplicate --agent -> bad_agent (exit 2).
+    let (code, out, _) = cli_with(
+        empty_context(),
+        &[
+            "acp",
+            "serve",
+            "--vault",
+            &vault,
+            "--state-file",
+            &state_file,
+            "--agent",
+            "claude;claude",
+        ],
+        "",
+    );
+    assert_eq!(code, 2, "{out}");
+    assert_eq!(
+        json(&out).value("error").get("code").to_qstring(),
+        "bad_agent"
+    );
+
+    // Missing --agent -> cannot_serve (exit 5).
+    let (code, out, _) = cli_with(
+        empty_context(),
+        &[
+            "acp",
+            "serve",
+            "--vault",
+            &vault,
+            "--state-file",
+            &state_file,
+        ],
+        "",
+    );
+    assert_eq!(code, 5, "{out}");
+    assert_eq!(
+        json(&out).value("error").get("code").to_qstring(),
+        "cannot_serve"
+    );
+
+    // Missing TLS key -> cannot_serve (exit 5).
+    let (code, out, _) = cli_with(
+        empty_context(),
+        &[
+            "acp",
+            "serve",
+            "--vault",
+            &vault,
+            "--state-file",
+            &state_file,
+            "--agent",
+            "claude",
+            "--tls-cert",
+            "/tmp/only-cert.pem",
+        ],
+        "",
+    );
+    assert_eq!(code, 5, "{out}");
+    assert_eq!(
+        json(&out).value("error").get("code").to_qstring(),
+        "cannot_serve"
+    );
+
+    // --tailscale + --tailscale-serve -> bad_tailscale (exit 2).
+    let (code, out, _) = cli_with(
+        empty_context(),
+        &[
+            "acp",
+            "serve",
+            "--vault",
+            &vault,
+            "--state-file",
+            &state_file,
+            "--agent",
+            "claude",
+            "--tailscale",
+            "--tailscale-serve",
+        ],
+        "",
+    );
+    assert_eq!(code, 2, "{out}");
+    assert_eq!(
+        json(&out).value("error").get("code").to_qstring(),
+        "bad_tailscale"
+    );
+
+    // Seed a paired device so the live loopback client can authenticate `GET /acp/v1/info`.
+    let mut store = HostStateStore::with_std_fs(state_file.as_str());
+    store
+        .update(|s| {
+            s.devices.push(PairedDevice {
+                id: "dev_smoke".to_owned(),
+                name: "Smoke Phone".to_owned(),
+                token_hash: secret_hash("tok-smoke-123"),
+                created_ms: Some(1_791_970_000_000),
+                last_used_ms: Some(1_791_970_000_000),
+                scopes: Scopes::ALL,
+            });
+            true
+        })
+        .expect("seed paired device");
+
+    let stop = Arc::new(AtomicBool::new(false));
+    let client_stop = Arc::clone(&stop);
+    let client_resp: Arc<Mutex<Option<String>>> = Arc::new(Mutex::new(None));
+    let client_resp_out = Arc::clone(&client_resp);
+    let client_handle: Arc<Mutex<Option<thread::JoinHandle<()>>>> = Arc::new(Mutex::new(None));
+    let client_handle_in = Arc::clone(&client_handle);
+
+    let ctx = empty_context()
+        .with_stop_signal(stop)
+        .with_on_listening(Box::new(move |port| {
+            let stop_flag = Arc::clone(&client_stop);
+            let resp_slot = Arc::clone(&client_resp_out);
+            let handle = thread::spawn(move || {
+                let raw = http_get_loopback(port, "/acp/v1/info", Some("Bearer tok-smoke-123"));
+                *resp_slot.lock().expect("lock resp") = Some(raw);
+                stop_flag.store(true, Ordering::Relaxed);
+            });
+            *client_handle_in.lock().expect("lock handle") = Some(handle);
+        }));
+
+    let (code, out, err) = cli_with(
+        ctx,
+        &[
+            "acp",
+            "serve",
+            "--vault",
+            &vault,
+            "--state-dir",
+            &state_dir,
+            "--state-file",
+            &state_file,
+            "--agent",
+            "claude",
+            "--port",
+            "0",
+        ],
+        "",
+    );
+    if let Some(handle) = client_handle.lock().expect("lock join").take() {
+        handle.join().expect("join HTTP client thread");
+    }
+
+    assert_eq!(code, 0, "stdout={out} stderr={err}");
+    let first_line = out.lines().next().expect("startup JSON line");
+    let doc = json(first_line);
+    assert!(doc.value("ok").to_bool());
+    assert_eq!(doc.value("command").to_qstring(), "acp.serve");
+    let res = doc.value("result").to_object();
+    let bound_port = res.value("port").to_int();
+    assert!(bound_port > 0, "{first_line}");
+    let agents = res.value("agents").to_array();
+    assert_eq!(agents.len(), 1);
+    assert_eq!(agents[0].get("id").to_qstring(), "claude");
+
+    let http_resp = client_resp
+        .lock()
+        .expect("lock resp")
+        .clone()
+        .expect("HTTP response captured");
+    assert!(http_resp.starts_with("HTTP/1.1 200 OK"), "{http_resp}");
+    assert!(http_resp.contains("\"claude\""), "{http_resp}");
+}
+
+// ---- 7. `acp agent` over piped stdin/stdout ----------------------------------------------------
+
+#[test]
+fn acp_agent_stdio_initialize_session_and_eof() {
+    let tmp = TempDir::new("acp-agent");
+    let vault = tmp.join_str("Notatki");
+    let state_dir = tmp.join_str("state");
+    fs::create_dir_all(&vault).expect("mkdir vault");
+    write_file(&tmp.join("Notatki/Zakupy.md"), "- chleb\n".as_bytes());
+
+    let input = concat!(
+        r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":1}}"#,
+        "\n",
+        r#"{"jsonrpc":"2.0","id":2,"method":"session/new","params":{}}"#,
+        "\n",
+    );
+
+    let (code, out, err) = cli_with(
+        empty_context(),
+        &["acp", "agent", "--vault", &vault, "--state-dir", &state_dir],
+        input,
+    );
+    assert_eq!(code, 0, "stdout={out} stderr={err}");
+    let lines: Vec<Object> = out.lines().map(json).collect();
+    assert_eq!(lines.len(), 2, "stdout={out} stderr={err}");
+
+    // `initialize` response.
+    assert_eq!(lines[0].value("id").to_int(), 1);
+    let init_res = lines[0].value("result").to_object();
+    assert_eq!(init_res.value("protocolVersion").to_int(), 1);
+    assert_eq!(
+        init_res.value("agentInfo").get("name").to_qstring(),
+        "brulion"
+    );
+    assert_eq!(
+        init_res.value("agentInfo").get("version").to_qstring(),
+        env!("CARGO_PKG_VERSION")
+    );
+
+    // `session/new` response.
+    assert_eq!(lines[1].value("id").to_int(), 2);
+    let session_id = lines[1].value("result").get("sessionId").to_qstring();
+    assert!(
+        session_id.starts_with("brulion-"),
+        "expected brulion- session id: {session_id}"
+    );
+
+    // Without a notebook: `initialize` succeeds and `session/new` returns a JSON-RPC error.
+    let (code, out, _) = cli_with(empty_context(), &["acp", "agent"], input);
+    assert_eq!(code, 0, "{out}");
+    let lines: Vec<Object> = out.lines().map(json).collect();
+    assert_eq!(lines.len(), 2, "{out}");
+    assert_eq!(lines[0].value("result").get("protocolVersion").to_int(), 1);
+    assert!(lines[1].contains_key("error"), "{out}");
+}

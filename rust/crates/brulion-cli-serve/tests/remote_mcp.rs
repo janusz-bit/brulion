@@ -9,6 +9,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
+use brulion_cli::commands::serve::DispatcherBackend;
 use brulion_cli::context::Context;
 use brulion_cli::types::{EXIT_NOT_FOUND, EXIT_USAGE};
 use brulion_cli_serve::authserver::{MetadataFetchResult, MetadataFetcher, NoMetadataFetcher};
@@ -17,9 +18,9 @@ use brulion_cli_serve::http::{
     ConnId, Headers, Request, Response, ServerLimits, form_encode, origin_of, parse_form,
 };
 use brulion_cli_serve::mcpremote::{
-    DispatcherBackend, RemoteMcpServer, RemoteOptions, RemoteTransportAction, TlsLoader,
-    decode_mcp_header_value, list_remote_clients, load_password_file, parse_listen_address,
-    revoke_remote_clients, set_remote_password,
+    RemoteMcpServer, RemoteOptions, RemoteTransportAction, TlsLoader, decode_mcp_header_value,
+    list_remote_clients, load_password_file, parse_listen_address, revoke_remote_clients,
+    set_remote_password,
 };
 use brulion_cli_serve::oauth::{self, Store};
 use brulion_crypto::sha256;

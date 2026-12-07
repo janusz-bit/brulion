@@ -4266,7 +4266,7 @@
     QT_TRANSLATE_NOOP("brulion::cli", "%1 is a file"),
     //: rust/crates/brulion-cli/src/commands/meta.rs:237
     QT_TRANSLATE_NOOP("brulion::cli", "Cannot create the folder %1"),
-    //: rust/crates/brulion-cli/src/commands/mod.rs:223
+    //: rust/crates/brulion-cli/src/commands/mod.rs:238
     QT_TRANSLATE_NOOP("brulion::cli", "%1 is not available in this build of brulion-cli yet"),
     //: rust/crates/brulion-cli/src/commands/pages.rs:165
     QT_TRANSLATE_NOOP("brulion::cli", "The notebook settings could not be updated: %1"),
@@ -4332,6 +4332,42 @@
     QT_TRANSLATE_NOOP("brulion::cli", "%1 could not be read and is left out"),
     //: rust/crates/brulion-cli/src/commands/publish.rs:981
     QT_TRANSLATE_NOOP("brulion::cli", "%1 encrypted fragment(s) were left out of the published pages"),
+    //: rust/crates/brulion-cli/src/commands/serve.rs:234
+    QT_TRANSLATE_NOOP("brulion::cli", "Without device state (--no-history) give the state file with --auth-file"),
+    //: rust/crates/brulion-cli/src/commands/serve.rs:257
+    QT_TRANSLATE_NOOP("brulion::cli", "Without device state (--no-history) give the state file with --state-file"),
+    //: rust/crates/brulion-cli/src/commands/serve.rs:368
+    QT_TRANSLATE_NOOP("brulion::cli", "mcp serve starts the server; it is no tool of its own"),
+    //: rust/crates/brulion-cli/src/commands/serve.rs:381
+    QT_TRANSLATE_NOOP("brulion::cli", "acp serve starts the server; it is no tool of its own"),
+    //: rust/crates/brulion-cli/src/commands/serve.rs:394
+    QT_TRANSLATE_NOOP("brulion::cli", "acp agent talks to an editor; it is no tool of its own"),
+    //: rust/crates/brulion-cli/src/commands/serve.rs:416
+    QT_TRANSLATE_NOOP("brulion::cli", "Type the password on a terminal, or give it on standard input with --stdin"),
+    //: rust/crates/brulion-cli/src/commands/serve.rs:582
+    QT_TRANSLATE_NOOP("brulion::cli", "--listen takes an IP address"),
+    //: rust/crates/brulion-cli/src/commands/serve.rs:598
+    QT_TRANSLATE_NOOP("brulion::cli", "--port takes 0 … 65535"),
+    //: rust/crates/brulion-cli/src/commands/serve.rs:631
+    QT_TRANSLATE_NOOP("brulion::cli", "--tls-cert and --tls-key go together"),
+    //: rust/crates/brulion-cli/src/commands/serve.rs:643
+    QT_TRANSLATE_NOOP("brulion::cli", "--public-url is needed when the server listens on all addresses"),
+    //: rust/crates/brulion-cli/src/commands/serve.rs:660
+    QT_TRANSLATE_NOOP("brulion::cli", "Cannot read %1: %2"),
+    //: rust/crates/brulion-cli/src/commands/serve.rs:672
+    QT_TRANSLATE_NOOP("brulion::cli", "No password is set: run %1 mcp password first (or give --password-file)"),
+    //: rust/crates/brulion-cli/src/commands/serve.rs:1045
+    QT_TRANSLATE_NOOP("brulion::cli", "--tailscale and --tailscale-serve exclude each other"),
+    //: rust/crates/brulion-cli/src/commands/serve.rs:1121
+    QT_TRANSLATE_NOOP("brulion::cli", "--question-wait takes 0 … 604800 seconds"),
+    //: rust/crates/brulion-cli/src/commands/serve.rs:1164
+    QT_TRANSLATE_NOOP("brulion::cli", "--tailscale-serve listens on this computer only (127.0.0.1)"),
+    //: rust/crates/brulion-cli/src/commands/serve.rs:1178
+    QT_TRANSLATE_NOOP("brulion::cli", "Tailscale is not usable here: %1"),
+    //: rust/crates/brulion-cli/src/commands/serve.rs:1194
+    QT_TRANSLATE_NOOP("brulion::cli", "--tailnet-user needs --tailscale or --tailscale-serve"),
+    //: rust/crates/brulion-cli/src/commands/serve.rs:1210
+    QT_TRANSLATE_NOOP("brulion::cli", "No agent: give one with --agent (or --agents)"),
     //: rust/crates/brulion-cli/src/commands/tasks.rs:133
     QT_TRANSLATE_NOOP("brulion::cli", "%1 is in the past: %2"),
     //: rust/crates/brulion-cli/src/commands/tasks.rs:256
@@ -4414,19 +4450,19 @@
     QT_TRANSLATE_NOOP("brulion::cli", "The address cannot be carried out: %1 (%2)"),
     //: rust/crates/brulion-cli/src/commands/uri.rs:367
     QT_TRANSLATE_NOOP("brulion::cli", "--read-only: the address writes"),
-    //: rust/crates/brulion-cli/src/context.rs:570
+    //: rust/crates/brulion-cli/src/context.rs:607
     QT_TRANSLATE_NOOP("brulion::cli", "The app shows its documentation, not a notebook of yours: give --vault <folder> or set BRULION_VAULT"),
-    //: rust/crates/brulion-cli/src/context.rs:583
+    //: rust/crates/brulion-cli/src/context.rs:620
     QT_TRANSLATE_NOOP("brulion::cli", "No notebook: give --vault <folder>, set BRULION_VAULT, or open a notebook in the app"),
-    //: rust/crates/brulion-cli/src/context.rs:594
+    //: rust/crates/brulion-cli/src/context.rs:631
     QT_TRANSLATE_NOOP("brulion::cli", "The notebook folder %1 does not exist (brulion-cli init <folder> creates one)"),
-    //: rust/crates/brulion-cli/src/context.rs:605
+    //: rust/crates/brulion-cli/src/context.rs:642
     QT_TRANSLATE_NOOP("brulion::cli", "%1 is not a folder"),
-    //: rust/crates/brulion-cli/src/context.rs:864
+    //: rust/crates/brulion-cli/src/context.rs:901
     QT_TRANSLATE_NOOP("brulion::cli", "Standard input was not valid UTF-8: invalid bytes were replaced"),
-    //: rust/crates/brulion-cli/src/context.rs:941
+    //: rust/crates/brulion-cli/src/context.rs:978
     QT_TRANSLATE_NOOP("brulion::cli", "Not a date: %1"),
-    //: rust/crates/brulion-cli/src/context.rs:986
+    //: rust/crates/brulion-cli/src/context.rs:1023
     QT_TRANSLATE_NOOP("brulion::cli", "Words that are no date were ignored in %1: %2"),
     //: rust/crates/brulion-cli/src/execute.rs:31
     QT_TRANSLATE_NOOP("brulion::cli", "%1 writes notes: refused in read-only mode"),
@@ -4530,12 +4566,6 @@
     QT_TRANSLATE_NOOP("brulion::cli", "AI: %1"),
     //: rust/crates/brulion-cli-serve/src/acp/agent.rs:1101
     QT_TRANSLATE_NOOP("brulion::cli", "The AI assistant failed: %1"),
-    //: rust/crates/brulion-cli-serve/src/acp/host.rs:2076
-    QT_TRANSLATE_NOOP("brulion::cli", "No agent: give one with --agent (or --agents)"),
-    //: rust/crates/brulion-cli-serve/src/acp/host.rs:2083
-    QT_TRANSLATE_NOOP("brulion::cli", "--tls-cert and --tls-key go together"),
-    //: rust/crates/brulion-cli-serve/src/acp/host.rs:2089
-    QT_TRANSLATE_NOOP("brulion::cli", "--public-url is needed when the server listens on all addresses"),
     //: rust/crates/brulion-cli-serve/src/acp/host.rs:2120
     QT_TRANSLATE_NOOP("brulion::cli", "--public-url must be an https:// address (http:// only on this computer, in a tailnet or with --allow-http): %1"),
     //: rust/crates/brulion-cli-serve/src/acp/host.rs:2165
@@ -4556,8 +4586,6 @@
     QT_TRANSLATE_NOOP("brulion::cli", "Address: %1"),
     //: rust/crates/brulion-cli-serve/src/acp/host.rs:8023
     QT_TRANSLATE_NOOP("brulion::cli", "In Brulion on the device: Settings → AI → AI agents → Add → An agent on another computer."),
-    //: rust/crates/brulion-cli-serve/src/acp/host.rs:8047
-    QT_TRANSLATE_NOOP("brulion::cli", "Cannot read %1: %2"),
     //: rust/crates/brulion-cli-serve/src/acp/host.rs:8064
     QT_TRANSLATE_NOOP("brulion::cli", "paired %1"),
     //: rust/crates/brulion-cli-serve/src/acp/host.rs:8065
@@ -4578,8 +4606,6 @@
     QT_TRANSLATE_NOOP("brulion::cli", "Name a device (acp clients), or give --all"),
     //: rust/crates/brulion-cli-serve/src/acp/host.rs:8266
     QT_TRANSLATE_NOOP("brulion::cli", "Devices unpaired: %1"),
-    //: rust/crates/brulion-cli-serve/src/acp/host.rs:8281
-    QT_TRANSLATE_NOOP("brulion::cli", "--listen takes an IP address"),
     //: rust/crates/brulion-cli-serve/src/acp/host.rs:8350
     QT_TRANSLATE_NOOP("brulion::cli", "Cannot listen on %1 port %2: %3"),
     //: rust/crates/brulion-cli-serve/src/acp/usage.rs:84
@@ -4692,55 +4718,51 @@
     QT_TRANSLATE_NOOP("brulion::cli", "--public-url is an http or https address"),
     //: rust/crates/brulion-cli-serve/src/hooks.rs:135
     QT_TRANSLATE_NOOP("brulion::cli", "The running app did not take the grant: %1"),
-    //: rust/crates/brulion-cli-serve/src/mcpremote.rs:396
+    //: rust/crates/brulion-cli-serve/src/mcpremote.rs:428
     QT_TRANSLATE_NOOP("brulion::cli", "Cannot read the certificate or its key: %1"),
-    //: rust/crates/brulion-cli-serve/src/mcpremote.rs:411
+    //: rust/crates/brulion-cli-serve/src/mcpremote.rs:443
     QT_TRANSLATE_NOOP("brulion::cli", "%1 holds no PEM certificate"),
-    //: rust/crates/brulion-cli-serve/src/mcpremote.rs:418
+    //: rust/crates/brulion-cli-serve/src/mcpremote.rs:450
     QT_TRANSLATE_NOOP("brulion::cli", "%1 holds no PEM private key (RSA or EC) without a passphrase"),
-    //: rust/crates/brulion-cli-serve/src/mcpremote.rs:472
+    //: rust/crates/brulion-cli-serve/src/mcpremote.rs:504
     QT_TRANSLATE_NOOP("brulion::cli", "--public-url must be an https:// address (http:// only on this computer): %1"),
-    //: rust/crates/brulion-cli-serve/src/mcpremote.rs:531
-    QT_TRANSLATE_NOOP("brulion::cli", "No password is set: run %1 mcp password first (or give --password-file)"),
-    //: rust/crates/brulion-cli-serve/src/mcpremote.rs:668
+    //: rust/crates/brulion-cli-serve/src/mcpremote.rs:700
     QT_TRANSLATE_NOOP("brulion::cli", "This origin is not allowed"),
-    //: rust/crates/brulion-cli-serve/src/mcpremote.rs:913
+    //: rust/crates/brulion-cli-serve/src/mcpremote.rs:945
     QT_TRANSLATE_NOOP("brulion::cli", "The body must be application/json"),
-    //: rust/crates/brulion-cli-serve/src/mcpremote.rs:934
+    //: rust/crates/brulion-cli-serve/src/mcpremote.rs:966
     QT_TRANSLATE_NOOP("brulion::cli", "Accept must allow application/json or text/event-stream"),
-    //: rust/crates/brulion-cli-serve/src/mcpremote.rs:960
+    //: rust/crates/brulion-cli-serve/src/mcpremote.rs:992
     QT_TRANSLATE_NOOP("brulion::cli", "Expected one JSON-RPC message (no batches)"),
-    //: rust/crates/brulion-cli-serve/src/mcpremote.rs:976
+    //: rust/crates/brulion-cli-serve/src/mcpremote.rs:1008
     QT_TRANSLATE_NOOP("brulion::cli", "Header mismatch: %1"),
-    //: rust/crates/brulion-cli-serve/src/mcpremote.rs:1006
+    //: rust/crates/brulion-cli-serve/src/mcpremote.rs:1038
     QT_TRANSLATE_NOOP("brulion::cli", "Mcp-Session-Id is missing: send initialize first"),
-    //: rust/crates/brulion-cli-serve/src/mcpremote.rs:1018
+    //: rust/crates/brulion-cli-serve/src/mcpremote.rs:1050
     QT_TRANSLATE_NOOP("brulion::cli", "The session ended: initialize again"),
-    //: rust/crates/brulion-cli-serve/src/mcpremote.rs:1037
+    //: rust/crates/brulion-cli-serve/src/mcpremote.rs:1069
     QT_TRANSLATE_NOOP("brulion::cli", "MCP-Protocol-Version %1 is not the session's %2"),
-    //: rust/crates/brulion-cli-serve/src/mcpremote.rs:1064
+    //: rust/crates/brulion-cli-serve/src/mcpremote.rs:1096
     QT_TRANSLATE_NOOP("brulion::cli", "This connection may only read: %1 changes notes"),
-    //: rust/crates/brulion-cli-serve/src/mcpremote.rs:1173
-    QT_TRANSLATE_NOOP("brulion::cli", "Without device state (--no-history) give the state file with --auth-file"),
-    //: rust/crates/brulion-cli-serve/src/mcpremote.rs:1218
+    //: rust/crates/brulion-cli-serve/src/mcpremote.rs:1214
     QT_TRANSLATE_NOOP("brulion::cli", "The password needs at least %1 characters"),
-    //: rust/crates/brulion-cli-serve/src/mcpremote.rs:1254
+    //: rust/crates/brulion-cli-serve/src/mcpremote.rs:1250
     QT_TRANSLATE_NOOP("brulion::cli", "The password is longer than 1024 characters"),
-    //: rust/crates/brulion-cli-serve/src/mcpremote.rs:1299
+    //: rust/crates/brulion-cli-serve/src/mcpremote.rs:1295
     QT_TRANSLATE_NOOP("brulion::cli", "Password set (%1). Connections made before keep working; end them with mcp revoke."),
-    //: rust/crates/brulion-cli-serve/src/mcpremote.rs:1348
+    //: rust/crates/brulion-cli-serve/src/mcpremote.rs:1344
     QT_TRANSLATE_NOOP("brulion::cli", "reads and writes"),
-    //: rust/crates/brulion-cli-serve/src/mcpremote.rs:1350
+    //: rust/crates/brulion-cli-serve/src/mcpremote.rs:1346
     QT_TRANSLATE_NOOP("brulion::cli", "reads"),
-    //: rust/crates/brulion-cli-serve/src/mcpremote.rs:1352
+    //: rust/crates/brulion-cli-serve/src/mcpremote.rs:1348
     QT_TRANSLATE_NOOP("brulion::cli", "connected %1"),
-    //: rust/crates/brulion-cli-serve/src/mcpremote.rs:1377
+    //: rust/crates/brulion-cli-serve/src/mcpremote.rs:1373
     QT_TRANSLATE_NOOP("brulion::cli", "No connections."),
-    //: rust/crates/brulion-cli-serve/src/mcpremote.rs:1403
+    //: rust/crates/brulion-cli-serve/src/mcpremote.rs:1399
     QT_TRANSLATE_NOOP("brulion::cli", "Name a connection or client (mcp clients), or give --all"),
-    //: rust/crates/brulion-cli-serve/src/mcpremote.rs:1440
+    //: rust/crates/brulion-cli-serve/src/mcpremote.rs:1436
     QT_TRANSLATE_NOOP("brulion::cli", "No connection or client %1"),
-    //: rust/crates/brulion-cli-serve/src/mcpremote.rs:1453
+    //: rust/crates/brulion-cli-serve/src/mcpremote.rs:1449
     QT_TRANSLATE_NOOP("brulion::cli", "Connections ended: %1"),
     //: rust/crates/brulion-cloudimport/src/airtable.rs:214
     QT_TRANSLATE_NOOP("CloudMessages", "The base has no table Brulion could read."),
