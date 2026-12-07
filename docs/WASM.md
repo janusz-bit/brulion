@@ -128,3 +128,7 @@ To generate the browser JS/TS wrapper bundle for `web/` via `wasm-pack`:
 ```sh
 npm --prefix web run wasm:build
 ```
+
+For browser release bundling (`scripts/wasm-web-pack.sh`), GitHub Pages deployment
+(`.github/workflows/wasm-pages.yml`), and unified release orchestration, see
+[docs/RELEASE_TAURI.md](RELEASE_TAURI.md).
