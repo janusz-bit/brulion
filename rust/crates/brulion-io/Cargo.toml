@@ -19,6 +19,8 @@ brulion-index.workspace = true
 brulion-markdown.workspace = true
 brulion-notebook.workspace = true
 brulion-qt.workspace = true
+brulion-qtjson.workspace = true
+brulion-qxml.workspace = true
 brulion-qurl.workspace = true
 brulion-text.workspace = true
 brulion-tr = { path = "../brulion-tr" }

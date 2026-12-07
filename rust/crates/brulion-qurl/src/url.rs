@@ -854,6 +854,65 @@ impl Url {
             .unwrap_or_default()
     }
 
+    /// `QUrl::isRelative()`: no scheme.
+    pub fn is_relative(&self) -> bool {
+        !self.scheme_present
+    }
+
+    /// `QUrlPrivate::mergePaths` (RFC 3986 §5.2.3): `relative` after the last '/' of this path.
+    fn merge_paths(&self, relative: &str) -> String {
+        let mut merged = if !self.host.is_empty() && self.path.is_empty() {
+            "/".to_owned()
+        } else {
+            self.path[..self.path.rfind('/').map_or(0, |i| i + 1)].to_owned()
+        };
+        merged.push_str(relative);
+        merged
+    }
+
+    /// `QUrl::resolved(relative)` (RFC 3986 §5.2): `relative` against this URL as its base; "."
+    /// and ".." segments of the result's path are removed. For a valid base.
+    pub fn resolved(&self, relative: &Url) -> Url {
+        let mut t = if relative.scheme_present || relative.has_authority() {
+            let mut t = relative.clone();
+            if !relative.scheme_present {
+                t.scheme = self.scheme.clone();
+                t.scheme_present = self.scheme_present;
+            }
+            t
+        } else {
+            let mut t = Url {
+                port: self.port,
+                user_name: self.user_name.clone(),
+                password: self.password.clone(),
+                host: self.host.clone(),
+                host_present: self.host_present,
+                scheme: self.scheme.clone(),
+                scheme_present: self.scheme_present,
+                ..Url::default()
+            };
+            if relative.path.is_empty() {
+                t.path = self.path.clone();
+                if relative.query.is_some() {
+                    t.query = relative.query.clone();
+                } else if self.query.is_some() {
+                    t.query = self.query.clone();
+                }
+            } else {
+                t.path = if relative.path.starts_with('/') {
+                    relative.path.clone()
+                } else {
+                    self.merge_paths(&relative.path)
+                };
+                t.query = relative.query.clone();
+            }
+            t
+        };
+        t.fragment = relative.fragment.clone();
+        t.path = normalize_path_segments(&t.path, true);
+        t
+    }
+
     /// `QUrl::userInfo().isEmpty()`.
     pub fn user_info_is_empty(&self) -> bool {
         self.user_name.as_deref().is_none_or(str::is_empty)

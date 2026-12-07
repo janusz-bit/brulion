@@ -8,10 +8,11 @@ order means nothing. An item that gets done in the repository simply disappears 
 
 ### The move to Rust
 
-* **Brulion in Rust** — the whole project, incrementally, its interface ending on atrament-rs: the
-  only work for now (the user, 2026-12-06). The decisions, the phases and what each one has done:
-  docs/RUST.md ("Phases", "Progress"); the rules while it runs: CLAUDE.md "Rust while the move runs". Work
-  from Later only when the user asks for it.
+* **Brulion in Rust** — the whole project, incrementally, its interface ending on **Tauri v2**
+  (decided 2026-12-07, superseding `atrament-rs`): the only work for now (the user, 2026-12-06).
+  The decisions, the phases and what each one has done: docs/RUST.md ("Phases", "Progress"); the
+  rules while it runs: CLAUDE.md "Rust while the move runs". Work from Later only when the user
+  asks for it.
 
 ## Later
 
@@ -136,11 +137,12 @@ order means nothing. An item that gets done in the repository simply disappears 
 ### Atrament
 
 **Paused in C++** (since 2026-12-03, the user: "not needed in my project, and a large expense; maybe
-later"), **resumed as its Rust port** (2026-12-04: `atrament-rs`, docs/RUST.md Phase 8): the C++
-framework gets no new work, it is the port's oracle. Qt draws the editor, the views and the
-terminals (`AppSettings::atramentPaused`), Settings hides the three switches; the items below wait
-where they stand. The cut-3 work not on main (the picture cache and the editor's picture sizes on
-the codec) is parked on the branch `t3/atrament-e5-pictures`.
+later"); **`atrament-rs` superseded as target UI by Tauri v2** (2026-12-07, docs/DECISIONS.md,
+docs/RUST.md Phase 8): neither the C++ framework nor `atrament-rs` is pursued toward shipping the
+interface. Qt draws the editor, the views and the terminals (`AppSettings::atramentPaused`) while
+the Qt app ships, and Settings hides the three switches; the items below wait where they stand. The
+cut-3 work not on main (the picture cache and the editor's picture sizes on the codec) is parked on
+the branch `t3/atrament-e5-pictures`.
 
 * **Atrament to the end of its plan** — M3 (no QML in the default journey), M4 (the app on its own
   platforms: no QtGui or QtQuick loaded on Linux and Android) and M5 (Qt Quick, QML, Controls, Svg
