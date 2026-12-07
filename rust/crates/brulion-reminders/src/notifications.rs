@@ -185,7 +185,7 @@ struct BlockInfo<'a> {
 
 impl<'a> BlockInfo<'a> {
     fn new(index: &'a VaultIndex, note: Option<&ParsedNote>, r: ReminderView<'_>) -> Self {
-        let note = note.or_else(|| index.note(&r.path));
+        let note = note.or_else(|| index.note(r.path));
         BlockInfo {
             index,
             path: r.path.clone(),
@@ -253,7 +253,7 @@ fn collect_refs(
             if at < *from || at > *to {
                 continue;
             }
-            let id = id_of(&r.path, &at, info.text_hash());
+            let id = id_of(r.path, &at, info.text_hash());
             if let Some(&i) = by_id.get(&id) {
                 out[i].alarm |= r.reminder.alarm;
                 continue;

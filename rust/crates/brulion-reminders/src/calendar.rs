@@ -254,7 +254,7 @@ impl<'a> CalendarBuilder<'a> {
             .is_none_or(|(p, b)| p != r.path || *b != r.block)
         {
             self.block = Some((r.path.clone(), r.block));
-            let note = self.note.or_else(|| self.index.note(&r.path));
+            let note = self.note.or_else(|| self.index.note(r.path));
             self.block_source = source_of(note, r);
             self.block_title = None;
         }
@@ -269,7 +269,7 @@ impl<'a> CalendarBuilder<'a> {
         }
         let recurring = rule_of(&r.reminder.recurrence).is_some();
         if self.block_title.is_none() {
-            self.block_title = Some(self.title_for(&self.block_source.text, &r.path).into());
+            self.block_title = Some(self.title_for(&self.block_source.text, r.path).into());
         }
         let title = self.block_title.clone().unwrap_or_default();
         let task = self.block_source.task.clone();
