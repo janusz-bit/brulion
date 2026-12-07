@@ -280,6 +280,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "brulion-app-extensionviews"
+version = "0.36.8"
+dependencies = [
+ "brulion-calc",
+ "brulion-chart",
+ "brulion-dates",
+ "brulion-diagram",
+ "brulion-extensions",
+ "brulion-markdown",
+ "brulion-qt",
+ "brulion-qurl",
+ "brulion-tr",
+ "brulion-util",
+ "proptest",
+]
+
+[[package]]
 name = "brulion-app-planning"
 version = "0.36.8"
 dependencies = [
