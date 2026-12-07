@@ -72,8 +72,8 @@ pub trait CalendarSyncHandle {
 
 /// Host/CalDAV seam for syncing CalDAV tasks into the notebook (`caldav::CalendarSync`).
 ///
-/// Once `brulion-caldav` moves to Rust, it implements this trait directly; until then, a platform
-/// bridge or test double provides it.
+/// [`crate::CaldavSyncProvider`] provides the ready-to-use `brulion-caldav` implementation; custom
+/// hosts and tests can still supply their own double.
 pub trait CalendarSyncProvider {
     /// Starts a non-manual, non-confirmed task sync against `calendars_dir`, posting `done` when
     /// finished.
@@ -91,6 +91,9 @@ pub trait CalendarSyncProvider {
 }
 
 /// Host/CalDAV seam for reading cached calendar event alarms (`caldav::eventNotifications`).
+///
+/// [`crate::CaldavAlarmProvider`] provides the ready-to-use `brulion-caldav` implementation;
+/// custom hosts and tests can still supply their own double.
 pub trait CalendarAlarmProvider {
     /// Returns the event alarm notifications within `[from, to]` (inclusive, local wall-clock
     /// time) for all calendars in `calendars_dir` that have alarms enabled.
@@ -297,13 +300,21 @@ pub trait BackgroundCheckHost {
     fn store_locker(&self) -> Option<StoreLocker> {
         None
     }
-    /// Optional CalDAV task sync provider.
+    /// Optional CalDAV task sync provider (defaults to [`crate::CaldavSyncProvider`] backed by
+    /// `brulion-caldav` over this host's `fs`, `clock`, `post`, and `store_locker`).
     fn calendar_sync(&self) -> Option<Rc<dyn CalendarSyncProvider>> {
-        None
+        let provider: Rc<dyn CalendarSyncProvider> = Rc::new(
+            crate::caldav::CaldavSyncProvider::new(self.fs(), self.clock(), self.post())
+                .with_locker(self.store_locker()),
+        );
+        Some(provider)
     }
-    /// Optional CalDAV event alarms provider.
+    /// Optional CalDAV event alarms provider (defaults to [`crate::CaldavAlarmProvider`] backed by
+    /// `brulion-caldav` over this host's `fs`).
     fn calendar_alarms(&self) -> Option<Rc<dyn CalendarAlarmProvider>> {
-        None
+        let provider: Rc<dyn CalendarAlarmProvider> =
+            Rc::new(crate::caldav::CaldavAlarmProvider::new(self.fs()));
+        Some(provider)
     }
     /// Whether to look up CalDAV passwords from `<appDataDir>/secrets/caldav-*` (default `true`).
     fn use_caldav_secrets(&self) -> bool {

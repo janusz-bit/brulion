@@ -12,6 +12,7 @@
 //! | [`target`] | `backgroundcheck.h`, `backgroundentry.h` | [`Target`], [`NextcloudTarget`], [`FolderTarget`], [`normalized_interval`], interval/timeout/CLI constants |
 //! | [`payload`] | `notify/androidpayload.h` | [`android_reminder_item`], [`android_reminder_payload`] |
 //! | [`host`] | `backgroundentry_android.cpp`, `automationentry_android.cpp` | R7 host traits ([`BackgroundTimer`], [`CalendarSyncProvider`], [`CalendarAlarmProvider`], [`KeyLookup`], [`BackgroundCheckHost`], [`AutomationHost`]), secret readers, clock conversions |
+//! | [`caldav`] | `backgroundcheck.cpp` (`caldav::CalendarSync`, `caldav::eventNotifications`) | [`VaultCalendarFiles`], [`CaldavSyncProvider`], [`CaldavAlarmProvider`] backed directly by `brulion-caldav` |
 //! | [`check`] | `backgroundcheck.h`, `backgroundcheck.cpp` | [`upcoming_for`], [`CheckEnv`], [`Check`] state machine (vault open, Nextcloud/device-folder sync, CalDAV task sync, index cache, reminder payload) |
 //! | [`automation`] | `automationrun.h`, `automationrun.cpp` | [`AutomationRunner`] (`brulion://` keyed write execution and refusal handling) |
 //! | [`entry`] | `backgroundentry_android.cpp`, `automationentry_android.cpp` | [`BackgroundCheckSession`], [`AutomationSession`] |
@@ -21,9 +22,12 @@
 //! * No `QObject`, `QAndroidService`, `QTimer`, or `QLockFile`: the host supplies `Post`,
 //!   [`BackgroundTimer`], [`brulion_vault::VaultFs`], [`brulion_vault::VaultClock`],
 //!   [`brulion_sync::http::HttpTransport`], [`FolderOpener`], and [`brulion_sync::remote::StoreLocker`].
-//! * `brulion-caldav` is not yet ported to Rust: CalDAV task syncing and cached event-alarm
-//!   extraction sit behind [`CalendarSyncProvider`] and [`CalendarAlarmProvider`] while
-//!   `calendars.json` gating (`syncTasks`) is handled directly in Rust.
+//! * CalDAV task syncing and cached event-alarm extraction are wired directly to `brulion-caldav`
+//!   via [`CaldavSyncProvider`] and [`CaldavAlarmProvider`] (reading/writing `<stateDir>/calendars/`
+//!   through [`VaultCalendarFiles`] over the lent [`brulion_vault::VaultFs`]), while keeping the
+//!   [`CalendarSyncProvider`] and [`CalendarAlarmProvider`] traits intact for custom hosts and tests.
+//!   [`CheckEnv::with_caldav_providers`], [`Check::use_caldav_providers`], and the default methods
+//!   on [`BackgroundCheckHost`] plug both providers in with one call.
 //! * `src/app/background/` contains no `tr()` / `translate()` calls (user-facing notification
 //!   strings such as `"Przypomnienie"` / `"Reminder"` / `"Alarm"` come from `brulion-reminders`).
 //! * [`AutomationRunner`] reads `secrets/automation-keys.json` through [`brulion_vault::VaultFs`]
@@ -34,6 +38,7 @@
 #![forbid(unsafe_code)]
 
 pub mod automation;
+pub mod caldav;
 pub mod check;
 pub mod entry;
 pub mod host;
@@ -41,6 +46,7 @@ pub mod payload;
 pub mod target;
 
 pub use automation::AutomationRunner;
+pub use caldav::{CaldavAlarmProvider, CaldavSyncProvider, VaultCalendarFiles};
 pub use check::{Check, CheckDoneCallback, CheckEnv, upcoming_for};
 pub use entry::{AutomationSession, BackgroundCheckSession};
 pub use host::{
