@@ -105,3 +105,6 @@ The plugin also emits the event `notification-activated` `{ path, line }` (liste
 - **Android (`tauri-android-check`)** — runs Clippy (`-D warnings`) and builds the real Android
   ARM64 shared library (`cargo build --locked --lib --target aarch64-linux-android`, producing
   `target/aarch64-linux-android/debug/libbrulion_lib.so`) using the preinstalled Android NDK.
+
+For release packaging, cross-manifest version syncing (`scripts/sync-versions.py`), Android signing
+secrets, and cutover instructions, see [docs/RELEASE_TAURI.md](RELEASE_TAURI.md).

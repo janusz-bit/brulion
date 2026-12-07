@@ -31,8 +31,11 @@
 #              on main would do.
 #
 # Updated files: CMakeLists.txt (project VERSION — the app, the Android versionName and
-# versionCode = major*1000000 + minor*1000 + patch, so minor and patch stay below 1000) and
-# nix/package.nix (`version = "...";`), and, when main has fastlane/metadata/android (the store
+# versionCode = major*1000000 + minor*1000 + patch, so minor and patch stay below 1000),
+# nix/package.nix (`version = "...";`), and — when scripts/sync-versions.py is present — all
+# Rust/Tauri/WASM/web manifests and lockfiles it manages (rust/Cargo.{toml,lock},
+# src-tauri/Cargo.{toml,lock}, src-tauri/tauri.conf.json, src-wasm/Cargo.{toml,lock},
+# web/package{,-lock}.json), plus, when main has fastlane/metadata/android (the store
 # texts of F-Droid and IzzyOnDroid), each locale's changelogs/<versionCode>.txt — the store's
 # "what's new" of the version, at most 500 characters: the news of .github/release-notes.md, from
 # its English "What's new in …" section (en-US and every other locale) or its Polish "Nowości w …"
@@ -110,6 +113,21 @@ fi
 
 cmake_file=CMakeLists.txt
 nix_file=nix/package.nix
+sync_script=scripts/sync-versions.py
+has_sync=0
+synced_files=()
+if [[ -f $sync_script ]] && command -v python3 >/dev/null 2>&1; then
+  mapfile -t synced_files < <(python3 "$sync_script" --list-files)
+  if ((${#synced_files[@]} > 0)); then
+    has_sync=1
+    for f in "${synced_files[@]}"; do
+      if ! git cat-file -e "$main_head:$f" 2>/dev/null; then
+        has_sync=0
+        break
+      fi
+    done
+  fi
+fi
 cmake_text=$(git show "$main_head:$cmake_file") || die "cannot read $cmake_file"
 nix_text=$(git show "$main_head:$nix_file") || die "cannot read $nix_file"
 current=$(sed -nE 's/^[[:space:]]*VERSION[[:space:]]+([0-9]+\.[0-9]+\.[0-9]+)[[:space:]]*$/\1/p' <<<"$cmake_text" | head -n 1)
@@ -119,6 +137,9 @@ nix_current=$(sed -nE 's/^[[:space:]]*version = "([^"]+)";.*/\1/p' <<<"$nix_text
 [[ -n $nix_current ]] || die "no version = \"...\"; found in $nix_file"
 [[ $nix_current == "$current" ]] ||
   warn "$nix_file has version $nix_current, $cmake_file $current; both get the new version"
+if ((has_sync)) && ! python3 "$sync_script" --check --git-ref "$main_head" --expect "$current" --quiet; then
+  warn "some manifests/lockfiles managed by $sync_script differ from $current; all will be synchronized to the new version"
+fi
 
 case $bump in
   major) new=$((major + 1)).0.0 ;;
@@ -366,7 +387,12 @@ if locales=$(git ls-tree -d --name-only "$main_head:$fastlane" 2>/dev/null); the
 fi
 
 version_files=()
-if [[ $release != "$current" || $nix_current != "$release" ]]; then
+if ((has_sync)); then
+  if [[ $release != "$current" ]] ||
+    ! python3 "$sync_script" --check --git-ref "$main_head" --expect "$release" --quiet; then
+    version_files=("${synced_files[@]}")
+  fi
+elif [[ $release != "$current" || $nix_current != "$release" ]]; then
   version_files=("$cmake_file" "$nix_file")
 fi
 files=("${version_files[@]}" "${changelogs[@]}")
@@ -437,8 +463,11 @@ undo() {
   fi
   if ((bumped)); then
     rm -f -- "$cmake_file.tmp" "$nix_file.tmp"
-    # Back to main's files: the changelogs main had, the new ones out of the index and the tree.
+    # Back to main's files: all version files and the changelogs main had, the new ones out of the index and the tree.
     local restore=("$cmake_file" "$nix_file") added=() file dir
+    if ((${#version_files[@]})); then
+      restore=("${version_files[@]}")
+    fi
     for file in "${changelogs[@]}"; do
       if git cat-file -e "$orig_main:$file" 2>/dev/null; then restore+=("$file"); else added+=("$file"); fi
     done
@@ -471,21 +500,25 @@ if ((${#files[@]})); then
   step="committing \"Release $tag\" on main"
   bumped=1
   if ((${#version_files[@]})); then
-    # CMakeLists.txt: the first `VERSION X.Y.Z` line (the one inside project()).
-    awk -v new="$release" '
-      !done && /^[[:space:]]*VERSION[[:space:]]+[0-9]+\.[0-9]+\.[0-9]+[[:space:]]*$/ {
-        sub(/[0-9]+\.[0-9]+\.[0-9]+/, new); done = 1
-      }
-      { print }
-      END { if (!done) exit 3 }
-    ' "$cmake_file" >"$cmake_file.tmp" || die "could not update $cmake_file"
-    mv -- "$cmake_file.tmp" "$cmake_file"
-    awk -v new="$release" '
-      !done && /^[[:space:]]*version = "[^"]*";/ { sub(/"[^"]*"/, "\"" new "\""); done = 1 }
-      { print }
-      END { if (!done) exit 3 }
-    ' "$nix_file" >"$nix_file.tmp" || die "could not update $nix_file"
-    mv -- "$nix_file.tmp" "$nix_file"
+    if ((has_sync)); then
+      python3 "$sync_script" --set "$release" || die "could not synchronize versions with $sync_script"
+    else
+      # CMakeLists.txt: the first `VERSION X.Y.Z` line (the one inside project()).
+      awk -v new="$release" '
+        !done && /^[[:space:]]*VERSION[[:space:]]+[0-9]+\.[0-9]+\.[0-9]+[[:space:]]*$/ {
+          sub(/[0-9]+\.[0-9]+\.[0-9]+/, new); done = 1
+        }
+        { print }
+        END { if (!done) exit 3 }
+      ' "$cmake_file" >"$cmake_file.tmp" || die "could not update $cmake_file"
+      mv -- "$cmake_file.tmp" "$cmake_file"
+      awk -v new="$release" '
+        !done && /^[[:space:]]*version = "[^"]*";/ { sub(/"[^"]*"/, "\"" new "\""); done = 1 }
+        { print }
+        END { if (!done) exit 3 }
+      ' "$nix_file" >"$nix_file.tmp" || die "could not update $nix_file"
+      mv -- "$nix_file.tmp" "$nix_file"
+    fi
   fi
   for file in "${changelogs[@]}"; do
     dir=$(dirname -- "$file")
