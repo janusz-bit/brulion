@@ -13,12 +13,9 @@ std-fs = []
 
 [dependencies]
 brulion-dates.workspace = true
-brulion-host.workspace = true
-brulion-index.workspace = true
 brulion-io.workspace = true
 brulion-log.workspace = true
 brulion-markdown.workspace = true
-brulion-notebook.workspace = true
 brulion-qt.workspace = true
 brulion-qtjson.workspace = true
 brulion-qurl.workspace = true
@@ -26,11 +23,11 @@ brulion-qxml.workspace = true
 brulion-reminders.workspace = true
 brulion-sync.workspace = true
 brulion-text.workspace = true
-brulion-tr = { path = "../brulion-tr" }
+brulion-tr.workspace = true
 brulion-util.workspace = true
-brulion-vault.workspace = true
 jiff = { workspace = true, features = ["tz-system", "tzdb-zoneinfo", "tzdb-bundle-platform"] }
 regex.workspace = true
+sha2.workspace = true
 
 [dev-dependencies]
 jiff = { workspace = true, features = ["tzdb-bundle-always"] }

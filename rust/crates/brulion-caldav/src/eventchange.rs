@@ -1216,7 +1216,7 @@ pub fn planned_change(
         return Err(EventProblem::OccurrenceRule);
     }
     let data = events_of(state);
-    let mut change = EventChange {
+    let change = EventChange {
         uid: intent.uid.clone(),
         at: Some(intent.at.unwrap_or_else(|| context.now.timestamp())),
         path: path_of(&data, &intent.uid),

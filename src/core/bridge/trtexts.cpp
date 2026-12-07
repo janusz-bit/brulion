@@ -236,6 +236,14 @@
     QT_TRANSLATE_NOOP("brulion::planning::TaskListModel", "No date"),
     //: rust/crates/brulion-app-planning/src/tasks.rs:57
     QT_TRANSLATE_NOOP("brulion::planning::TaskListModel", "Done"),
+    //: rust/crates/brulion-caldav/src/feed.rs:29
+    QT_TRANSLATE_NOOP("CalDavMessages", "Enter the address of the calendar."),
+    //: rust/crates/brulion-caldav/src/feed.rs:32
+    QT_TRANSLATE_NOOP("CalDavMessages", "A calendar address has no spaces."),
+    //: rust/crates/brulion-caldav/src/feed.rs:49
+    QT_TRANSLATE_NOOP("CalDavMessages", "Use an address that starts with https://, http:// or webcal://."),
+    //: rust/crates/brulion-caldav/src/feed.rs:55
+    QT_TRANSLATE_NOOP("CalDavMessages", "The address names no server."),
     //: rust/crates/brulion-cli/src/args.rs:118
     QT_TRANSLATE_NOOP("brulion::cli", "--format is json or text"),
     //: rust/crates/brulion-cli/src/args.rs:125

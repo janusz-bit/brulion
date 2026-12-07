@@ -4,33 +4,17 @@
 
 use brulion_qurl::Url;
 
-/// The text of a host as it stands in an address (an IPv6 one in brackets).
-fn host_text(url: &Url) -> String {
-    let host = url.host();
-    if host.contains(':') {
-        format!("[{host}]")
-    } else {
-        host
-    }
-}
-
-/// `scheme://[user[:password]@]host[:port]` of `url`.
+/// `scheme://[user[:password]@]host[:port]` of `url` (percent-encoded, ACE host).
 fn origin_of(url: &Url) -> String {
-    let mut out = format!("{}://", url.scheme());
-    if url.has_user_info() {
-        out.push_str(&url.user_name());
-        let password = url.password();
-        if !password.is_empty() {
-            out.push(':');
-            out.push_str(&password);
-        }
-        out.push('@');
-    }
-    out.push_str(&host_text(url));
-    if url.port() >= 0 {
-        out.push_str(&format!(":{}", url.port()));
-    }
-    out
+    let encoded = url.to_encoded();
+    let Some(scheme_end) = encoded.find("://") else {
+        return String::new();
+    };
+    let after = scheme_end + 3;
+    let end = encoded[after..]
+        .find(['/', '?', '#'])
+        .map_or(encoded.len(), |p| after + p);
+    encoded[..end].to_owned()
 }
 
 /// RFC 3986 §5.2.4: the "." and ".." segments of a path taken out.
@@ -76,7 +60,12 @@ pub fn resolve(base: &Url, reference: &str) -> Url {
         None => (before_fragment, None),
     };
     if let Some(rest) = path_part.strip_prefix("//") {
-        return Url::new(&format!("{}://{rest}{}{}", base.scheme(), query.unwrap_or(""), fragment.unwrap_or("")));
+        return Url::new(&format!(
+            "{}://{rest}{}{}",
+            base.scheme(),
+            query.unwrap_or(""),
+            fragment.unwrap_or("")
+        ));
     }
     let origin = origin_of(base);
     let base_path = base.path_fully_encoded();
@@ -87,12 +76,12 @@ pub fn resolve(base: &Url, reference: &str) -> Url {
             .find('?')
             .map(|at| base_query[at..].split('#').next().unwrap_or("").to_owned())
             .unwrap_or_default();
-        (
-            base_path,
-            query.map_or(base_query, str::to_owned),
-        )
+        (base_path, query.map_or(base_query, str::to_owned))
     } else if path_part.starts_with('/') {
-        (remove_dot_segments(&encoded), query.unwrap_or("").to_owned())
+        (
+            remove_dot_segments(&encoded),
+            query.unwrap_or("").to_owned(),
+        )
     } else {
         let merged = match base_path.rfind('/') {
             Some(at) => format!("{}{encoded}", &base_path[..=at]),
@@ -101,6 +90,31 @@ pub fn resolve(base: &Url, reference: &str) -> Url {
         (remove_dot_segments(&merged), query.unwrap_or("").to_owned())
     };
     Url::new(&format!("{origin}{path}{query}{}", fragment.unwrap_or("")))
+}
+
+/// `url` with user info removed (and fragment too when `drop_fragment`), keeping percent-encoding.
+pub fn without_user_info(url: &Url, drop_fragment: bool) -> Url {
+    let encoded = url.to_encoded();
+    let text = if drop_fragment {
+        encoded.split('#').next().unwrap_or("")
+    } else {
+        encoded.as_str()
+    };
+    let Some(scheme_end) = text.find("://") else {
+        return Url::new(text);
+    };
+    let auth_start = scheme_end + 3;
+    let auth_end = text[auth_start..]
+        .find(['/', '?', '#'])
+        .map_or(text.len(), |p| auth_start + p);
+    match text[auth_start..auth_end].rfind('@') {
+        Some(at) => Url::new(&format!(
+            "{}{}",
+            &text[..auth_start],
+            &text[auth_start + at + 1..]
+        )),
+        None => Url::new(text),
+    }
 }
 
 /// `path` with a "/" at its end.
@@ -152,10 +166,16 @@ pub fn may_carry_credentials(server: &Url, target: &Url) -> bool {
     }
     let host = brulion_util::unicode::to_lower(&target.host());
     let server_host = brulion_util::unicode::to_lower(&server.host());
-    if target.scheme() == server.scheme() && host == server_host && port_of(target) == port_of(server) {
+    if target.scheme() == server.scheme()
+        && host == server_host
+        && port_of(target) == port_of(server)
+    {
         return true;
     }
-    if target.scheme() != "https" || server.scheme() != "https" || port_of(target) != port_of(server) {
+    if target.scheme() != "https"
+        || server.scheme() != "https"
+        || port_of(target) != port_of(server)
+    {
         return false;
     }
     let site = site_of(&server_host);

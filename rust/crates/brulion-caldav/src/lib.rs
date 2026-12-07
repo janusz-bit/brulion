@@ -1,7 +1,7 @@
 //! Brulion's calendars of other programs — the Rust side of `src/core/caldav`: ICS subscriptions
 //! shown in the calendar and CalDAV calendars synced both ways (docs/UI.md "Calendars",
-//! docs/SYNTAX.md §5 "Tasks synced with CalDAV"). HTTP only through the host's `Http` (R7); the
-//! clock and the device's zone are passed in; the files of the state folder are lent as
+//! docs/SYNTAX.md §5 "Tasks synced with CalDAV"). HTTP only through the host's `HttpTransport`
+//! (R7); the clock and the device's zone are passed in; the files of the state folder are lent as
 //! [`files::CalendarFiles`].
 //!
 //! | Module (C++ header) | API |
@@ -10,6 +10,9 @@
 //! | [`zones`] (`zones.h`) | [`zones::ZoneDefinition`] (a VTIMEZONE), [`zones::parse_vtimezone`], [`zones::parse_utc_offset`], [`zones::system_zone_for`], [`zones::ZoneTable`] |
 //! | [`events`] (`events.h`) | [`events::Event`], [`events::CalendarData`], [`events::append_calendar_data`] / [`events::parse_calendar_data`], [`events::occurrences`], [`events::normalized_color`], participants |
 //! | [`freebusy`] (`freebusy.h`) | the free/busy REPORT body, the VFREEBUSY request, [`freebusy::parse_free_busy`], [`freebusy::parse_schedule_response`], [`freebusy::merged_busy`] |
+//! | [`davxml`] (`davxml_p.h`) | WebDAV / CalDAV XML request bodies and tolerant 207 Multi-Status parser |
+//! | [`client`] (`client.h`) | [`client::CalDavClient`] (discovery, `sync-collection`, `calendar-multiget`, conditional PUT/DELETE, Basic and Digest auth, free/busy), [`client::may_carry_credentials`] |
+//! | [`feed`] (`feed.h`) | [`feed::feed_url`], [`feed::looks_like_calendar`], [`feed::FeedFetcher`] (conditional GET, hand-followed redirects, size limit, CORS flag) |
 //! | [`taskmap`] (`taskmap.h`) | [`taskmap::TaskFields`] ↔ task lines and VTODOs |
 //! | [`eventedit`] (`eventedit.h`) | [`eventedit::EventEdit`], new / patched / answered events, [`eventedit::format_date_time_value`] |
 //! | [`eventchange`] (`eventchange.h`) | [`eventchange::EventIntent`], [`eventchange::planned_change`], the inbox |
@@ -26,18 +29,26 @@
 //! * Problems are `Err` values, not out-parameters; `EventProblem::None` stays for the code table.
 //! * `BusyPeriod::kind` is an enum where the C++ keeps FBTYPE's text.
 //! * Positions are byte offsets (R5).
+//! * `FeedHttpTransport` (over `QNetworkAccessManager`) stays with the host; [`feed::FeedFetcher`]
+//!   and [`client::CalDavClient`] run over `brulion_sync::http::HttpTransport` (single-threaded,
+//!   R7).
 
 #![forbid(unsafe_code)]
 
+pub mod client;
+pub mod davxml;
+pub mod digest;
 pub mod eventalarms;
 pub mod eventchange;
 pub mod eventedit;
 pub mod events;
+pub mod feed;
 pub mod files;
 pub mod freebusy;
 pub mod ids;
 pub mod rrule;
 pub mod store;
 pub mod taskmap;
+pub mod urls;
 mod util;
 pub mod zones;

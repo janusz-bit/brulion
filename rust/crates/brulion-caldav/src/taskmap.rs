@@ -15,8 +15,8 @@ use brulion_dates::{
     DateSpec, UiLocale, canonical_recurrence, format_recurrence, iso_date, parse_recurrence,
 };
 use brulion_io::ical::{
-    self, Component, DateTimeValue, Duration, Property, Writer, escape_text, format_date,
-    format_local_date_time, format_utc, parse_date_time, parse_duration_parts, unescape_text,
+    self, Component, Duration, Property, Writer, escape_text, format_date, format_local_date_time,
+    format_utc, parse_date_time, parse_duration_parts, unescape_text,
 };
 use brulion_markdown::tokenedit::{
     find_first_line_token, replace_token_range, set_first_line_token,
@@ -37,7 +37,6 @@ use jiff::tz::TimeZone;
 use jiff::{SignedDuration, Timestamp, ZonedDateTime};
 use regex::Regex;
 
-use crate::rrule::NaiveDateTime;
 use crate::util::{cut, trimmed_upper};
 use crate::zones::ZoneTable;
 
@@ -1579,12 +1578,4 @@ pub fn vtimezone_for(zone: &TimeZone, year: i32) -> Option<Component> {
         tz.children.push(o);
     }
     Some(tz)
-}
-
-/// The wall-clock fields of an instance as [`DateTimeValue`] (for tests and callers).
-pub(crate) fn naive_of_value(v: &DateTimeValue) -> NaiveDateTime {
-    NaiveDateTime {
-        date: v.date,
-        time: v.time.unwrap_or(Time::midnight()),
-    }
 }

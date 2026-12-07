@@ -46,7 +46,8 @@ impl DavResponse {
     }
 
     pub fn text(&self, ns: &str, name: &str) -> String {
-        self.prop(ns, name).map_or_else(String::new, |p| p.text.clone())
+        self.prop(ns, name)
+            .map_or_else(String::new, |p| p.text.clone())
     }
 }
 

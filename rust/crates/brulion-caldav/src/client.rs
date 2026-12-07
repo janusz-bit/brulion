@@ -34,7 +34,8 @@ use crate::freebusy::{
     AttendeeBusy, BusyPeriod, free_busy_query_body, free_busy_request, parse_free_busy,
     parse_schedule_response,
 };
-use crate::urls::{may_carry_credentials, resolve, with_slash};
+pub use crate::urls::may_carry_credentials;
+use crate::urls::{resolve, with_slash};
 
 /// PCRE's `\s` without Unicode properties: ASCII white space.
 const SP: &str = r"[ \t\n\x0B\x0C\r]";
@@ -117,9 +118,11 @@ pub struct WriteResult {
     pub error: WebDavError,
 }
 
+type OnceBox<T> = Box<dyn FnOnce(T)>;
+
 /// A callback that runs once and can be handed to several branches of a chain (only one of which
 /// runs).
-struct Done<T>(Rc<RefCell<Option<Box<dyn FnOnce(T)>>>>);
+struct Done<T>(Rc<RefCell<Option<OnceBox<T>>>>);
 
 impl<T> Clone for Done<T> {
     fn clone(&self) -> Self {
@@ -188,8 +191,7 @@ fn digest_params(header: &str) -> HashMap<String, String> {
     let rest = &header[(at + 6).min(header.len())..];
     for m in DIGEST_PARAM.captures_iter(rest) {
         // A Basic challenge after the Digest one ends it.
-        let quoted = m.get(3).is_some_and(|g| !g.as_str().is_empty())
-            || m[2].starts_with('"');
+        let quoted = m.get(3).is_some_and(|g| !g.as_str().is_empty()) || m[2].starts_with('"');
         let value = if quoted {
             m.get(3).map_or("", |g| g.as_str())
         } else {
@@ -241,7 +243,10 @@ fn calendar_from(resp: &DavResponse, base: &Url) -> CalendarInfo {
     }
     info.name = simplified(&resp.text(NS_DAV, "displayname"));
     info.color = normalized_color(&resp.text(NS_APPLE, "calendar-color"));
-    info.description = resp.text(NS_CALDAV, "calendar-description").trim().to_owned();
+    info.description = resp
+        .text(NS_CALDAV, "calendar-description")
+        .trim()
+        .to_owned();
     if let Some(comps) = resp.prop(NS_CALDAV, "supported-calendar-component-set") {
         info.components = comps.components.clone();
     }
@@ -355,7 +360,7 @@ impl Private {
         let uri = request_uri(url);
         let qop = get("qop");
         let qop_auth = qop.split(',').any(|p| p == "auth" || p == " auth");
-        let cnonce = format!("{:x}", rand::random::<u64>());
+        let cnonce = brulion_util::strings::random_text("0123456789abcdef", 16);
         st.nonce_count += 1;
         let nc = format!("{:08x}", st.nonce_count);
         let mut ha1 = hash(&format!("{}:{realm}:{}", self.user, self.password));
@@ -462,10 +467,13 @@ impl Private {
                     return;
                 }
                 if matches!(response.status, 301 | 302 | 307 | 308) && attempt < 5 {
-                    let target = resolve(&url, &response.header("location"));
-                    if target.is_valid() && may_carry_credentials(&me.server, &target) {
-                        Private::send(&me, &method, &target, body, headers, done, attempt + 1);
-                        return;
+                    let location = response.header("location");
+                    if !location.is_empty() {
+                        let target = resolve(&url, &location);
+                        if target.is_valid() && may_carry_credentials(&me.server, &target) {
+                            Private::send(&me, &method, &target, body, headers, done, attempt + 1);
+                            return;
+                        }
                     }
                 }
                 done(response);
@@ -693,8 +701,7 @@ impl CalDavClient {
                             );
                             return;
                         }
-                        if let Some(first) =
-                            first_href(resp.prop(NS_DAV, "current-user-principal"))
+                        if let Some(first) = first_href(resp.prop(NS_DAV, "current-user-principal"))
                         {
                             from_principal(&me2, resolve(&asked, first), done);
                             return;
@@ -804,7 +811,10 @@ impl CalDavClient {
                     done(CalendarInfo::default(), error);
                     return;
                 }
-                done(calendar_from(&ms.responses[0], &calendar), WebDavError::default());
+                done(
+                    calendar_from(&ms.responses[0], &calendar),
+                    WebDavError::default(),
+                );
             }),
         );
     }
@@ -824,7 +834,14 @@ impl CalDavClient {
             return;
         }
         let state = Rc::new(RefCell::new(SyncLoop::default()));
-        ask_changes(me, calendar.clone(), own, sync_token.to_owned(), state, done);
+        ask_changes(
+            me,
+            calendar.clone(),
+            own,
+            sync_token.to_owned(),
+            state,
+            done,
+        );
     }
 
     /// The busy periods of `calendar` in [`from`, `to`) as the server tells them (RFC 4791 §7.10
@@ -845,7 +862,10 @@ impl CalDavClient {
             vec![("Depth".to_owned(), "1".to_owned())],
             Box::new(move |r: TransportResponse| {
                 if r.status != 200 {
-                    done(Vec::new(), error_for(&r, "REPORT free-busy-query", &calendar));
+                    done(
+                        Vec::new(),
+                        error_for(&r, "REPORT free-busy-query", &calendar),
+                    );
                     return;
                 }
                 done(parse_free_busy(&r.body, 10_000), WebDavError::default());
@@ -882,7 +902,10 @@ impl CalDavClient {
                     done(Vec::new(), error_for(&r, "POST schedule-outbox", &outbox));
                     return;
                 }
-                done(parse_schedule_response(&r.body, 200), WebDavError::default());
+                done(
+                    parse_schedule_response(&r.body, 200),
+                    WebDavError::default(),
+                );
             }),
             0,
         );
@@ -901,7 +924,12 @@ impl CalDavClient {
             out: Vec::new(),
             multiget: true,
         }));
-        fetch_next(Rc::clone(&self.d), calendar.clone(), state, Done::new(move |(out, error)| done(out, error)));
+        fetch_next(
+            Rc::clone(&self.d),
+            calendar.clone(),
+            state,
+            Done::new(move |(out, error)| done(out, error)),
+        );
     }
 
     /// PUT `data` (text/calendar) at `path`: `if_match` the ETag it must still have; "" = a new
@@ -1081,7 +1109,10 @@ fn ask_changes(
         Box::new(move |r: TransportResponse| {
             if r.status != 207 {
                 // A refused token (403 / 409 valid-sync-token, 400) or no sync-collection.
-                if matches!(r.status, 400 | 403 | 404 | 405 | 409 | 412 | 415 | 422 | 501) {
+                if matches!(
+                    r.status,
+                    400 | 403 | 404 | 405 | 409 | 412 | 415 | 422 | 501
+                ) {
                     list_all(&me2, calendar, own, done);
                     return;
                 }
@@ -1198,7 +1229,7 @@ fn fetch_next(
     let hrefs: Vec<String> = batch
         .iter()
         .map(|p| {
-            let mut u = Url::default();
+            let mut u = Url::new("");
             u.set_path_decoded(p);
             u.to_encoded()
         })
@@ -1226,7 +1257,10 @@ fn fetch_next(
             let ms = parse_multistatus(&r.body, 100_000);
             if !ms.ok() {
                 let out = std::mem::take(&mut state.borrow_mut().out);
-                done.call((out, parse_error("REPORT calendar-multiget", &ms.error, &calendar)));
+                done.call((
+                    out,
+                    parse_error("REPORT calendar-multiget", &ms.error, &calendar),
+                ));
                 return;
             }
             {
