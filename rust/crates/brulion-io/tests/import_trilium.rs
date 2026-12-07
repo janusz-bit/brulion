@@ -737,9 +737,14 @@ api.log(`Liczba: ${grządki.length}`);\n```\n",
     );
     assert_eq!(
         text_at(&md, "Trilium/Projekty/Zadania.md"),
-        "- [x] Kupić nasiona marchwi\n- [ ] Przekopać grządkę (ok. 2 h)\n\
-- [/] Zamówić **kompostownik**\n- [ ] Szklarnia?\n- [-] Oczko wodne\n\
-    - [ ] zagnieżdżone: wybrać folię\n"
+        concat!(
+            "- [x] Kupić nasiona marchwi\n",
+            "- [ ] Przekopać grządkę (ok. 2 h)\n",
+            "- [/] Zamówić **kompostownik**\n",
+            "- [ ] Szklarnia?\n",
+            "- [-] Oczko wodne\n",
+            "    - [ ] zagnieżdżone: wybrać folię\n",
+        )
     );
 }
 

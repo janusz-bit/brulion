@@ -404,9 +404,10 @@ fn evernote_many_code_blocks() {
 #[test]
 fn evernote_malformed() {
     let full = enex();
+    let needle = b"<note><title>Inna";
     let cut = full
-        .windows(18)
-        .position(|w| w == b"<note><title>Inna")
+        .windows(needle.len())
+        .position(|w| w == needle)
         .expect("the second note");
     let truncated = &full[..cut];
     let mut r = import_default("evernote", &[bytes("a.enex", truncated)]);
