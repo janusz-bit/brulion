@@ -1048,6 +1048,142 @@
     QT_TRANSLATE_NOOP("MsTodoMessages", "Attachments larger than 25 MB were left out."),
     //: rust/crates/brulion-mstodo/src/download.rs:802
     QT_TRANSLATE_NOOP("MsTodoMessages", "Some attachments were left out: together they are too large to import at once."),
+    //: rust/crates/brulion-publish/src/messages.rs:16
+    QT_TRANSLATE_NOOP("PublishMessages", "%1 (%2)"),
+    //: rust/crates/brulion-publish/src/messages.rs:24
+    QT_TRANSLATE_NOOP("PublishMessages", "The server did not accept the sign-in: check the user name and the password or token."),
+    //: rust/crates/brulion-publish/src/messages.rs:29
+    QT_TRANSLATE_NOOP("PublishMessages", "The server refused it: this account may not write there."),
+    //: rust/crates/brulion-publish/src/messages.rs:35
+    QT_TRANSLATE_NOOP("PublishMessages", "This GitHub token may not push to the repository: use a token with the “repo” scope or a repository of your own."),
+    //: rust/crates/brulion-publish/src/messages.rs:40
+    QT_TRANSLATE_NOOP("PublishMessages", "The repository is archived on GitHub: it takes no new commits."),
+    //: rust/crates/brulion-publish/src/messages.rs:44
+    QT_TRANSLATE_NOOP("PublishMessages", "Not found: check the address (a private repository needs a token that can see it)."),
+    //: rust/crates/brulion-publish/src/messages.rs:48
+    QT_TRANSLATE_NOOP("PublishMessages", "GitHub's request limit is used up for now: publish again in a while."),
+    //: rust/crates/brulion-publish/src/messages.rs:52
+    QT_TRANSLATE_NOOP("PublishMessages", "The branch kept changing on GitHub while publishing: publish again."),
+    //: rust/crates/brulion-publish/src/messages.rs:57
+    QT_TRANSLATE_NOOP("PublishMessages", "The server had a problem: try again later."),
+    //: rust/crates/brulion-publish/src/messages.rs:63
+    QT_TRANSLATE_NOOP("PublishMessages", "No connection to the server: check the internet connection."),
+    //: rust/crates/brulion-publish/src/messages.rs:67
+    QT_TRANSLATE_NOOP("PublishMessages", "The server did not answer in time: try again."),
+    //: rust/crates/brulion-publish/src/messages.rs:71
+    QT_TRANSLATE_NOOP("PublishMessages", "Too large for the server."),
+    //: rust/crates/brulion-publish/src/messages.rs:72
+    QT_TRANSLATE_NOOP("PublishMessages", "Stopped."),
+    //: rust/crates/brulion-publish/src/messages.rs:73
+    QT_TRANSLATE_NOOP("PublishMessages", "The server's answer was not understood: is it the right address?"),
+    //: rust/crates/brulion-publish/src/messages.rs:77
+    QT_TRANSLATE_NOOP("PublishMessages", "Some files changed at the target since the last publish (or were there before): nothing was replaced. Look at them, then choose “Replace them”."),
+    //: rust/crates/brulion-publish/src/messages.rs:82
+    QT_TRANSLATE_NOOP("PublishMessages", "Publishing to GitHub needs a token: add one in the GitHub tab of the sync center."),
+    //: rust/crates/brulion-publish/src/messages.rs:86
+    QT_TRANSLATE_NOOP("PublishMessages", "The password of this target is missing: edit the target and type it again."),
+    //: rust/crates/brulion-publish/src/messages.rs:90
+    QT_TRANSLATE_NOOP("PublishMessages", "The pages' password is not on this device: edit the target and type it (it is never kept in the notebook)."),
+    //: rust/crates/brulion-publish/src/messages.rs:96
+    QT_TRANSLATE_NOOP("PublishMessages", "The folder could not be written."),
+    //: rust/crates/brulion-publish/src/messages.rs:99
+    QT_TRANSLATE_NOOP("PublishMessages", "Some files could not be published: publish again to retry them."),
+    //: rust/crates/brulion-publish/src/messages.rs:104
+    QT_TRANSLATE_NOOP("PublishMessages", "The files are on Nextcloud, but its public link could not be made or changed."),
+    //: rust/crates/brulion-publish/src/messages.rs:110
+    QT_TRANSLATE_NOOP("PublishMessages", "The server has no space left."),
+    //: rust/crates/brulion-publish/src/messages.rs:111
+    QT_TRANSLATE_NOOP("PublishMessages", "The server refused it."),
+    //: rust/crates/brulion-publish/src/messages.rs:112
+    QT_TRANSLATE_NOOP("PublishMessages", "Nothing to publish: add a page, a folder or a tag first."),
+    //: rust/crates/brulion-publish/src/messages.rs:116
+    QT_TRANSLATE_NOOP("PublishMessages", "Give the target a name."),
+    //: rust/crates/brulion-publish/src/messages.rs:117
+    QT_TRANSLATE_NOOP("PublishMessages", "The repository is written as owner/name, e.g. jan/notatki."),
+    //: rust/crates/brulion-publish/src/messages.rs:121
+    QT_TRANSLATE_NOOP("PublishMessages", "That is no branch name Git accepts."),
+    //: rust/crates/brulion-publish/src/messages.rs:122
+    QT_TRANSLATE_NOOP("PublishMessages", "That is no folder name the target accepts."),
+    //: rust/crates/brulion-publish/src/messages.rs:126
+    QT_TRANSLATE_NOOP("PublishMessages", "Give a full address starting with https://."),
+    //: rust/crates/brulion-publish/src/messages.rs:130
+    QT_TRANSLATE_NOOP("PublishMessages", "Give the Nextcloud server's address, e.g. cloud.example.com."),
+    //: rust/crates/brulion-publish/src/messages.rs:134
+    QT_TRANSLATE_NOOP("PublishMessages", "Give the user name."),
+    //: rust/crates/brulion-publish/src/messages.rs:135
+    QT_TRANSLATE_NOOP("PublishMessages", "Choose a folder for the site: a public link to the whole account is never made."),
+    //: rust/crates/brulion-publish/src/messages.rs:139
+    QT_TRANSLATE_NOOP("PublishMessages", "Choose a folder on this device."),
+    //: rust/crates/brulion-publish/src/messages.rs:141
+    QT_TRANSLATE_NOOP("PublishMessages", "Publishing did not work."),
+    //: rust/crates/brulion-publish/src/messages.rs:150
+    QT_TRANSLATE_NOOP("PublishMessages", "The target's place changed: what was published at the old place stays there."),
+    //: rust/crates/brulion-publish/src/messages.rs:155
+    QT_TRANSLATE_NOOP("PublishMessages", "GitHub Pages of this repository is served from another branch or folder: change it in the repository's settings to show this site."),
+    //: rust/crates/brulion-publish/src/messages.rs:163
+    QT_TRANSLATE_NOOP("PublishMessages", "Whether GitHub Pages is on could not be checked."),
+    //: rust/crates/brulion-publish/src/messages.rs:169
+    QT_TRANSLATE_NOOP("PublishMessages", "GitHub Pages serves only a branch's root or its docs folder: this folder is published, but Pages was not turned on for it."),
+    //: rust/crates/brulion-publish/src/messages.rs:175
+    QT_TRANSLATE_NOOP("PublishMessages", "GitHub Pages could not be turned on: turn it on in the repository's settings (Pages)."),
+    //: rust/crates/brulion-publish/src/messages.rs:181
+    QT_TRANSLATE_NOOP("PublishMessages", "The link's password is missing on this device: the link was left as it is."),
+    //: rust/crates/brulion-publish/src/messages.rs:198
+    QT_TRANSLATE_NOOP("PublishMessages", "In a hidden folder"),
+    //: rust/crates/brulion-publish/src/messages.rs:199
+    QT_TRANSLATE_NOOP("PublishMessages", "Marked publish: false"),
+    //: rust/crates/brulion-publish/src/messages.rs:200
+    QT_TRANSLATE_NOOP("PublishMessages", "Not marked publish: true"),
+    //: rust/crates/brulion-publish/src/messages.rs:201
+    QT_TRANSLATE_NOOP("PublishMessages", "An extension's code"),
+    //: rust/crates/brulion-publish/src/messages.rs:202
+    QT_TRANSLATE_NOOP("PublishMessages", "A conversation with AI"),
+    //: rust/crates/brulion-publish/src/messages.rs:203
+    QT_TRANSLATE_NOOP("PublishMessages", "A template"),
+    //: rust/crates/brulion-publish/src/messages.rs:204
+    QT_TRANSLATE_NOOP("PublishMessages", "Encrypted"),
+    //: rust/crates/brulion-publish/src/messages.rs:205
+    QT_TRANSLATE_NOOP("PublishMessages", "A conflict copy"),
+    //: rust/crates/brulion-publish/src/messages.rs:212
+    QT_TRANSLATE_NOOP("PublishMessages", "New"),
+    //: rust/crates/brulion-publish/src/messages.rs:213
+    QT_TRANSLATE_NOOP("PublishMessages", "Changed"),
+    //: rust/crates/brulion-publish/src/messages.rs:214
+    QT_TRANSLATE_NOOP("PublishMessages", "Unchanged"),
+    //: rust/crates/brulion-publish/src/messages.rs:215
+    QT_TRANSLATE_NOOP("PublishMessages", "Removed"),
+    //: rust/crates/brulion-publish/src/messages.rs:218
+    QT_TRANSLATE_NOOP("PublishMessages", "Changed there – kept"),
+    //: rust/crates/brulion-publish/src/messages.rs:220
+    QT_TRANSLATE_NOOP("PublishMessages", "Changed there – not replaced"),
+    //: rust/crates/brulion-publish/src/messages.rs:229
+    QT_TRANSLATE_NOOP("PublishMessages", "GitHub Pages"),
+    //: rust/crates/brulion-publish/src/messages.rs:230
+    QT_TRANSLATE_NOOP("PublishMessages", "WebDAV server"),
+    //: rust/crates/brulion-publish/src/messages.rs:231
+    QT_TRANSLATE_NOOP("PublishMessages", "Nextcloud"),
+    //: rust/crates/brulion-publish/src/messages.rs:232
+    QT_TRANSLATE_NOOP("PublishMessages", "Folder on this device"),
+    //: rust/crates/brulion-publish/src/messages.rs:238
+    QT_TRANSLATE_NOOP("PublishMessages", "Published with Brulion"),
+    //: rust/crates/brulion-publish/src/protect.rs:388
+    QT_TRANSLATE_NOOP("PublishMessages", "Protected page"),
+    //: rust/crates/brulion-publish/src/protect.rs:389
+    QT_TRANSLATE_NOOP("PublishMessages", "Type the password to read this page."),
+    //: rust/crates/brulion-publish/src/protect.rs:390
+    QT_TRANSLATE_NOOP("PublishMessages", "Password"),
+    //: rust/crates/brulion-publish/src/protect.rs:391
+    QT_TRANSLATE_NOOP("PublishMessages", "Remember it until the browser is closed"),
+    //: rust/crates/brulion-publish/src/protect.rs:392
+    QT_TRANSLATE_NOOP("PublishMessages", "Open"),
+    //: rust/crates/brulion-publish/src/protect.rs:393
+    QT_TRANSLATE_NOOP("PublishMessages", "Opening…"),
+    //: rust/crates/brulion-publish/src/protect.rs:394
+    QT_TRANSLATE_NOOP("PublishMessages", "Wrong password."),
+    //: rust/crates/brulion-publish/src/protect.rs:395
+    QT_TRANSLATE_NOOP("PublishMessages", "This browser cannot open the page here: it needs a secure (https) address and a current browser."),
+    //: rust/crates/brulion-publish/src/protect.rs:399
+    QT_TRANSLATE_NOOP("PublishMessages", "The page opens with JavaScript: turn it on to type the password."),
 };
 [[maybe_unused]] static const struct { const char *source; const char *comment; } rustTextsDisambiguated[] = {
     //: rust/crates/brulion-io/src/import_trilium.rs:2556

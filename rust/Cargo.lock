@@ -1016,6 +1016,31 @@ dependencies = [
 ]
 
 [[package]]
+name = "brulion-publish"
+version = "0.36.8"
+dependencies = [
+ "brulion-calc",
+ "brulion-chat",
+ "brulion-crypto",
+ "brulion-github",
+ "brulion-host",
+ "brulion-index",
+ "brulion-io",
+ "brulion-log",
+ "brulion-markdown",
+ "brulion-qt",
+ "brulion-qtjson",
+ "brulion-qurl",
+ "brulion-sync",
+ "brulion-tr",
+ "brulion-util",
+ "brulion-vault",
+ "jiff",
+ "proptest",
+ "regex",
+]
+
+[[package]]
 name = "brulion-qr"
 version = "0.36.8"
 dependencies = [
