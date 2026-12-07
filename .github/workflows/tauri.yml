@@ -1,5 +1,7 @@
-# Tauri v2 desktop + Android shell (src-tauri/, docs/TAURI.md): Cargo.lock check, rustfmt,
-# clippy (-D warnings) on Linux and aarch64-linux-android, and workspace unit/integration tests.
+# Tauri v2 desktop + Android shell (src-tauri/, docs/TAURI.md): real Vite web/dist build,
+# Cargo.lock check, rustfmt, clippy (-D warnings) on Linux and aarch64-linux-android,
+# workspace unit/integration tests, real Linux desktop `brulion` binary (embedding web/dist),
+# and real Android `aarch64-linux-android` `libbrulion_lib.so` cdylib build.
 name: Tauri Shell
 
 on:
@@ -8,6 +10,10 @@ on:
     paths:
       - src-tauri/**
       - rust/crates/**
+      - web/src/**
+      - web/package-lock.json
+      - web/index.html
+      - web/vite.config.ts
       - rust/rust-toolchain.toml
       - scripts/rust-setup.sh
       - .github/workflows/tauri.yml
@@ -15,6 +21,10 @@ on:
     paths:
       - src-tauri/**
       - rust/crates/**
+      - web/src/**
+      - web/package-lock.json
+      - web/index.html
+      - web/vite.config.ts
       - rust/rust-toolchain.toml
       - scripts/rust-setup.sh
       - .github/workflows/tauri.yml
@@ -30,10 +40,12 @@ permissions:
 env:
   CARGO_TERM_COLOR: always
   CARGO_INCREMENTAL: 0
+  CARGO_PROFILE_DEV_DEBUG: "0"
+  CARGO_PROFILE_TEST_DEBUG: "0"
 
 jobs:
   tauri-linux:
-    name: Tauri Linux (lock, fmt, clippy, test)
+    name: Tauri Linux (web build, lock, fmt, clippy, test, binary)
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     defaults:
@@ -49,6 +61,13 @@ jobs:
             libwebkit2gtk-4.1-dev libsoup-3.0-dev libayatana-appindicator3-dev \
             librsvg2-dev libssl-dev build-essential pkg-config
 
+      - name: Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+
       - name: Rust
         working-directory: .
         run: scripts/rust-setup.sh
@@ -61,17 +80,22 @@ jobs:
             ~/.cargo/registry
             ~/.cargo/git
             src-tauri/target
-          key: tauri-linux-${{ hashFiles('src-tauri/Cargo.lock', 'src-tauri/rust-toolchain.toml') }}
-          restore-keys: tauri-linux-
+          key: tauri-linux-nodbg-${{ hashFiles('src-tauri/Cargo.lock', 'src-tauri/rust-toolchain.toml') }}
+          restore-keys: tauri-linux-nodbg-
 
       - name: Cargo.lock up to date
         id: lock
         run: cargo metadata --format-version 1 --locked > /dev/null
 
-      # tauri::generate_context!() embeds frontendDist (../web/dist); the built web bundle is not
-      # needed to lint and test the Rust shell and backend.
-      - name: Placeholder frontend
-        run: mkdir -p ../web/dist && echo '<!doctype html><title>Brulion</title>' > ../web/dist/index.html
+      # Build the real React 19 + Vite frontend (including bundled UI fonts) so
+      # tauri::generate_context!() embeds the actual web/dist/ bundle into the Linux binary.
+      - name: Build web frontend (web/dist)
+        working-directory: web
+        run: |
+          npm ci
+          npm run build
+          test -f dist/index.html
+          ls -lh dist/
 
       - name: rustfmt
         run: cargo fmt --all --check
@@ -83,6 +107,12 @@ jobs:
         timeout-minutes: 20
         run: cargo test --locked --workspace
 
+      - name: Build Linux desktop binary (embedded web/dist)
+        run: |
+          cargo build --locked --bin brulion --features tauri/custom-protocol
+          test -x target/debug/brulion
+          ls -lh target/debug/brulion
+
       - name: Save Cargo cache
         if: >-
           ${{ !cancelled() && steps.lock.outcome == 'success' && steps.restore.outputs.cache-hit != 'true' &&
@@ -93,10 +123,10 @@ jobs:
             ~/.cargo/registry
             ~/.cargo/git
             src-tauri/target
-          key: tauri-linux-${{ hashFiles('src-tauri/Cargo.lock', 'src-tauri/rust-toolchain.toml') }}
+          key: tauri-linux-nodbg-${{ hashFiles('src-tauri/Cargo.lock', 'src-tauri/rust-toolchain.toml') }}
 
   tauri-android-check:
-    name: Tauri Android (clippy aarch64-linux-android)
+    name: Tauri Android (clippy + cdylib aarch64-linux-android)
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     defaults:
@@ -123,8 +153,8 @@ jobs:
             ~/.cargo/registry
             ~/.cargo/git
             src-tauri/target
-          key: tauri-android-${{ hashFiles('src-tauri/Cargo.lock', 'src-tauri/rust-toolchain.toml') }}
-          restore-keys: tauri-android-
+          key: tauri-android-nodbg-${{ hashFiles('src-tauri/Cargo.lock', 'src-tauri/rust-toolchain.toml') }}
+          restore-keys: tauri-android-nodbg-
 
       - name: Use preinstalled NDK
         run: |
@@ -148,6 +178,12 @@ jobs:
       - name: clippy (aarch64-linux-android)
         run: cargo clippy --locked --workspace --target aarch64-linux-android -- -D warnings
 
+      - name: Build Android cdylib (aarch64-linux-android)
+        run: |
+          cargo build --locked --lib --target aarch64-linux-android
+          test -f target/aarch64-linux-android/debug/libbrulion_lib.so
+          ls -lh target/aarch64-linux-android/debug/libbrulion_lib.so
+
       - name: Save Cargo cache
         if: >-
           ${{ !cancelled() && steps.lock.outcome == 'success' && steps.restore.outputs.cache-hit != 'true' &&
@@ -158,4 +194,4 @@ jobs:
             ~/.cargo/registry
             ~/.cargo/git
             src-tauri/target
-          key: tauri-android-${{ hashFiles('src-tauri/Cargo.lock', 'src-tauri/rust-toolchain.toml') }}
+          key: tauri-android-nodbg-${{ hashFiles('src-tauri/Cargo.lock', 'src-tauri/rust-toolchain.toml') }}
