@@ -254,6 +254,70 @@
     QT_TRANSLATE_NOOP("brulion::content::PageTools", "Markdown"),
     //: rust/crates/brulion-app-content/src/pagetools.rs:1104
     QT_TRANSLATE_NOOP("brulion::content::PageTools", "HTML document"),
+    //: rust/crates/brulion-app-extensionviews/src/charts.rs:370
+    QT_TRANSLATE_NOOP("ShellExtensionView", "nothing due"),
+    //: rust/crates/brulion-app-extensionviews/src/charts.rs:371
+    QT_TRANSLATE_NOOP("ShellExtensionView", "before the start"),
+    //: rust/crates/brulion-app-extensionviews/src/charts.rs:372
+    QT_TRANSLATE_NOOP("ShellExtensionView", "future"),
+    //: rust/crates/brulion-app-extensionviews/src/charts.rs:373
+    QT_TRANSLATE_NOOP("ShellExtensionView", "due"),
+    //: rust/crates/brulion-app-extensionviews/src/charts.rs:374
+    QT_TRANSLATE_NOOP("ShellExtensionView", "done"),
+    //: rust/crates/brulion-app-extensionviews/src/charts.rs:375
+    QT_TRANSLATE_NOOP("ShellExtensionView", "skipped"),
+    //: rust/crates/brulion-app-extensionviews/src/charts.rs:376
+    QT_TRANSLATE_NOOP("ShellExtensionView", "missed"),
+    //: rust/crates/brulion-app-extensionviews/src/fields.rs:38
+    QT_TRANSLATE_NOOP("ShellExtensionView", "Number"),
+    //: rust/crates/brulion-app-extensionviews/src/fields.rs:40
+    QT_TRANSLATE_NOOP("ShellExtensionView", "Number (%1)"),
+    //: rust/crates/brulion-app-extensionviews/src/fields.rs:102
+    QT_TRANSLATE_NOOP("ShellExtensionView", "Add"),
+    //: rust/crates/brulion-app-extensionviews/src/fields.rs:120
+    QT_TRANSLATE_NOOP("ShellExtensionView", "Less: %1"),
+    //: rust/crates/brulion-app-extensionviews/src/fields.rs:125
+    QT_TRANSLATE_NOOP("ShellExtensionView", "More: %1"),
+    //: rust/crates/brulion-app-extensionviews/src/fields.rs:142
+    QT_TRANSLATE_NOOP("ShellExtensionView", "Choose…"),
+    //: rust/crates/brulion-app-extensionviews/src/fields.rs:168
+    QT_TRANSLATE_NOOP("ShellExtensionView", "No date"),
+    //: rust/crates/brulion-app-extensionviews/src/parts.rs:225
+    QT_TRANSLATE_NOOP("ShellExtensionView", "Space"),
+    //: rust/crates/brulion-app-extensionviews/src/parts.rs:226
+    QT_TRANSLATE_NOOP("ShellExtensionView", "Enter"),
+    //: rust/crates/brulion-app-extensionviews/src/parts.rs:227
+    QT_TRANSLATE_NOOP("ShellExtensionView", "Esc"),
+    //: rust/crates/brulion-app-extensionviews/src/parts.rs:228
+    QT_TRANSLATE_NOOP("ShellExtensionView", "Backspace"),
+    //: rust/crates/brulion-app-extensionviews/src/parts.rs:229
+    QT_TRANSLATE_NOOP("ShellExtensionView", "Ctrl+Z"),
+    //: rust/crates/brulion-app-extensionviews/src/parts.rs:444
+    QT_TRANSLATE_NOOP("ShellExtensionView", "not done"),
+    //: rust/crates/brulion-app-extensionviews/src/parts.rs:462
+    QT_TRANSLATE_NOOP("ShellExtensionView", "Done"),
+    //: rust/crates/brulion-app-extensionviews/src/parts.rs:471
+    QT_TRANSLATE_NOOP("ShellExtensionView", "Right-click or press and hold for more"),
+    //: rust/crates/brulion-app-extensionviews/src/parts.rs:491
+    QT_TRANSLATE_NOOP("ShellExtensionView", "Shortcut: %1"),
+    //: rust/crates/brulion-app-extensionviews/src/parts.rs:498
+    QT_TRANSLATE_NOOP("ShellExtensionView", "More"),
+    //: rust/crates/brulion-app-extensionviews/src/parts.rs:532
+    QT_TRANSLATE_NOOP("ShellExtensionView", "%1: %2 left"),
+    //: rust/crates/brulion-app-extensionviews/src/parts.rs:538
+    QT_TRANSLATE_NOOP("ShellExtensionView", "Skip"),
+    //: rust/crates/brulion-app-extensionviews/src/pictures.rs:42
+    QT_TRANSLATE_NOOP("ShellExtensionView", "No picture “%1” in the notebook"),
+    //: rust/crates/brulion-app-extensionviews/src/pictures.rs:47
+    QT_TRANSLATE_NOOP("ShellExtensionView", "Picture from %1"),
+    //: rust/crates/brulion-app-extensionviews/src/pictures.rs:50
+    QT_TRANSLATE_NOOP("ShellExtensionView", "The picture could not be loaded"),
+    //: rust/crates/brulion-app-extensionviews/src/pictures.rs:62
+    QT_TRANSLATE_NOOP("BSpinner", "Loading"),
+    //: rust/crates/brulion-app-extensionviews/src/pictures.rs:113
+    QT_TRANSLATE_NOOP("ShellExtensionView", "Try again"),
+    //: rust/crates/brulion-app-extensionviews/src/pictures.rs:118
+    QT_TRANSLATE_NOOP("ShellExtensionView", "Show the pictures"),
     //: rust/crates/brulion-app-planning/src/actions.rs:201
     QT_TRANSLATE_NOOP("brulion::planning::PlanningActions", "The change could not be saved."),
     //: rust/crates/brulion-app-planning/src/actions.rs:216
@@ -280,6 +344,28 @@
     QT_TRANSLATE_NOOP("brulion::planning::TaskListModel", "No date"),
     //: rust/crates/brulion-app-planning/src/tasks.rs:57
     QT_TRANSLATE_NOOP("brulion::planning::TaskListModel", "Done"),
+    //: rust/crates/brulion-app-scan/src/session.rs:274
+    QT_TRANSLATE_NOOP("brulion::scan::ScanSession", "The scan could not be started: the app's cache cannot be written."),
+    //: rust/crates/brulion-app-scan/src/session.rs:322
+    QT_TRANSLATE_NOOP("brulion::scan::ScanSession", "The picture could not be read."),
+    //: rust/crates/brulion-app-scan/src/session.rs:337
+    QT_TRANSLATE_NOOP("brulion::scan::ScanSession", "The picture could not be read: %1"),
+    //: rust/crates/brulion-app-scan/src/session.rs:407
+    QT_TRANSLATE_NOOP("brulion::scan::ScanSession", "There is no photo to scan."),
+    //: rust/crates/brulion-app-scan/src/session.rs:409
+    QT_TRANSLATE_NOOP("brulion::scan::ScanSession", "The corners do not make a page."),
+    //: rust/crates/brulion-app-scan/src/session.rs:436
+    QT_TRANSLATE_NOOP("brulion::scan::ScanSession", "The page could not be saved: the app's cache cannot be written."),
+    //: rust/crates/brulion-app-scan/src/session.rs:490
+    QT_TRANSLATE_NOOP("brulion::scan::ScanSession", "There are no pages to save."),
+    //: rust/crates/brulion-app-scan/src/session.rs:492
+    QT_TRANSLATE_NOOP("brulion::scan::ScanSession", "The pages could not be read."),
+    //: rust/crates/brulion-app-scan/src/session.rs:508
+    QT_TRANSLATE_NOOP("brulion::scan::ScanSession", "The PDF could not be written: the app's cache cannot be written."),
+    //: rust/crates/brulion-app-widgets/src/actions.rs:149
+    QT_TRANSLATE_NOOP("brulion::widgets::WidgetActions", "%n entry(ies) added from the widget to today's journal."),
+    //: rust/crates/brulion-app-widgets/src/actions.rs:158
+    QT_TRANSLATE_NOOP("brulion::widgets::WidgetActions", "Could not add “%1” from the widget to today's journal; it is kept and tried again later."),
     //: rust/crates/brulion-cli/src/args.rs:118
     QT_TRANSLATE_NOOP("brulion::cli", "--format is json or text"),
     //: rust/crates/brulion-cli/src/args.rs:125

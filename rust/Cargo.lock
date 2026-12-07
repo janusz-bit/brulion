@@ -316,6 +316,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "brulion-app-extensionviews"
+version = "0.36.8"
+dependencies = [
+ "brulion-calc",
+ "brulion-chart",
+ "brulion-dates",
+ "brulion-diagram",
+ "brulion-extensions",
+ "brulion-markdown",
+ "brulion-qt",
+ "brulion-qurl",
+ "brulion-tr",
+ "brulion-util",
+ "proptest",
+]
+
+[[package]]
 name = "brulion-app-planning"
 version = "0.36.8"
 dependencies = [
@@ -332,6 +349,48 @@ dependencies = [
  "jiff",
  "proptest",
  "regex",
+]
+
+[[package]]
+name = "brulion-app-qr"
+version = "0.36.8"
+dependencies = [
+ "brulion-qr",
+ "proptest",
+]
+
+[[package]]
+name = "brulion-app-scan"
+version = "0.36.8"
+dependencies = [
+ "brulion-dates",
+ "brulion-docscan",
+ "brulion-qt",
+ "brulion-qurl",
+ "brulion-tr",
+ "brulion-util",
+ "jiff",
+ "proptest",
+ "regex",
+]
+
+[[package]]
+name = "brulion-app-widgets"
+version = "0.36.8"
+dependencies = [
+ "brulion-app-planning",
+ "brulion-dates",
+ "brulion-index",
+ "brulion-markdown",
+ "brulion-notebook",
+ "brulion-qt",
+ "brulion-qtjson",
+ "brulion-reminders",
+ "brulion-tr",
+ "brulion-util",
+ "brulion-vault",
+ "jiff",
+ "proptest",
 ]
 
 [[package]]
