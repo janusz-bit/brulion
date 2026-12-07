@@ -299,6 +299,35 @@ dependencies = [
 ]
 
 [[package]]
+name = "brulion-app-workspace-ops"
+version = "0.36.8"
+dependencies = [
+ "brulion-ai",
+ "brulion-aireport",
+ "brulion-automation",
+ "brulion-backup",
+ "brulion-comments",
+ "brulion-crypto",
+ "brulion-dates",
+ "brulion-encryption",
+ "brulion-index",
+ "brulion-markdown",
+ "brulion-notebook",
+ "brulion-qt",
+ "brulion-qtjson",
+ "brulion-qurl",
+ "brulion-reminders",
+ "brulion-text",
+ "brulion-tr",
+ "brulion-util",
+ "brulion-vault",
+ "brulion-writing",
+ "jiff",
+ "log",
+ "proptest",
+]
+
+[[package]]
 name = "brulion-applock"
 version = "0.36.8"
 dependencies = [

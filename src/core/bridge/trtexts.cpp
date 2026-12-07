@@ -236,6 +236,308 @@
     QT_TRANSLATE_NOOP("brulion::planning::TaskListModel", "No date"),
     //: rust/crates/brulion-app-planning/src/tasks.rs:57
     QT_TRANSLATE_NOOP("brulion::planning::TaskListModel", "Done"),
+    //: rust/crates/brulion-app-workspace-ops/src/aireportdraft.rs:238
+    QT_TRANSLATE_NOOP("brulion::shell::AiReportDraft", "Offensive or hateful"),
+    //: rust/crates/brulion-app-workspace-ops/src/aireportdraft.rs:239
+    QT_TRANSLATE_NOOP("brulion::shell::AiReportDraft", "Sexual content"),
+    //: rust/crates/brulion-app-workspace-ops/src/aireportdraft.rs:240
+    QT_TRANSLATE_NOOP("brulion::shell::AiReportDraft", "Violent or dangerous"),
+    //: rust/crates/brulion-app-workspace-ops/src/aireportdraft.rs:241
+    QT_TRANSLATE_NOOP("brulion::shell::AiReportDraft", "Harassment"),
+    //: rust/crates/brulion-app-workspace-ops/src/aireportdraft.rs:242
+    QT_TRANSLATE_NOOP("brulion::shell::AiReportDraft", "False or misleading"),
+    //: rust/crates/brulion-app-workspace-ops/src/aireportdraft.rs:243
+    QT_TRANSLATE_NOOP("brulion::shell::AiReportDraft", "Other"),
+    //: rust/crates/brulion-app-workspace-ops/src/automation.rs:333
+    QT_TRANSLATE_NOOP("brulion::shell::AppController", "Could not save the automation key: %1"),
+    //: rust/crates/brulion-app-workspace-ops/src/automation.rs:359
+    QT_TRANSLATE_NOOP("brulion::shell::AppController", "New automation key: links and automations with the old one no longer write."),
+    //: rust/crates/brulion-app-workspace-ops/src/automation.rs:468
+    QT_TRANSLATE_NOOP("brulion::shell::AppController", "This Brulion link cannot be used: %1"),
+    //: rust/crates/brulion-app-workspace-ops/src/automation.rs:488
+    QT_TRANSLATE_NOOP("brulion::shell::AppController", "Open or create a notebook first: the Brulion link runs once one is open."),
+    //: rust/crates/brulion-app-workspace-ops/src/automation.rs:513
+    QT_TRANSLATE_NOOP("brulion::shell::AppController", "Brulion links write into your own notebook. Open or create one first."),
+    //: rust/crates/brulion-app-workspace-ops/src/automation.rs:602
+    QT_TRANSLATE_NOOP("brulion::shell::AppController", "Nothing to write."),
+    //: rust/crates/brulion-app-workspace-ops/src/automation.rs:610
+    QT_TRANSLATE_NOOP("brulion::shell::AppController", "Open or create a notebook first."),
+    //: rust/crates/brulion-app-workspace-ops/src/automation.rs:870
+    QT_TRANSLATE_NOOP("brulion::shell::AppController", "New page “%1”"),
+    //: rust/crates/brulion-app-workspace-ops/src/automation.rs:873
+    QT_TRANSLATE_NOOP("brulion::shell::AppController", "Reminder added to today's journal"),
+    //: rust/crates/brulion-app-workspace-ops/src/automation.rs:878
+    QT_TRANSLATE_NOOP("brulion::shell::AppController", "Task added to today's journal"),
+    //: rust/crates/brulion-app-workspace-ops/src/automation.rs:883
+    QT_TRANSLATE_NOOP("brulion::shell::AppController", "Added to today's journal"),
+    //: rust/crates/brulion-app-workspace-ops/src/automation.rs:887
+    QT_TRANSLATE_NOOP("brulion::shell::AppController", "Reminder added to the journal of %1"),
+    //: rust/crates/brulion-app-workspace-ops/src/automation.rs:893
+    QT_TRANSLATE_NOOP("brulion::shell::AppController", "Task added to the journal of %1"),
+    //: rust/crates/brulion-app-workspace-ops/src/automation.rs:899
+    QT_TRANSLATE_NOOP("brulion::shell::AppController", "Added to the journal of %1"),
+    //: rust/crates/brulion-app-workspace-ops/src/automation.rs:906
+    QT_TRANSLATE_NOOP("brulion::shell::AppController", "Reminder added to “%1”"),
+    //: rust/crates/brulion-app-workspace-ops/src/automation.rs:912
+    QT_TRANSLATE_NOOP("brulion::shell::AppController", "Task added to “%1”"),
+    //: rust/crates/brulion-app-workspace-ops/src/automation.rs:914
+    QT_TRANSLATE_NOOP("brulion::shell::AppController", "Added to “%1”"),
+    //: rust/crates/brulion-app-workspace-ops/src/automation.rs:934
+    QT_TRANSLATE_NOOP("brulion::shell::AppController", "Open"),
+    //: rust/crates/brulion-app-workspace-ops/src/automation.rs:967
+    QT_TRANSLATE_NOOP("brulion::shell::AppController", "the link is too long"),
+    //: rust/crates/brulion-app-workspace-ops/src/automation.rs:968
+    QT_TRANSLATE_NOOP("brulion::shell::AppController", "Brulion does not know what it asks for (%1)"),
+    //: rust/crates/brulion-app-workspace-ops/src/automation.rs:973
+    QT_TRANSLATE_NOOP("brulion::shell::AppController", "it is not encoded correctly"),
+    //: rust/crates/brulion-app-workspace-ops/src/automation.rs:977
+    QT_TRANSLATE_NOOP("brulion::shell::AppController", "it gives “%1” twice"),
+    //: rust/crates/brulion-app-workspace-ops/src/automation.rs:978
+    QT_TRANSLATE_NOOP("brulion::shell::AppController", "The Brulion link has a part Brulion does not know: %1"),
+    //: rust/crates/brulion-app-workspace-ops/src/automation.rs:983
+    QT_TRANSLATE_NOOP("brulion::shell::AppController", "The Brulion link misses “%1”."),
+    //: rust/crates/brulion-app-workspace-ops/src/automation.rs:988
+    QT_TRANSLATE_NOOP("brulion::shell::AppController", "The Brulion link has no text to write."),
+    //: rust/crates/brulion-app-workspace-ops/src/automation.rs:992
+    QT_TRANSLATE_NOOP("brulion::shell::AppController", "The Brulion link gives no title for the new page."),
+    //: rust/crates/brulion-app-workspace-ops/src/automation.rs:996
+    QT_TRANSLATE_NOOP("brulion::shell::AppController", "No page “%1” in this notebook."),
+    //: rust/crates/brulion-app-workspace-ops/src/automation.rs:1001
+    QT_TRANSLATE_NOOP("brulion::shell::AppController", "“%1” is not a page."),
+    //: rust/crates/brulion-app-workspace-ops/src/automation.rs:1002
+    QT_TRANSLATE_NOOP("brulion::shell::AppController", "The page has no such heading."),
+    //: rust/crates/brulion-app-workspace-ops/src/automation.rs:1006
+    QT_TRANSLATE_NOOP("brulion::shell::AppController", "The page has no such block."),
+    //: rust/crates/brulion-app-workspace-ops/src/automation.rs:1010
+    QT_TRANSLATE_NOOP("brulion::shell::AppController", "A page with this name already exists: %1"),
+    //: rust/crates/brulion-app-workspace-ops/src/automation.rs:1015
+    QT_TRANSLATE_NOOP("brulion::shell::AppController", "No template “%1”."),
+    //: rust/crates/brulion-app-workspace-ops/src/automation.rs:1016
+    QT_TRANSLATE_NOOP("brulion::shell::AppController", "Brulion does not understand the date in the link (%1)."),
+    //: rust/crates/brulion-app-workspace-ops/src/automation.rs:1021
+    QT_TRANSLATE_NOOP("brulion::shell::AppController", "Brulion does not understand the repetition “%1”."),
+    //: rust/crates/brulion-app-workspace-ops/src/automation.rs:1026
+    QT_TRANSLATE_NOOP("brulion::shell::AppController", "Unknown priority “%1”."),
+    //: rust/crates/brulion-app-workspace-ops/src/automation.rs:1027
+    QT_TRANSLATE_NOOP("brulion::shell::AppController", "The command's arguments in the link are not a JSON object."),
+    //: rust/crates/brulion-app-workspace-ops/src/automation.rs:1031
+    QT_TRANSLATE_NOOP("brulion::shell::AppController", "Brulion has no view “%1”."),
+    //: rust/crates/brulion-app-workspace-ops/src/automation.rs:1036
+    QT_TRANSLATE_NOOP("brulion::shell::AppController", "The page is not UTF-8 text: Brulion does not change it."),
+    //: rust/crates/brulion-app-workspace-ops/src/automation.rs:1040
+    QT_TRANSLATE_NOOP("brulion::shell::AppController", "The page kept changing: nothing was written."),
+    //: rust/crates/brulion-app-workspace-ops/src/automation.rs:1044
+    QT_TRANSLATE_NOOP("brulion::shell::AppController", "Brulion links are turned off on this device (Settings → Automation)."),
+    //: rust/crates/brulion-app-workspace-ops/src/automation.rs:1048
+    QT_TRANSLATE_NOOP("brulion::shell::AppController", "Writing through Brulion links needs the notebook's automation key (Settings → Automation)."),
+    //: rust/crates/brulion-app-workspace-ops/src/automation.rs:1052
+    QT_TRANSLATE_NOOP("brulion::shell::AppController", "The Brulion link's automation key is not this notebook's: nothing was done."),
+    //: rust/crates/brulion-app-workspace-ops/src/automation.rs:1056
+    QT_TRANSLATE_NOOP("brulion::shell::AppController", "No notebook “%1” on this device."),
+    //: rust/crates/brulion-app-workspace-ops/src/automation.rs:1061
+    QT_TRANSLATE_NOOP("brulion::shell::AppController", "Several notebooks are called “%1”: the link should name its folder."),
+    //: rust/crates/brulion-app-workspace-ops/src/automation.rs:1066
+    QT_TRANSLATE_NOOP("brulion::shell::AppController", "The extension's command %1 is not available: the extension is not approved on this device, or has no such command."),
+    //: rust/crates/brulion-app-workspace-ops/src/automation.rs:1071
+    QT_TRANSLATE_NOOP("brulion::shell::AppController", "Could not write: %1"),
+    //: rust/crates/brulion-app-workspace-ops/src/workspacebackups.rs:871
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceBackups", "The notebook was closed during a restore, so it is only partly restored. Open it again and see Settings → Backups."),
+    //: rust/crates/brulion-app-workspace-ops/src/workspacebackups.rs:1185
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceBackups", "A restore of this notebook did not finish, so it is only partly restored. Run the restore again."),
+    //: rust/crates/brulion-app-workspace-ops/src/workspacebackups.rs:1191
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceBackups", "A restore of this notebook did not finish, so it is only partly restored. The backup “%1” holds it as it was: restore that one, or run the restore again."),
+    //: rust/crates/brulion-app-workspace-ops/src/workspacebackups.rs:1200
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceBackups", "This browser's storage of backups could not be read, so backups and restoring are off until the page is reloaded. Older backups have not been touched."),
+    //: rust/crates/brulion-app-workspace-ops/src/workspacebackups.rs:1213
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceBackups", "The last backup is missing %n file(s) that could not be read or disappeared while it ran. The event log names them. Older complete backups are kept."),
+    //: rust/crates/brulion-app-workspace-ops/src/workspacebackups.rs:1253
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceBackups", "Brulion backups (*.zip)"),
+    //: rust/crates/brulion-app-workspace-ops/src/workspacebackups.rs:1262
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceBackups", "This file is too large for this browser to restore."),
+    //: rust/crates/brulion-app-workspace-ops/src/workspacebackups.rs:1336
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceBackups", "The notebook's folder is not available, so no backup was made."),
+    //: rust/crates/brulion-app-workspace-ops/src/workspacebackups.rs:1347
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceBackups", "This notebook is empty: there is nothing to back up."),
+    //: rust/crates/brulion-app-workspace-ops/src/workspacebackups.rs:1409
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceBackups", "The restore was cancelled. Nothing was changed."),
+    //: rust/crates/brulion-app-workspace-ops/src/workspacebackups.rs:1427
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceBackups", "Brulion cannot write backups to this place. Choose a folder on the phone's storage or a memory card; cloud drives are not supported."),
+    //: rust/crates/brulion-app-workspace-ops/src/workspacebackups.rs:1448
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceBackups", "Brulion cannot write backups to this place."),
+    //: rust/crates/brulion-app-workspace-ops/src/workspacebackups.rs:1459
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceBackups", "Backups cannot be kept inside the notebook: sync would spread them and each backup would hold the ones before it. Choose a folder outside it."),
+    //: rust/crates/brulion-app-workspace-ops/src/workspacebackups.rs:1508
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceBackups", "The backup could not be deleted."),
+    //: rust/crates/brulion-app-workspace-ops/src/workspacebackups.rs:1553
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceBackups", "This file cannot be read."),
+    //: rust/crates/brulion-app-workspace-ops/src/workspacebackups.rs:1658
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceBackups", "The notebook's folder is not available, so nothing can be restored."),
+    //: rust/crates/brulion-app-workspace-ops/src/workspacebackups.rs:1676
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceBackups", "There is not enough free space for this restore: it needs %1."),
+    //: rust/crates/brulion-app-workspace-ops/src/workspacebackups.rs:1717
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceBackups", "The backup could not be read."),
+    //: rust/crates/brulion-app-workspace-ops/src/workspacebackups.rs:1739
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceBackups", "Save or send the backup"),
+    //: rust/crates/brulion-app-workspace-ops/src/workspacebackups.rs:1747
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceBackups", "Could not open the share menu."),
+    //: rust/crates/brulion-app-workspace-ops/src/workspacebackups.rs:1801
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceBackups", "The safety backup could not be made, so nothing was restored. %1"),
+    //: rust/crates/brulion-app-workspace-ops/src/workspacebackups.rs:1956
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceBackups", "Brulion cannot write to this folder. Allow “All files access” for Brulion in Android's settings, then choose it again."),
+    //: rust/crates/brulion-app-workspace-ops/src/workspacebackups.rs:1961
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceBackups", "Brulion cannot write to this folder."),
+    //: rust/crates/brulion-app-workspace-ops/src/workspacebackups.rs:2224
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceBackups", "The backup was made without %n file(s) that could not be read or disappeared while it ran. Older backups are kept."),
+    //: rust/crates/brulion-app-workspace-ops/src/workspacebackups.rs:2233
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceBackups", "Backup created."),
+    //: rust/crates/brulion-app-workspace-ops/src/workspacebackups.rs:2255
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceBackups", "Nothing was restored: “%1” could not be read for the safety backup, and the restore would replace it."),
+    //: rust/crates/brulion-app-workspace-ops/src/workspacebackups.rs:2366
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceBackups", "This backup is damaged and cannot be restored. Nothing was changed."),
+    //: rust/crates/brulion-app-workspace-ops/src/workspacebackups.rs:2370
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceBackups", "This backup cannot be read. Is its folder still available?"),
+    //: rust/crates/brulion-app-workspace-ops/src/workspacebackups.rs:2374
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceBackups", "This backup is cut short, as after an interrupted download or copy, and cannot be restored. Nothing was changed."),
+    //: rust/crates/brulion-app-workspace-ops/src/workspacebackups.rs:2378
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceBackups", "This ZIP archive is not a Brulion backup: it has no mark of one. Nothing was changed; unpack it by hand or import it instead."),
+    //: rust/crates/brulion-app-workspace-ops/src/workspacebackups.rs:2382
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceBackups", "This backup holds no files of a notebook, so restoring it would only empty this one. Nothing was changed."),
+    //: rust/crates/brulion-app-workspace-ops/src/workspacebackups.rs:2386
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceBackups", "This backup holds names that differ only in letter case, which this storage cannot keep apart. Nothing was changed; unpack the ZIP by hand."),
+    //: rust/crates/brulion-app-workspace-ops/src/workspacebackups.rs:2390
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceBackups", "This file is not a backup Brulion can restore. Nothing was changed."),
+    //: rust/crates/brulion-app-workspace-ops/src/workspacebackups.rs:2486
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceBackups", "The safety backup holds the notebook as it was."),
+    //: rust/crates/brulion-app-workspace-ops/src/workspacebackups.rs:2496
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceBackups", "The restore was stopped: the notebook is only partly restored. The safety backup holds it as it was."),
+    //: rust/crates/brulion-app-workspace-ops/src/workspacebackups.rs:2501
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceBackups", "The restore was stopped: the notebook is only partly restored."),
+    //: rust/crates/brulion-app-workspace-ops/src/workspacebackups.rs:2510
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceBackups", "The restore did not finish: %n file(s) could not be written, so nothing else went to the trash."),
+    //: rust/crates/brulion-app-workspace-ops/src/workspacebackups.rs:2518
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceBackups", "The restore did not finish: %n file(s) could not be written or moved to the trash."),
+    //: rust/crates/brulion-app-workspace-ops/src/workspacebackups.rs:2527
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceBackups", "The restore did not finish: the backup or the notebook's folder became unavailable."),
+    //: rust/crates/brulion-app-workspace-ops/src/workspacebackups.rs:2533
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceBackups", "Restored. Replaced notes are in the version history, and files the backup does not hold are in the trash."),
+    //: rust/crates/brulion-app-workspace-ops/src/workspacebackups.rs:2540
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceBackups", "The safety backup holds everything as it was."),
+    //: rust/crates/brulion-app-workspace-ops/src/workspacebackups.rs:2633
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceBackups", "Older backups are kept."),
+    //: rust/crates/brulion-app-workspace-ops/src/workspacebackups.rs:2640
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceBackups", "The last backup failed: the folder %1 is not available. Is the drive connected? %2"),
+    //: rust/crates/brulion-app-workspace-ops/src/workspacebackups.rs:2650
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceBackups", "The last backup failed: Brulion cannot write to %1. Allow “All files access” for Brulion in Android's settings, or use this device's own folder. %2"),
+    //: rust/crates/brulion-app-workspace-ops/src/workspacebackups.rs:2659
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceBackups", "The last backup failed: Brulion cannot write to %1. %2"),
+    //: rust/crates/brulion-app-workspace-ops/src/workspacebackups.rs:2669
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceBackups", "The last backup failed while writing; the disk may be full. %1"),
+    //: rust/crates/brulion-app-workspace-ops/src/workspacebackups.rs:2676
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceBackups", "The last backup did not fit in this browser's storage. %1"),
+    //: rust/crates/brulion-app-workspace-ops/src/workspacebackups.rs:2683
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceBackups", "The last backup failed: none of the notebook's files could be read. %1"),
+    //: rust/crates/brulion-app-workspace-ops/src/workspacebackups.rs:2690
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceBackups", "The last backup failed: the notebook's folder went away while it ran. %1"),
+    //: rust/crates/brulion-app-workspace-ops/src/workspacebackups.rs:2697
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceBackups", "No backup was made: the folder %1 lies inside the notebook. Choose a folder outside it."),
+    //: rust/crates/brulion-app-workspace-ops/src/workspaceencryption.rs:648
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceEncryption", "This is not encrypted text Brulion can read."),
+    //: rust/crates/brulion-app-workspace-ops/src/workspaceencryption.rs:701
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceEncryption", "The encrypted text was locked meanwhile. Open it again."),
+    //: rust/crates/brulion-app-workspace-ops/src/workspaceencryption.rs:745
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceEncryption", "Enter a password."),
+    //: rust/crates/brulion-app-workspace-ops/src/workspaceencryption.rs:747
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceEncryption", "A hint cannot contain 🔐, 💡 or a line break."),
+    //: rust/crates/brulion-app-workspace-ops/src/workspaceencryption.rs:869
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceEncryption", "The page does not exist."),
+    //: rust/crates/brulion-app-workspace-ops/src/workspaceencryption.rs:1025
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceEncryption", "This encrypted page was changed elsewhere under another password. Unlock it again with that password."),
+    //: rust/crates/brulion-app-workspace-ops/src/workspaceencryption.rs:1083
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceEncryption", "“%1” exists already."),
+    //: rust/crates/brulion-app-workspace-ops/src/workspaceencryption.rs:1089
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceEncryption", "Only a Markdown page can be encrypted."),
+    //: rust/crates/brulion-app-workspace-ops/src/workspaceencryption.rs:1136
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceEncryption", "Unlock the page first."),
+    //: rust/crates/brulion-app-workspace-ops/src/workspaceencryption.rs:1188
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceEncryption", "The page could not be renamed to a Markdown page."),
+    //: rust/crates/brulion-app-workspace-ops/src/workspaceencryption.rs:1219
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceEncryption", "The page was renamed but its text could not be written: it is still encrypted."),
+    //: rust/crates/brulion-app-workspace-ops/src/workspaceencryption.rs:1297
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceEncryption", "No notebook is open."),
+    //: rust/crates/brulion-app-workspace-ops/src/workspaceencryption.rs:1302
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceEncryption", "Enter a name."),
+    //: rust/crates/brulion-app-workspace-ops/src/workspaceencryption.rs:1491
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceEncryption", "The encrypted text could not be saved."),
+    //: rust/crates/brulion-app-workspace-ops/src/workspaceencryption.rs:1619
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceEncryption", "The page changed meanwhile. Try again."),
+    //: rust/crates/brulion-app-workspace-ops/src/workspaceencryption.rs:1624
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceEncryption", "The encrypted page could not be written."),
+    //: rust/crates/brulion-app-workspace-ops/src/workspaceencryption.rs:1644
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceEncryption", "The page could not be renamed to an encrypted page."),
+    //: rust/crates/brulion-app-workspace-ops/src/workspaceencryption.rs:1693
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceEncryption", "The page was locked meanwhile. Unlock it again."),
+    //: rust/crates/brulion-app-workspace-ops/src/workspaceencryption.rs:1768
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceEncryption", "Could not create the page: %1"),
+    //: rust/crates/brulion-app-workspace-ops/src/workspaceencryption.rs:1894
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceEncryption", "Wrong password."),
+    //: rust/crates/brulion-app-workspace-ops/src/workspaceencryption.rs:1895
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceEncryption", "The encrypted text is damaged and cannot be read."),
+    //: rust/crates/brulion-app-workspace-ops/src/workspaceencryption.rs:1899
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceEncryption", "This encrypted text uses a format this version of Brulion does not know."),
+    //: rust/crates/brulion-app-workspace-ops/src/workspaceencryption.rs:1903
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceEncryption", "The encrypted text is too large to open."),
+    //: rust/crates/brulion-app-workspace-ops/src/workspacereminders.rs:626
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceReminders", "now"),
+    //: rust/crates/brulion-app-workspace-ops/src/workspacereminders.rs:629
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceReminders", "in %n min"),
+    //: rust/crates/brulion-app-workspace-ops/src/workspacereminders.rs:633
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceReminders", "in %n day(s)"),
+    //: rust/crates/brulion-app-workspace-ops/src/workspacereminders.rs:637
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceReminders", "in %n h"),
+    //: rust/crates/brulion-app-workspace-ops/src/workspacereminders.rs:640
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceReminders", "in %1 h %2 min"),
+    //: rust/crates/brulion-app-workspace-ops/src/workspacereminders.rs:769
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceReminders", "“%1” is in another notebook and was not snoozed."),
+    //: rust/crates/brulion-app-workspace-ops/src/workspacereminders.rs:803
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceReminders", "“%1” has changed in the note meanwhile and was not snoozed."),
+    //: rust/crates/brulion-app-workspace-ops/src/workspacereminders.rs:819
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceReminders", "Could not snooze the reminder: %1"),
+    //: rust/crates/brulion-app-workspace-ops/src/workspacereminders.rs:846
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceReminders", "“%1” was not marked done: no notebook is open."),
+    //: rust/crates/brulion-app-workspace-ops/src/workspacereminders.rs:1106
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceReminders", "“%1” is in another notebook and was not marked done."),
+    //: rust/crates/brulion-app-workspace-ops/src/workspacereminders.rs:1128
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceReminders", "“%1” has changed in the note meanwhile and was not marked done."),
+    //: rust/crates/brulion-app-workspace-ops/src/workspacereminders.rs:1143
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceReminders", "Could not mark the task done: %1"),
+    //: rust/crates/brulion-app-workspace-ops/src/writingsession.rs:250
+    QT_TRANSLATE_NOOP("brulion::shell::WritingSession", "Shorter"),
+    //: rust/crates/brulion-app-workspace-ops/src/writingsession.rs:251
+    QT_TRANSLATE_NOOP("brulion::shell::WritingSession", "Clearer"),
+    //: rust/crates/brulion-app-workspace-ops/src/writingsession.rs:252
+    QT_TRANSLATE_NOOP("brulion::shell::WritingSession", "Fix spelling and grammar"),
+    //: rust/crates/brulion-app-workspace-ops/src/writingsession.rs:253
+    QT_TRANSLATE_NOOP("brulion::shell::WritingSession", "More formal"),
+    //: rust/crates/brulion-app-workspace-ops/src/writingsession.rs:254
+    QT_TRANSLATE_NOOP("brulion::shell::WritingSession", "More casual"),
+    //: rust/crates/brulion-app-workspace-ops/src/writingsession.rs:255
+    QT_TRANSLATE_NOOP("brulion::shell::WritingSession", "Translate to English"),
+    //: rust/crates/brulion-app-workspace-ops/src/writingsession.rs:256
+    QT_TRANSLATE_NOOP("brulion::shell::WritingSession", "Translate to Polish"),
+    //: rust/crates/brulion-app-workspace-ops/src/writingsession.rs:529
+    QT_TRANSLATE_NOOP("brulion::shell::WritingSession", "AI: %1"),
+    //: rust/crates/brulion-app-workspace-ops/src/writingsession.rs:535
+    QT_TRANSLATE_NOOP("brulion::shell::WritingSession", "The AI gave no text: try again."),
+    //: rust/crates/brulion-app-workspace-ops/src/writingsession.rs:644
+    QT_TRANSLATE_NOOP("brulion::shell::WritingSession", "Open a notebook first."),
+    //: rust/crates/brulion-app-workspace-ops/src/writingsession.rs:652
+    QT_TRANSLATE_NOOP("brulion::shell::WritingSession", "Choose how to rewrite it, or say it in your words."),
+    //: rust/crates/brulion-app-workspace-ops/src/writingsession.rs:657
+    QT_TRANSLATE_NOOP("brulion::shell::WritingSession", "The text is too long for the AI: at most %1 characters."),
+    //: rust/crates/brulion-app-workspace-ops/src/writingsession.rs:663
+    QT_TRANSLATE_NOOP("brulion::shell::WritingSession", "There is no text to work on: select some, or put the caret in a block."),
+    //: rust/crates/brulion-app-workspace-ops/src/writingsession.rs:673
+    QT_TRANSLATE_NOOP("brulion::shell::WritingSession", "Set up the AI first (Settings → AI): %1"),
     //: rust/crates/brulion-cli/src/args.rs:118
     QT_TRANSLATE_NOOP("brulion::cli", "--format is json or text"),
     //: rust/crates/brulion-cli/src/args.rs:125
