@@ -457,7 +457,7 @@ fn with_shared_parts_lends_and_restores_vault_and_index() {
     let env = Env::new(&[("Żółw.md", "- cześć\n".as_bytes())]);
     let mut nb = env.open(env.options());
     let title = nb.with_shared_parts(|vault, index| {
-        assert!(vault.borrow().exists("Żółw.md"));
+        assert!(vault.borrow_mut().exists("Żółw.md"));
         index
             .borrow()
             .note("Żółw.md")
