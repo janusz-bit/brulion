@@ -1,0 +1,47 @@
+[package]
+name = "brulion-app-workspace"
+description = "The Workspace coordinator and shell vault-view controllers without Qt (src/app/shell): Workspace, EditorHost implementation, folders/relocations, history/trash/cleanup, index/query/dataview/view caches, web pictures, PDFs, clipboard, camera, Git sync, live app extensions, CleanupSelection, ReplaceSession, and WorkspaceIntegration"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+brulion-app-code.workspace = true
+brulion-app-content.workspace = true
+brulion-app-editor = { path = "../brulion-app-editor" }
+brulion-attachments.workspace = true
+brulion-canvas.workspace = true
+brulion-dataview.workspace = true
+brulion-dates.workspace = true
+brulion-drawing.workspace = true
+brulion-encryption.workspace = true
+brulion-extensions.workspace = true
+brulion-host.workspace = true
+brulion-index.workspace = true
+brulion-io.workspace = true
+brulion-markdown.workspace = true
+brulion-notebook.workspace = true
+brulion-pdfoutline.workspace = true
+brulion-periodic.workspace = true
+brulion-qt.workspace = true
+brulion-qtjson.workspace = true
+brulion-qurl.workspace = true
+brulion-reminders.workspace = true
+brulion-text.workspace = true
+brulion-tr.workspace = true
+brulion-uilayout = { path = "../brulion-uilayout" }
+brulion-util.workspace = true
+brulion-vault.workspace = true
+brulion-webpicture.workspace = true
+jiff.workspace = true
+log.workspace = true
+regex.workspace = true
+
+[dev-dependencies]
+jiff = { workspace = true, features = ["tzdb-bundle-always"] }
+proptest.workspace = true
+
+[lints]
+workspace = true
