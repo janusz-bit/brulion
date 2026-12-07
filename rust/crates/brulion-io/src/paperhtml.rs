@@ -448,7 +448,7 @@ impl PaperHtml {
                 && header.ends_with(";base64")
                 && mime.starts_with("image/")
             {
-                let bytes = brulion_qt::base64::decode_lenient(rest[comma + 1..].as_bytes());
+                let bytes = brulion_qt::base64::decode_lenient(&rest.as_bytes()[comma + 1..]);
                 // (The preparer decodes, scales, turns and re-encodes; an SVG it rasterizes.)
                 if let Some(prepare) = self.prepare.clone() {
                     if let Some(p) = prepare(&bytes, &mime) {

@@ -10160,6 +10160,19 @@ void checkThreadFollows(QQuickWindow *window, AppController *app, const Check &c
             const QRectF r = sceneRect(named(u"chatLive"_s));
             std::fprintf(stderr, "selftest: %d lines written, the answer ends at %.0f, the list at %.0f, the composer from %.0f\n",
                          i, r.bottom(), sceneRect(list).bottom(), sceneRect(composer).top());
+            QQuickItem *bg = named(u"chatBackground"_s);
+            std::fprintf(
+                    stderr,
+                    "selftest: diag following=%d moving=%d atYEnd=%d contentY=%.0f contentHeight=%.0f originY=%.0f "
+                    "listHeight=%.0f bg=%p bgVisible=%d bgHeight=%.0f bgText=%s turnRunning=%s\n",
+                    chatView->property("following").toBool(), list->property("moving").toBool(),
+                    list->property("atYEnd").toBool(), list->property("contentY").toReal(),
+                    list->property("contentHeight").toReal(), list->property("originY").toReal(), list->height(),
+                    static_cast<void *>(bg), bg ? bg->isVisible() : false, bg ? bg->height() : -1.0,
+                    qPrintable(chatView->property("backgroundHere").toString()),
+                    qPrintable(chatView->property("turn").value<QObject *>()
+                                       ? chatView->property("turn").value<QObject *>()->property("running").toString()
+                                       : QStringLiteral("<none>")));
         }
     }
     check(above && overflowed, "the answer being written stays above the composer as it grows past the list");

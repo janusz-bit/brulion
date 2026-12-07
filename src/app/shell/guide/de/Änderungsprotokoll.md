@@ -7,6 +7,18 @@ brulion: document
 
 Hier findest du, was sich in jeder Version von Brulion geändert hat, die neueste zuerst. Die vollständigen Versionshinweise mit Downloads stehen auf GitHub: https://github.com/janusz-bit/brulion/releases
 
+## 0.38.3 — 6. Dezember 2026
+
+**Änderungen**
+- **Agenten** — eine Runde, die nach ihrem Ende Arbeit im Hintergrund laufen lässt, sagt das unter ihrer Antwort („Claude Code wartet auf 2 Aufgaben, die im Hintergrund laufen, und geht weiter, wenn sie enden.“); endet solche Arbeit, geht der Agent von selbst weiter, und der Thread zeigt diese Runde als laufend („Arbeitet seit …“, Stopp) mit seiner Antwort wie jede Runde.
+
+**Korrekturen**
+- Eine Zelle mit escapeter Pipe (`\|`) zerstört die Tabelle nicht mehr: der Block bleibt in jedem Leser eine Tabelle, so wie markdown-it sie liest.
+- Der Pfad eines Ordners in einem GitHub-Notizbuch wird Segment für Segment abgeschnitten: die Leerzeichen um den Ordnersnamen bleiben, und ein Pfad zweimal gelesen ändert nichts.
+
+**Hinweis**
+- Der Umzug nach Rust geht weiter, ohne dass in der App etwas geändert wird: Notizbuch, Suche, Rechnungen, Sync und die Logik des Code-Modus werden Crate für Crate portiert, jedes gegen das C++ getestet, das es ersetzt.
+
 ## 0.38.2 — 6. Dezember 2026
 
 **Änderungen**
