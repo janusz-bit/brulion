@@ -15,7 +15,9 @@ use brulion_app_canvas::{
     WheelEvent, arrows_path, canvas_image_layout, canvas_image_url, parse_canvas_image_request,
     text_card_size, title_of,
 };
-use brulion_app_editor::clipboard::{ClipboardMode, MemoryClipboard, MimeData, set_clipboard};
+use brulion_app_editor::clipboard::{
+    Clipboard, ClipboardMode, MemoryClipboard, MimeData, set_clipboard,
+};
 use brulion_app_editor::controller::attachments::{local_file_url, with_urls};
 use brulion_app_editor::fake_host::FakeEditorHost;
 use brulion_app_editor::host::{EditorHost, HostEvent, PdfThumbnail, ValueMap};
@@ -1496,22 +1498,22 @@ fn models_title_of_arrows_path_and_file_kinds() {
     let f_miss = b.editor.add_file("Missing.md", "", 600.0, 0.0);
     b.editor.zoom_to_fit();
 
-    let kind_of = |id: &str| {
-        let r = b.editor.nodes().row_of(id).expect("row");
-        b.editor.nodes().row(r).unwrap().file_kind.clone()
+    let kind_of = |editor: &CanvasEditor, id: &str| {
+        let r = editor.nodes().row_of(id).expect("row");
+        editor.nodes().row(r).unwrap().file_kind.clone()
     };
-    assert_eq!(kind_of(&f_note), "note");
-    assert_eq!(kind_of(&f_canvas), "canvas");
-    assert_eq!(kind_of(&f_pic), "picture");
-    assert_eq!(kind_of(&f_pdf), "pdf");
-    assert_eq!(kind_of(&f_txt), "file");
-    assert_eq!(kind_of(&f_draw), "drawing");
-    assert_eq!(kind_of(&f_miss), "missing");
+    assert_eq!(kind_of(&b.editor, &f_note), "note");
+    assert_eq!(kind_of(&b.editor, &f_canvas), "canvas");
+    assert_eq!(kind_of(&b.editor, &f_pic), "picture");
+    assert_eq!(kind_of(&b.editor, &f_pdf), "pdf");
+    assert_eq!(kind_of(&b.editor, &f_txt), "file");
+    assert_eq!(kind_of(&b.editor, &f_draw), "drawing");
+    assert_eq!(kind_of(&b.editor, &f_miss), "missing");
 
     // Once Missing.md appears and IndexChanged fires, its kind updates to "note".
     host.set_file("Missing.md", "# Found");
     b.editor.handle_host_event(&HostEvent::IndexChanged);
-    assert_eq!(kind_of(&f_miss), "note");
+    assert_eq!(kind_of(&b.editor, &f_miss), "note");
 
     // Standalone text_card_size sanity check.
     let empty_sz = text_card_size("");
