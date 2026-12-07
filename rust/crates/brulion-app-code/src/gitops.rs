@@ -202,7 +202,8 @@ impl GitClient {
             }
             let all = format!("{}\n{}", brulion_qt::from_utf8(&r.out), r.err);
             if r.failure.is_empty()
-                && (brulion_qt::contains_ignoring_case(&all, "unmerged") || all.contains("conflict"))
+                && (brulion_qt::contains_ignoring_case(&all, "unmerged")
+                    || all.contains("conflict"))
             {
                 done(failed(tr!(
                     "GitMessages",
@@ -321,14 +322,16 @@ impl GitClient {
             move |r| {
                 if !r.ok() {
                     let all = format!("{}\n{}", brulion_qt::from_utf8(&r.out), r.err);
-                    done(failed(if r.failure.is_empty() && all.contains("CONFLICT") {
-                        tr!(
-                            "GitMessages",
-                            "The stash met conflicts: it is kept, resolve the files"
-                        )
-                    } else {
-                        r.message()
-                    }));
+                    done(failed(
+                        if r.failure.is_empty() && all.contains("CONFLICT") {
+                            tr!(
+                                "GitMessages",
+                                "The stash met conflicts: it is kept, resolve the files"
+                            )
+                        } else {
+                            r.message()
+                        },
+                    ));
                     return;
                 }
                 if !drop {
@@ -506,11 +509,7 @@ impl GitClient {
 
     /// `gh repo list --limit <limit> --json <repository_list_fields()>`: the signed-in user's
     /// repositories, the most recently pushed first.
-    pub fn repository_list(
-        &self,
-        limit: i32,
-        done: impl FnOnce(HostedRepositoryList) + 'static,
-    ) {
+    pub fn repository_list(&self, limit: i32, done: impl FnOnce(HostedRepositoryList) + 'static) {
         let home = self.fs().home_dir();
         let a = vec![
             "repo".to_string(),

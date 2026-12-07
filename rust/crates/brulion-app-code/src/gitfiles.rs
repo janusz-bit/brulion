@@ -1142,9 +1142,7 @@ fn with_work_tree(
                 } else {
                     let start = fs.read_start(&full, MAX_TEXT_BYTES_OF_A_DIFF as i64 + 1);
                     match start {
-                        Some(bytes) if bytes.len() > MAX_TEXT_BYTES_OF_A_DIFF => {
-                            t.too_large = true
-                        }
+                        Some(bytes) if bytes.len() > MAX_TEXT_BYTES_OF_A_DIFF => t.too_large = true,
                         Some(bytes) => new = bytes,
                         None => t.error = tr!("GitMessages", "The file could not be read"),
                     }

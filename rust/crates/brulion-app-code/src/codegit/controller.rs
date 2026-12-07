@@ -1871,7 +1871,7 @@ impl CodeGit {
         run_action(&self.inner, "addWorktree", move |root| {
             let client = rc.borrow().client.clone();
             let weak = Rc::downgrade(&rc);
-            client.add_worktree(&root, &path, &branch, &base, move |o| {
+            client.add_worktree(&root, &path, &branch, &base, false, move |o| {
                 let Some(rc) = weak.upgrade() else {
                     return;
                 };
@@ -2819,7 +2819,11 @@ fn apply_compare(
             } else {
                 Vec::new()
             };
-            let error = if report.ok { String::new() } else { report.error };
+            let error = if report.ok {
+                String::new()
+            } else {
+                report.error
+            };
             if !inner.compare_loaded
                 || rows != inner.compare_changes
                 || error != inner.compare_error
@@ -2923,12 +2927,7 @@ fn load_compare(rc: &Rc<RefCell<Inner>>, then: Option<Box<dyn FnOnce()>>) {
     });
 }
 
-fn enqueue(
-    rc: &Rc<RefCell<Inner>>,
-    action: &str,
-    run: Box<dyn FnOnce()>,
-    checkpoint_id: String,
-) {
+fn enqueue(rc: &Rc<RefCell<Inner>>, action: &str, run: Box<dyn FnOnce()>, checkpoint_id: String) {
     let start = {
         let mut inner = rc.borrow_mut();
         inner.queue.push_back(Task {
@@ -2971,13 +2970,7 @@ fn task_done(rc: &Rc<RefCell<Inner>>) {
     start_next(rc);
 }
 
-fn finish_action(
-    rc: &Rc<RefCell<Inner>>,
-    action: &str,
-    ok: bool,
-    message: String,
-    url: String,
-) {
+fn finish_action(rc: &Rc<RefCell<Inner>>, action: &str, ok: bool, message: String, url: String) {
     {
         let mut inner = rc.borrow_mut();
         inner.set_action_error(if ok { String::new() } else { message.clone() });
@@ -3013,11 +3006,7 @@ fn finish_checkpoint(rc: &Rc<RefCell<Inner>>, id: String, ok: bool, message: Str
     task_done(rc);
 }
 
-fn run_action(
-    rc: &Rc<RefCell<Inner>>,
-    action: &'static str,
-    body: impl FnOnce(String) + 'static,
-) {
+fn run_action(rc: &Rc<RefCell<Inner>>, action: &'static str, body: impl FnOnce(String) + 'static) {
     let rc_for_task = Rc::clone(rc);
     enqueue(
         rc,
@@ -3031,10 +3020,7 @@ fn run_action(
                 };
                 let (same_gen, root) = {
                     let inner = rc.borrow();
-                    (
-                        generation == inner.generation,
-                        inner.info.top_level.clone(),
-                    )
+                    (generation == inner.generation, inner.info.top_level.clone())
                 };
                 if !same_gen {
                     finish_action(
@@ -3085,12 +3071,7 @@ fn simple_action(
     });
 }
 
-fn after_commit(
-    rc: &Rc<RefCell<Inner>>,
-    root: String,
-    committed: Outcome,
-    after: AfterCommit,
-) {
+fn after_commit(rc: &Rc<RefCell<Inner>>, root: String, committed: Outcome, after: AfterCommit) {
     if !committed.ok || (!after.push && !after.create_pr) {
         finish_action(rc, "commit", committed.ok, committed.message, String::new());
         return;

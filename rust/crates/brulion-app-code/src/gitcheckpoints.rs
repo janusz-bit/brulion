@@ -277,11 +277,7 @@ impl GitClient {
     }
 
     /// The work tree as a tree object, through a temporary index (`tree` "" on failure).
-    pub(crate) fn snapshot_tree(
-        &self,
-        folder: &str,
-        done: impl FnOnce(String, String) + 'static,
-    ) {
+    pub(crate) fn snapshot_tree(&self, folder: &str, done: impl FnOnce(String, String) + 'static) {
         let client = self.clone();
         let folder = folder.to_string();
         self.git(
@@ -357,13 +353,7 @@ impl GitClient {
     pub fn checkpoint(&self, folder: &str, id: &str, done: impl FnOnce(Outcome) + 'static) {
         if !is_valid_checkpoint_id(id) {
             let id = id.to_string();
-            self.later(move || {
-                done(failed(tr!(
-                    "GitMessages",
-                    "Not a checkpoint's id: %1",
-                    id
-                )))
-            });
+            self.later(move || done(failed(tr!("GitMessages", "Not a checkpoint's id: %1", id))));
             return;
         }
         let client = self.clone();
@@ -386,11 +376,7 @@ impl GitClient {
                     } else {
                         String::new()
                     };
-                    let mut a = vec![
-                        "commit-tree".to_string(),
-                        "--no-gpg-sign".to_string(),
-                        tree,
-                    ];
+                    let mut a = vec!["commit-tree".to_string(), "--no-gpg-sign".to_string(), tree];
                     if !parent.is_empty() {
                         a.push("-p".to_string());
                         a.push(parent);
@@ -757,36 +743,31 @@ impl GitClient {
                     let last = after.clone();
                     let work = place.clone();
                     let co_opts = t.clone();
-                    after.git(
-                        &place,
-                        &["read-tree".to_string(), base],
-                        &t,
-                        move |rt| {
-                            if !rt.ok() {
+                    after.git(&place, &["read-tree".to_string(), base], &t, move |rt| {
+                        if !rt.ok() {
+                            drop(temp);
+                            report.error = rt.message();
+                            done(report);
+                            return;
+                        }
+                        let mut co = co_opts;
+                        co.input = nul_list(&writable);
+                        let fin = last.clone();
+                        let dir2 = work.clone();
+                        last.git(
+                            &work,
+                            &args(["checkout-index", "-f", "-z", "--stdin"]),
+                            &co,
+                            move |out| {
                                 drop(temp);
-                                report.error = rt.message();
-                                done(report);
-                                return;
-                            }
-                            let mut co = co_opts;
-                            co.input = nul_list(&writable);
-                            let fin = last.clone();
-                            let dir2 = work.clone();
-                            last.git(
-                                &work,
-                                &args(["checkout-index", "-f", "-z", "--stdin"]),
-                                &co,
-                                move |out| {
-                                    drop(temp);
-                                    if !out.ok() {
-                                        report.error = out.message();
-                                    }
-                                    report.restored = writable;
-                                    restore_remove_rest(fin, dir2, rest, report, done);
-                                },
-                            );
-                        },
-                    );
+                                if !out.ok() {
+                                    report.error = out.message();
+                                }
+                                report.restored = writable;
+                                restore_remove_rest(fin, dir2, rest, report, done);
+                            },
+                        );
+                    });
                 });
             });
         });
@@ -834,7 +815,11 @@ impl GitClient {
     pub fn checkpoints(&self, folder: &str, done: impl FnOnce(CheckpointList) + 'static) {
         self.git(
             folder,
-            &args(["for-each-ref", "--format=%(refname)", "refs/brulion/checkpoints/"]),
+            &args([
+                "for-each-ref",
+                "--format=%(refname)",
+                "refs/brulion/checkpoints/",
+            ]),
             &ro(),
             move |r| {
                 if !r.ok() {

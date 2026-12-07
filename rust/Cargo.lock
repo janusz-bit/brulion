@@ -220,6 +220,8 @@ dependencies = [
 name = "brulion-app-code"
 version = "0.36.8"
 dependencies = [
+ "brulion-ai",
+ "brulion-codeai",
  "brulion-codefiles",
  "brulion-gitcli",
  "brulion-host",
@@ -227,6 +229,7 @@ dependencies = [
  "brulion-text",
  "brulion-tr",
  "brulion-util",
+ "getrandom 0.3.4",
  "jiff",
  "proptest",
  "sha1",

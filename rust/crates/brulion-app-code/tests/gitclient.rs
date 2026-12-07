@@ -1304,10 +1304,7 @@ fn checkpoints_and_changes_and_drop() {
         ),
         ("add -A", output(0, b"")),
         ("write-tree", output(0, format!("{tree}\n").as_bytes())),
-        (
-            "commit-tree",
-            output(0, format!("{OID1}\n").as_bytes()),
-        ),
+        ("commit-tree", output(0, format!("{OID1}\n").as_bytes())),
         ("update-ref", output(0, b"")),
         (
             "for-each-ref --format=%(refname)",
@@ -1321,7 +1318,10 @@ fn checkpoints_and_changes_and_drop() {
     assert!(o.ok, "{}", o.message);
     assert_eq!(o.value, OID1);
     let cmds = log.lock().unwrap().clone();
-    assert!(cmds.iter().any(|c| c.args.contains(&"write-tree".to_string())));
+    assert!(
+        cmds.iter()
+            .any(|c| c.args.contains(&"write-tree".to_string()))
+    );
     assert!(cmds.iter().any(|c| {
         c.args.contains(&"update-ref".to_string())
             && c.args.contains(&GitClient::checkpoint_ref(&id))
@@ -1343,7 +1343,7 @@ fn checkpoints_and_changes_and_drop() {
             .last()
             .unwrap()
             .stdin
-            .starts_with(format!("delete refs/brulion/checkpoints/{id}\0").as_bytes())
+            .starts_with(format!("delete refs/brulion/checkpoints/{id}\n").as_bytes())
     );
 
     // Invalid checkpoint ids rejected without invoking git.
@@ -1459,7 +1459,7 @@ fn discard_resolve_and_hunk_and_line_actions() {
 
 #[test]
 fn operations_stashes_clone_and_repository_list() {
-    let stash_line = format!("stash@{{0}}\x1f{OID1}\x1f1700000000\x1fOn main: save\x1e");
+    let stash_line = format!("stash@{{0}}\0{OID1}\01700000000\0On main: save\0");
     let repo_json = r#"[{"nameWithOwner":"ja/zolw","description":"d","url":"https://github.com/ja/zolw","sshUrl":"git@github.com:ja/zolw.git","isPrivate":false,"isFork":false,"isArchived":false,"updatedAt":"2026-11-26T12:00:00Z"}]"#;
     let (w, client, log) = rig(vec![
         ("merge --abort", output(0, b"")),
@@ -1475,17 +1475,26 @@ fn operations_stashes_clone_and_repository_list() {
     w.fs.write("/p/.git/MERGE_HEAD", b"123\n");
     assert_eq!(client.operation_in("/p/.git"), Operation::Merge);
     assert_eq!(GitClient::operation_name(Operation::Merge), "merge");
-    assert_eq!(GitClient::operation_from_name("cherryPick"), Operation::CherryPick);
+    assert_eq!(
+        GitClient::operation_from_name("cherryPick"),
+        Operation::CherryPick
+    );
 
     let (cell, put) = slot::<Outcome>();
     client.abort_operation("/p", Operation::Merge, put);
-    assert_eq!(done(&w, &cell).message, "Aborted the merge");
+    assert_eq!(
+        done(&w, &cell).message,
+        "Aborted: the files are as they were before"
+    );
     let (cell, put) = slot::<Outcome>();
     client.continue_operation("/p", Operation::Rebase, put);
-    assert_eq!(done(&w, &cell).message, "Continued the rebase");
+    assert_eq!(done(&w, &cell).message, "Continued");
     let (cell, put) = slot::<Outcome>();
     client.skip_operation("/p", Operation::CherryPick, put);
-    assert_eq!(done(&w, &cell).message, "Skipped the commit");
+    assert_eq!(
+        done(&w, &cell).message,
+        "Skipped: the operation goes on without that commit"
+    );
     let (cell, put) = slot::<Outcome>();
     client.skip_operation("/p", Operation::Merge, put);
     assert!(!done(&w, &cell).ok);
@@ -1512,7 +1521,7 @@ fn operations_stashes_clone_and_repository_list() {
         "https://github.com/ja/zolw.git",
         "/p/cloned",
         "clone-tag",
-        |_| {},
+        Some(Box::new(|_| {})),
         put,
     );
     let o = done(&w, &cell);
@@ -1542,4 +1551,3 @@ fn operations_stashes_clone_and_repository_list() {
         (111, 222, 333, 444)
     );
 }
-

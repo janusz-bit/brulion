@@ -8,6 +8,7 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
+brulion-ai.workspace = true
 brulion-codeai.workspace = true
 brulion-codefiles.workspace = true
 brulion-gitcli = { path = "../brulion-gitcli" }
