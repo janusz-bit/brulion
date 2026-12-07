@@ -667,7 +667,6 @@ impl ViewJob {
                 };
                 let mut batch: Vec<Hit> = Vec::new();
                 let mut total = 0usize;
-                let mut searched = 0i32;
                 let mut since_sent = 0i32;
                 let mut saw_text = false;
                 let mut last_send_ms = pool.now_ms();
@@ -720,7 +719,7 @@ impl ViewJob {
                             total += 1;
                         }
                     }
-                    searched += 1;
+                    let searched = k + 1;
                     since_sent += 1;
                     let capped = total >= PdfViewModel::MAX_HITS;
                     let done = capped || k == count - 1;

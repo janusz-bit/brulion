@@ -138,7 +138,7 @@ fn ready_and_cached_on_disk() {
             dir,
             renderer.make(),
             Arc::clone(&fs) as Arc<dyn ThumbnailCacheFs>,
-            Arc::clone(&clock),
+            Arc::clone(&clock) as Arc<dyn brulion_app_pdf::UtcClock>,
         );
         assert_eq!(thumbs.entry(pdf, 1000, 5, 1).state, ThumbnailState::Loading);
         thumbs.drain_jobs();
@@ -165,7 +165,7 @@ fn ready_and_cached_on_disk() {
         dir,
         renderer.make(),
         Arc::clone(&fs) as Arc<dyn ThumbnailCacheFs>,
-        Arc::clone(&clock),
+        Arc::clone(&clock) as Arc<dyn brulion_app_pdf::UtcClock>,
     );
     let e = again.entry(pdf, 1000, 5, 1);
     assert_eq!(e.state, ThumbnailState::Ready);
@@ -180,7 +180,7 @@ fn ready_and_cached_on_disk() {
         dir,
         renderer.make(),
         Arc::clone(&fs) as Arc<dyn ThumbnailCacheFs>,
-        Arc::clone(&clock),
+        Arc::clone(&clock) as Arc<dyn brulion_app_pdf::UtcClock>,
     );
     assert_eq!(third.entry(pdf, 1000, 5, 1).state, ThumbnailState::Ready);
     assert_eq!(fs.mtime_secs(&png_path), Some(old_mtime + 25 * 3600));
@@ -214,7 +214,7 @@ fn failures_cached() {
                 dir,
                 renderer.make(),
                 Arc::clone(&fs) as Arc<dyn ThumbnailCacheFs>,
-                Arc::clone(&clock),
+                Arc::clone(&clock) as Arc<dyn brulion_app_pdf::UtcClock>,
             );
             thumbs.entry(pdf, 10, 1, 1);
             thumbs.drain_jobs();
@@ -236,7 +236,7 @@ fn failures_cached() {
             dir,
             renderer.make(),
             Arc::clone(&fs) as Arc<dyn ThumbnailCacheFs>,
-            Arc::clone(&clock),
+            Arc::clone(&clock) as Arc<dyn brulion_app_pdf::UtcClock>,
         );
         let e = again.entry(pdf, 10, 1, 1);
         if persisted {
@@ -388,7 +388,7 @@ fn unsupported() {
         "",
         renderer.make(),
         Arc::clone(&fs) as Arc<dyn ThumbnailCacheFs>,
-        Arc::clone(&clock),
+        Arc::clone(&clock) as Arc<dyn brulion_app_pdf::UtcClock>,
     );
     thumbs.entry("/notatnik/a.pdf", 1, 1, 1);
     thumbs.drain_jobs();
@@ -400,7 +400,10 @@ fn unsupported() {
     // Default renderer with an unavailable backend returns Unsupported immediately.
     let backend = Arc::new(FakePdfBackend::new());
     backend.set_capabilities(PdfCapabilities::default());
-    let pool = PdfReaderPool::new(backend, Arc::clone(&clock));
+    let pool = PdfReaderPool::new(
+        backend,
+        Arc::clone(&clock) as Arc<dyn brulion_app_pdf::MonotonicClock>,
+    );
     let mut plain = PdfThumbnails::with_pool("", pool, fs, clock);
     assert_eq!(
         plain.entry("/notatnik/a.pdf", 1, 1, 1).state,
@@ -451,7 +454,10 @@ fn pool_renderer_and_page_clamping() {
             ..FakeDocument::default()
         },
     );
-    let pool = PdfReaderPool::new(backend, Arc::clone(&clock));
+    let pool = PdfReaderPool::new(
+        backend,
+        Arc::clone(&clock) as Arc<dyn brulion_app_pdf::MonotonicClock>,
+    );
     let mut thumbs = PdfThumbnails::with_pool(
         "/cache/thumbs",
         pool,

@@ -615,7 +615,7 @@ impl PdfThumbnails {
         if self.pending.contains(&key) {
             return ThumbnailEntry::default();
         }
-        let disk = self.from_disk(&key);
+        let disk = self.load_from_disk(&key);
         if disk.state != ThumbnailState::Loading {
             self.remember(&key, disk.clone());
             return disk;
@@ -701,7 +701,7 @@ impl PdfThumbnails {
         self.entries.remove(key);
     }
 
-    fn from_disk(&self, key: &str) -> ThumbnailEntry {
+    fn load_from_disk(&self, key: &str) -> ThumbnailEntry {
         let mut entry = ThumbnailEntry::default();
         if self.cache_dir.is_empty() {
             return entry;

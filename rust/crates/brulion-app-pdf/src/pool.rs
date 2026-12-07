@@ -365,7 +365,7 @@ impl PdfReaderPool {
         let _ = self
             .inner
             .suspended
-            .fetch_update(Ordering::AcqRel, Ordering::Acquire, |v| {
+            .try_update(Ordering::AcqRel, Ordering::Acquire, |v| {
                 (v > 0).then_some(v - 1)
             });
     }

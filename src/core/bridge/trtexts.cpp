@@ -210,15 +210,15 @@
     QT_TRANSLATE_NOOP("brulion::content::PageTools", "Markdown"),
     //: rust/crates/brulion-app-content/src/pagetools.rs:1104
     QT_TRANSLATE_NOOP("brulion::content::PageTools", "HTML document"),
-    //: rust/crates/brulion-app-pdf/src/viewmodel.rs:2103
+    //: rust/crates/brulion-app-pdf/src/viewmodel.rs:2102
     QT_TRANSLATE_NOOP("brulion::pdfview::PdfViewModel", "The file is no longer in the notebook."),
-    //: rust/crates/brulion-app-pdf/src/viewmodel.rs:2132
+    //: rust/crates/brulion-app-pdf/src/viewmodel.rs:2131
     QT_TRANSLATE_NOOP("brulion::pdfview::PdfViewModel", "This PDF is protected with a password."),
-    //: rust/crates/brulion-app-pdf/src/viewmodel.rs:2137
+    //: rust/crates/brulion-app-pdf/src/viewmodel.rs:2136
     QT_TRANSLATE_NOOP("brulion::pdfview::PdfViewModel", "This PDF is protected with a password: Brulion cannot open it."),
-    //: rust/crates/brulion-app-pdf/src/viewmodel.rs:2142
+    //: rust/crates/brulion-app-pdf/src/viewmodel.rs:2141
     QT_TRANSLATE_NOOP("brulion::pdfview::PdfViewModel", "This PDF has no pages."),
-    //: rust/crates/brulion-app-pdf/src/viewmodel.rs:2144
+    //: rust/crates/brulion-app-pdf/src/viewmodel.rs:2143
     QT_TRANSLATE_NOOP("brulion::pdfview::PdfViewModel", "This PDF cannot be read."),
     //: rust/crates/brulion-app-planning/src/actions.rs:201
     QT_TRANSLATE_NOOP("brulion::planning::PlanningActions", "The change could not be saved."),

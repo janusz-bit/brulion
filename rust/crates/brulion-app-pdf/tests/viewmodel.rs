@@ -119,7 +119,7 @@ impl TestEnv {
 
         let pool = PdfReaderPool::new(
             Arc::clone(&backend) as Arc<dyn brulion_app_pdf::PdfBackend>,
-            Arc::clone(&clock),
+            Arc::clone(&clock) as Arc<dyn brulion_app_pdf::MonotonicClock>,
         );
         Self {
             clock,

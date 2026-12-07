@@ -215,7 +215,7 @@ impl PdfPagePictures {
     /// descending priority order against `pool` and delivers their results.
     pub fn drain_jobs(&mut self, pool: &PdfReaderPool) {
         let mut jobs = self.take_jobs();
-        jobs.sort_by(|a, b| b.priority.cmp(&a.priority));
+        jobs.sort_by_key(|a| std::cmp::Reverse(a.priority));
         for job in jobs {
             if let Some(result) = job.run(pool) {
                 self.deliver(result);
