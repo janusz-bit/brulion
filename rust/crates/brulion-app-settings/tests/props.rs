@@ -60,7 +60,10 @@ proptest! {
         let clean = AppSettings::clean_font_family(&raw);
         prop_assert_eq!(AppSettings::clean_font_family(&clean), clean.clone());
         prop_assert!(clean.encode_utf16().count() <= 128);
-        prop_assert!(!clean.chars().any(|c| c.is_control() || c == '\u{2028}' || c == '\u{2029}'));
+        let has_forbidden = clean
+            .chars()
+            .any(|c| c.is_control() || c == '\u{2028}' || c == '\u{2029}');
+        prop_assert!(!has_forbidden);
     }
 
     #[test]
@@ -149,9 +152,12 @@ proptest! {
         prop_assert_eq!(files.len(), 15);
         for f in &files {
             prop_assert!(f.content.ends_with('\n'));
-            prop_assert!(!f.content.contains("{today}"));
-            prop_assert!(!f.content.contains("{in2}"));
-            prop_assert!(!f.content.contains("{docs}"));
+            let has_today = f.content.contains("{today}");
+            let has_in2 = f.content.contains("{in2}");
+            let has_docs = f.content.contains("{docs}");
+            prop_assert!(!has_today);
+            prop_assert!(!has_in2);
+            prop_assert!(!has_docs);
         }
     }
 

@@ -225,7 +225,10 @@ impl AppLockController {
         if minutes == self.background_minutes(settings, host) {
             return;
         }
-        settings.set_value(KEY_LOCK_BACKGROUND_MINUTES, SettingValue::Int(minutes));
+        settings.set_value(
+            KEY_LOCK_BACKGROUND_MINUTES,
+            SettingValue::Int(i64::from(minutes)),
+        );
         self.apply_policy(settings, host);
     }
 
@@ -245,7 +248,7 @@ impl AppLockController {
         if minutes == self.idle_minutes(settings) {
             return;
         }
-        settings.set_value(KEY_LOCK_IDLE_MINUTES, SettingValue::Int(minutes));
+        settings.set_value(KEY_LOCK_IDLE_MINUTES, SettingValue::Int(i64::from(minutes)));
         self.state.activity(host.monotonic_ms()); // counted from now
         self.apply_policy(settings, host);
     }
@@ -667,8 +670,8 @@ impl AppLockController {
 
     fn store_attempts(&mut self, settings: &mut AppSettings) {
         let a = self.state.attempts();
-        settings.set_value(KEY_LOCK_FAILURES, SettingValue::Int(a.failures));
-        settings.set_value(KEY_LOCK_LAST_FAILURE, SettingValue::Int64(a.last_failure));
+        settings.set_value(KEY_LOCK_FAILURES, SettingValue::Int(i64::from(a.failures)));
+        settings.set_value(KEY_LOCK_LAST_FAILURE, SettingValue::Int(a.last_failure));
         self.events.push(AppLockEvent::AttemptsChanged);
     }
 

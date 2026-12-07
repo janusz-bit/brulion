@@ -7,7 +7,7 @@
 use std::collections::{BTreeMap, HashMap};
 use std::sync::{LazyLock, Mutex};
 
-use brulion_log::redact::{ScopedSecret, add_secret};
+use brulion_log::{ScopedSecret, add_secret};
 use brulion_qt::{base64, clean_path as qt_clean_path, left, simplified};
 use brulion_qtjson::{
     JsonFormat, Object as JsonObject, Value as JsonValue, parse as parse_json, to_json,

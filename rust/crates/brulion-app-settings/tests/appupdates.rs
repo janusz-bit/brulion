@@ -149,7 +149,7 @@ fn asks_when_the_last_check_is_in_the_future() {
     let mut settings = AppSettings::in_memory();
     settings.set_value(
         KEY_UPDATES_LAST_CHECK,
-        SettingValue::Int64(NOON_MS + 365 * DAY_MS),
+        SettingValue::Int(NOON_MS + 365 * DAY_MS),
     );
     let mut updates = make_updates(&settings, "0.6.3", true, true, true);
     assert!(updates.check_if_due(&settings, NOON_MS).is_some());

@@ -236,29 +236,29 @@
     QT_TRANSLATE_NOOP("brulion::planning::TaskListModel", "No date"),
     //: rust/crates/brulion-app-planning/src/tasks.rs:57
     QT_TRANSLATE_NOOP("brulion::planning::TaskListModel", "Done"),
-    //: rust/crates/brulion-app-settings/src/applock.rs:351
+    //: rust/crates/brulion-app-settings/src/applock.rs:354
     QT_TRANSLATE_NOOP("brulion::shell::AppLockController", "The current PIN is wrong."),
-    //: rust/crates/brulion-app-settings/src/applock.rs:357
+    //: rust/crates/brulion-app-settings/src/applock.rs:360
     QT_TRANSLATE_NOOP("brulion::shell::AppLockController", "A PIN is 4 to 16 digits."),
-    //: rust/crates/brulion-app-settings/src/applock.rs:364
+    //: rust/crates/brulion-app-settings/src/applock.rs:367
     QT_TRANSLATE_NOOP("brulion::shell::AppLockController", "The PIN could not be stored."),
-    //: rust/crates/brulion-app-settings/src/applock.rs:386
+    //: rust/crates/brulion-app-settings/src/applock.rs:389
     QT_TRANSLATE_NOOP("brulion::shell::AppLockController", "This device has no screen lock to use. Set one in the system settings first."),
-    //: rust/crates/brulion-app-settings/src/applock.rs:445
+    //: rust/crates/brulion-app-settings/src/applock.rs:448
     QT_TRANSLATE_NOOP("brulion::shell::AppLockController", "Too many wrong PINs. Try again in %n second(s)."),
-    //: rust/crates/brulion-app-settings/src/applock.rs:500
+    //: rust/crates/brulion-app-settings/src/applock.rs:503
     QT_TRANSLATE_NOOP("brulion::shell::AppLockController", "Wrong PIN. Try again in %n second(s)."),
-    //: rust/crates/brulion-app-settings/src/applock.rs:506
+    //: rust/crates/brulion-app-settings/src/applock.rs:509
     QT_TRANSLATE_NOOP("brulion::shell::AppLockController", "Wrong PIN."),
-    //: rust/crates/brulion-app-settings/src/applock.rs:531
+    //: rust/crates/brulion-app-settings/src/applock.rs:534
     QT_TRANSLATE_NOOP("brulion::shell::AppLockController", "This phone has no screen lock any more, so Brulion cannot ask for it. Set a screen lock or a PIN for Brulion."),
-    //: rust/crates/brulion-app-settings/src/applock.rs:538
+    //: rust/crates/brulion-app-settings/src/applock.rs:541
     QT_TRANSLATE_NOOP("brulion::shell::AppLockController", "Unlock Brulion"),
-    //: rust/crates/brulion-app-settings/src/applock.rs:539
+    //: rust/crates/brulion-app-settings/src/applock.rs:542
     QT_TRANSLATE_NOOP("brulion::shell::AppLockController", "Your notes are locked."),
-    //: rust/crates/brulion-app-settings/src/applock.rs:543
+    //: rust/crates/brulion-app-settings/src/applock.rs:546
     QT_TRANSLATE_NOOP("brulion::shell::AppLockController", "Cancel"),
-    //: rust/crates/brulion-app-settings/src/applock.rs:547
+    //: rust/crates/brulion-app-settings/src/applock.rs:550
     QT_TRANSLATE_NOOP("brulion::shell::AppLockController", "The phone's unlock could not be shown."),
     //: rust/crates/brulion-app-settings/src/appsettings.rs:1588
     QT_TRANSLATE_NOOP("brulion::shell::AppSettings", "with Brulion's tools"),

@@ -204,7 +204,7 @@ impl AppUpdates {
         };
         match checker.finish(reply) {
             Ok(version) => {
-                settings.set_value(KEY_UPDATES_LAST_CHECK, SettingValue::Int64(now_ms));
+                settings.set_value(KEY_UPDATES_LAST_CHECK, SettingValue::Int(now_ms));
                 settings.set_value(KEY_UPDATES_LATEST, SettingValue::String(version.clone()));
                 self.latest = version;
                 self.events.push(AppUpdatesEvent::AvailableChanged);
