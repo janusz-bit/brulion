@@ -1666,8 +1666,13 @@ fn comments() {
         .map(|d| d.count())
         .unwrap_or(0);
     assert_eq!(kept, 2);
-    // No author, no text, no such page, read-only.
+    // No author, blank author, no text, no such page, read-only.
     let r = sandbox.run(&dir, &["comment", "add", "Dom", "Bez autora"]);
+    assert_eq!((r.code, r.error_code()), (2, "missing_argument".to_owned()));
+    let r = sandbox.run(
+        &dir,
+        &["comment", "add", "Dom", "Bez autora", "--author", "   "],
+    );
     assert_eq!((r.code, r.error_code()), (2, "no_author".to_owned()));
     let r = sandbox.run(&dir, &["comment", "add", "Dom", "   ", "--author", "Jan"]);
     assert_eq!((r.code, r.error_code()), (2, "empty_text".to_owned()));

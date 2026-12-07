@@ -46,7 +46,16 @@ fn fit_text(r: &FitResult) -> String {
 
 /// What `card fit` returns of a fit (`saved` false: [`card_fit`] sets it).
 fn fit_json(r: &FitResult) -> Object {
-    let mut o = fit_json(&r);
+    let weights: Vec<Value> = r.weights.iter().copied().map(Value::from).collect();
+    let mut o = Object::new();
+    o.insert("fitted", r.fitted);
+    o.insert("cards", int(r.cards));
+    o.insert("reviews", int(r.reviews));
+    o.insert("needed", int(Options::default().min_reviews));
+    o.insert("lossBefore", r.loss_before);
+    o.insert("lossAfter", r.loss_after);
+    o.insert("weights", weights);
+    o.insert("saved", false);
     o
 }
 
