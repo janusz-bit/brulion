@@ -38,6 +38,53 @@ pub trait CodeFs: ViewerFs + Send + Sync {
     /// The listing of a file that is a ZIP archive (`io::isZip` of its first bytes, then
     /// `io::listZipFile`), at most `max_entries` files; `None` for anything else.
     fn zip_listing(&self, absolute: &str, max_entries: usize) -> Option<ZipListing>;
+
+    /// Whether `absolute` itself is a symbolic link (`lstat`).
+    fn is_symlink(&self, _absolute: &str) -> bool {
+        false
+    }
+    /// The target a symbolic link points to (`None` when not a link or unreadable).
+    fn read_symlink(&self, _absolute: &str) -> Option<String> {
+        None
+    }
+    /// Canonical path with symlinks resolved (falls back to `clean_path`).
+    fn canonical_path(&self, absolute: &str) -> String {
+        brulion_qt::clean_path(absolute)
+    }
+    /// The user's home folder (`QDir::homePath()`; "" when none).
+    fn home_dir(&self) -> String {
+        String::new()
+    }
+    /// Creates a fresh unique temporary folder and returns its absolute path.
+    fn make_temp_dir(&self, _prefix: &str) -> Result<String, String> {
+        Err("temporary folders are not available".to_string())
+    }
+    /// Copies `from` to `to`, keeping `from`'s modification time (so git still catches a
+    /// racily-clean file against a copy of its index).
+    fn copy_with_mtime(&self, _from: &str, _to: &str) -> bool {
+        false
+    }
+    /// Removes a file or symbolic link (`QFile::remove`).
+    fn remove_file(&self, _absolute: &str) -> bool {
+        false
+    }
+    /// Moves a file to the system trash (`QFile::moveToTrash`); `false` when no trash is
+    /// available (caller falls back to [`CodeFs::remove_file`]).
+    fn move_to_trash(&self, _absolute: &str) -> bool {
+        false
+    }
+    /// Creates `absolute` and any missing parent folders (`QDir::mkpath`).
+    fn create_dir_all(&self, _absolute: &str) -> bool {
+        false
+    }
+    /// Removes an empty folder (`QDir::rmdir`).
+    fn remove_empty_dir(&self, _absolute: &str) -> bool {
+        false
+    }
+    /// Removes a folder and everything inside it (`QDir::removeRecursively`).
+    fn remove_dir_all(&self, _absolute: &str) -> bool {
+        false
+    }
 }
 
 /// The app's conversions (`io`), on the main thread.
