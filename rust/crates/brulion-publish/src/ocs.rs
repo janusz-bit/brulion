@@ -52,9 +52,7 @@ pub struct OcsError {
 
 impl OcsError {
     pub fn is_error(&self) -> bool {
-        self.status == 0
-            || self.status >= 400
-            || (self.ocs_status != 0 && self.ocs_status >= 400)
+        self.status == 0 || self.status >= 400 || (self.ocs_status != 0 && self.ocs_status >= 400)
     }
 
     /// "auth" | "forbidden" | "not-found" | "share" (refused: a weak password, a policy) |
@@ -198,13 +196,11 @@ impl OcsShareClient {
             .iter()
             .map(|(key, value)| format!("{key}={}", percent_encoded(value)))
             .collect();
-        let mut query = String::new();
-        let mut body = String::new();
-        if method == "GET" {
-            query = items.join("&");
+        let (mut query, body) = if method == "GET" {
+            (items.join("&"), String::new())
         } else {
-            body = items.join("&");
-        }
+            (String::new(), items.join("&"))
+        };
         if !query.is_empty() {
             query.push('&');
         }
@@ -248,7 +244,10 @@ impl OcsShareClient {
                     meta.get("message").to_qstring()
                 });
                 let empty = ocs.as_object().is_none_or(|o| o.is_empty());
-                if response.status == 0 || response.status >= 400 || error.ocs_status >= 400 || empty
+                if response.status == 0
+                    || response.status >= 400
+                    || error.ocs_status >= 400
+                    || empty
                 {
                     if error.message.is_empty() {
                         error.message = format!("HTTP {}", response.status);

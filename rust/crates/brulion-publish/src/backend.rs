@@ -50,7 +50,11 @@ impl fmt::Debug for PublishCredentials {
             .field("password", &if self.password.is_empty() { "" } else { "…" })
             .field(
                 "share_password",
-                &if self.share_password.is_empty() { "" } else { "…" },
+                &if self.share_password.is_empty() {
+                    ""
+                } else {
+                    "…"
+                },
             )
             .finish()
     }

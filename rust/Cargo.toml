@@ -80,6 +80,7 @@ brulion-acp = { path = "crates/brulion-acp" }
 brulion-cli = { path = "crates/brulion-cli" }
 brulion-notebook = { path = "crates/brulion-notebook" }
 brulion-io = { path = "crates/brulion-io" }
+brulion-publish = { path = "crates/brulion-publish" }
 brulion-app-planning = { path = "crates/brulion-app-planning" }
 brulion-app-content = { path = "crates/brulion-app-content" }
 brulion-app-code = { path = "crates/brulion-app-code" }

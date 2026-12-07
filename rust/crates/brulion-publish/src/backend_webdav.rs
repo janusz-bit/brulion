@@ -8,21 +8,17 @@ use std::collections::{HashMap, HashSet, VecDeque};
 use std::rc::{Rc, Weak};
 use std::sync::Arc;
 
-use brulion_crypto::{Hash, digest};
+use brulion_crypto::sha256_hex;
 use brulion_host::Clock;
 use brulion_sync::Post;
 use brulion_sync::errors::{WebDavError, WebDavErrorCode};
 use brulion_sync::http::HttpTransport;
-use brulion_sync::remote::{
-    ListOptions, ListResult, PutOptions, PutResult, Remote, RemoveOptions,
-};
-use brulion_sync::webdavclient::WebDavClient;
 use brulion_sync::normalize_etag;
+use brulion_sync::remote::{ListOptions, ListResult, PutOptions, PutResult, Remote, RemoveOptions};
+use brulion_sync::webdavclient::WebDavClient;
 use jiff::civil::Date;
 
-use crate::backend::{
-    Backend, FileFailure, Job, count_done, failed, manifest_after, report_for,
-};
+use crate::backend::{Backend, FileFailure, Job, count_done, failed, manifest_after, report_for};
 use crate::ocs::{OcsError, OcsShareClient, Share, share_path};
 use crate::plan::{FileAction, PlannedFile, PublishPlan, RemoteFile, RemoteState, VersionKind};
 use crate::target::{TargetKind, dav_url, site_address};
@@ -48,12 +44,10 @@ fn error_code(error: &WebDavError) -> &'static str {
 
 fn password_hash(password: &str) -> String {
     if password.is_empty() {
-        return String::new();
+        String::new()
+    } else {
+        sha256_hex(password.as_bytes())
     }
-    digest(Hash::Sha256, password.as_bytes())
-        .iter()
-        .map(|b| format!("{b:02x}"))
-        .collect()
 }
 
 #[derive(Default)]
@@ -185,7 +179,10 @@ impl WebDavBackend {
             })),
             ..ListOptions::default()
         };
-        client.list(options, self.on(|me, result: ListResult| me.on_list(result)));
+        client.list(
+            options,
+            self.on(|me, result: ListResult| me.on_list(result)),
+        );
     }
 
     fn on_list(self: &Rc<Self>, result: ListResult) {
@@ -709,7 +706,13 @@ impl WebDavBackend {
         r.conflicts.extend(st.late_conflicts.iter().cloned());
         r.failures = st.failures.clone();
         count_done(&mut r, &st.plan, &st.written, &st.deleted);
-        r.manifest = manifest_after(&job, &st.plan, &st.written, &st.deleted, VersionKind::Opaque);
+        r.manifest = manifest_after(
+            &job,
+            &st.plan,
+            &st.written,
+            &st.deleted,
+            VersionKind::Opaque,
+        );
         r.manifest.published_at = Some(job.now);
         if let Some(share) = &st.share {
             r.manifest.share_id = share.id.clone();

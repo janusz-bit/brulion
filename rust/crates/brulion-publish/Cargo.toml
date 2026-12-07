@@ -21,7 +21,7 @@ brulion-qt.workspace = true
 brulion-qtjson.workspace = true
 brulion-qurl.workspace = true
 brulion-sync.workspace = true
-brulion-tr = { path = "../brulion-tr" }
+brulion-tr.workspace = true
 brulion-util.workspace = true
 brulion-vault.workspace = true
 jiff.workspace = true

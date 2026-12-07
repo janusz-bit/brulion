@@ -25,9 +25,8 @@ use brulion_host::{Clock, Http};
 use brulion_sync::Post;
 use brulion_sync::http::{HostTransport, HttpTransport};
 
-use crate::backend::{
-    Backend, Job, JobKind, ProgressFn, PublishCredentials, PublishReport, failed,
-};
+use crate::backend::{Backend, Job, JobKind, failed};
+pub use crate::backend::{FileFailure, ProgressFn, PublishCredentials, PublishReport};
 use crate::backend_folder::FolderBackend;
 use crate::backend_github::GitHubBackend;
 use crate::backend_webdav::WebDavBackend;
@@ -141,7 +140,12 @@ impl Publisher {
         };
         backend.cancel();
         // The backend's late answer is dropped (the job is finished).
-        job.done(failed(&job, "cancelled", "Cancelled", &PublishPlan::default()));
+        job.done(failed(
+            &job,
+            "cancelled",
+            "Cancelled",
+            &PublishPlan::default(),
+        ));
     }
 
     /// What `publish` would do: the target looked at (a target that cannot be reached: the plan

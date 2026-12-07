@@ -78,21 +78,19 @@ struct State {
 
 pub struct GitHubBackend {
     client: Option<GitHubClient>,
-    post: Post,
     st: RefCell<State>,
 }
 
 impl GitHubBackend {
     pub fn new(http: Option<Rc<dyn Http>>, post: Post, browser: bool, timeout_ms: u32) -> Self {
         let client = http.map(|http| {
-            let client = GitHubClient::new(http, Rc::clone(&post));
+            let client = GitHubClient::new(http, post);
             client.set_browser(browser);
             client.set_timeout_ms(timeout_ms);
             client
         });
         GitHubBackend {
             client,
-            post,
             st: RefCell::new(State::default()),
         }
     }
@@ -102,11 +100,7 @@ impl GitHubBackend {
     }
 
     fn job(&self) -> Rc<Job> {
-        self.st
-            .borrow()
-            .job
-            .clone()
-            .expect("a job (set in run)")
+        self.st.borrow().job.clone().expect("a job (set in run)")
     }
 
     fn prefix(&self) -> String {
@@ -460,7 +454,11 @@ impl GitHubBackend {
             } else {
                 format!("{}/", st.folder)
             };
-            (st.repo.clone(), st.branch.clone(), format!("{prefix}.nojekyll"))
+            (
+                st.repo.clone(),
+                st.branch.clone(),
+                format!("{prefix}.nojekyll"),
+            )
         };
         self.client().put_file(
             &repo,
@@ -597,7 +595,7 @@ impl GitHubBackend {
             let served = if site.path == "/" {
                 ""
             } else {
-                site.path.get(1..).unwrap_or("")
+                site.path.strip_prefix('/').unwrap_or(&site.path)
             };
             let below = served.is_empty()
                 || folder == served
@@ -697,13 +695,12 @@ impl GitHubBackend {
 impl Backend for GitHubBackend {
     fn run(self: Rc<Self>, job: Rc<Job>) {
         if self.client.is_none() {
-            let weak = Rc::downgrade(&self);
-            let post = Rc::clone(&self.post);
-            post(Box::new(move || {
-                if weak.upgrade().is_some() {
-                    job.done(failed(&job, "network", "No network", &PublishPlan::default()));
-                }
-            }));
+            job.done(failed(
+                &job,
+                "network",
+                "No network",
+                &PublishPlan::default(),
+            ));
             return;
         }
         let full = job.target.repository.trim().to_owned();

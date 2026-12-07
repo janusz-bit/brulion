@@ -6,7 +6,7 @@
 //! This is the notebook's privacy: a page marked `publish: false`, a hidden folder, a conflict
 //! copy, an encrypted page, file or fragment never reaches the site, and a page reached only by a
 //! link from a private one is not chosen (the linked pages follow one step from the published
-//! pages only). The properties of both are tests (`tests/selection.rs`, `tests/privacy.rs`).
+//! pages only). The properties of both are tests (`tests/selection.rs`).
 
 use std::collections::{HashMap, HashSet};
 use std::sync::LazyLock;
@@ -101,7 +101,9 @@ impl PublishScope {
             ItemKind::Notebook => clean.value.clear(),
             ItemKind::Page | ItemKind::Folder => clean.value = paths::normalize(&clean.value),
         }
-        if (clean.kind != ItemKind::Notebook && clean.value.is_empty()) || self.items.contains(&clean) {
+        if (clean.kind != ItemKind::Notebook && clean.value.is_empty())
+            || self.items.contains(&clean)
+        {
             return false;
         }
         self.items.push(clean);
@@ -288,9 +290,7 @@ pub fn is_encrypted_file(path: &str) -> bool {
         ".asc",
         ".aes",
     ];
-    EXTENSIONS
-        .iter()
-        .any(|e| ends_with_ignoring_case(path, e))
+    EXTENSIONS.iter().any(|e| ends_with_ignoring_case(path, e))
 }
 
 fn in_folder(path: &str, folder: &str) -> bool {

@@ -31,10 +31,12 @@ use std::collections::HashMap;
 use std::fmt;
 use std::sync::{Arc, LazyLock, Mutex};
 
-use brulion_crypto::{Hash, SecureBytes, aesgcm, encode_base64, hmac, pbkdf2, random_bytes, wipe};
+use brulion_crypto::{
+    Hash, SecureBytes, aesgcm, encode_base64, hmac, pbkdf2, random_bytes, to_hex, wipe,
+};
 use brulion_io::FileEntry;
 use brulion_io::exportutil::mime_for_path;
-use brulion_qt::percent_decoded;
+use brulion_qt::{ends_with_ignoring_case, percent_decoded};
 use brulion_qtjson::{JsonFormat, Object, Value, to_json};
 use brulion_tr::tr;
 use brulion_util::paths;
@@ -211,15 +213,6 @@ fn unescape_html(s: &str) -> String {
         .replace("&amp;", "&")
 }
 
-fn hex(bytes: &[u8]) -> String {
-    let mut out = String::with_capacity(bytes.len() * 2);
-    for b in bytes {
-        out.push(char::from_digit(u32::from(b >> 4), 16).unwrap_or('0'));
-        out.push(char::from_digit(u32::from(b & 15), 16).unwrap_or('0'));
-    }
-    out
-}
-
 fn hmac_of(key: &[u8], data: &[u8]) -> Vec<u8> {
     hmac(Hash::Sha256, key, data)
 }
@@ -359,7 +352,9 @@ fn lock_page(sealed: &Sealed, site_salt: &[u8], iterations: u32, t: &LockTexts) 
     out.push_str(&escape_html(&t.title));
     out.push_str("</h1>\n<p>");
     out.push_str(&escape_html(&t.prompt));
-    out.push_str("</p>\n<input type=\"password\" id=\"brulion-password\" autocomplete=\"current-password\"");
+    out.push_str(
+        "</p>\n<input type=\"password\" id=\"brulion-password\" autocomplete=\"current-password\"",
+    );
     out.push_str(&attr("aria-label", &t.password));
     out.push_str(&attr("placeholder", &t.password));
     out.push_str(" autofocus required>\n<label class=\"remember\"><input type=\"checkbox\" id=\"brulion-remember\" checked> ");
@@ -368,7 +363,9 @@ fn lock_page(sealed: &Sealed, site_salt: &[u8], iterations: u32, t: &LockTexts) 
     out.push_str(&escape_html(&t.open));
     out.push_str("</button>\n<p id=\"brulion-note\" role=\"status\" aria-live=\"polite\" hidden></p>\n<noscript><p>");
     out.push_str(&escape_html(&t.no_script));
-    out.push_str("</p></noscript>\n</form>\n<script type=\"application/json\" id=\"brulion-sealed\">");
+    out.push_str(
+        "</p></noscript>\n</form>\n<script type=\"application/json\" id=\"brulion-sealed\">",
+    );
     out.push_str(&json);
     out.push_str("</script>\n<script>\n");
     out.push_str(LOCK_SCRIPT);
@@ -377,8 +374,7 @@ fn lock_page(sealed: &Sealed, site_salt: &[u8], iterations: u32, t: &LockTexts) 
 }
 
 fn is_html(path: &str) -> bool {
-    let lower = path.to_ascii_lowercase();
-    lower.ends_with(".html") || lower.ends_with(".htm")
+    ends_with_ignoring_case(path, ".html") || ends_with_ignoring_case(path, ".htm")
 }
 
 /// The site's own files that hold no note content: kept as they are.
@@ -442,7 +438,7 @@ pub fn protect_site(
     let mut taken: HashMap<String, String> = HashMap::new();
     let name = |path: &str| {
         let mac = hmac_of(k.as_slice(), &labelled("name", path));
-        hex(&mac[..NAME_BYTES])
+        to_hex(&mac[..NAME_BYTES])
     };
     for f in files {
         let mut to = if is_plain_site_file(&f.path) || f.path == "index.html" {

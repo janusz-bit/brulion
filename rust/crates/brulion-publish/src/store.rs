@@ -17,12 +17,15 @@ use std::collections::HashMap;
 use std::fs;
 use std::io::Write;
 use std::path::Path;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use brulion_qt::{dir_file_path, from_utf8};
 use brulion_qtjson::{JsonFormat, Object, Value, parse, to_json};
 
 use crate::manifest::{PublishManifest, manifest_from_json, manifest_to_json};
-use crate::target::{PublishStatus, PublishTarget, ensure_protect_salt, target_from_json, target_to_json};
+use crate::target::{
+    PublishStatus, PublishTarget, ensure_protect_salt, target_from_json, target_to_json,
+};
 
 /// A target id that may name a file ("t" + hex digits, as `new_target_id` makes them; letters,
 /// digits, '-' and '_' from elsewhere).
@@ -44,7 +47,9 @@ fn read_json(file: &str) -> Value {
 
 /// `data` written to `file` through a temporary file in the same folder (`QSaveFile`).
 pub(crate) fn write_atomic(file: &str, data: &[u8], restricted: bool) -> std::io::Result<()> {
-    let temp = format!("{file}.{}.tmp", std::process::id());
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    let seq = NEXT.fetch_add(1, Ordering::Relaxed);
+    let temp = format!("{file}.{}.{seq}.tmp", std::process::id());
     let written = (|| -> std::io::Result<()> {
         let mut options = fs::OpenOptions::new();
         options.write(true).create(true).truncate(true);
@@ -206,7 +211,8 @@ impl PublishStore {
             return false;
         }
         if self.folder.is_empty() {
-            self.memory_manifests.insert(id.to_owned(), manifest.clone());
+            self.memory_manifests
+                .insert(id.to_owned(), manifest.clone());
             return true;
         }
         let file = self.manifest_file(id);

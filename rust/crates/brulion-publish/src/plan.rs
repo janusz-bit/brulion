@@ -54,6 +54,15 @@ pub struct RemoteFile {
     pub size: i64,
 }
 
+impl Default for RemoteFile {
+    fn default() -> Self {
+        RemoteFile {
+            version: String::new(),
+            size: -1,
+        }
+    }
+}
+
 pub type RemoteState = HashMap<String, RemoteFile>;
 
 /// How a target's versions compare with a site file's content.
@@ -210,7 +219,8 @@ pub fn plan_publish(
                 continue; // gone already
             };
             p.remote = there.version.clone();
-            let same = (!there.version.is_empty() && recorded_version(recorded, kind) == there.version)
+            let same = (!there.version.is_empty()
+                && recorded_version(recorded, kind) == there.version)
                 || (kind == VersionKind::Sha256 && there.version == recorded.sha256);
             if !same && !force {
                 p.action = FileAction::Conflict;

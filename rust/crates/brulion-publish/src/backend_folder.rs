@@ -2,36 +2,26 @@
 //! removed ones deleted (and the folders they emptied). Hidden files and folders there (`.git/`, a
 //! server's own files) are never looked at (`backend_folder.cpp`).
 
+use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::Path;
 use std::rc::{Rc, Weak};
 
-use brulion_crypto::{Hash, digest};
+use brulion_crypto::sha256_hex;
 use brulion_qt::clean_path;
 use brulion_sync::Post;
 
-use crate::backend::{
-    Backend, FileFailure, Job, count_done, failed, manifest_after, report_for,
-};
+use crate::backend::{Backend, FileFailure, Job, count_done, failed, manifest_after, report_for};
 use crate::plan::{FileAction, PublishPlan, RemoteFile, RemoteState, VersionKind};
 use crate::store::write_atomic;
 use crate::target::site_address_of;
 
 fn sha256_of(file: &Path) -> String {
     match fs::read(file) {
-        Ok(bytes) => hex(&digest(Hash::Sha256, &bytes)),
+        Ok(bytes) => sha256_hex(&bytes),
         Err(_) => String::new(),
     }
-}
-
-fn hex(bytes: &[u8]) -> String {
-    let mut out = String::with_capacity(bytes.len() * 2);
-    for b in bytes {
-        out.push(char::from_digit(u32::from(b >> 4), 16).unwrap_or('0'));
-        out.push(char::from_digit(u32::from(b & 15), 16).unwrap_or('0'));
-    }
-    out
 }
 
 /// Is `path` safe to write below the folder (no "..", no absolute path, no hidden segment)?
@@ -86,11 +76,15 @@ fn walk(root: &Path, dir: &Path, out: &mut Vec<(String, std::path::PathBuf)>) {
 
 pub struct FolderBackend {
     post: Post,
+    cancelled: Cell<bool>,
 }
 
 impl FolderBackend {
     pub fn new(post: Post) -> Self {
-        FolderBackend { post }
+        FolderBackend {
+            post,
+            cancelled: Cell::new(false),
+        }
     }
 }
 
@@ -99,10 +93,17 @@ impl Backend for FolderBackend {
         let weak: Weak<FolderBackend> = Rc::downgrade(&self);
         let post = Rc::clone(&self.post);
         post(Box::new(move || {
-            if weak.upgrade().is_some() {
+            if let Some(me) = weak.upgrade()
+                && !me.cancelled.get()
+                && !job.finished()
+            {
                 work(&job);
             }
         }));
+    }
+
+    fn cancel(&self) {
+        self.cancelled.set(true);
     }
 }
 

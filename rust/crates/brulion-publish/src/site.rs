@@ -6,7 +6,7 @@
 use std::collections::HashSet;
 
 use brulion_calc::CalcLocale;
-use brulion_crypto::{Base64Mode, Hash, decode_base64, digest};
+use brulion_crypto::{Base64Mode, decode_base64, sha256_hex};
 use brulion_github::blob_sha;
 use brulion_index::VaultIndex;
 use brulion_io::FileEntry;
@@ -103,19 +103,10 @@ impl SiteBuild {
     }
 }
 
-fn hex(bytes: &[u8]) -> String {
-    let mut out = String::with_capacity(bytes.len() * 2);
-    for b in bytes {
-        out.push(char::from_digit(u32::from(b >> 4), 16).unwrap_or('0'));
-        out.push(char::from_digit(u32::from(b & 15), 16).unwrap_or('0'));
-    }
-    out
-}
-
 fn site_file(path: &str, data: Vec<u8>) -> SiteFile {
     SiteFile {
         path: path.to_owned(),
-        sha256: hex(&digest(Hash::Sha256, &data)),
+        sha256: sha256_hex(&data),
         git_sha: blob_sha(&data),
         data,
     }

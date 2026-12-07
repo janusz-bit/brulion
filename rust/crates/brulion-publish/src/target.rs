@@ -218,7 +218,12 @@ pub(crate) fn iso_date_text(date: &Option<Date>) -> String {
 /// `QDate::fromString(text, Qt::ISODate)`.
 pub(crate) fn iso_date_from_text(text: &str) -> Option<Date> {
     let (y, m, d) = date_from_iso(text)?;
-    Date::new(i16::try_from(y).ok()?, i8::try_from(m).ok()?, i8::try_from(d).ok()?).ok()
+    Date::new(
+        i16::try_from(y).ok()?,
+        i8::try_from(m).ok()?,
+        i8::try_from(d).ok()?,
+    )
+    .ok()
 }
 
 /// A local wall-clock time as the store keeps it.
@@ -426,9 +431,7 @@ pub fn ensure_protect_salt(target: &mut PublishTarget) -> bool {
 
 fn is_http_url(text: &str) -> bool {
     let url = Url::parse(text.trim(), ParsingMode::Strict);
-    url.is_valid()
-        && (url.scheme() == "https" || url.scheme() == "http")
-        && !url.host().is_empty()
+    url.is_valid() && (url.scheme() == "https" || url.scheme() == "http") && !url.host().is_empty()
 }
 
 /// A URL for show: scheme and user info removed, no trailing slash.
@@ -437,7 +440,7 @@ fn short_url(text: &str) -> String {
     if !url.is_valid() || url.host().is_empty() {
         return text.trim().to_owned();
     }
-    let out = url.host() + &url.path_decoded();
+    let out = url.host() + &url.path_pretty();
     out.trim_end_matches('/').to_owned()
 }
 
