@@ -399,7 +399,7 @@ impl<'a, D: Read + Seek> Archive<'a, D> {
             return Part::Refused;
         }
         // A size its compressed bytes cannot give (a forged header): no memory is set aside for it.
-        if if entry.method == 0 {
+        let forged = if entry.method == 0 {
             entry.uncomp != entry.comp
         } else {
             entry.uncomp
@@ -407,7 +407,8 @@ impl<'a, D: Read + Seek> Archive<'a, D> {
                     .comp
                     .saturating_add(1)
                     .saturating_mul(MAX_DEFLATE_RATIO)
-        } {
+        };
+        if forged {
             return Part::Refused;
         }
         if entry.uncomp > self.limits.max_part_bytes {
@@ -684,7 +685,7 @@ const WORD_TEXTS: [(&str, &str); 4] = [
 const SLIDE_TEXTS: [(&str, &str); 1] = [("br", "\n")];
 const ODF_TEXTS: [(&str, &str); 2] = [("tab", "\t"), ("line-break", "\n")];
 
-fn text_of(elements: &[(&str, &str)], name: &[u16]) -> Option<&'static str> {
+fn text_of<'a>(elements: &[(&str, &'a str)], name: &[u16]) -> Option<&'a str> {
     elements
         .iter()
         .find(|&&(k, _)| eq_ascii(name, k))
@@ -1193,10 +1194,11 @@ fn listed_parts<D: Read + Seek>(
     element: &str,
 ) -> Vec<String> {
     let mut parts = Vec::new();
-    let Some(targets) = relationship_targets(archive, list) else {
+    let targets = relationship_targets(archive, list);
+    let Part::Ok(data) = archive.read(list) else {
         return parts;
     };
-    let Part::Ok(data) = archive.read(list) else {
+    let Some(targets) = targets else {
         return parts;
     };
     let mut xml = configure_xml(&data);
@@ -1461,7 +1463,8 @@ fn paginate_parts(paragraphs: &[String], breaks: &[usize], target: usize) -> Pag
         starts: Vec::new(),
     };
     let mut from = 0usize;
-    for &end in breaks.iter().chain(std::iter::once(&paragraphs.len())) {
+    let total = paragraphs.len();
+    for &end in breaks.iter().chain(std::iter::once(&total)) {
         let end = end.clamp(from, paragraphs.len());
         let part = paginated(&paragraphs[from..end], target, from);
         out.pages.extend(part.pages);
