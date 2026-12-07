@@ -1,0 +1,505 @@
+// Headless Chromium E2E tests for Brulion's standalone React/Vite + Rust `brulion_wasm` browser
+// edition across Desktop (1280x800) and Mobile (390x844) viewports.
+//
+// Serves the built static site from `$BRULION_WASM_SITE` (default `../../dist-wasm-web/site`) on
+// an ephemeral local HTTP server (`127.0.0.1:0`) and verifies:
+//   1. Real `brulion_wasm` auto-boot (`window.__BRULION_WASM__`), seeded notebook rendering,
+//      zero `[object Object]` / boot errors, zero console/page errors, and zero mobile horizontal
+//      overflow.
+//   2. Full interactive navigation across every core view via Desktop Rail and Mobile Pill/Drawer.
+//   3. Interactive Journal capture, task creation & completion toggling, live Nocny 2 -> Papier 2
+//      theme switching, Polish -> English language switching, IndexedDB debounced snapshot
+//      persistence (`brulion-wasm` / `vault-snapshots` / `brulion:wasm:snapshot:v1`), and survival
+//      across a full `page.reload()`.
+import { test, expect } from '@playwright/test';
+import { existsSync, readFileSync, statSync } from 'node:fs';
+import http from 'node:http';
+import { dirname, extname, join, normalize, resolve, sep } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const here = dirname(fileURLToPath(import.meta.url));
+const siteDir = resolve(process.env.BRULION_WASM_SITE || resolve(here, '../../dist-wasm-web/site'));
+
+// Constants mirrored from `web/src/rpc/wasmPersistence.ts` (debounceMs = 500).
+const SNAPSHOT_DB_NAME = 'brulion-wasm';
+const SNAPSHOT_STORE_NAME = 'vault-snapshots';
+const SNAPSHOT_KEY = 'brulion:wasm:snapshot:v1';
+
+const MIME_TYPES = {
+  '.html': 'text/html; charset=utf-8',
+  '.js': 'text/javascript; charset=utf-8',
+  '.mjs': 'text/javascript; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.wasm': 'application/wasm',
+  '.svg': 'image/svg+xml',
+  '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.webp': 'image/webp',
+  '.ico': 'image/x-icon',
+  '.woff2': 'font/woff2',
+  '.woff': 'font/woff',
+  '.ttf': 'font/ttf',
+  '.otf': 'font/otf',
+  '.json': 'application/json; charset=utf-8',
+  '.map': 'application/json; charset=utf-8',
+};
+
+const REQUIRED_SITE_FILES = [
+  'index.html',
+  join('wasm', 'brulion_wasm.js'),
+  join('wasm', 'brulion_wasm_bg.wasm'),
+];
+
+const CORE_DESTINATIONS = [
+  { id: 'tasks', label: 'Zadania', viewTestId: 'tasks-view', mobileVia: 'pill' },
+  { id: 'calendar', label: 'Kalendarz', viewTestId: 'calendar-view', mobileVia: 'drawer' },
+  { id: 'search', label: 'Szukaj', viewTestId: 'search-view', mobileVia: 'pill' },
+  { id: 'habits', label: 'Nawyki', viewTestId: 'habits-view', mobileVia: 'drawer' },
+  { id: 'flashcards', label: 'Fiszki', viewTestId: 'flashcards-view', mobileVia: 'drawer' },
+  { id: 'canvas', label: 'Tablica', viewTestId: 'canvas-view', mobileVia: 'drawer' },
+  { id: 'allPages', label: 'Wszystkie strony', viewTestId: 'all-pages-view', mobileVia: 'drawer' },
+  { id: 'tags', label: 'Tagi', viewTestId: 'tags-view', mobileVia: 'drawer' },
+  { id: 'graph', label: 'Graf', viewTestId: 'graph-view', mobileVia: 'drawer' },
+  { id: 'attachments', label: 'Załączniki', viewTestId: 'attachments-view', mobileVia: 'drawer' },
+  { id: 'settings', label: 'Ustawienia', viewTestId: 'settings-view', mobileVia: 'drawerFooter' },
+  { id: 'journal', label: 'Dziennik', viewTestId: 'journal-view', mobileVia: 'pill' },
+];
+
+let server;
+let baseUrl;
+
+function escapeRegExp(text) {
+  return text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+function assertBuiltSitePresent(dir) {
+  const missing = REQUIRED_SITE_FILES.filter((rel) => {
+    const full = join(dir, rel);
+    return !existsSync(full) || !statSync(full).isFile() || statSync(full).size === 0;
+  });
+
+  if (missing.length > 0) {
+    throw new Error(
+      `Missing required Brulion WASM site file(s) in ${dir}: ${missing.join(', ')}.\n` +
+        `Build the browser WASM bundle with \`bash scripts/wasm-web-pack.sh\` or set ` +
+        `BRULION_WASM_SITE to a staged site/ directory.`,
+    );
+  }
+}
+
+function createStaticSiteServer(rootDir) {
+  const normalizedRoot = resolve(rootDir);
+  const indexHtmlPath = join(normalizedRoot, 'index.html');
+
+  return http.createServer((req, res) => {
+    const method = req.method || 'GET';
+    if (method !== 'GET' && method !== 'HEAD') {
+      res.writeHead(405, { 'Content-Type': 'text/plain; charset=utf-8', Connection: 'close' });
+      res.end('Method Not Allowed');
+      return;
+    }
+
+    let pathname;
+    try {
+      pathname = decodeURIComponent(new URL(req.url || '/', 'http://127.0.0.1').pathname);
+    } catch {
+      res.writeHead(400, { 'Content-Type': 'text/plain; charset=utf-8', Connection: 'close' });
+      res.end('Bad Request');
+      return;
+    }
+
+    let filePath = normalize(join(normalizedRoot, pathname));
+    if (!filePath.startsWith(normalizedRoot + sep) && filePath !== normalizedRoot) {
+      res.writeHead(403, { 'Content-Type': 'text/plain; charset=utf-8', Connection: 'close' });
+      res.end('Forbidden');
+      return;
+    }
+
+    let servedPath = null;
+    if (existsSync(filePath)) {
+      const st = statSync(filePath);
+      if (st.isDirectory()) {
+        const dirIndex = join(filePath, 'index.html');
+        if (existsSync(dirIndex) && statSync(dirIndex).isFile()) {
+          servedPath = dirIndex;
+        }
+      } else if (st.isFile()) {
+        servedPath = filePath;
+      }
+    }
+
+    if (!servedPath) {
+      if (pathname === '/favicon.ico') {
+        res.writeHead(204, { Connection: 'close' });
+        res.end();
+        return;
+      }
+      // SPA fallback for extensionless client routes; missing assets (.js, .wasm, .css) return 404.
+      if (!extname(pathname)) {
+        servedPath = indexHtmlPath;
+      } else {
+        res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8', Connection: 'close' });
+        res.end('Not Found');
+        return;
+      }
+    }
+
+    try {
+      const data = readFileSync(servedPath);
+      const contentType = MIME_TYPES[extname(servedPath).toLowerCase()] || 'application/octet-stream';
+      res.writeHead(200, {
+        'Content-Type': contentType,
+        'Content-Length': data.byteLength,
+        'Cache-Control': 'no-store',
+        Connection: 'close',
+      });
+      if (method === 'HEAD') {
+        res.end();
+      } else {
+        res.end(data);
+      }
+    } catch {
+      res.writeHead(500, { 'Content-Type': 'text/plain; charset=utf-8', Connection: 'close' });
+      res.end('Internal Server Error');
+    }
+  });
+}
+
+function attachErrorCollectors(page) {
+  const pageErrors = [];
+  const consoleErrors = [];
+
+  page.on('pageerror', (err) => {
+    pageErrors.push(err?.stack || String(err));
+  });
+  page.on('console', (msg) => {
+    if (msg.type() === 'error') {
+      consoleErrors.push(msg.text());
+    }
+  });
+
+  return {
+    assertClean() {
+      expect(pageErrors, `Unexpected uncaught pageerror(s):\n${pageErrors.join('\n')}`).toEqual([]);
+      expect(consoleErrors, `Unexpected console.error message(s):\n${consoleErrors.join('\n')}`).toEqual([]);
+    },
+  };
+}
+
+async function waitForWasmAppBoot(page) {
+  await expect(page.getByTestId('app-shell')).toBeVisible();
+  await expect(page.getByTestId('journal-view')).toBeVisible();
+  await expect(page.getByTestId('app-shell-error')).toHaveCount(0);
+  await expect(page.getByTestId('boot-error')).toHaveCount(0);
+
+  const bridgeInfo = await page.evaluate(() => ({
+    present: Boolean(window.__BRULION_WASM__),
+    hasRpc: typeof window.__BRULION_WASM__?.rpc === 'function',
+    hasExportSnapshot: typeof window.__BRULION_WASM__?.exportSnapshot === 'function',
+  }));
+  expect(
+    bridgeInfo,
+    'Expected the real Rust brulion_wasm bridge on window.__BRULION_WASM__ (not mock fallback)',
+  ).toEqual({
+    present: true,
+    hasRpc: true,
+    hasExportSnapshot: true,
+  });
+}
+
+async function assertNoObjectObjectText(page) {
+  const bodyText = await page.evaluate(() => document.body.innerText);
+  expect(bodyText).not.toContain('[object Object]');
+}
+
+async function scrollCenter(locator, inline = 'nearest') {
+  await locator.evaluate(
+    (el, inlineMode) => {
+      el.scrollIntoView({ block: 'center', inline: inlineMode });
+    },
+    inline,
+  );
+}
+
+async function navigateViaChrome(page, isMobile, dest) {
+  if (!isMobile) {
+    const rail = page.getByTestId('desktop-rail');
+    const navBtn = rail.getByRole('button', { name: dest.label, exact: true });
+    await navBtn.scrollIntoViewIfNeeded();
+    await navBtn.click();
+    await expect(page.getByTestId(dest.viewTestId)).toBeVisible();
+    return;
+  }
+
+  if (dest.mobileVia === 'pill') {
+    const pill = page.getByTestId('mobile-pill');
+    await pill.getByRole('button', { name: dest.label, exact: true }).click();
+    await expect(page.getByTestId(dest.viewTestId)).toBeVisible();
+    return;
+  }
+
+  await page.getByTestId('mobile-appbar').getByRole('button', { name: 'Otwórz menu nawigacji' }).click();
+  const drawer = page.getByTestId('mobile-drawer');
+  await expect(drawer).toBeVisible();
+
+  if (dest.mobileVia === 'drawerFooter') {
+    const footerBtn = drawer.locator('.mobile-drawer__footer').getByRole('button', {
+      name: dest.label,
+      exact: true,
+    });
+    await footerBtn.click();
+  } else {
+    // Some drawer entries (e.g. Flashcards) may render a trailing due-count badge inside the button.
+    const labelWithOptionalCount = new RegExp(`^\\s*${escapeRegExp(dest.label)}(?:\\s*\\d+)?\\s*$`);
+    const placeBtn = drawer.locator('button.mobile-drawer__place').filter({
+      hasText: labelWithOptionalCount,
+    }).first();
+    await placeBtn.scrollIntoViewIfNeeded();
+    await placeBtn.click();
+  }
+
+  await expect(drawer).toHaveCount(0);
+  await expect(page.getByTestId(dest.viewTestId)).toBeVisible();
+}
+
+async function readPersistedSnapshot(page) {
+  return page.evaluate(
+    ({ dbName, storeName, key }) =>
+      new Promise((resolvePromise, rejectPromise) => {
+        const req = indexedDB.open(dbName, 1);
+        req.onupgradeneeded = () => {
+          const db = req.result;
+          if (!db.objectStoreNames.contains(storeName)) {
+            db.createObjectStore(storeName);
+          }
+        };
+        req.onerror = () => rejectPromise(req.error || new Error(`Failed to open IndexedDB ${dbName}`));
+        req.onsuccess = () => {
+          const db = req.result;
+          try {
+            const tx = db.transaction(storeName, 'readonly');
+            const getReq = tx.objectStore(storeName).get(key);
+            getReq.onerror = () => {
+              db.close();
+              rejectPromise(getReq.error || new Error(`Failed to read IndexedDB key ${key}`));
+            };
+            getReq.onsuccess = () => {
+              const value = typeof getReq.result === 'string' ? getReq.result : null;
+              db.close();
+              resolvePromise(value);
+            };
+          } catch (err) {
+            db.close();
+            rejectPromise(err);
+          }
+        };
+      }),
+    {
+      dbName: SNAPSHOT_DB_NAME,
+      storeName: SNAPSHOT_STORE_NAME,
+      key: SNAPSHOT_KEY,
+    },
+  );
+}
+
+test.beforeAll(async () => {
+  assertBuiltSitePresent(siteDir);
+  server = createStaticSiteServer(siteDir);
+  await new Promise((ok) => server.listen(0, '127.0.0.1', ok));
+  const { port } = server.address();
+  baseUrl = `http://127.0.0.1:${port}`;
+});
+
+test.afterAll(async () => {
+  if (server) {
+    await new Promise((ok) => server.close(ok));
+  }
+});
+
+test('boots real brulion_wasm module with seeded Journal content and zero crash regression', async ({ page }, testInfo) => {
+  const errors = attachErrorCollectors(page);
+  const isMobile = testInfo.project.name === 'mobile';
+
+  await page.goto(`${baseUrl}/`, { waitUntil: 'domcontentloaded' });
+  await waitForWasmAppBoot(page);
+  await assertNoObjectObjectText(page);
+
+  await expect(page.locator('html')).toHaveAttribute('lang', 'pl');
+  await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
+
+  // Seeded starter notes from `src-wasm/src/demo.rs` prove the live Rust WASM vault mounted.
+  const journal = page.getByTestId('journal-view');
+  await expect(journal).toContainText('Witaj w Brulionie');
+  await expect(journal).toContainText('Architektura WASM');
+  await expect(page.getByTestId('today-summary-strip')).toBeVisible();
+
+  const shell = page.getByTestId('app-shell');
+  if (isMobile) {
+    await expect(shell).toHaveAttribute('data-viewport', 'phone');
+    await expect(page.getByTestId('mobile-appbar')).toBeVisible();
+    await expect(page.getByTestId('mobile-pill')).toBeVisible();
+    await expect(page.getByTestId('desktop-rail')).toHaveCount(0);
+
+    const metrics = await page.evaluate(() => ({
+      docScrollWidth: document.documentElement.scrollWidth,
+      bodyScrollWidth: document.body.scrollWidth,
+      innerWidth: window.innerWidth,
+    }));
+    expect(
+      metrics.docScrollWidth,
+      `Mobile document horizontal overflow: scrollWidth=${metrics.docScrollWidth} > innerWidth=${metrics.innerWidth}`,
+    ).toBeLessThanOrEqual(metrics.innerWidth + 1);
+    expect(
+      metrics.bodyScrollWidth,
+      `Mobile body horizontal overflow: scrollWidth=${metrics.bodyScrollWidth} > innerWidth=${metrics.innerWidth}`,
+    ).toBeLessThanOrEqual(metrics.innerWidth + 1);
+  } else {
+    await expect(shell).toHaveAttribute('data-viewport', 'desktop');
+    await expect(page.getByTestId('desktop-rail')).toBeVisible();
+    await expect(page.getByTestId('page-tree')).toBeVisible();
+    await expect(page.getByTestId('status-bar')).toBeVisible();
+    await expect(page.getByTestId('mobile-pill')).toHaveCount(0);
+  }
+
+  errors.assertClean();
+});
+
+test('navigates cleanly across all core views via Desktop and Mobile chrome', async ({ page }, testInfo) => {
+  const errors = attachErrorCollectors(page);
+  const isMobile = testInfo.project.name === 'mobile';
+
+  await page.goto(`${baseUrl}/`, { waitUntil: 'domcontentloaded' });
+  await waitForWasmAppBoot(page);
+
+  for (const dest of CORE_DESTINATIONS) {
+    await navigateViaChrome(page, isMobile, dest);
+    await assertNoObjectObjectText(page);
+  }
+
+  errors.assertClean();
+});
+
+test('captures notes/tasks, toggles completion, switches theme & language, and persists via IndexedDB across reload', async ({ page }, testInfo) => {
+  const errors = attachErrorCollectors(page);
+  const isMobile = testInfo.project.name === 'mobile';
+
+  const CAPTURED_NOTE = 'E2E Persist Smoke 98765';
+  const CAPTURED_TASK = 'E2E Persist Task 98765';
+
+  await page.goto(`${baseUrl}/`, { waitUntil: 'domcontentloaded' });
+  await waitForWasmAppBoot(page);
+
+  // 1. Quick-capture a unique note into today's Journal and verify immediate rendering.
+  const journal = page.getByTestId('journal-view');
+  const captureInput = journal.locator('form.quick-capture input[type="text"]');
+  await captureInput.fill(CAPTURED_NOTE);
+  await journal.locator('form.quick-capture button[type="submit"]').click();
+  await expect(captureInput).toHaveValue('');
+  await expect(journal).toContainText(CAPTURED_NOTE);
+
+  // 2. Navigate to Tasks, add a unique task, toggle it complete, and verify it moves to Done.
+  await navigateViaChrome(page, isMobile, CORE_DESTINATIONS[0]);
+  const tasksView = page.getByTestId('tasks-view');
+  const taskInput = tasksView.locator('form.task-add-bar input[type="text"]');
+  await taskInput.fill(CAPTURED_TASK);
+  await taskInput.press('Enter');
+  await expect(taskInput).toHaveValue('');
+  await expect(tasksView).toContainText(CAPTURED_TASK);
+
+  const openTaskCheckbox = tasksView.getByRole('checkbox', { name: CAPTURED_TASK });
+  await expect(openTaskCheckbox).toBeVisible();
+  await expect(openTaskCheckbox).toHaveAttribute('aria-checked', 'false');
+  await scrollCenter(openTaskCheckbox);
+  await openTaskCheckbox.click();
+  await expect(openTaskCheckbox).toHaveCount(0);
+
+  const doneFilterChip = tasksView.locator('.filter-row button', { hasText: 'Ukończone' });
+  await scrollCenter(doneFilterChip, 'center');
+  await doneFilterChip.click();
+  const doneTaskCheckbox = tasksView.getByRole('checkbox', { name: CAPTURED_TASK });
+  await expect(doneTaskCheckbox).toBeVisible();
+  await expect(doneTaskCheckbox).toHaveAttribute('aria-checked', 'true');
+
+  // 3. Navigate to Settings, switch Dark (Nocny 2) -> Light (Papier 2), and Polish -> English.
+  const settingsDest = CORE_DESTINATIONS.find((d) => d.id === 'settings');
+  await navigateViaChrome(page, isMobile, settingsDest);
+  const settingsView = page.getByTestId('settings-view');
+
+  await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
+  const darkBg = await page.evaluate(() =>
+    getComputedStyle(document.documentElement).getPropertyValue('--brulion-bg').trim(),
+  );
+  expect(darkBg.length).toBeGreaterThan(0);
+
+  const lightThemeRadio = settingsView.getByRole('radio', { name: 'Jasny', exact: true });
+  await scrollCenter(lightThemeRadio);
+  await lightThemeRadio.click();
+
+  await expect(page.locator('html')).toHaveAttribute('data-theme', 'light');
+  await expect(lightThemeRadio).toHaveAttribute('aria-checked', 'true');
+  const lightBg = await page.evaluate(() =>
+    getComputedStyle(document.documentElement).getPropertyValue('--brulion-bg').trim(),
+  );
+  expect(lightBg.length).toBeGreaterThan(0);
+  expect(lightBg).not.toBe(darkBg);
+
+  await expect(page.locator('html')).toHaveAttribute('lang', 'pl');
+  const languageNavBtn = settingsView.locator('.settings-nav').getByRole('button', {
+    name: 'Język',
+    exact: true,
+  });
+  await scrollCenter(languageNavBtn);
+  await languageNavBtn.click();
+
+  const englishBtn = settingsView.getByRole('button', { name: /English/ });
+  await scrollCenter(englishBtn);
+  await englishBtn.click();
+
+  await expect(page.locator('html')).toHaveAttribute('lang', 'en');
+  await expect(settingsView).toContainText('Interface language');
+
+  // 4. Wait past `wasmPersistence.ts`'s 500ms debounce and confirm the IndexedDB snapshot saved.
+  await expect
+    .poll(
+      async () => {
+        const raw = await readPersistedSnapshot(page);
+        if (!raw) return null;
+        const parsed = JSON.parse(raw);
+        return {
+          version: parsed.version,
+          vaultPath: parsed.vaultPath,
+          hasCapturedNote: raw.includes(CAPTURED_NOTE),
+          hasCompletedTask: new RegExp(`\\[x\\]\\s+${escapeRegExp(CAPTURED_TASK)}`, 'i').test(raw),
+        };
+      },
+      { timeout: 10_000, intervals: [200, 300, 500] },
+    )
+    .toEqual({
+      version: 1,
+      vaultPath: '/brulion-web',
+      hasCapturedNote: true,
+      hasCompletedTask: true,
+    });
+
+  // 5. Full page reload: verify real WASM boots again and restores persisted notes & task state.
+  await page.reload({ waitUntil: 'domcontentloaded' });
+  await waitForWasmAppBoot(page);
+  await assertNoObjectObjectText(page);
+
+  const reloadedJournal = page.getByTestId('journal-view');
+  await expect(reloadedJournal).toContainText(CAPTURED_NOTE);
+  await expect(reloadedJournal).toContainText(CAPTURED_TASK);
+
+  await navigateViaChrome(page, isMobile, CORE_DESTINATIONS[0]);
+  const reloadedTasksView = page.getByTestId('tasks-view');
+  const reloadedDoneChip = reloadedTasksView.locator('.filter-row button', { hasText: 'Ukończone' });
+  await scrollCenter(reloadedDoneChip, 'center');
+  await reloadedDoneChip.click();
+
+  const reloadedDoneCheckbox = reloadedTasksView.getByRole('checkbox', { name: CAPTURED_TASK });
+  await expect(reloadedDoneCheckbox).toBeVisible();
+  await expect(reloadedDoneCheckbox).toHaveAttribute('aria-checked', 'true');
+
+  errors.assertClean();
+});
