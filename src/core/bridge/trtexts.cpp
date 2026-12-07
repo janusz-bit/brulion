@@ -622,17 +622,17 @@
     QT_TRANSLATE_NOOP("IoMessages", "The Trilium export has a format version Brulion does not know (%1); the notes were imported as well as possible."),
     //: rust/crates/brulion-io/src/import_trilium.rs:1024
     QT_TRANSLATE_NOOP("IoMessages", "The Trilium export is too large; only a part of it was imported."),
-    //: rust/crates/brulion-io/src/import_trilium.rs:1770
+    //: rust/crates/brulion-io/src/import_trilium.rs:1762
     QT_TRANSLATE_NOOP("IoMessages", "The pictures of the drawing “%1” are too large to keep inside it; they were saved next to it."),
-    //: rust/crates/brulion-io/src/import_trilium.rs:2178
+    //: rust/crates/brulion-io/src/import_trilium.rs:2169
     QT_TRANSLATE_NOOP("IoMessages", "“%1” is too large to convert; it was saved as an attachment."),
-    //: rust/crates/brulion-io/src/import_trilium.rs:2610
+    //: rust/crates/brulion-io/src/import_trilium.rs:2601
     QT_TRANSLATE_NOOP("IoMessages", "Some links point to notes that are not in the export (another part of the tree, an excluded or a protected note); only their text was kept."),
-    //: rust/crates/brulion-io/src/import_trilium.rs:2622
+    //: rust/crates/brulion-io/src/import_trilium.rs:2613
     QT_TRANSLATE_NOOP("IoMessages", "Some notes of the Trilium export have no file in it; they were imported without content."),
-    //: rust/crates/brulion-io/src/import_trilium.rs:2628
+    //: rust/crates/brulion-io/src/import_trilium.rs:2619
     QT_TRANSLATE_NOOP("IoMessages", "The note tree is nested too deeply for file paths; the deepest notes were put into the folder of an ancestor."),
-    //: rust/crates/brulion-io/src/import_trilium.rs:2664
+    //: rust/crates/brulion-io/src/import_trilium.rs:2655
     QT_TRANSLATE_NOOP("IoMessages", "This is no Trilium export: “!!!meta.json” is missing. Export the notes in Trilium with the format “HTML” or “Markdown” and choose the ZIP file."),
     //: rust/crates/brulion-io/src/importer.rs:310
     QT_TRANSLATE_NOOP("IoMessages", "“%1” appears twice in the input; the first copy was used."),
@@ -758,6 +758,6 @@
     QT_TRANSLATE_NOOP("MsTodoMessages", "Some attachments were left out: together they are too large to import at once."),
 };
 [[maybe_unused]] static const struct { const char *source; const char *comment; } rustTextsDisambiguated[] = {
-    //: rust/crates/brulion-io/src/import_trilium.rs:2565
+    //: rust/crates/brulion-io/src/import_trilium.rs:2556
     QT_TRANSLATE_NOOP3("IoMessages", "“%1”", "a quoted note title in a list"),
 };

@@ -1,10 +1,11 @@
 //! The tree importers — Markdown, Obsidian, Bear, HTML (`tst_io_import.cpp`: `markdownFolder`,
 //! `markdownLegacyEncodings`, `legacyTablesMatchCodecs`, `markdownExistingPaths`,
-//! `windowsReservedAndBidiNames`, `attachmentSubfolderAndSuffixLinks`, `obsidianVault`,
-//! `obsidianZipAttachmentStaysAttachment`, the importing half of
-//! `preparedFromDiskStagesLargeAttachments`, `bearBundles`, `htmlSite`, `htmlDollarsShowAsWritten`,
-//! `htmlLegacyCharset`, `htmlDataUriText`, `htmlGarbage`). The registry and the detection rows are
-//! in `registry.rs`, the importers of apps in `import_apps.rs` and `import_notes.rs`.
+//! `uniqueNamesSkipExistingSuffixes`, `windowsReservedAndBidiNames`,
+//! `attachmentSubfolderAndSuffixLinks`, `obsidianVault`, `obsidianZipAttachmentStaysAttachment`,
+//! the importing half of `preparedFromDiskStagesLargeAttachments`, `bearBundles`, `htmlSite`,
+//! `htmlDollarsShowAsWritten`, `htmlLegacyCharset`, `htmlDataUriText`, `htmlGarbage`). The
+//! registry and the detection rows are in `registry.rs`, the importers of apps in `import_apps.rs`
+//! and `import_notes.rs`.
 
 mod common;
 mod imp;
@@ -130,6 +131,30 @@ fn markdown_existing_paths() {
         "![](assets/Markdown/a%202.png) [[Notatka 2]]"
     );
     assert!(r.warnings.is_empty());
+}
+
+#[test]
+fn unique_names_skip_existing_suffixes() {
+    // Many notes with one title: " 2", " 3", … skipping names that exist in the vault.
+    let o = with_existing(options(""), &["Bez tytułu.md", "Bez tytułu 3.md"]);
+    let files: Vec<InputFile> = (0..4)
+        .map(|i| {
+            let body = format!(
+                "{{\"title\":\"Bez tytułu\",\"textContent\":\"{i}\",\"isTrashed\":false,\"userEditedTimestampUsec\":1}}"
+            );
+            bytes(&format!("Keep/n{i}.json"), body.as_bytes())
+        })
+        .collect();
+    let r = import_with("keep", &files, &o);
+    assert_eq!(
+        paths_of(&r),
+        [
+            "Bez tytułu 2.md",
+            "Bez tytułu 4.md",
+            "Bez tytułu 5.md",
+            "Bez tytułu 6.md"
+        ]
+    );
 }
 
 #[test]
