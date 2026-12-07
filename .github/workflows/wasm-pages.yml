@@ -1,0 +1,355 @@
+# Standalone Rust+WASM browser edition (src-wasm/ + wasm-bindgen + web/ Vite) & GitHub Pages
+# deployment. Kept separate from .github/workflows/wasm.yml (legacy Qt 6.12 Emscripten bundle).
+name: WASM Web Bundle & Pages
+
+on:
+  workflow_call:
+    inputs:
+      base_path:
+        description: Vite public base path (e.g. '/' or '/brulion/')
+        type: string
+        default: '/'
+        required: false
+      deploy:
+        description: Deploy the built site to GitHub Pages
+        type: boolean
+        default: false
+        required: false
+    outputs:
+      version:
+        description: Package version from src-wasm/Cargo.toml
+        value: ${{ jobs.build.outputs.version }}
+      artifact:
+        description: Uploaded workflow artifact name containing site/ and brulion-web-wasm-<version>.zip
+        value: brulion-wasm-web
+  workflow_dispatch:
+    inputs:
+      base_path:
+        description: Vite public base path (leave empty to auto-detect Pages base_path when deploy=true, else '/')
+        type: string
+        default: ''
+        required: false
+      deploy:
+        description: Deploy the built site to GitHub Pages
+        type: boolean
+        default: false
+        required: false
+  pull_request:
+    paths:
+      - scripts/wasm-web-pack.sh
+      - .github/workflows/wasm-pages.yml
+      - src-wasm/**
+      - web/scripts/wasm-verify.mjs
+      - web/src/rpc/wasmAutoBoot.ts
+
+concurrency:
+  group: wasm-pages-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: 0
+  CARGO_PROFILE_RELEASE_DEBUG: "0"
+
+jobs:
+  # Runs only when deploying with an empty base_path so PR runs and non-deploy builds never
+  # request any GitHub Pages permission.
+  pages-config:
+    name: Detect GitHub Pages base path
+    if: ${{ inputs.deploy == true && inputs.base_path == '' && github.event_name != 'pull_request' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pages: read
+    outputs:
+      base_path: ${{ steps.resolve.outputs.base_path }}
+    steps:
+      - name: Configure GitHub Pages metadata
+        id: pages
+        uses: actions/configure-pages@v6
+
+      - name: Normalize detected base path
+        id: resolve
+        env:
+          RAW_BASE_PATH: ${{ steps.pages.outputs.base_path }}
+        run: |
+          if [[ -z "$RAW_BASE_PATH" || "$RAW_BASE_PATH" == "/" ]]; then
+            base="/"
+          else
+            base="${RAW_BASE_PATH%/}/"
+          fi
+          echo "base_path=$base" >> "$GITHUB_OUTPUT"
+          echo "Detected GitHub Pages base path: $base"
+
+  build:
+    name: Build & verify WASM web bundle
+    needs: pages-config
+    if: ${{ !cancelled() && (needs.pages-config.result == 'success' || needs.pages-config.result == 'skipped') }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    outputs:
+      version: ${{ steps.pack.outputs.version }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Rust (host + wasm32-unknown-unknown)
+        run: scripts/rust-setup.sh wasm32-unknown-unknown
+
+      - name: Query pinned wasm-bindgen version
+        id: wbg_ver
+        run: |
+          ver=$(bash scripts/wasm-web-pack.sh --print-wasm-bindgen-version)
+          test -n "$ver"
+          echo "version=$ver" >> "$GITHUB_OUTPUT"
+          echo "Pinned wasm-bindgen version: $ver"
+
+      - name: Cache wasm-bindgen-cli
+        id: wbg_cache
+        uses: actions/cache@v6
+        with:
+          path: ~/.local/brulion-wasm-tools/bin
+          key: wasm-bindgen-cli-linux-x86_64-${{ steps.wbg_ver.outputs.version }}
+
+      - name: Install and verify wasm-bindgen-cli
+        env:
+          VER: ${{ steps.wbg_ver.outputs.version }}
+        run: |
+          tools_root="$HOME/.local/brulion-wasm-tools"
+          tools_bin="$tools_root/bin"
+          mkdir -p "$tools_bin"
+
+          if [[ ! -x "$tools_bin/wasm-bindgen" ]]; then
+            tmp="$RUNNER_TEMP/wasm-bindgen-$VER"
+            rm -rf "$tmp"
+            mkdir -p "$tmp"
+            tarball="wasm-bindgen-${VER}-x86_64-unknown-linux-musl.tar.gz"
+            url="https://github.com/wasm-bindgen/wasm-bindgen/releases/download/${VER}/${tarball}"
+            sha_url="${url}.sha256sum"
+            downloaded=0
+
+            if curl --proto '=https' --tlsv1.2 -fsSL -o "$tmp/$tarball" "$url"; then
+              if curl --proto '=https' --tlsv1.2 -fsSL -o "$tmp/$tarball.sha256sum" "$sha_url"; then
+                expected_sha=$(awk '{print $1}' "$tmp/$tarball.sha256sum")
+                echo "${expected_sha}  $tmp/$tarball" | sha256sum -c -
+              fi
+              tar -xzf "$tmp/$tarball" -C "$tmp"
+              install -m 0755 \
+                "$tmp/wasm-bindgen-${VER}-x86_64-unknown-linux-musl/wasm-bindgen" \
+                "$tools_bin/wasm-bindgen"
+              downloaded=1
+            fi
+
+            if [[ "$downloaded" -ne 1 ]]; then
+              echo "::notice::Prebuilt wasm-bindgen ${VER} tarball unavailable; building wasm-bindgen-cli from source"
+              (
+                cd src-wasm
+                cargo install --locked wasm-bindgen-cli --version "$VER" --root "$tools_root"
+              )
+            fi
+          fi
+
+          export PATH="$tools_bin:$PATH"
+          echo "$tools_bin" >> "$GITHUB_PATH"
+          raw_ver=$(wasm-bindgen --version)
+          actual_ver=$(awk '{print $2}' <<<"$raw_ver")
+          echo "Installed: $raw_ver"
+          if [[ "$actual_ver" != "$VER" ]]; then
+            echo "::error::Expected wasm-bindgen $VER, got '${raw_ver}'"
+            exit 1
+          fi
+
+      - name: Restore Cargo cache
+        id: restore
+        uses: actions/cache/restore@v6
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            src-wasm/target
+          key: wasm-pages-release-${{ hashFiles('src-wasm/Cargo.lock', 'src-wasm/rust-toolchain.toml') }}
+          restore-keys: wasm-pages-release-
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+
+      - name: Install web dependencies
+        run: npm --prefix web ci
+
+      - name: Build and package browser WASM bundle
+        id: pack
+        env:
+          BRULION_BASE: ${{ inputs.base_path || needs.pages-config.outputs.base_path || '/' }}
+        run: bash scripts/wasm-web-pack.sh
+
+      - name: End-to-end Node 22 WASM runtime smoke test
+        run: |
+          node --input-type=module -e '
+            import assert from "node:assert/strict";
+            import { readFileSync } from "node:fs";
+            import { resolve } from "node:path";
+            import { pathToFileURL } from "node:url";
+
+            const wasmJsPath = resolve("dist-wasm-web/site/wasm/brulion_wasm.js");
+            const wasmBinPath = resolve("dist-wasm-web/site/wasm/brulion_wasm_bg.wasm");
+
+            const wasmBytes = readFileSync(wasmBinPath);
+            const wasmModule = await WebAssembly.compile(wasmBytes);
+            const mod = await import(pathToFileURL(wasmJsPath).href);
+
+            if (typeof mod.initSync === "function") {
+              mod.initSync({ module: wasmModule });
+            } else {
+              await mod.default({ module_or_path: wasmModule });
+            }
+
+            const shell = new mod.WasmAppShell("en");
+
+            const bootstrap = JSON.parse(shell.rpc("app.bootstrap", "{}"));
+            assert.equal(bootstrap.platform, "web");
+            assert.equal(bootstrap.language, "en");
+            assert.equal(bootstrap.vaultPath, "/brulion-web");
+            assert.equal(typeof bootstrap.themeCssVars, "object");
+
+            const status = JSON.parse(shell.rpc("vault.status", "{}"));
+            assert.equal(status.open, true);
+            assert.equal(status.path, "/brulion-web");
+            assert.ok(status.pageCount > 0, `expected seeded pages, got ${status.pageCount}`);
+
+            const directSnapshot = shell.export_snapshot();
+            const parsedSnapshot = JSON.parse(directSnapshot);
+            assert.equal(parsedSnapshot.version, 1);
+            assert.equal(parsedSnapshot.vaultPath, "/brulion-web");
+            assert.ok(Object.keys(parsedSnapshot.files).length > 0, "snapshot should contain files");
+            shell.import_snapshot(directSnapshot);
+
+            mod.install_global_bridge(shell);
+            const bridge = globalThis.__BRULION_WASM__;
+            assert.ok(bridge, "globalThis.__BRULION_WASM__ must be installed");
+
+            const events = [];
+            const unsub = bridge.subscribe((eventJson) => events.push(JSON.parse(eventJson)));
+            const bridgeSnapshot = bridge.exportSnapshot();
+            bridge.importSnapshot(bridgeSnapshot);
+            unsub();
+            assert.ok(events.length > 0, "importSnapshot must emit vault.changed");
+
+            const postImportStatus = JSON.parse(bridge.rpc("vault.status", "{}"));
+            assert.equal(postImportStatus.open, true);
+            assert.equal(postImportStatus.pageCount, status.pageCount);
+
+            bridge.dispose();
+            console.log(
+              `[wasm-smoke] OK: platform=${bootstrap.platform} lang=${bootstrap.language} pages=${status.pageCount} files=${Object.keys(parsedSnapshot.files).length} events=${events.length}`,
+            );
+          '
+
+      - name: Write bundle size summary
+        env:
+          VERSION: ${{ steps.pack.outputs.version }}
+          WBG_VERSION: ${{ steps.wbg_ver.outputs.version }}
+          BASE_PATH: ${{ inputs.base_path || needs.pages-config.outputs.base_path || '/' }}
+          WASM_BYTES: ${{ steps.pack.outputs.wasm_bytes }}
+          WASM_GZIP_BYTES: ${{ steps.pack.outputs.wasm_gzip_bytes }}
+          SITE_BYTES: ${{ steps.pack.outputs.site_bytes }}
+          ZIP_BYTES: ${{ steps.pack.outputs.zip_bytes }}
+          ZIP_PATH: ${{ steps.pack.outputs.zip }}
+        run: |
+          python3 - <<'PY' >> "$GITHUB_STEP_SUMMARY"
+          import os
+
+          def fmt(raw):
+              n = int(raw)
+              if n >= 1024 * 1024:
+                  return f"{n / (1024 * 1024):.2f} MiB ({n:,} bytes)"
+              if n >= 1024:
+                  return f"{n / 1024:.1f} KiB ({n:,} bytes)"
+              return f"{n} B ({n:,} bytes)"
+
+          version = os.environ["VERSION"]
+          wbg_version = os.environ["WBG_VERSION"]
+          base_path = os.environ["BASE_PATH"]
+          zip_name = os.path.basename(os.environ["ZIP_PATH"])
+
+          print(f"### Brulion Browser WASM Bundle (`v{version}`)")
+          print()
+          print("| Metric | Value |")
+          print("| --- | --- |")
+          print(f"| Base path | `{base_path}` |")
+          print(f"| `wasm-bindgen` | `{wbg_version}` |")
+          print(f"| `brulion_wasm_bg.wasm` (raw) | {fmt(os.environ['WASM_BYTES'])} |")
+          print(f"| `brulion_wasm_bg.wasm` (gzip -9) | {fmt(os.environ['WASM_GZIP_BYTES'])} |")
+          print(f"| Staged site (`dist-wasm-web/site/`) | {fmt(os.environ['SITE_BYTES'])} |")
+          print(f"| Archive (`{zip_name}`) | {fmt(os.environ['ZIP_BYTES'])} |")
+          PY
+
+      - name: Upload WASM web bundle artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: brulion-wasm-web
+          path: |
+            dist-wasm-web/brulion-web-wasm-*.zip
+            dist-wasm-web/site/
+          include-hidden-files: true
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Save Cargo cache
+        if: >-
+          ${{ !cancelled() && steps.pack.outcome == 'success' && steps.restore.outputs.cache-hit != 'true' &&
+          (github.ref == 'refs/heads/main' || steps.restore.outputs.cache-matched-key == '') }}
+        uses: actions/cache/save@v6
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            src-wasm/target
+          key: wasm-pages-release-${{ hashFiles('src-wasm/Cargo.lock', 'src-wasm/rust-toolchain.toml') }}
+
+  deploy:
+    name: Deploy to GitHub Pages
+    needs: build
+    if: ${{ inputs.deploy == true && github.event_name != 'pull_request' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    concurrency:
+      group: pages
+      cancel-in-progress: false
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Download WASM web bundle artifact
+        uses: actions/download-artifact@v8
+        with:
+          name: brulion-wasm-web
+          path: dist-wasm-web
+
+      - name: Verify staged site before deployment
+        run: |
+          test -s dist-wasm-web/site/index.html
+          test -s dist-wasm-web/site/404.html
+          test -f dist-wasm-web/site/.nojekyll
+          test -s dist-wasm-web/site/wasm/brulion_wasm.js
+          test -s dist-wasm-web/site/wasm/brulion_wasm_bg.wasm
+
+      - name: Upload GitHub Pages artifact
+        uses: actions/upload-pages-artifact@v5
+        with:
+          path: dist-wasm-web/site
+          include-hidden-files: true
+
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v5
