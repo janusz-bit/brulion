@@ -1,0 +1,611 @@
+import { readFileSync } from 'node:fs';
+import { dirname, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { act, render, screen } from '@testing-library/react';
+import { createElement } from 'react';
+import { describe, expect, it, vi } from 'vitest';
+import { App } from '@/App';
+import { useAppStore } from '@/store/appStore';
+import {
+  BrulionClient,
+  createMockTransport,
+  type DestinationKind,
+  type RpcMethodName,
+  type RpcParams,
+  type RpcResult,
+} from './index';
+
+const PROTOCOL_PATH = resolve(dirname(fileURLToPath(import.meta.url)), 'protocol.ts');
+
+function extractProtocolRpcMethods(): string[] {
+  const source = readFileSync(PROTOCOL_PATH, 'utf8');
+  const start = source.indexOf('export interface RpcMethods {');
+  const end = source.indexOf('export type RpcMethodName');
+  expect(start).toBeGreaterThan(-1);
+  expect(end).toBeGreaterThan(start);
+  const block = source.slice(start, end);
+  return [...block.matchAll(/^\s{2}'([a-zA-Z0-9_.]+)':/gm)].map((match) => match[1]!);
+}
+
+function extractProtocolDestinations(): string[] {
+  const source = readFileSync(PROTOCOL_PATH, 'utf8');
+  const match = source.match(/export type DestinationKind\s*=([\s\S]*?);/);
+  expect(match).not.toBeNull();
+  return [...(match?.[1] ?? '').matchAll(/'([a-zA-Z0-9_]+)'/g)].map((m) => m[1]!);
+}
+
+type RpcContractSpec<M extends RpcMethodName> = {
+  params: RpcParams<M>;
+  validate: (result: RpcResult<M>) => void;
+};
+
+type RpcContractMatrix = {
+  [M in RpcMethodName]: RpcContractSpec<M>;
+};
+
+const RPC_CONTRACT_MATRIX: RpcContractMatrix = {
+  'app.bootstrap': {
+    params: {},
+    validate: (res) => {
+      expect(typeof res.platform).toBe('string');
+      expect(['pl', 'en', 'de']).toContain(res.language);
+      expect(typeof res.dark).toBe('boolean');
+      expect(res.themeCssVars['--brulion-bg']).toBeTruthy();
+      expect(Array.isArray(res.recentVaults)).toBe(true);
+    },
+  },
+  'theme.getCssVariables': {
+    params: { dark: true, newLook: true, accent: 'coral' },
+    validate: (res) => {
+      expect(res.dark).toBe(true);
+      expect(res.accent).toBe('coral');
+      expect(res.cssVars['--brulion-accent']).toBeTruthy();
+    },
+  },
+  'theme.setAppearance': {
+    params: { dark: false, outlineStyle: 'lines', accent: 'blue' },
+    validate: (res) => {
+      expect(res.dark).toBe(false);
+      expect(res.outlineStyle).toBe('lines');
+      expect(res.accent).toBe('blue');
+      expect(res.cssVars['--brulion-bg']).toBeTruthy();
+    },
+  },
+  'vault.status': {
+    params: {},
+    validate: (res) => {
+      expect(typeof res.open).toBe('boolean');
+      expect(res.name.length).toBeGreaterThan(0);
+      expect(res.pageCount).toBeGreaterThan(0);
+      expect(Array.isArray(res.recentVaults)).toBe(true);
+    },
+  },
+  'vault.open': {
+    params: { path: '~/Dokumenty/Prywatne' },
+    validate: (res) => {
+      expect(res.open).toBe(true);
+      expect(res.path).toBe('~/Dokumenty/Prywatne');
+    },
+  },
+  'vault.create': {
+    params: { name: 'Parity Vault', path: '~/Brulion/parity-vault' },
+    validate: (res) => {
+      expect(res.open).toBe(true);
+      expect(res.name).toBe('Parity Vault');
+      expect(res.path).toBe('~/Brulion/parity-vault');
+    },
+  },
+  'vault.close': {
+    params: {},
+    validate: (res) => {
+      expect(res.closed).toBe(true);
+    },
+  },
+  'tree.list': {
+    params: {},
+    validate: (res) => {
+      expect(Array.isArray(res.folders)).toBe(true);
+      expect(res.folders.length).toBeGreaterThan(0);
+      expect(res.totalPages).toBeGreaterThan(0);
+    },
+  },
+  'journal.list': {
+    params: { limit: 10 },
+    validate: (res) => {
+      expect(Array.isArray(res.days)).toBe(true);
+      expect(res.days.length).toBeGreaterThan(0);
+      expect(res.todaySummary.date).toBeTruthy();
+    },
+  },
+  'page.read': {
+    params: { pageId: 'page-nocny2' },
+    validate: (res) => {
+      expect(res.id).toBe('page-nocny2');
+      expect(res.title.length).toBeGreaterThan(0);
+      expect(Array.isArray(res.blocks)).toBe(true);
+    },
+  },
+  'page.write': {
+    params: { pageId: 'page-nocny2', content: '- Parity check block #parity' },
+    validate: (res) => {
+      expect(res.id).toBe('page-nocny2');
+      expect(res.content).toContain('Parity check block');
+      expect(res.blocks.length).toBeGreaterThan(0);
+    },
+  },
+  'page.create': {
+    params: { title: 'Parity Created Page' },
+    validate: (res) => {
+      expect(res.id).toBeTruthy();
+      expect(res.title).toBe('Parity Created Page');
+      expect(Array.isArray(res.blocks)).toBe(true);
+    },
+  },
+  'page.rename': {
+    params: { pageId: 'page-release', title: 'Renamed Release Page' },
+    validate: (res) => {
+      expect(res.id).toBe('page-release');
+      expect(res.title).toBe('Renamed Release Page');
+    },
+  },
+  'page.delete': {
+    params: { pageId: 'page-release' },
+    validate: (res) => {
+      expect(res.deleted).toBe(true);
+      expect(res.pageId).toBe('page-release');
+    },
+  },
+  'page.backlinks': {
+    params: { pageId: 'page-nocny2' },
+    validate: (res) => {
+      expect(Array.isArray(res.linked)).toBe(true);
+      expect(Array.isArray(res.unlinked)).toBe(true);
+    },
+  },
+  'page.outline': {
+    params: { pageId: 'page-nocny2' },
+    validate: (res) => {
+      expect(Array.isArray(res.items)).toBe(true);
+    },
+  },
+  'page.toggleFavorite': {
+    params: { pageId: 'page-nocny2' },
+    validate: (res) => {
+      expect(res.pageId).toBe('page-nocny2');
+      expect(typeof res.favorite).toBe('boolean');
+    },
+  },
+  'page.setProperty': {
+    params: { pageId: 'page-nocny2', key: 'status', value: 'verified' },
+    validate: (res) => {
+      expect(res.properties).toContainEqual({ key: 'status', value: 'verified' });
+    },
+  },
+  'page.deleteProperty': {
+    params: { pageId: 'page-nocny2', key: 'status' },
+    validate: (res) => {
+      expect(Array.isArray(res.properties)).toBe(true);
+      expect(res.properties.some((p) => p.key === 'status')).toBe(false);
+    },
+  },
+  'editor.open': {
+    params: { pageId: 'page-nocny2', mode: 'outline' },
+    validate: (res) => {
+      expect(res.pageId).toBe('page-nocny2');
+      expect(res.mode).toBe('outline');
+      expect(Array.isArray(res.blocks)).toBe(true);
+    },
+  },
+  'editor.command': {
+    params: {
+      pageId: 'page-nocny2',
+      command: { type: 'appendBlock', text: 'Parity appended line' },
+    },
+    validate: (res) => {
+      expect(res.pageId).toBe('page-nocny2');
+      expect(res.blocks.some((b) => b.text === 'Parity appended line')).toBe(true);
+    },
+  },
+  'editor.blocks': {
+    params: { pageId: 'page-nocny2' },
+    validate: (res) => {
+      expect(res.pageId).toBe('page-nocny2');
+      expect(Array.isArray(res.blocks)).toBe(true);
+    },
+  },
+  'tasks.list': {
+    params: { filter: 'all' },
+    validate: (res) => {
+      expect(Array.isArray(res.sections)).toBe(true);
+      expect(typeof res.counts.open).toBe('number');
+    },
+  },
+  'tasks.toggle': {
+    params: { taskId: 'task-1' },
+    validate: (res) => {
+      expect(res.task.id).toBe('task-1');
+      expect(typeof res.task.done).toBe('boolean');
+    },
+  },
+  'tasks.add': {
+    params: { text: 'Parity task item', due: 'today' },
+    validate: (res) => {
+      expect(res.task.text).toBe('Parity task item');
+      expect(typeof res.counts.all).toBe('number');
+    },
+  },
+  'calendar.range': {
+    params: { start: '2026-12-01', end: '2026-12-31', view: 'month' },
+    validate: (res) => {
+      expect(res.start).toBe('2026-12-01');
+      expect(res.end).toBe('2026-12-31');
+      expect(Array.isArray(res.items)).toBe(true);
+    },
+  },
+  'search.query': {
+    params: { query: 'Nocny' },
+    validate: (res) => {
+      expect(res.query).toBe('Nocny');
+      expect(Array.isArray(res.results)).toBe(true);
+    },
+  },
+  'tags.list': {
+    params: {},
+    validate: (res) => {
+      expect(Array.isArray(res.tags)).toBe(true);
+      expect(res.tags.length).toBeGreaterThan(0);
+    },
+  },
+  'graph.data': {
+    params: {},
+    validate: (res) => {
+      expect(Array.isArray(res.nodes)).toBe(true);
+      expect(Array.isArray(res.edges)).toBe(true);
+    },
+  },
+  'commands.list': {
+    params: {},
+    validate: (res) => {
+      expect(Array.isArray(res.commands)).toBe(true);
+      expect(res.commands.length).toBeGreaterThan(0);
+      expect(Array.isArray(res.recentIds)).toBe(true);
+    },
+  },
+  'commands.run': {
+    params: { commandId: 'go-tasks' },
+    validate: (res) => {
+      expect(res.ok).toBe(true);
+      expect(res.navigate?.destination).toBe('tasks');
+    },
+  },
+  'tabs.state': {
+    params: {},
+    validate: (res) => {
+      expect(Array.isArray(res.tabs)).toBe(true);
+      expect(res.tabs.length).toBeGreaterThan(0);
+      expect(res.activeTabId).toBeTruthy();
+    },
+  },
+  'tabs.open': {
+    params: { target: { destination: 'tasks' }, title: 'Zadania', activate: true },
+    validate: (res) => {
+      expect(res.tabs.some((tab) => tab.target.destination === 'tasks')).toBe(true);
+    },
+  },
+  'tabs.select': {
+    params: { tabId: 'tab-journal' },
+    validate: (res) => {
+      expect(res.activeTabId).toBe('tab-journal');
+    },
+  },
+  'tabs.close': {
+    params: { tabId: 'tab-nocny2' },
+    validate: (res) => {
+      expect(res.tabs.some((tab) => tab.id === 'tab-nocny2')).toBe(false);
+    },
+  },
+  'sync.status': {
+    params: {},
+    validate: (res) => {
+      expect(typeof res.state).toBe('string');
+      expect(typeof res.conflictCount).toBe('number');
+    },
+  },
+  'sync.trigger': {
+    params: {},
+    validate: (res) => {
+      expect(res.state).toBe('synced');
+    },
+  },
+  'agents.list': {
+    params: {},
+    validate: (res) => {
+      expect(Array.isArray(res.threads)).toBe(true);
+      expect(Array.isArray(res.devices)).toBe(true);
+    },
+  },
+  'agents.send': {
+    params: { message: 'Parity agent check', mode: 'notes' },
+    validate: (res) => {
+      expect(res.thread.id).toBeTruthy();
+      expect(res.thread.messages.length).toBeGreaterThan(0);
+    },
+  },
+  'settings.get': {
+    params: {},
+    validate: (res) => {
+      expect(['pl', 'en', 'de']).toContain(res.language);
+      expect(typeof res.dark).toBe('boolean');
+    },
+  },
+  'settings.set': {
+    params: { patch: { language: 'en' } },
+    validate: (res) => {
+      expect(res.language).toBe('en');
+    },
+  },
+  'extensions.list': {
+    params: {},
+    validate: (res) => {
+      expect(Array.isArray(res.extensions)).toBe(true);
+      expect(res.extensions.length).toBeGreaterThan(0);
+    },
+  },
+  'extensions.toggle': {
+    params: { id: 'ext-gym', enabled: false },
+    validate: (res) => {
+      expect(res.extension.id).toBe('ext-gym');
+      expect(res.extension.enabled).toBe(false);
+    },
+  },
+  'extensions.runCommand': {
+    params: { extensionId: 'ext-gym', commandId: 'log-workout' },
+    validate: (res) => {
+      expect(res.ok).toBe(true);
+      expect(res.message).toBeTruthy();
+    },
+  },
+  'backups.list': {
+    params: {},
+    validate: (res) => {
+      expect(typeof res.enabled).toBe('boolean');
+      expect(Array.isArray(res.backups)).toBe(true);
+    },
+  },
+  'backups.create': {
+    params: {},
+    validate: (res) => {
+      expect(res.created).toBe(true);
+      expect(res.backup?.name).toBeTruthy();
+    },
+  },
+  'io.formats': {
+    params: {},
+    validate: (res) => {
+      expect(Array.isArray(res.importFormats)).toBe(true);
+      expect(Array.isArray(res.exportFormats)).toBe(true);
+    },
+  },
+  'io.exportPlan': {
+    params: { format: 'markdown', scope: 'vault' },
+    validate: (res) => {
+      expect(res.fileCount).toBeGreaterThan(0);
+      expect(res.previewPath.length).toBeGreaterThan(0);
+    },
+  },
+  'projects.list': {
+    params: {},
+    validate: (res) => {
+      expect(Array.isArray(res.projects)).toBe(true);
+      expect(res.projects.length).toBeGreaterThan(0);
+    },
+  },
+  'flashcards.due': {
+    params: {},
+    validate: (res) => {
+      expect(typeof res.dueCount).toBe('number');
+      expect(Array.isArray(res.cards)).toBe(true);
+    },
+  },
+  'flashcards.review': {
+    params: { cardId: 'fc-1', rating: 3 },
+    validate: (res) => {
+      expect(res.cardId).toBe('fc-1');
+      expect(res.nextIntervalDays).toBeGreaterThan(0);
+    },
+  },
+  'habits.summary': {
+    params: {},
+    validate: (res) => {
+      expect(res.today).toBeTruthy();
+      expect(Array.isArray(res.habits)).toBe(true);
+    },
+  },
+  'habits.toggle': {
+    params: { habitId: 'hab-gym' },
+    validate: (res) => {
+      expect(res.habit.id).toBe('hab-gym');
+      expect(typeof res.habit.completedToday).toBe('boolean');
+    },
+  },
+  'canvas.read': {
+    params: { canvasId: 'canvas-main' },
+    validate: (res) => {
+      expect(res.id).toBe('canvas-main');
+      expect(Array.isArray(res.nodes)).toBe(true);
+      expect(Array.isArray(res.edges)).toBe(true);
+    },
+  },
+  'canvas.save': {
+    params: {
+      canvas: {
+        id: 'canvas-main',
+        title: 'Parity Canvas',
+        nodes: [{ id: 'n1', x: 0, y: 0, width: 160, height: 80, text: 'Card' }],
+        edges: [],
+      },
+    },
+    validate: (res) => {
+      expect(res.id).toBe('canvas-main');
+      expect(res.nodes).toHaveLength(1);
+    },
+  },
+  'conflicts.list': {
+    params: {},
+    validate: (res) => {
+      expect(Array.isArray(res.conflicts)).toBe(true);
+      expect(res.conflicts.length).toBeGreaterThan(0);
+    },
+  },
+  'conflicts.resolve': {
+    params: { conflictId: 'conf-1', choice: 'local' },
+    validate: (res) => {
+      expect(res.resolved).toBe(true);
+      expect(typeof res.remaining).toBe('number');
+    },
+  },
+  'replace.preview': {
+    params: { find: 'Tauri', replace: 'Tauri2' },
+    validate: (res) => {
+      expect(typeof res.totalMatches).toBe('number');
+      expect(Array.isArray(res.files)).toBe(true);
+    },
+  },
+  'replace.apply': {
+    params: { find: 'Tauri', replace: 'Tauri2', pageIds: ['page-tauri'] },
+    validate: (res) => {
+      expect(res.replacedCount).toBeGreaterThan(0);
+      expect(res.modifiedPages).toBe(1);
+    },
+  },
+  'attachments.list': {
+    params: { kind: 'all' },
+    validate: (res) => {
+      expect(Array.isArray(res.items)).toBe(true);
+      expect(res.items.length).toBeGreaterThan(0);
+      expect(res.totalBytes).toBeGreaterThan(0);
+    },
+  },
+  'lock.status': {
+    params: {},
+    validate: (res) => {
+      expect(typeof res.enabled).toBe('boolean');
+      expect(typeof res.locked).toBe('boolean');
+    },
+  },
+  'lock.lock': {
+    params: {},
+    validate: (res) => {
+      expect(res.locked).toBe(true);
+    },
+  },
+  'lock.unlock': {
+    params: { passphrase: 'brulion' },
+    validate: (res) => {
+      expect(res.unlocked).toBe(true);
+    },
+  },
+  'notifications.list': {
+    params: {},
+    validate: (res) => {
+      expect(typeof res.unreadCount).toBe('number');
+      expect(Array.isArray(res.items)).toBe(true);
+    },
+  },
+  'notifications.markAllRead': {
+    params: {},
+    validate: (res) => {
+      expect(res.unreadCount).toBe(0);
+    },
+  },
+};
+
+const DESTINATION_TEST_IDS: Record<DestinationKind, string> = {
+  journal: 'journal-view',
+  calendar: 'calendar-view',
+  tasks: 'tasks-view',
+  flashcards: 'flashcards-view',
+  habits: 'habits-view',
+  canvas: 'canvas-view',
+  allPages: 'all-pages-view',
+  tags: 'tags-view',
+  graph: 'graph-view',
+  search: 'search-view',
+  attachments: 'attachments-view',
+  agents: 'agents-view',
+  projects: 'projects-view',
+  extensions: 'extensions-view',
+  settings: 'settings-view',
+  page: 'page-view',
+};
+
+describe('RPC protocol parity (65/65) & DestinationKind render contract', () => {
+  it('defines and tests all 65 RPC methods declared in protocol.ts with zero drift', () => {
+    const protocolMethods = extractProtocolRpcMethods().sort();
+    const matrixMethods = Object.keys(RPC_CONTRACT_MATRIX).sort();
+
+    expect(protocolMethods).toHaveLength(65);
+    expect(matrixMethods).toEqual(protocolMethods);
+  });
+
+  it('handles every single one of the 65 RPC methods in createMockTransport() with well-shaped results', async () => {
+    const methods = Object.keys(RPC_CONTRACT_MATRIX) as RpcMethodName[];
+
+    for (const method of methods) {
+      // Run each contract call against a clean transport so mutating methods (e.g. page.delete, vault.close)
+      // never interfere with each other and every handler executes against seeded state.
+      const client = new BrulionClient(createMockTransport());
+      const spec = RPC_CONTRACT_MATRIX[method] as RpcContractSpec<typeof method>;
+      const result = await client.call(method, spec.params);
+      expect(result).toBeDefined();
+      spec.validate(result);
+      client.dispose();
+    }
+  });
+
+  it('rejects unknown RPC method names explicitly instead of silently falling through', async () => {
+    const transport = createMockTransport();
+    await expect(
+      transport.call('unknown.nonexistentMethod' as RpcMethodName, {} as never),
+    ).rejects.toThrow(/Unsupported RPC method/);
+  });
+
+  it('renders every single DestinationKind (16/16) cleanly inside AppShell with zero console errors', async () => {
+    const protocolDestinations = extractProtocolDestinations().sort();
+    const mappedDestinations = Object.keys(DESTINATION_TEST_IDS).sort();
+    expect(protocolDestinations).toHaveLength(16);
+    expect(mappedDestinations).toEqual(protocolDestinations);
+
+    Object.defineProperty(window, 'innerWidth', {
+      writable: true,
+      configurable: true,
+      value: 1440,
+    });
+    window.dispatchEvent(new Event('resize'));
+
+    const consoleErrorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      const client = new BrulionClient(createMockTransport());
+      render(createElement(App, { client }));
+      await screen.findByTestId('journal-view');
+
+      for (const destination of Object.keys(DESTINATION_TEST_IDS) as DestinationKind[]) {
+        await act(async () => {
+          await useAppStore.getState().navigate(
+            destination === 'page'
+              ? { destination: 'page', pageId: 'page-nocny2' }
+              : { destination },
+          );
+        });
+
+        const view = await screen.findByTestId(DESTINATION_TEST_IDS[destination]);
+        expect(view).toBeInTheDocument();
+        expect(screen.getByRole('main')).toContainElement(view);
+      }
+
+      expect(consoleErrorSpy).not.toHaveBeenCalled();
+    } finally {
+      consoleErrorSpy.mockRestore();
+    }
+  });
+});

@@ -23,6 +23,7 @@ import {
   Settings,
   Sun,
 } from 'lucide-react';
+import { useEffect } from 'react';
 import { Button } from '@/components';
 import { useI18n } from '@/i18n/useI18n';
 import type { DestinationKind } from '@/rpc';
@@ -51,6 +52,21 @@ export function MobileChrome({ title }: { title: string }) {
   const createPage = useAppStore((s) => s.createPage);
   const triggerSync = useAppStore((s) => s.triggerSync);
   const setAppearance = useAppStore((s) => s.setAppearance);
+
+  useEffect(() => {
+    if (!mobileDrawerOpen && !mobileInspectorOpen) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape') return;
+      event.preventDefault();
+      if (mobileInspectorOpen) {
+        setMobileInspectorOpen(false);
+      } else if (mobileDrawerOpen) {
+        setMobileDrawerOpen(false);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [mobileDrawerOpen, mobileInspectorOpen, setMobileDrawerOpen, setMobileInspectorOpen]);
 
   // Per docs/REDESIGN.md: default 4-destination floating pill (no "+" capture button).
   const pillItems: Array<{

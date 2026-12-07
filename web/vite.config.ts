@@ -32,8 +32,24 @@ export default defineConfig({
     assetsInlineLimit: 0,
     rollupOptions: {
       output: {
-        manualChunks: {
-          vendor: ['react', 'react-dom', 'zustand', 'lucide-react'],
+        manualChunks(id) {
+          if (
+            id.includes('node_modules/react') ||
+            id.includes('node_modules/scheduler') ||
+            id.includes('node_modules/zustand')
+          ) {
+            return 'vendor-react';
+          }
+          if (id.includes('node_modules/lucide-react')) {
+            return 'vendor-icons';
+          }
+          if (
+            id.includes('/src/rpc/transports/mock.ts') ||
+            id.includes('\\src\\rpc\\transports\\mock.ts')
+          ) {
+            return 'mock-transport';
+          }
+          return undefined;
         },
       },
     },

@@ -121,7 +121,7 @@ export function StatusBar() {
           type="button"
           className="shell-statusbar__item"
           onClick={() => setPaletteOpen(true)}
-          aria-label="Command palette"
+          aria-label={t('shortcutPalette')}
         >
           <Kbd>Ctrl+K</Kbd>
         </button>

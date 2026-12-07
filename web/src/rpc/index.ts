@@ -10,6 +10,7 @@ export * from './transports/wasm';
 export * from './transports/mock';
 export * from './wasmPersistence';
 export * from './wasmLoader';
+export * from './wasmAutoBoot';
 
 /**
  * Automatically selects the active backend transport:

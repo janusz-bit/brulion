@@ -32,12 +32,13 @@ export function VaultSwitcherModal() {
   const nameInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
-    if (open) {
-      setNewName('');
-      setNewPath('');
-      setPathManuallyEdited(false);
-      setSubmitting(false);
-    }
+    if (!open) return;
+    setNewName('');
+    setNewPath('');
+    setPathManuallyEdited(false);
+    setSubmitting(false);
+    const rafId = requestAnimationFrame(() => nameInputRef.current?.focus());
+    return () => cancelAnimationFrame(rafId);
   }, [open]);
 
   const handleNameChange = (value: string) => {
