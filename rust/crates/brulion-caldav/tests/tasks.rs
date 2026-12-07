@@ -1700,7 +1700,12 @@ fn radicale_discovery_and_two_way_sync() {
         .expect("call on server");
     let uid_re = Regex::new(r"\r?\nUID:([^\r\n]+)").unwrap();
     let cheese_text = String::from_utf8_lossy(&cheese.data);
-    let cheese_uid = &uid_re.captures(&cheese_text).unwrap()[1];
+    let cheese_uid = uid_re
+        .captures(&cheese_text)
+        .unwrap()
+        .get(1)
+        .unwrap()
+        .as_str();
     let moved = String::from_utf8_lossy(&call.data).replace(
         "END:VTODO",
         &format!("RELATED-TO;RELTYPE=PARENT:{cheese_uid}\r\nEND:VTODO"),
@@ -1909,7 +1914,7 @@ fn radicale_events_through_the_inbox() {
             None,
             &warsaw()
         )
-        .is_none()
+        .is_err()
     );
 }
 

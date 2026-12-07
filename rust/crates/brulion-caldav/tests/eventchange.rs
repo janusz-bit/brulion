@@ -1786,7 +1786,7 @@ ATTENDEE;PARTSTAT=NEEDS-ACTION;RSVP=TRUE:mailto:jan@example.pl\r\nEND:VEVENT\r\n
 BEGIN:VEVENT\r\nUID:inne\r\nDTSTART:20261123T100000Z\r\n\
 ATTENDEE;PARTSTAT=NEEDS-ACTION:mailto:jan@example.pl\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n"
         .as_bytes();
-    let me = vec![
+    let me = [
         "jan@example.pl".to_owned(),
         "jan.kowalski@example.pl".to_owned(),
     ];
@@ -1863,7 +1863,7 @@ BEGIN:VEVENT\r\nUID:seria\r\nRECURRENCE-ID;TZID=Europe/Warsaw:20261207T100000\r\
 DTSTART;TZID=Europe/Warsaw:20261207T120000\r\nSUMMARY:Planowanie (później)\r\n\
 ATTENDEE;PARTSTAT=NEEDS-ACTION:mailto:jan@example.pl\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n"
         .as_bytes();
-    let me = vec!["jan@example.pl".to_owned()];
+    let me = ["jan@example.pl".to_owned()];
     let ctx = context();
     let second = instance_in_warsaw(date(2026, 11, 30), 10, 0);
     let answered = answer_occurrence(ics, "seria", &second, &me, Participation::Declined, &ctx);

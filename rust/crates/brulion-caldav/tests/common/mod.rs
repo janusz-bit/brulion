@@ -899,18 +899,11 @@ impl HttpTransport for FakeCalDav {
                 network_error: format!("Host {} not found", url.host()),
                 ..TransportResponse::default()
             }
-        } else if let Some(hook) = hook {
-            if let Some(r) = hook(&request, &log.path) {
-                r
-            } else {
-                self.state
-                    .borrow_mut()
-                    .handle(&request, &log.path.clone(), &mut log)
-            }
+        } else if let Some(r) = hook.and_then(|h| h(&request, &log.path)) {
+            r
         } else {
-            self.state
-                .borrow_mut()
-                .handle(&request, &log.path.clone(), &mut log)
+            let path = log.path.clone();
+            self.state.borrow_mut().handle(&request, &path, &mut log)
         };
         self.state.borrow_mut().requests.push(log);
         self.loop_.post(move || done(response));

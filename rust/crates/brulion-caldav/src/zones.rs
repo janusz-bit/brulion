@@ -334,6 +334,10 @@ pub struct ZoneTable {
 }
 
 impl ZoneTable {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
     /// Add the VTIMEZONE components of a VCALENDAR (a later definition of a TZID replaces one).
     pub fn add_calendar(&mut self, vcalendar: &Component) {
         for c in &vcalendar.children {

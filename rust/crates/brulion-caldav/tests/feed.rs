@@ -356,7 +356,8 @@ fn subscription_run() {
     });
 
     let sync = CalendarSync::new(Rc::clone(&store), loop_.post_fn());
-    sync.set_transports(None, Some(net.clone()));
+    let transport: Rc<dyn HttpTransport> = net.clone();
+    sync.set_transports(None, Some(transport));
     let now = Rc::new(Cell::new(
         date(2026, 11, 20)
             .to_datetime(time(10, 0, 0, 0))
@@ -464,8 +465,9 @@ fn one_run_at_a_time() {
 
     let a = CalendarSync::new(Rc::clone(&first), loop_.post_fn());
     let b = CalendarSync::new(Rc::clone(&second), loop_.post_fn());
-    a.set_transports(None, Some(net.clone()));
-    b.set_transports(None, Some(net.clone()));
+    let transport: Rc<dyn HttpTransport> = net.clone();
+    a.set_transports(None, Some(Rc::clone(&transport)));
+    b.set_transports(None, Some(transport));
     a.set_locker(Some(locker.locker()));
     b.set_locker(Some(locker.locker()));
 

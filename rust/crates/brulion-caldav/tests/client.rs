@@ -313,7 +313,7 @@ fn incremental_changes() {
 
     // The data of the changed ones in one multiget.
     server.clear_log();
-    let paths = vec![next.changed[0].path.clone(), next.changed[1].path.clone()];
+    let paths = [next.changed[0].path.clone(), next.changed[1].path.clone()];
     let (data, err) = run_fetch(&loop_, &client, &url, &paths);
     assert!(!err.is_error(), "{}", err.message);
     assert_eq!(data.len(), 2);

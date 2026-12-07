@@ -846,7 +846,7 @@ impl CalendarSync {
             inner.cancel = false;
             inner.last = report.clone();
             let waiters = std::mem::take(&mut inner.waiters);
-            let take_after = std::mem::replace(&mut inner.inbox_after_run, false);
+            let take_after = std::mem::take(&mut inner.inbox_after_run);
             (report, waiters, take_after)
         };
         self.emit_running_changed();
@@ -1838,7 +1838,7 @@ fn finish_job(me: CalendarSync, job: Rc<RefCell<Job>>) {
         .borrow_mut()
         .save_state(&cal_id, &saved_state);
     for w in warnings {
-        me.emit_diagnostic(Level::Warn, &w);
+        me.emit_diagnostic(Level::Warning, &w);
     }
     for entry in logs {
         me.log(entry);
