@@ -1,0 +1,42 @@
+[package]
+name = "brulion-app-settings"
+description = "UI-free settings, recent notebooks, demo and documentation vaults, app lock controller, app updates controller, and web clipper setup (src/app/shell)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+brulion-ai.workspace = true
+brulion-applock.workspace = true
+brulion-appupdate.workspace = true
+brulion-clipper.workspace = true
+brulion-dates.workspace = true
+brulion-log.workspace = true
+brulion-markdown.workspace = true
+brulion-qt.workspace = true
+brulion-qtjson.workspace = true
+brulion-qurl.workspace = true
+brulion-sync.workspace = true
+brulion-text.workspace = true
+brulion-tr.workspace = true
+brulion-uilayout.workspace = true
+brulion-util.workspace = true
+brulion-vault.workspace = true
+jiff.workspace = true
+log.workspace = true
+regex.workspace = true
+
+[dev-dependencies]
+brulion-calc.workspace = true
+brulion-canvas.workspace = true
+brulion-chart.workspace = true
+brulion-dataview.workspace = true
+brulion-diagram.workspace = true
+brulion-index.workspace = true
+brulion-vault = { workspace = true, features = ["std-fs"] }
+proptest.workspace = true
+
+[lints]
+workspace = true

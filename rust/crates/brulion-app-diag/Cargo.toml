@@ -1,0 +1,28 @@
+[package]
+name = "brulion-app-diag"
+description = "The diagnostics area's logic without Qt and without drawing (src/app/diag): event log export (header, file name, clipboard cap), filtered log model, log controller actions and browser self-test state machines"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+brulion-drawing.workspace = true
+brulion-io.workspace = true
+brulion-log.workspace = true
+brulion-media.workspace = true
+brulion-qt.workspace = true
+brulion-qtjson.workspace = true
+brulion-qurl.workspace = true
+brulion-text.workspace = true
+brulion-tr.workspace = true
+brulion-vault.workspace = true
+jiff.workspace = true
+
+[dev-dependencies]
+jiff = { workspace = true, features = ["tzdb-bundle-always"] }
+proptest.workspace = true
+
+[lints]
+workspace = true
