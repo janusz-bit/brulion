@@ -1743,6 +1743,55 @@ Ported before the bridge (2026-12-07), the C++ still the source of truth: `rust/
   (9 tests covering `tst_workspace_github.cpp`), `nextcloud` (5 UI-free tests covering
   `tst_nextcloud.cpp`), and `proptests` (7 `proptest` properties).
 
+#### App-level services & desktop-integration shell controllers (`brulion-app-services`)
+
+Ported as pure UI-free Rust (2026-12-07; no Qt/C++ facade added), ready for Tauri v2, WASM and
+CLI: `rust/crates/brulion-app-services`, `#![forbid(unsafe_code)]`, `[lints] workspace = true`.
+
+* **What moved** (from `src/app/shell`):
+  * `notificationcenter.{h,cpp}` (`notificationcenter.rs`): `NotificationCenter` with `LocalStore`
+    persistence (`notify/log`), 200-entry / 30-day pruning, hourly per-source rate limit
+    (`MAX_PER_HOUR = 10`), UTF-16 surrogate-safe `clean()`, day sections, and `NotificationEvent`s;
+  * `traypopup.{h,cpp}` (`traypopup.rs`): pure `tray_edge`, `tray_popup_position`,
+    `tray_popup_position_on_screen`, and `tray_popup_should_reopen` (short guard, held-click guard,
+    click slop);
+  * `navigation.{h,cpp}` and `tabs.{h,cpp}` (`navigation.rs`, `tabs.rs`): `normalize_route`
+    (all 28 `ROUTE_VIEWS`, canvas redirect, ISO journal date validation), `RouteHistory`, and
+    `TabSet` (tab bar, split pane, detached windows, compact JSON save/restore);
+  * `serverprocess.{h,cpp}` (`serverprocess.rs`): `ServerProcess` over a streaming `ProcessHost`
+    trait (`FakeProcessHost` for tests), single-line and multi-line refusal parsing, exit-code 2/7
+    permanent failures, exponential retry schedule reset after stable runs, and
+    `close_stdin` → `terminate` → `kill` stop escalation with deferred restarts;
+  * `mcpserversupervisor.{h,cpp}` (`mcpserver.rs`): `McpServerSupervisor`, `mcp_arguments`,
+    `restart_delay_ms`, 50-line bounded stderr log, refusal detection, and 5-failure give-up;
+  * `hookserver.{h,cpp}` (`hookserver.rs`): `HookServer` wrapping `ServerProcess`, scoped grant
+    allocation/revocation passed via `BRULION_APP_HOOK_TOKEN`, and serial-checked Tailscale status
+    resolution;
+  * `themepages.{h,cpp}` (`themepages.rs`): `ThemePages` over `ThemePagesHost`, theme-page scan,
+    per-notebook vs device-only selection, rename following, translated issue messages, swatch
+    previews, and theme page export;
+  * `appshare.cpp` (`appshare.rs`): `ShareManager` over `ShareFs` / `ShareWorkspace`, bounded
+    file validation and reading, UTF-16 surrogate-safe previews, `--open` merging and existing
+    notebook-page detection, journal/page saving, and inbox-scoped copy cleanup;
+  * `remotecontrol.{h,cpp}` (`remotecontrol.rs`): transport-agnostic `RemoteControl` over
+    `ControlTransport` + `RemoteControlHost` (independent of `brulion-ipc` until wired), protocol
+    v1 wire parsing/encoding, `Full`/`Chat`/`Hook`/`Share` grant scopes, stable `HandleTable`,
+    password/secret field redaction, topmost-first selectors, 5-step `open` resolution, serialized
+    input queue, polled `waitFor`, 500-event ring buffer with long-polling, live-change attribution,
+    in-process `dispatch` (inline base64 PNG screenshots, `quit` blocked), and `chatHook`
+    truncation via `brulion-webhook`;
+  * `appcontroller.{h,cpp}` (`appcontroller.rs`): `AppController` over `AppHost`, vault lifecycle
+    (user, recent, demo, docs), launch option parsing (`parse_launch_options`), tabs/navigation,
+    side panel, toasts, close-to-tray handling, sync seam, and single-instance message handling
+    (stripping untrusted `"dir"` on `"share"`).
+  * *(Note: `webclippersetup.{h,cpp}` is ported in sibling crate `brulion-app-settings`.)*
+* **Tests.** 7 integration test suites under `rust/crates/brulion-app-services/tests/`
+  (`notificationcenter.rs`, `traypopup.rs`, `serverprocess.rs`, `mcpserver.rs`, `share.rs`,
+  `remotecontrol.rs`, `services.rs`): 33 unit tests + 11 `proptest` property tests (44 tests total) covering
+  cleaning/bounds, tray geometry & reopen monotonicity, process supervision, MCP backoff, share
+  validation & inbox safety, remote-control protocol/handles/redaction/grants/hooks, HookServer,
+  ThemePages, AppController, navigation, and TabSet invariants.
+
 ### Phase 8 — `atrament-rs`, the framework *(superseded 2026-12-07)*
 
 > **Superseded (2026-12-07):** the user chose **Tauri v2** as Brulion's target UI layer instead of

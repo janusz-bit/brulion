@@ -613,6 +613,34 @@ dependencies = [
 ]
 
 [[package]]
+name = "brulion-app-services"
+version = "0.36.8"
+dependencies = [
+ "brulion-acp",
+ "brulion-automation",
+ "brulion-canvas",
+ "brulion-dates",
+ "brulion-extensions",
+ "brulion-host",
+ "brulion-markdown",
+ "brulion-notebook",
+ "brulion-periodic",
+ "brulion-qt",
+ "brulion-qtjson",
+ "brulion-qurl",
+ "brulion-tailscale",
+ "brulion-tr",
+ "brulion-util",
+ "brulion-vault",
+ "brulion-webhook",
+ "getrandom 0.3.4",
+ "jiff",
+ "log",
+ "proptest",
+ "unicode-properties",
+]
+
+[[package]]
 name = "brulion-app-settings"
 version = "0.36.8"
 dependencies = [

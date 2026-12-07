@@ -1894,6 +1894,116 @@
     QT_TRANSLATE_NOOP("brulion::scan::ScanSession", "The pages could not be read."),
     //: rust/crates/brulion-app-scan/src/session.rs:508
     QT_TRANSLATE_NOOP("brulion::scan::ScanSession", "The PDF could not be written: the app's cache cannot be written."),
+    //: rust/crates/brulion-app-services/src/appcontroller.rs:616
+    QT_TRANSLATE_NOOP("brulion::shell::AppController", "The notebook folder %1 is not available."),
+    //: rust/crates/brulion-app-services/src/appcontroller.rs:642
+    QT_TRANSLATE_NOOP("brulion::shell::AppController", "Choose a folder for the notebook."),
+    //: rust/crates/brulion-app-services/src/appcontroller.rs:693
+    QT_TRANSLATE_NOOP("brulion::shell::AppController", "Could not write all sample notes: %1"),
+    //: rust/crates/brulion-app-services/src/appcontroller.rs:709
+    QT_TRANSLATE_NOOP("brulion::shell::AppController", "Could not update the documentation: %1"),
+    //: rust/crates/brulion-app-services/src/appcontroller.rs:777
+    QT_TRANSLATE_NOOP("brulion::shell::AppController", "Could not open the notebook %1: %2"),
+    //: rust/crates/brulion-app-services/src/appcontroller.rs:1032
+    QT_TRANSLATE_NOOP("brulion::shell::AppController", "Too many tabs are open: close some first."),
+    //: rust/crates/brulion-app-services/src/appcontroller.rs:1143
+    QT_TRANSLATE_NOOP("brulion::shell::AppController", "Quick capture writes into your own notebook. Open or create one first."),
+    //: rust/crates/brulion-app-services/src/appcontroller.rs:1195
+    QT_TRANSLATE_NOOP("brulion::shell::AppController", "Brulion is still running"),
+    //: rust/crates/brulion-app-services/src/appcontroller.rs:1196
+    QT_TRANSLATE_NOOP("brulion::shell::AppController", "Reminders keep working. To quit, use “Quit” in the tray icon's menu."),
+    //: rust/crates/brulion-app-services/src/appcontroller.rs:1275
+    QT_TRANSLATE_NOOP("brulion::shell::AppController", "The command line asked to open a page of another notebook (%1)."),
+    //: rust/crates/brulion-app-services/src/appshare.rs:384
+    QT_TRANSLATE_NOOP("brulion::shell::AppController", "Nothing to save."),
+    //: rust/crates/brulion-app-services/src/appshare.rs:406
+    QT_TRANSLATE_NOOP("brulion::shell::AppController", "Shared note"),
+    //: rust/crates/brulion-app-services/src/appshare.rs:485
+    QT_TRANSLATE_NOOP("brulion::shell::AppController", "Open or create a notebook first to save what you shared."),
+    //: rust/crates/brulion-app-services/src/appshare.rs:575
+    QT_TRANSLATE_NOOP("brulion::shell::AppController", "Too large to save (over %1 MB)"),
+    //: rust/crates/brulion-app-services/src/appshare.rs:581
+    QT_TRANSLATE_NOOP("brulion::shell::AppController", "Not a text file"),
+    //: rust/crates/brulion-app-services/src/appshare.rs:583
+    QT_TRANSLATE_NOOP("brulion::shell::AppController", "Too many files at once (at most %1)"),
+    //: rust/crates/brulion-app-services/src/appshare.rs:589
+    QT_TRANSLATE_NOOP("brulion::shell::AppController", "Could not be read"),
+    //: rust/crates/brulion-app-services/src/appshare.rs:601
+    QT_TRANSLATE_NOOP("brulion::shell::AppController", "(no name)"),
+    //: rust/crates/brulion-app-services/src/appshare.rs:668
+    QT_TRANSLATE_NOOP("brulion::shell::AppController", "None of the shared files can be saved."),
+    //: rust/crates/brulion-app-services/src/appshare.rs:700
+    QT_TRANSLATE_NOOP("brulion::shell::AppController", "Could not save to today's journal."),
+    //: rust/crates/brulion-app-services/src/appshare.rs:708
+    QT_TRANSLATE_NOOP("brulion::shell::AppController", "Saved in today's journal"),
+    //: rust/crates/brulion-app-services/src/appshare.rs:761
+    QT_TRANSLATE_NOOP("brulion::shell::AppController", "A page with this name already exists: %1"),
+    //: rust/crates/brulion-app-services/src/appshare.rs:777
+    QT_TRANSLATE_NOOP("brulion::shell::AppController", "Could not create the page: %1"),
+    //: rust/crates/brulion-app-services/src/appshare.rs:805
+    QT_TRANSLATE_NOOP("brulion::shell::AppController", "Saved %n page(s); not saved, a page with this name exists: %1"),
+    //: rust/crates/brulion-app-services/src/appshare.rs:816
+    QT_TRANSLATE_NOOP("brulion::shell::AppController", "Saved %n page(s)"),
+    //: rust/crates/brulion-app-services/src/hookserver.rs:239
+    QT_TRANSLATE_NOOP("brulion::shell::HookServer", "Webhooks need the desktop app with brulion-cli."),
+    //: rust/crates/brulion-app-services/src/hookserver.rs:245
+    QT_TRANSLATE_NOOP("brulion::shell::HookServer", "Off: no scheduled conversation is started from elsewhere."),
+    //: rust/crates/brulion-app-services/src/hookserver.rs:249
+    QT_TRANSLATE_NOOP("brulion::shell::HookServer", "Starting…"),
+    //: rust/crates/brulion-app-services/src/hookserver.rs:254
+    QT_TRANSLATE_NOOP("brulion::shell::HookServer", "On at %1 · this computer only: put your own reverse proxy or Tailscale Funnel in front to reach it from elsewhere"),
+    //: rust/crates/brulion-app-services/src/hookserver.rs:260
+    QT_TRANSLATE_NOOP("brulion::shell::HookServer", "On at %1"),
+    //: rust/crates/brulion-app-services/src/hookserver.rs:269
+    QT_TRANSLATE_NOOP("brulion::shell::HookServer", "Stopped: %1 — trying again soon"),
+    //: rust/crates/brulion-app-services/src/hookserver.rs:281
+    QT_TRANSLATE_NOOP("brulion::shell::HookServer", "Stopped: %1"),
+    //: rust/crates/brulion-app-services/src/hookserver.rs:329
+    QT_TRANSLATE_NOOP("brulion::shell::HookServer", "Tailscale does not run here (%1): choose “This computer only”, or start it."),
+    //: rust/crates/brulion-app-services/src/hookserver.rs:395
+    QT_TRANSLATE_NOOP("brulion::shell::HookServer", "the app's remote control could not give it a grant"),
+    //: rust/crates/brulion-app-services/src/mcpserver.rs:284
+    QT_TRANSLATE_NOOP("brulion::shell::McpServerSupervisor", "Open a notebook first."),
+    //: rust/crates/brulion-app-services/src/mcpserver.rs:292
+    QT_TRANSLATE_NOOP("brulion::shell::McpServerSupervisor", "Set a password first."),
+    //: rust/crates/brulion-app-services/src/mcpserver.rs:347
+    QT_TRANSLATE_NOOP("brulion::shell::McpServerSupervisor", "%1 cannot be started: %2"),
+    //: rust/crates/brulion-app-services/src/mcpserver.rs:414
+    QT_TRANSLATE_NOOP("brulion::shell::McpServerSupervisor", "The server stopped unexpectedly."),
+    //: rust/crates/brulion-app-services/src/mcpserver.rs:419
+    QT_TRANSLATE_NOOP("brulion::shell::McpServerSupervisor", "The server stopped (exit code %1)."),
+    //: rust/crates/brulion-app-services/src/mcpserver.rs:495
+    QT_TRANSLATE_NOOP("brulion::shell::McpServerSupervisor", "The server did not start."),
+    //: rust/crates/brulion-app-services/src/serverprocess.rs:391
+    QT_TRANSLATE_NOOP("brulion::shell::ServerProcess", "Programs cannot run here"),
+    //: rust/crates/brulion-app-services/src/serverprocess.rs:396
+    QT_TRANSLATE_NOOP("brulion::shell::ServerProcess", "No brulion-cli was found to run it"),
+    //: rust/crates/brulion-app-services/src/serverprocess.rs:446
+    QT_TRANSLATE_NOOP("brulion::shell::ServerProcess", "%1 did not start: %2"),
+    //: rust/crates/brulion-app-services/src/serverprocess.rs:517
+    QT_TRANSLATE_NOOP("brulion::shell::ServerProcess", "it crashed"),
+    //: rust/crates/brulion-app-services/src/serverprocess.rs:519
+    QT_TRANSLATE_NOOP("brulion::shell::ServerProcess", "it ended (exit code %1)"),
+    //: rust/crates/brulion-app-services/src/themepages.rs:126
+    QT_TRANSLATE_NOOP("brulion::shell::ThemePages", "“%1” is not “token: value”"),
+    //: rust/crates/brulion-app-services/src/themepages.rs:134
+    QT_TRANSLATE_NOOP("brulion::shell::ThemePages", "no token “%1”"),
+    //: rust/crates/brulion-app-services/src/themepages.rs:136
+    QT_TRANSLATE_NOOP("brulion::shell::ThemePages", "no token “%1” (did you mean “%2”?)"),
+    //: rust/crates/brulion-app-services/src/themepages.rs:144
+    QT_TRANSLATE_NOOP("brulion::shell::ThemePages", "“%1” is not a colour: “%2” (#rrggbb)"),
+    //: rust/crates/brulion-app-services/src/themepages.rs:150
+    QT_TRANSLATE_NOOP("brulion::shell::ThemePages", "“%1” is a number from %2: “%3”"),
+    //: rust/crates/brulion-app-services/src/themepages.rs:157
+    QT_TRANSLATE_NOOP("brulion::shell::ThemePages", "“%1” is not a font's name"),
+    //: rust/crates/brulion-app-services/src/themepages.rs:162
+    QT_TRANSLATE_NOOP("brulion::shell::ThemePages", "the font “%1” is not installed on this device"),
+    //: rust/crates/brulion-app-services/src/themepages.rs:167
+    QT_TRANSLATE_NOOP("brulion::shell::ThemePages", "“%1:” inside “%2:”"),
+    //: rust/crates/brulion-app-services/src/themepages.rs:173
+    QT_TRANSLATE_NOOP("brulion::shell::ThemePages", "“%1:” starts the mode's tokens on the lines below it"),
+    //: rust/crates/brulion-app-services/src/themepages.rs:178
+    QT_TRANSLATE_NOOP("brulion::shell::ThemePages", "more than %1 tokens"),
     //: rust/crates/brulion-app-settings/src/applock.rs:354
     QT_TRANSLATE_NOOP("brulion::shell::AppLockController", "The current PIN is wrong."),
     //: rust/crates/brulion-app-settings/src/applock.rs:360
@@ -2510,26 +2620,6 @@
     QT_TRANSLATE_NOOP("brulion::terminal::TerminalView", "Terminal output (%1):"),
     //: rust/crates/brulion-app-terminal/src/view.rs:200
     QT_TRANSLATE_NOOP("brulion::terminal::TerminalView", "Terminal output (%1, in %2):"),
-    //: rust/crates/brulion-app-ui/src/themepages.rs:124
-    QT_TRANSLATE_NOOP("brulion::shell::ThemePages", "“%1” is not “token: value”"),
-    //: rust/crates/brulion-app-ui/src/themepages.rs:131
-    QT_TRANSLATE_NOOP("brulion::shell::ThemePages", "no token “%1”"),
-    //: rust/crates/brulion-app-ui/src/themepages.rs:133
-    QT_TRANSLATE_NOOP("brulion::shell::ThemePages", "no token “%1” (did you mean “%2”?)"),
-    //: rust/crates/brulion-app-ui/src/themepages.rs:141
-    QT_TRANSLATE_NOOP("brulion::shell::ThemePages", "“%1” is not a colour: “%2” (#rrggbb)"),
-    //: rust/crates/brulion-app-ui/src/themepages.rs:147
-    QT_TRANSLATE_NOOP("brulion::shell::ThemePages", "“%1” is a number from %2: “%3”"),
-    //: rust/crates/brulion-app-ui/src/themepages.rs:154
-    QT_TRANSLATE_NOOP("brulion::shell::ThemePages", "“%1” is not a font's name"),
-    //: rust/crates/brulion-app-ui/src/themepages.rs:159
-    QT_TRANSLATE_NOOP("brulion::shell::ThemePages", "the font “%1” is not installed on this device"),
-    //: rust/crates/brulion-app-ui/src/themepages.rs:164
-    QT_TRANSLATE_NOOP("brulion::shell::ThemePages", "“%1:” inside “%2:”"),
-    //: rust/crates/brulion-app-ui/src/themepages.rs:170
-    QT_TRANSLATE_NOOP("brulion::shell::ThemePages", "“%1:” starts the mode's tokens on the lines below it"),
-    //: rust/crates/brulion-app-ui/src/themepages.rs:175
-    QT_TRANSLATE_NOOP("brulion::shell::ThemePages", "more than %1 tokens"),
     //: rust/crates/brulion-app-widgets/src/actions.rs:149
     QT_TRANSLATE_NOOP("brulion::widgets::WidgetActions", "%n entry(ies) added from the widget to today's journal."),
     //: rust/crates/brulion-app-widgets/src/actions.rs:158
@@ -2594,8 +2684,6 @@
     QT_TRANSLATE_NOOP("brulion::shell::AppController", "The page has no such heading."),
     //: rust/crates/brulion-app-workspace-ops/src/automation.rs:1006
     QT_TRANSLATE_NOOP("brulion::shell::AppController", "The page has no such block."),
-    //: rust/crates/brulion-app-workspace-ops/src/automation.rs:1010
-    QT_TRANSLATE_NOOP("brulion::shell::AppController", "A page with this name already exists: %1"),
     //: rust/crates/brulion-app-workspace-ops/src/automation.rs:1015
     QT_TRANSLATE_NOOP("brulion::shell::AppController", "No template “%1”."),
     //: rust/crates/brulion-app-workspace-ops/src/automation.rs:1016
@@ -3910,6 +3998,14 @@
     QT_TRANSLATE_NOOP3("brulion::shell::AgentUsage", "reasoning %1", "of the output"),
     //: rust/crates/brulion-app-chats/src/agents.rs:138
     QT_TRANSLATE_NOOP3("brulion::shell::WorkspaceAgents", "%1 on %2", "an AI agent on its computer: “Claude Code on raspberry-pi-4”"),
+    //: rust/crates/brulion-app-services/src/appcontroller.rs:174
+    QT_TRANSLATE_NOOP3("brulion::shell::AppController", "a day", "untouched for …"),
+    //: rust/crates/brulion-app-services/src/appcontroller.rs:180
+    QT_TRANSLATE_NOOP3("brulion::shell::AppController", "a week", "untouched for …"),
+    //: rust/crates/brulion-app-services/src/appcontroller.rs:186
+    QT_TRANSLATE_NOOP3("brulion::shell::AppController", "%n day(s)", "untouched for …"),
+    //: rust/crates/brulion-app-services/src/notificationcenter.rs:412
+    QT_TRANSLATE_NOOP3("brulion::shell::NotificationCenter", "%1: %2", "a notification's title: who sends it, its title"),
     //: rust/crates/brulion-app-sync/src/runs.rs:543
     QT_TRANSLATE_NOOP3("brulion::shell::WorkspaceSync", "%n new", "folders"),
     //: rust/crates/brulion-app-sync/src/runs.rs:553
