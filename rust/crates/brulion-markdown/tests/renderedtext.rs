@@ -521,7 +521,8 @@ fn other_renderings() {
     assert!(h.valid);
     assert_eq!(runs_to_html(&h), hovered);
     assert!(h.run_at(h.text.find("Dom").unwrap()).unwrap().style & RenderedRun::UNDERLINE != 0);
-    let found = InlineRenderer::with_find_highlight(&html, "strona", false, false, false, "#ff0");
+    let found =
+        InlineRenderer::with_find_highlight(&html, "strona", false, false, false, "#ff0", "");
     let f = rendered_text_from_html(&found, &[]);
     assert_eq!(runs_to_html(&f), found);
     let run = f.run_at(f.text.find("strona").unwrap()).unwrap();

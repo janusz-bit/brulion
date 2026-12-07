@@ -330,6 +330,41 @@ dependencies = [
 ]
 
 [[package]]
+name = "brulion-automation"
+version = "0.36.8"
+dependencies = [
+ "brulion-dates",
+ "brulion-index",
+ "brulion-markdown",
+ "brulion-notebook",
+ "brulion-qt",
+ "brulion-qtjson",
+ "brulion-text",
+ "brulion-util",
+ "brulion-vault",
+ "jiff",
+ "proptest",
+ "regex",
+ "unicode-properties",
+]
+
+[[package]]
+name = "brulion-backup"
+version = "0.36.8"
+dependencies = [
+ "brulion-dates",
+ "brulion-qt",
+ "brulion-qtjson",
+ "brulion-util",
+ "brulion-vault",
+ "flate2",
+ "jiff",
+ "proptest",
+ "sha1",
+ "unicode-normalization",
+]
+
+[[package]]
 name = "brulion-bridge"
 version = "0.36.8"
 dependencies = [
@@ -960,7 +995,9 @@ version = "0.36.8"
 dependencies = [
  "brulion-markdown",
  "brulion-qt",
+ "brulion-text",
  "brulion-util",
+ "fancy-regex",
  "flate2",
  "proptest",
  "regex",

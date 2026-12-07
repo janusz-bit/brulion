@@ -264,7 +264,7 @@ pub fn u16len(text: &str) -> usize {
 }
 
 /// Every role a view reads (`roleNames()` without `uid`: no view shows it; `display` as well).
-pub const VIEW_ROLES: [Role; 42] = [
+pub const VIEW_ROLES: [Role; 43] = [
     Role::Raw,
     Role::Body,
     Role::EditText,
@@ -306,6 +306,7 @@ pub const VIEW_ROLES: [Role; 42] = [
     Role::TagTint,
     Role::TagTintMode,
     Role::MarginTicks,
+    Role::HiddenCount,
     Role::Display,
 ];
 
@@ -326,6 +327,7 @@ pub fn role_value(d: &RowData, role: Role) -> String {
         Role::Lang => d.lang.clone(),
         Role::HasChildren => d.has_children.to_string(),
         Role::Collapsed => d.collapsed.to_string(),
+        Role::HiddenCount => d.hidden_count.to_string(),
         Role::Visible | Role::Shown => d.visible.to_string(),
         Role::TaskStatus => d.task_status.to_owned(),
         Role::BlockId => d.block_id.clone(),

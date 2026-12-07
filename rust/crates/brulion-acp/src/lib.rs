@@ -37,6 +37,10 @@
 //! * `QTimer`s are state the host drives: [`RemoteStream::run_timers`] / [`RemoteStream::next_timer_ms`]
 //!   (the batching of the lines written in one go, the retries after a failure), the same for
 //!   [`RemoteTerminal`]; time is the host's [`brulion_host::Clock`].
+//!   [`Client`]'s look at the turns of the agent's own ([`ClientEvent::OwnTurnStarted`]) is one too
+//!   ([`Client::run_timers`] / [`Client::next_timer_ms`]), and its clock is lent with
+//!   [`Client::set_clock`]; without one time stands still (a stopped turn's quiet time never ends,
+//!   an own turn that says nothing of its end never times out).
 //! * A request's callback is a tag ([`Connection`]): [`Connection::receive`] and
 //!   [`Connection::close`] hand back what happened. Requests waiting when a connection closes fail in
 //!   the order of their ids; options a turn asks for are set in the order of their ids; the sessions
@@ -78,7 +82,7 @@ mod text;
 pub use acp::*;
 pub use appchats::*;
 pub use apptunnel::*;
-pub use client::{Capabilities, Client, ClientEvent};
+pub use client::{Capabilities, Client, ClientEvent, DEFAULT_OWN_TURN_QUIET_MS};
 pub use codehost::*;
 pub use connection::{CLOSED_CODE, Connection, Error, Incoming, LineSink};
 pub use devices::*;

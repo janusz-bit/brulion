@@ -17,7 +17,30 @@ use crate::acp::{
 };
 use crate::connection::{CLOSED_CODE, Connection, Error, Incoming, LineSink};
 use crate::json::{obj, object, string, strings};
+use crate::remote::ClockHandle;
 use crate::text::trimmed;
+
+/// How long a stopped turn's last words may come after it ended (no turn of the agent's own).
+const STOPPED_QUIET_MS: u64 = 3000;
+/// How often the turns of the agent's own are looked at (one quiet too long ends).
+const OWN_TURN_CHECK_MS: u64 = 15_000;
+
+/// How many of `tools` went on in the background ([`ToolCall::background`]).
+fn background_calls(tools: &[ToolCall]) -> usize {
+    tools.iter().filter(|t| t.background).count()
+}
+
+/// An update of what the agent does (its words, thoughts, tool calls, plan): one that comes with
+/// no turn running starts a turn of its own.
+fn agent_work(kind: &str) -> bool {
+    matches!(
+        kind,
+        "agent_message_chunk" | "agent_thought_chunk" | "tool_call" | "tool_call_update" | "plan"
+    )
+}
+
+/// How long a turn of the agent's own runs without a word before it is taken as ended.
+pub const DEFAULT_OWN_TURN_QUIET_MS: u64 = 10 * 60 * 1000;
 
 /// What the client offers the agent besides the protocol itself (served by the app).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -81,6 +104,18 @@ pub enum ClientEvent {
     Failed {
         key: String,
         failure: Failure,
+    },
+    /// The agent works in `key` with no prompt of the client's — Claude Code after its work in the
+    /// background ended: a turn of its own, running (`Progress`, `Status`, `ActivityChanged` come as
+    /// for any turn) until `Finished` — its result's `usage_update` with a cost, or
+    /// [`Client::set_own_turn_quiet_ms`] without a word — or `Failed`; [`Client::cancel`] stops it.
+    OwnTurnStarted {
+        key: String,
+    },
+    /// [`Client::background`] of `key` changed.
+    BackgroundChanged {
+        key: String,
+        count: usize,
     },
     /// A notification of an extension method (a name starting with "_"): the conversation of its
     /// params' `sessionId` ("" none known), its method and params.
@@ -147,6 +182,10 @@ struct Turn {
     prompting: bool,
     /// Its session was made for it: the first prompt goes.
     fresh: bool,
+    /// The agent's own ([`ClientEvent::OwnTurnStarted`]): no prompt answers it.
+    own: bool,
+    /// … when its last update came (the clock's monotonic ms).
+    heard: u64,
     state: TurnState,
     /// The agent's questions waiting, the first one shown ({its request's id, the question}).
     questions: Vec<(Value, Permission)>,
@@ -160,6 +199,8 @@ impl Turn {
             cancelled: false,
             prompting: false,
             fresh: false,
+            own: false,
+            heard: 0,
             state: TurnState::default(),
             questions: Vec::new(),
         }
@@ -184,6 +225,12 @@ struct Session {
     wanted: BTreeMap<String, Value>,
     /// The last turn that finished.
     last: Option<TurnState>,
+    /// [`Client::background`].
+    background: usize,
+    /// … of earlier turns, still going on while a turn of the agent's own runs.
+    carried: usize,
+    /// A stopped turn's last words come until then (the clock's ms): no turn of its own.
+    quiet_until: u64,
 }
 
 fn cancelled_outcome() -> Value {
@@ -226,6 +273,12 @@ pub struct Client {
     /// The last [`Session::serial`] given.
     serials: u64,
     events: Vec<ClientEvent>,
+    /// The host's clock (the C++'s `QElapsedTimer`); without one time stands still at 0 — an own turn
+    /// never ends for saying nothing, and after a stopped turn the agent starts none of its own.
+    clock: Option<ClockHandle>,
+    /// When the next look at the turns of the agent's own is due (the C++'s `QTimer`).
+    own_timer: Option<u64>,
+    own_quiet_ms: u64,
     /// Lines that were no message (for the log), as `Connection::onMalformed` told them.
     malformed: Vec<String>,
 }
@@ -263,8 +316,70 @@ impl Client {
             sessions: BTreeMap::new(),
             serials: 0,
             events: Vec::new(),
+            clock: None,
+            own_timer: None,
+            own_quiet_ms: DEFAULT_OWN_TURN_QUIET_MS,
             malformed: Vec::new(),
         }
+    }
+
+    /// Lends the client the host's clock (its monotonic milliseconds time the turns of the
+    /// agent's own and the quiet after a stopped turn).
+    pub fn set_clock(&mut self, clock: ClockHandle) {
+        self.clock = Some(clock);
+    }
+
+    /// How long a turn of the agent's own ([`ClientEvent::OwnTurnStarted`]) runs without a word of
+    /// it before it is taken as ended (an agent that says nothing of its end);
+    /// [`DEFAULT_OWN_TURN_QUIET_MS`].
+    pub fn set_own_turn_quiet_ms(&mut self, ms: u64) {
+        self.own_quiet_ms = ms;
+    }
+
+    fn now_ms(&self) -> u64 {
+        self.clock.as_ref().map_or(0, |c| c.monotonic_ms())
+    }
+
+    /// `now` + the quiet after a stopped turn.
+    fn stopped_until(&self) -> u64 {
+        self.now_ms() + STOPPED_QUIET_MS
+    }
+
+    /// Looks at the turns of the agent's own when the host's timer is due (the C++'s `QTimer`): one
+    /// that said nothing too long ends ([`ClientEvent::Finished`]).
+    pub fn run_timers(&mut self) {
+        let Some(due) = self.own_timer else { return };
+        if self.now_ms() < due {
+            return;
+        }
+        self.check_own_turns();
+    }
+
+    /// The clock's monotonic ms at which [`Client::run_timers`] is next due (`None`: no turn of the
+    /// agent's own is being watched).
+    pub fn next_timer_ms(&self) -> Option<u64> {
+        self.own_timer
+    }
+
+    /// How much of the agent's work in `key` goes on in the background after its turn ended (its
+    /// tool calls with [`ToolCall::background`], less each turn of its own since): 0 none, or while
+    /// a turn runs.
+    pub fn background(&self, key: &str) -> usize {
+        self.sessions.get(key).map_or(0, |s| s.background)
+    }
+
+    fn set_background(&mut self, key: &str, count: usize) {
+        let Some(it) = self.sessions.get_mut(key) else {
+            return;
+        };
+        if it.background == count {
+            return;
+        }
+        it.background = count;
+        self.events.push(ClientEvent::BackgroundChanged {
+            key: key.to_owned(),
+            count,
+        });
     }
 
     /// What the client offers (before the first turn: the handshake says it).
@@ -367,6 +482,9 @@ impl Client {
             return false;
         }
         let phase = self.phase;
+        // (What went on in the background may end within this turn: the agent says so there, if at all.)
+        self.entry(key).carried = 0;
+        self.set_background(key, 0);
         let s = self.entry(key);
         if let Some(t) = &mut s.turn
             && t.open_only
@@ -926,11 +1044,14 @@ impl Client {
         let Some(key) = self.key_of_serial(serial) else {
             return;
         };
+        let stopped_until = self.stopped_until();
         let Some(it) = self.sessions.get_mut(&key) else {
             return;
         };
         let Some(turn) = &it.turn else { return };
         if turn.cancelled {
+            // (Its last words may still come: no turn of the agent's own.)
+            it.quiet_until = stopped_until;
             self.end_turn(&key);
             return;
         }
@@ -965,7 +1086,9 @@ impl Client {
             return;
         }
         it.last = Some(turn.state.clone());
+        let left = it.carried + background_calls(&turn.state.tools);
         self.end_turn(&key);
+        self.set_background(&key, left);
         self.events.push(ClientEvent::Finished {
             key,
             text,
@@ -975,6 +1098,7 @@ impl Client {
 
     /// Ends the turn of `key` without a word more of it (`Finished`/`Failed` do not come).
     pub fn cancel(&mut self, key: &str) {
+        let stopped_until = self.stopped_until();
         let Some(it) = self.sessions.get_mut(key) else {
             return;
         };
@@ -986,7 +1110,12 @@ impl Client {
         let questions = std::mem::take(&mut t.questions);
         let (prompting, id) = (t.prompting, it.id.clone());
         let creating = it.creating;
-        if prompting {
+        let own = t.own;
+        if own {
+            // (No prompt answers it: ended here, what it still says meanwhile not heard.)
+            it.turn = None;
+            it.quiet_until = stopped_until;
+        } else if prompting {
             t.cancelled = true;
         } else if creating {
             t.cancelled = true; // (its session, or an option set on it, still answers)
@@ -1057,6 +1186,88 @@ impl Client {
         }
     }
 
+    /// Starts a turn of the agent's own in `key` (an update came with no turn running); false: none.
+    fn start_own_turn(&mut self, key: &str) -> bool {
+        // (Not while its session is being made — session/load replays its history then —, nor
+        // within a stopped turn's last words.)
+        let now = self.now_ms();
+        let ready = self.phase == Phase::Ready;
+        let Some(it) = self.sessions.get_mut(key) else {
+            return false;
+        };
+        if it.turn.is_some()
+            || it.next.is_some()
+            || it.creating
+            || it.id.is_empty()
+            || !ready
+            || now < it.quiet_until
+        {
+            return false;
+        }
+        let mut turn = Turn::new(TurnInput::default());
+        turn.own = true;
+        turn.prompting = true;
+        turn.heard = now;
+        it.turn = Some(turn);
+        // (Its work in the background ended, one piece of it at least.)
+        it.carried = it.background.saturating_sub(1);
+        self.set_background(key, 0);
+        if self.own_timer.is_none() {
+            let interval = OWN_TURN_CHECK_MS.min((self.own_quiet_ms / 2).max(10));
+            self.own_timer = Some(now + interval);
+        }
+        self.events.push(ClientEvent::OwnTurnStarted {
+            key: key.to_owned(),
+        });
+        true
+    }
+
+    fn end_own_turn(&mut self, key: &str) {
+        let Some(it) = self.sessions.get_mut(key) else {
+            return;
+        };
+        let Some(turn) = &it.turn else { return };
+        if !turn.own {
+            return;
+        }
+        let text = trimmed(&turn.state.text).to_owned();
+        let last = turn.state.clone();
+        let left = it.carried + background_calls(&last.tools);
+        it.last = Some(last);
+        it.turn = None;
+        self.set_background(key, left);
+        self.events.push(ClientEvent::Finished {
+            key: key.to_owned(),
+            text,
+            stop_reason: "end_turn".to_owned(),
+        });
+    }
+
+    fn check_own_turns(&mut self) {
+        let now = self.now_ms();
+        let mut quiet: Vec<String> = Vec::new();
+        let mut own = 0usize;
+        for (key, it) in &self.sessions {
+            let Some(turn) = it.turn.as_ref().filter(|t| t.own) else {
+                continue;
+            };
+            own += 1;
+            // (Not while it asks the user: the answer may take long.)
+            if turn.questions.is_empty() && now.saturating_sub(turn.heard) >= self.own_quiet_ms {
+                quiet.push(key.clone());
+            }
+        }
+        for key in &quiet {
+            self.end_own_turn(key);
+        }
+        if own == quiet.len() {
+            self.own_timer = None;
+        } else {
+            let interval = OWN_TURN_CHECK_MS.min((self.own_quiet_ms / 2).max(10));
+            self.own_timer = Some(now + interval);
+        }
+    }
+
     fn fail(&mut self, key: &str, failure: &Failure) {
         let Some(it) = self.sessions.get_mut(key) else {
             return;
@@ -1080,6 +1291,8 @@ impl Client {
             it.creating = false;
             if failure.kind == FailureKind::Closed {
                 it.id.clear();
+                it.carried = 0;
+                self.set_background(&key, 0); // (its work in the background ended with it)
             }
             self.fail(&key, failure);
         }
@@ -1121,18 +1334,49 @@ impl Client {
         if key.is_empty() {
             return;
         }
+        let now = self.now_ms();
         let Some(it) = self.sessions.get_mut(&key) else {
             return;
         };
         let update = object(params, "update");
-        if it.info.apply(&update) {
-            self.events.push(ClientEvent::SessionChanged { key });
+        let kind = string(&update, "sessionUpdate");
+        let info_changed = it.info.apply(&update);
+        if info_changed {
+            self.events
+                .push(ClientEvent::SessionChanged { key: key.clone() });
+        }
+        // A turn of the agent's own ends with its result: Claude Code says what it cost then (the
+        // usage it says meanwhile has no cost).
+        if kind == "usage_update"
+            && update.contains_key("cost")
+            && it.turn.as_ref().is_some_and(|t| t.own)
+        {
+            self.end_own_turn(&key);
             return;
         }
+        if info_changed {
+            return;
+        }
+        if it.turn.is_none() && agent_work(&kind) {
+            // (A late word of a call of the last turn starts nothing.)
+            let call = string(&update, "toolCallId");
+            let earlier = kind == "tool_call_update"
+                && it
+                    .last
+                    .as_ref()
+                    .is_some_and(|l| l.tools.iter().any(|t| t.id == call));
+            if earlier || !self.start_own_turn(&key) {
+                return;
+            }
+        }
+        let Some(it) = self.sessions.get_mut(&key) else {
+            return;
+        };
         let Some(turn) = &mut it.turn else { return };
         if turn.cancelled || !turn.prompting {
             return; // (a session's history replayed by session/load, or a cancelled turn's last words)
         }
+        turn.heard = now;
         let state = &mut turn.state;
         let was = state.status.clone();
         let changed = state.apply(&update);

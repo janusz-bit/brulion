@@ -459,6 +459,67 @@ fn difference(rust: &str, cpp: &str) -> String {
     format!("{} rows vs {}", rr.len() - 1, cr.len() - 1)
 }
 
+/// `BlockListModel::replaceContent` emits `dataChanged(k, k)` for each changed-in-place
+/// frontmatter block by iterating a `QSet<int>`, whose order varies with Qt's per-process hash
+/// seed (`C1-1:*;C0-0:*` vs `C0-0:*;C1-1:*`). Sort contiguous runs of single-row all-role
+/// `dataChanged` events in the header's event field (field 19) before comparing.
+fn is_single_row_all_roles(ev: &str) -> bool {
+    let Some(range) = ev.strip_prefix('C').and_then(|t| t.strip_suffix(":*")) else {
+        return false;
+    };
+    let Some((a, b)) = range.split_once('-') else {
+        return false;
+    };
+    !a.is_empty() && a == b && a.bytes().all(|c| c.is_ascii_digit())
+}
+
+fn canonicalize_step(step: &str) -> String {
+    let (head, rest) = match step.split_once(R) {
+        Some((h, r)) => (h, Some(r)),
+        None => (step, None),
+    };
+    let fields: Vec<&str> = head.split(F).collect();
+    if fields.len() <= 19 || fields[19].is_empty() {
+        return step.to_owned();
+    }
+    let mut events: Vec<&str> = fields[19].split(';').collect();
+    let mut i = 0;
+    let mut changed = false;
+    while i < events.len() {
+        if is_single_row_all_roles(events[i]) {
+            let start = i;
+            while i < events.len() && is_single_row_all_roles(events[i]) {
+                i += 1;
+            }
+            if i - start > 1 {
+                events[start..i].sort_unstable();
+                changed = true;
+            }
+        } else {
+            i += 1;
+        }
+    }
+    if !changed {
+        return step.to_owned();
+    }
+    let joined_events = events.join(";");
+    let sep = F.to_string();
+    let new_head = fields
+        .iter()
+        .enumerate()
+        .map(
+            |(idx, &f)| {
+                if idx == 19 { joined_events.as_str() } else { f }
+            },
+        )
+        .collect::<Vec<_>>()
+        .join(&sep);
+    match rest {
+        Some(r) => format!("{new_head}{R}{r}"),
+        None => new_head,
+    }
+}
+
 #[test]
 fn edit_scripts_match_the_cpp() {
     let file = std::fs::File::open(concat!(
@@ -481,11 +542,13 @@ fn edit_scripts_match_the_cpp() {
         scripts += 1;
         steps += expected.len();
         for (k, (g, e)) in got.iter().zip(&expected).enumerate() {
-            if g != e {
+            let gc = canonicalize_step(g);
+            let ec = canonicalize_step(e);
+            if gc != ec {
                 failures.push(format!(
                     "script {scripts} step {k} (after {:?}):\n  {}\n  ops: {:?}",
                     if k == 0 { "load" } else { ops[k] },
-                    difference(g, e),
+                    difference(&gc, &ec),
                     &ops[..=k.min(ops.len() - 1)]
                 ));
                 break;

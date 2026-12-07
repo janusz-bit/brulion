@@ -110,6 +110,9 @@ pub enum Role {
     TagTint,
     TagTintMode,
     MarginTicks,
+    /// How many blocks a collapsed block hides (its descendants; 0 when it is not collapsed):
+    /// the muted "· 2" after its text.
+    HiddenCount,
 }
 
 impl Role {
@@ -160,6 +163,7 @@ impl Role {
             Role::TagTint => "tagTint",
             Role::TagTintMode => "tagTintMode",
             Role::MarginTicks => "marginTicks",
+            Role::HiddenCount => "hiddenCount",
         }
     }
 }
@@ -201,7 +205,7 @@ impl Roles {
     }
 }
 
-const ALL_ROLES: [Role; 44] = [
+const ALL_ROLES: [Role; 45] = [
     Role::Display,
     Role::Raw,
     Role::Body,
@@ -246,6 +250,7 @@ const ALL_ROLES: [Role; 44] = [
     Role::TagTint,
     Role::TagTintMode,
     Role::MarginTicks,
+    Role::HiddenCount,
 ];
 
 /// The roles structural state changes (`StructuralRoles`).
@@ -260,6 +265,7 @@ pub const STRUCTURAL_ROLES: Roles = Roles::of(&[
     Role::PrevKind,
     Role::SelectionEdge,
     Role::Shown,
+    Role::HiddenCount,
 ]);
 
 /// The roles an edit of a block's text in place can change (`TextRoles`).
@@ -419,6 +425,8 @@ pub struct RowData {
     pub lang: String,
     pub has_children: bool,
     pub collapsed: bool,
+    /// What a collapsed block hides: its descendants (0 when it is not collapsed).
+    pub hidden_count: usize,
     pub visible: bool,
     pub task_status: &'static str,
     pub task_dated: bool,
@@ -454,6 +462,8 @@ struct RowState {
     display_depth: usize,
     has_children: bool,
     collapsed: bool,
+    /// [`RowData::hidden_count`]
+    hidden_count: usize,
     visible: bool,
     editing: bool,
     selected: bool,
@@ -578,6 +588,7 @@ impl Default for RowState {
             display_depth: 0,
             has_children: false,
             collapsed: false,
+            hidden_count: 0,
             visible: true,
             editing: false,
             selected: false,
@@ -1446,6 +1457,13 @@ impl BlockListModel {
             }
             let has_children = self.doc.has_children(i);
             let collapsed = self.folding_enabled && has_children && self.collapsed.contains(&e.uid);
+            let hidden_count = if collapsed {
+                self.doc
+                    .subtree_range(i)
+                    .map_or(0, |r| r.count.saturating_sub(1))
+            } else {
+                0
+            };
             let editing = self.editing_uid != 0 && e.uid == self.editing_uid;
             let selected = self.selected_uids.contains(&e.uid);
             let mut visible = zoom_row.is_none() || (i >= zoom_first && i <= zoom_last);
@@ -1476,6 +1494,7 @@ impl BlockListModel {
             self.with_state(uid, |st| {
                 if has_children != st.has_children
                     || collapsed != st.collapsed
+                    || hidden_count != st.hidden_count
                     || visible != st.visible
                     || display_depth != st.display_depth
                     || editing != st.editing
@@ -1485,6 +1504,7 @@ impl BlockListModel {
                 {
                     st.has_children = has_children;
                     st.collapsed = collapsed;
+                    st.hidden_count = hidden_count;
                     st.visible = visible;
                     st.display_depth = display_depth;
                     st.editing = editing;
@@ -3387,6 +3407,7 @@ impl BlockListModel {
             lang: shape.lang.clone(),
             has_children,
             collapsed,
+            hidden_count: self.with_state(e.uid, |st| st.hidden_count),
             visible,
             task_status: task_status_name(shape.task),
             task_dated: shape.task.is_some() && blocktext::has_filing_date(&e.body),
