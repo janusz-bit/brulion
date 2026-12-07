@@ -219,12 +219,11 @@ fn modes_of_the_platform() {
     map.borrow_mut()
         .insert("reminders/sound/alarm/mode", "vibrate"); // copied from a phone
 
-    let desktop = Rc::new(RefCell::new(FakeNotifier {
-        modes: vec![SoundMode::Default, SoundMode::Custom, SoundMode::Silent],
-        picker: false,
-        themes: desktop_theme_sounds(),
-        ..FakeNotifier::new()
-    }));
+    let mut desktop_inner = FakeNotifier::new();
+    desktop_inner.modes = vec![SoundMode::Default, SoundMode::Custom, SoundMode::Silent];
+    desktop_inner.picker = false;
+    desktop_inner.themes = desktop_theme_sounds();
+    let desktop = Rc::new(RefCell::new(desktop_inner));
 
     let mut sounds = ReminderSounds::new();
     sounds.set_storage(Some(as_storage_rc(&map)));
@@ -276,18 +275,17 @@ fn modes_of_the_platform() {
 #[test]
 fn windows_sounds() {
     let map = Rc::new(RefCell::new(MemorySoundStorage::new()));
-    let windows = Rc::new(RefCell::new(FakeNotifier {
-        modes: vec![SoundMode::Default, SoundMode::Custom, SoundMode::Silent],
-        picker: false,
-        files: false,
-        themes: vec![
-            "Default".to_owned(),
-            "Mail".to_owned(),
-            "Looping.Alarm".to_owned(),
-            "Looping.Alarm3".to_owned(),
-        ],
-        ..FakeNotifier::new()
-    }));
+    let mut windows_inner = FakeNotifier::new();
+    windows_inner.modes = vec![SoundMode::Default, SoundMode::Custom, SoundMode::Silent];
+    windows_inner.picker = false;
+    windows_inner.files = false;
+    windows_inner.themes = vec![
+        "Default".to_owned(),
+        "Mail".to_owned(),
+        "Looping.Alarm".to_owned(),
+        "Looping.Alarm3".to_owned(),
+    ];
+    let windows = Rc::new(RefCell::new(windows_inner));
 
     let mut sounds = ReminderSounds::new();
     sounds.set_storage(Some(as_storage_rc(&map)));
@@ -394,10 +392,9 @@ fn previews_and_system_settings() {
 #[test]
 fn notifier_changes_are_followed() {
     let first = Rc::new(RefCell::new(FakeNotifier::new()));
-    let second = Rc::new(RefCell::new(FakeNotifier {
-        modes: vec![SoundMode::Default, SoundMode::Silent],
-        ..FakeNotifier::new()
-    }));
+    let mut second_inner = FakeNotifier::new();
+    second_inner.modes = vec![SoundMode::Default, SoundMode::Silent];
+    let second = Rc::new(RefCell::new(second_inner));
     let first_dyn = as_notifier_rc(&first);
     let second_dyn = as_notifier_rc(&second);
 
