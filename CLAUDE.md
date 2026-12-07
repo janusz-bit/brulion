@@ -1,55 +1,83 @@
 # Brulion — notes for contributors and coding agents
 
 Offline-first Markdown notes app (Obsidian-style files + Logseq-style block outliner and
-journals, calendar, reminders/alarms, calculations, Syncthing/Nextcloud sync) written in
-**C++20 + Qt 6.12 (Qt Quick/QML)** for NixOS/Linux, Android and the browser (WebAssembly).
+journals, calendar, reminders/alarms, calculations, Syncthing/Nextcloud sync) built with a
+**100% pure-Rust backend + Tauri v2 + React 19/TypeScript/Vite + WebAssembly** for
+NixOS/Linux, Windows, macOS, Android, and the browser.
+
 Read before changing code:
 
 * `docs/SYNTAX.md` — the Markdown dialect (single source of truth for parsing/rendering).
+* `docs/TAURI.md` — the Tauri v2 desktop and Android shell (`src-tauri/`), native commands, the
+  `brulion-android` Kotlin plugin, and the 65-method typed JSON-RPC & `ShellEvent` contract served
+  by `brulion-app-shell`.
+* `docs/WASM.md` — the standalone browser WebAssembly shell (`src-wasm/`, `brulion-wasm`),
+  `window.__BRULION_WASM__`, and IndexedDB snapshot persistence.
 * `docs/ARCHITECTURE.md` — layers, modules, platform strategy.
-* `docs/UI.md` — QML UI, block editor, navigation, components.
 * `DESIGN.md` (the design system "Nocny 2": tokens, type, layout, components and their states;
   normative for every value), `PRODUCT.md` (who Brulion is for, its principles) and
-  `docs/REDESIGN.md` (the redesign's screens and flows, behind Settings → Appearance → "New look"
-  until every view follows it, and its rollout through the Atrament streams).
+  `docs/REDESIGN.md` (screens and flows).
 * `docs/UX-BENCHMARK.md` — the task-based UX benchmark against Obsidian and T3 Code
   (`scripts/ux-bench/run-round.sh`), its rubric, each round's scores and Brulion's ranked gaps.
 * `docs/CODE.md` — Code mode (projects and AI agents' threads, as in T3 Code), with
   `docs/CODE-GIT.md` (git, checkpoints, the Changes panel), `docs/CODE-TERMINAL.md` (the terminal)
   and `docs/CODE-FILES.md` (the project's files: picker, viewer, search, @-mentions).
-* `docs/ATRAMENT.md` — Atrament, the own GPU-first UI framework replacing Qt Quick view by view
-  (`src/atrament/`, no Qt outside its `qt/` host): its decisions, architecture and roadmap.
-* `docs/RUST.md` — the move of Brulion to Rust (incrementally, the interface on **Tauri v2** at the
-  end, decided 2026-12-07): decisions R1–R13, Phase 0's (P1–P18), the phases and Progress. The Cargo workspace
-  is `rust/` (Brulion's crates; the superseded `atrament-rs` crates stay in their own workspace,
-  `rust/atrament`, P16); its C++ half `src/core/bridge`. Rules below ("Rust while the move runs").
+* `docs/RUST.md` — Rust architecture decisions (R1–R13, P1–P18) and the history of the completed
+  migration to Rust (all legacy C++/Qt/QML/CMake/`brulion-bridge` code has been removed).
 * `docs/SYNC-ENCRYPTION.md` — end-to-end encrypted sync: formats, keys, decisions.
-* `docs/EXTENSIONS.md` — Luau extensions (scripting): the `brulion` API, extension pages, the sandbox.
-  A change to `brulion` goes into its reference there and into the documentation notebook's "Extension
-  API" page in every language (en, pl, de); `tst_extensions_docs` runs every ```` ```luau ```` example of the
-  documentation and fails for a function no reference names.
-* `docs/NOTEBOOK-SETTINGS.md` — the notebook's settings in a note and the interface layout as text
-  (design, and what is built of it).
-* `src/core/types.h` — shared data model. Change only when strictly needed, keep compatible.
-* `TODO.md` — ideas and known gaps in two parts, Now (the move to Rust, nothing else) and Later, by
-  category with no order or "in progress" marks. Implement an item only when the user asks for it
-  (fully: tests, docs, i18n); once it is done in the repository, delete its entry.
+* `docs/EXTENSIONS.md` — Luau extensions (scripting): the `brulion` API, extension pages, the
+  sandbox. Any change to the `brulion` API goes into `docs/EXTENSIONS.md` and the documentation
+  notebook's "Extension API" page in every language (`docs/guide/{en,pl,de}/`).
+* `docs/NOTEBOOK-SETTINGS.md` — the notebook's settings in a note and the interface layout as text.
+* `docs/RELEASE_TAURI.md` — unified Tauri v2 desktop, Android, browser WASM, and `brulion-cli`
+  release packaging, cross-manifest version syncing (`scripts/sync-versions.py`), and signing.
+* `TODO.md` — ideas and known gaps. Implement an item only when the user asks for it (fully:
+  tests, docs, i18n); once it is done in the repository, delete its entry.
 * `docs/DECISIONS.md` — directions the user has already settled (dropped, paused, chosen). Read it
   before proposing a rewrite, a framework, model training, a distribution channel or any other
   direction; reopen one only when the user does.
-* Branch `archive/web-v1` holds the previous TypeScript/Tauri implementation (well-tested
-  logic for dates, markdown, calc, sync, storage, platform + an Android Kotlin plugin). Use it
-  as a reference and port test cases from it: `git show archive/web-v1:src/core/dates/natural.ts`,
-  `git ls-tree -r --name-only archive/web-v1 src/core`.
+* Branch `archive/web-v1` holds an earlier TypeScript/Tauri v2 prototype kept as a historical
+  reference.
+
+## Repository layout
+
+* `rust/` — main pure-Rust Cargo workspace (`rust/Cargo.toml`, edition 2024):
+  * `rust/crates/brulion-*` — UI-free core crates (Markdown, dates, calc, vault, index, search,
+    sync, reminders, encryption, drawing, canvas, Luau extensions, import/export, publishing,
+    Web Clipper, MCP/ACP), application-layer crates (`brulion-app-*`), `brulion-app-shell` (the
+    shared 65-method typed JSON-RPC & `ShellEvent` engine), and `brulion-cli` (standalone CLI
+    binary `brulion-cli-rs`, installed as `brulion-cli` in Nix and releases).
+  * `rust/crates/atrament-*` — superseded GPU UI crates kept in their separate `rust/atrament`
+    workspace as a record (`docs/DECISIONS.md`).
+* `src-tauri/` — Tauri v2 desktop (Linux, Windows, macOS) and Android shell (own Cargo workspace
+  with `plugins/brulion-android` Kotlin plugin), wiring `brulion-app-shell` to `StdFs`, system
+  clock, recursive filesystem watcher, asset-protocol scoping, system tray, and Android native
+  reminders/alarms.
+* `src-wasm/` — standalone `brulion-wasm` WebAssembly shell (own Cargo workspace), exposing
+  `brulion-app-shell` over `MemFs` and `BrowserClock` via `wasm-bindgen`.
+* `web/` — thin React 19 + TypeScript + Vite frontend implementing Nocny 2 (`web/src/components`,
+  `views`, `shell`, `rpc`, `store`, `styles`, `i18n/{en,pl,de}.ts`), shared across Tauri desktop,
+  Android WebView, and the browser WASM bundle.
+* `nix/` & `flake.nix` — Nix packages (`.#brulion` / `.#brulion-tauri` via `nix/tauri.nix`,
+  `.#brulion-cli` via `nix/cli-rs.nix`, `.#brulion-android-sign`), NixOS module (`nix/module.nix`:
+  `programs.brulion`, `services.brulion-web`, `services.brulion-mcp`, `services.brulion-acp`),
+  and Nix checks (`nix/tests/{fake-web-build,module-eval,web-vm}.nix`).
+* `scripts/` — build, packaging, and check helpers (`wasm-web-pack.sh`, `tauri-android-build.sh`,
+  `web-test.sh`, `rust-setup.sh`, `rust-bridge-check.py`, `sync-versions.py`,
+  `update-nix-npm-hash.sh`, `release.sh`, `clipper-pack.sh`, `fdroid-repo.sh`).
+* `tests/web/` — Playwright E2E suites: `wasm-app.e2e.mjs` (Rust WASM web app, Desktop + Mobile
+  in headless Chromium), `clipper.e2e.mjs` (Web Clipper + `brulion-cli`), and `publish.e2e.mjs`
+  (password-protected published pages).
+* `docs/guide/{en,pl,de}/` — in-app documentation notebook in English, Polish, and German.
+* `clipper/` — Web Clipper browser extension (Chromium & Firefox).
 
 ## Working with the user
 
 * **Talk to the user in Polish** — replies, questions, summaries, PR comments addressed to them.
   The repository itself stays English (Conventions). Answer questions directly; no tutoring.
 * **Done means merged.** Finish a task on its own branch: commit, open a PR, merge it into `main`
-  once the build and the tests of the touched area pass locally, delete the branch. Leave no PR
-  open unless the user asked to see it first. A release only when the user asks for one; it is
-  made from a locally built and fully tested `main` (docs/RELEASE.md) and does not wait for CI.
+  once the checks of the touched area pass, delete the branch. Leave no PR open unless the user
+  asked to see it first. A release only when the user asks for one (`docs/RELEASE_TAURI.md`).
 * **A choice of look is the user's.** A UI change comes with screenshots of the desktop and the
   phone width, before and after, in the PR. When there is more than one reasonable look, show 2–3
   variants as images first, labelled A/B/C, and build the one picked.
@@ -62,125 +90,101 @@ Read before changing code:
   open questions), so "kontynuuj" works after a compaction or from another environment.
 * **Report without being asked.** In a long task, after each finished step: two lines — what is
   done, what comes next.
-* **Clean up after a merge.** Delete the worktree's build directories (`build*`, `rust/target`):
-  ccache keeps the compiled objects. Worktrees each keeping their own builds once filled 1.1 TB.
+* **Clean up after a merge.** Delete worktree build directories (`rust/target`, `src-tauri/target`,
+  `src-wasm/target`, `web/dist`, `dist-*`): separate worktree target directories quickly fill disk.
 
-## Commands
+## Commands & verification
 
-* **Preferred: build and test on the x86_64 laptop** (16 cores) — `scripts/remote-build.sh -n
-  <your-unique-name> -t '<ctest regex>' [targets…]` rsyncs the working tree (incl. untracked
-  files) to `laptop:~/work/brulion-<name>/src`, builds incrementally in `…/build` inside the
-  flake dev shell and runs ctest there; `--run '<cmd>'` runs a command in the dev shell
-  (`$BRULION_BUILD_DIR` = build dir), `--pull <dir>` copies a directory (e.g.
-  `tests/screenshots`) back. Use a distinct `-n` per agent/task so builds never interfere. If another agent's
-  unfinished directory breaks CMake configure, leave it out with `-x <dir>` (repeatable)
-  instead of copying the script.
-* Fallback when the laptop is off (`ssh -o BatchMode=yes laptop true` fails), inside
-  `nix develop` on this Pi:
-* `scripts/dev-build.sh` — configure + build `./build` (Ninja, ccache, Debug, -Werror).
-  `scripts/dev-build.sh -t tst_dates` builds and runs tests matching a regex.
-  `BUILD_DIR=build-foo scripts/dev-build.sh` uses another build dir.
-  The script holds a machine-wide lock while it configures and compiles (not while the tests
-  run): only one compilation at a time on this machine. `JOBS` defaults to one per core but at
-  most one per 1.5 GB of memory (2 on the Pi), `TEST_JOBS` (tests at once) to `JOBS`.
-  ccache is shared by every checkout under the home folder (git worktrees: `cmake/BrulionCcache.cmake`),
-  so keep the build directory's name (`build`, `build-clang`) the same in each.
-* Run the app from the build dir: `./build/src/app/brulion` (`QT_QPA_PLATFORM=offscreen` for
-  headless smoke runs; screenshots via the app's `--screenshot` option once it exists). Runs of
-  your own use `--profile <name>` (or fresh XDG dirs), so their notebooks never land among the
-  user's recent notebooks (`brulion-cli --profile <name> app …` reaches them; docs/CLI.md "Profiles").
-* `nix build .#brulion` — the Nix package (no tests: `doCheck = false`, so installing never runs them).
-* `nix flake check -L` — also runs the whole ctest suite in the Nix sandbox (`checks.<system>.tests`);
-  on the laptop only, never on this Pi (`flock <lock> laptop-run …`).
+* **Dev shell**: `nix develop` provides the pinned Rust toolchain (Linux, Android, Windows, and
+  `wasm32-unknown-unknown` targets), `cargo-deny`, `nodejs_22`, `nixfmt`, `pkg-config`, and Linux
+  Tauri/WebKitGTK libraries. Outside Nix, `scripts/rust-setup.sh [targets…]` installs the pinned
+  Rust toolchain via `rustup`.
+* **Rust workspace (`rust/`)**:
+  * `cargo metadata --format-version 1 --locked > /dev/null` (check `rust/Cargo.lock`; drop
+    `--locked` to update it without compiling)
+  * `cargo fmt --all --check`
+  * `cargo clippy --workspace --all-targets -- -D warnings`
+  * `cargo test --workspace`
+  * `cargo deny check licenses bans sources`
+  * `python3 scripts/rust-bridge-check.py .` (verifies `#![forbid(unsafe_code)]` and
+    `[lints] workspace = true` on all `rust/crates/brulion-*` crates)
+* **Web frontend (`web/`)**:
+  * `npm --prefix web ci`
+  * `npm --prefix web run check` (`tsc --noEmit` + `oxlint --deny-warnings src` + `vitest run`)
+  * `npm --prefix web run build` (production Vite bundle into `web/dist/`)
+  * `npm --prefix web run dev` (local Vite dev server on port 1420)
+  * Whenever `web/package-lock.json` changes, refresh `nix/tauri-npm-deps.nix` with
+    `scripts/update-nix-npm-hash.sh`.
+* **Tauri v2 desktop & Android (`src-tauri/`)**:
+  * `(cd src-tauri && cargo fmt --all --check && cargo clippy --locked --all-targets -- -D warnings && cargo test --locked --workspace)`
+  * Linux desktop binary: `npm --prefix web run build` then
+    `(cd src-tauri && cargo build --locked --bin brulion --features tauri/custom-protocol)` (or
+    `npm --prefix web run tauri -- dev` / `build`).
+  * Android APK / AAB: `scripts/tauri-android-build.sh` (see `docs/RELEASE_TAURI.md`).
+* **Browser WebAssembly (`src-wasm/`) & Playwright E2E (`tests/web/`)**:
+  * `(cd src-wasm && cargo fmt --all --check && cargo clippy --locked --all-targets -- -D warnings && cargo test --locked)`
+  * `(cd src-wasm && cargo clippy --locked --target wasm32-unknown-unknown --lib -- -D warnings && cargo build --locked --target wasm32-unknown-unknown --lib)`
+  * Full static site & zip archive: `scripts/wasm-web-pack.sh` → `dist-wasm-web/site/` and
+    `dist-wasm-web/brulion-web-wasm-<version>.zip`.
+  * Headless Chromium E2E (Desktop + Mobile): `scripts/web-test.sh` (add `--install` on first run;
+    `--clipper` and `--publish` test the Web Clipper and encrypted publishing against `brulion-cli`).
+* **Nix (`flake.nix`, `nix/`)**:
+  * Format check: `nix fmt` / `find . -name '*.nix' -print0 | xargs -0 nixfmt --check`
+  * Flake evaluation: `nix flake check -L --no-build`
+  * Packages: `nix build .#brulion` (Tauri v2 desktop app), `nix build .#brulion-cli` (CLI)
+  * Module check: `nix build -L .#checks.x86_64-linux.nixos-module`
+  * NixOS VM test (x86_64 KVM): `nix build -L .#checks.x86_64-linux.web-vm`
 
-## Resource limits on the dev machine (important)
+## Resource limits on constrained dev machines (important)
 
-The dev machine is a Raspberry Pi 4 (aarch64, 3.7 GB RAM) that crashed once from memory
-exhaustion. Always build through `scripts/dev-build.sh` (`-j2` there by default, locked); never start
-parallel compiles or several GUI processes. Heavy builds (Android, WebAssembly, full release
-builds) run on the x86_64 laptop via `flock <lock> laptop-run …` or in GitHub Actions.
+The Raspberry Pi 4 dev machine (aarch64, 3.7 GB RAM) has crashed from memory exhaustion before.
+**Never run heavy local Rust, Tauri, WASM, Android, or Nix builds on a constrained host.** Stick to
+lightweight non-compiling checks locally (`nixfmt --check`, `cargo fmt`, `cargo metadata`,
+`bash -n`, `node --check`, `npm --prefix web run typecheck`, `oxlint`) and let GitHub Actions (or
+a full x86_64 workstation) run compilations and test suites.
 
-## Rust while the move runs
+## CI workflows (`.github/workflows/`)
 
-From docs/RUST.md ("Rules while the move runs"):
-
-* **No further transitional C++/Qt facades** (2026-12-07 decision): with Tauri v2 as the target UI,
-  existing facades in `main` remain as-is, and new migration work lands directly as pure Rust crates
-  (`core`, `brulion-cli`, `brulion-app-*`) without adding more `brulion-bridge` / C++ facade glue.
-* A module marked as moved (docs/RUST.md, Progress) is changed in `rust/crates/brulion-<module>` only;
-  its C++ files hold the facade and nothing else (R4).
-* New core code goes into Rust when everything it depends on has moved; otherwise into C++ as
-  before.
-* A Rust change comes with its tests, clean `cargo clippy` and `cargo fmt`, and its docs.
-* The project's rules apply to Rust as they do to C++: English identifiers and comments, Polish
-  test text with diacritics, reminders in local wall-clock time, content edits as pure functions
-  that keep line endings and untouched bytes, no evaluation of note content by a script engine.
-* Text is UTF-8 in Rust and positions are byte offsets; UTF-16 positions are converted only in
-  facades (`bridge/text.h`, R5). Bridge functions return status values, never `Result` or a panic
-  (R10); `#![forbid(unsafe_code)]` in every core crate, `unsafe` only in `brulion-bridge`, the
-  platform crates and Atrament's GPU and platform layers, each block with `// SAFETY:` (R11).
-  Interface texts in Rust go through `tr!` (crate `brulion-tr`); run `scripts/rust-tr.py` after
-  adding one (R12). Shared dependency versions go into `rust/Cargo.toml`'s
-  `[workspace.dependencies]` (atrament-rs's into `rust/atrament/Cargo.toml`'s); a new crate's
-  license must pass `rust/deny.toml` (R13).
-* Commands: CMake builds the Rust half through Cargo by itself (`cmake/BrulionRust.cmake`); ctest's
-  `rust_*` entries run every crate's tests, clippy, rustfmt and cargo-deny
-  (`scripts/dev-build.sh -t rust_`), or in `rust/` inside `nix develop`: `cargo test`, `cargo clippy
-  --workspace --all-targets -- -D warnings`, `cargo fmt --all`, `cargo deny check licenses bans
-  sources`. atrament-rs: the same commands in `rust/atrament` (ctest leaves it out; CI's
-  `atrament-rs` job and its crates' `check-*.sh` scripts run it). Outside Nix,
-  `scripts/rust-setup.sh [targets…]` installs the pinned Rust with rustup.
-* Every pushed branch that touches `rust/` runs `.github/workflows/rust.yml` (Cargo.lock, rustfmt,
-  clippy, the crates' tests, cargo-deny; no C++): the check for Rust written where nothing compiles,
-  such as the Pi. There, `nix shell --inputs-from . nixpkgs#cargo nixpkgs#rustfmt -c …` gives
-  `cargo fmt --all` and `cargo metadata --format-version 1 > /dev/null` (updates `rust/Cargo.lock`
-  for a new crate or dependency) without compiling anything.
-* Every pushed branch that changes the core's, the CLI's or ipc's C++ (or the bridge) runs
-  `.github/workflows/core.yml`: configured as ci.yml's Linux job, it builds and runs only tests/core,
-  tests/ipc, tests/cli and `brulion-cli`, with ci.yml's compiler cache — the C++ check for facades over Rust written on the
-  Pi (`gh workflow run core.yml --ref <branch> -f tests='<regex>'` for chosen tests).
-* The Rust tests replay the C++ oracles' answers (`rust/crates/*/tests/*.txt.gz`, docs/RUST.md R6); when
-  the C++ changed them, record them again on GitHub: push a branch `oracle/<name>` with
-  `.github/oracle-request.txt` (`<crate> <generator.py> <count> <output path> [seed]` per line;
-  `.github/workflows/oracle.yml`), then `gh run download <run> -n oracle-<name> -D <dir>` and commit the
-  files on the branch that needs them.
+* `rust.yml` — `rust/` workspace (`Cargo.lock`, `rustfmt`, `clippy -D warnings`, `cargo test`,
+  `cargo-deny`, `scripts/rust-bridge-check.py`).
+* `web.yml` — `web/` frontend (`typecheck`, `oxlint`, `vitest`, Vite `build`).
+* `tauri.yml` — `src-tauri/` + `web/dist` (Linux `brulion` binary, workspace tests, Android
+  `aarch64-linux-android` `libbrulion_lib.so` & Clippy).
+* `wasm-shell.yml` — `src-wasm/` (native Clippy & tests, `wasm32-unknown-unknown` Clippy & cdylib).
+* `wasm-pages.yml` — `scripts/wasm-web-pack.sh`, Node 22 WASM runtime smoke test, and GitHub Pages
+  deployment.
+* `web-e2e.yml` — headless Chromium Playwright E2E suite (Desktop + Mobile) against the built
+  Rust+WASM bundle.
+* `nix-rust.yml` — `nixfmt`, `nix flake check --no-build`, `.#brulion-cli`, `.#brulion`, and
+  `.#checks.x86_64-linux.nixos-module`.
+* `tauri-desktop.yml`, `tauri-android.yml`, `tauri-release.yml`, `fdroid.yml` — multi-platform
+  desktop packages (Linux `.AppImage`/`.deb`/`.rpm`, Windows NSIS/MSI/ZIP, macOS `.dmg`), Android
+  APK/AAB, F-Droid repo, and unified release publishing.
 
 ## Conventions
 
-* C++20, Qt types (`QString`, `QList`, `QHash`, `QDate`…), `namespace brulion` (sub-namespaces
-  allowed). `#pragma once`. `QT_NO_KEYWORDS` is set: use `Q_SIGNALS`, `Q_SLOTS`, `Q_EMIT`.
-  `QT_NO_CAST_FROM_ASCII`: use `QStringLiteral`/`u"..."_s`/`QLatin1String`.
-* `src/core` is GUI-free (QtCore + QtNetwork; QtGui only in `brulion_core_io_paper` — io's paper
-  documents: PDF, printing, DOCX, through `QTextDocument` and `QPdfWriter`; `brulion_core_io`
-  itself links QtCore and QtNetwork, its configure checks it — and in the model runner over
-  llama.cpp — `brulion_ai_llama`, a library outside `brulion_core`, only in builds with
-  `BRULION_LOCAL_AI` — for `QImage`). No platform `#ifdef`s in core — platform code lives in
-  `src/platform`.
-* One directory per core module (`src/core/<module>/`) with its own `CMakeLists.txt` calling
-  `brulion_add_core_module(<module> SOURCES … DEPS <modules it uses> [QT Network|Gui])` →
-  static library `brulion_core_<module>`; picked up automatically. Include headers relative to
-  `src/core` (`#include "dates/dates.h"`). Tests: `tests/core/<module>/CMakeLists.txt` with
-  `brulion_add_test(tst_<name> SOURCES … LIBS brulion_core_<module>)`. Build only what you
-  test: `scripts/dev-build.sh -t tst_dates tst_dates` (target names after the options).
-  Never edit another module's files or CMake.
-* Tests: QtTest (`QTEST_GUILESS_MAIN` for core), data-driven (`_data()` functions) where
-  sensible, Polish text with diacritics (ąćęłńóśźż), edge cases, malformed input.
-* Dates: reminders are local wall-clock time (`DateSpec`); never convert through UTC.
-* Content edits are pure functions (content in → content out) or `BlockDocument` operations;
-  line endings and untouched text are preserved byte-for-byte.
-* Security: notes come from anywhere (imports, sync). Rendered rich text is generated by our
-  `InlineRenderer` with escaping — never pass raw note HTML to QML `Text`. The calculator is
-  our own parser (no script engine evaluation of note content).
-* UI strings: `qsTr()`/`tr()` with English source text; Polish translation in `i18n/`.
-* QML is compiled to C++ in full (qmlcachegen): typed functions and properties, no closures,
-  no JavaScript String/Array methods (`Js` singleton instead) — rules in `docs/UI.md` "Compiled
-  QML". `-Werror` builds and ctest `tst_qml_compiled` fail on anything left to the interpreter.
-* English is the project's main language: code, comments, identifiers, docs (`docs/`, `TODO.md`),
-  release notes, store/F-Droid texts and the default UI. Polish is the second language where users
-  see it: the UI translation (`i18n/`), README's Polish section, the Polish part of
-  `.github/release-notes.md` ("Nowości w …"), `fastlane/metadata/android/pl/`, and the in-app
-  notebooks (`src/app/shell/guide/pl/` next to `guide/en/`, the Polish sample in `demovault.cpp`) —
-  change both languages together. German is the third UI language (`i18n/brulion_de.ts`,
-  `guide/de/`, the German sample; the list of languages is `src/core/dates/languages.h`): a new UI
-  text or guide change goes into it too (`i18n/README.md`). Polish stays as data: parser
-  keywords, examples, test text.
+* **Rust**: Edition 2024, clean `cargo clippy -- -D warnings` and `cargo fmt`. Every core/app crate
+  under `rust/crates/brulion-*` enforces `#![forbid(unsafe_code)]` and `[lints] workspace = true`
+  (verified by `scripts/rust-bridge-check.py`, R11). Shared dependency versions live in
+  `rust/Cargo.toml`'s `[workspace.dependencies]`, and new crate licenses must pass `rust/deny.toml`
+  (R13). Text is UTF-8 and positions are byte offsets.
+* **Web / React / TypeScript (`web/`)**: Keep `web/` a thin UI layer following `DESIGN.md`
+  ("Nocny 2" tokens `--brulion-*`). Put domain/vault/parser/sync logic in Rust (`rust/crates/`) and
+  expose it via `brulion-app-shell` and `web/src/rpc/protocol.ts`. Keep `npm --prefix web run check`
+  warning-free.
+* **Tests**: Unit and integration tests in Rust (`cargo test`), React/RPC tests in `web/` (Vitest),
+  and Playwright E2E in `tests/web/`. Include Polish text with diacritics (`ąćęłńóśźż`), edge
+  cases, and malformed input.
+* **Dates**: Reminders are local wall-clock time (`jiff::civil` / `DateSpec`); never convert
+  reminders through UTC.
+* **Content edits**: Pure functions (content in → content out) preserving line endings and
+  untouched bytes byte-for-byte.
+* **Security**: Notes come from untrusted sources (imports, sync). Escape rendered note content —
+  never inject raw unsanitized note HTML. Calculations and Dataview queries use our own parsers (no
+  script engine `eval` on note content).
+* **Languages & i18n**: English is the project's main language: code, comments, identifiers, docs
+  (`docs/`, `TODO.md`), release notes, store/F-Droid texts, and the default UI. Polish is the second
+  user-facing language and German is the third: keep `web/src/i18n/{en,pl,de}.ts`, Rust `tr!`
+  strings (`brulion-tr`), `docs/guide/{en,pl,de}/`, `README.md` (English + Polish),
+  `.github/release-notes.md`, and `fastlane/metadata/android/` in sync when adding user-visible
+  text. Polish stays as data: parser keywords, examples, and test text.

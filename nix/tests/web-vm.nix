@@ -84,7 +84,7 @@ pkgs.testers.runNixOSTest {
             if ":" in line
         }, out.splitlines()[0]
 
-    with subtest("index.html and sw.js: revalidated, by ETag (store path hash), not by mtime"):
+    with subtest("index.html and wasm/brulion_wasm.js: revalidated, by ETag (store path hash), not by mtime"):
         h, status = headers(base)
         assert " 200" in status, status
         assert h["content-type"] == "text/html; charset=utf-8", h
@@ -94,7 +94,7 @@ pkgs.testers.runNixOSTest {
         etag = h["etag"]
         _, status = headers(f"-H 'If-None-Match: {etag}' {base}")
         assert " 304" in status, status
-        h, status = headers(f"-H 'If-Modified-Since: Thu, 01 Jan 1970 00:00:01 GMT' {base}sw.js")
+        h, status = headers(f"-H 'If-Modified-Since: Thu, 01 Jan 1970 00:00:01 GMT' {base}wasm/brulion_wasm.js")
         assert " 200" in status, status
         assert h["content-type"].startswith("text/javascript"), h
         assert h["cache-control"] == "no-cache", h
@@ -104,35 +104,43 @@ pkgs.testers.runNixOSTest {
         assert " 301" in status, status
         assert h["location"].endswith("/notatki/"), h
 
-    with subtest("brulion.wasm: application/wasm, precompressed, versioned URLs cached for good"):
-        h, status = headers(f"{base}brulion.wasm?v=abc123")
+    with subtest("wasm/brulion_wasm_bg.wasm: application/wasm, precompressed, versioned URLs cached for good"):
+        h, status = headers(f"{base}wasm/brulion_wasm_bg.wasm?v=abc123")
         assert h["content-type"] == "application/wasm", h
         assert h["cache-control"] == "public, max-age=31536000, immutable", h
         assert "content-encoding" not in h, h
-        h, _ = headers(f"-H 'Accept-Encoding: gzip' {base}brulion.wasm?v=abc123")
+        h, _ = headers(f"-H 'Accept-Encoding: gzip' {base}wasm/brulion_wasm_bg.wasm?v=abc123")
         assert h["content-encoding"] == "gzip", h
         assert h["vary"] == "Accept-Encoding", h
         assert int(h["content-length"]) < 1000000 // 3, h
-        h, _ = headers(f"-H 'Accept-Encoding: gzip, deflate, br' {base}brulion.wasm?v=abc123")
+        h, _ = headers(f"-H 'Accept-Encoding: gzip, deflate, br' {base}wasm/brulion_wasm_bg.wasm?v=abc123")
         assert h["content-encoding"] == "br", h
         assert h["content-type"] == "application/wasm", h
         server.succeed(
-            f"curl -sSf -H 'Accept-Encoding: gzip' '{base}brulion.wasm?v=abc123' | gunzip"
-            " | cmp - /etc/brulion-web-check/brulion.wasm"
+            f"curl -sSf -H 'Accept-Encoding: gzip' '{base}wasm/brulion_wasm_bg.wasm?v=abc123' | gunzip"
+            " | cmp - /etc/brulion-web-check/wasm/brulion_wasm_bg.wasm"
         )
         server.succeed(
-            f"curl -sSf -H 'Accept-Encoding: br' '{base}brulion.wasm?v=abc123' | brotli -d"
-            " | cmp - /etc/brulion-web-check/brulion.wasm"
+            f"curl -sSf -H 'Accept-Encoding: br' '{base}wasm/brulion_wasm_bg.wasm?v=abc123' | brotli -d"
+            " | cmp - /etc/brulion-web-check/wasm/brulion_wasm_bg.wasm"
         )
-        h, _ = headers(f"{base}brulion.wasm")
+        h, _ = headers(f"{base}wasm/brulion_wasm_bg.wasm")
         assert h["cache-control"] == "no-cache", h
 
-    with subtest("other files"):
-        h, _ = headers(f"{base}qtloader.js?v=abc123")
+    with subtest("Vite hashed assets and other files"):
+        h, status = headers(f"{base}assets/index-abc123.js")
+        assert " 200" in status, status
+        assert h["content-type"].startswith("text/javascript"), h
+        assert h["cache-control"] == "public, max-age=31536000, immutable", h
+        assert h["x-content-type-options"] == "nosniff", h
+        h, status = headers(f"{base}assets/index-abc123.css")
+        assert " 200" in status, status
+        assert h["content-type"].startswith("text/css"), h
+        assert h["cache-control"] == "public, max-age=31536000, immutable", h
+        h, status = headers(f"{base}wasm/brulion_wasm.js?v=abc123")
+        assert " 200" in status, status
         assert h["content-type"].startswith("text/javascript"), h
         assert "immutable" in h["cache-control"], h
-        h, _ = headers(f"{base}manifest.webmanifest")
-        assert h["content-type"].startswith("application/manifest+json"), h
         h, _ = headers(f"{base}icons/logo.svg")
         assert h["content-type"].startswith("image/svg+xml"), h
         _, status = headers(f"{base}missing.js")

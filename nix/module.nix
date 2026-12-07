@@ -172,10 +172,10 @@ let
   # `^~`: regular expression locations of the same host (e.g. Nextcloud's for *.js, *.wasm,
   # *.php) must not take over these paths.
   #
-  # Caching: the app files are requested as `<file>?v=<content hash>` (scripts/wasm-build.sh),
-  # so such a URL never changes and may be cached for good; everything else (index.html, sw.js,
-  # the manifest, icons) is revalidated on every use ($brulion_web_cache_control, see
-  # commonHttpConfig below). Revalidation works for files in the Nix store too, although they
+  # Caching: Vite's content-hashed assets under `assets/` (and any URL with `?v=<hash>`) never
+  # change and may be cached immutably; everything else (`index.html`, `wasm/brulion_wasm.js`,
+  # `wasm/brulion_wasm_bg.wasm`, icons) is revalidated on every use ($brulion_web_cache_control,
+  # see commonHttpConfig below). Revalidation works for files in the Nix store too, although they
   # all have the same mtime: nixpkgs' nginx derives their ETag from the store path hash.
   webLocations = {
     "^~ ${basePath}" = {
@@ -183,6 +183,12 @@ let
       index = "index.html";
       extraConfig = commonConfig + ''
         add_header Cache-Control $brulion_web_cache_control always;
+      '';
+    };
+    "^~ ${basePath}assets/" = {
+      alias = "${webRoot}/assets/";
+      extraConfig = commonConfig + ''
+        add_header Cache-Control "public, max-age=31536000, immutable" always;
       '';
     };
   }
@@ -497,27 +503,26 @@ in
   };
 
   options.services.brulion-web = {
-    enable = mkEnableOption "the Brulion browser version (Qt for WebAssembly, offline PWA), served by nginx";
+    enable = mkEnableOption "the Brulion browser version (Rust WebAssembly + React/Vite), served by nginx";
 
     package = mkOption {
       type = types.nullOr types.path;
       default = null;
       example = literalExpression ''
         pkgs.fetchzip {
-          url = "https://github.com/janusz-bit/brulion/releases/download/v0.1.0/brulion-web-0.1.0.zip";
+          url = "https://github.com/janusz-bit/brulion/releases/download/v0.39.1/brulion-web-wasm-0.39.1.zip";
           hash = "sha256-…";
           stripRoot = false;
         }
       '';
       description = ''
-        The static browser build: a directory with `index.html`, `brulion.wasm`, `brulion.js`,
-        `qtloader.js`, `sw.js`… — `dist-wasm/` made by `scripts/wasm-build.sh`, or the
-        unpacked `brulion-web-<version>.zip` of a GitHub release (nixpkgs has no Qt for
-        WebAssembly, so Nix cannot build it). A store path (a derivation or a path literal
-        such as `./dist-wasm`) is copied with precompressed files
-        ({option}`services.brulion-web.precompress`); an absolute path outside the store as a
-        string (e.g. `"/srv/brulion-web"`) is served as it is and may be replaced at any time
-        (nginx must be able to read it). Takes precedence over
+        The static browser build: a directory with `index.html`, `wasm/brulion_wasm.js`,
+        `wasm/brulion_wasm_bg.wasm`, `assets/`… — `dist-wasm-web/site/` made by
+        `scripts/wasm-web-pack.sh`, or the unpacked `brulion-web-wasm-<version>.zip` of a GitHub
+        release. A store path (a derivation or a path literal such as `./dist-wasm-web/site`) is
+        copied with precompressed files ({option}`services.brulion-web.precompress`); an absolute
+        path outside the store as a string (e.g. `"/srv/brulion-web"`) is served as it is and may
+        be replaced at any time (nginx must be able to read it). Takes precedence over
         {option}`services.brulion-web.release`.
       '';
     };
@@ -528,13 +533,13 @@ in
           options = {
             version = mkOption {
               type = types.strMatching "[0-9]+\\.[0-9]+\\.[0-9]+";
-              example = "0.1.0";
-              description = "Version of the GitHub release (`brulion-web-<version>.zip`).";
+              example = "0.39.1";
+              description = "Version of the GitHub release (`brulion-web-wasm-<version>.zip`).";
             };
             tag = mkOption {
               type = types.nullOr types.str;
               default = null;
-              example = "v0.2.0-rc.1";
+              example = "v0.39.1-rc.1";
               description = "Release tag, if not `v<version>` (pre-releases).";
             };
             hash = mkOption {
@@ -551,7 +556,7 @@ in
       );
       default = null;
       example = {
-        version = "0.1.0";
+        version = "0.39.1";
         hash = "sha256-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=";
       };
       description = ''
@@ -581,8 +586,9 @@ in
       default = "/";
       example = "/notatki/";
       description = ''
-        URL path under which Brulion is served; starts and ends with `/`. The build uses
-        relative URLs only, so any path works without rebuilding it.
+        URL path under which Brulion is served; starts and ends with `/`. For a non-root path,
+        build the bundle with `BRULION_BASE="./"` (relative URLs) or `BRULION_BASE="<basePath>"`
+        in `scripts/wasm-web-pack.sh`.
       '';
     };
 
@@ -614,9 +620,9 @@ in
       description = ''
         Store gzip (and with {option}`services.brulion-web.brotli` brotli) compressed copies of
         the text and WebAssembly files next to them at build time, served by nginx's
-        `gzip_static`/`brotli_static` (`brulion.wasm` shrinks about 3x, compressing once at
-        the highest level instead of on every request). Only for packages in the Nix store;
-        otherwise nginx compresses on the fly (gzip).
+        `gzip_static`/`brotli_static` (`wasm/brulion_wasm_bg.wasm` shrinks about 3x, compressing
+        once at the highest level instead of on every request). Only for packages in the Nix
+        store; otherwise nginx compresses on the fly (gzip).
       '';
     };
 
@@ -624,7 +630,7 @@ in
       type = types.bool;
       default = true;
       description = ''
-        Also serve brotli (about 30 % smaller than gzip for `brulion.wasm`). Adds
+        Also serve brotli (about 30 % smaller than gzip for `wasm/brulion_wasm_bg.wasm`). Adds
         `pkgs.nginxModules.brotli` to {option}`services.nginx.additionalModules`, as
         {option}`services.nginx.recommendedBrotliSettings` does (the default nginx with that
         module is in the NixOS binary cache).
@@ -634,11 +640,11 @@ in
     contentSecurityPolicy = mkOption {
       type = types.nullOr types.str;
       default = null;
-      example = "default-src 'self'; script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval'; connect-src 'self' https:; img-src 'self' data: blob: https:; style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'self'; frame-ancestors 'self'";
+      example = "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; connect-src 'self' https:; img-src 'self' data: blob: https:; style-src 'self' 'unsafe-inline'; font-src 'self' data:; object-src 'none'; base-uri 'self'; frame-ancestors 'self'";
       description = ''
         `Content-Security-Policy` header for the app, or `null` for none. Test a policy in the
-        browser's console before using it: the HTML shell has an inline script and
-        Emscripten's glue code may need `'unsafe-eval'`.
+        browser's console before using it: `wasm/brulion_wasm_bg.wasm` needs
+        `'wasm-unsafe-eval'` in `script-src`.
       '';
     };
 
@@ -1095,7 +1101,7 @@ in
           assertion = webPackage != null;
           message = ''
             services.brulion-web: set `package` (a directory with the browser build, e.g. from
-            scripts/wasm-build.sh) or `release.version` (+ `release.hash`) of a GitHub release.
+            scripts/wasm-web-pack.sh) or `release.version` (+ `release.hash`) of a GitHub release.
           '';
         }
       ];

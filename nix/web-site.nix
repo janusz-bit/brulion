@@ -1,6 +1,6 @@
 # The browser build prepared for nginx (services.brulion-web): a copy with gzip (and brotli)
 # compressed files next to the compressible originals, for gzip_static/brotli_static. Checks
-# first that `src` looks like a Brulion browser build.
+# first that `src` looks like a Brulion Rust+WASM browser build.
 {
   lib,
   runCommand,
@@ -15,10 +15,10 @@ runCommand "brulion-web-site"
     nativeBuildInputs = lib.optional withBrotli brotli;
   }
   ''
-    for f in index.html sw.js brulion.js brulion.wasm qtloader.js; do
+    for f in index.html wasm/brulion_wasm.js wasm/brulion_wasm_bg.wasm; do
       if [ ! -f "$src/$f" ]; then
-        echo "error: $src is not a Brulion browser build (no $f): use dist-wasm/ from" >&2
-        echo "scripts/wasm-build.sh or the brulion-web-<version>.zip of a GitHub release." >&2
+        echo "error: $src is not a Brulion browser build (no $f): use dist-wasm-web/site/ from" >&2
+        echo "scripts/wasm-web-pack.sh or the brulion-web-wasm-<version>.zip of a GitHub release." >&2
         exit 1
       fi
     done

@@ -12,7 +12,8 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/janusz-bit/brulion/actions/workflows/ci.yml"><img src="https://github.com/janusz-bit/brulion/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
+  <a href="https://github.com/janusz-bit/brulion/actions/workflows/rust.yml"><img src="https://github.com/janusz-bit/brulion/actions/workflows/rust.yml/badge.svg" alt="Rust CI"></a>
+  <a href="https://github.com/janusz-bit/brulion/actions/workflows/tauri.yml"><img src="https://github.com/janusz-bit/brulion/actions/workflows/tauri.yml/badge.svg" alt="Tauri CI"></a>
   <a href="https://github.com/janusz-bit/brulion/releases"><img src="https://img.shields.io/github/v/release/janusz-bit/brulion?include_prereleases&label=release" alt="Release"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-AGPL--3.0-blue" alt="AGPL-3.0 licence"></a>
 </p>
@@ -90,8 +91,8 @@ Pandoc Markdown document for Word, LibreOffice, PDF or EPUB).
   apps go to the journal or a new page — the same dialog opens for "Open with → Brulion" on a
   `.md`/`.txt` file on the desktop (Linux: "Open with → Other application"; Brulion never becomes
   the default program), which saves a copy and leaves the file as it is, and for text
-  and links shared to the browser version installed as an app), in the **browser** (Qt for WebAssembly,
-  works offline) and, as a **test version**, on **Windows** 10/11 x86_64 (a per-user installer
+  and links shared to the browser version installed as an app), in the **browser** (Rust + WebAssembly,
+  works offline), on **macOS** (Apple Silicon `.dmg`) and, as a **test version**, on **Windows** 10/11 x86_64 (NSIS/MSI installers
   without admin rights or a portable ZIP; unsigned; reminders as Windows toast notifications with
   Snooze/Done/OK, optional start at sign-in, a calendar with the day's tasks from a click on the
   tray icon — [docs/WINDOWS.md](docs/WINDOWS.md)). On phones the editing toolbar always sits right on the on-screen keyboard
@@ -286,15 +287,16 @@ Pandoc Markdown document for Word, LibreOffice, PDF or EPUB).
   did (live sync progress and the history of runs are in the sync center); share or save it
   and send it to us — it stays on the device and never contains passwords, tokens or note
   contents.
-* Built with C++20 and Qt 6.12 Quick; GUI-free core libraries with thousands of unit tests.
+* Built with **Rust** (pure-Rust core crates with thousands of unit tests), **Tauri v2** (desktop
+  and Android), **React + TypeScript + Vite**, and **WebAssembly** (browser).
 
 * **The guide inside**: the full user guide is a notebook of its own, "Brulion Documentation" on
   the desktop and Android — switch to it and back with "Switch notebook" (the first letter of the
   notebook's name at the top of the icon bar) or `Ctrl+Shift+B`. It updates with the app and
-  keeps your edits. Like the sample notebook it is written in the UI language (English or
-  Polish); outside the app the same pages are in the repository
-  ([src/app/shell/guide/en](src/app/shell/guide/en), in Polish
-  [src/app/shell/guide/pl](src/app/shell/guide/pl)).
+  keeps your edits. Like the sample notebook it is written in the UI language (English, Polish or
+  German); outside the app the same pages are in the repository
+  ([docs/guide/en](docs/guide/en), in Polish [docs/guide/pl](docs/guide/pl), in German
+  [docs/guide/de](docs/guide/de)).
 
 The screenshots above show the Polish UI with the bundled sample notebook (`brulion --demo`).
 
@@ -308,10 +310,11 @@ Android, Linux, Windows and the browser, a button for your system, the F-Droid r
 | Platform | How |
 |---|---|
 | **NixOS** | flake + the `programs.brulion` module (with autostart in the tray) — [docs/NIXOS.md](docs/NIXOS.md) |
-| **Other Linux** | AppImage (x86_64, aarch64) from [Releases](https://github.com/janusz-bit/brulion/releases); updates itself through AppImageUpdate, Gear Lever or AppImageLauncher |
-| **Windows** 10/11 (x86_64) — **test version** | the installer `Brulion-<version>-windows-x86_64-setup.exe` (for the current user, no administrator rights) or the portable `brulion-<version>-windows-x86_64.zip` from [Releases](https://github.com/janusz-bit/brulion/releases); the files are not signed (SmartScreen: "More info" → "Run anyway"); reminders as Windows notifications with Snooze/Done/OK, start at sign-in, a calendar with the day's tasks from a click on the tray icon — [docs/WINDOWS.md](docs/WINDOWS.md) |
-| **Android** (9+) | Brulion's own F-Droid repository — <https://janusz-bit.github.io/brulion/> (add it in F-Droid with the button or the QR code on that page; updates come through F-Droid) — or the APK file (arm64) from [Releases](https://github.com/janusz-bit/brulion/releases), the same APK with the same signature; a notice in the app with a link to the release also tells you about a new version (it can be turned off in the settings) — [docs/ANDROID.md](docs/ANDROID.md) |
-| **Browser** | open <https://janusz-bit.github.io/brulion/app/> — nothing to download: the latest release, works offline after the first visit, installs as an app, your notes stay in your browser; or one file, `brulion-web-<version>.html` from [Releases](https://github.com/janusz-bit/brulion/releases), opened from disk — no server, no internet — [docs/WEB.md](docs/WEB.md); on your own server (works offline after the first visit, installs as an app): `brulion-web-<version>.zip` from Releases or the NixOS module `services.brulion-web` |
+| **Other Linux** | AppImage, `.deb` and `.rpm` (x86_64, aarch64) from [Releases](https://github.com/janusz-bit/brulion/releases) |
+| **macOS** (Apple Silicon) | `.dmg` from [Releases](https://github.com/janusz-bit/brulion/releases) |
+| **Windows** 10/11 (x86_64) — **test version** | NSIS/MSI installers or portable `brulion-<version>-windows-x86_64-tauri.zip` from [Releases](https://github.com/janusz-bit/brulion/releases); unsigned (SmartScreen: "More info" → "Run anyway"); reminders as Windows notifications with Snooze/Done/OK, start at sign-in, tray icon — [docs/WINDOWS.md](docs/WINDOWS.md) |
+| **Android** (9+) | Brulion's own F-Droid repository — <https://janusz-bit.github.io/brulion/> (add it in F-Droid with the button or the QR code on that page; updates come through F-Droid) — or the APK file (`brulion-<version>-tauri.apk`) from [Releases](https://github.com/janusz-bit/brulion/releases); a notice in the app with a link to the release also tells you about a new version (it can be turned off in the settings) — [docs/ANDROID.md](docs/ANDROID.md) |
+| **Browser** | open <https://janusz-bit.github.io/brulion/app/> — nothing to download: the latest Rust+WASM release, your notes stay in your browser (persisted in IndexedDB); on your own server: `brulion-web-wasm-<version>.zip` from [Releases](https://github.com/janusz-bit/brulion/releases) or the NixOS module `services.brulion-web` — [docs/WASM.md](docs/WASM.md), [docs/WEB.md](docs/WEB.md) |
 
 **Google Play**: the Android app for Google Play (`io.github.januszbit.brulion.play`, without "All
 files access") is prepared in this repository, but Brulion is not in the store yet —
@@ -332,21 +335,36 @@ Or without installing: `nix run github:janusz-bit/brulion`.
 
 ## Development
 
-Build: `nix develop`, then `scripts/dev-build.sh -t .`; the Android APK: `nix build
-.#brulion-android` (x86_64-linux hosts, unsigned; sign with `nix run .#brulion-android-sign --
-result/*.apk`). Developer docs: [architecture](docs/ARCHITECTURE.md), [Markdown
-dialect](docs/SYNTAX.md), [UI](docs/UI.md), [extensions (Luau scripting)](docs/EXTENSIONS.md),
-[releases](docs/RELEASE.md). License: AGPL-3.0-or-later; icons Lucide (ISC), ZIP miniz (MIT), QR codes
-Nayuki's QR Code generator (MIT, © Project Nayuki), the stroke
-outline of drawings ported from perfect-freehand (MIT, © Stephen Ruiz Ltd), the compression of
-Obsidian Excalidraw plugin drawings ported from lz-string (MIT, © 2013 Pieroxy), emoji and
-symbol fallback fonts: subsets of Noto Emoji and Noto Sans Math (SIL OFL 1.1, `assets/fonts`); PDF
-thumbnails, the PDF viewer and PDF pages of drawing backdrops: PDFium (BSD-3-Clause; the Nix package), Qt PDF (pdfium,
-BSD-3-Clause; Windows, AppImage), Android's own `PdfRenderer`; text
-recognition: Tesseract (Apache-2.0, loaded at run time; with the Nix package its `tessdata_fast`
-English and Polish models, Apache-2.0); audio and video: Qt Multimedia (LGPL-3.0) with FFmpeg
-(LGPL-2.1-or-later; Android: the system's own players); speech recognition: whisper.cpp (MIT) and
-OpenAI's Whisper models (MIT, downloaded on request).
+Brulion is a pure-Rust backend (`rust/crates/brulion-*`) paired with a thin React 19 + TypeScript +
+Vite frontend (`web/`), packaged via **Tauri v2** (`src-tauri/` for desktop & Android) and
+**WebAssembly** (`src-wasm/` for the browser).
+
+* **Dev shell**: `nix develop` (Rust toolchain with Linux/Android/Windows/WASM targets, Node.js 22,
+  `cargo-deny`, `nixfmt`, and Linux Tauri libraries), or `scripts/rust-setup.sh` outside Nix.
+* **Rust core & CLI**: `(cd rust && cargo test --workspace)`, `nix build .#brulion-cli` (or
+  `cargo build --release --manifest-path rust/Cargo.toml -p brulion-cli`).
+* **Web frontend**: `npm --prefix web ci && npm --prefix web run check && npm --prefix web run build`.
+* **Desktop app (Tauri v2)**: `nix build .#brulion` (Linux), or `npm --prefix web run tauri -- dev` /
+  `build` ([docs/TAURI.md](docs/TAURI.md)).
+* **Android APK / AAB (Tauri v2)**: `scripts/tauri-android-build.sh` (sign with
+  `nix run .#brulion-android-sign -- <apk>`; see [docs/RELEASE_TAURI.md](docs/RELEASE_TAURI.md)).
+* **Browser WebAssembly & E2E**: `scripts/wasm-web-pack.sh` → `dist-wasm-web/site/` and
+  `dist-wasm-web/brulion-web-wasm-<version>.zip`; run headless Chromium E2E tests with
+  `scripts/web-test.sh` ([docs/WASM.md](docs/WASM.md)).
+
+Developer docs: [architecture](docs/ARCHITECTURE.md), [Rust architecture](docs/RUST.md),
+[Tauri v2 shell](docs/TAURI.md), [WebAssembly shell](docs/WASM.md),
+[Markdown dialect](docs/SYNTAX.md), [UI](docs/UI.md),
+[extensions (Luau scripting)](docs/EXTENSIONS.md), [releases](docs/RELEASE_TAURI.md). License:
+AGPL-3.0-or-later; icons Lucide (ISC), ZIP `miniz_oxide` (MIT/Apache-2.0), QR codes Nayuki's
+`qrcodegen` (MIT, © Project Nayuki), the stroke outline of drawings ported from perfect-freehand
+(MIT, © Stephen Ruiz Ltd) in `rust/crates/brulion-drawing/src/stroke.rs`, the compression of
+Obsidian Excalidraw plugin drawings ported from lz-string (MIT, © 2013 Pieroxy) in
+`rust/crates/brulion-drawing/src/lzstring.rs`, bundled UI/symbol fonts: Inter, JetBrains Mono, and
+subsets of Noto Emoji and Noto Sans Math (SIL OFL 1.1, `assets/fonts`); PDF rendering on Android:
+`PdfRenderer`; text recognition: Tesseract (Apache-2.0, with `tessdata_fast` English and Polish
+models); speech recognition: whisper.cpp (MIT) and OpenAI's Whisper models (MIT, downloaded on
+request).
 
 Performance (numbers per platform, budgets, how to benchmark, regression guards): [docs/PERFORMANCE.md](docs/PERFORMANCE.md).
 
@@ -610,8 +628,8 @@ przykładowym notatnikiem.
   notatnika na górze paska ikon) albo `Ctrl+Shift+B` i z powrotem. Aktualizuje się razem z aplikacją, a Twoje zmiany w nim
   zostają. Tak jak przykładowy brulion jest w języku interfejsu (polskim albo angielskim); w
   przeglądarce te same strony są w repozytorium
-  ([src/app/shell/guide/pl](src/app/shell/guide/pl), po angielsku
-  [src/app/shell/guide/en](src/app/shell/guide/en)).
+  ([docs/guide/pl](docs/guide/pl), po angielsku [docs/guide/en](docs/guide/en), po niemiecku
+  [docs/guide/de](docs/guide/de)).
 
 ## Instalacja
 
@@ -623,10 +641,11 @@ oraz **Otwórz w przeglądarce**: Brulion od razu w przeglądarce, bez pobierani
 | Platforma | Jak |
 |---|---|
 | **NixOS** | flake + moduł `programs.brulion` (z autostartem w zasobniku) — [docs/NIXOS.md](docs/NIXOS.md) |
-| **Inne Linuksy** | AppImage (x86_64, aarch64) z [Wydań](https://github.com/janusz-bit/brulion/releases); aktualizuje się przez AppImageUpdate, Gear Lever albo AppImageLauncher |
-| **Windows** 10/11 (x86_64) — **wersja testowa** | instalator `Brulion-<wersja>-windows-x86_64-setup.exe` (dla bieżącego użytkownika, bez uprawnień administratora) albo przenośny `brulion-<wersja>-windows-x86_64.zip` z [Wydań](https://github.com/janusz-bit/brulion/releases); pliki nie są podpisane (SmartScreen: „Więcej informacji” → „Uruchom mimo to”); przypomnienia jako powiadomienia Windows z „Drzemka”/„Zrobione”/„OK”, autostart po zalogowaniu, kalendarz z zadaniami po kliknięciu ikony w zasobniku — [docs/WINDOWS.md](docs/WINDOWS.md) |
-| **Android** (9+) | repozytorium F-Droid Brulionu — <https://janusz-bit.github.io/brulion/> (dodaj je w F-Droid przyciskiem albo kodem QR ze strony; aktualizacje przez F-Droid) — albo plik APK (arm64) z [Wydań](https://github.com/janusz-bit/brulion/releases), ten sam APK z tym samym podpisem; o nowej wersji mówi też komunikat w aplikacji z linkiem do wydania (można wyłączyć w ustawieniach) — [docs/ANDROID.md](docs/ANDROID.md) |
-| **Przeglądarka** | otwórz <https://janusz-bit.github.io/brulion/app/> — bez pobierania: ostatnie wydanie, działa offline po pierwszym otwarciu, instaluje się jako aplikacja, notatki zostają w Twojej przeglądarce; albo jeden plik `brulion-web-<wersja>.html` z [Wydań](https://github.com/janusz-bit/brulion/releases), otwierany z dysku — bez serwera i bez internetu — [docs/WEB.md](docs/WEB.md); na własnym serwerze (działa offline po pierwszym otwarciu, instaluje się jako aplikacja): `brulion-web-<wersja>.zip` z Wydań albo moduł `services.brulion-web` |
+| **Inne Linuksy** | AppImage, `.deb` i `.rpm` (x86_64, aarch64) z [Wydań](https://github.com/janusz-bit/brulion/releases) |
+| **macOS** (Apple Silicon) | `.dmg` z [Wydań](https://github.com/janusz-bit/brulion/releases) |
+| **Windows** 10/11 (x86_64) — **wersja testowa** | instalatory NSIS/MSI albo przenośny `brulion-<wersja>-windows-x86_64-tauri.zip` z [Wydań](https://github.com/janusz-bit/brulion/releases); pliki nie są podpisane (SmartScreen: „Więcej informacji” → „Uruchom mimo to”); przypomnienia jako powiadomienia Windows z „Drzemka”/„Zrobione”/„OK”, autostart po zalogowaniu, ikona w zasobniku — [docs/WINDOWS.md](docs/WINDOWS.md) |
+| **Android** (9+) | repozytorium F-Droid Brulionu — <https://janusz-bit.github.io/brulion/> (dodaj je w F-Droid przyciskiem albo kodem QR ze strony; aktualizacje przez F-Droid) — albo plik APK (`brulion-<wersja>-tauri.apk`) z [Wydań](https://github.com/janusz-bit/brulion/releases); o nowej wersji mówi też komunikat w aplikacji z linkiem do wydania (można wyłączyć w ustawieniach) — [docs/ANDROID.md](docs/ANDROID.md) |
+| **Przeglądarka** | otwórz <https://janusz-bit.github.io/brulion/app/> — bez pobierania: ostatnie wydanie Rust+WASM, notatki zostają w Twojej przeglądarce (zapisane w IndexedDB); na własnym serwerze: `brulion-web-wasm-<wersja>.zip` z [Wydań](https://github.com/janusz-bit/brulion/releases) albo moduł `services.brulion-web` — [docs/WASM.md](docs/WASM.md), [docs/WEB.md](docs/WEB.md) |
 
 **Google Play**: aplikacja na Androida dla Google Play (`io.github.januszbit.brulion.play`, bez
 „Dostępu do wszystkich plików”) jest przygotowana w repozytorium, ale Brulionu nie ma jeszcze w
@@ -709,7 +728,8 @@ zsynchronizować.
 
 ## Wiersz poleceń i agenci AI
 
-`brulion-cli` (w pakiecie Nix i po `cmake --install`; w AppImage: `Brulion.AppImage cli …`)
+`brulion-cli` (w pakiecie Nix `.#brulion-cli`, w wydaniach na GitHubie oraz z
+`cargo build --release --manifest-path rust/Cargo.toml -p brulion-cli`)
 czyta i zmienia notatki bez okna aplikacji, tym samym kodem co aplikacja:
 
 ```sh
@@ -813,46 +833,49 @@ Wszystkie skróty: [docs/UI.md](docs/UI.md#keyboard-shortcuts-desktop).
 
 ## Dla programistów
 
-C++20 + Qt 6.12 (Qt Quick/QML), CMake, testy QtTest. Logika (parser Markdown, indeks
-i wyszukiwarka, kalkulator, daty, synchronizacja, przypomnienia, import/eksport) to
-biblioteki bez GUI w `src/core`, wspólne dla Linuksa, Androida i WebAssembly.
+**Rust** (wspólne biblioteki rdzenia i logiki aplikacji bez GUI w `rust/crates/brulion-*`),
+**Tauri v2** (`src-tauri/` — Linux, Windows, macOS i Android), **WebAssembly** (`src-wasm/` —
+przeglądarka) oraz cienki interfejs **React 19 + TypeScript + Vite** (`web/`).
 
 ```sh
-nix develop                      # Qt, CMake, Ninja, ccache, clang-tools
-scripts/dev-build.sh -t .        # zbuduj i uruchom wszystkie testy (JOBS=8 — więcej wątków)
-./build/src/app/brulion          # uruchom aplikację
-./build/src/app/brulion --demo   # … z przykładowym brulionem
+nix develop                                        # Rust (wszystkie targety), Node 22, cargo-deny, nixfmt, biblioteki Tauri
+(cd rust && cargo test --workspace)                # testy wszystkich bibliotek rdzenia i CLI w Rust
+npm --prefix web ci && npm --prefix web run check  # TypeScript, oxlint i testy Vitest interfejsu
+nix build .#brulion                                # aplikacja desktopowa Tauri v2 (Linux)
+nix build .#brulion-cli                            # wiersz poleceń brulion-cli (czysty Rust)
+scripts/wasm-web-pack.sh                           # paczka przeglądarkowa Rust + WASM (dist-wasm-web/)
+scripts/web-test.sh                                # testy E2E Playwright (Chromium, desktop + mobile)
 ```
 
-APK Androida z flake'a (na hoście x86_64-linux, niepodpisany): `nix build .#brulion-android`
-(arm64-v8a; `.#brulion-android-x86_64` dla emulatora, `.#brulion-android-aab` z AAB), podpis:
-`nix run .#brulion-android-sign -- result/*.apk` — patrz
-[docs/ANDROID.md](docs/ANDROID.md#building-with-nix-flake).
+Android (Tauri v2, APK / AAB): `scripts/tauri-android-build.sh`, podpis:
+`nix run .#brulion-android-sign -- <plik.apk>` — patrz
+[docs/RELEASE_TAURI.md](docs/RELEASE_TAURI.md).
 
-Zrzuty ekranu i testy interfejsu działają bez okna (`--screenshot`, `--journey`, skrypty
-`tests/app/*/screenshots.sh`) — patrz [docs/UI.md](docs/UI.md#dev-tools-screenshots-and-ui-tests).
+Wiersz poleceń (`nix build .#brulion-cli` albo
+`cargo build --release --manifest-path rust/Cargo.toml -p brulion-cli`) i serwer MCP/ACP:
+[docs/CLI.md](docs/CLI.md).
 
-Wiersz poleceń (`./build/src/cli/brulion-cli`) i serwer MCP: [docs/CLI.md](docs/CLI.md).
-
-Dokumentacja: [architektura](docs/ARCHITECTURE.md) · [składnia](docs/SYNTAX.md) ·
-[szablony](docs/TEMPLATES.md) · [interfejs](docs/UI.md) · [rozszerzenia (skrypty Luau)](docs/EXTENSIONS.md) · [Android](docs/ANDROID.md) · [przeglądarka](docs/WEB.md) ·
-[NixOS](docs/NIXOS.md) · [wydania](docs/RELEASE.md). Poprzednia wersja (TypeScript +
-Tauri) jest zachowana na gałęzi `archive/web-v1`.
+Dokumentacja: [architektura](docs/ARCHITECTURE.md) · [Rust](docs/RUST.md) ·
+[Tauri v2](docs/TAURI.md) · [WebAssembly](docs/WASM.md) · [składnia](docs/SYNTAX.md) ·
+[szablony](docs/TEMPLATES.md) · [interfejs](docs/UI.md) ·
+[rozszerzenia (skrypty Luau)](docs/EXTENSIONS.md) · [Android](docs/ANDROID.md) ·
+[przeglądarka](docs/WEB.md) · [NixOS](docs/NIXOS.md) ·
+[wydania](docs/RELEASE_TAURI.md). Historyczny prototyp (TypeScript + Tauri) jest zachowany na
+gałęzi `archive/web-v1`.
 
 Wydajność (liczby na komputerze, telefonie i w przeglądarce, benchmarki, strażnicy regresji): [docs/PERFORMANCE.md](docs/PERFORMANCE.md).
 
 ## Licencja
 
 [AGPL-3.0-or-later](LICENSE). Ikony: [Lucide](https://lucide.dev) (ISC). Kompresja ZIP:
-[miniz](https://github.com/richgel999/miniz) (MIT). Kody QR: [QR Code generator](https://www.nayuki.io/page/qr-code-generator-library)
-(MIT, © Project Nayuki). Kształt linii w rysunkach: algorytm
+`miniz_oxide` (MIT/Apache-2.0). Kody QR: [QR Code generator](https://www.nayuki.io/page/qr-code-generator-library)
+(`qrcodegen`, MIT, © Project Nayuki). Kształt linii w rysunkach: algorytm
 [perfect-freehand](https://github.com/steveruiz/perfect-freehand) (MIT, © Stephen Ruiz Ltd), przeniesiony
-do C++ w `src/core/drawing/stroke.cpp`. Rysunki wtyczki Excalidraw dla Obsidiana: kompresja
-[lz-string](https://github.com/pieroxy/lz-string) (MIT, © 2013 Pieroxy), przeniesiona do C++
-w `src/core/drawing/lzstring.cpp`. Emoji i symbole tam, gdzie system nie ma
-czcionki z nimi (przeglądarka, część Linuksów): fragmenty [Noto Emoji](https://fonts.google.com/noto/specimen/Noto+Emoji)
-i Noto Sans Math (SIL OFL 1.1, [assets/fonts](assets/fonts/README.md)). Miniatury i przeglądarka PDF
-oraz strony PDF jako podkład rysunku: PDFium (BSD-3-Clause; pakiet Nix), Qt PDF (pdfium, BSD-3-Clause;
-Windows, AppImage), a na Androidzie systemowy `PdfRenderer`. Dźwięk i
-wideo: Qt Multimedia (LGPL-3.0) z FFmpeg (LGPL-2.1-or-later; na Androidzie systemowe odtwarzacze);
-rozpoznawanie mowy: whisper.cpp (MIT) i modele Whisper od OpenAI (MIT, pobierane na życzenie).
+do Rusta w `rust/crates/brulion-drawing/src/stroke.rs`. Rysunki wtyczki Excalidraw dla Obsidiana: kompresja
+[lz-string](https://github.com/pieroxy/lz-string) (MIT, © 2013 Pieroxy), przeniesiona do Rusta
+w `rust/crates/brulion-drawing/src/lzstring.rs`. Czcionki interfejsu i symbole: Inter, JetBrains
+Mono oraz fragmenty [Noto Emoji](https://fonts.google.com/noto/specimen/Noto+Emoji) i Noto Sans
+Math (SIL OFL 1.1, [assets/fonts](assets/fonts/README.md)). Podgląd PDF na Androidzie: systemowy
+`PdfRenderer`; rozpoznawanie tekstu: Tesseract (Apache-2.0, z modelami `tessdata_fast` dla
+polskiego i angielskiego); rozpoznawanie mowy: whisper.cpp (MIT) i modele Whisper od OpenAI (MIT,
+pobierane na życzenie).
