@@ -76,7 +76,7 @@ QMap<QString, Case> makeCases()
             same(u"plus/a+b"_s, u"7"_s),        same(u"dots/a.b-c_d"_s, u"8"_s),
     };
 
-    // A backslash in a key is a separator like "/" (Qt's documentation says so; the crate's guess).
+    // In IniFormat, "\" stays literal in the key name (escaped as %5C) — only "/" separates groups.
     cases[u"key_backslash"_s].rows = {
             same(u"back\\slash"_s, u"1"_s),
     };
@@ -377,7 +377,7 @@ private Q_SLOTS:
         if (c.seed.isEmpty()) {
             QStringList expected;
             for (const Row &row : c.rows)
-                expected += QString(row.key).replace(u'\\', u'/');
+                expected += row.key;
             expected.sort();
             QStringList keys = settings.allKeys();
             keys.sort();

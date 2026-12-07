@@ -86,7 +86,7 @@ fn check(name: &str, seed: &str, rows: Vec<Row>) {
     if seed.is_empty() {
         let mut keys = read.keys();
         keys.sort();
-        let mut expected: Vec<String> = rows.iter().map(|r| r.key.replace('\\', "/")).collect();
+        let mut expected: Vec<String> = rows.iter().map(|r| r.key.to_owned()).collect();
         expected.sort();
         assert_eq!(keys, expected, "case {name}: allKeys");
     }
