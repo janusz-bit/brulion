@@ -1,0 +1,31 @@
+[package]
+name = "brulion-app-shell"
+description = "Pure-Rust unified application shell implementing the typed JSON-RPC and ShellEvent contract shared by Tauri v2 and brulion-wasm"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+brulion-app-ui.workspace = true
+brulion-backup.workspace = true
+brulion-dates.workspace = true
+brulion-extensions.workspace = true
+brulion-host.workspace = true
+brulion-index.workspace = true
+brulion-io.workspace = true
+brulion-markdown.workspace = true
+brulion-notebook.workspace = true
+brulion-qt.workspace = true
+brulion-qtjson.workspace = true
+brulion-reminders.workspace = true
+brulion-text.workspace = true
+brulion-util.workspace = true
+brulion-vault.workspace = true
+jiff.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+
+[lints]
+workspace = true

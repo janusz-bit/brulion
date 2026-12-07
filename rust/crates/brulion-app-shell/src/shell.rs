@@ -1,0 +1,1925 @@
+//! Unified stateful [`AppShell`] orchestrating `brulion-vault`, `brulion-index`,
+//! `brulion-markdown`, `brulion-notebook`, `brulion-reminders`, `brulion-backup`, `brulion-io`,
+//! `brulion-extensions`, and `brulion-app-ui` behind a single typed JSON-RPC & event contract.
+
+use std::collections::{HashMap, HashSet};
+use std::fmt;
+use std::sync::Arc;
+
+use brulion_dates::{clock_time, iso_date};
+use brulion_host::Clock;
+use brulion_index::VaultIndex;
+use brulion_markdown::{journal_date_from_path, resolve_note_mode, set_note_mode_key};
+use brulion_notebook::{
+    PathProblemKind, build_index, create_page, delete_path, dialect_config, rename_page,
+};
+use brulion_util::paths;
+use brulion_vault::config::VaultConfig;
+use brulion_vault::{ChangeSource, Vault, VaultClock, VaultFs};
+use jiff::tz::TimeZone;
+use serde::de::DeserializeOwned;
+use serde_json::Value as JsonValue;
+
+use crate::editor::PageEditorSession;
+use crate::planning::{
+    PlanningContext, add_task_item, build_calendar_range, build_journal_list, build_tasks_list,
+    toggle_task_item,
+};
+use crate::protocol::{
+    AgentApprovalDecisionKind, AgentMessage, AgentMessageRole, AgentMode, AgentPlanStepStatus,
+    AgentThread, AgentThreadState, AgentsListResult, AgentsSendParams, AgentsSendResult,
+    AppSettingsSnapshot, AppearanceParams, BackupsCreateResult, BackupsListResult, BootstrapResult,
+    CalendarRangeParams, CodeProjectSummary, CommandRunResult, CommandsListParams,
+    CommandsRunParams, DestinationKind, EditorCommandParams, EditorOpenParams, EditorStateResult,
+    ExtensionsRunCommandParams, ExtensionsRunCommandResult, ExtensionsToggleParams,
+    ExtensionsToggleResult, GraphDataParams, IoExportPlanParams, JournalListParams, LinkedDevice,
+    NavigateTarget, NoteMode, PageCreateParams, PageDeletePropertyParams, PageDeleteResult,
+    PageDetail, PageIdParams, PageOutlineResult, PagePropertiesResult, PageRenameParams,
+    PageSetPropertyParams, PageToggleFavoriteResult, PageWriteParams, PlatformKind,
+    ProjectsListResult, RecentVault, RpcError, SearchQueryParams, SettingsSetParams, ShellEvent,
+    SyncStateKind, SyncStatus, TabIdParams, TabItem, TabsOpenParams, TabsState, TasksAddParams,
+    TasksListParams, TasksToggleParams, ThemeGetCssVariablesParams, ToastTone, UiLanguage,
+    VaultChangeReason, VaultCloseResult, VaultCreateParams, VaultOpenParams, VaultStatus,
+};
+use crate::theme::{build_theme_response, compute_css_variables, theme_changed_event};
+use crate::vault_ops::{
+    ViewContext, build_backlinks, build_page_detail, build_tree, delete_property_in_content,
+    load_favorites, resolve_create_folder, save_favorite, set_property_in_content,
+    sync_vault_events, vault_display_name,
+};
+use crate::views::{
+    BackupCreateContext, build_commands_list, build_extensions_list, build_graph_data,
+    build_io_export_plan, build_io_formats, build_search_query, build_tags_list,
+    create_vault_backup, list_vault_backups, resolve_backups_folder,
+};
+
+/// Host-supplied configuration for constructing an [`AppShell`].
+#[derive(Debug, Clone)]
+pub struct ShellConfig {
+    pub platform: PlatformKind,
+    pub language: UiLanguage,
+    pub vault_path: Option<String>,
+    pub backups_folder: Option<String>,
+    pub time_zone: TimeZone,
+    pub projects: Vec<CodeProjectSummary>,
+}
+
+impl Default for ShellConfig {
+    fn default() -> Self {
+        Self {
+            platform: PlatformKind::Linux,
+            language: UiLanguage::Pl,
+            vault_path: None,
+            backups_folder: None,
+            time_zone: TimeZone::UTC,
+            projects: Vec::new(),
+        }
+    }
+}
+
+/// Bridges `brulion_host::Clock` to `brulion_vault::VaultClock` with an explicit time zone.
+struct HostVaultClock {
+    clock: Arc<dyn Clock>,
+    time_zone: TimeZone,
+}
+
+impl VaultClock for HostVaultClock {
+    fn now_ms(&self) -> i64 {
+        self.clock.now_utc_ms()
+    }
+
+    fn time_zone(&self) -> TimeZone {
+        self.time_zone.clone()
+    }
+}
+
+struct OpenVault {
+    vault: Vault,
+    index: VaultIndex,
+    name: String,
+    favorites: HashSet<String>,
+}
+
+/// Pure-Rust unified application shell shared by Tauri v2 (`src-tauri`) and WebAssembly
+/// (`brulion-wasm`). All file access goes through [`VaultFs`] and all wall-clock queries go
+/// through [`Clock`].
+pub struct AppShell {
+    fs: Arc<dyn VaultFs>,
+    clock: Arc<dyn Clock>,
+    platform: PlatformKind,
+    time_zone: TimeZone,
+    backups_folder: Option<String>,
+    settings: AppSettingsSnapshot,
+    open: Option<OpenVault>,
+    recent_vaults: Vec<RecentVault>,
+    sessions: HashMap<String, PageEditorSession>,
+    tabs: Vec<TabItem>,
+    active_tab_id: String,
+    recent_command_ids: Vec<String>,
+    sync_status: SyncStatus,
+    agent_threads: Vec<AgentThread>,
+    linked_devices: Vec<LinkedDevice>,
+    extension_enabled: HashMap<String, bool>,
+    projects: Vec<CodeProjectSummary>,
+    events: Vec<ShellEvent>,
+    id_counter: u64,
+}
+
+impl fmt::Debug for AppShell {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("AppShell")
+            .field("platform", &self.platform)
+            .field("language", &self.settings.language)
+            .field("vault_open", &self.open.is_some())
+            .field("tabs", &self.tabs.len())
+            .field("pending_events", &self.events.len())
+            .finish_non_exhaustive()
+    }
+}
+
+impl AppShell {
+    /// Construct a new [`AppShell`] operating exclusively through `fs` and `clock`.
+    /// If `config.vault_path` is set and points to an existing directory in `fs`, it is opened
+    /// immediately (discarding initial startup events so callers receive a clean queue).
+    pub fn new(fs: Arc<dyn VaultFs>, clock: Arc<dyn Clock>, config: ShellConfig) -> Self {
+        let settings = AppSettingsSnapshot {
+            language: config.language,
+            ..AppSettingsSnapshot::default()
+        };
+        let default_tab = default_journal_tab(config.language);
+        let active_tab_id = default_tab.id.clone();
+
+        let mut shell = Self {
+            fs,
+            clock,
+            platform: config.platform,
+            time_zone: config.time_zone,
+            backups_folder: config.backups_folder,
+            settings,
+            open: None,
+            recent_vaults: Vec::new(),
+            sessions: HashMap::new(),
+            tabs: vec![default_tab],
+            active_tab_id,
+            recent_command_ids: Vec::new(),
+            sync_status: SyncStatus {
+                state: SyncStateKind::Local,
+                last_synced_at: String::new(),
+                conflict_count: 0,
+                provider: "Local".to_string(),
+            },
+            agent_threads: Vec::new(),
+            linked_devices: Vec::new(),
+            extension_enabled: HashMap::new(),
+            projects: config.projects,
+            events: Vec::new(),
+            id_counter: 1,
+        };
+
+        if let Some(path) = config.vault_path.as_deref()
+            && !path.trim().is_empty()
+            && shell.open_vault(path).is_ok()
+        {
+            shell.events.clear();
+        }
+        shell
+    }
+
+    /// Open an existing vault folder through `VaultFs` and build a live [`VaultIndex`].
+    pub fn open_vault(&mut self, path: &str) -> Result<VaultStatus, RpcError> {
+        let clean = clean_root_path(path)?;
+        let is_dir = self.fs.metadata(&clean).is_some_and(|m| m.is_dir());
+        if !is_dir {
+            return Err(RpcError::vault_not_found(&clean));
+        }
+        self.mount_vault(&clean, None, VaultChangeReason::Opened)
+    }
+
+    /// Create a new vault directory at `path`, initialize `.brulion/config.json`, open it, and
+    /// index its contents.
+    pub fn create_vault(&mut self, name: &str, path: &str) -> Result<VaultStatus, RpcError> {
+        let clean = clean_root_path(path)?;
+        if !self.fs.create_dir_all(&clean) {
+            return Err(RpcError::io(format!("Cannot create vault folder: {clean}")));
+        }
+        let display_name = {
+            let trimmed = name.trim();
+            if trimmed.is_empty() {
+                vault_display_name(&clean)
+            } else {
+                trimmed.to_string()
+            }
+        };
+        let status = self.mount_vault(&clean, Some(display_name), VaultChangeReason::Created)?;
+        if let Some(open) = self.open.as_mut() {
+            let _ = open.vault.save_config(&VaultConfig::default());
+            sync_vault_events(&mut open.vault, &mut open.index);
+        }
+        Ok(status)
+    }
+
+    /// Close the currently open vault (if any), clearing in-memory index and editor sessions.
+    pub fn close_vault(&mut self) -> VaultCloseResult {
+        if let Some(prev) = self.open.take() {
+            let prev_path = prev.vault.root_path().to_string();
+            self.sessions.clear();
+            self.sync_status.conflict_count = 0;
+            self.sync_status.state = SyncStateKind::Local;
+            self.emit(ShellEvent::VaultChanged {
+                vault_path: prev_path,
+                reason: VaultChangeReason::Closed,
+            });
+            VaultCloseResult { closed: true }
+        } else {
+            VaultCloseResult { closed: false }
+        }
+    }
+
+    /// Register a code project summary surfaced by `projects.list`.
+    pub fn register_project(&mut self, project: CodeProjectSummary) {
+        if let Some(existing) = self.projects.iter_mut().find(|p| p.id == project.id) {
+            *existing = project;
+        } else {
+            self.projects.push(project);
+        }
+    }
+
+    /// Drain all queued reactive [`ShellEvent`]s emitted since the previous call.
+    pub fn drain_events(&mut self) -> Vec<ShellEvent> {
+        std::mem::take(&mut self.events)
+    }
+
+    /// Dispatch a JSON-RPC request given a pre-parsed `serde_json::Value` payload.
+    pub fn handle_rpc(&mut self, method: &str, params: JsonValue) -> Result<JsonValue, RpcError> {
+        match method {
+            "app.bootstrap" => to_json(self.bootstrap()),
+            "theme.getCssVariables" => {
+                let p: ThemeGetCssVariablesParams = parse_optional_params(params)?;
+                to_json(build_theme_response(&self.settings, Some(&p)))
+            }
+            "theme.setAppearance" => {
+                let p: AppearanceParams = parse_optional_params(params)?;
+                to_json(self.set_appearance(&p))
+            }
+            "vault.open" => {
+                let p: VaultOpenParams = parse_params(params)?;
+                to_json(self.open_vault(&p.path)?)
+            }
+            "vault.create" => {
+                let p: VaultCreateParams = parse_params(params)?;
+                to_json(self.create_vault(&p.name, &p.path)?)
+            }
+            "vault.close" => to_json(self.close_vault()),
+            "vault.status" => to_json(self.vault_status()),
+            "tree.list" => {
+                let ctx = self.view_context();
+                let open = self.require_vault()?;
+                to_json(build_tree(&open.vault, &open.index, &open.favorites, &ctx))
+            }
+            "journal.list" => {
+                let p: JournalListParams = parse_optional_params(params)?;
+                let ctx = self.planning_context();
+                let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
+                to_json(build_journal_list(
+                    &mut open.vault,
+                    &open.index,
+                    &mut self.sessions,
+                    &p,
+                    &ctx,
+                )?)
+            }
+            "page.read" => {
+                let p: PageIdParams = parse_params(params)?;
+                to_json(self.page_read(&p.page_id)?)
+            }
+            "page.write" => {
+                let p: PageWriteParams = parse_params(params)?;
+                to_json(self.page_write(&p)?)
+            }
+            "page.create" => {
+                let p: PageCreateParams = parse_optional_params(params)?;
+                to_json(self.page_create(&p)?)
+            }
+            "page.rename" => {
+                let p: PageRenameParams = parse_params(params)?;
+                to_json(self.page_rename(&p)?)
+            }
+            "page.delete" => {
+                let p: PageIdParams = parse_params(params)?;
+                to_json(self.page_delete(&p.page_id)?)
+            }
+            "page.backlinks" => {
+                let p: PageIdParams = parse_params(params)?;
+                to_json(self.page_backlinks(&p.page_id)?)
+            }
+            "page.outline" => {
+                let p: PageIdParams = parse_params(params)?;
+                to_json(self.page_outline(&p.page_id)?)
+            }
+            "page.toggleFavorite" => {
+                let p: PageIdParams = parse_params(params)?;
+                to_json(self.page_toggle_favorite(&p.page_id)?)
+            }
+            "page.setProperty" => {
+                let p: PageSetPropertyParams = parse_params(params)?;
+                to_json(self.page_set_property(&p)?)
+            }
+            "page.deleteProperty" => {
+                let p: PageDeletePropertyParams = parse_params(params)?;
+                to_json(self.page_delete_property(&p)?)
+            }
+            "editor.open" => {
+                let p: EditorOpenParams = parse_params(params)?;
+                to_json(self.editor_open(&p)?)
+            }
+            "editor.blocks" => {
+                let p: PageIdParams = parse_params(params)?;
+                to_json(self.editor_blocks(&p.page_id)?)
+            }
+            "editor.command" => {
+                let p: EditorCommandParams = parse_params(params)?;
+                to_json(self.editor_command(&p)?)
+            }
+            "tasks.list" => {
+                let p: TasksListParams = parse_optional_params(params)?;
+                let today = self.clock.now_local().date();
+                let language = self.settings.language;
+                let open = self.require_vault()?;
+                to_json(build_tasks_list(&open.index, &p, today, language))
+            }
+            "tasks.toggle" => {
+                let p: TasksToggleParams = parse_params(params)?;
+                let today = self.clock.now_local().date();
+                let language = self.settings.language;
+                let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
+                let vault_path = open.vault.root_path().to_string();
+                let result = toggle_task_item(
+                    &mut open.vault,
+                    &mut open.index,
+                    &mut self.sessions,
+                    &p,
+                    today,
+                    language,
+                )?;
+                self.emit(ShellEvent::VaultChanged {
+                    vault_path,
+                    reason: VaultChangeReason::Tasks,
+                });
+                to_json(result)
+            }
+            "tasks.add" => {
+                let p: TasksAddParams = parse_params(params)?;
+                let ctx = self.planning_context();
+                let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
+                let vault_path = open.vault.root_path().to_string();
+                let result = add_task_item(
+                    &mut open.vault,
+                    &mut open.index,
+                    &mut self.sessions,
+                    &p,
+                    &ctx,
+                )?;
+                self.emit(ShellEvent::VaultChanged {
+                    vault_path,
+                    reason: VaultChangeReason::Tasks,
+                });
+                to_json(result)
+            }
+            "calendar.range" => {
+                let p: CalendarRangeParams = parse_params(params)?;
+                let today = self.clock.now_local().date();
+                let open = self.require_vault()?;
+                to_json(build_calendar_range(&open.index, &p, today)?)
+            }
+            "search.query" => {
+                let p: SearchQueryParams = parse_params(params)?;
+                let language = self.settings.language;
+                let open = self.require_vault()?;
+                to_json(build_search_query(&open.vault, &open.index, &p, language))
+            }
+            "tags.list" => {
+                let open = self.require_vault()?;
+                to_json(build_tags_list(&open.index))
+            }
+            "graph.data" => {
+                let p: GraphDataParams = parse_optional_params(params)?;
+                let today = self.clock.now_local().date();
+                let open = self.require_vault()?;
+                to_json(build_graph_data(
+                    &open.index,
+                    p.center_page_id.as_deref(),
+                    today,
+                ))
+            }
+            "commands.list" => {
+                let p: CommandsListParams = parse_optional_params(params)?;
+                to_json(build_commands_list(
+                    &self.settings,
+                    p.query.as_deref(),
+                    &self.recent_command_ids,
+                ))
+            }
+            "commands.run" => {
+                let p: CommandsRunParams = parse_params(params)?;
+                to_json(self.run_command(&p)?)
+            }
+            "tabs.state" => to_json(self.tabs_state()),
+            "tabs.open" => {
+                let p: TabsOpenParams = parse_params(params)?;
+                to_json(self.tabs_open(p))
+            }
+            "tabs.close" => {
+                let p: TabIdParams = parse_params(params)?;
+                to_json(self.tabs_close(&p.tab_id))
+            }
+            "tabs.select" => {
+                let p: TabIdParams = parse_params(params)?;
+                to_json(self.tabs_select(&p.tab_id))
+            }
+            "sync.status" => to_json(self.current_sync_status()),
+            "sync.trigger" => to_json(self.trigger_sync()),
+            "agents.list" => to_json(self.agents_list()),
+            "agents.send" => {
+                let p: AgentsSendParams = parse_optional_params(params)?;
+                to_json(self.agents_send(p))
+            }
+            "settings.get" => to_json(self.settings.clone()),
+            "settings.set" => {
+                let p: SettingsSetParams = parse_params(params)?;
+                to_json(self.settings_set(p))
+            }
+            "extensions.list" => {
+                let index = self.open.as_ref().map(|o| &o.index);
+                to_json(build_extensions_list(
+                    index,
+                    &self.extension_enabled,
+                    self.settings.language,
+                ))
+            }
+            "extensions.toggle" => {
+                let p: ExtensionsToggleParams = parse_params(params)?;
+                to_json(self.extensions_toggle(&p)?)
+            }
+            "extensions.runCommand" => {
+                let p: ExtensionsRunCommandParams = parse_params(params)?;
+                to_json(self.extensions_run_command(&p)?)
+            }
+            "backups.list" => to_json(self.backups_list()),
+            "backups.create" => to_json(self.backups_create()?),
+            "io.formats" => to_json(build_io_formats(self.settings.language)),
+            "io.exportPlan" => {
+                let p: IoExportPlanParams = parse_params(params)?;
+                let today = self.clock.now_local().date();
+                let language = self.settings.language;
+                let open = self.require_vault()?;
+                to_json(build_io_export_plan(
+                    &open.vault,
+                    &open.index,
+                    &open.name,
+                    &p,
+                    today,
+                    language,
+                )?)
+            }
+            "projects.list" => to_json(ProjectsListResult {
+                projects: self.projects.clone(),
+            }),
+            _ => Err(RpcError::unknown_method(method)),
+        }
+    }
+
+    /// Dispatch a JSON-RPC request from a raw JSON string and serialize the result back to JSON
+    /// (used directly by `brulion-wasm` and string-framed transports).
+    pub fn handle_rpc_json(&mut self, method: &str, params_json: &str) -> Result<String, RpcError> {
+        let trimmed = params_json.trim();
+        let params = if trimmed.is_empty() {
+            JsonValue::Object(serde_json::Map::new())
+        } else {
+            serde_json::from_str::<JsonValue>(trimmed)
+                .map_err(|e| RpcError::invalid_params(format!("Malformed JSON params: {e}")))?
+        };
+        let result = self.handle_rpc(method, params)?;
+        serde_json::to_string(&result)
+            .map_err(|e| RpcError::internal(format!("Failed to serialize RPC response: {e}")))
+    }
+
+    // ---- Internal handlers ----------------------------------------------------------------------
+
+    fn mount_vault(
+        &mut self,
+        clean_path: &str,
+        explicit_name: Option<String>,
+        reason: VaultChangeReason,
+    ) -> Result<VaultStatus, RpcError> {
+        let vault_clock: Arc<dyn VaultClock> = Arc::new(HostVaultClock {
+            clock: Arc::clone(&self.clock),
+            time_zone: self.time_zone.clone(),
+        });
+        let mut vault = Vault::new(clean_path, "", Arc::clone(&self.fs), vault_clock);
+        vault.open().map_err(RpcError::io)?;
+
+        let mut index = build_index(&mut vault);
+        index.set_time_zone(self.time_zone.clone());
+        index.flush_search();
+
+        let favorites = load_favorites(&vault);
+        let name = explicit_name.unwrap_or_else(|| vault_display_name(vault.root_path()));
+        let root_path = vault.root_path().to_string();
+
+        self.sessions.clear();
+        self.record_recent_vault(&name, &root_path);
+
+        self.open = Some(OpenVault {
+            vault,
+            index,
+            name,
+            favorites,
+        });
+        self.refresh_conflict_count();
+        self.emit(ShellEvent::VaultChanged {
+            vault_path: root_path,
+            reason,
+        });
+
+        Ok(self.vault_status())
+    }
+
+    fn bootstrap(&self) -> BootstrapResult {
+        let (vault_path, vault_name) = match &self.open {
+            Some(open) => (open.vault.root_path().to_string(), open.name.clone()),
+            None => (String::new(), String::new()),
+        };
+        BootstrapResult {
+            platform: self.platform,
+            language: self.settings.language,
+            theme_css_vars: compute_css_variables(
+                self.settings.dark,
+                self.settings.new_look,
+                self.settings.accent,
+            ),
+            dark: self.settings.dark,
+            new_look: self.settings.new_look,
+            accent: self.settings.accent,
+            outline_style: self.settings.outline_style,
+            reduce_motion: self.settings.reduce_motion,
+            vault_path,
+            vault_name,
+            recent_vaults: self.recent_vaults.clone(),
+        }
+    }
+
+    fn vault_status(&self) -> VaultStatus {
+        match &self.open {
+            Some(open) => VaultStatus {
+                open: true,
+                path: open.vault.root_path().to_string(),
+                name: open.name.clone(),
+                page_count: open.vault.markdown_files().len(),
+                recent_vaults: self.recent_vaults.clone(),
+            },
+            None => VaultStatus {
+                open: false,
+                path: String::new(),
+                name: String::new(),
+                page_count: 0,
+                recent_vaults: self.recent_vaults.clone(),
+            },
+        }
+    }
+
+    fn set_appearance(&mut self, params: &AppearanceParams) -> crate::protocol::ThemeResponse {
+        if let Some(dark) = params.dark {
+            self.settings.dark = dark;
+        }
+        if let Some(new_look) = params.new_look {
+            self.settings.new_look = new_look;
+        }
+        if let Some(accent) = params.accent {
+            self.settings.accent = accent;
+        }
+        if let Some(outline_style) = params.outline_style {
+            self.settings.outline_style = outline_style;
+        }
+        if let Some(reduce_motion) = params.reduce_motion {
+            self.settings.reduce_motion = reduce_motion;
+        }
+        self.emit(theme_changed_event(&self.settings));
+        build_theme_response(&self.settings, None)
+    }
+
+    fn page_read(&mut self, raw_page_id: &str) -> Result<PageDetail, RpcError> {
+        let norm = normalize_page_id(raw_page_id)?;
+        let ctx = self.view_context();
+        let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
+        let content = open
+            .vault
+            .read_text(&norm)
+            .ok_or_else(|| RpcError::not_found(format!("Page not found: {norm}")))?;
+        let session = self
+            .sessions
+            .entry(norm.clone())
+            .or_insert_with(|| PageEditorSession::from_source(&content));
+        session.sync_from_source(&content);
+        Ok(build_page_detail(
+            &mut open.vault,
+            &open.index,
+            session,
+            &norm,
+            &content,
+            &open.favorites,
+            &ctx,
+        ))
+    }
+
+    fn page_write(&mut self, params: &PageWriteParams) -> Result<PageDetail, RpcError> {
+        let mut norm = normalize_page_id(&params.page_id)?;
+        let ctx = self.view_context();
+        let (vault_path, is_journal, detail, retarget) = {
+            let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
+            let dialect = dialect_config(open.vault.config());
+            let is_journal = journal_date_from_path(&norm, &dialect).is_some();
+            if !open.vault.exists(&norm) && !is_journal {
+                return Err(RpcError::not_found(format!("Page not found: {norm}")));
+            }
+            if !open
+                .vault
+                .write_text(&norm, &params.content, ChangeSource::User)
+            {
+                return Err(RpcError::io(open.vault.error_string().to_string()));
+            }
+            sync_vault_events(&mut open.vault, &mut open.index);
+
+            let mut retarget: Option<(String, String, String)> = None;
+            if let Some(new_title) = params.title.as_deref().map(str::trim)
+                && !new_title.is_empty()
+                && new_title != paths::page_title(&norm)
+            {
+                let reloc = rename_page(
+                    &mut open.vault,
+                    Some(&open.index),
+                    &norm,
+                    new_title,
+                    false,
+                    ChangeSource::User,
+                    None,
+                );
+                if !reloc.path.is_empty() && reloc.path != norm {
+                    sync_vault_events(&mut open.vault, &mut open.index);
+                    let old_path = norm;
+                    norm = reloc.path;
+                    if open.favorites.remove(&old_path) {
+                        save_favorite(&mut open.vault, &old_path, false);
+                        save_favorite(&mut open.vault, &norm, true);
+                        open.favorites.insert(norm.clone());
+                    }
+                    if let Some(session) = self.sessions.remove(&old_path) {
+                        self.sessions.insert(norm.clone(), session);
+                    }
+                    for rewritten_path in &reloc.rewritten {
+                        if let Some(session) = self.sessions.get_mut(rewritten_path)
+                            && let Some(updated_text) = open.vault.read_text(rewritten_path)
+                        {
+                            session.sync_from_source(&updated_text);
+                        }
+                    }
+                    retarget = Some((old_path, norm.clone(), new_title.to_string()));
+                }
+            }
+
+            let content = open
+                .vault
+                .read_text(&norm)
+                .unwrap_or_else(|| params.content.clone());
+            let session = self
+                .sessions
+                .entry(norm.clone())
+                .or_insert_with(|| PageEditorSession::from_source(&content));
+            session.sync_from_source(&content);
+            let detail = build_page_detail(
+                &mut open.vault,
+                &open.index,
+                session,
+                &norm,
+                &content,
+                &open.favorites,
+                &ctx,
+            );
+            (
+                open.vault.root_path().to_string(),
+                is_journal,
+                detail,
+                retarget,
+            )
+        };
+
+        if let Some((old_path, new_path, title)) = retarget {
+            self.retarget_tabs(&old_path, &new_path, &title);
+        }
+        self.emit(ShellEvent::VaultChanged {
+            vault_path,
+            reason: if is_journal {
+                VaultChangeReason::Journal
+            } else {
+                VaultChangeReason::Pages
+            },
+        });
+        Ok(detail)
+    }
+
+    fn page_create(&mut self, params: &PageCreateParams) -> Result<PageDetail, RpcError> {
+        let ctx = self.view_context();
+        let default_mode = params.mode.unwrap_or(self.settings.default_note_mode);
+        let fallback_title = match self.settings.language {
+            UiLanguage::Pl => "Nowa strona",
+            UiLanguage::En => "Untitled",
+            UiLanguage::De => "Neue Seite",
+        };
+        let title = params
+            .title
+            .as_deref()
+            .map(str::trim)
+            .filter(|t| !t.is_empty())
+            .unwrap_or(fallback_title);
+
+        let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
+        let folder = resolve_create_folder(params.folder_id.as_deref(), open.vault.config());
+        let created = create_page(
+            &mut open.vault,
+            title,
+            folder.as_deref(),
+            Some(default_mode.into()),
+            "",
+            ChangeSource::User,
+        );
+        if created.path.is_empty() {
+            return Err(RpcError::invalid_params(format!(
+                "Cannot create page '{title}': {}",
+                if created.problem.detail.is_empty() {
+                    created.problem.name
+                } else {
+                    created.problem.detail
+                }
+            )));
+        }
+        sync_vault_events(&mut open.vault, &mut open.index);
+        let content = open.vault.read_text(&created.path).unwrap_or_default();
+        let session = self
+            .sessions
+            .entry(created.path.clone())
+            .or_insert_with(|| PageEditorSession::from_source(&content));
+        session.sync_from_source(&content);
+        let detail = build_page_detail(
+            &mut open.vault,
+            &open.index,
+            session,
+            &created.path,
+            &content,
+            &open.favorites,
+            &ctx,
+        );
+        let vault_path = open.vault.root_path().to_string();
+        self.emit(ShellEvent::VaultChanged {
+            vault_path,
+            reason: VaultChangeReason::Pages,
+        });
+        Ok(detail)
+    }
+
+    fn page_rename(&mut self, params: &PageRenameParams) -> Result<PageDetail, RpcError> {
+        let old_path = normalize_page_id(&params.page_id)?;
+        let new_title = params.title.trim();
+        if new_title.is_empty() {
+            return Err(RpcError::invalid_params("New page title cannot be empty"));
+        }
+        let ctx = self.view_context();
+        let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
+        let reloc = rename_page(
+            &mut open.vault,
+            Some(&open.index),
+            &old_path,
+            new_title,
+            false,
+            ChangeSource::User,
+            None,
+        );
+        if reloc.path.is_empty() {
+            return match reloc.problem.kind {
+                PathProblemKind::Missing => {
+                    Err(RpcError::not_found(format!("Page not found: {old_path}")))
+                }
+                _ => Err(RpcError::invalid_params(format!(
+                    "Cannot rename page '{old_path}': {}",
+                    if reloc.problem.detail.is_empty() {
+                        reloc.problem.name
+                    } else {
+                        reloc.problem.detail
+                    }
+                ))),
+            };
+        }
+
+        sync_vault_events(&mut open.vault, &mut open.index);
+        let new_path = reloc.path;
+        if new_path != old_path {
+            if open.favorites.remove(&old_path) {
+                save_favorite(&mut open.vault, &old_path, false);
+                save_favorite(&mut open.vault, &new_path, true);
+                open.favorites.insert(new_path.clone());
+            }
+            if let Some(session) = self.sessions.remove(&old_path) {
+                self.sessions.insert(new_path.clone(), session);
+            }
+        }
+        // Re-sync any pages whose links were rewritten by `rename_page`.
+        for rewritten_path in &reloc.rewritten {
+            if let Some(session) = self.sessions.get_mut(rewritten_path)
+                && let Some(updated_text) = open.vault.read_text(rewritten_path)
+            {
+                session.sync_from_source(&updated_text);
+            }
+        }
+
+        let content = open.vault.read_text(&new_path).unwrap_or_default();
+        let session = self
+            .sessions
+            .entry(new_path.clone())
+            .or_insert_with(|| PageEditorSession::from_source(&content));
+        session.sync_from_source(&content);
+        let detail = build_page_detail(
+            &mut open.vault,
+            &open.index,
+            session,
+            &new_path,
+            &content,
+            &open.favorites,
+            &ctx,
+        );
+        let vault_path = open.vault.root_path().to_string();
+        let resolved_title = detail.title.clone();
+        self.retarget_tabs(&old_path, &new_path, &resolved_title);
+        self.emit(ShellEvent::VaultChanged {
+            vault_path,
+            reason: VaultChangeReason::Pages,
+        });
+        Ok(detail)
+    }
+
+    fn page_delete(&mut self, raw_page_id: &str) -> Result<PageDeleteResult, RpcError> {
+        let norm = normalize_page_id(raw_page_id)?;
+        let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
+        let deleted = delete_path(&mut open.vault, &norm, ChangeSource::User);
+        if deleted.trash_path.is_empty() {
+            if deleted.problem.kind == PathProblemKind::Missing {
+                return Ok(PageDeleteResult {
+                    deleted: false,
+                    page_id: norm,
+                });
+            }
+            return Err(RpcError::io(deleted.problem.detail));
+        }
+
+        sync_vault_events(&mut open.vault, &mut open.index);
+        if open.favorites.remove(&norm) {
+            save_favorite(&mut open.vault, &norm, false);
+        }
+        self.sessions.remove(&norm);
+        let vault_path = open.vault.root_path().to_string();
+
+        self.tabs.retain(|tab| {
+            !(tab.target.destination == DestinationKind::Page
+                && tab.target.page_id.as_deref() == Some(norm.as_str()))
+        });
+        self.ensure_valid_tabs();
+        self.emit(ShellEvent::VaultChanged {
+            vault_path,
+            reason: VaultChangeReason::Pages,
+        });
+        Ok(PageDeleteResult {
+            deleted: true,
+            page_id: norm,
+        })
+    }
+
+    fn page_backlinks(
+        &mut self,
+        raw_page_id: &str,
+    ) -> Result<crate::protocol::PageBacklinksResult, RpcError> {
+        let norm = normalize_page_id(raw_page_id)?;
+        let ctx = self.view_context();
+        let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
+        if !open.vault.exists(&norm) {
+            return Err(RpcError::not_found(format!("Page not found: {norm}")));
+        }
+        Ok(build_backlinks(
+            &mut open.vault,
+            &open.index,
+            &mut self.sessions,
+            &norm,
+            &ctx,
+        ))
+    }
+
+    fn page_outline(&mut self, raw_page_id: &str) -> Result<PageOutlineResult, RpcError> {
+        let norm = normalize_page_id(raw_page_id)?;
+        let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
+        let content = open
+            .vault
+            .read_text(&norm)
+            .ok_or_else(|| RpcError::not_found(format!("Page not found: {norm}")))?;
+        let session = self
+            .sessions
+            .entry(norm)
+            .or_insert_with(|| PageEditorSession::from_source(&content));
+        session.sync_from_source(&content);
+        Ok(PageOutlineResult {
+            items: session.outline_headings(),
+        })
+    }
+
+    fn page_toggle_favorite(
+        &mut self,
+        raw_page_id: &str,
+    ) -> Result<PageToggleFavoriteResult, RpcError> {
+        let norm = normalize_page_id(raw_page_id)?;
+        let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
+        if !open.vault.exists(&norm) {
+            return Err(RpcError::not_found(format!("Page not found: {norm}")));
+        }
+        let favorite = if open.favorites.remove(&norm) {
+            false
+        } else {
+            open.favorites.insert(norm.clone());
+            true
+        };
+        save_favorite(&mut open.vault, &norm, favorite);
+        let vault_path = open.vault.root_path().to_string();
+        self.emit(ShellEvent::VaultChanged {
+            vault_path,
+            reason: VaultChangeReason::Pages,
+        });
+        Ok(PageToggleFavoriteResult {
+            page_id: norm,
+            favorite,
+        })
+    }
+
+    fn page_set_property(
+        &mut self,
+        params: &PageSetPropertyParams,
+    ) -> Result<PagePropertiesResult, RpcError> {
+        let norm = normalize_page_id(&params.page_id)?;
+        let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
+        let content = open
+            .vault
+            .read_text(&norm)
+            .ok_or_else(|| RpcError::not_found(format!("Page not found: {norm}")))?;
+        let (updated, properties) = set_property_in_content(&content, &params.key, &params.value)?;
+        if updated != content {
+            if !open.vault.write_text(&norm, &updated, ChangeSource::User) {
+                return Err(RpcError::io(open.vault.error_string().to_string()));
+            }
+            sync_vault_events(&mut open.vault, &mut open.index);
+            if let Some(session) = self.sessions.get_mut(&norm) {
+                session.sync_from_source(&updated);
+            }
+            let vault_path = open.vault.root_path().to_string();
+            self.emit(ShellEvent::VaultChanged {
+                vault_path,
+                reason: VaultChangeReason::Pages,
+            });
+        }
+        Ok(PagePropertiesResult { properties })
+    }
+
+    fn page_delete_property(
+        &mut self,
+        params: &PageDeletePropertyParams,
+    ) -> Result<PagePropertiesResult, RpcError> {
+        let norm = normalize_page_id(&params.page_id)?;
+        let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
+        let content = open
+            .vault
+            .read_text(&norm)
+            .ok_or_else(|| RpcError::not_found(format!("Page not found: {norm}")))?;
+        let (updated, properties) = delete_property_in_content(&content, &params.key)?;
+        if updated != content {
+            if !open.vault.write_text(&norm, &updated, ChangeSource::User) {
+                return Err(RpcError::io(open.vault.error_string().to_string()));
+            }
+            sync_vault_events(&mut open.vault, &mut open.index);
+            if let Some(session) = self.sessions.get_mut(&norm) {
+                session.sync_from_source(&updated);
+            }
+            let vault_path = open.vault.root_path().to_string();
+            self.emit(ShellEvent::VaultChanged {
+                vault_path,
+                reason: VaultChangeReason::Pages,
+            });
+        }
+        Ok(PagePropertiesResult { properties })
+    }
+
+    fn editor_open(&mut self, params: &EditorOpenParams) -> Result<EditorStateResult, RpcError> {
+        let norm = normalize_page_id(&params.page_id)?;
+        let today = self.clock.now_local().date();
+        let language = self.settings.language;
+        let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
+        let dialect = dialect_config(open.vault.config());
+        let is_journal = journal_date_from_path(&norm, &dialect).is_some();
+
+        let mut content = match open.vault.read_text(&norm) {
+            Some(text) => text,
+            None if is_journal => String::new(),
+            None => return Err(RpcError::not_found(format!("Page not found: {norm}"))),
+        };
+
+        let current_mode: NoteMode = resolve_note_mode(&content, is_journal, &dialect)
+            .mode
+            .into();
+        let mut effective_mode = current_mode;
+        if let Some(target_mode) = params.mode
+            && target_mode != current_mode
+        {
+            let updated = set_note_mode_key(&content, Some(target_mode.into()));
+            if updated != content {
+                if !open.vault.write_text(&norm, &updated, ChangeSource::User) {
+                    return Err(RpcError::io(open.vault.error_string().to_string()));
+                }
+                sync_vault_events(&mut open.vault, &mut open.index);
+                content = updated;
+            }
+            effective_mode = target_mode;
+        }
+
+        let session = self
+            .sessions
+            .entry(norm.clone())
+            .or_insert_with(|| PageEditorSession::from_source(&content));
+        session.sync_from_source(&content);
+        let blocks = session.to_editor_blocks(open.index.note(&norm), today, language);
+
+        Ok(EditorStateResult {
+            page_id: norm,
+            mode: effective_mode,
+            blocks,
+            source: content,
+        })
+    }
+
+    fn editor_blocks(&mut self, raw_page_id: &str) -> Result<EditorStateResult, RpcError> {
+        let norm = normalize_page_id(raw_page_id)?;
+        let today = self.clock.now_local().date();
+        let language = self.settings.language;
+        let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
+        let content = open
+            .vault
+            .read_text(&norm)
+            .ok_or_else(|| RpcError::not_found(format!("Page not found: {norm}")))?;
+        let dialect = dialect_config(open.vault.config());
+        let is_journal = journal_date_from_path(&norm, &dialect).is_some();
+        let mode: NoteMode = resolve_note_mode(&content, is_journal, &dialect)
+            .mode
+            .into();
+        let session = self
+            .sessions
+            .entry(norm.clone())
+            .or_insert_with(|| PageEditorSession::from_source(&content));
+        session.sync_from_source(&content);
+        let blocks = session.to_editor_blocks(open.index.note(&norm), today, language);
+
+        Ok(EditorStateResult {
+            page_id: norm,
+            mode,
+            blocks,
+            source: content,
+        })
+    }
+
+    fn editor_command(
+        &mut self,
+        params: &EditorCommandParams,
+    ) -> Result<EditorStateResult, RpcError> {
+        let norm = normalize_page_id(&params.page_id)?;
+        let today = self.clock.now_local().date();
+        let language = self.settings.language;
+        let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
+        let dialect = dialect_config(open.vault.config());
+        let is_journal = journal_date_from_path(&norm, &dialect).is_some();
+
+        let existing = match open.vault.read_text(&norm) {
+            Some(text) => text,
+            None if is_journal => String::new(),
+            None => return Err(RpcError::not_found(format!("Page not found: {norm}"))),
+        };
+
+        let current_mode: NoteMode = resolve_note_mode(&existing, is_journal, &dialect)
+            .mode
+            .into();
+        let session = self
+            .sessions
+            .entry(norm.clone())
+            .or_insert_with(|| PageEditorSession::from_source(&existing));
+        session.sync_from_source(&existing);
+
+        let outcome = session.apply_command(&params.command, current_mode, today)?;
+        if outcome.source_changed {
+            if !open
+                .vault
+                .write_text(&norm, &outcome.source, ChangeSource::User)
+            {
+                return Err(RpcError::io(open.vault.error_string().to_string()));
+            }
+            sync_vault_events(&mut open.vault, &mut open.index);
+        }
+
+        let new_mode: NoteMode = resolve_note_mode(&outcome.source, is_journal, &dialect)
+            .mode
+            .into();
+        let blocks = session.to_editor_blocks(open.index.note(&norm), today, language);
+        let vault_path = open.vault.root_path().to_string();
+
+        if outcome.source_changed {
+            self.emit(ShellEvent::VaultChanged {
+                vault_path,
+                reason: if is_journal {
+                    VaultChangeReason::Journal
+                } else {
+                    VaultChangeReason::Pages
+                },
+            });
+        }
+
+        Ok(EditorStateResult {
+            page_id: norm,
+            mode: new_mode,
+            blocks,
+            source: outcome.source,
+        })
+    }
+
+    fn run_command(&mut self, params: &CommandsRunParams) -> Result<CommandRunResult, RpcError> {
+        let id = params.command_id.trim();
+        self.recent_command_ids.retain(|existing| existing != id);
+        self.recent_command_ids.insert(0, id.to_string());
+        self.recent_command_ids.truncate(8);
+
+        let nav_dest = match id {
+            "go-journal" => Some(DestinationKind::Journal),
+            "go-tasks" => Some(DestinationKind::Tasks),
+            "go-calendar" => Some(DestinationKind::Calendar),
+            "go-all-pages" => Some(DestinationKind::AllPages),
+            "go-tags" => Some(DestinationKind::Tags),
+            "go-graph" => Some(DestinationKind::Graph),
+            "go-search" => Some(DestinationKind::Search),
+            "go-agents" => Some(DestinationKind::Agents),
+            "go-settings" => Some(DestinationKind::Settings),
+            _ => None,
+        };
+        if let Some(dest) = nav_dest {
+            let target = NavigateTarget::destination(dest);
+            self.emit(ShellEvent::Navigate {
+                target: target.clone(),
+            });
+            return Ok(CommandRunResult {
+                ok: true,
+                message: None,
+                navigate: Some(target),
+            });
+        }
+
+        match id {
+            "new-page" => {
+                let created = self.page_create(&PageCreateParams {
+                    title: params.argument.clone(),
+                    folder_id: None,
+                    mode: None,
+                })?;
+                let target = NavigateTarget::page(created.id);
+                self.emit(ShellEvent::Navigate {
+                    target: target.clone(),
+                });
+                Ok(CommandRunResult {
+                    ok: true,
+                    message: None,
+                    navigate: Some(target),
+                })
+            }
+            "toggle-theme" => {
+                let next_dark = !self.settings.dark;
+                let _ = self.set_appearance(&AppearanceParams {
+                    dark: Some(next_dark),
+                    ..AppearanceParams::default()
+                });
+                Ok(CommandRunResult {
+                    ok: true,
+                    message: None,
+                    navigate: None,
+                })
+            }
+            "toggle-outline-style" => {
+                let next_style = match self.settings.outline_style {
+                    crate::protocol::OutlineStyle::Dots => crate::protocol::OutlineStyle::Lines,
+                    crate::protocol::OutlineStyle::Lines => crate::protocol::OutlineStyle::Dots,
+                };
+                let _ = self.set_appearance(&AppearanceParams {
+                    outline_style: Some(next_style),
+                    ..AppearanceParams::default()
+                });
+                Ok(CommandRunResult {
+                    ok: true,
+                    message: None,
+                    navigate: None,
+                })
+            }
+            "toggle-focus" => Ok(CommandRunResult {
+                ok: true,
+                message: Some(
+                    match self.settings.language {
+                        UiLanguage::Pl => "Przełączono tryb skupienia",
+                        UiLanguage::En => "Toggled focus mode",
+                        UiLanguage::De => "Fokusmodus umgeschaltet",
+                    }
+                    .to_string(),
+                ),
+                navigate: None,
+            }),
+            "sync-now" => {
+                let _ = self.trigger_sync();
+                Ok(CommandRunResult {
+                    ok: true,
+                    message: None,
+                    navigate: None,
+                })
+            }
+            "backup-now" => {
+                let res = self.backups_create()?;
+                Ok(CommandRunResult {
+                    ok: res.created,
+                    message: Some(res.message),
+                    navigate: None,
+                })
+            }
+            _ => Err(RpcError::not_found(format!("Unknown command: {id}"))),
+        }
+    }
+
+    fn tabs_state(&self) -> TabsState {
+        TabsState {
+            tabs: self.tabs.clone(),
+            active_tab_id: self.active_tab_id.clone(),
+        }
+    }
+
+    fn tabs_open(&mut self, params: TabsOpenParams) -> TabsState {
+        if let Some(existing) = self
+            .tabs
+            .iter()
+            .find(|t| same_target(&t.target, &params.target))
+        {
+            if params.activate != Some(false) {
+                self.active_tab_id = existing.id.clone();
+            }
+            return self.tabs_state();
+        }
+        let title = params
+            .title
+            .filter(|t| !t.trim().is_empty())
+            .or_else(|| {
+                params.target.page_id.as_deref().map(|pid| {
+                    self.open
+                        .as_ref()
+                        .and_then(|o| o.index.note(pid).map(|n| n.title.clone()))
+                        .unwrap_or_else(|| paths::page_title(pid).to_string())
+                })
+            })
+            .unwrap_or_else(|| {
+                destination_label(params.target.destination, self.settings.language)
+            });
+
+        let tab_id = self.next_id("tab");
+        let tab = TabItem {
+            id: tab_id.clone(),
+            title,
+            target: params.target,
+            pinned: None,
+        };
+        self.tabs.push(tab);
+        if params.activate != Some(false) {
+            self.active_tab_id = tab_id;
+        }
+        self.tabs_state()
+    }
+
+    fn tabs_close(&mut self, tab_id: &str) -> TabsState {
+        if let Some(pos) = self.tabs.iter().position(|t| t.id == tab_id) {
+            self.tabs.remove(pos);
+            self.ensure_valid_tabs();
+            if self.active_tab_id == tab_id {
+                let next_idx = pos.saturating_sub(1).min(self.tabs.len() - 1);
+                self.active_tab_id = self.tabs[next_idx].id.clone();
+            }
+        }
+        self.tabs_state()
+    }
+
+    fn tabs_select(&mut self, tab_id: &str) -> TabsState {
+        if self.tabs.iter().any(|t| t.id == tab_id) {
+            self.active_tab_id = tab_id.to_string();
+        }
+        self.tabs_state()
+    }
+
+    fn current_sync_status(&mut self) -> SyncStatus {
+        self.refresh_conflict_count();
+        self.sync_status.clone()
+    }
+
+    fn trigger_sync(&mut self) -> SyncStatus {
+        self.refresh_conflict_count();
+        let now_local = self.clock.now_local();
+        self.sync_status.last_synced_at = clock_time(now_local.time());
+        self.sync_status.state = if self.sync_status.conflict_count > 0 {
+            SyncStateKind::Conflict
+        } else {
+            SyncStateKind::Local
+        };
+        let status = self.sync_status.clone();
+        self.emit(ShellEvent::SyncStatus {
+            status: status.clone(),
+        });
+        let toast_id = self.next_id("toast");
+        let message = if status.conflict_count > 0 {
+            match self.settings.language {
+                UiLanguage::Pl => format!("Wykryto {} plików konfliktów", status.conflict_count),
+                UiLanguage::En => format!("Detected {} conflict files", status.conflict_count),
+                UiLanguage::De => format!("{} Konfliktdateien erkannt", status.conflict_count),
+            }
+        } else {
+            match self.settings.language {
+                UiLanguage::Pl => {
+                    "Sprawdzono lokalny notes (brak zdalnego serwera synchronizacji)".to_string()
+                }
+                UiLanguage::En => {
+                    "Local vault checked (no remote sync server configured)".to_string()
+                }
+                UiLanguage::De => {
+                    "Lokales Notizbuch geprüft (kein Remote-Sync konfiguriert)".to_string()
+                }
+            }
+        };
+        let tone = if status.conflict_count > 0 {
+            ToastTone::Warning
+        } else {
+            ToastTone::Neutral
+        };
+        self.emit(ShellEvent::Toast {
+            id: toast_id,
+            message,
+            tone: Some(tone),
+            action_label: None,
+            action_command_id: None,
+        });
+        status
+    }
+
+    fn agents_list(&self) -> AgentsListResult {
+        let (waiting_count, running_count) = self.agent_counts();
+        AgentsListResult {
+            threads: self.agent_threads.clone(),
+            waiting_count,
+            running_count,
+            devices: self.linked_devices.clone(),
+        }
+    }
+
+    fn agents_send(&mut self, params: AgentsSendParams) -> AgentsSendResult {
+        let now_label = clock_time(self.clock.now_local().time());
+        let existing_pos = params
+            .thread_id
+            .as_deref()
+            .and_then(|id| self.agent_threads.iter().position(|t| t.id == id));
+
+        let pos = match existing_pos {
+            Some(idx) => idx,
+            None => {
+                let id = self.next_id("thread");
+                let raw_title = params
+                    .message
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or(match self.settings.language {
+                        UiLanguage::Pl => "Nowy wątek",
+                        UiLanguage::En => "New thread",
+                        UiLanguage::De => "Neuer Thread",
+                    });
+                let title: String = raw_title.chars().take(48).collect();
+                let project = params
+                    .project
+                    .filter(|p| !p.trim().is_empty())
+                    .or_else(|| self.open.as_ref().map(|o| o.name.clone()))
+                    .unwrap_or_else(|| "Brulion".to_string());
+                self.agent_threads.insert(
+                    0,
+                    AgentThread {
+                        id,
+                        title,
+                        project,
+                        branch: None,
+                        model: params
+                            .model
+                            .filter(|m| !m.trim().is_empty())
+                            .unwrap_or_else(|| "local-shell".to_string()),
+                        mode: params.mode.unwrap_or(AgentMode::Notes),
+                        state: AgentThreadState::Idle,
+                        updated_ago: now_label.clone(),
+                        unread: Some(false),
+                        changed_files_count: 0,
+                        messages: Vec::new(),
+                    },
+                );
+                0
+            }
+        };
+
+        if let Some(decision) = params.approval_decision {
+            let reply_id = self.next_id("msg");
+            let lang = self.settings.language;
+            let thread = &mut self.agent_threads[pos];
+            for msg in &mut thread.messages {
+                if let Some(appr) = msg.approval.as_mut()
+                    && appr.id == decision.approval_id
+                {
+                    appr.resolved = Some(decision.decision);
+                    if let Some(plan) = msg.plan.as_mut() {
+                        for step in plan {
+                            if step.status == AgentPlanStepStatus::Waiting {
+                                step.status =
+                                    if decision.decision == AgentApprovalDecisionKind::Reject {
+                                        AgentPlanStepStatus::Failed
+                                    } else {
+                                        AgentPlanStepStatus::Done
+                                    };
+                            }
+                        }
+                    }
+                }
+            }
+            thread.state = AgentThreadState::Idle;
+            thread.unread = Some(false);
+            thread.updated_ago = now_label.clone();
+            thread.messages.push(AgentMessage {
+                id: reply_id,
+                role: AgentMessageRole::Assistant,
+                text: match (decision.decision, lang) {
+                    (AgentApprovalDecisionKind::Reject, UiLanguage::Pl) => {
+                        "Zatrzymano operację zgodnie z decyzją użytkownika."
+                    }
+                    (AgentApprovalDecisionKind::Reject, UiLanguage::De) => {
+                        "Vorgang gemäß Benutzerentscheidung gestoppt."
+                    }
+                    (AgentApprovalDecisionKind::Reject, UiLanguage::En) => {
+                        "Stopped operation per user decision."
+                    }
+                    (_, UiLanguage::Pl) => "Zatwierdzono decyzję w lokalnej sesji.",
+                    (_, UiLanguage::De) => "Entscheidung in der lokalen Sitzung bestätigt.",
+                    (_, UiLanguage::En) => "Decision recorded in local session.",
+                }
+                .to_string(),
+                timestamp: now_label,
+                work_log: None,
+                plan: None,
+                approval: None,
+                changed_files: None,
+            });
+        } else if let Some(raw_text) = params.message.as_deref()
+            && !raw_text.trim().is_empty()
+        {
+            let text = raw_text.trim().to_string();
+            let user_msg_id = self.next_id("msg");
+            let assistant_msg_id = self.next_id("msg");
+            let lang = self.settings.language;
+            let page_count = self
+                .open
+                .as_ref()
+                .map_or(0, |o| o.vault.markdown_files().len());
+            let thread = &mut self.agent_threads[pos];
+            thread.messages.push(AgentMessage {
+                id: user_msg_id,
+                role: AgentMessageRole::User,
+                text: text.clone(),
+                timestamp: now_label.clone(),
+                work_log: None,
+                plan: None,
+                approval: None,
+                changed_files: None,
+            });
+            let reply_text = match lang {
+                UiLanguage::Pl => format!(
+                    "Zapisano wiadomość w wątku „{}” (tryb lokalny, {page_count} stron w notesie; brak zewnętrznego dostawcy AI).",
+                    thread.project
+                ),
+                UiLanguage::En => format!(
+                    "Recorded message in \"{}\" (local offline shell, {page_count} notes indexed; no external AI provider configured).",
+                    thread.project
+                ),
+                UiLanguage::De => format!(
+                    "Nachricht in „{}“ gespeichert (lokaler Offline-Modus, {page_count} Notizen; kein externer KI-Anbieter konfiguriert).",
+                    thread.project
+                ),
+            };
+            thread.messages.push(AgentMessage {
+                id: assistant_msg_id,
+                role: AgentMessageRole::Assistant,
+                text: reply_text,
+                timestamp: now_label.clone(),
+                work_log: None,
+                plan: None,
+                approval: None,
+                changed_files: None,
+            });
+            thread.state = AgentThreadState::Idle;
+            thread.unread = Some(false);
+            thread.updated_ago = now_label;
+        }
+
+        let thread_snapshot = self.agent_threads[pos].clone();
+        let (waiting_count, running_count) = self.agent_counts();
+        self.emit(ShellEvent::AgentStatus {
+            thread_id: thread_snapshot.id.clone(),
+            state: thread_snapshot.state,
+            waiting_count,
+            running_count,
+        });
+        AgentsSendResult {
+            thread: thread_snapshot,
+        }
+    }
+
+    fn settings_set(&mut self, params: SettingsSetParams) -> AppSettingsSnapshot {
+        let prev_dark = self.settings.dark;
+        let prev_new_look = self.settings.new_look;
+        let prev_accent = self.settings.accent;
+        let prev_outline = self.settings.outline_style;
+        let prev_reduce = self.settings.reduce_motion;
+
+        let patch = params.patch;
+        if let Some(language) = patch.language {
+            self.settings.language = language;
+        }
+        if let Some(dark) = patch.dark {
+            self.settings.dark = dark;
+        }
+        if let Some(new_look) = patch.new_look {
+            self.settings.new_look = new_look;
+        }
+        if let Some(accent) = patch.accent {
+            self.settings.accent = accent;
+        }
+        if let Some(outline_style) = patch.outline_style {
+            self.settings.outline_style = outline_style;
+        }
+        if let Some(reduce_motion) = patch.reduce_motion {
+            self.settings.reduce_motion = reduce_motion;
+        }
+        if let Some(default_note_mode) = patch.default_note_mode {
+            self.settings.default_note_mode = default_note_mode;
+        }
+
+        if self.settings.dark != prev_dark
+            || self.settings.new_look != prev_new_look
+            || self.settings.accent != prev_accent
+            || self.settings.outline_style != prev_outline
+            || self.settings.reduce_motion != prev_reduce
+        {
+            self.emit(theme_changed_event(&self.settings));
+        }
+
+        self.settings.clone()
+    }
+
+    fn extensions_toggle(
+        &mut self,
+        params: &ExtensionsToggleParams,
+    ) -> Result<ExtensionsToggleResult, RpcError> {
+        let index = self.open.as_ref().map(|o| &o.index);
+        let list = build_extensions_list(index, &self.extension_enabled, self.settings.language);
+        let mut found = list
+            .extensions
+            .into_iter()
+            .find(|ext| ext.id == params.id)
+            .ok_or_else(|| RpcError::not_found(format!("Extension not found: {}", params.id)))?;
+
+        self.extension_enabled
+            .insert(found.id.clone(), params.enabled);
+        found.enabled = params.enabled;
+
+        let toast_id = self.next_id("toast");
+        let message = match (params.enabled, self.settings.language) {
+            (true, UiLanguage::Pl) => format!("Włączono rozszerzenie {}", found.name),
+            (false, UiLanguage::Pl) => format!("Wyłączono rozszerzenie {}", found.name),
+            (true, UiLanguage::En) => format!("Enabled extension {}", found.name),
+            (false, UiLanguage::En) => format!("Disabled extension {}", found.name),
+            (true, UiLanguage::De) => format!("Erweiterung {} aktiviert", found.name),
+            (false, UiLanguage::De) => format!("Erweiterung {} deaktiviert", found.name),
+        };
+        self.emit(ShellEvent::Toast {
+            id: toast_id,
+            message,
+            tone: Some(ToastTone::Neutral),
+            action_label: None,
+            action_command_id: None,
+        });
+
+        Ok(ExtensionsToggleResult { extension: found })
+    }
+
+    fn extensions_run_command(
+        &mut self,
+        params: &ExtensionsRunCommandParams,
+    ) -> Result<ExtensionsRunCommandResult, RpcError> {
+        let index = self.open.as_ref().map(|o| &o.index);
+        let list = build_extensions_list(index, &self.extension_enabled, self.settings.language);
+        let ext = list
+            .extensions
+            .into_iter()
+            .find(|e| e.id == params.extension_id)
+            .ok_or_else(|| {
+                RpcError::not_found(format!("Extension not found: {}", params.extension_id))
+            })?;
+
+        if !ext.enabled {
+            let message = match self.settings.language {
+                UiLanguage::Pl => format!("Rozszerzenie {} jest wyłączone", ext.name),
+                UiLanguage::En => format!("Extension {} is disabled", ext.name),
+                UiLanguage::De => format!("Erweiterung {} ist deaktiviert", ext.name),
+            };
+            return Ok(ExtensionsRunCommandResult { ok: false, message });
+        }
+
+        let cmd = ext
+            .commands
+            .iter()
+            .find(|c| c.id == params.command_id)
+            .ok_or_else(|| {
+                RpcError::not_found(format!(
+                    "Command '{}' not found in extension '{}'",
+                    params.command_id, params.extension_id
+                ))
+            })?;
+
+        let message = match self.settings.language {
+            UiLanguage::Pl => format!("Uruchomiono „{}” ({})", cmd.title, ext.name),
+            UiLanguage::En => format!("Executed \"{}\" ({})", cmd.title, ext.name),
+            UiLanguage::De => format!("„{}“ ({}) ausgeführt", cmd.title, ext.name),
+        };
+        let toast_id = self.next_id("toast");
+        self.emit(ShellEvent::Toast {
+            id: toast_id,
+            message: message.clone(),
+            tone: Some(ToastTone::Success),
+            action_label: None,
+            action_command_id: None,
+        });
+        Ok(ExtensionsRunCommandResult { ok: true, message })
+    }
+
+    fn backups_list(&self) -> BackupsListResult {
+        match &self.open {
+            Some(open) => {
+                let folder =
+                    resolve_backups_folder(open.vault.root_path(), self.backups_folder.as_deref());
+                list_vault_backups(self.fs.as_ref(), &folder, &open.name)
+            }
+            None => BackupsListResult {
+                enabled: false,
+                folder: self.backups_folder.clone().unwrap_or_default(),
+                keep: brulion_backup::DEFAULT_KEEP,
+                backups: Vec::new(),
+            },
+        }
+    }
+
+    fn backups_create(&mut self) -> Result<BackupsCreateResult, RpcError> {
+        let now_local = self.clock.now_local();
+        let now_utc_ms = self.clock.now_utc_ms();
+        let tz = self.time_zone.clone();
+        let language = self.settings.language;
+        let backups_folder = self.backups_folder.clone();
+        let fs = Arc::clone(&self.fs);
+
+        let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
+        let folder = resolve_backups_folder(open.vault.root_path(), backups_folder.as_deref());
+        let vault_name = open.name.clone();
+        let result = create_vault_backup(
+            fs.as_ref(),
+            &mut open.vault,
+            BackupCreateContext {
+                folder: &folder,
+                vault_name: &vault_name,
+                now_local,
+                now_utc_ms,
+                tz: &tz,
+                language,
+            },
+        )?;
+        let toast_id = self.next_id("toast");
+        self.emit(ShellEvent::Toast {
+            id: toast_id,
+            message: result.message.clone(),
+            tone: Some(ToastTone::Success),
+            action_label: None,
+            action_command_id: None,
+        });
+        Ok(result)
+    }
+
+    // ---- Support helpers ------------------------------------------------------------------------
+
+    fn require_vault(&self) -> Result<&OpenVault, RpcError> {
+        self.open.as_ref().ok_or_else(RpcError::vault_not_open)
+    }
+
+    fn view_context(&self) -> ViewContext {
+        ViewContext {
+            today: self.clock.now_local().date(),
+            tz: self.time_zone.clone(),
+            language: self.settings.language,
+        }
+    }
+
+    fn planning_context(&self) -> PlanningContext {
+        let (waiting_agents_count, _) = self.agent_counts();
+        PlanningContext {
+            now_local: self.clock.now_local(),
+            tz: self.time_zone.clone(),
+            language: self.settings.language,
+            waiting_agents_count,
+        }
+    }
+
+    fn agent_counts(&self) -> (usize, usize) {
+        let waiting = self
+            .agent_threads
+            .iter()
+            .filter(|t| t.state == AgentThreadState::Waiting)
+            .count();
+        let running = self
+            .agent_threads
+            .iter()
+            .filter(|t| t.state == AgentThreadState::Working)
+            .count();
+        (waiting, running)
+    }
+
+    fn refresh_conflict_count(&mut self) {
+        let count = self.open.as_ref().map_or(0, |o| {
+            o.vault
+                .files()
+                .iter()
+                .filter(|f| paths::is_conflict_copy(&f.path))
+                .count()
+        });
+        self.sync_status.conflict_count = count;
+        if count > 0 {
+            self.sync_status.state = SyncStateKind::Conflict;
+        }
+    }
+
+    fn record_recent_vault(&mut self, name: &str, path: &str) {
+        let opened = iso_date(self.clock.now_local().date());
+        self.recent_vaults.retain(|v| v.path != path);
+        self.recent_vaults.insert(
+            0,
+            RecentVault {
+                name: name.to_string(),
+                path: path.to_string(),
+                last_opened: opened,
+                sync_label: Some(self.sync_status.provider.clone()),
+            },
+        );
+        self.recent_vaults.truncate(10);
+    }
+
+    fn retarget_tabs(&mut self, old_path: &str, new_path: &str, new_title: &str) {
+        for tab in &mut self.tabs {
+            if tab.target.destination == DestinationKind::Page
+                && tab.target.page_id.as_deref() == Some(old_path)
+            {
+                tab.target.page_id = Some(new_path.to_string());
+                tab.title = new_title.to_string();
+            }
+        }
+    }
+
+    fn ensure_valid_tabs(&mut self) {
+        if self.tabs.is_empty() {
+            let tab = default_journal_tab(self.settings.language);
+            self.active_tab_id = tab.id.clone();
+            self.tabs.push(tab);
+        } else if !self.tabs.iter().any(|t| t.id == self.active_tab_id) {
+            self.active_tab_id = self.tabs[0].id.clone();
+        }
+    }
+
+    fn emit(&mut self, event: ShellEvent) {
+        self.events.push(event);
+    }
+
+    fn next_id(&mut self, prefix: &str) -> String {
+        self.id_counter += 1;
+        format!("{prefix}-{}", self.id_counter)
+    }
+}
+
+fn clean_root_path(path: &str) -> Result<String, RpcError> {
+    let trimmed = path.trim();
+    if trimmed.is_empty() {
+        return Err(RpcError::invalid_params("Vault path cannot be empty"));
+    }
+    let clean = brulion_qt::clean_path(&trimmed.replace('\\', "/"));
+    if clean.is_empty() {
+        return Err(RpcError::invalid_params("Vault path cannot be empty"));
+    }
+    Ok(clean)
+}
+
+fn normalize_page_id(raw: &str) -> Result<String, RpcError> {
+    let norm = paths::normalize(raw.trim());
+    if norm.is_empty() {
+        return Err(RpcError::invalid_params("pageId cannot be empty"));
+    }
+    Ok(norm)
+}
+
+fn parse_params<T: DeserializeOwned>(value: JsonValue) -> Result<T, RpcError> {
+    serde_json::from_value(value)
+        .map_err(|e| RpcError::invalid_params(format!("Invalid RPC params: {e}")))
+}
+
+fn parse_optional_params<T: DeserializeOwned>(value: JsonValue) -> Result<T, RpcError> {
+    let normalized = if value.is_null() {
+        JsonValue::Object(serde_json::Map::new())
+    } else {
+        value
+    };
+    parse_params(normalized)
+}
+
+fn to_json<T: serde::Serialize>(value: T) -> Result<JsonValue, RpcError> {
+    serde_json::to_value(value)
+        .map_err(|e| RpcError::internal(format!("Failed to encode RPC result: {e}")))
+}
+
+fn default_journal_tab(language: UiLanguage) -> TabItem {
+    TabItem {
+        id: "tab-journal".to_string(),
+        title: destination_label(DestinationKind::Journal, language),
+        target: NavigateTarget::destination(DestinationKind::Journal),
+        pinned: None,
+    }
+}
+
+fn destination_label(dest: DestinationKind, language: UiLanguage) -> String {
+    match (dest, language) {
+        (DestinationKind::Journal, UiLanguage::Pl) => "Dziennik",
+        (DestinationKind::Journal, UiLanguage::En) => "Journal",
+        (DestinationKind::Journal, UiLanguage::De) => "Tagebuch",
+        (DestinationKind::Calendar, UiLanguage::Pl) => "Kalendarz",
+        (DestinationKind::Calendar, UiLanguage::En) => "Calendar",
+        (DestinationKind::Calendar, UiLanguage::De) => "Kalender",
+        (DestinationKind::Tasks, UiLanguage::Pl) => "Zadania",
+        (DestinationKind::Tasks, UiLanguage::En) => "Tasks",
+        (DestinationKind::Tasks, UiLanguage::De) => "Aufgaben",
+        (DestinationKind::AllPages, UiLanguage::Pl) => "Wszystkie strony",
+        (DestinationKind::AllPages, UiLanguage::En) => "All Pages",
+        (DestinationKind::AllPages, UiLanguage::De) => "Alle Seiten",
+        (DestinationKind::Tags, UiLanguage::Pl) => "Tagi",
+        (DestinationKind::Tags, UiLanguage::En) => "Tags",
+        (DestinationKind::Tags, UiLanguage::De) => "Tags",
+        (DestinationKind::Graph, UiLanguage::Pl) => "Graf",
+        (DestinationKind::Graph, UiLanguage::En) => "Graph",
+        (DestinationKind::Graph, UiLanguage::De) => "Graph",
+        (DestinationKind::Search, UiLanguage::Pl) => "Szukaj",
+        (DestinationKind::Search, UiLanguage::En) => "Search",
+        (DestinationKind::Search, UiLanguage::De) => "Suche",
+        (DestinationKind::Agents, UiLanguage::Pl) => "Agenci",
+        (DestinationKind::Agents, UiLanguage::En) => "Agents",
+        (DestinationKind::Agents, UiLanguage::De) => "Agenten",
+        (DestinationKind::Settings, UiLanguage::Pl) => "Ustawienia",
+        (DestinationKind::Settings, UiLanguage::En) => "Settings",
+        (DestinationKind::Settings, UiLanguage::De) => "Einstellungen",
+        (DestinationKind::Page, UiLanguage::Pl) => "Strona",
+        (DestinationKind::Page, UiLanguage::En) => "Page",
+        (DestinationKind::Page, UiLanguage::De) => "Seite",
+    }
+    .to_string()
+}
+
+fn same_target(a: &NavigateTarget, b: &NavigateTarget) -> bool {
+    a.destination == b.destination
+        && a.page_id == b.page_id
+        && a.thread_id == b.thread_id
+        && a.tag == b.tag
+        && a.date == b.date
+}
