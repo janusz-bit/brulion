@@ -366,6 +366,14 @@
     QT_TRANSLATE_NOOP("brulion::widgets::WidgetActions", "%n entry(ies) added from the widget to today's journal."),
     //: rust/crates/brulion-app-widgets/src/actions.rs:158
     QT_TRANSLATE_NOOP("brulion::widgets::WidgetActions", "Could not add “%1” from the widget to today's journal; it is kept and tried again later."),
+    //: rust/crates/brulion-caldav/src/feed.rs:29
+    QT_TRANSLATE_NOOP("CalDavMessages", "Enter the address of the calendar."),
+    //: rust/crates/brulion-caldav/src/feed.rs:32
+    QT_TRANSLATE_NOOP("CalDavMessages", "A calendar address has no spaces."),
+    //: rust/crates/brulion-caldav/src/feed.rs:49
+    QT_TRANSLATE_NOOP("CalDavMessages", "Use an address that starts with https://, http:// or webcal://."),
+    //: rust/crates/brulion-caldav/src/feed.rs:55
+    QT_TRANSLATE_NOOP("CalDavMessages", "The address names no server."),
     //: rust/crates/brulion-cli/src/args.rs:118
     QT_TRANSLATE_NOOP("brulion::cli", "--format is json or text"),
     //: rust/crates/brulion-cli/src/args.rs:125
