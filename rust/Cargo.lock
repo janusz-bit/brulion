@@ -299,6 +299,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "brulion-app-ui"
+version = "0.36.8"
+dependencies = [
+ "brulion-dates",
+ "brulion-extensions",
+ "brulion-index",
+ "brulion-markdown",
+ "brulion-qt",
+ "brulion-qtjson",
+ "brulion-text",
+ "brulion-tr",
+ "brulion-util",
+ "fancy-regex",
+ "jiff",
+ "proptest",
+ "regex",
+]
+
+[[package]]
 name = "brulion-applock"
 version = "0.36.8"
 dependencies = [

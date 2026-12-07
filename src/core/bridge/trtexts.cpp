@@ -236,6 +236,26 @@
     QT_TRANSLATE_NOOP("brulion::planning::TaskListModel", "No date"),
     //: rust/crates/brulion-app-planning/src/tasks.rs:57
     QT_TRANSLATE_NOOP("brulion::planning::TaskListModel", "Done"),
+    //: rust/crates/brulion-app-ui/src/themepages.rs:124
+    QT_TRANSLATE_NOOP("brulion::shell::ThemePages", "“%1” is not “token: value”"),
+    //: rust/crates/brulion-app-ui/src/themepages.rs:131
+    QT_TRANSLATE_NOOP("brulion::shell::ThemePages", "no token “%1”"),
+    //: rust/crates/brulion-app-ui/src/themepages.rs:133
+    QT_TRANSLATE_NOOP("brulion::shell::ThemePages", "no token “%1” (did you mean “%2”?)"),
+    //: rust/crates/brulion-app-ui/src/themepages.rs:141
+    QT_TRANSLATE_NOOP("brulion::shell::ThemePages", "“%1” is not a colour: “%2” (#rrggbb)"),
+    //: rust/crates/brulion-app-ui/src/themepages.rs:147
+    QT_TRANSLATE_NOOP("brulion::shell::ThemePages", "“%1” is a number from %2: “%3”"),
+    //: rust/crates/brulion-app-ui/src/themepages.rs:154
+    QT_TRANSLATE_NOOP("brulion::shell::ThemePages", "“%1” is not a font's name"),
+    //: rust/crates/brulion-app-ui/src/themepages.rs:159
+    QT_TRANSLATE_NOOP("brulion::shell::ThemePages", "the font “%1” is not installed on this device"),
+    //: rust/crates/brulion-app-ui/src/themepages.rs:164
+    QT_TRANSLATE_NOOP("brulion::shell::ThemePages", "“%1:” inside “%2:”"),
+    //: rust/crates/brulion-app-ui/src/themepages.rs:170
+    QT_TRANSLATE_NOOP("brulion::shell::ThemePages", "“%1:” starts the mode's tokens on the lines below it"),
+    //: rust/crates/brulion-app-ui/src/themepages.rs:175
+    QT_TRANSLATE_NOOP("brulion::shell::ThemePages", "more than %1 tokens"),
     //: rust/crates/brulion-cli/src/args.rs:118
     QT_TRANSLATE_NOOP("brulion::cli", "--format is json or text"),
     //: rust/crates/brulion-cli/src/args.rs:125
