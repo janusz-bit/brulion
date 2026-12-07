@@ -116,6 +116,7 @@ brulion-app-projects = { path = "crates/brulion-app-projects" }
 brulion-app-chats = { path = "crates/brulion-app-chats" }
 brulion-app-workspace-ops = { path = "crates/brulion-app-workspace-ops" }
 brulion-app-ai-devices = { path = "crates/brulion-app-ai-devices" }
+brulion-app-calendars = { path = "crates/brulion-app-calendars" }
 brulion-applock = { path = "crates/brulion-applock" }
 brulion-appupdate = { path = "crates/brulion-appupdate" }
 brulion-uilayout = { path = "crates/brulion-uilayout" }
