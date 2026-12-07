@@ -1,0 +1,28 @@
+[package]
+name = "brulion-automation"
+description = "brulion:// automation (src/core/automation): addresses read and built, what they may do and the notebooks' automation keys, the blocks they write, requests planned and carried out in a notebook, prompt links"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+brulion-dates.workspace = true
+brulion-index.workspace = true
+brulion-markdown.workspace = true
+brulion-notebook.workspace = true
+brulion-qt.workspace = true
+brulion-qtjson.workspace = true
+brulion-text.workspace = true
+brulion-util.workspace = true
+brulion-vault.workspace = true
+regex.workspace = true
+unicode-properties.workspace = true
+
+[dev-dependencies]
+jiff.workspace = true
+proptest.workspace = true
+
+[lints]
+workspace = true
