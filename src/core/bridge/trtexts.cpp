@@ -210,6 +210,30 @@
     QT_TRANSLATE_NOOP("brulion::content::PageTools", "Markdown"),
     //: rust/crates/brulion-app-content/src/pagetools.rs:1104
     QT_TRANSLATE_NOOP("brulion::content::PageTools", "HTML document"),
+    //: rust/crates/brulion-app-media/src/dictation.rs:187
+    QT_TRANSLATE_NOOP("brulion::media::Dictation", "This version of Brulion cannot record."),
+    //: rust/crates/brulion-app-media/src/dictation.rs:194
+    QT_TRANSLATE_NOOP("brulion::media::Dictation", "No speech model is on this device: download one in Settings → AI → Speech."),
+    //: rust/crates/brulion-app-media/src/dictation.rs:418
+    QT_TRANSLATE_NOOP("brulion::media::Dictation", "The recording could not be heard: is a speech model on this device?"),
+    //: rust/crates/brulion-app-media/src/recorder.rs:169
+    QT_TRANSLATE_NOOP("brulion::media::VoiceRecorder", "This version of Brulion cannot record."),
+    //: rust/crates/brulion-app-media/src/recorder.rs:288
+    QT_TRANSLATE_NOOP("brulion::media::VoiceRecorder", "This device has no microphone."),
+    //: rust/crates/brulion-app-media/src/recorder.rs:296
+    QT_TRANSLATE_NOOP("brulion::media::VoiceRecorder", "The recording cannot be written: %1"),
+    //: rust/crates/brulion-app-media/src/recorder.rs:368
+    QT_TRANSLATE_NOOP("brulion::media::VoiceRecorder", "Nothing was recorded."),
+    //: rust/crates/brulion-app-media/src/recorder.rs:794
+    QT_TRANSLATE_NOOP("brulion::media::VoiceRecorder", "Brulion may not use the microphone."),
+    //: rust/crates/brulion-app-media/src/transcriber.rs:688
+    QT_TRANSLATE_NOOP("brulion::media::Transcriber", "%1 of %2"),
+    //: rust/crates/brulion-app-media/src/transcriber.rs:1108
+    QT_TRANSLATE_NOOP("brulion::media::Transcriber", "No speech was heard in the recording."),
+    //: rust/crates/brulion-app-media/src/transcriber.rs:1130
+    QT_TRANSLATE_NOOP("brulion::media::Transcriber", "The note no longer has the recording."),
+    //: rust/crates/brulion-app-media/src/transcriber.rs:1172
+    QT_TRANSLATE_NOOP("brulion::media::Transcriber", "No speech model is on this device."),
     //: rust/crates/brulion-app-planning/src/actions.rs:201
     QT_TRANSLATE_NOOP("brulion::planning::PlanningActions", "The change could not be saved."),
     //: rust/crates/brulion-app-planning/src/actions.rs:216

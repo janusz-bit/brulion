@@ -728,6 +728,59 @@ the parsers only (its crate row above) and the ported calls live here until that
   differential test of a client against `gitcli::Client` on a real repository is still to write). The tests of the files side that used the real disk, watcher, git and ripgrep (their
   "no git on PATH" skips) are not repeated against the real programs; that is the facade's.
 
+#### The media area's logic (`brulion-app-media`) — the fifth area
+
+Ported before the bridge (2026-12-07), the C++ still the source of truth:
+`rust/crates/brulion-app-media`, `#![forbid(unsafe_code)]`, no Qt, no async runtime, no threads
+or timers of its own (R7).
+
+* **What moved** (from `src/app/media`): `htmlmedia` (`HtmlMediaState`, `HtmlMediaChanges`,
+  `position_ms`, `duration_ms`, `is_loading`, `is_playing`, `has_picture`, `error_text`,
+  `changes_between`, `media_mime_type`, `recording_type_of`), `engine` (`MediaEngine`,
+  `MediaProber`, `NoMediaEngine`, `NoMediaProber`, `ProberQueue`, `MediaInfo`, `SurfaceId`,
+  `decode_wav_bytes` / `decode_wav_only` from `decodewav.cpp` and `mediaengine_none.cpp`),
+  `playback` (`MediaPlayback`: single-player orchestration, remembered positions, `#t=` time
+  fragments and fragment end pausing, `play_at`, seeking/skipping, rate/volume/mute, video surface
+  stacking and pause-when-unseen, view counts, background probing and SHA-1 poster caching, lazy
+  engine/prober construction), `recorder` (`VoiceRecorder`: state machine, level ring buffer,
+  frame-based duration and `MAX_RECORDING_MS` auto-stop, unique recording naming,
+  `system_records`, `test_voice_chunk`, post-recording WAV-to-M4A encoding via `WavEncoder`,
+  cancelled-file retry removals, `NoRecorderBackend`, plus a pure-Rust `WavRecorderBackend` over
+  `MediaFs`), `transcriber` (`Transcriber` + `TranscriberWorker`: Whisper model catalog and
+  downloads via `brulion-ai`'s `LocalModelFiles`, settings `speech/*`, FIFO transcription queue for
+  note attachments and standalone files, cancellation, progress throttling, live windows with
+  `LiveGuard` liveness suppression, model idle unloading), `livetranscript` (`LiveTranscript`:
+  streaming windows over `brulion-speech`'s `LiveWindows`, auto-language lock-in, slow-device
+  detection after two late windows, `samples_wanted` coordination), and `dictation` (`Dictation`:
+  WAV recording with `MAX_MS` limit, leftover cleanup, live `Partial` preview, full-pass
+  `Recognized`/`Failed` lifecycle and file cleanup). What stays in the host until Phase 9: Qt
+  Multimedia (`mediaengine_qt.cpp`, `voicerecorder_qt.cpp`), browser DOM/MediaRecorder bindings
+  (`mediaengine_wasm.cpp`, `voicerecorder_wasm.cpp`), `mediaqml.h` QML foreign registration and
+  QML views, and worker thread / timer ownership.
+* **Host traits and events.** Files (`MediaFs`, with `StdMediaFs` and in-memory `MemoryMediaFs`),
+  settings (`SpeechSettings`, with `InMemorySettings`/`SharedSettings`), playback (`MediaEngine`,
+  `MediaProber`), recording (`RecorderBackend`, `WavEncoder`), downloads (`FileTransport`),
+  speech runner/decoder (`SpeechOpener`, `AudioDecoder`), and clocks (`brulion_host::Clock`) are
+  injected; signals become typed events (`PlaybackEvent`, `RecorderEvent`, `TranscriberEvent`,
+  `LiveEvent`, `DictationEvent`) drained via `take_events()`, and background transcription work is
+  queued as `WorkerCommand`s executed by the host's worker owning `TranscriberWorker`. Interface
+  texts use `tr!` in the exact C++ contexts (`brulion::media::VoiceRecorder`,
+  `brulion::media::Transcriber`, `brulion::media::Dictation`).
+* **Differences.** Positions, durations, and fragment bounds are `i64` ms (`Option<i64>` for
+  optional fragment bounds); line numbers are `Option<usize>`; video surfaces are opaque
+  `SurfaceId`s and posters are PNG byte buffers (`Option<Vec<u8>>`); `info()` returns typed
+  `MediaInfoView`; `rate_text` and `format_data_size` use `QLocale::c()` formatting.
+* **Tests.** 49 integration tests plus 6 property tests (`proptest`) in `tests/` (`html.rs`,
+  `playback.rs`, `recorder.rs`, `transcriber.rs`, `live.rs`, `dictation.rs`, `props.rs`): 4/4 of
+  `tst_media_html`, 11/11 of `tst_media_playback` (+ 2 extra), 8/8 of `tst_media_transcriber`
+  (+ 1 extra), 7/7 of `tst_media_live`, 7/7 of `tst_media_dictation`, and the UI-free parts of
+  `tst_media_engine` (WAV decoding with DFT pitch check, `ProberQueue` deduplication, WAV
+  recording with pause and pitch check, `systemRecords` 5 rows, `encodedAfterwards` 4 rows,
+  `cancelledWhileEncoding`, `cancels` with locked-file retry, `nothingRecorded`,
+  `NoRecorderBackend`, permission denial, test voice). Not ported: `tst_media_engine`'s Qt
+  Multimedia playback/probing/microphone/samples tests (`probesWav`, `probesBrokenFile`,
+  `playsToTheEnd`, `fromTheMicrophone`, `samples`).
+
 ### Phase 8 — `atrament-rs`, the framework *(superseded 2026-12-07)*
 
 > **Superseded (2026-12-07):** the user chose **Tauri v2** as Brulion's target UI layer instead of
@@ -1317,7 +1370,7 @@ These go into CLAUDE.md when Phase 0 lands:
 | 4 — network and sync | — | — |
 | 5 — top of the core | — | — |
 | 6 — binaries without an interface | 2026-12-06 (the CLI's framework: arguments, registry, output, MCP protocol, the commands without a notebook; branch `t3/rust-cli-framework`) | — |
-| 7 — the app's logic | 2026-12-04 (`brulion-app-editor`, `-planning`, `-content`, `-code`, …) | — |
+| 7 — the app's logic | 2026-12-04 (`brulion-app-editor`, `-planning`, `-content`, `-code`, `-media`, …) | — |
 | 8 — `atrament-rs` | 2026-12-04 | superseded 2026-12-07 (UI target switched to Tauri v2) |
 | 9 — the interface on Tauri v2, Qt out | — | — |
 
