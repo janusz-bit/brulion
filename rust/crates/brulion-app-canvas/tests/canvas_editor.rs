@@ -1565,7 +1565,7 @@ fn models_title_of_arrows_path_and_file_kinds() {
     host.set_text_asset("Data/Info.txt", "hi");
     host.set_text_asset(
         "Draw/Sketch.svg",
-        r#"<svg xmlns="http://www.w3.org/2000/svg" data-brulion-drawing="1"></svg>"#,
+        r#"<svg xmlns="http://www.w3.org/2000/svg"><!-- payload-type:application/vnd.excalidraw+json --></svg>"#,
     );
 
     let mut b = Board::new("");

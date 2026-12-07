@@ -663,7 +663,7 @@ impl CanvasEditor {
         }
         match kinds.len() {
             0 => "",
-            1 => *kinds.iter().next().expect("one kind"),
+            1 => kinds.iter().next().expect("one kind"),
             _ => "mixed",
         }
     }
