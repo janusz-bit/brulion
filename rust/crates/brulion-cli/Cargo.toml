@@ -20,7 +20,9 @@ path = "src/main.rs"
 [dependencies]
 brulion-attachments.workspace = true
 brulion-calc.workspace = true
+brulion-comments.workspace = true
 brulion-dates.workspace = true
+brulion-fsrsfit.workspace = true
 brulion-index.workspace = true
 brulion-markdown.workspace = true
 brulion-notebook.workspace = true

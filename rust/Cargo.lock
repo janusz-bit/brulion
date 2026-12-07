@@ -217,6 +217,42 @@ dependencies = [
 ]
 
 [[package]]
+name = "brulion-app-attachments"
+version = "0.36.8"
+dependencies = [
+ "brulion-attachments",
+ "brulion-index",
+ "brulion-qt",
+ "brulion-text",
+ "brulion-tr",
+ "brulion-util",
+ "brulion-vault",
+ "log",
+ "proptest",
+]
+
+[[package]]
+name = "brulion-app-background"
+version = "0.36.8"
+dependencies = [
+ "brulion-automation",
+ "brulion-dates",
+ "brulion-index",
+ "brulion-log",
+ "brulion-notebook",
+ "brulion-qt",
+ "brulion-qtjson",
+ "brulion-qurl",
+ "brulion-reminders",
+ "brulion-sync",
+ "brulion-util",
+ "brulion-vault",
+ "jiff",
+ "log",
+ "proptest",
+]
+
+[[package]]
 name = "brulion-app-code"
 version = "0.36.8"
 dependencies = [
@@ -320,6 +356,7 @@ version = "0.36.8"
 dependencies = [
  "brulion-index",
  "brulion-qt",
+ "brulion-qxml",
  "brulion-text",
  "brulion-util",
  "flate2",
@@ -442,7 +479,9 @@ version = "0.36.8"
 dependencies = [
  "brulion-attachments",
  "brulion-calc",
+ "brulion-comments",
  "brulion-dates",
+ "brulion-fsrsfit",
  "brulion-index",
  "brulion-markdown",
  "brulion-notebook",
